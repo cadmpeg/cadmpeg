@@ -990,12 +990,16 @@ struct Live<'a> {
     incoming: Vec<SmallList<SlotId>>,
     containers_and_wires: CompactSet,
     ref0_owners: FastMap<SlotId, SmallList<SlotId>>,
+    has_ref0_owner: Vec<u64>,
     non_attrib_ref0_targets: CompactSet,
     subtype_references: FastMap<SlotId, std::sync::Arc<[Option<usize>]>>,
     def_users: FastMap<usize, FastSet<SlotId>>,
     none_ref_slots: FastSet<SlotId>,
     max_def_user_idx: usize,
     seen_refs: Vec<SlotId>,
+    seen_refs_set: FastSet<SlotId>,
+    valid_targets: Vec<SlotId>,
+    deleted_scratch: Vec<SlotId>,
 }
 
 impl<'a> Live<'a> {
@@ -1005,7 +1009,9 @@ impl<'a> Live<'a> {
         let revisions = std::iter::repeat_n(0_i64, slot_cap).collect();
         let mut incoming = Vec::new();
         incoming.resize_with(slot_cap, SmallList::default);
-        let has_attribute = std::iter::repeat_n(0_u64, slot_cap.div_ceil(64)).collect();
+        let words = slot_cap.div_ceil(64);
+        let has_attribute = std::iter::repeat_n(0_u64, words).collect();
+        let has_ref0_owner = std::iter::repeat_n(0_u64, words).collect();
         Self {
             records,
             revisions,
@@ -1016,12 +1022,16 @@ impl<'a> Live<'a> {
             incoming,
             containers_and_wires: CompactSet::default(),
             ref0_owners: FastMap::default(),
+            has_ref0_owner,
             non_attrib_ref0_targets: CompactSet::default(),
             subtype_references: FastMap::default(),
             def_users: FastMap::default(),
             none_ref_slots: FastSet::default(),
             max_def_user_idx: 0,
             seen_refs: Vec::with_capacity(16),
+            seen_refs_set: FastSet::default(),
+            valid_targets: Vec::new(),
+            deleted_scratch: Vec::new(),
         }
     }
 
@@ -1035,7 +1045,34 @@ impl<'a> Live<'a> {
             if self.has_attribute.len() < words {
                 self.has_attribute.resize(words, 0_u64);
             }
+            if self.has_ref0_owner.len() < words {
+                self.has_ref0_owner.resize(words, 0_u64);
+            }
         }
+    }
+
+    #[inline]
+    fn set_has_ref0_owner(&mut self, id: SlotId, present: bool) {
+        let idx = id.idx();
+        let word = idx >> 6;
+        let mask = 1_u64 << (idx & 63);
+        if word >= self.has_ref0_owner.len() {
+            self.has_ref0_owner.resize(word + 1, 0_u64);
+        }
+        if present {
+            self.has_ref0_owner[word] |= mask;
+        } else {
+            self.has_ref0_owner[word] &= !mask;
+        }
+    }
+
+    #[inline]
+    fn has_ref0_owner(&self, id: SlotId) -> bool {
+        let idx = id.idx();
+        let word = idx >> 6;
+        self.has_ref0_owner
+            .get(word)
+            .is_some_and(|bits| (bits & (1_u64 << (idx & 63))) != 0)
     }
 
     #[inline]
@@ -1109,7 +1146,10 @@ impl<'a> Live<'a> {
         if is_container_or_wire(record) {
             self.containers_and_wires.remove(id);
         }
-        self.non_attrib_ref0_targets.remove(id);
+        let had_ref0 = self.has_ref0_owner(id);
+        if had_ref0 && !record.is_attribute() {
+            self.non_attrib_ref0_targets.remove(id);
+        }
         if record.is_attribute() {
             if let Some(owner) = attribute_owner(record).and_then(|slot| interner.get(slot)) {
                 if let Some(slots) = self.attributes.get_mut(&owner) {
@@ -1127,27 +1167,32 @@ impl<'a> Live<'a> {
             }
         }
         if let Some(target) = record.ref_at(0).and_then(|slot| interner.get(slot)) {
-            if let Some(owners) = self.ref0_owners.get_mut(&target) {
-                owners.swap_remove(&id);
-                if owners.is_empty() {
-                    self.ref0_owners.remove(&target);
-                    self.non_attrib_ref0_targets.remove(target);
+            if self.has_ref0_owner(target) {
+                if let Some(owners) = self.ref0_owners.get_mut(&target) {
+                    owners.swap_remove(&id);
+                    if owners.is_empty() {
+                        self.ref0_owners.remove(&target);
+                        self.set_has_ref0_owner(target, false);
+                        self.non_attrib_ref0_targets.remove(target);
+                    }
                 }
             }
         }
-        if let Some(references) = self.subtype_references.remove(&id) {
-            for &r in &*references {
-                match r {
-                    Some(idx) => {
-                        if let Some(users) = self.def_users.get_mut(&idx) {
-                            users.remove(&id);
-                            if users.is_empty() {
-                                self.def_users.remove(&idx);
+        if !self.subtype_references.is_empty() {
+            if let Some(references) = self.subtype_references.remove(&id) {
+                for &r in &*references {
+                    match r {
+                        Some(idx) => {
+                            if let Some(users) = self.def_users.get_mut(&idx) {
+                                users.remove(&id);
+                                if users.is_empty() {
+                                    self.def_users.remove(&idx);
+                                }
                             }
                         }
-                    }
-                    None => {
-                        self.none_ref_slots.remove(&id);
+                        None => {
+                            self.none_ref_slots.remove(&id);
+                        }
                     }
                 }
             }
@@ -1159,13 +1204,26 @@ impl<'a> Live<'a> {
         id: SlotId,
         revision: i64,
         record: &'a Record,
-        references: std::sync::Arc<[Option<usize>]>,
+        references: Option<std::sync::Arc<[Option<usize>]>>,
         interner: &mut SlotInterner,
+        collect_valid_targets: bool,
     ) -> Option<()> {
         self.seen_refs.clear();
+        let mut use_set = false;
         for reference in record_refs(record) {
             let target = interner.intern(reference)?;
-            if !self.seen_refs.contains(&target) {
+            if use_set {
+                if self.seen_refs_set.insert(target) {
+                    self.seen_refs.push(target);
+                }
+            } else if self.seen_refs.len() >= 16 {
+                self.seen_refs_set.clear();
+                self.seen_refs_set.extend(self.seen_refs.iter().copied());
+                use_set = true;
+                if self.seen_refs_set.insert(target) {
+                    self.seen_refs.push(target);
+                }
+            } else if !self.seen_refs.contains(&target) {
                 self.seen_refs.push(target);
             }
         }
@@ -1199,7 +1257,10 @@ impl<'a> Live<'a> {
         for &target in &self.seen_refs {
             self.incoming[target.idx()].push_unchecked(id);
         }
-        if !record.is_attribute() && self.ref0_owners.contains_key(&id) {
+        if collect_valid_targets && !self.seen_refs.is_empty() {
+            self.valid_targets.extend_from_slice(&self.seen_refs);
+        }
+        if !record.is_attribute() && self.has_ref0_owner(id) {
             self.non_attrib_ref0_targets.insert(id);
         }
         if let Some(target) = ref0_target {
@@ -1207,23 +1268,26 @@ impl<'a> Live<'a> {
                 .entry(target)
                 .or_default()
                 .push_unchecked(id);
+            self.set_has_ref0_owner(target, true);
             if self.table_get(target).is_some_and(|r| !r.is_attribute()) {
                 self.non_attrib_ref0_targets.insert(target);
             }
         }
-        if !references.is_empty() {
-            for &r in &*references {
-                match r {
-                    Some(idx) => {
-                        self.def_users.entry(idx).or_default().insert(id);
-                        self.max_def_user_idx = self.max_def_user_idx.max(idx);
-                    }
-                    None => {
-                        self.none_ref_slots.insert(id);
+        if let Some(references) = references {
+            if !references.is_empty() {
+                for &r in &*references {
+                    match r {
+                        Some(idx) => {
+                            self.def_users.entry(idx).or_default().insert(id);
+                            self.max_def_user_idx = self.max_def_user_idx.max(idx);
+                        }
+                        None => {
+                            self.none_ref_slots.insert(id);
+                        }
                     }
                 }
+                self.subtype_references.insert(id, references);
             }
-            self.subtype_references.insert(id, references);
         }
         Some(())
     }
@@ -1232,6 +1296,18 @@ impl<'a> Live<'a> {
         record_kind_index(kind).map_or(&[], |idx| self.kinds[idx].items())
     }
 
+    #[inline]
+    fn valid_changes_cached(&self) -> bool {
+        self.valid_targets
+            .iter()
+            .all(|&target| self.contains(target))
+            && self
+                .deleted_scratch
+                .iter()
+                .all(|&id| self.incoming.get(id.idx()).is_none_or(SmallList::is_empty))
+    }
+
+    #[cfg(test)]
     fn valid_changes(&self, changed: &[SlotId], interner: &SlotInterner) -> bool {
         changed.iter().all(|&id| match self.table_get(id) {
             Some(record) => record_refs(record).all(|reference| {
@@ -3288,13 +3364,17 @@ impl<'a, 'w> Binder<'a, 'w> {
     }
 
     fn definitions_changed_ids<V: SlotVersions>(&self, changed: &[SlotId], versions: &V) -> bool {
+        if self.definitions.is_empty() && self.revision_subtypes.is_empty() {
+            return false;
+        }
         changed.iter().any(|&id| {
             let slot = self.interner.slot(id);
             self.definitions.contains_key(&slot)
-                || versions
-                    .revision_of(slot)
-                    .and_then(|r| self.revision_subtypes.get(&r))
-                    .is_some_and(|s| !s.definitions.is_empty())
+                || (!self.revision_subtypes.is_empty()
+                    && versions
+                        .revision_of(slot)
+                        .and_then(|r| self.revision_subtypes.get(&r))
+                        .is_some_and(|s| !s.definitions.is_empty()))
         })
     }
 
@@ -3319,6 +3399,7 @@ impl<'a, 'w> Binder<'a, 'w> {
 
     fn update_ids<V: SlotVersions>(&mut self, changed: &[SlotId], versions: &V) -> Option<bool> {
         let defs_changed = self.definitions_changed_ids(changed, versions);
+        let has_revision_subtypes = !self.revision_subtypes.is_empty();
         if defs_changed {
             self.subtype_table = None;
             for &id in changed {
@@ -3360,51 +3441,90 @@ impl<'a, 'w> Binder<'a, 'w> {
                 }
             }
         }
+        let saved_limit = self.saved_limit;
+        let is_initial = self.live.len() == 0;
+        let mut saved_edge_added = false;
+        let mut orphan_dirty = Vec::new();
+        let mut saved_dirty = Vec::new();
+        self.live.valid_targets.clear();
+        self.live.deleted_scratch.clear();
         for &id in changed {
-            self.remove_free_edge(id);
-            self.remove_free_vertex(id);
-            self.remove_free_saved_edge(id);
-            self.live.remove(id, &self.interner);
+            let (old_is_edge, old_is_container) = if is_initial {
+                (false, false)
+            } else if let Some(old_record) = self.live.table_get(id) {
+                let old_head = old_record.head();
+                let is_edge = matches!(old_head, "edge" | "tedge");
+                let is_vertex = !is_edge && matches!(old_head, "vertex" | "tvertex");
+                let is_container =
+                    !is_edge && !is_vertex && matches!(old_head, "shell" | "lump" | "region");
+                if is_edge {
+                    self.remove_free_edge(id);
+                    self.remove_free_saved_edge(id);
+                } else if is_vertex {
+                    self.remove_free_vertex(id);
+                }
+                self.live.remove(id, &self.interner);
+                (is_edge, is_container)
+            } else {
+                (false, false)
+            };
             let slot = self.interner.slot(id);
-            if let Some(revision) = versions.revision_of(slot) {
+            let (new_is_edge, new_is_container) = if let Some(revision) = versions.revision_of(slot)
+            {
                 let record = self.archive.get(revision)?;
                 if i64::try_from(record.index).ok() != Some(slot) {
                     return None;
                 }
-                let references = self.revision_subtypes.get(&revision).map_or_else(
-                    || std::sync::Arc::from([]),
-                    |meta| std::sync::Arc::clone(&meta.references),
-                );
+                let references = has_revision_subtypes
+                    .then(|| self.revision_subtypes.get(&revision))
+                    .flatten()
+                    .filter(|meta| !meta.references.is_empty())
+                    .map(|meta| std::sync::Arc::clone(&meta.references));
+                let cap_before = self.interner.len();
                 self.live
-                    .insert(id, revision, record, references, &mut self.interner)?;
-                self.ensure_slot_cap();
-                self.add_free_edge(id);
-                self.add_free_vertex(id);
-            }
-        }
-        let mut saved_edge_added = false;
-        for &id in changed {
-            self.refresh_orphan(id);
-            let slot = self.interner.slot(id);
-            if self
-                .saved_limit
-                .is_some_and(|limit| (1..limit).contains(&slot))
-            {
-                if self
-                    .live
-                    .table_get(id)
-                    .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
-                {
-                    self.saved_edges.insert(id);
-                    saved_edge_added |= self.add_free_saved_edge(id);
-                } else {
-                    self.saved_edges.remove(id);
+                    .insert(id, revision, record, references, &mut self.interner, true)?;
+                if self.interner.len() > cap_before {
+                    self.ensure_slot_cap();
                 }
+                let new_head = record.head();
+                let is_edge = matches!(new_head, "edge" | "tedge");
+                let is_vertex = !is_edge && matches!(new_head, "vertex" | "tvertex");
+                let is_container =
+                    !is_edge && !is_vertex && matches!(new_head, "shell" | "lump" | "region");
+                if is_edge {
+                    self.add_free_edge(id);
+                } else if is_vertex {
+                    self.add_free_vertex(id);
+                }
+                (is_edge, is_container)
+            } else {
+                self.live.deleted_scratch.push(id);
+                (false, false)
+            };
+            if old_is_container || new_is_container {
+                orphan_dirty.push(id);
+            }
+            if (old_is_edge || new_is_edge)
+                && saved_limit.is_some_and(|limit| (1..limit).contains(&slot))
+            {
+                saved_dirty.push((id, new_is_edge));
             }
         }
-        self.live
-            .valid_changes(changed, &self.interner)
-            .then_some(saved_edge_added)
+        for id in orphan_dirty {
+            self.refresh_orphan(id);
+        }
+        for (id, new_is_edge) in saved_dirty {
+            if new_is_edge {
+                self.saved_edges.insert(id);
+                saved_edge_added |= self.add_free_saved_edge(id);
+            } else {
+                self.saved_edges.remove(id);
+            }
+        }
+        let valid = self.live.valid_changes_cached();
+        #[cfg(test)]
+        debug_assert_eq!(valid, self.live.valid_changes(changed, &self.interner));
+        valid.then_some(saved_edge_added)
     }
 
     #[cfg(test)]
@@ -5398,3 +5518,76 @@ fn wire_slots_into(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod update_ids_parity_tests {
+    use super::*;
+
+    fn mk_rec(slot: usize, name: &str, tokens: Vec<Token>) -> Record {
+        cadmpeg_asm::test_support::sab::record(slot, name, tokens)
+    }
+
+    #[test]
+    fn update_ids_handles_rebinding_reuse_deletion_and_cached_validation() {
+        let mut archive = HistoricalRecordArchive::new();
+        archive.insert(1, mk_rec(1, "body", vec![Token::Ref(-1), Token::Ref(2)]));
+        archive.insert(2, mk_rec(2, "lump", vec![Token::Ref(-1), Token::Ref(3)]));
+        archive.insert(3, mk_rec(3, "shell", vec![Token::Ref(-1)]));
+        archive.insert(4, mk_rec(4, "edge", vec![Token::Ref(-1), Token::Ref(5)]));
+        archive.insert(5, mk_rec(5, "vertex", vec![Token::Ref(-1)]));
+        // Updated revisions for slot reuse/rebinding.
+        archive.insert(14, mk_rec(4, "vertex", vec![Token::Ref(-1)]));
+        archive.insert(24, mk_rec(4, "shell", vec![Token::Ref(-1)]));
+        // Dangling reference record to verify validation failure path.
+        archive.insert(34, mk_rec(4, "edge", vec![Token::Ref(-1), Token::Ref(999)]));
+
+        let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+        let mut binder = Binder::new(&archive, Some(10), &work);
+        let mut versions = FastMap::<i64, i64>::default();
+        versions.insert(1, 1);
+        versions.insert(2, 2);
+        versions.insert(3, 3);
+        versions.insert(4, 4);
+        versions.insert(5, 5);
+
+        let init_ids = binder.intern_slots([1, 2, 3, 4, 5]).unwrap();
+        let added = binder
+            .update_ids(&init_ids, &versions)
+            .expect("initial valid");
+        assert!(added);
+        assert_eq!(binder.live.len(), 5);
+        assert!(binder.saved_edges.contains(init_ids[3]));
+        assert!(binder.free_edges.contains(init_ids[3]));
+        assert!(binder.free_vertices.contains(init_ids[4]));
+        assert!(binder.orphan_containers.contains(init_ids[2]));
+
+        // Rebind slot 4: edge -> vertex (removes saved edge, adds free vertex).
+        versions.insert(4, 14);
+        binder
+            .update_ids(&[init_ids[3]], &versions)
+            .expect("edge->vertex");
+        assert!(!binder.saved_edges.contains(init_ids[3]));
+        assert!(!binder.free_edges.contains(init_ids[3]));
+        assert!(binder.free_vertices.contains(init_ids[3]));
+
+        // Rebind slot 4: vertex -> shell (adds orphan container).
+        versions.insert(4, 24);
+        binder
+            .update_ids(&[init_ids[3]], &versions)
+            .expect("vertex->shell");
+        assert!(!binder.free_vertices.contains(init_ids[3]));
+        assert!(binder.orphan_containers.contains(init_ids[3]));
+
+        // Delete slot 4 (removes orphan container cleanly).
+        versions.remove(&4);
+        binder
+            .update_ids(&[init_ids[3]], &versions)
+            .expect("delete slot 4");
+        assert_eq!(binder.live.len(), 4);
+        assert!(!binder.orphan_containers.contains(init_ids[3]));
+
+        // Re-insert slot 4 with a dangling reference; cached validation rejects it.
+        versions.insert(4, 34);
+        assert!(binder.update_ids(&[init_ids[3]], &versions).is_none());
+    }
+}

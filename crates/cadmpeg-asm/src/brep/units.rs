@@ -27,6 +27,8 @@ use std::rc::Rc;
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 
 use super::{asm_arenas, AsmBrep, ChainOrder, FastMap, FastSet, Purpose, Stats};
 use crate::ids::IdFormat;
@@ -638,6 +640,9 @@ pub struct StreamUnits {
     complex_units: BTreeSet<usize>,
     clean_stats: Stats,
     graph: Option<AsmBrep>,
+    shadow: Option<ShadowGraph>,
+    shadow_prior_seq: Option<u64>,
+    active_scope: (Option<String>, String),
     runs: [Vec<Run>; ARENAS],
     scratch_records: Vec<Held>,
     scratch_labels: Vec<usize>,
@@ -660,6 +665,9 @@ impl Default for StreamUnits {
             complex_units: BTreeSet::new(),
             clean_stats: Stats::default(),
             graph: None,
+            shadow: None,
+            shadow_prior_seq: None,
+            active_scope: (None, String::new()),
             runs: std::array::from_fn(|_| Vec::new()),
             scratch_records: Vec::new(),
             scratch_labels: Vec::new(),
@@ -1460,6 +1468,1138 @@ fn merge<T>(
     })
 }
 
+/// Optional namespace qualifier and format-local prefix applied directly when
+/// decoding stream units.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IdentityScope<'s> {
+    /// Multi-blob ASM namespace (`brep/<namespace>/brep`).
+    pub namespace: Option<&'s str>,
+    /// Format-local prefix inserted directly after `<format>:`.
+    pub prefix: &'s str,
+}
+
+impl IdentityScope<'_> {
+    /// Whether this scope can be applied directly during unit decoding without
+    /// altering malformed-id refusal semantics.
+    #[must_use]
+    pub fn is_supported(&self) -> bool {
+        let ns_ok = self
+            .namespace
+            .is_none_or(crate::ids::is_valid_brep_namespace);
+        let prefix_ok = self.prefix.is_empty()
+            || cadmpeg_ir::ids::IdentityComponent::try_new(format!("{}brep", self.prefix)).is_ok();
+        ns_ok && prefix_ok
+    }
+
+    #[inline]
+    fn matches(&self, active: &(Option<String>, String)) -> bool {
+        active.0.as_deref() == self.namespace && active.1.as_str() == self.prefix
+    }
+
+    fn to_owned_pair(self) -> (Option<String>, String) {
+        (self.namespace.map(str::to_owned), self.prefix.to_owned())
+    }
+}
+
+fn prefix_unit_graph(
+    ctx: &DecodeContext<'_>,
+    graph: &mut AsmBrep,
+    format: IdFormat,
+    prefix: &str,
+) -> Result<(), CodecError> {
+    if prefix.is_empty() {
+        return Ok(());
+    }
+    let format_prefix = format!("{format}:");
+    let owned_format_prefix = format_prefix.clone();
+    let owned_prefix = prefix.to_owned();
+    let mut map = IdentityMap::bijective_prefix(&format_prefix, prefix, move |id: &str| {
+        Ok(id.strip_prefix(&owned_format_prefix).map_or_else(
+            || id.to_owned(),
+            |local| format!("{owned_format_prefix}{owned_prefix}{local}"),
+        ))
+    })
+    .unwrap_or_else(|| {
+        let fp = format!("{format}:");
+        IdentityMap::new(move |id: &str| {
+            Ok(id
+                .strip_prefix(&fp)
+                .map_or_else(|| id.to_owned(), |local| format!("{fp}{prefix}{local}")))
+        })
+    });
+    macro_rules! rewrite_arena {
+        ($($field:ident),* $(,)?) => {
+            $(
+                if !graph.$field.is_empty() {
+                    let taken = std::mem::take(&mut graph.$field);
+                    graph.$field = taken.rewrite_identities(ctx, &mut map)?;
+                }
+            )*
+        };
+    }
+    asm_arenas!(rewrite_arena);
+    let stats = std::mem::take(&mut graph.stats);
+    graph.stats = stats.rewrite_identities(ctx, &mut map)?;
+    map.finish()
+}
+
+const LOCAL_BIT: u32 = 1 << 31;
+
+/// One arena whose unchanged kept rows may live in the caller's prior
+/// [`Topology`] instead of being duplicated inside [`StreamUnits`].
+#[derive(Debug)]
+pub struct ShadowArena<T> {
+    tags: Vec<u32>,
+    local: Vec<T>,
+    evicted_count: usize,
+}
+
+impl<T> Default for ShadowArena<T> {
+    fn default() -> Self {
+        Self {
+            tags: Vec::new(),
+            local: Vec::new(),
+            evicted_count: 0,
+        }
+    }
+}
+
+impl<T> ShadowArena<T> {
+    fn from_vec(rows: Vec<T>) -> Result<Self, CodecError> {
+        let len = rows.len();
+        let len_u32 = u32::try_from(len)
+            .map_err(|_| malformed("ASM arena holds more rows than shadow tags support"))?;
+        if len_u32 >= LOCAL_BIT {
+            return Err(malformed(
+                "ASM arena holds more rows than shadow tags support",
+            ));
+        }
+        let tags = (0..len_u32).map(|i| LOCAL_BIT | i).collect();
+        Ok(Self {
+            tags,
+            local: rows,
+            evicted_count: 0,
+        })
+    }
+
+    /// Logical number of rows in this arena.
+    #[must_use]
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.tags.len()
+    }
+
+    /// Whether this arena holds zero logical rows.
+    #[must_use]
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.tags.is_empty()
+    }
+
+    /// Number of rows currently shared with `prior` instead of stored locally.
+    #[must_use]
+    #[inline]
+    pub fn evicted_count(&self) -> usize {
+        self.evicted_count
+    }
+
+    /// Borrow logical row `row`, reading from `prior` when evicted.
+    #[must_use]
+    #[inline]
+    pub fn get<'a>(&'a self, row: usize, prior: &'a [T]) -> Option<&'a T> {
+        let tag = *self.tags.get(row)?;
+        if (tag & LOCAL_BIT) != 0 {
+            self.local.get(index_from_u32(tag & !LOCAL_BIT))
+        } else {
+            prior.get(index_from_u32(tag))
+        }
+    }
+
+    /// Materialize all evicted rows into local storage from `prior`.
+    pub fn materialize(&mut self, prior: &[T])
+    where
+        T: Clone,
+    {
+        if self.evicted_count == 0 {
+            return;
+        }
+        for tag in &mut self.tags {
+            if (*tag & LOCAL_BIT) == 0 {
+                if let Some(val) = prior.get(index_from_u32(*tag)) {
+                    if let Ok(idx) = u32::try_from(self.local.len()) {
+                        if idx < LOCAL_BIT {
+                            self.local.push(val.clone());
+                            *tag = LOCAL_BIT | idx;
+                            self.evicted_count -= 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Drain all logical rows into a dense `Vec<T>`, cloning evicted rows from `prior`.
+    #[must_use]
+    pub fn into_vec(mut self, prior: &[T]) -> Vec<T>
+    where
+        T: Clone,
+    {
+        if self.evicted_count == 0 && self.tags.len() == self.local.len() {
+            let in_order =
+                self.tags.iter().enumerate().all(|(i, &tag)| {
+                    (tag & LOCAL_BIT) != 0 && index_from_u32(tag & !LOCAL_BIT) == i
+                });
+            if in_order {
+                return self.local;
+            }
+        }
+        let mut slots: Vec<Option<T>> = self.local.drain(..).map(Some).collect();
+        let mut out = Vec::with_capacity(self.tags.len());
+        for tag in self.tags {
+            if (tag & LOCAL_BIT) != 0 {
+                let idx = index_from_u32(tag & !LOCAL_BIT);
+                if let Some(val) = slots.get_mut(idx).and_then(Option::take) {
+                    out.push(val);
+                }
+            } else if let Some(val) = prior.get(index_from_u32(tag)) {
+                out.push(val.clone());
+            }
+        }
+        out
+    }
+
+    /// Copy the logical slice into a contiguous `Vec`, cloning evicted rows from `prior`.
+    fn clone_into_vec(&self, prior: &[T]) -> Vec<T>
+    where
+        T: Clone,
+    {
+        let mut out = Vec::with_capacity(self.tags.len());
+        for &tag in &self.tags {
+            if let Some(item) = if (tag & LOCAL_BIT) != 0 {
+                self.local.get(index_from_u32(tag & !LOCAL_BIT))
+            } else {
+                prior.get(index_from_u32(tag))
+            } {
+                out.push(item.clone());
+            }
+        }
+        out
+    }
+
+    /// Evict unmutated kept rows after a full transfer into `prior`.
+    pub fn evict_from_full(
+        &mut self,
+        kept_rows: &[u32],
+        prior_slice: &[T],
+        is_mutated: impl Fn(usize, &T) -> bool,
+    ) {
+        let mut had_dropped_local = false;
+        for (kept_pos, &asm_row_u32) in kept_rows.iter().enumerate() {
+            let asm_row = index_from_u32(asm_row_u32);
+            let Some(tag_slot) = self.tags.get_mut(asm_row) else {
+                continue;
+            };
+            let Some(prior_item) = prior_slice.get(kept_pos) else {
+                continue;
+            };
+            if is_mutated(kept_pos, prior_item) {
+                continue;
+            }
+            let Ok(pos_u32) = u32::try_from(kept_pos) else {
+                continue;
+            };
+            if pos_u32 >= LOCAL_BIT {
+                continue;
+            }
+            if (*tag_slot & LOCAL_BIT) != 0 {
+                had_dropped_local = true;
+                *tag_slot = pos_u32;
+                self.evicted_count += 1;
+            } else {
+                *tag_slot = pos_u32;
+            }
+        }
+        if had_dropped_local {
+            self.compact_local();
+        }
+    }
+
+    /// Update evicted row tags after a live delta transfer into the next `prior`.
+    ///
+    /// Any previously evicted row removed from `prior` (`there`/`removed`) that
+    /// is still referenced by a clean unit in `self.tags` is moved back into
+    /// `self.local` without cloning or re-decoding.
+    pub fn update_from_live(
+        &mut self,
+        update: &LiveShadowUpdate<'_, T>,
+        row_of: impl Fn(usize) -> usize,
+        is_mutated: impl Fn(usize, &T) -> bool,
+    ) where
+        T: Clone,
+    {
+        let &LiveShadowUpdate {
+            old_identity_prefix,
+            kept_count,
+            there,
+            removed,
+            prior_slice,
+        } = update;
+        if !removed.is_empty() && self.evicted_count > 0 {
+            let mut removed_map = FastMap::default();
+            removed_map.reserve(removed.len());
+            for (&old_pos, val) in there.iter().zip(removed) {
+                if let Ok(key) = u32::try_from(old_pos) {
+                    removed_map.insert(key, val);
+                }
+            }
+            for tag in &mut self.tags {
+                if (*tag & LOCAL_BIT) == 0 {
+                    if let Some(val) = removed_map.remove(tag) {
+                        if let Ok(idx) = u32::try_from(self.local.len()) {
+                            if idx < LOCAL_BIT {
+                                self.local.push(val.clone());
+                                *tag = LOCAL_BIT | idx;
+                                self.evicted_count -= 1;
+                            }
+                        }
+                        if removed_map.is_empty() {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let mut had_dropped_local = false;
+        for new_kept_pos in old_identity_prefix..kept_count {
+            let asm_row = row_of(new_kept_pos);
+            let Some(tag_slot) = self.tags.get_mut(asm_row) else {
+                continue;
+            };
+            let Some(prior_item) = prior_slice.get(new_kept_pos) else {
+                continue;
+            };
+            if is_mutated(new_kept_pos, prior_item) {
+                continue;
+            }
+            let Ok(pos_u32) = u32::try_from(new_kept_pos) else {
+                continue;
+            };
+            if pos_u32 >= LOCAL_BIT {
+                continue;
+            }
+            if (*tag_slot & LOCAL_BIT) != 0 {
+                had_dropped_local = true;
+                *tag_slot = pos_u32;
+                self.evicted_count += 1;
+            } else {
+                *tag_slot = pos_u32;
+            }
+        }
+        if had_dropped_local {
+            self.compact_local();
+        }
+    }
+
+    /// Update evicted row tags after a full transfer into the next `prior`
+    /// without materializing unchanged evicted rows.
+    ///
+    /// Any previously evicted row that is no longer kept (or became mutated) is
+    /// cloned from `old_prior_slice` into `self.local`.
+    pub fn update_from_full(
+        &mut self,
+        update: &FullShadowUpdate<'_, T>,
+        is_mutated: impl Fn(usize, &T) -> bool,
+    ) where
+        T: Clone,
+    {
+        if self.evicted_count == 0 {
+            self.evict_from_full(update.kept_rows, update.new_prior_slice, is_mutated);
+            return;
+        }
+        let &FullShadowUpdate {
+            kept_rows,
+            old_prior_slice,
+            new_prior_slice,
+        } = update;
+        let len = self.tags.len();
+        let mut new_pos_by_row = Vec::new();
+        new_pos_by_row.resize(len, u32::MAX);
+        for (new_pos, &asm_row_u32) in kept_rows.iter().enumerate() {
+            let asm_row = index_from_u32(asm_row_u32);
+            if let Ok(pos_u32) = u32::try_from(new_pos) {
+                if pos_u32 < LOCAL_BIT {
+                    if let Some(slot) = new_pos_by_row.get_mut(asm_row) {
+                        *slot = pos_u32;
+                    }
+                }
+            }
+        }
+        let mut had_dropped_local = false;
+        for (asm_row, tag_slot) in self.tags.iter_mut().enumerate() {
+            let new_pos = new_pos_by_row[asm_row];
+            let keep_evicted = new_pos != u32::MAX
+                && new_prior_slice
+                    .get(index_from_u32(new_pos))
+                    .is_some_and(|item| !is_mutated(index_from_u32(new_pos), item));
+            if keep_evicted {
+                if (*tag_slot & LOCAL_BIT) != 0 {
+                    had_dropped_local = true;
+                    self.evicted_count += 1;
+                }
+                *tag_slot = new_pos;
+            } else if (*tag_slot & LOCAL_BIT) == 0 {
+                if let Some(val) = old_prior_slice.get(index_from_u32(*tag_slot)) {
+                    if let Ok(idx) = u32::try_from(self.local.len()) {
+                        if idx < LOCAL_BIT {
+                            self.local.push(val.clone());
+                            *tag_slot = LOCAL_BIT | idx;
+                            self.evicted_count -= 1;
+                        }
+                    }
+                }
+            }
+        }
+        if had_dropped_local {
+            self.compact_local();
+        }
+    }
+
+    fn compact_local(&mut self) {
+        if self.local.is_empty() {
+            return;
+        }
+        let old_len = self.local.len();
+        let mut keep = Vec::new();
+        keep.resize(old_len, false);
+        let mut kept_count = 0_usize;
+        for &tag in &self.tags {
+            if (tag & LOCAL_BIT) != 0 {
+                let old_idx = index_from_u32(tag & !LOCAL_BIT);
+                if let Some(flag) = keep.get_mut(old_idx) {
+                    if !*flag {
+                        *flag = true;
+                        kept_count += 1;
+                    }
+                }
+            }
+        }
+        if kept_count == old_len {
+            return;
+        }
+        if kept_count == 0 {
+            self.local.clear();
+            self.local.shrink_to_fit();
+            return;
+        }
+        let mut remap = Vec::new();
+        remap.resize(old_len, u32::MAX);
+        let mut write_idx = 0_u32;
+        for (old_idx, &is_kept) in keep.iter().enumerate() {
+            if is_kept {
+                remap[old_idx] = write_idx;
+                write_idx += 1;
+            }
+        }
+        let mut read_idx = 0_usize;
+        self.local.retain(|_| {
+            let is_kept = keep[read_idx];
+            read_idx += 1;
+            is_kept
+        });
+        if self.local.is_empty() || self.local.capacity() > self.local.len() * 2 + 64 {
+            self.local.shrink_to_fit();
+        }
+        for tag in &mut self.tags {
+            if (*tag & LOCAL_BIT) != 0 {
+                let old_idx = index_from_u32(*tag & !LOCAL_BIT);
+                *tag = LOCAL_BIT | remap[old_idx];
+            }
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn clone_arena(&self) -> Self
+    where
+        T: Clone,
+    {
+        Self {
+            tags: self.tags.clone(),
+            local: self.local.clone(),
+            evicted_count: self.evicted_count,
+        }
+    }
+}
+
+/// Shadow storage for the heavy topology/geometry arenas shared with the
+/// caller's prior [`Topology`].
+#[derive(Default, Debug)]
+pub struct ShadowGraph {
+    /// Regions.
+    pub regions: ShadowArena<cadmpeg_ir::topology::Region>,
+    /// Shells.
+    pub shells: ShadowArena<cadmpeg_ir::topology::Shell>,
+    /// Faces.
+    pub faces: ShadowArena<cadmpeg_ir::topology::Face>,
+    /// Loops.
+    pub loops: ShadowArena<cadmpeg_ir::topology::Loop>,
+    /// Coedges.
+    pub coedges: ShadowArena<cadmpeg_ir::topology::Coedge>,
+    /// Edges.
+    pub edges: ShadowArena<cadmpeg_ir::topology::Edge>,
+    /// Vertices.
+    pub vertices: ShadowArena<cadmpeg_ir::topology::Vertex>,
+    /// Points.
+    pub points: ShadowArena<cadmpeg_ir::topology::Point>,
+    /// Surfaces.
+    pub surfaces: ShadowArena<cadmpeg_ir::geometry::Surface>,
+    /// Curves.
+    pub curves: ShadowArena<cadmpeg_ir::geometry::Curve>,
+    /// Pcurves.
+    pub pcurves: ShadowArena<cadmpeg_ir::geometry::pcurve::Pcurve>,
+}
+
+impl ShadowGraph {
+    /// Whether any arena currently shares evicted rows with `prior`.
+    #[must_use]
+    pub fn has_evicted(&self) -> bool {
+        self.regions.evicted_count > 0
+            || self.shells.evicted_count > 0
+            || self.faces.evicted_count > 0
+            || self.loops.evicted_count > 0
+            || self.coedges.evicted_count > 0
+            || self.edges.evicted_count > 0
+            || self.vertices.evicted_count > 0
+            || self.points.evicted_count > 0
+            || self.surfaces.evicted_count > 0
+            || self.curves.evicted_count > 0
+            || self.pcurves.evicted_count > 0
+    }
+
+    /// Materialize all evicted rows from `prior` into local storage.
+    pub fn materialize(&mut self, prior: &Topology) {
+        self.regions.materialize(&prior.regions);
+        self.shells.materialize(&prior.shells);
+        self.faces.materialize(&prior.faces);
+        self.loops.materialize(&prior.loops);
+        self.coedges.materialize(&prior.coedges);
+        self.edges.materialize(&prior.edges);
+        self.vertices.materialize(&prior.vertices);
+        self.points.materialize(&prior.points);
+        self.surfaces.materialize(&prior.surfaces);
+        self.curves.materialize(&prior.curves);
+        self.pcurves.materialize(&prior.pcurves);
+    }
+
+    /// Fill only the 5 topology arenas needed by `sketch_region_bodies`
+    /// (`regions`, `shells`, `faces`, `loops`, `coedges`) without cloning
+    /// geometry arenas.
+    pub fn fill_region_topology(&self, prior: &Topology, dst: &mut AsmBrep) {
+        dst.regions = self.regions.clone_into_vec(&prior.regions);
+        dst.shells = self.shells.clone_into_vec(&prior.shells);
+        dst.faces = self.faces.clone_into_vec(&prior.faces);
+        dst.loops = self.loops.clone_into_vec(&prior.loops);
+        dst.coedges = self.coedges.clone_into_vec(&prior.coedges);
+    }
+
+    /// Restore all 11 heavy arenas into `graph`, cloning any evicted rows from `prior`.
+    pub fn restore_into(self, graph: &mut AsmBrep, prior: &Topology) {
+        graph.regions = self.regions.into_vec(&prior.regions);
+        graph.shells = self.shells.into_vec(&prior.shells);
+        graph.faces = self.faces.into_vec(&prior.faces);
+        graph.loops = self.loops.into_vec(&prior.loops);
+        graph.coedges = self.coedges.into_vec(&prior.coedges);
+        graph.edges = self.edges.into_vec(&prior.edges);
+        graph.vertices = self.vertices.into_vec(&prior.vertices);
+        graph.points = self.points.into_vec(&prior.points);
+        graph.surfaces = self.surfaces.into_vec(&prior.surfaces);
+        graph.curves = self.curves.into_vec(&prior.curves);
+        graph.pcurves = self.pcurves.into_vec(&prior.pcurves);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn clone_shadow(&self) -> Self {
+        Self {
+            regions: self.regions.clone_arena(),
+            shells: self.shells.clone_arena(),
+            faces: self.faces.clone_arena(),
+            loops: self.loops.clone_arena(),
+            coedges: self.coedges.clone_arena(),
+            edges: self.edges.clone_arena(),
+            vertices: self.vertices.clone_arena(),
+            points: self.points.clone_arena(),
+            surfaces: self.surfaces.clone_arena(),
+            curves: self.curves.clone_arena(),
+            pcurves: self.pcurves.clone_arena(),
+        }
+    }
+}
+
+/// Decoded graph with heavy arenas stored in [`ShadowGraph`] so unchanged kept
+/// rows are shared with the caller's prior [`Topology`] instead of duplicated.
+pub struct DirtyDecoded {
+    /// The graph with the 11 shadowed arenas left empty.
+    pub graph: AsmBrep,
+    /// Sparse local rows + prior references for the 11 shadowed arenas.
+    pub shadow: ShadowGraph,
+    /// Where each row of the logical graph comes from.
+    pub origins: Origins,
+}
+
+struct ShadowTailSpliced {
+    segments: Vec<TailSegment>,
+    new_runs: Vec<NewRun>,
+    stale_tags: Vec<u32>,
+    stale_origins: Vec<u32>,
+    stale_runs: Vec<Run>,
+}
+
+fn splice_shadow_tail<T>(
+    out_tags: &mut Vec<u32>,
+    out_runs: &mut Vec<Run>,
+    out_local: &mut Vec<T>,
+    (tail_last_tags, tail_last_runs): (Vec<u32>, Vec<Run>),
+    prefix_len: usize,
+    is_clean: impl Fn(usize) -> bool,
+    decoded: Vec<(usize, Vec<T>, Vec<Run>)>,
+) -> Result<ShadowTailSpliced, CodecError> {
+    let mut counts = [0_usize; 2];
+    let mut run_counts = [0_usize; 2];
+    for run in &tail_last_runs {
+        let part = usize::from(!is_clean(index_from_u32(run.unit)));
+        counts[part] += index_from_u32(run.len);
+        run_counts[part] += 1;
+    }
+    if counts[0] + counts[1] != tail_last_tags.len() {
+        return Err(order_error());
+    }
+    let too_long = || malformed("an ASM graph holds more rows than its origins count");
+    let tail_total_u32 = u32::try_from(tail_last_tags.len()).map_err(|_| too_long())?;
+    let prefix_u32 = u32::try_from(prefix_len).map_err(|_| too_long())?;
+
+    let mut pending_cap = 0_usize;
+    let mut decoded_total_rows = 0_usize;
+    for (_, rows, runs) in &decoded {
+        if runs
+            .iter()
+            .map(|run| index_from_u32(run.len))
+            .sum::<usize>()
+            != rows.len()
+            || runs.windows(2).any(|pair| pair[0].key >= pair[1].key)
+        {
+            return Err(order_error());
+        }
+        pending_cap += runs.len();
+        decoded_total_rows += rows.len();
+    }
+
+    if pending_cap == 0 && counts[1] == 0 {
+        out_tags.extend(tail_last_tags);
+        out_runs.extend(tail_last_runs);
+        let segments = if tail_total_u32 == 0 {
+            Vec::new()
+        } else {
+            vec![TailSegment::Copy {
+                old_start: prefix_u32,
+                len: tail_total_u32,
+            }]
+        };
+        return Ok(ShadowTailSpliced {
+            segments,
+            new_runs: Vec::new(),
+            stale_tags: Vec::new(),
+            stale_origins: Vec::new(),
+            stale_runs: Vec::new(),
+        });
+    }
+    if pending_cap == 0 && counts[0] == 0 {
+        let mut stale_origins = Vec::with_capacity(tail_last_tags.len());
+        stale_origins.extend(prefix_u32..prefix_u32 + tail_total_u32);
+        return Ok(ShadowTailSpliced {
+            segments: Vec::new(),
+            new_runs: Vec::new(),
+            stale_tags: tail_last_tags,
+            stale_origins,
+            stale_runs: tail_last_runs,
+        });
+    }
+
+    let mut pending = Vec::with_capacity(pending_cap);
+    let mut sources = Vec::with_capacity(decoded.len());
+    for (source, (unit, rows, runs)) in decoded.into_iter().enumerate() {
+        let unit_u32 = u32::try_from(unit).map_err(|_| too_long())?;
+        pending.extend(
+            runs.into_iter()
+                .map(|run| (run.key, source, unit_u32, run.len)),
+        );
+        sources.push(rows.into_iter());
+    }
+    pending.sort_unstable_by_key(|(key, ..)| *key);
+    if pending.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(order_error());
+    }
+
+    let push_new = |out_tags: &mut Vec<u32>,
+                    out_local: &mut Vec<T>,
+                    iter: &mut std::vec::IntoIter<T>,
+                    len: usize|
+     -> Result<(), CodecError> {
+        out_local.reserve(len);
+        for item in iter.take(len) {
+            let idx = u32::try_from(out_local.len())
+                .ok()
+                .filter(|&i| i < LOCAL_BIT)
+                .ok_or_else(too_long)?;
+            out_local.push(item);
+            out_tags.push(LOCAL_BIT | idx);
+        }
+        Ok(())
+    };
+
+    let mut next_start = u32::try_from(out_tags.len()).map_err(|_| too_long())?;
+
+    if counts[0] == 0 {
+        out_tags.reserve(decoded_total_rows);
+        out_runs.reserve(pending.len());
+        let mut row_origins = Vec::with_capacity(decoded_total_rows);
+        let mut new_runs = Vec::with_capacity(pending.len());
+        for (key, source, unit, len_u32) in pending {
+            let len = index_from_u32(len_u32);
+            if sources[source].len() < len {
+                return Err(order_error());
+            }
+            let row_start = out_tags.len();
+            let seg_off = row_origins.len();
+            push_new(out_tags, out_local, &mut sources[source], len)?;
+            row_origins.resize(row_origins.len() + len, NEW);
+            let run = Run {
+                key,
+                unit,
+                len: len_u32,
+                start: next_start,
+            };
+            next_start = next_start.checked_add(len_u32).ok_or_else(too_long)?;
+            out_runs.push(run);
+            new_runs.push(NewRun {
+                seg_idx: 0,
+                seg_off,
+                row_start,
+                run,
+            });
+        }
+        let segments = if row_origins.is_empty() {
+            Vec::new()
+        } else {
+            vec![TailSegment::Rows(row_origins)]
+        };
+        let mut stale_origins = Vec::with_capacity(tail_last_tags.len());
+        stale_origins.extend(prefix_u32..prefix_u32 + tail_total_u32);
+        return Ok(ShadowTailSpliced {
+            segments,
+            new_runs,
+            stale_tags: tail_last_tags,
+            stale_origins,
+            stale_runs: tail_last_runs,
+        });
+    }
+
+    out_tags.reserve(counts[0] + decoded_total_rows);
+    out_runs.reserve(run_counts[0] + pending.len());
+    let mut segments = Vec::new();
+    let mut new_runs = Vec::with_capacity(pending.len());
+    let mut stale_tags = Vec::with_capacity(counts[1]);
+    let mut stale_origins = Vec::with_capacity(counts[1]);
+    let mut stale_runs = Vec::with_capacity(run_counts[1]);
+
+    let mut clean_span: Option<(u32, u32)> = None;
+    let mut dirty_rows: Vec<u32> = Vec::new();
+    let mut last_tags_iter = tail_last_tags.into_iter();
+    let mut pending_iter = pending.into_iter().peekable();
+    let mut position = prefix_len;
+
+    let flush_clean = |clean_span: &mut Option<(u32, u32)>,
+                       last_tags_iter: &mut std::vec::IntoIter<u32>,
+                       out_tags: &mut Vec<u32>,
+                       segments: &mut Vec<TailSegment>| {
+        if let Some((old_start, len_u32)) = clean_span.take() {
+            let len = index_from_u32(len_u32);
+            out_tags.extend(last_tags_iter.by_ref().take(len));
+            segments.push(TailSegment::Copy {
+                old_start,
+                len: len_u32,
+            });
+        }
+    };
+    let flush_dirty = |dirty_rows: &mut Vec<u32>, segments: &mut Vec<TailSegment>| {
+        if !dirty_rows.is_empty() {
+            segments.push(TailSegment::Rows(std::mem::take(dirty_rows)));
+        }
+    };
+
+    for mut run in tail_last_runs {
+        let len = index_from_u32(run.len);
+        let clean = is_clean(index_from_u32(run.unit));
+        let start = u32::try_from(position).map_err(|_| too_long())?;
+        position += len;
+        let end = u32::try_from(position).map_err(|_| too_long())?;
+        if !clean {
+            flush_clean(
+                &mut clean_span,
+                &mut last_tags_iter,
+                out_tags,
+                &mut segments,
+            );
+            stale_tags.extend(last_tags_iter.by_ref().take(len));
+            stale_origins.extend(start..end);
+            stale_runs.push(run);
+            continue;
+        }
+        if pending_iter.peek().is_some_and(|next| next.0 < run.key) {
+            flush_clean(
+                &mut clean_span,
+                &mut last_tags_iter,
+                out_tags,
+                &mut segments,
+            );
+            let seg_idx = segments.len();
+            while let Some((key, source, unit, len_u32)) =
+                pending_iter.next_if(|next| next.0 < run.key)
+            {
+                let p_len = index_from_u32(len_u32);
+                if sources[source].len() < p_len {
+                    return Err(order_error());
+                }
+                let row_start = out_tags.len();
+                let seg_off = dirty_rows.len();
+                push_new(out_tags, out_local, &mut sources[source], p_len)?;
+                dirty_rows.resize(dirty_rows.len() + p_len, NEW);
+                let new_run = Run {
+                    key,
+                    unit,
+                    len: len_u32,
+                    start: next_start,
+                };
+                next_start = next_start.checked_add(len_u32).ok_or_else(too_long)?;
+                out_runs.push(new_run);
+                new_runs.push(NewRun {
+                    seg_idx,
+                    seg_off,
+                    row_start,
+                    run: new_run,
+                });
+            }
+            flush_dirty(&mut dirty_rows, &mut segments);
+        }
+        if pending_iter.peek().is_some_and(|next| next.0 == run.key) {
+            return Err(order_error());
+        }
+        flush_dirty(&mut dirty_rows, &mut segments);
+        match &mut clean_span {
+            Some((span_start, span_len)) if *span_start + *span_len == start => {
+                *span_len = span_len.checked_add(run.len).ok_or_else(too_long)?;
+            }
+            Some(_) => {
+                flush_clean(
+                    &mut clean_span,
+                    &mut last_tags_iter,
+                    out_tags,
+                    &mut segments,
+                );
+                clean_span = Some((start, run.len));
+            }
+            None => {
+                clean_span = Some((start, run.len));
+            }
+        }
+        run.start = next_start;
+        next_start = next_start.checked_add(run.len).ok_or_else(too_long)?;
+        out_runs.push(run);
+    }
+    flush_clean(
+        &mut clean_span,
+        &mut last_tags_iter,
+        out_tags,
+        &mut segments,
+    );
+    if pending_iter.peek().is_some() {
+        let seg_idx = segments.len();
+        for (key, source, unit, len_u32) in pending_iter {
+            let p_len = index_from_u32(len_u32);
+            if sources[source].len() < p_len {
+                return Err(order_error());
+            }
+            let row_start = out_tags.len();
+            let seg_off = dirty_rows.len();
+            push_new(out_tags, out_local, &mut sources[source], p_len)?;
+            dirty_rows.resize(dirty_rows.len() + p_len, NEW);
+            let new_run = Run {
+                key,
+                unit,
+                len: len_u32,
+                start: next_start,
+            };
+            next_start = next_start.checked_add(len_u32).ok_or_else(too_long)?;
+            out_runs.push(new_run);
+            new_runs.push(NewRun {
+                seg_idx,
+                seg_off,
+                row_start,
+                run: new_run,
+            });
+        }
+    }
+    flush_dirty(&mut dirty_rows, &mut segments);
+
+    Ok(ShadowTailSpliced {
+        segments,
+        new_runs,
+        stale_tags,
+        stale_origins,
+        stale_runs,
+    })
+}
+
+/// Inputs to [`ShadowArena::update_from_full`].
+pub struct FullShadowUpdate<'a, T> {
+    /// ASM row index for each kept position in the new state.
+    pub kept_rows: &'a [u32],
+    /// Previous kept slice that existing evicted tags reference.
+    pub old_prior_slice: &'a [T],
+    /// New kept slice held in the committed `prior`.
+    pub new_prior_slice: &'a [T],
+}
+
+/// Inputs to [`ShadowArena::update_from_live`].
+pub struct LiveShadowUpdate<'a, T> {
+    /// Leading kept positions unchanged since the previous state.
+    pub old_identity_prefix: usize,
+    /// Total kept positions in the new state.
+    pub kept_count: usize,
+    /// Old kept positions removed from `prior`.
+    pub there: &'a [usize],
+    /// Values removed from `prior` matching `there`.
+    pub removed: &'a [T],
+    /// New kept slice held in `prior`.
+    pub prior_slice: &'a [T],
+}
+
+struct ShadowStale<'a> {
+    tags: &'a [u32],
+    origins: &'a [u32],
+    runs: &'a [Run],
+}
+
+fn reclaim_shadow_segments<T>(
+    (local, prior): (&[T], &[T]),
+    tags: &[u32],
+    segments: &mut [TailSegment],
+    new_runs: &[NewRun],
+    stale: &ShadowStale<'_>,
+    stale_reclaimed: &mut [bool],
+    mut same: impl FnMut(&T, &T) -> bool,
+) {
+    let &ShadowStale {
+        tags: stale_tags,
+        origins: stale_origins,
+        runs: stale_runs,
+    } = stale;
+    if stale_runs.is_empty() || new_runs.is_empty() {
+        return;
+    }
+    let mut stale_run_iter = stale_runs.iter().peekable();
+    let mut stale_start = 0_usize;
+    for new in new_runs {
+        while let Some(skipped) = stale_run_iter.next_if(|old| old.key < new.run.key) {
+            stale_start += index_from_u32(skipped.len);
+        }
+        let Some(old) = stale_run_iter.next_if(|old| old.key == new.run.key) else {
+            continue;
+        };
+        let old_len = index_from_u32(old.len);
+        let old_range = stale_start..stale_start + old_len;
+        stale_start = old_range.end;
+        if old.len != new.run.len {
+            continue;
+        }
+        let run_len = index_from_u32(new.run.len);
+        let Some(TailSegment::Rows(seg_origins)) = segments.get_mut(new.seg_idx) else {
+            continue;
+        };
+        let (Some(cur_tags), Some(origins), Some(old_tags), Some(old_origs), Some(rec_flags)) = (
+            tags.get(new.row_start..new.row_start + run_len),
+            seg_origins.get_mut(new.seg_off..new.seg_off + run_len),
+            stale_tags.get(old_range.clone()),
+            stale_origins.get(old_range.clone()),
+            stale_reclaimed.get_mut(old_range),
+        ) else {
+            continue;
+        };
+        for ((((cur_tag, origin), old_tag), old_origin), flag) in cur_tags
+            .iter()
+            .zip(origins)
+            .zip(old_tags)
+            .zip(old_origs)
+            .zip(rec_flags)
+        {
+            if *origin != NEW {
+                continue;
+            }
+            let Some(row) = ((*cur_tag & LOCAL_BIT) != 0)
+                .then(|| local.get(index_from_u32(*cur_tag & !LOCAL_BIT)))
+                .flatten()
+            else {
+                continue;
+            };
+            let old_row = if (*old_tag & LOCAL_BIT) != 0 {
+                local.get(index_from_u32(*old_tag & !LOCAL_BIT))
+            } else {
+                prior.get(index_from_u32(*old_tag))
+            };
+            if let Some(old_row) = old_row {
+                if same(row, old_row) {
+                    *origin = *old_origin;
+                    *flag = true;
+                }
+            }
+        }
+    }
+}
+
+fn try_shrink_clean_shadow_tail(
+    out_tags: &mut Vec<u32>,
+    out_runs: &mut Vec<Run>,
+    prefix_len: usize,
+    first_dirty_run: usize,
+    is_clean: impl Fn(usize) -> bool,
+) -> Result<Option<(ShrunkTail, usize, bool)>, CodecError> {
+    let tail_total = out_tags.len() - prefix_len;
+    let too_long = || malformed("an ASM graph holds more rows than its origins count");
+    let mut pos = prefix_len;
+    let mut clean_total = 0_usize;
+    let mut broken_total = 0_usize;
+    let mut clean_span: Option<(u32, u32)> = None;
+    let mut segments = Vec::new();
+    let mut broken_ranges: Vec<(usize, usize)> = Vec::new();
+
+    for run in &out_runs[first_dirty_run..] {
+        let len = index_from_u32(run.len);
+        let clean = is_clean(index_from_u32(run.unit));
+        let start = pos;
+        pos += len;
+        if clean {
+            clean_total += len;
+            let start_u32 = u32::try_from(start).map_err(|_| too_long())?;
+            match &mut clean_span {
+                Some((s, l)) if *s + *l == start_u32 => {
+                    *l = l.checked_add(run.len).ok_or_else(too_long)?;
+                }
+                _ => {
+                    if let Some((old_start, len_u32)) = clean_span.take() {
+                        segments.push(TailSegment::Copy {
+                            old_start,
+                            len: len_u32,
+                        });
+                    }
+                    clean_span = Some((start_u32, run.len));
+                }
+            }
+        } else {
+            broken_total += len;
+            if let Some((old_start, len_u32)) = clean_span.take() {
+                segments.push(TailSegment::Copy {
+                    old_start,
+                    len: len_u32,
+                });
+            }
+            if let Some(last) = broken_ranges.last_mut().filter(|last| last.1 == start) {
+                last.1 = pos;
+            } else {
+                broken_ranges.push((start, pos));
+                if broken_ranges.len() > 8 && clean_total > 0 {
+                    return Ok(None);
+                }
+            }
+        }
+    }
+    if clean_total + broken_total != tail_total {
+        return Err(order_error());
+    }
+    if let Some((old_start, len_u32)) = clean_span {
+        segments.push(TailSegment::Copy {
+            old_start,
+            len: len_u32,
+        });
+    }
+    if broken_total == 0 {
+        return Ok(Some((
+            ShrunkTail {
+                segments,
+                removed: Vec::new(),
+            },
+            0,
+            false,
+        )));
+    }
+    if clean_total == 0 {
+        let start_u32 = u32::try_from(prefix_len).map_err(|_| too_long())?;
+        let end_u32 = u32::try_from(out_tags.len()).map_err(|_| too_long())?;
+        let mut evicted_removed = 0_usize;
+        let mut dropped_local = false;
+        for &tag in &out_tags[prefix_len..] {
+            if (tag & LOCAL_BIT) != 0 {
+                dropped_local = true;
+            } else {
+                evicted_removed += 1;
+            }
+        }
+        out_tags.truncate(prefix_len);
+        out_runs.truncate(first_dirty_run);
+        return Ok(Some((
+            ShrunkTail {
+                segments: Vec::new(),
+                removed: (start_u32..end_u32).collect(),
+            },
+            evicted_removed,
+            dropped_local,
+        )));
+    }
+
+    let mut removed = Vec::with_capacity(broken_total);
+    let mut evicted_removed = 0_usize;
+    let mut dropped_local = false;
+    let mut shifted = 0_usize;
+    for (s, e) in broken_ranges {
+        let s_u32 = u32::try_from(s).map_err(|_| too_long())?;
+        let e_u32 = u32::try_from(e).map_err(|_| too_long())?;
+        removed.extend(s_u32..e_u32);
+        for tag in out_tags.drain(s - shifted..e - shifted) {
+            if (tag & LOCAL_BIT) != 0 {
+                dropped_local = true;
+            } else {
+                evicted_removed += 1;
+            }
+        }
+        shifted += e - s;
+    }
+
+    let mut write_run = first_dirty_run;
+    let mut next_start = u32::try_from(prefix_len).map_err(|_| too_long())?;
+    for read_run in first_dirty_run..out_runs.len() {
+        let mut run = out_runs[read_run];
+        if is_clean(index_from_u32(run.unit)) {
+            run.start = next_start;
+            next_start = next_start.checked_add(run.len).ok_or_else(too_long)?;
+            out_runs[write_run] = run;
+            write_run += 1;
+        }
+    }
+    out_runs.truncate(write_run);
+    Ok(Some((
+        ShrunkTail { segments, removed },
+        evicted_removed,
+        dropped_local,
+    )))
+}
+
 /// The stream whose record tables a [`StreamUnits`] decodes.
 #[derive(Clone, Copy)]
 pub struct Source<'s, 't> {
@@ -1482,10 +2622,27 @@ impl StreamUnits {
         Self::default()
     }
 
+    /// Whether the retained graph currently shares evicted rows with a prior
+    /// [`Topology`].
+    #[must_use]
+    pub fn has_evicted(&self) -> bool {
+        self.shadow.as_ref().is_some_and(ShadowGraph::has_evicted)
+    }
+
     /// Takes back the graph that the last decode gave, unchanged, so that
     /// the next table may take its rows.
     pub fn keep(&mut self, graph: AsmBrep) {
         self.graph = Some(graph);
+        self.shadow = None;
+        self.shadow_prior_seq = None;
+    }
+
+    /// Takes back the graph and its [`ShadowGraph`] so unchanged kept rows
+    /// remain shared with the caller's prior [`Topology`] at `prior_seq`.
+    pub fn keep_shadow(&mut self, graph: AsmBrep, shadow: ShadowGraph, prior_seq: u64) {
+        self.graph = Some(graph);
+        self.shadow_prior_seq = shadow.has_evicted().then_some(prior_seq);
+        self.shadow = Some(shadow);
     }
 
     /// The graph of `records`, a record table of `source` in slot order, as
@@ -1541,12 +2698,117 @@ impl StreamUnits {
         source: Source<'_, '_>,
         max_workers: usize,
     ) -> Result<Decoded, CodecError> {
+        self.decode_delta_scoped_with_workers(
+            ctx,
+            records,
+            delta,
+            source,
+            IdentityScope::default(),
+            max_workers,
+        )
+    }
+
+    /// Like [`Self::decode_delta_with_workers`], minting qualified and
+    /// prefixed identities directly when each unit is decoded.
+    ///
+    /// # Errors
+    ///
+    /// The error of the decode of a unit, a refusal, or a graph whose rows
+    /// do not keep the order of their decode.
+    pub fn decode_delta_scoped_with_workers(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        records: &[impl AsRef<Record> + Sync],
+        delta: TableDelta<'_>,
+        source: Source<'_, '_>,
+        scope: IdentityScope<'_>,
+        max_workers: usize,
+    ) -> Result<Decoded, CodecError> {
+        let scope_changed = !scope.matches(&self.active_scope);
+        if scope_changed || self.has_evicted() {
+            *self = Self::default();
+            self.active_scope = scope.to_owned_pair();
+        }
         let last = self.graph.take();
         let decoded = match last {
-            Some(last) => self.decode_from(ctx, records, delta, Some(last), source, max_workers),
+            Some(last) => self.decode_from(
+                ctx,
+                (records, delta),
+                Some(last),
+                source,
+                scope,
+                max_workers,
+            ),
             None => {
                 *self = Self::default();
-                self.decode_from(ctx, records, TableDelta::Full, None, source, max_workers)
+                self.active_scope = scope.to_owned_pair();
+                self.decode_from(
+                    ctx,
+                    (records, TableDelta::Full),
+                    None,
+                    source,
+                    scope,
+                    max_workers,
+                )
+            }
+        };
+        if decoded.is_err() || ctx.resource_refusal().is_some() {
+            *self = Self::default();
+        }
+        decoded
+    }
+
+    /// Like [`Self::decode_delta_scoped_with_workers`], keeping the 11 heavy
+    /// topology/geometry arenas in a [`ShadowGraph`] so unchanged kept rows are
+    /// shared with `prior` instead of duplicated inside [`StreamUnits`].
+    ///
+    /// # Errors
+    ///
+    /// The error of the decode of a unit, a refusal, or a graph whose rows
+    /// do not keep the order of their decode.
+    pub fn decode_delta_shadow_with_workers(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        records: &[impl AsRef<Record> + Sync],
+        delta: TableDelta<'_>,
+        source: Source<'_, '_>,
+        (scope, prior): (IdentityScope<'_>, Option<(u64, &Topology)>),
+        max_workers: usize,
+    ) -> Result<DirtyDecoded, CodecError> {
+        let scope_changed = !scope.matches(&self.active_scope);
+        let prior_mismatch = self.has_evicted()
+            && match (self.shadow_prior_seq, prior) {
+                (Some(expected), Some((actual, _))) => expected != actual,
+                _ => true,
+            };
+        if scope_changed || prior_mismatch {
+            *self = Self::default();
+            self.active_scope = scope.to_owned_pair();
+        }
+        let prior_topo = prior.map(|(_, topo)| topo);
+        let last = self.graph.take();
+        let last_shadow = self.shadow.take();
+        self.shadow_prior_seq = None;
+        let decoded = match last {
+            Some(last) => self.decode_shadow_from(
+                ctx,
+                (records, delta),
+                Some((last, last_shadow)),
+                source,
+                (scope, prior_topo),
+                max_workers,
+            ),
+            None => {
+                *self = Self::default();
+                self.active_scope = scope.to_owned_pair();
+                self.decode_shadow_from(
+                    ctx,
+                    (records, TableDelta::Full),
+                    None,
+                    source,
+                    (scope, prior_topo),
+                    max_workers,
+                )
             }
         };
         if decoded.is_err() || ctx.resource_refusal().is_some() {
@@ -1707,14 +2969,79 @@ impl StreamUnits {
     fn decode_from(
         &mut self,
         ctx: &DecodeContext<'_>,
-        records: &[impl AsRef<Record> + Sync],
-        delta: TableDelta<'_>,
+        (records, delta): (&[impl AsRef<Record> + Sync], TableDelta<'_>),
         last: Option<AsmBrep>,
         source: Source<'_, '_>,
+        scope: IdentityScope<'_>,
         max_workers: usize,
     ) -> Result<Decoded, CodecError> {
+        let dirty = self.decode_shadow_inner(
+            ctx,
+            (records, delta),
+            last.map(|g| (g, None)),
+            source,
+            (scope, None, false),
+            max_workers,
+        )?;
+        Ok(Decoded {
+            graph: dirty.graph,
+            origins: dirty.origins,
+        })
+    }
+
+    fn decode_shadow_from(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        (records, delta): (&[impl AsRef<Record> + Sync], TableDelta<'_>),
+        last: Option<(AsmBrep, Option<ShadowGraph>)>,
+        source: Source<'_, '_>,
+        (scope, prior): (IdentityScope<'_>, Option<&Topology>),
+        max_workers: usize,
+    ) -> Result<DirtyDecoded, CodecError> {
+        self.decode_shadow_inner(
+            ctx,
+            (records, delta),
+            last,
+            source,
+            (scope, prior, true),
+            max_workers,
+        )
+    }
+
+    fn decode_shadow_inner(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        (records, delta): (&[impl AsRef<Record> + Sync], TableDelta<'_>),
+        last: Option<(AsmBrep, Option<ShadowGraph>)>,
+        source: Source<'_, '_>,
+        (scope, prior, shadow_mode): (IdentityScope<'_>, Option<&Topology>, bool),
+        max_workers: usize,
+    ) -> Result<DirtyDecoded, CodecError> {
         let had_last = last.is_some();
-        let mut last = last.unwrap_or_default();
+        let (mut last, last_shadow) = match last {
+            Some((g, s)) => (g, s),
+            None => (AsmBrep::default(), None),
+        };
+        let mut last_shadow = if shadow_mode {
+            match last_shadow {
+                Some(s) => s,
+                None => ShadowGraph {
+                    regions: ShadowArena::from_vec(std::mem::take(&mut last.regions))?,
+                    shells: ShadowArena::from_vec(std::mem::take(&mut last.shells))?,
+                    faces: ShadowArena::from_vec(std::mem::take(&mut last.faces))?,
+                    loops: ShadowArena::from_vec(std::mem::take(&mut last.loops))?,
+                    coedges: ShadowArena::from_vec(std::mem::take(&mut last.coedges))?,
+                    edges: ShadowArena::from_vec(std::mem::take(&mut last.edges))?,
+                    vertices: ShadowArena::from_vec(std::mem::take(&mut last.vertices))?,
+                    points: ShadowArena::from_vec(std::mem::take(&mut last.points))?,
+                    surfaces: ShadowArena::from_vec(std::mem::take(&mut last.surfaces))?,
+                    curves: ShadowArena::from_vec(std::mem::take(&mut last.curves))?,
+                    pcurves: ShadowArena::from_vec(std::mem::take(&mut last.pcurves))?,
+                },
+            }
+        } else {
+            ShadowGraph::default()
+        };
         self.next_epoch();
 
         let mut broken_units = Vec::new();
@@ -2017,15 +3344,21 @@ impl StreamUnits {
                 .map(|&at| records[at].as_ref())
                 .collect::<Vec<_>>();
             local.record_trace(|| {
-                super::decode_graph(
-                    local,
-                    &rows,
-                    (source.header, table),
-                    source.stream,
-                    source.format,
-                    Purpose::Unit(source.bytes),
-                    Some(carriers),
-                )
+                let mut unit_graph = crate::ids::with_brep_namespace(scope.namespace, || {
+                    super::decode_graph(
+                        local,
+                        &rows,
+                        (source.header, table),
+                        (source.stream, scope.namespace),
+                        source.format,
+                        Purpose::Unit(source.bytes),
+                        Some(carriers),
+                    )
+                })?;
+                if !scope.prefix.is_empty() {
+                    prefix_unit_graph(local, &mut unit_graph, source.format, scope.prefix)?;
+                }
+                Ok::<_, CodecError>(unit_graph)
             })
         };
         let available = cadmpeg_core::parallelism::available_helpers();
@@ -2133,14 +3466,17 @@ impl StreamUnits {
         }
 
         let mut graph = AsmBrep::default();
+        let mut out_shadow = ShadowGraph::default();
         let mut origins = Origins::default();
         let mut runs: [Vec<Run>; ARENAS] = std::array::from_fn(|_| Vec::new());
         let mut stale = AsmBrep::default();
         let mut stale_origins: [Vec<u32>; ARENAS] = std::array::from_fn(|_| Vec::new());
         let mut stale_runs: [Vec<Run>; ARENAS] = std::array::from_fn(|_| Vec::new());
+        let mut stale_shadow_tags: [Vec<u32>; ARENAS] = std::array::from_fn(|_| Vec::new());
         let mut tail_segments_arr: [Vec<TailSegment>; ARENAS] = std::array::from_fn(|_| Vec::new());
         let mut new_runs_arr: [Vec<NewRun>; ARENAS] = std::array::from_fn(|_| Vec::new());
         let mut direct_removed_arr: [Option<Vec<u32>>; ARENAS] = std::array::from_fn(|_| None);
+        let mut shadow_dropped_local = [false; ARENAS];
         let mut prefix_lens = [0_usize; ARENAS];
 
         let too_long = || malformed("an ASM graph holds more rows than its origins count");
@@ -2153,8 +3489,102 @@ impl StreamUnits {
         };
 
         let mut arena = 0_usize;
-        macro_rules! merge_arenas {
-            ($($name:ident),*) => {$(
+        macro_rules! merge_shadow_arena {
+            ($name:ident) => {
+                let bit = 1_u64 << arena;
+                if (dirty_arenas_mask & bit) == 0 {
+                    out_shadow.$name = std::mem::take(&mut last_shadow.$name);
+                    runs[arena] = std::mem::take(&mut self.runs[arena]);
+                    let len_u32 = u32::try_from(out_shadow.$name.len()).map_err(|_| too_long())?;
+                    origins.$name = ArenaOrigins::Identity(len_u32);
+                } else {
+                    let mut out_s = std::mem::take(&mut last_shadow.$name);
+                    let mut out_runs = std::mem::take(&mut self.runs[arena]);
+                    let old_len = out_s.tags.len();
+                    let first_dirty_run =
+                        out_runs.partition_point(|r| r.key < first_dirty_key[arena]);
+                    let prefix_len = match out_runs.get(first_dirty_run) {
+                        Some(run) => index_from_u32(run.start),
+                        None => old_len,
+                    };
+                    prefix_lens[arena] = prefix_len;
+
+                    let parts = decoded
+                        .iter_mut()
+                        .filter_map(|(label, unit, order)| {
+                            let unit_rows = std::mem::take(&mut unit.$name);
+                            let mut unit_runs = std::mem::take(&mut order[arena]);
+                            if unit_rows.is_empty() && unit_runs.is_empty() {
+                                return None;
+                            }
+                            let label_u32 = u32::try_from(*label).ok()?;
+                            for run in &mut unit_runs {
+                                run.unit = label_u32;
+                            }
+                            Some((*label, unit_rows, unit_runs))
+                        })
+                        .collect::<Vec<_>>();
+
+                    let handled_shrink = if had_last && parts.is_empty() {
+                        try_shrink_clean_shadow_tail(
+                            &mut out_s.tags,
+                            &mut out_runs,
+                            prefix_len,
+                            first_dirty_run,
+                            is_clean,
+                        )?
+                    } else {
+                        None
+                    };
+                    if let Some((shrunk, evicted_removed, dropped_local)) = handled_shrink {
+                        out_s.evicted_count = out_s
+                            .evicted_count
+                            .checked_sub(evicted_removed)
+                            .ok_or_else(too_long)?;
+                        if dropped_local {
+                            out_s.compact_local();
+                        }
+                        out_shadow.$name = out_s;
+                        runs[arena] = out_runs;
+                        tail_segments_arr[arena] = shrunk.segments;
+                        direct_removed_arr[arena] = Some(shrunk.removed);
+                    } else {
+                        let tail_last_tags = out_s.tags.split_off(prefix_len);
+                        let tail_last_runs = out_runs.split_off(first_dirty_run);
+                        let spliced = splice_shadow_tail(
+                            &mut out_s.tags,
+                            &mut out_runs,
+                            &mut out_s.local,
+                            (tail_last_tags, tail_last_runs),
+                            prefix_len,
+                            is_clean,
+                            parts,
+                        )?;
+                        let mut evicted_removed = 0_usize;
+                        for &tag in &spliced.stale_tags {
+                            if (tag & LOCAL_BIT) != 0 {
+                                shadow_dropped_local[arena] = true;
+                            } else {
+                                evicted_removed += 1;
+                            }
+                        }
+                        out_s.evicted_count = out_s
+                            .evicted_count
+                            .checked_sub(evicted_removed)
+                            .ok_or_else(too_long)?;
+                        out_shadow.$name = out_s;
+                        runs[arena] = out_runs;
+                        tail_segments_arr[arena] = spliced.segments;
+                        new_runs_arr[arena] = spliced.new_runs;
+                        stale_shadow_tags[arena] = spliced.stale_tags;
+                        stale_origins[arena] = spliced.stale_origins;
+                        stale_runs[arena] = spliced.stale_runs;
+                    }
+                }
+            };
+        }
+        macro_rules! merge_plain_arena {
+            ($name:ident) => {
                 let bit = 1_u64 << arena;
                 if (dirty_arenas_mask & bit) == 0 {
                     graph.$name = std::mem::take(&mut last.$name);
@@ -2165,7 +3595,8 @@ impl StreamUnits {
                     let mut out_rows = std::mem::take(&mut last.$name);
                     let mut out_runs = std::mem::take(&mut self.runs[arena]);
                     let old_len = out_rows.len();
-                    let first_dirty_run = out_runs.partition_point(|r| r.key < first_dirty_key[arena]);
+                    let first_dirty_run =
+                        out_runs.partition_point(|r| r.key < first_dirty_key[arena]);
                     let prefix_len = match out_runs.get(first_dirty_run) {
                         Some(run) => index_from_u32(run.start),
                         None => old_len,
@@ -2225,6 +3656,93 @@ impl StreamUnits {
                         stale_runs[arena] = spliced.stale.runs;
                     }
                 }
+            };
+        }
+        macro_rules! dispatch_merge {
+            (regions) => {
+                if shadow_mode {
+                    merge_shadow_arena!(regions);
+                } else {
+                    merge_plain_arena!(regions);
+                }
+            };
+            (shells) => {
+                if shadow_mode {
+                    merge_shadow_arena!(shells);
+                } else {
+                    merge_plain_arena!(shells);
+                }
+            };
+            (faces) => {
+                if shadow_mode {
+                    merge_shadow_arena!(faces);
+                } else {
+                    merge_plain_arena!(faces);
+                }
+            };
+            (loops) => {
+                if shadow_mode {
+                    merge_shadow_arena!(loops);
+                } else {
+                    merge_plain_arena!(loops);
+                }
+            };
+            (coedges) => {
+                if shadow_mode {
+                    merge_shadow_arena!(coedges);
+                } else {
+                    merge_plain_arena!(coedges);
+                }
+            };
+            (edges) => {
+                if shadow_mode {
+                    merge_shadow_arena!(edges);
+                } else {
+                    merge_plain_arena!(edges);
+                }
+            };
+            (vertices) => {
+                if shadow_mode {
+                    merge_shadow_arena!(vertices);
+                } else {
+                    merge_plain_arena!(vertices);
+                }
+            };
+            (points) => {
+                if shadow_mode {
+                    merge_shadow_arena!(points);
+                } else {
+                    merge_plain_arena!(points);
+                }
+            };
+            (surfaces) => {
+                if shadow_mode {
+                    merge_shadow_arena!(surfaces);
+                } else {
+                    merge_plain_arena!(surfaces);
+                }
+            };
+            (curves) => {
+                if shadow_mode {
+                    merge_shadow_arena!(curves);
+                } else {
+                    merge_plain_arena!(curves);
+                }
+            };
+            (pcurves) => {
+                if shadow_mode {
+                    merge_shadow_arena!(pcurves);
+                } else {
+                    merge_plain_arena!(pcurves);
+                }
+            };
+            ($name:ident) => {
+                merge_plain_arena!($name);
+            };
+        }
+        macro_rules! merge_arenas {
+            ($($name:ident),*) => {$(
+                dispatch_merge!($name);
                 arena += 1;
             )*};
         }
@@ -2263,9 +3781,103 @@ impl StreamUnits {
             }
         }
         let parallel_reclaim = workers > 1 && reclaim_arenas > 1 && total_reclaim_rows >= 4096;
+        let empty_regions: &[cadmpeg_ir::topology::Region] = &[];
+        let empty_shells: &[cadmpeg_ir::topology::Shell] = &[];
+        let empty_faces: &[cadmpeg_ir::topology::Face] = &[];
+        let empty_loops: &[cadmpeg_ir::topology::Loop] = &[];
+        let empty_coedges: &[cadmpeg_ir::topology::Coedge] = &[];
+        let empty_edges: &[cadmpeg_ir::topology::Edge] = &[];
+        let empty_vertices: &[cadmpeg_ir::topology::Vertex] = &[];
+        let empty_points: &[cadmpeg_ir::topology::Point] = &[];
+        let empty_surfaces: &[cadmpeg_ir::geometry::Surface] = &[];
+        let empty_curves: &[cadmpeg_ir::geometry::Curve] = &[];
+        let empty_pcurves: &[cadmpeg_ir::geometry::pcurve::Pcurve] = &[];
+        macro_rules! prior_slice {
+            (regions) => {
+                prior.map_or(empty_regions, |p| &p.regions)
+            };
+            (shells) => {
+                prior.map_or(empty_shells, |p| &p.shells)
+            };
+            (faces) => {
+                prior.map_or(empty_faces, |p| &p.faces)
+            };
+            (loops) => {
+                prior.map_or(empty_loops, |p| &p.loops)
+            };
+            (coedges) => {
+                prior.map_or(empty_coedges, |p| &p.coedges)
+            };
+            (edges) => {
+                prior.map_or(empty_edges, |p| &p.edges)
+            };
+            (vertices) => {
+                prior.map_or(empty_vertices, |p| &p.vertices)
+            };
+            (points) => {
+                prior.map_or(empty_points, |p| &p.points)
+            };
+            (surfaces) => {
+                prior.map_or(empty_surfaces, |p| &p.surfaces)
+            };
+            (curves) => {
+                prior.map_or(empty_curves, |p| &p.curves)
+            };
+            (pcurves) => {
+                prior.map_or(empty_pcurves, |p| &p.pcurves)
+            };
+        }
         arena = 0;
         let reclaim_err: Result<(), CodecError> = std::thread::scope(|scope| {
             let mut handles = Vec::new();
+            macro_rules! reclaim_shadow_same {
+                (regions, $local:expr, $prior:expr, $tags:expr, $seg:expr, $new_r:expr, $stale_tags:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_shadow_segments(
+                        ($local, $prior),
+                        $tags,
+                        $seg,
+                        $new_r,
+                        &ShadowStale {
+                            tags: $stale_tags,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (shells, $local:expr, $prior:expr, $tags:expr, $seg:expr, $new_r:expr, $stale_tags:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_shadow_segments(
+                        ($local, $prior),
+                        $tags,
+                        $seg,
+                        $new_r,
+                        &ShadowStale {
+                            tags: $stale_tags,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                ($name:ident, $local:expr, $prior:expr, $tags:expr, $seg:expr, $new_r:expr, $stale_tags:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    let mut scratch = Vec::new();
+                    reclaim_shadow_segments(
+                        ($local, $prior),
+                        $tags,
+                        $seg,
+                        $new_r,
+                        &ShadowStale {
+                            tags: $stale_tags,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old && floats::same_bits(row, old, &mut scratch),
+                    );
+                };
+            }
             macro_rules! reclaim_same {
                 (annotation_records, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
                     // discarded-value: annotation records have no stale reclamation path.
@@ -2509,8 +4121,112 @@ impl StreamUnits {
                     );
                 };
             }
-            macro_rules! reclaim_and_finalize {
-                ($($name:ident),*) => {$(
+            macro_rules! reclaim_one_shadow {
+                ($name:ident) => {
+                    let arena_idx = arena;
+                    arena += 1;
+                    if (dirty_arenas_mask & (1_u64 << arena_idx)) != 0 {
+                        let direct_removed = direct_removed_arr[arena_idx].take();
+                        let mut tail_segs = std::mem::take(&mut tail_segments_arr[arena_idx]);
+                        let stale_tags = std::mem::take(&mut stale_shadow_tags[arena_idx]);
+                        let stale_r = std::mem::take(&mut stale_runs[arena_idx]);
+                        let new_r = std::mem::take(&mut new_runs_arr[arena_idx]);
+                        let stale_orig = std::mem::take(&mut stale_origins[arena_idx]);
+                        let prefix_len = prefix_lens[arena_idx];
+                        let dropped_local = shadow_dropped_local[arena_idx];
+                        let shadow_ref = &mut out_shadow.$name;
+                        let prior_ref = prior_slice!($name);
+                        let out_origin = &mut origins.$name;
+                        let has_reclaim_work =
+                            direct_removed.is_none() && !stale_r.is_empty() && !new_r.is_empty();
+                        let run = move || -> Result<(), CodecError> {
+                            if let Some(removed_tail) = direct_removed {
+                                if removed_tail.is_empty()
+                                    && tail_segs
+                                        .iter()
+                                        .all(|seg| matches!(seg, TailSegment::Copy { .. }))
+                                {
+                                    let len_u32 = u32::try_from(shadow_ref.tags.len())
+                                        .map_err(|_| too_long())?;
+                                    *out_origin = ArenaOrigins::Identity(len_u32);
+                                } else {
+                                    let prefix_u32 =
+                                        u32::try_from(prefix_len).map_err(|_| too_long())?;
+                                    *out_origin = ArenaOrigins::PrefixIdentity {
+                                        prefix_len: prefix_u32,
+                                        segments: tail_segs,
+                                        removed_tail,
+                                    };
+                                }
+                            } else {
+                                let mut stale_reclaimed = Vec::new();
+                                stale_reclaimed.resize(stale_orig.len(), false);
+                                if !stale_r.is_empty() && !new_r.is_empty() {
+                                    reclaim_shadow_same!(
+                                        $name,
+                                        &shadow_ref.local,
+                                        prior_ref,
+                                        &shadow_ref.tags,
+                                        &mut tail_segs,
+                                        &new_r,
+                                        &stale_tags,
+                                        &stale_orig,
+                                        &stale_r,
+                                        &mut stale_reclaimed
+                                    );
+                                }
+                                if dropped_local {
+                                    shadow_ref.compact_local();
+                                }
+                                if !had_last {
+                                    let mut full = Vec::with_capacity(shadow_ref.tags.len());
+                                    for seg in tail_segs {
+                                        match seg {
+                                            TailSegment::Copy { old_start, len } => {
+                                                full.extend(old_start..old_start + len);
+                                            }
+                                            TailSegment::Rows(rows) => full.extend(rows),
+                                        }
+                                    }
+                                    *out_origin = if full.is_empty() {
+                                        ArenaOrigins::Identity(0)
+                                    } else {
+                                        ArenaOrigins::Full(full)
+                                    };
+                                } else {
+                                    let mut removed_tail = Vec::new();
+                                    for (origin, &used) in stale_orig.iter().zip(&stale_reclaimed) {
+                                        if !used {
+                                            removed_tail.push(*origin);
+                                        }
+                                    }
+                                    if tail_segs.is_empty() && removed_tail.is_empty() {
+                                        let prefix_u32 =
+                                            u32::try_from(prefix_len).map_err(|_| too_long())?;
+                                        *out_origin = ArenaOrigins::Identity(prefix_u32);
+                                    } else {
+                                        let prefix_u32 =
+                                            u32::try_from(prefix_len).map_err(|_| too_long())?;
+                                        *out_origin = ArenaOrigins::PrefixIdentity {
+                                            prefix_len: prefix_u32,
+                                            segments: tail_segs,
+                                            removed_tail,
+                                        };
+                                    }
+                                }
+                            }
+                            Ok(())
+                        };
+                        if parallel_reclaim && has_reclaim_work {
+                            handles.push(scope.spawn(run));
+                        } else {
+                            run()?;
+                        }
+                    }
+                };
+            }
+            macro_rules! reclaim_one_plain {
+                ($name:ident) => {
                     let arena_idx = arena;
                     arena += 1;
                     if (dirty_arenas_mask & (1_u64 << arena_idx)) != 0 {
@@ -2604,6 +4320,93 @@ impl StreamUnits {
                             run()?;
                         }
                     }
+                };
+            }
+            macro_rules! dispatch_reclaim {
+                (regions) => {
+                    if shadow_mode {
+                        reclaim_one_shadow!(regions);
+                    } else {
+                        reclaim_one_plain!(regions);
+                    }
+                };
+                (shells) => {
+                    if shadow_mode {
+                        reclaim_one_shadow!(shells);
+                    } else {
+                        reclaim_one_plain!(shells);
+                    }
+                };
+                (faces) => {
+                    if shadow_mode {
+                        reclaim_one_shadow!(faces);
+                    } else {
+                        reclaim_one_plain!(faces);
+                    }
+                };
+                (loops) => {
+                    if shadow_mode {
+                        reclaim_one_shadow!(loops);
+                    } else {
+                        reclaim_one_plain!(loops);
+                    }
+                };
+                (coedges) => {
+                    if shadow_mode {
+                        reclaim_one_shadow!(coedges);
+                    } else {
+                        reclaim_one_plain!(coedges);
+                    }
+                };
+                (edges) => {
+                    if shadow_mode {
+                        reclaim_one_shadow!(edges);
+                    } else {
+                        reclaim_one_plain!(edges);
+                    }
+                };
+                (vertices) => {
+                    if shadow_mode {
+                        reclaim_one_shadow!(vertices);
+                    } else {
+                        reclaim_one_plain!(vertices);
+                    }
+                };
+                (points) => {
+                    if shadow_mode {
+                        reclaim_one_shadow!(points);
+                    } else {
+                        reclaim_one_plain!(points);
+                    }
+                };
+                (surfaces) => {
+                    if shadow_mode {
+                        reclaim_one_shadow!(surfaces);
+                    } else {
+                        reclaim_one_plain!(surfaces);
+                    }
+                };
+                (curves) => {
+                    if shadow_mode {
+                        reclaim_one_shadow!(curves);
+                    } else {
+                        reclaim_one_plain!(curves);
+                    }
+                };
+                (pcurves) => {
+                    if shadow_mode {
+                        reclaim_one_shadow!(pcurves);
+                    } else {
+                        reclaim_one_plain!(pcurves);
+                    }
+                };
+                ($name:ident) => {
+                    reclaim_one_plain!($name);
+                };
+            }
+            macro_rules! reclaim_and_finalize {
+                ($($name:ident),*) => {$(
+                    dispatch_reclaim!($name);
                 )*};
             }
             asm_arenas!(reclaim_and_finalize);
@@ -2663,7 +4466,11 @@ impl StreamUnits {
         }
         graph.stats = self.clean_stats.clone();
         self.runs = runs;
-        Ok(Decoded { graph, origins })
+        Ok(DirtyDecoded {
+            graph,
+            shadow: out_shadow,
+            origins,
+        })
     }
 }
 
@@ -2701,6 +4508,9 @@ impl Clone for StreamUnits {
             complex_units: self.complex_units.clone(),
             clean_stats: self.clean_stats.clone(),
             graph: self.graph.as_ref().map(clone_graph),
+            shadow: self.shadow.as_ref().map(ShadowGraph::clone_shadow),
+            shadow_prior_seq: self.shadow_prior_seq,
+            active_scope: self.active_scope.clone(),
             runs: self.runs.clone(),
             scratch_records: Vec::new(),
             scratch_labels: Vec::new(),
@@ -2780,5 +4590,463 @@ mod reclaim_parity_tests {
         let s2 = s1.clone();
         assert_eq!(s1, s2);
         assert!(floats::same_bits(&s1, &s2, &mut scratch));
+    }
+}
+
+#[cfg(test)]
+mod scoped_and_shadow_tests {
+    use super::{
+        FullShadowUpdate, IdentityScope, ShadowArena, Source, StreamUnits, TableDelta, LOCAL_BIT,
+    };
+    use crate::brep::carriers::StreamCarriers;
+    use crate::brep::AsmBrep;
+    use crate::nurbs::toks::SubtypeTable;
+    use crate::sab::{Record, Token};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::document::Topology;
+    use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+
+    fn point_record(index: usize, x: f64, y: f64, z: f64) -> Record {
+        Record {
+            index,
+            name: "point".into(),
+            tokens: vec![
+                Token::Ref(-1),
+                Token::Double(x),
+                Token::Double(y),
+                Token::Double(z),
+            ]
+            .into(),
+            offset: index,
+            len: 1,
+        }
+    }
+
+    fn body_records(base: usize, origin_x: f64) -> Vec<Record> {
+        let body_idx = base;
+        let lump_idx = base + 1;
+        let shell_idx = base + 2;
+        let face_idx = base + 3;
+        let plane_idx = base + 4;
+        let point_idx = base + 5;
+        vec![
+            Record {
+                index: body_idx,
+                name: "body".into(),
+                tokens: vec![
+                    Token::Ref(-1),
+                    Token::Long(i64::try_from(base).unwrap()),
+                    Token::Ref(-1),
+                    Token::Ref(i64::try_from(lump_idx).unwrap()),
+                    Token::Ref(-1),
+                    Token::Ref(-1),
+                ]
+                .into(),
+                offset: body_idx,
+                len: 1,
+            },
+            Record {
+                index: lump_idx,
+                name: "lump".into(),
+                tokens: vec![
+                    Token::Ref(-1),
+                    Token::Ref(-1),
+                    Token::Ref(-1),
+                    Token::Ref(-1),
+                    Token::Ref(i64::try_from(shell_idx).unwrap()),
+                    Token::Ref(i64::try_from(body_idx).unwrap()),
+                ]
+                .into(),
+                offset: lump_idx,
+                len: 1,
+            },
+            Record {
+                index: shell_idx,
+                name: "shell".into(),
+                tokens: vec![
+                    Token::Ref(-1),
+                    Token::Ref(-1),
+                    Token::Ref(-1),
+                    Token::Ref(-1),
+                    Token::Ref(-1),
+                    Token::Ref(i64::try_from(face_idx).unwrap()),
+                    Token::Ref(-1),
+                    Token::Ref(i64::try_from(lump_idx).unwrap()),
+                ]
+                .into(),
+                offset: shell_idx,
+                len: 1,
+            },
+            Record {
+                index: face_idx,
+                name: "face".into(),
+                tokens: vec![
+                    Token::Ref(-1),
+                    Token::Ref(-1),
+                    Token::Ref(-1),
+                    Token::Ref(-1),
+                    Token::Ref(-1),
+                    Token::Ref(i64::try_from(shell_idx).unwrap()),
+                    Token::Ref(-1),
+                    Token::Ref(i64::try_from(plane_idx).unwrap()),
+                    Token::Ident("forward".into()),
+                ]
+                .into(),
+                offset: face_idx,
+                len: 1,
+            },
+            Record {
+                index: plane_idx,
+                name: "plane-surface".into(),
+                tokens: vec![
+                    Token::Ref(-1),
+                    Token::Position([origin_x, 0.0, 0.0]),
+                    Token::Vector3([0.0, 0.0, 1.0]),
+                    Token::Vector3([1.0, 0.0, 0.0]),
+                ]
+                .into(),
+                offset: plane_idx,
+                len: 1,
+            },
+            point_record(point_idx, origin_x, 1.0, 2.0),
+        ]
+    }
+
+    fn rewrite_expected<T: RewriteIdentities>(
+        ctx: &DecodeContext<'_>,
+        rows: Vec<T>,
+        namespace: Option<&str>,
+        prefix: &str,
+    ) -> Vec<T> {
+        let mut out = rows;
+        if let Some(ns) = namespace {
+            let ns_owned = ns.to_owned();
+            let mut map = IdentityMap::new(move |id: &str| {
+                Ok(id.strip_prefix("f3d:").map_or_else(
+                    || id.to_owned(),
+                    |local| format!("f3d:brep/{ns_owned}/{local}"),
+                ))
+            });
+            out = out.rewrite_identities(ctx, &mut map).unwrap();
+            map.finish().unwrap();
+        }
+        if !prefix.is_empty() {
+            let p_owned = prefix.to_owned();
+            let mut map = IdentityMap::new(move |id: &str| {
+                Ok(id
+                    .strip_prefix("f3d:")
+                    .map_or_else(|| id.to_owned(), |local| format!("f3d:{p_owned}{local}")))
+            });
+            out = out.rewrite_identities(ctx, &mut map).unwrap();
+            map.finish().unwrap();
+        }
+        out
+    }
+
+    #[test]
+    fn direct_scoped_stream_units_match_rewrite_identities_all_cases() {
+        let mut records = body_records(1, 1.0);
+        records.extend(body_records(10, 2.0));
+        records.sort_by_key(|r| r.index);
+        let table = SubtypeTable::from_records(&records);
+        let carriers = StreamCarriers::new(&table);
+        let bytes = vec![0_u8; 64];
+        let source = Source {
+            bytes: &bytes,
+            header: None,
+            carriers: &carriers,
+            stream: "s",
+            format: crate::asm_format!("f3d"),
+        };
+
+        for (namespace, prefix) in [
+            (None, ""),
+            (Some("blob-7"), ""),
+            (None, "member/"),
+            (Some("blob-7"), "member/"),
+            (Some("b9"), "k12@"),
+        ] {
+            let scope = IdentityScope { namespace, prefix };
+            assert!(scope.is_supported());
+            let arena = DecodeArena::new();
+            let (ctx, _) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+
+            let mut base_units = StreamUnits::new();
+            let base = base_units.decode(&ctx, &records, source).unwrap().graph;
+
+            let mut scoped_units = StreamUnits::new();
+            let scoped = scoped_units
+                .decode_delta_scoped_with_workers(
+                    &ctx,
+                    &records,
+                    TableDelta::Full,
+                    source,
+                    scope,
+                    4,
+                )
+                .unwrap()
+                .graph;
+
+            assert!(!scoped.bodies.is_empty());
+            assert!(!scoped.regions.is_empty());
+            assert!(!scoped.shells.is_empty());
+            assert!(!scoped.faces.is_empty());
+            assert!(!scoped.surfaces.is_empty());
+            assert_eq!(
+                scoped.bodies,
+                rewrite_expected(&ctx, base.bodies, namespace, prefix),
+                "bodies ns={namespace:?} prefix={prefix:?}"
+            );
+            assert_eq!(
+                scoped.regions,
+                rewrite_expected(&ctx, base.regions, namespace, prefix),
+                "regions ns={namespace:?} prefix={prefix:?}"
+            );
+            assert_eq!(
+                scoped.shells,
+                rewrite_expected(&ctx, base.shells, namespace, prefix),
+                "shells ns={namespace:?} prefix={prefix:?}"
+            );
+            assert_eq!(
+                scoped.faces,
+                rewrite_expected(&ctx, base.faces, namespace, prefix),
+                "faces ns={namespace:?} prefix={prefix:?}"
+            );
+            assert_eq!(
+                scoped.surfaces,
+                rewrite_expected(&ctx, base.surfaces, namespace, prefix),
+                "surfaces ns={namespace:?} prefix={prefix:?}"
+            );
+            assert_eq!(
+                scoped.attributes,
+                rewrite_expected(&ctx, base.attributes, namespace, prefix),
+                "attributes ns={namespace:?} prefix={prefix:?}"
+            );
+            assert_eq!(
+                scoped.edge_continuities,
+                rewrite_expected(&ctx, base.edge_continuities, namespace, prefix),
+                "edge_continuities ns={namespace:?} prefix={prefix:?}"
+            );
+            assert_eq!(
+                scoped.face_native_keys,
+                rewrite_expected(&ctx, base.face_native_keys, namespace, prefix),
+                "face_native_keys ns={namespace:?} prefix={prefix:?}"
+            );
+            assert_eq!(
+                scoped
+                    .annotation_records
+                    .iter()
+                    .map(|r| r.id.as_str())
+                    .collect::<Vec<_>>(),
+                rewrite_expected(&ctx, base.annotation_records, namespace, prefix)
+                    .iter()
+                    .map(|r| r.id.as_str())
+                    .collect::<Vec<_>>(),
+                "annotation_records ns={namespace:?} prefix={prefix:?}"
+            );
+            assert_eq!(
+                scoped.stats.mesh_surface_faces, base.stats.mesh_surface_faces,
+                "stats.mesh_surface_faces ns={namespace:?} prefix={prefix:?}"
+            );
+            let expected_keys = rewrite_expected(&ctx, base.body_native_keys, namespace, prefix);
+            assert_eq!(scoped.body_native_keys.len(), expected_keys.len());
+            for (actual, expected) in scoped.body_native_keys.iter().zip(&expected_keys) {
+                assert_eq!(actual.body, expected.body);
+                assert_eq!(actual.body_ordinal, expected.body_ordinal);
+                assert_eq!(actual.record_index, expected.record_index);
+                assert_eq!(actual.asm_body_key, expected.asm_body_key);
+                assert_eq!(actual.source_brep, expected.source_brep);
+            }
+        }
+        assert!(!IdentityScope {
+            namespace: Some("bad:ns"),
+            prefix: ""
+        }
+        .is_supported());
+        assert!(!IdentityScope {
+            namespace: None,
+            prefix: "bad#prefix"
+        }
+        .is_supported());
+    }
+
+    #[test]
+    fn shadow_arena_evict_update_moveback_and_reset_roundtrip() {
+        let mut s = ShadowArena::from_vec(vec![10_i32, 20, 30, 40, 50]).unwrap();
+        assert_eq!(s.evicted_count(), 0);
+        // Keep rows [0, 2, 4] in prior0 = [10, 30, 50], mark row 2 as mutated.
+        let prior0 = vec![10_i32, 999, 50];
+        s.evict_from_full(&[0, 2, 4], &prior0, |pos, _| pos == 1);
+        assert_eq!(s.evicted_count(), 2);
+        assert_eq!(s.get(0, &prior0), Some(&10));
+        assert_eq!(s.get(1, &prior0), Some(&20));
+        assert_eq!(s.get(2, &prior0), Some(&30));
+        assert_eq!(s.get(3, &prior0), Some(&40));
+        assert_eq!(s.get(4, &prior0), Some(&50));
+        assert_ne!(s.tags[2] & LOCAL_BIT, 0);
+
+        // Next state: row 0 is dropped from kept (`there = [0]`, removed = [10]),
+        // row 4 shifts to kept position 0 (`prior1 = [50, 999]`).
+        let prior1 = vec![50_i32, 999];
+        s.update_from_live(
+            &super::LiveShadowUpdate {
+                old_identity_prefix: 0,
+                kept_count: 2,
+                there: &[0],
+                removed: &[10],
+                prior_slice: &prior1,
+            },
+            |pos| if pos == 0 { 4 } else { 2 },
+            |pos, _| pos == 1,
+        );
+        assert_eq!(s.evicted_count(), 1);
+        assert_eq!(s.into_vec(&prior1), vec![10, 20, 30, 40, 50]);
+
+        // Test StreamUnits shadow decode across add, mutate, delete, and missing-prior reset.
+        let bytes = vec![0_u8; 64];
+        let mut r0 = body_records(1, 1.0);
+        r0.extend(body_records(10, 2.0));
+        r0.sort_by_key(|r| r.index);
+        let t0 = SubtypeTable::from_records(&r0);
+        let c0 = StreamCarriers::new(&t0);
+        let src0 = Source {
+            bytes: &bytes,
+            header: None,
+            carriers: &c0,
+            stream: "s",
+            format: crate::asm_format!("f3d"),
+        };
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+        let scope = IdentityScope {
+            namespace: Some("ns"),
+            prefix: "p/",
+        };
+        let mut units = StreamUnits::new();
+        let d0 = units
+            .decode_delta_shadow_with_workers(&ctx, &r0, TableDelta::Full, src0, (scope, None), 2)
+            .unwrap();
+        let mut topo0 = Topology::default();
+        let g0 = d0.graph;
+        let mut sh0 = d0.shadow;
+        topo0.faces = sh0.faces.clone_arena().into_vec(&[]);
+        topo0.surfaces = sh0.surfaces.clone_arena().into_vec(&[]);
+        sh0.faces.evict_from_full(
+            &(0..u32::try_from(topo0.faces.len()).unwrap()).collect::<Vec<_>>(),
+            &topo0.faces,
+            |_, _| false,
+        );
+        sh0.surfaces.evict_from_full(
+            &(0..u32::try_from(topo0.surfaces.len()).unwrap()).collect::<Vec<_>>(),
+            &topo0.surfaces,
+            |_, _| false,
+        );
+        assert!(sh0.has_evicted());
+        assert!(!g0.bodies.is_empty());
+        units.keep_shadow(g0, sh0, 1);
+        assert!(units.has_evicted());
+
+        // Add third body and mutate second body plane.
+        let mut r1 = body_records(1, 1.0);
+        r1.extend(body_records(10, 3.0));
+        r1.extend(body_records(20, 4.0));
+        r1.sort_by_key(|r| r.index);
+        let t1 = SubtypeTable::from_records(&r1);
+        let c1 = StreamCarriers::new(&t1);
+        let src1 = Source {
+            bytes: &bytes,
+            header: None,
+            carriers: &c1,
+            stream: "s",
+            format: crate::asm_format!("f3d"),
+        };
+        let d1 = units
+            .decode_delta_shadow_with_workers(
+                &ctx,
+                &r1,
+                TableDelta::Changed {
+                    slots: &[14, 20, 21, 22, 23, 24, 25],
+                },
+                src1,
+                (scope, Some((1, &topo0))),
+                2,
+            )
+            .unwrap();
+        let mut fresh_units = StreamUnits::new();
+        let fresh = fresh_units
+            .decode_delta_scoped_with_workers(&ctx, &r1, TableDelta::Full, src1, scope, 1)
+            .unwrap()
+            .graph;
+        assert_eq!(
+            d1.shadow.faces.clone_arena().into_vec(&topo0.faces),
+            fresh.faces
+        );
+        assert_eq!(
+            d1.shadow.surfaces.clone_arena().into_vec(&topo0.surfaces),
+            fresh.surfaces
+        );
+        assert_eq!(d1.graph.bodies, fresh.bodies);
+        units.keep_shadow(d1.graph, d1.shadow, 2);
+
+        // Calling with mismatched prior sequence when evicted resets safely.
+        let d_mismatch = units
+            .decode_delta_shadow_with_workers(
+                &ctx,
+                &r1,
+                TableDelta::Full,
+                src1,
+                (scope, Some((99, &topo0))),
+                1,
+            )
+            .unwrap();
+        assert_eq!(d_mismatch.shadow.faces.into_vec(&[]), fresh.faces);
+
+        // Calling with prior == None when evicted resets safely and matches fresh.
+        let d_reset = units
+            .decode_delta_shadow_with_workers(&ctx, &r1, TableDelta::Full, src1, (scope, None), 1)
+            .unwrap();
+        let mut region_only = AsmBrep::default();
+        d_reset
+            .shadow
+            .fill_region_topology(&Topology::default(), &mut region_only);
+        assert_eq!(region_only.regions, fresh.regions);
+        assert_eq!(region_only.shells, fresh.shells);
+        assert_eq!(region_only.faces, fresh.faces);
+        assert_eq!(region_only.loops, fresh.loops);
+        assert_eq!(region_only.coedges, fresh.coedges);
+        assert!(region_only.surfaces.is_empty());
+        assert!(region_only.curves.is_empty());
+        assert_eq!(d_reset.shadow.faces.into_vec(&[]), fresh.faces);
+        assert_eq!(d_reset.shadow.surfaces.into_vec(&[]), fresh.surfaces);
+
+        // Exercise ShadowArena::update_from_full on both empty-evicted fast path
+        // and non-empty evicted state with removed + mutated rows.
+        let mut sf = ShadowArena::from_vec(vec![10, 20, 30, 40]).unwrap();
+        let empty_prior: [i32; 0] = [];
+        let full_p0 = vec![10, 30];
+        sf.update_from_full(
+            &FullShadowUpdate {
+                kept_rows: &[0, 2],
+                old_prior_slice: &empty_prior,
+                new_prior_slice: &full_p0,
+            },
+            |_, _| false,
+        );
+        assert_eq!(sf.evicted_count(), 2);
+        assert_eq!(sf.clone_arena().into_vec(&full_p0), vec![10, 20, 30, 40]);
+
+        let full_p1 = vec![30, 99];
+        sf.update_from_full(
+            &FullShadowUpdate {
+                kept_rows: &[2, 3],
+                old_prior_slice: &full_p0,
+                new_prior_slice: &full_p1,
+            },
+            |pos, _| pos == 1,
+        );
+        assert_eq!(sf.evicted_count(), 1);
+        assert_eq!(sf.into_vec(&full_p1), vec![10, 20, 30, 40]);
     }
 }

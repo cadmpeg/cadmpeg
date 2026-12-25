@@ -592,7 +592,7 @@ pub fn decode_with_purpose_workers(
         ctx,
         records,
         (header.as_ref(), &token_table),
-        stream,
+        (stream, None),
         format,
         purpose,
         (None, workers),
@@ -677,7 +677,7 @@ pub fn decode_with_table(
         DecodePurpose::Neutral => Purpose::Neutral(bytes),
         DecodePurpose::History => Purpose::History(bytes),
     };
-    decode_graph(ctx, records, tables, stream, format, purpose, None)
+    decode_graph(ctx, records, tables, (stream, None), format, purpose, None)
 }
 
 /// Decode a materialized record table of a stream whose decoded carriers
@@ -700,7 +700,7 @@ pub fn decode_with_carriers(
         ctx,
         records,
         (header, carriers.table()),
-        stream,
+        (stream, None),
         format,
         Purpose::State(bytes),
         Some(carriers),
@@ -723,7 +723,7 @@ pub fn decode_model_with_carriers(
         ctx,
         records,
         (header, carriers.table()),
-        stream,
+        (stream, None),
         format,
         Purpose::Model(bytes),
         Some(carriers),
@@ -763,7 +763,7 @@ pub fn inspect_with_table(
         scratch,
         records,
         tables,
-        stream,
+        (stream, None),
         format,
         Purpose::Inspect(None),
         None,
@@ -811,7 +811,7 @@ pub fn inspect_with_source_table(
         scratch,
         records,
         tables,
-        stream,
+        (stream, None),
         format,
         Purpose::Inspect(Some(bytes)),
         None,
@@ -838,7 +838,7 @@ pub fn inspect_with_source_carriers(
         scratch,
         records,
         (header, carriers.table()),
-        stream,
+        (stream, None),
         format,
         Purpose::Inspect(Some(bytes)),
         Some(carriers),
@@ -852,12 +852,20 @@ fn decode_graph(
         Option<&crate::kernel_header::KernelHeader>,
         &nurbs::toks::SubtypeTable,
     ),
-    stream: &str,
+    stream_scope: (&str, Option<&str>),
     format: IdFormat,
     purpose: Purpose<'_>,
     shared: Option<&carriers::StreamCarriers<'_>>,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    decode_graph_with_workers(ctx, records, tables, stream, format, purpose, (shared, 1))
+    decode_graph_with_workers(
+        ctx,
+        records,
+        tables,
+        stream_scope,
+        format,
+        purpose,
+        (shared, 1),
+    )
 }
 
 fn decode_graph_with_workers(
@@ -867,7 +875,7 @@ fn decode_graph_with_workers(
         Option<&crate::kernel_header::KernelHeader>,
         &nurbs::toks::SubtypeTable,
     ),
-    stream: &str,
+    (stream, namespace): (&str, Option<&str>),
     format: IdFormat,
     purpose: Purpose<'_>,
     (shared, workers): (Option<&carriers::StreamCarriers<'_>>, usize),
@@ -911,7 +919,7 @@ fn decode_graph_with_workers(
     let mut reach_bits = dense::ReachableBits::new(&view, matches!(purpose, Purpose::Neutral(_)));
     let mut carriers = decode_analytic_carriers_dense(records, &view, &mut reach_bits);
     let mut visited = dense::VisitedMarks::new(&view);
-    let mut id_cache = dense::IdCache::new_qualified(format, None, &view);
+    let mut id_cache = dense::IdCache::new_qualified(format, namespace, &view);
 
     let keep = !matches!(purpose, Purpose::State(_) | Purpose::Unit(_));
     let (topology, shell_bytes, source_bytes, withheld_bytes) = match purpose {

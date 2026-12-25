@@ -9,6 +9,7 @@
 //! qualified, transferred and admitted. The records of the last state that
 //! the state does not take are those that its step compares.
 
+use cadmpeg_asm::brep::units::ShadowGraph;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_core::decode::{id_from_index, index_from_u32, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -40,10 +41,10 @@ pub(super) struct Admitted {
     pub(super) supports: Vec<Vec<Note>>,
 }
 
-struct Layout {
+pub(super) struct Layout {
     prefix: usize,
     tail_at: Vec<usize>,
-    there: Vec<usize>,
+    pub(super) there: Vec<usize>,
     monotonic_reused: bool,
     ordered_here: bool,
     here_len: usize,
@@ -469,8 +470,8 @@ macro_rules! arenas {
         entities { $($entity:ident: $entity_type:ty,)* }
         procedurals { $($procedural:ident: $procedural_type:ty,)* }
     ) => {
-        struct Layouts {
-            $($entity: Layout,)*
+        pub(super) struct Layouts {
+            $(pub(super) $entity: Layout,)*
             $($procedural: Layout,)*
             unknowns: Layout,
         }
@@ -536,17 +537,31 @@ macro_rules! arenas {
             fn decode(
                 ctx: &DecodeContext<'_>,
                 qualify: &mut Qualify<'_>,
-                asm: &AsmBrep,
+                (asm, shadow, prior): (&AsmBrep, Option<&ShadowGraph>, &Topology),
                 arenas: &Arenas,
                 kept: &AllKept,
                 layouts: &Layouts,
             ) -> Result<Self, CodecError> {
+                macro_rules! get_entity {
+                    (bodies, $row:expr) => {
+                        asm.bodies[$row].clone()
+                    };
+                    ($name:ident, $row:expr) => {
+                        match shadow {
+                            Some(sh) => sh.$name.get($row, &prior.$name)
+                                .cloned()
+                                .ok_or_else(|| CodecError::malformed("a shadowed F3D state row is missing"))?,
+                            None => asm.$name[$row].clone(),
+                        }
+                    };
+                }
                 within(ctx, &ASM_ROW, || {
                     Ok(Self {
                         $($entity: layouts.$entity.here()
                             .map(|position| {
                                 let row = kept.$entity.row(&arenas.$entity, position);
-                                qualify.row(ctx, asm.$entity[row].clone())
+                                let item = get_entity!($entity, row);
+                                qualify.row(ctx, item)
                             })
                             .collect::<Result<_, _>>()?,)*
                         $($procedural: layouts.$procedural.here()
@@ -639,6 +654,7 @@ pub(super) struct Inputs<'i, 'q> {
     pub(super) lookup: &'i mut Lookup,
     pub(super) admits_tracker: &'i mut AdmitsTracker,
     pub(super) asm: &'i AsmBrep,
+    pub(super) shadow: Option<&'i ShadowGraph>,
     pub(super) kept: &'i AllKept,
     pub(super) dirty: &'i mut DirtyArenas,
     pub(super) attributes: usize,
@@ -654,7 +670,7 @@ pub(super) struct Built {
 }
 
 pub(super) struct Undo {
-    layouts: Layouts,
+    pub(super) layouts: Layouts,
     shell: StateRecords,
     pub(super) removed: Removed,
 }
@@ -758,6 +774,7 @@ pub(super) fn build(
         lookup,
         admits_tracker,
         asm,
+        shadow,
         kept,
         dirty,
         attributes,
@@ -805,7 +822,7 @@ pub(super) fn build(
         return Ok(None);
     };
 
-    let mut rows = Rows::decode(ctx, qualify, asm, arenas, kept, &layouts)?;
+    let mut rows = Rows::decode(ctx, qualify, (asm, shadow, prior), arenas, kept, &layouts)?;
     if !prefix.is_empty() {
         let owned = prefix.to_owned();
         let mut map =

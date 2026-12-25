@@ -16,7 +16,10 @@
 use crate::history_records::fast_map::{FastMap, FastSet};
 use std::rc::Rc;
 
-use cadmpeg_asm::brep::units::{ArenaOrigins, Origins, StreamUnits, TailSegment, NEW};
+use cadmpeg_asm::brep::units::{
+    ArenaOrigins, FullShadowUpdate, LiveShadowUpdate, Origins, ShadowArena, ShadowGraph,
+    StreamUnits, TailSegment, NEW,
+};
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_core::decode::{id_from_index, index_from_u32, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -1267,12 +1270,43 @@ impl Kept {
     }
 }
 
+enum RowSource<'a, T> {
+    Slice(&'a [T]),
+    Shadow(&'a ShadowArena<T>, &'a [T]),
+}
+
+impl<T> Clone for RowSource<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for RowSource<'_, T> {}
+
+impl<'a, T> RowSource<'a, T> {
+    #[inline]
+    fn len(self) -> usize {
+        match self {
+            Self::Slice(slice) => slice.len(),
+            Self::Shadow(shadow, _) => shadow.len(),
+        }
+    }
+
+    #[inline]
+    fn get(self, row: usize) -> Option<&'a T> {
+        match self {
+            Self::Slice(slice) => slice.get(row),
+            Self::Shadow(shadow, prior) => shadow.get(row, prior),
+        }
+    }
+}
+
 impl Arena {
     fn matches<T: Row>(
         &mut self,
         ctx: &DecodeContext<'_>,
         graph: &mut Graph,
-        rows: &[T],
+        rows: RowSource<'_, T>,
         origins: Option<&ArenaOrigins>,
         added: &mut Vec<Link>,
         arena_id: u8,
@@ -1459,7 +1493,7 @@ impl Arena {
                         TailSegment::Rows(origins) => {
                             let new_start = cursor;
                             for &origin in origins {
-                                let row = &rows[cursor];
+                                let row = rows.get(cursor).ok_or_else(mismatch)?;
                                 cursor += 1;
                                 if origin == NEW {
                                     let (key, key_u32) = match row.key() {
@@ -1550,7 +1584,8 @@ impl Arena {
                     self.end_nodes.reserve(rows.len());
                 }
 
-                for (&origin, row) in origins_vec.iter().zip(rows) {
+                for (&origin, cursor) in origins_vec.iter().zip(0..rows.len()) {
+                    let row = rows.get(cursor).ok_or_else(mismatch)?;
                     if origin == NEW {
                         let (key, key_u32) = match row.key() {
                             Some(id) => {
@@ -1644,7 +1679,8 @@ impl Arena {
                     self.end_nodes.reserve(rows.len());
                 }
 
-                for row in rows {
+                for cursor in 0..rows.len() {
+                    let row = rows.get(cursor).ok_or_else(mismatch)?;
                     let (key, key_u32) = match row.key() {
                         Some(id) => {
                             let k = graph.node(id)?;
@@ -2293,16 +2329,25 @@ macro_rules! patch {
                 &mut self,
                 ctx: &DecodeContext<'_>,
                 graph: &mut Graph,
-                asm: &AsmBrep,
+                (asm, shadow, prior): (&AsmBrep, Option<&ShadowGraph>, Option<&Topology>),
                 origins: Option<&Origins>,
                 added: &mut Vec<Link>,
             ) -> Result<AllMatches, CodecError> {
+                macro_rules! src {
+                    (bodies) => { RowSource::Slice(&asm.bodies) };
+                    ($name:ident) => {
+                        match shadow {
+                            Some(sh) => RowSource::Shadow(&sh.$name, prior.map_or(&[][..], |p| &p.$name)),
+                            None => RowSource::Slice(&asm.$name),
+                        }
+                    };
+                }
                 Ok(AllMatches {
-                    $($entity: self.$entity.matches(ctx, graph, &asm.$entity, origins.map(|o| &o.$entity), added, $entity_idx)?,)*
-                    procedural_surfaces: self.procedural_surfaces.matches(ctx, graph, &asm.procedural_surfaces, origins.map(|o| &o.procedural_surfaces), added, 12)?,
-                    procedural_curves: self.procedural_curves.matches(ctx, graph, &asm.procedural_curves, origins.map(|o| &o.procedural_curves), added, 13)?,
-                    body_native_keys: self.body_native_keys.matches(ctx, graph, &asm.body_native_keys, origins.map(|o| &o.body_native_keys), added, 14)?,
-                    unknowns: self.unknowns.matches(ctx, graph, &asm.unknowns, origins.map(|o| &o.unknowns), added, 15)?,
+                    $($entity: self.$entity.matches(ctx, graph, src!($entity), origins.map(|o| &o.$entity), added, $entity_idx)?,)*
+                    procedural_surfaces: self.procedural_surfaces.matches(ctx, graph, RowSource::Slice(&asm.procedural_surfaces), origins.map(|o| &o.procedural_surfaces), added, 12)?,
+                    procedural_curves: self.procedural_curves.matches(ctx, graph, RowSource::Slice(&asm.procedural_curves), origins.map(|o| &o.procedural_curves), added, 13)?,
+                    body_native_keys: self.body_native_keys.matches(ctx, graph, RowSource::Slice(&asm.body_native_keys), origins.map(|o| &o.body_native_keys), added, 14)?,
+                    unknowns: self.unknowns.matches(ctx, graph, RowSource::Slice(&asm.unknowns), origins.map(|o| &o.unknowns), added, 15)?,
                 })
             }
 
@@ -2340,15 +2385,29 @@ macro_rules! patch {
                 &self,
                 ctx: &DecodeContext<'_>,
                 qualify: &mut Qualify<'_>,
-                asm: &AsmBrep,
+                (asm, shadow, prior): (&AsmBrep, Option<&ShadowGraph>, Option<&Topology>),
                 arenas: &Arenas,
                 geometry: &mut cadmpeg_ir::document::Topology,
                 unknowns: &mut Vec<UnknownRecord>,
             ) -> Result<QualifiedProcedurals, CodecError> {
+                macro_rules! get_entity {
+                    (bodies, $row:expr) => { asm.bodies[$row].clone() };
+                    ($name:ident, $row:expr) => {
+                        match shadow {
+                            Some(sh) => sh.$name.get($row, prior.map_or(&[][..], |p| &p.$name))
+                                .cloned()
+                                .ok_or_else(|| CodecError::malformed("a shadowed F3D state row is missing"))?,
+                            None => asm.$name[$row].clone(),
+                        }
+                    };
+                }
                 within(ctx, &ASM_ROW, || {
                     $(
                         geometry.$entity = self.$entity.iter_rows(&arenas.$entity)
-                            .map(|row| qualify.row(ctx, asm.$entity[row].clone()))
+                            .map(|row| {
+                                let item = get_entity!($entity, row);
+                                qualify.row(ctx, item)
+                            })
                             .collect::<Result<Vec<_>, _>>()?;
                     )*
                     let proc_surfaces = self.procedural_surfaces.iter_rows(&arenas.procedural_surfaces)
@@ -2431,6 +2490,7 @@ struct Full {
 }
 
 impl Patch {
+    #[cfg(test)]
     pub(super) fn records(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -2440,11 +2500,41 @@ impl Patch {
         selected: &[BodyId],
         sequence: u64,
     ) -> Result<Patched, CodecError> {
-        let mut qualify = Qualify::new(decoder.blob.namespace)
-            .map_err(|()| CodecError::malformed("an F3D blob namespace does not qualify ids"))?;
-        let matches =
-            self.arenas
-                .matches(ctx, &mut self.graph, asm, origins, &mut self.scratch_added)?;
+        self.records_scoped(
+            ctx,
+            decoder,
+            (asm, None, origins),
+            selected,
+            sequence,
+            ((false, false), None),
+        )
+    }
+
+    pub(super) fn records_scoped(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        decoder: &super::StateDecoder<'_>,
+        (asm, shadow, origins): (&AsmBrep, Option<&ShadowGraph>, Option<&Origins>),
+        selected: &[BodyId],
+        sequence: u64,
+        (direct_scope, read_only_prior): ((bool, bool), Option<&Topology>),
+    ) -> Result<Patched, CodecError> {
+        let (pre_qualified, pre_prefixed) = direct_scope;
+        let mut qualify = Qualify::new(if pre_qualified {
+            None
+        } else {
+            decoder.blob.namespace
+        })
+        .map_err(|()| CodecError::malformed("an F3D blob namespace does not qualify ids"))?;
+        let mut prior = decoder.prior.borrow_mut();
+        let prior_topo = prior.as_ref().map(|p| &p.records).or(read_only_prior);
+        let matches = self.arenas.matches(
+            ctx,
+            &mut self.graph,
+            (asm, shadow, prior_topo),
+            origins,
+            &mut self.scratch_added,
+        )?;
         let native = asm
             .body_native_keys
             .iter()
@@ -2468,44 +2558,51 @@ impl Patch {
         let kept = self.arenas.kept(&matches, &self.graph, reach);
 
         let attributes = 0;
-        within(ctx, &ASM_ROW, || {
-            for record in &asm.annotation_records {
-                if keeps(record.id.as_str()) {
-                    qualify.check(ctx, record)?;
+        if !pre_qualified {
+            within(ctx, &ASM_ROW, || {
+                for record in &asm.annotation_records {
+                    if keeps(record.id.as_str()) {
+                        qualify.check(ctx, record)?;
+                    }
                 }
-            }
-            for face in &asm.unbounded_faces {
-                if keeps(face.face.as_str()) {
-                    qualify.check(ctx, face)?;
+                for face in &asm.unbounded_faces {
+                    if keeps(face.face.as_str()) {
+                        qualify.check(ctx, face)?;
+                    }
                 }
-            }
-            for edge in &asm.undecoded_procedural_curve_edges {
-                if keeps(edge.edge.as_str()) {
-                    qualify.check(ctx, edge)?;
+                for edge in &asm.undecoded_procedural_curve_edges {
+                    if keeps(edge.edge.as_str()) {
+                        qualify.check(ctx, edge)?;
+                    }
                 }
-            }
-            for edge in &asm.approximated_procedural_curve_edges {
-                if keeps(edge.edge.as_str()) {
-                    qualify.check(ctx, edge)?;
+                for edge in &asm.approximated_procedural_curve_edges {
+                    if keeps(edge.edge.as_str()) {
+                        qualify.check(ctx, edge)?;
+                    }
                 }
-            }
-            Ok(())
-        })?;
-        within(ctx, &ASM_FIELD, || {
-            qualify.check(ctx, &asm.stats)?;
-            qualify.check(ctx, &asm.withheld)
-        })?;
+                Ok(())
+            })?;
+            within(ctx, &ASM_FIELD, || {
+                qualify.check(ctx, &asm.stats)?;
+                qualify.check(ctx, &asm.withheld)
+            })?;
+        }
 
         let unique = self.graph.all_entities_unique();
         let mut dirty = match self.sequence {
-            Some(prior) if unique && self.unique => Some(Dirty {
-                prior,
-                arenas: self.dirty(asm, &matches, &kept),
+            Some(prior_seq) if unique && self.unique => Some(Dirty {
+                prior: prior_seq,
+                arenas: self.dirty(
+                    asm,
+                    shadow,
+                    prior.as_ref().map(|p| &p.records).or(read_only_prior),
+                    &matches,
+                    &kept,
+                ),
                 revised_included: false,
             }),
             _ => None,
         };
-        let mut prior = decoder.prior.borrow_mut();
         let follows = prior
             .as_ref()
             .is_some_and(|prior| Some(prior.sequence) == self.sequence);
@@ -2515,32 +2612,41 @@ impl Patch {
                 let expected = {
                     let arena = cadmpeg_core::decode::DecodeArena::new();
                     let local = ctx.checkpoint().resume(&arena);
-                    Qualify::new(decoder.blob.namespace)
-                        .ok()
-                        .and_then(|mut qualify| {
-                            Self::full(
-                                &local,
-                                decoder,
-                                &mut qualify,
+                    Qualify::new(if pre_qualified {
+                        None
+                    } else {
+                        decoder.blob.namespace
+                    })
+                    .ok()
+                    .and_then(|mut qualify| {
+                        Self::full(
+                            &local,
+                            decoder,
+                            &mut qualify,
+                            (
                                 asm,
-                                &self.arenas,
-                                &kept,
-                                attributes,
-                            )
-                            .ok()
-                        })
+                                shadow,
+                                prior.as_ref().map(|p| &p.records).or(read_only_prior),
+                            ),
+                            &self.arenas,
+                            &kept,
+                            (attributes, pre_prefixed),
+                        )
+                        .ok()
+                    })
                 };
                 let built = live::build(
                     live::Inputs {
                         ctx,
                         qualify: &mut qualify,
-                        prefix: decoder.prefix,
+                        prefix: if pre_prefixed { "" } else { decoder.prefix },
                         tolerances: decoder.tolerances,
                         graph: &self.graph,
                         arenas: &self.arenas,
                         lookup: &mut self.lookup,
                         admits_tracker: &mut self.admits_tracker,
                         asm,
+                        shadow,
                         kept: &kept,
                         dirty: &mut dirty.arenas,
                         attributes,
@@ -2595,10 +2701,14 @@ impl Patch {
                         ctx,
                         decoder,
                         &mut qualify,
-                        asm,
+                        (
+                            asm,
+                            shadow,
+                            prior.as_ref().map(|p| &p.records).or(read_only_prior),
+                        ),
                         &self.arenas,
                         &kept,
-                        attributes,
+                        (attributes, pre_prefixed),
                     )?,
                     None,
                 )
@@ -2631,10 +2741,10 @@ impl Patch {
         ctx: &DecodeContext<'_>,
         decoder: &super::StateDecoder<'_>,
         qualify: &mut Qualify<'_>,
-        asm: &AsmBrep,
+        input: (&AsmBrep, Option<&ShadowGraph>, Option<&Topology>),
         arenas: &Arenas,
         kept: &AllKept,
-        attributes: usize,
+        (attributes, pre_prefixed): (usize, bool),
     ) -> Result<Full, CodecError> {
         let mut scratch = CadIr::empty();
         scratch.tolerances = *decoder.tolerances;
@@ -2642,7 +2752,7 @@ impl Patch {
         let (proc_surfaces, proc_curves) = kept.qualify_into_topology(
             ctx,
             qualify,
-            asm,
+            input,
             arenas,
             &mut scratch.geometry,
             &mut unknowns,
@@ -2670,14 +2780,16 @@ impl Patch {
             }
         }));
         let mut records = scratch.geometry;
-        super::prefix_records(ctx, decoder.prefix, &mut records, &mut unknowns, &mut notes)?;
-        for note in admitted
-            .edges
-            .iter_mut()
-            .flat_map(|projection| &mut projection.notes)
-            .chain(admitted.supports.iter_mut().flatten())
-        {
-            super::prefix_note(decoder.prefix, note);
+        if !pre_prefixed {
+            super::prefix_records(ctx, decoder.prefix, &mut records, &mut unknowns, &mut notes)?;
+            for note in admitted
+                .edges
+                .iter_mut()
+                .flat_map(|projection| &mut projection.notes)
+                .chain(admitted.supports.iter_mut().flatten())
+            {
+                super::prefix_note(decoder.prefix, note);
+            }
         }
         let mut projected_ends = 0;
         let mut all = Vec::new();
@@ -2696,15 +2808,182 @@ impl Patch {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn commit(&mut self, asm: AsmBrep, patched: Patched) -> StateRecords {
-        self.arenas.commit(patched.kept);
-        self.units.keep(asm);
+        self.commit_shadow(asm, None, None, false, patched)
+    }
+
+    pub(super) fn commit_shadow(
+        &mut self,
+        asm: AsmBrep,
+        shadow: Option<ShadowGraph>,
+        prior_for_full: Option<&Topology>,
+        can_evict: bool,
+        patched: Patched,
+    ) -> StateRecords {
         self.admitted = patched.admitted;
         self.sequence = Some(patched.records.sequence);
         self.procedurals = patched.procedurals;
         self.unique = patched.unique;
-        let mut records = patched.records;
-        records.prior = patched.undo.map(|undo| undo.removed.records);
+        let records = patched.records;
+        let kept = patched.kept;
+        let undo = patched.undo;
+        if let Some(mut shadow) = shadow {
+            if let Some(undo) = &undo {
+                let edges_admitted = &self.admitted.edges;
+                macro_rules! update_shadow {
+                    ($name:ident, $mutated:expr) => {
+                        shadow.$name.update_from_live(
+                            &LiveShadowUpdate {
+                                old_identity_prefix: kept.$name.identity_prefix,
+                                kept_count: kept.$name.count,
+                                there: &undo.layouts.$name.there,
+                                removed: &undo.removed.records.$name,
+                                prior_slice: &records.records.$name,
+                            },
+                            |pos| kept.$name.row(&self.arenas.$name, pos),
+                            $mutated,
+                        );
+                    };
+                }
+                if can_evict {
+                    update_shadow!(regions, |_, _| false);
+                    update_shadow!(shells, |_, _| false);
+                    update_shadow!(faces, |_, _| false);
+                    update_shadow!(loops, |_, _| false);
+                    update_shadow!(coedges, |_, _| false);
+                    update_shadow!(edges, |pos, _| edges_admitted
+                        .get(pos)
+                        .is_some_and(|p| p.projected > 0));
+                    update_shadow!(vertices, |_, _| false);
+                    update_shadow!(points, |_, _| false);
+                    update_shadow!(surfaces, |_, s| matches!(
+                        s.geometry,
+                        cadmpeg_ir::geometry::SurfaceGeometry::Procedural { .. }
+                    ));
+                    update_shadow!(curves, |_, c| matches!(
+                        c.geometry,
+                        cadmpeg_ir::geometry::CurveGeometry::Procedural { .. }
+                    ));
+                    update_shadow!(pcurves, |_, _| false);
+                } else if let Some(prior_topo) = prior_for_full {
+                    shadow.materialize(prior_topo);
+                }
+                self.arenas.commit(kept);
+            } else {
+                self.arenas.commit(kept);
+                if can_evict {
+                    let edges_admitted = &self.admitted.edges;
+                    if let Some(old_prior) = prior_for_full {
+                        macro_rules! update_full_shadow {
+                            ($name:ident, $mutated:expr) => {
+                                shadow.$name.update_from_full(
+                                    &FullShadowUpdate {
+                                        kept_rows: &self.arenas.$name.kept_rows,
+                                        old_prior_slice: &old_prior.$name,
+                                        new_prior_slice: &records.records.$name,
+                                    },
+                                    $mutated,
+                                );
+                            };
+                        }
+                        update_full_shadow!(regions, |_, _| false);
+                        update_full_shadow!(shells, |_, _| false);
+                        update_full_shadow!(faces, |_, _| false);
+                        update_full_shadow!(loops, |_, _| false);
+                        update_full_shadow!(coedges, |_, _| false);
+                        update_full_shadow!(edges, |pos, _| edges_admitted
+                            .get(pos)
+                            .is_some_and(|p| p.projected > 0));
+                        update_full_shadow!(vertices, |_, _| false);
+                        update_full_shadow!(points, |_, _| false);
+                        update_full_shadow!(surfaces, |_, s| matches!(
+                            s.geometry,
+                            cadmpeg_ir::geometry::SurfaceGeometry::Procedural { .. }
+                        ));
+                        update_full_shadow!(curves, |_, c| matches!(
+                            c.geometry,
+                            cadmpeg_ir::geometry::CurveGeometry::Procedural { .. }
+                        ));
+                        update_full_shadow!(pcurves, |_, _| false);
+                    } else {
+                        shadow.regions.evict_from_full(
+                            &self.arenas.regions.kept_rows,
+                            &records.records.regions,
+                            |_, _| false,
+                        );
+                        shadow.shells.evict_from_full(
+                            &self.arenas.shells.kept_rows,
+                            &records.records.shells,
+                            |_, _| false,
+                        );
+                        shadow.faces.evict_from_full(
+                            &self.arenas.faces.kept_rows,
+                            &records.records.faces,
+                            |_, _| false,
+                        );
+                        shadow.loops.evict_from_full(
+                            &self.arenas.loops.kept_rows,
+                            &records.records.loops,
+                            |_, _| false,
+                        );
+                        shadow.coedges.evict_from_full(
+                            &self.arenas.coedges.kept_rows,
+                            &records.records.coedges,
+                            |_, _| false,
+                        );
+                        shadow.edges.evict_from_full(
+                            &self.arenas.edges.kept_rows,
+                            &records.records.edges,
+                            |pos, _| edges_admitted.get(pos).is_some_and(|p| p.projected > 0),
+                        );
+                        shadow.vertices.evict_from_full(
+                            &self.arenas.vertices.kept_rows,
+                            &records.records.vertices,
+                            |_, _| false,
+                        );
+                        shadow.points.evict_from_full(
+                            &self.arenas.points.kept_rows,
+                            &records.records.points,
+                            |_, _| false,
+                        );
+                        shadow.surfaces.evict_from_full(
+                            &self.arenas.surfaces.kept_rows,
+                            &records.records.surfaces,
+                            |_, s| {
+                                matches!(
+                                    s.geometry,
+                                    cadmpeg_ir::geometry::SurfaceGeometry::Procedural { .. }
+                                )
+                            },
+                        );
+                        shadow.curves.evict_from_full(
+                            &self.arenas.curves.kept_rows,
+                            &records.records.curves,
+                            |_, c| {
+                                matches!(
+                                    c.geometry,
+                                    cadmpeg_ir::geometry::CurveGeometry::Procedural { .. }
+                                )
+                            },
+                        );
+                        shadow.pcurves.evict_from_full(
+                            &self.arenas.pcurves.kept_rows,
+                            &records.records.pcurves,
+                            |_, _| false,
+                        );
+                    }
+                } else if let Some(prior_topo) = prior_for_full {
+                    shadow.materialize(prior_topo);
+                }
+            }
+            self.units.keep_shadow(asm, shadow, records.sequence);
+        } else {
+            self.arenas.commit(kept);
+            self.units.keep(asm);
+        }
+        let mut records = records;
+        records.prior = undo.map(|undo| undo.removed.records);
         records
     }
 
@@ -2798,7 +3077,14 @@ impl Patch {
         dirty.revised_included = true;
     }
 
-    fn dirty(&mut self, asm: &AsmBrep, matches: &AllMatches, kept: &AllKept) -> DirtyArenas {
+    fn dirty(
+        &mut self,
+        asm: &AsmBrep,
+        shadow: Option<&ShadowGraph>,
+        prior: Option<&Topology>,
+        matches: &AllMatches,
+        kept: &AllKept,
+    ) -> DirtyArenas {
         let proc_surfaces = changed(
             &self.arenas.procedural_surfaces,
             &matches.procedural_surfaces,
@@ -2844,17 +3130,30 @@ impl Patch {
             };
             let mut fe = Vec::new();
             for (at, row) in kept.edges.iter_rows(&self.arenas.edges).enumerate() {
-                if on(asm.edges[row].curve()) {
+                let curve = match shadow {
+                    Some(sh) => sh
+                        .edges
+                        .get(row, prior.map_or(&[][..], |p| &p.edges))
+                        .and_then(Edge::curve),
+                    None => asm.edges[row].curve(),
+                };
+                if on(curve) {
                     fe.push(at);
                 }
             }
             let mut fc = Vec::new();
             for (at, row) in kept.coedges.iter_rows(&self.arenas.coedges).enumerate() {
-                if on(asm.coedges[row]
-                    .use_curve
-                    .as_ref()
-                    .map(|use_curve| &use_curve.curve))
-                {
+                let curve = match shadow {
+                    Some(sh) => sh
+                        .coedges
+                        .get(row, prior.map_or(&[][..], |p| &p.coedges))
+                        .and_then(|c| c.use_curve.as_ref().map(|use_curve| &use_curve.curve)),
+                    None => asm.coedges[row]
+                        .use_curve
+                        .as_ref()
+                        .map(|use_curve| &use_curve.curve),
+                };
+                if on(curve) {
                     fc.push(at);
                 }
             }
