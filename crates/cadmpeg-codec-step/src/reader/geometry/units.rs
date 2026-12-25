@@ -32,6 +32,40 @@ pub(super) struct DocumentLengthUnitOutcome {
     pub(super) loss: Option<LossNote>,
 }
 
+/// The units that a representation context assigns.
+pub(super) fn assigned_units(context: &RawRecord) -> impl Iterator<Item = u64> + '_ {
+    context
+        .partial("GLOBAL_UNIT_ASSIGNED_CONTEXT")
+        .and_then(|partial| partial.parameters.first())
+        .and_then(Value::list)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::reference)
+}
+
+/// The units of `kind`, such as `LENGTH_UNIT`, that a representation context
+/// assigns.
+pub(in crate::reader) fn assigned_units_of<'a>(
+    context: &'a RawRecord,
+    kind: &'a str,
+    exchange: &'a Exchange,
+) -> impl Iterator<Item = u64> + 'a {
+    assigned_units(context).filter(move |&id| {
+        exchange
+            .records()
+            .get(id)
+            .is_some_and(|unit| unit.partial(kind).is_some())
+    })
+}
+
+/// The one symbol that all of `symbols` are; `None` where one is unknown or
+/// they differ.
+fn common_symbol(symbols: impl IntoIterator<Item = Option<UnitSymbol>>) -> Option<UnitSymbol> {
+    let mut symbols = symbols.into_iter();
+    let first = symbols.next()??;
+    symbols.all(|symbol| symbol == Some(first)).then_some(first)
+}
+
 /// Resolve the document's length unit declarations across contexts and unscoped records.
 pub(super) fn resolve_document_length_unit(
     exchange: &Exchange,
@@ -43,23 +77,7 @@ pub(super) fn resolve_document_length_unit(
     let mut first_conflicting_context: Option<u64> = None;
 
     for (&context_id, record) in exchange.records() {
-        let Some(units) = record
-            .partial("GLOBAL_UNIT_ASSIGNED_CONTEXT")
-            .and_then(|partial| partial.parameters.first())
-            .and_then(Value::list)
-        else {
-            continue;
-        };
-        let mut unit_ids = Vec::new();
-        for id in units.iter().filter_map(Value::reference) {
-            if exchange
-                .records()
-                .get(id)
-                .is_some_and(|unit| unit.partial("LENGTH_UNIT").is_some())
-            {
-                unit_ids.push(id);
-            }
-        }
+        let unit_ids = assigned_units_of(record, "LENGTH_UNIT", exchange).collect::<Vec<_>>();
         if unit_ids.is_empty() {
             continue;
         }
@@ -571,40 +589,15 @@ pub(in crate::reader) fn context_length_unit_symbol(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<UnitSymbol>, CodecError> {
-    let Some(units) = exchange
-        .records()
-        .get(context_id)
-        .and_then(|record| record.partial("GLOBAL_UNIT_ASSIGNED_CONTEXT"))
-        .and_then(|partial| partial.parameters.first())
-        .and_then(Value::list)
-    else {
+    let Some(context) = exchange.records().get(context_id) else {
         return Ok(None);
     };
-    let mut resolved = Vec::new();
-    for id in units.iter().filter_map(Value::reference) {
-        if exchange
-            .records()
-            .get(id)
-            .is_none_or(|unit| unit.partial("LENGTH_UNIT").is_none())
-        {
-            continue;
-        }
+    let mut symbols = Vec::new();
+    for id in assigned_units_of(context, "LENGTH_UNIT", exchange) {
         let (decl, scale) = describe_length_unit(id, exchange, &mut BTreeSet::new(), ctx)?;
-        if scale.is_none() {
-            return Ok(None);
-        }
-        let Some(symbol) = length_unit_symbol(&decl) else {
-            return Ok(None);
-        };
-        resolved.push(symbol);
+        symbols.push(scale.and_then(|_| length_unit_symbol(&decl)));
     }
-    let Some(&first) = resolved.first() else {
-        return Ok(None);
-    };
-    Ok(resolved
-        .iter()
-        .all(|&symbol| symbol == first)
-        .then_some(first))
+    Ok(common_symbol(symbols))
 }
 
 /// Neutral plane-angle symbol for one representation context when every
@@ -613,29 +606,11 @@ pub(in crate::reader) fn context_angle_unit_symbol(
     context_id: u64,
     exchange: &Exchange,
 ) -> Option<UnitSymbol> {
-    let units = exchange
-        .records()
-        .get(context_id)?
-        .partial("GLOBAL_UNIT_ASSIGNED_CONTEXT")?
-        .parameters
-        .first()?
-        .list()?;
-    let mut resolved = Vec::new();
-    for id in units.iter().filter_map(Value::reference) {
-        let Some(record) = exchange.records().get(id) else {
-            continue;
-        };
-        if record.partial("PLANE_ANGLE_UNIT").is_none() {
-            continue;
-        }
-        let symbol = angle_unit_symbol(record, exchange)?;
-        resolved.push(symbol);
-    }
-    let &first = resolved.first()?;
-    resolved
-        .iter()
-        .all(|&symbol| symbol == first)
-        .then_some(first)
+    let context = exchange.records().get(context_id)?;
+    common_symbol(
+        assigned_units_of(context, "PLANE_ANGLE_UNIT", exchange)
+            .map(|id| angle_unit_symbol(exchange.records().get(id)?, exchange)),
+    )
 }
 
 fn angle_unit_symbol(record: &RawRecord, exchange: &Exchange) -> Option<UnitSymbol> {

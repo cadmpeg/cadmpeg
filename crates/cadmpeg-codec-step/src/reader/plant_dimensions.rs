@@ -17,8 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::PositiveReal;
 
-use super::geometry::unit_scale_mm;
+use super::geometry::{assigned_units_of, context_unit_scales, unit_scale_mm};
 use super::{RecordExt, ValueExt};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
@@ -273,26 +274,10 @@ fn context_length_unit(
     context: u64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(u64, f64)>, CodecError> {
-    let Some(units) = exchange
-        .records()
-        .get(context)
-        .and_then(|record| record.partial("GLOBAL_UNIT_ASSIGNED_CONTEXT"))
-        .and_then(|partial| partial.parameters.first())
-        .and_then(Value::list)
-    else {
+    let Some(record) = exchange.records().get(context) else {
         return Ok(None);
     };
-    for unit in units.iter().filter_map(Value::reference) {
-        let is_length = exchange
-            .records()
-            .get(unit)
-            .is_some_and(|record| record.partial("LENGTH_UNIT").is_some());
-        if !is_length {
-            continue;
-        }
-        if let Some(scale) = unit_scale_mm(unit, exchange, &mut BTreeSet::new(), ctx)? {
-            return Ok(Some((unit, scale.get())));
-        }
-    }
-    Ok(None)
+    let unit = assigned_units_of(record, "LENGTH_UNIT", exchange).next();
+    let (scale, _) = context_unit_scales(context, exchange, ctx)?;
+    Ok(unit.zip(scale.map(PositiveReal::get)))
 }
