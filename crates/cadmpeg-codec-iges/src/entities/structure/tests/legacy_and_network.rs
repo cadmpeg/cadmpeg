@@ -604,24 +604,11 @@ fn container_only_preserves_raw_occurrence_expansion_without_structure_admission
 }
 
 fn network_null_connect_point_file(global: &[u8]) -> Vec<u8> {
-    owned_test_file_with_global(
-        &[
-            OwnedTestEntity::new(
-                132,
-                0,
-                "DEFPIN",
-                "00000400",
-                "132,0,0,0,0,1,1,2HP1,0,3HPIN,0,1,1,0,3;",
-            ),
-            OwnedTestEntity::new(320, 0, "NETWORK", "00000200", "320,0,3HNET,0,1,2HR1,0,1,1;"),
-            OwnedTestEntity::new(
-                420,
-                0,
-                "NETINST",
-                "00000000",
-                "420,3,10,20,30,1,,,1,2HU1,0,1,0;",
-            ),
-        ],
+    crate::test_support::test_owned::owned_spec_with_global(
+        "\
+DEFPIN@00000400 132,0,0,0,0,1,1,2HP1,0,3HPIN,0,1,1,0,3;
+NETWORK@00000200 320,0,3HNET,0,1,2HR1,0,1,1;
+NETINST 420,3,10,20,30,1,,,1,2HU1,0,1,0;",
         global,
     )
 }

@@ -223,6 +223,7 @@ impl<'de, T: TryFrom<Vec<u8>>> Deserialize<'de> for NativeBytes<T> {
                 if !text.len().is_multiple_of(2)
                     || !text.bytes().all(|byte| byte.is_ascii_hexdigit())
                 {
+                    super::privacy::refused_payload(text);
                     return Err(E::custom(
                         "native bytes must be an even-length hexadecimal string",
                     ));
