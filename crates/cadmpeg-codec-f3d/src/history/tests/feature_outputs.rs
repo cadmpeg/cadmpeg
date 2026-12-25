@@ -51,11 +51,12 @@ pub(super) fn scope_between(
     previous_state_id: i64,
 ) -> crate::records::feature::scope::DesignParameterScope {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{state_id}"),
         DesignFeatureKind::BaseFeature,
         1,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(state_id);

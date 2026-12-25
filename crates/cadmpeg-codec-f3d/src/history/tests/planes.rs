@@ -14,11 +14,12 @@ use std::collections::HashMap;
 fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
     use crate::history_records::AsmHistoricalPlane;
     use cadmpeg_ir::math::{Point3, Vector3};
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#42",
         crate::records::feature::scope::DesignFeatureKind::Mirror,
         42,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -400,11 +401,12 @@ fn bound_mirror_plane_with_history_count(
 ) -> Option<crate::records::feature::patterns::DesignPlane> {
     use crate::history_records::AsmHistoricalPlane;
     use cadmpeg_ir::math::{Point3, Vector3};
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#42",
         crate::records::feature::scope::DesignFeatureKind::Mirror,
         42,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -704,11 +706,12 @@ fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane()
     let bound = |primary_identity: u64,
                  histories: &[crate::history_records::AsmHistory],
                  proven_plane_scope: bool| {
-        let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+        let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:scope#42",
             crate::records::feature::scope::DesignFeatureKind::Mirror,
             42,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(2);
@@ -877,11 +880,12 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
     let bound_in = |histories: &[AsmHistory],
                     types: Vec<crate::records::entity_header::SegmentType>,
                     plane_scope: u32| {
-        let mut mirror = crate::records::feature::scope::DesignParameterScope::empty(
+        let mut mirror = crate::records::feature::scope::DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:scope#42",
             crate::records::feature::scope::DesignFeatureKind::Mirror,
             42,
-        );
+        )
+        .unwrap();
         mirror
             .try_edit(|draft| {
                 draft.history_state_id = Some(2);
@@ -906,11 +910,12 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
                 json::from_value(construction).expect("mirror construction")
             });
         }
-        let mut work_plane = crate::records::feature::scope::DesignParameterScope::empty(
+        let mut work_plane = crate::records::feature::scope::DesignParameterScope::try_empty(
             &format!("f3d:Design/BulkStream.dat:scope#{plane_scope}"),
             crate::records::feature::scope::DesignFeatureKind::WorkPlane,
             plane_scope,
-        );
+        )
+        .unwrap();
         if let crate::records::feature::scope::DesignScopePayloadMut::WorkPlane(slot) =
             work_plane.payload_mut()
         {
@@ -1089,11 +1094,12 @@ fn an_origin_plane_selection_outranks_a_face_reading_with_a_later_recipe() {
     let plane = |recipe_program_offset: u64| {
         let mut face = crate::test_support::history::bounded_face_operand(Vec::new());
         face.recipe_program_offset = recipe_program_offset;
-        let mut mirror = crate::records::feature::scope::DesignParameterScope::empty(
+        let mut mirror = crate::records::feature::scope::DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:scope#42",
             crate::records::feature::scope::DesignFeatureKind::Mirror,
             42,
-        );
+        )
+        .unwrap();
         mirror
             .try_edit(|draft| {
                 draft.history_state_id = Some(2);

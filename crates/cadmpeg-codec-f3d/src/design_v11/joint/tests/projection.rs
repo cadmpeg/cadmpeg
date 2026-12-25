@@ -182,7 +182,8 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
         }
     };
     let scope_id = scope(109);
-    let mut native = DesignParameterScope::empty(&scope_id, DesignFeatureKind::Assemble, 109);
+    let mut native =
+        DesignParameterScope::try_empty(&scope_id, DesignFeatureKind::Assemble, 109).unwrap();
     native
         .try_edit(|draft| {
             crate::design::test_support::lengthen_scope_frame(draft, 268);
@@ -549,10 +550,12 @@ fn decoded_origin_group(
         sub.clone(),
     ));
     let mut scopes = vec![record];
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "design_parameter_scopes", &scopes)
-        .unwrap();
+    crate::native::set_parameter_scopes_arena(
+        &ctx,
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        &scopes,
+    )
+    .unwrap();
     let mut losses = Vec::new();
     crate::design::assembly::rigid_group_poses::state_member_poses(
         &ctx,

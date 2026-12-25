@@ -694,11 +694,7 @@ fn edge_points(read: &CadIr) -> Vec<Point3> {
 fn a_cylinder_face_whose_parameter_curves_have_no_exact_form_keeps_its_model_space_boundary() {
     let sweep = PI / 3.0;
     for (stretch, bottom_pcurve) in [(STRETCH, false), (MIRROR_STRETCH, false), (STRETCH, true)] {
-        let (losses, read) = written_under(
-            cut_cylinder_sector(sweep, bottom_pcurve),
-            stretch,
-            &["iges/topology.boundary-winding-unresolved"],
-        );
+        let (losses, read) = written_under(cut_cylinder_sector(sweep, bottom_pcurve), stretch, &[]);
         for code in ["iges/writer.body-omitted", "iges/writer.face-omitted"] {
             assert!(charged(&losses, code).is_empty(), "{losses:#?}");
         }

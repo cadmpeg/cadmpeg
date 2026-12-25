@@ -718,7 +718,7 @@ fn unresolved_explicit_region_fixture(
             }
         }))
         .unwrap();
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#7",
         crate::records::feature::scope::DesignScopePayload::Extrude(Some(
             crate::records::feature::scope::DesignExtrudeScope {
@@ -727,7 +727,8 @@ fn unresolved_explicit_region_fixture(
             },
         )),
         7,
-    );
+    )
+    .unwrap();
     if let Some((state_id, prev_state_id)) = history_states {
         scope
             .try_edit(|draft| {
@@ -866,7 +867,7 @@ fn explicit_region_with_extended_incidence_refuses_fallback_for_trimmed_curve_po
                     }
                 }))
                 .unwrap();
-            let scope = crate::records::feature::scope::DesignParameterScope::empty(
+            let scope = crate::records::feature::scope::DesignParameterScope::try_empty(
                 "f3d:Design/BulkStream.dat:scope#7",
                 crate::records::feature::scope::DesignScopePayload::Extrude(Some(
                     crate::records::feature::scope::DesignExtrudeScope {
@@ -875,7 +876,8 @@ fn explicit_region_with_extended_incidence_refuses_fallback_for_trimmed_curve_po
                     },
                 )),
                 7,
-            );
+            )
+            .unwrap();
             let sketches = [sketch.clone()];
             let scopes = [scope];
             let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
@@ -1043,7 +1045,7 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
                 }
             }))
             .unwrap();
-        let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+        let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:scope#7",
             crate::records::feature::scope::DesignScopePayload::Extrude(Some(
                 crate::records::feature::scope::DesignExtrudeScope {
@@ -1052,7 +1054,8 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
                 },
             )),
             7,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.frame_length = 124;
@@ -1311,7 +1314,8 @@ fn a_profile_of_sketch_curves_is_no_face_of_the_state_before() {
         state_ids: Vec::new(),
     });
     let mut scope =
-        DesignParameterScope::empty("stream:scope#7", DesignScopePayload::Extrude(None), 7);
+        DesignParameterScope::try_empty("stream:scope#7", DesignScopePayload::Extrude(None), 7)
+            .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 124;

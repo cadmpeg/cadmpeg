@@ -41,11 +41,12 @@ fn extrude_of_regions<'a>(
 }
 
 fn scope() -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#1",
         DesignFeatureKind::Extrude,
         1,
     )
+    .unwrap()
 }
 
 fn unprofiled(id: &SketchEntityId) -> (SketchEntityId, cadmpeg_ir::report::loss::LossNote) {
