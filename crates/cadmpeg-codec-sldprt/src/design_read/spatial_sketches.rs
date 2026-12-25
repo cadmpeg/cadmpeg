@@ -127,7 +127,8 @@ impl SpatialArc {
             && [first, last]
                 .iter()
                 .all(|arm| near(arm.dot(axis) / (radius * radius)));
-        let turn = if reversed { -radius } else { radius };
+        let length = axis.norm();
+        let turn = if reversed { -length } else { length };
         on.then(|| Self {
             center,
             start,

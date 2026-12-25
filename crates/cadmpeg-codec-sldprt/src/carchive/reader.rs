@@ -640,6 +640,9 @@ pub(crate) struct WalkedSweep {
     pub(crate) section: Option<u32>,
     /// The feature of the path.
     pub(crate) path: Option<u32>,
+    /// The curves of the path in its sketch, by their chain identifiers, in
+    /// the order of the path.
+    pub(crate) chain: Option<Vec<u32>>,
     pub(crate) options: Option<WalkedSweepOptions>,
     pub(crate) curve: WalkedSweepCurve,
 }
@@ -662,9 +665,6 @@ pub(crate) struct WalkedSweepOptions {
     pub(crate) thin: Option<u32>,
     /// The diameter in metres of a generated circular section.
     pub(crate) diameter_m: Option<f64>,
-    /// The curves of the path in its sketch, by their chain identifiers, in
-    /// the order of the path.
-    pub(crate) chain: Option<Vec<u32>>,
 }
 
 /// The values of a cosmetic thread (`moCThreadData_c`) that the walk read.

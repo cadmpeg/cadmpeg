@@ -273,7 +273,7 @@ impl Reader<'_> {
         };
         let picks = chain.into_iter().map(|curve| {
             let target = planar(curve).or_else(|| spatial(curve))?;
-            Some(super::super::sketch::pick(target))
+            Some(Picked::new(target))
         });
         let picks = named(picks)?;
         Some(self.selection(picks))

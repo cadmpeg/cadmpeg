@@ -118,6 +118,11 @@ pub(super) fn restate(
             restated.helper_points.insert(entity.id().clone(), helper);
         }
         let curve = curve(&entity.geometry);
+        let shape = match entity.geometry.definition() {
+            Geometry::Point { .. } => "point",
+            Geometry::Line { .. } => "line",
+            Geometry::Arc(_) => "arc",
+        };
         if curve.is_none() {
             restated.native_entities.push(entity.id().clone());
         }
@@ -126,7 +131,7 @@ pub(super) fn restate(
             sketch: read.id.clone(),
             definition: curve.map_or_else(
                 || EntityDefinition::Defined {
-                    form: Box::new(EntityForm::Native(native_name("line"))),
+                    form: Box::new(EntityForm::Native(native_name(shape))),
                     solved: None,
                 },
                 EntityDefinition::Free,
@@ -234,12 +239,14 @@ fn arc_curve(arc: &record::SpatialArc) -> Option<SpatialCurve> {
     let [first, last] = [arc.start, arc.end].map(|end| end.get().vector_from(center));
     let radius = first.norm();
     let normal = arc.normal;
+    // The start can depart from the plane of the normal by the tolerance of the arc.
     let along = first.dot(normal);
     let across = Vector3::new(
-        (first.x - along * normal.x) / radius,
-        (first.y - along * normal.y) / radius,
-        (first.z - along * normal.z) / radius,
+        first.x - along * normal.x,
+        first.y - along * normal.y,
+        first.z - along * normal.z,
     );
+    let across = *UnitVector3::normalized(across)?.as_raw();
     let angle = first.cross(last).dot(normal).atan2(first.dot(last));
     let turn = if arc.start == arc.end {
         TAU
@@ -288,5 +295,34 @@ impl SketchPlaces<Spatial> for Places<'_> {
             Geometry::Line { .. } => EntityClass::Line,
             Geometry::Arc(_) => EntityClass::Circle,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::FinitePoint3;
+
+    use super::{arc_curve, record};
+
+    /// The stored points of an arc can depart from one circle by a rounding.
+    #[test]
+    fn an_arc_with_rounded_points_has_a_circle() {
+        const DEPARTURE: f64 = 5.0e-6;
+        let points = |start: [f64; 3], pole: [f64; 3]| {
+            [start, [0.0, 10.0, 0.0], [0.0; 3], pole]
+                .map(|[x, y, z]| FinitePoint3::new(Point3::new(x, y, z)).unwrap())
+        };
+        for (start, pole) in [
+            ([10.0, 0.0, 0.0], [0.0, 0.0, 10.0 + DEPARTURE]),
+            ([10.0, 0.0, DEPARTURE], [0.0, 0.0, 10.0]),
+        ] {
+            for reversed in [false, true] {
+                let arc = record::SpatialArc::from_points(points(start, pole), reversed);
+                let arc = arc.expect("an arc within the tolerance");
+                assert!((arc.normal.norm() - 1.0).abs() < 1.0e-12);
+                assert!(arc_curve(&arc).is_some());
+            }
+        }
     }
 }

@@ -163,6 +163,7 @@ mod tests {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let mut reader = reader_over(&ctx, &[]);
         reader.sweeps.push(WalkedSweep {
+            chain: None,
             name: "Sweep1".to_owned(),
             section: None,
             path: None,

@@ -53,6 +53,8 @@ fn a_walked_path_takes_the_curves_that_its_chain_names() {
     for (chain, known) in [(vec![4, 27], true), (vec![4, 9999], false)] {
         let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
         let sweep = crate::carchive::reader::WalkedSweep {
+            curve: crate::carchive::reader::WalkedSweepCurve::Unread,
+            options: None,
             name: "Sweep1".to_owned(),
             section: None,
             path: Some(8),
