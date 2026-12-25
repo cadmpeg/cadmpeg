@@ -551,8 +551,8 @@ fn a_note_on_a_view_keeps_its_offset_from_the_centre_at_any_scale_and_rotation()
             assert_eq!(
                 (&placement["on"], &placement["at"]),
                 (
-                    &serde_json::json!(format!("fcstd:model:drawing#{on}:entity")),
-                    &serde_json::json!(at)
+                    &cadmpeg_core::json!(format!("fcstd:model:drawing#{on}:entity")),
+                    &cadmpeg_core::json!(at)
                 ),
                 "{kind}{name}"
             );
