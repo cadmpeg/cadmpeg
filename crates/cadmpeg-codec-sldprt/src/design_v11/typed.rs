@@ -558,9 +558,7 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
             ))),
         )));
     }
-    let ids = |texts: &[cadmpeg_ir::design::ids::SketchEntityId]| {
-        NamedCount::of(texts)
-    };
+    let ids = |texts: &[cadmpeg_ir::design::ids::SketchEntityId]| NamedCount::of(texts);
     if !sketches.texts.is_empty() {
         notes.push(SldprtLossCode::DesignSketchTextOutlineDropped.note(format!(
             "{} sketch texts drop the glyph outlines they store, which a writer regenerates \
@@ -588,9 +586,7 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         }
         let causes = causes
             .into_iter()
-            .map(|(cause, texts)| {
-                format!("{cause} ({}: {})", texts.len(), NamedCount::of(texts))
-            })
+            .map(|(cause, texts)| format!("{cause} ({}: {})", texts.len(), NamedCount::of(texts)))
             .collect::<Vec<_>>();
         let texts = sketches
             .unstyled_texts

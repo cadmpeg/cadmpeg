@@ -47,8 +47,8 @@ mod units;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};

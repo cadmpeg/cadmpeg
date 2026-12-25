@@ -590,10 +590,11 @@ impl RetainedSourceRecord {
                 }
             }
         };
-        let retained = Self::from_bytes(stream, offset, bytes).map_err(|error| {
-            NativeConvertError::InvalidCollection(format!("retained record {id}: {error}"))
-        })?
-        .with_untyped(untyped);
+        let retained = Self::from_bytes(stream, offset, bytes)
+            .map_err(|error| {
+                NativeConvertError::InvalidCollection(format!("retained record {id}: {error}"))
+            })?
+            .with_untyped(untyped);
         Ok((id, retained))
     }
 }

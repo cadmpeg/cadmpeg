@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::text::NamedCount;
 use crate::loss::SldprtLossCode;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::{
     appearance::AppearanceTarget,
     display::DisplayIndex,

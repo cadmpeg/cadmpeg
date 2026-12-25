@@ -14,9 +14,9 @@ use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::bytes::{find, find_iter};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::part21::lex::{LexError, Lexer, LiteralAdmission, Token, TokenKind};
 use cadmpeg_ir::part21::strings::{decode, DirectText};

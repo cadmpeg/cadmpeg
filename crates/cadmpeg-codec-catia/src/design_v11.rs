@@ -6,8 +6,8 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::design::feature::FeatureOperation;

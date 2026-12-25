@@ -2,6 +2,7 @@
 //! `IronCAD` scene decode.
 
 use cadmpeg_asm::brep::annotations::annotate;
+use cadmpeg_asm::brep::identity_rewrite::Qualifier;
 use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
 use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::AsmBrep;
@@ -586,7 +587,9 @@ fn settle(
             || match body {
                 PendingBody::Acis { brep, retained } => match namespace {
                     Some(namespace) => {
-                        acis::qualify(ctx, *brep, namespace).map(|brep| PendingBody::Acis {
+                        let brep =
+                            Qualifier::new(acis::ID_FORMAT, namespace).qualify(ctx, *brep)?;
+                        Ok(PendingBody::Acis {
                             brep: Box::new(brep),
                             retained,
                         })

@@ -243,7 +243,8 @@ impl LaneRefusals {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryPcurveCirclePlaneMismatch.note(format!(
                 "Withheld a derived spherical pcurve at source offset {source_offset}: its midpoint leaves the edge circle plane"
-            )),
+            ))
+            .about(source_offset),
         );
     }
 
@@ -307,17 +308,16 @@ impl LaneRefusals {
         );
     }
 
+    /// Takes back the notes of [`Self::push_pcurve_circle_plane_mismatch`] for
+    /// the support at `source_offset`.
     pub(crate) fn remove_pcurve_circle_plane_mismatch(&mut self, source_offset: usize) {
-        let needle = format!("at source offset {source_offset}:");
-        let kind = crate::loss::CatiaLossCode::GeometryPcurveCirclePlaneMismatch.kind();
-        if let Some(pos) = self
-            .notes
-            .iter()
-            .position(|note| note.code == kind && note.message.contains(&needle))
-        {
-            self.notes.remove(pos);
-        }
+        cadmpeg_ir::report::loss::withdraw(
+            &mut self.notes,
+            crate::loss::CatiaLossCode::GeometryPcurveCirclePlaneMismatch.kind(),
+            source_offset,
+        );
     }
+
     pub(crate) fn push_body_selection_unresolved(&mut self) {
         self.notes.push(
             crate::loss::CatiaLossCode::TopologyBodySelectionUnresolved.note(
@@ -813,6 +813,13 @@ impl LaneRefusals {
         )));
     }
 
+    /// Push `note` unless the notes hold an equal one.
+    fn push_once(&mut self, note: cadmpeg_ir::report::loss::LossNote) {
+        if !self.notes.contains(&note) {
+            self.notes.push(note);
+        }
+    }
+
     /// State once that stations of the rolling-ball jet `object_id` take
     /// their angle from their chord.
     pub(crate) fn push_rolling_ball_chord_angles(&mut self, object_id: u32, stations: usize) {
@@ -820,9 +827,7 @@ impl LaneRefusals {
             "{stations} station(s) of the rolling-ball jet of object {object_id:#x} state angle \
              zero while a chord separates their rails; the chord gives the angle."
         ));
-        if !self.notes.contains(&note) {
-            self.notes.push(note);
-        }
+        self.push_once(note);
     }
 
     /// State once that the rolling-ball jet `object_id` is read from the
@@ -832,9 +837,7 @@ impl LaneRefusals {
             "The rolling-ball jet of object {object_id:#x} is read from a record that states its \
              integers as u32."
         ));
-        if !self.notes.contains(&note) {
-            self.notes.push(note);
-        }
+        self.push_once(note);
     }
 
     /// State once that a swept surface takes its profile from the target of
@@ -844,9 +847,7 @@ impl LaneRefusals {
             "A swept surface names the sampled parameter map at offset {source} as its profile; \
              the first curve of the map is the profile."
         ));
-        if !self.notes.contains(&note) {
-            self.notes.push(note);
-        }
+        self.push_once(note);
     }
 
     /// State once that a rolling-ball tail inner-limit flag disagrees with its
@@ -856,9 +857,7 @@ impl LaneRefusals {
             "A rolling-ball tail at offset {source} states an inner-limit flag that disagrees with \
              its maximal U limits and knot range; the consistent limits are kept."
         ));
-        if !self.notes.contains(&note) {
-            self.notes.push(note);
-        }
+        self.push_once(note);
     }
 
     /// Report exhaustion of a bounded sheet patch search.

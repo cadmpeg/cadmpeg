@@ -510,10 +510,7 @@ impl Out {
                 }
                 _ => continue,
             };
-            notes.push(code.note(format!(
-                "{operand}: {}",
-                NamedCount::of(features)
-            )));
+            notes.push(code.note(format!("{operand}: {}", NamedCount::of(features))));
         }
         notes.extend(operand_note(&self.unread));
         notes

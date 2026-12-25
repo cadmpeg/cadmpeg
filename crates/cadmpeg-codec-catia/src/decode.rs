@@ -2801,11 +2801,7 @@ fn decode_result(
     mut ir: CadIr,
     mut body: DecodeBody,
     structure: Option<&Structure>,
-    retained: (
-        Annotations,
-        Vec<UnknownRecord>,
-        Vec<GivenUpPart>,
-    ),
+    retained: (Annotations, Vec<UnknownRecord>, Vec<GivenUpPart>),
 ) -> Result<Decoded, CodecError> {
     let (mut annotations, unknowns, given_up) = retained;
     // The BREP buffer is `MainDataStream` followed by `SurfacicReps`; a note

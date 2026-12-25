@@ -3,7 +3,6 @@
 //! from their feature-input objects, and the plane each offset plane is
 //! offset from.
 
-use cadmpeg_core::text::NamedCount;
 use super::compact_reference_planes::principal_sketch_frame;
 use super::reference_geometry::{
     coordinate_systems, reference_axes, reference_planes, reference_points,
@@ -14,6 +13,7 @@ use crate::history::literals::{format_length_mm, parse_dimension_length_mm};
 use crate::history::project::{feature_ordinal, neutral_feature_id, source_ordered};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::geometry::parallel;

@@ -31,10 +31,7 @@ fn a_repeated_feature_id_costs_the_history_and_not_the_model() {
     assert!(ir.design.features.is_empty());
     let losses = charged_kind(&result.report().losses, &Cause::Undecoded.kind());
     assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(
-        losses[0].contains("two features have the id"),
-        "{losses:?}"
-    );
+    assert!(losses[0].contains("two features have the id"), "{losses:?}");
 }
 
 #[test]

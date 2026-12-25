@@ -371,10 +371,9 @@ impl Unread {
             MemberRole::Drawing | MemberRole::Preview | MemberRole::Thumbnail => {
                 [ArenaClass::Model].into()
             }
-            MemberRole::Cache
-            | MemberRole::Plugin
-            | MemberRole::Provenance
-            | MemberRole::Other => UNKNOWN_CONTENT.into(),
+            MemberRole::Cache | MemberRole::Plugin | MemberRole::Provenance | MemberRole::Other => {
+                UNKNOWN_CONTENT.into()
+            }
         }
     }
 
@@ -445,8 +444,7 @@ fn retained_records(
                     Vec::new(),
                 )
                 .with_untyped(
-                    unread
-                        .map_or_else(|| UNKNOWN_CONTENT.into(), |unread| unread.of_section(name)),
+                    unread.map_or_else(|| UNKNOWN_CONTENT.into(), |unread| unread.of_section(name)),
                 ),
             );
         }

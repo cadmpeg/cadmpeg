@@ -63,9 +63,7 @@ pub(crate) fn derived(
 ) {
     let (key, alone) = cadmpeg_ir::ids::component::split(source);
     let namespace = key
-        .and_then(|key| {
-            cadmpeg_ir::ids::component::qualify_namespace(&namespace, key).ok()
-        })
+        .and_then(|key| cadmpeg_ir::ids::component::qualify_namespace(&namespace, key).ok())
         .unwrap_or(namespace);
     (namespace, alone)
 }

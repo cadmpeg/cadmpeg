@@ -5,7 +5,7 @@ use super::{NativeUnknownRecord, RawRetainedBytes, UnknownRecord};
 
 rewrite_record!(NativeUnknownRecord, []; {id, links});
 
-rewrite_record!(UnknownRecord, []; {id, offset, retention, links});
+rewrite_record!(UnknownRecord, []; {id, offset, retention, links}; literal {untyped});
 
 impl crate::one_zero::OneZero for RawRetainedBytes {
     fn one_zero(&mut self) {}

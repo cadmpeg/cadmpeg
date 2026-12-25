@@ -1973,7 +1973,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             }
             losses.push(crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.note(format!(
                 "Curve {curve_id} chart on face {face_id} has samples outside its analytic candidate; its sampled path remains native"
-            )));
+            )).about(curve_id));
         }
     }
     let mut cap_ruling_ids = BTreeSet::new();

@@ -3654,14 +3654,14 @@ fn one_coedge_pcurve_use(value: Option<PcurveUse>) -> Vec<PcurveUse> {
     pcurves
 }
 
-/// Remove the unresolved-carrier losses of `curve_id`: a carrier that every
+/// Withdraw the unresolved-carrier losses of `curve_id`: a carrier that every
 /// stored sample of its chart paths agrees with is now transferred.
 fn settle_sampled_path_losses(losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>, curve_id: u32) {
-    let prefix = format!("Curve {curve_id} chart on face ");
-    losses.retain(|loss| {
-        loss.code != crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
-            || !loss.message.starts_with(&prefix)
-    });
+    cadmpeg_ir::report::loss::withdraw(
+        losses,
+        crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
+        curve_id,
+    );
 }
 
 /// Transfer the native `VisibGeom` B-rep: bodies, faces, loops, and coedges.

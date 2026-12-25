@@ -7,8 +7,8 @@
 
 use std::fmt;
 
-use cadmpeg_core::text::NamedCount;
 use crate::loss::StepLossCode;
+use cadmpeg_core::text::NamedCount;
 
 /// One admitted pcurve relation, by the three source records that locate it.
 pub(super) struct PcurveAdmission {

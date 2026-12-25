@@ -19,15 +19,11 @@ fn admissions(count: usize) -> Vec<PcurveAdmission> {
 #[test]
 fn admission_warning_names_the_bounded_exemplars_and_counts_the_rest() {
     let extra = 4;
-    let note = { pcurve_admission_note(&admissions(NAMED + extra)) }
-        .expect("warning fits policy");
+    let note = { pcurve_admission_note(&admissions(NAMED + extra)) }.expect("warning fits policy");
     let message = note.message.as_str();
 
     assert!(
-        message.contains(&format!(
-            "admits {} pcurve relation(s)",
-            NAMED + extra
-        )),
+        message.contains(&format!("admits {} pcurve relation(s)", NAMED + extra)),
         "{message}"
     );
     for index in 0..cadmpeg_core::decode::u64_from_index(NAMED) {
@@ -57,14 +53,11 @@ fn admission_warning_names_the_bounded_exemplars_and_counts_the_rest() {
 /// A count at the exemplar bound names every relation and counts no remainder.
 #[test]
 fn admission_warning_at_the_exemplar_bound_names_every_relation() {
-    let note = { pcurve_admission_note(&admissions(NAMED)) }
-        .expect("warning fits policy");
+    let note = { pcurve_admission_note(&admissions(NAMED)) }.expect("warning fits policy");
     let message = note.message.as_str();
 
     assert!(
-        message.contains(&format!(
-            "admits {NAMED} pcurve relation(s)"
-        )),
+        message.contains(&format!("admits {NAMED} pcurve relation(s)")),
         "{message}"
     );
     assert!(

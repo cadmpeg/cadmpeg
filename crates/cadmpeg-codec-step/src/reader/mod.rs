@@ -756,8 +756,7 @@ fn decode_exchange_mode(
             } else {
                 ids::header(span.start)
             };
-            let record =
-                UnknownRecord::retained(id, u64_from_index(span.start), bytes, Vec::new());
+            let record = UnknownRecord::retained(id, u64_from_index(span.start), bytes, Vec::new());
             opaque.push(if omitted {
                 record.with_untyped([ArenaClass::Model])
             } else {

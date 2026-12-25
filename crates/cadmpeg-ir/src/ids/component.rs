@@ -80,6 +80,8 @@ mod tests {
         let qualified = qualify_namespace(&namespace, "wheel").unwrap();
         assert_eq!(qualified.scope(), "wheel@design");
         assert!(is_key("wheel/hub"));
-        assert!(["", "a:b", "a@b", "a#b", "a b"].iter().all(|key| !is_key(key)));
+        assert!(["", "a:b", "a@b", "a#b", "a b"]
+            .iter()
+            .all(|key| !is_key(key)));
     }
 }

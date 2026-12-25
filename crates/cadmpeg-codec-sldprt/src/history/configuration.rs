@@ -13,12 +13,12 @@ mod profile_body_tests;
 #[cfg(test)]
 mod solid_tests;
 
-use cadmpeg_core::text::NamedCount;
 use crate::design_read::configurations::Configuration;
 use crate::design_read::nodes::{self as design_nodes, Node, Plane, PlaneReference, Role};
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::{ConfigurationValues, DesignRead};
 use crate::records::FeatureHistory;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, HashMap, HashSet};

@@ -8,8 +8,8 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::NamedCount;
 
 use crate::part21::{Instance, Value};
 

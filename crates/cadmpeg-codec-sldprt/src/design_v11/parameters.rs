@@ -1389,8 +1389,7 @@ impl<'a> Entries<'a> {
             let groups = unvalued
                 .iter()
                 .filter_map(|(reason, names)| {
-                    let chunk =
-                        names.get(start..names.len().min(start + PARAMETERS_PER_NOTE))?;
+                    let chunk = names.get(start..names.len().min(start + PARAMETERS_PER_NOTE))?;
                     (!chunk.is_empty())
                         .then(|| format!("{} {} ({})", chunk.len(), reason.why(), chunk.join(", ")))
                 })

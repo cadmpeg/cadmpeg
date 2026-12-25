@@ -74,10 +74,7 @@ pub(crate) fn scan<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Scan<'
         let streams = parasolid::extract_legacy_streams(ctx, part)?;
         (container, streams)
     };
-    Ok(Scan {
-        container,
-        streams,
-    })
+    Ok(Scan { container, streams })
 }
 
 /// Decode an NX `.prt` into IR and a loss report.

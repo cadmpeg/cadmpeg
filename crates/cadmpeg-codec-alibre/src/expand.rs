@@ -8,7 +8,7 @@
 //! recursively. A component that is not available stays an external
 //! definition, with the loss that says so.
 
-use cadmpeg_core::text::{NamedCount, is_guid_hyphenated};
+use cadmpeg_core::text::{is_guid_hyphenated, NamedCount};
 use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -636,10 +636,10 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
         .filter(|configuration| !configuration.unmapped.is_empty())
         .collect::<Vec<_>>();
     if !odd.is_empty() {
-        let shown = examples(
-            odd.iter()
-                .map(|configuration| format!("#{} {:?}", configuration.id, configuration.unmapped)),
-        );
+        let shown =
+            examples(odd.iter().map(|configuration| {
+                format!("#{} {:?}", configuration.id, configuration.unmapped)
+            }));
         losses.push(AlibreLossCode::AssemblyConfigurationUnmapped.note(format!(
             "{} assembly configuration(s) state attributes that the decode does not map, or list a record that is \
              neither an inclusion nor a member of the assembly: {shown}",

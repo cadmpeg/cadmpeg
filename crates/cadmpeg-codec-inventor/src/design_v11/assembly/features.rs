@@ -14,8 +14,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};

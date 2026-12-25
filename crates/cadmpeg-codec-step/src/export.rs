@@ -3389,10 +3389,8 @@ impl<'a> Builder<'a> {
         if solid {
             self.advanced_brep_items.insert(item);
         }
-        self.add_body_item(&region.body, item, context, items);
-        self.body_step_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(if solid { item } else { first_shell });
+        let link = if solid { item } else { first_shell };
+        self.add_linked_body_item(&region.body, item, link, context, items);
         let wire_written =
             plan.is_mixed_wire() && self.emit_region_wire(region, shells, context, items);
         self.emit_region_fallback_geometry(region, shells, context, wire_written, items);
@@ -3412,10 +3410,7 @@ impl<'a> Builder<'a> {
                 .insert(region.id.as_str().to_owned());
             return false;
         };
-        self.add_body_item(&region.body, item, context, items);
-        self.body_step_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(item);
+        self.add_linked_body_item(&region.body, item, item, context, items);
         true
     }
 
@@ -3432,11 +3427,24 @@ impl<'a> Builder<'a> {
             return false;
         };
         self.surface_set_items.insert(item);
-        self.add_body_item(&region.body, item, context, items);
-        self.body_step_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(item);
+        self.add_linked_body_item(&region.body, item, item, context, items);
         true
+    }
+
+    /// Place `item` in its body as a shape item. `link` names the body in
+    /// other records unless an earlier item of the body gave such a link.
+    fn add_linked_body_item(
+        &mut self,
+        body: &BodyId,
+        item: Ref,
+        link: Ref,
+        context: Ref,
+        items: &mut Vec<Ref>,
+    ) {
+        self.add_body_item(body, item, context, items);
+        self.body_step_refs
+            .entry(body.as_str().to_owned())
+            .or_insert(link);
     }
 
     /// Place `item` in its body as a shape item. Returns the placed item.

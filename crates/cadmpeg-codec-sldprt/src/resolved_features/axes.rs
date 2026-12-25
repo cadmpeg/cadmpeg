@@ -1,6 +1,5 @@
 //! Line reference directions and revolution axis inputs.
 
-use cadmpeg_core::text::NamedCount;
 use super::component_paths::is_profile_feature_object;
 use super::curves::compact_bounded_curve_tangent;
 use super::endpoints::{
@@ -28,6 +27,7 @@ use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{parallel, Surface, SurfaceGeometry};

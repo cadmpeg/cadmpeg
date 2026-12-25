@@ -367,9 +367,7 @@ pub(super) fn emit_legacy_arenas(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        preserve_passthrough_sections, ArenaClass, ContainerScan, UnknownRecord,
-    };
+    use super::{preserve_passthrough_sections, ArenaClass, ContainerScan, UnknownRecord};
 
     fn scan_with_visibgeom_section() -> ContainerScan<'static> {
         let mut scan = crate::test_support::empty_container_scan();

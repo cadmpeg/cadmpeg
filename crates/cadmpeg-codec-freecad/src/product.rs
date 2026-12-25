@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Product containers and link occurrences recovered from the application graph.
 
-use cadmpeg_core::text::NamedCount;
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
 use crate::placement::{placement_components, placement_matrix};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;

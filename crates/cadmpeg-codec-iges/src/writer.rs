@@ -5,7 +5,6 @@
 //! source image byte for byte. Otherwise the semantic writer emits the current
 //! supported neutral profile and refuses unsupported models or native records.
 
-use cadmpeg_core::text::NamedCount;
 use crate::card::write::CardWriter;
 use crate::directory::{integer_field, render_field};
 use crate::entities::affine_parameter_map;
@@ -17,6 +16,7 @@ use crate::entities::geometry::{
 use crate::entities::surfaces::surface_boundary_is_closed;
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::edge_ranges::{edges_with_directed_uses, unstated_edge_ranges};
 use cadmpeg_ir::codec::write::required_edge_ends;

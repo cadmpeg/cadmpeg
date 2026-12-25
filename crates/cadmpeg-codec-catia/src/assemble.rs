@@ -5,8 +5,8 @@
 //! loss accounting, neutral-model admissibility, source metadata, generic
 //! vector/range helpers, and the metadata/geometry/container report builders.
 
-use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::text::NamedCount;
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::dialect::DialectMatch;
@@ -859,14 +859,7 @@ pub(crate) fn build_geometry_report(
 pub(crate) fn build_metadata_fallback(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
-) -> Result<
-    (
-        CadIr,
-        cadmpeg_ir::Annotations,
-        Vec<UnknownRecord>,
-    ),
-    cadmpeg_core::CodecError,
-> {
+) -> Result<(CadIr, cadmpeg_ir::Annotations, Vec<UnknownRecord>), cadmpeg_core::CodecError> {
     let ir = CadIr::empty();
     let mut annotations = AnnotationBuilder::new();
 

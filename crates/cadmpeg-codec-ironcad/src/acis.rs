@@ -8,7 +8,6 @@ use cadmpeg_asm::sab::{frame_solved, PartitionEnd};
 use cadmpeg_asm::stream_error::{StreamError, StreamFailure, StreamFormat};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::unknown::part::Cause;
 
 /// Identity format of the B-rep entities that ACIS records decode.
@@ -90,21 +89,4 @@ pub(crate) fn decode(
         reduced_records: solved.removed.base_integers,
         unread: solved.unread(),
     })
-}
-
-/// Moves every identity of `brep` under `namespace`, so that the graphs of two
-/// records stay disjoint.
-pub(crate) fn qualify(
-    ctx: &DecodeContext<'_>,
-    brep: AsmBrep,
-    namespace: &str,
-) -> Result<AsmBrep, CodecError> {
-    let prefix = format!("{ID_FORMAT}:");
-    let mut map = IdentityMap::new(|source: &str| {
-        let suffix = source.strip_prefix(prefix.as_str()).unwrap_or(source);
-        Ok(format!("{ID_FORMAT}:brep/{namespace}/{suffix}"))
-    });
-    let rewritten = brep.rewrite_identities(ctx, &mut map);
-    map.finish()?;
-    rewritten
 }

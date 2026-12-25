@@ -7,8 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit, WorkBudget};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::document::CadIr;

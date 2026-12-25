@@ -13,9 +13,9 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use cadmpeg_core::text::NamedCount;
 use crate::application::artifact_store::{FileDestination, OptionalFileDestination};
 use anyhow::{bail, Context, Result};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::source_fidelity::arena_class_name;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;

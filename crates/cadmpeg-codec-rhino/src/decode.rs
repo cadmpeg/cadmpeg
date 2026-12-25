@@ -2541,8 +2541,9 @@ impl<'a> DecodeContext<'a> {
                     .ok_or_else(|| {
                         cadmpeg_core::CodecError::malformed("the document has no root product")
                     })?;
-                let design =
-                    crate::history::v11::project(ctx, history, &objects, source, root, &natives, ir)?;
+                let design = crate::history::v11::project(
+                    ctx, history, &objects, source, root, &natives, ir,
+                )?;
                 ir.design.features = design.features;
                 ir.design.containers = design.containers;
                 ir.design.scopes.push(design.scope);
