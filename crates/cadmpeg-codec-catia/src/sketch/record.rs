@@ -5,10 +5,13 @@
 //! typed relation. The design sketch and its relation are built from these
 //! records.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{DerivationMode, Planar, PlanarCurve, SketchRelation};
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
@@ -74,6 +77,17 @@ pub(crate) struct SketchProjection {
     pub(crate) piece: Option<u32>,
 }
 
+/// What a sketch stores of its elements that is not read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Unread {
+    #[default]
+    Nothing,
+    /// The source or the offset of an element. Each curve is read.
+    Source,
+    /// An element that can have a curve.
+    Curve,
+}
+
 /// One sketch the decoder admits.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRecord {
@@ -92,10 +106,11 @@ pub(crate) struct SketchRecord {
     pub(crate) splines: Vec<SketchSpline>,
     /// Elements that the sketch computes from model geometry.
     pub(crate) projections: Vec<SketchProjection>,
+    /// The point of the sketch at each end and each center that has one.
+    pub(crate) points: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
     /// A `ConstraintDYS` record of the sketch did not transfer as a typed constraint.
     pub(crate) unstated_constraints: bool,
-    /// An element of the sketch, or the mark of one, is unread.
-    pub(crate) unread_entities: bool,
+    pub(crate) unread: Unread,
 }
 
 impl SketchRecord {

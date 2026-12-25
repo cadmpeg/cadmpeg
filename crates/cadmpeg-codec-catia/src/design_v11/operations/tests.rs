@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The design operation of each kind of record (`catia.md` §7.3.2).
 
+use std::collections::BTreeMap;
+
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
@@ -10,7 +12,7 @@ use cadmpeg_ir::design::selection::{Picked, Picks};
 use super::*;
 use crate::design_v11::classes;
 use crate::operation::{PrincipalPlane, Record};
-use crate::sketch::record::SketchRecord;
+use crate::sketch::record::{SketchRecord, Unread};
 
 fn body() -> ContainerId {
     ContainerId::mint("catia:outer:container#body").unwrap()
@@ -64,8 +66,9 @@ fn a_sketch_is_typed_and_its_unread_entities_mark_the_feature() {
         curves: Vec::new(),
         splines: Vec::new(),
         projections: Vec::new(),
+        points: BTreeMap::new(),
         unstated_constraints: false,
-        unread_entities: true,
+        unread: Unread::Curve,
     })));
     assert_eq!(stated.operation, FeatureOperation::Sketch(sketch));
     assert_eq!(stated.unstated, Some(Unstated::Members));

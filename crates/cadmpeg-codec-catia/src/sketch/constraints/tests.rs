@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_ir::design::ops::sketch::SketchRelation;
-use cadmpeg_ir::design::selection::PrincipalEntity;
+use std::collections::BTreeMap;
 
-use super::{relation, Member, Shape, StoredConstraint};
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, SketchRelation};
+use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::stated_relation::CurvePoint;
+
+use super::{relation, relations, type_number, Member, Shape, StoredConstraint};
 use crate::native::feature_tree::NamedFields;
 use crate::native::{CatiaCatalog, CatiaNative};
 use crate::test_support::test_feature_tree::{part, stream_with_catalog, CATALOG};
@@ -28,14 +32,80 @@ fn read(payload: &[u8]) -> Option<StoredConstraint> {
     StoredConstraint::read(&NamedFields::of(payload, &catalog()))
 }
 
+fn entity(name: &str) -> SketchEntityId {
+    SketchEntityId::mint(format!("catia:outer:sketch-entity#{name}")).unwrap()
+}
+
 fn curve(shape: Shape) -> Member {
-    Member::Curve(
-        cadmpeg_ir::design::ids::SketchEntityId::mint(
-            "catia:outer:sketch-entity#0000000000-0000000001".to_owned(),
-        )
-        .unwrap(),
-        shape,
-    )
+    Member::Curve(entity("0000000000-0000000001"), shape)
+}
+
+/// A stored identity with the one name `name`.
+fn named_type(name: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(name.len()).unwrap();
+    let mut identity = vec![0x11, 0x03];
+    identity.extend([7; 16]);
+    identity.extend(u32::from(length + 2).to_le_bytes());
+    identity.extend(length.to_le_bytes());
+    identity.extend(name);
+    identity
+}
+
+/// The 18-byte name of a type whose last four bytes are `number`.
+fn type_name(number: u32) -> Vec<u8> {
+    let mut name = vec![
+        0x02, 0x10, 0x09, 0xdc, 0x64, 0x11, 0x00, 0x00, 0x01, 0x1e, 0x35, 0xdc, 0x47, 0xa9,
+    ];
+    name.extend(number.to_be_bytes());
+    name
+}
+
+/// The type name holds the number of the type plus three.
+#[test]
+fn a_type_has_an_entity_name_or_a_type_name() {
+    let mut entity_name = vec![0x09];
+    entity_name.extend(33_u32.to_le_bytes());
+    assert_eq!(type_number(&named_type(&entity_name)), Some(33));
+    assert_eq!(type_number(&named_type(&type_name(0x24))), Some(33));
+    assert_eq!(type_number(&named_type(&type_name(2))), None);
+    let mut other = type_name(0x24);
+    other[13] = 0xaa;
+    assert_eq!(type_number(&named_type(&other)), None);
+    let mut long = type_name(0x24);
+    long.push(0);
+    assert_eq!(type_number(&named_type(&long)), None);
+    assert_eq!(type_number(&named_type(&type_name(0x24)[..17])), None);
+}
+
+/// A length with an axis is measured between the ends of its line, so both
+/// need a point.
+#[test]
+fn a_length_along_an_axis_is_a_distance_of_the_ends() {
+    let (line, axis) = (curve(Shape::Line), Member::Frame(PrincipalEntity::XAxis));
+    let of = entity("0000000000-0000000001");
+    let mut points = BTreeMap::from([((of.clone(), CurvePoint::Start), entity("start"))]);
+    assert_eq!(relations(37, &[&line, &axis], Some(2.0), &points), None);
+    points.insert((of, CurvePoint::End), entity("end"));
+    let stated = relations(37, &[&line, &axis], Some(2.0), &points).unwrap();
+    let [SketchRelation::Distance {
+        a: Operand::Entity(a),
+        b: Operand::Entity(b),
+        along: Some(DistanceAxis::Along(Operand::Frame(PrincipalEntity::XAxis))),
+        ..
+    }] = stated.as_slice()
+    else {
+        panic!("one distance along the axis: {stated:?}");
+    };
+    assert_eq!((a, b), (&entity("start"), &entity("end")));
+    let origin = Member::Frame(PrincipalEntity::Origin);
+    for (operands, value) in [
+        ([&line, &axis], None),
+        ([&line, &origin], Some(2.0)),
+        ([&line, &line], Some(2.0)),
+        ([&axis, &line], Some(2.0)),
+    ] {
+        assert_eq!(relations(37, &operands, value, &points), None);
+    }
 }
 
 #[test]

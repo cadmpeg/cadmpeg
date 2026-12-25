@@ -2746,6 +2746,20 @@ Parsed by:
 | 21 | 4 | `proxy` | `u32` | little | spec | \| `+21` \| `u32le` \| entity identity of the proxy \| |
 | 25 | 1 | `cell_list` | `bytes[1]` | little | spec | \| `+25` \| `01` \| opening of the cell list \| · value `[1]` |
 
+## `sketch_constraint_type_name`
+
+Spec §7.3 · layout: byte offsets · size: 18 B
+
+The record is the name of a stored identity (section 7.3.4).
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/sketch/constraints.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 14 | `prefix` | `bytes[14]` | little | spec | \| `+0` \| `02 10 09 DC 64 11 00 00 01 1E 35 DC 47 A9` \| type prefix \| · value `[2, 16, 9, 220, 100, 17, 0, 0, 1, 30, 53, 220, 71, 169]` |
+| 14 | 4 | `number` | `u32` | big | spec | \| `+14` \| `u32be` \| number of the constraint type plus three \| |
+
 ## `stored_identity_header`
 
 Spec §7.3.4 · layout: byte offsets · size: 24 B

@@ -4,7 +4,8 @@
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DistanceAxis, EntityDefinition, Operand, Planar, PlanarCurve, SketchRelation,
+    AngleOperands, DefiningRole, DistanceAxis, EntityDefinition, Operand, Planar, PlanarCurve,
+    SketchRelation,
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_test_support::EditableDecodeResult;
@@ -130,13 +131,11 @@ fn record(entity_id: u8, tag: u8, payload: Vec<u8>) -> ValuedEntity {
 }
 
 /// Decode a part whose entity 5 is a compact sketch with `curves` from
-/// identity 12, and one constraint. The sketch support lists `axes`.
+/// identity 12, and `constraints`. The sketch support lists `axes`.
 fn decode_with_axes(
     axes: &[u8],
     curves: Vec<Curve>,
-    kind: u32,
-    operands: &[u8],
-    value: Option<f64>,
+    constraints: &[(u32, &[u8], Option<f64>)],
 ) -> EditableDecodeResult {
     let mut catalog = CATALOG.to_vec();
     catalog.extend(["PRTSketch", "Sketch"]);
@@ -169,22 +168,25 @@ fn decode_with_axes(
         roster.push(next);
         next += 1;
     }
-    let value = value.map(|value| {
-        let mut suffix = vec![0x84, 0x96, 0x82, VALUE];
-        real(&mut suffix, value);
-        records.push(ValuedEntity {
-            suffix,
-            ..record(next, VALUE, vec![0xfe])
+    for (kind, operands, value) in constraints {
+        let value = value.map(|value| {
+            let mut suffix = vec![0x84, 0x96, 0x82, VALUE];
+            real(&mut suffix, value);
+            records.push(ValuedEntity {
+                suffix,
+                ..record(next, VALUE, vec![0xfe])
+            });
+            next += 1;
+            next - 1
         });
+        records.push(record(
+            next,
+            CONSTRAINT,
+            constraint_payload(*kind, operands, value),
+        ));
+        roster.push(next);
         next += 1;
-        next - 1
-    });
-    records.push(record(
-        next,
-        CONSTRAINT,
-        constraint_payload(kind, operands, value),
-    ));
-    roster.push(next);
+    }
     records[3].prefix = vec![0x00, 0x08, SKETCH, SKETCH + 1];
     records[3].payload = roster_field(&roster);
     super::decode(
@@ -199,7 +201,7 @@ fn decode_constraint(
     operands: &[u8],
     value: Option<f64>,
 ) -> EditableDecodeResult {
-    decode_with_axes(&[ORIGIN, H, V], curves, kind, operands, value)
+    decode_with_axes(&[ORIGIN, H, V], curves, &[(kind, operands, value)])
 }
 
 fn unstated(result: &EditableDecodeResult) -> bool {
@@ -301,8 +303,87 @@ fn an_axis_that_the_support_does_not_list_is_no_operand() {
     native(&decode_with_axes(
         &[ORIGIN, V],
         vec![line([0.0, 0.0], [1.0, 0.0], 3.0)],
-        49,
-        &[A, H],
+        &[(49, &[A, H], None)],
+    ));
+}
+
+/// Type 32 has one operand and no value.
+#[test]
+fn a_type_32_constraint_fixes_its_operand() {
+    for operand in [
+        point(1.0, 2.0),
+        line([0.0, 0.0], [1.0, 0.0], 3.0),
+        circle(1.0, 1.0, 2.0),
+    ] {
+        let fixed = decode_constraint(vec![operand.clone()], 32, &[A], None);
+        assert!(matches!(
+            stated(&fixed),
+            SketchRelation::Fixed {
+                of: Operand::Entity(_)
+            }
+        ));
+        native(&decode_constraint(vec![operand], 32, &[A], Some(2.0)));
+    }
+    native(&decode_constraint(Vec::new(), 32, &[H], None));
+}
+
+/// Type 34 of two circles makes them concentric and equal.
+#[test]
+fn a_type_34_constraint_of_two_circles_states_two_relations() {
+    let result = decode_constraint(
+        vec![circle(1.0, 1.0, 2.0), circle(1.0, 1.0, 2.0)],
+        34,
+        &[A, B],
+        None,
+    );
+    let [first, second] = result.ir().design.sketch_constraints.as_slice() else {
+        panic!("two constraints");
+    };
+    let SketchRelation::Concentric { a, b } = &first.relation else {
+        panic!("concentric circles: {first:?}");
+    };
+    assert_eq!(
+        second.relation,
+        SketchRelation::Equal {
+            members: vec![a.clone(), b.clone()]
+        }
+    );
+    assert_eq!(first.native_ref, second.native_ref);
+    assert!(!unstated(&result));
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+}
+
+/// Type 35 puts a point at the center of a circle. The first point of a circle
+/// holds the center role, and each further point is coincident with it.
+#[test]
+fn a_type_35_constraint_makes_a_point_the_center_of_a_circle() {
+    let curves = || vec![point(1.0, 1.0), circle(1.0, 1.0, 2.0), point(1.0, 1.0)];
+    for constraints in [
+        [(35, &[A, B][..], None), (35, &[B, C][..], None)],
+        [(35, &[B, A][..], None), (35, &[C, B][..], None)],
+    ] {
+        let result = decode_with_axes(&[ORIGIN, H, V], curves(), &constraints);
+        let [first, circle, second] = result.ir().design.sketch_entities.as_slice() else {
+            panic!("three entities");
+        };
+        let [center] = first.roles.as_slice() else {
+            panic!("one role");
+        };
+        assert_eq!(center.of, circle.id);
+        assert_eq!(center.role, DefiningRole::Center);
+        assert!(second.roles.is_empty());
+        assert_eq!(
+            stated(&result),
+            &SketchRelation::Coincident {
+                a: Operand::Entity(second.id.clone()),
+                b: Operand::Entity(first.id.clone()),
+            }
+        );
+    }
+    native(&decode_constraint(
+        vec![circle(0.0, 0.0, 2.0)],
+        35,
+        &[A, ORIGIN],
         None,
     ));
 }
@@ -344,12 +425,6 @@ fn a_type_34_constraint_puts_a_point_on_an_operand_or_a_line_on_a_line() {
             b: Operand::Frame(PrincipalEntity::XAxis),
             ..
         }
-    ));
-    native(&decode_constraint(
-        vec![circle(0.0, 0.0, 2.0), circle(0.0, 0.0, 2.0)],
-        34,
-        &[A, B],
-        None,
     ));
 }
 
@@ -527,6 +602,6 @@ fn a_dimension_transfers_with_its_stored_value() {
 #[test]
 fn a_constraint_without_a_stated_production_stays_unstated() {
     let lines = || vec![line([0.0, 0.0], [1.0, 0.0], 3.0)];
-    native(&decode_constraint(lines(), 32, &[A], None));
+    native(&decode_constraint(lines(), 52, &[A], None));
     native(&decode_constraint(lines(), 34, &[A, SUPPORT_ID], None));
 }

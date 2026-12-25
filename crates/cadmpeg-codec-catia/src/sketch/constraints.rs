@@ -5,9 +5,9 @@
 //! payload fields `ftype`, `elts`, and `values` carry the type, the ordered
 //! operands, and the value record (`catia.md` §7.3).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
@@ -15,6 +15,8 @@ use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure, SketchRelation,
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::stated_relation::CurvePoint;
+use cadmpeg_ir::ids::IdentityKeyTail;
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::geometry::projection_mode;
@@ -24,10 +26,15 @@ use crate::design_feature::DesignFeatureTransfer;
 use crate::design_v11::classes::SKETCH_SUPPORTS;
 use crate::design_v11::dimensions::degrees_to_radians;
 use crate::ids::neutral_history_id;
+use crate::layout::sketch_constraint_type_name as type_name;
 use crate::native::feature_tree::NamedFields;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::wire::stored_identity::StoredIdentity;
 
+/// A name that has no entity states this much more than the type.
+const NAMED_TYPE_BASE: u32 = 3;
+
+const FIXED: u32 = 32;
 const DISTANCE: u32 = 33;
 const COINCIDENT: u32 = 34;
 const CONCENTRIC: u32 = 35;
@@ -49,7 +56,7 @@ pub(super) fn transfer(
     records: &SketchRecords<'_, '_>,
     feature_transfer: &mut DesignFeatureTransfer,
 ) -> Result<(), CodecError> {
-    let sketches = feature_transfer
+    let mut sketches = feature_transfer
         .sketches()
         .map(|sketch| {
             records
@@ -64,26 +71,35 @@ pub(super) fn transfer(
     }
     let mut transferred = Vec::new();
     let mut unstated = Vec::with_capacity(sketches.len());
-    for owned in &sketches {
+    for owned in &mut sketches {
         let mut leftover = false;
-        for member in owned.iter().flat_map(|owned| &owned.members) {
-            let record = owned
-                .as_ref()
-                .filter(|_| owners.get(member.entity.id.as_str()) == Some(&1))
-                .and_then(|owned| owned.record(member));
-            match record {
-                Some(record) => {
-                    ctx.charge_entities(1, "admit CATIA sketch constraint")?;
-                    transferred.push(record);
+        if let Some(owned) = owned {
+            for member in std::mem::take(&mut owned.members) {
+                let records = (owners.get(member.entity.id.as_str()) == Some(&1))
+                    .then(|| owned.records(member))
+                    .flatten();
+                match records {
+                    Some(records) => {
+                        ctx.charge_entities(1, "admit CATIA sketch constraint")?;
+                        transferred.extend(records);
+                    }
+                    None => leftover = true,
                 }
-                None => leftover = true,
             }
         }
         unstated.push(leftover);
     }
+    let points = sketches
+        .into_iter()
+        .map(|owned| owned.map(|owned| owned.points))
+        .collect::<Vec<_>>();
     feature_transfer.constraints.extend(transferred);
-    for (sketch, leftover) in feature_transfer.sketches_mut().zip(unstated) {
+    for (sketch, (leftover, points)) in feature_transfer
+        .sketches_mut()
+        .zip(unstated.into_iter().zip(points))
+    {
         sketch.unstated_constraints = leftover;
+        sketch.points = points.unwrap_or_default();
     }
     Ok(())
 }
@@ -96,6 +112,8 @@ struct SketchConstraints<'n, 'a> {
     members: Vec<&'n NamedRecord<'a>>,
     /// The operand of each member entity identity.
     operands: HashMap<u32, Member>,
+    /// The points at the ends and the centers of the curves.
+    points: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -188,10 +206,13 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
             sketch: sketch.id.clone(),
             members,
             operands,
+            points: sketch.points.clone(),
         })
     }
 
-    fn record(&self, constraint: &NamedRecord<'_>) -> Option<ConstraintRecord> {
+    /// What `constraint` states: relations, or the place of a point. A point
+    /// at a center has no relation.
+    fn records(&mut self, constraint: &NamedRecord<'_>) -> Option<Vec<ConstraintRecord>> {
         let entity = constraint.entity;
         let stored = StoredConstraint::read(constraint.fields())?;
         let operands = stored
@@ -202,19 +223,59 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
         let value = stored
             .value
             .and_then(|id| self.named.record(&entity.object_graph, id)?.value()?.real());
-        let relation = relation(stored.kind, &operands, value)?;
         let id = neutral_history_id(
             &entity.id,
             &cadmpeg_ir::identity_component!("sketch-constraint"),
         )
-        .map(SketchConstraintId::from)
         .ok()?;
-        Some(ConstraintRecord {
-            id,
-            sketch: self.sketch.clone(),
-            relation,
-            native_ref: Some(entity.id.clone()),
-        })
+        let stated = match centered(stored.kind, &operands) {
+            Some((point, circle)) => {
+                let center = (circle.clone(), CurvePoint::Center);
+                match self.points.get(&center) {
+                    Some(held) if held == point => Vec::new(),
+                    Some(held) => vec![SketchRelation::Coincident {
+                        a: Operand::Entity(point.clone()),
+                        b: Operand::Entity(held.clone()),
+                    }],
+                    None => {
+                        let point = point.clone();
+                        self.points.insert(center, point);
+                        Vec::new()
+                    }
+                }
+            }
+            None => relations(stored.kind, &operands, value, &self.points)?,
+        };
+        let records = stated.into_iter().enumerate().map(|(index, relation)| {
+            let id = if index == 0 {
+                id.clone()
+            } else {
+                id.clone()
+                    .with_key_tail(&IdentityKeyTail::percent_encode("/equal"))
+            };
+            ConstraintRecord {
+                id: SketchConstraintId::from(id),
+                sketch: self.sketch.clone(),
+                relation,
+                native_ref: Some(entity.id.clone()),
+            }
+        });
+        Some(records.collect())
+    }
+}
+
+/// The point and the circle of a constraint that puts the point at the center.
+fn centered<'m>(
+    kind: u32,
+    operands: &[&'m Member],
+) -> Option<(&'m SketchEntityId, &'m SketchEntityId)> {
+    match (kind, operands) {
+        (
+            CONCENTRIC,
+            [Member::Curve(point, Shape::Point), Member::Curve(circle, Shape::Circle)]
+            | [Member::Curve(circle, Shape::Circle), Member::Curve(point, Shape::Point)],
+        ) => Some((point, circle)),
+        _ => None,
     }
 }
 
@@ -262,10 +323,59 @@ impl StoredConstraint {
             None
         };
         Some(Self {
-            kind: StoredIdentity::read(fields.identity("ftype")?)?.entity()?,
+            kind: type_number(fields.identity("ftype")?)?,
             operands: fields.list("elts")?.to_vec(),
             value,
         })
+    }
+}
+
+/// The number of the constraint type that a stored identity names.
+fn type_number(identity: &[u8]) -> Option<u32> {
+    let identity = StoredIdentity::read(identity)?;
+    identity.entity().or_else(|| {
+        let name: &[u8; type_name::LEN] = identity.name()?.try_into().ok()?;
+        name.starts_with(&type_name::PREFIX_VALUE).then_some(())?;
+        View::u32_be_at(name, type_name::NUMBER)?.checked_sub(NAMED_TYPE_BASE)
+    })
+}
+
+/// The relations of one constraint over its operands. `points` has the points
+/// at the ends of the curves.
+fn relations(
+    kind: u32,
+    operands: &[&Member],
+    value: Option<f64>,
+    points: &BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
+) -> Option<Vec<SketchRelation<Planar>>> {
+    match (kind, operands) {
+        (
+            COINCIDENT,
+            [a @ Member::Curve(_, Shape::Circle), b @ Member::Curve(_, Shape::Circle)],
+        ) => {
+            let (a, b) = (a.operand(), b.operand());
+            let members = vec![a.clone(), b.clone()];
+            Some(vec![
+                SketchRelation::Concentric { a, b },
+                SketchRelation::Equal { members },
+            ])
+        }
+        (LENGTH, [Member::Curve(line, Shape::Line), axis @ Member::Frame(_)])
+            if axis.shape() == Shape::Line =>
+        {
+            let end = |place| {
+                let point = points.get(&(line.clone(), place))?;
+                Some(Operand::Entity(point.clone()))
+            };
+            Some(vec![SketchRelation::Distance {
+                a: end(CurvePoint::Start)?,
+                b: end(CurvePoint::End)?,
+                along: Some(DistanceAxis::Along(axis.operand())),
+                doubled: None,
+                value: value.and_then(Length::new).map(Dimension::Literal)?,
+            }])
+        }
+        _ => relation(kind, operands, value).map(|relation| vec![relation]),
     }
 }
 
@@ -282,6 +392,9 @@ fn relation(kind: u32, operands: &[&Member], value: Option<f64>) -> Option<Sketc
     if let [only] = operands {
         let of = only.curve()?.clone();
         return match (kind, shapes.as_slice()) {
+            (FIXED, [_]) if value.is_none() => Some(SketchRelation::Fixed {
+                of: Operand::Entity(of),
+            }),
             (LENGTH, [Line]) => Some(SketchRelation::Length {
                 of: vec![of],
                 value: length()?,
