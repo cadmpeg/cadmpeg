@@ -54,7 +54,7 @@ fn an_operand_takes_the_one_input_face_tagged_with_its_record() {
         DesignFeatureKind::Draft,
         DesignFeatureKind::Shell,
     ] {
-        let bound = |face| {
+        let bound = |face: i64| {
             let tags = [
                 (Edge, 10, &[21][..]),
                 (Face, 99 + face, &[4][..]),
