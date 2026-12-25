@@ -144,6 +144,32 @@ fn edge_recipe_requires_valid_prelude_ordinals_tags_and_complete_terminal() {
 }
 
 #[test]
+fn a_topology_triplet_can_end_at_another_loop_vertex() {
+    let entries = |words: [i32; 8]| super::super::recipe_structure::edge_recipe_entries(&words);
+    let end_at = std::num::NonZeroU32::new;
+    for (words, ends) in [
+        ([0, 6, 3, 3, 4, 5, 2, 5], [end_at(4), None]),
+        ([0, 6, 2, 2, 5, 6, 6, 1], [end_at(5), end_at(1)]),
+    ] {
+        let read = entries(words).expect("one entry");
+        for (triplet, (stored, end)) in read[0]
+            .topology_triplets
+            .iter()
+            .zip(words[2..].chunks_exact(3).zip(ends))
+        {
+            assert_eq!(i64::from(triplet.outer.get()), i64::from(stored[0]));
+            assert_eq!(triplet.middle, stored[1]);
+            assert_eq!(triplet.outer_end, end);
+            assert_eq!(triplet.incident, None);
+        }
+    }
+    for third in [-1, 0, 7] {
+        assert_eq!(entries([0, 6, 3, 3, third, 5, 2, 5]), None, "{third}");
+    }
+    assert_eq!(entries([0, 6, 7, 6, 2, 5, 2, 5]), None);
+}
+
+#[test]
 fn face_recipe_retains_its_tag_delimiter_and_header_count_domain() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let program = [

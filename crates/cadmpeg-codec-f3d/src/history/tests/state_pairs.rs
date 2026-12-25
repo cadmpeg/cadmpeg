@@ -1433,6 +1433,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
                 crate::records::topology::edge_recipe::DesignTopologyRecipeTriplet {
                     outer: std::num::NonZeroU32::new(1).unwrap(),
                     middle: 0,
+                    outer_end: None,
                     incident: Some(crate::records::topology::edge_recipe::DesignTopologyIncident {
                         ordinal: boundary_edge_count - 1,
                         side: crate::records::topology::edge_recipe::DesignTopologyIncidentSide::Preceding,
@@ -1441,6 +1442,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
                 crate::records::topology::edge_recipe::DesignTopologyRecipeTriplet {
                     outer: std::num::NonZeroU32::new(1).unwrap(),
                     middle: 1,
+                    outer_end: None,
                     incident: Some(crate::records::topology::edge_recipe::DesignTopologyIncident {
                         ordinal: 0,
                         side: crate::records::topology::edge_recipe::DesignTopologyIncidentSide::Following,

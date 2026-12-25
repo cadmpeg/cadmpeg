@@ -153,6 +153,7 @@ fn edge_recipe_candidate_intersection_must_be_uniquely_corroborated() {
     let triplet = DesignTopologyRecipeTriplet {
         outer: std::num::NonZeroU32::new(3).unwrap(),
         middle: 2,
+        outer_end: None,
         incident: Some(
             crate::records::topology::edge_recipe::DesignTopologyIncident {
                 ordinal: 1,

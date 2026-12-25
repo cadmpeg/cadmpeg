@@ -117,6 +117,7 @@ fn selector_context_wire_rejects_partial_clauses_and_derives_singleton() {
         topology_triplets: std::array::from_fn(|_| super::DesignTopologyRecipeTriplet {
             outer: std::num::NonZeroU32::new(3).unwrap(),
             middle: 2,
+            outer_end: None,
             incident: Some(super::DesignTopologyIncident {
                 ordinal: 1,
                 side: super::DesignTopologyIncidentSide::Preceding,
@@ -199,6 +200,19 @@ fn topology_recipe_derived_ordinals_preserve_wire_and_reject_conflicts() {
                 .unwrap_err()
                 .to_string()
                 .contains("vertex_ordinal")
+        );
+    }
+    let _: super::DesignTopologyRecipeTriplet =
+        assert_wire_preserved(r#"{"outer":3,"middle":2,"outer_end":4,"vertex_ordinal":2}"#);
+    for conflict in [
+        r#"{"outer":3,"middle":2,"outer_end":3,"vertex_ordinal":2}"#,
+        r#"{"outer":3,"middle":2,"outer_end":4,"vertex_ordinal":2,"incident_edge_ordinal":1,"incident_side":"preceding"}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<super::DesignTopologyRecipeTriplet>(conflict)
+                .unwrap_err()
+                .to_string()
+                .contains("outer_end")
         );
     }
     let wire = r#"{"selector":0,"boundary_edge_count":4,"topology_triplets":[{"outer":3,"middle":2,"vertex_ordinal":2,"incident_edge_ordinal":1,"incident_side":"preceding"},{"outer":3,"middle":2,"vertex_ordinal":2,"incident_edge_ordinal":1,"incident_side":"preceding"}],"common_incident_edge_ordinal":1}"#;
