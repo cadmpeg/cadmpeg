@@ -4,6 +4,7 @@
 use crate::container::ContainerScan;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::ids::{native_scope_matches, native_stream};
+use crate::loss::F3dLossCode;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::coil::{
     DesignCoilPlacement, DesignCoilSelection, DesignCoilTransform,
@@ -15,6 +16,7 @@ use crate::records::identity::MaybeRecordedValue;
 use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
 /// The placement a Coil scope binds: its support selection with the solved
 /// frame, or, in the version-4, version-12 and version-16 forms, the solved
@@ -23,6 +25,47 @@ use cadmpeg_core::CodecError;
 enum Bound {
     Placement(Box<DesignCoilPlacement>),
     Frame(DesignCoilTransform),
+}
+
+fn has_inferred_axis(placement: &DesignPlacementConstruction) -> bool {
+    placement.fields.inferred_x_axis.value != 0 || placement.fields.inferred_z_axis.value != 0
+}
+
+/// Whether the inferred-axis bytes of `placement` leave its frame readable:
+/// always in version 4, else where both are zero.
+fn admits_inferred_axes(placement: &DesignPlacementConstruction) -> bool {
+    placement.type_version == 4 || !has_inferred_axis(placement)
+}
+
+/// The assumption of a placed Coil scope whose support placement stores a
+/// nonzero inferred-axis byte.
+fn inferred_axis_loss(
+    scope: &DesignParameterScope,
+    placements: &[DesignPlacementConstruction],
+) -> Option<LossNote> {
+    if scope.kind() != DesignFeatureKind::CoilPrimitive
+        || (scope.coil_placement().is_none() && scope.coil_transform().is_none())
+    {
+        return None;
+    }
+    let stream = native_stream(&scope.id)?;
+    placements
+        .iter()
+        .any(|placement| {
+            placement.type_version == 4
+                && has_inferred_axis(placement)
+                && native_stream(&placement.id) == Some(stream)
+                && scope
+                    .reference_members()
+                    .values()
+                    .any(|record_index| u64::from(*record_index) == placement.record_index)
+        })
+        .then(|| {
+            F3dLossCode::CoilInferredAxisAssumed.note(format!(
+                "CoilPrimitive {} takes the stored frame of a support placement whose inferred-axis bytes are nonzero (DR-813).",
+                scope.id
+            ))
+        })
 }
 
 fn resolved_placement(
@@ -77,8 +120,7 @@ fn resolved_placement(
     let (selection_index, placement_index, placement, version) = found.next()?;
     if found.next().is_some()
         || placement.type_version != version
-        || placement.fields.inferred_x_axis.value != 0
-        || placement.fields.inferred_z_axis.value != 0
+        || !admits_inferred_axes(placement)
     {
         return None;
     }
@@ -161,10 +203,7 @@ fn supported_long_frame(
         candidates.next().is_none().then_some(placement)
     });
     let placement = found.next()?;
-    if found.next().is_some()
-        || placement.fields.inferred_x_axis.value != 0
-        || placement.fields.inferred_z_axis.value != 0
-    {
+    if found.next().is_some() || !admits_inferred_axes(placement) {
         return None;
     }
     let support = super::checked_solved_frame(placement)?.value.rows();
@@ -204,8 +243,8 @@ pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
     headers: &[DesignRecordHeader],
     placements: &[DesignPlacementConstruction],
-) -> Result<(), CodecError> {
-    for scope in scopes {
+) -> Result<Vec<LossNote>, CodecError> {
+    for scope in scopes.iter_mut() {
         place_stored_matrix(scope, placements);
         if scope.kind() != DesignFeatureKind::CoilPrimitive
             || scope.coil_placement().is_some()
@@ -234,7 +273,10 @@ pub(crate) fn bind(
             }
         }
     }
-    Ok(())
+    Ok(scopes
+        .iter()
+        .filter_map(|scope| inferred_axis_loss(scope, placements))
+        .collect())
 }
 
 #[cfg(test)]

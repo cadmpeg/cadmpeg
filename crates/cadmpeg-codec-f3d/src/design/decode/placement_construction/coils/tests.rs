@@ -494,3 +494,34 @@ fn version_four_coils_bind_the_placement_after_their_support_selection() {
         assert!(read(&bytes, &sixteen).is_none());
     }
 }
+
+#[test]
+fn a_version_four_frame_with_an_inferred_axis_places_the_coil_and_is_charged() {
+    let (bytes, scope, header, _) = fixture();
+    let mut scope = version_twelve(scope, 426, vec![100, 41, 300, 301, 302, 303, 304, 305]);
+    let plain = version_four_placement();
+    let mut inferred_x = plain.clone();
+    inferred_x.fields.inferred_x_axis.value = 1;
+    let mut inferred_z = plain.clone();
+    inferred_z.fields.inferred_z_axis.value = 1;
+    for (placement, charged) in [(plain, false), (inferred_x, true), (inferred_z, true)] {
+        let placements = std::slice::from_ref(&placement);
+        assert!(inferred_axis_loss(&scope, placements).is_none());
+        let resolved = placed(resolved_placement(
+            &bytes,
+            &scope,
+            std::slice::from_ref(&header),
+            placements,
+        ));
+        if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
+            slot.get_or_insert_with(Default::default).placement = Some(resolved);
+        }
+        assert_eq!(
+            inferred_axis_loss(&scope, placements).map(|loss| loss.code),
+            charged.then(|| F3dLossCode::CoilInferredAxisAssumed.kind())
+        );
+        if let DesignScopePayloadMut::CoilPrimitive(Some(coil)) = scope.payload_mut() {
+            coil.placement = None;
+        }
+    }
+}
