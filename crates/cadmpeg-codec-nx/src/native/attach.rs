@@ -66,6 +66,7 @@ fn push_native_unknown(
 use crate::container::EntryContent;
 use crate::decode::ids::{extended_id, native_entity_key, IdScope};
 use crate::decode::Scan;
+use crate::native::om::ARRANGEMENTS_ENTRY;
 use crate::native::history::BodyWriterHistory;
 use crate::native::om::display_color::RmDisplayColorAssignment;
 use crate::native::operation::{
@@ -221,10 +222,16 @@ pub(super) fn attach(
     annotations: &mut AnnotationBuilder,
     unknowns: &mut Vec<UnknownRecord>,
     losses: &mut Vec<LossNote>,
-) -> Result<(History, Option<GivenUpPart>), CodecError> {
+) -> Result<(History, Vec<GivenUpPart>), CodecError> {
     let snapshot = AttachSnapshot::capture(ir, annotations, unknowns, losses);
     match attach_records(ctx, token, ir, (model, scan), annotations, unknowns, losses) {
-        Ok(history) => Ok((history, None)),
+        Ok(history) => {
+            let given_up = match model.om.arrangements_refusal {
+                Some(why) => give_up_arrangements(ctx, &scan.container, why, losses)?,
+                None => Vec::new(),
+            };
+            Ok((history, given_up))
+        }
         Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => {
             let attached = snapshot.attached_records(token, ir, unknowns);
@@ -256,9 +263,40 @@ pub(super) fn attach(
                     attachment.clone(),
                 ));
             }
-            Ok((History::default(), Some(part)))
+            Ok((History::default(), vec![part]))
         }
     }
+/// Gives up each arrangement table entry of a part whose table breaks the rule
+/// `why`.
+fn give_up_arrangements(
+    ctx: &DecodeContext<'_>,
+    container: &crate::container::Container,
+    why: &str,
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<GivenUpPart>, CodecError> {
+    let mut parts = Vec::new();
+    for entry in container
+        .entries
+        .iter()
+        .filter(|entry| entry.name == ARRANGEMENTS_ENTRY)
+    {
+        let why = format!("The part states no arrangement: {why}.");
+        let Some((offset, bytes)) = entry.payload_in(&container.data) else {
+            losses.push(Cause::Unreadable.note(why));
+            continue;
+        };
+        let part = Part::at("nx", "arrangements", offset, bytes, [ArenaClass::Design])
+            .named(entry.name.clone())
+            .in_stream(cadmpeg_ir::stream_name!("nx:container"));
+        parts.push(ctx.give_up_part(
+            crate::decode::within_retained_ceiling(ctx, part, bytes.len()),
+            Cause::Unreadable,
+            CodecError::Malformed(why),
+        )?);
+    }
+    Ok(parts)
+}
+
 }
 
 /// Geometry arenas moved out of a model while the rest is copied.

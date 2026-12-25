@@ -63,7 +63,9 @@ invalidate the stream atomically.
 has a nonempty `Name` and a `Default` value of `YES` or `NO`. At most one child
 is default, and child names are unique. Child order is configuration order. The canonical arrangements and
 part-attribute paths each occur at most once; a repeated path rejects that typed
-XML table atomically.
+XML table atomically. An arrangement table that breaks one of these rules is
+given up as an `arrangements` part (§10). A table without an `Arrangement` child
+states no arrangement.
 
 A unique part-owned `NX_Arrangement` string attribute names the active
 configuration when its value equals the unique `Default="YES"` arrangement
@@ -2551,6 +2553,8 @@ A topology record that depends on a given-up record is dropped alongside it and 
 When the section search for an indexed object-model entry hits its work limit, the decoder gives up the entry as an `om-entry` part in stream `nx:container` at its file offset, named by its entry path. The part retains the entry bytes when they fit within the session's `max_retained_bytes` limit; otherwise it retains only the length and digest and reports the ceiling in its loss message.
 
 When the native object model fails to attach, the decoder gives up the container as one `object-model` part in stream `nx:container` spanning offset `0` to the end of the container bytes, while preserving decoded geometry and topology. The loss message retains the error text, and every native, retained, and document record created before attachment failed is dropped with the part.
+When the arrangement table breaks a rule of its grammar, the decoder gives up each `/Root/part/arrangements` entry as an `arrangements` part in stream `nx:container` at its file offset, named by its entry path. The document then states no arrangement.
+
 
 ### Given-up part causes and strict floors
 
@@ -2568,4 +2572,5 @@ Each given-up part produces one entry with the cause listed below:
 | `om-entry` | An indexed object-model entry whose section search stops at its work bound. | `record.undecoded` |
 | `object-model` | The container, when the native object model fails to attach. | `record.undecoded` |
 
+| `arrangements` | A `/Root/part/arrangements` entry whose table breaks a rule of its grammar. | `record.unreadable` |
 The NX codes with a strict floor are `body.resolution-invalid` and `container.noncanonical`. Each carries the floor Warning (CADIR §3.2).
