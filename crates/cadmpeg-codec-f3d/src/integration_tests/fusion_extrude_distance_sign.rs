@@ -9,7 +9,9 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
+use crate::test_support::design_facts::{
+    feature, operation, picks, rows, scalar, sole_operation, wire,
+};
 use crate::F3dCodec;
 
 /// Allowance on a volume that the source states to three decimals, in mm³.
@@ -152,4 +154,30 @@ fn a_negative_distance_from_the_bottom_plane_misses_the_box() {
         (-6.0, 0.0),
         BOX_VOLUME,
     );
+}
+
+/// The Sketch had the normal +Z when its profile was picked, and has -Z since
+/// it was redefined. The rod follows the Sketch.
+#[test]
+fn a_positive_distance_follows_the_normal_of_a_redefined_sketch() {
+    let bytes = include_bytes!("../../../../corpus/f3d/extrude_sketch_redefined.f3d");
+    let result = F3dCodec
+        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+        .expect("decode the corpus file");
+    let ir = wire(result.ir());
+    let extrude = sole_operation(&ir, "extrude", &result.report().losses);
+    assert_eq!(extrude["direction"]["kind"], "profile_normal", "{extrude}");
+    assert_eq!(extrude["direction"]["reversed"]["value"], false);
+    let travel = scalar(&ir, &extrude["span"]["end"]["value"]);
+    assert!((travel - 10.0).abs() < LENGTH_TOLERANCE, "{travel}");
+    let [pick] = picks(&extrude["profile"]) else {
+        panic!("one profile pick");
+    };
+    let sketch = &pick["target"]["value"]["sketch"];
+    let plane = &rows(&ir["design"]["sketches"])
+        .iter()
+        .find(|record| record["id"] == *sketch)
+        .unwrap_or_else(|| panic!("the sketch {sketch}"))["plane"]["resolved"];
+    let normal = plane["z_axis"]["z"].as_f64().expect("normal z");
+    assert!((normal + 1.0).abs() < LENGTH_TOLERANCE, "{plane}");
 }

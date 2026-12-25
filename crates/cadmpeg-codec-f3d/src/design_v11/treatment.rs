@@ -41,7 +41,13 @@ impl Scalar<'_> {
         match self {
             Self::Owner(record) => source.scalar(record, quantity, literal),
             Self::Lane { record, value } => {
-                let value = source.owned(literal(value)?, value, quantity, record);
+                let literal = literal(value)?;
+                let value = if quantity == Quantity::LENGTH {
+                    value * MM_PER_CM
+                } else {
+                    value
+                };
+                let value = source.owned(literal, value, quantity, record);
                 if matches!(value, Dimension::Literal(_))
                     && source.scope.kind()
                         != crate::records::feature::scope::DesignFeatureKind::Fillet

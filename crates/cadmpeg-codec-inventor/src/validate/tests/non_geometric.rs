@@ -43,7 +43,11 @@ fn a_polygon_control_relation_with_two_different_vertices_still_requires_resolut
             }))?);
         }
         let mut findings = Vec::new();
-        super::super::validate_sketches(&data, &mut findings);
+        super::super::validate_sketches(
+            &data,
+            &super::super::StoredTypes::new(&data.records),
+            &mut findings,
+        );
         assert_eq!(!findings.is_empty(), expect_finding, "{findings:?}");
         assert!(
             findings

@@ -185,3 +185,33 @@ fn admitted_schema_identifiers_expose_only_proved_text_and_diagnostics() {
     let valid = AdmittedSchemaIdentifier::admit("AP242 { 1 39 }".to_owned()).expect("valid OID");
     assert_eq!(valid.out_of_range(), None);
 }
+
+#[test]
+fn classifier_admits_a_negative_version_only_for_the_ap214_committee_draft() {
+    for draft in [
+        "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }",
+        "automotive_design_cc2{1  2 10303 214 -1 1 5 4}",
+    ] {
+        assert_eq!(admitted(draft), Admitted::Valid, "{draft}");
+    }
+    for (other, name) in [
+        (
+            "AUTOMOTIVE_DESIGN { 1 2 10303 214 -1 1 5 4 }",
+            "AUTOMOTIVE_DESIGN",
+        ),
+        (
+            "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 203 -1 1 5 4 }",
+            "AUTOMOTIVE_DESIGN_CC2",
+        ),
+        (
+            "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 }",
+            "AUTOMOTIVE_DESIGN_CC2",
+        ),
+    ] {
+        assert_eq!(
+            admitted(other),
+            Admitted::OutOfRange(name.to_owned(), "-1".to_owned()),
+            "{other}"
+        );
+    }
+}

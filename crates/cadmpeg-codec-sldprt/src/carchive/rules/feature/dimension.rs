@@ -169,7 +169,10 @@ const DISPLAY_VIEW_REACH: usize = 600;
 
 /// The display-dimension classes (`displaydim`).
 pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
+    let at = r.p;
+    let distance = r.last_class().as_deref() == Some(DISPLAY[0]);
     r.favflag = None;
+    r.handle_value = None;
     r.skip(DISPLAY_HEAD);
     let k = r.u32()?;
     if k > 4096 {
@@ -207,6 +210,8 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
     }
     r.skip(132);
     let first = r.ptr(None)?;
+    let shown = r.handle_value.take().filter(|_| distance);
+    r.displayed.push((at, shown));
     if first.class() == Some("moRefDimHandle_c") {
         // A reference dimension's handle is followed by the sketch side's
         // handle before the favourite.
@@ -513,11 +518,27 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
     let long = tail + SK_DIM_HANDLE_LONG_TAIL;
     if !objat(r, r.p + tail) && r.eq(r.p + long, &FFFEFF) && objat(r, r.p + long + 4) {
         r.skip(long);
+        note_handle_value(r, r.p)?;
         strs.push(V::from(r.cstring()?));
         return Ok(list(strs));
     }
+    // The empty string of the end block takes four bytes.
+    note_handle_value(r, r.p + tail - FFFEFF.len() - 1)?;
     r.skip(tail);
     Ok(list(strs))
+}
+
+/// Notes the value that a sketch dimension handle holds in the end block whose string starts at `end`:
+/// the end marker, u32 `1`, u32 `1` and the value as an f64.
+fn note_handle_value(r: &mut Reader<'_>, end: usize) -> Res<()> {
+    const BLOCK: usize = 24;
+    let block = end
+        .checked_sub(BLOCK)
+        .filter(|&block| r.eq(end, &FFFEFF) && r.eq(block, &SK_DIM_HANDLE_END_MARK));
+    if let Some(block) = block {
+        r.handle_value = Some(r.pf64(block + BLOCK - 8)?);
+    }
+    Ok(())
 }
 
 /// The most bytes from the four strings of a placement block to the first string of its short form.

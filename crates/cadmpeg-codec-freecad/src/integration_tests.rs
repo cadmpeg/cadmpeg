@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Integration contracts over synthesized `FCStd` archives and application graphs.
 
+mod attached_to_edge;
 mod authored_assembly;
 mod authored_binary_shape;
 mod authored_constraints;

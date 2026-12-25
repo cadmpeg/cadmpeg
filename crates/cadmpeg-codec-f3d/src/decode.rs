@@ -386,8 +386,6 @@ struct DesignProjectionGaps {
     unrepaired_lost_edge_references: usize,
     unplaced_linked_scopes:
         Vec<crate::design::feature_project::reverse_normal::UnplacedLinkedScope>,
-    record_ordered_linked_scopes:
-        Vec<crate::design::feature_project::reverse_normal::RecordOrderedLinkedScope>,
 }
 
 fn design_projection_gaps(
@@ -628,19 +626,8 @@ fn design_projection_gaps(
             )
         })
         .unwrap_or_default();
-    let record_ordered_linked_scopes = authored_scopes
-        .as_ref()
-        .map(|ordinals| {
-            crate::design::feature_project::reverse_normal::record_ordered_linked_scopes(
-                &native.design_parameter_scopes,
-                &native.design_feature_timelines,
-                ordinals,
-            )
-        })
-        .unwrap_or_default();
     let mut gaps = DesignProjectionGaps {
         unplaced_linked_scopes,
-        record_ordered_linked_scopes,
         assumed_reference_image_flags: native
             .design_canvas_images
             .iter()
@@ -1038,6 +1025,59 @@ fn report_unparsed_parameter_owners(report: &mut DecodeBody, count: usize) {
     }
 }
 
+/// Whether `emboss` states its profile, its face, and the depth that raises or
+/// sinks the profile.
+fn states_operands(emboss: &cadmpeg_ir::design::ops::dressup::Emboss) -> bool {
+    use cadmpeg_ir::design::ops::dressup::EmbossEffect;
+    use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks};
+
+    fn named<O: MemberOrder>(picks: &Picks<O>) -> bool {
+        let Picks::Named(members) = picks else {
+            return false;
+        };
+        let members = members.as_slice();
+        !members.is_empty()
+            && members.iter().all(|pick| {
+                pick.resolved.is_some() || !matches!(pick.target, PickTarget::Native { .. })
+            })
+    }
+    named(&emboss.profile.picks)
+        && emboss.face.as_ref().is_some_and(|face| named(&face.picks))
+        && matches!(
+            emboss.effect,
+            EmbossEffect::Emboss { depth: Some(_) } | EmbossEffect::Engrave { depth: Some(_) }
+        )
+}
+
+/// Counts the Emboss features that leave an operand unstated. The operands
+/// exist only after the design projection, so a decode calls this after it.
+pub(crate) fn report_unstated_embosses(
+    ir: &CadIr,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let count = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                &feature.definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Emboss(emboss)
+                    if !states_operands(emboss)
+            )
+        })
+        .count();
+    if count != 0 {
+        push_loss_vec(
+            losses,
+            F3dLossCode::FeatureScopePayloadUninterpreted,
+            format_args!(
+                "{count} Emboss feature(s) do not state their profile, their face, or their depth."
+            ),
+        );
+    }
+}
+
 /// The stream and record of each paste object whose owned `Base Feature`
 /// scope states the source and the copy of every pasted body.
 fn stated_paste_objects(
@@ -1207,10 +1247,25 @@ fn report_design_projection_gaps(
         }
         Ok(())
     };
+    let is_emboss = |scope: &crate::records::feature::scope::DesignParameterScope| {
+        scope.kind() == crate::records::feature::scope::DesignFeatureKind::Emboss
+    };
+    // A timeline position makes the scope a feature, which
+    // `report_unstated_embosses` counts after the design projection.
+    let positioned = if native.design_parameter_scopes.iter().any(is_emboss) {
+        crate::design::features::scope_ids(
+            &native.design_parameter_scopes,
+            &native.design_feature_timelines,
+        )
+    } else {
+        std::collections::HashSet::new()
+    };
     let mut uninterpreted_scopes = 0;
     let stated_pastes = stated_paste_objects(&native.design_parameter_scopes);
     for scope in &native.design_parameter_scopes {
-        if !is_stated_paste(&stated_pastes, scope)
+        let counted_as_feature = is_emboss(scope) && positioned.contains(&scope.id);
+        if !counted_as_feature
+            && !is_stated_paste(&stated_pastes, scope)
             && scope.occurrence_transfer.is_none()
             && scope.occurrence_transfer_intent.is_none()
             && scope.captured_positions.is_none()
@@ -1244,16 +1299,6 @@ fn report_design_projection_gaps(
             format_args!(
                 "Reverse Normal scope {} with link {} takes no timeline position: {reason}.",
                 unplaced.scope_id, unplaced.link
-            ),
-        )?;
-    }
-    for ordered in &gaps.record_ordered_linked_scopes {
-        push(
-            F3dLossCode::FeatureReverseNormalLinkOrderAssumed,
-            1,
-            format_args!(
-                "Reverse Normal scope {} with link {} takes its timeline position by record order among the linked scopes of its timeline item.",
-                ordered.scope_id, ordered.link
             ),
         )?;
     }
@@ -3360,6 +3405,9 @@ fn project_document(
         projected.line_endpoints,
     );
     refresh_parameter_unit_loss(ctx, token, &decoded.ir, &mut decoded.body.losses)?;
+    if ctx.wants(Product::ModelingHistory) {
+        report_unstated_embosses(&decoded.ir, &mut decoded.body.losses);
+    }
     decoded.source_fidelity.attach_native_unknown_records(
         &mut decoded.ir,
         "f3d",

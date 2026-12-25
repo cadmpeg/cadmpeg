@@ -142,6 +142,7 @@ impl Serialize for DesignParameterScope {
                 "join_consumed_bodies",
                 extrude.join_consumed_bodies.as_ref()
             );
+            emit_some!("extrude_limit_faces", extrude.extrude_limit_faces);
         }
         if let Some(coil) = self.coil() {
             if let Some(value) = coil.operation.as_ref() {
@@ -272,6 +273,8 @@ impl Serialize for DesignParameterScope {
         emit_opt!("contour_flange_operation", self.contour_flange_operation());
         emit_opt!("bend_operation", self.bend_operation());
         emit_opt!("convert_operation", self.convert_operation());
+        emit_opt!("rip_operation", self.rip_operation());
+        emit_opt!("corner_closure_operation", self.corner_closure_operation());
         emit_opt!("unfold_operation", self.unfold_operation());
         emit_opt!("refold_operation", self.refold_operation());
         emit_opt!("fixed_fillet_parameters", self.fixed_fillet_parameters());

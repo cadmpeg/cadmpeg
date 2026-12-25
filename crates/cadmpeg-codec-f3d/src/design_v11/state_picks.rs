@@ -29,7 +29,7 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, HolePositions, RoundSide};
 use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Span};
-use cadmpeg_ir::design::ops::sheet_metal::{FlangeHeight, SheetMetalKind};
+use cadmpeg_ir::design::ops::sheet_metal::{FlangeHeight, Rip, RipPath, SheetMetalKind};
 use cadmpeg_ir::design::ops::surface::{
     CircleMode, FaceReference, ImplicitSection, LineMode, PatchBounds, PatchEdge,
 };
@@ -1418,6 +1418,9 @@ struct OperandSlots<'a> {
     /// The BREP stream and the body slot of each `Combine` tool of another
     /// component.
     component_bodies: HashMap<OperandKey<'a>, Option<(&'a str, i64)>>,
+    /// The BREP stream and the face slot of each Extrude limit in another
+    /// component than the one that the Extrude works in.
+    component_faces: HashMap<OperandKey<'a>, (&'a str, i64)>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     /// Every face operand with face slots of which none carries every
     /// reference of the first prefix operand of its recipe.
@@ -1478,6 +1481,20 @@ impl<'a> OperandSlots<'a> {
                 ))
             },
         ));
+
+        let component_faces = records
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| Some((native_stream(&scope.id)?, scope)))
+            .flat_map(|(stream, scope)| {
+                scope.extrude_limit_faces().iter().map(move |limit| {
+                    (
+                        (stream, scope.record_index, limit.record_index),
+                        (limit.brep_source.as_str(), limit.face.slot),
+                    )
+                })
+            })
+            .collect();
 
         let mut faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> =
             unique_index(records.design_face_operands.iter().filter_map(|operand| {
@@ -1859,6 +1876,7 @@ impl<'a> OperandSlots<'a> {
             bodies,
             disputed_bodies,
             component_bodies,
+            component_faces,
             faces,
             partly_named_faces,
             edges,
@@ -4525,6 +4543,25 @@ impl FeatureWalker<'_, '_> {
                 )?;
                 return id_names_brep(body.id(), source).then(|| (vec![body], Exactness::Derived));
             }
+            // Without a witness, the design does not hold the occurrence of the
+            // limit.
+            let limit = u32::try_from(value)
+                .ok()
+                .filter(|_| !asm_slot_direct && pick.witness.is_some())
+                .and_then(|record| {
+                    let key = (self.stream, self.scope_record_index, record);
+                    self.slots.component_faces.get(&key)
+                });
+            if let Some(&(source, slot)) = limit {
+                let face = self.states.match_slot(
+                    stored,
+                    self.prefix,
+                    Some(source),
+                    EntityKind::Face,
+                    slot,
+                )?;
+                return id_names_brep(face.id(), source).then(|| (vec![face], Exactness::Inferred));
+            }
         }
         let (kind, slots, inferred) = slot_resolution?;
         let source = if kind == EntityKind::Edge && !asm_slot_direct {
@@ -6243,11 +6280,40 @@ impl FeatureWalker<'_, '_> {
                         self.selection("kind.value.body", &mut convert.body, ExpectedKind::Body);
                         self.selection("kind.value.fixed", &mut convert.fixed, ExpectedKind::Face);
                     }
+                    SheetMetalKind::Rip(rip) => self.rip(rip),
+                    SheetMetalKind::CornerSeam { corners, .. } => {
+                        for (at, corner) in corners.iter_mut().enumerate() {
+                            for (side, edge) in corner.iter_mut().enumerate() {
+                                self.selection(
+                                    &format!("kind.value.corners.{at}.{side}"),
+                                    edge,
+                                    ExpectedKind::Edge,
+                                );
+                            }
+                        }
+                    }
                     _ => {}
                 }
                 self.native_options(&mut sheet.native_options);
             }
             _ => {}
+        }
+    }
+
+    fn rip(&mut self, rip: &mut Rip) {
+        match rip {
+            Rip::Faces { faces } => {
+                self.selection("kind.value.faces", faces, ExpectedKind::Face);
+            }
+            Rip::Along {
+                path: RipPath::Line { face, from, to },
+                ..
+            } => {
+                self.selection("kind.value.path.face", face, ExpectedKind::Face);
+                self.construction("kind.value.path.from", from, ExpectedKind::Any);
+                self.construction("kind.value.path.to", to, ExpectedKind::Any);
+            }
+            Rip::Along { .. } => {}
         }
     }
 
