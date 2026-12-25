@@ -9,15 +9,15 @@ use crate::design::profile_select::{
     bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history_records::AsmHistoricalTopology;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{
-    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
-};
-use crate::records::topology::construction::DesignConstructionOperandRole;
-use crate::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire;
 use std::collections::BTreeSet;
 
 const BOTTOM: u64 = 103;

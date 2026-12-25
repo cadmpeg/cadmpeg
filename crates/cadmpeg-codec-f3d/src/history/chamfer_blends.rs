@@ -7,12 +7,12 @@ use super::fillet_blends::{
 };
 use super::treatment_candidates::shared_support_edges;
 use crate::design::edge_resolve::group_edges::{GroupEdges, TreatmentSet, TreatmentSize};
-use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashSet;
 
 const CHAMFER_SETBACK_TOLERANCE: f64 = 1.0e-6;
-const CHAMFER_ALONG_TOLERANCE: f64 = 1.0e-9;
+pub(super) const CHAMFER_ALONG_TOLERANCE: f64 = 1.0e-9;
 const CHAMFER_ACROSS_MINIMUM: f64 = 1.0e-6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

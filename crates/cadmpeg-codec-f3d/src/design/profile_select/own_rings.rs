@@ -13,14 +13,14 @@ use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketch_curves::CurveName;
 use crate::design::sketches::{Sketch, SketchEntity};
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::entity_selection::DesignProfileCurveSelection;
-use crate::records::topology::sketch_profile::{
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection;
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileRegion,
 };
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use std::collections::{BTreeSet, HashSet};
@@ -32,6 +32,10 @@ pub(super) enum Coincident {
     Assumed,
     AssumedWithLengthenedLines,
     AssumedWithLinesAgainstFlags,
+    /// As `Assumed`, and a curve of a ring that has another number of pieces now
+    /// than its entry counts can bound the ring with other pieces, or not bound
+    /// it.
+    AssumedWithChangedCurves,
 }
 
 pub(super) fn of_extrude(
@@ -267,19 +271,14 @@ pub(super) fn region(
     if face.is_some() || matches!(coincident, Coincident::Refused) {
         return Ok(face);
     }
-    let flags = if matches!(coincident, Coincident::AssumedWithLinesAgainstFlags) {
-        named_pieces::Flags::FewLinesAgainst
-    } else {
-        named_pieces::Flags::WithLoop
-    };
-    region_of_named_pieces(rings, sketch, resolution, flags)
+    region_of_named_pieces(rings, sketch, resolution, coincident)
 }
 
 fn region_of_named_pieces(
     rings: &[Ring],
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
-    flags: named_pieces::Flags,
+    coincident: Coincident,
 ) -> Result<Option<SketchProfileRegion>, CodecError> {
     let ScopedExtrudeProfileResolution {
         entities,
@@ -288,9 +287,19 @@ fn region_of_named_pieces(
         ctx,
         ..
     } = resolution;
-    let Some(traced) =
-        named_pieces::loops_of_rings(rings, sketch, entities, (tolerance, flags), work, ctx)?
-    else {
+    let stored = |flags| {
+        named_pieces::loops_of_rings(rings, sketch, entities, (tolerance, flags), work, ctx)
+    };
+    let traced = match coincident {
+        Coincident::AssumedWithChangedCurves => {
+            named_pieces::loops_of_changed_rings(rings, sketch, entities, tolerance, work, ctx)?
+        }
+        Coincident::AssumedWithLinesAgainstFlags => stored(named_pieces::Flags::FewLinesAgainst)?,
+        Coincident::Refused | Coincident::Assumed | Coincident::AssumedWithLengthenedLines => {
+            stored(named_pieces::Flags::WithLoop)?
+        }
+    };
+    let Some(traced) = traced else {
         return Ok(None);
     };
     let Some(region) = trimmed_region(

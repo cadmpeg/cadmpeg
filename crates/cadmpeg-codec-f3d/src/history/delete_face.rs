@@ -5,14 +5,14 @@
 use super::face_boundaries::{face_turnover_across_state_chain, FaceTurnover};
 use super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
 use super::fallback_face::Withdrawals;
-use crate::history_records::states::{histories_of_scope, scope_state_pair};
-use crate::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::matching;
+use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 struct Member {
@@ -118,10 +118,10 @@ fn face_group<'a>(
     scope: &DesignParameterScope,
     operand_groups: &'a [DesignConstructionOperandGroup],
 ) -> Option<&'a DesignConstructionOperandGroup> {
-    let stream = crate::ids::native_stream(&scope.id)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
     let mut groups = operand_groups.iter().filter(|group| {
         group.scope_record_index == scope.record_index
-            && crate::ids::native_stream(&group.id) == Some(stream)
+            && cadmpeg_f3d_native::ids::native_stream(&group.id) == Some(stream)
     });
     let group = groups.next()?;
     (groups.next().is_none()
@@ -135,12 +135,12 @@ fn members(
     operands: &[DesignFaceOperand],
     withdrawals: &Withdrawals,
 ) -> Option<Vec<Member>> {
-    let stream = crate::ids::native_stream(&group.id)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&group.id)?;
     let mut by_record = HashMap::<u32, Vec<usize>>::new();
     for (index, operand) in operands.iter().enumerate() {
         if operand.scope_record_index == group.scope_record_index
             && operand.group_record_index() == Some(group.record_index)
-            && crate::ids::native_stream(&operand.id) == Some(stream)
+            && cadmpeg_f3d_native::ids::native_stream(&operand.id) == Some(stream)
         {
             by_record
                 .entry(operand.record_index())

@@ -4,10 +4,10 @@
 use super::*;
 use crate::design::profile_select::tests::after_state_picks::rectangle_cap;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history_records::AsmHistoricalTopology;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::json;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::report::loss::LossNote;
 
 pub(super) type SketchPoint = (f64, f64);
@@ -119,4 +119,30 @@ fn a_ring_against_the_flag_of_a_line_comes_after_the_cap_with_a_loss() {
         .iter()
         .any(|loss| loss.code == F3dLossCode::FeatureProfileAfterStateCapAssumed.kind()));
     assert!(bound.losses.iter().all(|loss| loss.code != direction));
+}
+
+/// The ring also names a line that was moved away after the pick.
+#[test]
+fn a_ring_with_a_changed_curve_is_read_with_a_loss() {
+    let mut shapes = SEGMENTS
+        .map(|(id, start, end)| (id, line(start, end)))
+        .to_vec();
+    shapes.push((121, line((0.0, -5.0), (4.0, -5.0))));
+    let mut ring = LEFT_PART.to_vec();
+    ring.push((121, 0, [1, 3]));
+    let bound = bind(&shapes, &[103, 106, 109, 112], &ring, false);
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
+        panic!("regions: {:?} {:?}", bound.profile, bound.losses);
+    };
+    assert_eq!(regions.len(), 1);
+    assert!(bound.inferred);
+    let codes = bound
+        .losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        codes,
+        [F3dLossCode::FeatureProfileChangedCurveAssumed.kind()]
+    );
 }

@@ -16,14 +16,14 @@ use cadmpeg_ir::Exactness;
 
 use crate::design_v11::body::tests::{group, scope, state, Document, Stated};
 use crate::loss::F3dLossCode;
-use crate::records::feature::coil::{
+use cadmpeg_f3d_native::records::feature::coil::{
     DesignCoilExtent, DesignCoilScope, DesignCoilSection, DesignCoilSectionPlacement,
     DesignCoilTransform,
 };
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::identity::{MaybeRecordedValue, RecordedValue};
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::identity::{MaybeRecordedValue, RecordedValue};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 fn stored() -> DesignCoilScope {
     DesignCoilScope {
@@ -203,9 +203,9 @@ fn a_join_with_an_empty_state_makes_a_new_body_and_misses_no_target() {
 
 #[test]
 fn a_coil_support_names_its_one_registered_origin_plane() {
-    use crate::records::feature::coil::{DesignCoilPlacement, DesignCoilSelection};
-    use crate::records::topology::entity_selection::SelectionSerializationForm;
     use crate::test_support::origin_types::{component_row, origin_design_types};
+    use cadmpeg_f3d_native::records::feature::coil::{DesignCoilPlacement, DesignCoilSelection};
+    use cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm;
     use cadmpeg_ir::design::construction::InputReference;
     use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 
@@ -257,16 +257,18 @@ fn a_coil_support_names_its_one_registered_origin_plane() {
                 serialization_form: SelectionSerializationForm::Zero,
                 identity_record_index: 103,
                 primary_identity: identity,
-                secondary: secondary.then_some(crate::records::identity::DesignSecondaryIdentity {
-                    identity: 1,
-                    curve_identity: None,
-                }),
+                secondary: secondary.then_some(
+                    cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
+                        identity: 1,
+                        curve_identity: None,
+                    },
+                ),
             },
             transform_record_index: 104,
             transform_record_byte_offset: 0,
             transform_class_tag: "301".to_owned().try_into().unwrap(),
             explicit_transform: stored.transform.as_ref().map(|frame| {
-                crate::records::identity::Located {
+                cadmpeg_f3d_native::records::identity::Located {
                     value: frame.transform,
                     offset: frame.transform_offset,
                 }
@@ -341,7 +343,9 @@ fn a_short_compact_coil_is_read_through_the_compact_lanes_with_a_loss() {
         document.records.design_parameter_scopes[0]
             .try_edit(|draft| {
                 draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated((101..111).collect());
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                        (101..111).collect(),
+                    );
                 if let Some(length) = length {
                     draft.paired_byte_offset =
                         draft.byte_offset + cadmpeg_core::decode::u64_from_index(length);
@@ -401,7 +405,7 @@ fn a_long_coil_takes_its_target_group_before_or_after_the_other_references() {
         document.records.design_parameter_scopes[0]
             .try_edit(|draft| {
                 draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated(members.clone());
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(members.clone());
                 draft.layout_fixture_frame();
             })
             .unwrap();
@@ -429,4 +433,62 @@ fn section(stated: &Stated) -> (&SectionShape, Option<SectionPlacement>) {
         panic!("expected a generated section")
     };
     (shape, *placement)
+}
+
+#[test]
+fn a_coil_support_whose_frame_origin_is_out_of_range_names_the_frame() {
+    use cadmpeg_f3d_native::records::feature::coil::{DesignCoilPlacement, DesignCoilSelection};
+    use cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm;
+
+    // The origin is finite in centimetres and infinite in millimetres.
+    let out_of_range = [
+        [1.0, 0.0, 0.0, 1.0e308],
+        [0.0, 1.0, 0.0, 2.0],
+        [0.0, 0.0, 1.0, 3.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mut stored = stored();
+    stored.transform = None;
+    stored.placement = Some(DesignCoilPlacement {
+        selection_record_index: 100,
+        selection_record_byte_offset: 0,
+        selection_class_tag: "300".to_owned().try_into().unwrap(),
+        selection: DesignCoilSelection::Persistent {
+            asset_id: "00112233-4455-4677-8899-aabbccddeeff"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            context_id: "11223344-5566-4788-99aa-bbccddeeff00"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            serialization_form: SelectionSerializationForm::Zero,
+            identity_record_index: 103,
+            primary_identity: 43,
+            secondary: None,
+        },
+        transform_record_index: 104,
+        transform_record_byte_offset: 0,
+        transform_class_tag: "301".to_owned().try_into().unwrap(),
+        explicit_transform: Some(cadmpeg_f3d_native::records::identity::Located {
+            value: out_of_range.try_into().unwrap(),
+            offset: 77,
+        }),
+    });
+    let stated = document(stored, None).stated();
+    let placement = &swept(&stated).helix.placement;
+    assert!(placement.resolved.is_none());
+    assert_eq!(placement.inputs.len(), 1);
+    assert!(stated.marked && stated.lost("the placement frame"));
+}
+
+#[test]
+fn a_coil_that_makes_a_new_body_names_the_target_bodies_that_it_holds() {
+    let group = |members: &[u32]| [group(0, 100, members, DesignOperandRole::BODIES_B)];
+    let stated = document(stored(), None).groups(group(&[101])).stated();
+    assert!(stated.marked && stated.lost("the bodies of a new body"));
+    assert!(document(stored(), None)
+        .groups(group(&[]))
+        .stated()
+        .complete());
 }

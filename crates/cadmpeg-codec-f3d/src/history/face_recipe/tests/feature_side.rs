@@ -3,8 +3,8 @@
 //! feature their first Design reference names.
 
 use crate::history::face_recipe::FaceRecipeIndex;
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::history::{four_face_bounded_operand, tetrahedron_topology};
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 fn feature_side_operand() -> DesignFaceOperand {
     let mut operand = four_face_bounded_operand();
     for reference in &mut operand.recipe_references[1..] {

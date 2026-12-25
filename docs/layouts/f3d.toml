@@ -2201,6 +2201,124 @@ source = "spec"
 anchor = "a marked reference to the second angle lane at offset 46"
 
 [[record]]
+name = "draft_version_2_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "The prologue of a `Draft` scope of type version `2`"
+size = 27
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/draft.rs"
+note = "Offsets apply without a property block. An empty property block moves each later field four bytes on."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "An indexed Design record header is `u32 class_tag_length`"
+
+[[record.field]]
+name = "zero_run_9"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "stores nine zero bytes at offsets 11 through 19"
+
+[[record.field]]
+name = "property_presence"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "the property-block presence byte at offset 20"
+
+[[record.field]]
+name = "flipped"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "the flipped Boolean at offset 21"
+
+[[record.field]]
+name = "tangent_chain"
+offset = 22
+type = "u8"
+source = "spec"
+anchor = "the tangent-chain Boolean at offset 22"
+
+[[record.field]]
+name = "mode"
+offset = 23
+type = "u32"
+source = "spec"
+anchor = "the mode u32 at offset 23"
+
+[[record]]
+name = "draft_version_4_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "The prologue of a `Draft` scope of type version `4`"
+size = 33
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/draft.rs"
+note = "Offsets apply without a property block. An empty property block moves each later field four bytes on."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "An indexed Design record header is `u32 class_tag_length`"
+
+[[record.field]]
+name = "zero_run_9"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "stores nine zero bytes at offsets 11 through 19"
+
+[[record.field]]
+name = "property_presence"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "the property-block presence byte at offset 20"
+
+[[record.field]]
+name = "zero_byte"
+offset = 21
+type = "u8"
+value = 0
+source = "spec"
+anchor = "a zero byte at offset 21"
+
+[[record.field]]
+name = "constant_one"
+offset = 22
+type = "u32"
+value = 1
+source = "spec"
+anchor = "u32 one at offset 22"
+
+[[record.field]]
+name = "zero_run_2"
+offset = 26
+type = "bytes[2]"
+source = "spec"
+anchor = "two zero bytes at offsets 26 and 27"
+
+[[record.field]]
+name = "tangent_chain"
+offset = 28
+type = "u8"
+source = "spec"
+anchor = "the tangent-chain Boolean at offset 28"
+
+[[record.field]]
+name = "mode"
+offset = 29
+type = "u32"
+source = "spec"
+anchor = "the mode u32 at offset 29"
+
+[[record]]
 name = "shell_scope_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/thicken_shell.rs"
 kind = "byte"
@@ -22816,7 +22934,7 @@ anchor = "stores the u32 class unit count at offset 34"
 
 [[record]]
 name = "marked_thread_hole_companion_flags"
-parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs", "crates/cadmpeg-codec-f3d/src/records/feature/scope.rs"]
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs", "crates/cadmpeg-f3d-native/src/records/feature/scope.rs"]
 kind = "byte"
 section = "3.1"
 anchor = "A marked form instead stores byte `01`, the suppression flag, and one zero byte there."
@@ -34113,7 +34231,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The `Emboss` fixed-prefix form has nine ordered references."
 size = 156
-parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs", "crates/cadmpeg-codec-f3d/src/records/feature/emboss.rs"]
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs", "crates/cadmpeg-f3d-native/src/records/feature/emboss.rs"]
 note = "Offsets are relative to the primary indexed header. The null GUID and common reference table follow this prefix."
 
 [[record.field]]
@@ -34234,7 +34352,7 @@ source = "spec"
 anchor = "The `Emboss` fixed-prefix form has nine ordered references."
 
 [[record.code]]
-path = "crates/cadmpeg-codec-f3d/src/records/feature/emboss.rs"
+path = "crates/cadmpeg-f3d-native/src/records/feature/emboss.rs"
 contains = "[4, 8, 5, 7, 2, 6, 0]"
 note = "Prefix-field order is Depth, auxiliary group, Horizontal Distance, Rotation Angle, target-face group, Vertical Distance, profile group. This table order selects the sole-member operand grammar."
 
@@ -34244,7 +34362,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The `Emboss` fixed-prefix form has nine ordered references."
 size = 239
-parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs", "crates/cadmpeg-codec-f3d/src/records/feature/emboss.rs"]
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs", "crates/cadmpeg-f3d-native/src/records/feature/emboss.rs"]
 note = "The operation prefix, null GUID, and separator precede the common reference count."
 
 [[record.field]]
@@ -37973,7 +38091,7 @@ section = "3.1"
 anchor = "A paired or single untyped membership can name a Body-container owner record"
 size = 126
 note = "A Body-container owner record that a Body container names."
-parsed_by = "crates/cadmpeg-codec-f3d/src/records/body_ownership/roster.rs"
+parsed_by = "crates/cadmpeg-f3d-native/src/records/body_ownership/roster.rs"
 
 [[record.field]]
 name = "header"
@@ -38084,7 +38202,7 @@ section = "3.1"
 anchor = "A paired or single untyped membership can name a Body-container owner record"
 size = 50
 note = "The owner references and the component-definition reference follow."
-parsed_by = "crates/cadmpeg-codec-f3d/src/records/body_ownership/roster.rs"
+parsed_by = "crates/cadmpeg-f3d-native/src/records/body_ownership/roster.rs"
 
 [[record.field]]
 name = "header"
@@ -38243,7 +38361,7 @@ kind = "byte"
 section = "3.1"
 anchor = "Both heads contain the indexed header, nine zero bytes, the control lane"
 size = 61
-parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs", "crates/cadmpeg-codec-f3d/src/records/feature/emboss.rs"]
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs", "crates/cadmpeg-f3d-native/src/records/feature/emboss.rs"]
 
 [[record.field]]
 name = "indexed_header"
@@ -38301,7 +38419,7 @@ kind = "byte"
 section = "3.1"
 anchor = "Both heads contain the indexed header, nine zero bytes, the control lane"
 size = 65
-parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs", "crates/cadmpeg-codec-f3d/src/records/feature/emboss.rs"]
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs", "crates/cadmpeg-f3d-native/src/records/feature/emboss.rs"]
 
 [[record.field]]
 name = "indexed_header"
@@ -38359,7 +38477,7 @@ kind = "byte"
 section = "3.1"
 anchor = "An `Emboss` native pair contains two u64 values."
 size = 16
-parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs", "crates/cadmpeg-codec-f3d/src/records/feature/emboss.rs"]
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs", "crates/cadmpeg-f3d-native/src/records/feature/emboss.rs"]
 
 [[record.field]]
 name = "values"
@@ -38374,7 +38492,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The `emboss_counted_suffix` layout starts immediately after the native pair run."
 size = 158
-parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs", "crates/cadmpeg-codec-f3d/src/records/feature/emboss.rs"]
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/emboss.rs", "crates/cadmpeg-f3d-native/src/records/feature/emboss.rs"]
 
 [[record.field]]
 name = "rotation_owner_reference"
@@ -43553,8 +43671,8 @@ source = "spec"
 anchor = "eleven zero bytes, u32 `1`, the LP-UTF16 table id"
 
 [[record.code]]
-path = "crates/cadmpeg-codec-f3d/src/records/configuration.rs"
-contains = "pub(crate) const ID_WIDTH: usize = 256;"
+path = "crates/cadmpeg-f3d-native/src/records/configuration.rs"
+contains = "pub const ID_WIDTH: usize = 256;"
 note = "The reader admits a table id and a row id of 1 to 256 UTF-16 code units after the prefix; the writer fits both ids to the same width."
 
 [[record]]
@@ -43718,7 +43836,7 @@ section = "3.1"
 anchor = "A populated metadata block stores one `EntityGenesis` entry"
 size = 57
 note = "Starts immediately after the annotation operand run. The two LP-ASCII fields include their u32 lengths."
-parsed_by = "crates/cadmpeg-codec-f3d/src/records/dimensions.rs"
+parsed_by = "crates/cadmpeg-f3d-native/src/records/dimensions.rs"
 
 [[record.field]]
 name = "present"
@@ -50333,7 +50451,7 @@ anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper us
 
 [[record]]
 name = "edge_flange_two_offset_wrapper"
-parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs", "crates/cadmpeg-codec-f3d/src/records/feature/sheet_metal/edge.rs"]
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs", "crates/cadmpeg-f3d-native/src/records/feature/sheet_metal/edge.rs"]
 kind = "byte"
 section = "3.1"
 anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
@@ -50434,7 +50552,7 @@ anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper us
 
 [[record]]
 name = "edge_flange_full_edge_wrapper"
-parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs", "crates/cadmpeg-codec-f3d/src/records/feature/sheet_metal/edge.rs"]
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs", "crates/cadmpeg-f3d-native/src/records/feature/sheet_metal/edge.rs"]
 kind = "byte"
 section = "3.1"
 anchor = "The full-edge wrapper has the same type and version"
@@ -50597,7 +50715,7 @@ name = "sheet_metal_contour_expanded_prefix"
 kind = "byte"
 section = "3.1"
 anchor = "A `ContourFlange` scope uses type GUID"
-parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/contour.rs", "crates/cadmpeg-codec-f3d/src/records/feature/sheet_metal/contour.rs"]
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/contour.rs", "crates/cadmpeg-f3d-native/src/records/feature/sheet_metal/contour.rs"]
 
 [[record.field]]
 name = "indexed_header"

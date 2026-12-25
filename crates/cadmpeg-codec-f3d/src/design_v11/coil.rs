@@ -20,7 +20,7 @@ use cadmpeg_ir::Exactness;
 use super::body::{input, output, Source, TARGET_BODIES};
 use crate::design::datum::Frame;
 use crate::loss::F3dLossCode;
-use crate::records::feature::coil::{
+use cadmpeg_f3d_native::records::feature::coil::{
     DesignCoilExtent, DesignCoilScope, DesignCoilSection, DesignCoilSectionPlacement,
 };
 
@@ -155,6 +155,9 @@ fn placement(
     if reversed && resolved.is_some() {
         source.mark("value.helix.placement.resolved", Exactness::Derived);
     }
+    if support.is_some() && resolved.is_none() {
+        source.unstated("the placement frame");
+    }
     let reference = match (support, &resolved) {
         (Some(support), _) => {
             let pick = stored
@@ -189,7 +192,7 @@ fn placement(
     )
 }
 
-fn coplanar(left: &PlaneValue, right: &PlaneValue) -> bool {
+pub(super) fn coplanar(left: &PlaneValue, right: &PlaneValue) -> bool {
     const EPS_NORMAL: f64 = 1.0e-9;
     const EPS_DISTANCE_MM: f64 = 1.0e-6;
     planes(
@@ -332,7 +335,8 @@ fn result(source: &mut Source<'_>) -> SolidOutput {
         scope.coil_target_group_admits(group.role(), group.scope_reference_ordinal)
     });
     let groups = groups.collect::<Vec<_>>();
-    let targets = source.targets(operation, !groups.is_empty(), |source| {
+    let held = groups.iter().any(|group| !group.members().is_empty());
+    let targets = source.targets(operation, held, |source| {
         let group = match groups.as_slice() {
             [group] => Some(*group),
             _ => None,

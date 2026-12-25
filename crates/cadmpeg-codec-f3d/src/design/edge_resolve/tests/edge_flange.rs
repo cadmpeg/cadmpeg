@@ -5,12 +5,12 @@ use super::{group, recipe_edge_operand, recipe_reference};
 use crate::design::edge_resolve::edge_flange_edges;
 use crate::design::edge_resolve::group_edges::{self, GroupEdges};
 use crate::loss::F3dLossCode;
-use crate::records::identity::Located;
-use crate::records::topology::construction::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupSelection,
 };
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{HashMap, HashSet};
 
@@ -29,7 +29,7 @@ fn member(
     let mut reference = recipe_reference(&[]);
     reference.discriminator = discriminator;
     let faces = named
-        .map(|_| crate::ids::brep_face_id(50))
+        .map(|_| cadmpeg_f3d_native::ids::brep_face_id(50))
         .into_iter()
         .collect::<Vec<_>>();
     reference.candidate_faces.clone_from(&faces);

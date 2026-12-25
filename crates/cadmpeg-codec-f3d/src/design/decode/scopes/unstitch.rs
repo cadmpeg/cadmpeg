@@ -6,10 +6,10 @@ use super::shared_frames::marked_record_reference;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{unstitch_group_tail as tail, unstitch_prologue_extended as head};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::unstitch::DesignUnstitchOperation;
-use crate::records::identity::Located;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::unstitch::DesignUnstitchOperation;
+use cadmpeg_f3d_native::records::identity::Located;
 
 const COUNT_LEN: usize = 4;
 const NULL_LINK_GUID: &str = "00000000-0000-0000-0000-000000000000";

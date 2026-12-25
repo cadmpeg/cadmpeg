@@ -635,6 +635,8 @@ pub(crate) enum WalkedEntity {
     Beside(Vec<WalkedFaceHop>),
     Vertex(Vec<Vec<u32>>),
     Body(Option<Vec<u32>>),
+    /// A body, by the identity of the face that its component names, which has no list.
+    BodyBy(Box<WalkedFaceHop>),
     /// A point of the sketch whose feature has the number `sketch`, its position in the list of
     /// the sketch's points, and the model position, in metres, that the reference stores after its
     /// handle block.
@@ -685,6 +687,13 @@ pub(crate) struct GuideContour {
     pub(crate) sketch: u32,
     /// The chain identifiers of the curves of the contour, in order.
     pub(crate) curves: Vec<u32>,
+}
+
+impl WalkedEntity {
+    /// Whether the entity is a body of this part.
+    pub(crate) fn is_body(&self) -> bool {
+        matches!(self, Self::Body(Some(_)) | Self::BodyBy(_))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2263,13 +2272,13 @@ impl<'b> Reader<'b> {
             };
             return hop.list().map(WalkedEntity::Face).or_else(identity);
         }
-        let mut lists = hops.map(WalkedFaceHop::list);
-        match class {
-            _ if BODY_CLASSES.contains(&class) => {
-                return lists.next()?.map(|list| WalkedEntity::Body(Some(list)));
-            }
-            _ => {}
+        if BODY_CLASSES.contains(&class) {
+            let hop = hops.next()?;
+            let list = hop.list().map(|list| WalkedEntity::Body(Some(list)));
+            let identity = || (hop.fid != 0).then(|| WalkedEntity::BodyBy(Box::new(hop.clone())));
+            return list.or_else(identity);
         }
+        let lists = hops.map(WalkedFaceHop::list);
         lists.collect::<Option<Vec<_>>>().map(WalkedEntity::Vertex)
     }
 

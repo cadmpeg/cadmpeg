@@ -2,13 +2,13 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    datum, entity, group, names, picks, place_last_parameter, reference, scope, work_plane,
-    Document, Stated,
+    datum, entity, group, names, noted_with, picks, place_last_parameter, reference, scope,
+    work_plane, Document, Stated,
 };
-use crate::records::feature::mesh_sources::DesignMeshSource;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::real;
+use cadmpeg_f3d_native::records::feature::mesh_sources::DesignMeshSource;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 
 const BODY: u32 = 80;
@@ -323,6 +323,14 @@ fn a_combine_states_its_target_its_tools_in_order_and_its_operation() {
                 stated.noted(F3dLossCode::MeshCombineVersionAssumed),
                 algorithm.is_none()
             );
+            assert_eq!(
+                noted_with(
+                    &stated,
+                    F3dLossCode::FeatureDesignOperandNative,
+                    "the combine operation has the stored selector"
+                ),
+                expected.is_none()
+            );
             let mesh = feature(&stated);
             assert_eq!(names(&mesh.source), [i64::from(BODY)]);
             let MeshKind::Combine { tools, op } = &mesh.kind else {
@@ -380,6 +388,14 @@ fn a_plane_cut_states_its_plane_its_kept_side_and_its_fill() {
             let stated = plane_cut(cut, fill, side, IDENTITY).stated();
             assert!(stated.complete());
             assert!(!stated.noted(F3dLossCode::MeshCutSideAssumed));
+            assert_eq!(
+                noted_with(
+                    &stated,
+                    F3dLossCode::FeatureDesignOperandNative,
+                    "the fill has the stored selector"
+                ),
+                closed.is_none()
+            );
             let mesh = feature(&stated);
             assert_eq!(names(&mesh.source), [i64::from(BODY)]);
             let MeshKind::PlaneCut {
@@ -455,4 +471,46 @@ fn the_kept_side_of_a_plane_that_is_no_work_plane_is_assumed() {
     let mut split = plane_cut(1, 1, 0, IDENTITY);
     split.records.design_parameter_scopes.truncate(1);
     assert!(!split.stated().noted(F3dLossCode::MeshCutSideAssumed));
+}
+
+#[test]
+fn a_selector_without_a_neutral_form_is_a_loss_that_names_it() {
+    for (cut, side, text) in [
+        (2, 0, "the cut has the stored selector 2"),
+        (0, 2, "the kept side has the stored selector 2"),
+    ] {
+        let stated = plane_cut(cut, 1, side, IDENTITY).stated();
+        assert!(noted_with(
+            &stated,
+            F3dLossCode::FeatureDesignOperandNative,
+            text
+        ));
+    }
+}
+
+#[test]
+fn a_remesh_without_its_parameters_names_the_value_of_its_target() {
+    for (target, edge_length, operand) in [
+        (BY_DENSITY, 0.0, "the density"),
+        (2, 5.0, "the edge length"),
+    ] {
+        let mut unread = remesh(target, edge_length, None);
+        unread.places.clear();
+        assert!(unread.stated().lost(operand));
+    }
+}
+
+#[test]
+fn a_reduce_names_an_owner_of_another_target_that_holds_no_parameter() {
+    let mut document = reduce(2);
+    assert!(document.stated().complete());
+    document.parameters.remove(0);
+    let stated = document.stated();
+    assert!(stated.marked && stated.lost("the tolerance"));
+    assert!(matches!(
+        feature(&stated).kind,
+        MeshKind::Reduce {
+            target: Some(ReduceTarget::FaceCount(_))
+        }
+    ));
 }

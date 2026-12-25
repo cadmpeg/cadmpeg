@@ -9,21 +9,21 @@ use super::{
     ScopeTreatmentInputs,
 };
 use crate::design::treatment_sets::{self, Bevel, Law, Scalar};
-use crate::history_records::states::{
+use cadmpeg_core::matching;
+use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, histories_of_scope,
 };
-use crate::history_records::AsmHistory;
-use crate::records::feature::scope::DesignScopePayload;
-use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignGroupEntity, DesignGroupSelection, DesignMemberEvidence, DesignUnresolvedMember,
     DesignUnresolvedMemberReason,
 };
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::fillet::DesignFilletRadiusGroup;
-use crate::records::topology::historical_context::AsmFaceBoundary;
-use cadmpeg_core::matching;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusGroup;
+use cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::EdgeId;

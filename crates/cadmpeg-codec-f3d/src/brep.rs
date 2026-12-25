@@ -2,10 +2,6 @@
 //! Wrap the format-independent ASM B-rep graph with Fusion-derived links,
 //! blob-scoped id qualification, and Design body-map selector resolution.
 
-use crate::records::{
-    recipes::CreationTimestamp,
-    sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink},
-};
 use cadmpeg_asm::brep::attributes::attribute_key;
 #[cfg(test)]
 use cadmpeg_asm::brep::decode_with_purpose;
@@ -15,6 +11,10 @@ use cadmpeg_asm::ids::IdFormat;
 use cadmpeg_asm::sab::Record;
 use cadmpeg_core::decode::bounded_len;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::{
+    recipes::CreationTimestamp,
+    sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink},
+};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::BodyId;
 use serde::{Deserialize, Serialize};
@@ -217,7 +217,7 @@ pub(crate) fn decode_state(
         Some(header),
         carriers,
         stream,
-        crate::ids::ID_FORMAT,
+        cadmpeg_f3d_native::ids::ID_FORMAT,
     )?;
     check_links(&asm.attributes)?;
     Ok(asm)
@@ -239,7 +239,7 @@ pub(crate) fn decode_state_as_model(
         Some(header),
         carriers,
         stream,
-        crate::ids::ID_FORMAT,
+        cadmpeg_f3d_native::ids::ID_FORMAT,
     )?;
     check_links(&asm.attributes)?;
     Ok(asm)
@@ -295,7 +295,7 @@ pub(crate) fn decode_history_with_subtypes(
         records,
         bytes,
         header,
-        crate::ids::ID_FORMAT,
+        cadmpeg_f3d_native::ids::ID_FORMAT,
         subtypes,
     )?)
 }
@@ -482,7 +482,8 @@ fn sketch_curve_link(attribute: &SourceAttribute) -> Option<SketchCurveLink> {
         target: attribute.target.entity.clone(),
         sketch_curve_id: payload.sketch_curve_id,
         ref_b: payload.ref_b,
-        sense: crate::records::sketch_links::SketchLinkSense::try_from(payload.sense).ok(),
+        sense: cadmpeg_f3d_native::records::sketch_links::SketchLinkSense::try_from(payload.sense)
+            .ok(),
         role: payload.role,
         closure: payload.closure,
     })
@@ -534,7 +535,9 @@ pub(crate) fn body_link_groups(
         };
         let design_id_text = design_id.to_owned();
         let Ok(design_id) =
-            crate::records::sketch_links::DesignPersistentIdText::try_from(design_id_text)
+            cadmpeg_f3d_native::records::sketch_links::DesignPersistentIdText::try_from(
+                design_id_text,
+            )
         else {
             return Ok(Vec::new());
         };

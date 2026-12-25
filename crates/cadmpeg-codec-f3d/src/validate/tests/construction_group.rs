@@ -3,8 +3,8 @@
 use crate::test_support::operand_group_frame;
 use cadmpeg_core::serde_erase::json;
 
-pub(super) fn native(valid: bool, duplicate: bool) -> crate::native::F3dNative {
-    use crate::records::{
+pub(super) fn native(valid: bool, duplicate: bool) -> cadmpeg_f3d_native::native::F3dNative {
+    use cadmpeg_f3d_native::records::{
         decal::DesignRecordHeader,
         feature::scope::{DesignFeatureKind, DesignParameterScope},
         identity::{Located, ReferenceRun},
@@ -41,14 +41,14 @@ pub(super) fn native(valid: bool, duplicate: bool) -> crate::native::F3dNative {
         frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(1_021, 1_058))
             .unwrap(),
         operand_role: DesignConstructionOperandRole::Other(
-            crate::records::topology::extrude_selection::DesignOperandRole::BODIES_A,
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::BODIES_A,
         ),
         role_offset: 1_040,
         paired_class_tag: "258".to_owned().try_into().unwrap(),
         paired_byte_offset: 1_080,
     })
     .unwrap();
-    let mut native = crate::native::F3dNative::default();
+    let mut native = cadmpeg_f3d_native::native::F3dNative::default();
     native
         .design_construction_operand_groups
         .push(group.clone());
@@ -79,7 +79,7 @@ fn reference_findings(
     reference_span: u64,
     reference_offset: u64,
 ) -> Vec<cadmpeg_ir::report::check::Finding> {
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         decal::DesignRecordHeader,
         identity::Located,
         sketch_placement::SketchPlacementMatrix,
@@ -89,7 +89,7 @@ fn reference_findings(
         },
     };
     let mut native = native(true, false);
-    let class_tag: crate::records::references::DesignClassTag =
+    let class_tag: cadmpeg_f3d_native::records::references::DesignClassTag =
         "280".to_owned().try_into().unwrap();
     let mut frame =
         DesignConstructionOperandGroupFrame::try_from(DesignConstructionOperandGroupFrameDraft {
@@ -143,11 +143,11 @@ fn construction_group_rejects_overflowed_first_transform() {
 }
 
 pub(super) fn native_with_scope(
-    kind: crate::records::feature::scope::DesignFeatureKind,
+    kind: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
     members: Vec<u32>,
-) -> crate::native::F3dNative {
+) -> cadmpeg_f3d_native::native::F3dNative {
     let mut native = native(true, false);
-    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         kind,
         10,
@@ -155,7 +155,8 @@ pub(super) fn native_with_scope(
     .unwrap();
     scope
         .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(members);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(members);
             draft.layout_fixture_frame();
         })
         .unwrap();
@@ -164,7 +165,7 @@ pub(super) fn native_with_scope(
 }
 
 pub(super) fn group_findings(
-    native: &crate::native::F3dNative,
+    native: &cadmpeg_f3d_native::native::F3dNative,
 ) -> Vec<cadmpeg_ir::report::check::Finding> {
     crate::test_support::with_decode_context(|decode| {
         let ir = cadmpeg_ir::CadIr::empty();
@@ -179,9 +180,9 @@ pub(super) fn group_findings(
 }
 
 fn shift_group(
-    native: &mut crate::native::F3dNative,
+    native: &mut cadmpeg_f3d_native::native::F3dNative,
     prefix: u64,
-    role: crate::records::topology::extrude_selection::DesignOperandRole,
+    role: cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole,
 ) {
     let shift = prefix - 21;
     let mut group = json::to_value(&native.design_construction_operand_groups[0]).unwrap();
@@ -191,18 +192,20 @@ fn shift_group(
     group["frame"]["opaque_scalar_offset"] = (1_062 + shift).into();
     group["role_offset"] = (1_040 + shift).into();
     group["paired_byte_offset"] = (1_080 + shift).into();
-    let mut group: crate::records::topology::construction::DesignConstructionOperandGroup =
+    let mut group: cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup =
         json::from_value(group).unwrap();
     group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(role);
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
+            role,
+        );
     native.design_construction_operand_groups = vec![group];
 }
 
 fn scoped_group_findings(
-    kind: crate::records::feature::scope::DesignFeatureKind,
-    role: crate::records::topology::extrude_selection::DesignOperandRole,
+    kind: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
+    role: cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole,
     prefix: u64,
-    payload: Option<crate::records::feature::scope::DesignScopePayload>,
+    payload: Option<cadmpeg_f3d_native::records::feature::scope::DesignScopePayload>,
 ) -> usize {
     let mut native = native_with_scope(kind, vec![100, 101]);
     if let Some(payload) = payload {
@@ -216,8 +219,10 @@ fn scoped_group_findings(
 
 #[test]
 fn a_contour_flange_body_role_group_is_the_profile_of_its_current_frame() {
-    use crate::records::feature::scope::{DesignFeatureKind::ContourFlange, DesignScopePayload};
-    use crate::records::topology::extrude_selection::DesignOperandRole as Role;
+    use cadmpeg_f3d_native::records::feature::scope::{
+        DesignFeatureKind::ContourFlange, DesignScopePayload,
+    };
+    use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole as Role;
     let payload = |profile_group: u32| {
         let operation = json::from_value(cadmpeg_core::json!({
             "operation": {"value": 4, "offset": 0},

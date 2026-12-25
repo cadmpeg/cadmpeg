@@ -1,21 +1,21 @@
 use super::parameter_scope::ParameterScopeSources;
 use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed, UNFOLD_GUID};
-use crate::bytes::lp_utf16_bounded;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::sheet_metal_bend_line as line_layout;
 use crate::layout::sheet_metal_fold_scope_prefix as prefix;
 use crate::layout::sheet_metal_unfold_refold_group as group_layout;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-};
-use crate::records::feature::sheet_metal::fold::{
-    DesignBendLine, DesignBendOperation, DesignRefoldOperation, DesignUnfoldOperation,
-};
-use crate::records::identity::Located;
-use crate::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use cadmpeg_f3d_native::records::feature::sheet_metal::fold::{
+    DesignBendLine, DesignBendOperation, DesignRefoldOperation, DesignUnfoldOperation,
+};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 const BEND_LINE_GUID: &str = "88277BC9-C80C-4758-9AD4-DE6CCBEA220A";

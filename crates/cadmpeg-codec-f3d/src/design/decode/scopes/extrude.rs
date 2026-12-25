@@ -47,17 +47,19 @@ use crate::layout::shifted_reference_aware_extrude_scope_prefix as shifted_refer
 use crate::layout::shifted_typed_reference_extrude_prologue as shifted_typed;
 use crate::layout::typed_reference_extrude_anchor_prefix as typed_reference_anchor;
 use crate::layout::typed_reference_extrude_prologue as typed_prologue;
-use crate::records::feature::extrude::DesignExtrudeExtent;
-use crate::records::feature::extrude::DesignExtrudeOpaqueDistanceWord;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::extrude::DesignExtrudePrologue;
-use crate::records::feature::extrude::DesignExtrudePrologueReference;
-use crate::records::feature::extrude::DesignExtrudeReferenceType;
-use crate::records::feature::extrude::DesignExtrudeStart;
-use crate::records::feature::extrude::DesignExtrudeTargetOrdinal;
-use crate::records::feature::extrude::{DesignExtrudeDistanceTail, DesignExtrudeMeasurement};
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeExtent;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOpaqueDistanceWord;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologue;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologueReference;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeReferenceType;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeStart;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeTargetOrdinal;
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudeDistanceTail, DesignExtrudeMeasurement,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use frame_layouts::{ScopeFrame, Shifted};
 use std::num::NonZeroU32;
 
@@ -727,10 +729,12 @@ fn exact_current_extrude_prologue_with(
     }
     *failure = "prologue prefix or unique referenced operation";
     let names_construction_group = |at: usize| {
-        crate::bytes::typed_local_reference(bytes, at).is_some_and(|(record_index, guid)| {
-            guid == "2CA5A1CD-C99B-4C9B-91AF-57989148E841"
-                && reference_members.contains(&record_index)
-        })
+        cadmpeg_f3d_native::bytes::typed_local_reference(bytes, at).is_some_and(
+            |(record_index, guid)| {
+                guid == "2CA5A1CD-C99B-4C9B-91AF-57989148E841"
+                    && reference_members.contains(&record_index)
+            },
+        )
     };
     let direct_offset = if let Some(operation) =
         specified_color::operation_offset(bytes, start, typed)
@@ -854,7 +858,8 @@ fn exact_current_extrude_prologue_with(
     .map(|(_, place)| place);
     let reference = if let Some(place) = typed_reference {
         let reference_offset = start.checked_add(place)?;
-        let (record_index, _) = crate::bytes::typed_local_reference(bytes, reference_offset)?;
+        let (record_index, _) =
+            cadmpeg_f3d_native::bytes::typed_local_reference(bytes, reference_offset)?;
         Some((
             direct_offset,
             DesignExtrudePrologueReference {
@@ -980,8 +985,11 @@ fn exact_current_extrude_prologue_with(
                 *slot_present = true;
                 let (record_index, width) = if typed {
                     (
-                        crate::bytes::typed_local_reference_target(bytes, extent_cursor)?,
-                        crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+                        cadmpeg_f3d_native::bytes::typed_local_reference_target(
+                            bytes,
+                            extent_cursor,
+                        )?,
+                        cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN,
                     )
                 } else {
                     (marked_record_reference(bytes, extent_cursor)?, 11)
@@ -1384,7 +1392,7 @@ pub(crate) fn is_tapered_through_all(prologue: DesignExtrudePrologue) -> bool {
 const TWO_SIDED_WORD: u32 = 2;
 
 const TYPED_LAST_WORDS: [usize; 2] =
-    side_controls::last_words(crate::bytes::TYPED_LOCAL_REFERENCE_LEN);
+    side_controls::last_words(cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN);
 
 fn extrude_distance_tail(
     bytes: &[u8],
@@ -1428,8 +1436,8 @@ fn measurement_word_offset(
         1 => {
             let (record_index, width) = if typed {
                 (
-                    crate::bytes::typed_local_reference_target(bytes, at)?,
-                    crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+                    cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, at)?,
+                    cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN,
                 )
             } else {
                 (marked_record_reference(bytes, at)?, 11)

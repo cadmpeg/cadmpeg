@@ -4,13 +4,13 @@
 use crate::history::body_closures::{
     bodies_touching, changed_topology_family_refs, WalkedClosures,
 };
-use crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES;
-use crate::history_records::chain::checkpoint_spacing;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::{
+use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::archive::KEEP_MATERIALIZED_MAX_STATES;
+use cadmpeg_f3d_native::history_records::chain::checkpoint_spacing;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory, AsmTopologyScope,
 };
-use cadmpeg_core::parallelism::Schedule;
 
 type StateOutput = (i64, Vec<i64>);
 

@@ -14,7 +14,7 @@ use super::{
     NullLocus,
 };
 use crate::design::test_support::{push_genesis_block, push_reference};
-use crate::records::sketch_links::PersistentSubentityTag;
+use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::ids::FaceId;
 
@@ -81,7 +81,7 @@ fn counted_recipe_operands_keep_every_name_in_one_operand_lane() {
         ]
     );
     assert_eq!(
-        crate::records::topology::face::prefix_operand_ordinals(&references),
+        cadmpeg_f3d_native::records::topology::face::prefix_operand_ordinals(&references),
         Some(vec![0, 1, 1, 1])
     );
 
@@ -291,25 +291,28 @@ fn dimension_presentation_frame_requires_registered_geometry_and_paired_sketch_h
 }
 
 fn scope_member_fixture() -> (
-    crate::records::parameters::DesignParameterCompanion,
-    crate::records::feature::scope::DesignParameterScope,
-    crate::records::decal::DesignRecordHeader,
+    cadmpeg_f3d_native::records::parameters::DesignParameterCompanion,
+    cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    cadmpeg_f3d_native::records::decal::DesignRecordHeader,
 ) {
-    let companion = crate::records::parameters::DesignParameterCompanion::unbound(
+    let companion = cadmpeg_f3d_native::records::parameters::DesignParameterCompanion::unbound(
         "f3d:native:parameter-companion#11".into(),
         0,
-        crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("300".to_owned())
+            .unwrap(),
         11,
         10,
         std::num::NonZeroU64::MIN,
         42,
     );
-    let scope = crate::records::feature::scope::DesignParameterScope::try_new(
-        crate::records::feature::scope::DesignParameterScopeDraft {
+    let scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_new(
+        cadmpeg_f3d_native::records::feature::scope::DesignParameterScopeDraft {
             id: "f3d:native:parameter-scope#12".into(),
             byte_offset: 80,
-            class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "301".to_owned(),
+            )
+            .unwrap(),
             record_index: 12,
             frame_length: 200,
             kind_offset: 180,
@@ -320,18 +323,18 @@ fn scope_member_fixture() -> (
             previous_history_state_id: None,
             previous_history_state_id_offset: None,
             reference_count_offset: 89,
-            reference_members: crate::records::identity::ReferenceRun::from_columns(
+            reference_members: cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
                 vec![55],
                 vec![100],
                 "reference_members",
             )
             .unwrap(),
-            payload: crate::records::feature::scope::DesignFeatureKind::Extrude
+            payload: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude
                 .try_into()
                 .unwrap(),
             unclosed_construction_operand_groups: Vec::new(),
             deleted_members: None,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "261".to_owned(),
             )
             .unwrap(),
@@ -340,10 +343,13 @@ fn scope_member_fixture() -> (
         .with_fixture_layout(),
     )
     .unwrap();
-    let header = crate::records::decal::DesignRecordHeader {
+    let header = cadmpeg_f3d_native::records::decal::DesignRecordHeader {
         id: "f3d:native:record-header#55".into(),
         record_index: 55,
-        class_tag: crate::records::references::DesignClassTag::try_from("302".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "302".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 70,
     };
     (companion, scope, header)
@@ -352,13 +358,15 @@ fn scope_member_fixture() -> (
 #[test]
 fn companion_interval_ends_only_at_members_another_scope_lists() {
     let (companion, scope, header) = scope_member_fixture();
-    let owner = crate::records::parameters::DesignParameterOwner::try_from(
-        crate::records::parameters::DesignParameterOwnerWire {
+    let owner = cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
             id: "f3d:native:design-parameter-owner#10".into(),
             byte_offset: 0,
             frame_length: 104,
-            class_tag: crate::records::references::DesignClassTag::try_from("292".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "292".to_owned(),
+            )
+            .unwrap(),
             record_index: 10,
             scope_record_index: 12,
             local_ordinal: 0,
@@ -392,8 +400,8 @@ fn companion_interval_ends_only_at_members_another_scope_lists() {
 
 #[test]
 fn a_position_without_ordered_references_does_not_end_an_interval() {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::records::identity::ReferenceRun;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
     let (companion, _, _) = scope_member_fixture();
     let frame_after = [("f3d:native:dimension-frame#30", 300)];
@@ -587,7 +595,10 @@ fn recipe_reference_retains_token_integer_and_joins_equal_pair() {
         let wire = json::to_value(&*reference).unwrap();
         assert_eq!(wire.get("token_integer").is_none(), token_integer == 0);
         assert_eq!(
-            json::from_value::<crate::records::dimensions::DesignRecipeReference>(wire).unwrap(),
+            json::from_value::<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>(
+                wire
+            )
+            .unwrap(),
             *reference
         );
         let face = FaceId::mint("test:model:face#pair").unwrap();
@@ -640,7 +651,7 @@ fn a_recipe_name_joins_only_the_tag_with_its_discriminator() {
     let read = references.iter().map(|reference| reference.discriminator);
     assert_eq!(read.collect::<Vec<_>>(), [0, 0, 67_109_376, 67_109_376]);
     assert_eq!(
-        crate::records::topology::face::prefix_operand_ordinals(&references),
+        cadmpeg_f3d_native::records::topology::face::prefix_operand_ordinals(&references),
         Some(vec![0, 0, 1, 1])
     );
     let faces =
@@ -703,10 +714,112 @@ fn recipe_reference_suffix_accepts_counted_multi_entry_and_rejects_malformed() {
     assert!(!super::recipe_reference_suffix(&multi_extra_two_zeros));
 }
 
+/// The closing table of a recipe prefix with the Design references of each
+/// name of each operand.
+fn closing_table(operands: &[&[&[u32]]]) -> Vec<u8> {
+    let word = |count: usize| u32::try_from(count).expect("small table");
+    let mut words = vec![word(operands.len())];
+    for names in operands {
+        words.push(word(names.len()));
+        for references in *names {
+            words.extend([0, 0, word(references.len())]);
+            words.extend_from_slice(references);
+            words.push(0);
+        }
+    }
+    words.into_iter().flat_map(u32::to_le_bytes).collect()
+}
+
+/// A standard recipe prefix of two operands with two names and one name.
+fn two_operand_prefix(suffix: &[u8]) -> Vec<u8> {
+    let mut prefix = vec![0; 10];
+    for word in [1u32, 3, 2] {
+        prefix.extend_from_slice(&word.to_le_bytes());
+    }
+    for names in [&[("6", 71i32), ("18", -72)][..], &[("2", 83)]] {
+        prefix.extend_from_slice(&u32::try_from(names.len()).expect("few names").to_le_bytes());
+        for (token, reference) in names {
+            prefix.extend_from_slice(&u32::try_from(token.len()).expect("short").to_le_bytes());
+            prefix.extend_from_slice(token.as_bytes());
+            for word in [0, 1, *reference, 0] {
+                prefix.extend_from_slice(&word.to_le_bytes());
+            }
+        }
+    }
+    prefix.extend_from_slice(suffix);
+    prefix
+}
+
+#[test]
+fn a_closing_table_can_hold_several_names_for_one_operand() {
+    let table = closing_table(&[
+        &[&[91, 97], &[91]],
+        &[&[97]],
+        &[&[91, 95, 97], &[95], &[97]],
+    ]);
+    assert!(super::recipe_reference_suffix(&table));
+
+    for end in 0..table.len() {
+        assert!(!super::recipe_reference_suffix(&table[..end]), "{end}");
+    }
+    for extra in 1..=8 {
+        let mut long = table.clone();
+        long.resize(table.len() + extra, 0);
+        assert!(!super::recipe_reference_suffix(&long), "{extra}");
+    }
+    // Neither the operand count nor a name count may disagree with the rows.
+    for (at, value) in [
+        (0usize, 2u32),
+        (0, 4),
+        (4, 1),
+        (4, 3),
+        (4, 0),
+        (4, u32::MAX),
+    ] {
+        let mut wrong = table.clone();
+        wrong[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        assert!(!super::recipe_reference_suffix(&wrong), "{at} {value}");
+    }
+    // A closing name has no token, no token integer and no discriminator.
+    for at in [8usize, 12, 28] {
+        let mut wrong = table.clone();
+        wrong[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+        assert!(!super::recipe_reference_suffix(&wrong), "{at}");
+    }
+}
+
+#[test]
+fn a_closing_table_changes_no_name_of_the_recipe() {
+    let plain = super::decode_recipe_references(&two_operand_prefix(&[0; 4]), 500);
+    assert_eq!(
+        plain
+            .iter()
+            .map(|name| (name.token.as_str(), name.design_reference))
+            .collect::<Vec<_>>(),
+        [("6", 71), ("18", -72), ("2", 83)]
+    );
+    assert_eq!(plain[0].operand_offset, plain[1].operand_offset);
+    assert_ne!(plain[0].operand_offset, plain[2].operand_offset);
+
+    for table in [
+        closing_table(&[&[&[91, 97]]]),
+        closing_table(&[&[&[91, 97], &[91]]]),
+        closing_table(&[&[&[91, 97], &[91]], &[&[97]]]),
+    ] {
+        assert_eq!(
+            super::decode_recipe_references(&two_operand_prefix(&table), 500),
+            plain
+        );
+        let mut open = table.clone();
+        open.extend_from_slice(&[0; 4]);
+        assert!(super::decode_recipe_references(&two_operand_prefix(&open), 500).is_empty());
+    }
+}
+
 #[test]
 fn a_recipe_takes_named_faces_with_a_discriminator_where_it_joins_no_other() {
     use super::RecipeTags;
-    use crate::records::dimensions::DesignRecipeReference;
+    use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 
     let tag = |attribute: u32, ordinal: u32, face: &str, discriminator| PersistentSubentityTag {
         id: format!("f3d:design:persistent-subentity-tag#{attribute}:{ordinal}"),

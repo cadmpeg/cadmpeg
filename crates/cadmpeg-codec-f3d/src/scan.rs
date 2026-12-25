@@ -62,7 +62,7 @@ fn metadata<'a>(
             budget.retain(160)?;
             kinds.entry(*id).or_default().push(guid);
             if is_timeline {
-                match crate::records::references::row_tag(ordinal) {
+                match cadmpeg_f3d_native::records::references::row_tag(ordinal) {
                     Some(class) if readable => {
                         timelines.insert(*id, class.into());
                     }
@@ -112,9 +112,9 @@ fn timeline(
                 .len()
                 .checked_sub(at)
                 .ok_or_else(|| malformed("Fusion timeline item offset"))?
-                .min(crate::bytes::TYPED_LOCAL_REFERENCE_LEN),
+                .min(cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN),
         ))?;
-        let reference = crate::bytes::take_reference(source.window(), &mut at)
+        let reference = cadmpeg_f3d_native::bytes::take_reference(source.window(), &mut at)
             .ok_or_else(|| malformed("Fusion timeline reference"))?;
         let target = local_reference(&reference, &meta.kinds)
             .ok_or_else(|| malformed("Fusion timeline local reference"))?;
@@ -125,7 +125,7 @@ fn timeline(
             budget.depth(depth.checked_add(1).ok_or(StopReason::NestingDepth)?)?;
             return Err(malformed("Fusion timeline references itself"));
         }
-        let mut kind: Option<crate::records::feature::scope::DesignFeatureKind> = None;
+        let mut kind: Option<cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind> = None;
         if let Some(registered) = meta.kinds.get(&target) {
             for guid in registered {
                 budget.check()?;
@@ -151,7 +151,7 @@ fn timeline(
             visit,
             kind.as_ref().map_or(
                 "unknown",
-                crate::records::feature::scope::DesignFeatureKind::as_str,
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::as_str,
             ),
         )?;
     }
