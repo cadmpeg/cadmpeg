@@ -13,6 +13,7 @@ use super::{
 use cadmpeg_ir::geometry::periods::pole_travel;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::band_seam::BandSeam;
 
 /// One write the host applies for a synthesized seam, in emission order.
@@ -660,15 +661,25 @@ fn ring_seam_points(
 /// through the other ring's stored vertex.
 const PINNED_SEAM_ALIGNMENT_MM: f64 = 1.0e-3;
 
-/// Distance within which a sphere ring vertex counts as a pole: the linear
-/// resolution.
+/// Distance in millimetres within which a vertex lies at a sphere pole: the
+/// modeller linear resolution, `1e-8` m.
 const POLE_VERTEX_RESOLUTION_MM: f64 = 1.0e-5;
 
 /// Angle between two meridians, in radians, up to which they are one meridian.
 const POLE_ANGLE_RESOLUTION: f64 = 1.0e-9;
 
+/// Distance in millimetres within which a vertex of an edge that is a point lies
+/// at a sphere pole: the largest of the linear resolution and the tolerances
+/// that the edge and the vertex state.
+pub(crate) fn pole_allowance(stated: [Option<f64>; 2]) -> f64 {
+    stated
+        .into_iter()
+        .flatten()
+        .fold(POLE_VERTEX_RESOLUTION_MM, f64::max)
+}
+
 /// The poles of `sphere`: the one along its axis, then the one against it.
-fn sphere_poles(
+pub(crate) fn sphere_poles(
     sphere: &cadmpeg_ir::geometry::analytic::SphereSurface,
 ) -> [cadmpeg_ir::math::Point3; 2] {
     let center = sphere.center().get();
@@ -727,8 +738,8 @@ pub struct SphereSeams {
 /// Synthesize the degenerate seam curve and pole seam of sphere faces.
 ///
 /// A four-coedge sphere face with three circle edges and one curve-less edge
-/// whose vertices lie at one pole gets a degenerate curve at that pole for that
-/// edge. A three-circle sphere face whose ring has a vertex at a pole gets a
+/// whose vertices lie at one pole, within the tolerances of the edge and the
+/// vertex, gets a degenerate curve at that pole for that edge. A three-circle sphere face whose ring has a vertex at a pole gets a
 /// closed seam edge at that vertex, one coedge, and one pcurve from the angle
 /// at which the ring arrives at the pole to the one at which it leaves, with
 /// the face ring extended; a ring with no vertex at a pole gets none.
@@ -790,13 +801,11 @@ pub fn synthesize_sphere_seams(
         .collect::<HashMap<_, _>>();
     let vertex_points = vertices
         .iter()
-        .filter_map(|vertex| Some((&vertex.id, *positions.get(&vertex.point)?)))
+        .filter_map(|vertex| {
+            let tolerance = vertex.tolerance.map(PositiveLength::get);
+            Some((&vertex.id, (*positions.get(&vertex.point)?, tolerance)))
+        })
         .collect::<HashMap<_, _>>();
-    let lies_at = |vertex: &VertexId, pole: cadmpeg_ir::math::Point3| {
-        vertex_points
-            .get(vertex)
-            .is_some_and(|position| position.distance(pole) <= POLE_VERTEX_RESOLUTION_MM)
-    };
     let mut existing = Vec::new();
     for face in faces {
         let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))) =
@@ -846,8 +855,14 @@ pub fn synthesize_sphere_seams(
                 continue;
             }
             let edge = &edges_local[*edge_index];
+            let edge_tolerance = edge.tolerance.map(PositiveLength::get);
             let pole = sphere_poles(sphere_surface).into_iter().find(|&pole| {
-                edge.vertices().next().is_some() && edge.vertices().all(|id| lies_at(id, pole))
+                edge.vertices().next().is_some()
+                    && edge.vertices().all(|id| {
+                        vertex_points.get(id).is_some_and(|(position, tolerance)| {
+                            position.distance(pole) <= pole_allowance([edge_tolerance, *tolerance])
+                        })
+                    })
             });
             if let Some(pole) = pole {
                 existing.push((*edge_index, pole));
@@ -962,7 +977,11 @@ pub fn synthesize_sphere_seams(
                     .filter_map(|id| coedges.get(id))
                     .filter_map(|coedge| edges.get(&coedge.edge))
                     .flat_map(|edge| edge.vertices())
-                    .filter(|vertex| lies_at(vertex, point))
+                    .filter(|vertex| {
+                        vertex_points.get(vertex).is_some_and(|(position, _)| {
+                            position.distance(point) <= POLE_VERTEX_RESOLUTION_MM
+                        })
+                    })
                     .min_by(|left, right| left.as_str().cmp(right.as_str()))
                     .map(|vertex| (point, upper, (*vertex).clone()))
             });

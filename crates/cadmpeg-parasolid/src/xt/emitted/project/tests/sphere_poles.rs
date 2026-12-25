@@ -9,6 +9,7 @@ use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
@@ -103,9 +104,9 @@ fn three_circles_and_one_bare_edge(corners: [Point3; 4]) -> ProjectedBrep {
 /// The points of the degenerate curves that the synthesis gives, after a check
 /// that it moves no stored point.
 #[track_caller]
-fn degenerate_points(corners: [Point3; 4]) -> Vec<Point3> {
+fn degenerate_points(brep: &ProjectedBrep) -> Vec<Point3> {
     let steps = synthesize_sphere_seams(
-        BrepArenas::of(&three_circles_and_one_bare_edge(corners)),
+        BrepArenas::of(brep),
         SphereSeamInputs {
             policy: &DerivedPassPolicy,
             scope_role: XtScopeRole::Stream(0),
@@ -151,8 +152,24 @@ fn an_edge_without_a_curve_collapses_to_the_pole_of_its_vertices() {
     let [a, b] = EQUATOR;
     for z in [2.0, -2.0] {
         let pole = Point3::new(0.0, 0.0, z);
-        assert_eq!(degenerate_points([pole, a, b, pole]), [pole]);
+        let brep = three_circles_and_one_bare_edge([pole, a, b, pole]);
+        assert_eq!(degenerate_points(&brep), [pole]);
     }
+}
+
+#[test]
+fn a_vertex_lies_at_a_pole_within_the_stated_tolerances() {
+    let [a, b] = EQUATOR;
+    let pole = Point3::new(0.0, 0.0, -2.0);
+    let beside = Point3::new(1.0e-4, 0.0, -2.0);
+    let tolerance = PositiveLength::new(1.0e-3);
+    let mut brep = three_circles_and_one_bare_edge([beside, a, b, pole]);
+    assert!(degenerate_points(&brep).is_empty());
+    brep.vertices[0].tolerance = tolerance;
+    assert_eq!(degenerate_points(&brep), [pole]);
+    brep.vertices[0].tolerance = None;
+    brep.edges[3].tolerance = tolerance;
+    assert_eq!(degenerate_points(&brep), [pole]);
 }
 
 #[test]
@@ -166,6 +183,7 @@ fn an_edge_without_a_curve_off_the_poles_stays_as_it_is_stored() {
         [north, a, b, side],
         [a, b, side, Point3::new(0.0, -2.0, 0.0)],
     ] {
-        assert!(degenerate_points(corners).is_empty(), "{corners:?}");
+        let brep = three_circles_and_one_bare_edge(corners);
+        assert!(degenerate_points(&brep).is_empty(), "{corners:?}");
     }
 }
