@@ -1102,14 +1102,14 @@ fn placed_brep(
         record.set_position(point(record.position())?);
     }
     for curve in &mut geometry.curves {
-        let keeps_form = |solved: &SolvedCurveGeometry| {
-            matches!(solved, SolvedCurveGeometry::Nurbs(_))
-                || rigid && matches!(solved, SolvedCurveGeometry::Line(_))
-        };
-        if let CurveGeometry::Solved(solved) = &mut curve.geometry {
-            if keeps_form(solved) {
+        match &mut curve.geometry {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
+                nurbs.try_map_control_points(|_, pole| point(pole))?;
+            }
+            CurveGeometry::Solved(solved @ SolvedCurveGeometry::Line(_)) if rigid => {
                 *solved = placed_curve(transform, solved).ok_or_else(unplaceable)?;
             }
+            _ => {}
         }
     }
     let edges = geometry
@@ -1167,9 +1167,12 @@ fn placed_brep(
                 (*plane, _) = placed_plane(transform, plane).ok_or_else(unplaceable)?;
                 reframed.insert(surface.id.as_str().to_owned());
             }
-            SurfaceGeometry::Solved(
-                solved @ (SolvedSurfaceGeometry::Plane(_) | SolvedSurfaceGeometry::Nurbs(_)),
-            ) => *solved = placed_surface(transform, solved).ok_or_else(unplaceable)?,
+            SurfaceGeometry::Solved(solved @ SolvedSurfaceGeometry::Plane(_)) => {
+                *solved = placed_surface(transform, solved).ok_or_else(unplaceable)?;
+            }
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+                nurbs.try_map_control_points(|_, pole| point(pole))?;
+            }
             _ => {
                 return Err(CodecError::NotImplemented(format!(
                     "surface {} has no placed 3DM form",

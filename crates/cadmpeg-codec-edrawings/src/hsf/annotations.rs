@@ -1002,7 +1002,8 @@ impl Projector<'_, '_> {
         ) {
             ir.model.assets.push(asset);
             let placement = matrix.and_then(|matrix| {
-                let origin = transform_point_mm([0.0; 3], matrix)?;
+                let [.., x, y, z] = matrix.map(|value| f64::from(value) * MILLIMETRES_PER_METRE);
+                let origin = FinitePoint3::new(Point3::new(x, y, z))?;
                 Some(build_placement(origin, None, None, Some(&matrix)))
             });
             if matrix.is_some() && !matches!(placement, Some(Placement::Plane { .. })) {

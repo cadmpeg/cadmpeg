@@ -1253,8 +1253,14 @@ fn text_with_a_rounded_rotation_keeps_its_plane() {
 }
 
 #[test]
-fn sketch_picture_keeps_the_plane_of_a_rounded_rotation_and_reports_a_scaled_one() {
-    for scale in [1.0, 2.0] {
+fn sketch_picture_keeps_the_plane_of_a_rounded_rotation_and_reports_another_matrix() {
+    let mut not_finite = turned_matrix(1.0);
+    not_finite[0] = f32::NAN;
+    for (matrix, rigid) in [
+        (turned_matrix(1.0), true),
+        (turned_matrix(2.0), false),
+        (not_finite, false),
+    ] {
         let mut s = Stream::new();
         s.header(2)
             .open("config0")
@@ -1262,7 +1268,7 @@ fn sketch_picture_keeps_the_plane_of_a_rounded_rotation_and_reports_a_scaled_one
             .open("view0")
             .open("sketchbitmaps")
             .open("sketchbitmap0")
-            .modelling_matrix(&turned_matrix(scale))
+            .modelling_matrix(&matrix)
             .open("")
             .raw(&[b'V', 0x40, 0x00, b't']);
         push_pstr(&mut s, "tex_sketch");
@@ -1279,10 +1285,12 @@ fn sketch_picture_keeps_the_plane_of_a_rounded_rotation_and_reports_a_scaled_one
         s.separator().trailer_and_end();
 
         let (ir, losses) = run_annotations(s, true);
-        let rigid = scale == 1.0;
         match &only_presentation(&ir).placement {
             Some(Placement::Plane { plane, .. }) => assert!(rigid && plane.is_proper_rigid()),
-            Some(Placement::Point(_)) => assert!(!rigid),
+            Some(Placement::Point(point)) => {
+                assert!(!rigid);
+                assert!((point.get().x - 50.0).abs() < 1e-4);
+            }
             other => panic!("unexpected placement: {other:?}"),
         }
         assert_eq!(
