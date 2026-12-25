@@ -12,7 +12,7 @@ use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketch_curves::CurveName;
-use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
+use crate::design::sketches::{Sketch, SketchEntity};
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -25,8 +25,6 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Deref;
-
-pub(super) type Ring = Vec<(SketchEntityUse, [u32; 2])>;
 
 #[derive(Clone, Copy)]
 pub(super) enum Coincident {
