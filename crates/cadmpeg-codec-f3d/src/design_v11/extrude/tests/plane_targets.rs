@@ -116,6 +116,45 @@ fn a_work_plane_that_no_plane_entity_references_is_charged() {
     }
 }
 
+/// A target identity names the work plane whose entity it is, at any record
+/// distance, and not the work plane at the record after it.
+#[test]
+fn a_target_names_the_work_plane_that_its_entity_references() {
+    let stated = |identity: u64| {
+        let mut near = work_plane(39);
+        near.work_plane_frame_mut().unwrap().work_plane_entity = Some(37);
+        let mut far = work_plane(40);
+        far.with_work_plane_transform(
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 1.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+            .try_into()
+            .unwrap(),
+        );
+        far.work_plane_frame_mut().unwrap().work_plane_entity = Some(38);
+        let mut document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, false)
+            .groups([end(1, 130, 131)])
+            .entities([entity(131, identity, None)]);
+        document.records.design_parameter_scopes.extend([near, far]);
+        document.stated()
+    };
+    for (identity, origin) in [
+        (37, Point3::new(5.0, 0.0, 0.0)),
+        (38, Point3::new(0.0, 0.0, 10.0)),
+    ] {
+        let stated = stated(identity);
+        assert!(!stated.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
+        let Limit::ToPlane(plane) = limits(&stated).1 else {
+            panic!("expected a target plane")
+        };
+        assert_eq!(plane.resolved.as_ref().unwrap().origin.get(), origin);
+    }
+    assert!(!matches!(limits(&stated(39)).1, Limit::ToPlane(_)));
+}
+
 /// An extrusion of the sketch on the xy plane by `distance` mm from `offset` mm
 /// past the work plane at (5, 0, 0) with the normal (0, -`sin`, `cos`).
 fn from_work_plane([sin, cos]: [f64; 2], distance: f64, offset: f64) -> Stated {

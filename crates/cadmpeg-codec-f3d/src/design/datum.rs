@@ -15,6 +15,7 @@ use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 
 pub(crate) mod axis;
+pub(crate) mod entity_scopes;
 
 const MM_PER_CM: f64 = 10.0;
 

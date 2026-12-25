@@ -630,7 +630,7 @@ pub(super) fn travel_plane(
     if let Some(scope) = named.filter(|scope| {
         scope
             .work_plane_frame()
-            .is_none_or(|frame| frame.work_plane_entity != scope.record_index.checked_sub(1))
+            .is_none_or(|frame| frame.work_plane_entity.is_none())
     }) {
         source.assume(
             F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed,

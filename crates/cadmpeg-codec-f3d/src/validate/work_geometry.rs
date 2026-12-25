@@ -67,16 +67,10 @@ pub(super) fn valid_work_point_construction(
                     header.is_some_and(|header| {
                         header.class_tag == selection.class_tag
                             && selection.asset_id_offset() > header.byte_offset
-                    }) && u32::try_from(selection.primary_identity)
-                        .ok()
-                        .and_then(|identity| identity.checked_add(1))
+                    }) && ctx
+                        .entity_scopes
+                        .work_plane(native_stream, selection.primary_identity)
                         == Some(selection.work_plane_scope_record_index)
-                        && native.design_parameter_scopes.iter().any(|plane| {
-                            design_stream(&plane.id) == native_stream
-                                && plane.kind()
-                                    == crate::records::feature::scope::DesignFeatureKind::WorkPlane
-                                && plane.record_index == selection.work_plane_scope_record_index
-                        })
                 }
                 Some(
                     records::feature::work_geometry::DesignWorkPointInputCarrier::OriginPlane {
