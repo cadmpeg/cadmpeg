@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The spline of a solved curve over a parameter range.
 
+use crate::geometry::sampled::PolylineCurve;
 use crate::geometry::SolvedCurveGeometry;
 use crate::math::{Point3, Vector3};
+use crate::scalar::FiniteReal;
 use crate::units::OrthonormalFrame3;
 
 use super::arc::RationalArc;
 use super::homogeneous::{HomogeneousSpline, RestrictionError, RANGE_ROUNDING};
-use super::{NurbsCurve, NurbsError, NurbsPoles3};
+use super::{linear_knots, NurbsCurve, NurbsError, NurbsPoles3};
 
 /// Why a solved curve has no spline over a range.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -104,18 +106,7 @@ impl SolvedCurveGeometry {
             }
             Self::Nurbs(nurbs) => Ok(nurbs.restricted(range, RANGE_ROUNDING)?),
             Self::Polyline(polyline) => {
-                let mut knots: Vec<_> = (0..polyline.point_count())
-                    .filter_map(|index| polyline.parameter_at(index))
-                    .map(crate::scalar::FiniteReal::get)
-                    .collect();
-                if let [first, .., last] = knots[..] {
-                    knots.insert(0, first);
-                    knots.push(last);
-                }
-                let points = NurbsPoles3::Polynomial {
-                    points: polyline.points().collect(),
-                };
-                Ok(NurbsCurve::new(1, knots, points, false)?.restricted(range, RANGE_ROUNDING)?)
+                Ok(polyline.to_nurbs()?.restricted(range, RANGE_ROUNDING)?)
             }
             Self::Transformed(placed) => {
                 let mut nurbs = placed.basis().to_nurbs(range, max_arcs)?;
@@ -131,6 +122,27 @@ impl SolvedCurveGeometry {
                 Err(SplineFormError::Kind)
             }
         }
+    }
+}
+
+impl PolylineCurve {
+    /// The spline of degree one through the points, at the parameters of the
+    /// polyline. A polyline without parameters counts its points from zero.
+    ///
+    /// # Errors
+    ///
+    /// Refuses parameters that decrease.
+    pub fn to_nurbs(&self) -> Result<NurbsCurve, NurbsError> {
+        let parameters = (0..self.point_count()).filter_map(|index| self.parameter_at(index));
+        let points = NurbsPoles3::Polynomial {
+            points: self.points().collect(),
+        };
+        NurbsCurve::new(
+            1,
+            linear_knots(parameters.map(FiniteReal::get)),
+            points,
+            false,
+        )
     }
 }
 

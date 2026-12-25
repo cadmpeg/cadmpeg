@@ -610,82 +610,24 @@ fn scale_decoded_curve(
             for (_, child) in children {
                 scale_decoded_curve(ctx, child, scale, offset)?;
             }
-            return Ok(());
+            Ok(())
         }
         DecodedCurve::Leaf { geometry, .. } => match geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                if let Err(message) = nurbs.try_map_control_points(|_, point| {
-                    point
-                        .scaled(scale.positive())
-                        .ok_or("scaled plane-space curve is invalid")
-                }) {
-                    return Err(GeometryError::malformed(offset, message.to_owned()));
-                }
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. }) => Err(
+                GeometryError::malformed(offset, "plane-space curve has unknown geometry"),
+            ),
+            CurveGeometry::Solved(solved) => {
+                *solved = solved.scaled(ctx, scale.positive())?.map_err(|_| {
+                    GeometryError::malformed(offset, "scaled plane-space curve is invalid")
+                })?;
+                Ok(())
             }
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-                let radius = circle_curve.radius().get();
-                let center = circle_curve
-                    .center()
-                    .scaled(scale.positive())
-                    .ok_or_else(|| {
-                        GeometryError::malformed(
-                            offset,
-                            "scaled plane-space curve point is invalid",
-                        )
-                    })?;
-                let radius = cadmpeg_ir::scalar::PositiveLength::new(radius * scale.value())
-                    .ok_or_else(|| {
-                        GeometryError::malformed(
-                            offset,
-                            "CircleCurve.radius must be positive and finite",
-                        )
-                    })?;
-                *circle_curve = cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                    center,
-                    *circle_curve.frame(),
-                    radius,
-                );
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-                let direction = line_curve.direction();
-                let origin = line_curve
-                    .origin()
-                    .scaled(scale.positive())
-                    .ok_or_else(|| {
-                        GeometryError::malformed(
-                            offset,
-                            "scaled plane-space curve point is invalid",
-                        )
-                    })?;
-                *line_curve = cadmpeg_ir::geometry::analytic::LineCurve::new(origin, direction);
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(degenerate_curve)) => {
-                let point = degenerate_curve
-                    .point()
-                    .scaled(scale.positive())
-                    .ok_or_else(|| {
-                        GeometryError::malformed(
-                            offset,
-                            "scaled plane-space curve point is invalid",
-                        )
-                    })?;
-                *degenerate_curve = cadmpeg_ir::geometry::analytic::DegenerateCurve::new(point);
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. }) => {
-                return Err(GeometryError::malformed(
-                    offset,
-                    "plane-space curve has unknown geometry",
-                ));
-            }
-            _ => {
-                return Err(GeometryError::undecoded(
-                    offset,
-                    "unsupported plane-space analytic curve",
-                ));
-            }
+            CurveGeometry::Procedural { .. } => Err(GeometryError::undecoded(
+                offset,
+                "unsupported plane-space analytic curve",
+            )),
         },
     }
-    Ok(())
 }
 
 pub(crate) fn exact_nurbs(curve: &DecodedCurve, offset: usize) -> Result<NurbsJoin, GeometryError> {

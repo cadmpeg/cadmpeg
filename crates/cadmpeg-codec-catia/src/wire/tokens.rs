@@ -94,7 +94,7 @@ pub(crate) fn catalog_entry(data: &[u8], at: usize) -> Option<(usize, usize)> {
 pub(crate) fn compact_prefix(data: &[u8], at: usize) -> Option<(usize, usize, usize)> {
     const LEAD_BITS: u8 = 0x1f;
     const FLAG_BITS: u8 = 0x0d;
-    let class = at.checked_add(2)?;
+    let class = at.checked_add(crate::layout::compact_definition_prefix_header::LEN)?;
     let [lead, flags] = *data.get(at..class)? else {
         return None;
     };

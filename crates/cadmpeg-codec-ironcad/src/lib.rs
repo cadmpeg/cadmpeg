@@ -21,6 +21,7 @@ mod frame;
 pub mod fuzz;
 mod kernel;
 mod layout;
+mod legacy;
 mod loss;
 mod parasolid;
 mod placement;
