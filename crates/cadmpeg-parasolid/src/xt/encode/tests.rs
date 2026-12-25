@@ -16,16 +16,12 @@ use cadmpeg_ir::transform::Transform;
 
 use super::carrier::{curve_values, surface_reference, surface_values};
 
-/// The direction `surface_reference` states for a carrier whose own frame it
-/// does not read.
 const DEFAULT_REFERENCE: Vector3 = Vector3 {
     x: 1.0,
     y: 0.0,
     z: 0.0,
 };
 
-/// A plane whose `u_axis` is not [`DEFAULT_REFERENCE`], so a walk of the basis
-/// and a refusal to walk it are distinguishable.
 fn placed_plane(placements: usize) -> Result<SolvedSurfaceGeometry, &'static str> {
     let mut geometry = SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(

@@ -13,9 +13,6 @@ use crate::FcstdCodec;
 
 const POINT_TOLERANCE: f64 = 1.0e-12;
 
-/// A closed profile: a bottom line, the given arc carrier from (40, 0) to
-/// (40, 20) through (50, 10), a top line, and a left line, joined end to
-/// start by coincident constraints.
 fn decode_profile(arc: &str) -> DecodeResult {
     let document = format!(
         r#"<Document SchemaVersion="4" FileVersion="1">

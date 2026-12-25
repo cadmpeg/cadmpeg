@@ -30,7 +30,6 @@ pub(crate) fn with_decode_context<T>(
     )
 }
 
-/// Decode a synthesized part image with default options.
 #[track_caller]
 pub(crate) fn decode_prt(file: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::Codec;
@@ -43,7 +42,6 @@ pub(crate) fn decode_prt(file: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
         .expect("synthesized NX part should decode")
 }
 
-/// A registry that defines `names` in order.
 pub(crate) fn type_definitions<'a>(
     names: impl IntoIterator<Item = &'a str>,
 ) -> Vec<crate::om::TypeDefinition<'a>> {
@@ -58,7 +56,6 @@ pub(crate) fn type_definitions<'a>(
         .collect()
 }
 
-/// One-byte data blocks of the first OM store, each at its ordinal offset.
 pub(crate) fn placeholder_data_blocks(
     ordinals: std::ops::RangeInclusive<u32>,
 ) -> std::collections::BTreeMap<String, (&'static [u8], u64)> {
@@ -72,7 +69,6 @@ pub(crate) fn placeholder_data_blocks(
         .collect()
 }
 
-/// Assert that `ir` passes the neutral model check.
 #[track_caller]
 pub(crate) fn assert_valid_ir(ir: &cadmpeg_ir::CadIr) {
     let validation =
@@ -80,7 +76,6 @@ pub(crate) fn assert_valid_ir(ir: &cadmpeg_ir::CadIr) {
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
-/// The findings of the NX native check on `ir`, without source fidelity.
 #[track_caller]
 pub(crate) fn native_findings(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -95,7 +90,6 @@ pub(crate) fn native_findings(
     .expect("native check runs")
 }
 
-/// The identifiers a loss message lists between `opening` and `]`.
 pub(crate) fn listed_ids<'a>(
     loss: &'a cadmpeg_ir::report::loss::LossNote,
     opening: &str,
@@ -107,12 +101,10 @@ pub(crate) fn listed_ids<'a>(
         .unwrap_or_default()
 }
 
-/// The native findings for `ir` under a default decode context.
 pub(crate) fn validate_native(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     with_decode_context(|ctx| native_findings(ctx, ir))
 }
 
-/// Make `records` the NX arena `arena` of `ir`.
 #[track_caller]
 pub(crate) fn set_nx_arena(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -126,7 +118,6 @@ pub(crate) fn set_nx_arena(
         .expect("NX arena is admitted");
 }
 
-/// `findings` is one native-link error whose message contains `message`.
 #[track_caller]
 pub(crate) fn assert_native_link_error(
     findings: &[cadmpeg_ir::report::check::Finding],

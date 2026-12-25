@@ -32,7 +32,6 @@ pub(crate) use std::thread::scope;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub(crate) use sequential::scope;
 
-// Built natively only for its test.
 #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
 mod sequential {
     use std::marker::PhantomData;
@@ -83,8 +82,6 @@ mod sequential {
 mod tests {
     use super::sequential;
 
-    /// The shim gives what `std::thread::scope` gives: spawned closures borrow from the caller,
-    /// mutate disjoint data, and `join` returns each closure's value.
     #[test]
     fn spawned_work_runs_to_completion_and_joins_with_its_value() {
         let words = ["a".to_owned(), "bc".to_owned()];

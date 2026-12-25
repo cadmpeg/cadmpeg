@@ -3,8 +3,6 @@
 use super::*;
 use crate::design_v11::body::tests::referring;
 
-/// A Bend scope with one bend-line record for each line group, angle owner and
-/// line position of `links`. No link leaves the records unread.
 fn bend_scope(references: &[u32], links: &[(u32, u32, u32)]) -> DesignParameterScope {
     use crate::records::feature::sheet_metal::fold::{DesignBendLine, DesignBendOperation};
     let mut bend = scope(DesignFeatureKind::Bend);
@@ -99,9 +97,6 @@ fn a_bend_states_its_line_and_one_positive_angle() {
     assert!(document(&[]).stated().lost("the angle"));
 }
 
-/// A two-line bend whose first line group picks the record that sorts last. Its
-/// angle owners, one parameter each, stand at `owners` of the reference table.
-/// Each link names a line group and an angle owner.
 fn two_line_bend(
     references: &[u32],
     owners: [(u32, f64); 2],
@@ -142,7 +137,6 @@ fn two_line_bend(
         .stated()
 }
 
-/// The operand that a bend without one known position of its lines leaves out.
 const POSITION: &str = "the position of the lines in the bend";
 
 #[test]
@@ -180,7 +174,6 @@ fn a_bend_states_its_zone_where_its_lines_store_one_known_position() {
     }
 }
 
-/// The parameter ids that `f3d:bend_angle` lists.
 fn listed_angles(stated: &Stated) -> Vec<String> {
     let NativeOption::List(values) =
         &sheet(stated).native_options[&cadmpeg_ir::codec_name!("f3d:bend_angle")]
@@ -230,7 +223,6 @@ fn each_angle_of_a_two_line_bend_stands_with_its_line() {
         assert_eq!(listed_angles(&assumed), listed_angles(&stated));
     }
 
-    // The table gives no angle to the first line.
     let references = [110, 111, 200, 203, 300, 103, 205, 305];
     let linked = two_line_bend(&references, owners, agreeing);
     assert!(linked.complete());

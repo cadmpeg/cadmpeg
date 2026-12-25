@@ -15,8 +15,6 @@ fn smooth(t: f64) -> f64 {
     1.0 + 2.0 * t * t * (3.0 - 2.0 * t)
 }
 
-/// Places at each millimetre of the edge, up to `reach`, with the measure that
-/// `radius` gives for the fraction of the edge.
 fn places(reach: u8, radius: impl Fn(f64) -> f64) -> Vec<(f64, f64)> {
     (0..=reach)
         .map(|step| (f64::from(step), radius(f64::from(step) / LENGTH)))
@@ -40,7 +38,6 @@ fn a_measure_is_linear_only_along_the_whole_edge_and_where_it_changes() {
 fn a_smooth_measure_fits_the_cubic_and_not_the_line() {
     let fit = Fit::new(&places(10, smooth), LENGTH, RESOLUTION).unwrap();
     assert!(fit.smooth <= RESOLUTION, "{}", fit.smooth);
-    // `2 (3t² - 2t³ - t)` is 0.192 at the fractions 0.2 and 0.8.
     assert!((fit.linear - 0.192).abs() < 1.0e-9, "{}", fit.linear);
     let (law, ends) = fit.law(RESOLUTION).unwrap();
     assert_eq!(law, Interpolation::Smooth);

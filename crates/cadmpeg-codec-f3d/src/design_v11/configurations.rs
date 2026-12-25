@@ -62,14 +62,11 @@ use crate::loss::F3dLossCode;
 pub(super) mod occurrences;
 pub(crate) mod rebase;
 
-/// The configurations of the scopes keyed by document prefix in `scopes`,
-/// and each scope's active configuration.
 pub(crate) struct Configurations {
     pub(crate) records: Vec<DesignConfiguration>,
     pub(crate) active: BTreeMap<ProductDefinitionId, ConfigurationId>,
 }
 
-/// Read configuration rows and report records that cannot be bound to them.
 pub(crate) fn rows(
     records: &Records,
     parameters: &[Parameter],
@@ -260,10 +257,6 @@ pub(crate) fn project(
     out
 }
 
-/// The cells and properties of rows that the design omits: cells whose
-/// target it does not state, parameter cells whose cached value it does not
-/// state, and properties it does not state. Also the rows whose part number
-/// is assumed to be their name.
 #[derive(Default)]
 struct Omitted {
     unstated: Vec<String>,
@@ -272,10 +265,6 @@ struct Omitted {
     named: Vec<String>,
 }
 
-/// The overrides of `row` of `scope`: none for the active row, else those
-/// of its cells and identity properties. Names what the design omits in
-/// `omitted`, an identity property of the active row where `base`, the
-/// scope's definition, does not state it.
 fn projected(
     row: &Configuration,
     scope: &ProductDefinitionId,
@@ -320,10 +309,6 @@ fn projected(
     overrides
 }
 
-/// Whether `base` states the value that the configuration property `key` of
-/// the active row `row` sets to `text`: for an empty part number the row's
-/// name, and for an empty description none. A definition with no part number
-/// does not show that its stored description is empty.
 fn states_identity(base: &ProductDefinition, row: &Configuration, key: &str, text: &str) -> bool {
     match key {
         "property:Part Number" => {
@@ -342,8 +327,6 @@ fn states_identity(base: &ProductDefinition, row: &Configuration, key: &str, tex
     }
 }
 
-/// States in `overrides` the identity field of `scope`'s definition that the
-/// configuration property `key` sets to `text`; false where `key` sets none.
 fn identity(overrides: &mut Overrides, scope: &ProductDefinitionId, key: &str, text: &str) -> bool {
     let definition = overrides.definitions.entry(scope.clone());
     match key {
@@ -360,9 +343,6 @@ fn identity(overrides: &mut Overrides, scope: &ProductDefinitionId, key: &str, t
     true
 }
 
-/// The overrides of `row`'s cells; each cell that sets a parameter or feature
-/// the design does not state is named in `unstated`, and each parameter cell
-/// whose cached value the design does not state in `uncached`.
 fn overrides(
     row: &Configuration,
     scope: &ProductDefinitionId,
@@ -411,26 +391,18 @@ fn overrides(
     overrides
 }
 
-/// The rows that state a design's configurations, with what they cannot
-/// state.
 pub(crate) struct Restated {
     rows: RestatedRows,
     charges: Charges,
 }
 
-/// The rows of [`restate`].
 pub(crate) struct RestatedRows {
     pub(crate) rows: Vec<Configuration>,
-    /// The configurations whose rows are active.
     pub(crate) active: BTreeSet<ConfigurationId>,
-    /// The cells of active rows that the design configurations state.
     pub(crate) stated: StatedCells,
-    /// Distinct activity requests discarded on the retained path.
     pub(crate) kept: BTreeSet<Option<ConfigurationId>>,
 }
 
-/// The cells written into active rows from what their configurations
-/// resolve.
 #[derive(Default)]
 pub(crate) struct StatedCells {
     pub(crate) parameters: BTreeSet<(ConfigurationId, ParameterId)>,
@@ -439,7 +411,6 @@ pub(crate) struct StatedCells {
     pub(crate) expressions: BTreeMap<(ConfigurationId, ParameterId), Expression>,
 }
 
-/// Which rows [`restate`] makes active.
 #[derive(Clone, Copy)]
 pub(crate) enum ActiveRows {
     /// The row of each scope's active configuration.
@@ -448,7 +419,6 @@ pub(crate) enum ActiveRows {
     Stored,
 }
 
-/// What restated rows cannot state.
 #[derive(Default)]
 struct Charges {
     /// One `<path>: <why>` per field that no row states.
@@ -462,9 +432,6 @@ struct Charges {
 }
 
 impl Restated {
-    /// The rows; charges to `losses` each field that no row states, each
-    /// cell whose cached value is not its expression's value, and each value
-    /// a configuration states that a cell does not cache.
     pub(crate) fn into_rows(self, losses: &mut Vec<LossNote>) -> RestatedRows {
         losses.extend(edit_dropped(
             EntityKind::DesignConfiguration,
@@ -486,7 +453,6 @@ impl Restated {
     }
 }
 
-/// The inputs of one row's overlay.
 struct Scoped<'a> {
     scope: &'a ProductDefinitionId,
     /// The ids of the design's features.
@@ -746,8 +712,6 @@ pub(crate) fn restate(
     out
 }
 
-/// Whether `record` states what the stored row `row` projects, and nothing
-/// a row cannot hold.
 fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<'_>) -> bool {
     let mut cells = record.overrides.clone();
     cells.occurrences.clear();
@@ -767,8 +731,6 @@ fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<
         && input.placements.follow(&record.overrides)
 }
 
-/// `record` and the configurations of its scope that it inherits from, nearest
-/// first. A parent of another scope ends the chain.
 pub(crate) fn chain<'a>(
     record: &'a DesignConfiguration,
     records: &BTreeMap<&ConfigurationId, &'a DesignConfiguration>,
@@ -1101,8 +1063,6 @@ fn overlay(
     }
 }
 
-/// The deepest chain of references through which [`Values`] evaluates a
-/// parameter's value.
 const REFERENCE_DEPTH: usize = 64;
 
 /// The values of a scope's parameters in a configuration that resolves
@@ -1127,11 +1087,6 @@ impl<'a> Values<'a> {
         }
     }
 
-    /// The value of the expression of `id` in the configuration: its
-    /// override's expression, else its own, with each reference taking the
-    /// referenced parameter's [`Self::value`]. `None` where the expression is
-    /// not a neutral tree, has no value of the parameter's kind, or reaches
-    /// `id` again or deeper than [`REFERENCE_DEPTH`].
     fn evaluation(&mut self, id: &ParameterId) -> Option<ParameterValue> {
         if let Some(value) = self.evaluated.get(id) {
             return value.clone();
@@ -1171,8 +1126,6 @@ impl<'a> Values<'a> {
         value
     }
 
-    /// The value of `id` in the configuration: its [`Self::evaluation`],
-    /// else the value its override states, else its own cache.
     fn value(&mut self, id: &ParameterId) -> Option<ParameterValue> {
         self.evaluation(id)
             .or_else(|| self.overrides.get(id)?.value.clone())
@@ -1180,8 +1133,6 @@ impl<'a> Values<'a> {
     }
 }
 
-/// Whether the cache `left` agrees with `right`: a length, an angle or a real
-/// as a cache agrees with its expression (part 10), another value exactly.
 pub(crate) fn agree(left: &CellValue, right: &CellValue, tolerances: &Tolerances) -> bool {
     match (left.number(), right.number()) {
         (Some(left), Some(right)) => left.agrees(&right, tolerances, false),
@@ -1189,10 +1140,6 @@ pub(crate) fn agree(left: &CellValue, right: &CellValue, tolerances: &Tolerances
     }
 }
 
-/// Write into `row` the part number and description that `chain[0]`, whose
-/// chain of parents is the rest of `chain`, resolves (`resolved`) for the
-/// scope otherwise than `projected`, as the row's `Part Number` and
-/// `Description` property cells.
 fn identities(
     row: &mut Configuration,
     chain: &[&DesignConfiguration],
@@ -1319,7 +1266,6 @@ fn written_part_number(
     }))
 }
 
-/// Set the property `key` of `row` to `text`, or remove it.
 fn set_property(row: &mut Configuration, key: &str, text: Option<String>) {
     match (text, NonBlankString::new(key.to_owned())) {
         (Some(text), Some(key)) => {
@@ -1331,8 +1277,6 @@ fn set_property(row: &mut Configuration, key: &str, text: Option<String>) {
     }
 }
 
-/// The Fusion text of `expression`, with each reference spelled by its
-/// parameter's name in `names`; `None` where it has none.
 pub(crate) fn spelled(
     expression: &Expression,
     names: &HashMap<&ParameterId, &str>,
@@ -1340,7 +1284,6 @@ pub(crate) fn spelled(
     formula::print(expression, &|id| names.get(id).copied(), number)
 }
 
-/// The Fusion literal of `value` in `unit`.
 fn number(value: f64, unit: &Unit) -> Option<String> {
     match unit.0.as_slice() {
         [] => Some(format!("{value}")),

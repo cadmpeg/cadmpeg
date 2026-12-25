@@ -15,7 +15,6 @@ use crate::test_support::native::update_sldprt_native;
 use crate::test_support::nist::ftc_06;
 use crate::SldprtCodec;
 
-/// Writes through the sealed encoder: the export report and the bytes.
 fn write(decoded: &EditableDecodeResult) -> (ExportReport, Vec<u8>) {
     let mut output = Vec::new();
     let report = SldprtCodec
@@ -35,7 +34,6 @@ fn decode(bytes: Vec<u8>) -> DecodeResult {
         .unwrap()
 }
 
-/// The messages of the edits the output keeps as stored.
 fn unwritten(report: &ExportReport) -> Vec<&str> {
     report
         .losses
@@ -52,8 +50,6 @@ fn move_point(decoded: &mut EditableDecodeResult) {
         .set_position(FinitePoint3::new(Point3::new(at.x + 1.0, at.y, at.z)).unwrap());
 }
 
-/// States a scalar of a native lane that its payload does not hold, which the
-/// semantic writer refuses.
 fn misplace_scalar(decoded: &mut EditableDecodeResult) {
     update_sldprt_native(&mut decoded.ir_mut(), |native| {
         let scalar = native
@@ -65,8 +61,6 @@ fn misplace_scalar(decoded: &mut EditableDecodeResult) {
     });
 }
 
-/// A parameter added to a compound-file part is in no stored record: the
-/// part is written as stored, and a loss names it.
 #[test]
 fn an_added_global_parameter_leaves_a_compound_file_part_as_stored() {
     let source = cadmpeg_test_support::compound::compound_fixture();
@@ -177,9 +171,6 @@ fn a_declined_history_write_charges_each_native_arena_by_count() {
     assert!(charged_arenas > 0, "{omitted:?}");
 }
 
-/// A compound-file part with no decode baseline is written into a native
-/// envelope, which holds none of the part's compound-file streams: the write
-/// names the stream.
 #[test]
 fn a_compound_file_part_read_as_edited_is_written_into_a_native_envelope() {
     let source = cadmpeg_test_support::compound::compound_fixture();
@@ -204,9 +195,6 @@ fn a_compound_file_part_read_as_edited_is_written_into_a_native_envelope() {
     );
 }
 
-/// A configuration's `Config-N` object lane and its
-/// `Config-N-ResolvedFeatures` lane are each written to the stream they were
-/// read from.
 #[test]
 fn an_edit_writes_each_configuration_lane_to_its_own_stream() {
     use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
@@ -268,10 +256,6 @@ fn an_edit_writes_each_configuration_lane_to_its_own_stream() {
     );
 }
 
-/// A lane the caller did not edit is written as stored, even where the
-/// writer, binding the lane alone, would derive other scalar owners than the
-/// decoder did. A lane whose records differ from the stored lane is checked
-/// against its bytes.
 #[test]
 fn an_unedited_lane_is_written_as_stored() {
     use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
@@ -292,8 +276,6 @@ fn an_unedited_lane_is_written_as_stored() {
     let decoded = decode(native_envelope_fixture(&source));
     let native = sldprt_native(decoded.ir());
     let decoded_lane = native.feature_input_lanes[0].clone();
-    // The decoder's owner of the scalar differs from the one the writer
-    // derives from the lane alone.
     let mut lane = decoded_lane.clone();
     lane.scalars[0].feature_ref = Some("sldprt:test:other-owner".into());
 

@@ -100,8 +100,6 @@ pub(super) struct AnnotationDenseInputs<'a> {
     pub(super) format: IdFormat,
 }
 
-/// The serialized fields of a carrier record of `kind` that its geometry states
-/// after normalization, and that the record itself does not store.
 fn derived_carrier_fields(
     kind: RecordKind,
     out: &AsmBrep,
@@ -155,8 +153,6 @@ fn derived_carrier_fields(
     }
 }
 
-/// Builds annotation rows of one stream. Each row copies the stream name, so
-/// each row is charged.
 struct Rows<'a, 'ctx> {
     ctx: &'a cadmpeg_core::decode::DecodeContext<'ctx>,
     stream: &'a str,
@@ -183,7 +179,6 @@ impl Rows<'_, '_> {
         })
     }
 
-    /// The row of a record under its own source name.
     fn source_row(
         &self,
         record: &Record,
@@ -199,9 +194,6 @@ impl Rows<'_, '_> {
     }
 }
 
-/// Emit annotation records mapping every emitted entity, attribute, unknown,
-/// and synthetic procedural id back to its source record offset. With
-/// `DERIVED_ONLY`, emit only the rows of entities that have derived fields.
 pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
@@ -222,7 +214,6 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
     for (pos, raw) in records.iter().enumerate() {
         let record = raw.as_ref();
         let kind = view.kinds[pos];
-        // The other kinds name fixed heads, which are identity components.
         if kind == RecordKind::Other && !checked_heads.contains(record.head()) {
             unknown_record_id(record, format)?;
             checked_heads.insert(record.head());
@@ -314,7 +305,6 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
     Ok(())
 }
 
-/// Emit only the annotation records of the unknown records of the decode.
 pub(super) fn emit_unknown_annotation_records_dense(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,

@@ -22,8 +22,6 @@ fn chain() -> Vec<(String, Entity)> {
         .collect()
 }
 
-/// The chain with `F{leaf}` replaced by a cylinder whose axis is +Z through
-/// (2, 0, 0) with radius 1.
 fn chain_with_cylinder_at(leaf: usize) -> Vec<(String, Entity)> {
     let mut features = chain();
     let mut axis = entity("GdtAxis");

@@ -14,7 +14,6 @@ use crate::transform::Transform;
 use crate::units::FinitePoint3;
 use crate::validate::process::fixture::{document, process_findings};
 
-/// The tolerance in force in these tests, exact in binary64.
 const LINEAR: f64 = 1.0 / 1024.0;
 
 fn fixture() -> CadIr {

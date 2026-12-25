@@ -5,7 +5,6 @@ use super::*;
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with_classes;
 
-/// Runs `read` on a reader at `at` of `bytes` for swVersion `version`, with the map counter at 1.
 fn with_reader<T>(
     bytes: &[u8],
     at: usize,
@@ -18,8 +17,6 @@ fn with_reader<T>(
     })
 }
 
-/// Four zero bytes, a settings block of `block` bytes (its head u16 `2` and u16 `1`) and an
-/// empty `CString`.
 fn settings_block_of(block: usize) -> Vec<u8> {
     let mut bytes = vec![0; 4];
     bytes.extend([2, 0, 1, 0]);
@@ -42,7 +39,6 @@ fn the_settings_block_is_shorter_below_swversion_7000() {
 #[test]
 fn a_settings_block_below_swversion_6000_can_follow_two_zero_bytes() {
     let mut bytes = settings_block_of(70);
-    // Two zero bytes between the zero word and the block.
     bytes.insert(4, 0);
     bytes.insert(4, 0);
     with_reader(&bytes, 4, 5000, |reader| {
@@ -59,7 +55,6 @@ fn a_short_settings_block_is_not_read_at_swversion_7000() {
     });
 }
 
-/// The ten bytes of a handle object after its class: a u16 slot and two u32 `-1`.
 fn handle_body() -> Vec<u8> {
     let mut bytes = 3_u16.to_le_bytes().to_vec();
     put_u32(&mut bytes, 0xffff_ffff);
@@ -67,8 +62,6 @@ fn handle_body() -> Vec<u8> {
     bytes
 }
 
-/// A dimension after its class up to its handles: u32 `0`, a reference to its parameter, u16
-/// `0` and a parameter block that lists no operand.
 fn dimension_head() -> Vec<u8> {
     let mut bytes = vec![0; 4];
     bytes.extend(1_u16.to_le_bytes());
@@ -76,11 +69,8 @@ fn dimension_head() -> Vec<u8> {
     bytes
 }
 
-/// The bytes a dimension writes after its parameter block where no handle run ends it: the later
-/// layout reads them to the next object, the layout below swVersion 8000 reads [`short_tail`].
 const LATER_TAIL: usize = 34;
 
-/// The end of a dimension in the later layout: its parameter block and [`LATER_TAIL`] bytes.
 fn later_end() -> usize {
     dimension_head().len() + LATER_TAIL
 }
@@ -90,13 +80,10 @@ fn short_tail() -> Vec<u8> {
     vec![1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 7, 0]
 }
 
-/// [`dimension_head`], a point handle that declares its class, a point handle by that class's
-/// tag and [`short_tail`].
 fn dimension_with_short_tail() -> Vec<u8> {
     let mut bytes = dimension_head();
     bytes.extend(inline_declaration("sgPointHandle"));
     bytes.extend(handle_body());
-    // The reader's counter is 1, so the declaration takes class index 1.
     bytes.extend(0x8001_u16.to_le_bytes());
     bytes.extend(handle_body());
     bytes.extend(short_tail());
@@ -123,8 +110,6 @@ fn a_dimension_at_swversion_8000_does_not_read_the_short_tail() {
     assert_eq!(end, later_end());
 }
 
-/// A point handle and an entity handle that declare their classes (indices 1 to 4), a point
-/// handle by the first class's tag and a back-reference to the first handle object (index 2).
 #[test]
 fn a_handle_run_reads_each_class_by_its_own_length_and_index() {
     let mut bytes = dimension_head();
@@ -194,7 +179,6 @@ fn a_handle_run_below_swversion_7000_reads_an_entity_handle_of_ten_bytes() {
     assert_eq!(end, bytes.len() - 2);
 }
 
-/// [`dimension_with_short_tail`] with `words` in place of the tail's three u16 values.
 fn dimension_with_tail_words(words: [u16; 3]) -> Vec<u8> {
     let mut bytes = dimension_with_short_tail();
     let tail = bytes.len() - short_tail().len();
@@ -235,8 +219,6 @@ fn a_short_tail_with_a_word_outside_one_to_three_is_not_read() {
     }
 }
 
-/// A dimension of `class` declared in place, its body as in [`dimension_head`], then a class
-/// tag and 40 zero bytes. Returns the bytes and the end of the parameter block.
 fn declared_dimension(class: &str) -> (Vec<u8>, usize) {
     let mut bytes = inline_declaration(class);
     bytes.extend(dimension_head());
@@ -277,7 +259,6 @@ fn a_circle_dimension_below_swversion_7000_followed_by_no_dimension_reads_the_la
 #[test]
 fn the_last_circle_dimension_of_a_group_below_swversion_7000_ends_before_the_next_count() {
     let (mut bytes, parameter_end) = declared_dimension("sgCircleDim");
-    // The next group's count `1` and a dimension's class tag.
     bytes.splice(parameter_end..parameter_end, [1, 0]);
     let end = with_reader(&bytes, 0, 6000, |reader| {
         reader.st.sk.set_dimlast(true);
@@ -328,7 +309,6 @@ fn box_plane_before_9000(version: u32) -> (Vec<u8>, usize) {
     (bytes, end)
 }
 
-/// Reads [`comprefplane`] from the start of `bytes` for swVersion `version`.
 fn read_plane(bytes: &[u8], version: u32) -> (Result<V, Stop>, usize) {
     with_reader(bytes, 0, version, |reader| {
         let plane = comprefplane(reader);
@@ -363,8 +343,6 @@ fn a_box_after_a_word_that_is_no_version_is_not_read() {
     assert!(read_plane(&bytes, 5000).0.is_err());
 }
 
-/// A `moCompRefPlane_c` declared in place with the body of [`box_plane_before_9000`], and with
-/// eight zero bytes between the version and the box when `gap`.
 fn declared_box_plane(gap: bool) -> Vec<u8> {
     let (body, _) = box_plane_before_9000(5000);
     let mut bytes = declaration("moCompRefPlane_c");
@@ -377,8 +355,6 @@ fn declared_box_plane(gap: bool) -> Vec<u8> {
     bytes
 }
 
-/// Whether the walk keeps a plane object for the plane at the start of `bytes`, and whether a
-/// sketch that names that plane resolves it.
 fn plane_binds(bytes: &[u8], version: u32) -> (bool, bool) {
     with_reader(bytes, 0, version, |reader| {
         let plane = reader.ptr(None).expect("plane");

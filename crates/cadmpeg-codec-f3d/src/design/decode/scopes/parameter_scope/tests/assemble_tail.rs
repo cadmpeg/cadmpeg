@@ -8,7 +8,6 @@ use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
 
 const SCOPE: u32 = 100;
 const CONSTRUCTION: u32 = 121;
-/// The tail offset of the feature ordinal in `scope_bytes`.
 const KIND_END: usize = 172;
 
 struct Tail<'a> {
@@ -283,8 +282,6 @@ fn a_short_closing_tail_is_not_read_as_the_extended_form_of_its_length() {
 
 #[test]
 fn the_extended_form_of_the_same_length_keeps_its_reading() {
-    // One associated reference, a middle reference, byte `01` before the
-    // flags and a closing reference: also a 109-byte tail.
     let extended = scope_bytes(&Tail {
         associated: &[SCOPE],
         middle: Some(900),

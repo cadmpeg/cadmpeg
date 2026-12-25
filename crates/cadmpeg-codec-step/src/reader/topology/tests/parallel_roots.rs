@@ -5,8 +5,6 @@ use crate::reader::topology::roots::{roots_built_on_this_thread, with_root_threa
 use crate::test_support::exchange::decode_inline;
 use crate::test_support::validated_part::{part, PartBody};
 
-/// Boxes along x, every third an open sheet, and a solid whose shell names
-/// a point.
 fn bodies() -> String {
     let bodies = (0..24_u32)
         .map(|index| {

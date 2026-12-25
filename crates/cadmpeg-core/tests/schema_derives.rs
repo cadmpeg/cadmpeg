@@ -11,7 +11,6 @@ use cadmpeg_core::schema_docs::check_descriptions;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 
-/// No committed schema reaches these types.
 #[test]
 fn every_part_of_the_core_schemas_has_a_description() {
     macro_rules! check {

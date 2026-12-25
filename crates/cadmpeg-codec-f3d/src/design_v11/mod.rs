@@ -128,87 +128,47 @@ fn unresolved_reason(reason: DesignUnresolvedMemberReason) -> UnresolvedPickReas
     }
 }
 
-/// What the decode of a single Fusion document keeps for its design.
 pub(crate) struct Sources<'a> {
-    /// The stored records of the document.
     pub(crate) records: &'a mut Records,
-    /// The sketches of the document.
     pub(crate) sketches: &'a mut crate::design::sketches::Sketches,
-    /// Parameters already read while decoding this document.
     pub(crate) parameters: &'a mut Vec<crate::design::parameters::Parameter>,
     pub(crate) body_tails:
         Result<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>, CodecError>,
 }
 
-/// What the walk of the stored states of the root document reads.
 pub(crate) struct Walk<'a> {
     pub(crate) histories: states::HistorySource<'a>,
-    /// The ASM history of each parameter scope that binds one, by scope id.
     pub(crate) scope_histories: &'a HashMap<String, String>,
-    /// The owner that the component-ownership rule gives each history-only
-    /// body-map pair, by pair id.
     pub(crate) history_owners: &'a HashMap<String, crate::design::components::HistoryPairOwner>,
-    /// The retained source records of the document.
     pub(crate) fidelity: &'a SourceFidelity,
 }
 
-/// What the projection reads beside the native records of the document.
 #[derive(Default)]
 pub(crate) struct Reads<'a> {
-    /// The joints of the scopes, which the native records do not hold.
     pub(crate) scope_joints: &'a [ScopeJoint],
-    /// What the decode of a single document keeps, which the projection
-    /// reads in place of the native records.
     pub(crate) document: Option<Sources<'a>>,
-    /// What the walk of the stored states of the root document reads.
     pub(crate) walk: Option<&'a Walk<'a>>,
-    /// Scope histories of archive members, with archive-qualified identities.
     pub(crate) member_scope_histories: Option<&'a HashMap<String, String>>,
-    /// Indexed body slots of the root document when projecting a merged archive
-    /// whose native `asm_histories` arena omits per-state transitions.
     pub(crate) root_body_slots: Option<&'a records::BodySlotIndex>,
-    /// Decoded whole-body reference tails of the root document when projecting
-    /// a merged archive.
     pub(crate) root_body_tails: &'a [crate::design::decode::body_reference_tails::TailBodyNodes],
-    /// Whether the projection keeps the stored state of each scope of a
-    /// placed member for the caller to walk.
     pub(crate) retain_member_scopes: bool,
-    /// Optional hook to compact unlinked source-backed native arenas before
-    /// state projection runs, pruning dropped record IDs directly from
-    /// [`Reads::pre_compact_annotations`] when provided.
     pub(crate) pre_compact:
         Option<fn(NativeToken, &mut CadIr, Option<&mut cadmpeg_ir::annotations::Annotations>)>,
-    /// Annotations detached from `SourceFidelity` during projection so
-    /// [`Reads::pre_compact`] can prune dropped provenance entries before state
-    /// projection runs.
     pub(crate) pre_compact_annotations: Option<&'a mut cadmpeg_ir::annotations::Annotations>,
 }
 
-/// What the projection states beside the design.
 #[derive(Default)]
 pub(crate) struct Projected {
     pub(crate) line_endpoints: usize,
-    /// The native records that the evaluations reference and the document does
-    /// not hold.
     pub(crate) carried: Vec<UnknownRecord>,
     pub(crate) marks: Vec<exactness::Mark>,
     pub(crate) member_scopes: Vec<(String, states::Scope)>,
     pub(crate) bound_move_faces: BTreeSet<FeatureId>,
-    /// The second readings of the extrusions with a limit face that the input
-    /// state can lack.
     pub(crate) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
-    /// Whether the source holds stored states that the walk skipped because
-    /// the decode's demand does not read them.
     pub(crate) states_omitted: bool,
     pub(crate) modeling_history_omitted: bool,
-    /// The features that lack a complete definition for an unread or
-    /// unstated operand or a missing operation.
     pub(crate) incomplete: BTreeSet<FeatureId>,
-    /// The features whose operation states operand fields in native terms
-    /// alone and that no pick resolution has cleared yet.
     pub(crate) native_incomplete: BTreeSet<FeatureId>,
-    /// Merged `Records` retained for archive-member stored-state projection so
-    /// the caller does not reload the merged namespace a second time.
     pub(crate) loaded_records: Option<records::Records>,
 }
 
@@ -232,11 +192,6 @@ pub(crate) fn restate_incomplete(
     gaps::restate_definition_incomplete(records, design, &remaining, losses);
 }
 
-/// Project the design of a decoded Fusion document into `ir.design`, and push
-/// what it leaves unstated to `losses`. The root
-/// definition is already stated. The stored states of the root scope's
-/// timeline are read from `reads`. `linear_tolerances` holds the linear
-/// tolerance of each archive member by its identity prefix, in millimetres.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -320,7 +275,6 @@ pub(crate) fn project_with_states(
     let merged;
     let sketches = match src_sketches.as_deref() {
         Some(sketches) => sketches,
-        // The decode of each document raises the losses of this read.
         None if !history => {
             merged = crate::design::sketches::Sketches::default();
             &merged
@@ -356,8 +310,6 @@ pub(crate) fn project_with_states(
             ..Projected::default()
         });
     }
-    // Archive composition has qualified the native identities and reads its
-    // merged records. A single document reuses its earlier parameter read.
     let merged_parameters;
     let stated = match src_parameters.as_deref() {
         Some(parameters) => parameters,
@@ -509,9 +461,6 @@ pub(crate) fn project_with_states(
         })
         .collect::<HashMap<_, _>>();
     let unstated = unstated_components(scope_records);
-    // Joint projection needs the component assignments before parameter
-    // selection. Report placement losses after parameters and configuration
-    // cells, in the document's original diagnostic order.
     let mut placement_losses = Vec::new();
     let spanned =
         settle_projected_components(ir, &mut scopes, &owners, &unstated, &mut placement_losses);
@@ -685,7 +634,6 @@ pub(crate) fn project_with_states(
         ),
         &ir.design.features,
     );
-    // A merged native namespace has no single archive that supplies `records`.
     if let Some(body_tails) = src_body_tails {
         index.body_tails = body_tails?;
     } else if !root_body_tails.is_empty() {
@@ -730,7 +678,6 @@ pub(crate) fn project_with_states(
             &component_places,
             &spanned,
         );
-        // A document whose bodies are all consumed holds them in earlier states.
         let bodiless = bodies.is_empty() && !(prefix.is_empty() && consumed_bodies);
         let (current, unproduced) = match projected.containers.first() {
             Some(timeline @ Container::Ordered { id, members, .. }) => {
@@ -1088,9 +1035,6 @@ pub(crate) fn project_with_states(
     })
 }
 
-/// Releases `Records` arenas that neither `states::project`,
-/// `state_picks::resolve`, `restate_incomplete`, nor
-/// `extrude::resolve_symmetric_measures` read.
 fn drop_pre_state_records(records: &mut Records) {
     records.design_new_components = Vec::new();
     records.design_timeline_groups = Vec::new();
@@ -1128,7 +1072,6 @@ fn drop_pre_state_records(records: &mut Records) {
     records.design_configurations = Vec::new();
 }
 
-/// Marks scopes whose final span contains bodies with no projected state.
 pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
     let spans = ir.spanned_definitions_of_scopes();
     for scope in &mut ir.design.scopes {
@@ -1183,7 +1126,6 @@ pub(crate) struct StateTailsIndex<'a> {
     contexts: states::Tails<'a>,
 }
 
-/// The tail of each derive context that links no scope: it stores no state.
 fn unlinked_derive_tails(
     timelines: &[DesignFeatureTimeline],
 ) -> impl Iterator<Item = ((&str, u64), states::Tail<'_>)> {
@@ -1295,11 +1237,6 @@ impl<'a> StateTailsIndex<'a> {
     }
 }
 
-/// Gives each paste object of `timelines` the state, the preceding state and
-/// the history of the `Base Feature` scope that its tail links. An object that
-/// stores a state of its own keeps it, and a linked scope that stores no
-/// state, or one that it flags as no result, gives none. An object whose own
-/// tail flags no result takes none.
 fn paste_tails<'a>(timelines: &'a [DesignFeatureTimeline], tails: &mut states::Tails<'a>) {
     for timeline in timelines {
         let Some(stream) = crate::ids::native_stream(timeline.id()) else {
@@ -1383,7 +1320,6 @@ fn unread_scope(
     }
 }
 
-/// The stored records that the joint features read.
 fn joint_inputs<'a>(
     records: &'a Records,
     model: &'a cadmpeg_ir::document::Model,
@@ -1471,9 +1407,6 @@ fn joint_inputs<'a>(
     ))
 }
 
-/// Most rounds `settle_components` runs: naming a component other than the
-/// scope's own definition makes the scope span several, and that changes what
-/// it spans.
 const SETTLE_ROUNDS: usize = 4;
 
 fn member_component(
@@ -1622,9 +1555,6 @@ fn settle_components(
     }
 }
 
-/// The document prefix of the archive member that places each archive
-/// member, keyed by the member's document prefix; empty for a member that the
-/// root document places.
 struct Placers(BTreeMap<String, String>);
 
 impl Placers {
@@ -1643,9 +1573,6 @@ impl Placers {
         )
     }
 
-    /// The nearest document with a scope that holds the records of the
-    /// document at `prefix`: that document, else the nearest member that
-    /// places it, else the root document.
     fn nearest<T>(&self, prefix: &str, scopes: &BTreeMap<String, T>) -> Option<String> {
         std::iter::successors(Some(prefix), |at| {
             (!at.is_empty()).then(|| self.0.get(*at).map_or("", String::as_str))
@@ -1656,19 +1583,10 @@ impl Placers {
     }
 }
 
-/// The scope that holds the timelines of the document at `prefix`, which has
-/// no definition of its own: the scope of the nearest member that places it,
-/// else the root scope.
 fn host<T>(scopes: &BTreeMap<String, T>, placers: &Placers, prefix: &str) -> String {
     placers.nearest(prefix, scopes).unwrap_or_default()
 }
 
-/// The definition of `definitions` that the feature of `scope` belongs to. The
-/// definition of a document holds what its root component holds where the two
-/// are one definition: a document whose Design stream binds a component naming
-/// space. `ComponentNamingSpaceUnbound` names the assumption where the stream
-/// binds one and registers another component. A root document whose stream binds
-/// none names no component.
 fn owning_definition(
     definitions: &[ProductDefinition],
     naming_spaces: &[DesignComponentNamingSpace],
@@ -1693,8 +1611,6 @@ fn owning_definition(
     }
 }
 
-/// State the parameters of a design that holds no body and no history, each
-/// in a design scope of its document's own definition.
 fn project_parameter_only_scopes(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1746,9 +1662,6 @@ fn project_parameter_only_scopes(
     Ok(())
 }
 
-/// The definition whose design the document at `prefix` holds: the root
-/// definition for the root document, and the definition that stands for a
-/// referenced design otherwise.
 fn scope_definition(
     definitions: &[ProductDefinition],
     prefix: &str,
@@ -1763,8 +1676,6 @@ fn scope_definition(
         .map(|definition| definition.id.clone())
 }
 
-/// The file's root definition: the root component where its record stands for
-/// the root, else the definition the decoder states in its stead.
 fn root_definition(definitions: &[ProductDefinition]) -> ProductDefinitionId {
     definitions
         .iter()
@@ -1774,14 +1685,12 @@ fn root_definition(definitions: &[ProductDefinition]) -> ProductDefinitionId {
         })
 }
 
-/// The definitions a scope spans and the bodies of its current state.
 #[derive(Default)]
 struct Span {
     definitions: BTreeSet<ProductDefinitionId>,
     bodies: BTreeSet<BodyId>,
 }
 
-/// The settled validator spans, keyed by document prefix, and their bodies.
 fn span<T>(
     definitions: &[ProductDefinition],
     spanned: &BTreeMap<String, BTreeSet<String>>,
@@ -1930,9 +1839,6 @@ fn restrict_group_spans(
     }
 }
 
-/// The definitions each scope holds by storage: its own definition and the
-/// `Embedded` definitions of every document it is the nearest scope of. A
-/// grouped scope can hold a definition it does not reach.
 fn held_definitions<T>(
     definitions: &[ProductDefinition],
     placers: &Placers,

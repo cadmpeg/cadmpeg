@@ -64,8 +64,6 @@ fn number(bytes: &[u8]) -> usize {
     i
 }
 
-/// Byte offset, spelling and kind. Keep unsupported text intact, including
-/// quoted strings that happen to contain parameter names.
 pub(crate) fn lex(text: &str) -> impl Iterator<Item = (usize, &str, Kind)> {
     let mut rest = text;
     std::iter::from_fn(move || {

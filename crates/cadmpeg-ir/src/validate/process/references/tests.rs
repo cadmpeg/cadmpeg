@@ -188,7 +188,6 @@ fn native_kinds_name_any_codec_and_units_match_their_quantity() {
     assert_error(&ir, "program's output unit `s` is no length unit");
 }
 
-/// A document whose `sldprt` namespace holds the one native record `record`.
 fn with_native_record(record: &str) -> crate::document::CadIr {
     let mut ir = document();
     ir.native

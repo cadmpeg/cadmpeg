@@ -16,7 +16,6 @@ use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
 
 use super::{EntryRecord, StoredEntry};
 
-/// A native archive record after its uncompressed payload leaves the reader.
 pub(crate) struct Archived<'a> {
     record: EntryRecord<'a>,
     byte_len: u64,
@@ -113,8 +112,6 @@ impl From<StoredEntry> for Pending {
 
 type Checked = (StoredEntry, u32);
 
-/// Read and verify a batch on the same workers. Any failed record sends
-/// the caller to its own ordered typed recovery path.
 pub(crate) fn checked_entries(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
@@ -170,8 +167,6 @@ pub(crate) fn read_entries(
     ))
 }
 
-/// A cursor over the canonical text of one entry record: `id` first, then
-/// the other members by key, compact, with no escapes in any string.
 struct Canonical<'a> {
     text: &'a str,
 }
@@ -181,7 +176,6 @@ impl<'a> Canonical<'a> {
         Self { text }
     }
 
-    /// The entry the text states, with its bytes not yet checked.
     fn entry(mut self, ctx: &DecodeContext<'_>) -> Option<StoredEntry> {
         self.literal("{\"id\":")?;
         let id = self.string()?;
@@ -243,8 +237,6 @@ impl<'a> Canonical<'a> {
         }
     }
 
-    /// The hex digits up to the closing quote of their string, which is
-    /// passed over; the digits are checked as they are decoded.
     fn hex(&mut self) -> Option<&'a [u8]> {
         let end = self.text.find('"')?;
         let hex = &self.text.as_bytes()[..end];
@@ -252,7 +244,6 @@ impl<'a> Canonical<'a> {
         Some(hex)
     }
 
-    /// A string with no escape and no control character.
     fn string(&mut self) -> Option<&'a str> {
         let body = self.text.strip_prefix('"')?;
         let end = body.find(|c: char| c == '"' || c == '\\' || c < ' ')?;
@@ -263,7 +254,6 @@ impl<'a> Canonical<'a> {
         Some(&body[..end])
     }
 
-    /// A non-negative integer in its shortest spelling.
     fn integer(&mut self) -> Option<u64> {
         let end = self
             .text
@@ -278,7 +268,6 @@ impl<'a> Canonical<'a> {
     }
 }
 
-/// The bytes lowercase hex `hex` spells, decoded by the entry worker.
 fn decode_lower_hex(ctx: &DecodeContext<'_>, hex: &[u8]) -> Option<Vec<u8>> {
     if !hex.len().is_multiple_of(2) {
         return None;
@@ -300,7 +289,6 @@ fn decode_chunk(hex: &[u8], bytes: &mut [u8]) -> bool {
     valid
 }
 
-/// The value of lowercase hex digit `byte`, or 16 for any other byte.
 fn digit(byte: u8) -> u8 {
     match byte {
         b'0'..=b'9' => byte - b'0',

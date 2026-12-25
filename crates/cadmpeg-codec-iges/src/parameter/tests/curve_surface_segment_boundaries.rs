@@ -15,8 +15,6 @@ use crate::test_support::decode;
 use crate::test_support::directory_target;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
-/// A type 114 record of `u_segments` by `v_segments` that ends in one
-/// association pointer: the count at token 201, the pointer at 202.
 fn type114_record(u_segments: i64, v_segments: i64) -> ParameterRecord {
     let mut values = vec![1_i64; 204];
     values[0] = 114;

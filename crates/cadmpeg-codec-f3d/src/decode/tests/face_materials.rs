@@ -93,8 +93,6 @@ fn distinct_face_material_revisions_report_loss_without_selecting_by_order() {
     }
 }
 
-/// Copied bodies share the GUIDs of their faces. The entry of the record of
-/// its own body gives the appearance of such a face.
 #[test]
 fn a_face_guid_of_several_bodies_takes_the_entry_of_its_own_body() {
     let other = cadmpeg_ir::ids::BodyId::mint("test:brep:body#other").expect("identity");
@@ -127,8 +125,6 @@ fn a_face_guid_of_several_bodies_takes_the_entry_of_its_own_body() {
     }
 }
 
-/// Resolve `entries`, and return the visual token and the colour of the first
-/// face, with the losses.
 fn resolved(
     entries: &[FaceAppearanceAssignment],
 ) -> (Option<String>, Option<Color>, Vec<LossNote>) {
@@ -167,15 +163,11 @@ fn assert_ambiguous(losses: &[LossNote], parts: &[&str]) {
     }
 }
 
-/// The face of a copied body that is painted again takes the appearance and
-/// the colour of one entry.
 #[test]
 fn a_painted_face_of_a_copied_body_takes_no_colour_of_the_other_body() {
     let blue = assignment(FACE_GUID, VISUAL).color;
     for (own, other) in [(red(), blue), (None, blue), (red(), None)] {
         for (token, other_token) in [(VISUAL, REVISION), (VISUAL, VISUAL)] {
-            // The appearance has no colour, so the default colour of the own
-            // entry defers to another entry with that appearance.
             let expected = own.or(other.filter(|_| token == other_token));
             let mut entries = vec![
                 FaceAppearanceAssignment {
@@ -200,8 +192,6 @@ fn a_painted_face_of_a_copied_body_takes_no_colour_of_the_other_body() {
     }
 }
 
-/// Without an entry of its own body, a face keeps the entry of the common
-/// form.
 #[test]
 fn a_face_without_an_entry_of_its_body_takes_that_of_the_common_form() {
     let common = FaceAppearanceAssignment {
@@ -240,8 +230,6 @@ fn a_face_without_an_entry_of_its_body_takes_that_of_the_common_form() {
     assert_ambiguous(&losses, &["was not selected", "different colours"]);
 }
 
-/// Entries of one body that differ select nothing by their order. An entry of
-/// the common form holds over one of another form.
 #[test]
 fn entries_of_one_body_that_differ_charge_a_loss() {
     let own = |token, color, common_form| FaceAppearanceAssignment {
@@ -286,8 +274,6 @@ fn entries_of_one_body_that_differ_charge_a_loss() {
     }
 }
 
-/// An entry of the body of the face yields to another one when it states no
-/// colour and its visual token has no asset.
 #[test]
 fn an_own_entry_without_a_colour_and_an_asset_yields_to_another_entry() {
     const MISSING: &str = "99999999-2222-3333-4444-555555555555";
@@ -318,14 +304,12 @@ fn an_own_entry_without_a_colour_and_an_asset_yields_to_another_entry() {
             assert_ambiguous(&losses, &["selects no decoded appearance"]);
         }
     }
-    // Of two entries of the common form, the colour alone holds.
     let (visual, color, losses) = resolved(&[
         entry(own_body(), MISSING, None),
         entry(other_body("other"), VISUAL, blue),
     ]);
     assert_eq!((visual, color), (None, blue));
     assert_ambiguous(&losses, &["was not selected"]);
-    // The colour of the own entry holds without its asset.
     let (visual, color, losses) = resolved(&[
         entry(own_body(), MISSING, red()),
         entry(other_body("other"), VISUAL, blue),
@@ -341,16 +325,11 @@ fn an_own_entry_without_a_colour_and_an_asset_yields_to_another_entry() {
     );
 }
 
-/// The entries of two bodies name two appearances by tokens that differ in
-/// letter case alone. The face takes the one of its own body, and no colour of
-/// the other entry.
 #[test]
 fn an_own_entry_holds_over_one_whose_token_differs_in_letter_case() {
     let lower = "abcdef01-2222-3333-4444-555555555555";
     let upper = "ABCDEF01-2222-3333-4444-555555555555";
     let blue = Color::new(0.0, 0.0, 1.0, 1.0);
-    // The other entry can store a colour that an own asset without one would
-    // take from an entry with its token.
     for (asset_color, other_color) in [(blue, None), (blue, red()), (None, red())] {
         for common_form in [true, false] {
             let mut entries = [
@@ -395,7 +374,6 @@ fn an_own_entry_holds_over_one_whose_token_differs_in_letter_case() {
     }
 }
 
-/// An attribute without one face GUID selects no appearance.
 #[test]
 fn a_malformed_face_material_attribute_charges_a_loss() {
     let text = |value: &str| Some(AttributeValue::String(value.into()));
@@ -443,8 +421,6 @@ fn repeated_complete_face_material_token_binds_once_without_loss() {
     );
 }
 
-/// Apply display members with opacity `0.5` to the first body of `ir`, and
-/// return the codes of the charged losses.
 fn halve_opacity(ir: &mut cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::loss::LossKind> {
     use crate::records::bodies::{BodyDisplay, BodyVisibility, BodyVisibilityWire};
 
@@ -472,8 +448,6 @@ fn halve_opacity(ir: &mut cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::loss::Lo
         .collect()
 }
 
-/// The opacity of a body reaches the colour of a painted face, and the
-/// assumption is charged.
 #[test]
 fn a_translucent_body_fades_its_painted_face_and_charges_the_assumption() {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
@@ -491,8 +465,6 @@ fn a_translucent_body_fades_its_painted_face_and_charges_the_assumption() {
     );
 }
 
-/// The opacity of a body reaches the colours that bindings alone state, and
-/// the bindings and the appearances keep theirs.
 #[test]
 fn a_translucent_body_fades_the_colours_of_its_bindings() {
     use cadmpeg_ir::appearance::AppearanceTarget;
@@ -515,8 +487,6 @@ fn a_translucent_body_fades_the_colours_of_its_bindings() {
     assert_eq!(ir.model, model);
 }
 
-/// The opacity of a body multiplies the alpha of a transparent colour, and
-/// the assumption is charged. An opaque colour charges nothing.
 #[test]
 fn a_translucent_body_with_a_transparent_colour_charges_the_assumption() {
     let assumed = vec![crate::loss::F3dLossCode::BodyDisplayAssumed.kind()];
@@ -549,7 +519,6 @@ fn a_face_token_without_an_appearance_charges_a_loss() {
     assert!(ir.model.appearance_bindings.is_empty());
 }
 
-/// Two appearances can have the token of an entry in another letter case.
 #[test]
 fn a_face_token_that_several_appearances_have_takes_one_or_charges_a_loss() {
     use crate::loss::F3dLossCode::{FaceAppearanceUnresolved, VisualTokenAssumed};
@@ -588,8 +557,6 @@ fn a_face_token_that_several_appearances_have_takes_one_or_charges_a_loss() {
     }
 }
 
-/// Two entries of one face GUID whose tokens differ in letter case alone are
-/// two candidates when they select two appearances.
 #[test]
 fn face_tokens_in_two_letter_cases_are_two_candidates_when_they_select_two_appearances() {
     use crate::loss::F3dLossCode::{self, FaceAppearanceAmbiguous, VisualTokenAssumed};
@@ -757,8 +724,6 @@ fn synthetic_two_stream_presentation_archive(
     zip.finish().unwrap().into_inner()
 }
 
-/// Apply the presentation names of `archive` to the model, whose first body has
-/// `name` and `visible`. Each `(stream, offset)` binds that body to `entity`.
 #[track_caller]
 fn apply_to_first_body(
     archive: &[u8],

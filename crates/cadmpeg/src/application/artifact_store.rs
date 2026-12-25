@@ -28,35 +28,26 @@ use sha2::{Digest, Sha256};
 use super::document::LoadOrigin;
 use super::refusal::ApplicationError;
 
-/// File output path and its overwrite policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FileDestination {
-    /// Output path.
     pub(crate) path: PathBuf,
-    /// Replace an existing output.
     pub(super) overwrite: bool,
 }
 
 impl FileDestination {
-    /// A file output at `path` that replaces an existing file when
-    /// `overwrite` is set.
     #[must_use]
     pub(crate) const fn new(path: PathBuf, overwrite: bool) -> Self {
         Self { path, overwrite }
     }
 
-    /// Checks the file output against its source and overwrite policy.
     pub(crate) fn check(&self, input: &Path) -> Result<()> {
         check_output_path(input, &self.path, self.overwrite)
     }
 
-    /// Writes checked output bytes atomically.
     pub(crate) fn write(&self, input: &Path, bytes: &[u8]) -> Result<()> {
         self.write_with(input, |writer| Ok(writer.write_all(bytes)?))
     }
 
-    /// Writes checked output atomically: `write` renders it into a buffered
-    /// temporary file that replaces the output once `write` succeeds.
     pub(crate) fn write_with(
         &self,
         input: &Path,
@@ -67,10 +58,6 @@ impl FileDestination {
     }
 }
 
-/// Where a command writes its JSON report.
-///
-/// A path of `-` is standard output. Every other path is a file, and the
-/// file checks apply only to that file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReportDestination {
     /// Write the report to standard output.
@@ -80,7 +67,6 @@ pub(crate) enum ReportDestination {
 }
 
 impl ReportDestination {
-    /// `-` is standard output. Every other path is a file.
     pub(crate) fn from_file(file: FileDestination) -> Self {
         if file.path == Path::new("-") {
             Self::Stdout
@@ -89,7 +75,6 @@ impl ReportDestination {
         }
     }
 
-    /// The file when this destination writes one.
     #[must_use]
     pub(crate) const fn file(&self) -> Option<&FileDestination> {
         match self {
@@ -99,7 +84,6 @@ impl ReportDestination {
     }
 }
 
-/// An optional file output admitted with its overwrite policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OptionalFileDestination(pub Option<FileDestination>);
 
@@ -147,7 +131,6 @@ impl clap::FromArgMatches for OptionalFileDestination {
     }
 }
 
-/// The `--report FILE` argument. `-` is standard output.
 fn report_arg(help: &'static str) -> clap::Arg {
     clap::Arg::new("report")
         .long("report")
@@ -156,12 +139,9 @@ fn report_arg(help: &'static str) -> clap::Arg {
         .value_parser(clap::value_parser!(PathBuf))
 }
 
-/// Primary and report files admitted under one overwrite policy.
 #[derive(Debug)]
 pub(crate) struct OutputDestinations {
-    /// Optional primary file output.
     pub(crate) output: OptionalFileDestination,
-    /// Optional command report destination.
     pub(crate) report: Option<ReportDestination>,
 }
 
@@ -192,8 +172,6 @@ impl clap::FromArgMatches for OutputDestinations {
     }
 }
 
-/// The report file of a command that prints its result on standard output,
-/// with its overwrite policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReportFile(pub(crate) Option<ReportDestination>);
 
@@ -227,8 +205,6 @@ impl clap::FromArgMatches for ReportFile {
     }
 }
 
-/// A codec error while reading `path`. An I/O error names the path once; any
-/// other error stays a [`CodecError`] for its classification.
 pub(crate) fn read_error(path: &Path, error: CodecError) -> anyhow::Error {
     match error {
         CodecError::Io(error) => {
@@ -238,7 +214,6 @@ pub(crate) fn read_error(path: &Path, error: CodecError) -> anyhow::Error {
     }
 }
 
-/// Reads UTF-8 input under a typed input-byte limit.
 pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, CodecError> {
     let mut file = File::open(path)?;
     let arena = DecodeArena::new();
@@ -253,7 +228,6 @@ pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, C
     Ok(text)
 }
 
-/// The decode sidecar beside a CADIR document.
 #[derive(Debug)]
 pub(crate) enum SidecarLoad {
     /// No sidecar is beside the document.
@@ -264,15 +238,6 @@ pub(crate) enum SidecarLoad {
     Stale(LossNote),
 }
 
-/// Load and parse a decode sidecar, verifying it against CADIR bytes.
-///
-/// A sidecar that cannot be read, does not parse, or describes other bytes
-/// is ignored with `sidecar.stale`.
-///
-/// # Errors
-///
-/// A CADIR path that names no file, or a resource refusal while reading the
-/// sidecar.
 pub(crate) fn load_matching_sidecar(
     cadir_path: &Path,
     cadir_bytes: &[u8],
@@ -315,11 +280,7 @@ pub(crate) fn load_matching_sidecar(
     Ok(SidecarLoad::Matching(Box::new(sidecar), notes))
 }
 
-/// Refuse to overwrite the input path, or an existing output without force.
 fn check_output_path(input: &Path, output: &Path, force: bool) -> Result<()> {
-    // A missing source is diagnosed by the loader. It cannot alias an
-    // existing source file, so output preflight must not replace that
-    // input error with a canonicalization failure.
     let input = input
         .exists()
         .then(|| {
@@ -337,7 +298,6 @@ fn check_output_path(input: &Path, output: &Path, force: bool) -> Result<()> {
     Ok(())
 }
 
-/// Refuse two independently written outputs that resolve to one path.
 pub(crate) fn check_distinct_output_paths(
     first: &Path,
     first_label: &str,
@@ -353,7 +313,6 @@ pub(crate) fn check_distinct_output_paths(
     Ok(())
 }
 
-/// Refuse an output path whose directory cannot be opened.
 pub(crate) fn check_output_directory(output: &Path) -> Result<()> {
     absolute_output_path(output).map(drop)
 }
@@ -379,9 +338,6 @@ fn absolute_output_path(output: &Path) -> Result<PathBuf> {
     }
 }
 
-/// The path of each output of `outputs`: an output the caller named is
-/// written beside `destination` under that name, and the output the
-/// destination names to `destination`.
 pub(crate) fn output_paths(destination: &Path, outputs: &[PlannedOutput]) -> Vec<PathBuf> {
     outputs
         .iter()
@@ -396,9 +352,6 @@ fn output_path(destination: &Path, output: &PlannedOutput) -> PathBuf {
     )
 }
 
-/// Refuse the outputs of a plan before any of them is written: an output at
-/// the input path, an existing output without `--force`, two outputs at one
-/// path, or an output at the path of the command report.
 pub(crate) fn check_plan_outputs(
     input: &Path,
     destination: &FileDestination,
@@ -435,7 +388,6 @@ pub(crate) fn check_plan_outputs(
     Ok(())
 }
 
-/// Stage bytes then atomically replace `output`.
 fn write_bytes_atomic(output: &Path, bytes: &[u8]) -> Result<()> {
     write_atomic(output, |writer| Ok(writer.write_all(bytes)?))
 }
@@ -457,8 +409,6 @@ fn write_atomic(output: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>)
     Ok(())
 }
 
-/// One file an export wrote: its path, the census of the output it holds,
-/// and the SHA-256 of its bytes.
 pub(crate) struct WrittenFile {
     pub(crate) path: PathBuf,
     pub(crate) entities: usize,
@@ -678,8 +628,6 @@ pub(crate) struct PayloadSpool {
 }
 
 impl PayloadSpool {
-    /// The spool of a payload for `output`; `None` where its temporary file
-    /// cannot be created, and the plan then holds the payload.
     pub(crate) fn beside(output: &Path) -> Option<Self> {
         let dir = parent_dir(output).to_owned();
         let file = Self::create(&dir).ok()?;
@@ -701,8 +649,6 @@ impl PayloadSpool {
         }
     }
 
-    /// Atomically replaces `output` with the spooled payload, or refuses
-    /// with the first failure of a write to it.
     fn persist(self, output: &Path) -> Result<()> {
         let written = match self.failure.into_inner() {
             Some(error) => Err(error),
@@ -720,10 +666,6 @@ impl PayloadSpool {
 }
 
 impl Spool for PayloadSpool {
-    /// Discards the spooled bytes by replacing the file with a new one. A
-    /// file truncated to zero length is written back to the disk when it is
-    /// closed on some file systems (ext4 `auto_da_alloc`), which blocks the
-    /// rename for as long as the write-back takes.
     fn restart(&self) {
         if self.failure.borrow().is_some() || !self.holds.get() {
             return;
@@ -761,11 +703,6 @@ fn parent_dir(output: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
-/// Stage each output of an export plan at its path ([`output_paths`]) and
-/// return the report with each file written, in the plan's output order.
-/// The files are not written as one transaction: where a write fails, the
-/// error names the files written before it. A plan that wrote its payload
-/// to `spool` ([`ExportPlan::spooled`]) persists the spool at `output`.
 pub(super) fn write_plan_atomic(
     output: &Path,
     plan: ExportPlan,
@@ -845,14 +782,6 @@ pub(super) fn write_plan_atomic(
     Ok((report, vec![written]))
 }
 
-/// Persist or remove the decode-fidelity sidecar beside a CADIR file.
-///
-/// A decoded origin causes a second atomic rename after the CADIR write.
-/// The pair is not transactional; see the module docs. A neutral origin
-/// removes a stale sidecar.
-/// The sidecar holds `annotations`, the plan's annotations of the written
-/// document, which a CADIR plan states for every document with a decode
-/// origin.
 pub(super) fn persist_decode_sidecar(
     cadir_path: &Path,
     cadir_sha256: &Sha256Digest,
@@ -949,7 +878,6 @@ fn write_decode_sidecar<R: serde::Serialize + ?Sized>(
     Ok(())
 }
 
-/// Result of attempting to keep a CADIR sidecar in sync with its document.
 #[derive(Debug)]
 pub(crate) enum SidecarPersistOutcome {
     /// Sidecar written beside the CADIR file.
@@ -1137,8 +1065,6 @@ mod tests {
         result
     }
 
-    /// A plan of `input.cadir.json` that writes `assembly.sldprt`, the
-    /// destination, and the further outputs `others` beside it.
     fn plan_paths(dir: &Path, others: &[&str]) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
         let input = dir.join("input.cadir.json");
         std::fs::write(&input, b"{}").unwrap();

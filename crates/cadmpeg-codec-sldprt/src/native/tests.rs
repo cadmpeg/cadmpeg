@@ -128,7 +128,6 @@ fn emitter_models() -> &'static [crate::native::SldprtNative] {
     })
 }
 
-/// The native records of the decode of `source`.
 fn decoded_native(source: Vec<u8>) -> crate::native::SldprtNative {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
@@ -136,7 +135,6 @@ fn decoded_native(source: Vec<u8>) -> crate::native::SldprtNative {
     sldprt_native(decoded.ir())
 }
 
-/// The message of the error that storing `native` gives.
 #[track_caller]
 fn store_error(native: &crate::native::SldprtNative) -> String {
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
@@ -149,7 +147,6 @@ fn store_error(native: &crate::native::SldprtNative) -> String {
         .to_string()
 }
 
-/// A part with one profile sketch and the keyword history that names it.
 fn profile_sketch_source() -> Vec<u8> {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
@@ -160,9 +157,6 @@ fn profile_sketch_source() -> Vec<u8> {
     source
 }
 
-/// Asserts that writing the one record of the arena `arena`, which takes
-/// `needed` bytes, refuses a limit of one byte less and succeeds under the
-/// service policy.
 #[track_caller]
 fn assert_record_refuses_retained_limit(
     native: &crate::native::SldprtNative,
@@ -194,7 +188,6 @@ fn assert_record_refuses_retained_limit(
     assert_eq!(namespace.arenas()[row.arena].len(), 1);
 }
 
-/// The message of the error that loading `namespace` gives.
 #[track_caller]
 fn load_error(namespace: &cadmpeg_ir::NativeNamespace) -> String {
     crate::test_support::native::load_under(
@@ -906,8 +899,6 @@ fn native_load_rejects_duplicate_history_ordinals_from_json() {
     }
 }
 
-/// The document used for the object-name edit tests: one feature-input lane
-/// whose object names and scalar arena both derive from the same payload.
 fn document_with_named_scalars() -> Vec<u8> {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
@@ -934,8 +925,6 @@ fn native_load_refuses_a_forged_object_name_length_byte_after_a_store() {
     )
     .unwrap();
 
-    // Byte five of an object-name record is its UTF-16 length; the name's own
-    // `value` and every later record's offset derive from it.
     let length_byte = usize::try_from(typed.feature_input_lanes[0].names[0].offset).unwrap() + 5;
     let stated = typed.feature_input_lanes[0].native_payload[length_byte];
     typed.feature_input_lanes[0].native_payload[length_byte] = stated + 1;

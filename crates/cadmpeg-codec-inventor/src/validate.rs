@@ -1188,8 +1188,6 @@ fn validate_presentation(
             .or_default()
             .push(record.ordinal);
     }
-    // The segments whose records hold presentation references, with their
-    // segment major versions.
     let referencing_segments = data
         .pm_app_default_styles
         .iter()
@@ -1213,7 +1211,6 @@ fn validate_presentation(
             stored_ordinals.get(token).into_iter().flatten().copied(),
         );
     }
-    // The record ordinal that a one-based presentation reference selects.
     let target = |token: &str, index: u32| reference_targets.resolve(token, index);
     let rendering_keys = data
         .pm_app_rendering_styles
@@ -2312,14 +2309,8 @@ fn validate_assembly(
     Ok(())
 }
 
-/// The header value of a segment metadata record whose low byte is the major
-/// version of the segment's registry entry. Header values 4 through 7 hold the
-/// registry entry's version tuple: `revision`, `minor`, `major`, and state.
 const META_HEADER_REGISTRY_MAJOR: usize = 5;
 
-/// The segment major version of each segment whose metadata record joins
-/// exactly one registry record, by segment token. These are the segments that
-/// the decoder joins to a registry entry.
 fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
     let mut entries = HashMap::<&str, usize>::new();
     for entry in &data.registry {
@@ -2335,10 +2326,6 @@ fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
         .collect()
 }
 
-/// The assembly design scope against the one the typed grounding records
-/// project: the same occurrences, grounding, and unproduced bodies. A history
-/// or a user parameter states the scope without grounding, and the history
-/// adds the roots and current states.
 pub(crate) fn assembly_scope_findings(
     ir: &CadIr,
     grounded: &std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
@@ -2538,10 +2525,6 @@ pub(crate) fn sketch_constraint_references(
     references
 }
 
-/// Whether a fillet edge set's fifth reference is null or selects a Boolean
-/// record. `type_at` gives the type identifier of the record at an ordinal. A
-/// reference that selects no record is reported by the reference check, so it
-/// is admitted here.
 pub(crate) fn fillet_option_is_admitted<'a>(
     kind: &PmDcFeaturePropertyKind,
     type_at: impl Fn(u32) -> Option<&'a str>,
@@ -2576,7 +2559,6 @@ fn fillet_continuity_type_error<'a>(
 
 #[cfg(test)]
 impl NativeData {
-    /// Native data with every arena empty.
     pub(crate) fn empty() -> Self {
         Self {
             storage_bands: Vec::new(),

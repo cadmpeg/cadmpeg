@@ -410,7 +410,6 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
     }
 }
 
-/// Twice the signed area of a boundary made of line uses and one full circle.
 fn signed_area(sketches: &[super::super::sketch::SolvedSketch], uses: &[RingUse]) -> f64 {
     let find = |id: &SketchEntityId| {
         sketches
@@ -514,8 +513,6 @@ fn ellipse(name: &str, major: f64, minor: f64, angle: f64) -> Edge {
 
 #[test]
 fn line_contact_a_roundoff_past_an_endpoint_is_not_separate() {
-    // The two lines share the endpoint (2.61, 1.5). Solving the line parameters in
-    // floating point gives u = 1 + 2.2e-16 for the second line.
     let first = edge("first", line([-3.7, -2.45], [2.61, 1.5]));
     let second = edge("second", line([-4.1, 3.93], [2.61, 1.5]));
     assert!(!separated(&first, &second).unwrap());
@@ -616,8 +613,6 @@ fn coincident_conic_carriers_refuse_instead_of_choosing_roots() {
 
 #[test]
 fn contacts_on_the_chart_seam_are_found_once_whatever_the_roundoff() {
-    // The unit circles about the origin and (-1, 1) meet at (-1, 0), the point
-    // theta = pi of the first, and at (0, 1).
     for step in -6..=6 {
         let x = -1.0 + f64::from(step) * f64::EPSILON;
         let first = circle("first", [0.0, 0.0], 1.0);
@@ -639,7 +634,6 @@ fn tangent_circles_are_judged_against_their_own_scale() {
     second = circle("second", [2.0 * tiny, 0.0], tiny);
     let point = tangent_contact(&first, &second).unwrap().unwrap();
     assert!(distance(point, [tiny, 0.0]) <= 1e-12 * tiny);
-    // Radii that differ by one unit of roundoff are equal radii.
     let wider = circle("wider", [2.0 + 1e-15, 0.0], 1.0 + f64::EPSILON);
     let unit = circle("unit", [0.0, 0.0], 1.0);
     let point = tangent_contact(&unit, &wider).unwrap().unwrap();
@@ -648,12 +642,10 @@ fn tangent_circles_are_judged_against_their_own_scale() {
 
 #[test]
 fn a_shifted_biquadratic_keeps_its_four_roots() {
-    // (y^2 - 1)(y^2 - 4) with y = x + 0.3: the cancelled linear term of the
-    // depressed quartic is roundoff, not data.
     let shift = 0.3;
     let stored = [4.0, 0.0, -5.0, 0.0, 1.0];
     let mut coefficients = vec![0.0; 5];
-    let mut power = vec![1.0]; // (x + shift)^k, ascending
+    let mut power = vec![1.0];
     for c in stored {
         for (slot, p) in coefficients.iter_mut().zip(&power) {
             *slot += c * p;
@@ -673,8 +665,6 @@ fn a_shifted_biquadratic_keeps_its_four_roots() {
     assert_eq!(roots.len(), 4);
 }
 
-/// Residual bound of a normalized conic equation `|n|^2 - 1` at an
-/// intersection point; the carriers are exact closed forms.
 const EPS_CONIC_RESIDUAL: f64 = 1e-12;
 
 #[test]
@@ -898,8 +888,6 @@ fn join(param: f64, curves: &[&str]) -> Join {
     }
 }
 
-/// Three listed edges leave a gap from (4,2) to (0,2); the vertices at the gap name `end` and
-/// `start`.
 fn gap_case(sketch: &[(&str, Value)], end: &[&str], start: &[&str]) -> (Mapping<bool>, Vec<Edge>) {
     let mut edges = vec![
         walked("A", [0.0, 0.0], [4.0, 0.0]),

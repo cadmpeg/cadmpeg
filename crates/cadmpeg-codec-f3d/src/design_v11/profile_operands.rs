@@ -10,9 +10,6 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignScopePayload;
 use crate::records::feature::swept_selection::DesignSelectedProfile;
 
-/// Charges each operand of the feature that names a Sketch text without a
-/// neutral entity, and each operand whose unread selection record leaves the
-/// whole Sketch as the profile.
 pub(super) fn charge(source: &mut Source<'_>) {
     let (scope, read) = (source.scope, source.read);
     let Some(stream) = native_stream(&scope.id) else {
@@ -22,7 +19,6 @@ pub(super) fn charge(source: &mut Source<'_>) {
     if shown.is_some_and(|profile| !matches!(profile, DesignSelectedProfile::Sketch(_))) {
         return;
     }
-    // The profile of a swept scope without a shown one has its own charge.
     let swept = shown.is_none()
         && matches!(
             scope.payload(),

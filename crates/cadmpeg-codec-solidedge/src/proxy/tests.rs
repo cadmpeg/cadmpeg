@@ -3,7 +3,6 @@
 
 use super::{edge_line, vertex_point, EdgeLine};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_MM: f64 = 1e-9;
 
 /// A proxy of `len` bytes whose geometry record is a straight edge with the
@@ -85,7 +84,6 @@ fn a_zero_length_is_not_an_edge() {
     assert_eq!(edge_line(&bytes), None::<EdgeLine>);
 }
 
-/// A proxy of `len` bytes whose geometry record starts at `len` - 439.
 fn tailed_proxy(len: usize, start: [f64; 3], direction: [f64; 3], length: f64) -> Vec<u8> {
     let tail = [0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02];
     let mut bytes = vec![0_u8; len];
@@ -277,8 +275,6 @@ fn a_repeated_edge_record_is_one_pick() {
     assert_eq!(picks.len(), 1);
 }
 
-/// A spline face of 3 by 2 poles, of degree 2 in u and 1 in v, with its
-/// geometry class identifier. Pole (u, v) is at (10u, 20v, 0) mm.
 fn spline_face(flag: u32, weights: &[f64]) -> Vec<u8> {
     let mut bytes = vec![0xa0, 0x09, 0x1d, 0x96, 0x16, 0x3a];
     bytes.extend(super::GEOMETRY_TAIL);
@@ -398,7 +394,6 @@ fn a_whole_body_proxy_states_its_body_identifier() {
     assert_eq!(super::picked_body(&body[..24]), None);
 }
 
-/// The poles of a cubic edge from (10, 0, 0) mm to (40, 0, 0) mm.
 const CUBIC: [[f64; 3]; 4] = [
     [0.010, 0.0, 0.0],
     [0.020, 0.005, 0.0],
@@ -430,7 +425,6 @@ fn a_spline_edge_states_its_curve_and_its_ends_in_millimetres() {
 
 #[test]
 fn a_spline_edge_can_start_at_a_nonzero_knot() {
-    // The edge is a part of a longer curve; its knots keep their values.
     let knots = [0.25, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75];
     let bytes = crate::test_support::spline_edge_record(0, &CUBIC, &knots);
     assert!(super::edge_witness(&bytes, 16).unwrap().endpoints.is_some());
@@ -451,7 +445,6 @@ fn a_spline_edge_without_known_ends_states_its_curve_only() {
 #[test]
 fn an_invalid_spline_edge_stays_unread() {
     let whole = crate::test_support::spline_edge_record(0, &CUBIC, &CUBIC_KNOTS);
-    // The geometry class, the pole count, the flag and the knot count.
     for (at, value) in [
         (0, 0),
         (17, 0),

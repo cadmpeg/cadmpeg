@@ -17,10 +17,6 @@ use super::{property_record_provenance, push_gui_appearance_loss, Graph};
 use crate::loss::FreecadLossCode;
 use crate::native::{parse_bool, GuiPropertyRecord, ObjectRecord};
 
-/// Binds the `ShapeMaterial` of each `App::Link` whose `OverrideMaterial` is
-/// true to the occurrences of the link, over what the linked object states.
-/// An override of another object, such as an element of a link array or a link
-/// group, is a loss.
 pub(crate) fn project(
     ir: &mut CadIr,
     gui: &mut Graph,
@@ -148,8 +144,6 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Reports an override of single elements of a link: a true entry of
-/// `OverrideMaterialList`, or a stored `OverrideColorList`.
 fn charge_element_overrides(
     losses: &mut Vec<LossNote>,
     provider_name: &str,

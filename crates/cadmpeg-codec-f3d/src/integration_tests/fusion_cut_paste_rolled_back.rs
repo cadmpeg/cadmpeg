@@ -5,7 +5,6 @@
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::OccurrenceId;
 
-/// The one occurrence whose carrier stores the occurrence GUID `guid`.
 fn occurrence<'a>(ir: &'a CadIr, guid: &str) -> &'a OccurrenceId {
     let mut named = ir
         .model
@@ -18,7 +17,6 @@ fn occurrence<'a>(ir: &'a CadIr, guid: &str) -> &'a OccurrenceId {
     id
 }
 
-/// Checks that the root holds each occurrence at the x offset in millimetres
 /// that Fusion shows, that it exists at the marker, that `rolled_back` other
 /// occurrences do not, and that the box of `A` is the one current body.
 fn check(bytes: &'static [u8], expected: &[(&str, f64)], rolled_back: usize) {
@@ -53,7 +51,6 @@ fn a_rolled_back_cut_and_paste_leaves_its_occurrence_in_the_root() {
     );
 }
 
-/// The item that creates `X:1` is also after the marker.
 #[test]
 fn an_occurrence_stays_in_the_root_where_its_target_component_is_rolled_back() {
     check(

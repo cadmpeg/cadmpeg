@@ -105,8 +105,6 @@ fn visit_support_fields(
     }
 }
 
-// Ownership needs a readable declaration, not proof that the whole owner fits.
-// Every caller caps iteration against the physically present primary span.
 fn declared_count(record: &ParameterRecord, index: usize) -> Option<usize> {
     record
         .integer(index)

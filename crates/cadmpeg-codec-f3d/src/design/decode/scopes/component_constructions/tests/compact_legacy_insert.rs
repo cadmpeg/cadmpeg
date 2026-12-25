@@ -9,8 +9,6 @@ use crate::test_support::component_insert_frames::exact;
 
 use super::{compact_carrier, indexed_header, NULL_GUID, ROLE, TRANSFORM};
 
-/// The carrier, its 57-byte relation, and one scope frame of `frame_length`
-/// bytes with the 404-byte (393) or 400-byte (399) prefix.
 fn fixture(
     frame_length: usize,
     carrier: &[u8],
@@ -125,20 +123,15 @@ fn compact_legacy_insert_frames_refuse_other_carriers_and_prefixes() {
         [0.0, 0.0, 0.0, 1.0],
     ];
     for frame_length in [393, 399] {
-        // The carrier matrix is not the scope transform.
         let (bytes, scope, _) = fixture(frame_length, &compact_carrier(1, moved), TRANSFORM);
         assert!(exact(&bytes, &scope).is_none());
-        // A zero ordinal does not close the compact envelope.
         let (bytes, scope, _) = fixture(frame_length, &compact_carrier(0, TRANSFORM), TRANSFORM);
         assert!(exact(&bytes, &scope).is_none());
-        // The relation names another scope.
         let (mut bytes, scope, _) =
             fixture(frame_length, &compact_carrier(1, TRANSFORM), TRANSFORM);
         bytes[527 + 47] = 31;
         assert!(exact(&bytes, &scope).is_none());
     }
-    // The 393-byte frame has the shifted prefix and the 399-byte frame the
-    // fourteen-zero prefix; the other prefix does not close either frame.
     let carrier = compact_carrier(1, TRANSFORM);
     let (mut bytes, scope, scope_at) = fixture(393, &carrier, TRANSFORM);
     bytes[scope_at + 20] = 0;
