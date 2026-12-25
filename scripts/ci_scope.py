@@ -46,6 +46,18 @@ STATIC_ONLY = {
 # Single-codec CLI builds in the feature-gate job, by output name.
 SINGLE_CODEC_GATES = {'sldprt_cli': 'cadmpeg-codec-sldprt', 'step_cli': 'cadmpeg-codec-step'}
 
+# Native-extension allowlists for newly added fixtures under `corpus/`.
+# Multi-format control dirs (`alibre`, `sldprt`, `ironcad`) accept only their
+# own native extensions; control twins, scripts, `iges-envelope-a.toml`, and
+# `nist-pmi/` fail closed.
+CORPUS_CODEC_DIRS = (
+    ('corpus/f3d/', 'cadmpeg-codec-f3d', frozenset({'.f3d', '.f3z'})),
+    ('corpus/freecad_fcstd/fixtures/', 'cadmpeg-codec-freecad', frozenset({'.fcstd'})),
+    ('corpus/alibre/', 'cadmpeg-codec-alibre', frozenset({'.ad_prt', '.ad_asm', '.ad_smp'})),
+    ('corpus/sldprt/', 'cadmpeg-codec-sldprt', frozenset({'.sldprt'})),
+    ('corpus/ironcad/', 'cadmpeg-codec-ironcad', frozenset({'.ics'})),
+)
+
 # Read by the layout-table test.
 LAYOUT_TABLE_INPUTS = ('docs/formats/', 'docs/layouts/')
 LAYOUT_TEST_INPUTS = ('crates/cadmpeg-layout-tables/',)
@@ -167,9 +179,139 @@ def layout_references(root: Path) -> set[str]:
     return references
 
 
+def corpus_fixture_owner(path: str) -> str | None:
+    """Return the owning codec crate for a native fixture path under `corpus/`, or None."""
+    name = PurePosixPath(path).name
+    if name.startswith('author_') and name.endswith('.py'):
+        return None
+    suffix = PurePosixPath(path).suffix.lower()
+    for prefix, crate, extensions in CORPUS_CODEC_DIRS:
+        if path.startswith(prefix) and suffix in extensions:
+            return crate
+    return None
+
+
+def manifest_format_crates(root: Path, names: set[str]) -> dict[str, frozenset[str]]:
+    """Map `cadmpeg-registry` feature names to the codec crates they enable."""
+    manifest = root / 'crates/cadmpeg-registry/Cargo.toml'
+    if not manifest.is_file():
+        return {}
+    features = tomllib.loads(manifest.read_text()).get('features', {})
+    cache: dict[str, frozenset[str] | None] = {}
+
+    def resolve(feature: str, visiting: set[str]) -> frozenset[str] | None:
+        if feature in cache:
+            return cache[feature]
+        if feature in visiting or feature == 'default' or feature not in features:
+            return None
+        visiting.add(feature)
+        crates: set[str] = set()
+        for entry in features[feature]:
+            if entry.startswith('dep:'):
+                crate = entry.removeprefix('dep:')
+                if crate not in names or not crate.startswith('cadmpeg-codec-'):
+                    visiting.remove(feature)
+                    cache[feature] = None
+                    return None
+                crates.add(crate)
+            else:
+                nested = resolve(entry, visiting)
+                if nested is None:
+                    visiting.remove(feature)
+                    cache[feature] = None
+                    return None
+                crates |= nested
+        visiting.remove(feature)
+        resolved = frozenset(crates) if crates else None
+        cache[feature] = resolved
+        return resolved
+
+    resolved_map: dict[str, frozenset[str]] = {}
+    for feature in features:
+        if feature == 'default':
+            continue
+        crates = resolve(feature, set())
+        if crates is not None:
+            resolved_map[feature] = crates
+    return resolved_map
+
+
+def _index_manifest_rows(text: str) -> dict[str, dict] | None:
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return None
+    if set(data) - {'file'}:
+        return None
+    rows = data.get('file')
+    if not isinstance(rows, list):
+        return None
+    indexed: dict[str, dict] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        filename = row.get('filename')
+        fmt = row.get('format')
+        if not isinstance(filename, str) or not filename or not isinstance(fmt, str) or not fmt:
+            return None
+        if filename in indexed:
+            return None
+        indexed[filename] = row
+    return indexed
+
+
+def diff_corpus_manifest(old_text: str | None, new_text: str,
+                         format_crates: dict[str, frozenset[str]]) -> set[str] | None:
+    """Return codec crates for rows added to `corpus/manifest.toml`, or None to fail closed."""
+    if old_text is None:
+        return None
+    old_rows = _index_manifest_rows(old_text)
+    new_rows = _index_manifest_rows(new_text)
+    if old_rows is None or new_rows is None:
+        return None
+    for filename, old_row in old_rows.items():
+        if filename not in new_rows or new_rows[filename] != old_row:
+            return None
+    added = [row for filename, row in new_rows.items() if filename not in old_rows]
+    if not added:
+        return None
+    owners: set[str] = set()
+    for row in added:
+        crates = format_crates.get(row['format'])
+        if not crates:
+            return None
+        owners |= crates
+    return owners
+
+
+def parse_name_status(output: str) -> dict[str, str]:
+    """Parse `git diff --name-status -z` output into `{path: status}`."""
+    fields = output.split('\0')
+    if fields and fields[-1] == '':
+        fields.pop()
+    statuses: dict[str, str] = {}
+    index = 0
+    while index < len(fields):
+        status = fields[index]
+        index += 1
+        if status.startswith(('R', 'C')):
+            if index + 1 >= len(fields):
+                break
+            statuses[fields[index]] = status
+            statuses[fields[index + 1]] = status
+            index += 2
+        else:
+            if index >= len(fields):
+                break
+            statuses[fields[index]] = status
+            index += 1
+    return statuses
+
+
 def select(root: Path, paths: list[str], *, full: bool = False,
-           base_lock: str | None = None, cache_writer: bool = False,
-           tested: bool = False) -> dict:
+           base_lock: str | None = None, base_manifest: str | None = None,
+           statuses: dict[str, str] | None = None,
+           cache_writer: bool = False, tested: bool = False) -> dict:
     manifest = tomllib.loads((root / 'Cargo.toml').read_text())
     excluded = {directory for pattern in manifest['workspace'].get('exclude', [])
                 for directory in root.glob(pattern)}
@@ -217,12 +359,40 @@ def select(root: Path, paths: list[str], *, full: bool = False,
         r'\("\w+",\s*"(crates/[^"]+/src/layout\.rs)"\)',
         generator.read_text() if generator.exists() else ''))
     layout_files = layout_references(root)
+    format_crates = manifest_format_crates(root, names)
+    corpus_owners: set[str] = set()
     affected = set()
     tested_only = set()
     layout = False
     fuzz = False
     audit = full
     for path in paths:
+        if path in STATIC_ONLY or (path.startswith('corpus/') and PurePosixPath(path).name == 'README.md'):
+            continue
+        if path == 'corpus/manifest.toml':
+            manifest_path = root / path
+            try:
+                manifest_text = manifest_path.read_text() if manifest_path.is_file() else None
+            except (OSError, UnicodeDecodeError):
+                manifest_text = None
+            added_codecs = (
+                diff_corpus_manifest(base_manifest, manifest_text, format_crates)
+                if manifest_text is not None else None
+            )
+            if added_codecs is None:
+                full = True
+            else:
+                corpus_owners |= added_codecs
+                affected |= added_codecs
+            continue
+        if path.startswith('corpus/'):
+            owner = corpus_fixture_owner(path)
+            if owner is not None and owner in names and statuses is not None and statuses.get(path) == 'A':
+                corpus_owners.add(owner)
+                affected.add(owner)
+            else:
+                full = True
+            continue
         if (path in layout_files or path.startswith(LAYOUT_TABLE_INPUTS + LAYOUT_TEST_INPUTS)
                 or (path.endswith('.rs') and path.startswith(layout_sources))):
             layout = True
@@ -250,8 +420,6 @@ def select(root: Path, paths: list[str], *, full: bool = False,
             continue
         elif path.startswith(LAYOUT_TABLE_INPUTS):
             layout = True
-        elif path == 'corpus/manifest.toml':
-            tested_only.add('cadmpeg')
         elif path in {'scripts/inventor-evidence.py', 'scripts/test_inventor_evidence.py'}:
             affected.add('cadmpeg-codec-inventor')
         elif path == 'scripts/verify-iges-bounded.py':
@@ -259,8 +427,6 @@ def select(root: Path, paths: list[str], *, full: bool = False,
         elif ((path.startswith('scripts/') and Path(path).name in PYTHON_ONLY)
               or PREFLIGHT_TOOL.fullmatch(path)):
             # These programs have their own tests and the complete static gate.
-            continue
-        elif path in STATIC_ONLY:
             continue
         elif path.startswith('docs/') and path.count('/') == 1 and path.endswith('.md'):
             continue
@@ -273,6 +439,16 @@ def select(root: Path, paths: list[str], *, full: bool = False,
         else:
             # Manifests, configuration, workflows, documentation, fixtures and
             # unclassified generators can affect multiple crates or test inputs.
+            full = True
+    if corpus_owners and not full:
+        corpus_closure = set(corpus_owners)
+        pending = list(corpus_closure)
+        while pending:
+            for dependent in reverse.get(pending.pop(), ()):
+                if dependent not in corpus_closure:
+                    corpus_closure.add(dependent)
+                    pending.append(dependent)
+        if len({name for name in corpus_closure if name.startswith('cadmpeg-codec-')}) != 1:
             full = True
     if full:
         affected = names.copy()
@@ -327,9 +503,13 @@ def select(root: Path, paths: list[str], *, full: bool = False,
     }
 
 
-def base_lock_text(base: str) -> str | None:
-    result = subprocess.run(['git', 'show', f'{base}:Cargo.lock'], capture_output=True)
+def base_file_text(base: str, path: str) -> str | None:
+    result = subprocess.run(['git', 'show', f'{base}:{path}'], capture_output=True)
     return result.stdout.decode() if result.returncode == 0 else None
+
+
+def base_lock_text(base: str) -> str | None:
+    return base_file_text(base, 'Cargo.lock')
 
 
 def main() -> int:
@@ -341,14 +521,20 @@ def main() -> int:
     parser.add_argument('--github-output', type=Path)
     args = parser.parse_args()
     paths = []
+    statuses: dict[str, str] | None = None
     base_lock = None
+    base_manifest = None
     if args.base:
-        result = subprocess.run(['git', 'diff', '--no-renames', '--name-only', '-z', args.base, 'HEAD'],
+        result = subprocess.run(['git', 'diff', '--no-renames', '--name-status', '-z', args.base, 'HEAD'],
                                 check=True, capture_output=True)
-        paths = [path.decode() for path in result.stdout.split(b'\0') if path]
+        statuses = parse_name_status(result.stdout.decode())
+        paths = list(statuses)
         base_lock = base_lock_text(args.base)
+        if 'corpus/manifest.toml' in statuses:
+            base_manifest = base_file_text(args.base, 'corpus/manifest.toml')
     scope = select(Path(__file__).resolve().parent.parent, paths, full=args.full,
-                   base_lock=base_lock, cache_writer=args.cache_writer, tested=args.tested)
+                   base_lock=base_lock, base_manifest=base_manifest, statuses=statuses,
+                   cache_writer=args.cache_writer, tested=args.tested)
     print(json.dumps(scope, sort_keys=True))
     if args.github_output:
         with args.github_output.open('a') as output:
