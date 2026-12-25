@@ -1074,10 +1074,9 @@ fn a_body_with_an_ordinary_lump_beside_a_sketch_region_is_a_model_body() {
         for region in &mut brep.asm.regions {
             region.body = body.clone();
         }
-        assert_eq!(
-            with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 0)).unwrap(),
-            0
-        );
+        assert!(with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 0))
+            .unwrap()
+            .is_empty());
         assert_eq!(brep.asm.bodies.len(), 1);
     }
 }
