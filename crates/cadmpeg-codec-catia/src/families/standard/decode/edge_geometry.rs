@@ -42,7 +42,7 @@ const CIRCLE_TOLERANCE: f64 = 2e-3;
 const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
 const EPS_PARALLEL_AXES_SINE: f64 = 1.0e-5;
 
-const EDGE_TOLERANCE_LIMIT_MM: f64 = 0.1;
+pub(super) const EDGE_TOLERANCE_LIMIT_MM: f64 = 0.1;
 
 pub(super) fn state_edge_curve_misses<Storage: cadmpeg_ir::annotations::AnnotationStorage>(
     ctx: &DecodeContext<'_>,
@@ -453,347 +453,204 @@ pub(super) fn point_on_surface(
         .is_some_and(|distance| distance.abs() <= STANDARD_SURFACE_POINT_TOLERANCE))
 }
 
-pub(super) fn standard_spline_line(
+/// The curve in which two supports meet, with the range of a line.
+type SupportSection = (CurveGeometry, Option<[f64; 2]>);
+
+/// The line or conic in which the two supports of a spline edge meet, and the
+/// range of a line. `None` where an end of the edge is off a support or two
+/// branches pass both ends.
+pub(super) fn standard_support_section(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &CadIr,
     bindings: &[(SurfaceId, bool, usize)],
     surface_indices: &HashMap<SurfaceId, usize>,
     support: &crate::families::standard::records::StandardCurveSupport,
     points: [usize; 2],
-) -> Result<Option<(CurveGeometry, [f64; 2])>, cadmpeg_core::decode::ResourceLimit> {
-    const TOLERANCE: f64 = 2e-3;
-
-    let surfaces = support
+) -> Result<Option<SupportSection>, cadmpeg_core::decode::ResourceLimit> {
+    let [Some(left), Some(right)] = support
         .faces
-        .map(|face| face_surface(ir, bindings, surface_indices, face));
-    let [Some(left), Some(right)] = surfaces else {
-        return Ok(None);
-    };
-    let Some(start_point) = ir.geometry.points.get(points[0]) else {
-        return Ok(None);
-    };
-    let start = start_point.position().get();
-    let Some(end) = ir
-        .geometry
-        .points
-        .get(points[1])
-        .map(|point| point.position().get())
+        .map(|face| face_surface(ir, bindings, surface_indices, face))
     else {
         return Ok(None);
     };
-    let Some(direction) = FiniteVector3::new(end.vector_from(start)) else {
+    let [Some(start), Some(end)] = points.map(|point| ir.geometry.points.get(point)) else {
         return Ok(None);
     };
-    let length = direction.x.hypot(direction.y).hypot(direction.z);
-    if !length.is_finite() || length == 0.0 {
-        return Ok(None);
-    }
-    let Some(direction) = direction.unit_nonzero() else {
+    let [start, end] = [start, end].map(cadmpeg_ir::topology::Point::position);
+    let (Some(first), Some(second)) = (left.geometry.solved(), right.geometry.solved()) else {
         return Ok(None);
     };
-    let follows_carrier_line = match (&left.geometry, &right.geometry) {
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface_2)),
-        ) => {
-            let left_normal = *plane_surface.frame().axis();
-            let right_normal = *plane_surface_2.frame().axis();
-            left_normal
-                .finite_cross(right_normal)
-                .unit_nonzero()
-                .is_some_and(|intersection| direction.cross(intersection).norm() <= TOLERANCE)
-        }
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)),
-        ) if { support.faces[0] == support.faces[1] } => {
-            let axis = cylinder_surface.frame().axis().as_raw();
-            direction.cross(*axis).norm() <= TOLERANCE
-        }
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)),
-        ) if { support.faces[0] == support.faces[1] } => {
-            let origin = cone_surface.origin().get();
-            let axis = cone_surface.frame().axis().as_raw();
-            let radius = cone_surface.radius().get();
-            let half_angle = cone_surface.half_angle().get();
-            let tangent = half_angle.tan();
-            if !tangent.is_finite() || tangent == 0.0 {
-                false
-            } else {
-                let apex = origin.translated(*axis, -radius / tangent);
-                apex.vector_from(start).cross(direction).norm() <= TOLERANCE
-            }
-        }
-        _ => false,
-    };
-    if !follows_carrier_line {
-        return Ok(None);
-    }
-    if !point_on_surface(ctx, start, &left.geometry)?
-        || !point_on_surface(ctx, start, &right.geometry)?
-        || !point_on_surface(ctx, end, &left.geometry)?
-        || !point_on_surface(ctx, end, &right.geometry)?
-    {
-        return Ok(None);
-    }
-    Ok(Some((
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::new(
-                start_point.position(),
-                match cadmpeg_ir::units::UnitVector3::new(direction) {
-                    Some(value) => value,
-                    None => return Ok(None),
-                },
-            ),
-        )),
-        [0.0, length],
-    )))
-}
-
-pub(super) fn standard_spline_circle(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &CadIr,
-    bindings: &[(SurfaceId, bool, usize)],
-    surface_indices: &HashMap<SurfaceId, usize>,
-    support: &crate::families::standard::records::StandardCurveSupport,
-    points: [usize; 2],
-) -> Result<Option<CurveGeometry>, cadmpeg_core::decode::ResourceLimit> {
-    let surfaces = support
-        .faces
-        .map(|face| face_surface(ir, bindings, surface_indices, face));
-    let [Some(left), Some(right)] = surfaces else {
+    let one_face = support.faces[0] == support.faces[1];
+    let Some(section) = support_section([first, second], one_face, [start, end]) else {
         return Ok(None);
     };
-    let ((
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
-    )
-    | (
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)),
-    )) = (&left.geometry, &right.geometry)
-    else {
-        return Ok(None);
-    };
-    let normal = *plane.frame().axis();
-    let Some((section_center, section_radius)) = plane_sphere(
-        (plane.origin().get(), normal),
-        sphere.center().get(),
-        sphere.radius().get(),
-    )
-    .filter(|(_, radius)| *radius > SPHERE_SECTION_ENDPOINT_TOLERANCE) else {
-        return Ok(None);
-    };
-    let Some(start) = ir
-        .geometry
-        .points
-        .get(points[0])
-        .map(|point| point.position().get())
-    else {
-        return Ok(None);
-    };
-    let Some(end) = ir
-        .geometry
-        .points
-        .get(points[1])
-        .map(|point| point.position().get())
-    else {
-        return Ok(None);
-    };
-    if !point_on_surface(ctx, start, &left.geometry)?
-        || !point_on_surface(ctx, start, &right.geometry)?
-        || !point_on_surface(ctx, end, &left.geometry)?
-        || !point_on_surface(ctx, end, &right.geometry)?
-        || (start.distance(section_center) - section_radius).abs()
-            > SPHERE_SECTION_ENDPOINT_TOLERANCE
-        || (end.distance(section_center) - section_radius).abs() > SPHERE_SECTION_ENDPOINT_TOLERANCE
-    {
-        return Ok(None);
-    }
-    let Ok(circle) = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-        section_center,
-        *normal.as_raw(),
-        *normal.derived_reference().as_raw(),
-        section_radius,
-    ) else {
-        return Ok(None);
-    };
-    Ok(Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        circle,
-    ))))
-}
-
-pub(super) fn standard_spline_cylinder_plane(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &CadIr,
-    bindings: &[(SurfaceId, bool, usize)],
-    surface_indices: &HashMap<SurfaceId, usize>,
-    support: &crate::families::standard::records::StandardCurveSupport,
-    points: [usize; 2],
-) -> Result<Option<CurveGeometry>, cadmpeg_core::decode::ResourceLimit> {
-    let surfaces = support
-        .faces
-        .map(|face| face_surface(ir, bindings, surface_indices, face));
-    let [Some(left), Some(right)] = surfaces else {
-        return Ok(None);
-    };
-    let ((
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
-    )
-    | (
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
-    )) = (&left.geometry, &right.geometry)
-    else {
-        return Ok(None);
-    };
-    let normal = *plane.frame().axis();
-    let cylinder_axis = *cylinder.frame().axis();
-    let limits = CylinderSectionLimits {
-        parallel: CYLINDER_PLANE_CONIC_TOLERANCE,
-        perpendicular: CYLINDER_PLANE_CONIC_TOLERANCE,
-        contact: 0.0,
-    };
-    let radius = cylinder.radius().get();
-    let Some(section) = plane_cylinder(
-        (plane.origin().get(), normal),
-        (cylinder.origin().get(), cylinder_axis),
-        radius,
-        limits,
-    ) else {
-        return Ok(None);
-    };
-    let Some(start) = ir
-        .geometry
-        .points
-        .get(points[0])
-        .map(|point| point.position().get())
-    else {
-        return Ok(None);
-    };
-    let Some(end) = ir
-        .geometry
-        .points
-        .get(points[1])
-        .map(|point| point.position().get())
-    else {
-        return Ok(None);
-    };
-    if !point_on_surface(ctx, start, &left.geometry)?
-        || !point_on_surface(ctx, start, &right.geometry)?
-        || !point_on_surface(ctx, end, &left.geometry)?
-        || !point_on_surface(ctx, end, &right.geometry)?
-    {
-        return Ok(None);
-    }
-    let normal_vector = *normal.as_raw();
-    let curve = match section {
-        CylinderSection::Rulings { .. } => return Ok(None),
-        CylinderSection::Circle { center } => CircleCurve::try_new(
-            center,
-            normal_vector,
-            *normal.derived_reference().as_raw(),
-            radius,
-        )
-        .map(SolvedCurveGeometry::Circle),
-        CylinderSection::Ellipse {
-            center,
-            major_direction,
-            major_radius,
-        } => {
-            let major = *major_direction.as_raw();
-            let minor = normal_vector.cross(major);
-            let on_ellipse = |point: Point3| {
-                let offset = point.vector_from(center);
-                let along = offset.dot(major) / major_radius;
-                let across = offset.dot(minor) / radius;
-                let equation = along * along + across * across;
-                (equation - 1.0).abs() <= CYLINDER_PLANE_CONIC_TOLERANCE
-            };
-            if !on_ellipse(start) || !on_ellipse(end) {
+    let [start, end] = [start, end].map(FinitePoint3::get);
+    let chord = end.vector_from(start);
+    let is_line = matches!(section, SolvedCurveGeometry::Line(_));
+    // A long chord from one ruling of a cylinder to another has almost the
+    // direction of the axis, and is farthest from the surface in the middle.
+    // The distance to a ruling does not decide: where a plane touches the
+    // cylinder, rounding of the radius moves the rulings far apart.
+    let middle = is_line.then(|| start.translated(chord, 0.5));
+    for point in [start, end].into_iter().chain(middle) {
+        for surface in [left, right] {
+            if !point_on_surface(ctx, point, &surface.geometry)? {
                 return Ok(None);
             }
-            let lean = cylinder_axis.perpendicular_part(normal_vector);
-            let reference = if major.dot(lean) < 0.0 {
-                major.scale(-1.0)
-            } else {
-                major
-            };
-            EllipseCurve::try_new(center, normal_vector, reference, major_radius, radius)
-                .map(SolvedCurveGeometry::Ellipse)
         }
-    };
-    Ok(curve.ok().map(CurveGeometry::Solved))
+    }
+    let range = is_line.then(|| [0.0, chord.norm()]);
+    Ok(Some((CurveGeometry::Solved(section), range)))
 }
 
-pub(super) fn standard_spline_intersecting_cylinders(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &CadIr,
-    bindings: &[(SurfaceId, bool, usize)],
-    surface_indices: &HashMap<SurfaceId, usize>,
-    support: &crate::families::standard::records::StandardCurveSupport,
-    points: [usize; 2],
-) -> Result<Option<CurveGeometry>, cadmpeg_core::decode::ResourceLimit> {
-    let surfaces = support
-        .faces
-        .map(|face| face_surface(ir, bindings, surface_indices, face));
-    let [Some(left), Some(right)] = surfaces else {
-        return Ok(None);
+/// The common curve of two surfaces that passes `ends`. A line starts at the
+/// first end. `one_face` states that both surfaces are one surface of a face.
+fn support_section(
+    surfaces: [&SolvedSurfaceGeometry; 2],
+    one_face: bool,
+    ends: [FinitePoint3; 2],
+) -> Option<SolvedCurveGeometry> {
+    use SolvedSurfaceGeometry::{Cone, Cylinder, Plane, Sphere};
+
+    const LINE_TOLERANCE: f64 = 2e-3;
+
+    let [start, end] = ends.map(FinitePoint3::get);
+    let chord = FiniteVector3::new(end.vector_from(start))?.unit_nonzero();
+    let line = |along: Vector3| {
+        let chord = chord.filter(|chord| chord.cross(along).norm() <= LINE_TOLERANCE)?;
+        let direction = UnitVector3::new(chord)?;
+        Some(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::new(ends[0], direction),
+        ))
     };
-    let [Some(SolvedSurfaceGeometry::Cylinder(first)), Some(SolvedSurfaceGeometry::Cylinder(second))] =
-        [left, right].map(|surface| surface.geometry.solved())
-    else {
-        return Ok(None);
-    };
-    let radii = [first, second].map(|cylinder| cylinder.radius().get());
-    if (radii[0] - radii[1]).abs() > CYLINDER_CYLINDER_CONIC_TOLERANCE {
-        return Ok(None);
-    }
-    let [first, second] =
-        [first, second].map(|cylinder| (cylinder.origin().get(), *cylinder.frame().axis()));
-    let Some(crossing) = equal_cylinders(first, second, EPS_PARALLEL_AXES_SINE)
-        .filter(|crossing| crossing.gap <= CYLINDER_CYLINDER_CONIC_TOLERANCE)
-    else {
-        return Ok(None);
-    };
-    let [Some(start), Some(end)] = points.map(|point| {
-        let point = ir.geometry.points.get(point)?;
-        Some(point.position().get())
-    }) else {
-        return Ok(None);
-    };
-    if !point_on_surface(ctx, start, &left.geometry)?
-        || !point_on_surface(ctx, start, &right.geometry)?
-        || !point_on_surface(ctx, end, &left.geometry)?
-        || !point_on_surface(ctx, end, &right.geometry)?
-    {
-        return Ok(None);
-    }
-    let radius = radii[0].midpoint(radii[1]);
-    let mut branches = crossing
-        .ellipses
-        .iter()
-        .filter(|ellipse| {
-            [start, end].into_iter().all(|point| {
-                crossing
-                    .angle(ellipse, point, radius, CYLINDER_CYLINDER_CONIC_TOLERANCE)
-                    .is_some()
-            })
-        })
-        .filter_map(|ellipse| {
-            EllipseCurve::try_from_parts(
-                FinitePoint3::new(crossing.center)?,
-                OrthonormalFrame3::from_units(ellipse.normal, ellipse.major_direction)?,
-                PositiveLength::new(radius * ellipse.stretch)?,
-                PositiveLength::new(radius)?,
+    match surfaces {
+        [Plane(left), Plane(right)] => {
+            let cross = left.frame().axis().finite_cross(*right.frame().axis());
+            if cross.norm() <= EPS_PARALLEL_PLANES_SINE {
+                return None;
+            }
+            line(cross.unit_nonzero()?)
+        }
+        [Cylinder(cylinder), Cylinder(_)] if one_face => line(*cylinder.frame().axis().as_raw()),
+        [Cone(cone), Cone(_)] if one_face => {
+            let tangent = cone.half_angle().get().tan();
+            if !tangent.is_finite() || tangent == 0.0 {
+                return None;
+            }
+            let along = -cone.radius().get() / tangent;
+            let apex = cone
+                .origin()
+                .get()
+                .translated(*cone.frame().axis().as_raw(), along);
+            // The moment of the apex about the chord is a length.
+            (apex.vector_from(start).cross(chord?).norm() <= LINE_TOLERANCE)
+                .then(|| line(chord?))
+                .flatten()
+        }
+        [Sphere(sphere), Plane(plane)] | [Plane(plane), Sphere(sphere)] => {
+            let normal = *plane.frame().axis();
+            let (center, radius) = plane_sphere(
+                (plane.origin().get(), normal),
+                sphere.center().get(),
+                sphere.radius().get(),
             )
-            .ok()
-        });
-    let ellipse = branches.next().filter(|_| branches.next().is_none());
-    Ok(ellipse.map(|ellipse| CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse))))
+            .filter(|(_, radius)| *radius > SPHERE_SECTION_ENDPOINT_TOLERANCE)?;
+            let on_circle = |point: Point3| {
+                (point.distance(center) - radius).abs() <= SPHERE_SECTION_ENDPOINT_TOLERANCE
+            };
+            (on_circle(start) && on_circle(end))
+                .then(|| section_circle(center, normal, radius))
+                .flatten()
+        }
+        [Cylinder(cylinder), Plane(plane)] | [Plane(plane), Cylinder(cylinder)] => {
+            let normal = *plane.frame().axis();
+            let axis = *cylinder.frame().axis();
+            let radius = cylinder.radius().get();
+            let section = plane_cylinder(
+                (plane.origin().get(), normal),
+                (cylinder.origin().get(), axis),
+                radius,
+                CylinderSectionLimits {
+                    parallel: CYLINDER_PLANE_CONIC_TOLERANCE,
+                    perpendicular: CYLINDER_PLANE_CONIC_TOLERANCE,
+                    contact: 0.0,
+                },
+            )?;
+            match section {
+                CylinderSection::Rulings { .. } => line(*axis.as_raw()),
+                CylinderSection::Circle { center } => section_circle(center, normal, radius),
+                CylinderSection::Ellipse {
+                    center,
+                    major_direction,
+                    major_radius,
+                } => {
+                    let normal = *normal.as_raw();
+                    let major = *major_direction.as_raw();
+                    let minor = normal.cross(major);
+                    let on_ellipse = |point: Point3| {
+                        let offset = point.vector_from(center);
+                        let along = offset.dot(major) / major_radius;
+                        let across = offset.dot(minor) / radius;
+                        let equation = along * along + across * across;
+                        (equation - 1.0).abs() <= CYLINDER_PLANE_CONIC_TOLERANCE
+                    };
+                    if !on_ellipse(start) || !on_ellipse(end) {
+                        return None;
+                    }
+                    // The ellipse starts on the side to which the normal of the plane leans.
+                    let lean = axis.perpendicular_part(normal);
+                    let reference = if major.dot(lean) < 0.0 {
+                        major.scale(-1.0)
+                    } else {
+                        major
+                    };
+                    EllipseCurve::try_new(center, normal, reference, major_radius, radius)
+                        .ok()
+                        .map(SolvedCurveGeometry::Ellipse)
+                }
+            }
+        }
+        [Cylinder(first), Cylinder(second)] => {
+            let radii = [first, second].map(|cylinder| cylinder.radius().get());
+            if (radii[0] - radii[1]).abs() > CYLINDER_CYLINDER_CONIC_TOLERANCE {
+                return None;
+            }
+            let [first, second] =
+                [first, second].map(|cylinder| (cylinder.origin().get(), *cylinder.frame().axis()));
+            let crossing = equal_cylinders(first, second, EPS_PARALLEL_AXES_SINE)
+                .filter(|crossing| crossing.gap <= CYLINDER_CYLINDER_CONIC_TOLERANCE)?;
+            let radius = radii[0].midpoint(radii[1]);
+            let mut branches = crossing
+                .ellipses
+                .iter()
+                .filter(|ellipse| {
+                    [start, end].into_iter().all(|point| {
+                        crossing
+                            .angle(ellipse, point, radius, CYLINDER_CYLINDER_CONIC_TOLERANCE)
+                            .is_some()
+                    })
+                })
+                .filter_map(|ellipse| {
+                    EllipseCurve::try_from_parts(
+                        FinitePoint3::new(crossing.center)?,
+                        OrthonormalFrame3::from_units(ellipse.normal, ellipse.major_direction)?,
+                        PositiveLength::new(radius * ellipse.stretch)?,
+                        PositiveLength::new(radius)?,
+                    )
+                    .ok()
+                });
+            let ellipse = branches.next().filter(|_| branches.next().is_none())?;
+            Some(SolvedCurveGeometry::Ellipse(ellipse))
+        }
+        _ => None,
+    }
+}
+
+fn section_circle(center: Point3, normal: UnitVector3, radius: f64) -> Option<SolvedCurveGeometry> {
+    let reference = *normal.derived_reference().as_raw();
+    CircleCurve::try_new(center, *normal.as_raw(), reference, radius)
+        .ok()
+        .map(SolvedCurveGeometry::Circle)
 }
 
 pub(super) fn standard_native_support_witness(
@@ -1252,51 +1109,18 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                     Some(parameter_range),
                 )
             } else {
-                match standard_spline_line(ctx, ir, bindings, surface_indices, support, points)? {
-                    Some((geometry, range)) => (geometry, Some(range)),
-                    None => {
-                        match standard_spline_circle(
-                            ctx,
-                            ir,
-                            bindings,
-                            surface_indices,
-                            support,
-                            points,
-                        )? {
-                            Some(geometry) => (geometry, None),
-                            None => match standard_spline_cylinder_plane(
-                                ctx,
-                                ir,
-                                bindings,
-                                surface_indices,
-                                support,
-                                points,
-                            )? {
-                                Some(geometry) => (geometry, None),
-                                None => match standard_spline_intersecting_cylinders(
-                                    ctx,
-                                    ir,
-                                    bindings,
-                                    surface_indices,
-                                    support,
-                                    points,
-                                )? {
-                                    Some(geometry) => (geometry, None),
-                                    None => (
-                                        CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-                                            record: Some(
-                                                UnknownId::mint(
-                                                    "catia:payload:unknown#brep-stream".to_owned(),
-                                                )
-                                                .map_err(cadmpeg_core::CodecError::malformed)?,
-                                            ),
-                                        }),
-                                        None,
-                                    ),
-                                },
-                            },
-                        }
-                    }
+                match standard_support_section(ctx, ir, bindings, surface_indices, support, points)?
+                {
+                    Some(section) => section,
+                    None => (
+                        CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+                            record: Some(
+                                UnknownId::mint("catia:payload:unknown#brep-stream".to_owned())
+                                    .map_err(cadmpeg_core::CodecError::malformed)?,
+                            ),
+                        }),
+                        None,
+                    ),
                 }
             }
         }
