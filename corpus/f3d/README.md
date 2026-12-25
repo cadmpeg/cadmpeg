@@ -197,6 +197,18 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | --- | --- | --- |
 | `extrude_cut_to_bottom_face.f3d` | Bottom face, `z = 0`, offset `0 mm` | `z = 0..10 mm` |
 
+### Operations on several components
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` holds a `40 × 30 × 10 mm` box at the root origin. Component `B` holds a `20 × 10 × 10 mm` box and is turned by `+90°` about `Z` and placed at `(70, 0, 0) mm`. In `extrude_cut_three_components.f3d`, component `C` holds a `10 × 10 × 10 mm` box and is placed at `(80, 0, 0) mm`, and `Extrude2` cuts the rectangle `x = 30..85`, `y = 2..6 mm` of a root Sketch from `z = 0` to `5 mm` out of the three boxes. In `fillet_two_components.f3d`, `Fillet1` rounds the vertical edges at `(40, 30)` and `(70, 20) mm` with radius `2 mm`. Each operation is one timeline item, and each component has its own feature with its own parameters.
+
+| File | Body | Volume (mm³) | Faces | Parameters of the feature |
+| --- | --- | ---: | ---: | --- |
+| `extrude_cut_three_components.f3d` | `ABox` | `11800` | 10 | `d7`, `d8` |
+| `extrude_cut_three_components.f3d` | `BBox` | `1800` | 10 | `d9`, `d10` |
+| `extrude_cut_three_components.f3d` | `CBox` | `900` | 10 | `d11`, `d12` |
+| `fillet_two_components.f3d` | `ABox` | `11991.415927` | 7 | `d5`, `d6` |
+| `fillet_two_components.f3d` | `BBox` | `1991.415927` | 7 | `d7`, `d8` |
+
 ### Extrude to construction planes
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Sketch `T` on the root `XY` plane contains a radius-`4 mm` circle at the origin, with normal `+Z`. `EXT` extrudes it as a new body to construction planes parallel to `XY`, with offset `0 mm`.
@@ -382,6 +394,10 @@ Built through the Fusion API in Fusion `2706.1.17` for the values of a sheet-met
 
 Built through the Fusion API in Fusion `2706.1.17` for the width and the miter flag of an edge flange (DR-160, DR-564). `edge_flange_two_mitered.f3d` is a `60 × 40 × 2 mm` plate converted to sheet metal, with one `20 mm` edge flange along the full edges at x = 60 mm and y = 40 mm and mitered corners. It yields `1 body` of `8979.97 mm³`.
 
+### Rips and corner closures
+
+Built through the Fusion API in Fusion `2706.1.17` from a `60 × 40 × 2 mm` plate converted to sheet metal. `rip_between_points.f3d` cuts the plate with a `1 mm` gap from the edge at x = 0 mm, `5 mm` from its end at y = 40 mm, to the edge at x = 60 mm at y = 0 mm. It yields `2 bodies` of `2031.11 mm³` and `2630.54 mm³`. `corner_closure_square_relief.f3d` has a `15 mm` edge flange at x = 60 mm and another at y = 40 mm, and a Corner Closure between them with a `6 mm` square corner relief. It yields `1 body` of `7949.34 mm³`.
+
 ### Ribs and webs
 
 Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib` or `Web` scope (DR-1250). Each wall is symmetric and grows to the next material. Every fixture yields `1 body`.
@@ -440,6 +456,18 @@ Built through the Fusion API in Fusion `2706.1.17` for the endpoint clauses of a
 | File | Edges of the `2 mm` set, by midpoint | Volume (mm³) | Faces |
 | --- | --- | ---: | ---: |
 | `fillet_three_edges_at_corner.f3d` | `(20, 0, 10)`, `(40, 15, 10)`, `(40, 0, 5)` | `11932.6666` | 10 |
+
+### Directions along origin axes
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save.
+
+| File | Description |
+| --- | --- |
+| `split_face_origin_axis.f3d` | `40 × 30 × 10 mm` block; a Split Face of the top face with a Sketch circle of radius `5 mm` on a plane `20 mm` above `XY`, projected along the Z origin axis |
+| `ruled_origin_axis.f3d` | Surface over `x = 0..40 mm`, `z = 0..20 mm` at `y = 0`; a Ruled Surface of `5 mm` along the Y origin axis on its edge at `z = 20 mm` |
+| `silhouette_split_turned_component.f3d` | Component `A`, turned `180°` about `X` and moved to `(50, 0, 0) mm`, with a sphere of radius `8 mm`; a Silhouette Split of the sphere into solid bodies along the Z origin axis of `A`. The body that keeps its name is at `z = 0..8 mm` in `A` |
+| `ruled_direction_sibling_component.f3d` | Component `B`, turned `90°` about `X` and moved to `(50, 0, 0) mm`, and component `C`, turned `90°` about `Y` and moved to `(100, 0, 0) mm`; in `B` a Ruled Surface of `10 mm` along the edge of the box of `C` on the Z axis of `C`. The new face is at `x = 70..80 mm`, `y = -15..0 mm`, `z = 0` in the root component, so it runs along X of the root component and of `B` |
+| `split_face_direction_sibling_component.f3d` | The same components; in `B` a Split Face of a `20 mm` cube with a Sketch circle of radius `5 mm`, projected along the edge of the box of `C` on the X axis of `C`. Fusion reports a reference failure and splits the faces at `x = 50 mm` and `x = 70 mm` of the root component, along X of `B` |
 
 ### Coils
 
@@ -646,6 +674,15 @@ Placed through the Fusion UI in Fusion `2706.1.17`. The block is `40 × 30 × 10
 | `cyl_cut.f3d` | top face of the block, `D 8`, `H -6`, cut | `(20, 15, 10)`, `-z` | `11698.4071` |
 | `cyl_on_face_sketch.f3d` | side face `x = 40` of the block, `D 6`, `H 8`, join | `(40, 14, 5)`, `+x` | `12226.1947` |
 | `cyl_join_two.f3d` | root `XY`, `D 16`, `H 10`, join of two `20 × 30 × 10` blocks at `x 0..20` and `30..50` | `(25, 15, 0)`, `+z` | `13488.6682` |
+
+### Torus primitives
+
+Placed through the Fusion UI in Fusion `2706.1.17`; the dialog `Inner Diameter` is `20 mm` and `Torus Diameter` is `4 mm`. Every fixture yields `1 body`.
+
+| File | Torus | Extents (mm) | Volume (mm³) |
+| --- | --- | --- | ---: |
+| `torus_join_face.f3d` | top face of a `40 × 30 × 10` block at `(20, 15)`, `On Center`, join | block `z 0..12` | `12394.7842` |
+| `torus_outside.f3d` | root `XY` at the origin, `Outside`, new body | `x −14..14, y −14..14, z −2..2` | `947.482` |
 
 ## Pattern fixtures
 

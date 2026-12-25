@@ -65,6 +65,9 @@ pub(super) struct Out {
     body_deletions: Vec<FeatureId>,
     /// The sweeps whose path runs against some of its curves.
     sweep_paths: Vec<FeatureId>,
+    sweep_laws: Vec<FeatureId>,
+    /// The sweeps whose options, which state a thin wall, were not read.
+    sweep_walls: Vec<FeatureId>,
     /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
     /// The chamfers whose two distances come from the record order.
@@ -324,7 +327,7 @@ impl Out {
         }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
-                "Sweep guide curves, orientation, twist, thin-wall and cap settings remain in native records: {}",
+                "Sweep guide curves, path alignment and cap settings remain in native records: {}",
                 listed(self.sweep_options.iter().map(|feature| feature.as_str().to_owned()))
             )));
         }
@@ -335,6 +338,22 @@ impl Out {
                  whether they delete or keep their selected bodies is known; they are taken to \
                  delete them: {}",
                 self.body_deletions.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.sweep_walls.is_empty() {
+            notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
+                "Sweep options that state a thin wall were not read and remain in native records: {}",
+                listed(self.sweep_walls.iter().map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.sweep_laws.is_empty() {
+            let features = self.sweep_laws.iter();
+            notes.push(SldprtLossCode::DesignSweepLawAssumed.note(format!(
+                "the options of {} sweeps refer to no curve but the path, and no field that states \
+                 the law of the section is known; the section is taken to follow the path without a twist, as in each \
+                 sweep whose solid shows its law: {}",
+                self.sweep_laws.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }

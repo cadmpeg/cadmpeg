@@ -86,6 +86,7 @@ mod helical_sweep;
 mod hole;
 pub(crate) use hole::freecad_program_version;
 mod loft;
+mod named_parameters;
 pub(crate) mod names;
 pub(crate) mod neutral;
 mod offset_parameters;
@@ -484,6 +485,7 @@ pub(crate) fn transfer(
     append_property_expression_parameters(&mut reads, objects, &properties_by_owner, &names)?;
     offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
     flag_parameters::append(ctx, &mut reads, objects, &properties_by_owner)?;
+    named_parameters::append(ctx, &mut reads, objects, &properties_by_owner, &names)?;
     let read = FileParameters {
         parameters: reads,
         sheets,
@@ -1333,6 +1335,7 @@ fn append_operation_parameters(
         "Occurrences",
         "Occurrences2",
         "Factor",
+        "MapPathParameter",
         "Pitch",
         "Turns",
         "Growth",
@@ -1414,6 +1417,13 @@ fn append_operation_parameters(
         {
             continue;
         }
+        // Every attached object stores it, and only one mode reads it.
+        if property.name == "MapPathParameter"
+            && self::property(properties, "MapMode").and_then(crate::attachment::map_mode_name)
+                != Some("NormalToEdge")
+        {
+            continue;
+        }
         if known.contains(&property.name) {
             continue;
         }
@@ -1433,6 +1443,7 @@ fn append_operation_parameters(
         } else if (property.name == "Factor" && is_pattern(&object.type_name))
             || (sheet_metal::is_neutral_factor(&property.name)
                 && class_names.contains(&property.name.as_str()))
+            || property.name == "MapPathParameter"
             || matches!(property.name.as_str(), "Turns" | "Rotations")
         {
             parameter.value = Some(StoredValue::Real(value));

@@ -474,6 +474,18 @@ fn read_streams(
             sources,
             &mut out[stream_scope_start..],
         );
+        super::rip::bind(
+            bytes,
+            &records,
+            &stream_types,
+            &mut out[stream_scope_start..],
+        );
+        super::corner_closure::bind(
+            bytes,
+            &records,
+            &stream_types,
+            &mut out[stream_scope_start..],
+        );
         super::fold::bind(
             ctx,
             bytes,
