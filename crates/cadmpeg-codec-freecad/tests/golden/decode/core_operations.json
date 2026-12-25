@@ -41481,7 +41481,7 @@
         "fcstd": {
           "annotations": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "applications": "fb94bff1868617f751ae0964f60f2d0764555cb246304c235efc70b8c102bcd6",
-          "byte_coverage": "c7a6814089bcb6b9978e34d79241f652ded937c4727ae653e992a27b63ae4cea",
+          "byte_coverage": "57a2f1911521979bdcc5e0ebb3ad7c5d26bc86422d4eb7c3dba955eb03845949",
           "document": "4957b9e1a0b0a6f69e08efc28381f177685047658ba846d3d129c54a33b7d8c6",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "502e289819b5af7a86231d4e380c9dfc07008dab23a86e69461a0f3f796c2364",
@@ -41491,7 +41491,7 @@
           "gui_properties": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_view_providers": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "joints": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "logical_ledger": "6b726001072759b1f609e4eeee8ae3be6889815d3e7cf2b950faf5de3140b68d",
+          "logical_ledger": "2f8a294b61350c54f58bac81ea0882249a565476aefe88d556cbfb66bf363125",
           "objects": "62577880c64c7609847820336dedfb924cc9d75fa6debe7112a47b53af1821c0",
           "physical_ledger": "e0fa8e01bc9c5f04d7509c5a8ef27f8fda090261706babc6c148f01a26f9798b",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -45070,18 +45070,6 @@
           }
         },
         "message": "payload fcstd:native:shape-payload#DatumPlane:Shape:DatumPlane.Shape.brp face shape 1 states no boundary wire on a plane, which no face covers whole: face fcstd:model:face#DatumPlane:Shape:DatumPlane.Shape.brp:1%40location1 is stated partial",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "topology.face-boundary-unstated",
-            "kind": "topology_not_transferred",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "payload fcstd:native:shape-payload#DatumCoordinateSystem:Shape:DatumCoordinateSystem.Shape.brp face shape 1 states no boundary wire on a plane, which no face covers whole: face fcstd:model:face#DatumCoordinateSystem:Shape:DatumCoordinateSystem.Shape.brp:1%40location1 is stated partial",
         "severity": "warning"
       },
       {

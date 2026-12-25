@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -31,7 +32,7 @@ use super::{break_corner, ops, sheet_metal, sketch, swept};
 use crate::design_read::nodes::Node;
 use crate::design_read::DesignRead;
 use crate::history::extrude_direction::Evidence;
-use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
+use crate::loss::SldprtLossCode;
 use crate::resolved_features::side_generators::SideGenerators;
 
 pub(super) struct Typed<'a> {
@@ -186,6 +187,7 @@ pub(super) fn project<'a>(
         entities: &sketches.entities,
         merged: &sketches.merged,
         helper_points: &sketches.helper_points,
+        point_records: &sketches.point_records,
         helper_curves: &sketches.helpers.curves,
         stored: &sketches.stored,
         surfaces: &scope.geometry.surfaces,
@@ -317,7 +319,7 @@ pub(super) fn project<'a>(
         conflicts.sort_unstable();
         notes.push(SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
             "{} feature records have history attributes that disagree with their lane, whose configuration is not identified: {}",
-            conflicts.len(), listed(conflicts.into_iter())
+            conflicts.len(), NamedCount::of(conflicts)
         )));
     }
     let mut sketch_notes = sketch_notes(&sketches);
@@ -362,7 +364,7 @@ pub(super) fn project<'a>(
                 SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
                     "{} sketches do not name the lane that states their configuration: {}",
                     unlinked.len(),
-                    listed(unlinked.into_iter())
+                    NamedCount::of(unlinked)
                 )),
             );
     }
@@ -504,16 +506,14 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
                 .iter()
                 .map(|built| built.moved.len())
                 .sum::<usize>(),
-            listed(sketches.built_lines.iter().map(|built| format!(
+            NamedCount::of(sketches.built_lines.iter().map(|built| format!(
                 "{} for {}",
                 built.dropped.as_str(),
                 built.kept.as_str()
             ))),
         )));
     }
-    let ids = |texts: &[cadmpeg_ir::design::ids::SketchEntityId]| {
-        listed(texts.iter().map(|text| text.as_str().to_owned()))
-    };
+    let ids = |texts: &[cadmpeg_ir::design::ids::SketchEntityId]| NamedCount::of(texts);
     if !sketches.texts.is_empty() {
         notes.push(SldprtLossCode::DesignSketchTextOutlineDropped.note(format!(
             "{} sketch texts drop the glyph outlines they store, which a writer regenerates \
@@ -541,9 +541,7 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         }
         let causes = causes
             .into_iter()
-            .map(|(cause, texts)| {
-                format!("{cause} ({}: {})", texts.len(), listed(texts.into_iter()))
-            })
+            .map(|(cause, texts)| format!("{cause} ({}: {})", texts.len(), NamedCount::of(texts)))
             .collect::<Vec<_>>();
         let texts = sketches
             .unstyled_texts
@@ -602,7 +600,7 @@ impl SketchNotes {
                 "{} sketch entities have no planar or spatial curve and state their native kind \
                  with no solved curve: {}",
                 native_entities.len(),
-                listed(native_entities.into_iter()),
+                NamedCount::of(native_entities),
             )));
         }
         if !unbound.is_empty() {
@@ -610,7 +608,7 @@ impl SketchNotes {
                 "{} sketch dimensions bind no parameter of the design and state the value their \
                  parameter record stores, or no value: {}",
                 unbound.len(),
-                listed(unbound.into_iter()),
+                NamedCount::of(unbound),
             )));
         }
         if !unplaced.is_empty() {
@@ -619,7 +617,7 @@ impl SketchNotes {
                  curve that has none, or a point whose minted id another entity holds, and state \
                  the curve: {}",
                 unplaced.len(),
-                listed(unplaced.into_iter()),
+                NamedCount::of(unplaced),
             )));
         }
         if !native_relations.is_empty() {
@@ -627,7 +625,7 @@ impl SketchNotes {
                 "{} sketch relations have no typed relation of their operands and value, and \
                  state their native kind: {}",
                 native_relations.len(),
-                listed(native_relations.into_iter()),
+                NamedCount::of(native_relations),
             )));
         }
         if !single_point.is_empty() {
@@ -636,7 +634,7 @@ impl SketchNotes {
                     "{} sketch relations name one point entity for both operands of a coincidence; \
                  the point states the coincidence, and the design holds no relation record for them: {}",
                     single_point.len(),
-                    listed(single_point.into_iter()),
+                    NamedCount::of(single_point),
                 )),
             );
         }
@@ -647,7 +645,7 @@ impl SketchNotes {
                  point record that two point entities hold; no point entity holds the role \
                  there, and a relation on such a point names a point minted there: {}",
                 ambiguous.len(),
-                listed(ambiguous.into_iter()),
+                NamedCount::of(ambiguous),
             )));
         }
         notes.extend(self.rest);
@@ -660,23 +658,6 @@ pub(super) fn names_any(text: &str, gone: &HashSet<&str>) -> bool {
         .any(|word| gone.contains(word.trim_end_matches(':')))
 }
 
-pub(super) fn listed(named: impl Iterator<Item = String>) -> String {
-    let mut shown = Vec::new();
-    let mut rest = 0_usize;
-    for name in named {
-        if shown.len() < NAMED_INSTANCES_PER_NOTE {
-            shown.push(name);
-        } else {
-            rest += 1;
-        }
-    }
-    let shown = shown.join(", ");
-    match rest {
-        0 => shown,
-        rest => format!("{shown}, and {rest} more"),
-    }
-}
-
 pub(super) fn counted_note<T>(
     code: SldprtLossCode,
     items: &[T],
@@ -687,7 +668,7 @@ pub(super) fn counted_note<T>(
         code.note(format!(
             "{} {what}: {}",
             items.len(),
-            listed(items.iter().map(name))
+            NamedCount::of(items.iter().map(name))
         ))
     })
 }
@@ -725,7 +706,7 @@ fn dimension_circles(circles: &[DimensionCircle]) -> Option<LossNote> {
         "{} sketch circles the decoder built from a dimension record state a value that the \
          design does not keep (DI-83): {}",
         circles.len(),
-        listed(circles.into_iter().map(DimensionCircle::text)),
+        NamedCount::of(circles.into_iter().map(DimensionCircle::text)),
     )))
 }
 
@@ -806,7 +787,7 @@ pub(super) fn sketch_records_unread(
          sketch object gives a curve or a point of the sketch, so the curves the pick takes are \
          unread: {}",
         empty.len(),
-        listed(empty.into_iter()),
+        NamedCount::of(empty),
     )))
 }
 
@@ -901,7 +882,7 @@ fn loss(sketches: &[(FeatureId, &'static str)]) -> Option<LossNote> {
             .map(|(reason, features)| format!(
                 "{reason} ({}: {})",
                 features.len(),
-                listed(features.iter().map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             ))
             .collect::<Vec<_>>()
             .join("; "),

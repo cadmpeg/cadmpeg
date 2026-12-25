@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::graph::keyed_cycles;
+
 use super::records::{DesignRecords, MemberKey};
 use crate::design::container::{Container, Rollback};
 use crate::report::check::Finding;
@@ -70,18 +72,19 @@ pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Fin
             );
         }
     }
-    for container in &design.containers {
+    let parents = design.containers.iter().map(|container| {
         let id = container.id().as_str();
-        if is_own_ancestor(index, id) {
-            super::error(
-                findings,
-                id,
-                crate::rule!(
-                    "design.container-own-ancestor-through-membership-containers",
-                    "container is its own ancestor through membership; containers form a tree"
-                ),
-            );
-        }
+        (id, index.parents.get(&MemberKey::Container(id)).copied())
+    });
+    for id in keyed_cycles(parents).members() {
+        super::error(
+            findings,
+            id,
+            crate::rule!(
+                "design.container-own-ancestor-through-membership-containers",
+                "container is its own ancestor through membership; containers form a tree"
+            ),
+        );
     }
 }
 
@@ -139,20 +142,6 @@ fn check_scope_contents(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
             );
         }
     }
-}
-
-fn is_own_ancestor(index: &DesignRecords<'_>, id: &str) -> bool {
-    let mut container = id;
-    for _ in 0..index.containers.len() {
-        let Some(parent) = index.parents.get(&MemberKey::Container(container)) else {
-            return false;
-        };
-        if *parent == id {
-            return true;
-        }
-        container = parent;
-    }
-    false
 }
 
 fn check_order(container: &Container, findings: &mut Vec<Finding>) {

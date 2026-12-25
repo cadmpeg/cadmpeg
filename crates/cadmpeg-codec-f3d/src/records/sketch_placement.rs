@@ -116,8 +116,7 @@ impl From<DesignSketchVisibility> for DesignSketchVisibilityWire {
 }
 
 /// Local-to-model placement frame referenced by a Design sketch scope.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignSketchPlacementWire")]
 pub(crate) struct DesignSketchPlacement {
     /// Globally unique deterministic identifier for this native record.
@@ -138,29 +137,6 @@ pub(crate) struct DesignSketchPlacement {
     pub(crate) paired_class_tag: DesignClassTag,
     /// Source layout and its checked placement matrix and byte extent.
     pub(crate) frame: DesignSketchFrame,
-}
-
-#[cfg(test)]
-thread_local! {
-    static SKETCH_PLACEMENT_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignSketchPlacement {
-    fn clone(&self) -> Self {
-        SKETCH_PLACEMENT_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            scope_record_index: self.scope_record_index,
-            entity_id: self.entity_id.clone(),
-            display_name: self.display_name.clone(),
-            visibility: self.visibility,
-            class_tag: self.class_tag.clone(),
-            record_index: self.record_index,
-            paired_class_tag: self.paired_class_tag.clone(),
-            frame: self.frame.clone(),
-        }
-    }
 }
 
 /// A finite affine placement with orthonormal basis columns.

@@ -85,12 +85,12 @@ impl EncoderBackend for XtCodec {
 
     fn plan_resolved(
         &self,
-        _ctx: &DecodeContext<'_>,
+        ctx: &DecodeContext<'_>,
         _token: cadmpeg_ir::native::NativeToken,
         input: EncodeInput<'_>,
         _target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        encode::encode(input)
+        encode::encode(ctx, input)
     }
 }
 

@@ -1440,7 +1440,10 @@ fn doubly_linked_triangle_stream(forward_of_30: u16) -> Vec<u8> {
 fn an_unpaired_forward_link_among_forward_links_keeps_the_forward_ring() {
     let stream = doubly_linked_triangle_stream(32);
     let graph = Graph::parse(&stream, &FixtureLayout);
-    assert!(graph.face_loop_rings(4).is_err());
+    assert!(matches!(
+        graph.face_loop_rings(4),
+        Err(super::FaceLoopFailure::InvalidFinRing { loop_xmt: 5, .. })
+    ));
     let rings = graph
         .face_loop_rings_reading(4, super::UnpairedFinLink::BackwardRing)
         .expect("the ring closes");

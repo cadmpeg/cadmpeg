@@ -231,9 +231,20 @@ fn precedence_findings(
     }
     stated.precedence = precedence;
     ir.model.appearance_bindings.push(stated);
-    design_findings(&ir, BINDING)
+    validate_neutral(&ir)
+        .unwrap()
+        .findings
         .into_iter()
-        .filter(|message| message.contains("precedence") || message.contains("definition"))
+        .filter(|finding| {
+            finding.check == Check::Design
+                && finding.entity.as_deref() == Some(BINDING)
+                && matches!(
+                    finding.rule.as_str(),
+                    "appearance_attributes.states-no-precedence-target-placed-definition"
+                        | "appearance_attributes.definition-target-states-path"
+                )
+        })
+        .map(|finding| finding.message)
         .collect()
 }
 
@@ -304,7 +315,8 @@ fn two_bindings_of_one_target_with_different_appearances_are_a_warning() {
         .iter()
         .filter(|finding| {
             finding.severity == crate::report::Severity::Warning
-                && finding.message.contains("same target, path, and state")
+                && finding.rule.as_str()
+                    == "appearance_attributes.another-binding-names-same-target-path"
         })
         .map(|finding| finding.entity.as_deref())
         .collect();
@@ -326,9 +338,8 @@ fn two_unresolved_bindings_with_different_appearances_name_no_one_target() {
     ir.model.appearance_bindings.extend([first, second]);
     let findings = validate_neutral(&ir).unwrap().findings;
     assert!(
-        findings
-            .iter()
-            .all(|finding| !finding.message.contains("same target, path, and state")),
+        findings.iter().all(|finding| finding.rule.as_str()
+            != "appearance_attributes.another-binding-names-same-target-path"),
         "{findings:?}"
     );
 }

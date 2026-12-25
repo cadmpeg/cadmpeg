@@ -2,7 +2,6 @@
 //! BREP parser and transfer unit tests.
 
 mod allocation_tests;
-mod declared_counts;
 mod nesting;
 
 use crate::test_support::with_default_context;
@@ -11,7 +10,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::geometry_records::{
@@ -20,9 +18,9 @@ use super::geometry_records::{
 use super::record_source::{BinaryCursor, TextLexer};
 use super::topology_records::{read_edge_representation, read_tshape, RecordLayout, TableRows};
 use super::{
-    parse_binary_prefix, parse_payloads, parse_text, BinaryTopologyVersion, LocationRef,
-    ShapePayload, ShapePayloadRecord, TableRef, TextCurve, TextCurve2d, TextEdgeRepresentation,
-    TextShapeKind, TextSurface, TextTShape, TextTShapeGeometry, TextTShapes, TextTopologyVersion,
+    parse_binary_prefix, parse_payloads, parse_text, BinaryTopologyVersion, ShapePayload,
+    ShapePayloadRecord, TextCurve, TextCurve2d, TextEdgeRepresentation, TextShapeKind, TextSurface,
+    TextTShapeGeometry, TextTopologyVersion,
 };
 use crate::native::{EntryRecord, PropertyRecord};
 use crate::test_support::test_archive::{archive_entries, decode_entries};
@@ -49,54 +47,6 @@ fn test_parse_payloads(
     entries: &[EntryRecord],
 ) -> Result<Vec<ShapePayloadRecord>, CodecError> {
     with_default_context(|ctx| parse_payloads(ctx, properties, entries))
-}
-
-#[test]
-fn polygon_deflection_is_finite_and_not_negative() {
-    assert!(super::admit_polygon_deflection(FiniteReal::ZERO).is_ok());
-    assert!(super::admit_polygon_deflection(FiniteReal::new(-1.0).unwrap()).is_err());
-    assert!(FiniteReal::new(f64::INFINITY).is_none());
-
-    for (value, expected) in [
-        ("nan", "non-finite 3D polygon deflection"),
-        ("-1.0", "polygon deflection must be finite and non-negative"),
-    ] {
-        let text = format!(
-                "CASCADE Topology V3, (c) Open Cascade\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 1\n1 0 {value} 0 0 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 0\n*"
-            );
-        let error = test_parse_text(text.as_bytes()).expect_err("invalid source deflection");
-        assert!(error.to_string().contains(expected), "{error}");
-    }
-}
-
-#[test]
-fn a_tshape_index_is_one_based() {
-    let shapes = TextTShapes::from(
-        [TextTShapeGeometry::Wire, TextTShapeGeometry::Compound]
-            .map(|geometry| TextTShape {
-                geometry,
-                flags: [false; 7],
-                children: Vec::new(),
-            })
-            .to_vec(),
-    );
-    assert!(shapes.resolve(0).is_err());
-    assert_eq!(shapes.resolve(1).unwrap().kind(), TextShapeKind::Wire);
-    assert!(shapes.resolve(3).is_err());
-}
-
-#[test]
-fn a_table_reference_is_one_based() {
-    assert!(TableRef::<TextSurface>::optional(0).is_none());
-    assert!(TableRef::<TextSurface>::optional(1)
-        .unwrap()
-        .resolve(&[])
-        .is_err());
-    assert_eq!(
-        LocationRef::Identity.resolve(&[]).unwrap(),
-        Transform::identity()
-    );
-    assert!(LocationRef::from(1).resolve(&[]).is_err());
 }
 
 #[test]

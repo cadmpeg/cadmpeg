@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -11,13 +10,12 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use crate::extents::{scalar_object, typed_one_slot, vec3_at, MM_PER_M};
+use crate::assembly::placement;
+use crate::extents::{scalar_object, typed_one_slot};
 use crate::features::{feature_id, feature_indices, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::counted_name_end;
@@ -42,43 +40,23 @@ const OFFSET_OFFSETS: [(usize, &str); 3] = [
 const MODE_OFFSET: usize = 236;
 const PARENT_OFFSET: usize = 516;
 const SLOT_HEADER_BYTES: usize = 8;
-const EPS_UNIT: f64 = 1e-6;
 
 /// Read the right-handed orthonormal world frame at offset 1727, in millimetres.
 pub(crate) fn frame(object: &Object<'_>) -> Result<Construction<kinds::Frame>, String> {
-    let bytes = object.bytes;
-    let x = vec3_at(bytes, TRANSFORM_OFFSET).ok_or("transform x-axis is absent or non-finite")?;
-    let y =
-        vec3_at(bytes, TRANSFORM_OFFSET + 24).ok_or("transform y-axis is absent or non-finite")?;
-    let z =
-        vec3_at(bytes, TRANSFORM_OFFSET + 48).ok_or("transform z-axis is absent or non-finite")?;
-    let origin = vec3_at(bytes, ORIGIN_OFFSET).ok_or("transform origin is absent or non-finite")?;
-    let one = View::f64_le_at(bytes, ONE_OFFSET)
-        .filter(|value| value.is_finite())
-        .ok_or("transform trailing scale word is absent or non-finite")?;
-    if (one - 1.0).abs() > EPS_UNIT {
-        return Err("transform trailing scale word is not 1.0".to_owned());
-    }
-    let unit = (x.norm() - 1.0).abs() <= EPS_UNIT
-        && (y.norm() - 1.0).abs() <= EPS_UNIT
-        && (z.norm() - 1.0).abs() <= EPS_UNIT;
-    let ortho =
-        x.dot(y).abs() <= EPS_UNIT && y.dot(z).abs() <= EPS_UNIT && z.dot(x).abs() <= EPS_UNIT;
-    let right_handed = x.cross(y).dot(z) >= 1.0 - EPS_UNIT;
-    if !(unit && ortho && right_handed) {
-        return Err("transform rotation is not right-handed orthonormal".to_owned());
-    }
-    let resolved = FrameValue {
-        origin: FinitePoint3::new(Point3::new(
-            origin.x * MM_PER_M,
-            origin.y * MM_PER_M,
-            origin.z * MM_PER_M,
-        ))
-        .ok_or("transform origin overflows millimetres")?,
-        x_axis: UnitVector3::normalized(x).ok_or("x-axis is degenerate")?,
-        y_axis: UnitVector3::normalized(y).ok_or("y-axis is degenerate")?,
-        z_axis: UnitVector3::normalized(z).ok_or("z-axis is degenerate")?,
-    };
+    let stored = placement(object.bytes, TRANSFORM_OFFSET, ORIGIN_OFFSET, ONE_OFFSET)?;
+    let resolved = FrameValue::from_transform(&stored)
+        .and_then(
+            |FrameValue {
+                 origin,
+                 x_axis,
+                 z_axis,
+                 ..
+             }| {
+                let x_axis = z_axis.perpendicular_direction(*x_axis.as_raw())?;
+                FrameValue::from_axes(origin, z_axis, x_axis)
+            },
+        )
+        .ok_or("the rotation has no axes")?;
     Ok(Construction::<kinds::Frame> {
         resolved: Some(resolved),
         ..Construction::default()
@@ -197,7 +175,8 @@ mod tests {
     use crate::extents::{DOUBLE_CLASS, MARK_REF, TAG_ONE};
     use crate::psm::SpaceMap;
     use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
-    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
     fn write_f64(bytes: &mut [u8], at: usize, value: f64) {
         bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
@@ -326,5 +305,27 @@ mod tests {
         assert!(losses
             .iter()
             .any(|loss| loss.code.local_code() == "feature.csys-construction-assumed"));
+    }
+
+    #[test]
+    fn a_rounded_rotation_gives_a_frame_that_the_document_admits() {
+        let tilt = 4.0e-7;
+        let raw = csys_bytes(
+            [[1.0, tilt, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            [0.0; 3],
+            1.0,
+        );
+        let object = Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            bytes: &raw,
+        };
+        let resolved = frame(&object).unwrap().resolved.unwrap();
+        let tolerances = cadmpeg_ir::units::Tolerances {
+            angular: cadmpeg_ir::scalar::PositiveAngle::new(1.0e-11).unwrap(),
+            ..Default::default()
+        };
+        assert!(resolved.is_orthonormal(&tolerances));
     }
 }

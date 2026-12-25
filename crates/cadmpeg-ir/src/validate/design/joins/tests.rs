@@ -47,8 +47,8 @@ const JOIN: Boolean = Boolean::Apply {
 fn join_findings(ir: &CadIr) -> Vec<String> {
     design_findings(ir)
         .into_iter()
+        .filter(|finding| finding.rule.as_str() == "design.join-input-holds-no-target-body")
         .map(|finding| finding.message)
-        .filter(|message| message.starts_with("an Apply with Join"))
         .collect()
 }
 
@@ -56,10 +56,7 @@ fn join_findings(ir: &CadIr) -> Vec<String> {
 fn a_join_into_a_stored_state_with_no_solid_body_is_an_error() {
     let mut ir = extruding(JOIN);
     set_base(&mut ir, 0, StateBase::Empty);
-    assert_finding(
-        &ir,
-        "an Apply with Join builds a solid whose stored input state holds no solid body; a first solid feature is NewBody",
-    );
+    assert_finding(&ir, "design.join-input-holds-no-target-body");
 }
 
 #[test]
@@ -92,10 +89,7 @@ fn a_solid_joins_a_body_that_an_earlier_feature_emptied() {
 fn a_solid_does_not_join_a_wire_body_that_holds_a_region() {
     let mut ir = extruding(JOIN);
     wire_input(&mut ir, false);
-    assert_finding(
-        &ir,
-        "an Apply with Join builds a solid whose stored input state holds no solid body; a first solid feature is NewBody",
-    );
+    assert_finding(&ir, "design.join-input-holds-no-target-body");
 }
 
 #[test]
@@ -105,10 +99,7 @@ fn a_solid_does_not_join_a_body_with_an_unstated_region() {
     let content = ir.design.evaluations[0].content.as_mut().unwrap();
     let body = content.delta.records.bodies.last_mut().unwrap();
     body.unstated = Some(Unstated::Members);
-    assert_finding(
-        &ir,
-        "an Apply with Join builds a solid whose stored input state holds no solid body; a first solid feature is NewBody",
-    );
+    assert_finding(&ir, "design.join-input-holds-no-target-body");
 }
 
 #[test]
