@@ -1,0 +1,48 @@
+name: Slice check
+on:
+  push:
+    branches: ['check/**']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/pinned-rust
+        with:
+          components: rustfmt, clippy
+      - id: profiles
+        uses: ./.github/actions/cargo-profile-key
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: clippy
+          prefix-key: v0-rust-${{ steps.profiles.outputs.hash }}
+          save-if: false
+      - uses: ./.github/actions/cargo-job-count
+      - name: commands
+        shell: bash
+        run: |
+          set +e
+          rc=0
+          echo '@@ 0 cargo clippy -p cadmpeg-ir -p cadmpeg-codec-f3d -p cadmpeg-codec-edrawings -p cadmpeg-codec-freecad -p cadmpeg-codec-iges -p cadmpeg-codec-inventor -p cadmpeg-codec-nx -p cadmpeg-codec-onshape -p cadmpeg-codec-sldprt -p cadmpeg-codec-solidcraft -p cadmpeg-codec-usd --all-targets --keep-going -- -D warnings'; cargo clippy -p cadmpeg-ir -p cadmpeg-codec-f3d -p cadmpeg-codec-edrawings -p cadmpeg-codec-freecad -p cadmpeg-codec-iges -p cadmpeg-codec-inventor -p cadmpeg-codec-nx -p cadmpeg-codec-onshape -p cadmpeg-codec-sldprt -p cadmpeg-codec-solidcraft -p cadmpeg-codec-usd --all-targets --keep-going -- -D warnings || rc=1
+          echo '@@ 1 cargo test --config term.quiet=false -p cadmpeg-codec-f3d --lib -- f3z:: validate:: brep:: decode::tests decode::body decode::decal decode::image decode::mesh decode::meta decode::sketch decode::sheet_metal decode::scopes decode::operands form_cages design_v11::joint design_v11::states state_picks metastream records:: scan:: tree:: xref act:: materials:: history:: history_records writer:: integration_tests loss:: golden module_layering'; cargo test --config term.quiet=false -p cadmpeg-codec-f3d --lib -- f3z:: validate:: brep:: decode::tests decode::body decode::decal decode::image decode::mesh decode::meta decode::sketch decode::sheet_metal decode::scopes decode::operands form_cages design_v11::joint design_v11::states state_picks metastream records:: scan:: tree:: xref act:: materials:: history:: history_records writer:: integration_tests loss:: golden module_layering || rc=1
+          echo '@@ 2 cargo test --config term.quiet=false -p cadmpeg-codec-f3d --tests -- fidelity'; cargo test --config term.quiet=false -p cadmpeg-codec-f3d --tests -- fidelity || rc=1
+          echo '@@ 3 cargo test --config term.quiet=false -p cadmpeg-ir --lib -- state_view assets codec::write'; cargo test --config term.quiet=false -p cadmpeg-ir --lib -- state_view assets codec::write || rc=1
+          echo '@@ 4 cargo test --config term.quiet=false -p cadmpeg-codec-sldprt --lib -- writer:: golden'; cargo test --config term.quiet=false -p cadmpeg-codec-sldprt --lib -- writer:: golden || rc=1
+          echo '@@ 5 cargo test --config term.quiet=false -p cadmpeg-codec-usd --lib -- model golden'; cargo test --config term.quiet=false -p cadmpeg-codec-usd --lib -- model golden || rc=1
+          echo '@@ 6 cargo test --config term.quiet=false -p cadmpeg-codec-freecad --lib -- facts writer:: golden'; cargo test --config term.quiet=false -p cadmpeg-codec-freecad --lib -- facts writer:: golden || rc=1
+          echo '@@ 7 cargo test --config term.quiet=false -p cadmpeg-codec-solidcraft --lib -- canvas writer:: golden'; cargo test --config term.quiet=false -p cadmpeg-codec-solidcraft --lib -- canvas writer:: golden || rc=1
+          echo '@@ 8 cargo test --config term.quiet=false -p cadmpeg-codec-iges --lib -- writer:: golden'; cargo test --config term.quiet=false -p cadmpeg-codec-iges --lib -- writer:: golden || rc=1
+          echo '@@ 9 cargo test --config term.quiet=false -p cadmpeg-codec-edrawings --lib -- hsf golden'; cargo test --config term.quiet=false -p cadmpeg-codec-edrawings --lib -- hsf golden || rc=1
+          echo '@@ 10 cargo test --config term.quiet=false -p cadmpeg-codec-inventor --lib -- preview golden'; cargo test --config term.quiet=false -p cadmpeg-codec-inventor --lib -- preview golden || rc=1
+          echo '@@ 11 cargo test --config term.quiet=false -p cadmpeg-codec-nx --lib -- attach golden'; cargo test --config term.quiet=false -p cadmpeg-codec-nx --lib -- attach golden || rc=1
+          echo '@@ 12 cargo test --config term.quiet=false -p cadmpeg-codec-onshape --lib -- archive golden'; cargo test --config term.quiet=false -p cadmpeg-codec-onshape --lib -- archive golden || rc=1
+          exit $rc
