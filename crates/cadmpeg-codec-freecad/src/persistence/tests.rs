@@ -179,16 +179,10 @@ fn rejects_duplicate_root_property_containers() {
 <Properties Count="1"><Property name="First" type="App::PropertyString"><String value="one"/></Property></Properties>
 <Properties Count="1"><Property name="Second" type="App::PropertyString"><String value="two"/></Property></Properties>
 <Objects Count="0"/><ObjectData Count="0"/></Document>"#;
-    let error = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect_err("duplicate root Properties containers");
-    assert!(matches!(
-        error,
-        cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_))
-    ));
+    crate::test_support::test_archive::malformed_document_message(
+        "rejects_duplicate_root_property_containers",
+        document,
+    );
 }
 
 #[test]

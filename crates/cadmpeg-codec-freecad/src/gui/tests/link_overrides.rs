@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A link's own material holds over what the linked object states.
 
-use super::list_counts::recipe;
 use super::*;
+use crate::test_support::recipe;
 use crate::test_support::test_archive::rewrite_entry;
 use cadmpeg_ir::appearance::{AppearanceBinding, AppearancePrecedence, AppearanceTarget};
 use cadmpeg_ir::topology::Color;
@@ -31,13 +31,7 @@ fn occurrence_bindings(decoded: &DecodeResult) -> Vec<&AppearanceBinding> {
 }
 
 fn override_losses(decoded: &DecodeResult) -> Vec<&str> {
-    decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == OVERRIDE_LOSS)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(&decoded.report().losses, OVERRIDE_LOSS)
 }
 
 #[test]

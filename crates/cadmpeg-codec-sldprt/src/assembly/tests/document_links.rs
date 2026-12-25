@@ -40,12 +40,7 @@ fn subassembly_link_without_configuration_keeps_path() {
 }
 
 fn losses_of(projection: &crate::assembly::AssemblyProjection, code: SldprtLossCode) -> Vec<&str> {
-    projection
-        .losses()
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(projection.losses(), &code.kind())
 }
 
 fn assert_link_unread(projection: &crate::assembly::AssemblyProjection, definitions: &str) {

@@ -957,6 +957,25 @@ fn pairs_are_flagged(snapshots: &[BodyMapRecord], flagged: &HashSet<u64>) -> boo
     pairs.peek().is_some() && pairs.all(|binding| flagged.contains(&binding.entity_suffix))
 }
 
+/// The loss of the model bodies that `edited`, the snapshot records of
+/// `stream` that a flagged Base Feature selects, name.
+fn flagged_selection_loss(
+    stream: &str,
+    edited: Option<&[BodyMapRecord]>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let entities = edited?
+        .iter()
+        .flat_map(|record| &record.bindings)
+        .map(|binding| binding.entity_suffix.to_string())
+        .collect::<Vec<_>>();
+    Some(
+        crate::loss::F3dLossCode::FlaggedBaseFeatureBodySelected.note(format!(
+            "Design stream `{stream}` has only empty modern body maps and a `Base Feature` result-body frame with flag byte 1; its snapshot body maps select the model bodies: body entities {}.",
+            entities.join(", ")
+        )),
+    )
+}
+
 pub(crate) struct ModelBodySelection {
     pub(crate) body_count: Option<usize>,
     pub(crate) blob_names: Vec<String>,
@@ -1044,12 +1063,10 @@ fn select_model_streams<'a>(
             }
         }
         let (maps, flagged) = choose_body_maps(bytes, &metadata, modern, snapshots)?;
-        if flagged {
-            losses.push(crate::loss::F3dLossCode::FlaggedBaseFeatureBodySelected.note(format!(
-                "Design stream `{}` has only empty modern body maps and a `Base Feature` result-body frame with flag byte 1; its snapshot body maps select the model bodies.",
-                entry.name
-            )));
-        }
+        losses.extend(flagged_selection_loss(
+            &entry.name,
+            flagged.then_some(maps.as_slice()),
+        ));
         streams.push(SelectedStream {
             name: &entry.name,
             bytes,
@@ -1745,7 +1762,10 @@ mod tests {
 
     use zip::CompressionMethod;
 
-    use super::{body_bindings, snapshot_body_map_records, typed_browser_node_hidden_flags};
+    use super::{
+        body_bindings, snapshot_body_map_records, typed_browser_node_hidden_flags, BodyBinding,
+        BodyMapRecord,
+    };
     use crate::bytes::lp_utf16_bytes;
     use crate::design::test_support::{design_type, primary_record};
     use crate::records::entity_header::DESIGN_MODULE_BODY;
@@ -2053,6 +2073,41 @@ mod tests {
         names.dedup();
         let breps: Vec<_> = names.into_iter().map(|name| (name, &[0][..])).collect();
         crate::test_support::body_map_fixture::f3d_with_breps_and_design(&breps, &bulk, &meta)
+    }
+
+    fn snapshot_record(name: &str, entities: &[u64]) -> BodyMapRecord {
+        BodyMapRecord {
+            blob_name: name.to_owned(),
+            blob_name_offset: 0,
+            container: None,
+            bindings: entities
+                .iter()
+                .enumerate()
+                .map(|(ordinal, entity)| BodyBinding {
+                    asm_key: u64::try_from(ordinal).unwrap(),
+                    asm_key_offset: ordinal * 16,
+                    entity_suffix: *entity,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_bodies_of_a_flagged_base_feature_are_a_loss_that_names_them() {
+        let selected = [snapshot_record("BREP.a.smb", &[238, 240])];
+        let loss = super::flagged_selection_loss("Design1/BulkStream.dat", Some(&selected))
+            .expect("a flagged selection");
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::FlaggedBaseFeatureBodySelected.kind()
+        );
+        assert!(
+            loss.message.contains("Design1/BulkStream.dat")
+                && loss.message.contains("body entities 238, 240."),
+            "{}",
+            loss.message
+        );
+        assert!(super::flagged_selection_loss("Design1/BulkStream.dat", None).is_none());
     }
 
     #[track_caller]
