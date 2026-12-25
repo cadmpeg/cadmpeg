@@ -37,7 +37,6 @@ struct Fixture {
     bodies: Vec<u32>,
     controls: [(usize, bool); 5],
     control_16: u16,
-    /// Slots set after the read form is laid out.
     overrides: Vec<(usize, u32)>,
     slots: usize,
 }

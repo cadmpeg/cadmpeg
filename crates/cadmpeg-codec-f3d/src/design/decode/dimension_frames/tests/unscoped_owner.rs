@@ -15,7 +15,6 @@ const GAP: usize = 16;
 
 #[derive(Clone, Copy, Debug)]
 enum Other {
-    /// A document parameter at the start of the stream.
     Parameter,
     PositionBeforeFrame,
     PositionAfterFrame,

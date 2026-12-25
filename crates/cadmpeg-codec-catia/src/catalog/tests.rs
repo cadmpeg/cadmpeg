@@ -97,8 +97,6 @@ fn catalog_owns_catalog_shaped_bytes_inside_an_entry() {
     assert_eq!(catalogs[0].entries.len(), 5);
 }
 
-/// A catalog may open at `catalogManager`. Ordinal zero is that entry, not
-/// `CATCatalogManager`.
 #[test]
 fn catalog_accepts_the_shorter_opening() {
     let entries = ["catalogManager", "catalogLinks", "", "Pad"];

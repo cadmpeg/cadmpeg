@@ -218,7 +218,6 @@ pub(crate) struct Attachment {
 cadmpeg_core::named_optional_field!(deserialize_attachment_extension, PmDcReference, "extension");
 
 impl Attachment {
-    /// The record types that the references name, in reference order.
     fn reference_types(&self) -> &'static [[u8; 16]] {
         if self.extension.is_some() {
             &ATTACHMENT_EXTENDED_REFERENCES
@@ -228,7 +227,6 @@ impl Attachment {
     }
 }
 
-/// The attachment fields of a record that ends `tail` bytes after them.
 fn attachment_fields(cursor: &mut Cursor<'_>, tail: usize) -> Result<Attachment, CodecError> {
     Ok(Attachment {
         control: cursor.reference("attachment control")?,

@@ -30,9 +30,7 @@ enum Body {
 
 enum Fields {
     Unit,
-    /// Each field's name, `None` where serde skips it.
     Named(Vec<Option<String>>),
-    /// Whether serde writes each position.
     Tuple(Vec<bool>),
 }
 

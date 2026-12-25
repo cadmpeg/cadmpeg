@@ -327,8 +327,6 @@ pub(super) fn transfer_closed_face_topology(
                             refusal,
                         );
                         if reversed_range.is_none() {
-                            // A construction must keep the curve that it
-                            // defines, so its loops stay wires.
                             if construction.is_some() {
                                 return None;
                             }
@@ -977,7 +975,6 @@ fn pcurve_parameter_range(pcurve: &PcurveGeometry) -> Option<[f64; 2]> {
         .filter(|[lower, upper]| lower < upper)
 }
 
-/// Reverse the carrier of one support in place, and map `range` onto it.
 fn reverse_support_curve(
     ir: &mut CadIr,
     curve: usize,
@@ -1449,7 +1446,6 @@ mod tests {
         .expect("check that the neutral model is admissible"));
     }
 
-    /// The corners of the shared triangle of [`against_coedge`].
     const TRIANGLE: [Point3; 3] = [
         Point3 {
             x: 0.0,
@@ -1476,8 +1472,6 @@ mod tests {
         CurveId::mint(format!("catia:test:curve#{ordinal}")).expect("identity grammar")
     }
 
-    /// Two triangle faces. Support 5 has `carrier` over `parameters`, from
-    /// corner 1 to corner 2, and its coedge runs from corner 2 to corner 1.
     fn against_coedge(
         carrier: &CurveGeometry,
         parameters: [f64; 2],
@@ -1658,8 +1652,6 @@ mod tests {
         }
     }
 
-    /// The radius of this helix is zero at its last angle, so the reversed
-    /// helix has no frame at the angle zero.
     #[test]
     fn a_construction_that_cannot_be_reversed_refuses_the_transfer() {
         use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};

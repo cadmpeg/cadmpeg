@@ -59,9 +59,7 @@ impl QueryDecodeArgs {
 }
 
 pub(super) enum QueryInput {
-    /// A command report, CADIR JSON document, or decode sidecar.
     Json(Vec<u8>),
-    /// A native CAD file decoded at design depth.
     Native(Box<LoadedDocument>),
 }
 

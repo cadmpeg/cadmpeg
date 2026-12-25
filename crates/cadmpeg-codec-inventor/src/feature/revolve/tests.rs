@@ -146,7 +146,6 @@ mod axis_side {
         assert_eq!(verdict(-1.0, &axis([0.0, 1.0, 0.0], [0.0, 0.0, 1.0])), None);
     }
 
-    /// One curve in the same plane as [`square`], as a one-entity profile loop.
     fn single_verdict(geometry: &PlanarCurve, axis: &Axis) -> Option<bool> {
         loop_verdict(std::slice::from_ref(geometry), axis)
     }
@@ -284,8 +283,6 @@ mod body_form {
         )
     }
 
-    /// The properties of a segment-major-10 revolve with extent value
-    /// `extent`.
     fn properties(extent: u16) -> Vec<PmDcFeatureProperty> {
         let real = |value: f64| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite");
         vec![

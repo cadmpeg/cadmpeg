@@ -74,7 +74,6 @@ fn a_feature_after_the_rollback_is_not_a_producer() {
     }
 }
 
-/// A split of `target` by the surface tool `sheet`.
 fn surface_split() -> FeatureOperation {
     use cadmpeg_ir::design::ops::body::{Split, SplitMode, SplitTool};
     FeatureOperation::Split(Box::new(Split {

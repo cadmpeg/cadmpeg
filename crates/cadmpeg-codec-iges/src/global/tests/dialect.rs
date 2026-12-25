@@ -18,11 +18,6 @@ fn dialect_losses(report: &cadmpeg_ir::report::decode::DecodeReport) -> usize {
     report_code_count(report, IgesLossCode::SourceDialectUnverified)
 }
 
-// IGES 5.3 §2.2.4.3.23 lists eleven version-flag values and clamps a
-// declaration below 1 to 3 and above 11 to 11. The rows cover all eleven
-// plus both clamp directions. Classes 2, 5, and 7 name ANSI/ASME drafting
-// standards rather than IGES releases; the codec renders them with hyphens
-// where the specification table uses spaces and a slash.
 #[test]
 fn every_version_flag_class_maps_to_its_specification_version() {
     for (value, declared, effective, version) in [

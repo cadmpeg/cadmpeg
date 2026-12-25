@@ -4,7 +4,6 @@ use crate::records::feature::extrude::opposed_normal::DesignExtrudeCapSide;
 use crate::records::feature::extrude::DesignExtrudeStart;
 use crate::test_support::extrusion::prologue;
 
-/// Offset of the operation field from the start of the bytes.
 const OPERATION: usize = 28;
 
 fn at_operation(extent: DesignExtrudeExtent) -> DesignExtrudePrologue {

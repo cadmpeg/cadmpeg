@@ -575,10 +575,6 @@ fn an_end_that_a_lane_holds_unread_is_named_and_not_stated() {
     );
 }
 
-/// A part whose configurations `Default` and `Long`, of which `active` is the
-/// active one, hold the `moICE_c` extrude `Cut` after the boss `Boss` in their
-/// own lanes with the form codes `codes`. No Keywords type token states the
-/// operation of `Cut`.
 fn with_configured_form(
     active: &str,
     codes: [u32; 2],
@@ -930,10 +926,6 @@ fn a_lane_that_builds_a_feature_the_tree_suppresses_is_named() {
     );
 }
 
-/// A block instance restated as entities of its host sketch leaves the timeline and every lane
-/// list built from it: with the instance before `Round1` in each lane, the lanes stay aligned with
-/// the timeline, so the definitions are compared feature by feature (before, a lane one longer
-/// than the timeline indexed past its end).
 #[test]
 fn a_restated_block_instance_leaves_every_lane_with_the_timeline() {
     use cadmpeg_ir::design::feature::FeatureDefinition;

@@ -201,8 +201,6 @@ pub(crate) fn fixture_with_nested_records(
 
 pub(crate) fn kind_zero_selection(bytes: &mut Vec<u8>, record: u32, member_len: usize) {
     region_selection(bytes, record, &[(&[(5, 0)], true)], [0, 1, 1]);
-    // The member, its exterior byte, the count of the atomic regions and the
-    // companion header end the records.
     let member = bytes.len() - 11 - 4 - 1 - 40;
     assert_eq!(bytes[member], 3);
     bytes[member] = 0;

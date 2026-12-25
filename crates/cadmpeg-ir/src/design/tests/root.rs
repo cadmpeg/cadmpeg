@@ -142,8 +142,6 @@ fn the_design_root_writes_every_arena_in_order() {
     refuses::<Design>(&extra.to_string());
 }
 
-/// A design record under a scope that excludes the design class is kept,
-/// written, and read back, and the breach names the arena by its home.
 #[test]
 fn a_design_record_outside_the_scope_is_kept_and_named() {
     let mut ir = CadIr::empty();
@@ -159,8 +157,6 @@ fn a_design_record_outside_the_scope_is_kept_and_named() {
     assert_eq!(back.scope_violations(), breach);
 }
 
-/// A design record keeps the id of the record it restates: the identity
-/// checks of the other homes do not read the design home.
 #[test]
 fn a_design_record_shares_an_id_with_a_record_of_another_home() {
     let mut ir = crate::examples::unit_cube().unwrap();

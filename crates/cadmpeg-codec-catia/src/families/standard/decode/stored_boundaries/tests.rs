@@ -62,8 +62,6 @@ const TETRAHEDRON: [(&[u32], [usize; 2]); 6] = [
 const TETRAHEDRON_FACES: [&[&[u32]]; 4] =
     [&[&[0, 1, 2]], &[&[1, 0, 3]], &[&[2, 1, 3]], &[&[0, 2, 3]]];
 
-/// Two tetrahedra share the edge between vertices 0 and 1. Its row names two
-/// faces of the first one.
 #[test]
 fn a_run_that_no_row_names_is_a_further_use_of_the_row_it_follows() {
     let mut rows = TETRAHEDRON.to_vec();
@@ -118,7 +116,6 @@ fn a_face_that_does_not_close_leaves_the_other_faces() {
     assert_eq!(read.body_kind, BodyKind::Solid);
 }
 
-/// Handle 4 is a point of row 0 that the boundary of face 1 does not pass.
 #[test]
 fn a_repeated_owner_slot_takes_a_run_with_other_points_as_an_assumption() {
     let mut rows = TETRAHEDRON;
@@ -141,7 +138,6 @@ fn two_rows_that_repeat_different_owners_exchange_their_faces() {
     assert_eq!(uses(&read), [[1, 1]; 2]);
 }
 
-/// Handle 3 is not a point of the only row between vertices 0 and 1.
 #[test]
 fn a_run_takes_the_only_row_between_its_ends_as_an_assumption() {
     let rows: [(&[u32], [usize; 2]); 1] = [(&[0, 2, 1], [0, 1])];
@@ -151,7 +147,6 @@ fn a_run_takes_the_only_row_between_its_ends_as_an_assumption() {
     assert_eq!(uses(&read), [[2, 2]]);
 }
 
-/// No display boundary and no other use directs the two faces.
 #[test]
 fn a_boundary_that_closes_in_both_directions_takes_the_direction_of_its_first_row() {
     let ring = (0..12).map(|row| [row, (row + 1) % 12]).collect::<Vec<_>>();

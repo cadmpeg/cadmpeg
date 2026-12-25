@@ -35,8 +35,6 @@ fn pattern_list_at(r: &Reader<'_>, q: usize) -> Option<usize> {
 /// in the short form.
 const PATTERN_SHORT_RUN: usize = 4;
 
-/// The zero bytes before the flag byte `1` that can follow a pattern's last
-/// `suObList`.
 const PATTERN_FLAG_ZEROS: usize = 11;
 
 const PATTERN_FLAG_REACH: usize = 8;
@@ -181,9 +179,6 @@ pub(super) fn cirpattern_axis_lead(reader: &Reader<'_>) -> usize {
     }
 }
 
-/// The block of a circular pattern that writes its body identifiers: two
-/// rosters around a matrix index helper, then the pattern's fixed block.
-/// `None` when the bytes do not take that form.
 pub(super) fn pattern_body_block(
     reader: &mut Reader<'_>,
     body_count: usize,
@@ -214,9 +209,6 @@ pub(super) fn pattern_body_block(
     Ok(block.ok())
 }
 
-/// A circular pattern's counted end: the map of the pattern's body
-/// identifiers, then those identifiers and a named object. `None` when the
-/// rows or the roster state other identifiers.
 pub(super) fn pattern_body_end(
     reader: &mut Reader<'_>,
     expected_ids: &[V],
@@ -282,7 +274,6 @@ pub(super) fn pattern_body_end(
     Ok(end.ok())
 }
 
-/// The most body identifiers of a counted end row.
 const PATTERN_BODY_ID_LIMIT: u32 = 64;
 const PATTERN_BODY_ROW_LIMIT: u32 = 4096;
 const PATTERN_BODY_ROW_LEN: usize = 8;
@@ -479,9 +470,6 @@ fn pattern_list_end(reader: &mut Reader<'_>, class: &str) -> Res<()> {
     Ok(())
 }
 
-/// The fields a pattern writes behind its lists: the display objects, the
-/// reverse flags and direction references of a linear pattern, the axis and
-/// instance block of a circular pattern, or the plane of a mirror pattern.
 fn pattern_fields(
     reader: &mut Reader<'_>,
     class: &str,

@@ -19,19 +19,15 @@ const WHOLE: f64 = 9.223_372_036_854_776e18;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unparsed {
-    /// `FreeCAD`'s parser also refuses the text.
     Syntax,
-    /// The text is larger or deeper than the reader parses.
     Limit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     Quantity(Quantity),
-    /// A Python `bool`: a comparison, `True`, `False`, or a `Bool` property.
     Boolean,
     Text,
-    /// A kind that the file does not determine.
     Unknown,
 }
 
@@ -48,20 +44,16 @@ impl Kind {
 
 #[derive(Debug)]
 pub(crate) enum Node<'a> {
-    /// A number as written, with the unit that follows it.
     Number {
         text: &'a str,
         unit: Option<Unit>,
     },
-    /// A unit with no number: a whole formula, or the divisor of `x / unit`.
     Unit(Unit),
-    /// `pi`, `e`, `True`, `False`, or `None`.
     Constant {
         name: &'a str,
         value: f64,
         unit: Option<Unit>,
     },
-    /// A `<<…>>` string, with its marks.
     Text(&'a str),
     Path(Path),
     Negate(Box<Node<'a>>),
@@ -76,7 +68,6 @@ pub(crate) enum Node<'a> {
         left: Box<Node<'a>>,
         right: Box<Node<'a>>,
     },
-    /// `condition ? then : otherwise`.
     Conditional {
         condition: Box<Node<'a>>,
         then: Box<Node<'a>>,
@@ -97,9 +88,7 @@ pub(crate) enum Operator {
     Divide,
     Remainder,
     Power,
-    /// `==` or `!=`.
     Equal,
-    /// `<`, `<=`, `>`, or `>=`.
     Order,
 }
 
@@ -135,22 +124,12 @@ impl Comparison {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Python {
-    /// An `int` or a `bool`.
     Int,
     Float,
-    /// A plain number whose value the file does not store: an `int` where
-    /// the value is whole, and a `float` otherwise.
     Unsettled,
-    /// A `QuantityPy`, a `str`, or another object.
     Object,
-    /// `None`, a `tuple`, or a `set`: a value that is no number, which
-    /// `FreeCAD`'s operators refuse and an aggregate passes over.
     Refused,
-    /// A value whose evaluation raises.
     Raises,
-    /// A value of a type the file does not state, which `FreeCAD`'s
-    /// operators can refuse: a Python object property, or a conditional
-    /// with one branch refused or raising.
     Opaque,
 }
 
@@ -204,14 +183,9 @@ pub(crate) struct Path {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Origin {
-    /// An object name, or the formula's own object where the path has one
-    /// component.
     Named,
-    /// `.`: the formula's own object.
     Own,
-    /// A `<<label>>` of an object.
     Label,
-    /// Another document, or a sub-object.
     Outside,
 }
 
@@ -762,21 +736,13 @@ fn fold(name: &str, args: &[Argument<'_>]) -> Option<f64> {
 
 #[derive(Debug, Clone)]
 enum Token<'a> {
-    Number {
-        text: &'a str,
-        integer: Option<i8>,
-    },
+    Number { text: &'a str, integer: Option<i8> },
     Unit(Unit),
-    /// `'` or `"`.
     UsUnit(Unit),
-    Constant {
-        name: &'a str,
-        value: f64,
-    },
+    Constant { name: &'a str, value: f64 },
     Text(&'a str),
     Identifier(&'a str),
     Cell(&'a str),
-    /// A function name with its `(`.
     Function(&'a str),
     Minus,
     Compare(Comparison),

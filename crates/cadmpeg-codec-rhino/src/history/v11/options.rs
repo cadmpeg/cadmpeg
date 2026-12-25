@@ -29,10 +29,7 @@ pub(crate) fn is_unset(value: f64) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Space {
-    /// Model space: a position is a `Point`, a radius a `Length`.
     Model,
-    /// The parameter space of a surface: a position is a list of `u` and
-    /// `v`, a radius a `Real`.
     Parameter,
 }
 

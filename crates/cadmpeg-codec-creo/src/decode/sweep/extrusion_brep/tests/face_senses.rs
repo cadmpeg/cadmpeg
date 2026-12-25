@@ -77,8 +77,6 @@ fn backwards(mut profile: Vec<(SectionGeometry, bool)>) -> Vec<(SectionGeometry,
     profile
 }
 
-/// The square of side 4 less the quarter disk of radius 1 about its corner
-/// `(4, 4)`, counterclockwise.
 fn bitten_square() -> Vec<(SectionGeometry, bool)> {
     let mut profile = outline(&[[3.0, 4.0], [0.0, 4.0], [0.0, 0.0], [4.0, 0.0], [4.0, 3.0]]);
     let bite = SectionGeometry::arc(

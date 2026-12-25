@@ -48,12 +48,6 @@ impl Restated {
     }
 }
 
-/// States the bodies of each native Base Feature of `scope` whose body entity
-/// suffixes all select one body in `pairs`, where the state directly after
-/// the feature holds each of these bodies and the latest stored state before
-/// it holds none. Where no pair names some of the suffixes, and that state adds
-/// as many other bodies, these are the bodies of those suffixes. Any other
-/// feature stays native and keeps its losses.
 pub(in crate::design_v11) fn restate(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -103,15 +97,12 @@ pub(in crate::design_v11) fn restate(
 }
 
 struct Found {
-    /// The position of the feature in the design.
     index: usize,
     id: FeatureId,
     bodies: Vec<BodyId>,
-    /// The body entity suffixes that no body-map pair names.
     assumed: BTreeSet<u64>,
 }
 
-/// The words of a loss that name `suffixes`, where there is one.
 fn unnamed(suffixes: &BTreeSet<u64>) -> Option<String> {
     match suffixes.iter().collect::<Vec<_>>().as_slice() {
         [] => None,
@@ -179,9 +170,6 @@ fn consumed_results(
     Ok(found)
 }
 
-/// The body of each of `suffixes`, and the suffixes that no pair names. The
-/// bodies of these are the other bodies that the state after the member at `at`
-/// adds, in the order of their ids, where there are as many.
 fn selected(
     states: &mut ScopeBodies<'_, '_>,
     at: usize,
@@ -194,7 +182,6 @@ fn selected(
     for suffix in suffixes {
         match pairs.get(&(stream.to_owned(), *suffix)) {
             Some(Some(body)) => named.push(Some(body.clone())),
-            // The pairs of the suffix select several bodies.
             Some(None) => return None,
             None if assumed.insert(*suffix) => named.push(None),
             None => return None,
@@ -277,8 +264,6 @@ fn contributes(states: &mut ScopeBodies<'_, '_>, at: usize, bodies: &BTreeSet<&B
     true
 }
 
-/// The bodies that the state directly after the member at `at` holds and the
-/// latest stated state before it does not.
 fn inserted_bodies(states: &mut ScopeBodies<'_, '_>, at: usize) -> Option<BTreeSet<BodyId>> {
     let after = states.after_indices(at);
     let [after_idx] = after.as_slice() else {
@@ -307,7 +292,6 @@ fn inserted_bodies(states: &mut ScopeBodies<'_, '_>, at: usize) -> Option<BTreeS
 struct ScopeBodies<'a, 'c> {
     ctx: &'a DecodeContext<'c>,
     scope: &'a Scope,
-    /// The evaluations with content of the state after each feature.
     evaluations: BTreeMap<&'a FeatureId, Vec<usize>>,
     bodies: StateBodies<'a>,
 }

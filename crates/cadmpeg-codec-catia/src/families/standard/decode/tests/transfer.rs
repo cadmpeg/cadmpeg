@@ -30,7 +30,6 @@ use crate::test_support::test_container::{
 };
 use crate::CatiaCodec;
 
-/// The context of the resolved consolidated intersection construction.
 #[track_caller]
 fn consolidated_intersection(
     decoded: &cadmpeg_ir::codec::DecodeResult,

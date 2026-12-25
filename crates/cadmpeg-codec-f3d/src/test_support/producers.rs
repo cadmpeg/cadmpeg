@@ -14,14 +14,9 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Made {
-    /// Nothing: the feature has no stored results.
     Unstated,
-    /// The stored results of a Base Feature.
     Stored(Vec<BodyId>),
-    /// An Insert Bodies feature, whose outputs are its results.
     Inserted,
-    /// A Move Body feature, whose outputs are its results in a Base Feature
-    /// scope.
     Moved,
 }
 

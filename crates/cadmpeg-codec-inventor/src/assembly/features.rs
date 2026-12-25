@@ -85,15 +85,10 @@ pub(crate) fn parse_feature_item(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureKind {
-    /// An extrusion: a part-operation record and a direction record.
     Extrusion,
-    /// A revolution: a part-operation record and a work-axis record.
     Revolution,
-    /// A hole: a hole record.
     Hole,
-    /// A fillet: a fillet edge-sets or fillet record.
     Fillet,
-    /// A chamfer: a chamfer record.
     Chamfer,
 }
 
@@ -124,15 +119,9 @@ impl FeatureKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rejection {
-    /// The holder reference selects no holder node record.
     Holder,
-    /// No feature node joins the holder, a node does not parse, a property
-    /// reference selects no record, or the nodes classify to no one kind.
     Node,
-    /// A participant reference selects no participant record, a participant
-    /// record joins no participant body, or a path is not one occurrence id.
     Participants,
-    /// A participant path names an occurrence the decode does not transfer.
     Occurrence,
 }
 

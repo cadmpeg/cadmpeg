@@ -107,8 +107,6 @@ fn a_retained_path_is_checked_against_its_record() {
     assert!(!crate::xref::component_path_matches(&moved));
 }
 
-/// `bytes` with the first untyped reference to `target` replaced by the
-/// typed reference of `type_guid`.
 fn retype(bytes: &[u8], target: u64, type_guid: &str) -> Vec<u8> {
     let untyped = local_reference(target);
     let at = bytes

@@ -71,8 +71,6 @@ fn millimetres(point: [f64; 2]) -> Option<Point2> {
     scaled(point, 1.0)
 }
 
-/// Metres to millimetres with the v axis scaled by `v_sign`; `None` for a
-/// coordinate that does not stay finite.
 fn scaled(point: [f64; 2], v_sign: f64) -> Option<Point2> {
     let (u, v) = (point[0] * 1000.0, v_sign * point[1] * 1000.0);
     (u.is_finite() && v.is_finite()).then_some(Point2::new(u, v))
@@ -87,8 +85,6 @@ fn read(
     listed_entity(payload, &lists, offset, &|_| true, project, None)
 }
 
-/// A curve record that indexes a point record outside the marker's feature
-/// object gives no entity; the marker keeps its other readings.
 #[test]
 fn a_curve_indexing_a_point_record_of_another_object_gives_no_entity() {
     let sample = sample();
@@ -112,8 +108,6 @@ fn a_curve_indexing_a_point_record_of_another_object_gives_no_entity() {
     .is_some_and(|read| read.is_ok()));
 }
 
-/// Three point records and a spline of degree 2 through them with `knots`
-/// and three control points whose ends are the first and the last point.
 fn spline_sample(knots: &[f64], weights: u32) -> (Vec<u8>, [usize; 3], usize) {
     let mut payload = vec![0; 7];
     header(&mut payload, 3);
@@ -133,7 +127,6 @@ fn spline_sample(knots: &[f64], weights: u32) -> (Vec<u8>, [usize; 3], usize) {
     (payload, points, record)
 }
 
-/// The reason [`read`] gives a spline record of `payload` at `record`.
 fn spline_conflict(payload: &[u8], record: usize) -> &'static str {
     match read(payload, record, &millimetres) {
         Some(Err(ChordConflict::SplineUnread(reason))) => reason,
@@ -202,7 +195,6 @@ fn a_spline_whose_interior_fit_point_lies_off_the_curve_conflicts() {
     assert!(spline_conflict(&payload, record).contains("passes off a fit point"));
 }
 
-/// Writes `word` at the head word of the record at `at`.
 fn head_word(payload: &mut [u8], at: usize, word: u16) {
     payload[at + head::SCHEMA..at + head::SCHEMA + 2].copy_from_slice(&word.to_le_bytes());
 }
@@ -214,8 +206,6 @@ fn point_list(payload: &mut Vec<u8>) {
     payload.extend_from_slice(&0u32.to_le_bytes());
 }
 
-/// The lane that holds such a record charges the loss naming the record and
-/// its head word.
 #[test]
 fn a_lane_whose_curve_record_heads_19_00_charges_the_unread_head_loss() {
     let mut payload = vec![0; 7];

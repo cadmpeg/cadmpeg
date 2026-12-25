@@ -82,8 +82,6 @@ fn every_raw_valued_untyped_parameter_is_named_in_a_loss() {
     }
 }
 
-/// A dimension without a value takes the reading of the one that it shows
-/// again, through the records between them, where both have one text.
 #[test]
 fn a_dimension_takes_the_reading_of_the_one_that_it_shows_again() {
     use crate::design_v11::parameters::{Decoded, Entries, Readings};

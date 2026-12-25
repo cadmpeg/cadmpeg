@@ -23,8 +23,6 @@ pub(crate) fn composed_feature_history_prt() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-/// A single body-extraction operation whose primary body field resolves to one
-/// feature-history-local offset-store block.
 pub(crate) fn extract_body_feature_history_prt() -> Vec<u8> {
     let input_slots: &'static [u8] = &[1, 0xff, 0xff, 0xff];
     let body_reference = vec![0x01, 0x02, 0x10, 0x01, 0xff];
@@ -34,10 +32,6 @@ pub(crate) fn extract_body_feature_history_prt() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-/// A synthetic history whose two body writers select the same exact
-/// offset-store block. The source record order is newest first, so the
-/// decoder must attach the older operation as the writer dependency of the
-/// newer operation without using the integer block suffix alone.
 pub(crate) fn offset_store_primary_body_lineage_prt() -> Vec<u8> {
     let input_slots: &'static [u8] = &[1, 0xff, 0xff, 0xff];
     let primary_body = || vec![0x01, 0x02, 0x10, 0x02, 0xff];
@@ -75,7 +69,6 @@ pub(crate) fn ug_part_prt(payload: Vec<u8>) -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-/// The scanned container of [`ug_part_prt`].
 #[track_caller]
 pub(crate) fn ug_part_container(payload: Vec<u8>) -> crate::container::Container<'static> {
     crate::container::scan_bytes(ug_part_prt(payload)).expect("synthetic UG_PART container")
@@ -134,7 +127,6 @@ pub(crate) fn prt_with_arrangement_attribute(active_name: Option<&str>) -> Vec<u
     prt_with_arrangements_over(active_name, &topology_partition_stream())
 }
 
-/// A part whose arrangement table is `arrangements`.
 pub(crate) fn prt_with_arrangement_table(arrangements: &[u8]) -> Vec<u8> {
     prt_with_named_payloads(&[
         (
@@ -145,8 +137,6 @@ pub(crate) fn prt_with_arrangement_table(arrangements: &[u8]) -> Vec<u8> {
     ])
 }
 
-/// A part with two arrangements, `active_name` the active one, over the
-/// partition `stream`.
 pub(crate) fn prt_with_arrangements_over(active_name: Option<&str>, stream: &[u8]) -> Vec<u8> {
     let mut arrangements = br#"<Arrangements><Arrangement Default="YES" Name="Model"/><Arrangement Default="NO" Name="Exploded"/></Arrangements>"#.to_vec();
     arrangements.push(0);
@@ -332,7 +322,6 @@ pub(crate) fn prt_with_two_terminal_bodies() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-/// A part with two partition bodies and an `RMFastLoad` table of `object_ids`.
 fn two_body_prt_with_rmfastload(object_ids: impl IntoIterator<Item = u32>) -> Vec<u8> {
     let mut part_payload = zlib_compress(&many_face_partition_stream(1_000));
     part_payload.extend(zlib_compress(&many_face_partition_stream(2_000)));

@@ -19,7 +19,6 @@ fn saved_spline_entities(
         .expect("saved spline entities admitted")
 }
 
-/// The one saved entity of `payload`, which is a spline.
 #[track_caller]
 fn only_saved_spline(payload: &[u8]) -> FeatureSavedSpline {
     let mut entities =

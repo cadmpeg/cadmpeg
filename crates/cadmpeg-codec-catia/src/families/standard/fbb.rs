@@ -36,7 +36,6 @@ const VERTEX_RECORD_BYTES: usize = 3 + 3 * size_of::<f32>();
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct EdgeTables {
     pub(crate) rows: Vec<EdgeRow>,
-    /// Rows of the first table.
     first_table_rows: usize,
     pub(crate) vertex_table: usize,
     pub(crate) handle_width: usize,

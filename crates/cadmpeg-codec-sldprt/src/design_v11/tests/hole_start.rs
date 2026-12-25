@@ -191,18 +191,14 @@ fn placed_hole<'a>(
 
 #[derive(Clone, Copy)]
 enum Position<'p> {
-    /// A planar sketch placed `placement` that states the points `points`, in
-    /// its own coordinates.
     Planar {
         placement: crate::design_read::sketches::SketchPlacement,
         points: &'p [[f64; 2]],
     },
-    /// A 3D sketch that states the points `points`, in model space, and no
-    /// placement plane.
-    Spatial { points: &'p [[f64; 3]] },
-    /// A sketch that states no point and no placement.
+    Spatial {
+        points: &'p [[f64; 3]],
+    },
     Bare,
-    /// A sketch that states no point.
     Unstated,
 }
 
@@ -393,7 +389,6 @@ const HOLE_CLASSES: &[(&str, &str, u32)] = &[
     ("moHoleWzd_c", "Hole1", 11),
 ];
 
-/// The hole operation of `Hole1`.
 fn hole1(timeline: &super::super::tree::Timeline) -> &cadmpeg_ir::design::ops::dressup::Hole {
     let feature = timeline_feature(timeline, "Hole1");
     let FeatureOperation::Hole(hole) = &feature.definition.operation else {
@@ -643,8 +638,6 @@ fn hole_start_resolves_a_padded_principal_plane_record_through_the_plane_table()
     assert!(hole_start(std::collections::HashMap::new()).is_none());
 }
 
-/// The keywords of the fixtures whose placement sketch holds an
-/// identity-reference object.
 const FACE_REF_KEYWORDS: &str = r#"<Keywords Name="Part">
         <Extrusion Name="Boss" Type="BossExtrude" id="5"/>
         <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
@@ -754,9 +747,6 @@ fn start_face_list(timeline: &super::super::tree::Timeline) -> Vec<i64> {
     values.clone()
 }
 
-/// The walked hop's own word is `3`, not the `9` of the stored identity: the
-/// walked face names no stored face, and the marker inside the sketch supplies
-/// the start.
 #[test]
 fn hole_start_keeps_the_plane_face_marker_when_the_walk_stops_inside_the_sketch() {
     let timeline = face_ref_hole(Some(3));
@@ -866,8 +856,6 @@ fn hole_start_keeps_no_face_where_two_lie_on_the_placement_plane() {
     assert_start_unread(&timeline, &typed);
 }
 
-/// The one face on the plane of the placement sketch is a face the hole itself
-/// made, and the decoder names no start.
 #[test]
 fn hole_start_keeps_no_plane_face_the_hole_itself_made() {
     let (ir, native) = hole_case_setup(HOLE_KEYWORDS, HOLE_CLASSES);
@@ -989,8 +977,6 @@ fn hole_start_keeps_no_face_where_two_hold_the_points_of_a_3d_sketch() {
     assert_start_unread(&timeline, &typed);
 }
 
-/// A 3D sketch that states two points on one face names that face, and a second
-/// point off it leaves the start unread.
 #[test]
 fn hole_start_reads_every_point_of_the_3d_sketch() {
     let (ir, native) = hole_case_setup(HOLE_KEYWORDS, POINT_HOLE_CLASSES);

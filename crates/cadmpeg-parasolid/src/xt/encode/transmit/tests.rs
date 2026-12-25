@@ -102,7 +102,6 @@ fn a_coloured_cube_writes_its_attribute_family() {
     }
 }
 
-/// The example cube whose first coedge runs along a line pcurve over [0, 1].
 fn pcurve_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
     use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -1044,7 +1043,6 @@ fn a_trimmed_surface_curve_states_its_end_points_on_the_support() {
     assert_trim_points(&points, &trimmed);
 }
 
-/// Tolerance of a unit direction length the writer derives in binary64.
 const DERIVED_UNIT_LENGTH_TOLERANCE: f64 = 1.0e-12;
 
 const METRE_ROUND_TRIP_TOLERANCE: f64 = 1.0e-12;

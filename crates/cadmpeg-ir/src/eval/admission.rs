@@ -11,11 +11,6 @@ use super::EvaluationFailure;
 
 const INDEPENDENT_EVALUATION_DEPTH: usize = 256;
 
-/// Local work cap for one model evaluation that runs without a caller's slice.
-///
-/// Model carriers may share a support below two readers, and the cycle check
-/// covers only the active path, so a carrier chain stated by a few records
-/// can request work exponential in its nesting depth.
 // resource-cap: MAX_MODEL_EVALUATION_WORK = 4
 const MAX_MODEL_EVALUATION_WORK: usize = 1 << 24;
 
@@ -93,9 +88,7 @@ enum WorkSlicePolicy<'ctx, 'arena> {
 
 #[derive(Clone, Copy)]
 enum Nesting {
-    /// Against the session's recursion limit.
     Session,
-    /// Against the independent limits.
     Independent,
 }
 
@@ -232,7 +225,6 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
-    /// The session whose recursion limit counts this admission's nesting.
     pub(super) fn nesting_context(self) -> Option<&'ctx DecodeContext<'arena>> {
         match self {
             Self::Decode(context)
@@ -369,9 +361,7 @@ fn evaluation_cap() -> usize {
 }
 
 pub(crate) struct ModelEvaluationPass {
-    /// The work slice of one evaluation.
     evaluation_cap: usize,
-    /// The work of every evaluation of the pass.
     pass_cap: usize,
     allowance: WorkBudget,
     capped: Cell<usize>,

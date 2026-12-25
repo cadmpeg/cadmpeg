@@ -10,8 +10,6 @@ use crate::wire::bytes::{compact_int, f64_le, finite_f64_lane, read_f64_array};
 
 const UNIT_DIRECTION_TOLERANCE: f64 = 1.0e-9;
 
-/// A curve in the chart of a surface, and its parameter range. The parameter
-/// is the arc length when the direction of a line is unit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct ChartCurve {
     pub(in crate::families) shape: ChartShape,
@@ -153,22 +151,15 @@ impl ChartCurve {
 /// A class-`18` record: a line in the chart of its support, by arc length.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) enum LineRecord {
-    /// A line at a constant coordinate.
     Constant {
-        /// Chart axis of the constant: 0 for U, 1 for V.
         axis: usize,
-        /// The constant and the two limits on the other axis. The control
-        /// elides a field that is `None`.
         fields: [Option<f64>; 3],
     },
-    /// The line `origin + t · direction` for `t` in `range`.
     Directed {
         origin: [f64; 2],
         direction: [f64; 2],
         range: [f64; 2],
     },
-    /// A line along chart axis `axis`. The record does not state the sign of
-    /// its direction.
     Axial {
         origin: [f64; 2],
         axis: usize,

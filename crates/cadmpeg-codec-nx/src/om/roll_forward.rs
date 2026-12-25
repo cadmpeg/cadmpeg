@@ -7,22 +7,13 @@ use super::state_index::{OperationStateIndex, StateIndexToken};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OperationStateGroupRow {
-    /// `4a object_index position ff` list member. The common position is a
-    /// direct byte; one generation uses the same compact token family as an
-    /// object index for positions above the direct range.
     List {
-        /// Ordered feature-record member.
         object_index: StateIndexToken,
-        /// Serialized list-position token.
         position: StateIndexToken,
     },
-    /// `tag object_index object_index ff ff` relation member.
     Pair {
-        /// Schema-generation relation tag (`4f` or `48`).
         tag: OperationStatePairTag,
-        /// First relation endpoint.
         first: StateIndexToken,
-        /// Second relation endpoint.
         second: StateIndexToken,
     },
 }

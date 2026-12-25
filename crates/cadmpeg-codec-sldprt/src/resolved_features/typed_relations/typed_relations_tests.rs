@@ -71,8 +71,6 @@ fn numerical_followup_membership_preserves_large_finite_geometry() {
     ));
 }
 
-/// The computed angle of the start of an arc can round to a value below the
-/// stored start angle, which wraps to almost a full turn.
 #[test]
 fn both_ends_of_a_bounded_conic_lie_on_it() {
     use crate::design_read::sketches::{EllipseRadii, SketchEntity, SketchGeometryDefinition};

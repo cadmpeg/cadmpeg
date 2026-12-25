@@ -157,7 +157,6 @@ fn unread(result: &DecodeResult) {
     assert!(codes(result).contains(&"feature.extent-unread".to_owned()));
 }
 
-/// The stored angle of the decoded helix taper.
 #[track_caller]
 fn angle_taper(result: &DecodeResult) -> f64 {
     let HelixShape::Helix {

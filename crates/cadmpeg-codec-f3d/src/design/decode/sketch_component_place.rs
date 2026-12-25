@@ -14,15 +14,10 @@ use crate::records::sketch_placement::SketchPlacementMatrix;
 /// Whether `u8 1` stands before the relation run and before the
 /// dimension-frame run, in each form of the container.
 const RUN_MARKERS: [[bool; 2]; 3] = [[true, true], [true, false], [false, false]];
-/// Offset of the base-record slot of a container that stores no entity name.
 const UNNAMED_BASE_RECORD: usize = 21;
-/// Bytes of the base-record slot.
 const BASE_RECORD_LEN: usize = 8;
-/// Code units of the GUID that ends a container without an entity name.
 const GUID_UNITS: usize = 36;
 
-/// The placement that the container of the Sketch entity `sketch` stores for
-/// its component, where it is not the identity.
 pub(crate) fn component_placement(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -34,7 +29,6 @@ pub(crate) fn component_placement(
         .find_map(|(start, end)| container_placement(bytes.get(start..end)?))
 }
 
-/// The placement in `record`, the primary record of a sketch container.
 fn container_placement(record: &[u8]) -> Option<SketchPlacementMatrix> {
     let named = parse_genesis_entity_header(record, 0)
         .or_else(|| parse_settled_entity_header(record, 0))
@@ -82,7 +76,6 @@ fn placement_after_runs(
     SketchPlacementMatrix::try_from(rows).ok()
 }
 
-/// Whether `tail` ends a container after its Sketch scope reference.
 fn closes(tail: &[u8]) -> bool {
     let Some((0, rest)) = tail.split_first() else {
         return false;
@@ -99,7 +92,6 @@ fn take_one(record: &[u8], at: &mut usize) -> Option<()> {
     Some(())
 }
 
-/// Take a u32 count and that many same-segment references.
 fn take_run(record: &[u8], at: &mut usize) -> Option<()> {
     let count = View::u32_le_at(record, *at)?;
     *at += size_of::<u32>();

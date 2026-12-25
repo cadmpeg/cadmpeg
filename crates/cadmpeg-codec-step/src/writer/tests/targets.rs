@@ -102,7 +102,6 @@ fn written_as_the_default(ir: &CadIr) -> String {
     loss.message.clone()
 }
 
-/// Every catalog row inherits itself, so the flagship is not one lucky schema.
 #[test]
 fn inherit_round_trips_the_declaration_of_every_catalog_row() {
     for schema in StepSchema::ALL {
@@ -214,14 +213,6 @@ fn an_explicit_target_writes_a_source_the_catalog_cannot_inherit() {
     );
 }
 
-/// With nothing STEP to inherit — no source at all, or one of another format —
-/// the catalog default is the target.
-///
-/// Encoder state deciding a target was the defect: it was a fourth answer to
-/// "which dialect", and it was the one that overrode the other three whenever a
-/// request had nothing to inherit. `StepWriteOptions` now carries no schema at
-/// all, so the fourth answer cannot be spelled; what remains under test is that
-/// the answer is the catalog's.
 #[test]
 fn nothing_to_inherit_falls_to_the_catalog_default() {
     let encoder = StepCodec::default();

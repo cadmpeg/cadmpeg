@@ -17,8 +17,6 @@ use cadmpeg_test_support::ids::mint;
 const RECORD: &str = "sldprt:history:feature#1";
 const LANE: &str = "sldprt:feature-input:resolved-features#arc";
 
-/// The points of the sketch, in metres: the ends of the arc, its center and
-/// the point one radius from the center along its normal.
 const POINTS: [[f64; 3]; 4] = [
     [0.01, 0.0, 0.0],
     [0.0, 0.01, 0.0],
@@ -26,9 +24,6 @@ const POINTS: [[f64; 3]; 4] = [
     [0.0, 0.0, 0.01],
 ];
 
-/// The entities of a spatial sketch whose point records hold `points`, the
-/// last with the coordinate mask `last_mask`, and whose one curve record is an
-/// arc with the sense word `sense` and the chain identifier 24.
 fn arcs(points: [[f64; 3]; 4], last_mask: u16, sense: i32) -> (Vec<SpatialArc>, Option<u32>) {
     let mut payload = 4u32.to_le_bytes().to_vec();
     payload.extend([0; 6]);
@@ -96,8 +91,6 @@ fn arcs(points: [[f64; 3]; 4], last_mask: u16, sense: i32) -> (Vec<SpatialArc>, 
     (arcs.collect(), identifier)
 }
 
-/// The point one radius from the center states the normal about which the arc
-/// turns counterclockwise with sense `1`, and clockwise with sense `-1`.
 #[test]
 fn an_arc_record_of_a_spatial_sketch_names_a_point_on_its_axis() {
     for (sense, up) in [(1, 1.0), (-1, -1.0)] {
@@ -123,7 +116,6 @@ fn a_point_with_the_mask_six_is_a_listed_point() {
     assert_eq!(arcs(POINTS, 0x06, 1).0.len(), 1);
 }
 
-/// Points that lie on no circle about the axis state no arc.
 #[test]
 fn points_off_the_circle_state_no_arc() {
     for (index, coordinate) in [(1, 1), (3, 2), (3, 0)] {

@@ -68,12 +68,8 @@ pub(super) struct ReadBinderResult {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadBinderPlacement {
-    /// It moves the copy.
     Moves,
-    /// The binder computes it: below `_Version` 1, in a group.
     Follows,
-    /// It takes the place of the location of the one shape that a binder that
-    /// is not relative copies.
     Replaces,
 }
 

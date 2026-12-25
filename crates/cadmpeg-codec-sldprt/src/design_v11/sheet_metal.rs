@@ -118,7 +118,6 @@ pub(super) fn project(
     out
 }
 
-/// The operation that applies `rule` to the sheet-metal bodies of the state.
 fn apply_rule(rule: &SheetMetalRule) -> SheetMetalKind {
     SheetMetalKind::ApplyRule {
         rule: rule.id.clone(),
@@ -622,8 +621,6 @@ mod tests {
 
     const PROFILE: Option<&str> = Some("moProfileFeature_c");
 
-    /// The object of a flat pattern names its fixed face, a face of the folded
-    /// state. A face of a feature outside the folded timeline is not fixed.
     #[test]
     fn a_flat_pattern_states_its_fixed_face_after_the_folded_timeline() {
         use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;

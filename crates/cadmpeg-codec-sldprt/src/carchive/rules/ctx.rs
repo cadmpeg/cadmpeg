@@ -148,7 +148,6 @@ pub(crate) const MATE_SELECTION_KIND_MAX: u32 = 8;
 
 /// The bytes of u16 `0` and two u32 after a selection's compressed body.
 const BODY_WORDS_END: usize = 10;
-/// The most bytes between a selection's marker and its compressed body.
 const SELECTION_BODY_GAP: usize = 40;
 
 /// A selected edge or face that writes a compressed body after its marker:
@@ -552,8 +551,6 @@ const CONTEXT_SHORT_REACH: usize = 64;
 /// Where form A's sixteen `ff` bytes start after the component identifier.
 const CONTEXT_FF_AT: usize = 32;
 
-/// `moContextChainComponent_c`. Forms A and D hold the place of the referenced entity's component,
-/// forms B and C the place of the part itself.
 pub(crate) fn contextcomp(r: &mut Reader<'_>) -> Res<V> {
     let chain_at = r.p + 2;
     let value = contextcomp_body(r)?;
@@ -978,7 +975,6 @@ pub(crate) fn linebackup(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::List(vec![V::from(a), V::from(b), V::from(x)]))
 }
 
-/// The most zero bytes that open an in-place mate before its selections.
 pub(crate) const IN_PLACE_HEAD: usize = 24;
 const IN_PLACE_GAP: usize = 64;
 

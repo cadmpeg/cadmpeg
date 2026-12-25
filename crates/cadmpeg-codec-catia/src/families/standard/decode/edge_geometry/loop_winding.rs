@@ -22,11 +22,8 @@ use crate::families::standard::records::StandardFaceBounds;
 const SEGMENT_CROSSING_DENOM_TOLERANCE: f64 = 1.0e-12;
 
 pub(super) struct WindingTolerance {
-    /// Distance of the boundary's turn from a whole number of turns.
     turn: f64,
-    /// Distance of the change that one turned arc makes from one turn.
     flip: f64,
-    /// Excess of the chart span of a repaired boundary over one turn.
     span: f64,
 }
 
@@ -119,13 +116,9 @@ pub(super) struct LoopEdge {
 }
 
 pub(super) struct Flip {
-    /// The interval of the other arc in the direction of the edge, so its end can
-    /// be below its start.
     pub(super) range: [f64; 2],
     pub(super) du: f64,
     pub(super) pts: Vec<[f64; 2]>,
-    /// The distance by which the arc leaves the face boxes, as read and as
-    /// turned.
     pub(super) box_gap: [f64; 2],
 }
 
@@ -171,26 +164,15 @@ impl LoopEdge {
     }
 }
 
-/// One use of an edge in a boundary.
 pub(super) struct BoundaryArc<'a> {
     pub(super) edge: usize,
     pub(super) curve: &'a CurveGeometry,
-    /// The stated interval of the edge.
     pub(super) range: Option<[f64; 2]>,
-    /// The end points of the edge.
     pub(super) ends: [Point3; 2],
-    /// The end points in the direction of the boundary.
     pub(super) walk: [Point3; 2],
-    /// The interval stays.
     pub(super) fixed: bool,
 }
 
-/// The path of `arc` in `chart`, with the other arc of a circle about the axis
-/// or of an ellipse on a cylinder. `bounds` holds the boxes of the faces at the
-/// edge. A circle or an ellipse without an interval takes the shorter of its
-/// two arcs, and a spline its knot domain.
-///
-/// `None` where the edge has no interval or meets the axis.
 pub(super) fn loop_edge(
     ctx: &DecodeContext<'_>,
     chart: &RevolutionChart,

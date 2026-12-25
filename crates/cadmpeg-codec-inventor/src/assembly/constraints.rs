@@ -223,29 +223,27 @@ pub(crate) struct ConstraintSide<'a> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GeometryCopy {
-    /// A plane: origin, u axis, v axis; the normal is u x v.
     Plane {
         origin: [f64; 3],
         u: [f64; 3],
         v: [f64; 3],
     },
-    /// A line: a point and a direction.
     Line {
         point: [f64; 3],
         direction: [f64; 3],
     },
-    /// A direction.
-    Direction { direction: [f64; 3] },
-    /// A point.
-    Point { point: [f64; 3] },
-    /// A circle: centre, normal, major direction, radius.
+    Direction {
+        direction: [f64; 3],
+    },
+    Point {
+        point: [f64; 3],
+    },
     Circle {
         centre: [f64; 3],
         normal: [f64; 3],
         major: [f64; 3],
         radius: f64,
     },
-    /// A cylinder: radius, a point on the axis, the axis.
     Cylinder {
         radius: f64,
         point: [f64; 3],
@@ -258,7 +256,6 @@ pub(crate) enum GeometryCopy {
         y_axis: [f64; 3],
         z_axis: [f64; 3],
     },
-    /// A copy whose type the reader does not decode.
     Unread,
 }
 
@@ -469,7 +466,6 @@ fn is_side_type(type_id: [u8; 16]) -> bool {
         || type_id == CONSTRAINT_SIDE_IMATE_TYPE
 }
 
-/// A cursor at `offset` of the record `payload`.
 fn cursor_at<'a>(
     payload: View<'a>,
     offset: usize,
@@ -706,8 +702,6 @@ fn parse_side<'a>(
     let copy_reference = cursor.u32("constraint side copy reference")?;
     cursor.u32("constraint side state word")?;
     let suffix = cursor.rest("constraint side suffix")?;
-    // The occurrence state record the reference selects; zero reference means
-    // the side names no occurrence.
     let occurrence_ordinal = resolve_typed(
         segment,
         occurrence_reference,
@@ -820,9 +814,6 @@ fn read_context(
     Ok((path, levels))
 }
 
-/// The level matrices of a context tail, or `None` when the tail is absent
-/// or does not match. A one-step path that stores a single identity matrix
-/// yields an empty list: that matrix is not a placement.
 fn context_levels(mut tail: Cursor<'_>, steps: usize) -> Option<Vec<CompactMatrix>> {
     if tail.u16("context tail version").ok()? != 1 {
         return None;
@@ -839,7 +830,6 @@ fn context_levels(mut tail: Cursor<'_>, steps: usize) -> Option<Vec<CompactMatri
         .collect::<Option<Vec<_>>>()?;
     tail.boolean("context tail trailer").ok()?;
     tail.finish("context").ok()?;
-    // An empty path has no later step. That is not a matrix count.
     let expected = steps.checked_sub(1)?;
     if list_count == expected {
         return Some(matrices);
@@ -850,7 +840,6 @@ fn context_levels(mut tail: Cursor<'_>, steps: usize) -> Option<Vec<CompactMatri
     None
 }
 
-/// A compact matrix whose bottom row is that of a placement.
 fn level_matrix(cursor: &mut Cursor<'_>) -> Option<CompactMatrix> {
     let matrix = cursor.compact_matrix().ok()?;
     (matrix.rows()[3] == [0.0, 0.0, 0.0, 1.0]).then_some(matrix)
@@ -918,7 +907,6 @@ fn parse_parameter(
     let formula_reference = cursor.u32("parameter formula reference")?;
     let nominal = cursor.f64("parameter nominal value")?.get();
     let value = cursor.f64("parameter value")?.get();
-    // The unit reference selects the unit record of the parameter.
     let unit = resolve_typed(
         segment,
         unit_reference,
@@ -1026,8 +1014,6 @@ fn parse_copy(
             axis: triple(len - 96, "cylinder axis")?,
         })
     } else if type_id == COPY_FRAME_TYPE {
-        // A frame that does not fill the record, or whose matrix is not a
-        // placement, stays unread. The node itself still parses.
         let mut cursor = cursor_at(payload, data_offset, "frame copy")?;
         match level_matrix(&mut cursor) {
             Some(matrix) if cursor.remaining() == 0 => {

@@ -20,12 +20,9 @@ const VALUE_STRING: &str = "value(s_val)";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FamilyTable {
-    /// Direct owning model object identity.
     root_parent_id: String,
-    /// Direct owning model object name.
     root_parent_name: String,
     pub(crate) offset: usize,
-    /// Optional root generic-name field.
     generic_name: Option<legacy::StringValue>,
     pub(crate) items: Vec<FamilyTableItem>,
     pub(crate) instances: Vec<FamilyTableInstance>,
@@ -33,13 +30,9 @@ pub(crate) struct FamilyTable {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FamilyTableItem {
-    /// Source offset of the item object row.
     offset: usize,
-    /// Stored item identifier.
     item_id: i32,
-    /// Stored item type code.
     type_code: i32,
-    /// Stored visibility flag.
     invisible: i32,
     /// Stored item name, including null or non-UTF-8 forms.
     name: legacy::StringValue,
@@ -47,25 +40,18 @@ pub(crate) struct FamilyTableItem {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FamilyTableInstance {
-    /// Source offset of the instance object row.
     offset: usize,
     /// Stored instance name. This field is required to be non-empty UTF-8.
     name: String,
-    /// Stored instance attributes bitfield.
     attributes: i32,
-    /// Direct model object referenced by the instance row.
     model_object_id: String,
-    /// Values aligned by ordinal with [`FamilyTable::items`].
     values: Vec<FamilyTableValue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FamilyTableValue {
-    /// Legacy value-row object identity.
     source_object_id: String,
-    /// Source offset of the typed value field.
     offset: usize,
-    /// Typed value payload.
     value: FamilyTableValuePayload,
 }
 

@@ -765,7 +765,6 @@ impl Context<'_> {
         fixed::configuration_basenames(self)
     }
 
-    /// The class tag of the type `guid`.
     pub(super) fn class(&self, guid: &str) -> Result<DesignClassTag, CodecError> {
         self.table.class(guid)
     }

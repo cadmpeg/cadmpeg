@@ -61,9 +61,7 @@ impl Placement {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum PartTarget {
-    /// A model body.
     Body(BodyId),
-    /// The ASSEMBLY at this index of [`PartStructure::assemblies`].
     Assembly(usize),
 }
 
@@ -144,11 +142,8 @@ impl PartStructure {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum PrototypeKey {
-    /// A product definition of the model.
     Definition(ProductDefinitionId),
-    /// An external document path or identity and the object in it.
     Document(String, Option<String>),
-    /// A reference that names no document: one prototype per occurrence.
     Occurrence(OccurrenceId),
 }
 
@@ -161,14 +156,9 @@ struct Planner<'a> {
     presence: Presence<'a>,
     shared: BTreeMap<AssemblyKey, usize>,
     visited: BTreeSet<&'a OccurrenceId>,
-    /// The INSTANCE each stated child occurrence places, shared by every
-    /// placement of its owning definition.
     stated: BTreeMap<&'a OccurrenceId, Option<InstancePart>>,
-    /// The child occurrences whose INSTANCE is being stated.
     open: BTreeSet<&'a OccurrenceId>,
-    /// Occurrences whose ASSEMBLY leads its chain with the definition bodies.
     held: Vec<(OccurrenceId, Vec<BodyId>)>,
-    /// The entries of `out`, each stated once for every path to its occurrence.
     omitted: BTreeSet<(OccurrenceId, OccurrenceOmission)>,
     assumed: BTreeSet<(OccurrenceId, OccurrenceAssumption)>,
     out: PartStructure,
@@ -321,8 +311,6 @@ impl<'a> Planner<'a> {
         Ok((key, Vec::new()))
     }
 
-    /// The INSTANCEs of the children of the last occurrence of `path`, in
-    /// ordinal order.
     fn child_instances(&mut self, path: &mut Vec<&'a Occurrence>) -> Vec<InstancePart> {
         let Some(occurrence) = path.last() else {
             return Vec::new();
@@ -344,10 +332,6 @@ impl<'a> Planner<'a> {
         instances
     }
 
-    /// The INSTANCE of the child `occurrence` at `path`, or `None` when it
-    /// states none. A child occurrence states one INSTANCE for every placement
-    /// of the definition that owns it, except where an occurrence above
-    /// overrides the instance or one below it.
     fn child(
         &mut self,
         occurrence: &'a Occurrence,
@@ -372,7 +356,6 @@ impl<'a> Planner<'a> {
         instance
     }
 
-    /// The INSTANCE of one child occurrence the traversal enters.
     fn child_instance(
         &mut self,
         occurrence: &'a Occurrence,
@@ -385,8 +368,6 @@ impl<'a> Planner<'a> {
         Some(InstancePart { part, placement })
     }
 
-    /// The prototype and the bodies of the last occurrence of `path`, or
-    /// `None` when it states no record.
     fn placed(
         &mut self,
         occurrence: &Occurrence,
@@ -399,7 +380,6 @@ impl<'a> Planner<'a> {
         placed.map_err(|cause| self.omit(occurrence, cause)).ok()
     }
 
-    /// The part one prototype with its bodies and child INSTANCEs states.
     fn part(
         &mut self,
         occurrence: &Occurrence,
@@ -469,8 +449,6 @@ impl<'a> Planner<'a> {
         self.push_assembly(vec![InstancePart { part, placement }]);
     }
 
-    /// The TRANSFORM placement of the last occurrence of `path`, or `None` for
-    /// the identity.
     fn placement(&mut self, occurrence: &Occurrence, path: &[&Occurrence]) -> Option<Placement> {
         let transform = InstanceState::of(path)
             .transform
@@ -497,7 +475,6 @@ const IDENTITY_PLACEMENT: Placement = Placement {
     scale: 1.0,
 };
 
-/// The row-major linear part of a transform.
 fn linear(transform: &Transform) -> [f64; 9] {
     let rows = transform.affine_rows();
     std::array::from_fn(|index| rows[index / 3][index % 3])

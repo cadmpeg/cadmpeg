@@ -32,12 +32,8 @@ const TENSOR_ENTRIES: [(usize, usize); 6] = [(0, 0), (1, 1), (2, 2), (0, 1), (1,
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BodyReading {
-    /// Every face's sense, declared regions.
     FaceSense,
-    /// Loop winding where determinable, witnessed regions.
     LoopWinding,
-    /// Face sense with every unconfirmed declared-orientation face in its
-    /// complement reading.
     Complement,
 }
 
@@ -53,13 +49,8 @@ impl BodyReading {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Regions {
-    /// Every face's declared region.
     Declared,
-    /// The region a witness or the empty-reading test establishes, else the
-    /// declared region.
     Witnessed,
-    /// As `Witnessed`, with every unconfirmed face in its complement
-    /// region.
     Complement,
 }
 
@@ -383,12 +374,6 @@ impl VolumeInput<'_> {
         }
     }
 
-    /// The principal moments of `matrix` and its principal axes. The axis
-    /// of a moment is `mass.principal-axes-degenerate` when another moment
-    /// agrees with it within `PRINCIPAL_AXIS_RELATIVE_SEPARATION` of the
-    /// largest plus their error terms. A matrix perturbation of entries at
-    /// most `e` moves each eigenvalue by at most `3e` and the eigenvector of
-    /// an isolated eigenvalue by at most that over its gap to the others.
     fn principal(
         &self,
         matrix: &[[f64; 3]; 3],
@@ -527,7 +512,6 @@ impl VolumeInput<'_> {
         }
     }
 
-    /// The first failing precondition of a measured volume.
     fn failure(&self, sum: &Result<Sum, Missing>) -> Option<Failure> {
         if self.shells.iter().any(|(closed, _)| !closed) {
             return Some(Failure::new(

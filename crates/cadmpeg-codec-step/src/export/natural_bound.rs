@@ -25,11 +25,9 @@ pub(super) struct NaturalBound {
     pub(super) domain: [[f64; 2]; 2],
 }
 
-/// The isolines at the ends of the knot domains of a NURBS surface.
 pub(super) struct PatchSides {
     domain: [[f64; 2]; 2],
     curves: [NurbsCurve; 4],
-    /// Whether sides 0 and 2, and sides 1 and 3, are one curve.
     same: [bool; 2],
 }
 

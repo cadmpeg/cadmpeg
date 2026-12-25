@@ -202,20 +202,11 @@ pub(super) struct DimensionCircle {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Reading {
-    /// It has the center and radius of this stored circle or arc.
     Repeats(Candidate),
-    /// Its center lies on this stored circle or arc, which has its radius,
-    /// and no cylindrical face of the solid is found on it.
     OnCurve(Candidate),
-    /// It has the center and radius of this earlier built circle.
     RepeatsBuilt(SketchEntityId),
-    /// No stored curve of its sketch has its radius, and no cylindrical face
-    /// of the solid lies on it.
     NoCurveOfRadius,
-    /// A stored curve of its radius lies elsewhere in its sketch, and no
-    /// cylindrical face of the solid lies on it.
     Unwitnessed,
-    /// Its sketch has no resolved frame to compare with the solid.
     Unplaced,
 }
 
@@ -227,14 +218,9 @@ struct Candidate {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Outcome {
-    /// Left out; these dimensions, which named it, name the stored curve.
     Redirected(Vec<String>),
-    /// Left out; no relation of the sketch names it.
     Unnamed,
-    /// Stated construction although it is read on a stored curve: these
-    /// relations name it and do not move to that curve.
     Kept(Vec<String>),
-    /// Stated construction.
     Construction,
 }
 
@@ -317,7 +303,6 @@ pub(super) struct Context<'a> {
     pub(super) supports: &'a HashMap<FeatureId, (FeatureId, PrincipalEntity)>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
     pub(super) surfaces: &'a [cadmpeg_ir::geometry::Surface],
-    /// The linear tolerance of the document.
     pub(super) linear: f64,
 }
 
@@ -401,10 +386,7 @@ struct PlacedBlock<'a> {
     block: &'a SketchId,
     id: SketchEntityId,
     insertion: Option<(SketchEntityId, FinitePoint2)>,
-    /// The placement of the instance in the plane of the host.
     placed: Option<BlockInPlane>,
-    /// Each entity of the design that is a copy for the instance, by its position, with the
-    /// definition entity it copies and its solved curve.
     copies: Vec<(usize, SketchEntityId, PlanarCurve)>,
 }
 
@@ -506,9 +488,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
 struct DesignEntities<'a> {
     sketches: HashSet<&'a SketchId>,
     entities: &'a [SketchEntity<Planar>],
-    /// The position of each entity.
     positions: HashMap<&'a str, usize>,
-    /// The one point entity of each sketch that a point record states.
     points: HashMap<(&'a SketchId, &'a str), &'a SketchEntityId>,
 }
 

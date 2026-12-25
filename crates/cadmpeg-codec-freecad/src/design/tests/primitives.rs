@@ -238,7 +238,6 @@ fn transfers_revolution_fillet_and_chamfer_semantics() {
         panic!("chamfer set")
     };
     assert!(matches!(set.size, Some(ChamferSize::DistanceAngle { .. })));
-    // The base has no shape, so the face of the first size is not known.
     assert_eq!(set.flip, None);
     assert_eq!(
         chamfer
@@ -329,7 +328,6 @@ fn applies_legacy_partdesign_chamfer_flip_migration() {
             .expect("versioned chamfer");
         assert_eq!(flip_direction(&result), expected);
         assert_valid_document(result.ir());
-        // Without a shape, the face of the first of two sizes is not known.
         assert_eq!(
             crate::test_support::non_component_losses(result.report()).len(),
             usize::from(chamfer_type != 0)

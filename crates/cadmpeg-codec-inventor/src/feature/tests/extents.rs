@@ -7,7 +7,6 @@ use crate::feature::maps::ProfileRead;
 use crate::feature::operation::{BodyBoolean, Extent, ExtrudeOrigin, Operation, Termination};
 use crate::test_support::sketch_curves::closed_spline_profile;
 
-/// A caller slot `(23, NULL_REPEATED_PATCH)` leaves slot 23 null.
 const NULL_REPEATED_PATCH: u32 = u32::MAX;
 
 fn reals(values: [f64; 3]) -> [cadmpeg_ir::scalar::FiniteReal; 3] {
@@ -45,8 +44,6 @@ fn work_plane_tilted(ordinal: u32) -> PmDcWorkPlane {
     plane
 }
 
-/// [`work_plane`] at `origin`, in centimetres, whose v axis is `v_axis`. The
-/// stored axes need not be orthonormal.
 fn work_plane_with_v_axis(ordinal: u32, origin: [f64; 3], v_axis: [f64; 3]) -> PmDcWorkPlane {
     let mut plane = work_plane_at(ordinal, origin);
     plane.edit(|payload| payload.v_axis = reals(v_axis));
@@ -134,11 +131,7 @@ struct ExtentCase {
     symmetric: bool,
     /// A new-body solid extrusion stores the slot-14 wrapper as its result.
     solid_input: SolidInput,
-    /// The terminating plane states no side of the profile plane, so the
-    /// stored reverse Boolean supplies the travel.
     plane_side_assumed: bool,
-    /// Property slots of the feature record, at least the highest slot in
-    /// use plus one and at least 30.
     slot_count: usize,
     closed_spline: bool,
 }
@@ -707,7 +700,6 @@ fn plane_surface_with(ordinal: u32, extension: Option<u32>, z: f64) -> PmDcFeatu
     surface
 }
 
-/// Whether the operand records state `definition`.
 fn operands_state(
     index: &crate::feature::ProjectionIndex<'_>,
     source: &PmDcFeature,

@@ -352,8 +352,6 @@ fn line_pcurve(id: &str, direction: [f64; 2]) -> Pcurve {
     }
 }
 
-/// A line along u placed by a quarter turn holds u constant, so it is
-/// isoparametric as the line u = 0 is.
 #[test]
 fn a_placed_line_along_a_parameter_is_isoparametric() {
     let basis = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(

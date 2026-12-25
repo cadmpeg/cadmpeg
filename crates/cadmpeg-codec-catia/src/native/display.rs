@@ -326,13 +326,8 @@ fn passed_attributes(attributes: &[u8]) -> Option<u8> {
 pub(crate) struct BlockDisplay<'n> {
     pub(crate) block: &'n CatiaValueBlock,
     pub(crate) graph: Option<&'n CatiaObjectGraph>,
-    /// One entry for each group, in stored order. `None` where a byte of the
-    /// block belongs to no group.
     groups: Option<Vec<RecordDisplay<'n>>>,
-    /// The entity record that each group describes. Empty where the groups and
-    /// the entity records of the graph differ in number.
     entities: Vec<&'n CatiaEntityRecord>,
-    /// The position of each entity's group.
     positions: BTreeMap<u32, usize>,
 }
 

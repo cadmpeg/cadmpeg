@@ -87,7 +87,6 @@ fn offset_basis<'a>(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SurfaceRefusal {
-    /// The shared analytic decoder refuses the value fields.
     Analytic(Refusal),
 }
 

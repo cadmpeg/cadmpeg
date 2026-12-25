@@ -606,9 +606,6 @@ fn frame_sketch_text_record_with_a_turned_over_plane_is_mirrored() {
     assert!(decode_sketch_text(&turned).is_none());
 }
 
-/// One curve of a `txt_tag` glyph outline: two zero bytes, the degree, the fit
-/// tolerance, the knot, weight, and control-point arrays, an f64, two Boolean
-/// bytes, and the parameter interval.
 fn txt_tag_outline_curve(degree: u32, knots: &[f64], points: &[[f64; 3]]) -> Vec<u8> {
     txt_tag_outline_curve_with_weights(degree, knots, &[], points)
 }
@@ -755,11 +752,6 @@ fn a_txt_tag_outline_curve_outside_its_block_form_is_refused() {
     assert!(decode_sketch_text_at(&txt_tag_sketch_text_record_with_outline(&outline), 2).is_none());
 }
 
-/// Build one sketch-text record: `properties` are the property-block keys in
-/// stream order, `slots` says whether each parameter-reference member is
-/// written, and `frame` gives the anchor in centimetres and the rotation in
-/// radians of a frame text's placement transform, or `None` for path text,
-/// which stores no transform.
 fn sketch_text_record(
     properties: &[(&str, u64)],
     slots: [Option<u32>; 2],

@@ -40,7 +40,6 @@ fn reals(values: &[f64]) -> Vec<u8> {
         .collect()
 }
 
-/// A `B_SURFACE` or `B_CURVE` node that names its descriptor and data nodes.
 fn carrier(kind: u16, index: u32, nurbs: u32, data: u32) -> Vec<u8> {
     let mut carrier = 5u32.to_be_bytes().to_vec();
     carrier.extend(pointers(&[1, 1, 1, 1, 1]));
@@ -83,8 +82,6 @@ fn curve_stream_with(extra: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// A `B_CURVE` stream whose descriptor states `degree` over two poles, with
-/// the multiplicities `mults` and the knots `knots`.
 fn curve_stream_of(degree: u16, mults: [u16; 2], knots: [f64; 2]) -> Vec<u8> {
     let mut nurbs = degree.to_be_bytes().to_vec();
     nurbs.extend(2u32.to_be_bytes());
@@ -287,8 +284,6 @@ fn shared_curve_data_with_unresolved_controls_resolves_neither_carrier() {
     });
 }
 
-/// An embedded-schema header whose node types declare their field lists at
-/// first use.
 fn embedded_header() -> Vec<u8> {
     transmit_header_of(
         b": TRANSMIT FILE (partition) nurbs",

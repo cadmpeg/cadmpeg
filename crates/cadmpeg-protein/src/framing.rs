@@ -11,9 +11,7 @@ use crate::{CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TE
 /// framing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordFrame {
-    /// Byte offset in the dechunked logical stream.
     logical_offset: usize,
-    /// Complete record bytes, including the opening marker.
     bytes: Vec<u8>,
 }
 
@@ -141,8 +139,6 @@ fn close_open_record(
 
 #[cfg(test)]
 mod tests {
-    /// A stream of `pages`, each a next-page index, a used byte count, a
-    /// record-start flag, and a fill byte for its used body bytes.
     fn paged(pages: &[(i32, u16, u16, u8)]) -> Vec<u8> {
         let mut bytes = vec![0_u8; crate::STREAM_HEADER_LEN];
         let offset = crate::layout::instance_stream_header::DECLARED_SIZE;

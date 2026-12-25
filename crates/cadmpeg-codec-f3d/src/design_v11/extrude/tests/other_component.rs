@@ -29,7 +29,6 @@ fn step(key: &str) -> PathStep {
     }
 }
 
-/// The stored placement of the target that `stated` keeps.
 fn kept(stated: &Stated) -> Option<&NativeOption> {
     extrude(stated)
         .native_options
@@ -38,8 +37,6 @@ fn kept(stated: &Stated) -> Option<&NativeOption> {
         .map(|(_, option)| option)
 }
 
-/// An Extrude in occurrence 1, 10 mm above the root, to a face of occurrence
-/// 2, which was 17 mm above the root at the pick and is `z` above it now.
 fn to_other_component(z: f64) -> Document {
     let mut document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, true)
         .groups([end(1, 120, 121)])
@@ -97,13 +94,10 @@ fn a_target_in_another_component_states_its_occurrence_and_its_plane() {
     else {
         panic!("a plane witness: {pick:?}")
     };
-    // The plane is in the frame of its component.
     assert_eq!(plane.origin().get(), Point3::new(0.0, 0.0, 8.0));
     assert_eq!(kept(&stated), None);
 }
 
-/// Both occurrences hold the component of the Extrude, and none moved since the
-/// pick.
 #[test]
 fn a_target_in_another_occurrence_of_the_same_component_states_both_occurrences() {
     for (target_key, other) in [("2", true), ("1", false)] {
@@ -233,10 +227,6 @@ fn the_offset_of_a_target_in_an_unknown_occurrence_stays_an_option() {
 
 const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
 
-/// The target plane is at z 8 in its component. The placements of the two
-/// components put it at z 15 or at z -12 in the component of the Extrude, and it
-/// gives the direction for both values of the stored reversal. The direction is
-/// charged where the face has its place by its name alone.
 #[test]
 fn the_direction_and_the_offset_follow_the_placed_target_plane() {
     for (z, expected, offset) in [(1.7, false, negated(0)), (-1.0, true, parameter(0))] {
@@ -263,8 +253,6 @@ fn the_direction_and_the_offset_follow_the_placed_target_plane() {
     }
 }
 
-/// The confirmed place of a face holds for the state of the Extrude, also where
-/// the component moved after it.
 #[test]
 fn a_later_move_of_the_target_component_leaves_the_direction() {
     let stated = to_other_component(-30.0).stated();

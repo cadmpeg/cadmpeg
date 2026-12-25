@@ -68,7 +68,6 @@ fn a_record_with_another_class_in_its_suffix_has_no_named_value() {
     );
 }
 
-/// A catalog of `count` entries, `entry 0` the first.
 fn catalog(count: usize) -> CatiaCatalog {
     CatiaCatalog::from_source(Catalog {
         pos: 0,

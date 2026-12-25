@@ -19,9 +19,6 @@ use super::super::names::class;
 use super::Reader;
 use crate::sole;
 
-/// The sine of the largest angle between the travel and a dimension that runs
-/// along it, or the normal of a plane that lies across it. The cosine of this
-/// angle is `1 - 1e-6`.
 const EPS_ALONG_SINE: f64 = 1.414_213_208_819_66e-3;
 const EPS_LEAN: f64 = 1.0e-3;
 const EPS_CAP: f64 = 1.0e-4;

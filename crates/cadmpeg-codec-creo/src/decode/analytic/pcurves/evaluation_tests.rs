@@ -52,8 +52,6 @@ fn native_midpoint_evaluates_a_degree_sixteen_plane() {
     );
 }
 
-/// The range of a radius-2 circle that two plane charts sample at `chart_points`,
-/// between the carrier points at angle 0 and angle pi.
 fn upper_semicircle_range(chart_points: &[[f64; 2]]) -> [f64; 2] {
     use cadmpeg_ir::geometry::analytic::{CircleCurve, PlaneSurface};
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};

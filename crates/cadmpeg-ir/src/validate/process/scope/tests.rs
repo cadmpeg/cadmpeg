@@ -534,9 +534,6 @@ fn body_selection(body: crate::ids::BodyId) -> SetSelection {
     }
 }
 
-/// The fixture plus a second body, both listed by the part and its current
-/// state, and a second setup in the same scope whose operation uses the
-/// fixture's machining feature. The feature names workpiece index 0.
 fn shared_feature(first: impl Fn(&CadIr) -> crate::ids::BodyId, second_body: bool) -> CadIr {
     let mut ir = document();
     let first_body = ir.geometry.bodies[0].id.clone();

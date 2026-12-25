@@ -115,8 +115,6 @@ const POINT_DATA_PLANE_POINT: u32 = 12;
 const POINT_DATA_HOST_POINT: u32 = 17;
 pub(crate) const POINT_DATA_EDGE_CENTER: u32 = 5;
 pub(crate) const POINT_DATA_EDGE_POINT: u32 = 11;
-/// Accepted difference, in source centimetres, between a carrier position and
-/// the value that the placement form requires.
 const EPS_HOLE_CARRIER_POSITION_CM: f64 = 1.0e-9;
 const EPS_HOLE_PLANE_FRAME: f64 = 1.0e-9;
 
@@ -358,9 +356,6 @@ pub(crate) struct DesignHoleConstruction {
 }
 
 impl DesignHoleConstruction {
-    /// Entry point of each placed Hole, in source model centimetres. `None`
-    /// when the carrier and its point-data records do not form an admitted
-    /// placement.
     pub(crate) fn entry_points(&self) -> Option<Vec<[FiniteReal; 3]>> {
         if self.locations.is_empty() {
             return None;
@@ -420,7 +415,6 @@ impl DesignHoleConstruction {
         }
     }
 
-    /// Whether the carrier states that sketch-point records place the Hole.
     pub(crate) fn placed_by_sketch_points(&self) -> bool {
         self.reference_type == HOLE_CARRIER_SKETCH_POINTS
     }
@@ -429,12 +423,10 @@ impl DesignHoleConstruction {
         self.reference_type == HOLE_CARRIER_FACE_POINT
     }
 
-    /// Whether the carrier places the Hole at a point on a construction plane.
     pub(crate) fn placed_on_plane(&self) -> bool {
         self.reference_type == HOLE_CARRIER_PLANE_POINT
     }
 
-    /// Drilling vector in model space under the scope's direction control.
     pub(crate) fn drilling_direction(&self, direction_control: u8) -> Option<[f64; 3]> {
         match direction_control {
             0 => Some(self.direction.map(|component| -component.get())),
