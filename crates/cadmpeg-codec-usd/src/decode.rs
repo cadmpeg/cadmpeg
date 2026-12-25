@@ -4,11 +4,14 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::text::insert_attribute_text;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::SourceFidelity;
+
+use crate::loss::UsdLossCode;
 
 /// Source attribute holding the metres per scene unit.
 const ATTRIBUTE_METERS_PER_UNIT: &str = "meters_per_unit";
@@ -23,17 +26,25 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         cadmpeg_core::nonblank_const!(ATTRIBUTE_METERS_PER_UNIT),
         metrics.meters_per_unit.to_string(),
     )]);
-    if let Some(default_prim) = &metrics.default_prim {
-        attributes.insert(
+    let controls_omitted = metrics.default_prim.as_ref().is_some_and(|default_prim| {
+        insert_attribute_text(
+            &mut attributes,
             cadmpeg_core::nonblank_const!(ATTRIBUTE_DEFAULT_PRIM),
-            default_prim.clone(),
-        );
-    }
+            default_prim,
+        )
+    });
     let mut ir = CadIr::decoded(SourceMeta::classified(source.layers, attributes));
     ir.up_axis = Some(metrics.up_axis);
     let mut body = {
         let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
         body.losses = source.losses;
+        if controls_omitted {
+            body.losses
+                .push(UsdLossCode::HeaderControlsOmitted.note(format!(
+                    "source attribute {ATTRIBUTE_DEFAULT_PRIM} contained control characters that \
+                 were omitted"
+                )));
+        }
         body
     };
     if !ctx.container_only() {

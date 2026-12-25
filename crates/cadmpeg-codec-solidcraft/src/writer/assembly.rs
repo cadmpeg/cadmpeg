@@ -13,7 +13,7 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::products::{Presence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
@@ -70,49 +70,6 @@ fn refuse_configured_suppression(ir: &CadIr) -> Result<(), cadmpeg_core::CodecEr
         }
     }
     Ok(())
-}
-
-/// The definitions that the root and the unplaced definitions reach.
-fn reached<'a>(
-    ir: &'a CadIr,
-    root: Option<&'a ProductDefinitionId>,
-    follow: impl Fn(&Occurrence) -> bool,
-) -> BTreeSet<&'a ProductDefinitionId> {
-    let definitions: BTreeMap<_, _> = ir
-        .model
-        .product_definitions
-        .iter()
-        .map(|product| (&product.id, product))
-        .collect();
-    let occurrences: BTreeMap<_, _> = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| (&occurrence.id, occurrence))
-        .collect();
-    let placed: BTreeSet<_> = occurrences
-        .values()
-        .map(|occurrence| &occurrence.prototype)
-        .collect();
-    let mut pending: Vec<_> = definitions
-        .keys()
-        .copied()
-        .filter(|id| Some(*id) == root || !placed.contains(id))
-        .collect();
-    let mut found = BTreeSet::new();
-    while let Some(id) = pending.pop() {
-        if !found.insert(id) {
-            continue;
-        }
-        let children = definitions
-            .get(id)
-            .into_iter()
-            .flat_map(|product| &product.occurrences)
-            .filter_map(|child| occurrences.get(child).copied())
-            .filter(|child| follow(child));
-        pending.extend(children.map(|child| &child.prototype));
-    }
-    found
 }
 
 fn hidden_occurrence_paths(
@@ -211,11 +168,11 @@ impl AssemblyPlan {
             }
         }
         refuse_configured_suppression(ir)?;
-        let omitted_components: BTreeSet<_> = reached(ir, root, |_| true)
-            .difference(&reached(ir, root, |occurrence| {
-                occurrence.suppressed != Some(true)
-            }))
-            .map(|id| (*id).clone())
+        let omitted_components: BTreeSet<_> = Presence::new(ir)
+            .absent_parts()
+            .definitions
+            .into_iter()
+            .cloned()
             .collect();
         let omitted_owners: BTreeSet<_> = omitted_components
             .iter()
@@ -573,11 +530,7 @@ pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) ->
             continue;
         };
         let Some(color) = look.color else { continue };
-        let channels = [color.r.get(), color.g.get(), color.b.get()]
-            .map(|c| cadmpeg_core::convert::truncate_f64_to_u8((c * 255.0).round()));
-        let [Some(r), Some(g), Some(b)] = channels else {
-            continue;
-        };
+        let [r, g, b, _] = color.to_rgba8();
         let appearance = look
             .appearance
             .and_then(|appearance| appearance.name.as_deref())
@@ -595,6 +548,7 @@ mod tests {
     use super::*;
     use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::design::ops::shared::JointKind;
+    use cadmpeg_ir::products::Occurrence;
     use cadmpeg_ir::topology::Color;
 
     fn assembly_ir() -> CadIr {

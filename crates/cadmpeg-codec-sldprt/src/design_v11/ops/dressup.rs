@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::text::decimal_number;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NameKind;
@@ -248,8 +249,8 @@ fn radius_size(reader: &mut Reader<'_>, name: Option<&str>) -> Option<FilletSize
     radius
 }
 
-/// The sets of a variable fillet, one for each group of edges that share
-/// their radii.
+/// The sets of a variable fillet, one for each group of edges that share the
+/// dimensions of their radii.
 fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Vec<FilletSet> {
     let sets = stored.radii.iter().map(|group| {
         let radii = &group.stations;
@@ -819,10 +820,7 @@ fn selected_faces<'a>(
 
 /// The number `n` of a dimension named `D<n>`.
 fn numbered(name: &str) -> Option<u32> {
-    name.strip_prefix('D')
-        .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))?
-        .parse()
-        .ok()
+    decimal_number(name.strip_prefix('D')?)
 }
 
 #[cfg(test)]
