@@ -484,19 +484,20 @@ fn a_plane_entity_without_an_id_references_its_work_plane_scope() {
     assert_eq!(scope(&unmarked_block, 0), None);
 }
 
-/// The entity of a scope is the constructed plane entity directly before it
-/// whose reference names it.
+/// f3d.md: the reference of a constructed plane entity names its scope, at
+/// any record distance.
 #[test]
 fn a_work_plane_scope_takes_the_plane_entity_that_references_it() {
     use crate::test_support::origin_types::{other_type_row, plane_entity_row};
     use crate::test_support::zip_fixture::with_scan;
     const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
     const META: &str = "f3d:FusionAssetName[Active]/Design1/MetaStream.dat";
-    let entity = |entity_id, scope_record, marked, types: &[_]| {
-        let archive = build_work_plane_test_archive(
-            &[(STREAM, entity_id, scope_record, [0, 1], marked, "Plane1")],
-            EMPTY_PROPERTIES,
-        );
+    let entity_among = |entities: &[(u64, u64, u8)], types: &[_]| {
+        let entities = entities
+            .iter()
+            .map(|&(entity, scope, marked)| (STREAM, entity, scope, [0, 1], marked, "Plane1"))
+            .collect::<Vec<_>>();
+        let archive = build_work_plane_test_archive(&entities, EMPTY_PROPERTIES);
         with_scan(&archive, |scan| {
             let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
             scope.id = format!("f3d:{STREAM}:design-parameter-scope#407");
@@ -515,12 +516,24 @@ fn a_work_plane_scope_takes_the_plane_entity_that_references_it() {
             scope.work_plane_frame().unwrap().work_plane_entity
         })
     };
+    let entity = |entity_id, scope_record, marked, types: &[_]| {
+        entity_among(&[(entity_id, scope_record, marked)], types)
+    };
     let listed = [plane_entity_row(META, 406)];
     assert_eq!(entity(406, 407, 1, &listed), Some(406));
     assert_eq!(entity(406, 409, 1, &listed), None);
     assert_eq!(entity(406, 407, 0, &listed), None);
-    assert_eq!(entity(405, 407, 1, &[plane_entity_row(META, 405)]), None);
+    assert_eq!(
+        entity(405, 407, 1, &[plane_entity_row(META, 405)]),
+        Some(405)
+    );
     assert_eq!(entity(406, 407, 1, &[other_type_row(META, 406)]), None);
+    let rows = [404, 405, 406].map(|entity| plane_entity_row(META, entity));
+    assert_eq!(
+        entity_among(&[(405, 407, 1), (406, 407, 1)], &rows),
+        Some(406)
+    );
+    assert_eq!(entity_among(&[(404, 407, 1), (405, 407, 1)], &rows), None);
 }
 
 #[test]

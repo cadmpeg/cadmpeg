@@ -1382,6 +1382,14 @@ pub(super) fn prepare_mirror_selection_planes(
         .enumerate()
         .map(|(idx, history)| (std::ptr::from_ref(history), idx))
         .collect();
+    let scopes_of_plane_entities = scopes
+        .iter()
+        .filter_map(|scope| {
+            let entity = scope.work_plane_frame()?.work_plane_entity?;
+            let stream = crate::ids::native_stream(&scope.id)?;
+            Some(((stream.to_owned(), entity), scope.record_index))
+        })
+        .collect::<HashMap<_, _>>();
 
     for (scope_index, scope) in scopes.iter_mut().enumerate() {
         let stream = crate::ids::native_stream(&scope.id).map(str::to_owned);
@@ -1487,11 +1495,16 @@ pub(super) fn prepare_mirror_selection_planes(
                 {
                     let Some(scope_record_index) = u32::try_from(operand.primary_identity)
                         .ok()
-                        .and_then(|identity| identity.checked_add(1))
-                        .filter(|next_record| {
+                        .and_then(|identity| {
+                            scopes_of_plane_entities
+                                .get(&(stream.to_owned(), identity))
+                                .copied()
+                                .or_else(|| identity.checked_add(1))
+                        })
+                        .filter(|record| {
                             construction
                                 .plane_scope_record_index
-                                .is_none_or(|scope| scope.value == *next_record)
+                                .is_none_or(|scope| scope.value == *record)
                         })
                     else {
                         continue;

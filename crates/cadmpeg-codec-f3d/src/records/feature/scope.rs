@@ -2623,8 +2623,7 @@ pub(crate) struct DesignWorkPlaneTransform {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) input_selections: Option<Vec<DesignWorkPlaneInput>>,
-    /// Record of the constructed plane entity that references the scope and
-    /// stands directly before it.
+    /// Record of the constructed plane entity that references the scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) work_plane_entity: Option<u32>,
 }

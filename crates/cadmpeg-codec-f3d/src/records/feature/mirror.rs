@@ -256,7 +256,8 @@ impl DesignMirrorPlaneFrame {
     }
 }
 
-/// `WorkPlane` scope at a construction-plane selection identity plus one.
+/// `WorkPlane` scope that the plane entity at a construction-plane selection
+/// identity references, or else the scope at that identity plus one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DesignMirrorConstructionPlaneScope {
     pub(crate) scope_record_index: u32,

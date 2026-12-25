@@ -948,7 +948,7 @@ fn work_plane_validator_checks_sketch_profile_and_path_curve_selections() {
 }
 
 #[test]
-fn work_plane_validator_admits_only_the_plane_entity_directly_before_the_scope() {
+fn work_plane_validator_admits_only_a_constructed_plane_entity() {
     use crate::test_support::origin_types::{other_type_row, plane_entity_row, plane_row};
     const META: &str = "f3d:Design/MetaStream.dat";
     crate::test_support::with_decode_context(|service_ctx| {
@@ -985,7 +985,8 @@ fn work_plane_validator_admits_only_the_plane_entity_directly_before_the_scope()
         };
         assert!(valid(Some(406), plane_entity_row(META, 406)));
         assert!(valid(None, other_type_row(META, 406)));
-        assert!(!valid(Some(405), plane_entity_row(META, 405)));
+        assert!(valid(Some(405), plane_entity_row(META, 405)));
+        assert!(!valid(Some(405), plane_entity_row(META, 406)));
         assert!(valid(Some(406), plane_row(META, 406)));
         let mut unknown = plane_row(META, 406);
         unknown.set_version(2);
