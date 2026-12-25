@@ -79,10 +79,10 @@ impl Topology {
     }
 
     /// The faces of the bodies that `selects` accepts, in arena order.
-    pub fn faces_of_bodies<'a>(
-        &'a self,
+    pub fn faces_of_bodies(
+        &self,
         selects: impl Fn(&BodyId) -> bool,
-    ) -> impl Iterator<Item = &'a Face> {
+    ) -> impl Iterator<Item = &Face> {
         let shells = self.body_owners().shells_of(selects);
         self.faces
             .iter()
