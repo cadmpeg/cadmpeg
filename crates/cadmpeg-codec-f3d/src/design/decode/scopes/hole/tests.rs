@@ -854,7 +854,7 @@ const WORDED: super::ExtentLayout = super::ExtentLayout {
     control: true,
 };
 
-/// The block after the extent controls of type versions 5 and 7: u32 `1`,
+/// The block after the extent controls of type versions 5 to 7: u32 `1`,
 /// four counted UTF-16 names, and the u32 hole type.
 fn standard_block(names: [&str; 4], hole_type: u32) -> Vec<u8> {
     let mut bytes = 1_u32.to_le_bytes().to_vec();
@@ -962,9 +962,10 @@ fn hole_extent_leading_word_follows_the_type_version() {
 
     assert_eq!(super::extent_layout(3), Some(LEGACY));
     assert_eq!(super::extent_layout(4), Some(BARE));
-    assert_eq!(super::extent_layout(5), Some(WORDED));
-    assert_eq!(super::extent_layout(7), Some(WORDED));
-    for unproven in [1, 2, 6, 8] {
+    for worded in [5, 6, 7] {
+        assert_eq!(super::extent_layout(worded), Some(WORDED));
+    }
+    for unproven in [1, 2, 8] {
         assert_eq!(super::extent_layout(unproven), None);
     }
 }
@@ -1035,8 +1036,9 @@ type ExtentForm = (&'static [u8], bool, Option<u32>, Option<Option<u8>>);
 
 #[test]
 fn hole_extent_uses_the_admitted_scope_frame_without_a_point_carrier() {
-    let forms: [ExtentForm; 6] = [
+    let forms: [ExtentForm; 7] = [
         (&[0, 0, 0, 0, 1, 1, 0, 0], false, Some(7), Some(Some(0))),
+        (&[9, 8, 7, 6, 1, 1, 0, 0], false, Some(6), Some(Some(0))),
         (&[0, 0, 0, 0, 1, 1, 1, 0], true, Some(5), Some(Some(1))),
         (&[1, 1, 0, 0], false, Some(4), Some(Some(0))),
         (&[1, 1, 0, 1], false, Some(3), Some(None)),

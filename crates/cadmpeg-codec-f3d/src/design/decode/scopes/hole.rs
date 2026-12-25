@@ -349,7 +349,7 @@ fn extent_layout(type_version: u32) -> Option<ExtentLayout> {
     let (leading_word, control) = match type_version {
         3 => (false, false),
         4 => (false, true),
-        5 | 7 => (true, true),
+        5..=7 => (true, true),
         _ => return None,
     };
     Some(ExtentLayout {
@@ -429,7 +429,7 @@ fn hole_extent_payload(
     })
 }
 
-/// The fields that type versions 5 and 7 store after their extent controls.
+/// The fields that type versions 5 to 7 store after their extent controls.
 struct HoleStandardBlock {
     standard: Option<hole::DesignHoleStandard>,
     direction_control: Option<crate::records::identity::Located<u8>>,
