@@ -31,7 +31,7 @@ const TRANSLATION_HALF: [[f64; 4]; 4] = [
 
 #[test]
 fn a_local_component_path_carrier_supplies_a_local_occurrence_pose() {
-    use crate::records::feature::assembly_features::{
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
         DesignComponentOccurrencePlacement,
     };
@@ -69,8 +69,10 @@ fn a_local_component_path_carrier_supplies_a_local_occurrence_pose() {
     let occurrence = |record_index: u32| {
         DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
             id: format!("f3d:Design/BulkStream.dat:design-component-occurrence#{record_index}"),
-            class_tag: crate::records::references::DesignClassTag::try_from("290".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "290".to_owned(),
+            )
+            .unwrap(),
             record_index,
             byte_offset: u64::from(record_index),
             component_record_index: 159,
@@ -78,7 +80,7 @@ fn a_local_component_path_carrier_supplies_a_local_occurrence_pose() {
                 .to_owned()
                 .try_into()
                 .unwrap(),
-            occurrence_guid: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            occurrence_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 "9d257e32-3a1f-45da-bbec-cfc658b575dc".to_owned(),
             )
             .unwrap()
@@ -172,8 +174,8 @@ fn a_two_element_path_reads_with_the_types_of_the_records_it_names() {
     assert_eq!(
         carrier.inline_types,
         [
-            Some(crate::records::component_path::DesignComponentPathElementKind::Component),
-            Some(crate::records::component_path::DesignComponentPathElementKind::Occurrence),
+            Some(cadmpeg_f3d_native::records::component_path::DesignComponentPathElementKind::Component),
+            Some(cadmpeg_f3d_native::records::component_path::DesignComponentPathElementKind::Occurrence),
         ]
     );
     let swapped = with_typed_reference(&plain, 159, OCCURRENCE_TYPE);

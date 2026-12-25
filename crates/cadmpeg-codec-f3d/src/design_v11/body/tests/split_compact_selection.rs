@@ -2,10 +2,10 @@
 
 use super::*;
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::scope::DesignSplitScope;
-use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::test_support::origin_types::{component_row, origin_design_types};
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::scope::DesignSplitScope;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::ids::{ContainerId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};

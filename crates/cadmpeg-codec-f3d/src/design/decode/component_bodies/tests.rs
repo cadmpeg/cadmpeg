@@ -4,11 +4,11 @@ use std::io::{Cursor, Write};
 
 use zip::CompressionMethod;
 
-use crate::records::bodies::DesignBodyBinding;
 use crate::test_support::roster_design::{
     second_container, Container, Form, RosterDesign, COMPONENT, CONTAINER, LISTED, NAMES_OWNER,
     OTHER_COMPONENT, OTHER_CONTAINER, OTHER_OWNER, OWNER, ROSTER, THIRD_CONTAINER,
 };
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 
 impl RosterDesign {
     fn bindings(&self) -> Vec<DesignBodyBinding> {

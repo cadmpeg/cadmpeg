@@ -5,8 +5,8 @@ use std::num::NonZeroU32;
 use crate::design::test_support::typed_dimension_frame::*;
 use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
 use crate::layout::sketch_item_dimension_frame_text as text_frame;
-use crate::records::dimensions::DesignDimensionAnnotationFrame;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
 
 #[test]
 fn a_typed_reference_frame_reads_its_operands_owner_and_sketch() {
@@ -128,7 +128,9 @@ fn paired_flag_notes_name_each_frame_up_to_the_bound() {
         .starts_with("1 further typed-reference dimension frame(s)"));
 }
 
-fn frame_findings(native: crate::native::F3dNative) -> Vec<cadmpeg_ir::report::check::Finding> {
+fn frame_findings(
+    native: cadmpeg_f3d_native::native::F3dNative,
+) -> Vec<cadmpeg_ir::report::check::Finding> {
     let frames = native
         .design_dimension_annotation_frames
         .iter()

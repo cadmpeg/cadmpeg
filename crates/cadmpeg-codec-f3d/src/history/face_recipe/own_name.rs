@@ -11,10 +11,10 @@ use super::{FaceRecipeIndex, Lanes};
 use crate::design::decode::dimension_frames::is_standard_recipe_reference_frame;
 use crate::history::body_closures::stable_ref;
 use crate::history::face_resolution::effective_faces;
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::face::{prefix_operand_ordinals, DesignFaceOperand};
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::face::{prefix_operand_ordinals, DesignFaceOperand};
 
 struct OwnName<'a> {
     token_offset: u64,

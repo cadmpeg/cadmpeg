@@ -49,9 +49,9 @@ fn a_new_body_loft_with_a_sheet_output_is_a_surface_loft() {
 
 #[test]
 fn a_loft_without_a_stored_form_states_the_kind_of_the_body_that_it_inserts() {
-    use crate::records::feature::scope::DesignScopePayload;
     use crate::test_support::native_fixture::{decode_full, f3d_native};
     use crate::test_support::zip_fixture::with_member;
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
 
     let control: &[u8] = include_bytes!("../../../../corpus/f3d/reverse_normal_loft_control.f3d");
     let loft = |bytes: &[u8]| {

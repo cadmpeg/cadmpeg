@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::path_features::pipe::RECIPE_GUID;
 use crate::test_support::indexed_header;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID;
 use std::collections::HashMap;
 
 const INPUT: u32 = 100;
@@ -57,7 +57,7 @@ fn types(
 #[test]
 fn a_line_plane_input_reads_the_selection_that_its_identity_type_states() {
     use crate::design::decode::operands::work_constructions::work_plane_line_input;
-    use crate::records::feature::scope::DesignWorkPlaneInput;
+    use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
     const CURVE_IDENTITY: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
     let entity = selection(&single(503), INPUT + 4);
     let mut pair = single(0);
@@ -85,12 +85,15 @@ fn a_line_plane_input_reads_the_selection_that_its_identity_type_states() {
 }
 
 fn recipe_selection(
-    families: &[(&[u8], crate::records::recipes::ConstructionRecipeKind)],
+    families: &[(
+        &[u8],
+        cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind,
+    )],
     next: u32,
     later_record: bool,
 ) -> (
     Vec<u8>,
-    Vec<crate::records::recipes::ConstructionRecipe>,
+    Vec<cadmpeg_f3d_native::records::recipes::ConstructionRecipe>,
     u64,
 ) {
     let mut bytes = Vec::new();
@@ -110,7 +113,7 @@ fn recipe_selection(
         for value in [-1i32, 2, 1, -1, 0, 0] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        recipes.push(crate::records::recipes::ConstructionRecipe {
+        recipes.push(cadmpeg_f3d_native::records::recipes::ConstructionRecipe {
             id: format!("f3d:Design/BulkStream.dat:construction-recipe#{at}"),
             byte_offset: at,
             kind: *kind,
@@ -136,7 +139,7 @@ fn envelope(selection: (&'static str, u32)) -> HashMap<u64, Vec<(&'static str, u
 #[test]
 fn a_tangent_plane_input_reads_the_one_face_or_vertex_recipe_of_its_envelope() {
     use crate::design::decode::operands::work_constructions::work_plane_recipe_input;
-    use crate::records::recipes::ConstructionRecipeKind;
+    use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
     type Families<'a> = &'a [(&'static [u8], ConstructionRecipeKind)];
     const FACE: (&[u8], ConstructionRecipeKind) =
         (b"face_recipe_data", ConstructionRecipeKind::Face);
@@ -213,14 +216,16 @@ fn a_tangent_plane_input_reads_the_one_face_or_vertex_recipe_of_its_envelope() {
     gapped.extend_from_slice(&bytes[22..]);
     let shifted = recipes
         .iter()
-        .map(|recipe| crate::records::recipes::ConstructionRecipe {
-            id: format!(
-                "f3d:Design/BulkStream.dat:construction-recipe#{}",
-                recipe.byte_offset + 11
-            ),
-            byte_offset: recipe.byte_offset + 11,
-            ..recipe.clone()
-        })
+        .map(
+            |recipe| cadmpeg_f3d_native::records::recipes::ConstructionRecipe {
+                id: format!(
+                    "f3d:Design/BulkStream.dat:construction-recipe#{}",
+                    recipe.byte_offset + 11
+                ),
+                byte_offset: recipe.byte_offset + 11,
+                ..recipe.clone()
+            },
+        )
         .collect::<Vec<_>>();
     assert!(work_plane_recipe_input(
         &gapped,
@@ -237,7 +242,7 @@ fn a_tangent_plane_input_reads_the_one_face_or_vertex_recipe_of_its_envelope() {
     bytes.extend_from_slice(FACE.0);
     bytes.extend_from_slice(&[0; 24]);
     indexed_header(&mut bytes, *b"308", 206);
-    recipes.push(crate::records::recipes::ConstructionRecipe {
+    recipes.push(cadmpeg_f3d_native::records::recipes::ConstructionRecipe {
         id: format!("f3d:Design/BulkStream.dat:construction-recipe#{outside}"),
         byte_offset: outside,
         kind: ConstructionRecipeKind::Face,

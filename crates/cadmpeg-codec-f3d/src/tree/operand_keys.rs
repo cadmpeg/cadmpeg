@@ -8,9 +8,9 @@ use std::hash::Hash;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
 
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 pub(crate) fn carrier_key(carrier: &DesignComponentOccurrence) -> (&str, &str) {
     (carrier.id.as_str(), carrier.occurrence_guid.as_str())

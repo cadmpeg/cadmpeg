@@ -18,7 +18,7 @@ mod user_knots;
 #[track_caller]
 fn assert_protein_native_edit_declined(
     message: &str,
-    edit: impl FnOnce(&mut crate::native::F3dNative),
+    edit: impl FnOnce(&mut cadmpeg_f3d_native::native::F3dNative),
 ) {
     let source = crate::test_support::zip_fixture::f3d_with_smbh_and_protein(
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),

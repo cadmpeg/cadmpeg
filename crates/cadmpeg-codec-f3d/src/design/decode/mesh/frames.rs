@@ -7,9 +7,11 @@ use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::View;
 
-use crate::bytes::property_block::PropertyBlock;
-use crate::bytes::{lp_ascii_filtered_view, lp_utf16_bounded_view, take_reference, Reference};
-use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::bytes::{
+    lp_ascii_filtered_view, lp_utf16_bounded_view, take_reference, Reference,
+};
+use cadmpeg_f3d_native::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ReceivedBody {

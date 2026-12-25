@@ -7,7 +7,7 @@ use super::fillet_blends::{
 };
 use super::treatment_candidates::shared_support_edges;
 use crate::design::edge_resolve::group_edges::{GroupEdges, TreatmentSet, TreatmentSize};
-use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashSet;
 
