@@ -391,7 +391,8 @@ fn native_validation_accepts_shared_sketch_members_only_without_an_owner() {
             .max()
             .expect("entity headers")
             + 1;
-        claimant.entity_id = crate::records::identity::DesignEntityId::from_parts(prefix, suffix);
+        claimant.entity_id =
+            cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts(prefix, suffix);
         claimant.id = format!("{}-shared", claimant.id);
         let owner_entity_id =
             cadmpeg_core::text::NonBlankString::new(claimant.entity_id.as_str().to_owned());

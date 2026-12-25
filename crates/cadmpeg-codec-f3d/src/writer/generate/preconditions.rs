@@ -5,20 +5,22 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 
-use crate::native::F3dNative;
-use crate::records::{
+use cadmpeg_asm::brep::records::{EvaluatedToleranceSlot, TolerantEdgeTail, TolerantVertexTail};
+use cadmpeg_core::graph::follow;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::{
     entity_header::SegmentType,
     sketch_geometry::SketchCurveGeometry,
     sketch_links::faults::{design_link_faults, subentity_tag_faults, LinkFault},
 };
-use cadmpeg_asm::brep::records::{EvaluatedToleranceSlot, TolerantEdgeTail, TolerantVertexTail};
-use cadmpeg_core::graph::follow;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::topology::edge_balance::EdgeBalance;
+use cadmpeg_ir::topology::edge_balance::Boundaries;
 
 use super::reduce::{DroppedRecords, Unwritable};
 pub(super) fn validate_source_less_procedural_carriers(target: &CadIr) -> Result<(), CodecError> {
@@ -192,7 +194,7 @@ pub(super) fn validate_source_less_recipes(native: &F3dNative) -> Result<(), Cod
 
 fn source_less_design_record_type<'a>(
     native: &'a F3dNative,
-    class_tag: &crate::records::references::DesignClassTag,
+    class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
     record_kind: &str,
 ) -> Result<&'a SegmentType, CodecError> {
@@ -389,7 +391,7 @@ pub(super) fn sketch_records_naming(
     native: &F3dNative,
     dropped: &BTreeSet<u32>,
 ) -> Option<Unwritable> {
-    use crate::records::sketch_geometry::SketchTextLayout;
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchTextLayout;
 
     if dropped.is_empty() {
         return None;
@@ -1029,7 +1031,7 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             || point.record_form().class_version() != point_type.version
             || !matches!(
                 point.record_form(),
-                crate::records::sketch_geometry::SketchPointRecordForm::Version11 {
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::Version11 {
                     derived_type: false,
                     ..
                 }
@@ -1199,7 +1201,7 @@ pub(super) fn validate_source_less_design_ownership(native: &F3dNative) -> Resul
             entity_modules.insert(*entity_id, design_type.module.clone());
         }
     }
-    let base = |design_type: &crate::records::entity_header::SegmentType| {
+    let base = |design_type: &cadmpeg_f3d_native::records::entity_header::SegmentType| {
         let base = design_type.base_type_guid.value()?;
         types_by_guid.get(base.as_str()).copied()
     };
@@ -1208,7 +1210,7 @@ pub(super) fn validate_source_less_design_ownership(native: &F3dNative) -> Resul
         if design_type
             .base_type_guid
             .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
             == Some(design_type.type_guid.as_str())
         {
             return Err(CodecError::InvalidInput(format!(
@@ -1272,7 +1274,7 @@ pub(super) fn validate_source_less_history_graph(
     let states = native
         .asm_histories
         .iter()
-        .flat_map(crate::history_records::AsmHistory::states)
+        .flat_map(cadmpeg_f3d_native::history_records::AsmHistory::states)
         .collect::<Vec<_>>();
     let boards = states
         .iter()
@@ -1470,8 +1472,10 @@ pub(super) fn validate_source_less_design_links(
 
 pub(super) fn validate_source_less_body_kinds(
     geometry: &cadmpeg_ir::document::Topology,
+    double_sided: impl Fn(&FaceId) -> bool,
 ) -> Result<(), CodecError> {
-    for (body, derived) in geometry.bodies.iter().zip(derived_body_kinds(geometry)) {
+    let kinds = derived_body_kinds(geometry, double_sided);
+    for (body, derived) in geometry.bodies.iter().zip(kinds) {
         if body.kind != derived {
             return Err(CodecError::InvalidInput(format!(
                 "body {} declares {:?} but its incidence graph is {:?}",
@@ -1482,85 +1486,25 @@ pub(super) fn validate_source_less_body_kinds(
     Ok(())
 }
 
+/// A face without a loop for which `double_sided` holds does not close its body.
 pub(super) fn derived_body_kinds(
     geometry: &cadmpeg_ir::document::Topology,
+    double_sided: impl Fn(&FaceId) -> bool,
 ) -> Vec<cadmpeg_ir::topology::BodyKind> {
-    let edges = geometry
-        .edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let curves = geometry
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<HashMap<_, _>>();
-    let collapsed = |edge: &cadmpeg_ir::ids::EdgeId| {
-        edges.get(edge).is_some_and(|edge| {
-            edge.ends
-                .as_ref()
-                .is_some_and(|ends| ends.start == ends.end)
-                && edge.curve().is_none_or(|curve| {
-                    curves.get(curve).is_some_and(|curve| {
-                        matches!(
-                            curve.geometry,
-                            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(_))
-                        )
-                    })
-                })
-        })
-    };
-    let derive = |body: &cadmpeg_ir::topology::Body| {
-        let shell_ids = geometry
-            .regions
-            .iter()
-            .filter(|region| region.body == body.id)
-            .flat_map(cadmpeg_ir::topology::Region::stated_shells)
-            .collect::<BTreeSet<_>>();
-        let face_ids = geometry
-            .faces
-            .iter()
-            .filter(|face| shell_ids.contains(&face.shell))
-            .map(|face| &face.id)
-            .collect::<BTreeSet<_>>();
-        let has_wires = geometry
-            .shells
-            .iter()
-            .filter(|shell| shell_ids.contains(&shell.id))
-            .any(|shell| {
-                shell.wire_edges().next().is_some() || shell.free_vertices().next().is_some()
-            });
-        let loop_ids = geometry
-            .faces
-            .iter()
-            .filter(|face| face_ids.contains(&face.id))
-            .flat_map(|face| face.loops.stated())
-            .collect::<BTreeSet<_>>();
-        let coedge_ids = geometry
-            .loops
-            .iter()
-            .filter(|loop_| loop_ids.contains(&loop_.id))
-            .flat_map(cadmpeg_ir::topology::Loop::coedges)
-            .collect::<BTreeSet<_>>();
-        if face_ids.is_empty() {
-            cadmpeg_ir::topology::BodyKind::Wire
-        } else if has_wires {
-            cadmpeg_ir::topology::BodyKind::General
-        } else {
-            let mut uses = EdgeBalance::default();
-            for coedge in &geometry.coedges {
-                if coedge_ids.contains(&coedge.id) && !collapsed(&coedge.edge) {
-                    uses.add(&coedge.edge, coedge.sense);
-                }
-            }
-            if uses.closes() == Some(true) {
-                cadmpeg_ir::topology::BodyKind::Solid
-            } else {
-                cadmpeg_ir::topology::BodyKind::Sheet
-            }
-        }
-    };
-    geometry.bodies.iter().map(derive).collect()
+    let records = TopologyRecords::new(geometry);
+    Boundaries {
+        bodies: &geometry.bodies,
+        regions: &geometry.regions,
+        shells: &geometry.shells,
+        faces: &geometry.faces,
+        loops: &geometry.loops,
+        coedges: &geometry.coedges,
+    }
+    .kinds(double_sided, |edge| {
+        records
+            .edges(edge.as_str())
+            .is_some_and(|edge| edge.is_point(|curve| records.curves(curve.as_str())))
+    })
 }
 
 #[cfg(test)]
@@ -1575,7 +1519,7 @@ mod tests {
         leading: f64,
     ) -> TolerantVertexTail {
         TolerantVertexTail {
-            source_namespace: NativeRecordNamespace::new(crate::ids::ID_FORMAT),
+            source_namespace: NativeRecordNamespace::new(cadmpeg_f3d_native::ids::ID_FORMAT),
             record_index,
             vertex: vertex.clone(),
             leading_tolerances: [

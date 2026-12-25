@@ -1,28 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bind_combine_tools, tool_occurrence_losses};
-use crate::history_records::{
+use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
 };
-use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
-use crate::records::feature::combine::{
+use cadmpeg_f3d_native::records::feature::combine::{
     BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
     DesignCombineOperation, DesignCombineTools,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::identity::RecordedValue;
-use crate::records::recipes::{
+use cadmpeg_f3d_native::records::identity::RecordedValue;
+use cadmpeg_f3d_native::records::recipes::{
     ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
     ConstructionRecipeSelector, DesignComponentBodyContext, DesignComponentNamingSpace,
 };
-use crate::records::topology::body_recipe::{
-    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
-    DesignComponentBody, DesignOperandOwner,
+use cadmpeg_f3d_native::records::topology::body_recipe::{
+    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignComponentBody, DesignOperandOwner,
 };
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -89,40 +88,18 @@ fn history(source: &str, states: &[(i64, Links<'_>)]) -> AsmHistory {
 
 fn operand(record: u32, ordinal: u32, context: &str, slot: i64) -> DesignBodyRecipeOperand {
     DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
-        id: format!("{STREAM}:design-body-recipe-operand#{record}"),
-        scope_record_index: 100,
         owner: DesignOperandOwner::ScopeReference {
             scope_reference_ordinal: ordinal,
         },
-        record_index: record,
-        byte_offset: 0,
         class_tag: "365".to_owned().try_into().unwrap(),
-        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        asset_id_offset: 56,
         context_id: context.to_owned().try_into().unwrap(),
-        context_id_offset: 132,
-        selector_tail: None,
-        references: vec![DesignBodyRecipeReference {
-            design_reference: 1092,
-            design_reference_offset: 25,
-            form: 33,
-            form_offset: 33,
-            candidate_faces: Vec::new(),
-            preceding_candidate_faces: Vec::new(),
-            preceding_body_slots: Vec::new(),
-        }],
-        nested_record_index: u64::from(record) + 3,
-        nested_record_index_offset: 38,
+        references: vec![crate::design::test_support::body_recipe_reference(1092, 33)],
         recipe_id: format!("recipe-{record}"),
-        resolved_face_slot: None,
         resolved_body_state_id: Some(1),
         resolved_body_slot: Some(slot),
         resolved_body_face_slots: vec![10],
-        next_record_index: record + 4,
         next_byte_offset: 256,
+        ..crate::design::test_support::body_recipe_operand_draft(STREAM, 100, record)
     })
     .unwrap()
 }
@@ -148,11 +125,12 @@ fn recipe(record: u32, design_id: &str, selector: u32) -> ConstructionRecipe {
 }
 
 fn combine() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#100"),
         DesignFeatureKind::Combine,
         100,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -295,7 +273,7 @@ fn a_tool_of_another_component_without_one_linked_body_selects_no_body() {
 }
 
 fn in_part(id: &str) -> String {
-    crate::ids::qualify(id, "part").expect("a scoped identity")
+    cadmpeg_f3d_native::ids::qualify(id, "part").expect("a scoped identity")
 }
 
 fn bound_in_two_documents(slots: [i64; 2], finalized: bool) -> [DesignBodyRecipeOperand; 2] {

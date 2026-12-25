@@ -3,12 +3,12 @@ use crate::test_support::native_fixture::f3d_native_mut;
 use crate::test_support::operand_group_frame;
 
 fn face_findings(
-    kind: crate::records::recipes::ConstructionRecipeKind,
+    kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind,
     operand_length: u64,
     recipe_byte_offset: u64,
 ) -> Vec<cadmpeg_ir::report::check::Finding> {
     scope_face_findings(
-        crate::records::feature::scope::DesignFeatureKind::OffsetFaces,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::OffsetFaces,
         kind,
         operand_length,
         recipe_byte_offset,
@@ -16,8 +16,8 @@ fn face_findings(
 }
 
 fn scope_face_findings(
-    scope_kind: crate::records::feature::scope::DesignFeatureKind,
-    kind: crate::records::recipes::ConstructionRecipeKind,
+    scope_kind: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
+    kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind,
     operand_length: u64,
     recipe_byte_offset: u64,
 ) -> Vec<cadmpeg_ir::report::check::Finding> {
@@ -33,54 +33,48 @@ fn scope_face_findings(
 }
 
 fn face_operand_group(
-    role: crate::records::topology::extrude_selection::DesignOperandRole,
+    role: cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole,
     ordinal: u32,
-) -> crate::records::topology::construction::DesignConstructionOperandGroup {
-    use crate::records::{
-        identity::Located,
-        topology::construction::{
-            DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
-            DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
-        },
+) -> cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup {
+    use cadmpeg_f3d_native::records::topology::construction::{
+        DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
+        DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
     };
     DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: "f3d:Design/BulkStream.dat:design-construction-operand-group#1".into(),
-        scope_record_index: 10,
         scope_reference_ordinal: ordinal,
-        record_index: 1,
         byte_offset: 800,
-        class_tag: "277".to_owned().try_into().unwrap(),
-        members: vec![Located {
-            value: 100,
-            offset: 826,
-        }],
-        lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(821, 858))
             .unwrap(),
-        operand_role: DesignConstructionOperandRole::Other(role),
         role_offset: 840,
-        paired_class_tag: "258".to_owned().try_into().unwrap(),
         paired_byte_offset: 880,
+        ..crate::design::test_support::operand_group_draft(
+            "f3d:Design/BulkStream.dat:design-construction-operand-group#1".into(),
+            10,
+            1,
+            crate::design::test_support::located_members(&[100], 826),
+            DesignConstructionOperandRole::Other(role),
+        )
     })
     .unwrap()
 }
 
 fn operand_ir(
-    scope_kind: crate::records::feature::scope::DesignFeatureKind,
-    kind: crate::records::recipes::ConstructionRecipeKind,
+    scope_kind: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
+    kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind,
     operand_length: u64,
     recipe_byte_offset: u64,
-    group_role: Option<crate::records::topology::extrude_selection::DesignOperandRole>,
+    group_role: Option<cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole>,
     next_reference_at: Option<u64>,
     group_ordinal: u32,
 ) -> (cadmpeg_ir::CadIr, String) {
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         decal::DesignRecordHeader,
         feature::scope::DesignParameterScope,
         recipes::ConstructionRecipe,
         references::DesignClassTag,
         topology::{
-            body_recipe::DesignOperandGroup, face::DesignFaceOperand, face::DesignFaceOperandDraft,
+            body_recipe::DesignOperandGroup,
+            face::{DesignFaceOperand, DesignFaceOperandDraft},
         },
     };
 
@@ -89,21 +83,24 @@ fn operand_ir(
     let recipe_id = format!("{stream}:construction-recipe#0");
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#10"),
         scope_kind,
         10,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(if next_reference_at.is_some() {
-                    vec![1, 100, 2]
-                } else if group_ordinal == 0 {
-                    vec![1, 2, 100]
-                } else {
-                    (2..2 + group_ordinal).chain([1, 100]).collect()
-                });
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                    if next_reference_at.is_some() {
+                        vec![1, 100, 2]
+                    } else if group_ordinal == 0 {
+                        vec![1, 2, 100]
+                    } else {
+                        (2..2 + group_ordinal).chain([1, 100]).collect()
+                    },
+                );
             draft.layout_fixture_frame();
         })
         .unwrap();
@@ -199,11 +196,11 @@ fn frame_findings(
 }
 
 fn operand_findings(
-    scope_kind: crate::records::feature::scope::DesignFeatureKind,
-    kind: crate::records::recipes::ConstructionRecipeKind,
+    scope_kind: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
+    kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind,
     operand_length: u64,
     recipe_byte_offset: u64,
-    group_role: Option<crate::records::topology::extrude_selection::DesignOperandRole>,
+    group_role: Option<cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole>,
     next_reference_at: Option<u64>,
     group_ordinal: u32,
 ) -> Vec<cadmpeg_ir::report::check::Finding> {
@@ -221,7 +218,7 @@ fn operand_findings(
 #[test]
 fn face_operand_rejects_overflowed_program_origin() {
     let findings = face_findings(
-        crate::records::recipes::ConstructionRecipeKind::Face,
+        cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Face,
         16,
         u64::MAX - 15,
     );

@@ -144,14 +144,7 @@ fn decode(document: &str, shape: &str) -> cadmpeg_ir::DecodeResult {
 }
 
 fn messages(result: &cadmpeg_ir::DecodeResult, code: FreecadLossCode) -> Vec<&str> {
-    let code = code.note("").code;
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.note("").code)
 }
 
 fn operation<'a>(ir: &'a CadIr, name: &str) -> &'a FeatureOperation {

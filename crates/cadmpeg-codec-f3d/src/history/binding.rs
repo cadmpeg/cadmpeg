@@ -3,15 +3,17 @@
 
 use super::topology_rows::{historical_topology, historical_topology_with_tags};
 use crate::clock::Instant;
-use crate::history_records::archive::HistoricalRecordArchive;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::CachedRecordArchive;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition};
 use cadmpeg_asm::brep::attributes::{attribute_next, attribute_owner};
 use cadmpeg_asm::history::DeltaStateView;
 use cadmpeg_asm::sab::{Record, Token, TokenSlice};
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::CachedRecordArchive;
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition,
+};
 use cadmpeg_ir::index::FastBuildHasher;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
@@ -1952,7 +1954,7 @@ fn container_rows_precollected(
         records,
         kept_faces,
         bytes,
-        crate::ids::ID_FORMAT,
+        cadmpeg_f3d_native::ids::ID_FORMAT,
     )?;
     Ok(historical_topology(&out)?.filter(IndexedTopology::ordered))
 }

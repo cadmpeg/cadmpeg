@@ -71,12 +71,7 @@ fn literal(text: &str) -> Expression {
 }
 
 fn shift(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap()
+    crate::test_support::translate(x, 0.0, 0.0)
 }
 
 fn definition(operation: OperationFamily) -> FeatureDefinition {

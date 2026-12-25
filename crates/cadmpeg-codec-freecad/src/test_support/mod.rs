@@ -6,6 +6,13 @@ use cadmpeg_core::serde_erase::json;
 pub(crate) mod brep_text;
 pub(crate) mod test_archive;
 
+pub(crate) fn recipe(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/freecad_fcstd/fixtures/recipes")
+        .join(format!("{name}.FCStd"));
+    std::fs::read(path).expect("CC0 recipe")
+}
+
 pub(crate) fn corpus_fixtures() -> Vec<std::path::PathBuf> {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/freecad_fcstd/fixtures");
@@ -94,23 +101,6 @@ pub(crate) fn cached_full_decode(
             .map_err(|error| error.to_string())
     })
     .clone()
-}
-
-pub(crate) fn assert_retained_refusal_at<T>(
-    input: &[u8],
-    operation: &str,
-    decode: impl Fn(&cadmpeg_core::decode::DecodeContext<'_>) -> Result<T, cadmpeg_core::CodecError>,
-) {
-    use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
-    cadmpeg_test_support::refusal::resource_limit_at(
-        ResourceDimension::RetainedBytes,
-        operation,
-        |cap| {
-            let mut policy = DecodePolicy::default();
-            policy.limits.max_retained_bytes = cap;
-            cadmpeg_core::decode::test_support::with_decode_context(input, &policy, &decode)
-        },
-    );
 }
 
 pub(crate) fn validate_native(

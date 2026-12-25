@@ -115,10 +115,7 @@ fn bind_rows(
         losses,
     )
     .unwrap();
-    ir.native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as_for_decode(ctx, "display_poses")
+    cadmpeg_f3d_native::native::load_display_poses(ctx, ir.native.namespace_any("f3d").unwrap())
         .unwrap()
 }
 
@@ -367,12 +364,11 @@ fn scene_rows_inside_an_unread_document_have_their_own_loss() {
         &mut losses,
     )
     .unwrap();
-    let rows: Vec<DisplayPose> = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as_for_decode(&ctx, "display_poses")
-        .unwrap();
+    let rows: Vec<DisplayPose> = cadmpeg_f3d_native::native::load_display_poses(
+        &ctx,
+        ir.native.namespace_any("f3d").unwrap(),
+    )
+    .unwrap();
     assert!(rows
         .iter()
         .all(|row| row.binding == SceneBinding::Unbound {}));

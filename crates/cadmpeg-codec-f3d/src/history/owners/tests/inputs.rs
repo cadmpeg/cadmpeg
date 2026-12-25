@@ -3,13 +3,13 @@
 //! the consumed feature takes.
 
 use super::*;
-use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
-use crate::records::feature::combine::{
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
+use cadmpeg_f3d_native::records::feature::combine::{
     DesignCombineBodyNode, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
     DesignCombineOperation, DesignCombineTools,
 };
-use crate::records::feature::scope::DesignScopePayloadMut;
-use crate::records::topology::body_recipe::{
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+use cadmpeg_f3d_native::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
     DesignOperandOwner,
 };
@@ -29,34 +29,17 @@ impl Document {
         let record_index = scope + 4000;
         let operand = DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
             id: format!("{STREAM}:body-recipe#{record_index}"),
-            scope_record_index: scope,
             owner,
-            record_index,
-            byte_offset: 0,
             class_tag: "316".to_owned().try_into().unwrap(),
             asset_id: ASSET.to_owned().try_into().unwrap(),
-            asset_id_offset: 56,
             context_id: CONTEXT.to_owned().try_into().unwrap(),
-            context_id_offset: 132,
-            selector_tail: None,
             references: vec![DesignBodyRecipeReference {
-                design_reference: 301,
-                design_reference_offset: 25,
-                form: 33,
-                form_offset: 33,
-                candidate_faces: Vec::new(),
-                preceding_candidate_faces: Vec::new(),
                 preceding_body_slots: vec![3],
+                ..crate::design::test_support::body_recipe_reference(301, 33)
             }],
-            nested_record_index: u64::from(record_index + 3),
-            nested_record_index_offset: 38,
-            recipe_id: format!("{STREAM}:recipe#{record_index}"),
-            resolved_face_slot: None,
             resolved_body_state_id: slot.map(|_| 7),
             resolved_body_slot: slot,
-            resolved_body_face_slots: Vec::new(),
-            next_record_index: record_index + 4,
-            next_byte_offset: 300,
+            ..crate::design::test_support::body_recipe_operand_draft(STREAM, scope, record_index)
         });
         self.native
             .design_body_recipe_operands
@@ -140,7 +123,7 @@ fn combine(document: &mut Document, scope: u32, form: DesignCombineForm, creator
     if let DesignScopePayloadMut::Combine(slot) = document.scope(scope).payload_mut() {
         slot.operation = Some(DesignCombineOperation {
             form,
-            operation: crate::records::feature::combine::BooleanKind::Join,
+            operation: cadmpeg_f3d_native::records::feature::combine::BooleanKind::Join,
             operation_offset: 0,
             keep_tools: false,
             keep_tools_offset: 0,

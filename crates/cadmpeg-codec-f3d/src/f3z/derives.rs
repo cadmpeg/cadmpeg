@@ -18,16 +18,14 @@ use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use serde::Deserialize;
 
 use super::F3zSession;
 use crate::design::decode::external_derive::{
     decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_TYPE,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::derived_base::is_derived_base_kind;
-use crate::records::identity::Located;
 use crate::xref::message_name;
+use cadmpeg_f3d_native::records::feature::derived_base::is_derived_base_kind;
 
 pub(super) mod single;
 
@@ -60,19 +58,7 @@ impl Followed {
     }
 }
 
-cadmpeg_core::named_optional_field!(deserialize_label, Located<String>, "label");
-
-/// A scope row of the Design stream, as far as the join reads it.
-#[derive(Deserialize)]
-struct ScopeRow {
-    id: String,
-    record_index: u64,
-    #[serde(default)]
-    kind: String,
-    /// The custom label that the scope tail stores.
-    #[serde(default, deserialize_with = "deserialize_label")]
-    label: Option<Located<String>>,
-}
+use cadmpeg_f3d_native::native::ScopeRow;
 
 fn item_name<'a>(derive: &'a DesignExternalDerive, scopes: &[&'a ScopeRow]) -> Option<&'a str> {
     scopes
@@ -198,11 +184,10 @@ fn scope_ids(
     let Some(namespace) = ir.native.own(token) else {
         return Ok(scopes);
     };
-    let rows: Vec<ScopeRow> = namespace
-        .arena_as_for_decode(ctx, "design_parameter_scopes")
-        .map_err(CodecError::from)?;
+    let rows =
+        cadmpeg_f3d_native::native::load_scope_rows(ctx, namespace).map_err(CodecError::from)?;
     for row in rows {
-        let member = crate::ids::member_key(&row.id).map(str::to_owned);
+        let member = cadmpeg_f3d_native::ids::member_key(&row.id).map(str::to_owned);
         scopes
             .entry(member)
             .or_default()
@@ -278,7 +263,7 @@ fn merged_sketches(ir: &cadmpeg_ir::CadIr, scope: &str, targets: &[u64]) -> Vec<
                     .native_ref
                     .as_ref()
                     .map(Identity::as_str)
-                    .and_then(crate::ids::member_key)
+                    .and_then(cadmpeg_f3d_native::ids::member_key)
                     == Some(scope)
         });
         if let (Some(sketch), None) = (matching.next(), matching.next()) {
@@ -376,7 +361,7 @@ fn timeline_item(features: &[Feature], member: Option<&str>, record_index: u32) 
         let own = feature
             .native_ref
             .as_ref()
-            .and_then(|native| crate::ids::member_key(native.as_str()));
+            .and_then(|native| cadmpeg_f3d_native::ids::member_key(native.as_str()));
         own == member
             && feature.id.as_str().ends_with(&suffix)
             && matches!(
@@ -536,36 +521,35 @@ pub(super) fn apply(
                 }
             }
             for native_ref in &linked {
-                let feature = ir.design.features.iter().find(|feature| {
+                let Some(feature) = ir.design.features.iter().find(|feature| {
                     feature.native_ref.as_ref().map(Identity::as_str) == Some(native_ref.as_str())
-                });
-                let prefix = feature.map(|feature| format!("feature {}:", feature.id));
+                }) else {
+                    continue;
+                };
+                let prefix = format!("feature {}:", feature.id);
                 *losses = losses
                     .drain(..)
                     .filter_map(|loss| {
-                        if loss.code != F3dLossCode::FeatureDesignOperandOmitted.kind() {
+                        if loss.code != F3dLossCode::FeatureDesignOperandOmitted.kind()
+                            || !loss.message.starts_with(&prefix)
+                        {
                             return Some(loss);
                         }
-                        if prefix
-                            .as_ref()
-                            .is_some_and(|prefix| loss.message.starts_with(prefix))
-                        {
-                            if loss.message.ends_with("the source of the derived bodies.") {
-                                return None;
-                            }
-                            if loss
-                                .message
-                                .contains("the source and the frame of the derived bodies")
-                            {
-                                return Some(F3dLossCode::FeatureDesignOperandOmitted.note(
-                                    loss.message.replace(
-                                        "the source and the frame of the derived bodies",
-                                        "the frame of the derived bodies",
-                                    ),
-                                ));
-                            }
+                        if loss.message.ends_with("the source of the derived bodies.") {
+                            return None;
                         }
-                        (!loss.message.contains(native_ref.as_str())).then_some(loss)
+                        if loss
+                            .message
+                            .contains("the source and the frame of the derived bodies")
+                        {
+                            return Some(F3dLossCode::FeatureDesignOperandOmitted.note(
+                                loss.message.replace(
+                                    "the source and the frame of the derived bodies",
+                                    "the frame of the derived bodies",
+                                ),
+                            ));
+                        }
+                        Some(loss)
                     })
                     .collect();
             }

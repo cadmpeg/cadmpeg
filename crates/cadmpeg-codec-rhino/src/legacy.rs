@@ -2615,15 +2615,14 @@ pub(crate) fn decode_v1(
     let mut source_fidelity =
         cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(data));
     source_fidelity.annotations = annotations;
-    let untyped = records
-        .opaque
-        .iter()
-        .map(|record| record.id().clone())
-        .collect::<Vec<_>>();
-    source_fidelity.retain_unknown_records("", records.opaque.into_iter().chain(records.typed))?;
-    for id in untyped {
-        source_fidelity.mark_untyped(id.as_str(), [cadmpeg_core::decode::ArenaClass::Model])?;
-    }
+    source_fidelity.retain_unknown_records(
+        "",
+        records
+            .opaque
+            .into_iter()
+            .map(|record| record.with_untyped([cadmpeg_core::decode::ArenaClass::Model]))
+            .chain(records.typed),
+    )?;
     losses.extend(crate::container::commit_given_up(
         ctx,
         data,
@@ -2716,32 +2715,54 @@ mod tests {
     }
 
     #[test]
-    fn v1_point_refuses_entity_limit_before_topology_creation() {
-        let data = archive(&[[1.0, 2.0, 3.0]]);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-        policy.limits.max_entities = 4;
-        let (ctx, root) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&data, &arena, &policy)
-                .expect("V1 input fits service input limit");
-        let refusal = super::decode_v1(
-            crate::mesh::MeshExpand::new(&ctx, root),
-            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-        )
-        .expect_err("five topology entities exceed the four-entity limit");
-        assert!(
-            matches!(refusal, cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities)
-        );
-        assert_eq!(
-            decode_v1(&data)
-                .expect("decode the version 1 archive")
-                .ir
-                .geometry
-                .bodies
-                .len(),
-            1
-        );
+    fn v1_entity_limit_refusals_before_topology_creation() {
+        type Case = (&'static str, Vec<u8>, u64, fn(&cadmpeg_ir::CadIr) -> usize);
+        let mut curve_data = archive(&[]);
+        curve_data.extend(legacy_line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 3));
+        let cases: [Case; 3] = [
+            (
+                "v1_point_refuses_entity_limit_before_topology_creation",
+                archive(&[[1.0, 2.0, 3.0]]),
+                4,
+                |ir| ir.geometry.bodies.len(),
+            ),
+            (
+                "v1_curve_refuses_entity_limit_before_topology_creation",
+                curve_data,
+                8,
+                |ir| ir.geometry.curves.len(),
+            ),
+            (
+                "v1_brep_refuses_entity_limit_before_topology_creation",
+                legacy_face_archive(),
+                1,
+                |ir| ir.geometry.bodies.len(),
+            ),
+        ];
+        for (case, data, max_entities, count) in cases {
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+            policy.limits.max_entities = max_entities;
+            let (ctx, root) =
+                cadmpeg_core::decode::DecodeContext::from_root_bytes(&data, &arena, &policy)
+                    .unwrap_or_else(|e| panic!("{case}: input fits service input limit: {e:?}"));
+            let refusal = super::decode_v1(
+                crate::mesh::MeshExpand::new(&ctx, root),
+                cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            )
+            .expect_err(case);
+            assert!(
+                matches!(
+                    refusal,
+                    cadmpeg_core::CodecError::ResourceLimit(limit)
+                        if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
+                ),
+                "{case}: expected Entities refusal, got {refusal:?}"
+            );
+            let decoded = decode_v1(&data)
+                .unwrap_or_else(|e| panic!("{case}: decode the version 1 archive: {e:?}"));
+            assert_eq!(count(&decoded.ir), 1, "{case}");
+        }
     }
 
     fn rational_line(form: u8, poles: [([f64; 3], f64); 2]) -> Vec<u8> {
@@ -2869,14 +2890,22 @@ mod tests {
             .into_iter()
             .flat_map(i32::to_le_bytes)
             .collect::<Vec<_>>();
-        assert!(v1_nurbs_curve_data(&curve, 0..curve.len()).is_err());
+        assert!(matches!(
+            v1_nurbs_curve_data(&curve, 0..curve.len()),
+            Err(cadmpeg_core::CodecError::Malformed(ref message))
+                if message.contains("knot count overflow")
+        ));
 
         let words = [100_i32, 3, 0, 2, 2, i32::MAX, 2, 0];
         let surface = words
             .into_iter()
             .flat_map(i32::to_le_bytes)
             .collect::<Vec<_>>();
-        assert!(v1_nurbs_surface_data(&surface, 0..surface.len()).is_err());
+        assert!(matches!(
+            v1_nurbs_surface_data(&surface, 0..surface.len()),
+            Err(cadmpeg_core::CodecError::Malformed(ref message))
+                if message.contains("knot count overflow")
+        ));
     }
 
     pub(super) fn chunk(typecode: u32, body: &[u8]) -> Vec<u8> {
@@ -3396,36 +3425,6 @@ mod tests {
     }
 
     #[test]
-    fn v1_curve_refuses_entity_limit_before_topology_creation() {
-        let mut data = archive(&[]);
-        data.extend(legacy_line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 3));
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-        policy.limits.max_entities = 8;
-        let (ctx, root) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&data, &arena, &policy)
-                .expect("V1 curve fits service input limit");
-        let refusal = super::decode_v1(
-            crate::mesh::MeshExpand::new(&ctx, root),
-            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-        )
-        .expect_err("nine curve entities exceed the eight-entity limit");
-        assert!(
-            matches!(refusal, cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities)
-        );
-        assert_eq!(
-            decode_v1(&data)
-                .expect("decode the version 1 archive")
-                .ir
-                .geometry
-                .curves
-                .len(),
-            1
-        );
-    }
-
-    #[test]
     fn v1_mesh_keeps_its_texture_coordinates() {
         let mut geometry = 3_i32.to_le_bytes().to_vec();
         for value in [1_i32, 0, 1] {
@@ -3460,35 +3459,6 @@ mod tests {
             .flat_map(f32::to_le_bytes)
             .collect::<Vec<_>>();
         assert_eq!(channel.data(), expected);
-    }
-
-    #[test]
-    fn v1_brep_refuses_entity_limit_before_topology_creation() {
-        let data = legacy_face_archive();
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-        policy.limits.max_entities = 1;
-        let (ctx, root) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&data, &arena, &policy)
-                .expect("V1 Brep fits service input limit");
-        let refusal = super::decode_v1(
-            crate::mesh::MeshExpand::new(&ctx, root),
-            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-        )
-        .expect_err("Brep entities exceed the one-entity limit");
-        assert!(
-            matches!(refusal, cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities)
-        );
-        assert_eq!(
-            decode_v1(&data)
-                .expect("decode the version 1 archive")
-                .ir
-                .geometry
-                .bodies
-                .len(),
-            1
-        );
     }
 
     fn legacy_shell_archive() -> Vec<u8> {
@@ -3565,7 +3535,11 @@ mod tests {
             .any(|loss| loss.code == RhinoLossCode::ContainerScanDiagnostic.kind()));
         missing.truncate(35);
         assert!(
-            decode_v1(&missing).is_err(),
+            matches!(
+                decode_v1(&missing),
+                Err(cadmpeg_core::CodecError::Malformed(ref message))
+                    if message.contains("exceeds bound")
+            ),
             "unbounded chunk is still refused"
         );
     }

@@ -1,31 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::bind_delete_face_groups;
 use crate::history::fallback_face::Withdrawals;
-use crate::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalTopology};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalTopology};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use std::collections::HashMap;
 
 const ROLE_0X10: u64 = 0x10_0000_0000;
 
 fn operand(record_index: u32, ordinal: usize, faces: &[i64]) -> DesignFaceOperand {
-    json::from_value(cadmpeg_core::json!({
-        "id": format!("f3d:test:face-operand#{record_index}"), "scope_record_index": 10,
-        "scope_reference_ordinal": ordinal + 1, "group_record_index": 20,
-        "group_member_ordinal": ordinal, "record_index": record_index, "byte_offset": 0,
-        "class_tag": "282", "paired_byte_offset": 12, "paired_class_tag": "259",
-        "recipe_record_index": record_index + 3, "recipe_record_byte_offset": 24,
-        "recipe_id": format!("f3d:test:recipe#{record_index}"), "recipe_prefix_offset": 35,
-        "recipe_prefix_bytes": "", "recipe_references": [],
-        "recipe_kind": "bounded_face", "recipe_program_offset": 0,
-        "recipe_program": [0], "recipe_node_offsets": [], "recipe_nodes": [],
-        "resolved_face_slots": faces,
-        "next_record_index": record_index + 2, "next_byte_offset": 36
-    }))
-    .unwrap()
+    crate::design::test_support::bounded_face_operand_with(
+        &format!("f3d:test:face-operand#{record_index}"),
+        10,
+        20,
+        record_index,
+        u32::try_from(ordinal).unwrap(),
+        &format!("f3d:test:recipe#{record_index}"),
+        &cadmpeg_core::json!({
+            "class_tag": "282", "paired_byte_offset": 12, "recipe_record_byte_offset": 24,
+            "recipe_prefix_offset": 35, "resolved_face_slots": faces,
+            "next_record_index": record_index + 2, "next_byte_offset": 36
+        }),
+    )
 }
 
 fn group(role: u64, members: &[u32]) -> DesignConstructionOperandGroup {

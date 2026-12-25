@@ -2,14 +2,21 @@
 //! Compressed stream frame.
 
 use cadmpeg_container::compression::inflate_zlib_exact;
-use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
 use crate::layout::frame_header as header;
 
+pub(crate) const LEGACY_BLOCK_SIZE: u32 = 0x10000;
+
 pub(crate) struct Frame<'a> {
     pub(crate) payload: View<'a>,
+    pub(crate) block_size: u32,
     pub(crate) trailing: usize,
+}
+
+pub(crate) fn is_framed(bytes: &[u8]) -> bool {
+    View::u32_le_at(bytes, 0) == Some(header::MAGIC_VALUE)
 }
 
 pub(crate) fn payload<'a>(
@@ -31,19 +38,34 @@ pub(crate) fn payload<'a>(
     let mut blocks = Vec::new();
     for index in 0..count {
         if index > 0 {
+            // Legacy 0x10000-block frames can keep an older payload_length
+            // high-water mark while writing only the blocks needed by the
+            // active stream.
+            if block_size == LEGACY_BLOCK_SIZE && cursor.unread().is_empty() {
+                break;
+            }
             compressed_length = cursor.req_u32_le()?;
         }
         blocks.push(block(ctx, &mut cursor, compressed_length, block_size)?);
     }
     let trailing = cursor.unread().len();
+    let inflated = blocks
+        .len()
+        .checked_mul(block_bytes)
+        .ok_or_else(|| CodecError::Malformed("frame inflated length overflows memory".into()))?;
+    let available = length.min(inflated);
     if let [only] = blocks.as_slice() {
         let payload = only
-            .child(only.start(), only.start() + length)
+            .child(only.start(), only.start() + available)
             .ok_or_else(|| CodecError::Malformed("frame payload escapes its block".into()))?;
-        return Ok(Frame { payload, trailing });
+        return Ok(Frame {
+            payload,
+            block_size,
+            trailing,
+        });
     }
-    let mut writer = ctx.begin_expand(ExpandSpec::Exact(payload_length))?;
-    let mut remaining = length;
+    let mut writer = ctx.begin_expand(ExpandSpec::Exact(u64_from_index(available)))?;
+    let mut remaining = available;
     for block in &blocks {
         let take = remaining.min(block.window().len());
         writer.write(&block.window()[..take])?;
@@ -51,6 +73,7 @@ pub(crate) fn payload<'a>(
     }
     Ok(Frame {
         payload: writer.finalize()?,
+        block_size,
         trailing,
     })
 }

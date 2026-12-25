@@ -7,8 +7,8 @@ use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::native::F3dNative;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     pcurve::{PcurveGeometry, PcurveMetadata},
@@ -851,7 +851,9 @@ fn encode_face_topology_smbh(
             "source-less F3D generation requires owned face topology".into(),
         ));
     }
-    validate_source_less_body_kinds(geometry)?;
+    validate_source_less_body_kinds(geometry, |face| {
+        (topology.face_sidedness.get(face.as_str())).is_some_and(|side| side.containment.is_some())
+    })?;
 
     let plan = NativeRecordPlan::for_model(geometry)?;
     let NativeRecordPlan {

@@ -7,14 +7,13 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 
 use super::*;
-use crate::design_v11::body::tests::occurrence;
-use crate::records::feature::extrude::limit_face::DesignOccurrencePlace;
-use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use crate::design_v11::body::tests::{noted_with, occurrence};
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const PLACEMENT: &str = "f3d:ProfilePlacement";
-const HOLDER: &str = "the component that holds the profile selection";
-const STORED: &str = "the placement of the component of the profile at the pick";
+const OMITTED: F3dLossCode = F3dLossCode::FeatureDesignOperandOmitted;
 
 pub(in crate::design_v11) fn component(name: &str) -> ProductDefinitionId {
     ProductDefinitionId::mint(format!("f3d:model:component#{name}")).unwrap()
@@ -107,16 +106,21 @@ fn reaches_root(stated: &Stated, own: &[&str]) -> bool {
 fn silent(stated: &Stated) -> bool {
     context(stated).is_none()
         && height(stated).is_none()
-        && !stated.lost(HOLDER)
-        && !stated.lost(STORED)
+        && !noted_with(stated, OMITTED, PLACEMENT)
+        && !noted_with(stated, OMITTED, "profile")
 }
 
 fn assert_charged_alone(stated: &Stated, charged: bool) {
     let picks = picks(&extrude(stated).profile);
     assert!(picks.iter().all(|pick| pick.context.is_none()), "{picks:?}");
     assert_eq!(height(stated), None);
-    assert!(!stated.lost(STORED));
-    assert_eq!(stated.lost(HOLDER), charged, "{:?}", stated.losses);
+    assert!(!noted_with(stated, OMITTED, PLACEMENT));
+    assert_eq!(
+        noted_with(stated, OMITTED, "profile"),
+        charged,
+        "{:?}",
+        stated.losses
+    );
 }
 
 fn paste(document: &mut Document) {
@@ -144,7 +148,7 @@ fn a_component_that_moved_since_the_pick_states_the_placement_at_the_pick() {
     let stated = of_root_sketch(30.0).stated();
     assert!(reaches_root(&stated, &["1"]), "{:?}", context(&stated));
     assert_eq!(height(&stated), Some(-10.0));
-    assert!(stated.lost(STORED));
+    assert!(noted_with(&stated, OMITTED, PLACEMENT));
 }
 
 #[test]
@@ -155,7 +159,7 @@ fn a_component_pasted_into_another_one_since_the_pick_is_named_where_it_is() {
     let stated = document.stated();
     assert!(reaches_root(&stated, &["2", "1"]), "{:?}", context(&stated));
     assert_eq!(height(&stated), Some(0.0));
-    assert!(stated.lost(STORED));
+    assert!(noted_with(&stated, OMITTED, PLACEMENT));
 }
 
 #[test]

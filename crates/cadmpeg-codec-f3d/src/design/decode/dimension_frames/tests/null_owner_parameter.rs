@@ -7,9 +7,9 @@ use crate::design::decode::parameters::{
 };
 use crate::design::test_support::parameter_record;
 use crate::design::test_support::typed_dimension_frame::{owner, point, sketch};
-use crate::records::parameters::DesignParameterCompanion;
-use crate::records::references::DesignClassTag;
-use crate::records::sketch_relations::SketchRelation;
+use cadmpeg_f3d_native::records::parameters::DesignParameterCompanion;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelation;
 
 const PAYLOAD: usize = 16;
 const RADIAL_OWNER: u32 = 40;
@@ -72,7 +72,7 @@ fn companion(
     DesignParameterCompanion::unbound(
         format!(
             "{}:parameter-companion#{record_index}",
-            crate::ids::native_scope(STREAM)
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
         ),
         byte_offset,
         DesignClassTag::try_from("408".to_owned()).unwrap(),
@@ -89,10 +89,10 @@ fn relation(bytes: &[u8], start: usize, record_index: u32) -> SketchRelation {
     crate::design::decode::sketch::decode_sketch_relation_record(
         &mut relations,
         STREAM,
-        &crate::records::decal::DesignRecordHeader {
+        &cadmpeg_f3d_native::records::decal::DesignRecordHeader {
             id: format!(
                 "{}:design-record-header#{byte_offset}",
-                crate::ids::native_scope(STREAM)
+                cadmpeg_f3d_native::ids::native_scope(STREAM)
             ),
             record_index,
             class_tag: DesignClassTag::try_from("267".to_owned()).unwrap(),
@@ -173,8 +173,10 @@ fn read(between: &[u8]) -> Reading {
         )
     });
     crate::design::dimensions::remove_dimension_frame_relations(&mut relations, &[], &groups, &[]);
-    let stream_lengths =
-        std::collections::HashMap::from([(crate::ids::native_scope(STREAM), bytes.len())]);
+    let stream_lengths = std::collections::HashMap::from([(
+        cadmpeg_f3d_native::ids::native_scope(STREAM),
+        bytes.len(),
+    )]);
     let inputs = ParameterCompanionInputs {
         parameters: &parameters,
         owners: &owners,

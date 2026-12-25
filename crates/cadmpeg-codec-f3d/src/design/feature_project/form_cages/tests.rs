@@ -18,7 +18,6 @@ use crate::metastream::IndexedRecordOffsets;
 
 mod empty_form;
 mod final_boundaries;
-mod losses;
 mod reference_groups;
 mod resource_associations;
 mod review;
@@ -76,7 +75,7 @@ fn form_serializer_unicode_name_round_trips() {
 fn class_328_form_fixture() -> (
     Vec<u8>,
     crate::metastream::IndexedRecordOffsets,
-    crate::records::feature::scope::DesignParameterScope,
+    cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
 ) {
     let scope_record = 201;
     let group_record = 205;
@@ -200,17 +199,19 @@ fn class_328_form_fixture() -> (
     chunks.extend((4000..4019).map(|record| indexed_frame(b"320", record, 15)));
     let bytes = chunks.concat();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         "scope",
-        crate::records::feature::scope::DesignFeatureKind::Form,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Form,
         scope_record,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
-                group_record,
-                metadata_record,
-            ]);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    group_record,
+                    metadata_record,
+                ]);
             draft.layout_fixture_frame();
         })
         .unwrap();
@@ -442,7 +443,7 @@ fn expected_local_run(
     inline: Option<&str>,
 ) -> [Option<super::FormReference>; 4] {
     values.map(|target| {
-        target.map(|target| crate::bytes::Reference::Local {
+        target.map(|target| cadmpeg_f3d_native::bytes::Reference::Local {
             target,
             inline_type_guid: inline.map(str::to_owned),
         })
@@ -508,13 +509,13 @@ fn form_meta(rows: &[(&str, u32, &[u32])]) -> crate::metastream::MetaStream {
     crate::metastream::MetaStream {
         types: rows
             .iter()
-            .map(
-                |&(type_guid, version, entities)| crate::records::entity_header::SegmentTypeData {
+            .map(|&(type_guid, version, entities)| {
+                cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                     byte_offset: 0,
                     type_guid: type_guid.to_owned().try_into().unwrap(),
                     type_guid_offset: 0,
                     base_type_guid: if type_guid == "FA1F0081-C9A1-4E14-8F25-D12DD868ED90" {
-                        crate::records::entity_header::BaseTypeGuid::Guid {
+                        cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
                             value: "CB844AB6-240D-4FC9-9C9F-3679DC896D6F"
                                 .to_owned()
                                 .try_into()
@@ -522,16 +523,16 @@ fn form_meta(rows: &[(&str, u32, &[u32])]) -> crate::metastream::MetaStream {
                             offset: 0,
                         }
                     } else {
-                        crate::records::entity_header::BaseTypeGuid::Absent
+                        cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent
                     },
                     version,
                     version_offset: 0,
                     module: "Fusion".to_owned(),
-                    entities: crate::records::identity::ReferenceRun::unlocated(
+                    entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
                         entities.iter().map(|entity| u64::from(*entity)).collect(),
                     ),
-                },
-            )
+                }
+            })
             .collect(),
         records: Vec::new(),
         secondary_records: Vec::new(),
@@ -541,18 +542,20 @@ fn form_meta(rows: &[(&str, u32, &[u32])]) -> crate::metastream::MetaStream {
 fn form_scope(
     record_index: u32,
     references: Vec<u32>,
-) -> crate::records::feature::scope::DesignParameterScope {
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         &format!("f3d:FusionAssetName[Active]/Design1/BulkStream.dat:scope#{record_index}"),
-        crate::records::feature::scope::DesignFeatureKind::Form,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Form,
         record_index,
-    );
+    )
+    .unwrap();
     if references.is_empty() {
         return scope;
     }
     scope
         .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(references);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(references);
             draft.layout_fixture_frame();
         })
         .unwrap();
@@ -604,7 +607,7 @@ fn two_body_form_stream() -> Vec<u8> {
 fn body_construction(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     cages: &[cadmpeg_ir::SubdSurface],
 ) -> FormConstruction {
     body_construction_with_losses(bytes, meta, scope, cages).0
@@ -613,7 +616,7 @@ fn body_construction(
 fn body_construction_with_losses(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     cages: &[cadmpeg_ir::SubdSurface],
 ) -> (FormConstruction, Vec<cadmpeg_ir::report::loss::LossNote>) {
     body_construction_in(
@@ -630,11 +633,11 @@ fn body_construction_with_losses(
 fn body_construction_in(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     cages: &[cadmpeg_ir::SubdSurface],
     entries: &[&str],
     ordinary: Option<&FormMembership>,
-    form_scopes: &[crate::records::feature::scope::DesignParameterScope],
+    form_scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
 ) -> (FormConstruction, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use std::io::{Cursor, Write};
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -880,9 +883,9 @@ fn form_registry_aliases_do_not_duplicate_bodies_or_serializer_alternatives() {
     let bytes = two_body_form_stream();
     let mut meta = two_body_form_meta();
     meta.types[0].entities =
-        crate::records::identity::ReferenceRun::unlocated(vec![500u64, 300, 300, 500]);
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![500u64, 300, 300, 500]);
     meta.types[1].entities =
-        crate::records::identity::ReferenceRun::unlocated(vec![499u64, 299, 499, 299]);
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![499u64, 299, 499, 299]);
     let cages = [
         neutral_form_cage("f3d:model:subd#2", SECOND_CAGE_UUID),
         neutral_form_cage("f3d:model:subd#1", FIRST_CAGE_UUID),

@@ -3,7 +3,7 @@
 use super::direct_body_fixture;
 use crate::history::binding_histories::BindingHistories;
 use crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalTopology,
     AsmHistory,
 };
@@ -28,18 +28,19 @@ fn recipe_state(
 }
 
 fn body_recipe_history_fixture() -> (
-    crate::records::feature::scope::DesignParameterScope,
+    cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     AsmHistory,
-    Vec<crate::records::topology::body_recipe::DesignBodyRecipeOperand>,
+    Vec<cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand>,
     cadmpeg_ir::ids::FaceId,
 ) {
     use cadmpeg_ir::ids::FaceId;
 
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-        crate::records::feature::scope::DesignFeatureKind::Extrude,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude,
         10,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -47,24 +48,27 @@ fn body_recipe_history_fixture() -> (
         .unwrap();
     let candidate = FaceId::mint("f3d:brep:entity#10").expect("identity grammar");
     let operands = vec![
-        crate::records::topology::body_recipe::DesignBodyRecipeOperand::try_new(
-            crate::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
+        cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand::try_new(
+            cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
                 id: "f3d:Design/BulkStream.dat:design-body-recipe-operand#21".into(),
                 scope_record_index: 10,
-                owner: crate::records::topology::body_recipe::DesignOperandOwner::Group {
-                    group_record_index: 20,
-                    group_member_ordinal: 0,
-                },
+                owner:
+                    cadmpeg_f3d_native::records::topology::body_recipe::DesignOperandOwner::Group {
+                        group_record_index: 20,
+                        group_member_ordinal: 0,
+                    },
                 record_index: 21,
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("365".to_owned())
-                    .unwrap(),
-                asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "365".to_owned(),
+                )
+                .unwrap(),
+                asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
                 )
                 .unwrap(),
                 asset_id_offset: 56,
-                context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                context_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
                 )
                 .unwrap(),
@@ -72,7 +76,7 @@ fn body_recipe_history_fixture() -> (
                 selector_tail: None,
 
                 references: vec![
-                    crate::records::topology::body_recipe::DesignBodyRecipeReference {
+                    cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeReference {
                         design_reference: 301,
                         design_reference_offset: 25,
                         form: 33,
@@ -212,7 +216,7 @@ fn complete_body_boundary_rejects_incomplete_or_ambiguous_incidence() {
 
 fn sole_body_case(candidate: &str, bodies: Vec<i64>) -> Option<i64> {
     linked_sole_body_case(
-        crate::records::feature::scope::DesignFeatureKind::Extrude,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude,
         candidate,
         bodies,
         None,
@@ -220,15 +224,16 @@ fn sole_body_case(candidate: &str, bodies: Vec<i64>) -> Option<i64> {
 }
 
 fn scope_of_state(
-    kind: crate::records::feature::scope::DesignFeatureKind,
+    kind: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
     record_index: u32,
     state_id: i64,
-) -> crate::records::feature::scope::DesignParameterScope {
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record_index}"),
         kind,
         record_index,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(state_id);
@@ -238,7 +243,7 @@ fn scope_of_state(
 }
 
 fn linked_sole_body_case(
-    kind: crate::records::feature::scope::DesignFeatureKind,
+    kind: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
     candidate: &str,
     bodies: Vec<i64>,
     design_id: Option<&str>,
@@ -247,7 +252,7 @@ fn linked_sole_body_case(
 }
 
 fn charged_sole_body_case(
-    kind: crate::records::feature::scope::DesignFeatureKind,
+    kind: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
     candidate: &str,
     bodies: Vec<i64>,
     design_id: Option<&str>,
@@ -263,7 +268,7 @@ fn charged_sole_body_case(
         bodies: bodies.into(),
         body_design_links: design_id
             .map(
-                |design_id| crate::history_records::AsmHistoricalBodyDesignLink {
+                |design_id| cadmpeg_f3d_native::history_records::AsmHistoricalBodyDesignLink {
                     body: 7,
                     design_id: design_id.to_owned(),
                     design_reference: 8,
@@ -318,7 +323,7 @@ fn a_body_operand_keeps_an_open_slot_in_a_state_of_two_bodies_or_of_another_brep
 
 #[test]
 fn a_combine_operand_does_not_select_an_only_body_that_an_unnamed_feature_made() {
-    use crate::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
     let case = |kind, design_id| {
         linked_sole_body_case(kind, "f3d:brep:entity#99", vec![7], Some(design_id))
     };
@@ -331,7 +336,7 @@ fn a_combine_operand_does_not_select_an_only_body_that_an_unnamed_feature_made()
 
 #[test]
 fn a_combine_operand_refused_by_a_link_of_another_stated_length_is_charged() {
-    use crate::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
     let case = |kind, assumed| {
         charged_sole_body_case(kind, "f3d:brep:entity#99", vec![7], Some("303"), assumed)
     };
@@ -351,31 +356,37 @@ fn a_combine_operand_refused_by_a_link_of_another_stated_length_is_charged() {
 
 #[test]
 fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
-    let recipe = crate::records::recipes::ConstructionRecipe {
+    let recipe = cadmpeg_f3d_native::records::recipes::ConstructionRecipe {
         id: "recipe".into(),
         byte_offset: 0,
-        kind: crate::records::recipes::ConstructionRecipeKind::Body,
-        design: Some(crate::records::recipes::ConstructionRecipeDesign {
-            id: crate::records::identity::RecordedValue {
-                value: "301".into(),
-                offset: 0,
+        kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Body,
+        design: Some(
+            cadmpeg_f3d_native::records::recipes::ConstructionRecipeDesign {
+                id: cadmpeg_f3d_native::records::identity::RecordedValue {
+                    value: "301".into(),
+                    offset: 0,
+                },
+                selector: Some(
+                    cadmpeg_f3d_native::records::recipes::ConstructionRecipeSelector {
+                        value: 5,
+                        byte_offset: 0,
+                    },
+                ),
             },
-            selector: Some(crate::records::recipes::ConstructionRecipeSelector {
-                value: 5,
-                byte_offset: 0,
-            }),
-        }),
+        ),
         recipe_index: 0,
         record_index: None,
     };
     let only_body = |design_id: &str| AsmHistoricalTopology {
         bodies: vec![7].into(),
-        body_design_links: vec![crate::history_records::AsmHistoricalBodyDesignLink {
-            body: 7,
-            design_id: design_id.into(),
-            design_reference: 8,
-            length_assumed: false,
-        }]
+        body_design_links: vec![
+            cadmpeg_f3d_native::history_records::AsmHistoricalBodyDesignLink {
+                body: 7,
+                design_id: design_id.into(),
+                design_reference: 8,
+                length_assumed: false,
+            },
+        ]
         .into(),
         ..AsmHistoricalTopology::default()
     };
@@ -387,7 +398,10 @@ fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
             draft.scope_record_index = scope_record_index;
             draft.references[0].candidate_faces =
                 vec![cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#99").unwrap()];
-            crate::records::topology::body_recipe::DesignBodyRecipeOperand::try_new(draft).unwrap()
+            cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand::try_new(
+                draft,
+            )
+            .unwrap()
         };
         let mut operands = [
             operand(
@@ -401,12 +415,12 @@ fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
         ];
         let scopes = [
             scope_of_state(
-                crate::records::feature::scope::DesignFeatureKind::Combine,
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Combine,
                 10,
                 2,
             ),
             scope_of_state(
-                crate::records::feature::scope::DesignFeatureKind::Extrude,
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude,
                 11,
                 4,
             ),
@@ -441,33 +455,39 @@ fn identity_slots(
     shared_pair: bool,
     linked_twice: bool,
 ) -> ([Option<i64>; 3], Vec<cadmpeg_ir::report::loss::LossNote>) {
-    use crate::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
-    let recipe = crate::records::recipes::ConstructionRecipe {
+    let recipe = cadmpeg_f3d_native::records::recipes::ConstructionRecipe {
         id: "recipe".into(),
         byte_offset: 0,
-        kind: crate::records::recipes::ConstructionRecipeKind::Body,
-        design: Some(crate::records::recipes::ConstructionRecipeDesign {
-            id: crate::records::identity::RecordedValue {
-                value: "2036".into(),
-                offset: 0,
+        kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Body,
+        design: Some(
+            cadmpeg_f3d_native::records::recipes::ConstructionRecipeDesign {
+                id: cadmpeg_f3d_native::records::identity::RecordedValue {
+                    value: "2036".into(),
+                    offset: 0,
+                },
+                selector: Some(
+                    cadmpeg_f3d_native::records::recipes::ConstructionRecipeSelector {
+                        value: 8,
+                        byte_offset: 0,
+                    },
+                ),
             },
-            selector: Some(crate::records::recipes::ConstructionRecipeSelector {
-                value: 8,
-                byte_offset: 0,
-            }),
-        }),
+        ),
         recipe_index: 0,
         record_index: None,
     };
     let bodies = |design_id: &str| AsmHistoricalTopology {
         bodies: vec![7, 9].into(),
-        body_design_links: vec![crate::history_records::AsmHistoricalBodyDesignLink {
-            body: 7,
-            design_id: design_id.into(),
-            design_reference: 8,
-            length_assumed: false,
-        }]
+        body_design_links: vec![
+            cadmpeg_f3d_native::history_records::AsmHistoricalBodyDesignLink {
+                body: 7,
+                design_id: design_id.into(),
+                design_reference: 8,
+                length_assumed: false,
+            },
+        ]
         .into(),
         ..AsmHistoricalTopology::default()
     };
@@ -478,7 +498,8 @@ fn identity_slots(
         draft.scope_record_index = scope_record_index;
         draft.references[0].candidate_faces =
             vec![cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#99").unwrap()];
-        crate::records::topology::body_recipe::DesignBodyRecipeOperand::try_new(draft).unwrap()
+        cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand::try_new(draft)
+            .unwrap()
     };
     let mut operands = [
         operand(
@@ -494,11 +515,13 @@ fn identity_slots(
             "f3d:Design/BulkStream.dat:design-body-recipe-operand#23",
         ),
     ];
-    let mut unplaced = crate::records::feature::scope::DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#12",
-        DesignFeatureKind::RemoveBody,
-        12,
-    );
+    let mut unplaced =
+        cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#12",
+            DesignFeatureKind::RemoveBody,
+            12,
+        )
+        .unwrap();
     if shared_pair {
         unplaced
             .try_edit(|draft| {
@@ -544,12 +567,14 @@ fn identity_slots(
     };
     if linked_twice {
         let mut bodies = bodies("2036");
-        bodies.body_design_links = vec![crate::history_records::AsmHistoricalBodyDesignLink {
-            body: 9,
-            design_id: "2036".into(),
-            design_reference: 8,
-            length_assumed: false,
-        }]
+        bodies.body_design_links = vec![
+            cadmpeg_f3d_native::history_records::AsmHistoricalBodyDesignLink {
+                body: 9,
+                design_id: "2036".into(),
+                design_reference: 8,
+                length_assumed: false,
+            },
+        ]
         .into();
         histories.push(history("further", vec![recipe_state(20, bodies, None)]));
     }
@@ -710,7 +735,8 @@ fn charged_case(
     draft.context_id_offset += added;
     operands.insert(
         0,
-        crate::records::topology::body_recipe::DesignBodyRecipeOperand::try_new(draft).unwrap(),
+        cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand::try_new(draft)
+            .unwrap(),
     );
     let topology = AsmHistoricalTopology {
         bodies: vec![7, 8].into(),
@@ -737,14 +763,14 @@ fn charged_case(
         .into(),
         body_design_links: links
             .iter()
-            .map(
-                |&(body, design_reference)| crate::history_records::AsmHistoricalBodyDesignLink {
+            .map(|&(body, design_reference)| {
+                cadmpeg_f3d_native::history_records::AsmHistoricalBodyDesignLink {
                     body,
                     design_id: "308".into(),
                     design_reference,
                     length_assumed: false,
-                },
-            )
+                }
+            })
             .collect(),
         ..AsmHistoricalTopology::default()
     };
@@ -760,20 +786,24 @@ fn charged_case(
             recipe_state(1, preceding, None),
         ],
     );
-    let recipe = crate::records::recipes::ConstructionRecipe {
+    let recipe = cadmpeg_f3d_native::records::recipes::ConstructionRecipe {
         id: operands[0].recipe_id.clone(),
         byte_offset: 0,
-        kind: crate::records::recipes::ConstructionRecipeKind::Body,
-        design: Some(crate::records::recipes::ConstructionRecipeDesign {
-            id: crate::records::identity::RecordedValue {
-                value: design_id.into(),
-                offset: 0,
+        kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Body,
+        design: Some(
+            cadmpeg_f3d_native::records::recipes::ConstructionRecipeDesign {
+                id: cadmpeg_f3d_native::records::identity::RecordedValue {
+                    value: design_id.into(),
+                    offset: 0,
+                },
+                selector: Some(
+                    cadmpeg_f3d_native::records::recipes::ConstructionRecipeSelector {
+                        value: selector,
+                        byte_offset: 0,
+                    },
+                ),
             },
-            selector: Some(crate::records::recipes::ConstructionRecipeSelector {
-                value: selector,
-                byte_offset: 0,
-            }),
-        }),
+        ),
         recipe_index: 0,
         record_index: None,
     };
@@ -843,8 +873,8 @@ fn the_last_design_link_of_a_body_can_store_a_longer_design_id_than_its_first() 
 
 #[test]
 fn body_recipes_resolve_design_link_307_8_before_body_deletion() {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::records::recipes::{
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::recipes::{
         ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
         ConstructionRecipeSelector,
     };
@@ -910,7 +940,7 @@ fn body_recipes_resolve_design_link_307_8_before_body_deletion() {
         byte_offset: 0,
         kind: ConstructionRecipeKind::Body,
         design: Some(ConstructionRecipeDesign {
-            id: crate::records::identity::RecordedValue {
+            id: cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "307".into(),
                 offset: 0,
             },
@@ -927,7 +957,7 @@ fn body_recipes_resolve_design_link_307_8_before_body_deletion() {
         DesignFeatureKind::RemoveBody,
         DesignFeatureKind::Extrude,
     ] {
-        let mut scope = DesignParameterScope::empty(&fixture_scope.id, kind, 10);
+        let mut scope = DesignParameterScope::try_empty(&fixture_scope.id, kind, 10).unwrap();
         scope
             .try_edit(|draft| draft.history_state_id = Some(2))
             .unwrap();

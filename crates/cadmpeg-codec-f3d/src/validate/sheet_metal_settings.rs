@@ -3,7 +3,7 @@
 
 use super::{design_stream, registered_row, type_table, Ctx};
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
-use crate::records::sheet_metal_settings::{
+use cadmpeg_f3d_native::records::sheet_metal_settings::{
     slot_roles_hold, PRESENTATION_GUID, RULE_GUID, SETTINGS_GUID,
 };
 use cadmpeg_ir::report::check::{Check, Finding};

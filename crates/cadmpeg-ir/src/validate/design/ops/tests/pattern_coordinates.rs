@@ -2,8 +2,8 @@
 //! The instances and coordinates of a layout or stage.
 
 use super::{
-    assert_finding, assert_no_finding_containing, feature, linear, linear_stage, named, pattern,
-    pick, skipped, with,
+    assert_finding, assert_no_finding, feature, linear, linear_stage, named, pattern, pick,
+    skipped, with,
 };
 use crate::design::dimension::Dimension;
 use crate::design::ops::shared::{
@@ -24,13 +24,13 @@ fn a_scale_layout_or_stage_has_one_coordinate() {
     };
     let composite =
         || PatternLayout::Composite(vec![linear_stage(2), CompositeStage::Scale(scale())]);
-    let counted = "other than one coordinate per run";
+    let counted = "design.instance-index-other-one-coordinate-per";
     assert_finding(&with(pattern(composite(), vec![skipped(vec![1])])), counted);
     assert_finding(
         &with(pattern(composite(), vec![skipped(vec![1, 1, 1])])),
         counted,
     );
-    assert_no_finding_containing(
+    assert_no_finding(
         &with(pattern(composite(), vec![skipped(vec![1, 0])])),
         counted,
     );
@@ -41,7 +41,7 @@ fn a_scale_layout_or_stage_has_one_coordinate() {
         )),
         counted,
     );
-    assert_no_finding_containing(
+    assert_no_finding(
         &with(pattern(
             PatternLayout::Scale(scale()),
             vec![skipped(vec![1])],
@@ -55,9 +55,9 @@ fn a_scale_layout_or_stage_has_one_coordinate() {
 #[test]
 fn a_composite_of_more_instances_than_a_number_holds_is_checked() {
     let stages = (0..3).map(|_| linear_stage(u32::MAX)).collect();
-    assert_no_finding_containing(
+    assert_no_finding(
         &with(pattern(PatternLayout::Composite(stages), Vec::new())),
-        "does not divide",
+        "design.scale-stage-count-does-not-divide",
     );
 }
 
@@ -70,7 +70,7 @@ fn a_composite_scale_stage_divides_the_instances_before_it() {
             center: Locus::Centroid,
         })
     };
-    let refused = "does not divide the instances";
+    let refused = "design.scale-stage-count-does-not-divide";
     assert_finding(
         &with(pattern(
             PatternLayout::Composite(vec![linear_stage(4), scale(3)]),
@@ -78,7 +78,7 @@ fn a_composite_scale_stage_divides_the_instances_before_it() {
         )),
         refused,
     );
-    assert_no_finding_containing(
+    assert_no_finding(
         &with(pattern(
             PatternLayout::Composite(vec![linear_stage(4), scale(2)]),
             Vec::new(),
@@ -90,7 +90,7 @@ fn a_composite_scale_stage_divides_the_instances_before_it() {
             PatternLayout::Composite(vec![linear_stage(4), scale(1)]),
             Vec::new(),
         )),
-        "a Scale layout's count is below 2",
+        "design.bounded-value",
     );
 }
 
@@ -105,8 +105,8 @@ fn a_followed_pattern_states_the_range_of_its_followers_indices() {
         ir.design.features[1].definition.operation = pattern(linear(None, 3), Vec::new());
         ir
     };
-    let outside = "lies outside a run's coordinate range";
-    assert_no_finding_containing(&following(2), outside);
+    let outside = "design.instance-index-lies-outside-run-coordinate";
+    assert_no_finding(&following(2), outside);
     assert_finding(&following(3), outside);
 }
 
@@ -118,7 +118,7 @@ fn a_chain_index_has_one_coordinate() {
             links: ChainLinks::Connected(Vec::new()),
         })
     };
-    let counted = "other than one coordinate per run";
+    let counted = "design.instance-index-other-one-coordinate-per";
     assert_finding(&with(pattern(chain(), vec![skipped(vec![1, 1])])), counted);
-    assert_no_finding_containing(&with(pattern(chain(), vec![skipped(vec![7])])), counted);
+    assert_no_finding(&with(pattern(chain(), vec![skipped(vec![7])])), counted);
 }

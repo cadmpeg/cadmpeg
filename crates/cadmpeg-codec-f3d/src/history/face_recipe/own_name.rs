@@ -11,10 +11,10 @@ use super::{FaceRecipeIndex, Lanes};
 use crate::design::decode::dimension_frames::is_standard_recipe_reference_frame;
 use crate::history::body_closures::stable_ref;
 use crate::history::face_resolution::effective_faces;
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 struct OwnName<'a> {
     token_offset: u64,
@@ -135,6 +135,30 @@ fn carried_names(
         }
     }
     Ok(carried)
+}
+
+/// The one face of `topology` that repeats in full a name of the own face of
+/// the recipe of `operand`, where every Design reference of these names is
+/// negative.
+pub(in crate::history) fn earlier_feature_name_face(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    work: &WorkBudget,
+) -> Result<Option<i64>, BudgetExhausted> {
+    let Some(own) = OwnOperand::read(operand) else {
+        return Ok(None);
+    };
+    if own
+        .references
+        .iter()
+        .any(|reference| reference.design_reference >= 0)
+    {
+        return Ok(None);
+    }
+    let faces = topology.faces.iter().copied().collect();
+    let carried = carried_names(&faces, &own_names(&own.references), topology, work)?;
+    let mut faces = carried.into_keys();
+    Ok(faces.next().filter(|_| faces.next().is_none()))
 }
 
 fn lanes_across<'a>(own: &OwnOperand<'_>, lanes: &'a [BTreeSet<i64>]) -> Vec<&'a BTreeSet<i64>> {

@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -13,21 +12,21 @@ use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2};
 use super::*;
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchGeometry};
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::DesignRevolveTravel;
-use crate::records::identity::{DesignSecondaryIdentity, Located};
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::construction::DesignConstructionOperandRole;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::records::topology::entity_selection::{
-    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
-};
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use crate::test_support::extrusion::{group, profile_group};
 use crate::test_support::region_selection::{fixture_with_pieces, line, sketch_placement};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::DesignRevolveTravel;
+use cadmpeg_f3d_native::records::identity::{DesignSecondaryIdentity, Located};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::entity_selection::{
+    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
+};
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 fn scope(operation: DesignExtrudeOperation, angle: PositiveAngle) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#12",
         DesignScopePayload::Revolve(Some(DesignRevolveConstruction {
             operation,
@@ -42,6 +41,7 @@ fn scope(operation: DesignExtrudeOperation, angle: PositiveAngle) -> DesignParam
         })),
         12,
     )
+    .unwrap()
 }
 
 fn axis_value(y: f64) -> AxisValue {
@@ -52,29 +52,19 @@ fn axis_value(y: f64) -> AxisValue {
 }
 
 fn edge() -> DesignEdgeOperand {
-    json::from_value(cadmpeg_core::json!({
-        "id": "f3d:Design/BulkStream.dat:edge-operand#106",
-        "scope_record_index": 12,
-        "scope_reference_ordinal": 1,
-        "record_index": 106,
-        "byte_offset": 0,
-        "class_tag": "376",
-        "paired_byte_offset": 16,
-        "paired_class_tag": "260",
-        "recipe_record_index": 109,
-        "recipe_record_byte_offset": 32,
-        "recipe_id": "f3d:Design/BulkStream.dat:recipe#109",
-        "recipe_prefix_offset": 43,
-        "recipe_prefix_bytes": "",
-        "recipe_references": [],
-        "recipe_program_offset": 0,
-        "recipe_program": [-1, -1, 2],
-        "resolved_axis_origin": [0.0, 0.0, 0.0],
-        "resolved_axis_direction": [0.0, 1.0, 0.0],
-        "next_record_index": 110,
-        "next_byte_offset": 160
-    }))
-    .unwrap()
+    crate::design::test_support::edge_operand_with(
+        "f3d:Design/BulkStream.dat:edge-operand#106",
+        12,
+        106,
+        "376",
+        "f3d:Design/BulkStream.dat:recipe#109",
+        &[-1, -1, 2],
+        &cadmpeg_core::json!({
+            "scope_reference_ordinal": 1,
+            "resolved_axis_origin": [0.0, 0.0, 0.0],
+            "resolved_axis_direction": [0.0, 1.0, 0.0]
+        }),
+    )
 }
 
 struct Drawn {
@@ -247,27 +237,11 @@ fn an_axis_whose_profile_shows_no_side_has_an_assumed_direction() {
 
 fn picked(sketch: u64, curve: u64) -> DesignEntitySelectionOperand {
     DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
-        id: format!("f3d:Design/BulkStream.dat:entity-selection#{curve}"),
-        scope_record_index: 12,
-        group_record_index: 100,
-        group_member_ordinal: 0,
-        record_index: 101,
-        byte_offset: 0,
         class_tag: "277".to_owned().try_into().unwrap(),
-        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-            .to_owned()
-            .try_into()
-            .unwrap(),
         asset_id_offset: 0,
-        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
-            .to_owned()
-            .try_into()
-            .unwrap(),
         context_id_offset: 0,
-        serialization_form: SelectionSerializationForm::Zero,
         identity_record_index: 104,
         identity_record_offset: 0,
-        primary_identity: sketch,
         primary_identity_offset: 29,
         secondary: Some(DesignSecondaryIdentity {
             identity: Located {
@@ -276,11 +250,14 @@ fn picked(sketch: u64, curve: u64) -> DesignEntitySelectionOperand {
             },
             curve_identity: None,
         }),
-        historical_edge_candidates: Vec::new(),
-        historical_face_candidates: Vec::new(),
-        resolved_edge_slot: None,
         next_record_index: 105,
         next_byte_offset: 45,
+        ..crate::design::test_support::entity_selection_draft(
+            format!("f3d:Design/BulkStream.dat:entity-selection#{curve}"),
+            12,
+            101,
+            sketch,
+        )
     })
     .unwrap()
 }
@@ -328,7 +305,7 @@ fn an_entity_selection_names_every_piece_of_a_split_curve() {
     split.curves[1].primary_id = split.curves[0].primary_id;
     for index in [0, 1] {
         split.entities[index] = SketchEntity::new(
-            crate::ids::neutral_sketch_record_id(
+            cadmpeg_f3d_native::ids::neutral_sketch_record_id(
                 &split.sketch.id,
                 split.curves[index].record_index,
             ),
@@ -350,7 +327,9 @@ fn a_negative_angle_reverses_an_assumed_side() {
     };
     let mut stored = *stored;
     stored.reversed = true;
-    scope = DesignParameterScope::empty(&scope.id, DesignScopePayload::Revolve(Some(stored)), 12);
+    scope =
+        DesignParameterScope::try_empty(&scope.id, DesignScopePayload::Revolve(Some(stored)), 12)
+            .unwrap();
     let sense = Some(DesignAxisSense::NamedCurves);
     let directed = |u| directed(&scope, drawn(&[u], &[1]), None);
     assert_eq!(directed(2.0), (Some(axis_value(1.0)), sense));

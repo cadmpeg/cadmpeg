@@ -159,6 +159,8 @@ pub(crate) struct ExactProfiles {
     long_tags: HashMap<String, HashMap<u32, String>>,
     stops: HashMap<String, crate::carchive::WalkStop>,
     sweeps: HashMap<String, Vec<crate::carchive::reader::WalkedSweep>>,
+    /// The guide curves of the lofts that the walk of each lane read.
+    guides: HashMap<String, Vec<crate::carchive::reader::WalkedGuides>>,
     contexts: HashMap<String, Vec<crate::carchive::reader::WalkedContext>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
     made_bodies: HashMap<String, Vec<(String, Vec<u32>)>>,
@@ -383,6 +385,39 @@ impl ExactProfiles {
     ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
         let edges = self.entities_in(lane, span)?;
         edges.iter().all(|edge| edge.is_edge()).then_some(edges)
+    }
+
+    /// The faces that the first components in `span` of the lane `lane` name,
+    /// before its first edge. `None` where the walk did not read one of them or
+    /// stopped before the end of the span, and where a face follows that edge.
+    pub(crate) fn first_faces(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        use crate::carchive::reader::WalkedEntity;
+        if self.stopped_in(lane, span) {
+            return None;
+        }
+        let entities = self.entities.get(lane)?;
+        let [first, last] =
+            [span.start, span.end].map(|at| entities.partition_point(|(end, _)| *end <= at));
+        let held = entities.get(first..last)?.iter();
+        let mut held = held.map(|(_, entity)| entity.as_ref());
+        let mut faces = Vec::new();
+        for entity in held.by_ref() {
+            let entity = entity?;
+            if !entity.names_face() {
+                let edge = matches!(
+                    entity,
+                    WalkedEntity::Edge(_) | WalkedEntity::Identity(_) | WalkedEntity::Beside(_)
+                );
+                let faced = held.flatten().any(WalkedEntity::names_face);
+                return (edge && !faced).then_some(faces);
+            }
+            faces.push(entity);
+        }
+        Some(faces)
     }
 
     pub(crate) fn entities_in(
@@ -681,6 +716,27 @@ impl ExactProfiles {
     ) -> Option<&crate::carchive::reader::WalkedSweep> {
         let sweeps = self.sweeps.get(lane)?.iter();
         sole::sole(sweeps.filter(|sweep| sweep.name == name))
+    }
+
+    /// Keep the guide curves of the lofts that the walk of the lane `lane` read.
+    pub(crate) fn insert_guides(
+        &mut self,
+        lane: &str,
+        guides: Vec<crate::carchive::reader::WalkedGuides>,
+    ) {
+        self.guides.insert(lane.to_owned(), guides);
+    }
+
+    /// The guide curves of the one loft named `name` that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn guides(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&[Option<crate::carchive::reader::GuideContour>]> {
+        let lofts = self.guides.get(lane)?.iter();
+        let loft = sole::sole(lofts.filter(|loft| loft.name == name))?;
+        Some(&loft.guides)
     }
 
     pub(crate) fn insert_thread_values(

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::decode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::primitives::{DesignTorusPosition, DesignTorusPrimitive};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::primitives::{DesignTorusPosition, DesignTorusPrimitive};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const FRAME_LENGTH: usize = 400;
 const ROWS: [[f64; 4]; 4] = [
@@ -39,11 +39,12 @@ fn fixture(operation_at: usize, marker: u8, position: u32) -> (Vec<u8>, DesignPa
         crate::test_support::indexed_header(&mut scalar, *b"124", record);
         frame.extend_from_slice(&scalar);
     }
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#7",
         DesignFeatureKind::TorusPrimitive,
         7,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 400;

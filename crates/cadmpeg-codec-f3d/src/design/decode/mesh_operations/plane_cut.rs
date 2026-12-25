@@ -1,8 +1,10 @@
 use super::{read_reference_slot, MeshOperationFraming, MeshOperationRecords, MeshReference};
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::mesh_plane_cut_scope_prefix as cut;
-use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::mesh_operation::{
+    DesignMeshOperation, DesignMeshSettings,
+};
 use cadmpeg_ir::scalar::FiniteReal;
 
 #[derive(Debug, PartialEq, Eq)]

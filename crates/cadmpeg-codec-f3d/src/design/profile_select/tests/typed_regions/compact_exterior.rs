@@ -12,13 +12,13 @@ fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
         bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
     };
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-    use crate::records::feature::extrude::DesignExtrudeOperation;
-    use crate::records::feature::scope::{
-        DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
-    };
-    use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+    use cadmpeg_f3d_native::records::feature::scope::{
+        DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+    };
+    use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
@@ -54,7 +54,7 @@ fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
     }];
     let mut group = group();
     group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::PROFILE,
         );
     group
@@ -83,14 +83,15 @@ fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
         "compact_tail_flags": [false, false]
     }))
     .unwrap();
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "stream:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: Some(operand),
             ..Default::default()
         })),
         7,
-    );
+    )
+    .unwrap();
     let mut extrusion = crate::test_support::extrusion::new_body(&scope, profile);
     extrusion.travel.operation = DesignExtrudeOperation::Join;
     extrusion.travel.start = TravelStart::Faces {

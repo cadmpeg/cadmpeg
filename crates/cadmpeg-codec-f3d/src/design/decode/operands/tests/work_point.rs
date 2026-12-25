@@ -2,31 +2,22 @@
 
 use super::compact_identity;
 use crate::design::decode::operands::entity_selections::parse_work_point_sketch_point_frame;
-use crate::design::test_support::selection_envelope_head;
-use crate::test_support::indexed_header;
 
 fn sketch_point_selection(identity: &[u8]) -> Vec<u8> {
-    let record_index = 100;
-    let mut bytes = selection_envelope_head(
+    crate::design::test_support::nested_selection_envelope(
         *b"290",
-        record_index,
-        record_index + 3,
-        None,
-        1,
+        100,
         "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
-    );
-    indexed_header(&mut bytes, *b"260", record_index);
-    indexed_header(&mut bytes, *b"278", record_index + 1);
-    indexed_header(&mut bytes, *b"364", record_index + 2);
-    indexed_header(&mut bytes, *b"368", record_index + 3);
-    bytes.extend_from_slice(identity);
-    indexed_header(&mut bytes, *b"348", record_index + 4);
-    bytes
+        [*b"260", *b"278", *b"364", *b"368"],
+        identity,
+        *b"348",
+        104,
+    )
 }
 
 #[test]
 fn direct_sketch_point_selection_reads_the_compact_identity() {
-    use crate::records::feature::work_geometry::DesignWorkPointSketchPointIdentityForm;
+    use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointSketchPointIdentityForm;
     let selection = parse_work_point_sketch_point_frame(
         &sketch_point_selection(&compact_identity(304, 110)),
         100,

@@ -38,19 +38,16 @@ pub(super) fn replayed(bytes: &[u8], request: TargetRequest<'_>) -> Vec<u8> {
 }
 
 #[test]
-fn an_unedited_container_is_written_back_byte_for_byte() {
-    assert_eq!(
-        replayed(CACHED_DESIGN, TargetRequest::Inherit),
-        CACHED_DESIGN
-    );
+fn unedited_designs_are_written_back_byte_for_byte() {
     let plain = container(&box_document("solidcraft/57"), &[]);
-    assert_eq!(replayed(&plain, TargetRequest::Inherit), plain);
-}
-
-#[test]
-fn an_unedited_plain_json_design_is_written_back_byte_for_byte() {
     let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
-    assert_eq!(replayed(&json, TargetRequest::Inherit), json);
+    for (label, bytes) in [
+        ("cached container", CACHED_DESIGN),
+        ("plain container", plain.as_slice()),
+        ("plain json", json.as_slice()),
+    ] {
+        assert_eq!(replayed(bytes, TargetRequest::Inherit), bytes, "{label}");
+    }
 }
 
 #[test]
@@ -221,12 +218,7 @@ fn edited(
 }
 
 fn dropped(report: &cadmpeg_ir::report::export::ExportReport) -> Vec<&str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == "export/edit.dropped")
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged(&report.losses, "export/edit.dropped")
 }
 
 #[test]

@@ -15,13 +15,13 @@ use crate::design::feature_project::revolve::{
 };
 use crate::design::profile_select::named_curves::named_curves;
 use crate::design::profile_select::SketchProfileResolution;
-use crate::ids::native_stream;
-use crate::records::feature::path_features::DesignRevolveConstruction;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::feature::swept_selection::DesignAxisSense;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::path_features::DesignRevolveConstruction;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::swept_selection::DesignAxisSense;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 pub(crate) struct Revolution<'a> {
     pub(crate) scope: &'a DesignParameterScope,

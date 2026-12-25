@@ -17,7 +17,9 @@ use cadmpeg_ir::eval::edge_range::{forward_range, model_curve_period, vertex_par
 use cadmpeg_ir::eval::offset_nurbs::{offset_nurbs, OffsetFit};
 use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_curve_parameter_near_point};
 use cadmpeg_ir::geometry::legacy_cache::{LegacyCache, ProceduralGeometryError};
-use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::nurbs::{
+    index_knots, KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis,
+};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -5291,30 +5293,6 @@ fn shift_periodic_parameter(value: f64, [lower, upper]: [f64; 2]) -> f64 {
     }
 }
 
-#[cfg(test)]
-fn surface_parameter_scales_for_step(
-    ir: &CadIr,
-    surface_id: &SurfaceId,
-    geometry: &SurfaceGeometry,
-    length_scale: f64,
-    angle_scale: f64,
-    source_curve_parameter_scales: &CurveParameterScales,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<[f64; 2]>, CodecError> {
-    procedural_surface_parameter_scales(
-        &mut SurfaceScaleLookup {
-            ir,
-            index: &mut SurfaceScaleIndex::default(),
-        },
-        surface_id,
-        geometry,
-        length_scale,
-        angle_scale,
-        source_curve_parameter_scales,
-        ctx,
-    )
-}
-
 struct SurfaceScaleLookup<'a> {
     ir: &'a CadIr,
     index: &'a mut SurfaceScaleIndex,
@@ -5607,15 +5585,7 @@ fn polyline_lanes<P>(
     if control_points.len() < 2 {
         return None;
     }
-    let last = cadmpeg_core::convert::f64_from_index(control_points.len() - 1)?;
-    let mut knots = Vec::new();
-    knots.push(0.0);
-    for index in 0..control_points.len() {
-        let knot = cadmpeg_core::convert::f64_from_index(index)?;
-        knots.push(knot);
-    }
-    knots.push(last);
-    Some((knots, control_points))
+    Some((index_knots(control_points.len()), control_points))
 }
 
 fn polyline_pcurve(

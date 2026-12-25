@@ -26,7 +26,6 @@ use super::recipe_index::RecipeTopologyCache;
 use super::reference_edge::primary_reference_common_edge;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::vertex_recipes::common_recipe_vertex;
-use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::body_reference_tails::{decode_stream_selection_nodes, SelectionNodes};
 use crate::design::decode::meta::{
@@ -44,25 +43,30 @@ use crate::design::decode::operands::recipe_structure::{
 };
 use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::design::sketch_project::{placement_frame, planar_curve};
-use crate::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
-use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::dimensions::{reference_lanes, DesignRecipeReference};
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::combine::DesignCombineBodyNode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::feature::scope_layout::sole;
-use crate::records::feature::work_geometry::{DesignVertexRecipe, DesignVertexRecipeDraft};
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::sketch_geometry::{
+use cadmpeg_f3d_native::bytes::{
+    is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference,
+};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::dimensions::{reference_lanes, DesignRecipeReference};
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::feature::work_geometry::{
+    DesignVertexRecipe, DesignVertexRecipeDraft,
+};
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchCurveGeometry, SketchCurveIdentity, SketchDerivation, SketchDerivationAssumedSource,
     SketchDerivationEntityKind, SketchDerivationResolvedSource, SketchDerivationSketchEntityKind,
     SketchDerivationSketchSource, SketchPoint,
 };
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 mod solved_results;
 
@@ -1617,7 +1621,7 @@ fn placed_results(
 /// bound without an explicit `Pick.context`.
 fn compact_aux_occurrence_records<'a>(
     ctx: AuxLocatorContext<'a>,
-    auxiliary_records: &[crate::records::identity::Located<u32>],
+    auxiliary_records: &[cadmpeg_f3d_native::records::identity::Located<u32>],
     offsets_cache: &mut HashMap<&'a str, Option<Arc<IndexedRecordOffsets>>>,
     meta_types_cache: &mut HashMap<&'a str, Option<Vec<(String, u32)>>>,
 ) -> Option<OccurrenceLocators> {
@@ -1711,13 +1715,13 @@ fn is_compact_derivation_locator(
     }
     let entity_ref = u32::try_from(View::u64_le_at(bytes, start + 22)?).ok()?;
     let mut cursor = start + 34;
-    let scope_ref =
-        take_reference(bytes, &mut cursor).and_then(crate::bytes::Reference::into_local)?;
+    let scope_ref = take_reference(bytes, &mut cursor)
+        .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)?;
     if scope_ref.0 != u64::from(expected_scope_record_index) {
         return None;
     }
-    let nested_ref =
-        take_reference(bytes, &mut cursor).and_then(crate::bytes::Reference::into_local)?;
+    let nested_ref = take_reference(bytes, &mut cursor)
+        .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)?;
     (nested_ref.0 != 0 && bytes.get(cursor..end) == Some(&[0; 6])).then_some(entity_ref)
 }
 
@@ -1978,7 +1982,7 @@ fn one_slot(slots: &[i64]) -> Option<i64> {
 fn live_family_slots<'a, 'c>(
     slot: &'c mut Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
     topology: &'a AsmHistoricalTopology,
-    family: &'a crate::history_records::PagedSlots,
+    family: &'a cadmpeg_f3d_native::history_records::PagedSlots,
 ) -> &'c FamilySlots<'a> {
     let key = std::ptr::from_ref(topology);
     if slot.as_ref().is_none_or(|(cached, _)| *cached != key) {
@@ -2128,15 +2132,14 @@ mod tests {
 
     use super::super::feature_states::LeftState;
     use super::*;
-    use crate::history_records::{
-        AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
-        AsmHistoricalEdgeSample, AsmHistoricalPersistentSubentityTag, AsmHistoricalPoint,
-        AsmHistoricalRelation,
+    use cadmpeg_f3d_native::history_records::{
+        AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalEdgeSample,
+        AsmHistoricalPersistentSubentityTag, AsmHistoricalPoint,
     };
-    use crate::records::dimensions::DesignRecipeReference;
-    use crate::records::feature::work_geometry::DesignVertexRecipeDraft;
-    use crate::records::sketch_geometry::SketchCurveGeometry;
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+    use cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipeDraft;
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     use cadmpeg_ir::math::Vector3;
 
     fn tag(
@@ -2176,68 +2179,7 @@ mod tests {
     }
 
     fn box_corner_topology() -> AsmHistoricalTopology {
-        let relation = |owner_ref, member_refs| AsmHistoricalRelation {
-            owner_ref,
-            member_refs,
-        };
-        let coedge = |coedge, owner_loop, edge| AsmHistoricalCoedge {
-            coedge,
-            owner_loop,
-            edge,
-            next: coedge,
-            previous: coedge,
-            radial_next: coedge,
-        };
-        let edge = |edge, start_vertex, end_vertex| AsmHistoricalEdge {
-            edge,
-            start_vertex,
-            end_vertex,
-        };
         AsmHistoricalTopology {
-            faces: vec![10, 20, 30].into(),
-            loops: vec![200, 201, 202].into(),
-            coedges: vec![300, 301, 302, 303, 304, 305].into(),
-            edges: vec![100, 101, 102, 103].into(),
-            vertices: vec![1000, 1001, 1002, 1003].into(),
-            points: vec![50].into(),
-            face_loops: vec![
-                relation(10, vec![200]),
-                relation(20, vec![201]),
-                relation(30, vec![202]),
-            ]
-            .into(),
-            loop_coedges: vec![
-                relation(200, vec![300, 301]),
-                relation(201, vec![302, 303]),
-                relation(202, vec![304, 305]),
-            ]
-            .into(),
-            coedge_topology: vec![
-                coedge(300, 200, 100),
-                coedge(301, 200, 101),
-                coedge(302, 201, 100),
-                coedge(303, 201, 102),
-                coedge(304, 202, 101),
-                coedge(305, 202, 103),
-            ]
-            .into(),
-            edge_vertices: vec![
-                edge(100, 1000, 1001),
-                edge(101, 1000, 1002),
-                edge(102, 1000, 1003),
-                edge(103, 1002, 1003),
-            ]
-            .into(),
-            vertex_points: vec![AsmHistoricalCarrierBinding {
-                entity: 1000,
-                carrier: 50,
-            }]
-            .into(),
-            point_positions: vec![AsmHistoricalPoint {
-                point: 50,
-                position: Point3::new(0.0, 0.0, 0.0),
-            }]
-            .into(),
             persistent_subentity_tags: vec![
                 tag(AsmHistoricalEntityKind::Face, 10, "1", 500),
                 tag(AsmHistoricalEntityKind::Face, 20, "2", 500),
@@ -2249,7 +2191,20 @@ mod tests {
                 tag(AsmHistoricalEntityKind::Edge, 101, "8", 700),
             ]
             .into(),
-            ..AsmHistoricalTopology::default()
+            ..crate::test_support::history::topology_from_loops(
+                &[
+                    (10, 200, &[(300, 100), (301, 101)]),
+                    (20, 201, &[(302, 100), (303, 102)]),
+                    (30, 202, &[(304, 101), (305, 103)]),
+                ],
+                &[
+                    (100, 1000, 1001),
+                    (101, 1000, 1002),
+                    (102, 1000, 1003),
+                    (103, 1002, 1003),
+                ],
+                (1000, 50, Point3::new(0.0, 0.0, 0.0)),
+            )
         }
     }
 
@@ -2559,7 +2514,10 @@ mod tests {
         node.extend_from_slice(&[0, 1]);
         push_reference_u64(&mut node, u64::from(BODY_NODE + 10));
         push_reference_u64(&mut node, u64::from(BODY_SCOPE));
-        let class = (crate::records::presentation::BROWSER_NODE_TYPE_GUID, 1);
+        let class = (
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+            1,
+        );
         records.append(class, BODY_NODE, &node, &[]);
         let smbh = crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh();
         records.finish(&smbh, SKETCH)
@@ -2585,7 +2543,7 @@ mod tests {
                 .iter()
                 .find(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
                 .unwrap();
-            let stream = crate::ids::native_scope(&entry.name);
+            let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
             let scope_id = |record: u32| format!("{stream}:design-parameter-scope#{record}");
             let scopes: Vec<_> = scopes
                 .iter()
@@ -2600,7 +2558,8 @@ mod tests {
                     } else {
                         DesignFeatureKind::Sketch
                     };
-                    let mut scope = DesignParameterScope::empty(&scope_id(record), kind, record);
+                    let mut scope =
+                        DesignParameterScope::try_empty(&scope_id(record), kind, record).unwrap();
                     if let Some(state) = state {
                         scope
                             .try_edit(|draft| {
@@ -2754,7 +2713,7 @@ mod tests {
 
     #[test]
     fn a_flagged_edge_is_the_source_when_the_result_is_its_projection() {
-        use crate::history_records::{
+        use cadmpeg_f3d_native::history_records::{
             AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
         };
         let with_edge = |mut history: AsmHistory, shift: f64| {
@@ -2823,7 +2782,7 @@ mod tests {
     }
 
     fn body_state_with_inserted(history_id: &str, state_id: i64, inserted: Vec<i64>) -> AsmHistory {
-        use crate::history_records::AsmDeltaState;
+        use cadmpeg_f3d_native::history_records::AsmDeltaState;
         let make_topo = |bodies: Vec<i64>| {
             let mut topology = box_corner_topology();
             topology.bodies = bodies.into();

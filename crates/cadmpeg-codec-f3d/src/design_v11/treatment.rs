@@ -20,14 +20,16 @@ use super::body::{chained, ruled, Source, MM_PER_CM};
 use super::read::Read;
 use crate::design::treatment_sets::{self, Bevel, BevelSet, Law, Round, Scalar};
 use crate::loss::F3dLossCode;
-use crate::records::feature::chamfer_set::{
+use cadmpeg_f3d_native::records::feature::chamfer_set::{
     DesignChamferCornerType, DesignChamferScope, DesignChamferSet,
 };
-use crate::records::feature::fillet_set::{DesignFilletScope, DesignFilletSetListForm};
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::fillet::DesignFilletRadiusGroup;
+use cadmpeg_f3d_native::records::feature::fillet_set::{
+    DesignFilletScope, DesignFilletSetListForm,
+};
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusGroup;
 
 type Group = DesignConstructionOperandGroup;
 
@@ -50,7 +52,7 @@ impl Scalar<'_> {
                 let value = source.owned(literal, value, quantity, record);
                 if matches!(value, Dimension::Literal(_))
                     && source.scope.kind()
-                        != crate::records::feature::scope::DesignFeatureKind::Fillet
+                        != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Fillet
                 {
                     source.cached(record);
                 }
@@ -187,8 +189,10 @@ fn explicit_chained_group<O: MemberOrder>(selection: Selection<O>) -> Selection<
 
 pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> FeatureOperation {
     let mut native_options = NativeOptions::new();
-    let sets = match full_round(source) {
-        Some(set) => vec![set],
+    let sets = match listed_full_rounds(stored, source)
+        .or_else(|| full_round(source).map(|set| vec![set]))
+    {
+        Some(sets) => sets,
         None => {
             let rounds = treatment_sets::rounds(stored, source);
             assume_weights(&rounds, source);
@@ -264,6 +268,49 @@ fn assume_weights(rounds: &[Round<'_>], source: &mut Source<'_>) {
     if source.ordered(&["TangencyWeight"], Quantity::REAL).len() > stated {
         source.unstated("a tangency weight");
     }
+}
+
+/// The full rounds that the prefix of the scope lists, in list order.
+fn listed_full_rounds(
+    stored: &DesignFilletScope,
+    source: &mut Source<'_>,
+) -> Option<Vec<FilletSet>> {
+    let list = stored.full_rounds.as_ref()?;
+    let scope = source.scope;
+    if scope
+        .reference_members()
+        .values()
+        .any(|record| source.read.scalar_owner(scope, *record).is_some())
+    {
+        source.unstated("a parameter of a full round");
+    }
+    let unlisted = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| list.round(group.record_index).is_none())
+        .count();
+    if unlisted > 0 {
+        source.assume(
+            F3dLossCode::FeatureFilletFullRoundGroupUnlistedAssumed,
+            format_args!(
+                "{unlisted} groups of the reference table are superseded picks: the full-round list does not name them"
+            ),
+        );
+    }
+    Some(
+        list.rounds
+            .iter()
+            .map(|round| {
+                let group = source.read.group_at(source.scope, round.group_record_index);
+                FilletSet::FullRound {
+                    first: RoundSide::Automatic {},
+                    center: source.members(group, "the center face"),
+                    second: RoundSide::Automatic {},
+                }
+            })
+            .collect(),
+    )
 }
 
 fn full_round(source: &mut Source<'_>) -> Option<FilletSet> {

@@ -3,9 +3,9 @@
 
 use super::super::leading_flag_component_occurrence;
 use super::{guid, COMPONENT, OCCURRENCE};
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::test_support::indexed_header;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const MATRIX: [f64; 16] = [
@@ -79,7 +79,7 @@ fn leading_flag_frames_state_the_occurrence_and_its_offsets() {
             matrix.then_some(51)
         );
         if let Some(transform) = record.transform() {
-            let expected: crate::records::sketch_placement::SketchPlacementMatrix = [
+            let expected: cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix = [
                 [1.0, 0.0, 0.0, 5.0],
                 [0.0, 1.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0, 0.0],
@@ -114,8 +114,8 @@ fn leading_flag_frames_state_the_occurrence_and_its_offsets() {
 
 fn registered(rows: &[(&str, u32, u64)]) -> crate::metastream::MetaStream {
     use crate::metastream::{MetaStream, RecordIndexEntry};
-    use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
-    use crate::records::identity::ReferenceRun;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
     MetaStream {
         types: rows
             .iter()

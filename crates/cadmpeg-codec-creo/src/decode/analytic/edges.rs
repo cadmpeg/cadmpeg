@@ -158,7 +158,7 @@ fn curve_end_points(
     ])
 }
 
-pub(super) fn nonperiodic_nurbs_endpoint_points(
+pub(in crate::decode) fn nonperiodic_nurbs_endpoint_points(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &CurveGeometry,
 ) -> Result<Option<[[f64; 3]; 2]>, cadmpeg_core::CodecError> {

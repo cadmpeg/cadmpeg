@@ -30,19 +30,19 @@ use super::body::{input, Source, MM_PER_CM};
 use super::pattern::{insert_compute_option, seed_kind, state_compute_option};
 use super::read;
 use crate::design::feature_project::pattern_seeds::seed_kind_conflicts;
-use crate::history_records::same_axis_line_within;
 use crate::loss::F3dLossCode;
-use crate::records::feature::mirror::DesignMirrorConstruction;
-use crate::records::feature::patterns::{
+use cadmpeg_f3d_native::history_records::same_axis_line_within;
+use cadmpeg_f3d_native::records::feature::mirror::DesignMirrorConstruction;
+use cadmpeg_f3d_native::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignComponentPatternRun,
     DesignPathPatternSettings, DesignPlane, AXIS_ALONG_LINEAR_EDGE, AXIS_ALONG_SKETCH_LINE,
     AXIS_ENTITY, AXIS_OF_CIRCULAR_EDGE, AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const SEEDS: &str = "the seeds";
 const MIRROR_PLANE: &str = "the mirror plane";
@@ -359,17 +359,19 @@ fn separator_decides(stored: &DesignCircularPatternConstruction, full: bool) -> 
                 .is_some_and(|keys| !keys.value.is_empty()))
 }
 
-/// The axis about which the sense of travel is open (DR-338). A 220-byte or
-/// 221-byte record settles it for every entity that supplies an axis.
+/// The axis about which the sense of travel is open (DR-338). A 220-byte, a
+/// 221-byte, or a typed 395-byte record settles it for every entity that
+/// supplies an axis.
 fn open_sense(stored: &DesignCircularPatternConstruction) -> Option<&'static str> {
     use crate::layout::circular_pattern_axis_record as extended;
     use crate::layout::rectangular_pattern_spacing_direction_record as spacing;
+    use crate::layout::rectangular_pattern_typed_compact_spacing_direction_record as typed;
     let DesignCircularPatternAxis::Inline { record_length, .. } = &stored.axis else {
         return Some("the axis of a historical entity");
     };
     let settled = record_length
         .and_then(|length| usize::try_from(length).ok())
-        .is_some_and(|length| matches!(length, extended::LEN | spacing::LEN));
+        .is_some_and(|length| matches!(length, extended::LEN | spacing::LEN | typed::LEN));
     (!settled).then_some("the axis of this record form")
 }
 

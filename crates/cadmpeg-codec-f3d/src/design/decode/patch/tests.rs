@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::surface_patch_normal;
-use crate::records::feature::scope::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::surface_ops::{
+use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignPatchContinuity, DesignSurfacePatchBoundary, DesignSurfacePatchNormalState,
 };
-use crate::records::identity::Located;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::identity::Located;
 
 const PATCH_GUID: &str = "BF77AE1A-E8F6-43AB-A325-A2C984AF1C6B";
 
 #[test]
 fn source_normal_prefixes_require_the_semantic_version_and_bounded_boolean() {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#353",
         DesignFeatureKind::SurfacePatch,
         353,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = 17;
@@ -88,11 +89,12 @@ fn source_normal_prefixes_require_the_semantic_version_and_bounded_boolean() {
             surface_patch_normal(&bytes[..52], &scope, Some((PATCH_GUID, 7))),
             Some(DesignSurfacePatchNormalState::Unsupported)
         );
-        let other = DesignParameterScope::empty(
+        let other = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:scope#353",
             DesignFeatureKind::Sketch,
             353,
-        );
+        )
+        .unwrap();
         assert_eq!(
             surface_patch_normal(&bytes, &other, Some((PATCH_GUID, 7))),
             None
@@ -102,11 +104,12 @@ fn source_normal_prefixes_require_the_semantic_version_and_bounded_boolean() {
 
 #[test]
 fn native_normal_state_composes_with_boundaries_and_validates_its_owner_and_offset() {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#353",
         DesignFeatureKind::SurfacePatch,
         353,
-    );
+    )
+    .unwrap();
     if let DesignScopePayloadMut::SurfacePatch(patch) = scope.payload_mut() {
         patch.normal = Some(DesignSurfacePatchNormalState::Explicit {
             reversed: Located {
@@ -124,9 +127,9 @@ fn native_normal_state_composes_with_boundaries_and_validates_its_owner_and_offs
             model_reference: 353,
         });
     }
-    let wire = json::to_value(&scope).unwrap();
+    let wire = cadmpeg_f3d_native::native::parameter_scope_to_json_value(&scope).unwrap();
     assert_eq!(
-        json::from_value::<DesignParameterScope>(wire.clone()).unwrap(),
+        cadmpeg_f3d_native::native::parameter_scope_from_json_value(wire.clone()).unwrap(),
         scope
     );
     for field in ["kind", "surface_patch_normal"] {
@@ -136,9 +139,9 @@ fn native_normal_state_composes_with_boundaries_and_validates_its_owner_and_offs
         } else {
             serde_json::Value::Null
         };
-        assert!(json::from_value::<DesignParameterScope>(invalid).is_err());
+        assert!(cadmpeg_f3d_native::native::parameter_scope_from_json_value(invalid).is_err());
     }
     let mut invalid = wire;
     invalid["surface_patch_normal"]["reversed"]["offset"] = cadmpeg_core::json!(32);
-    assert!(json::from_value::<DesignParameterScope>(invalid).is_err());
+    assert!(cadmpeg_f3d_native::native::parameter_scope_from_json_value(invalid).is_err());
 }

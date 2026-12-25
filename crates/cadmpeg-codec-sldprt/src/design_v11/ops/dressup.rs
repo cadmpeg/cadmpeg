@@ -30,7 +30,7 @@ use super::super::break_corner;
 use super::super::read::selections::{Stored, StoredEdges};
 use super::sizes::{Value, ANGLE, LENGTH, REAL};
 use super::{picks, Reader};
-use crate::carchive::reader::WalkedEntity;
+use crate::carchive::reader::{RadiusForm, WalkedEntity, WalkedRadius};
 use crate::history::literals::parse_angle_rad;
 use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::DraftAnchor;
@@ -66,7 +66,10 @@ pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
                 })
                 .or_else(|| walked_edges(&mut reader))
                 .unwrap_or_else(|| reader.unread_picks("the edges"));
-            let (size, profile) = fillet_section(&mut reader);
+            let (size, profile) = match walked_size(&mut reader) {
+                Some((size, names)) => (Some(size), conic_beside(&mut reader, &names)),
+                None => fillet_section(&mut reader),
+            };
             edge_set(edges, size, profile)
         })],
     };
@@ -90,13 +93,14 @@ fn walked_faces(reader: &mut Reader<'_>) -> Option<FilletSet> {
     let [first, second, third] = lists[..] else {
         return None;
     };
-    let face = |member: &Option<WalkedEntity>| matches!(member, Some(WalkedEntity::Face(_)));
+    let face =
+        |member: &Option<WalkedEntity>| member.as_ref().is_some_and(WalkedEntity::names_face);
     if !first.iter().any(face) || !second.iter().any(face) {
         return None;
     }
     let mut side = |members: &[Option<WalkedEntity>], clause: &'static str| {
         let faces = members.iter().map(|member| match member {
-            Some(face @ WalkedEntity::Face(_)) => reader.entity(face),
+            Some(face) if face.names_face() => reader.entity(face),
             _ => None,
         });
         match picks::named(faces.collect::<Vec<_>>().into_iter()) {
@@ -155,7 +159,7 @@ fn listed_edges<O: MemberOrder>(
         _ => None,
     });
     let faces = faces.iter().map(|member| match member {
-        Some(face @ WalkedEntity::Face(_)) => reader.entity(face),
+        Some(face) if face.names_face() => reader.entity(face),
         _ => None,
     });
     let edges = edges.collect::<Option<Vec<_>>>()?;
@@ -185,7 +189,7 @@ fn listed_edges<O: MemberOrder>(
 }
 
 fn radius_sets(reader: &mut Reader<'_>) -> Option<Vec<FilletSet>> {
-    let radii = reader.context.read.edge_radii(reader.record);
+    let radii = sizes_of(reader, RadiusForm::Edge);
     let lists = reader.context.read.fillet_lists(reader.record)?;
     let [edges, others @ .., last] = &lists[..] else {
         return None;
@@ -215,16 +219,76 @@ fn radius_sets(reader: &mut Reader<'_>) -> Option<Vec<FilletSet>> {
     for (name, group) in groups {
         picks.push((name, picks::named(group.into_iter().map(Some))?));
     }
-    let ratio = reader.dimensions().into_iter().find(|name| {
-        picks.iter().all(|(radius, _)| radius != name) && conic_rho(reader, name).is_some()
-    });
-    let profile = ratio.and_then(|name| conic_profile(reader, name));
+    let radii = picks.iter().map(|(radius, _)| *radius).collect::<Vec<_>>();
+    let profile = conic_beside(reader, &radii);
     let sets = picks.into_iter().map(|(name, picks)| {
         let edges = reader.selection(picks);
         let size = radius_size(reader, Some(name));
         edge_set(edges, size, profile.clone())
     });
     Some(sets.collect())
+}
+
+/// The sizes of `form` in the object of the fillet, in stream order.
+fn sizes_of<'a>(reader: &Reader<'a>, form: RadiusForm) -> Vec<&'a WalkedRadius> {
+    let sizes = reader.context.read.edge_radii(reader.record).iter();
+    sizes.filter(|size| size.form == form).collect()
+}
+
+/// The size of a fillet that writes a radius at each of its vertices, or two
+/// distances for each of its edges. The object writes the dimension of the
+/// first distance and then that of the second. It does not tell which face each
+/// belongs to: the first is taken for the face that the edge's own direction
+/// goes with.
+///
+/// The dimensions that state the size come with it.
+fn walked_size<'a>(reader: &mut Reader<'a>) -> Option<(FilletSize, Vec<&'a str>)> {
+    let vertices = sizes_of(reader, RadiusForm::Vertex);
+    if !vertices.is_empty() {
+        if vertices.len() < MIN_STATIONS {
+            return None;
+        }
+        let names = vertices.iter().map(|size| size.name.as_str()).collect();
+        let points = vertices.iter().map(|size| {
+            let vertex = picks::named(std::iter::once(reader.entity(size.edge.as_ref()?)))?;
+            Some((size.name.as_str(), vertex))
+        });
+        let points = points.collect::<Option<Vec<_>>>()?;
+        if !points.iter().all(|(name, _)| reader.holds(name, &LENGTH)) {
+            return None;
+        }
+        let points = points.into_iter().map(|(name, vertex)| {
+            let vertex = reader.selection(vertex);
+            Some(ValueStation {
+                at: StationAt::Point(picks::coincident(vertex)),
+                value: reader.named_size(name, &LENGTH, NonNegativeLength::new),
+            })
+        });
+        let stations = Stations {
+            points: points.collect::<Option<Vec<_>>>()?,
+            law: None,
+            chain_start: None,
+        };
+        return Some((FilletSize::Variable(stations), names));
+    }
+    let distances = sizes_of(reader, RadiusForm::Distance);
+    let mut named = reader.dimensions();
+    named.retain(|name| conic_rho(reader, name).is_none());
+    let first = distances.first()?.name.as_str();
+    let second = match named[..] {
+        [one, other] if one == first => other,
+        [other, one] if one == first => other,
+        _ => return None,
+    };
+    if distances.iter().any(|size| size.name != first) {
+        return None;
+    }
+    let names = vec![first, second];
+    let [first, second] =
+        [first, second].map(|name| reader.named_size(name, &LENGTH, PositiveLength::new));
+    let feature = reader.feature.id.clone();
+    reader.out.fillet_distances.push(feature);
+    Some((FilletSize::Offsets { first, second }, names))
 }
 
 fn rounds_faces(reader: &Reader<'_>) -> bool {
@@ -347,6 +411,16 @@ fn fillet_dimensions<'a>(reader: &mut Reader<'a>) -> (Option<&'a str>, Option<&'
         .copied()
         .find(|name| Some(*name) != radius && conic_rho(reader, name).is_some());
     (radius, ratio)
+}
+
+/// The fewest stations of a variable radius.
+const MIN_STATIONS: usize = 2;
+
+/// The conic profile that a dimension of the fillet beside its `sizes` states.
+fn conic_beside(reader: &mut Reader<'_>, sizes: &[&str]) -> Option<FilletProfile> {
+    let mut names = reader.dimensions().into_iter();
+    let ratio = names.find(|name| !sizes.contains(name) && conic_rho(reader, name).is_some());
+    conic_profile(reader, ratio?)
 }
 
 fn conic_profile(reader: &mut Reader<'_>, name: &str) -> Option<FilletProfile> {

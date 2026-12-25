@@ -24,18 +24,18 @@ use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::history::face_resolution::effective_faces;
 use crate::history::face_selections::extrude_selection_state;
 use crate::history::recipe_index::RecipeTopologyCache;
-use crate::history_records::states::unique_history_state;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::states::unique_history_state;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
 };
-use crate::ids::{document_prefix, native_stream};
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::component_item::can_change_bodies;
-use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
-use crate::records::recipes::DesignComponentNamingSpace;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 pub(crate) struct Inputs<'a> {
     pub(crate) sketches: &'a [Sketch],
@@ -248,12 +248,14 @@ impl Inputs<'_> {
                 .copied()
                 .filter(|slot| agrees(*slot).unwrap_or_default()),
         );
+        let recipe_index = std::cell::OnceCell::new();
+        let recipes = || recipe_index.get_or_init(|| FaceRecipeIndex::new(&topology));
         let slot = confirmed
             .or_else(|| withdrawn.filter(|slot| candidates.contains(slot)))
             .or_else(|| sole(named.iter().copied()))
             .or_else(|| {
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-                FaceRecipeIndex::new(&topology)
+                recipes()
                     .resolve_own_name(&named_operand, &topology, &work)
                     .ok()?
             })
@@ -262,7 +264,7 @@ impl Inputs<'_> {
                     return None;
                 }
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-                let closest = FaceRecipeIndex::new(&topology)
+                let closest = recipes()
                     .closest_named_faces(&named_operand, &named, &work)
                     .ok()?;
                 let tolerances = (self.linear_tolerance, self.angular_tolerance);

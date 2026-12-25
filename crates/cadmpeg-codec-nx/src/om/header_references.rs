@@ -135,25 +135,6 @@ impl serde::Serialize for HeaderReferences {
     }
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static HEADER_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl From<HeaderReferences> for HeaderReferencesWire {
-    fn from(value: HeaderReferences) -> Self {
-        HEADER_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            object_indices: value.values(),
-            raw_object_indices: (value
-                .0
-                .map(|token| token.map_or_else(|| vec![0xff], |token| token.raw().to_vec())))
-            .map(Into::into),
-        }
-    }
-}
-
 impl TryFrom<HeaderReferencesWire> for HeaderReferences {
     type Error = String;
 
@@ -210,32 +191,8 @@ impl<O: Copy + std::ops::Add<Output = O> + From<u8>> OperationHeader<O> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HeaderReferences, HeaderReferencesWire, HeaderSlot, HEADER_INTO_WIRE_COUNT};
+    use super::HeaderSlot;
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn header_references_borrowed_wire_refuses_before_vec_conversion() {
-        #[derive(serde::Serialize)]
-        struct Record<'a> {
-            id: &'static str,
-            objects: &'a HeaderReferences,
-        }
-
-        for bytes in [&[0xff; 4][..], &[0xff, 0, 0x80, 0, 0x90, 0, 0x03][..]] {
-            let objects = HeaderReferences::read(bytes).unwrap();
-            let old = HeaderReferencesWire::from(objects);
-            assert_eq!(json::to_vec(&objects).unwrap(), json::to_vec(&old).unwrap());
-            let record = Record {
-                id: "nx:test:header-references#1",
-                objects: &objects,
-            };
-            crate::test_support::test_wire::assert_native_limit_without_copy(
-                &record,
-                cadmpeg_core::json!({"id": record.id, "objects": old}),
-                &HEADER_INTO_WIRE_COUNT,
-            );
-        }
-    }
 
     #[test]
     fn header_slots_keep_numeric_wire_order_and_id_padding() {

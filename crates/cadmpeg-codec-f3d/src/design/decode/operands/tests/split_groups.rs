@@ -3,12 +3,12 @@
 use super::super::construction_groups::{parse_construction_operand_group_in_stream, RecordFrame};
 use crate::design::test_support::design_type;
 use crate::metastream::{MetaStream, RecordIndexEntry};
-use crate::records::entity_header::SegmentTypeData;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::{indexed_header, push_marked_reference};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const SCOPE: u32 = 17;
 const GROUP: u32 = 100;
@@ -17,7 +17,9 @@ const COMPANION: u32 = 300;
 
 fn scope(kind: DesignFeatureKind, references: Vec<u32>) -> DesignParameterScope {
     let mut draft =
-        DesignParameterScope::empty("f3d:Design/BulkStream.dat:scope#17", kind, SCOPE).into_draft();
+        DesignParameterScope::try_empty("f3d:Design/BulkStream.dat:scope#17", kind, SCOPE)
+            .unwrap()
+            .into_draft();
     draft.reference_members = ReferenceRun::unlocated(references);
     draft.layout_fixture_frame();
     DesignParameterScope::try_new(draft).unwrap()

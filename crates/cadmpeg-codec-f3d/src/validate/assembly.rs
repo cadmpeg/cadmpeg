@@ -2,6 +2,7 @@
 //! Validation of body recipe references, component instances, and assembly operands.
 
 use super::{design_stream, push_constant_finding, Ctx};
+use crate::design;
 use crate::layout::{
     assembly_class_307_264_joint_origin_scope as class_307_joint_origin,
     assembly_class_363_264_frame_363_carrier as class_363_carrier,
@@ -10,9 +11,9 @@ use crate::layout::{
     assembly_variable_reference_operand_path_locator as variable_path_locator,
     combine_operand_list_operation_prefix as combine_lists,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::{design, native, records};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::{native, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{HashMap, HashSet};
 
@@ -33,7 +34,7 @@ pub(super) fn body_recipe_reference_table_is_admitted(
             operand.owner,
             records::topology::body_recipe::DesignOperandOwner::ScopeReference { .. }
         ) && scope.is_some_and(|scope| {
-            scope.kind() == crate::records::feature::scope::DesignFeatureKind::Combine
+            scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Combine
                 && scope.combine_operation().is_some_and(|operation| {
                     operation
                         .tools
@@ -50,7 +51,7 @@ fn boundary_fill_path_member_is_admitted(
     operand: &records::topology::body_recipe::DesignBodyRecipeOperand,
 ) -> bool {
     scope.is_some_and(|scope| {
-        scope.kind() == crate::records::feature::scope::DesignFeatureKind::BoundaryFill
+        scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::BoundaryFill
     }) && group.is_some_and(|group| {
         group.role() == records::topology::extrude_selection::DesignOperandRole::ROLE_0X5
             && matches!(group.members(), [member] if member.value == operand.record_index())
@@ -98,9 +99,9 @@ pub(super) fn rigid_alignment_scalars_hold(
 
 pub(super) fn valid_component_insert_role(role: &str) -> bool {
     role.encode_utf16().count() <= 256
-        && (crate::bytes::is_guid_relaxed(role)
+        && (cadmpeg_f3d_native::bytes::is_guid_relaxed(role)
             || role.starts_with("urn:")
-            || (crate::bytes::is_guid_prefix(role)
+            || (cadmpeg_f3d_native::bytes::is_guid_prefix(role)
                 && role.as_bytes().get(36) == Some(&b'_')
                 && role
                     .get(37..)
@@ -427,7 +428,7 @@ pub(super) fn valid_class_307_joint_origin_qualifier(
             .filter(|target_scope| {
                 design_stream(&target_scope.id) == stream
                     && target_scope.kind()
-                        == crate::records::feature::scope::DesignFeatureKind::JointOrigin
+                        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::JointOrigin
                     && target_scope.record_index == *scope_record_index
                     && target_scope.class_tag == *class_tag
                     && target_scope.byte_offset() == *byte_offset
@@ -621,7 +622,7 @@ pub(super) fn valid_axial_assembly_targets(
                     .filter(|target_scope| {
                         design_stream(&target_scope.id) == stream
                             && target_scope.kind()
-                                == crate::records::feature::scope::DesignFeatureKind::ComponentInsert
+                                == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ComponentInsert
                             && target_scope.record_index == *component_insert_scope_record_index
                             && target_scope.component_insert_construction().is_some_and(
                                 |construction| {
@@ -687,7 +688,7 @@ pub(super) fn valid_axial_assembly_targets(
                         .filter(|target_scope| {
                             design_stream(&target_scope.id) == stream
                                 && target_scope.kind()
-                                    == crate::records::feature::scope::DesignFeatureKind::JointOrigin
+                                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::JointOrigin
                                 && target_scope.record_index == *scope_record_index
                                 && target_scope.joint_origin_transform() == Some(frame.transform)
                         })
@@ -769,7 +770,7 @@ pub(super) fn valid_component_pattern_occurrences(
                     .eq_ignore_ascii_case(seed.occurrence_guid.as_str())
                 && matches!(
                     occurrence.placement(),
-                    crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base
+                    cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base
                 )
         })
         && generated.iter().enumerate().all(|(ordinal, row)| {

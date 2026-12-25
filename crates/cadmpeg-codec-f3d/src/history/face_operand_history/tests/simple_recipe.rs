@@ -3,20 +3,20 @@
 
 use super::super::{keep_changed_candidates, FaceOperandTransition};
 use crate::history::fallback_face::Withdrawals;
-use crate::history_records::{
-    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
-};
 use crate::loss::F3dLossCode;
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::feature::direct_face::DesignOffsetFacesOperation;
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-};
-use crate::records::identity::Located;
-use crate::records::recipes::ConstructionRecipeKind;
 use crate::test_support::history::{
     delta_state, face_operand_21, history, unlocated_recipe_reference,
 };
+use cadmpeg_f3d_native::history_records::{
+    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::feature::direct_face::DesignOffsetFacesOperation;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -77,7 +77,8 @@ fn member_of_a_moved_pair(candidates: &[i64]) -> (Vec<i64>, Vec<LossKind>) {
     )];
     let [history] = &histories;
     let mut scope =
-        DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::OffsetFaces, 10);
+        DesignParameterScope::try_empty("f3d:test:scope#10", DesignFeatureKind::OffsetFaces, 10)
+            .unwrap();
     let DesignScopePayloadMut::OffsetFaces(stored) = scope.payload_mut() else {
         panic!("offset faces scope")
     };
@@ -109,7 +110,7 @@ fn member_of_a_moved_pair(candidates: &[i64]) -> (Vec<i64>, Vec<LossKind>) {
             state: &history.states()[0],
             previous: &history.states()[1],
             topology: &previous,
-            held: &crate::history_records::HeldTopologies::new(&histories),
+            held: &cadmpeg_f3d_native::history_records::HeldTopologies::new(&histories),
         },
         &[group],
         &[10, 20, 30].into_iter().collect(),

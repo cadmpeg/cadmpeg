@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::extrude::{DesignExtrudeOperation, DesignExtrudePrologue};
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::topology::construction::{
+use crate::test_support::operand_group_frame;
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudeOperation, DesignExtrudePrologue,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
     DesignConstructionOperandRole,
 };
-use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
-use crate::test_support::operand_group_frame;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 
 fn scope(extent: DesignExtrudeExtent, start: DesignExtrudeStart) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#80",
         DesignFeatureKind::Extrude,
         80,
-    );
+    )
+    .unwrap();
     if let DesignScopePayloadMut::Extrude(slot) = scope.payload_mut() {
         slot.get_or_insert_with(Default::default).extrude_prologue =
             Some(DesignExtrudePrologue::ReferenceAware {
@@ -43,26 +46,24 @@ fn scope(extent: DesignExtrudeExtent, start: DesignExtrudeStart) -> DesignParame
 
 fn group(usage: DesignExtrudeFaceRole) -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: "f3d:Design/BulkStream.dat:operand-group#90".into(),
-        scope_record_index: 80,
         scope_reference_ordinal: 4,
-        record_index: 90,
         byte_offset: 900,
         class_tag: "317".to_owned().try_into().unwrap(),
-        members: vec![crate::records::identity::Located {
-            value: 201,
-            offset: 926,
-        }],
-        lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(921, 971))
             .unwrap(),
-        operand_role: DesignConstructionOperandRole::ExtrudeFaces {
-            encoding: DesignExtrudeFaceEncoding::Faces,
-            usage,
-        },
         role_offset: 953,
         paired_class_tag: "265".to_owned().try_into().unwrap(),
         paired_byte_offset: 1024,
+        ..crate::design::test_support::operand_group_draft(
+            "f3d:Design/BulkStream.dat:operand-group#90".into(),
+            80,
+            90,
+            crate::design::test_support::located_members(&[201], 926),
+            DesignConstructionOperandRole::ExtrudeFaces {
+                encoding: DesignExtrudeFaceEncoding::Faces,
+                usage,
+            },
+        )
     })
     .unwrap()
 }

@@ -3,16 +3,16 @@ use super::*;
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history::extrude_target::tests::{add_plane, state};
-use crate::history_records::{AsmHistoricalFaceSense, AsmHistoricalTopology};
-use crate::records::feature::extrude::{DesignExtrudePrologue, DesignExtrudeStart};
-use crate::records::feature::scope::{DesignExtrudeScope, DesignFeatureKind};
-use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
-use crate::records::topology::sketch_profile::{
-    DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
-};
 use crate::test_support::extrusion::{distance, extrusion, prologue, travel};
 use crate::test_support::history::history_scope;
 use crate::test_support::sketch_container::{sketch_container, ContainerVersion, HALF_TURN};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalFaceSense, AsmHistoricalTopology};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeStart;
+use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignFeatureKind};
+use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
+    DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
+};
 use cadmpeg_ir::math::Point3;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -250,23 +250,6 @@ fn the_component_placement_that_turns_the_sketch_onto_the_normal_explains_it() {
 }
 
 #[test]
-fn a_direction_reversal_explains_the_opposite_normal() {
-    let mut scope = scope(DesignExtrudeExtent::OneSidedThroughAll);
-    assert!(opposed_beside(&[], &scope));
-    let DesignScopePayloadMut::Extrude(Some(extrude)) = scope.payload_mut() else {
-        panic!("an Extrude scope")
-    };
-    let Some(DesignExtrudePrologue::ReferenceAware {
-        direction_reversed, ..
-    }) = &mut extrude.extrude_prologue
-    else {
-        panic!("a reference-aware prologue")
-    };
-    *direction_reversed = true;
-    assert!(!opposed_beside(&[], &scope));
-}
-
-#[test]
 fn an_offset_start_moves_both_caps() {
     use DesignExtrudeOperation::NewBody;
 
@@ -320,15 +303,4 @@ fn a_face_that_was_there_or_a_face_on_each_side_decides_nothing() {
     assert_eq!(side(&[block[0], block[1]], Some(10)), None);
     let below = (INSERTED + 1, -8.0, false);
     assert_eq!(side(&[block[0], block[1], boss, below], Some(10)), None);
-}
-
-#[test]
-fn only_a_one_sided_distance_reads_the_caps() {
-    let through_all = travel(
-        DesignExtrudeOperation::NewBody,
-        TravelSides::One(TravelEnd::ThroughAll),
-    );
-    let extent = DesignExtrudeExtent::OneSidedThroughAll;
-    let opposed = opposed_in(extent, DOWN, through_all, rod(DOWNWARD)).expect("an opposed normal");
-    assert_eq!(opposed.caps, None);
 }

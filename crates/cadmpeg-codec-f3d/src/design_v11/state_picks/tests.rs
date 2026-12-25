@@ -28,54 +28,29 @@ use crate::design_v11::body::tests::{face_operand_draft, group, scope_at, SCOPE,
 use crate::design_v11::exactness::{Mark, MarkOwner};
 use crate::design_v11::records::Records;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::body_recipe::{
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
     DesignOperandOwner,
 };
-use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignGroupEntity, DesignGroupSelection,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
 
 fn body_recipe(record: u32, ordinal: u32, body_slot: Option<i64>) -> DesignBodyRecipeOperand {
     DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
-        id: format!("{STREAM}:design-body-recipe-operand#{record}"),
-        scope_record_index: SCOPE,
         owner: DesignOperandOwner::ScopeReference {
             scope_reference_ordinal: ordinal,
         },
-        record_index: record,
-        byte_offset: 0,
-        class_tag: "312".to_owned().try_into().unwrap(),
-        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        asset_id_offset: 56,
-        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        context_id_offset: 132,
-        selector_tail: None,
         references: vec![DesignBodyRecipeReference {
-            design_reference: 301,
-            design_reference_offset: 25,
-            form: 33,
-            form_offset: 33,
-            candidate_faces: Vec::new(),
-            preceding_candidate_faces: Vec::new(),
             preceding_body_slots: body_slot.into_iter().collect(),
+            ..crate::design::test_support::body_recipe_reference(301, 33)
         }],
-        nested_record_index: u64::from(record + 3),
-        nested_record_index_offset: 38,
-        recipe_id: format!("{STREAM}:recipe#{record}"),
-        resolved_face_slot: None,
         resolved_body_state_id: Some(1),
         resolved_body_slot: body_slot,
-        resolved_body_face_slots: Vec::new(),
-        next_record_index: record + 4,
-        next_byte_offset: 300,
+        ..crate::design::test_support::body_recipe_operand_draft(STREAM, SCOPE, record)
     })
     .unwrap()
 }
@@ -688,12 +663,12 @@ mod tail_bodies {
     use super::*;
     use crate::design::decode::body_reference_tails::TailBodyNodes;
     use crate::design_v11::body::tests::{picks, Document};
-    use crate::history_records::{AsmEntityVersion, AsmHistory};
-    use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
-    use crate::records::feature::combine::DesignCombineBodyNode;
-    use crate::records::feature::scope::DesignParameterScope;
-    use crate::records::topology::extrude_selection::DesignOperandRole;
     use crate::test_support::history::bodies_topology;
+    use cadmpeg_f3d_native::history_records::{AsmEntityVersion, AsmHistory};
+    use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+    use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+    use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+    use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
     use cadmpeg_ir::design::selection::SetSelection;
 
     pub(super) const HISTORY: &str = "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1";
@@ -1130,11 +1105,11 @@ mod tail_bodies {
     }
 
     fn combine_binding(case: u8) {
-        use crate::records::feature::combine::{
+        use cadmpeg_f3d_native::records::feature::combine::{
             BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
             DesignCombineOperation, DesignCombineTools,
         };
-        use crate::records::feature::scope::DesignScopePayloadMut;
+        use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
 
         let history_b = "f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#2";
         let first_history = history(&[], &[5, 6]);
@@ -1190,16 +1165,18 @@ mod tail_bodies {
         }
         if case >= 3 {
             consumer = with_states(consumer, 7, 1);
-            consumer.tail_flags = Some(crate::records::feature::scope::DesignScopeTailFlags {
-                suppression: [case == 4, false],
-                unevaluated: false,
-                wide_state: None,
-                state_offset: 0,
-                no_result: true,
-                rolled_back: true,
-                no_result_offset: 0,
-                envelope_offset: None,
-            });
+            consumer.tail_flags = Some(
+                cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags {
+                    suppression: [case == 4, false],
+                    unevaluated: false,
+                    wide_state: None,
+                    state_offset: 0,
+                    no_result: true,
+                    rolled_back: true,
+                    no_result_offset: 0,
+                    envelope_offset: None,
+                },
+            );
         }
         let mut document = Document::new([consumer.clone(), creator.clone()]);
         let body = (case != 6).then_some("f3d:brep/b.smbh/brep:entity#6");

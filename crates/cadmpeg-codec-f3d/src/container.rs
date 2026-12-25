@@ -35,8 +35,8 @@ use cadmpeg_asm::asm_header;
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
 
 use crate::dialect::F3dDialect;
-use crate::history_records::framing::HistoryHeaderIndex;
 use crate::manifest;
+use cadmpeg_f3d_native::history_records::framing::HistoryHeaderIndex;
 
 // resource-cap: MAX_ARCHIVE_BYTES = N
 pub(crate) const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
@@ -1888,7 +1888,7 @@ fn scan_in_with_arena<'a, 'h: 'a>(
 
     let mut scope_entry_indices = std::collections::HashMap::<String, Vec<usize>>::new();
     for (index, entry) in entries.iter().enumerate() {
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         scope_entry_indices.entry(scope).or_default().push(index);
     }
 

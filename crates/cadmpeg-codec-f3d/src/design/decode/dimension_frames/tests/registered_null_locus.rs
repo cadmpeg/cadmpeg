@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::test_support::parameter_record;
-use crate::records::parameters::{
+use cadmpeg_f3d_native::records::parameters::{
     DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
 };
-use crate::records::references::DesignClassTag;
-use crate::records::sketch_geometry::{
-    SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
-};
-use cadmpeg_ir::math::Point2;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
 
 const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 const META: &str = "FusionAssetName[Active]/Design1/MetaStream.dat";
@@ -49,29 +46,13 @@ enum Frame {
 }
 
 fn point(record_index: u32) -> SketchPoint {
-    SketchPoint::try_from(SketchPointDraft {
-        id: format!(
+    SketchPoint::try_from(crate::design::test_support::sketch_point_draft(
+        format!(
             "{}:sketch-point#{record_index}",
-            crate::ids::native_scope(STREAM)
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
         ),
         record_index,
-        owner_reference: None,
-        geometry_group: None,
-        class_tag: "256".to_owned().try_into().unwrap(),
-        byte_offset: 0,
-        coordinate_offset: 141,
-        companion: SketchPointCompanion {
-            incident_curves: Vec::new(),
-        },
-        record_form: SketchPointRecordForm::version11(
-            u64::from(record_index),
-            SketchPointClosure::Selector0State0,
-            Some(2),
-            0.0,
-        ),
-        paired_reference: 0,
-        coordinates: Point2::new(0.0, 0.0),
-    })
+    ))
     .unwrap()
 }
 
@@ -121,7 +102,7 @@ fn decode(frame: Frame, null_slot: u32, registered: Option<u64>) -> usize {
             .into_record(STREAM, owner_offset + 10)
             .expect("located parameter");
     let owner = DesignParameterOwner::from_parts(DesignParameterOwnerWire {
-        id: crate::ids::native_design_parameter_owner_id(STREAM, owner_offset),
+        id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(STREAM, owner_offset),
         byte_offset: owner_offset,
         frame_length: 104,
         class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
@@ -139,7 +120,7 @@ fn decode(frame: Frame, null_slot: u32, registered: Option<u64>) -> usize {
     let companion = DesignParameterCompanion::unbound(
         format!(
             "{}:parameter-companion#{COMPANION}",
-            crate::ids::native_scope(STREAM)
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
         ),
         0,
         DesignClassTag::try_from("408".to_owned()).unwrap(),

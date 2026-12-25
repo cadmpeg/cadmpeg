@@ -645,6 +645,19 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
         panic!("a face fillet")
     };
     assert_eq!(named(&first.faces), 0);
+    // A face whose identity has no list.
+    let own = Some(WalkedEntity::Identity(Box::new(WalkedFaceHop {
+        class: "moExtensionSurfIdRep_c".to_owned(),
+        fid: 42,
+        ts: 7,
+        own: vec![0; 4],
+        wraps: None,
+    })));
+    let FilletSet::Faces { first, .. } = read(vec![vec![face(1), own], vec![face(3)], vec![]])
+    else {
+        panic!("a face fillet")
+    };
+    assert_eq!(named(&first.faces), 2);
     let FilletSet::FullRound {
         center,
         first: RoundSide::Faces(first),
@@ -858,7 +871,7 @@ fn a_hole_scope_that_runs_back_to_no_maker_keeps_its_identifiers() {
 
 #[test]
 fn a_fillet_has_one_set_for_each_radius_dimension_of_its_edges() {
-    use crate::carchive::reader::{WalkedEntity, WalkedList, WalkedRadius};
+    use crate::carchive::reader::{RadiusForm, WalkedEntity, WalkedList, WalkedRadius};
     use crate::resolved_features::profiles::ExactProfiles;
     use cadmpeg_ir::design::ops::dressup::{FilletProfile, FilletSet, FilletSize};
 
@@ -881,6 +894,7 @@ fn a_fillet_has_one_set_for_each_radius_dimension_of_its_edges() {
         let mut exact = ExactProfiles::default();
         let radii = names.iter().zip(1..).map(|(name, side)| WalkedRadius {
             at,
+            form: RadiusForm::Edge,
             name: (*name).to_owned(),
             edge: edge(side),
         });

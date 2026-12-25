@@ -5,16 +5,16 @@ use crate::test_support::operand_group_frame;
 use crate::test_support::typed_local_reference;
 use cadmpeg_core::decode::u64_from_index;
 
-use crate::records::decal::DesignRecordHeader;
-use crate::records::identity::Located;
-use crate::records::references::DesignClassTag;
-use crate::records::topology::construction::{
+use crate::test_support::lp_utf16;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
     DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
     DesignConstructionOperandRole,
 };
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::test_support::lp_utf16;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const TYPE: &str = "11111111-2222-3333-4444-555555555555";
 
@@ -30,17 +30,8 @@ fn header(out: &mut Vec<u8>, class_tag: &[u8; 3], record_index: u32) {
 
 fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: "f3d:Design/BulkStream.dat:construction-group#90".into(),
-        scope_record_index: 80,
-        scope_reference_ordinal: 0,
-        record_index: 90,
         byte_offset: 1000,
         class_tag: DesignClassTag::try_from("289".to_owned()).unwrap(),
-        members: vec![Located {
-            value: 100,
-            offset: 1026,
-        }],
-        lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(
             DesignConstructionOperandGroupFrameDraft {
                 trailing_records: vec![Located {
@@ -53,10 +44,16 @@ fn group() -> DesignConstructionOperandGroup {
             },
         )
         .unwrap(),
-        operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE),
         role_offset: 1110,
         paired_class_tag: DesignClassTag::try_from("259".to_owned()).unwrap(),
         paired_byte_offset: 1200,
+        ..crate::design::test_support::operand_group_draft(
+            "f3d:Design/BulkStream.dat:construction-group#90".into(),
+            80,
+            90,
+            crate::design::test_support::located_members(&[100], 1026),
+            DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE),
+        )
     })
     .unwrap()
 }
@@ -120,7 +117,7 @@ fn selection_header() -> DesignRecordHeader {
 
 fn parse(
     bytes: &[u8],
-) -> Option<crate::records::topology::entity_selection::DesignProfileCurveSelection> {
+) -> Option<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection> {
     let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
     crate::test_support::with_decode_context(|ctx| {
         super::super::sketch_profiles::parse_profile_curve_selection(
@@ -152,7 +149,7 @@ fn typed_profile_selection_reads_entry_kinds_zero_and_two() {
         parse(&bytes)
     };
     let losses =
-        |selection: &crate::records::topology::entity_selection::DesignProfileCurveSelection| {
+        |selection: &cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection| {
             super::super::sketch_profiles::profile_entry_kind_losses(std::slice::from_ref(
                 selection,
             ))
@@ -416,10 +413,10 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
     use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
     use crate::design::extrusions::Extrusion;
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-    use crate::records::feature::extrude::DesignExtrudeOperation;
+    use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
     use cadmpeg_ir::design::ids::SketchId;
 
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
     let stream = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
     let mut group = group();
@@ -438,11 +435,12 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
     );
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         for kind in [DesignFeatureKind::Extrude, DesignFeatureKind::Revolve] {
-            let scope = DesignParameterScope::empty(
+            let scope = DesignParameterScope::try_empty(
                 &format!("{stream}:design-parameter-scope#80"),
                 kind.clone(),
                 80,
-            );
+            )
+            .unwrap();
             for native in [true, false] {
                 let profile = if native {
                     PlanarProfileRef::Native(group.id.clone())
@@ -498,9 +496,9 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
 
 #[test]
 fn a_selection_of_sketch_curves_does_not_borrow_a_later_face_recipe() {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::records::identity::ReferenceRun;
-    use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
+    use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 
     let stream = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
     let mut bytes = chain(false);
@@ -516,11 +514,12 @@ fn a_selection_of_sketch_curves_does_not_borrow_a_later_face_recipe() {
     }
     header(&mut bytes, b"306", 204);
     bytes.extend_from_slice(&[0; 10]);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#80"),
         DesignFeatureKind::Extrude,
         80,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 192;

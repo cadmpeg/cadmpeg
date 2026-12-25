@@ -6,26 +6,25 @@ use super::{
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::DesignSweepConstruction;
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignSweepScope,
-};
-use crate::records::topology::body_recipe::{
-    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
-    DesignOperandOwner,
-};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::records::topology::entity_selection::{
-    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
-};
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::new_body;
 use crate::test_support::history::{
     bounded_face_member, four_face_bounded_operand, operand_group_wire,
 };
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::DesignSweepConstruction;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignSweepScope,
+};
+use cadmpeg_f3d_native::records::topology::body_recipe::{
+    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft,
+};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::entity_selection::{
+    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
+};
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -42,11 +41,12 @@ fn group(members: &[u32]) -> DesignConstructionOperandGroup {
 }
 
 fn scope() -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#42"),
         DesignFeatureKind::Extrude,
         42,
     )
+    .unwrap()
 }
 
 fn face(record: u32, ordinal: u32, slots: &[i64], named: bool) -> DesignFaceOperand {
@@ -63,28 +63,13 @@ fn face(record: u32, ordinal: u32, slots: &[i64], named: bool) -> DesignFaceOper
 fn entity(record: u32) -> DesignEntitySelectionOperand {
     let guid = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned();
     DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
-        id: format!("{STREAM}:entity#{record}"),
-        scope_record_index: 42,
-        group_record_index: 100,
-        group_member_ordinal: 0,
-        record_index: record,
-        byte_offset: 0,
-        class_tag: "267".to_owned().try_into().unwrap(),
-        asset_id: guid.clone().try_into().unwrap(),
-        asset_id_offset: 32,
         context_id: guid.try_into().unwrap(),
-        context_id_offset: 108,
-        serialization_form: SelectionSerializationForm::Zero,
-        identity_record_index: record + 2,
-        identity_record_offset: 200,
-        primary_identity: 7,
-        primary_identity_offset: 221,
-        secondary: None,
-        historical_edge_candidates: Vec::new(),
-        historical_face_candidates: Vec::new(),
-        resolved_edge_slot: None,
-        next_record_index: record + 3,
-        next_byte_offset: 229,
+        ..crate::design::test_support::entity_selection_draft(
+            format!("{STREAM}:entity#{record}"),
+            42,
+            record,
+            7,
+        )
     })
     .unwrap()
 }
@@ -153,73 +138,26 @@ fn a_stated_reason_has_no_second_one() {
 
 fn body(record: u32, face: Option<i64>) -> DesignBodyRecipeOperand {
     DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
-        id: format!("{STREAM}:design-body-recipe-operand#{record}"),
-        scope_record_index: 42,
-        owner: DesignOperandOwner::ScopeReference {
-            scope_reference_ordinal: 0,
-        },
-        record_index: record,
-        byte_offset: 0,
-        class_tag: "312".to_owned().try_into().unwrap(),
-        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        asset_id_offset: 56,
-        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        context_id_offset: 132,
-        selector_tail: None,
-        references: vec![DesignBodyRecipeReference {
-            design_reference: 301,
-            design_reference_offset: 25,
-            form: 33,
-            form_offset: 33,
-            candidate_faces: Vec::new(),
-            preceding_candidate_faces: Vec::new(),
-            preceding_body_slots: Vec::new(),
-        }],
-        nested_record_index: u64::from(record + 3),
-        nested_record_index_offset: 38,
-        recipe_id: format!("{STREAM}:recipe#{record}"),
         resolved_face_slot: face,
-        resolved_body_state_id: None,
-        resolved_body_slot: None,
-        resolved_body_face_slots: Vec::new(),
-        next_record_index: record + 4,
-        next_byte_offset: 300,
+        ..crate::design::test_support::body_recipe_operand_draft(STREAM, 42, record)
     })
     .unwrap()
 }
 
 fn edge(record: u32) -> DesignEdgeOperand {
-    json::from_value(cadmpeg_core::json!({
-        "id": format!("{STREAM}:edge-operand#{record}"),
-        "scope_record_index": 42,
-        "scope_reference_ordinal": 1,
-        "record_index": record,
-        "byte_offset": 0,
-        "class_tag": "376",
-        "paired_byte_offset": 16,
-        "paired_class_tag": "260",
-        "recipe_record_index": record + 3,
-        "recipe_record_byte_offset": 32,
-        "recipe_id": format!("{STREAM}:recipe#{record}"),
-        "recipe_prefix_offset": 43,
-        "recipe_prefix_bytes": "",
-        "recipe_references": [],
-        "recipe_program_offset": 0,
-        "recipe_program": [-1, -1, 2],
-        "next_record_index": record + 4,
-        "next_byte_offset": 160
-    }))
-    .unwrap()
+    crate::design::test_support::edge_operand_with(
+        &format!("{STREAM}:edge-operand#{record}"),
+        42,
+        record,
+        "376",
+        &format!("{STREAM}:recipe#{record}"),
+        &[-1, -1, 2],
+        &cadmpeg_core::json!({ "scope_reference_ordinal": 1 }),
+    )
 }
 
 fn sweep(stream: &str, construction: bool) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#42"),
         DesignScopePayload::Sweep(Some(DesignSweepScope {
             construction: construction.then(|| DesignSweepConstruction {
@@ -236,6 +174,7 @@ fn sweep(stream: &str, construction: bool) -> DesignParameterScope {
         })),
         42,
     )
+    .unwrap()
 }
 
 fn section(stream: &str, member: u32) -> DesignConstructionOperandGroup {

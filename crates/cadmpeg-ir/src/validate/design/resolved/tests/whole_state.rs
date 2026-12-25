@@ -425,7 +425,8 @@ fn a_region_that_reaches_the_work_cap_on_a_worker_is_read_whole() {
     assert!(
         serial
             .iter()
-            .any(|finding| finding.message.contains("MAX_MODEL_EVALUATION_WORK")),
+            .any(|finding| finding.rule.as_str()
+                == "eval.model-carrier-evaluations-reached-local-work"),
         "{serial:#?}"
     );
     assert_eq!(parallel, serial);
@@ -451,7 +452,13 @@ fn a_batch_read_again_on_its_walk_thread_reports_each_finding_once() {
     let owners = |findings: &[Finding]| {
         findings
             .iter()
-            .filter(|finding| finding.message.contains("owner entry names"))
+            .filter(|finding| {
+                matches!(
+                    finding.rule.as_str(),
+                    "design.owner-entry-names-no-body-resolved"
+                        | "design.owner-entry-names-no-product-definition"
+                )
+            })
             .count()
     };
     assert_eq!(owners(&serial), 2, "{serial:#?}");

@@ -18,8 +18,8 @@ use super::sketches::{
     OWNER_COLLECTION,
 };
 use super::{count, Context};
-use crate::records::references::DesignClassTag;
 use crate::writer::generate::presentation::TypeRow;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 pub(super) const PROFILE_ROLE: u64 = 0x0000_0041_0000_0000;
 pub(super) const AXIS_ROLE: u64 = 0x0000_0021_0000_0000;

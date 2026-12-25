@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Linked Reverse Normal scopes and Design timelines.
 
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::body_ops::DesignReverseNormalOperation;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::body_ops::DesignReverseNormalOperation;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::identity::Located;
-use crate::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::identity::Located;
 
 pub(crate) const STREAM: &str = "f3d:native/BulkStream.dat";
 const GROUP: u32 = 704;
 
 pub(crate) fn linked(record_index: u32, link: Option<&str>) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record_index}"),
         DesignFeatureKind::ReverseNormal,
         record_index,
-    );
+    )
+    .unwrap();
     if let DesignScopePayloadMut::ReverseNormal(slot) = scope.payload_mut() {
         *slot = Some(DesignReverseNormalOperation {
             body_group: Located {
@@ -25,8 +25,10 @@ pub(crate) fn linked(record_index: u32, link: Option<&str>) -> DesignParameterSc
                 offset: 26,
             },
             link: link.map(|guid| Located {
-                value: crate::records::mesh::DesignRelaxedGuidText::try_from(guid.to_owned())
-                    .unwrap(),
+                value: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                    guid.to_owned(),
+                )
+                .unwrap(),
                 offset: 40,
             }),
         });
@@ -39,19 +41,5 @@ pub(crate) fn timeline(items: &[u64]) -> DesignFeatureTimeline {
 }
 
 pub(crate) fn timeline_in(stream: &str, items: &[u64]) -> DesignFeatureTimeline {
-    DesignFeatureTimeline::try_new(
-        crate::ids::native_design_feature_timeline_id_in_stream(stream, 10),
-        crate::records::entity_header::DesignTimelineFrame::test_items(
-            10,
-            items
-                .iter()
-                .map(|&value| Located { value, offset: 0 })
-                .collect(),
-        ),
-        DesignClassTag::try_from("256".to_owned()).unwrap(),
-        std::num::NonZeroU64::new(35).unwrap(),
-        0,
-        std::num::NonZeroU64::new(17).unwrap(),
-    )
-    .unwrap()
+    crate::design::test_support::timeline_with(stream, 10, 35, 0, 17, items)
 }

@@ -5,9 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::records::feature::combine::BooleanKind;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::combine::BooleanKind;
 use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
@@ -46,14 +46,16 @@ use super::read::{self, Read};
 use super::{bodies, pattern, selections, sheet_metal, stored, surfaces};
 use crate::design::feature_project::delete_face::known_delete_face_frame;
 use crate::loss::F3dLossCode;
-use crate::records::feature::derived_base::is_derived_base;
-use crate::records::feature::direction_frame::DesignDirectionFrame;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::records::feature::derived_base::is_derived_base;
+use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload,
+};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -258,7 +260,7 @@ impl<'a> Source<'a> {
     pub(super) fn stored_form(
         &mut self,
         operation: DesignExtrudeOperation,
-        flag: Option<crate::records::feature::path_features::DesignStoredFlag>,
+        flag: Option<cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag>,
     ) -> Option<BodyForm> {
         let Some(flag) = flag else {
             return self.form(operation);
@@ -390,7 +392,7 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn is_listed_here(&self, parameter: &DesignParameter) -> bool {
-        let stream = crate::ids::native_stream(&self.scope.id);
+        let stream = cadmpeg_f3d_native::ids::native_stream(&self.scope.id);
         parameter
             .native_ref
             .as_ref()
@@ -405,7 +407,7 @@ impl<'a> Source<'a> {
     }
 
     fn is_listed_by(&self, parameter: &DesignParameter, list: u32, record: u32) -> bool {
-        let stream = crate::ids::native_stream(&self.scope.id);
+        let stream = cadmpeg_f3d_native::ids::native_stream(&self.scope.id);
         parameter
             .native_ref
             .as_ref()
@@ -792,7 +794,7 @@ pub(super) fn project(
         bound_move_faces: BTreeSet::new(),
         absent_limits: BTreeMap::new(),
     };
-    let mut by_id = crate::history_records::fast_map::FastMap::default();
+    let mut by_id = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
     for scope in inputs.scopes {
         by_id
             .entry(scope.id.as_str())
@@ -1191,7 +1193,9 @@ pub(super) fn output(
 }
 
 fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<FeatureOperation> {
-    use crate::records::feature::combine::{DesignCombineDestination, DesignCombineForm};
+    use cadmpeg_f3d_native::records::feature::combine::{
+        DesignCombineDestination, DesignCombineForm,
+    };
     let stored = source.scope.combine_operation()?;
     let mut native_options = NativeOptions::new();
     if matches!(
@@ -1484,7 +1488,7 @@ fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOp
 /// A split of faces stores its tool group at ordinal 0 of its reference table
 /// and the faces to split in a group of role 0x10.
 fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
-    use crate::records::feature::split_face::{
+    use cadmpeg_f3d_native::records::feature::split_face::{
         DesignSplitFaceDirectionReference, DesignSplitFaceMethod, DesignSplitFaceOperation,
     };
     use cadmpeg_ir::design::selection::PickTarget;
@@ -1642,7 +1646,7 @@ fn is_split_partition(
     tool: Option<&DesignConstructionOperandGroup>,
     targets: Option<&DesignConstructionOperandGroup>,
 ) -> bool {
-    use crate::records::feature::split_face::{
+    use cadmpeg_f3d_native::records::feature::split_face::{
         DesignSplitFaceDirectionReference, DesignSplitFaceMethod,
     };
     let (Some(tool), Some(targets)) = (tool, targets) else {
@@ -1711,7 +1715,7 @@ fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
 }
 
 fn assume_table(
-    stored: &crate::records::feature::direct_face::DesignShellOperation,
+    stored: &cadmpeg_f3d_native::records::feature::direct_face::DesignShellOperation,
     source: &mut Source<'_>,
 ) {
     let outside = stored
@@ -1747,7 +1751,7 @@ fn assume_table(
 }
 
 fn shell(
-    stored: &crate::records::feature::direct_face::DesignShellOperation,
+    stored: &cadmpeg_f3d_native::records::feature::direct_face::DesignShellOperation,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
     let mm = stored.thickness.get() * MM_PER_CM;
@@ -1842,11 +1846,12 @@ mod parallel_project_tests {
         let count = 64_u32;
         let scopes: Vec<DesignParameterScope> = (1..=count)
             .map(|record| {
-                DesignParameterScope::empty(
+                DesignParameterScope::try_empty(
                     &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}"),
                     DesignFeatureKind::Extrude,
                     record,
                 )
+                .unwrap()
             })
             .collect();
         let records = super::super::records::Records::default();

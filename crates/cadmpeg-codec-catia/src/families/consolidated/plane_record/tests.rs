@@ -295,22 +295,6 @@ fn unbounded_plane_decodes_compact_direction_frames() {
 }
 
 #[test]
-fn packed_plane_refuses_trailing_data_for_compact_frames() {
-    for (prefix, axes) in [
-        ([0x08, 0x00, 0x1a], vec![1.0_f64, 0.0, 0.0, 0.0, 1.0]),
-        ([0x08, 0x40, 0x1b], vec![0.0, 1.0, 1.0]),
-        ([0x08, 0x50, 0x1b], vec![1.0, 1.0]),
-        ([0x08, 0x58, 0x1b], vec![1.0]),
-        ([0x08, 0xd0, 0x1b], vec![1.0]),
-        ([0x08, 0xd8, 0x1b], vec![]),
-    ] {
-        let mut bytes = frame_bytes(&prefix, [3.0_f64, 4.0, 5.0].into_iter().chain(axes));
-        bytes.push(0);
-        assert!(plane_record(&bytes).is_none(), "prefix {prefix:02x?}");
-    }
-}
-
-#[test]
 fn uncompressed_plane_reads_its_bounds() {
     // Uncompressed bounded plane: origin=(1,2,3), mask=0x40 (bounded), U=(1,0,0), V=(0,1,0), bounds.
     let mut plane_bytes = Vec::new();

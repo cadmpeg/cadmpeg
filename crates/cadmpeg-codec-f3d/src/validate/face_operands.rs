@@ -7,10 +7,11 @@ use super::fillets::{
 };
 use super::operand_groups::{recipe_program_operand_length, recipe_reference_frames_match};
 use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::{design, ids, records};
+use crate::design;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{BTreeSet, HashSet};
 
@@ -445,15 +446,17 @@ pub(super) fn validate_face_operands<'a>(
                             ) => {
                                 operand.recipe_kind
                                     == records::recipes::ConstructionRecipeKind::BoundedFace
-                                    && native.design_edge_identity_operands.iter().any(|identity| {
-                                        design_stream(&identity.id) == native_stream
-                                            && identity.scope_record_index
-                                                == operand.scope_record_index
-                                            && identity.group_record_index == group_record_index
-                                            && identity.group_member_ordinal == group_member_ordinal
-                                            && identity.record_index() == operand.record_index()
-                                            && identity.class_tag == operand.class_tag
-                                    })
+                                    && (scope.full_rounds().is_some()
+                                        || native.design_edge_identity_operands.iter().any(|identity| {
+                                            design_stream(&identity.id) == native_stream
+                                                && identity.scope_record_index
+                                                    == operand.scope_record_index
+                                                && identity.group_record_index == group_record_index
+                                                && identity.group_member_ordinal
+                                                    == group_member_ordinal
+                                                && identity.record_index() == operand.record_index()
+                                                && identity.class_tag == operand.class_tag
+                                        }))
                             }
                             Some(design::DesignFeatureFamily::Emboss) =>
                             {
@@ -466,7 +469,7 @@ pub(super) fn validate_face_operands<'a>(
                                     == records::recipes::ConstructionRecipeKind::BoundedFace
                             }
                             None if scope.kind()
-                                == crate::records::feature::scope::DesignFeatureKind::SplitFace =>
+                                == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace =>
                             {
                                 group.is_some_and(|group| {
                                     matches!(group.role(), DesignOperandRole::ROLE_0X9 | DesignOperandRole::ROLE_0X10)
@@ -485,10 +488,10 @@ pub(super) fn validate_face_operands<'a>(
                             }
                             None if matches!(
                                 scope.kind(),
-                                crate::records::feature::scope::DesignFeatureKind::MoveFace
-                                    | crate::records::feature::scope::DesignFeatureKind::DeleteFace
-                                    | crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
-                                    | crate::records::feature::scope::DesignFeatureKind::UnStitch
+                                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::MoveFace
+                                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace
+                                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
+                                    | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::UnStitch
                             ) =>
                             {
                                 group.is_some_and(|group| {
@@ -530,7 +533,7 @@ pub(super) fn validate_face_operands<'a>(
                                 records::recipes::ConstructionRecipeKind::BoundedFace
                                     | records::recipes::ConstructionRecipeKind::Face
                             ),
-                            None if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SplitFace => matches!(
+                            None if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace => matches!(
                                 operand.recipe_kind,
                                 records::recipes::ConstructionRecipeKind::BoundedFace | records::recipes::ConstructionRecipeKind::Face
                             ),
@@ -539,7 +542,7 @@ pub(super) fn validate_face_operands<'a>(
                                 | records::recipes::ConstructionRecipeKind::BoundedFace),
                             Some(design::DesignFeatureFamily::Assemble)
                                 if scope.kind()
-                                    == crate::records::feature::scope::DesignFeatureKind::AsBuilt
+                                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
                                     && design::assembly::legacy_as_built_421_generation(
                                         scope.frame_length(),
                                         scope.class_tag.as_str(),
@@ -731,7 +734,7 @@ pub(super) fn validate_face_source_groups(ctx: &Ctx, findings: &mut Vec<Finding>
             face_source_record_is_registered(&native.design_types, &group.id, record, class, role)
         };
         let scope_links_valid = scope.is_some_and(|scope| {
-            scope.kind() == crate::records::feature::scope::DesignFeatureKind::Face
+            scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Face
                 && registered(
                     scope.record_index,
                     scope.class_tag.as_str(),
@@ -885,13 +888,13 @@ pub(super) fn draft_face_recipe_admitted(
 }
 
 fn registered_datum_face_scope(
-    kind: &crate::records::feature::scope::DesignFeatureKind,
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
     registered: bool,
 ) -> bool {
     registered
         && matches!(
             kind,
-            crate::records::feature::scope::DesignFeatureKind::WorkPlane
-                | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkAxis
         )
 }

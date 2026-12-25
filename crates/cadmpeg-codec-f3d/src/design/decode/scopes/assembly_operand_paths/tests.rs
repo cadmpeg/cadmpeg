@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::exact_assembly_operand_path;
-use crate::records::feature::assembly::DesignAssemblyOperandPathLink;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPathLink;
 const GUID: &str = "11111111-1111-1111-1111-111111111111";
 fn path_link() -> DesignAssemblyOperandPathLink {
     DesignAssemblyOperandPathLink {
@@ -45,7 +45,7 @@ fn identity_qualified_path_bytes(class_tag: [u8; 3], identities: bool) -> Vec<u8
 }
 #[test]
 fn occurrence_lists_keep_their_lengths_through_the_wire_form() {
-    use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID as TYPED;
+    use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID as TYPED;
     let plain = identity_qualified_path_bytes(*b"366", true);
     let mut bytes = plain[..plain.len() - 8].to_vec();
     bytes.extend_from_slice(&0_u32.to_le_bytes());
@@ -63,13 +63,11 @@ fn occurrence_lists_keep_their_lengths_through_the_wire_form() {
     assert_eq!(wire["occurrence_list_lengths"], cadmpeg_core::json!([2, 3]));
     let mut overflowing = wire.clone();
     overflowing["occurrence_list_lengths"] = cadmpeg_core::json!([usize::MAX, 2]);
-    assert!(
-        json::from_value::<crate::records::feature::assembly::DesignAssemblyOperandPath>(
-            overflowing
-        )
-        .is_err()
-    );
-    let read: crate::records::feature::assembly::DesignAssemblyOperandPath =
+    assert!(json::from_value::<
+        cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath,
+    >(overflowing)
+    .is_err());
+    let read: cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath =
         json::from_value(wire).unwrap();
     assert_eq!(read, path);
 }

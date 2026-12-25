@@ -5,17 +5,15 @@
 use crate::design::decode::dimension_frames::typed::decode_typed_dimension_frames;
 use crate::design::decode::dimension_frames::DimensionDecodeInputs;
 use crate::design::test_support::parameter_record;
-use crate::records::dimensions::DesignDimensionAnnotationFrame;
-use crate::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
-use crate::records::parameters::{
-    DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
-};
-use crate::records::references::DesignClassTag;
-use crate::records::sketch_geometry::{
-    SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
-};
 use crate::test_support::zip_fixture::manifest_archive;
 use crate::test_support::{indexed_header, lp_utf16, typed_local_reference};
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
+use cadmpeg_f3d_native::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
+use cadmpeg_f3d_native::records::parameters::{
+    DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
+};
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchPoint, SketchPointDraft};
 use cadmpeg_ir::math::Point2;
 
 pub(crate) const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -354,10 +352,10 @@ impl Frame {
         )
     }
 
-    pub(crate) fn native(&self) -> crate::native::F3dNative {
+    pub(crate) fn native(&self) -> cadmpeg_f3d_native::native::F3dNative {
         let (_, owner_offset) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
-        crate::native::F3dNative {
+        cadmpeg_f3d_native::native::F3dNative {
             design_parameter_owners: vec![owner(
                 OWNER,
                 owner_offset,
@@ -396,7 +394,7 @@ pub(crate) fn owner(
     companion_record_index: u32,
 ) -> DesignParameterOwner {
     DesignParameterOwner::from_parts(DesignParameterOwnerWire {
-        id: crate::ids::native_design_parameter_owner_id(STREAM, owner_offset),
+        id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(STREAM, owner_offset),
         byte_offset: owner_offset,
         frame_length: 104,
         class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
@@ -420,7 +418,7 @@ pub(crate) fn unscoped_owner(
     companion_record_index: u32,
 ) -> DesignParameterOwner {
     DesignParameterOwner::from_parts(DesignParameterOwnerWire {
-        id: crate::ids::native_design_parameter_owner_id(STREAM, owner_offset),
+        id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(STREAM, owner_offset),
         byte_offset: owner_offset,
         frame_length: 68,
         class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
@@ -443,10 +441,10 @@ pub(crate) fn annotation_of(
     sketch: u32,
 ) -> DesignDimensionAnnotationFrame {
     DesignDimensionAnnotationFrame::try_new(
-        crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrameDraft {
             id: format!(
                 "{}:design-dimension-annotation-frame#{byte_offset}",
-                crate::ids::native_scope(STREAM)
+                cadmpeg_f3d_native::ids::native_scope(STREAM)
             ),
             companion_record_index: None,
             governing_companion_record_index: COMPANION,
@@ -455,7 +453,7 @@ pub(crate) fn annotation_of(
             record_index: FRAME,
             frame_length: 59,
             operands: vec![
-                crate::records::dimensions::DesignDimensionAnnotationOperand {
+                cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand {
                     geometry_record_index: None,
                     geometry_reference_offset: byte_offset + 25,
                     role: 9,
@@ -483,7 +481,7 @@ pub(crate) fn companion(record_index: u32, owner_offset: u64) -> DesignParameter
     DesignParameterCompanion::unbound(
         format!(
             "{}:parameter-companion#{record_index}",
-            crate::ids::native_scope(STREAM)
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
         ),
         0,
         DesignClassTag::try_from("408".to_owned()).unwrap(),
@@ -492,11 +490,13 @@ pub(crate) fn companion(record_index: u32, owner_offset: u64) -> DesignParameter
         std::num::NonZeroU64::MIN,
         0,
     )
-    .bound(crate::records::parameters::DesignCompanionPayload::new(
-        start,
-        owner_offset - start,
-        Vec::new(),
-    ))
+    .bound(
+        cadmpeg_f3d_native::records::parameters::DesignCompanionPayload::new(
+            start,
+            owner_offset - start,
+            Vec::new(),
+        ),
+    )
 }
 
 /// The annotation part of a frame of `kind`: the measurement, the 18-byte
@@ -576,47 +576,40 @@ pub(crate) fn annotation(kind: Kind) -> Vec<u8> {
 
 pub(crate) fn point(record_index: u32) -> SketchPoint {
     SketchPoint::try_from(SketchPointDraft {
-        id: format!(
-            "{}:sketch-point#{record_index}",
-            crate::ids::native_scope(STREAM)
-        ),
-        record_index,
-        owner_reference: None,
-        geometry_group: None,
         class_tag: "260".to_owned().try_into().unwrap(),
-        byte_offset: 0,
-        coordinate_offset: 141,
-        companion: SketchPointCompanion {
-            incident_curves: Vec::new(),
-        },
-        record_form: SketchPointRecordForm::version11(
-            u64::from(record_index),
-            SketchPointClosure::Selector0State0,
-            Some(2),
-            0.0,
-        ),
-        paired_reference: 0,
         coordinates: if record_index == SECOND {
             Point2::new(1.0, 0.0)
         } else {
             Point2::new(0.0, 0.0)
         },
+        ..crate::design::test_support::sketch_point_draft(
+            format!(
+                "{}:sketch-point#{record_index}",
+                cadmpeg_f3d_native::ids::native_scope(STREAM)
+            ),
+            record_index,
+        )
     })
     .unwrap()
 }
 
 pub(crate) fn sketch(record_index: u32) -> DesignEntityHeader {
     DesignEntityHeader {
-        id: format!("{}:entity#{record_index}", crate::ids::native_scope(STREAM)),
+        id: format!(
+            "{}:entity#{record_index}",
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
+        ),
         byte_offset: 0,
-        entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{record_index}"))
-            .unwrap(),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(format!(
+            "0_{record_index}"
+        ))
+        .unwrap(),
         class_tag: DesignClassTag::try_from("262".to_owned()).unwrap(),
         optional_slot_present: false,
         registration: DesignEntityRegistration::new(
-            Some(crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
+            Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
             None,
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+            cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()),
         )
         .unwrap(),
     }
