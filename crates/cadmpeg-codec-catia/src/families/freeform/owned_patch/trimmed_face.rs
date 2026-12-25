@@ -41,7 +41,9 @@ use crate::wire::records::{
     ConsolidatedRecord,
 };
 
-use super::super::rolling_ball_patch::{fit_edge_with_error, fit_lifted_edge};
+use super::super::rolling_ball_patch::{
+    fit_edge_with_error, fit_lifted_edge, fit_profile, PROFILE_FIT_TOLERANCE_MM,
+};
 use super::super::{consolidated_jet_pcurve, ConsolidatedCarrierChart};
 use super::curve_gauge::CurveGauge;
 use super::extrusion::{self, Extrusion};
@@ -671,29 +673,17 @@ where
         if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
             return None;
         }
-        let eval_3d = |t: f64| {
-            let uv =
+        let evaluate = |t: f64| {
+            let point =
                 eval::decode::pcurve_uv(EvaluationAdmission::Standard, &pcurve, curve_parameter(t))
-                    .ok()?
-                    .get();
-            let p = support_carrier.evaluate(support_carrier.point([uv.u, uv.v]))?;
-            Some([p.x, p.y, p.z])
+                    .ok()
+                    .and_then(|uv| {
+                        support_carrier.evaluate(support_carrier.point([uv.get().u, uv.get().v]))
+                    });
+            Ok::<_, std::convert::Infallible>(point.map(<[f64; 3]>::from))
         };
-        let curve = fit_edge_with_error(range, eval_3d, 0.00015)
-            .or_else(|| fit_edge_with_error(range, eval_3d, GAP_MM))?;
-        let mut max_err_mm = 0.0_f64;
-        for step in 0..=64 {
-            let t = interval_parameter(range, f64::from(step) / 64.0);
-            let target = eval_3d(t)?;
-            let fitted =
-                eval::decode::nurbs_curve_point_at(EvaluationAdmission::Standard, &curve, t)
-                    .ok()?
-                    .get();
-            let d = (fitted.x - target[0])
-                .hypot(fitted.y - target[1])
-                .hypot(fitted.z - target[2]);
-            max_err_mm = max_err_mm.max(d);
-        }
+        let Ok(fitted) = fit_profile(range, evaluate, PROFILE_FIT_TOLERANCE_MM);
+        let (curve, max_err_mm) = fitted?;
         let kind = match &support_carrier {
             Carrier::Plane(_) => "plane",
             Carrier::Cylinder(_) => "cylinder",

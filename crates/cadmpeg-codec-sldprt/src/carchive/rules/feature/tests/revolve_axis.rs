@@ -1,7 +1,8 @@
 use crate::carchive::reader::Stop;
-use crate::carchive::rules::feature::revolve_axis_tail;
+use crate::carchive::rules::feature::{revendspec, revolve_axis_tail, revolvsurfdata};
+use crate::layout::revolution_end_spec as rev_end;
 use crate::test_support::carchive::declaration;
-use crate::test_support::carchive::read_with_classes;
+use crate::test_support::carchive::{read_whole, read_with_classes};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -71,4 +72,33 @@ fn a_tail_that_lacks_its_zero_words_is_refused_where_no_end_specification_stands
     bytes.extend(declaration("moRevEndSpec_c"));
     let (result, _) = read(&bytes, 15000);
     assert!(matches!(result, Err(Stop::Bad(_))));
+}
+
+#[test]
+fn the_end_condition_of_an_end_specification_is_kept() {
+    for condition in [0, 6] {
+        let mut body = vec![0; rev_end::LEN];
+        body[rev_end::LEAD..][..4].copy_from_slice(&1_u32.to_le_bytes());
+        body[rev_end::CONDITION..][..4].copy_from_slice(&u32::to_le_bytes(condition));
+        for value in body[rev_end::VALUES..][..16].chunks_exact_mut(8) {
+            value.copy_from_slice(&0.01_f64.to_le_bytes());
+        }
+        let ends = read_whole(&body, |reader| {
+            revendspec(reader).expect("the end specification");
+            std::mem::take(&mut reader.turn_ends)
+        });
+        assert_eq!(ends, [(0, condition)]);
+    }
+}
+
+#[test]
+fn the_data_of_a_revolved_surface_hold_the_reverse_byte_of_a_turn_block() {
+    for reverse in [0, 1] {
+        let body = [0, 0, reverse, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let turns = read_whole(&body, |reader| {
+            revolvsurfdata(reader).expect("the surface data");
+            std::mem::take(&mut reader.surface_turns)
+        });
+        assert_eq!(turns, [(0, u32::from(reverse))]);
+    }
 }

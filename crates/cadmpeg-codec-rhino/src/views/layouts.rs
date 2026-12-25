@@ -110,7 +110,7 @@ impl Layouts {
         }
     }
 
-    #[cfg(test)]
+    /// The layouts of a file in millimetres that has model space only.
     pub(crate) fn without_pages() -> Self {
         Self {
             page_scale: Some(MillimeterScale::IDENTITY),

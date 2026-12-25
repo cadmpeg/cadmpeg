@@ -469,20 +469,32 @@ pub(crate) fn v5_definition_payload_with_paths(
     }
     payload.extend(if linked { 3_u32 } else { 0_u32 }.to_le_bytes());
     payload.extend(utf16_bytes(linked_path));
-    payload.extend(123_u64.to_le_bytes());
-    payload.extend(456_u64.to_le_bytes());
-    for value in 0_u32..8 {
-        payload.extend(value.to_le_bytes());
+    if minor >= 1 {
+        payload.extend(123_u64.to_le_bytes());
+        payload.extend(456_u64.to_le_bytes());
+        for value in 0_u32..8 {
+            payload.extend(value.to_le_bytes());
+        }
     }
-    payload.extend(2_u32.to_le_bytes());
-    payload.extend(0.001_f64.to_le_bytes());
-    payload.push(u8::from(relative_path));
-    let child_start = payload.len();
-    payload.extend(unit_detail(archive, 2, 0.001));
+    if minor >= 2 {
+        payload.extend(2_u32.to_le_bytes());
+    }
+    if minor >= 3 {
+        payload.extend(0.001_f64.to_le_bytes());
+        payload.push(u8::from(relative_path));
+    }
     let mut children = Vec::new();
-    children.push(child_start..payload.len());
-    payload.extend(1_i32.to_le_bytes());
-    payload.extend(0_u32.to_le_bytes());
+    if minor >= 4 {
+        let child_start = payload.len();
+        payload.extend(unit_detail(archive, 2, 0.001));
+        children.push(child_start..payload.len());
+    }
+    if minor >= 5 {
+        payload.extend(1_i32.to_le_bytes());
+    }
+    if minor >= 6 {
+        payload.extend(0_u32.to_le_bytes());
+    }
     if minor >= 7 {
         payload.push(u8::from(linked));
         if linked {
@@ -1050,7 +1062,8 @@ pub(crate) fn set_identity(
         panic!("test object is framed");
     };
     object.identity = crate::objects::SourceIdentity {
-        source_id: format!("rhino:object:record#{source_key}"),
+        source_order,
+        key: source_key.to_owned(),
         object_id: Uuid::from_wire(object_id),
         class_uuid: object.class_uuid,
         name: String::new(),

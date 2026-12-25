@@ -12,6 +12,7 @@ use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::decal::DesignRecordHeader;
+use crate::records::feature::patterns::DesignCircularPatternConstruction;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceOffsetSupport;
 use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
@@ -180,6 +181,11 @@ pub(crate) fn decode_edge_operands(
                 member_indices.insert(direction.selection_record_index);
             }
         }
+        member_indices.extend(
+            scope
+                .circular_pattern_construction()
+                .and_then(DesignCircularPatternConstruction::axis_selection),
+        );
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
@@ -273,6 +279,11 @@ pub(crate) fn decode_edge_operands(
     Ok(out)
 }
 
+/// The id of the corner operand at `offset` of the native stream `stream`.
+pub(crate) fn treatment_vertex_operand_id(stream: &str, offset: u64) -> String {
+    format!("{stream}:edge-treatment-vertex-operand#{offset}")
+}
+
 /// Decode vertex-recipe members retained inside edge-treatment groups.
 pub(crate) fn decode_edge_treatment_vertex_operands(
     scan: &ContainerScan,
@@ -342,11 +353,7 @@ pub(crate) fn decode_edge_treatment_vertex_operands(
             };
 
             out.push(DesignEdgeTreatmentVertexOperand {
-                id: design_record_id(
-                    stream,
-                    ":edge-treatment-vertex-operand#",
-                    header.byte_offset,
-                ),
+                id: treatment_vertex_operand_id(stream, header.byte_offset),
                 scope_record_index: scope.record_index,
                 scope_reference_ordinal,
                 group_record_index: group.record_index,
@@ -413,6 +420,7 @@ pub(crate) fn has_edge_recipe_operands(
                 | DesignFeatureFamily::SurfaceExtend
                 | DesignFeatureFamily::SurfaceOffset
                 | DesignFeatureFamily::SurfaceRuled
+                | DesignFeatureFamily::CircularPattern
         )
     ) || matches!(
         kind,
@@ -446,7 +454,7 @@ pub(crate) fn edge_recipe_terminal_delta(
     use crate::records::feature::scope::DesignFeatureKind as Kind;
     match design_feature_family(kind) {
         Some(DesignFeatureFamily::Sweep) => 7,
-        Some(DesignFeatureFamily::RectangularPattern) => 5,
+        Some(DesignFeatureFamily::RectangularPattern | DesignFeatureFamily::CircularPattern) => 5,
         _ if matches!(kind, Kind::WorkPoint | Kind::Hole | Kind::Rip) => 5,
         _ => 4,
     }

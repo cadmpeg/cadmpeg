@@ -8,7 +8,7 @@ use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::extrude_target::{share_plane, transitions_between};
+use super::extrude_target::share_plane;
 use super::face_operand_history::OwnNameFace;
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::fallback_face::{LaneFit, OperandLanes};
@@ -19,6 +19,7 @@ use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::history_records::chain::interval::StateInterval;
 use crate::history_records::states::{histories_of_scope, unique_history_state_pair};
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
@@ -90,10 +91,11 @@ pub(crate) fn bind(
             extrusion.travel.operation,
             DesignExtrudeOperation::Join | DesignExtrudeOperation::Cut
         ) && extrusion.travel.start == TravelStart::ProfilePlane;
-        let deleted = transitions_between(input.histories, history, current, previous)
+        let deleted = history
+            .interval(current, previous.state_id)
             .filter(|_| replaces_profile)
-            .unwrap_or_default()
             .iter()
+            .flat_map(StateInterval::transitions)
             .flat_map(|transition| transition.topology.faces.deleted.iter().copied())
             .collect();
         if !name_faces(&members, input, &topology, &deleted, losses) {
@@ -171,7 +173,7 @@ fn name_faces(
             }
         };
         // A profile face is planar and borders the faces of each prefix operand.
-        if super::selection::unique_face_plane(topology, face).is_some()
+        if super::topology_rows::plane_of_face(topology, face).is_some()
             && OperandLanes::of(operand, topology, &mut queries)
                 .is_some_and(|lanes| lanes.fit(&[face], topology, &mut queries) == LaneFit::Touches)
         {

@@ -71,11 +71,12 @@ mod binder;
 mod body;
 pub(crate) mod cell_content;
 mod chamfer_side;
-pub(crate) mod clone;
+mod clone;
 mod combine;
 mod corner_relief;
 mod curve;
 mod datum;
+pub(crate) mod draft;
 mod dressup;
 mod edge_sizes;
 mod extrude;
@@ -1350,7 +1351,9 @@ fn append_operation_parameters(
         .map(|parameter| parameter.name.clone())
         .collect::<std::collections::HashSet<_>>();
     for property in properties.iter().copied().filter(|property| {
-        NAMES.contains(&property.name.as_str()) || class_names.contains(&property.name.as_str())
+        NAMES.contains(&property.name.as_str())
+            || class_names.contains(&property.name.as_str())
+            || helix.contains(&property.name.as_str())
     }) {
         if matches!(
             property.name.as_str(),
@@ -1448,6 +1451,9 @@ fn append_operation_parameters(
         {
             parameter.value = Some(StoredValue::Real(value));
         }
+        if HELIX_SETTINGS.contains(&property.name.as_str()) {
+            parameter.value = Some(StoredValue::Real(value));
+        }
         known.insert(property.name.clone());
         reads.push(parameter);
     }
@@ -1489,30 +1495,35 @@ fn append_operation_parameters(
     Ok(())
 }
 
+/// The plain numbers of a helix that are not of its law: the turns of a segment
+/// of a Part helix, and the tolerance of a `PartDesign` one.
+const HELIX_SETTINGS: [&str; 2] = ["SegmentLength", "Tolerance"];
+
 /// The properties of the helix `object` that are parameters beside its radius
 /// and its angle: the values its law states, which `Mode` selects, and each
-/// other value of the law that an expression binds. `FreeCAD` computes the
-/// other values, so a literal of one is no input. Empty for another object.
+/// other value of the law and each setting that an expression binds. `FreeCAD`
+/// computes the other values, so a literal of one is no input. Empty for
+/// another object.
 fn helix_values(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
 ) -> Result<Vec<&'static str>, CodecError> {
-    match object.type_name.as_str() {
-        "Part::Helix" => return Ok(vec!["Pitch", "Height"]),
-        "Part::Spiral" => return Ok(vec!["Growth", "Rotations"]),
-        kind if is_helical_sweep(kind) => {}
+    let driven: &[&'static str] = match object.type_name.as_str() {
+        "Part::Helix" => &["Pitch", "Height"],
+        "Part::Spiral" => &["Growth", "Rotations"],
+        kind if is_helical_sweep(kind) => match enumeration_selector(ctx, properties, "Mode", 0)? {
+            Some(0) => &["Pitch", "Height"],
+            Some(1) => &["Pitch", "Turns"],
+            Some(2) => &["Height", "Turns"],
+            Some(3) => &["Height", "Turns", "Growth"],
+            _ => &[],
+        },
         _ => return Ok(Vec::new()),
-    }
-    let driven: &[&'static str] = match enumeration_selector(ctx, properties, "Mode", 0)? {
-        Some(0) => &["Pitch", "Height"],
-        Some(1) => &["Pitch", "Turns"],
-        Some(2) => &["Height", "Turns"],
-        Some(3) => &["Height", "Turns", "Growth"],
-        _ => &[],
     };
-    Ok(["Pitch", "Height", "Turns", "Growth"]
+    Ok(["Pitch", "Height", "Turns", "Growth", "Rotations"]
         .into_iter()
+        .chain(HELIX_SETTINGS)
         .filter(|name| driven.contains(name) || expression_binding(properties, name).is_some())
         .collect())
 }
@@ -4920,7 +4931,7 @@ fn is_spreadsheet(kind: &str) -> bool {
 }
 
 /// Whether the design reads `object` as a feature by itself: by its class, or
-/// as a clone.
+/// as an object that `Draft` made.
 fn is_feature_object(
     object: &ObjectRecord,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
@@ -4928,7 +4939,7 @@ fn is_feature_object(
     is_design_object(&object.type_name)
         || properties_by_owner
             .get(object.id().as_str())
-            .is_some_and(|owned| clone::is_clone(object, owned))
+            .is_some_and(|owned| draft::is_feature(object, owned))
 }
 
 pub(crate) fn is_design_object(kind: &str) -> bool {

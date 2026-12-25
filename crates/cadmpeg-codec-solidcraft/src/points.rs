@@ -122,9 +122,8 @@ fn raw<'a>(
         let Some(package) = package else {
             return Ok(None);
         };
-        return Ok(package
-            .payload(ctx, name)?
-            .and_then(|view| blob(view.window())));
+        let member = package.readable_member(ctx, name)?;
+        return Ok(member.and_then(|member| blob(member.window())));
     }
     let Some(points) = record
         .get("points")

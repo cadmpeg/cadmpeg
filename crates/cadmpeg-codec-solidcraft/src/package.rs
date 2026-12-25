@@ -315,9 +315,9 @@ impl<'a> Package<'a> {
         self.archive.open(ctx, name)
     }
 
-    /// The payload of member `name`. `None` when the package has no such member
-    /// or the member does not expand.
-    pub(crate) fn payload(
+    /// The bytes of the member `name` names, `None`
+    /// when the archive holds no such member or its content does not expand.
+    pub(crate) fn readable_member(
         &self,
         ctx: &DecodeContext<'a>,
         name: &str,

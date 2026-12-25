@@ -838,7 +838,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.face-omitted` | Face with opaque surface or opaque cacheless construction omitted with exclusive topology. |
 | `xt:writer.edge-curve-omitted` | Edge with opaque curve or opaque cacheless construction written without a curve. |
 | `xt:writer.body-kind-restated` | Solid downgraded to sheet after losing a face, or mesh body kind changed between solid and sheet. |
-| `xt:writer.body-omitted` | Body with no remaining faces or no regions/meshes omitted. |
+| `xt:writer.body-omitted` | Body with no remaining faces, no regions/meshes, or shown only by components out of the product omitted. |
 | `xt:writer.open-mesh-assumed` | Open or non-manifold mesh written as a loopless `MESH` face. |
 | `xt:writer.mesh-detail-omitted` | Unsupported mesh details (corner normals, strips, chordal deflection, source object, feature edges, triangle groups, textures, channels, colors) omitted. |
 | `xt:writer.tessellation-omitted` | Tessellation with no `MESH` representation (such as a B-rep tessellation) omitted. |

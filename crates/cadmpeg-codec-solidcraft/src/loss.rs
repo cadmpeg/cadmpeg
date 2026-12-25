@@ -17,6 +17,8 @@ pub(crate) enum SolidcraftLossCode {
     /// The container marker or the document format tag selects no declared
     /// dialect row.
     SourceDialectUnverified,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// The ZIP central directory was unreadable and members were recovered
     /// from local headers.
     ContainerDirectoryRecovered,
@@ -136,6 +138,7 @@ impl SolidcraftLossCode {
     #[cfg(test)]
     const ALL: &'static [SolidcraftLossCode] = &[
         Self::SourceDialectUnverified,
+        Self::HeaderControlsOmitted,
         Self::ContainerDirectoryRecovered,
         Self::BlobReferenceMalformed,
         Self::BlobMissing,
@@ -193,6 +196,7 @@ impl SolidcraftLossCode {
     const fn code(self) -> &'static str {
         match self {
             Self::SourceDialectUnverified => "source.dialect-unverified",
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::ContainerDirectoryRecovered => "container.directory-recovered",
             Self::BlobReferenceMalformed => "container.blob-reference-malformed",
             Self::BlobMissing => "container.blob-missing",
@@ -266,6 +270,7 @@ impl SolidcraftLossCode {
             | Self::WriterAssemblyMarkerOmitted
             | Self::WriterProductMarkerOmitted => Severity::Info,
             Self::SourceDialectUnverified
+            | Self::HeaderControlsOmitted
             | Self::ContainerDirectoryRecovered
             | Self::BlobReferenceMalformed
             | Self::BlobMissing
@@ -360,6 +365,7 @@ impl SolidcraftLossCode {
             | Self::RevolutionReduced => LossTaxonomy::ProceduralReduced,
             Self::LookOpacityUnread
             | Self::WriterSketchTextOmitted
+            | Self::HeaderControlsOmitted
             | Self::WriterSpreadsheetLayoutOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::PcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::FaceShared => LossTaxonomy::TopologyNotTransferred,
@@ -414,6 +420,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "source.dialect-unverified",
+                "metadata.header-controls-omitted",
                 "container.directory-recovered",
                 "container.blob-reference-malformed",
                 "container.blob-missing",
