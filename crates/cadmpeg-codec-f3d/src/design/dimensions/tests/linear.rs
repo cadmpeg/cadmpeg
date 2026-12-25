@@ -118,11 +118,11 @@ fn presentation_dimensions_use_direct_operands_with_measurement_proofs() {
     };
     let tangent_span = parse_design_parameter_record(&parameter_record(
         Some(44),
-        "10.16",
+        "7.9375",
         "Tangent Dimension-2",
         Some("cm"),
         "d4",
-        10.16,
+        7.9375,
     ))
     .expect("synthetic tangent dimension");
     assert!(matches!(
@@ -130,6 +130,30 @@ fn presentation_dimensions_use_direct_operands_with_measurement_proofs() {
         Some(SketchConstraintDefinition::Distance { entities, .. })
             if entities.len() == 2
     ));
+
+    let far_span = parse_design_parameter_record(&parameter_record(
+        Some(44),
+        "10.16",
+        "Tangent Dimension-2",
+        Some("cm"),
+        "d4_far",
+        10.16,
+    ))
+    .expect("synthetic far tangent dimension");
+    assert!(
+        crate::design::dimensions::presentation_dimension_definition(
+            "stream",
+            &frame(vec![operand(306), operand(331)]),
+            &projected,
+            super::driving(
+                &far_span,
+                &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter:d4_far")
+                    .expect("identity grammar"),
+            ),
+            1.0e-6
+        )
+        .is_none()
+    );
 
     let tangent_radius = parse_design_parameter_record(&parameter_record(
         Some(45),
