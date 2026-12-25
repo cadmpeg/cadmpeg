@@ -1152,6 +1152,24 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
     }
 }
 
+/// The position in the edge arena of each ranged edge whose curve ends miss
+/// the edge's vertices beyond the allowance of part 10, with the larger of the
+/// two distances. A distance outside the finite range is a miss.
+pub fn edge_curve_misses(
+    ctx: &DecodeContext<'_>,
+    index: &crate::index::ModelIndex<'_>,
+) -> Result<Vec<(usize, f64)>, ResourceLimit> {
+    let widened = BTreeMap::new();
+    let comparisons = CurveEndComparisons::new(index, &widened);
+    let mut misses = Vec::new();
+    for (position, edge) in index.ir().geometry.edges.iter().enumerate() {
+        if let Some(ends) = comparisons.edge(ctx, edge)?.filter(|ends| !ends.agrees) {
+            misses.push((position, ends.mismatch));
+        }
+    }
+    Ok(misses)
+}
+
 /// An edge's curve evaluated at its parameter range must land on the edge's
 /// start and end vertex positions within the topology tolerances or the
 /// evaluated curve cache's fit tolerance. An edge with no range on an open
@@ -1586,19 +1604,11 @@ fn compare_images<'ir>(
                 edge.param_range().map(crate::units::FiniteVector::get),
             )?
         } else {
-            let first_range = first_use
-                .parameter_range
-                .map(crate::geometry::procedural_curves::DirectedParameterRange::endpoints)
-                .or(first.parameter_range().map(crate::units::FiniteVector::get));
-            let first_range = match first_range {
+            let first_range = match first.stated_range_of(first_use) {
                 Some(range) => Some(range),
                 None => pcurve_parameter_extremes(ctx, first)?,
             };
-            let last_range = last_use
-                .parameter_range
-                .map(crate::geometry::procedural_curves::DirectedParameterRange::endpoints)
-                .or(last.parameter_range().map(crate::units::FiniteVector::get));
-            let last_range = match last_range {
+            let last_range = match last.stated_range_of(last_use) {
                 Some(range) => Some(range),
                 None => pcurve_parameter_extremes(ctx, last)?,
             };
