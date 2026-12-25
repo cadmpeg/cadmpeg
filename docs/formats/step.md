@@ -1470,6 +1470,10 @@ parameter direction. Uniform values are consecutive integers starting at
 each endpoint `degree + 1` times, and repeat each interior value once. Bezier
 values have endpoint multiplicity `degree + 1`, interior multiplicity `degree`,
 and a control count that forms an integral number of degree-sized spans.
+ISO 10303-42 admits a multiplicity of `degree + 1` at the two end knots only and
+of at most `degree` at an interior knot. The writer states an interior join of
+multiplicity `degree + 1` between two equal poles, or between two equal rows or
+columns of poles, as one pole and the multiplicity `degree`.
 Complex `B_SPLINE_CURVE` and `B_SPLINE_SURFACE` records use the same defaults
 when one of these subtype leaves is present. Rational weight aggregates have
 the same shape as their control-point aggregates.

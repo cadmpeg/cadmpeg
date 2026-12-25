@@ -397,7 +397,7 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
                 .map(|point| point2(e, point.get()))
                 .collect::<Vec<_>>();
             let mut weights = nurbs.pole_rows().weights();
-            let (knots, multiplicities) = curve_knots::continuous_curve_knots(
+            let (knots, multiplicities) = joined_knots::continuous_curve_knots(
                 &mut points,
                 &mut weights,
                 nurbs.knots(),
@@ -1027,7 +1027,7 @@ fn nurbs_curve(e: &mut impl StepEmit, n: &NurbsCurve) -> Ref {
         .map(|p| point(e, p.get()))
         .collect();
     let mut weights = n.pole_rows().weights();
-    let (knots, mults) = curve_knots::continuous_curve_knots(
+    let (knots, mults) = joined_knots::continuous_curve_knots(
         &mut pts,
         &mut weights,
         n.knots(),
@@ -1078,8 +1078,21 @@ pub(crate) fn nurbs_surface(e: &mut impl StepEmit, n: &NurbsSurface) -> Option<R
             Some(rows)
         }
     };
-    let (u_knots, u_mults) = compress_knots(n.u_knots());
-    let (v_knots, v_mults) = compress_knots(n.v_knots());
+    let v_count = n.v_count();
+    let same_pole = |a: [usize; 2], b: [usize; 2]| {
+        grid[a[0] * v_count + a[1]] == grid[b[0] * v_count + b[1]]
+            && weights.is_none_or(|rows| rows[a[0]][a[1]].weight == rows[b[0]][b[1]].weight)
+    };
+    let (u_knots, u_mults, left_out_rows) =
+        joined_knots::joined_knots(n.u_knots(), n.u_degree(), n.u_periodic(), |a, b| {
+            (0..v_count).all(|v| same_pole([a, v], [b, v]))
+        });
+    let (v_knots, v_mults, left_out_columns) =
+        joined_knots::joined_knots(n.v_knots(), n.v_degree(), n.v_periodic(), |a, b| {
+            (0..n.u_count()).all(|u| same_pole([u, a], [u, b]))
+        });
+    let rows = || (0..n.u_count()).filter(|u| left_out_rows.binary_search(u).is_err());
+    let columns = || (0..v_count).filter(|v| left_out_columns.binary_search(v).is_err());
     Some(e.emit_with("B_SPLINE_SURFACE_WITH_KNOTS", |out| {
         out.push_str(if weights.is_some() {
             "( BOUNDED_SURFACE() B_SPLINE_SURFACE("
@@ -1092,11 +1105,18 @@ pub(crate) fn nurbs_surface(e: &mut impl StepEmit, n: &NurbsSurface) -> Option<R
             out.push(',');
         }
         out.push('(');
-        for (i, row) in grid.chunks(n.v_count()).enumerate() {
+        for (i, u) in rows().enumerate() {
             if i > 0 {
                 out.push(',');
             }
-            crate::writer::push_refs(out, row);
+            out.push('(');
+            for (j, v) in columns().enumerate() {
+                if j > 0 {
+                    out.push(',');
+                }
+                push_ref(out, grid[u * v_count + v]);
+            }
+            out.push(')');
         }
         out.push_str("),.UNSPECIFIED.,");
         out.push_str(closed_flag(n.u_periodic()));
@@ -1118,16 +1138,16 @@ pub(crate) fn nurbs_surface(e: &mut impl StepEmit, n: &NurbsSurface) -> Option<R
         out.push_str(",.UNSPECIFIED.)");
         if let Some(w) = weights {
             out.push_str(" GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_SURFACE((");
-            for (i, row) in w.iter().enumerate() {
+            for (i, u) in rows().enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
                 out.push('(');
-                for (j, pole) in row.iter().enumerate() {
+                for (j, v) in columns().enumerate() {
                     if j > 0 {
                         out.push(',');
                     }
-                    Emitter::push_real(out, pole.weight.get());
+                    Emitter::push_real(out, w[u][v].weight.get());
                 }
                 out.push(')');
             }
@@ -1136,9 +1156,9 @@ pub(crate) fn nurbs_surface(e: &mut impl StepEmit, n: &NurbsSurface) -> Option<R
     }))
 }
 
-mod curve_knots;
 #[cfg(test)]
 mod elliptical_cone_tests;
+mod joined_knots;
 mod parabola;
 #[cfg(test)]
 mod replica_tests;
