@@ -98,8 +98,6 @@ fn a_reference_drops_targets_outside_its_root_and_an_inherit_keeps_them() {
     });
 }
 
-/// Each class of a ladder of diamonds inherits both classes of the next rung,
-/// so the paths to the last rung double at every rung.
 #[test]
 fn arcs_that_meet_again_add_their_sites_once() {
     const RUNGS: usize = 40;
@@ -125,7 +123,6 @@ fn arcs_that_meet_again_add_their_sites_once() {
     with_stage(&text, |stage| {
         let prim = stage.find("/A").expect("A");
         assert_eq!(prim.sites.len(), 1 + 2 * (RUNGS + 1));
-        // The stronger `L` puts its target after the weaker one.
         assert_eq!(prim.relationship_targets("r"), ["/R", "/L"]);
         assert!(prim.has_attribute(&format!("v{}", RUNGS - 1)));
         assert!(stage.tally.cycles.is_empty());
@@ -150,9 +147,7 @@ fn cyclic_inheritance_adds_each_class_once() {
     with_stage(&text, |stage| {
         let prim = stage.find("/A").expect("A");
         assert_eq!(prim.sites.len(), 3);
-        // Each class names itself, which maps to `A`.
         assert_eq!(prim.relationship_targets("r"), ["/A"]);
-        // `B`, `T` and `A` each have the variant of both classes.
         assert_eq!(stage.tally.unselected_variants, 6);
         assert!(stage.tally.cycles.contains("/A"));
     });
@@ -273,8 +268,6 @@ fn a_reorder_statement_keeps_an_unnamed_item_behind_its_predecessor() {
     }
 }
 
-/// The targets of relationship `r` of a prim that states `statements` over a
-/// class that has the targets `/A`, `/B`, and `/C`.
 fn targets_over_a_class(statements: &str) -> Vec<String> {
     let text = format!("#usda 1.0\nclass \"Base\"\n{{\n    rel r = [</A>, </B>, </C>]\n}}\ndef \"P\" (\n    inherits = </Base>\n)\n{{\n{statements}\n}}\n");
     with_stage(&text, |stage| {

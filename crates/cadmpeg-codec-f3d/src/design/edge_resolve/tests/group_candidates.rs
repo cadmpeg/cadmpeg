@@ -55,8 +55,6 @@ fn transition_complete_group() -> (
     (operands, identities)
 }
 
-/// A Hem operand whose first reference changes no edge and whose three
-/// support references each change one boundary edge.
 fn hem_operand() -> crate::records::topology::edge_identity::DesignEdgeOperand {
     let mut operand = recipe_edge_operand(10, &[63, 106, 110, 167], &[]);
     operand.recipe_reference_contexts = [None, Some(167), Some(106), Some(110)]
@@ -229,7 +227,6 @@ fn fragment_fallback_keeps_partial_edges_and_resolves_only_unresolved_members() 
     assert!(operands.iter().all(|o| o.resolved_edge_slot.is_none()));
 }
 
-/// A member whose two referenced faces hold the changed edges listed.
 fn two_side_operand(
     record_index: u32,
     sides: [(&str, &[i64]); 2],

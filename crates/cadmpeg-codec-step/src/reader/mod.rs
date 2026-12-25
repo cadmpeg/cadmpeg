@@ -64,8 +64,6 @@ mod validation;
 pub(crate) enum Packaging {
     /// A bare ISO 10303-21 exchange.
     Bare,
-    /// A ZIP-packaged exchange. The archive root and the container kind are
-    /// the packaging facts the exchange states.
     Zip,
 }
 
@@ -854,9 +852,6 @@ fn decode_exchange_mode(
     Ok(session.into_result(source_fidelity, opaque_offsets))
 }
 
-/// Claims each `MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION` that
-/// states only the set of its styled items: its name is blank, and the decode
-/// reads its context and every item.
 fn claim_styled_representations(exchange: &Exchange, claims: &mut Claims) {
     const NAME: &str = "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION";
     for (id, record) in exchange.entities(NAME) {
@@ -882,9 +877,6 @@ fn claim_styled_representations(exchange: &Exchange, claims: &mut Claims) {
     }
 }
 
-/// Gives up each statement the parser could not read or keep as one part,
-/// with the `record.dropped-with` note of each record dropped because it
-/// needs the part.
 fn give_up_statements(
     input: &[u8],
     exchange: &Exchange,
@@ -927,11 +919,10 @@ fn give_up_statements(
 
 #[derive(Debug, Clone, PartialEq)]
 enum Lost {
-    /// The instance is given up for `cause` with the error text.
-    GivenUp { cause: Cause, error: String },
-    /// The instance is dropped because it needs instance `needs`, which is
-    /// given up or dropped. `record` is the id the document would hold for
-    /// the instance, and `None` where the instance is a value of no record.
+    GivenUp {
+        cause: Cause,
+        error: String,
+    },
     Dropped {
         needs: u64,
         record: Option<Identity>,
@@ -1468,9 +1459,7 @@ fn record_closure(
 
 struct ReferencedRecords<'a> {
     records: &'a crate::parse::Records,
-    /// One state per record position, in the `REFERENCE_*` bits.
     states: Vec<u8>,
-    /// Referenced names that no record states.
     unstated: BTreeMap<u64, bool>,
 }
 

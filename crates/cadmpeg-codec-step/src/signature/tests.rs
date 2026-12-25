@@ -141,9 +141,6 @@ fn parser_does_not_treat_unseparated_endsec_text_as_a_signature_boundary() {
     ));
 }
 
-/// Overwrites the first byte of `marker` in `source` with `byte`. Fails unless
-/// both texts parse without a diagnostic, keep one CMS payload and sign
-/// different content. Returns that payload.
 #[track_caller]
 fn assert_tampering_keeps_cms(source: &[u8], marker: &[u8], byte: u8) -> Vec<u8> {
     let (original, original_diagnostics) =

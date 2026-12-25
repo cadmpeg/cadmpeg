@@ -81,7 +81,6 @@ struct Drawn {
     sketch: Sketch,
     entities: Vec<SketchEntity>,
     curves: Vec<SketchCurveIdentity>,
-    /// The boundary that the profile selection stores.
     operand: Option<DesignSketchProfileOperand>,
 }
 
@@ -358,13 +357,10 @@ fn a_negative_angle_reverses_an_assumed_side() {
     assert_eq!(directed(-2.0), (Some(axis_value(-1.0)), sense));
 }
 
-/// A circle of radius 5 about the point at `u` on the first sketch axis.
 fn circle(u: f64) -> SketchGeometry {
     SketchGeometry::circle(Point2::new(u, 0.0), Length::new(5.0).unwrap()).unwrap()
 }
 
-/// An ellipse about the point at `u` on the first sketch axis, with the radius
-/// 5 along that axis and 3 across it.
 fn ellipse(u: f64) -> SketchGeometry {
     SketchGeometry::Curve(PlanarCurve::Ellipse {
         center: FinitePoint2::new(Point2::new(u, 0.0)).unwrap(),
@@ -374,9 +370,6 @@ fn ellipse(u: f64) -> SketchGeometry {
     })
 }
 
-/// A closed curve that meets the axis has points on both sides of it, on
-/// whichever side its center lies. A curve wholly beside the axis shows its
-/// side.
 #[test]
 fn a_whole_curve_shows_a_side_only_where_it_does_not_cross_the_axis() {
     let whole = |geometry: SketchGeometry| {

@@ -117,23 +117,11 @@ fn sense_sign(reversed: bool) -> f64 {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum FrameMap {
-    /// The neutral chart is the frame chart.
     Frame,
-    /// A decoded cone axis opposite the native axis negates both frame
-    /// coordinates.
     Negated,
-    /// The native sphere chart uses the radius magnitude, while the neutral
-    /// sphere retains a negative radius.
     Antipodal,
-    /// A torus whose decoded radii differ in sign from the radii of its
-    /// native chart.
     Torus {
-        /// The decoded major radius is opposite the native one. The longitude
-        /// `u` and latitude `v` map to `(u + pi, pi - v)`, which reaches the
-        /// same point with the same tube-outward normal.
         opposite_major: bool,
-        /// The decoded minor radius is negative. The native chart uses its
-        /// magnitude, so the latitude moves by `pi`.
         opposite_minor: bool,
     },
 }
@@ -163,11 +151,7 @@ impl FrameMap {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SupportChart {
-    /// A spline, procedural, or absent support whose chart is already
-    /// neutral.
     Canonical,
-    /// An analytic support: its native chart in the carrier frame and the
-    /// map from that frame to the decoded surface's chart.
     Native { chart: NativeChart, map: FrameMap },
 }
 

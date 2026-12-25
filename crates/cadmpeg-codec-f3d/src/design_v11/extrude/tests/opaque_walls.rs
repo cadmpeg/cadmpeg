@@ -64,8 +64,6 @@ fn a_thin_wall_behind_an_opaque_word_is_stated_and_charged() {
     assert!(!charged(&stated, UNPARSED));
 }
 
-/// The word of a symmetric distance is the target option of a side without a
-/// target. It states nothing, and the fields after it keep their places.
 #[test]
 fn an_opaque_word_of_a_symmetric_distance_is_not_charged() {
     let symmetric = to(DesignExtrudeExtent::SymmetricDistance);
@@ -87,8 +85,6 @@ fn an_opaque_word_of_a_symmetric_distance_is_not_charged() {
     assert!(charged(&unread.stated(), UNPARSED));
 }
 
-/// The profile-group count takes the place of the block in type versions 5
-/// and 6.
 #[test]
 fn an_early_scope_with_an_opaque_word_charges_no_block() {
     for (version, unread) in [(5, false), (6, false), (8, true)] {

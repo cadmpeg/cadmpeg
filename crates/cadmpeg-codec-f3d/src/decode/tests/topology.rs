@@ -33,8 +33,6 @@ use crate::test_support::smbh_surfaces_fixture::synthetic_exact_spl_sur_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 
-/// The generated model of `smbh`, with no source image and its first wire on
-/// the inward side.
 #[track_caller]
 fn inward_wire(smbh: &[u8]) -> cadmpeg_ir::CadIr {
     let mut source_less = into_source_less(decode_full(&f3d_with_smbh(smbh)));

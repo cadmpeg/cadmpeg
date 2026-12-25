@@ -65,8 +65,6 @@ fn append_crc_suffix(chunk: &mut Vec<u8>, suffix: &[u8]) {
     chunk[crc_offset..].copy_from_slice(&crc.to_le_bytes());
 }
 
-/// A transform that is not finite, not affine, or not invertible has no typed
-/// reading and breaks no stated rule; a nil definition names no record.
 #[test]
 fn a_transform_without_a_typed_reading_is_undecoded() {
     use cadmpeg_ir::unknown::part::Cause;
@@ -1019,8 +1017,6 @@ fn invalid_instance_families_are_atomic_and_later_reference_recovers() {
         .is_ok());
 }
 
-/// Decodes and commits the scan under the expansion limits `limits`, with no
-/// resource refusal.
 #[track_caller]
 fn decode_under_limits(
     scan: &crate::container::Scan<'_>,

@@ -20,8 +20,6 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 
-/// The edge curve of `support` between the first two points of `ir`, on the
-/// surfaces of `ir` that `bindings` names.
 fn edge_curve_in(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
@@ -57,7 +55,6 @@ fn edge_curve_in(
     )
 }
 
-/// [`edge_curve_in`] under the service limits.
 fn edge_curve(
     ir: &mut CadIr,
     support: &StandardCurveSupport,

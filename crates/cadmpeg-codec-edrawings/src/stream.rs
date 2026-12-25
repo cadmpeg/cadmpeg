@@ -44,16 +44,12 @@ const MAX_COMPRESSED_BLOCKS: usize = 128;
 pub(crate) const PRECISION_BYTE_VERSION: (u16, u16) = (20, 90);
 const BOUNDS_BOX_FLAG: u8 = 0;
 const BOUNDS_COMPACT_FLAG: u8 = 1;
-/// Tail the observed files carry after the zlib stream: one zero byte.
 const OBSERVED_TAIL: &[u8] = &[0];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StreamVersion {
-    /// Major version number.
     major: u16,
-    /// Minor version number.
     minor: u16,
-    /// The version number as written, for example `19.10`.
     text: String,
 }
 
@@ -73,10 +69,7 @@ impl StreamVersion {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum BoundsShape {
-    /// Flag `0`: minimum and maximum corners in the coordinate unit of the
-    /// model stream.
     Box { min: [f32; 3], max: [f32; 3] },
-    /// Flag `1`: four `f32` compact bounds.
     Compact([f32; 4]),
 }
 
@@ -98,7 +91,6 @@ pub(crate) struct EModel<'a> {
     /// Bytes from the first zlib stream byte through the end of the last
     /// zlib stream.
     pub(crate) compressed_len: usize,
-    /// Bytes after the last zlib stream.
     pub(crate) tail: &'a [u8],
 }
 

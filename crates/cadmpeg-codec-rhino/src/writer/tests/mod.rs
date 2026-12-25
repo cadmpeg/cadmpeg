@@ -95,7 +95,6 @@ fn assert_record_omitted(decoded: &cadmpeg_test_support::EditableDecodeResult, o
     );
 }
 
-/// Writes `ir` as `version` and reads the archive back.
 #[track_caller]
 fn write_and_decode(
     ir: &CadIr,

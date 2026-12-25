@@ -17,7 +17,6 @@ pub(crate) enum PropertyType {
     Bool,
     Unsigned,
     Real,
-    /// A counted byte string.
     Text,
     /// A counted UTF-16 string.
     WideText,

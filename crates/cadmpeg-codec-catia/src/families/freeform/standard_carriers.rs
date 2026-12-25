@@ -694,7 +694,6 @@ pub(super) fn unwrap_surface_alias_record<'a>(
                 let mut at = usize::from(payload.first() == Some(&0x81));
                 allocation_reference(&payload, &mut at)?
             }
-            // The first byte counts the references. The first reference names the surface.
             (ConsolidatedFamily::B, 0x37 | 0x38 | 0x3b) => {
                 let payload = carrier.payload_bytes(data, sources)?;
                 if !matches!(payload.first(), Some(0x81..=0x88)) {
@@ -714,7 +713,6 @@ pub(super) fn unwrap_surface_alias_record<'a>(
 }
 
 struct ResolvedOffset<'a> {
-    /// The record that states the offset surface itself.
     result: Option<&'a ConsolidatedRecord>,
     support: Option<&'a ConsolidatedRecord>,
     scalars: Option<OffsetScalars>,
@@ -2216,7 +2214,6 @@ fn resolve_b2_plane<'a>(
 struct RollingBall {
     definition: cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition,
     variable_radius: bool,
-    /// Stored V at the second rail.
     arc_length: f64,
 }
 

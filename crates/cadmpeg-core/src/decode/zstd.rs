@@ -63,9 +63,7 @@ const FRAME_MAGIC: u32 = 0xfd2f_b528;
 /// One Zstandard decoder over an admitted input.
 pub struct ZstdDecoder<'ctx, 'input> {
     frame: Option<ActiveFrame<'input>>,
-    /// The decoder is opened under its context's admission and does not outlive it.
     _ctx: std::marker::PhantomData<&'ctx DecodeContext<'input>>,
-    /// Frames not yet opened. Every byte was framed by `open_zstd`.
     input: View<'input>,
     finished: bool,
 }
@@ -85,18 +83,14 @@ struct ActiveFrame<'input> {
 }
 
 struct Inspected {
-    /// Whole frame, header to checksum, in bytes.
     size: usize,
-    /// `None` for a skippable frame, which has no decoder state.
     data: Option<FrameFacts>,
 }
 
 #[derive(Clone, Copy)]
 struct FrameFacts {
-    /// `Window_Size`, or `Frame_Content_Size` for a single-segment frame.
     window: u64,
     content_size: Option<u64>,
-    /// Whether four checksum bytes follow the last block.
     checksum: bool,
 }
 
@@ -588,8 +582,6 @@ mod tests {
         assert_eq!(ctx.resource_refusal(), None);
     }
 
-    /// A frame that fills its window decodes: twenty 128 KiB blocks under a 1 MiB window,
-    /// whose ring buffer holds a window and a block.
     #[test]
     fn zstd_decodes_a_frame_that_fills_its_window() {
         let block_bytes = usize::try_from(BLOCK_BYTES).expect("block size");

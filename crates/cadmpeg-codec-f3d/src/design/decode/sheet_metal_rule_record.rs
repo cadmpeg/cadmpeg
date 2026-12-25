@@ -38,7 +38,6 @@ struct Tail {
     /// Whether the place of the gap is taken from the other version-1 tail.
     gap_assumed: bool,
     thickness: Located<f64>,
-    /// The parameter record that holds the thickness.
     thickness_parameter: u32,
     k_factor: Option<Located<FiniteReal>>,
     name: Option<String>,
@@ -222,7 +221,6 @@ fn finite(value: Located<f64>) -> Option<Located<FiniteReal>> {
     })
 }
 
-/// The f64 value after an LP-UTF16 expression.
 fn entry(view: &mut View<'_>) -> Option<Located<f64>> {
     text(view)?;
     Some(Located {
@@ -255,7 +253,6 @@ fn settings_reference(
         .then_some(())
 }
 
-/// An LP-UTF16 string, which can be empty.
 fn text(view: &mut View<'_>) -> Option<String> {
     let unread = view.unread();
     let (text, width) = lp_utf16_bounded(unread, 0, 0..=unread.len() / 2)?;

@@ -498,7 +498,6 @@ fn a_truncated_stream_gives_its_true_states_or_a_typed_error() {
     });
 }
 
-/// The nodes a written partition frames, in node-index order.
 fn written_images(bytes: &[u8]) -> Vec<Image> {
     let records = PrimaryRecords::read(bytes).unwrap().unwrap();
     assert!(records.is_terminated());

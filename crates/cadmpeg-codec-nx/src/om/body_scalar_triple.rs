@@ -41,7 +41,6 @@ pub(crate) struct OperationBodyScalarTriple {
     pub(crate) body_reference_ordinal: u32,
     pub(crate) body_object_index: u32,
     pub(crate) branch: u8,
-    /// Three scalar atoms in byte order.
     pub(crate) scalars: ScalarTriple,
 }
 

@@ -780,7 +780,6 @@ cadmpeg_core::named_optional_field!(deserialize_hem_radius, u32, "radius");
 cadmpeg_core::named_optional_field!(deserialize_hem_setback, u32, "setback");
 
 impl DesignHemParameterOwners {
-    /// The owners in the order of their slots.
     pub(crate) fn slots(&self) -> [Option<u32>; 5] {
         [self.angle, self.gap, self.length, self.radius, self.setback]
     }
@@ -935,14 +934,11 @@ struct DesignHemOperationWire {
 }
 
 impl DesignHemOperation {
-    /// Whether the parameters and the bends of the hem select its form.
     pub(crate) fn form_is_derived(&self) -> bool {
         self.form
             .is_derived(&self.parameter_owners, self.frame.is_assumed())
     }
 
-    /// Whether the bends of the hem select its form: its word names none, and
-    /// it owns a gap and a length alone.
     pub(crate) fn takes_gap_form(&self) -> bool {
         self.form_is_derived() && DesignHemForm::Flat.admits(&self.parameter_owners)
     }

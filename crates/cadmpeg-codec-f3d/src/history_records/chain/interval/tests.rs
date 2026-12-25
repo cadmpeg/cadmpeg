@@ -3,7 +3,6 @@
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::test_support::history::{delta_state, history};
 
-/// A chain of states with these ids, newest first.
 fn chain(ids: &[i64]) -> AsmHistory {
     let count = i64::try_from(ids.len()).unwrap();
     let states = (0..count)

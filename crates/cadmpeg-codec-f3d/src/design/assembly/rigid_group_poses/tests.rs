@@ -535,12 +535,8 @@ fn place_merged(
 
 #[derive(Clone, Copy, Debug)]
 enum Stated {
-    /// A two-element own path with this closing chain.
     Chain(&'static [u64]),
-    /// An own path whose elements list these owners, innermost first.
     Listed(&'static [u64]),
-    /// An operation table with this path, beside a superseded own path of the
-    /// placement alone or without an own path.
     Table(&'static [u64], bool),
 }
 
@@ -823,9 +819,6 @@ fn a_later_move_of_an_owner_carries_an_external_occurrence_that_no_own_path_plac
     }
 }
 
-/// An inserted design holds a local owner, which holds the placement of the
-/// path. The path, or the table beside a superseded path, states its pose in
-/// the root component of that design.
 #[test]
 fn an_own_path_of_a_member_follows_the_rigid_group_that_places_the_member() {
     for by in [Stated::Chain(&[10, 500]), Stated::Table(&[10, 500], true)] {
@@ -1257,7 +1250,6 @@ fn group_in_component(placements: &[Transform], locator: Transform) -> (CadIr, V
     (ir, joints)
 }
 
-/// Move the member of [`group_in_component`] into the root.
 fn move_member_to_root(ir: &mut CadIr) {
     ir.model.product_definitions[1].occurrences.clear();
     ir.model.product_definitions[0]

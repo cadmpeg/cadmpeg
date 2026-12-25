@@ -610,7 +610,6 @@ impl DesignBodyBinding {
     pub(crate) fn blob_name(&self) -> &str {
         &self.blob_name
     }
-    /// The B-rep body that the pair names: its blob and its selector there.
     pub(crate) fn brep_body(&self) -> (&str, u64) {
         (&self.blob_name, self.asm_body_key)
     }

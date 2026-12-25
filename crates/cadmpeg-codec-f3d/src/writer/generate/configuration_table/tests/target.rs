@@ -100,9 +100,6 @@ fn the_generator_writes_a_rebased_active_override_into_the_active_row() {
     );
 }
 
-/// A row made active whose configuration no longer overrides `W` resolves
-/// the Design stream value: its cell and the `testRowData` entry state it,
-/// and nothing is charged for `W`.
 #[test]
 fn the_generator_writes_the_base_into_a_row_made_active() {
     let (decoded, fixture) = wire::fixture(true);
@@ -138,8 +135,6 @@ fn the_generator_writes_the_base_into_a_row_made_active() {
     );
 }
 
-/// An active row moved in the design: the patch keeps the stored root record
-/// and every row, and charges the move once.
 #[test]
 fn the_patch_keeps_the_stored_active_row_and_charges_the_move() {
     let (decoded, _) = wire::fixture(true);

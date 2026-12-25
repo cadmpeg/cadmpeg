@@ -22,7 +22,6 @@ use crate::process::state::ProcessStateOf;
 
 pub(super) type At = String;
 
-/// A `Choice` (part 7).
 pub(super) struct ChoiceSite {
     pub(super) at: At,
     pub(super) has_value: bool,
@@ -153,11 +152,8 @@ enum Capture {
     Choice,
     ParamRef,
     PickContext,
-    /// The `workpiece` of a `WorkpieceSelection`.
     WorkpieceSelection,
-    /// The `workpiece` of a `ProcessConstruction` or `ProfileGeometry`.
     Workpiece,
-    /// The `at` of a `Selection`.
     Selection,
     Picked,
 }
@@ -233,7 +229,6 @@ impl Capture {
 struct Open {
     capture: Capture,
     at: At,
-    /// Where the struct's `{` sits in [`Reader::text`].
     start: usize,
 }
 
@@ -247,11 +242,8 @@ struct Reader {
     containers: Vec<Container>,
     in_string: bool,
     escaped: bool,
-    /// The current string is an object key.
     in_key: bool,
-    /// The open structs, innermost last.
     structs: Vec<Option<Open>>,
-    /// The text since the outermost open capture began.
     text: Vec<u8>,
     captures: usize,
     found: Found,

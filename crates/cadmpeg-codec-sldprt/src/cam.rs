@@ -334,7 +334,6 @@ mod tests {
     use super::{member_loss, records::Declarations};
     use crate::test_support::carchive::declaration_with;
 
-    /// The losses a part whose `GSSLMachineWorks` member is `member` reports.
     fn tool_and_crib_notes(member: &[u8]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         use crate::test_support::container::{make_block, native_envelope_fixture, outer_header};
         use crate::test_support::parasolid::{parasolid_with_body, triangle_body};

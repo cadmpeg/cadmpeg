@@ -27,15 +27,9 @@ use crate::schema::{ArenaRecord, EntityKind};
 /// One edit of a design.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DesignEdit {
-    /// The arena of the `design` home, or `names`.
     arena: String,
-    /// The edited record, `None` for the arena as one value.
     record: Option<String>,
-    /// The edited field, as its dotted path below the record: empty for the
-    /// record as a whole.
     field: String,
-    /// What the edit does, or why it is not written, where the path does not
-    /// say it.
     why: Option<String>,
 }
 

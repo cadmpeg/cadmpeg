@@ -23,18 +23,12 @@ fn control_points(cur: &mut Cur<'_>, count: usize, marker: BsplineMarker) -> Opt
 
 struct SurfaceBlock {
     surface: NurbsSurface,
-    /// The U degree; the V degree follows it.
     degrees: usize,
-    /// The U closure; the V closure follows it.
     closures: usize,
-    /// The value and multiplicity pairs of the U and V knots.
     knots: [Range<usize>; 2],
-    /// The doubles of the control points, up to the end of the block.
     controls: Range<usize>,
 }
 
-/// Decode a surface `nubs`/`nurbs` block at token `marker_pos`, returning the
-/// surface and the token index just past the block.
 pub(super) fn surface_block(toks: &[Token], marker_pos: usize) -> Option<(NurbsSurface, usize)> {
     located_surface_block(toks, marker_pos).map(|block| (block.surface, block.controls.end))
 }
@@ -105,16 +99,11 @@ fn located_surface_block(toks: &[Token], marker_pos: usize) -> Option<SurfaceBlo
 
 struct CurveBlock {
     curve: NurbsCurve,
-    /// The degree; the closure follows it.
     degree: usize,
-    /// The value and multiplicity pairs of the knots.
     knots: Range<usize>,
-    /// The doubles of the control points, up to the end of the block.
     controls: Range<usize>,
 }
 
-/// Decode a curve `nubs`/`nurbs` block at token `marker_pos`, returning the
-/// curve and the token index just past the block.
 pub(super) fn curve_block(toks: &[Token], marker_pos: usize) -> Option<(NurbsCurve, usize)> {
     located_curve_block(toks, marker_pos).map(|block| (block.curve, block.controls.end))
 }
@@ -158,11 +147,8 @@ fn located_curve_block(toks: &[Token], marker_pos: usize) -> Option<CurveBlock> 
 /// solved shape (`asm.md` §6.3).
 struct Opening<'a> {
     name: &'a str,
-    /// A serializer revision follows the name.
     revision: bool,
-    /// A cache-form enum follows the name or the revision.
     form: bool,
-    /// The B-spline marker, when a block comes next.
     block: Option<usize>,
 }
 
@@ -196,7 +182,6 @@ fn located_solved_surface(scope: &[Token]) -> Option<SurfaceBlock> {
         .or_else(|| markers.into_iter().rev().find_map(decode))
 }
 
-/// The solved surface of `scope`, and the token index just past its block.
 pub(super) fn solved_surface_block(scope: &[Token]) -> Option<(NurbsSurface, usize)> {
     located_solved_surface(scope).map(|block| (block.surface, block.controls.end))
 }

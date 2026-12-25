@@ -15,7 +15,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 const OFFSET: f64 = 0.03;
 const EPS_DISTANCE: f64 = 1.0e-9;
 
-/// The height of the lane ends above the line, outside the edge interval.
 const LANE_END_HEIGHT: f64 = 5.0;
 
 #[test]

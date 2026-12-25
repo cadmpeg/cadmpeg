@@ -83,18 +83,14 @@ pub(in super::super) fn extruded_geometry_surface(
 #[derive(Debug)]
 struct InterpolationSystem {
     knots: Vec<f64>,
-    /// A third of the first and of the last parameter span: the distance from
-    /// an end control to its neighbor per unit of the endpoint derivative.
     end_thirds: [f64; 2],
     interior: Vec<InteriorRow>,
 }
 
 #[derive(Debug)]
 struct InteriorRow {
-    /// The basis value of the control before the sample's own.
     lower: f64,
     pivot: f64,
-    /// The basis value of the control after the sample's own, over the pivot.
     upper: f64,
 }
 

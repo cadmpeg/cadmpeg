@@ -453,9 +453,7 @@ fn synthetic_geometry_with_attribute_at(owner_record_index: usize) -> Vec<u8> {
 }
 
 pub(crate) enum SketchLinkForm<'a> {
-    /// Form `3`: the members as one tagged ASCII field.
     Tagged(&'a str),
-    /// Form `2` or `0`: the members as integers.
     Integers(i64, &'a [i64]),
 }
 

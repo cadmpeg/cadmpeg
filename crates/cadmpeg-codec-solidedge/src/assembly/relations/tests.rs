@@ -281,7 +281,6 @@ fn a_relation_listed_twice_is_transferred_once() {
     assert_eq!(records(&result).len(), 1);
 }
 
-/// The grounding of each occurrence, in stored order.
 fn grounded(result: &DecodeResult) -> Vec<Option<bool>> {
     let [scope] = result.ir().design.scopes.as_slice() else {
         panic!("one scope")
@@ -608,7 +607,6 @@ fn verified_planar_and_axial_relations_emit_typed_joints() {
     assert!(matches!(coincident.connectors[0], JointConnector::Plane(_)));
     assert_eq!(count(&result, "assembly.relation-not-typed"), 0);
     assert_eq!(records(&result).len(), 2);
-    // The relation list is a set of relations, and state 1 is active.
     let design = &result.ir().design;
     let [Container::Unordered { kind, members, .. }] = design.containers.as_slice() else {
         panic!("one unordered container: {:?}", design.containers);

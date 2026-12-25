@@ -658,9 +658,7 @@ fn remove_if_exists(path: &Path) {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ByteComparison {
-    /// The bytes must match the golden exactly.
     Exact,
-    /// The bytes must decode to the same document as the golden does.
     Decoded,
 }
 

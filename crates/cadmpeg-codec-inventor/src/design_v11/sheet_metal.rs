@@ -233,12 +233,8 @@ fn stored_length(parameter: &ReadParameter) -> Option<Length> {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum StyleFactor {
-    /// The segment has no `KFactor` parameter.
     Absent,
-    /// The segment has one `KFactor` parameter with this unitless value.
     Value(FiniteReal),
-    /// The segment has several `KFactor` parameters, or the value is not a
-    /// unitless real.
     Unresolved,
 }
 

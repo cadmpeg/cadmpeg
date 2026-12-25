@@ -20,8 +20,6 @@ use crate::loss::IgesLossCode;
 pub(super) struct Unwritten {
     pub(super) error: CodecError,
     pub(super) records: BTreeSet<String>,
-    /// The failures of further faces that the same step found. Each stands
-    /// whether or not the records of the others go.
     pub(super) also: Vec<Self>,
     /// Whether the faces failed as trimmed surfaces, each on its own. The
     /// faces of a shell pass other checks when too few of them are left to
@@ -36,7 +34,6 @@ impl From<CodecError> for Unwritten {
 }
 
 impl Unwritten {
-    /// The one failure `error`, which asks for the removal of `records`.
     pub(super) fn of(error: CodecError, records: BTreeSet<String>) -> Self {
         Self {
             error,
@@ -46,7 +43,6 @@ impl Unwritten {
         }
     }
 
-    /// The first of `failures` with the others; `None` where there is none.
     pub(super) fn together(failures: Vec<Self>) -> Option<Self> {
         let mut failures = failures.into_iter();
         let mut first = failures.next()?;
@@ -54,7 +50,6 @@ impl Unwritten {
         Some(first)
     }
 
-    /// Names `id` when no inner step named a record.
     pub(super) fn or_naming(mut self, id: &str) -> Self {
         if self.records.is_empty() {
             self.records.insert(id.to_owned());
@@ -81,12 +76,6 @@ pub(super) fn ends_the_write(error: &CodecError) -> bool {
     )
 }
 
-/// Synthesizes `ir`, with each open shell that `version` does not define
-/// written as unjoined trimmed surfaces. Each time the write fails, drops the
-/// faces, else the bodies, that use a record the failure names, else the
-/// curves and surfaces it names that no face or body uses, and synthesizes
-/// again; when the failure names none, writes the empty file. The faces that
-/// one step refuses go together, each with its own reason.
 pub(super) fn synthesize_dropping(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -96,7 +85,6 @@ pub(super) fn synthesize_dropping(
     let mut document = Cow::Borrowed(ir);
     let mut dropped = Vec::new();
     let mut split_bodies = BTreeMap::new();
-    // Each turn changes only the geometry of `document`.
     let mut outside = None;
     loop {
         if let Some((unjoined, mut notes, mut sources)) =
@@ -144,9 +132,6 @@ pub(super) fn synthesize_dropping(
     }
 }
 
-/// `ir` without the curves and surfaces that `unwritten` names, which no face
-/// or body uses, and without the constructions that define them, with a loss
-/// for each; `None` where `unwritten` names no curve and no surface.
 fn without_free_carriers(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Vec<LossNote>)> {
     let named = |id: &str| unwritten.records.contains(id);
     let geometry = &ir.geometry;
@@ -252,9 +237,6 @@ struct Culprits {
 }
 
 impl Culprits {
-    /// What the failure `unwritten` and the first `further` of the others it
-    /// found ask to drop, with a loss for each record. A face that two failures
-    /// ask for goes with the reason of the first.
     fn of(ir: &CadIr, unwritten: &Unwritten, further: usize) -> (Self, Vec<LossNote>) {
         let uses = Uses::new(ir);
         let mut culprits = Self::named(&uses, &unwritten.records);
@@ -271,7 +253,6 @@ impl Culprits {
         (culprits, notes)
     }
 
-    /// `ir` without these faces and bodies.
     fn dropped_from(
         &self,
         ir: &CadIr,
@@ -285,7 +266,6 @@ impl Culprits {
         )
     }
 
-    /// The faces that use a named record, else the bodies that use one.
     fn named(uses: &Uses<'_>, records: &BTreeSet<String>) -> Self {
         let users = |map: &BTreeMap<&str, BTreeSet<&str>>| {
             records

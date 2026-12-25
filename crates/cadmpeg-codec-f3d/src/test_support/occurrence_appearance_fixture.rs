@@ -13,11 +13,8 @@ const TYPE_GUID: &str = "10506394-5BEB-4090-9B33-CF4AC5EBF26D";
 
 #[derive(Clone, Copy)]
 pub(crate) enum StoredPath {
-    /// References, outermost first.
     References,
-    /// References and occurrence numbers.
     ReferencesAndNumbers,
-    /// Occurrence numbers alone.
     Numbers,
 }
 
@@ -100,7 +97,6 @@ impl Record {
     }
 }
 
-/// The strings of the body-presentation record of the generated body.
 #[derive(Clone, Copy)]
 pub(crate) struct BodyRecord {
     pub(crate) material: &'static str,

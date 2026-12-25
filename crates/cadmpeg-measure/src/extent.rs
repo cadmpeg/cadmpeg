@@ -229,11 +229,6 @@ pub(crate) struct SphereExtent {
 }
 
 impl SphereExtent {
-    /// The extent of a sphere with a negative radius in the frame of its
-    /// stored axis and reference direction. Its chart point is
-    /// `c + R(cos v(cos u·e1 + sin u·e2) + sin v·a)` with `R < 0`, which is
-    /// the point at latitude `−v` and longitude `u + π` of the sphere of
-    /// radius `|R|` in the same frame.
     pub(crate) fn mirrored(self) -> Self {
         let period = std::f64::consts::TAU;
         let half = std::f64::consts::PI;

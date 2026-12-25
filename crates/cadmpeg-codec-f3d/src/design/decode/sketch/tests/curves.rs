@@ -199,9 +199,6 @@ fn marked_slot(record_index: u32) -> Vec<u8> {
     bytes
 }
 
-/// Encodes point-reference slots, the versioned base-member head, a counted
-/// reference list, and the 22-byte display tail. A fixed curve has the display
-/// colour of the fixed state.
 fn curve_members_bytes(
     version: u32,
     slots: &[u32],
@@ -650,8 +647,6 @@ fn a_wrapped_single_turn_elliptical_arc_is_admitted_and_multi_turn_is_refused() 
     }
 }
 
-/// The curves and loss codes that one ellipse record decodes to, with `tail`
-/// after its thirteen analytic values.
 fn decode_ellipse_record(
     tail: &[u8],
 ) -> (

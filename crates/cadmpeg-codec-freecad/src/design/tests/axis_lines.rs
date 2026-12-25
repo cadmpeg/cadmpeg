@@ -112,7 +112,6 @@ fn brep(planes: &[Plane], edge: [[f64; 3]; 2]) -> String {
 struct Case<'a> {
     kind: &'a str,
     properties: String,
-    /// The stored shapes, by object.
     shapes: Vec<(&'a str, String)>,
 }
 
@@ -362,7 +361,6 @@ fn the_stored_axis_of_a_revolution_proves_its_line() {
     }
 }
 
-/// The relation that `input` states to the line it selects.
 fn relation(input: &ConstructionInput) -> Option<Relation> {
     input.role.as_ref().map(|role| role.relation.clone())
 }

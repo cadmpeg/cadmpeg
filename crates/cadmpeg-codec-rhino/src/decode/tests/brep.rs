@@ -157,8 +157,6 @@ fn source_shaped_plane_brep_stages_complete_scaled_valid_ir() {
     assert!(report.is_ok(), "{report:?}");
 }
 
-/// The trim tolerances are parameters of the surface. Only the legacy
-/// model-space tolerance of the trim measures its edge.
 #[test]
 fn a_singular_edge_has_the_model_space_tolerance_of_its_trim() {
     let (data, mut raw) = source_shaped_plane_brep();
@@ -197,8 +195,6 @@ fn a_singular_edge_has_the_model_space_tolerance_of_its_trim() {
     );
 }
 
-/// The loop list of a face can state its outer loop before a loop that the
-/// loop array stores first.
 #[test]
 fn a_face_states_the_roles_of_its_loops_in_its_own_order() {
     let (data, mut raw) = source_shaped_plane_brep();
@@ -253,8 +249,6 @@ fn a_face_states_the_roles_of_its_loops_in_its_own_order() {
     );
 }
 
-/// The plane triangle Brep with each combination of a reversed face and a
-/// trim whose C2 curve runs against it, staged, committed, and validated.
 fn plane_brep_variant(face_reversed: bool, proxy_reversed: bool) -> CadIr {
     let (mut data, mut raw) = source_shaped_plane_brep();
     raw.faces[0].reversed_surface = face_reversed;

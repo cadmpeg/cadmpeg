@@ -133,7 +133,6 @@ fn the_document_root_lists_the_bodies_of_every_partition() {
     assert_geometry_valid(ir);
 }
 
-/// The stored span of `field` in the first `kind` node of `partition`.
 fn first_field_range(partition: &[u8], kind: u16, field: &str) -> std::ops::Range<usize> {
     cadmpeg_parasolid::records::PrimaryRecords::read(partition)
         .unwrap()
@@ -754,9 +753,6 @@ fn a_body_without_a_stored_resolution_keeps_geometry_and_reports_a_loss() {
     assert_geometry_valid(result.ir());
 }
 
-/// A swept ring face whose edge has neither a vertex nor a carrier is
-/// dropped with its loop; its surface leaves with it, and the charge names
-/// the surface's procedural construction among the records dropped.
 #[test]
 fn a_dropped_swept_face_names_the_construction_of_its_surface() {
     let kept = decode_partition(test_support::swept_ring_partition(NULL_REAL));

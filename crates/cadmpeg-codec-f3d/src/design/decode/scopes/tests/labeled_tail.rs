@@ -6,7 +6,6 @@ use crate::test_support::lp_utf16;
 use crate::test_support::push_reference_u64;
 use cadmpeg_core::serde_erase::json;
 const LABEL: &str = "Renamed";
-/// The reference slot after the first tail reference.
 #[derive(Clone, Copy)]
 enum Slot {
     Null,
@@ -40,8 +39,6 @@ impl Default for PlainTail<'_> {
         }
     }
 }
-/// A scope with current state 7 and a plain tail, labeled unless the
-/// label is empty; returns the frame and the end of the feature-family name.
 fn plain_labeled_frame(tail: &PlainTail<'_>) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
@@ -85,7 +82,6 @@ fn parse_plain(bytes: &[u8]) -> Option<crate::records::feature::scope::DesignPar
     crate::design::test_support::parse_scope_record(bytes, 12, "378", 0)
 }
 
-/// The type of the scope gives its family in place of the stored name.
 #[test]
 fn a_renamed_feature_with_a_direction_reads_its_tail_with_a_slot_reference() {
     for (kind, guid) in [
@@ -115,8 +111,6 @@ fn a_renamed_feature_with_a_direction_reads_its_tail_with_a_slot_reference() {
     }
 }
 
-/// Stored state bytes reload only where one is above `1` and they agree with
-/// the set state bytes.
 #[test]
 fn scope_wire_refuses_stored_state_bytes_that_disagree_with_the_set_bytes() {
     let (bytes, _) = plain_labeled_frame(&PlainTail {

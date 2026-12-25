@@ -14,7 +14,6 @@ fn generated_bytes(ir: &CadIr) -> Vec<u8> {
     bytes
 }
 
-/// The `solidcraft:json-v87` document that the encoder writes for `ir`.
 pub(super) fn generate(ir: &CadIr) -> serde_json::Value {
     cadmpeg_core::serde_erase::json::from_slice(&generated_bytes(ir)).unwrap()
 }
@@ -400,8 +399,6 @@ fn a_blind_extrude_is_a_positive_distance_on_its_side() {
     }
 }
 
-/// A fixed direction is the normal of the sketch or its reverse where the two
-/// are parallel.
 #[test]
 fn a_fixed_direction_along_the_sketch_normal_is_a_side_of_the_sketch() {
     use cadmpeg_ir::design::construction::Construction;

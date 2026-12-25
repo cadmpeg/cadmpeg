@@ -3107,10 +3107,6 @@ fn no_cage_object_names_scope(
     Ok(true)
 }
 
-/// Whether each registered Form serializer record has a frame that names a
-/// surface, and the record of each serializer frame that names a surface has
-/// no indexed header other than its primary header and the paired header that
-/// immediately follows it.
 fn serializers_have_one_frame(
     types: &FormRecordTypes,
     serializers: &FormCageSerializers,
@@ -3136,13 +3132,6 @@ fn serializers_have_one_frame(
     })
 }
 
-/// The cage entries of the Design asset folder, when the container has one,
-/// each bound Form serializer frame names a cage surface of a Form body record
-/// with another owner, and each cage entry is the archive entry of exactly one
-/// bound Form serializer frame, that frame is registered and type-valid and
-/// names the registered cage surface in the only non-null reference run of a
-/// Form body record with another owner, and no two cage entries name one
-/// surface.
 fn cage_entries_of_other_owners<'a>(
     scan: &'a ContainerScan,
     types: &FormRecordTypes,

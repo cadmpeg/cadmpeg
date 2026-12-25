@@ -1742,7 +1742,6 @@ struct Rows<'a> {
     edges: &'a [EdgeMeasures],
     surfaces: &'a [SurfaceMeasures],
     body_level: bool,
-    /// Why the occurrence space has no rows.
     unplaced: Option<&'a Unavailable<()>>,
 }
 
@@ -1850,7 +1849,6 @@ pub(super) fn measured_faces_in_order<'i, I: Sync, T: Send>(
     )
 }
 
-/// O(1) carrier-cost weight for ordering faces within guaranteed-safe waves.
 pub(super) fn face_weight(owners: &Owners<'_, '_>, face: &Face) -> u64 {
     try_face_weight(owners, face).unwrap_or(1)
 }

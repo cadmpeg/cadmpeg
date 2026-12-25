@@ -902,9 +902,6 @@ fn parse_rendering_style<'a>(
     })
 }
 
-/// The color quadruple at the start of a rendering-style suffix. A suffix
-/// too short to hold the four vectors, or holding a non-finite component,
-/// states no readable colors.
 fn suffix_colors(suffix: View<'_>) -> Option<[[cadmpeg_ir::scalar::FiniteBinary32; 4]; 4]> {
     let mut source = suffix;
     let mut colors = [[cadmpeg_ir::scalar::FiniteBinary32::ZERO; 4]; 4];
@@ -951,7 +948,6 @@ impl Cursor<'_> {
         })
     }
 
-    /// The index of a reference that is null or qualified.
     fn qualified_index(&mut self, field: &'static str) -> Result<u32, CodecError> {
         let value = self.u32(field)?;
         if value != 0 && value & 0x8000_0000 == 0 {
@@ -962,7 +958,6 @@ impl Cursor<'_> {
         Ok(value & 0x7fff_ffff)
     }
 
-    /// A counted text without the zero units at its end.
     fn padded_utf16(
         &mut self,
         ctx: &DecodeContext<'_>,

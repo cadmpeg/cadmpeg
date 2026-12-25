@@ -12,11 +12,8 @@ use crate::process::state::{ProcessBase, ProcessContent, ProcessState};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum StateLink {
-    /// The state holds no content, and has depth zero.
     Unstored,
-    /// The state's base is the state of the arena at this index.
     Within(usize),
-    /// The state's base lies outside the arena and has this depth.
     Below(u64),
 }
 
@@ -101,7 +98,6 @@ impl ChainWalk {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Cycles {
-    /// Refuses the chain.
     Refuse,
     /// Ends the chain there (§2.5, Resource ceilings); part 10 reports it.
     End,

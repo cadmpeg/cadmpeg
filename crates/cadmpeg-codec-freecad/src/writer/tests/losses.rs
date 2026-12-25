@@ -387,9 +387,6 @@ fn an_unreadable_ledger_span_is_named() {
     );
 }
 
-/// Schema 2 declares no recompute mark. A property whose payload entry the
-/// archive does not hold is written with an empty file name, and the report
-/// names its object stale beside the omitted property.
 #[test]
 fn a_schema_two_object_with_an_emptied_file_name_is_reported_stale() {
     let xml = r#"<Document SchemaVersion="2" FileVersion="1"><Features Count="1"><Feature type="App::FeaturePython" name="Holder"/></Features><FeatureData Count="1"><Feature name="Holder"><Properties Count="1"><Property name="Payload" type="App::PropertyFileIncluded"><File file="Payload.bin"/></Property></Properties></Feature></FeatureData></Document>"#;

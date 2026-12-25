@@ -26,7 +26,6 @@ const NATIVE_FLAT: &str = "feature.sheet-metal-flat-pattern-not-transferred";
 
 struct Decoded {
     ir: CadIr,
-    /// The code and the message of each loss.
     losses: Vec<(String, String)>,
 }
 
@@ -362,7 +361,6 @@ fn the_sketch_of_a_hole_is_before_the_hole() {
 const CHAINS: &[u8] =
     include_bytes!("../../../../corpus/freecad_fcstd/fixtures/sheet-chains.FCStd");
 
-/// The object names of the flat patterns that `decoded` states.
 fn flat_patterns(decoded: &Decoded) -> Vec<&str> {
     let mut names = decoded
         .ir
@@ -391,8 +389,6 @@ fn a_strip_with_two_bends_in_a_row_states_its_flat_pattern() {
 
 #[test]
 fn a_flat_pattern_that_is_wrong_beyond_the_second_bend_stays_native() {
-    // The far end of one flat strip, 1 mm short. All before the second bend is
-    // as it was.
     let bytes = rewrite_entry(CHAINS, "BackFlat.Shape.brp", |data| {
         let text = std::str::from_utf8(data).expect("shape text");
         assert_eq!(text.matches("85.906194188").count(), 10);

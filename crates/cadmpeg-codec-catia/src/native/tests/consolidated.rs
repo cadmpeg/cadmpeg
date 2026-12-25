@@ -967,8 +967,6 @@ fn native_namespace_retains_consolidated_historical_edge_runs() {
     crate::test_support::assert_native_load_refuses(&invalid);
 }
 
-/// Two edge nodes whose endpoints are `records`, in that order, name the same
-/// two vertex identities.
 #[track_caller]
 fn assert_edge_pair_shares_vertex_identities(
     native: &crate::native::CatiaNative,

@@ -24,8 +24,6 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 
 mod helix_hand;
 
-/// A thread of the faces of its groups. A thread that names a hole is the
-/// hole's (`of_hole`).
 pub(super) fn thread(
     stored: &DesignThreadConstruction,
     source: &mut Source<'_>,
@@ -251,7 +249,6 @@ fn options(stored: &DesignThreadConstruction) -> NativeOptions {
     options
 }
 
-/// The stored angle between the flanks, in radians.
 fn flank_angle(stored: &DesignThreadConstruction) -> NativeOptions {
     Angle::new(stored.angle.degrees().to_radians())
         .into_iter()

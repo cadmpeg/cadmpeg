@@ -2,8 +2,6 @@
 //! The component that a scope names beside the records that contradict it.
 
 use super::*;
-/// The extrusion 20 creates a body of the component 0. The scopes 40 and 50
-/// continue its history after the naming space of the component 1.
 fn continued(kind: &DesignFeatureKind) -> Document {
     let mut document = Document::new([
         (20, DesignFeatureKind::Extrude),
@@ -35,8 +33,6 @@ fn continued(kind: &DesignFeatureKind) -> Document {
     document
 }
 
-/// The owner that a scope names stands also where another component creates the
-/// body history, for every kind.
 #[test]
 fn a_stated_owner_outranks_the_component_of_the_body_history() {
     for kind in [
@@ -53,9 +49,6 @@ fn a_stated_owner_outranks_the_component_of_the_body_history() {
         assert!(document.read().1.is_empty(), "{kind:?}");
     }
 }
-/// A Base Feature keeps the owner that its scope names, whatever component holds
-/// its result bodies. Without a name, the one holder of these bodies is assumed,
-/// and a Base Feature without one has no owner.
 #[test]
 fn a_base_feature_keeps_its_stored_owner_or_takes_the_holder_of_its_bodies() {
     use crate::records::feature::base_feature::{

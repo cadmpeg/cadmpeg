@@ -294,7 +294,6 @@ fn a_tool_of_another_component_without_one_linked_body_selects_no_body() {
     }
 }
 
-/// `id` in the archive member with the document prefix `part@`.
 fn in_part(id: &str) -> String {
     crate::ids::qualify(id, "part").expect("a scoped identity")
 }

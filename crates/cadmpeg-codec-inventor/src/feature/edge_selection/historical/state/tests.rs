@@ -8,8 +8,6 @@ use crate::feature::history_states::stream_subtype_table;
 use crate::pmdc::PmDcReference;
 use cadmpeg_asm::test_support::sab::record;
 
-/// A schema-44 `INV_NMX_MATCHED_ATTRIB` attribute of qualifier `qualifier`
-/// that names the edge record `owner` for the pair (`source`, `key`).
 fn attribute(index: usize, owner: i64, source: i64, key: i64, qualifier: i64) -> Record {
     let tokens = vec![
         Token::Ref(-1),
@@ -96,8 +94,6 @@ fn a_pair_whose_attribute_is_not_live_in_the_state_has_no_piece() {
     );
 }
 
-/// A `{ref N}` of a state counts the definitions of the whole stream, also
-/// those of revisions that the state does not hold.
 #[test]
 fn a_spline_reference_of_a_state_counts_the_definitions_of_the_stream() {
     use super::super::super::geometry::tests::quadratic_edge_records;
@@ -121,8 +117,6 @@ fn a_spline_reference_of_a_state_counts_the_definitions_of_the_stream() {
         ],
     ));
     records.push(attribute(7, 1, 9, 29, 0));
-    // The revision that defines the spline comes first in the stream, and the
-    // state does not hold it.
     let removed = i64::try_from(records.len()).expect("revision");
     records.push(defining);
     records.push(other);
@@ -163,7 +157,6 @@ fn a_spline_reference_of_a_state_counts_the_definitions_of_the_stream() {
         &BTreeMap::from([(1, None)]),
     )
     .expect("no resource refusal");
-    // The parameter midpoint of the curve with the middle pole (1, 2, 0.5).
     let interior = edges[&9].geometry.interior.as_raw();
     assert!((interior.y - 10.0).abs() < 1.0e-9, "{interior:?}");
 }

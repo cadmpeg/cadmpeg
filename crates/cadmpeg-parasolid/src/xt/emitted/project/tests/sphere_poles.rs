@@ -101,8 +101,6 @@ fn three_circles_and_one_bare_edge(corners: [Point3; 4]) -> ProjectedBrep {
     out
 }
 
-/// The points of the degenerate curves that the synthesis gives, after a check
-/// that it moves no stored point.
 #[track_caller]
 fn degenerate_points(brep: &ProjectedBrep) -> Vec<Point3> {
     let steps = synthesize_sphere_seams(

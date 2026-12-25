@@ -17,7 +17,6 @@ use crate::report::check::Finding;
 
 pub(super) struct Values<'v, 'a> {
     configuration: Option<(&'v DesignRecords<'a>, &'v [&'a DesignConfiguration])>,
-    /// Whether the rule read a dimension that binds a parameter.
     bound: Cell<bool>,
 }
 

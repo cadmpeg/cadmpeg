@@ -224,11 +224,8 @@ struct Left {
     ir: CadIr,
     value: Value,
     report: Vec<crate::report::loss::LossNote>,
-    /// The ids of the records it does not state.
     lost: BTreeSet<String>,
-    /// The ids of the records it states otherwise than the input.
     changed: BTreeSet<String>,
-    /// The findings the input does not have.
     findings: BTreeSet<(String, Option<String>)>,
 }
 

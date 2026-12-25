@@ -304,9 +304,7 @@ impl<T> RecordedValue<T> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MaybeRecordedValue<T> {
-    /// The form stores the value at a known offset.
     Located(RecordedValue<T>),
-    /// The form fixes the value in its envelope and stores no member for it.
     Unlocated(T),
 }
 

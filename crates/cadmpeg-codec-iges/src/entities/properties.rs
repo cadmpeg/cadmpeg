@@ -31,14 +31,11 @@ pub(crate) fn property_value(form: i64, record: &ParameterRecord) -> Option<Prop
 
 pub(crate) enum PropertyRead<'a> {
     Absent,
-    /// Every property that reads states `value`. `sequence` is the lowest of
-    /// their Directory sequences.
     Value {
         value: PropertyValue<'a>,
         sequence: u32,
     },
     Conflicting,
-    /// No property of the form reads.
     Unreadable,
 }
 
