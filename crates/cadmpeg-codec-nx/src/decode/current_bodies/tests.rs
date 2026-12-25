@@ -101,6 +101,9 @@ fn a_record_outside_the_known_states_selects_nothing() {
         record(1, EXPORTED, &[14], SOLID),
         record(0, &[0x81, 0x10], &[14], SOLID),
         record(0, EXPORTED, &[14], 0x12),
+        // A field in a token form that is not known.
+        record(0, &[0xa0, 0x10], &[14], SOLID),
+        record(0, EXPORTED, &[0xff, 0, 0, 0, 14], SOLID),
         // No such segment, the model section itself, and a repeated name.
         record(0, EXPORTED, &[99], SOLID),
         record(0, EXPORTED, &[2], SOLID),

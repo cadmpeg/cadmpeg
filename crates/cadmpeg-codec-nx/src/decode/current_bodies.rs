@@ -20,6 +20,9 @@ const PARTITION_SEGMENT: u32 = 16;
 
 const RECORD_PREFIX: &[u8] = &[0x47, 0x01, 0x04, 0x01, 0xc0, 0x44, 0x04];
 const RECORD_CLASS: &[u8] = &[0x01, 0x93, 0x8e];
+/// The bytes that can hold a blank byte, three tokens of up to five bytes, and
+/// the class.
+const RECORD_WINDOW: usize = 1 + 3 * 5 + RECORD_CLASS.len();
 /// The value of the token `81 0f`, which marks a body that NX does not export.
 const NOT_EXPORTED: u32 = 0x110;
 
@@ -105,6 +108,13 @@ fn body_record(bytes: &[u8]) -> Option<BodyRecord> {
     })
 }
 
+/// Whether `bytes`, which `body_record` does not read, hold the class of a body
+/// record behind fields of another token form.
+fn unread_body_record(bytes: &[u8]) -> bool {
+    let window = bytes.get(..RECORD_WINDOW).unwrap_or(bytes);
+    memchr::memmem::find(window, RECORD_CLASS).is_some()
+}
+
 /// Whether the part exports the body, or `None` for a state outside the known
 /// ones.
 fn exported(record: &BodyRecord) -> Option<bool> {
@@ -148,10 +158,11 @@ fn named_segments(
     let section = payload.get(model.offset..end)?;
     let mut named = BTreeMap::new();
     for start in memchr::memmem::find_iter(section, RECORD_PREFIX) {
-        let Some(record) = section
-            .get(start + RECORD_PREFIX.len()..)
-            .and_then(body_record)
-        else {
+        let fields = section.get(start + RECORD_PREFIX.len()..)?;
+        let Some(record) = body_record(fields) else {
+            if unread_body_record(fields) {
+                return None;
+            }
             continue;
         };
         if !segments
