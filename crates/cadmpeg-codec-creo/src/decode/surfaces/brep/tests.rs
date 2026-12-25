@@ -536,11 +536,6 @@ fn legacy_brep_admission_excludes_nonvisible_face_references() {
 #[test]
 fn partitions_face_shells_and_retains_unattached_wire_curves() {
     let faces = [1.into(), 2.into(), 3.into()];
-    let face_adjacency = BTreeMap::from([
-        (1.into(), BTreeSet::from([2.into()])),
-        (2.into(), BTreeSet::from([1.into()])),
-        (3.into(), BTreeSet::new()),
-    ]);
     let face_vertices = BTreeMap::from([
         (1.into(), BTreeSet::from([10, 11])),
         (2.into(), BTreeSet::from([11, 12])),
@@ -551,7 +546,6 @@ fn partitions_face_shells_and_retains_unattached_wire_curves() {
     let shells = split_neutral_component_shells(
         &faces,
         &BTreeSet::from([100, 101]),
-        &face_adjacency,
         &face_vertices,
         &edge_vertices,
     );
@@ -569,7 +563,6 @@ fn partitions_face_shells_and_retains_unattached_wire_curves() {
 #[test]
 fn retains_wire_curve_when_shell_attachment_is_ambiguous() {
     let faces = [1.into(), 2.into()];
-    let face_adjacency = BTreeMap::from([(1.into(), BTreeSet::new()), (2.into(), BTreeSet::new())]);
     let face_vertices = BTreeMap::from([
         (1.into(), BTreeSet::from([10, 11])),
         (2.into(), BTreeSet::from([20, 21])),
@@ -580,7 +573,6 @@ fn retains_wire_curve_when_shell_attachment_is_ambiguous() {
         split_neutral_component_shells(
             &faces,
             &BTreeSet::from([100]),
-            &face_adjacency,
             &face_vertices,
             &edge_vertices,
         ),
@@ -1714,37 +1706,17 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
     }
 }
 
-#[test]
-fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
+/// Transfer curve 7, whose chart paths `samples` lie on faces 10 and 11, with
+/// both paths charged as unresolved before the transfer. The curve must get a
+/// solved spline carrier that withdraws both losses.
+fn assert_sampled_curve_transfer_withdraws_losses(
+    surfaces: [(crate::surface::SurfaceKind, SolvedSurfaceGeometry); 2],
+    samples: Vec<[[f64; 2]; 2]>,
+) {
     let mut scan = crate::test_support::empty_container_scan();
-    for id in [10_u32, 11] {
-        scan.surfaces
-            .rows
-            .push(surface_row(id, crate::surface::SurfaceKind::Cylinder, 0, 0));
+    for (id, (kind, _)) in [10_u32, 11].into_iter().zip(&surfaces) {
+        scan.surfaces.rows.push(surface_row(id, *kind, 0, 0));
     }
-    let large = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        10.0,
-    )
-    .expect("large cylinder");
-    let small = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-        Point3::new(2.5, 8.0, -1.5),
-        Vector3::new(0.0, -1.0, 0.0),
-        Vector3::new(-1.0, 0.0, 0.0),
-        1.2,
-    )
-    .expect("small cylinder");
-    let samples = (0..24)
-        .map(|index| {
-            let u = std::f64::consts::PI * (1.0 - f64::from(index) / 23.0);
-            let x = 2.5 - 1.2 * u.cos();
-            let z = -1.5 - 1.2 * u.sin();
-            let y = -(100.0 - x * x).sqrt();
-            [[y.atan2(x), z], [u, 8.0 - y]]
-        })
-        .collect::<Vec<_>>();
     scan.curves
         .two_chart_pcurves
         .push(crate::curve::TwoChartPcurveSamples {
@@ -1805,19 +1777,15 @@ fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
         source_object: None,
     };
     let mut ir = CadIr::empty();
-    ir.geometry
-        .surfaces
-        .push(surface(10, SolvedSurfaceGeometry::Cylinder(large)));
-    ir.geometry
-        .surfaces
-        .push(surface(11, SolvedSurfaceGeometry::Cylinder(small)));
-    let losses = vec![
+    for (id, (_, geometry)) in [10, 11].into_iter().zip(surfaces) {
+        ir.geometry.surfaces.push(surface(id, geometry));
+    }
+    let mut losses = vec![
         crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved
             .note("Curve 7 chart on face 10 has samples outside its analytic candidate; its sampled path remains native".to_string()),
         crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved
             .note("Curve 7 chart on face 11 has samples outside its analytic candidate; its sampled path remains native".to_string()),
     ];
-    let mut losses = losses;
     crate::decode::with_service_context(|ctx| {
         transfer_native_brep(
             ctx,
@@ -1832,7 +1800,7 @@ fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
-    .expect("transfer paired cylinder curve");
+    .expect("transfer sampled curve");
     assert!(ir.geometry.curves.iter().any(|curve| {
         curve.id.as_str() == "creo:visibgeom:curve#7"
             && matches!(
@@ -1843,6 +1811,82 @@ fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
     assert!(losses.iter().all(|loss| {
         loss.code != crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
     }));
+}
+
+#[test]
+fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
+    let large = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        10.0,
+    )
+    .expect("large cylinder");
+    let small = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+        Point3::new(2.5, 8.0, -1.5),
+        Vector3::new(0.0, -1.0, 0.0),
+        Vector3::new(-1.0, 0.0, 0.0),
+        1.2,
+    )
+    .expect("small cylinder");
+    let samples = (0..24)
+        .map(|index| {
+            let u = std::f64::consts::PI * (1.0 - f64::from(index) / 23.0);
+            let x = 2.5 - 1.2 * u.cos();
+            let z = -1.5 - 1.2 * u.sin();
+            let y = -(100.0 - x * x).sqrt();
+            [[y.atan2(x), z], [u, 8.0 - y]]
+        })
+        .collect();
+    assert_sampled_curve_transfer_withdraws_losses(
+        [
+            (
+                crate::surface::SurfaceKind::Cylinder,
+                SolvedSurfaceGeometry::Cylinder(large),
+            ),
+            (
+                crate::surface::SurfaceKind::Cylinder,
+                SolvedSurfaceGeometry::Cylinder(small),
+            ),
+        ],
+        samples,
+    );
+}
+
+#[test]
+fn sampled_curve_admission_withdraws_sampled_carrier_loss() {
+    let cylinder = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        10.0,
+    )
+    .expect("cylinder");
+    let slope = 1.25_f64.sqrt();
+    let plane = crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [-0.5 / slope, 0.0, 1.0 / slope],
+        [1.0 / slope, 0.0, 0.5 / slope],
+    );
+    let samples = (0..24)
+        .map(|index| {
+            let (sin, cos) = (std::f64::consts::FRAC_PI_2 * f64::from(index) / 23.0).sin_cos();
+            [
+                [sin.atan2(cos), 5.0 * cos],
+                [10.0 * cos * slope, 10.0 * sin],
+            ]
+        })
+        .collect();
+    assert_sampled_curve_transfer_withdraws_losses(
+        [
+            (
+                crate::surface::SurfaceKind::Cylinder,
+                SolvedSurfaceGeometry::Cylinder(cylinder),
+            ),
+            (crate::surface::SurfaceKind::Plane, plane),
+        ],
+        samples,
+    );
 }
 
 #[test]

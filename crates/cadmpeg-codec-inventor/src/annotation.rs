@@ -220,7 +220,7 @@ impl Joins {
                     }
                 }
             }
-            EDGE_SELECTOR => match edge_selector(ctx, segment, payload) {
+            EDGE_SELECTOR => match edge_selector(segment, payload) {
                 Ok(selector) => self
                     .selectors
                     .entry(selector.item)

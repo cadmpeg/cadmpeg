@@ -311,6 +311,14 @@ the record grammar does not identify one construction.
 
 **Need.** Save a sheet-metal body with one bend, and a solid of the same shape whose arc edges between the cylinder faces and the plane faces are `ellipse` records. Compare the normal of each `ellipse` record with `major × minor` and with the pitch vector of the `helix_int_cur` record of the same edge. A save of a helical edge with a pitch of visible magnitude and a zero axis vector gives the sign of the axis against the pitch vector.
 
+### GC-4066. Offset of an uncached helix surface outside the forward linear form
+
+**Question.** How does a revision-gated `off_spl_sur` orient its displacement over a `helix_spl_circ` support, and over a `helix_spl_line` support with a reversed support sense or a true first boolean?
+
+**Known.** `asm.md` `off_spl_sur` gives the displacement over a `helix_spl_line` support with a forward sense and a false first boolean.
+
+**Need.** A record of each other form with a solved cache. The side of the support on which the cache lies gives the orientation.
+
 ### GC-3858. Fields and other shapes of the revision-`0` variable blend
 
 **Question.** We must find three answers:

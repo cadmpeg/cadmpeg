@@ -445,10 +445,10 @@ side-effect rule.
 **Question.** Which tests fail when the shipped selection and version-gate
 rules named by QA-05 through QA-09 and QA-11 choose the wrong branch?
 
-**Known.** The current tests exercise archive-2 framing, individual valid and
-malformed gradient carriers, current earth anchors, and current material forms.
-No test contains an archive-60 dimension style below the
-arrow-block writer threshold, a zero-valued old-writer earth anchor, an
+**Known.** The current tests exercise archive-2 framing, packed instance
+definitions, individual valid and malformed gradient carriers, current earth
+anchors, and current material forms. No test contains an archive-60 dimension
+style below the arrow-block writer threshold, a zero-valued old-writer earth anchor, an
 archive-60-or-later old-writer packed material, a trimless legacy major-2 Brep
 edge, a Brep solid cache on either side of the disputed threshold, or a
 malformed-first duplicate gradient sequence. The source tree contains no test
@@ -629,10 +629,9 @@ runnable witness set with the same totals so the fast suite covers the floor.
 **Question.** Which topology and geometry can the decoder return as a
 successful Rhino decode?
 
-**Known.** The V1 path appends legacy Breps directly at
-`legacy.rs:2107-2444` and never applies the Rhino candidate-admission gate.
-The object path commits Brep drafts at `decode.rs:3320-3405`. Returned models
-from both paths can fail final geometric consistency: edge curves miss their
+**Known.** `decode::stage_brep` builds the draft of each Brep, also of a V1
+one. It does not test geometric consistency. Returned models can fail final
+geometric consistency: edge curves miss their
 declared vertex positions, and pcurves mapped through their face surfaces miss
 the same vertices. The observed displacement reaches `190.716486` model
 units. The same defect is present in archive-2 and current class-table Breps,
@@ -648,7 +647,8 @@ pass the same geometric checks used by `cadmpeg check`.
 **Question.** Which orientation relation must the two coedges of a shared V1
 edge have in neutral topology?
 
-**Known.** `legacy.rs:1382-1770` builds V1 edges, coedges, and radial rings.
+**Known.** `LegacyBrepReader` in `legacy.rs` reads the V1 trims, and
+`decode::stage_brep` builds their coedges and radial rings.
 Final validation at `validate/topology/graphs.rs:174` reports
 `two-member radial ring has equal coedge senses` when both incident coedges
 carry the same sense. The condition occurs across many decoded V1 Breps and

@@ -8176,6 +8176,36 @@ pub(crate) mod two_sided_revolve_prologue {
     pub(crate) const ANGLE_REFERENCE_MARKER: usize = 49;
 }
 
+/// Byte offsets for the `marked_symmetric_revolve_prologue` record.
+///
+/// Spec §3.1. Record length 59 B.
+///
+/// ```text
+/// Offsets are relative to the Revolve primary indexed header. The marked opposite-angle reference occupies offsets 37 through 47 and the marked angle-owner reference occupies offsets 48 through 58.
+/// ```
+pub(crate) mod marked_symmetric_revolve_prologue {
+    /// Offset of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER: usize = 20;
+    /// Offset of `zero_value` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ZERO_VALUE: usize = 21;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 25;
+    /// Offset of `extent_kind` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const EXTENT_KIND: usize = 29;
+    /// Offset of `direction_kind` (`u8`). Spec §3.1.
+    pub(crate) const DIRECTION_KIND: usize = 33;
+    /// Offset of `solid` (`u8`). Spec §3.1.
+    pub(crate) const SOLID: usize = 34;
+    /// Offset of `symmetric` (`u8`). Spec §3.1.
+    pub(crate) const SYMMETRIC: usize = 35;
+    /// Offset of `two_sides` (`u8`). Spec §3.1.
+    pub(crate) const TWO_SIDES: usize = 36;
+    /// Offset of `opposite_angle_reference_marker` (`u8`). Spec §3.1.
+    pub(crate) const OPPOSITE_ANGLE_REFERENCE_MARKER: usize = 37;
+    /// Offset of `angle_reference_marker` (`u8`). Spec §3.1.
+    pub(crate) const ANGLE_REFERENCE_MARKER: usize = 48;
+}
+
 /// Byte offsets for the `unmarked_symmetric_revolve_prologue` record.
 ///
 /// Spec §3.1. Record length 56 B.
@@ -10321,6 +10351,29 @@ pub(crate) mod align_constructor {
         [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 }
 
+/// Byte offsets for the `sketch_null_compact_member_head` record.
+///
+/// Spec §3.1. Record length 24 B.
+///
+/// ```text
+/// Offsets are relative to the indexed head-placement header.
+/// ```
+pub(crate) mod sketch_null_compact_member_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 24;
+    /// Offset of `zero_run` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Stated value of `zero_run` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 10] =
+        [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `flags` (`bytes[2]`). Spec §3.1.
+    pub(crate) const FLAGS: usize = 21;
+    /// Stated value of `flags` (`bytes[2]`). Spec §3.1.
+    pub(crate) const FLAGS_VALUE: [u8; 2] = [0x01, 0x00];
+    /// Offset of `closing_reference` (`u8`). Spec §3.1.
+    pub(crate) const CLOSING_REFERENCE: usize = 23;
+}
+
 /// Byte offsets for the `sketch_null_explicit_member_head` record.
 ///
 /// Spec §3.1. Record length 152 B.
@@ -12143,6 +12196,34 @@ pub(crate) mod derived_instance_prefix_flagged {
     pub(crate) const REFERENCE_MARKER: usize = 25;
 }
 
+/// Byte offsets for the `component_pattern_prefix` record.
+///
+/// Spec §Assembly operands. Record length 26 B.
+pub(crate) mod component_pattern_prefix {
+    /// Offset of `step_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const STEP_COUNT: usize = 22;
+}
+
+/// Byte offsets for the `component_pattern_prefix_flagged` record.
+///
+/// Spec §Assembly operands. Record length 30 B.
+pub(crate) mod component_pattern_prefix_flagged {
+    /// Offset of `extension_flag` (`u8`). Spec §Assembly operands.
+    pub(crate) const EXTENSION_FLAG: usize = 20;
+    /// Offset of `step_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const STEP_COUNT: usize = 26;
+}
+
+/// Byte offsets for the `component_pattern_copy_entry` record.
+///
+/// Spec §Assembly operands. Record length 12 B.
+pub(crate) mod component_pattern_copy_entry {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 12;
+    /// Offset of `pair_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const PAIR_COUNT: usize = 8;
+}
+
 /// Byte offsets for the `derived_instance_source_entry_prefix` record.
 ///
 /// Spec §3.1. Record length 12 B.
@@ -13197,6 +13278,32 @@ pub(crate) mod motion_link_rotation_relation {
     pub(crate) const FIRST_VALUE: usize = 107;
     /// Offset of `second_value` (`f64`, little-endian). Spec §Assembly operands.
     pub(crate) const SECOND_VALUE: usize = 115;
+}
+
+/// Byte offsets for the `sketch_item_container_placed_words` record.
+///
+/// Spec §Records of a Sketch item. Record length 143 B.
+///
+/// ```text
+/// The form with the identity marker `0`. Offsets are relative to the end of the dimension-frame run. The `X` references follow. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes.
+/// ```
+pub(crate) mod sketch_item_container_placed_words {
+    /// Offset of `zero_byte` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_BYTE: usize = 0;
+    /// Stated value of `zero_byte` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_BYTE_VALUE: u8 = 0;
+    /// Offset of `word` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const WORD: usize = 1;
+    /// Offset of `flag` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const FLAG: usize = 9;
+    /// Offset of `identity_marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const IDENTITY_MARKER: usize = 10;
+    /// Stated value of `identity_marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const IDENTITY_MARKER_VALUE: u8 = 0;
+    /// Offset of `component_placement` (`f64[16]`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const COMPONENT_PLACEMENT: usize = 11;
+    /// Offset of `x_count` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const X_COUNT: usize = 139;
 }
 
 /// Byte offsets for the `sketch_item_geometry_member_run_head` record.

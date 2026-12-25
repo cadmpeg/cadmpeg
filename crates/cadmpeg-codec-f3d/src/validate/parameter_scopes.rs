@@ -15,6 +15,7 @@ use super::{
 };
 use crate::design::decode::scopes::extrude::{
     frame_layouts,
+    pick_normal::opposed_normal_admitted,
     place_words::extrude_target_words_admitted,
     side_controls::{extrude_side_controls_admitted, shape_target_ordinal_admitted},
     through_all,
@@ -55,6 +56,27 @@ pub(super) fn extrude_limit_faces_hold<'a>(
             && group.frame.auxiliary_records.len() == 2
             && !limit.own.is_same_occurrence(&limit.target)
             && limit.face.entity == DesignGroupEntity::Face
+    })
+}
+
+/// Whether each pair of profile components names one profile group of `scope`
+/// with two locators, and the two components differ in their occurrences.
+pub(super) fn extrude_profile_places_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    let mut held = HashSet::new();
+    scope.extrude_profile_places().iter().all(|places| {
+        let mut named = groups
+            .clone()
+            .filter(|group| group.record_index == places.group_record_index);
+        let (Some(group), None) = (named.next(), named.next()) else {
+            return false;
+        };
+        held.insert(places.group_record_index)
+            && design::decode::operands::limit_places::selects_profile(group)
+            && group.frame.auxiliary_records.len() == 2
+            && places.own.keys != places.source.keys
     })
 }
 
@@ -1998,6 +2020,12 @@ pub(super) fn validate_parameter_scopes(
                     .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
             })
             && extrude_limit_faces_hold(scope, &scope_groups)
+            && scope.extrude_opposed_normal().is_none_or(|opposed| {
+                scope
+                    .extrude_prologue()
+                    .is_some_and(|prologue| opposed_normal_admitted(opposed, prologue))
+            })
+            && extrude_profile_places_hold(scope, &scope_groups)
             && unique_index;
         if !valid {
             push_constant_finding(

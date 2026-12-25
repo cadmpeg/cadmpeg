@@ -44,8 +44,15 @@ name that contains any other `.` defines no relation model name.
 
 Legacy ASCII sections can repeat `model_name` in separate scopes. In the legacy
 ASCII layout, a unique `CMNM` common name is the root model name. Without one,
-a nonempty value other than the `NULL` placeholder in source order is the root
-source identity. Other scoped values remain separate model references. Relation
+the `model_name` that the root `Solid` or `Sld_BasicData` object owns is the
+root model name. A `model_name` below the root `P_object` names a model that the
+file depends on, and does not name the file. Where neither model root owns a
+name, the first nonempty value outside `P_object` other than the `NULL`
+placeholder in source order is the root source identity. A manufacturing file,
+whose version line has the type `MFG_ASSEM` or `MFG_ASSEM/<subtype>`, can hold
+no model root. If all values below its `P_object` are one name, that name is the
+root source identity: it names the assembly that holds the manufacturing process.
+Other scoped values remain separate model references. Relation
 evaluation uses the stricter unique-root resolver and does not use this
 fallback when those references conflict.
 
@@ -78,6 +85,26 @@ its computed offset contains that exact header and its stored extent is inside
 the file. Valid directory entries are authoritative and ordered by their
 computed offsets. A monolithic legacy body has no named sections; its outer
 `END_OF_P_OBJECT` and `END_OF_UGC` markers are framing, not sections.
+
+A legacy ASCII file can store its body as Unix `compress` streams, with the
+framing that a binary section payload uses (below) and flags `90`: block mode
+and a maximum code width of 16 bits. The outer object, the banner, and the
+directory stay plain text. The body has one of two forms:
+
+- In a file with a directory, the stored extent of an entry is one stream. The
+  stream holds the complete section, with its `#<name>\n` header. The stored
+  length is the length of the stream. The directory does not store the expanded
+  length. `#END_OF_UGC\n` follows the last section as plain text.
+- In a file without a directory, one stream starts at the byte after the banner
+  line and extends to the end of the file. It holds the complete body with its
+  `#END_OF_UGC\n` line.
+
+The reader replaces each stream by its expansion and reads the result as a file
+that stores plain text. The source offsets that it records for such a file are
+offsets in the expanded image. A stream that is not valid, or that expands to
+bytes without the header of its directory entry, keeps its stored bytes, and
+the reader gives it up as a `compressed-section` part (§10). For a file without
+a directory, the part is the body.
 
 The outer object and each named ASCII attribute section define independent
 attribute-ID scopes. An ASCII attribute scope contains these line records:
@@ -192,8 +219,9 @@ orthonormal frame. Its unique scalar `half_angle` is finite, nonzero, and has
 absolute value in `(0, pi/2)`. A positive angle selects column two as the axis;
 a negative angle selects its negation. The carrier is circular with zero apex
 radius, unit radial ratio, and the absolute half-angle. For a negative angle,
-the source `v` parameter is negated when it is mapped into that positive-angle
-frame; the source `u` parameter is unchanged. A missing, repeated,
+the reference direction does not change, so the transverse direction reverses
+with the axis. The source `u` and `v` parameters are therefore both negated when
+they are mapped into that positive-angle frame. A missing, repeated,
 incomplete, non-finite, zero, out-of-range, or conflicting field leaves the
 bounded row and prototype native.
 
@@ -2818,18 +2846,18 @@ the minimum-norm point satisfying both plane equations.
 
 When both face references resolve to placed planes that define one plane, the
 plane pair does not place the edge. When both endpoint vertex orbits have
-solved points, the edge carrier is the line through the two points if a pcurve
-endpoint pair of one of the two faces is a straight pcurve: mapping it through
-that face's placed chart yields the two solved points in exactly one order. A
-face pair that maps onto neither order is not evidence. Coincident solved
-points or no such pair leave the edge unresolved.
+solved points, the edge carrier is the line through the two points if one of
+the two faces has a chart path that is straight and whose first and last points
+map through that face's placed chart onto the two solved points in exactly one
+order. The chart paths are the faces' pcurve endpoint pairs and two-chart
+pcurve rows. A path that maps onto neither order is not evidence. Coincident
+solved points or no such path leave the edge unresolved.
 
 When both face references resolve to placed cylinders that define one
 cylinder, the cylinder pair does not place the edge. When both endpoint vertex
 orbits have solved points on that cylinder and the displacement between them is
 parallel to its axis, the edge carrier is the generator line through the two
-points. The chart paths are the faces' pcurve endpoint pairs and two-chart
-pcurve rows. When the faces supply no chart path, the solved endpoints alone
+points. When the faces supply no chart path, the solved endpoints alone
 place the generator line. When they supply chart paths, at least one path must
 have one `u` value and map its first and last chart points through that face's
 placed chart onto the two solved points in exactly one order. Coincident solved
@@ -3222,7 +3250,9 @@ non-signed direction field withholds the typed row.
 The legacy `crv_pnt_dir` values `1` and `-1` encode the `01` and `f6`
 endpoint directions respectively. A complete `crv_pnt_arr` type-2 array has
 dimensions `[N, 4]` with `N >= 2` and exactly `4N` finite values in row-major
-order. Each sample row stores the two adjacent face-chart coordinates. The
+order. Each sample row stores the two adjacent face-chart coordinates. All
+rows together are the ordered, pointwise-corresponding samples of a complete
+two-chart path, as in the binary canonical two-chart body. The
 first row is endpoint A and the last row is endpoint B:
 
 | Slots | Meaning |
@@ -3230,10 +3260,15 @@ first row is endpoint A and the last row is endpoint B:
 | `0..1` | Endpoint in face `F0` parameter space |
 | `2..3` | Endpoint in face `F1` parameter space |
 
-Intermediate rows are bounded pcurve samples. Their endpoint pairs bind to the
-same `F0`/`F1` faces as the topology row. A complete legacy curve namespace
-uses the same half-edge successor, vertex-orbit, face-loop, and carrier
-admission rules as the binary `crv_array` namespace.
+Intermediate rows are samples between the endpoints. Where they exist, the chord
+between the endpoints is not the path. The path binds to the same `F0`/`F1`
+faces as the topology row. In the chart of a cone whose stored half angle is
+negative, `u` and `v` of each sample change sign in the same way as at an
+endpoint. The array stores complete double-precision values. A path whose
+endpoints do not agree in the two charts within `1e-7` of their coordinate scale
+gives no endpoint witness. A complete legacy curve namespace uses the same
+half-edge successor, vertex-orbit, face-loop, and carrier admission rules as the
+binary `crv_array` namespace.
 
 The angular literal tokens in an endpoint chart are `11` positive pi,
 `12` positive pi/2, `13` positive 2*pi, `14` positive 3*pi/2, `15` negative
@@ -7057,12 +7092,12 @@ not define named custom units or replace their reference bindings.
 
 Square brackets following a numeric literal or parameter expression contain a
 unit expression. Identifiers inside the brackets are unit symbols, not relation
-dependencies. Length symbols `mm`, `cm`, `m`, `in`, `inch`, `ft`, `foot`, and
-`micron` convert to millimeters. `sq_mm`, `sq_cm`, `sq_m`, `sq_in`, and `sq_ft`
+dependencies. Length symbols `nm`, `um`, `micron`, `mm`, `cm`, `m`, `km`, `in`,
+`inch`, `ft`, `foot`, `yd`, and `mi` convert to millimeters. `sq_mm`, `sq_cm`, `sq_m`, `sq_in`, and `sq_ft`
 are area units; `cu_mm`, `cu_cm`, `cu_m`, `cu_in`, and `cu_ft` are volume units.
 Mass symbols `kg`, `g`, `mg`, `lb`, `lbm`, `slug`, and `tonne` convert to
-kilograms. Time symbols `s`, `sec`, `second`, `Msec`, `min`, `minute`, `hr`,
-`hour`, and `day` convert to seconds. Force symbols `N`, `newton`, `kN`, `dyne`,
+kilograms. Time symbols `s`, `sec`, `second`, `Msec`, `min`, `minute`, `h`,
+`hr`, `hour`, and `day` convert to seconds. Force symbols `N`, `newton`, `kN`, `dyne`,
 `lbf`, and metric ton-force `ton` convert to kilogram-millimeters per square
 second. `erg` and `joule` are energy units; `kW` and `MW` are power units;
 `Pa`, `MPa`, `GPa`, `psi`, and `ksi` are pressure units. Angle symbols `deg`,
@@ -7487,7 +7522,9 @@ lower bound is the nominal minus the lower value and the upper bound is the
 nominal plus the upper value.
 `+- Symmetric` stores a deviation magnitude in `PTC_DIM_TOL_VALUE`.
 `Plus-Minus` stores deviation magnitudes in `PTC_DIM_LOWER_TOL_VALUE` and
-`PTC_DIM_UPPER_TOL_VALUE`; the lower deviation is negative. CADIR decision: a
+`PTC_DIM_UPPER_TOL_VALUE`; the lower deviation is negative. Without both of
+these attributes, the two bounds state the deviations, and both can lie on one
+side of the nominal. CADIR decision: a
 pair of equal values states no tolerance and stays native, and the deviation of
 a limit is the shortest decimal that gives the limit when it is added to the
 nominal. Length values use
@@ -7846,6 +7883,49 @@ tail bytes follow the prefix.
 
 Every frame slot is finite.
 
+### 9.2 Legacy component features
+
+A legacy ASCII assembly stores each component as a feature. The feature list is
+the set of `first_feat_ptr` and `next_feat_ptr` objects directly below the root
+`Sld_Features` object, or below the root `Solid` object where the file holds no
+`Sld_Features`. A feature with `feat_type_ptr.type = 1000` places a component
+and holds one `dat_ptr(comp_data)` object:
+
+| Field                                | Type | Value                                          |
+| ------------------------------------ | ---: | ---------------------------------------------- |
+| `id`                                 |    1 | Component identifier.                          |
+| `indep_attributes`                   |    1 | Bit 0 is set for an active component and clear for a suppressed component. |
+| `place_rec_ptr.local_sys`            |    2 | `[4][3]` placement matrix.                     |
+| `dat_ptr(comp_data).model_ptr.object_type` | 1 | `1` is an assembly, `2` a part.              |
+| `dat_ptr(comp_data).model_ptr.name`  |   10 | Model reference.                               |
+| `dat_ptr(comp_data).placed_flag`     |    1 | `1` for a placed component.                    |
+
+The model reference is `<name>` or `<instance><<generic>>`. The first form
+names the child model file. The second form names an instance of the family
+table of the model `generic`: the occurrence references the model file of
+`generic` and has `instance` as its configuration.
+
+The first three rows of `local_sys` are a rotation matrix in row-major order,
+and its columns are the child x, y, and z axes in assembly coordinates. The
+fourth row is the child origin in assembly coordinates. For the slots
+`s0 .. s11`:
+
+```text
+e1 = (s0, s3, s6)   e2 = (s1, s4, s7)   e3 = (s2, s5, s8)
+origin = (s9, s10, s11)
+```
+
+The placement then follows the rule of the `members` table. The occurrence key
+and the rejection of a frame that is not a proper rigid placement also follow
+that table.
+
+A component whose `placed_flag` is not `1` transfers as an occurrence without a
+placement, and the reader reports `assembly.member-table-unread`. The reader
+reports the same code for each component feature whose identifier, type, name,
+`placed_flag`, or frame does not read; its occurrence does not transfer. The
+legacy persistence records retain each such value. A generic that is itself an
+instance leaves the prototype unresolved.
+
 ## 10. Given-up records and strict floors
 
 The decoder gives up a part or a record (CADIR §3.3) in these cases. Each
@@ -7853,7 +7933,7 @@ give-up is one entry.
 
 | Part or record | Case | Cause |
 |---|---|---|
-| `compressed-section` part | The LZW code stream is not valid, or the output length differs from the TOC expanded-length field. | `record.unreadable` |
+| `compressed-section` part | The LZW code stream is not valid, the output length differs from the TOC expanded-length field, or the expansion of a legacy stream does not start with the header of its directory entry (§1). | `record.unreadable` |
 | `compressed-section` part | The declared expanded length is over 256 MiB or over the per-expansion allowance of the decode. | `record.undecoded` |
 | `neutral-section` part | The `attributes` array of `NeuPrtSld` declares more rows than its section holds bytes (§8.9). | `record.unreadable` |
 | `neutral-section` part | The `NeuPrtSld` section holds no `attributes` field or holds more than one, the field holds a value form other than the object array, or a row holds a value type or class that the decoder does not read (§8.9). | `record.undecoded` |
@@ -7881,5 +7961,7 @@ stated count that the input breaks and that the decoder reads past:
   count other than `count`, or the section ends inside a row that a row
   terminator announces (§9).
 
-`assembly.member-table-unread` reports an `ASSEMBLY` header with no `members`
-field in a `NeuAsmSld` section. It carries no strict floor.
+`assembly.member-table-unread` reports an `ASSEMBLY` header in a file that
+holds neither a `members` field in a `NeuAsmSld` section nor a legacy feature
+list, a legacy component feature that does not read, and a legacy component that
+is not placed (§9.2). It carries no strict floor.

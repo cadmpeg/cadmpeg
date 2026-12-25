@@ -5,6 +5,8 @@ use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::eval::{decode, finite_or_refusal};
 use cadmpeg_ir::geometry::SurfaceGeometry;
 
+use crate::curve::TwoChartPcurveSamples;
+
 /// The relative precision of a stored sample.
 pub(in crate::decode) const EPS_STORED_SAMPLE: f64 = 1.0e-5;
 
@@ -31,4 +33,29 @@ pub(in crate::decode) fn paired_points(
     };
     let second = chart_point(ctx, surfaces[1], sample[1])?;
     Ok(second.map(|second| [first, second]))
+}
+
+/// The model points of the stored samples of an edge, or `None` where a sample
+/// has no point. `reconciled` gives the one point for the points that the two
+/// charts give to the sample with this index.
+pub(in crate::decode) fn record_points(
+    ctx: &DecodeContext<'_>,
+    record: &TwoChartPcurveSamples,
+    surfaces: [&SurfaceGeometry; 2],
+    reconciled: impl Fn(usize, [[f64; 3]; 2]) -> Option<[f64; 3]>,
+) -> Result<Option<Vec<[f64; 3]>>, CodecError> {
+    let mut points = ctx.alloc_filled(
+        record.samples.len(),
+        [0.0; 3],
+        "Creo stored edge sample points",
+    )?;
+    for (index, (sample, target)) in record.samples.iter().zip(&mut points).enumerate() {
+        let Some(point) =
+            paired_points(ctx, surfaces, *sample)?.and_then(|pair| reconciled(index, pair))
+        else {
+            return Ok(None);
+        };
+        *target = point;
+    }
+    Ok(Some(points))
 }

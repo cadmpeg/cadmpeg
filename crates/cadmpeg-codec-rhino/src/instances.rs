@@ -35,8 +35,8 @@ const ANONYMOUS: u32 = 0x4000_8000;
 const MODEL_ATTRIBUTES: u32 = 0x4000_8002;
 // resource-cap: MAX_MEMBERS = 2
 const MAX_MEMBERS: usize = 1 << 20;
-/// `ON_CheckSum`: byte count, time, and eight CRC words.
-const LINKED_CHECKSUM_BYTES: usize = 48;
+/// The `ON::LengthUnitSystem` code of the meter.
+const METERS: u32 = 4;
 const UNSET_POSITIVE_VALUE: f64 = 1.234_321_012_343_21e308;
 
 /// Semantic kind of an instance definition.
@@ -65,8 +65,6 @@ pub(crate) struct UnitDetail {
 enum UnitScale {
     Custom(PositiveReal),
     OtherBits(u64),
-    /// The record stores no scale.
-    Absent,
 }
 
 impl UnitDetail {
@@ -87,35 +85,33 @@ impl UnitDetail {
         })
     }
 
-    /// Reads the unit fields of a packed definition that stores no unit-system
-    /// detail. A custom unit without a usable scale is metres.
-    fn from_packed_fields(unit: Option<u32>, meters_per_unit: Option<f64>) -> Self {
-        const NONE: u32 = 0;
-        const METERS: u32 = 4;
-        const CUSTOM: u32 = 11;
-        let scale = meters_per_unit.map_or(UnitScale::Absent, |value| {
-            UnitScale::OtherBits(value.to_bits())
-        });
-        let (unit, meters_per_unit) = match unit {
-            Some(CUSTOM) => meters_per_unit
-                .and_then(|value| Self::new(CUSTOM, value, String::new()).ok())
-                .map_or((METERS, scale), |detail| (CUSTOM, detail.meters_per_unit)),
-            Some(unit) => (unit, scale),
-            None => (NONE, scale),
+    /// The units of a definition that stores no unit detail. A custom unit
+    /// without a usable scale is the meter, and an unknown unit is none.
+    fn from_legacy(unit: u32, meters_per_unit: f64) -> Self {
+        let unit = if unit == 11 {
+            if let Ok(custom) = Self::new(unit, meters_per_unit, String::new()) {
+                return custom;
+            }
+            METERS
+        } else {
+            unit
         };
+        let (unit, scale) = i32::try_from(unit)
+            .ok()
+            .and_then(crate::settings::standard_scale)
+            .map_or((0, 1.0), |scale| (unit, scale / 1000.0));
         Self {
             unit,
-            meters_per_unit,
+            meters_per_unit: UnitScale::OtherBits(scale.to_bits()),
             custom_name: String::new(),
         }
     }
 
     #[cfg(test)]
-    fn meters_per_unit_bits(&self) -> Option<u64> {
+    fn meters_per_unit_bits(&self) -> u64 {
         match self.meters_per_unit {
-            UnitScale::Custom(value) => Some(value.get().to_bits()),
-            UnitScale::OtherBits(bits) => Some(bits),
-            UnitScale::Absent => None,
+            UnitScale::Custom(value) => value.get().to_bits(),
+            UnitScale::OtherBits(bits) => bits,
         }
     }
 }
@@ -134,7 +130,6 @@ impl Serialize for UnitDetail {
                     record.serialize_field("meters_per_unit_bits", &bits)?;
                 }
             }
-            UnitScale::Absent => record.skip_field("meters_per_unit")?,
         }
         record.serialize_field("custom_unit_name", &self.custom_name)?;
         record.end()
@@ -364,7 +359,7 @@ impl DefinitionDiagnostic {
     }
 }
 
-fn packed_definition_kind(value: u32) -> DefinitionKind {
+fn v5_definition_kind(value: u32) -> DefinitionKind {
     match value {
         0 | 1 => DefinitionKind::Static,
         2 => DefinitionKind::LinkedAndEmbedded,
@@ -743,7 +738,7 @@ fn reference_settings<'a>(
     Ok(chunk.range())
 }
 
-fn parse_packed(
+fn parse_v5(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     source_range: Range<usize>,
@@ -754,10 +749,11 @@ fn parse_packed(
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let packed = reader.u8()?;
     let version = (packed >> 4, packed & 0x0f);
+    let minor = version.1;
     if version.0 != 1 {
         return Err(FramingError::unsupported(
             reader.position(),
-            "unsupported packed definition version",
+            "unsupported V5 definition version",
         ));
     }
     let id = uuid(&mut reader)?;
@@ -773,7 +769,7 @@ fn parse_packed(
     let url = utf16_retained(ctx, &mut reader, "Rhino instance URL")?;
     let url_tag = utf16_retained(ctx, &mut reader, "Rhino instance URL tag")?;
     let _bounds = bbox(&mut reader)?;
-    let mut kind = packed_definition_kind(reader.u32()?);
+    let mut kind = v5_definition_kind(reader.u32()?);
     let mut legacy_linked_path = utf16_retained(ctx, &mut reader, "Rhino instance linked path")?;
     if matches!(
         kind,
@@ -788,13 +784,15 @@ fn parse_packed(
     ) {
         legacy_linked_path.clear();
     }
-    let minor = version.1;
     if minor >= 1 {
-        reader.skip(LINKED_CHECKSUM_BYTES)?;
+        reader.skip(48)?; // linked-file checksum
     }
-    let packed_unit = (minor >= 2).then(|| reader.u32()).transpose()?;
-    let packed_scale = (minor >= 3).then(|| reader.f64()).transpose()?;
-    let legacy_relative_path = minor >= 3 && reader.bool()?;
+    let legacy_unit = if minor >= 2 { reader.u32()? } else { 0 };
+    let (legacy_scale, legacy_relative_path) = if minor >= 3 {
+        (reader.f64()?, reader.bool()?)
+    } else {
+        (0.0, false)
+    };
     let legacy_relative_linked_path = if legacy_relative_path {
         std::mem::take(&mut legacy_linked_path)
     } else {
@@ -803,7 +801,7 @@ fn parse_packed(
     let units = if minor >= 4 {
         unit_detail(ctx, data, &mut reader, archive, warnings)?
     } else {
-        UnitDetail::from_packed_fields(packed_unit, packed_scale)
+        UnitDetail::from_legacy(legacy_unit, legacy_scale)
     };
     let linked_depth = if minor >= 5 { reader.i32()? } else { 0 };
     let mut linked_appearance = if minor >= 6 { reader.u32()? } else { 0 };
@@ -965,15 +963,15 @@ fn extract_member_ids(
     data: &[u8],
     range: Range<usize>,
     archive: ArchiveVersion,
-    packed_layout: bool,
+    v5_layout: bool,
 ) -> Result<Vec<Uuid>, FramingError> {
     let mut outer = BoundedReader::new(data, range.start, range.end)?;
-    if packed_layout {
+    if v5_layout {
         let packed = outer.u8()?;
         if packed >> 4 != 1 {
             return Err(FramingError::unsupported(
                 outer.position(),
-                "unsupported packed definition version",
+                "unsupported V5 definition version",
             ));
         }
         let _definition_id = uuid(&mut outer)?;
@@ -1137,11 +1135,17 @@ fn apply_idef_alternative_path(
     Ok(degraded)
 }
 
-/// Parses all instance-definition records without losing framing after a bad record.
 fn insert_opaque_index(indices: &mut BTreeSet<usize>, index: usize) {
     indices.insert(index);
 }
 
+/// Whether the class payload is the packed form. Archives through 50 store it;
+/// archive 60 stores it before the anonymous form.
+fn packed_definition(archive: ArchiveVersion, first: u8) -> bool {
+    archive.value() <= 50 || (archive == ArchiveVersion::V6 && first != 0x00)
+}
+
+/// Parses all instance-definition records without losing framing after a bad record.
 pub(crate) fn parse_definitions(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1167,11 +1171,10 @@ pub(crate) fn parse_definitions(
                 .get(class.class_data_range.start)
                 .copied()
                 .unwrap_or_default();
-            let packed_layout =
-                archive.value() <= 50 || (archive == ArchiveVersion::V6 && first != 0x00);
+            let v5_layout = packed_definition(archive, first);
             let class_data_range = class.class_data_range.clone();
-            let definition = if packed_layout {
-                parse_packed(
+            let definition = if v5_layout {
+                parse_v5(
                     ctx,
                     data,
                     record.range.clone(),
@@ -1202,7 +1205,7 @@ pub(crate) fn parse_definitions(
             });
             // A definition that does not parse still names its members.
             if definition.is_err() {
-                match extract_member_ids(data, class_data_range, archive, packed_layout) {
+                match extract_member_ids(data, class_data_range, archive, v5_layout) {
                     Ok(member_ids) => result.scan.member_object_ids.extend(member_ids),
                     Err(error @ FramingError::Resource(_)) => return Err(error),
                     Err(_) => {}

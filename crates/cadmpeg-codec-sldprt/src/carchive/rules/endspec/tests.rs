@@ -113,6 +113,44 @@ fn an_end_spec_with_a_direction_reads_its_header_after_the_line() {
     assert_eq!(spec.direction, Some(line));
 }
 
+/// The handle block of a direction's plane ends with an i32 `-1` in one form
+/// and with the twelve zero bytes in the other, as every handle block does.
+#[test]
+fn a_direction_plane_follows_its_handle_block_with_and_without_its_last_word() {
+    let normal = [0.0, 1.0, 0.0];
+    for last in [&[0xff; 4][..], &[]] {
+        let mut bytes = declaration("moDirectionSpec_c");
+        bytes.extend([1, 0, 0, 0, 0, 0]);
+        bytes.extend([0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+        // The null reference and fourteen zero bytes.
+        bytes.extend([0; 2 + 14]);
+        bytes.extend(M12345);
+        bytes.extend([0; 4]);
+        bytes.extend(17000_u32.to_le_bytes());
+        bytes.extend([0; 12]);
+        bytes.extend(last);
+        let frame = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7];
+        for value in frame.into_iter().chain(normal) {
+            bytes.extend(f64::to_le_bytes(value));
+        }
+        bytes.push(0);
+        for value in [0.0, 0.0, 0.0, 1.0] {
+            bytes.extend(f64::to_le_bytes(value));
+        }
+        bytes.extend([0; 14]);
+        let header = bytes.len();
+        bytes.extend(head(0));
+        let end = bytes.len();
+        bytes.extend([0; 8]);
+        let spec = read_with(&bytes, Some(17000), |reader| {
+            endspec(reader).expect("a directed end spec");
+            reader.end_specs.pop().expect("one end spec")
+        });
+        assert_eq!((spec.header, spec.end), (header, end));
+        assert_eq!(spec.direction, Some(normal));
+    }
+}
+
 /// A vector that is no unit vector is no line, and the end spec has no direction.
 #[test]
 fn a_direction_without_a_unit_line_states_no_direction() {

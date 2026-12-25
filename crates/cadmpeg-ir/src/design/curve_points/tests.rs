@@ -169,3 +169,19 @@ fn a_point_whose_minted_id_is_taken_is_not_placed() {
         0
     );
 }
+
+#[test]
+fn a_minted_id_has_the_separator_of_the_caller() {
+    let entities = sketch(&[]);
+    let ctx = service_decode_context();
+    for (mut points, minted) in [
+        (points(&entities), "line:end"),
+        (points(&entities).separated_by('.'), "line.end"),
+    ] {
+        points
+            .locate(&ctx, [(&entities[0].0, Some(CurvePoint::End))])
+            .unwrap();
+        let (entity, position) = points.at(&entities[0].0, CurvePoint::End).unwrap();
+        assert_eq!((entity, position), (&id(minted), at(4.0, 0.0)));
+    }
+}

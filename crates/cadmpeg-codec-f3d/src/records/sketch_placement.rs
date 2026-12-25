@@ -6,6 +6,7 @@ use super::identity::{DesignAffineTransform, DesignEntityId, IDENTITY_MATRIX};
 use super::references::DesignClassTag;
 use crate::ids::native_stream;
 use crate::layout::sketch_explicit_member_head as marked_head;
+use crate::layout::sketch_null_compact_member_head as null_compact;
 use crate::layout::sketch_null_explicit_member_head as null_head;
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
@@ -231,6 +232,9 @@ pub(crate) enum DesignSketchFrameForm {
     MemberTypedCompact {
         paired_byte_offset: u64,
     },
+    MemberNullCompact {
+        paired_byte_offset: u64,
+    },
     MemberNullExplicit {
         paired_byte_offset: u64,
         transform: SketchPlacementMatrix,
@@ -274,6 +278,9 @@ impl DesignSketchFrame {
             DesignSketchFrameForm::MemberTypedCompact { .. } => {
                 cadmpeg_core::decode::u64_from_index(typed_compact::LEN)
             }
+            DesignSketchFrameForm::MemberNullCompact { .. } => {
+                cadmpeg_core::decode::u64_from_index(null_compact::LEN)
+            }
             DesignSketchFrameForm::MemberNullExplicit { .. } => {
                 cadmpeg_core::decode::u64_from_index(null_head::LEN)
             }
@@ -293,7 +300,8 @@ impl DesignSketchFrame {
             DesignSketchFrameForm::ScopeCompact
             | DesignSketchFrameForm::ScopeGenesisCompact
             | DesignSketchFrameForm::MemberCompact { .. }
-            | DesignSketchFrameForm::MemberTypedCompact { .. } => &IDENTITY_MATRIX,
+            | DesignSketchFrameForm::MemberTypedCompact { .. }
+            | DesignSketchFrameForm::MemberNullCompact { .. } => &IDENTITY_MATRIX,
             DesignSketchFrameForm::ScopeLegacy305(matrix)
             | DesignSketchFrameForm::ScopeLegacy325(matrix)
             | DesignSketchFrameForm::ScopeExplicit(matrix)
@@ -311,7 +319,8 @@ impl DesignSketchFrame {
             DesignSketchFrameForm::ScopeCompact
             | DesignSketchFrameForm::ScopeGenesisCompact
             | DesignSketchFrameForm::MemberCompact { .. }
-            | DesignSketchFrameForm::MemberTypedCompact { .. } => return None,
+            | DesignSketchFrameForm::MemberTypedCompact { .. }
+            | DesignSketchFrameForm::MemberNullCompact { .. } => return None,
             DesignSketchFrameForm::ScopeLegacy305(_) | DesignSketchFrameForm::ScopeLegacy325(_) => {
                 48
             }
@@ -334,6 +343,7 @@ impl DesignSketchFrame {
         match self.form {
             DesignSketchFrameForm::MemberCompact { paired_byte_offset }
             | DesignSketchFrameForm::MemberTypedCompact { paired_byte_offset }
+            | DesignSketchFrameForm::MemberNullCompact { paired_byte_offset }
             | DesignSketchFrameForm::MemberNullExplicit {
                 paired_byte_offset, ..
             }
@@ -389,6 +399,7 @@ impl DesignSketchPlacement {
             self.frame.form,
             DesignSketchFrameForm::MemberCompact { .. }
                 | DesignSketchFrameForm::MemberTypedCompact { .. }
+                | DesignSketchFrameForm::MemberNullCompact { .. }
                 | DesignSketchFrameForm::MemberNullExplicit { .. }
                 | DesignSketchFrameForm::MemberExplicit { .. }
         )
@@ -535,6 +546,11 @@ impl TryFrom<DesignSketchPlacementWire> for DesignSketchPlacement {
                     paired_byte_offset: wire.paired_byte_offset,
                 }
             }
+            (true, length) if length == cadmpeg_core::decode::u64_from_index(null_compact::LEN) => {
+                Form::MemberNullCompact {
+                    paired_byte_offset: wire.paired_byte_offset,
+                }
+            }
             (true, length) if length == cadmpeg_core::decode::u64_from_index(null_head::LEN) => {
                 Form::MemberNullExplicit {
                     paired_byte_offset: wire.paired_byte_offset,
@@ -609,5 +625,3 @@ impl From<DesignSketchPlacement> for DesignSketchPlacementWire {
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

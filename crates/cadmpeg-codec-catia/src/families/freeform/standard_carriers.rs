@@ -33,16 +33,17 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use crate::checked::ExactUnitVector3;
 use crate::families::a5a8::records::{
-    a39_guide_and_limits, A5GuideCurve, FreeformSurface, GuideLimits,
+    a39_guide_and_limits, rolling_ball_site, A5GuideCurve, FreeformSurface, GuideLimits,
+    EPS_OWNED_ROLLING_BALL,
 };
 use crate::families::b2::records::{
-    b2_cone_geometry, b2_cones_from_records, b2_cylinders_from_records,
-    b2_plane_carriers_from_records, b2_plane_geometry, b2_sphere_geometry, b2_spheres_from_records,
-    b2_tori_from_records, b2_torus_geometry,
+    b2_cone_geometry, b2_cones_from_records, b2_cylinders_from_records, b2_sphere_geometry,
+    b2_spheres_from_records, b2_tori_from_records, b2_torus_geometry,
 };
 use crate::families::chart_curve::ChartCurve;
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::owner_closure::{counted_face_references, surface_carrier};
+use crate::families::consolidated::plane_record::plane_record;
 use crate::families::knot_lane::{limit_ordinals, HeaderWidth, KnotLane, SplineAxis};
 use crate::families::offset_record::{OffsetRecord, OffsetScalars};
 use crate::families::spline_record::{space_spline_from_record, ChartSpline};
@@ -50,7 +51,6 @@ use crate::families::standard::records::{
     standard_face_bounds, AnalyticSurfaceKind, StandardSurfaceRecord,
 };
 use crate::layout::b2_axis_mask_cylinder_header as axis_mask_cyl_hdr;
-use crate::layout::b2_unbounded_bitmask_plane_header as unbounded_plane_hdr;
 use crate::wire::bytes::{allocation_reference, compact_int, f64_le, AllocationReference};
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent};
 
@@ -90,17 +90,11 @@ const MAX_JET_KNOTS: usize = 4096;
 pub(in crate::families) fn recover_missing_plane_normals(
     data: &[u8],
     sources: &[Vec<SourceExtent>],
-    records: &[ConsolidatedRecord],
     journal: &AllocationJournal<'_>,
     face_carriers: &Unique5fCarriers<'_>,
     (brep, surface_records): (&[u8], &[StandardSurfaceRecord]),
     (normals, inferred_normals): (&mut HashMap<u32, FiniteVector<3>>, &mut HashSet<u32>),
 ) -> HashMap<u32, PlaneSurface> {
-    let b2_planes: HashMap<_, _> = b2_plane_carriers_from_records(data, records)
-        .into_iter()
-        .map(|carrier| (carrier.pos, carrier))
-        .collect();
-
     let mut all_bounds_min = [f64::INFINITY; 3];
     let mut all_bounds_max = [f64::NEG_INFINITY; 3];
     let mut parsed_bounds = Vec::with_capacity(surface_records.len());
@@ -132,7 +126,7 @@ pub(in crate::families) fn recover_missing_plane_normals(
         }
         let bounds = parsed_bounds[index];
         if let Some(Some((_, carrier))) = face_carriers.carriers.get(&u64::from(prefix.target)) {
-            if let Some(plane) = resolve_b2_plane(data, sources, journal, carrier, &b2_planes, 0) {
+            if let Some(plane) = resolve_b2_plane(data, sources, journal, carrier, 0) {
                 let axis = *plane.frame().axis().as_raw();
                 let bounds_ok = bounds.is_none_or(|b| {
                     let center = Point3::new(
@@ -545,7 +539,6 @@ impl FileCarrierTables {
 }
 
 pub(super) struct CarrierTables {
-    b2_planes: HashMap<usize, crate::families::b2::records::B2PlaneCarrier>,
     b2_cylinders: HashMap<usize, crate::families::b2::records::B2Cylinder>,
     b2_cones: HashMap<usize, crate::families::b2::records::B2Cone>,
     b2_spheres: HashMap<usize, crate::families::b2::records::B2Sphere>,
@@ -555,10 +548,6 @@ pub(super) struct CarrierTables {
 
 impl CarrierTables {
     pub(super) fn build(data: &[u8], records: &[ConsolidatedRecord]) -> Self {
-        let b2_planes = b2_plane_carriers_from_records(data, records)
-            .into_iter()
-            .map(|carrier| (carrier.pos, carrier))
-            .collect();
         let b2_cylinders = b2_cylinders_from_records(data, records)
             .map(|cylinder| (cylinder.pos, cylinder))
             .collect();
@@ -576,7 +565,6 @@ impl CarrierTables {
         }
         let compact_jets = collect_compact_jets(data, records);
         Self {
-            b2_planes,
             b2_cylinders,
             b2_cones,
             b2_spheres,
@@ -600,7 +588,6 @@ impl CarrierTables {
             journal,
             a5_by_pos,
             a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-            b2_planes: &self.b2_planes,
             b2_cylinders: &self.b2_cylinders,
             b2_cones: &self.b2_cones,
             b2_spheres: &self.b2_spheres,
@@ -778,7 +765,6 @@ pub(super) struct CarrierResolver<'a> {
     journal: &'a AllocationJournal<'a>,
     a5_by_pos: &'a HashMap<usize, &'a NurbsSurface>,
     a5_multi_extent_cache: std::cell::RefCell<HashMap<usize, Option<NurbsSurface>>>,
-    b2_planes: &'a HashMap<usize, crate::families::b2::records::B2PlaneCarrier>,
     b2_cylinders: &'a HashMap<usize, crate::families::b2::records::B2Cylinder>,
     b2_cones: &'a HashMap<usize, crate::families::b2::records::B2Cone>,
     b2_spheres: &'a HashMap<usize, crate::families::b2::records::B2Sphere>,
@@ -982,17 +968,15 @@ impl<'a> CarrierResolver<'a> {
                     ConsolidatedCarrierChart::Identity,
                 )
             })),
-            (ConsolidatedFamily::B, 0x27) => {
-                Ok(
-                    decode_b2_plane_in_sources(self.data, self.sources, carrier, self.b2_planes)
-                        .map(|plane| {
-                            (
-                                SolvedSurfaceGeometry::Plane(plane),
-                                ConsolidatedCarrierChart::Identity,
-                            )
-                        }),
-                )
-            }
+            (ConsolidatedFamily::B, 0x27 | 0x39) => Ok(carrier
+                .payload_bytes(self.data, self.sources)
+                .and_then(|payload| plane_record(&payload))
+                .map(|(plane, _)| {
+                    (
+                        SolvedSurfaceGeometry::Plane(plane),
+                        ConsolidatedCarrierChart::Identity,
+                    )
+                })),
             (ConsolidatedFamily::B, 0x28) => {
                 let cyl = self
                     .b2_cylinders
@@ -1027,12 +1011,9 @@ impl<'a> CarrierResolver<'a> {
                 .b2_spheres
                 .get(&carrier.byte_offset())
                 .and_then(|sphere| match b2_sphere_geometry(sphere) {
-                    SurfaceGeometry::Solved(solved) => Some((
-                        solved,
-                        ConsolidatedCarrierChart::Sphere {
-                            construction_radius: sphere.construction_radius.get(),
-                        },
-                    )),
+                    SurfaceGeometry::Solved(solved) => {
+                        Some((solved, ConsolidatedCarrierChart::Sphere { sphere }))
+                    }
                     SurfaceGeometry::Procedural { .. } => None,
                 })),
             (ConsolidatedFamily::B, 0x2b) => Ok(self.b2_tori.get(&carrier.byte_offset()).and_then(
@@ -1077,18 +1058,6 @@ impl<'a> CarrierResolver<'a> {
                     .decode_offset(carrier, &offset, chart, refusal, depth + 1)?
                     .map(|(surface, chart)| (surface.solved, chart)))
             }
-            (ConsolidatedFamily::B, 0x39) => Ok(carrier
-                .payload_bytes(self.data, self.sources)
-                .and_then(|payload| {
-                    decode_bitmask_plane(&payload)
-                        .or_else(|| decode_uncompressed_axis_mask_plane(&payload))
-                })
-                .map(|plane| {
-                    (
-                        SolvedSurfaceGeometry::Plane(plane),
-                        ConsolidatedCarrierChart::Identity,
-                    )
-                })),
             (ConsolidatedFamily::B, 0x40) => {
                 Ok(self
                     .decode_ruled(carrier, chart)
@@ -2248,16 +2217,15 @@ fn resolve_b2_plane<'a>(
     sources: &[Vec<SourceExtent>],
     journal: &AllocationJournal<'a>,
     carrier: &'a ConsolidatedRecord,
-    b2_planes: &HashMap<usize, crate::families::b2::records::B2PlaneCarrier>,
     depth: usize,
 ) -> Option<PlaneSurface> {
     let index = journal.index(carrier.source_index(), carrier.source_range().start)?;
     let (index, carrier, depth) =
         unwrap_surface_alias_record(data, sources, journal, index, carrier, depth)?;
-    let plane = |record| resolve_b2_plane(data, sources, journal, record, b2_planes, depth + 1);
+    let plane = |record| resolve_b2_plane(data, sources, journal, record, depth + 1);
     match (carrier.family(), carrier.class()) {
-        (ConsolidatedFamily::B, 0x27) => {
-            decode_b2_plane_in_sources(data, sources, carrier, b2_planes)
+        (ConsolidatedFamily::B, 0x27 | 0x39) => {
+            plane_record(&carrier.payload_bytes(data, sources)?).map(|(plane, _)| plane)
         }
         (ConsolidatedFamily::B, 0x30 | 0x31) => {
             let offset = ResolvedOffset::read(data, sources, journal, index, carrier)?;
@@ -2272,40 +2240,8 @@ fn resolve_b2_plane<'a>(
                 ))
             })
         }
-        (ConsolidatedFamily::B, 0x39) => {
-            decode_masked_plane(&carrier.payload_bytes(data, sources)?)
-        }
         _ => None,
     }
-}
-
-pub(super) fn decode_b2_plane_in_sources(
-    data: &[u8],
-    sources: &[Vec<SourceExtent>],
-    record: &ConsolidatedRecord,
-    b2_planes: &HashMap<usize, crate::families::b2::records::B2PlaneCarrier>,
-) -> Option<PlaneSurface> {
-    if record.family() != ConsolidatedFamily::B || record.class() != 0x27 {
-        return None;
-    }
-    if let Some(carrier) = b2_planes.get(&record.byte_offset()) {
-        if let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane))) =
-            b2_plane_geometry(carrier)
-        {
-            return Some(plane);
-        }
-    }
-    if let Some(plane) =
-        crate::families::consolidated::packed_plane::packed_plane(View::over_retained(data), record)
-    {
-        return Some(plane);
-    }
-    decode_masked_plane(&record.payload_bytes(data, sources)?)
-}
-
-/// The plane of a class-`0x27` payload that elides zero components by mask.
-pub(in crate::families) fn decode_masked_plane(payload: &[u8]) -> Option<PlaneSurface> {
-    decode_bitmask_plane(payload).or_else(|| decode_uncompressed_axis_mask_plane(payload))
 }
 
 /// A consolidated `a5 03 32` rolling-ball fillet (compact or `u32le` header).
@@ -2479,67 +2415,13 @@ fn u32_rolling_ball_sites(
         .map(|i| {
             Some(crate::families::a5a8::records::A5FreeformJet {
                 knot: knots[i],
-                site: crate::families::a5a8::records::rolling_ball_site(positions[i], true)?,
+                site: rolling_ball_site(positions[i], [EPS_OWNED_ROLLING_BALL; 2])?,
                 first_derivatives: first_derivs[i],
                 second_derivatives: second_derivs[i],
             })
         })
         .collect::<Option<Vec<_>>>()?;
     Some((sites, arc_length))
-}
-
-/// Decode an uncompressed `b2 03 27` plane carrier storing a 24-byte `f64le`
-/// origin, a 1-byte axis bitmask (`0xc0 | zero_mask` unbounded, or `0x40 |
-/// zero_mask` followed by 4 trailing `f64le` UV bounds), and only the non-zero
-/// `f64le` axis components (`ux, uy, uz, vx, vy, vz` in bits `0..6`).
-fn decode_uncompressed_axis_mask_plane(bytes: &[u8]) -> Option<PlaneSurface> {
-    if bytes.len() < 25 {
-        return None;
-    }
-    let mask = bytes[24];
-    let has_bounds = match mask & 0xc0 {
-        0xc0 => false,
-        0x40 => true,
-        _ => return None,
-    };
-    let zero_mask = mask & 0x3f;
-    let stored_components = 6usize.checked_sub(usize::try_from(zero_mask.count_ones()).ok()?)?;
-    let bounds_bytes = if has_bounds { 32usize } else { 0usize };
-    let expected_len = 25usize
-        .checked_add(stored_components.checked_mul(8)?)?
-        .checked_add(bounds_bytes)?;
-    if bytes.len() != expected_len {
-        return None;
-    }
-    let mut view = View::over_retained(bytes);
-    let origin = FinitePoint3::new(Point3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?))?;
-    let _mask = view.u8()?;
-    let mut components = [0.0_f64; 6];
-    for (bit, slot) in components.iter_mut().enumerate() {
-        if (zero_mask & (1u8 << bit)) == 0 {
-            let value = view.f64_le()?;
-            if !value.is_finite() {
-                return None;
-            }
-            *slot = value;
-        }
-    }
-    if has_bounds {
-        for _ in 0..4 {
-            if !view.f64_le()?.is_finite() {
-                return None;
-            }
-        }
-    }
-    if !view.is_empty() {
-        return None;
-    }
-    let u = UnitVector3::new(Vector3::new(components[0], components[1], components[2]))?;
-    let v = UnitVector3::new(Vector3::new(components[3], components[4], components[5]))?;
-    Some(PlaneSurface::new(
-        origin,
-        OrthonormalFrame3::completing(u, v)?,
-    ))
 }
 
 /// Decode a consolidated `b2 03 28` cylinder carrier storing a 24-byte `f64le`
@@ -2611,17 +2493,7 @@ fn decode_axis_mask_cylinder(
     ))
 }
 
-/// Decode an uncompressed `u32le`-header class-`0x34` NURBS surface (`A_34`).
-///
-/// Each axis carries `(degree: u32le, distinct_count: u32le)`, a knot marker
-/// (`0x04`, or `0x00` + `u32le` flag), strictly increasing `f64le` knots, and
-/// a multiplicity mode (`0x01` standard, or `0x00` explicit `u32le` vector).
-/// Follows with `[mode: u16le]` (`0` polynomial, `1` rational with inline
-/// `f64le` weights), `u_count * v_count` poles, and a `>= 152`-byte tail
-/// carrying the knot ordinals `[u_lo, u_hi, v_lo, v_hi]` (`u16le`) of the chart
-/// limits, the 8-scalar chart block with identity affine map
-/// `[1.0, 0.0, 1.0, 0.0]`, and one terminal per axis: `fe ff` for an open axis,
-/// `00 00` for a closed axis.
+/// The surface of a class-`0x34` record with an uncompressed `u32le` header.
 pub(super) fn decode_u32_nurbs_surface(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -2635,7 +2507,28 @@ pub(super) fn decode_u32_nurbs_surface(
     let Some(payload) = record.payload_bytes(data, sources) else {
         return Ok(None);
     };
-    let mut view = View::over_retained(&payload);
+    u32_nurbs_surface(ctx, &payload, record.byte_offset(), refusal)
+}
+
+/// Decode the payload of an uncompressed `u32le`-header class-`0x34` NURBS
+/// surface (`A_34`).
+///
+/// Each axis carries `(degree: u32le, distinct_count: u32le)`, a knot marker
+/// (`0x04`, or `0x00` + `u32le` flag), strictly increasing `f64le` knots, and
+/// a multiplicity mode (`0x01` standard, or `0x00` explicit `u32le` vector).
+/// Follows with `[mode: u16le]` (`0` polynomial, `1` rational with inline
+/// `f64le` weights), `u_count * v_count` poles, and a `>= 152`-byte tail
+/// carrying the knot ordinals `[u_lo, u_hi, v_lo, v_hi]` (`u16le`) of the chart
+/// limits, the 8-scalar chart block with identity affine map
+/// `[1.0, 0.0, 1.0, 0.0]`, and one terminal per axis: `fe ff` for an open axis,
+/// `00 00` for a closed axis.
+pub(super) fn u32_nurbs_surface(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+    source_offset: usize,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<Option<NurbsSurface>, CodecError> {
+    let mut view = View::over_retained(payload);
     let (Some(u_axis), Some(v_axis)) = (
         SplineAxis::read(&mut view, HeaderWidth::U32),
         SplineAxis::read(&mut view, HeaderWidth::U32),
@@ -2643,7 +2536,7 @@ pub(super) fn decode_u32_nurbs_surface(
         return Ok(None);
     };
     let (u_count, v_count) = (u_axis.pole_count, v_axis.pole_count);
-    let degree4_inferred = u_axis.degree4_inferred || v_axis.degree4_inferred;
+    let inferred_degrees = [u_axis.inferred_degree, v_axis.inferred_degree];
     let (Some(m0), Some(m1)) = (view.u8(), view.u8()) else {
         return Ok(None);
     };
@@ -2770,106 +2663,15 @@ pub(super) fn decode_u32_nurbs_surface(
             false,
         ),
         refusal,
-        format_args!(
-            "u32le A_34 NURBS surface record at byte {}",
-            record.byte_offset()
-        ),
+        format_args!("u32le A_34 NURBS surface record at byte {source_offset}"),
     );
-    if surface.is_some() && degree4_inferred {
-        refusal.push_nurbs_degree4_interior_inferred(record.byte_offset());
+    if surface.is_some() {
+        refusal.push_nurbs_interiors_inferred(source_offset, inferred_degrees);
     }
     if surface.is_some() && !(full_limits && identity_affine) {
-        refusal.push_surface_parameters_not_transferred(record.byte_offset(), parameters);
+        refusal.push_surface_parameters_not_transferred(source_offset, parameters);
     }
     Ok(surface)
-}
-
-/// General bitmask decoder for `b2 03 27` plane payloads.
-///
-/// Bounded planes use `(layout & 0x8f) == 0x84` with `mask`:
-/// - `mask & 0x07`: omitted zero coordinates of origin `(x, y, z)`
-/// - `mask & 0x78`: U-axis zero-component mask (`0x10/0x20/0x40`) + unit flag (`0x08`)
-/// - `(layout & 0x70) | ((mask & 0x80) >> 4)`: V-axis zero-component mask + unit flag
-///
-/// Unbounded planes use `layout == 0x08`, `mask`, and `frame` where
-/// `(frame - 0x18) << 4` supplies the V-axis zero-component mask.
-fn decode_bitmask_plane(bytes: &[u8]) -> Option<PlaneSurface> {
-    decode_bitmask_plane_with_bounds(bytes).map(|(plane, _)| plane)
-}
-
-pub(in crate::families::freeform) fn decode_bitmask_plane_with_bounds(
-    bytes: &[u8],
-) -> Option<(PlaneSurface, Option<[[f64; 2]; 2]>)> {
-    let mut view = View::over_retained(bytes);
-    let layout = view.u8()?;
-    let mask = view.u8()?;
-    let (origin_zero_mask, u_mask, v_mask, has_bounds) =
-        if layout == unbounded_plane_hdr::LAYOUT_VALUE {
-            let frame = view.u8()?;
-            let v_omitted_nibble = frame.checked_sub(0x18)?;
-            if v_omitted_nibble > 7 {
-                return None;
-            }
-            let v_mask = (v_omitted_nibble << 4) | ((mask & 0x80) >> 4);
-            (mask & 0x07, mask & 0x78, v_mask, false)
-        } else if (layout & 0x8f) == 0x84 {
-            let v_mask = (layout & 0x70) | ((mask & 0x80) >> 4);
-            (mask & 0x07, mask & 0x78, v_mask, true)
-        } else {
-            return None;
-        };
-
-    let mut read_origin_component = |bit: u8| -> Option<f64> {
-        if origin_zero_mask & bit != 0 {
-            Some(0.0)
-        } else {
-            view.f64_le()
-        }
-    };
-    let origin = FinitePoint3::new(Point3::new(
-        read_origin_component(0x01)?,
-        read_origin_component(0x02)?,
-        read_origin_component(0x04)?,
-    ))?;
-
-    let mut read_axis = |axis_mask: u8| -> Option<UnitVector3> {
-        let omitted = axis_mask & 0x70;
-        let unit_component = axis_mask & 0x08 != 0;
-        if unit_component && omitted.count_ones() != 2 {
-            return None;
-        }
-        let mut comp = |bit: u8| -> Option<f64> {
-            if omitted & bit != 0 {
-                Some(0.0)
-            } else if unit_component {
-                Some(1.0)
-            } else {
-                view.f64_le()
-            }
-        };
-        UnitVector3::new(Vector3::new(comp(0x10)?, comp(0x20)?, comp(0x40)?))
-    };
-
-    let u = read_axis(u_mask)?;
-    let v = read_axis(v_mask)?;
-    let bounds = if has_bounds {
-        let u0 = view.f64_le()?;
-        let u1 = view.f64_le()?;
-        let v0 = view.f64_le()?;
-        let v1 = view.f64_le()?;
-        let u_iv = IncreasingParameterInterval::new([u0, u1])?.endpoints();
-        let v_iv = IncreasingParameterInterval::new([v0, v1])?.endpoints();
-        Some([u_iv, v_iv])
-    } else {
-        None
-    };
-    if !view.is_empty() {
-        return None;
-    }
-    Some((
-        PlaneSurface::new(origin, OrthonormalFrame3::completing(u, v)?),
-        bounds,
-    ))
 }
 
 /// The surface that each class-`5f` face node of one journal names, by the

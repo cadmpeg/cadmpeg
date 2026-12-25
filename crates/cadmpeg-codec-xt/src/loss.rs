@@ -12,7 +12,7 @@ use cadmpeg_ir::report::{
     Severity,
 };
 use cadmpeg_parasolid::xt::driver::XtStats;
-use cadmpeg_parasolid::xt::issue::{completion_bound_facts, XtLoss, XtProjectIssue};
+use cadmpeg_parasolid::xt::issue::{self, XtCompletionLoss, XtLoss, XtProjectIssue};
 use cadmpeg_parasolid::xt::transfer::assembly::{
     AssemblyIssue, AssumedCause, RootReading, UnplacedCause, TRANSFERRED_FAMILIES,
 };
@@ -121,8 +121,8 @@ pub(crate) enum XtLossCode {
     /// The writer states a blend radius with the sign of its first support's
     /// offset side.
     WriterBlendRadiusSignRestated,
-    /// The writer omits a body with no B-Rep region, or a body whose every
-    /// face it omits.
+    /// The writer omits a body with no B-Rep region, a body whose every face
+    /// it omits, or a body that only components out of the product show.
     WriterBodyOmitted,
     /// The writer states an edge on a degenerate curve with no curve.
     WriterDegenerateCurveOmitted,
@@ -563,17 +563,21 @@ pub(crate) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     code.note(issue.to_string())
 }
 
-/// The losses for the bounded geometry phases that stopped at their limits
-/// and for the intersection lanes geometric completion left incomplete.
+/// The losses of what geometric completion leaves undone.
 pub(crate) fn completion_losses(ir: &CadIr, stats: &XtStats) -> Vec<LossNote> {
-    let facts = completion_bound_facts(ir, stats);
-    let bounded = facts
-        .bounded_message()
-        .map(|message| XtLossCode::GeometryCompletionBudgetExhausted.note(message));
-    let unresolved = facts
-        .unresolved_message()
-        .map(|message| XtLossCode::GeometryPcurveCompletionUnresolved.note(message));
-    bounded.into_iter().chain(unresolved).collect()
+    issue::completion_losses(ir, stats)
+        .map(|loss| match loss {
+            XtCompletionLoss::PhasesBounded(message) => {
+                XtLossCode::GeometryCompletionBudgetExhausted.note(message)
+            }
+            XtCompletionLoss::LanesUnresolved(message) => {
+                XtLossCode::GeometryPcurveCompletionUnresolved.note(message)
+            }
+            XtCompletionLoss::IntersectionsRejected(message) => {
+                XtLossCode::GeometryCarrierNotTransferred.note(message)
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

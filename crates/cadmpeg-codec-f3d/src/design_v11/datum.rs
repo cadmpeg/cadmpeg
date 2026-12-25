@@ -303,6 +303,24 @@ fn offset_value(source: &Source<'_>, distance: &ScalarDimension) -> Option<f64> 
         .and_then(evaluated)
 }
 
+/// The entity `identity` of the origin of the plane's component, or else of the
+/// root component with the context of its pick.
+fn parent_origin_entity(
+    source: &Source<'_>,
+    identity: u64,
+) -> Option<(
+    crate::design::decode::meta::OriginEntity,
+    Option<cadmpeg_ir::design::selection::PickContext>,
+)> {
+    let (read, scope) = (source.read, source.scope);
+    if let Some(entity) = read.origin_entity(scope, identity) {
+        return Some((entity, None));
+    }
+    let entity = read.root_origin_entity(scope, identity)?;
+    let elsewhere = read.origin_elsewhere(scope, identity, source.component);
+    Some((entity, elsewhere.map(|(_, context)| context)))
+}
+
 /// The origin plane, earlier work plane, or planar sketch frame that the
 /// placement path of an offset work plane names. The one bound input selection
 /// of the plane is that path (see [`offset_table_path`]): a persistent entity
@@ -313,10 +331,7 @@ fn offset_value(source: &Source<'_>, distance: &ScalarDimension) -> Option<f64> 
 /// `distance` along that normal from the parent's origin within the linear
 /// tolerance (for a sketch-profile parent, within linear tolerance along the
 /// normal). `None` otherwise.
-fn offset_known_parent(
-    source: &Source<'_>,
-    distance: f64,
-) -> Option<cadmpeg_ir::design::selection::Picked> {
+fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
     use crate::design::decode::meta::OriginEntity;
     use crate::records::feature::scope::DesignWorkPlaneInput;
     use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
@@ -352,14 +367,8 @@ fn offset_known_parent(
                 return None;
             }
             let (parent_origin, parent_normal, pick) =
-                if let Some(entity @ OriginEntity::Plane(plane)) = source
-                    .read
-                    .origin_entity(source.scope, selection.primary_identity)
-                    .or_else(|| {
-                        source
-                            .read
-                            .root_origin_entity(source.scope, selection.primary_identity)
-                    })
+                if let Some((entity @ OriginEntity::Plane(plane), context)) =
+                    parent_origin_entity(source, selection.primary_identity)
                 {
                     // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
                     let mut normal = [0.0; 3];
@@ -367,7 +376,10 @@ fn offset_known_parent(
                     (
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(normal[0], normal[1], normal[2]),
-                        read::origin_pick(record, entity),
+                        Picked {
+                            context,
+                            ..read::origin_pick(record, entity)
+                        },
                     )
                 } else {
                     let parent_scope = source
@@ -384,7 +396,10 @@ fn offset_known_parent(
                         return None;
                     }
                     let parent_frame = work_plane(parent_scope, &tolerances)?;
-                    let pick = source.read.datum(parent_scope)?;
+                    let mut pick = source.read.datum(parent_scope)?;
+                    if parent_scope.product_owner != source.scope.product_owner {
+                        pick.context = source.read.datum_context(parent_scope, source.component);
+                    }
                     (
                         parent_frame.origin.get(),
                         Vector3::from(parent_frame.normal),

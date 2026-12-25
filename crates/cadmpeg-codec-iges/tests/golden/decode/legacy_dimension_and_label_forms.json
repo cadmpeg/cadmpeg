@@ -675,7 +675,7 @@
             "property_links": [],
             "references": [
               {
-                "expected": "type-212-form-0",
+                "expected": "type-212-general-note",
                 "kind": "parameter",
                 "parameter_index": 1,
                 "raw_pointer": 1,
@@ -749,7 +749,7 @@
             "property_links": [],
             "references": [
               {
-                "expected": "type-212-form-0",
+                "expected": "type-212-general-note",
                 "kind": "parameter",
                 "parameter_index": 1,
                 "raw_pointer": 1,
@@ -835,7 +835,7 @@
             "property_links": [],
             "references": [
               {
-                "expected": "type-212-form-0",
+                "expected": "type-212-general-note",
                 "kind": "parameter",
                 "parameter_index": 1,
                 "raw_pointer": 1,
@@ -906,7 +906,7 @@
                 "target": "iges:entity:directory#5"
               },
               {
-                "expected": "type-212-form-0",
+                "expected": "type-212-general-note",
                 "kind": "parameter",
                 "parameter_index": 5,
                 "raw_pointer": 1,
@@ -960,7 +960,7 @@
                 "target": "iges:entity:directory#3"
               },
               {
-                "expected": "type-212-form-0",
+                "expected": "type-212-general-note",
                 "kind": "parameter",
                 "parameter_index": 1,
                 "raw_pointer": 1,

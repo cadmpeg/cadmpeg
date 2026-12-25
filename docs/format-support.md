@@ -77,6 +77,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | IronCAD `.ics`                                     | L3    |
 | Onshape bundle                                     | L4    |
 | Parasolid transmit files                           | L0    |
+| Shapr3D `.shapr`                                   | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -838,7 +839,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.face-omitted` | Face with opaque surface or opaque cacheless construction omitted with exclusive topology. |
 | `xt:writer.edge-curve-omitted` | Edge with opaque curve or opaque cacheless construction written without a curve. |
 | `xt:writer.body-kind-restated` | Solid downgraded to sheet after losing a face, or mesh body kind changed between solid and sheet. |
-| `xt:writer.body-omitted` | Body with no remaining faces or no regions/meshes omitted. |
+| `xt:writer.body-omitted` | Body with no remaining faces, no regions/meshes, or shown only by components out of the product omitted. |
 | `xt:writer.open-mesh-assumed` | Open or non-manifold mesh written as a loopless `MESH` face. |
 | `xt:writer.mesh-detail-omitted` | Unsupported mesh details (corner normals, strips, chordal deflection, source object, feature edges, triangle groups, textures, channels, colors) omitted. |
 | `xt:writer.tessellation-omitted` | Tessellation with no `MESH` representation (such as a B-rep tessellation) omitted. |
@@ -847,6 +848,30 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.product-definition-omitted` | Product definitions omitted in an empty bodyless/occurrenceless model. |
 
 See [`formats/parasolid.md`](formats/parasolid.md#31-transmit-files) (§3.1 and §3.2) and [`formats/parasolid-open-items.md`](formats/parasolid-open-items.md).
+
+## Shapr3D `.shapr`
+
+**Container and kernel:** ZIP archive holding a `workspace` SQLite 3 database (with Parasolid neutral-binary transmit payloads in `BodyRevisionBlocks`, `BodyRevisionPartitions`, or `Shapes`) and an optional `.metadata` JSON sidecar.
+
+<!-- generated: dialects shapr3d -->
+
+**Ladder: L0.**
+
+| Dialect             | Read     | Write |
+| ------------------- | -------- | ----- |
+| `shapr3d:workspace` | detected | none  |
+| `shapr3d:unknown`   | refused  | none  |
+
+<!-- /generated: dialects shapr3d -->
+
+Content detection, ZIP container inspection, SQLite 3 header validation, `sqlite_master` catalog and `Settings` extraction, and `.metadata` parsing establish L0. Parasolid body partition decoding, parametric history, and sketch decoding remain open.
+
+### Read profile
+
+- **Container and workspace metadata (Partial):** Detects `.shapr` archives via the `workspace` SQLite 3 signature, lists container members, parses the SQLite 3 header, `sqlite_master` catalog, `Settings` table (both two- and three-column layouts), and optional `.metadata` sidecar into `SourceMeta` attributes, and charges explicit pending losses (`shapr3d/body.decode-pending`, `shapr3d/history.decode-pending`, `shapr3d/sketch.decode-pending`).
+- **Write:** None.
+
+See [`formats/shapr3d.md`](formats/shapr3d.md) and [`formats/shapr3d-open-items.md`](formats/shapr3d-open-items.md).
 
 ## Maintaining these profiles
 

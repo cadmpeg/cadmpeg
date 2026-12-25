@@ -17,8 +17,6 @@ pub(crate) struct DesignRibCurve {
     pub(crate) flag: Located<bool>,
 }
 
-rewrite_native_record!(DesignRibCurve, []; { curve, flag });
-
 /// The prefix of a `Rib` or `Web` scope: its profile, its wall controls, the
 /// owner records of its values, and the body it joins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,17 +53,3 @@ pub(crate) struct DesignRibOperation {
     /// The group of the body that the wall joins.
     pub(crate) body_group: Located<u32>,
 }
-
-rewrite_native_record!(DesignRibOperation, []; {
-    curves,
-    profile_groups,
-    flipped,
-    symmetric,
-    wall_controls,
-    extended,
-    depth_owner,
-    draft_owner,
-    fillet_owner,
-    thickness_owner,
-    body_group
-});

@@ -3,8 +3,10 @@
 
 pub(super) mod absent_limit;
 mod at_target;
-mod chain;
+pub(super) mod chain;
+mod opposed_normal;
 mod other_component;
+mod profile_place;
 mod target_side;
 
 use cadmpeg_ir::design::construction::{
@@ -40,8 +42,9 @@ use crate::design::extrude_travel::{
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
-    DesignExtrudeStart, DesignExtrudeWallLocation, DesignExtrudeWalls,
+    DesignExtrudeExtent, DesignExtrudeOpaqueDistanceWord, DesignExtrudeOperation,
+    DesignExtrudePrologue, DesignExtrudeSideControls, DesignExtrudeStart,
+    DesignExtrudeWallLocation, DesignExtrudeWalls,
 };
 use crate::records::feature::scope::DesignExtrudeScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -133,7 +136,8 @@ pub(super) fn extrude(
             NativeOption::Integer(Dimension::Literal(1)),
         );
     }
-    let profile = profile(source);
+    let mut profile = profile(source);
+    profile_place::state(&mut profile, &mut native_options, source);
     let Extent {
         reversed,
         mut span,
@@ -145,6 +149,13 @@ pub(super) fn extrude(
         &measures,
         &faces,
         &mut native_options,
+        source,
+        losses,
+    );
+    let reversed = opposed_normal::direction(
+        stored,
+        reversed,
+        starts_at_an_offset(prologue, &measures, &faces),
         source,
         losses,
     );
@@ -276,6 +287,14 @@ fn walled(walls: Option<&DesignExtrudeWalls>, source: &Source<'_>) -> bool {
     walls.is_some_and(|walls| walls.thin) || WALLS.iter().any(|role| !source.held(role).is_empty())
 }
 
+/// The opaque distance word whose meaning is open. In a symmetric distance the
+/// word is the target option of a side that has no target, so it states nothing.
+fn open_distance_word(prologue: DesignExtrudePrologue) -> Option<DesignExtrudeOpaqueDistanceWord> {
+    prologue
+        .opaque_distance_word()
+        .filter(|_| prologue.extent() != Some(DesignExtrudeExtent::SymmetricDistance))
+}
+
 /// Charge the thin-wall block of a scope that stores an opaque distance word:
 /// the assumed place of a thin block, and a block that does not read.
 fn walls_behind_opaque_word(
@@ -292,7 +311,7 @@ fn walls_behind_opaque_word(
     }
     let feature = &source.feature;
     match walls {
-        Some(walls) if walls.thin => {
+        Some(walls) if walls.thin && open_distance_word(prologue).is_some() => {
             losses.push(F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed.note(format!(
                 "Extrude {feature} assumes that its thin-wall block keeps its place behind the opaque distance word (DR-819)."
             )));
@@ -900,6 +919,21 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
 }
 
+/// Whether the start is the profile plane at an offset that is not 0.
+fn starts_at_an_offset(
+    prologue: DesignExtrudePrologue,
+    measures: &Measures,
+    faces: &LimitGroups<'_>,
+) -> bool {
+    let offset = measures.profile_offset.as_ref();
+    offset.is_some_and(|offset| offset.value != 0.0)
+        && match prologue.start() {
+            DesignExtrudeStart::ProfilePlane => false,
+            DesignExtrudeStart::OffsetProfilePlane => true,
+            DesignExtrudeStart::FromFace => faces.start_absent,
+        }
+}
+
 /// The start of an extrusion whose direction is `reversed`, where it is known.
 fn origin(
     prologue: DesignExtrudePrologue,
@@ -1130,7 +1164,7 @@ fn assumptions(
         }
         _ => {}
     }
-    if let Some(word) = prologue.opaque_distance_word() {
+    if let Some(word) = open_distance_word(prologue) {
         losses.push(F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed.note(format!(
             "Extrude {feature} reads the stored blind distance with an unspecified word at offset {} (DR-819).",
             word.byte_offset

@@ -423,49 +423,91 @@ fn leader_valid_for_global_table(
         && (4..=6 + count * 2).all(|index| finite(record, index))
 }
 
-fn child_valid(
-    sequence: u32,
-    entity_type: i64,
-    forms: impl Fn(i64) -> bool,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
-    global_table: GlobalTable,
-) -> bool {
-    entries.get(&sequence).is_some_and(|entry| {
-        entry.entity_type == entity_type
-            && forms(entry.form)
-            && entry.status.is_physically_dependent()
-            && entry.status.use_flag(global_table) == Some(UseFlag::Annotation)
-            && records
-                .get(&sequence)
-                .is_some_and(|record| match entity_type {
-                    212 => general_note_valid_for_global_table(
-                        record,
-                        entries,
-                        global_table,
-                        entry.form,
-                    ),
-                    214 => leader_valid_for_global_table(entry, record, global_table),
-                    106 => witness_valid(record),
-                    _ => false,
-                })
-    })
+pub(crate) fn is_leader(entry: &DirectoryEntry) -> bool {
+    entry.entity_type == 214 && matches!(entry.form, 1..=12)
 }
 
-fn general_note_child_valid(
-    sequence: u32,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
+pub(crate) fn is_witness_line(entry: &DirectoryEntry) -> bool {
+    (entry.entity_type, entry.form) == (106, 40)
+}
+
+/// What a parameter of an annotation points to.
+#[derive(Clone, Copy)]
+enum Child {
+    Note,
+    Leader,
+    /// The leader to the centre of a radius dimension.
+    CenterLeader,
+    Witness,
+    /// The witness line or the leader of an ordinate dimension.
+    Ordinate,
+    /// A curve that a curve dimension measures.
+    Curve,
+    /// The circle or the closed curve around the note of a point dimension.
+    Enclosure,
+    /// The geometry of a general symbol.
+    Geometry,
+}
+
+/// The records that the pointers of an annotation resolve in.
+#[derive(Clone, Copy)]
+struct Children<'a> {
+    record: &'a ParameterRecord,
+    entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    records: &'a BTreeMap<u32, &'a ParameterRecord>,
     global_table: GlobalTable,
-) -> bool {
-    child_valid(
-        sequence,
-        212,
-        crate::profile::general_note_form_admitted,
-        entries,
-        records,
-        global_table,
-    )
+}
+
+impl<'a> Children<'a> {
+    fn entry(&self, index: usize) -> Option<&'a DirectoryEntry> {
+        self.entries
+            .get(&existing_pointer(self.record, index, self.entries)?)
+            .copied()
+    }
+
+    fn record(&self, index: usize) -> Option<&'a ParameterRecord> {
+        self.records
+            .get(&existing_pointer(self.record, index, self.entries)?)
+            .copied()
+    }
+
+    /// Whether parameter `index` points to a valid `child` that depends on the
+    /// annotation.
+    fn valid(&self, index: usize, child: Child) -> bool {
+        let table = self.global_table;
+        let Some(entry) = self.entry(index).filter(|entry| {
+            entry.status.is_physically_dependent()
+                && entry.status.use_flag(table) == Some(UseFlag::Annotation)
+        }) else {
+            return false;
+        };
+        let record = self.record(index);
+        let note = || {
+            crate::profile::general_note_form_admitted(entry.form)
+                && record.is_some_and(|record| {
+                    general_note_valid_for_global_table(record, self.entries, table, entry.form)
+                })
+        };
+        let leader =
+            || record.is_some_and(|record| leader_valid_for_global_table(entry, record, table));
+        let witness = || is_witness_line(entry) && record.is_some_and(witness_valid);
+        match child {
+            Child::Note => entry.entity_type == 212 && note(),
+            Child::Leader => is_leader(entry) && leader(),
+            Child::CenterLeader => {
+                entry.entity_type == 214
+                    && (matches!(table, GlobalTable::V4_0) || entry.form == 4)
+                    && leader()
+            }
+            Child::Witness => witness(),
+            Child::Ordinate => witness() || (is_leader(entry) && leader()),
+            Child::Curve => parameterized_curve_type(entry),
+            Child::Enclosure => {
+                dimension_enclosure_type_allowed(entry.entity_type, entry.form, table)
+            }
+            Child::Geometry => true,
+        }
+    }
 }
 
 fn general_symbol_note_valid(
@@ -477,9 +519,13 @@ fn general_symbol_note_valid(
 ) -> bool {
     match record.integer(1) {
         Some(0) => form == 0 && !matches!(global_table, GlobalTable::V4_0),
-        Some(_) => existing_pointer(record, 1, entries).is_some_and(|sequence| {
-            general_note_child_valid(sequence, entries, records, global_table)
-        }),
+        Some(_) => Children {
+            record,
+            entries,
+            records,
+            global_table,
+        }
+        .valid(1, Child::Note),
         None => false,
     }
 }
@@ -533,6 +579,41 @@ pub(crate) fn parameterized_curve_type(entry: &DirectoryEntry) -> bool {
     )
 }
 
+/// The children of a dimension after its note, which is parameter 1: the
+/// parameter index, what it points to, and whether zero is a value of it.
+const fn dimension_layout(entity_type: i64, form: i64) -> &'static [(usize, Child, bool)] {
+    use Child::{CenterLeader, Curve, Enclosure, Leader, Ordinate, Witness};
+    match (entity_type, form) {
+        (202, 0) => &[
+            (2, Witness, true),
+            (3, Witness, true),
+            (7, Leader, false),
+            (8, Leader, false),
+        ],
+        (204, 0) => &[
+            (2, Curve, false),
+            (3, Curve, true),
+            (4, Leader, false),
+            (5, Leader, false),
+            (6, Witness, true),
+            (7, Witness, true),
+        ],
+        (206, 0) => &[(2, Leader, false), (3, Leader, true)],
+        (216, 0..=2) => &[
+            (2, Leader, false),
+            (3, Leader, false),
+            (4, Witness, true),
+            (5, Witness, true),
+        ],
+        (218, 0) => &[(2, Ordinate, false)],
+        (218, 1) => &[(2, Witness, false), (3, Leader, false)],
+        (220, 0) => &[(2, Leader, false), (3, Enclosure, true)],
+        (222, 0) => &[(2, Leader, false)],
+        (222, 1) => &[(2, Leader, false), (5, CenterLeader, true)],
+        _ => &[],
+    }
+}
+
 fn dimension_valid(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
@@ -540,297 +621,54 @@ fn dimension_valid(
     records: &BTreeMap<u32, &ParameterRecord>,
     global_table: GlobalTable,
 ) -> bool {
-    let note = existing_pointer(record, 1, entries);
-    let note_valid = note
-        .is_some_and(|sequence| general_note_child_valid(sequence, entries, records, global_table));
+    let children = Children {
+        record,
+        entries,
+        records,
+        global_table,
+    };
     let fields_valid = match (entry.entity_type, entry.form) {
         (202, 0) => {
-            let witnesses = [record.integer(2), record.integer(3)];
-            let leaders = [
-                existing_pointer(record, 7, entries),
-                existing_pointer(record, 8, entries),
-            ];
-            let witnesses_valid = witnesses.iter().enumerate().all(|(offset, raw)| match raw {
-                Some(0) => true,
-                Some(_) => existing_pointer(record, 2 + offset, entries).is_some_and(|sequence| {
-                    child_valid(
-                        sequence,
-                        106,
-                        |form| form == 40,
-                        entries,
-                        records,
-                        global_table,
-                    )
-                }),
-                None => false,
-            });
-            let leaders_valid = leaders.iter().all(|leader| {
-                leader.is_some_and(|sequence| {
-                    child_valid(
-                        sequence,
-                        214,
-                        |form| matches!(form, 1..=12),
-                        entries,
-                        records,
-                        global_table,
-                    )
-                })
-            });
             exact_parameter_count(record, 9)
-                && witnesses_valid
                 && (4..=5).all(|index| finite(record, index))
                 && record
                     .number(6)
                     .is_some_and(|value| value.is_finite() && value > 0.0)
-                && leaders_valid
         }
         (204, 0) => {
-            let curves = [
-                existing_pointer(record, 2, entries),
-                existing_pointer(record, 3, entries),
-            ];
-            let curve_entries =
-                curves.map(|curve| curve.and_then(|sequence| entries.get(&sequence).copied()));
-            let curves_valid = curve_entries[0].is_some_and(|curve| {
-                parameterized_curve_type(curve)
-                    && curve.status.is_physically_dependent()
-                    && curve.status.use_flag(global_table) == Some(UseFlag::Annotation)
-            }) && match record.integer(3) {
-                Some(0) => true,
-                Some(_) => curve_entries[1].is_some_and(|curve| {
-                    parameterized_curve_type(curve)
-                        && curve.status.is_physically_dependent()
-                        && curve.status.use_flag(global_table) == Some(UseFlag::Annotation)
-                        && !(curve.entity_type == 110
-                            && curve_entries[0].is_some_and(|first| first.entity_type == 110))
-                }),
-                None => false,
+            let line = |index| {
+                children
+                    .entry(index)
+                    .is_some_and(|curve| curve.entity_type == 110)
             };
-            let leaders = [
-                existing_pointer(record, 4, entries),
-                existing_pointer(record, 5, entries),
-            ];
-            let leaders_valid = leaders.iter().all(|leader| {
-                leader.is_some_and(|sequence| {
-                    child_valid(
-                        sequence,
-                        214,
-                        |form| matches!(form, 1..=12),
-                        entries,
-                        records,
-                        global_table,
-                    )
-                })
-            });
-            let witnesses_valid = (6..=7).all(|index| match record.integer(index) {
-                Some(0) => true,
-                Some(_) => existing_pointer(record, index, entries).is_some_and(|sequence| {
-                    child_valid(
-                        sequence,
-                        106,
-                        |form| form == 40,
-                        entries,
-                        records,
-                        global_table,
-                    )
-                }),
-                None => false,
-            });
-            exact_parameter_count(record, 8) && curves_valid && leaders_valid && witnesses_valid
+            exact_parameter_count(record, 8) && !(line(2) && line(3))
         }
-        (206, 0) => {
-            let first = existing_pointer(record, 2, entries);
-            let second = existing_pointer(record, 3, entries);
-            let leaders_valid = first.is_some_and(|sequence| {
-                child_valid(
-                    sequence,
-                    214,
-                    |form| matches!(form, 1..=12),
-                    entries,
-                    records,
-                    global_table,
-                )
-            }) && match record.integer(3) {
-                Some(0) => true,
-                Some(_) => second.is_some_and(|sequence| {
-                    child_valid(
-                        sequence,
-                        214,
-                        |form| matches!(form, 1..=12),
-                        entries,
-                        records,
-                        global_table,
-                    )
-                }),
-                None => false,
-            };
-            exact_parameter_count(record, 6)
-                && leaders_valid
-                && (4..=5).all(|index| finite(record, index))
-        }
-        (216, 0..=2) => {
-            let leaders = [
-                existing_pointer(record, 2, entries),
-                existing_pointer(record, 3, entries),
-            ];
-            let witnesses = [record.integer(4), record.integer(5)];
-            let leaders_valid = leaders.iter().all(|sequence| {
-                sequence.is_some_and(|sequence| {
-                    child_valid(
-                        sequence,
-                        214,
-                        |form| matches!(form, 1..=12),
-                        entries,
-                        records,
-                        global_table,
-                    )
-                })
-            });
-            let witnesses_valid = witnesses.iter().enumerate().all(|(offset, raw)| match raw {
-                Some(0) => true,
-                Some(_) => existing_pointer(record, 4 + offset, entries).is_some_and(|sequence| {
-                    child_valid(
-                        sequence,
-                        106,
-                        |form| form == 40,
-                        entries,
-                        records,
-                        global_table,
-                    )
-                }),
-                None => false,
-            });
-            exact_parameter_count(record, 6) && leaders_valid && witnesses_valid
-        }
-        (218, 0) => {
-            let ordinate = existing_pointer(record, 2, entries);
-            let valid = ordinate.is_some_and(|sequence| {
-                child_valid(
-                    sequence,
-                    106,
-                    |form| form == 40,
-                    entries,
-                    records,
-                    global_table,
-                ) || child_valid(
-                    sequence,
-                    214,
-                    |form| matches!(form, 1..=12),
-                    entries,
-                    records,
-                    global_table,
-                )
-            });
-            exact_parameter_count(record, 3) && valid
-        }
-        (218, 1) => {
-            let witness = existing_pointer(record, 2, entries);
-            let leader = existing_pointer(record, 3, entries);
-            let valid = witness.is_some_and(|sequence| {
-                child_valid(
-                    sequence,
-                    106,
-                    |form| form == 40,
-                    entries,
-                    records,
-                    global_table,
-                )
-            }) && leader.is_some_and(|sequence| {
-                child_valid(
-                    sequence,
-                    214,
-                    |form| matches!(form, 1..=12),
-                    entries,
-                    records,
-                    global_table,
-                )
-            });
-            exact_parameter_count(record, 4) && valid
-        }
+        (206, 0) => exact_parameter_count(record, 6) && (4..=5).all(|index| finite(record, index)),
+        (216, 0..=2) => exact_parameter_count(record, 6),
+        (218, 0) => exact_parameter_count(record, 3),
+        (218, 1) => exact_parameter_count(record, 4),
         (220, 0) => {
-            let leader = existing_pointer(record, 2, entries);
-            let enclosure_raw = record.integer(3);
-            let enclosure = existing_pointer(record, 3, entries);
-            let leader_valid = leader.is_some_and(|sequence| {
-                child_valid(
-                    sequence,
-                    214,
-                    |form| matches!(form, 1..=12),
-                    entries,
-                    records,
-                    global_table,
-                ) && records.get(&sequence).and_then(|record| record.integer(1)) == Some(3)
-            });
-            let enclosure_valid = match enclosure_raw {
-                Some(0) => true,
-                Some(_) => enclosure.is_some_and(|sequence| {
-                    entries.get(&sequence).is_some_and(|entry| {
-                        dimension_enclosure_type_allowed(
-                            entry.entity_type,
-                            entry.form,
-                            global_table,
-                        ) && entry.status.is_physically_dependent()
-                            && entry.status.use_flag(global_table) == Some(UseFlag::Annotation)
-                    })
-                }),
-                None => false,
-            };
-            exact_parameter_count(record, 4) && leader_valid && enclosure_valid
+            exact_parameter_count(record, 4)
+                && children
+                    .record(2)
+                    .is_some_and(|leader| leader.integer(1) == Some(3))
         }
         (222, 0..=1) => {
-            let first = existing_pointer(record, 2, entries);
-            let first_valid = first.is_some_and(|sequence| {
-                child_valid(
-                    sequence,
-                    214,
-                    |form| matches!(form, 1..=12),
-                    entries,
-                    records,
-                    global_table,
-                )
-            });
-            let center_valid = finite(record, 3) && finite(record, 4);
-            let second_raw = (entry.form == 1).then(|| record.integer(5)).flatten();
-            let second = (entry.form == 1)
-                .then(|| existing_pointer(record, 5, entries))
-                .flatten();
-            let second_valid = entry.form == 0
-                || match second_raw {
-                    Some(0) => true,
-                    Some(_) => second.is_some_and(|sequence| {
-                        child_valid(
-                            sequence,
-                            214,
-                            |form| matches!(global_table, GlobalTable::V4_0) || form == 4,
-                            entries,
-                            records,
-                            global_table,
-                        )
-                    }),
-                    None => false,
-                };
             exact_parameter_count(record, if entry.form == 0 { 5 } else { 6 })
-                && first_valid
-                && center_valid
-                && second_valid
+                && (3..=4).all(|index| finite(record, index))
         }
         _ => false,
     };
-    let child_indexes: &[usize] = match (entry.entity_type, entry.form) {
-        (202, 0) => &[2, 3, 7, 8],
-        (204, 0) => &[2, 3, 4, 5, 6, 7],
-        (206 | 220, 0) | (218, 1) => &[2, 3],
-        (216, 0..=2) => &[2, 3, 4, 5],
-        (218 | 222, 0) => &[2],
-        (222, 1) => &[2, 5],
-        _ => &[],
-    };
-    let children = note.into_iter().chain(
-        child_indexes
-            .iter()
-            .filter_map(|index| existing_pointer(record, *index, entries)),
-    );
-    note_valid && fields_valid && dimension_children_valid(entry, children, entries)
+    let layout = dimension_layout(entry.entity_type, entry.form);
+    let sequences = std::iter::once(1)
+        .chain(layout.iter().map(|(index, ..)| *index))
+        .filter_map(|index| existing_pointer(record, index, entries));
+    fields_valid
+        && children.valid(1, Child::Note)
+        && layout.iter().all(|&(index, child, optional)| {
+            (optional && record.integer(index) == Some(0)) || children.valid(index, child)
+        })
+        && dimension_children_valid(entry, sequences, entries)
 }
 
 fn flag_or_label_valid(
@@ -845,42 +683,32 @@ fn flag_or_label_valid(
     } else {
         (1, 2, 3)
     };
-    let note = existing_pointer(record, note_index, entries);
-    let note_valid = note
-        .is_some_and(|sequence| general_note_child_valid(sequence, entries, records, global_table));
+    let children = Children {
+        record,
+        entries,
+        records,
+        global_table,
+    };
     let count = record.count(count_index);
     let leaders_valid = count.is_some_and(|count| {
-        (0..count).all(|offset| {
-            existing_pointer(record, leader_start + offset, entries).is_some_and(|sequence| {
-                child_valid(
-                    sequence,
-                    214,
-                    |form| matches!(form, 1..=12),
-                    entries,
-                    records,
-                    global_table,
-                )
-            })
-        })
+        (0..count).all(|offset| children.valid(leader_start + offset, Child::Leader))
     });
     let shape_valid = if entry.entity_type == 208 {
         count.is_some_and(|count| exact_parameter_count(record, 7 + count))
             && (1..=4).all(|index| finite(record, index))
-            && note
-                .and_then(|sequence| records.get(&sequence))
-                .is_some_and(|note| {
-                    note.count(1).is_some_and(|strings| {
-                        (0..strings)
-                            .try_fold(0_i64, |total, offset| {
-                                total.checked_add(note.integer(2 + offset * 12).unwrap_or_default())
-                            })
-                            .is_some_and(|total| total <= 10)
-                    })
+            && children.record(note_index).is_some_and(|note| {
+                note.count(1).is_some_and(|strings| {
+                    (0..strings)
+                        .try_fold(0_i64, |total, offset| {
+                            total.checked_add(note.integer(2 + offset * 12).unwrap_or_default())
+                        })
+                        .is_some_and(|total| total <= 10)
                 })
+            })
     } else {
         count.is_some_and(|count| count > 0 && exact_parameter_count(record, 3 + count))
     };
-    note_valid && leaders_valid && shape_valid
+    children.valid(note_index, Child::Note) && leaders_valid && shape_valid
 }
 
 fn general_symbol_valid(
@@ -894,30 +722,20 @@ fn general_symbol_valid(
     let Some(geometry_count) = record.count(2).filter(|count| *count > 0) else {
         return false;
     };
-    let geometry_valid = (0..geometry_count).all(|offset| {
-        existing_pointer(record, 3 + offset, entries).is_some_and(|sequence| {
-            entries.get(&sequence).is_some_and(|target| {
-                target.status.is_physically_dependent()
-                    && target.status.use_flag(global_table) == Some(UseFlag::Annotation)
-            })
-        })
-    });
+    let children = Children {
+        record,
+        entries,
+        records,
+        global_table,
+    };
+    let geometry_valid =
+        (0..geometry_count).all(|offset| children.valid(3 + offset, Child::Geometry));
     let leader_count_index = 3 + geometry_count;
     let Some(leader_count) = record.count(leader_count_index) else {
         return false;
     };
-    let leaders_valid = (0..leader_count).all(|offset| {
-        existing_pointer(record, leader_count_index + 1 + offset, entries).is_some_and(|sequence| {
-            child_valid(
-                sequence,
-                214,
-                |form| matches!(form, 1..=12),
-                entries,
-                records,
-                global_table,
-            )
-        })
-    });
+    let leaders_valid = (0..leader_count)
+        .all(|offset| children.valid(leader_count_index + 1 + offset, Child::Leader));
     note_valid
         && geometry_valid
         && leaders_valid
@@ -1070,8 +888,7 @@ pub(super) fn project(
                     entry,
                     &entries,
                     &records,
-                    global.length_factor_mm(),
-                    global.real_precision(),
+                    global.matrix_context(),
                     ctx,
                 ) {
                     Ok(transform) => Some(transform),

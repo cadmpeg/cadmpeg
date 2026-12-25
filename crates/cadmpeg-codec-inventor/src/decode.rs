@@ -18,7 +18,7 @@ use cadmpeg_container::property_set::SUMMARY_INFORMATION;
 use cadmpeg_core::decode::{index_from_u32, ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
+use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::projection::project_layer;
@@ -332,22 +332,13 @@ fn decode_container<'a>(
         dialects,
         cadmpeg_core::text::named_entries("the inventor document", attributes)?,
     ));
-    if matches!(document_kind, DocumentKind::Part | DocumentKind::Assembly) {
-        let entity_count = ir.entity_count();
-        ir.model.product_definitions.push(project_root_product(
-            ctx,
-            &document_kind,
-            &metadata,
-            entity_count,
-            &mut admitted_entities,
-        )?);
-        project_named_properties(
-            ctx,
-            &mut ir,
-            std::mem::take(&mut metadata.named),
-            &mut admitted_entities,
-        )?;
-    }
+    project_document_properties(
+        ctx,
+        &mut ir,
+        &document_kind,
+        &mut metadata,
+        &mut admitted_entities,
+    )?;
     let storage_bands = container
         .rse
         .databases
@@ -961,63 +952,12 @@ fn decode_container<'a>(
         None
     };
     if let (DocumentKind::Part, Some(projected)) = (&document_kind, projected.as_mut()) {
-        let mut named = projected
-            .nodes
-            .iter()
-            .map(|node| node.id.clone())
-            .collect::<std::collections::BTreeSet<_>>();
-        for sketch in projected
-            .sketches
-            .reads
-            .sketches
-            .iter()
-            .chain(&projected.sketches.reads.partial_sketches)
-        {
-            if !named.insert(sketch.owner.clone()) {
-                continue;
-            }
-            let Some(record) = &sketch.native_ref else {
-                continue;
-            };
-            ctx.charge_entities(1, "project Inventor history feature")?;
-            projected.nodes.push(crate::feature::node::Node {
-                id: sketch.owner.clone(),
-                record: record.clone(),
-                ordinal: 0,
-                name: sketch.name.clone(),
-                suppressed: None,
-                placed: false,
-                below_end: false,
-                flat_pattern: false,
-                holder: crate::feature::history::WorkGeometryHolder::User,
-                inputs: Vec::new(),
-                shown: None,
-                kind: crate::feature::node::NodeKind::Sketch,
-            });
-        }
-        for record in &spatial_inventory.records {
-            let Ok(owner) = crate::feature::history_feature_id(&record.identity) else {
-                continue;
-            };
-            if !named.insert(owner.clone()) {
-                continue;
-            }
-            ctx.charge_entities(1, "project Inventor history feature")?;
-            projected.nodes.push(crate::feature::node::Node {
-                id: owner,
-                record: record.id(),
-                ordinal: 0,
-                name: None,
-                suppressed: None,
-                placed: false,
-                below_end: false,
-                flat_pattern: false,
-                holder: crate::feature::history::WorkGeometryHolder::User,
-                inputs: Vec::new(),
-                shown: None,
-                kind: crate::feature::node::NodeKind::Sketch,
-            });
-        }
+        crate::feature::node::state_unlisted_sketches(
+            ctx,
+            &mut projected.nodes,
+            &projected.sketches.reads,
+            &spatial_inventory.records,
+        )?;
     }
     let mut unresolved = projected
         .as_mut()
@@ -1768,7 +1708,7 @@ fn decode_container<'a>(
         ));
         if unresolved.formula_mismatches != 0 {
             losses.push(InventorLossCode::ParameterFormulaValueMismatch.note(format!(
-                "Transferred {} Inventor parameter(s) with their stored value as a literal expression: the stored formula does not reproduce the stored value within 1e-9 relative.",
+                "Transferred {} Inventor parameter(s) with their stored value as a literal expression: the stored formula does not reproduce the stored value.",
                 unresolved.formula_mismatches
             )));
         }
@@ -2689,6 +2629,7 @@ fn project_design(
         design,
         &scopes,
         &design.display_units,
+        &ir.tolerances,
         &mut admitted_entities,
     )?;
     let mut sketches = crate::sketch::project(ctx, sketch, &parameters.reads)?;
@@ -2815,13 +2756,33 @@ fn project_root_product(
     Ok(definition)
 }
 
-/// States each named property as an attribute of the root definition.
-fn project_named_properties(
+/// States the document properties. A part or an assembly has a root definition,
+/// which holds the summary fields and the named properties. Every other
+/// document holds its named properties itself.
+fn project_document_properties(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    named: Vec<NamedProperty>,
+    document_kind: &DocumentKind,
+    metadata: &mut MetadataProjection,
     admitted_entities: &mut u64,
 ) -> Result<(), CodecError> {
+    let target = if matches!(document_kind, DocumentKind::Part | DocumentKind::Assembly) {
+        let entity_count = ir.entity_count();
+        ir.model.product_definitions.push(project_root_product(
+            ctx,
+            document_kind,
+            metadata,
+            entity_count,
+            admitted_entities,
+        )?);
+        AttributeTarget::ProductDefinition(root_product_id())
+    } else {
+        // The source attributes of the document hold every summary field but
+        // the category.
+        metadata.unmapped += usize::from(metadata.category.is_some());
+        AttributeTarget::Document
+    };
+    let named = std::mem::take(&mut metadata.named);
     ctx.admit_entities(
         cadmpeg_core::decode::u64_from_index(ir.entity_count() + named.len()),
         admitted_entities,
@@ -2834,7 +2795,7 @@ fn project_named_properties(
                 &cadmpeg_ir::identity_namespace!("inventor", "property", "attribute"),
                 property.key,
             ),
-            target: AttributeTarget::ProductDefinition(root_product_id()).into(),
+            target: target.clone().into(),
             name: property.name,
             values: vec![Some(property.value)],
         }));
@@ -3147,25 +3108,20 @@ fn project_preview_asset(
         admitted_entities,
         "admit Inventor preview asset entity",
     )?;
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(bytes.len()),
+    let mut asset = Asset::embed(
+        ctx,
         "retain Inventor preview asset",
-    )?;
-    let data = bytes.to_vec();
-    Asset::try_new(
         AssetId::compose(
             &cadmpeg_ir::identity_namespace!("inventor", "document", "asset"),
             cadmpeg_ir::identity_key!("preview-").then(ordinal),
         ),
-        Some("document preview".into()),
-        Some(media_type.into()),
-        AssetContent::Embedded {
-            data: cadmpeg_ir::assets::AssetData::new(data)
-                .ok_or_else(|| CodecError::Malformed("asset data must not be empty".into()))?,
-        },
-        native_record_id(native_id.to_owned()),
-    )
-    .map_err(CodecError::Malformed)
+        Some("document preview"),
+        Some(media_type),
+        bytes,
+    )?
+    .ok_or_else(|| CodecError::malformed("asset data must not be empty"))?;
+    asset.native_ref = native_record_id(native_id.to_owned());
+    Ok(asset)
 }
 
 fn project_protein_state(
@@ -4193,12 +4149,12 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         }
         // The coverage of the report counts the retained records.
         AsmLoss::RecordRetained(_) => return None,
-        // The solved surface of each construction is in the document. No code
-        // of this format counts unread record kinds.
-        AsmLoss::SurfaceCacheUntyped { .. }
-        | AsmLoss::SurfaceFieldsUnprojected { .. }
-        | AsmLoss::BlendSupportPartial { .. }
-        | AsmLoss::RecordsUnread { .. } => return None,
+        AsmLoss::SurfaceCacheUntyped { .. } => InventorLossCode::GeometryProceduralSurfaceUntyped,
+        AsmLoss::SurfaceFieldsUnprojected { .. } => {
+            InventorLossCode::GeometryProceduralSurfaceFieldsUnprojected
+        }
+        AsmLoss::BlendSupportPartial { .. } => InventorLossCode::GeometryBlendSupportPartial,
+        AsmLoss::RecordsUnread { .. } => InventorLossCode::KernelRecordsUnread,
     };
     Some(code.note(format!("{loss}.")))
 }

@@ -122,7 +122,7 @@ fn unit_scale_admission_preserves_redundant_bits_and_rejects_invalid_custom_scal
                 if admitted {
                     let units = &scan.definitions.definitions[0].units;
                     assert_eq!(units.unit, unit);
-                    assert_eq!(units.meters_per_unit_bits(), Some(scale.to_bits()));
+                    assert_eq!(units.meters_per_unit_bits(), scale.to_bits());
                 }
                 for depth in [
                     cadmpeg_core::decode::DecodeDepth::Design,
@@ -315,54 +315,6 @@ fn scan_packed(
 }
 
 #[test]
-fn every_archive_through_50_reads_each_packed_minor() {
-    for archive in [
-        ArchiveVersion::V3,
-        ArchiveVersion::V4,
-        ArchiveVersion::LegacyV5,
-        ArchiveVersion::V5,
-    ] {
-        for minor in 0..=6 {
-            let scan = scan_packed(archive, &packed_definition(archive, minor, 8, 39.0));
-            let context = format!("{archive:?} minor {minor}");
-            assert!(scan.definitions.diagnostics.is_empty(), "{context}");
-            let [definition] = scan.definitions.definitions.as_slice() else {
-                panic!("{context}: one definition");
-            };
-            assert_eq!(definition.name, "packed", "{context}");
-            assert_eq!(definition.members.len(), 1, "{context}");
-            let (unit, scale) = match minor {
-                0 | 1 => (0, None),
-                2 => (8, None),
-                3 => (8, Some(39.0_f64)),
-                _ => (3, Some(100.0)),
-            };
-            assert_eq!(definition.units.unit, unit, "{context}");
-            assert_eq!(
-                definition.units.meters_per_unit_bits(),
-                scale.map(f64::to_bits),
-                "{context}"
-            );
-            let link = if minor >= 3 {
-                crate::instances::LinkSource::from_legacy(String::new(), "part.3dm".to_owned())
-            } else {
-                crate::instances::LinkSource::from_legacy("part.3dm".to_owned(), String::new())
-            };
-            assert_eq!(definition.link, link, "{context}");
-            assert_eq!(definition.linked_depth, i32::from(minor >= 5), "{context}");
-            // An archive below 50 that stores no appearance merges the linked
-            // layers, and archive 50 keeps them apart.
-            let appearance = if minor >= 6 || archive == ArchiveVersion::V5 {
-                2
-            } else {
-                1
-            };
-            assert_eq!(definition.linked_appearance, appearance, "{context}");
-        }
-    }
-}
-
-#[test]
 fn a_packed_custom_unit_without_a_usable_scale_is_metres() {
     let archive = ArchiveVersion::V4;
     for (minor, scale, unit) in [(2, 0.5, 4), (3, 0.5, 11), (3, 0.0, 4), (3, f64::NAN, 4)] {
@@ -383,5 +335,5 @@ fn a_packed_definition_of_another_major_version_is_given_up() {
     assert!(scan.definitions.definitions.is_empty());
     assert!(scan.definitions.diagnostics.iter().any(|entry| entry
         .diagnostic
-        .contains("unsupported packed definition version")));
+        .contains("unsupported V5 definition version")));
 }

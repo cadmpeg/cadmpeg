@@ -133,16 +133,13 @@ fn retained_utf16_preserves_invalid_surrogate_error() {
 
 #[test]
 fn maps_standard_units_to_millimeters() {
-    let scale = |value| {
-        settings::StandardUnit::from_value(value).map(settings::StandardUnit::millimeters_per_unit)
-    };
-    assert_eq!(scale(2), Some(1.0));
-    assert_eq!(scale(8), Some(25.4));
-    assert_eq!(scale(12), Some(1.0e-7));
-    assert_eq!(scale(23), Some(149_597_870_000_000.0));
-    assert_eq!(scale(24), Some(9.460_730_472_580_8e18));
-    assert_eq!(scale(25), Some(3.085_677_58e19));
-    assert_eq!(scale(255), None);
+    assert_eq!(settings::standard_scale(2), Some(1.0));
+    assert_eq!(settings::standard_scale(8), Some(25.4));
+    assert_eq!(settings::standard_scale(12), Some(1.0e-7));
+    assert_eq!(settings::standard_scale(23), Some(149_597_870_000_000.0));
+    assert_eq!(settings::standard_scale(24), Some(9.460_730_472_580_8e18));
+    assert_eq!(settings::standard_scale(25), Some(3.085_677_58e19));
+    assert_eq!(settings::standard_scale(255), None);
 }
 
 #[test]

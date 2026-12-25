@@ -6,7 +6,6 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
-const EPS_WIDE_NURBS_AREA: f64 = 1.0e-12;
 const EPS_QUARTER_CIRCLE_SEAM: f64 = 1.0e-12;
 
 fn line_entity(id: &SketchEntityId, end: [f64; 2]) -> SectionEntity {
@@ -289,26 +288,6 @@ fn forward_arc_sweep_reduces_a_wide_finite_angle_interval() {
 }
 
 #[test]
-fn nurbs_profile_area_uses_finite_gauss_samples_on_a_wide_domain() {
-    let geometry = SectionGeometry::Nurbs {
-        curve: PcurveNurbs::from_lanes(
-            1,
-            vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
-            vec![Point2::new(1.0, 0.0), Point2::new(1.0, 1.0)],
-            None,
-            false,
-        )
-        .expect("wide finite sketch NURBS"),
-    };
-    let area = crate::decode::with_service_context(|ctx| {
-        super::nurbs_profile_signed_area_twice(ctx, &geometry, false)
-    })
-    .expect("compute the NURBS profile signed area twice")
-    .expect("finite wide-domain area");
-    assert!((area - 1.0).abs() <= EPS_WIDE_NURBS_AREA);
-}
-
-#[test]
 fn profile_joins_reject_duplicate_sketch_ids() {
     let sketch_id = SketchId::mint("creo:model:sketch#7".to_string()).expect("valid test fixture");
     let entity_id = SketchEntityId::mint("creo:featdefs:sketch_entity#7:1".to_string())
@@ -524,9 +503,7 @@ fn overflowing_profile_area_is_not_validated() {
     let upper = [0.0, 1.0e154];
     let circuit = [edge(origin, right), edge(right, upper), edge(upper, origin)];
     let profile: Vec<_> = circuit.clone().into_iter().chain(circuit).collect();
-    assert!(super::extrusion_profile_signed_area(&ctx, &profile)
-        .expect("compute the extrusion profile signed area")
-        .is_none());
+    assert!(super::extrusion_profile_signed_area(&profile).is_none());
     assert!(super::ValidatedProfile::new(
         &ctx,
         profile,

@@ -382,8 +382,12 @@ fn stock(named: &Named<'_>, losses: &mut Vec<LossNote>) -> Option<Value> {
                 "high":[sides.clone(), sides, top]}});
         } else {
             losses.push(F3dLossCode::CamStockOffsetModeUnread.note(format!(
-                "CAM stock offset mode {:?} is not the simple mode; the stock keeps its source mode name and the offsets stay in the setup parameters",
-                named.text("job_stockOffsetMode").unwrap_or("")
+                "CAM stock offset mode {:?} of parameter {} is not the simple mode; the stock keeps its source mode name and the offsets stay in the setup parameters",
+                named.text("job_stockOffsetMode").unwrap_or(""),
+                named
+                    .ids
+                    .get("job_stockOffsetMode")
+                    .map_or("(absent)", String::as_str)
             )));
         }
     }

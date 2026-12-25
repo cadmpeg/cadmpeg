@@ -2,8 +2,16 @@
 //! The plane of a Mirror in another component than the Mirror.
 
 use super::*;
+use crate::records::feature::owner::DesignScopeOwner;
+use crate::records::recipes::DesignComponentNamingSpace;
+use crate::test_support::origin_types::{component_row, origin_design_types};
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::ops::shared::MirrorLayout;
+use cadmpeg_ir::design::selection::{
+    DefinitionRef, OccurrencePath, PickContext, Picked, PrincipalEntity,
+};
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::units::UnitVector3;
 
 /// The plane group of a Mirror at record 30 whose sole member is 31. With
@@ -92,8 +100,7 @@ fn mirror_plane(operation: &FeatureOperation) -> ([f64; 3], [f64; 3]) {
     numbers(plane.origin, plane.normal)
 }
 
-/// The point and the direction that witness the pick of the mirror plane.
-fn mirror_witness(operation: &FeatureOperation) -> ([f64; 3], [f64; 3]) {
+fn mirror_pick(operation: &FeatureOperation) -> &Picked {
     let Some(InputReference::Picks(selection)) =
         &mirror_layout(operation).plane.inputs[0].reference
     else {
@@ -102,7 +109,12 @@ fn mirror_witness(operation: &FeatureOperation) -> ([f64; 3], [f64; 3]) {
     let Picks::Named(picks) = &selection.picks else {
         panic!("expected a named pick")
     };
-    let witness = picks.as_slice()[0].witness.as_ref().unwrap();
+    &picks.as_slice()[0]
+}
+
+/// The point and the direction that witness the pick of the mirror plane.
+fn mirror_witness(operation: &FeatureOperation) -> ([f64; 3], [f64; 3]) {
+    let witness = mirror_pick(operation).witness.as_ref().unwrap();
     numbers(witness.point.unwrap(), witness.direction.unwrap())
 }
 
@@ -180,7 +192,6 @@ fn a_mirror_work_plane_of_another_component_is_stated_in_the_mirror_s_component(
 /// frame is an assumption without it.
 #[test]
 fn a_placed_origin_plane_of_another_component_is_no_assumption() {
-    use crate::test_support::origin_types::{component_row, origin_design_types};
     let meta_stream = "f3d:Design/MetaStream.dat";
     let own = ([0.0; 3], [0.0, 1.0, 0.0]);
     let moved = ([12.0, 0.0, 7.0], [0.0, 0.0, 1.0]);
@@ -212,6 +223,140 @@ fn a_placed_origin_plane_of_another_component_is_no_assumption() {
         ] {
             assert!(near(stated_origin, origin), "{stated_origin:?}");
             assert!(near(stated_normal, normal), "{stated_normal:?}");
+        }
+    }
+}
+
+pub(in crate::design_v11) const ROOT_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001";
+pub(in crate::design_v11) const PART_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-000000000002";
+/// The XZ planes of the origins of the root component and of the part.
+pub(in crate::design_v11) const ROOT_XZ: u64 = 14;
+pub(in crate::design_v11) const PART_XZ: u64 = 64;
+
+fn part() -> ProductDefinitionId {
+    ProductDefinitionId::mint(format!("f3d:model:component#{PART_UUID}")).unwrap()
+}
+
+pub(in crate::design_v11) fn owner(uuid: &str) -> DesignScopeOwner {
+    let id = ProductDefinitionId::mint(format!("f3d:model:component#{uuid}")).unwrap();
+    DesignScopeOwner::Component(id)
+}
+
+/// A Mirror of the part, where `in_part`, or of the root component, whose plane
+/// is a `WorkPlane` of the root component or else the origin plane `identity`.
+/// The root component places the part at each of `places`.
+fn two_components(in_part: bool, identity: Option<u64>, places: &[&str]) -> Document {
+    let mut mirror = mirror_scope(construction(identity.is_none().then_some(41)));
+    mirror.product_owner = Some(owner(if in_part { PART_UUID } else { ROOT_UUID }));
+    let mut plane = work_plane(41);
+    plane.product_owner = Some(owner(ROOT_UUID));
+    let document = Document::new([mirror, plane])
+        .groups([
+            super::group(0, 20, &[21], DesignOperandRole::BODIES_B),
+            plane_group(true, Some(RELATIVE), None),
+        ])
+        .entities(identity.map(|identity| entity(31, identity, None)));
+    with_part(document, in_part, places)
+}
+
+/// `document` with the part, which the root component places at each of
+/// `places`, and the origins of both. Its first feature belongs to the part,
+/// where `in_part`, or to the root component.
+pub(in crate::design_v11) fn with_part(
+    document: Document,
+    in_part: bool,
+    places: &[&str],
+) -> Document {
+    let meta_stream = "f3d:Design/MetaStream.dat";
+    let mut document = document.occurrences(places);
+    for occurrence in &mut document.occurrences {
+        occurrence.prototype = part();
+    }
+    document
+        .definitions
+        .push(ProductDefinition::new(part(), Storage::Embedded));
+    document.component = in_part.then(part);
+    let mut types = origin_design_types(meta_stream, 10);
+    types.extend(origin_design_types(meta_stream, 60));
+    types.push(component_row(meta_stream, [1, 50]));
+    document.records.design_types = types;
+    document.records.design_component_naming_spaces = [(1, ROOT_UUID), (50, PART_UUID)]
+        .map(|(record, uuid)| DesignComponentNamingSpace {
+            id: format!("{STREAM}:design-component-naming-space#{record}"),
+            byte_offset: 0,
+            component_record_index: record,
+            context_uuid: uuid.to_owned().try_into().unwrap(),
+            context_uuid_offset: 0,
+            name: None,
+            name_offset: None,
+            body_context: None,
+        })
+        .into();
+    document
+}
+
+pub(in crate::design_v11) fn placed_at(key: &str) -> OccurrencePath {
+    [occurrence(key)].into_iter().collect()
+}
+
+pub(in crate::design_v11) fn whole(definition: ProductDefinitionId) -> DefinitionRef {
+    DefinitionRef {
+        definition,
+        configuration: None,
+    }
+}
+
+/// cadir-v11.md §5.8: a pick resolves in the component of its feature unless its
+/// context names another one.
+#[test]
+fn the_pick_of_a_mirror_plane_states_the_component_that_holds_it() {
+    let from_part = PickContext::InContext {
+        assembly: whole(crate::tree::file_root_id()),
+        own: Some(placed_at("part")),
+        target: None,
+    };
+    let once: &[&str] = &["part"];
+    let twice: &[&str] = &["part", "second"];
+    for (in_part, identity, places, context) in [
+        (true, Some(ROOT_XZ), once, Some(from_part.clone())),
+        (true, Some(PART_XZ), once, None),
+        (
+            false,
+            Some(PART_XZ),
+            once,
+            Some(PickContext::Occurrence(placed_at("part"))),
+        ),
+        (
+            false,
+            Some(PART_XZ),
+            twice,
+            Some(PickContext::Definition(whole(part()))),
+        ),
+        (true, None, once, Some(from_part)),
+        (false, None, once, None),
+    ] {
+        let stated = two_components(in_part, identity, places).stated();
+        let pick = mirror_pick(&stated.operation);
+        let target = match identity {
+            Some(_) => PickTarget::Principal {
+                entity: PrincipalEntity::XzPlane,
+                container: None,
+            },
+            None => datum(&work_plane(41)),
+        };
+        assert_eq!(pick.target, target, "{identity:?}");
+        assert_eq!(pick.context, context, "{identity:?} {places:?}");
+        if context.is_some() {
+            // The resolved plane alone states the frame of the Mirror.
+            assert_eq!(pick.witness, None);
+            let (origin, normal) = mirror_plane(&stated.operation);
+            let moved = if identity.is_some() {
+                ([12.0, 0.0, 7.0], [0.0, 0.0, 1.0])
+            } else {
+                ([17.0, 0.0, 7.0], [0.0, -1.0, 0.0])
+            };
+            assert!(near(origin, moved.0), "{origin:?}");
+            assert!(near(normal, moved.1), "{normal:?}");
         }
     }
 }

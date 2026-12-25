@@ -210,6 +210,54 @@ fn a_transform_without_a_typed_reading_is_undecoded() {
 }
 
 #[test]
+fn archives_before_50_store_the_packed_definition_with_the_fields_of_its_minor() {
+    let member = [0x20; 16];
+    for (version, archive) in [
+        ("2", ArchiveVersion::V2),
+        ("3", ArchiveVersion::V3),
+        ("4", ArchiveVersion::V4),
+    ] {
+        for minor in 0..=6 {
+            let id = [0x10 + minor; 16];
+            let payload = v5_definition_payload_with_paths(
+                archive,
+                minor,
+                id,
+                &[member],
+                true,
+                "source.3dm",
+                true,
+            );
+            let scan = crate::container::scan_owned(document_with_definitions(
+                version,
+                archive,
+                &[definition_record(archive, &payload)],
+                &[],
+            ))
+            .expect("a framed archive");
+            let [definition] = scan.definitions.definitions.as_slice() else {
+                panic!(
+                    "archive {version} minor {minor}: {:?}",
+                    scan.definitions.diagnostics
+                );
+            };
+            assert_eq!(definition.id(), Uuid::from_wire(id));
+            assert_eq!(definition.members, [Uuid::from_wire(member)]);
+            assert_eq!(definition.kind, super::DefinitionKind::Linked);
+            assert_eq!(definition.legacy_relative_path(), minor >= 3);
+            let units = &definition.units;
+            assert_eq!(units.unit, if minor >= 2 { 2 } else { 0 });
+            assert_eq!(
+                f64::from_bits(units.meters_per_unit_bits()),
+                if minor >= 2 { 0.001 } else { 1.0 }
+            );
+            assert_eq!(definition.linked_depth, i32::from(minor >= 5));
+            assert_eq!(definition.linked_appearance, 1);
+        }
+    }
+}
+
+#[test]
 fn instance_definition_readers_follow_source_minor_boundaries() {
     let definition_id = [0x10; 16];
     let member_id = [0x20; 16];
@@ -628,10 +676,7 @@ pub(crate) fn parses_source_shaped_v5_minor_6_and_7_definition_records() {
     assert_eq!(parsed.kind, crate::instances::DefinitionKind::Linked);
     assert_eq!(parsed.members, vec![Uuid::from_wire(member_id)]);
     assert_eq!(parsed.units.unit, 2);
-    assert_eq!(
-        parsed.units.meters_per_unit_bits(),
-        Some(0.001_f64.to_bits())
-    );
+    assert_eq!(f64::from_bits(parsed.units.meters_per_unit_bits()), 0.001);
     assert_eq!(parsed.linked_appearance, 2);
     assert!(parsed.file_reference().is_none());
 
@@ -693,8 +738,8 @@ pub(crate) fn parses_source_shaped_v6_v7_v8_static_and_linked_definitions() {
         assert_eq!(static_definition.members, vec![Uuid::from_wire(member_id)]);
         assert_eq!(static_definition.units.unit, 8);
         assert_eq!(
-            static_definition.units.meters_per_unit_bits(),
-            Some(0.0254_f64.to_bits())
+            f64::from_bits(static_definition.units.meters_per_unit_bits()),
+            0.0254
         );
         let linked = &scan.definitions.definitions[1];
         assert_eq!(linked.kind, crate::instances::DefinitionKind::Linked);
@@ -1007,7 +1052,7 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
         &mut scan,
         1,
         nested_reference_id,
-        "nested-reference",
+        &Uuid::from_wire(nested_reference_id).to_string(),
         None,
         true,
     );
@@ -1015,7 +1060,7 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
         &mut scan,
         2,
         world_reference_id,
-        "world-reference",
+        &Uuid::from_wire(world_reference_id).to_string(),
         Some([255, 0, 0, 0]),
         false,
     );
@@ -1057,7 +1102,7 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
 }
 
 #[test]
-pub(crate) fn nil_and_duplicate_reference_ids_use_distinct_record_path_segments() {
+pub(crate) fn references_with_nil_and_duplicate_ids_have_distinct_path_segments() {
     let archive = ArchiveVersion::V5;
     let member_id = [0x53; 16];
     let definition_id = [0x64; 16];
@@ -1125,11 +1170,13 @@ pub(crate) fn nil_and_duplicate_reference_ids_use_distinct_record_path_segments(
                 .clone()
         })
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(paths.len(), 4);
-    assert!(paths
-        .iter()
-        .flatten()
-        .all(|segment| segment.starts_with("record-")));
+    let keys = [
+        "nil-first",
+        "nil-second",
+        "duplicate-first",
+        "duplicate-second",
+    ];
+    assert_eq!(paths, keys.map(|key| vec![key.to_owned()]).into());
     assert_eq!(
         result
             .ir()
@@ -1678,7 +1725,7 @@ fn standard_unit_detail_keeps_its_unread_scale_and_name_without_a_loss() {
     )
     .expect("unit evidence");
     assert_eq!(units.unit, 2);
-    assert_eq!(units.meters_per_unit_bits(), Some(0.5_f64.to_bits()));
+    assert_eq!(f64::from_bits(units.meters_per_unit_bits()), 0.5);
     assert_eq!(units.custom_name, "retained name");
     assert!(warnings.is_empty());
 }

@@ -5,9 +5,12 @@
 
 use std::collections::HashMap;
 
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::design::construction::{Relation, ScalarDimension};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::{curve_tangent_solved, finite_or_refusal};
 use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{interpolate, Point3, Vector3};
@@ -16,7 +19,9 @@ use cadmpeg_ir::topology::{Edge, Face, Point, Sense, Vertex};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
 
-use super::sketches::{stored_bool, Attached, Scope};
+use super::sketches::{support_links, Attached, Scope};
+use super::Source;
+use crate::attachment::map_mode_name;
 use crate::design::resolve::index_occurrences;
 use crate::design::stored::StoredValue;
 use crate::native::PropertyRecord;
@@ -41,6 +46,10 @@ pub(super) struct AttachedGeometry<'a> {
     surfaces: HashMap<&'a str, &'a Surface>,
     vertices: HashMap<&'a str, &'a Vertex>,
     points: HashMap<&'a str, &'a Point>,
+    /// The point and the tangent of an edge on a curve that is neither a line
+    /// nor a circle, by the edge and the bits of the fraction of its parameter
+    /// range where a plane is normal to it.
+    evaluated: HashMap<(&'a str, u64), (Point3, Vector3)>,
 }
 
 /// The role of one reference of an attachment.
@@ -92,15 +101,30 @@ impl StoredShape<'_> {
 struct Station {
     point: Point3,
     tangent: Vector3,
+    /// Whether the curve's parameter is proportional to its arc length.
+    by_length: bool,
+}
+
+/// How a plane is normal to an edge.
+struct NormalToEdge {
+    /// Whether the plane's normal is against the edge's direction.
+    against: bool,
+    /// Whether the fraction of the parameter range is that of the arc length.
+    by_length: bool,
 }
 
 impl<'a> AttachedGeometry<'a> {
+    /// The stored shapes of `topology`. An edge that an object of
+    /// `properties` is normal to is evaluated there.
     pub(super) fn of(
+        ctx: &DecodeContext<'_>,
+        source: &Source<'a>,
+        properties: &'a [PropertyRecord],
         topology: &'a Topology,
         occurrences: &'a [TopologyOccurrence],
         tolerances: Tolerances,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, ResourceLimit> {
+        let mut geometry = Self {
             tolerances,
             names: index_occurrences(occurrences),
             edges: topology
@@ -139,20 +163,87 @@ impl<'a> AttachedGeometry<'a> {
                 .rev()
                 .map(|point| (point.id.as_str(), point))
                 .collect(),
+            evaluated: HashMap::new(),
+        };
+        for property in properties.iter().filter(|property| {
+            property.name == "MapMode" && map_mode_name(property) == Some(NORMAL_TO_EDGE)
+        }) {
+            let object = property.owner.as_str();
+            let Some(fraction) = source
+                .property(object, "MapPathParameter")
+                .and_then(stored_float)
+            else {
+                continue;
+            };
+            if let [(owner, subelements)] = support_links(source, object).as_slice() {
+                if let (Some(shape), [name]) =
+                    (source.property(owner, "Shape"), subelements.as_slice())
+                {
+                    geometry.evaluate(ctx, &shape.id, name, fraction.get())?;
+                }
+            }
         }
+        Ok(geometry)
     }
 
-    /// The record of the subelement `name`, such as `Edge5`, of `shape`.
-    fn id(&self, shape: &StoredShape<'_>, kind: &str, name: &str) -> Option<&'a str> {
+    /// Evaluates the edge `name` of the shape property `shape` at `fraction`,
+    /// where its curve is neither a line nor a circle.
+    fn evaluate(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        shape: &str,
+        name: &str,
+        fraction: f64,
+    ) -> Result<(), ResourceLimit> {
+        let Some(edge) = self
+            .id(shape, "Edge", name)
+            .and_then(|id| self.edges.get(id).copied())
+        else {
+            return Ok(());
+        };
+        let curve = edge
+            .curve()
+            .and_then(|id| self.curves.get(id.as_str()).copied())
+            .and_then(|curve| curve.geometry.solved()?.flattened());
+        let parameter = edge.param_range().and_then(|range| {
+            let [start, end] = range.get();
+            interpolate(start, end, fraction)
+        });
+        let (Some(curve), Some(parameter)) = (curve, parameter) else {
+            return Ok(());
+        };
+        let curve = curve.as_ref();
+        if !matches!(
+            curve,
+            SolvedCurveGeometry::Ellipse(_)
+                | SolvedCurveGeometry::Parabola(_)
+                | SolvedCurveGeometry::Hyperbola(_)
+                | SolvedCurveGeometry::Nurbs(_)
+        ) {
+            return Ok(());
+        }
+        let point = finite_or_refusal(curve_point_solved(ctx, curve, parameter.get()))?;
+        let tangent = finite_or_refusal(curve_tangent_solved(ctx, curve, parameter.get()))?;
+        if let (Some(point), Some(tangent)) = (point, tangent.and_then(|along| along.get().unit()))
+        {
+            self.evaluated.insert(
+                (edge.id.as_str(), fraction.to_bits()),
+                (point.get(), tangent),
+            );
+        }
+        Ok(())
+    }
+
+    /// The record of the subelement `name`, such as `Edge5`, of the shape that
+    /// the property `shape` stores.
+    fn id(&self, shape: &str, kind: &str, name: &str) -> Option<&'a str> {
         let number = name
             .rsplit('.')
             .next()?
             .strip_prefix(kind)?
             .parse::<usize>()
             .ok()?;
-        *self
-            .names
-            .get(&(shape.property.id.as_str(), kind, number))?
+        *self.names.get(&(shape, kind, number))?
     }
 
     fn is_same_point(&self, first: Point3, second: Point3) -> bool {
@@ -165,8 +256,7 @@ impl<'a> AttachedGeometry<'a> {
     }
 
     /// The point of the edge `name` of `shape` at `fraction` of its stored
-    /// parameter range. On a line and on a circle this is also the fraction
-    /// of the arc length.
+    /// parameter range.
     fn station(
         &self,
         shape: &StoredShape<'_>,
@@ -175,7 +265,7 @@ impl<'a> AttachedGeometry<'a> {
     ) -> Result<Station, &'static str> {
         const OVERFLOW: &str = "the point on the picked edge is not finite";
         let edge = self
-            .id(shape, "Edge", name)
+            .id(&shape.property.id, "Edge", name)
             .and_then(|id| self.edges.get(id))
             .ok_or("the decoder reads no stored edge of that name")?;
         let curve = edge
@@ -190,10 +280,11 @@ impl<'a> AttachedGeometry<'a> {
         let parameter = interpolate(start, end, fraction)
             .ok_or("its MapPathParameter is not from 0 to 1")?
             .get();
-        let (point, tangent) = match curve.as_ref() {
+        let (point, tangent, by_length) = match curve.as_ref() {
             SolvedCurveGeometry::Line(line) => {
                 let tangent = *line.direction().as_raw();
-                (line.origin().get().translated(tangent, parameter), tangent)
+                let point = line.origin().get().translated(tangent, parameter);
+                (point, tangent, true)
             }
             SolvedCurveGeometry::Circle(circle) => {
                 let (sin, cos) = parameter.portable_sin_cos();
@@ -205,43 +296,48 @@ impl<'a> AttachedGeometry<'a> {
                         .get()
                         .translated(x.scale(cos) + y.scale(sin), circle.radius().get()),
                     y.scale(cos) - x.scale(sin),
+                    true,
                 )
             }
-            _ => return Err("the picked edge is neither a line nor a circle"),
+            SolvedCurveGeometry::Ellipse(_)
+            | SolvedCurveGeometry::Parabola(_)
+            | SolvedCurveGeometry::Hyperbola(_)
+            | SolvedCurveGeometry::Nurbs(_) => {
+                let (point, tangent) = self
+                    .evaluated
+                    .get(&(edge.id.as_str(), fraction.to_bits()))
+                    .ok_or("the picked edge has no point and tangent at MapPathParameter")?;
+                (*point, *tangent, false)
+            }
+            _ => return Err("the picked edge is on a curve of another kind"),
         };
         Ok(Station {
             point: shape.point(point).ok_or(OVERFLOW)?,
             tangent: shape.vector(tangent).ok_or(OVERFLOW)?,
+            by_length,
         })
     }
 
-    /// The roles of an edge that a plane is normal to at `fraction`: whether
-    /// the fraction is from the edge's end, where the frame decides it, and
-    /// whether the plane's normal is against the edge's direction.
+    /// How a plane with `frame` is normal to an edge at `fraction` of the
+    /// edge's parameter range from its start.
     fn normal_to_edge(
         &self,
         shape: &StoredShape<'_>,
         name: &str,
         fraction: f64,
         frame: &AttachedFrame,
-    ) -> Result<(Option<bool>, bool), &'static str> {
-        let from_start = self.station(shape, name, fraction)?;
-        let from_end = self.station(shape, name, 1.0 - fraction)?;
-        if !self.is_same_point(from_start.point, frame.origin) {
-            return Err(if self.is_same_point(from_end.point, frame.origin) {
-                "its frame is at MapPathParameter from the end of the picked edge, not from the start"
-            } else {
-                "its frame is not at MapPathParameter on the picked edge"
-            });
+    ) -> Result<NormalToEdge, &'static str> {
+        let station = self.station(shape, name, fraction)?;
+        if !self.is_same_point(station.point, frame.origin) {
+            return Err("its frame is not at MapPathParameter on the picked edge");
         }
-        if !self.is_same_line(from_start.tangent, frame.normal) {
+        if !self.is_same_line(station.tangent, frame.normal) {
             return Err("the normal of its frame is not along the picked edge at MapPathParameter");
         }
-        let decided = !self.is_same_point(from_start.point, from_end.point);
-        Ok((
-            decided.then_some(false),
-            from_start.tangent.dot(frame.normal) < 0.0,
-        ))
+        Ok(NormalToEdge {
+            against: station.tangent.dot(frame.normal) < 0.0,
+            by_length: station.by_length,
+        })
     }
 
     /// Whether a plane that is tangent to the face `face` at the vertex
@@ -254,7 +350,7 @@ impl<'a> AttachedGeometry<'a> {
     ) -> Result<bool, &'static str> {
         const OVERFLOW: &str = "the picked face or vertex has no finite place";
         let face = self
-            .id(face_shape, "Face", face)
+            .id(&face_shape.property.id, "Face", face)
             .and_then(|id| self.faces.get(id))
             .ok_or("the decoder reads no stored face of that name")?;
         let surface = self
@@ -266,7 +362,7 @@ impl<'a> AttachedGeometry<'a> {
             return Err("the picked face is not a cylinder");
         };
         let at = self
-            .id(vertex_shape, "Vertex", vertex)
+            .id(&vertex_shape.property.id, "Vertex", vertex)
             .and_then(|id| self.vertices.get(id))
             .and_then(|vertex| self.points.get(vertex.point.as_str()))
             .ok_or("the decoder reads no stored vertex of that name")?;
@@ -332,7 +428,8 @@ fn stored_float(property: &PropertyRecord) -> Option<FiniteReal> {
 /// the stored frame of the object agrees with them, or why they are not
 /// stated:
 /// - `NormalToEdge` with one edge: the plane contains the point of the edge
-///   at `MapPathParameter`, and is perpendicular to the edge there;
+///   at the fraction `MapPathParameter` of its parameter range from the
+///   start, and is perpendicular to the edge there;
 /// - `TangentPlane` with a cylindrical face and a vertex on it: the plane is
 ///   tangent to the face, and contains the vertex.
 pub(super) fn roles(
@@ -363,7 +460,7 @@ pub(super) fn roles(
             let flipped = scope
                 .source
                 .property(object, "MapReversed")
-                .and_then(stored_bool)
+                .and_then(crate::native::PropertyRecord::sole_flag)
                 .unwrap_or(false);
             AttachedFrame::of(placement, offset, flipped)
         })
@@ -383,7 +480,7 @@ pub(super) fn roles(
                 .property(object, "MapPathParameter")
                 .and_then(stored_float)
                 .ok_or("it stores no readable MapPathParameter")?;
-            let (from_end, against) = geometry.normal_to_edge(
+            let NormalToEdge { against, by_length } = geometry.normal_to_edge(
                 &stored_shape(scope, owner)?,
                 name,
                 fraction.get(),
@@ -398,12 +495,20 @@ pub(super) fn roles(
                 .map_or(Dimension::Literal(fraction), |parameter| {
                     Dimension::Parameter(parameter.id.clone())
                 });
+            // The two fractions agree at the ends of the edge.
+            let at_end =
+                matches!(&value, Dimension::Literal(value) if [0.0, 1.0].contains(&value.get()));
+            let value = if by_length || at_end {
+                ScalarDimension::Ratio(value)
+            } else {
+                ScalarDimension::ParameterRatio(value)
+            };
             Ok(vec![
                 ProvenRole {
                     reference: 0,
                     relation: Relation::AtParameter,
-                    value: Some(ScalarDimension::Ratio(value)),
-                    reversed: from_end,
+                    value: Some(value),
+                    reversed: Some(false),
                 },
                 ProvenRole {
                     reference: 0,

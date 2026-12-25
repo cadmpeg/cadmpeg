@@ -2,7 +2,6 @@
 
 mod partial_operands;
 mod repeated_owners;
-mod rescope;
 
 use crate::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_core::serde_erase::json;
@@ -569,14 +568,19 @@ fn rescoped_fields(
     arena: &str,
     record: &serde_json::Value,
 ) -> serde_json::Map<String, serde_json::Value> {
-    let mut fields = record.as_object().unwrap().clone();
+    let record = cadmpeg_ir::NativeRecord::new(
+        "f3d:Design/BulkStream.dat:record#1".try_into().unwrap(),
+        record.as_object().unwrap().clone(),
+    )
+    .unwrap();
     crate::test_support::with_decode_context(|ctx| {
-        super::super::rescope_native_reference_fields(ctx, arena, &mut fields, &|text| {
+        crate::f3z::native_ids::rescope_record(ctx, &record, arena, &|text| {
             super::super::rescope(text, "part/occurrence-2")
         })
-        .unwrap();
-    });
-    fields
+        .unwrap()
+        .fields()
+        .unwrap()
+    })
 }
 
 #[test]

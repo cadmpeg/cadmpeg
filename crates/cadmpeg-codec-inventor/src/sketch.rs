@@ -6,20 +6,27 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{
+    DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure, SketchRelation,
+};
 use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
+use cadmpeg_ir::design::stated_relation::{
+    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
+};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 
-use crate::compact_matrix::CompactMatrix;
+use crate::compact_matrix::{CompactMatrix, TRANSFORM_PREFIX};
 use crate::pmdc::{
-    content_header, inventor_id, reference_list, state_content_header, Cursor, PmDcContentHeader,
+    content_header, inventor_id, reference_list, state_content_header, PmDcContentHeader,
     PmDcReference, PmDcReferenceList,
 };
+use crate::reader::Cursor;
 use crate::record_identity::{push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RseInventory, SegmentKind};
@@ -235,6 +242,7 @@ const CIRCLE_STATE_FULL: u8 = 1;
 
 pub(crate) mod member_curve;
 pub(crate) mod spline;
+pub(crate) mod stored_curve;
 
 pub(crate) const SKETCH_TYPE: [u8; 16] = inventor_id(0x9087_4d11);
 pub(crate) const TRANSFORM_TYPE: [u8; 16] = inventor_id(0x9087_4d18);
@@ -781,8 +789,6 @@ impl TryFrom<PointTailWire> for PointTail {
     }
 }
 
-const TRANSFORM_PREFIX: u32 = 0x203;
-
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "PmDcTransformPayloadWire")]
 pub(crate) struct PmDcTransformPayload {
@@ -1031,7 +1037,7 @@ pub(crate) fn inventory(
                     }
                 }
                 SketchRecordTag::EdgeItem => {
-                    match projection::parse_edge_item(ctx, record.payload, version) {
+                    match projection::parse_edge_item(record.payload, version) {
                         Ok(value) => push_record(
                             ctx,
                             &mut inventory.edge_items,
@@ -1338,23 +1344,8 @@ fn parse_entity(
     })
 }
 
-fn point2(cursor: &mut Cursor<'_>, field: &str) -> Result<[FiniteReal; 2], CodecError> {
-    Ok([
-        cursor.f64(&format!("{field} u"))?,
-        cursor.f64(&format!("{field} v"))?,
-    ])
-}
-
-fn point3(cursor: &mut Cursor<'_>, field: &str) -> Result<[FiniteReal; 3], CodecError> {
-    Ok([
-        cursor.f64(&format!("{field} x"))?,
-        cursor.f64(&format!("{field} y"))?,
-        cursor.f64(&format!("{field} z"))?,
-    ])
-}
-
 fn parse_point(cursor: &mut Cursor<'_>, version: u8) -> Result<PmDcSketchEntityKind, CodecError> {
-    let position = point2(cursor, "sketch point")?;
+    let position = cursor.f64_array("sketch point")?;
     let endpoint_of = reference_list(cursor, 2, "point endpoint-of list")?;
     let center_of = reference_list(cursor, 2, "point center-of list")?;
     let tail = point_tail::parse_tail(cursor, version)?;
@@ -1371,18 +1362,14 @@ fn edge_prefix(
     fixed_tail: usize,
     field: &str,
 ) -> Result<(PmDcReferenceList, Vec<PmDcReferenceList>), CodecError> {
-    let points = reference_list(cursor, 2, &format!("{field} point list"))?;
+    let points = reference_list(cursor, 2, "edge point list")?;
     let mut auxiliary = Vec::new();
     let tail8 = fixed_tail
         .checked_add(8)
         .ok_or_else(|| CodecError::malformed("Inventor edge tail size overflow"))?;
     if cursor.remaining() >= tail8 && cursor.peek_u32("edge auxiliary-list marker")? == 0x3000_0002
     {
-        auxiliary.push(reference_list(
-            cursor,
-            2,
-            &format!("{field} auxiliary list 0"),
-        )?);
+        auxiliary.push(reference_list(cursor, 2, "edge auxiliary list")?);
     } else if cursor.remaining() >= tail8 {
         let gate = [
             cursor.u32("edge list gate 0")?,
@@ -1398,19 +1385,11 @@ fn edge_prefix(
                 )));
             }
         }
-        auxiliary.push(reference_list(
-            cursor,
-            2,
-            &format!("{field} auxiliary list 0"),
-        )?);
+        auxiliary.push(reference_list(cursor, 2, "edge auxiliary list")?);
         if cursor.remaining() >= tail8
             && cursor.peek_u32("edge auxiliary-list marker")? == 0x3000_0002
         {
-            auxiliary.push(reference_list(
-                cursor,
-                2,
-                &format!("{field} auxiliary list 1"),
-            )?);
+            auxiliary.push(reference_list(cursor, 2, "edge auxiliary list")?);
         }
     }
     close_edge_prefix(cursor, fixed_tail, field, points, auxiliary)
@@ -1434,8 +1413,8 @@ fn close_edge_prefix(
 
 fn parse_line(cursor: &mut Cursor<'_>) -> Result<PmDcSketchEntityKind, CodecError> {
     let (points, auxiliary) = edge_prefix(cursor, 32, "line")?;
-    let origin = point2(cursor, "line origin")?;
-    let direction = point2(cursor, "line direction")?;
+    let origin = cursor.f64_array("line origin")?;
+    let direction = cursor.f64_array("line direction")?;
     Ok(PmDcSketchEntityKind::Line {
         points,
         auxiliary,
@@ -1464,7 +1443,7 @@ fn parse_circle(cursor: &mut Cursor<'_>) -> Result<PmDcSketchEntityKind, CodecEr
 fn parse_ellipse(cursor: &mut Cursor<'_>) -> Result<PmDcSketchEntityKind, CodecError> {
     let (points, auxiliary) = edge_prefix(cursor, 37, "ellipse")?;
     let center = cursor.reference("ellipse center reference")?;
-    let major_direction = point2(cursor, "ellipse major direction")?;
+    let major_direction = cursor.f64_array("ellipse major direction")?;
     let major_radius = cursor.f64("ellipse major radius")?;
     let minor_radius = cursor.f64("ellipse minor radius")?;
     let state = cursor.u8("ellipse state")?;
@@ -1488,15 +1467,7 @@ fn parse_ellipse(cursor: &mut Cursor<'_>) -> Result<PmDcSketchEntityKind, CodecE
 fn parse_transform(source: View<'_>, version: u8) -> Result<PmDcTransformPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
-    let prefix_present = cursor.peek_u32("transform prefix")? == TRANSFORM_PREFIX;
-    if prefix_present {
-        cursor.u32("transform prefix")?;
-    }
-    let value_mask = cursor.u16("transform value mask")?;
-    let zero_mask = cursor.u16("transform zero mask")?;
-    let matrix = CompactMatrix::try_new(value_mask, zero_mask, |_| {
-        cursor.f64("transform explicit value")
-    })?;
+    let (prefix_present, matrix) = cursor.prefixed_matrix()?;
     cursor.finish("transform")?;
     Ok(PmDcTransformPayload {
         save_version_major: version,
@@ -1520,7 +1491,7 @@ fn parse_direction(source: View<'_>, version: u8) -> Result<PmDcDirectionPayload
             )));
         }
     };
-    let direction = point3(&mut cursor, "direction vector")?;
+    let direction = cursor.f64_array("direction vector")?;
     cursor.finish("direction")?;
     Ok(PmDcDirectionPayload {
         save_version_major: version,
@@ -1532,39 +1503,13 @@ fn parse_direction(source: View<'_>, version: u8) -> Result<PmDcDirectionPayload
     })
 }
 
-fn map_header(
-    cursor: &mut Cursor<'_>,
-    field: &str,
-) -> Result<(usize, Option<[u32; 2]>), CodecError> {
-    let marker = [
-        cursor.u16("constraint map marker 0")?,
-        cursor.u16("constraint map marker 1")?,
-    ];
-    if marker != [6, 0x3000] {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor PmDc {field} marker is {marker:?}"
-        )));
-    }
-    let count = usize::try_from(cursor.u32("constraint map count")?)
-        .map_err(|_| CodecError::Malformed("Inventor numeric value exceeds target range".into()))?;
-    let metadata = (count != 0)
-        .then(|| {
-            Ok::<_, CodecError>([
-                cursor.u32("constraint map metadata 0")?,
-                cursor.u32("constraint map metadata 1")?,
-            ])
-        })
-        .transpose()?;
-    Ok((count, metadata))
-}
-
 fn reference_scalar_map(cursor: &mut Cursor<'_>) -> Result<PmDcReferenceScalarMap, CodecError> {
-    let (count, metadata) = map_header(cursor, "constraint scalar map")?;
+    let (count, metadata) = cursor.list_head(6, 12, "constraint scalar map", Cursor::u32_array)?;
     let mut entries = Vec::new();
-    for index in 0..count {
+    for _ in 0..count {
         entries.push((
             cursor.reference("constraint scalar-map key")?,
-            cursor.f64(&format!("constraint scalar-map value {index}"))?,
+            cursor.f64("constraint scalar-map value")?,
         ));
     }
     PmDcReferenceScalarMap::new(metadata, entries).ok_or_else(|| {
@@ -1573,7 +1518,8 @@ fn reference_scalar_map(cursor: &mut Cursor<'_>) -> Result<PmDcReferenceScalarMa
 }
 
 fn reference_pair_map(cursor: &mut Cursor<'_>) -> Result<PmDcReferencePairMap, CodecError> {
-    let (count, metadata) = map_header(cursor, "constraint reference map")?;
+    let (count, metadata) =
+        cursor.list_head(6, 8, "constraint reference map", Cursor::u32_array)?;
     let mut entries = Vec::new();
     for _ in 0..count {
         entries.push((
@@ -1708,13 +1654,13 @@ fn parse_constraint(
             value: cursor.u32("distance dimension value")?,
             first: cursor.reference("distance dimension first reference")?,
             second: cursor.reference("distance dimension second reference")?,
-            values: f64_array(&mut cursor, "distance dimension values")?,
+            values: cursor.f64_array("distance dimension values")?,
         },
         SketchConstraintTag::Angle => PmDcSketchConstraintKind::Angle {
             value: cursor.u32("angle dimension value")?,
             first: cursor.reference("angle dimension first reference")?,
             second: cursor.reference("angle dimension second reference")?,
-            values: f64_array(&mut cursor, "angle dimension values")?,
+            values: cursor.f64_array("angle dimension values")?,
             flags: cursor.u16("angle dimension flags")?,
         },
         SketchConstraintTag::Midpoint => PmDcSketchConstraintKind::Midpoint {
@@ -1769,7 +1715,7 @@ fn parse_constraint(
                 value,
                 reference,
                 vertex,
-                position: f64_array(&mut cursor, "polygon control vertex position")?,
+                position: cursor.f64_array("polygon control vertex position")?,
                 flags: cadmpeg_ir::native::bytes::NativeBytes::new([
                     cursor.u8("polygon control first flag")?,
                     cursor.u8("polygon control second flag")?,
@@ -1794,17 +1740,6 @@ fn parse_constraint(
         header,
         kind,
     })
-}
-
-fn f64_array<const N: usize>(
-    cursor: &mut Cursor<'_>,
-    field: &str,
-) -> Result<[FiniteReal; N], CodecError> {
-    let mut values = [FiniteReal::ZERO; N];
-    for value in &mut values {
-        *value = cursor.f64(field)?;
-    }
-    Ok(values)
 }
 
 fn distance_constraint_fields(
@@ -2013,12 +1948,7 @@ pub(crate) fn project(
     let mut placed_by_sketch = HashMap::<_, Vec<usize>>::new();
     let mut definitions = HashMap::<_, Vec<_>>::new();
     for entity in &inventory.entities {
-        if matches!(
-            entity.kind,
-            PmDcSketchEntityKind::Line { .. }
-                | PmDcSketchEntityKind::Circle { .. }
-                | PmDcSketchEntityKind::Ellipse { .. }
-        ) {
+        if curve::is_curve(entity) {
             definitions
                 .entry((
                     entity.identity.segment_token.as_str(),
@@ -2823,7 +2753,10 @@ fn emit_paired_point(
     ctx.charge_entities(2, "project Inventor sketch constraint")?;
     for (id, curve) in ids.into_iter().zip([left_read, right_read]) {
         pending.push(read::PendingConstraint {
-            decision: read::RelationDecision::Coincident([point_id.clone(), curve.id.clone()]),
+            decision: read::RelationDecision::Typed(SketchRelation::Coincident {
+                a: Operand::Entity(point_id.clone()),
+                b: Operand::Entity(curve.id.clone()),
+            }),
             orientation: None,
             id,
             sketch: point.sketch.clone(),
@@ -2913,7 +2846,7 @@ pub(crate) fn polygon_control_vertex_loss(
 
 /// Whether a distance dimension has an axis line as an operand. Its
 /// parameter is then twice the distance between the operands.
-fn measures_axis_line(members: &[&read::ReadEntity; 2], axis_lines: &HashSet<String>) -> bool {
+fn measures_axis_line(members: &[&read::ReadEntity], axis_lines: &HashSet<String>) -> bool {
     members.iter().any(|member| {
         member
             .native_ref
@@ -2933,8 +2866,8 @@ pub(crate) enum NativeFallback {
 }
 
 /// The operand references of a constraint kind, with the field name each
-/// reference is stored under. Group relations name no operands a native
-/// relation could state.
+/// reference is stored under. The group relations name no operands that a
+/// native relation could state.
 fn operand_references(kind: &PmDcSketchConstraintKind) -> Vec<(&'static str, PmDcReference)> {
     use PmDcSketchConstraintKind as Kind;
     match kind {
@@ -2951,6 +2884,7 @@ fn operand_references(kind: &PmDcSketchConstraintKind) -> Vec<(&'static str, PmD
         | Kind::Angle { first, second, .. }
         | Kind::HorizontalAlignment { first, second }
         | Kind::VerticalAlignment { first, second }
+        | Kind::PolygonRelation { first, second, .. }
         | Kind::Collinear { first, second, .. } => vec![("first", *first), ("second", *second)],
         Kind::Horizontal { entity, .. }
         | Kind::Vertical { entity, .. }
@@ -2971,14 +2905,12 @@ fn operand_references(kind: &PmDcSketchConstraintKind) -> Vec<(&'static str, PmD
             ("second", second[0]),
             ("second", second[1]),
         ],
-        Kind::PolygonRelation { .. } | Kind::PolygonControl { .. } | Kind::BlockGroup { .. } => {
-            Vec::new()
-        }
+        Kind::PolygonControl { .. } | Kind::BlockGroup { .. } => Vec::new(),
     }
 }
 
-/// The native relation kind name a constraint kind transfers under when its
-/// maps or parameter binding are unresolved.
+/// The native relation kind name a constraint kind transfers under where it
+/// has no typed relation.
 fn native_kind_name(kind: &PmDcSketchConstraintKind) -> &'static str {
     use PmDcSketchConstraintKind as Kind;
     match kind {
@@ -3066,80 +2998,6 @@ fn dimension_parameter_unresolved(
     }
 }
 
-/// Transfers a constraint whose maps or parameter binding are unresolved as
-/// a native relation with its operands, when every operand reads exactly into
-/// one sketch. Group relations and circle parameters keep their refusal.
-fn native_fallback(
-    ctx: &DecodeContext<'_>,
-    constraint: &PmDcSketchConstraint,
-    entities: &HashMap<(&str, u32), &read::ReadEntity>,
-    parameters: &HashMap<String, ParameterId>,
-    reason: NativeFallback,
-) -> Option<Result<BuiltConstraint, CodecError>> {
-    macro_rules! admit {
-        ($result:expr) => {
-            if let Err(error) = $result {
-                return Some(Err(error));
-            }
-        };
-    }
-    let references = operand_references(&constraint.kind);
-    let mut members = Vec::with_capacity(references.len());
-    for (_, reference) in &references {
-        let ordinal = reference.index().checked_sub(1)?;
-        members.push(entities.get(&(constraint.identity.segment_token.as_str(), ordinal))?);
-    }
-    let first = members.first()?;
-    if members.iter().any(|member| member.sketch != first.sketch) {
-        return None;
-    }
-    let parameter = match reason {
-        NativeFallback::Map => dimension_parameter(constraint)
-            .and_then(|reference| resolve_parameter(constraint, reference, parameters)),
-        NativeFallback::Parameter => None,
-    };
-    let operands = references
-        .iter()
-        .map(|(field, reference)| {
-            Some(native_operand(
-                constraint,
-                cadmpeg_core::text::NonBlankString::new(*field)?,
-                *reference,
-            ))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let flags = match &constraint.kind {
-        // The angle relation carries its flags in the kind word.
-        PmDcSketchConstraintKind::Angle { flags, .. } => u64::from(*flags),
-        _ => u64::from(constraint.header.content.flags),
-    };
-    let decision = read::RelationDecision::Native {
-        native_kind: cadmpeg_core::text::NonBlankString::new(native_kind_name(&constraint.kind))?,
-        native_state: Some(u64::from(constraint.header.state.cast_unsigned())),
-        native_flags: Some(flags),
-        entities: members.iter().map(|member| member.id.clone()).collect(),
-        parameter,
-        operands,
-    };
-    let id = SketchConstraintId::mint(format!(
-        "inventor:design:sketch-constraint#{}-{}",
-        constraint.identity.segment_token, constraint.identity.record_ordinal
-    ))
-    .ok()?;
-    let relation = read::PendingConstraint {
-        decision,
-        orientation: relation_orientation(&constraint.kind),
-        id,
-        sketch: first.sketch.clone(),
-        native_ref: constraint.id(),
-    };
-    admit!(ctx.charge_entities(1, "project Inventor sketch constraint"));
-    Some(Ok(BuiltConstraint {
-        relation,
-        fallback: Some(reason),
-    }))
-}
-
 struct BuiltConstraint {
     relation: read::PendingConstraint,
     /// Why the relation transferred as a native relation, when it did.
@@ -3223,6 +3081,110 @@ fn point_on_resolved_spline(spline: &read::ReadEntity, point: &read::ReadEntity)
     spline::point_lies_on_polynomial_spline(curve, position.get())
 }
 
+/// The entities of the operands of one constraint. A point of a curve is a
+/// record of its own, which a relation names itself.
+struct Members<'a>(Vec<&'a read::ReadEntity>);
+
+impl SketchPlaces<Planar> for Members<'_> {
+    fn entity(&self, entity: &SketchEntityId) -> Operand<Planar> {
+        Operand::Entity(entity.clone())
+    }
+
+    fn point(&mut self, _: &SketchEntityId, _: CurvePoint) -> Option<Operand<Planar>> {
+        None
+    }
+
+    fn position(&mut self, (entity, _): Place<'_, SketchEntityId>) -> Option<[f64; 2]> {
+        let member = self.0.iter().find(|member| &member.id == entity)?;
+        match &member.curve.planar {
+            Some(PlanarCurve::Point(point)) => Some([point.get().u, point.get().v]),
+            _ => None,
+        }
+    }
+
+    fn class(&self, entity: &SketchEntityId) -> Option<EntityClass> {
+        let member = self.0.iter().find(|member| &member.id == entity)?;
+        member.class()
+    }
+}
+
+/// What a constraint states on `members`, the entities of its
+/// [`operand_references`] in their order.
+fn stated_relation<'a>(
+    constraint: &PmDcSketchConstraint,
+    members: &[&'a read::ReadEntity],
+    axis_lines: &HashSet<String>,
+) -> StatedRelation<'a, Planar> {
+    use PmDcSketchConstraintKind as Kind;
+    use StatedRelation as Stated;
+    let places = members
+        .iter()
+        .map(|member| (&member.id, None))
+        .collect::<Vec<_>>();
+    let all = |class| members.iter().all(|member| member.class() == Some(class));
+    let distance = |between, along, doubled| Stated::Distance {
+        between,
+        along,
+        doubled,
+        signed: false,
+    };
+    match (&constraint.kind, places.as_slice()) {
+        (Kind::SplinePoint { .. }, _) if point_on_resolved_spline(members[0], members[1]) => {
+            Stated::Coincident(places)
+        }
+        (Kind::Coincident { .. }, _) => Stated::Coincident(places),
+        (Kind::Parallel { .. }, &[a, b]) => Stated::Parallel([a, b]),
+        (Kind::Perpendicular { .. }, &[a, b]) => Stated::Perpendicular([a, b]),
+        // The solver hint locates the tangency; it does not change the relation.
+        (Kind::Tangent { .. }, &[a, b]) => Stated::Tangent([a, b]),
+        (Kind::Horizontal { .. }, &[line]) => Stated::Horizontal(line, None),
+        (Kind::Vertical { .. }, &[line]) => Stated::Vertical(line, None),
+        (Kind::HorizontalAlignment { .. }, &[a, b]) => Stated::Horizontal(a, Some(b)),
+        (Kind::VerticalAlignment { .. }, &[a, b]) => Stated::Vertical(a, Some(b)),
+        (Kind::HorizontalDistance { .. }, &[a, b]) => {
+            distance([a, b], DistanceAxis::Horizontal, false)
+        }
+        (Kind::VerticalDistance { .. }, &[a, b]) => distance([a, b], DistanceAxis::Vertical, false),
+        (Kind::Distance { .. }, &[a, b]) => distance(
+            [a, b],
+            DistanceAxis::Aligned,
+            measures_axis_line(members, axis_lines),
+        ),
+        (Kind::Radius { .. }, &[(of, _)]) => Stated::Radial {
+            of: vec![of],
+            measure: RadialMeasure::Radius,
+        },
+        (Kind::Diameter { .. }, &[(of, _)]) => Stated::Radial {
+            of: vec![of],
+            measure: RadialMeasure::Diameter,
+        },
+        (Kind::EqualRadius { .. }, &[a, b]) if all(EntityClass::Circle) => Stated::Equal([a, b]),
+        (Kind::EqualLength { .. } | Kind::PolygonRelation { .. }, &[a, b])
+            if all(EntityClass::Line) =>
+        {
+            Stated::Equal([a, b])
+        }
+        (Kind::Midpoint { .. }, &[(of, _), point])
+            if curve::midpoint_supported(constraint, members[0].curve.planar.as_ref()) =>
+        {
+            Stated::Midpoint { point, of }
+        }
+        (Kind::Fix { .. }, &[place]) => Stated::Fixed(place),
+        (Kind::Collinear { .. }, &[a, b]) => Stated::Collinear([a, b]),
+        (Kind::EqualDistance { .. }, &[a, b, c, d]) => Stated::EqualDistance([[a, b], [c, d]]),
+        (Kind::Symmetric { .. }, &[a, b, about]) => Stated::Symmetric {
+            members: [a, b],
+            about,
+        },
+        _ => Stated::Other(places),
+    }
+}
+
+/// The relation of `constraint`: an angle of two lines, whose sector the
+/// solved geometry decides, a typed relation, or a native one with the
+/// operands that the record stores. `None` where an operand has no entity or
+/// the operands lie in several sketches.
+/// The group relations and circle parameters have no native relation.
 fn project_constraint(
     ctx: &DecodeContext<'_>,
     constraint: &PmDcSketchConstraint,
@@ -3230,488 +3192,104 @@ fn project_constraint(
     parameters: &HashMap<String, ParameterId>,
     axis_lines: &HashSet<String>,
 ) -> Option<Result<BuiltConstraint, CodecError>> {
-    macro_rules! admit {
-        ($result:expr) => {
-            if let Err(error) = $result {
-                return Some(Err(error));
-            }
-        };
-    }
-
-    let maps_ok = constraint_maps_supported(constraint);
-    let parameter_ok = !dimension_parameter_unresolved(constraint, parameters);
-    if !maps_ok || !parameter_ok {
-        // Group relations and circle parameters state no operands a native
-        // relation could carry; they keep their refusal.
-        if matches!(
-            constraint.kind,
-            PmDcSketchConstraintKind::CircleParameter { .. }
-                | PmDcSketchConstraintKind::BlockGroup { .. }
-                | PmDcSketchConstraintKind::PolygonControl { .. }
-                | PmDcSketchConstraintKind::PolygonRelation { .. }
-        ) {
-            return None;
-        }
-        let reason = if maps_ok {
-            NativeFallback::Parameter
-        } else {
-            NativeFallback::Map
-        };
-        return native_fallback(ctx, constraint, entities, parameters, reason);
-    }
-    let state = u64::from(constraint.header.state.cast_unsigned());
-    let header_flags = u64::from(constraint.header.content.flags);
-    let resolve = |reference: PmDcReference| {
-        entities
-            .get(&(
-                constraint.identity.segment_token.as_str(),
-                reference.index().checked_sub(1)?,
-            ))
-            .copied()
+    use PmDcSketchConstraintKind as Kind;
+    let fallback = if !constraint_maps_supported(constraint) {
+        Some(NativeFallback::Map)
+    } else if dimension_parameter_unresolved(constraint, parameters) {
+        Some(NativeFallback::Parameter)
+    } else {
+        None
     };
-    let native = |kind: cadmpeg_core::text::NonBlankString,
-                  members: [&read::ReadEntity; 2],
-                  parameter: Option<ParameterId>,
-                  operands: Vec<read::NativeOperand>,
-                  flags: u64| {
-        read::RelationDecision::Native {
-            native_kind: kind,
-            native_state: Some(state),
-            native_flags: Some(flags),
-            entities: members.iter().map(|entity| entity.id.clone()).collect(),
-            parameter,
-            operands,
-        }
-    };
-    let (decision, orientation, members) = match constraint.kind {
-        PmDcSketchConstraintKind::SplinePoint { spline, point } => {
-            let members = [resolve(spline)?, resolve(point)?];
-            let decision = if point_on_resolved_spline(members[0], members[1]) {
-                read::RelationDecision::Coincident([members[0].id.clone(), members[1].id.clone()])
-            } else {
-                native(
-                    cadmpeg_core::nonblank_literal!("spline_point"),
-                    members,
-                    None,
-                    vec![
-                        native_operand(
-                            constraint,
-                            cadmpeg_core::nonblank_literal!("spline"),
-                            spline,
-                        ),
-                        native_operand(constraint, cadmpeg_core::nonblank_literal!("point"), point),
-                    ],
-                    header_flags,
-                )
-            };
-            (decision, None, members)
-        }
-        PmDcSketchConstraintKind::Coincident { first, second } => {
-            let members = [resolve(first)?, resolve(second)?];
-            (
-                read::RelationDecision::Coincident([members[0].id.clone(), members[1].id.clone()]),
-                None,
-                members,
-            )
-        }
-        PmDcSketchConstraintKind::Parallel {
-            first,
-            second,
-            orientation,
-        } => {
-            let members = [resolve(first)?, resolve(second)?];
-            (
-                read::RelationDecision::Parallel([members[0].id.clone(), members[1].id.clone()]),
-                Some(u32::from(orientation)),
-                members,
-            )
-        }
-        PmDcSketchConstraintKind::Perpendicular {
-            first,
-            second,
-            orientation,
-        } => {
-            let members = [resolve(first)?, resolve(second)?];
-            (
-                read::RelationDecision::Perpendicular([
-                    members[0].id.clone(),
-                    members[1].id.clone(),
-                ]),
-                Some(u32::from(orientation)),
-                members,
-            )
-        }
-        PmDcSketchConstraintKind::Tangent {
-            first,
-            second,
-            extension,
-        } => {
-            // The solver hint locates the tangency; it does not change the relation.
-            let members = [resolve(first)?, resolve(second)?];
-            (
-                read::RelationDecision::Tangent([members[0].id.clone(), members[1].id.clone()]),
-                extension,
-                members,
-            )
-        }
-        PmDcSketchConstraintKind::Horizontal { entity, state } => {
-            let member = resolve(entity)?;
-            (
-                read::RelationDecision::Horizontal(member.id.clone()),
-                Some(u32::from(state)),
-                [member, member],
-            )
-        }
-        PmDcSketchConstraintKind::Vertical { entity, state } => {
-            let member = resolve(entity)?;
-            (
-                read::RelationDecision::Vertical(member.id.clone()),
-                Some(u32::from(state)),
-                [member, member],
-            )
-        }
-        PmDcSketchConstraintKind::HorizontalDistance {
-            first,
-            second,
-            parameter,
-            ..
-        }
-        | PmDcSketchConstraintKind::VerticalDistance {
-            first,
-            second,
-            parameter,
-            ..
-        } => {
-            let horizontal = matches!(
-                constraint.kind,
-                PmDcSketchConstraintKind::HorizontalDistance { .. }
-            );
-            let members = [resolve(first)?, resolve(second)?];
-            let parameter = resolve_parameter(constraint, parameter, parameters)?;
-            let coordinate = |member: &read::ReadEntity| match member.curve.planar {
-                Some(PlanarCurve::Point(point)) if horizontal => Some(point.get().u),
-                Some(PlanarCurve::Point(point)) => Some(point.get().v),
-                _ => None,
-            };
-            // The parameter is a magnitude; §6.1 orders the points so the
-            // signed difference `b - a` is non-negative.
-            let ordered = match (coordinate(members[0]), coordinate(members[1])) {
-                (Some(a), Some(b)) if b >= a => Some([members[0], members[1]]),
-                (Some(_), Some(_)) => Some([members[1], members[0]]),
-                _ => None,
-            };
-            let decision = match ordered {
-                Some([a, b]) if horizontal => read::RelationDecision::HorizontalDistance {
-                    first: a.id.clone(),
-                    second: b.id.clone(),
-                    parameter,
-                },
-                Some([a, b]) => read::RelationDecision::VerticalDistance {
-                    first: a.id.clone(),
-                    second: b.id.clone(),
-                    parameter,
-                },
-                None => native(
-                    if horizontal {
-                        cadmpeg_core::nonblank_literal!("horizontal_distance_dimension")
-                    } else {
-                        cadmpeg_core::nonblank_literal!("vertical_distance_dimension")
-                    },
-                    members,
-                    Some(parameter),
-                    vec![
-                        native_operand(constraint, cadmpeg_core::nonblank_literal!("first"), first),
-                        native_operand(
-                            constraint,
-                            cadmpeg_core::nonblank_literal!("second"),
-                            second,
-                        ),
-                    ],
-                    header_flags,
-                ),
-            };
-            (decision, None, members)
-        }
-        PmDcSketchConstraintKind::Radius { entity, .. } => {
-            let member = resolve(entity)?;
-            let parameter =
-                resolve_parameter(constraint, constraint.header.parameter?, parameters)?;
-            (
-                read::RelationDecision::Radius {
-                    entity: member.id.clone(),
-                    parameter,
-                },
-                None,
-                [member, member],
-            )
-        }
-        PmDcSketchConstraintKind::Diameter { entity, .. } => {
-            let member = resolve(entity)?;
-            let parameter =
-                resolve_parameter(constraint, constraint.header.parameter?, parameters)?;
-            (
-                read::RelationDecision::Diameter {
-                    entity: member.id.clone(),
-                    parameter,
-                },
-                None,
-                [member, member],
-            )
-        }
-        PmDcSketchConstraintKind::CircleCenter { entity, center } => {
-            let members = [resolve(entity)?, resolve(center)?];
-            (
-                native(
-                    cadmpeg_core::text::NonBlankString::new(read::CIRCLE_CENTER_KIND)?,
-                    members,
-                    None,
-                    vec![
-                        native_operand(
-                            constraint,
-                            cadmpeg_core::nonblank_literal!("entity"),
-                            entity,
-                        ),
-                        native_operand(
-                            constraint,
-                            cadmpeg_core::nonblank_literal!("center"),
-                            center,
-                        ),
-                    ],
-                    header_flags,
-                ),
-                None,
-                members,
-            )
-        }
-        PmDcSketchConstraintKind::EqualRadius { first, second } => {
-            let members = [resolve(first)?, resolve(second)?];
-            if !members.iter().all(|member| {
-                matches!(
-                    member.curve.planar,
-                    Some(
-                        cadmpeg_ir::design::ops::sketch::PlanarCurve::Circle { .. }
-                            | cadmpeg_ir::design::ops::sketch::PlanarCurve::Arc { .. }
-                    )
-                )
-            }) {
-                return None;
-            }
-            (
-                read::RelationDecision::Equal([members[0].id.clone(), members[1].id.clone()]),
-                None,
-                members,
-            )
-        }
-        PmDcSketchConstraintKind::EqualLength { first, second }
-        | PmDcSketchConstraintKind::PolygonRelation { first, second, .. } => {
-            let members = [resolve(first)?, resolve(second)?];
-            if !members.iter().all(|member| {
-                matches!(
-                    member.curve.planar,
-                    Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. })
-                )
-            }) {
-                return None;
-            }
-            (
-                read::RelationDecision::Equal([members[0].id.clone(), members[1].id.clone()]),
-                None,
-                members,
-            )
-        }
-        PmDcSketchConstraintKind::Distance { first, second, .. } => {
-            let members = [resolve(first)?, resolve(second)?];
-            let parameter =
-                resolve_parameter(constraint, constraint.header.parameter?, parameters)?;
-            (
-                read::RelationDecision::Distance {
-                    first: members[0].id.clone(),
-                    second: members[1].id.clone(),
-                    parameter,
-                    doubled: measures_axis_line(&members, axis_lines),
-                },
-                None,
-                members,
-            )
-        }
-        PmDcSketchConstraintKind::Angle {
-            first,
-            second,
-            flags,
-            ..
-        } => {
-            let members = [resolve(first)?, resolve(second)?];
-            let parameter =
-                resolve_parameter(constraint, constraint.header.parameter?, parameters)?;
-            let decision = if members.iter().all(|member| {
-                matches!(
-                    member.curve.planar,
-                    Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. })
-                )
-            }) {
-                read::RelationDecision::Angle {
-                    first: members[0].id.clone(),
-                    second: members[1].id.clone(),
-                    parameter,
-                    flags,
-                    sector: cadmpeg_core::text::NonBlankString::new(format!(
-                        "inventor:angle-flags:{flags}"
-                    ))?,
-                }
-            } else {
-                native(
-                    cadmpeg_core::nonblank_literal!("angle_dimension"),
-                    members,
-                    Some(parameter),
-                    vec![
-                        native_operand(constraint, cadmpeg_core::nonblank_literal!("first"), first),
-                        native_operand(
-                            constraint,
-                            cadmpeg_core::nonblank_literal!("second"),
-                            second,
-                        ),
-                    ],
-                    u64::from(flags),
-                )
-            };
-            (decision, None, members)
-        }
-        PmDcSketchConstraintKind::Midpoint { entity, point, .. } => {
-            let members = [resolve(point)?, resolve(entity)?];
-            let decision =
-                if curve::midpoint_supported(constraint, members[1].curve.planar.as_ref()) {
-                    read::RelationDecision::Midpoint {
-                        point: members[0].id.clone(),
-                        of: members[1].id.clone(),
-                    }
-                } else {
-                    native(
-                        cadmpeg_core::nonblank_literal!("midpoint"),
-                        [members[1], members[0]],
-                        None,
-                        vec![
-                            native_operand(
-                                constraint,
-                                cadmpeg_core::nonblank_literal!("entity"),
-                                entity,
-                            ),
-                            native_operand(
-                                constraint,
-                                cadmpeg_core::nonblank_literal!("point"),
-                                point,
-                            ),
-                        ],
-                        header_flags,
-                    )
-                };
-            (decision, None, members)
-        }
-        PmDcSketchConstraintKind::Fix { entity } => {
-            let member = resolve(entity)?;
-            (
-                read::RelationDecision::Fixed(member.id.clone()),
-                None,
-                [member, member],
-            )
-        }
-        PmDcSketchConstraintKind::HorizontalAlignment { first, second }
-        | PmDcSketchConstraintKind::VerticalAlignment { first, second } => {
-            let members = [resolve(first)?, resolve(second)?];
-            let axis = if matches!(
-                constraint.kind,
-                PmDcSketchConstraintKind::HorizontalAlignment { .. }
-            ) {
-                read::CoordinateAxis::V
-            } else {
-                read::CoordinateAxis::U
-            };
-            (
-                read::RelationDecision::SameCoordinate {
-                    first: members[0].id.clone(),
-                    second: members[1].id.clone(),
-                    axis,
-                },
-                None,
-                members,
-            )
-        }
-        PmDcSketchConstraintKind::Collinear {
-            first,
-            second,
-            state,
-        } => {
-            let members = [resolve(first)?, resolve(second)?];
-            (
-                read::RelationDecision::Collinear([members[0].id.clone(), members[1].id.clone()]),
-                Some(u32::from(state)),
-                members,
-            )
-        }
-        PmDcSketchConstraintKind::EqualDistance { first, second } => {
-            let pair = |[a, b]: [PmDcReference; 2]| Some([resolve(a)?, resolve(b)?]);
-            let (first, second) = (pair(first)?, pair(second)?);
-            if second
-                .iter()
-                .chain(&first[1..])
-                .any(|entity| entity.sketch != first[0].sketch)
-            {
-                return None;
-            }
-            (
-                read::RelationDecision::EqualDistance {
-                    first: [first[0].id.clone(), first[1].id.clone()],
-                    second: [second[0].id.clone(), second[1].id.clone()],
-                },
-                None,
-                first,
-            )
-        }
-        PmDcSketchConstraintKind::BlockGroup { .. }
-        | PmDcSketchConstraintKind::CircleParameter { .. }
-        | PmDcSketchConstraintKind::PolygonControl { .. } => return None,
-        PmDcSketchConstraintKind::Symmetric {
-            first,
-            second,
-            axis,
-        } => {
-            let members = [resolve(first)?, resolve(second)?];
-            let axis = resolve(axis)?;
-            if axis.sketch != members[0].sketch {
-                return None;
-            }
-            (
-                read::RelationDecision::Symmetric {
-                    first: members[0].id.clone(),
-                    second: members[1].id.clone(),
-                    axis: axis.id.clone(),
-                },
-                None,
-                members,
-            )
-        }
-    };
-    if members[0].sketch != members[1].sketch {
+    let references = operand_references(&constraint.kind);
+    let token = constraint.identity.segment_token.as_str();
+    let members = references
+        .iter()
+        .map(|(_, reference)| {
+            let ordinal = reference.index().checked_sub(1)?;
+            entities.get(&(token, ordinal)).copied()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let sketch = members.first()?.sketch.clone();
+    if members.iter().any(|member| member.sketch != sketch) {
         return None;
     }
-    let native_ref = constraint.id();
-    let id = SketchConstraintId::mint(format!(
-        "inventor:design:sketch-constraint#{}-{}",
-        constraint.identity.segment_token, constraint.identity.record_ordinal
-    ))
-    .ok()?;
-    let sketch = members[0].sketch.clone();
+    let parameter = dimension_parameter(constraint)
+        .and_then(|reference| resolve_parameter(constraint, reference, parameters));
+    let mut places = Members(members);
+    let decision = match (&constraint.kind, &parameter, places.0.as_slice()) {
+        _ if fallback.is_some() => None,
+        (Kind::Angle { flags, .. }, Some(parameter), &[first, second])
+            if [first, second]
+                .iter()
+                .all(|member| member.class() == Some(EntityClass::Line)) =>
+        {
+            Some(read::RelationDecision::Angle {
+                first: first.id.clone(),
+                second: second.id.clone(),
+                parameter: parameter.clone(),
+                flags: *flags,
+                sector: cadmpeg_core::text::NonBlankString::new(format!(
+                    "inventor:angle-flags:{flags}"
+                ))?,
+            })
+        }
+        _ => {
+            let stated = stated_relation(constraint, &places.0, axis_lines);
+            let value = parameter
+                .clone()
+                .zip(stated.quantity())
+                .and_then(|(parameter, quantity)| ScalarDimension::bound(parameter, quantity));
+            match stated.typed(&mut places, value.as_ref(), false) {
+                Some(Statement::Relations(relation, further)) if further.is_empty() => {
+                    Some(read::RelationDecision::Typed(relation))
+                }
+                _ => None,
+            }
+        }
+    };
+    let decision = match (decision, &constraint.kind) {
+        (Some(decision), _) => decision,
+        (
+            None,
+            Kind::CircleParameter { .. }
+            | Kind::BlockGroup { .. }
+            | Kind::PolygonControl { .. }
+            | Kind::PolygonRelation { .. },
+        ) => return None,
+        (None, kind) => read::RelationDecision::Native {
+            native_kind: cadmpeg_core::text::NonBlankString::new(native_kind_name(kind))?,
+            native_state: Some(u64::from(constraint.header.state.cast_unsigned())),
+            native_flags: Some(match kind {
+                // The angle relation carries its flags in the kind word.
+                Kind::Angle { flags, .. } => u64::from(*flags),
+                _ => u64::from(constraint.header.content.flags),
+            }),
+            entities: places.0.iter().map(|member| member.id.clone()).collect(),
+            parameter,
+            operands: references
+                .iter()
+                .map(|(field, reference)| {
+                    let field = cadmpeg_core::text::NonBlankString::new(*field)?;
+                    Some(native_operand(constraint, field, *reference))
+                })
+                .collect::<Option<Vec<_>>>()?,
+        },
+    };
     let relation = read::PendingConstraint {
         decision,
-        orientation,
-        id,
+        orientation: relation_orientation(&constraint.kind),
+        id: SketchConstraintId::mint(format!(
+            "inventor:design:sketch-constraint#{token}-{}",
+            constraint.identity.record_ordinal
+        ))
+        .ok()?,
         sketch,
-        native_ref,
+        native_ref: constraint.id(),
     };
-    admit!(ctx.charge_entities(1, "project Inventor sketch constraint"));
-    Some(Ok(BuiltConstraint {
-        relation,
-        fallback: None,
-    }))
+    Some(
+        ctx.charge_entities(1, "project Inventor sketch constraint")
+            .map(|()| BuiltConstraint { relation, fallback }),
+    )
 }
 
 /// Largest unqualified reference-map value of a tangent or perpendicular
@@ -4493,12 +4071,7 @@ fn raw_block_definition_curves<'a>(
         .filter(|entity| {
             entity.identity.segment_token == instance.identity.segment_token
                 && entity.sketch.index() == definition.index()
-                && matches!(
-                    entity.kind,
-                    PmDcSketchEntityKind::Line { .. }
-                        | PmDcSketchEntityKind::Circle { .. }
-                        | PmDcSketchEntityKind::Ellipse { .. }
-                )
+                && curve::is_curve(entity)
         })
         .collect()
 }
@@ -4507,7 +4080,9 @@ fn raw_block_definition_curves<'a>(
 /// associative id that a block instance gives its placed geometry.
 ///
 /// Full circles come first, one id each. Each other curve then takes one id,
-/// followed by one id for each of its two end points that has none yet.
+/// followed by one id for each of its two end points that has none yet. The
+/// ids that an ellipse, a spline, or a member curve takes are not known, so a
+/// definition that holds one gives no offsets.
 pub(crate) fn block_curve_offsets(curves: &[&PmDcSketchEntity]) -> Option<Vec<u32>> {
     let full_circle = |entity: &PmDcSketchEntity| {
         matches!(
@@ -6221,9 +5796,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// Project `constraint` against entities at ordinals 7 and 3 (references
-    /// 8 and 4) with the given geometries.
-    fn projects_with(
+    /// Whether `constraint` has a typed relation of entities at ordinals 7 and
+    /// 3 (references 8 and 4) with the given geometries.
+    fn is_typed_with(
         constraint: &PmDcSketchConstraint,
         first: cadmpeg_ir::design::ops::sketch::PlanarCurve,
         second: cadmpeg_ir::design::ops::sketch::PlanarCurve,
@@ -6242,8 +5817,11 @@ pub(crate) mod tests {
             &std::collections::HashMap::new(),
             &std::collections::HashSet::new(),
         ) {
-            Some(Ok(_)) => true,
-            None => false,
+            Some(Ok(built)) => matches!(
+                built.relation.decision,
+                super::read::RelationDecision::Typed(_)
+            ),
+            None => panic!("the operands resolve"),
             Some(Err(error)) => panic!("projection error: {error}"),
         }
     }
@@ -6252,8 +5830,8 @@ pub(crate) mod tests {
     fn a_tangent_hint_code_does_not_gate_the_relation() {
         for code in [0, 1, 2] {
             let tangent = as_tangent(&hinted_relation(code));
-            assert!(projects_with(&tangent, test_line(), test_arc()));
-            assert!(projects_with(&tangent, test_arc(), test_line()));
+            assert!(is_typed_with(&tangent, test_line(), test_arc()));
+            assert!(is_typed_with(&tangent, test_arc(), test_line()));
         }
     }
 
@@ -6288,12 +5866,12 @@ pub(crate) mod tests {
             )
         };
         let length = equal(SketchConstraintTag::EqualLength);
-        assert!(projects_with(&length, test_line(), test_line()));
-        assert!(!projects_with(&length, test_line(), test_circle()));
-        assert!(!projects_with(&length, test_arc(), test_arc()));
+        assert!(is_typed_with(&length, test_line(), test_line()));
+        assert!(!is_typed_with(&length, test_line(), test_circle()));
+        assert!(!is_typed_with(&length, test_arc(), test_arc()));
         let radius = equal(SketchConstraintTag::EqualRadius);
-        assert!(projects_with(&radius, test_circle(), test_arc()));
-        assert!(!projects_with(&radius, test_circle(), test_line()));
+        assert!(is_typed_with(&radius, test_circle(), test_arc()));
+        assert!(!is_typed_with(&radius, test_circle(), test_line()));
     }
 
     #[test]
@@ -6625,6 +6203,7 @@ pub(crate) mod tests {
 
     mod amdc;
     mod axis_distance;
+    mod block_splines;
     mod box_member;
     mod carrier_conflict;
     mod circle_center;

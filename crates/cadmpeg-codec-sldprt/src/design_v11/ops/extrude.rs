@@ -33,7 +33,7 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::history::classify::{is_legacy_history_extrusion, source_depth};
 use crate::history::extrude_direction::{label, points, Curve, Reach, Swept};
 use crate::history::literals::{
-    parse_angle_rad, parse_dimension_length_mm, parse_vector3, valid_direction,
+    parse_angle_rad, parse_dimension_display_length, parse_vector3, valid_direction,
 };
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::extrusion_start::StartCondition;
@@ -74,6 +74,8 @@ pub(super) struct Losses {
     /// The extrudes whose operation rests on a form code that also occurs
     /// on the other operation.
     operation_assumed: Vec<FeatureId>,
+    /// The thin cuts whose header writes the operation of a join.
+    thin_cuts: Vec<FeatureId>,
     /// The extrudes that start on their profile plane with no start object
     /// in their lane object.
     start_assumed: Vec<FeatureId>,
@@ -198,6 +200,14 @@ impl Losses {
                  objects that add material can also store: {}",
                 self.operation_assumed.len(),
                 listed(self.operation_assumed.iter().map(|id| id.as_str().to_owned())),
+            )));
+        }
+        if !self.thin_cuts.is_empty() {
+            notes.push(SldprtLossCode::DesignThinCutOperationAssumed.note(format!(
+                "{} extrudes of the class of a thin cut write no operation, or that of a join: \
+                 {}. Assumed: they subtract, as their class says.",
+                self.thin_cuts.len(),
+                listed(self.thin_cuts.iter().map(|id| id.as_str().to_owned())),
             )));
         }
         if !self.start_assumed.is_empty() {
@@ -331,6 +341,14 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             .cloned()
             .or(explicit)
             .or_else(|| context.read.extrusion_operation(record))
+    };
+    let thin_cut = !new_body && op.is_none() && record.input_class.as_deref() == Some(THIN_CUT);
+    let op = if thin_cut {
+        let feature = reader.feature.id.clone();
+        reader.out.extrudes.thin_cuts.push(feature);
+        Some(BooleanOp::Cut)
+    } else {
+        op
     };
     if lane_op.is_some_and(|lane| op.as_ref() == Some(lane))
         && objects.assumed_operations.contains(&record.id)
@@ -501,6 +519,14 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         reader.unread("the body form of an extrude");
         output.body = None;
     }
+    if reader.thin() {
+        // The radius of the corners of the wall.
+        if let Some(radius) = reader.named_size("D7", &LENGTH, Length::new) {
+            let name = cadmpeg_ir::codec_name!("sldprt:thin_fillet_radius");
+            native_options.insert(name, NativeOption::Length(radius));
+            reader.out.thin_corners.push(reader.feature.id.clone());
+        }
+    }
     let travel = sketch
         .as_ref()
         .zip(direction.as_ref())
@@ -521,6 +547,8 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     let draft = adds_volume
         .filter(|_| drafted || second_drafted)
         .and_then(|adds| reader.draft(&span, sketch.as_ref(), direction.as_ref(), adds));
+    // Whether an angle is kept without the side to which it leans.
+    let mut senseless = false;
     if draft.as_ref().is_none_or(|draft| draft.end.is_none()) {
         if drafted {
             reader.unread("the draft of an extrude");
@@ -530,9 +558,23 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                 cadmpeg_ir::codec_name!("sldprt:draft_angle"),
                 NativeOption::Angle(value),
             );
-            let feature = reader.feature.id.clone();
-            reader.out.extrudes.draft_sense.push(feature);
+            senseless = true;
         }
+    }
+    // The draft of the second direction.
+    if draft.as_ref().is_none_or(|draft| draft.start.is_none()) {
+        if let Some(value) = reader.named_size("D4", &ANGLE, Angle::new) {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("sldprt:second_draft_angle"),
+                NativeOption::Angle(value),
+            );
+            reader.unread("the draft of an extrude");
+            senseless = true;
+        }
+    }
+    if senseless {
+        let feature = reader.feature.id.clone();
+        reader.out.extrudes.draft_sense.push(feature);
     }
     FeatureOperation::Extrude(Box::new(Extrude {
         profile: profile.unwrap_or_else(|| reader.unread_picks("the profile of an extrude")),
@@ -557,6 +599,9 @@ const EPS_STORED_TRAVEL_ALIGNMENT: f64 = 1.0e-9;
 /// The largest cosine between a named direction and the profile normal where
 /// the normal does not give the side of the direction.
 const EPS_NAMED_DIRECTION_SIDE: f64 = 1.0e-6;
+
+/// The class of an extrusion that cuts with a thin wall.
+const THIN_CUT: &str = "moCutThin_c";
 
 /// The clause of an extrude whose start is unread.
 const STARTS_AT: &str = "where an extrude starts";
@@ -597,7 +642,7 @@ impl Reader<'_> {
         // An offset of zero starts on the profile plane on either side.
         let zero = self.record.parameters.get(offset.dimension.as_str());
         let zero = zero
-            .and_then(|text| parse_dimension_length_mm(text))
+            .and_then(|text| parse_dimension_display_length(text))
             .is_some_and(|size| size.get() == 0.0);
         let Some(along) = along.or(zero.then_some(true)) else {
             self.unread("the side of the profile plane where an extrude starts");

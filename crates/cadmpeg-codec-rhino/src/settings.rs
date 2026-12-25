@@ -1380,6 +1380,10 @@ fn parse_application(
     Ok(value)
 }
 
+pub(crate) fn standard_scale(value: i32) -> Option<f64> {
+    StandardUnit::from_value(value).map(StandardUnit::millimeters_per_unit)
+}
+
 fn parse_units(
     ctx: &DecodeContext<'_>,
     data: &[u8],

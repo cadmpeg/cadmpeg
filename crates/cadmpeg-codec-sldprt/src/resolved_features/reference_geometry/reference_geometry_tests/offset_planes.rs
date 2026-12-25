@@ -413,7 +413,7 @@ fn stored_offset_plane(
         ..Datums::default()
     };
     datums.state_distances(&mut histories);
-    let distance = crate::history::literals::parse_dimension_length_mm(
+    let distance = crate::history::literals::parse_dimension_display_length(
         &histories[0].features[0].parameters["D1"],
     )
     .unwrap();

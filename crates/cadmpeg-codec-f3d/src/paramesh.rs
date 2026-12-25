@@ -1021,8 +1021,11 @@ fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError
 /// Descriptor and decompressed bytes of one named stream.
 struct MeshStream {
     descriptor: Vec<(String, StreamDescriptorValue)>,
+    /// The stored descriptor map of a split stream or of a stream that stores
+    /// the `Z: true` flag.
     split_descriptor: Option<Vec<u8>>,
-    /// Whether a nested split component stores the `Z: true` flag.
+    /// Whether the stream or a nested split component stores the `Z: true`
+    /// flag.
     component_flag: bool,
     bytes: Vec<u8>,
 }
@@ -1141,7 +1144,33 @@ fn stream_descriptor(bytes: &[u8]) -> Result<Vec<(String, StreamDescriptorValue)
 /// Inflate one kind-4 chunk body: the descriptor map, the uncompressed byte
 /// count, the two LZMA1 property bytes, and the raw LZMA1 stream.
 fn inflate_stream(ctx: &DecodeContext<'_>, body: &[u8]) -> Result<MeshStream, CodecError> {
-    inflate_stream_inner(ctx, body, true)
+    let mut stream = inflate_stream_inner(ctx, body, true)?;
+    if stream.split_descriptor.is_none() {
+        if let Some(unflagged) = unflagged_packed_descriptor(&stream.descriptor) {
+            let raw = View::u16_le_at(body, 0)
+                .and_then(|count| body.get(2..2 + usize::from(count)))
+                .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
+            stream.descriptor = unflagged;
+            stream.split_descriptor = Some(raw.to_vec());
+            stream.component_flag = true;
+        }
+    }
+    Ok(stream)
+}
+
+/// The packed-direction descriptor of an unsplit stream without its
+/// `Z: true` entry, or `None` for any other descriptor.
+fn unflagged_packed_descriptor(
+    descriptor: &[(String, StreamDescriptorValue)],
+) -> Option<Vec<(String, StreamDescriptorValue)>> {
+    let unflagged = descriptor
+        .iter()
+        .filter(|(name, value)| name != "Z" || *value != StreamDescriptorValue::Boolean(true))
+        .cloned()
+        .collect::<Vec<_>>();
+    (unflagged.len() < descriptor.len()
+        && descriptor_has_layout(&unflagged, StreamLayout::PackedDirection))
+    .then_some(unflagged)
 }
 
 fn inflate_stream_inner(
@@ -1398,8 +1427,12 @@ enum StreamLayout {
     TerminalDelta,
 }
 
-/// Require an exact descriptor before interpreting stream bytes.
-fn require_layout(stream: &MeshStream, layout: StreamLayout) -> Result<(), CodecError> {
+/// Whether `descriptor` is the exact descriptor of `layout`, in any entry
+/// order.
+fn descriptor_has_layout(
+    descriptor: &[(String, StreamDescriptorValue)],
+    layout: StreamLayout,
+) -> bool {
     let expected: &[(&str, StreamDescriptorValue)] = match layout {
         StreamLayout::Byte => &[("T", StreamDescriptorValue::Integer(0))],
         StreamLayout::Float2 => &[
@@ -1424,14 +1457,17 @@ fn require_layout(stream: &MeshStream, layout: StreamLayout) -> Result<(), Codec
             ("d", StreamDescriptorValue::Integer(1)),
         ],
     };
-    if stream.descriptor.len() != expected.len()
-        || expected.iter().any(|(expected_name, expected_value)| {
-            !stream
-                .descriptor
+    descriptor.len() == expected.len()
+        && expected.iter().all(|(expected_name, expected_value)| {
+            descriptor
                 .iter()
                 .any(|(name, value)| name == expected_name && value == expected_value)
         })
-    {
+}
+
+/// Require an exact descriptor before interpreting stream bytes.
+fn require_layout(stream: &MeshStream, layout: StreamLayout) -> Result<(), CodecError> {
+    if !descriptor_has_layout(&stream.descriptor, layout) {
         return Err(CodecError::malformed(
             "paramesh stream descriptor does not match its implemented layout",
         ));
@@ -3756,6 +3792,76 @@ mod tests {
             0x84, 0xa1, b'D', 2, 0xa1, b'I', 0xc3, 0xa1, b'S', 0x92, 23, 23, 0xa1, b'T', 3,
         ];
         assert!(inflate_stream(&body(&unpacked)).is_err());
+    }
+
+    #[test]
+    fn unsplit_direction_stream_admits_the_z_flag() {
+        let flagged = [
+            0x84, 0xa1, b'D', 3, 0xa1, b'T', 3, 0xa1, b'U', 0xc3, 0xa1, b'Z', 0xc3,
+        ];
+        let payload = floats([0.25, -0.5]);
+        let stream = inflate_stream(&raw_stream_body(&flagged, 8, &payload)).unwrap();
+        assert_eq!(stream.bytes, payload);
+        assert!(stream.component_flag);
+        assert_eq!(stream.split_descriptor, Some(flagged.to_vec()));
+        assert!(require_version_2_descriptor(&stream).is_ok());
+
+        let plain = packed_direction_descriptor();
+        let stream = inflate_stream(&raw_stream_body(&plain, 8, &payload)).unwrap();
+        assert!(!stream.component_flag);
+        assert_eq!(stream.split_descriptor, None);
+
+        // The flag has a reading on a packed direction only, and only as true.
+        let vectors = [0x83, 0xa1, b'D', 3, 0xa1, b'T', 3, 0xa1, b'Z', 0xc3];
+        let mut cleared = flagged;
+        cleared[12] = 0xc2;
+        for descriptor in [&vectors[..], &cleared[..]] {
+            let stream = inflate_stream(&raw_stream_body(descriptor, 8, &payload)).unwrap();
+            assert!(matches!(
+                require_version_2_descriptor(&stream),
+                Err(CodecError::NotImplemented(_))
+            ));
+        }
+    }
+
+    /// The flag does not change the corner normals of the mesh, and the
+    /// container keeps the stored descriptor.
+    #[test]
+    fn a_flagged_direction_channel_gives_the_normals_of_the_plain_one() {
+        let registry = channel_entry(
+            REGISTRY_VERTEX_CHANNEL,
+            Some(0),
+            ELEMENT_PACKED_DIRECTION,
+            "n",
+            None,
+        );
+        let values = packed_directions(&[[0.0, 0.0], [1.0, 0.0], [0.0, -1.0]]);
+        let flagged = vec![
+            0x84, 0xa1, b'D', 3, 0xa1, b'T', 3, 0xa1, b'U', 0xc3, 0xa1, b'Z', 0xc3,
+        ];
+        let decode = |descriptor: &[u8]| {
+            decode_triangle(&registry, &[("n", descriptor.to_vec(), values.clone())])
+                .expect("one-triangle mesh")
+        };
+        let mesh = decode(&flagged);
+        let normals = mesh.corner_normals.expect("corner normals");
+        assert_eq!(
+            normals,
+            [
+                UnitVector3::Z_AXIS,
+                UnitVector3::X_AXIS,
+                UnitVector3::Y_AXIS.reversed(),
+            ]
+        );
+        assert_eq!(
+            decode(&packed_direction_descriptor()).corner_normals,
+            Some(normals)
+        );
+        let [stream] = mesh.split_streams.as_slice() else {
+            panic!("one flagged stream")
+        };
+        assert_eq!(stream.name, "n");
+        assert!(stream.component_flag);
     }
 
     #[test]
