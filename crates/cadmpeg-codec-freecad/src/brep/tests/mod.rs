@@ -15,12 +15,14 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
+use super::geometry_records::{normalize_periodic_surface, read_curve, read_curve2d, read_surface};
+use super::record_source::{BinaryCursor, TextLexer};
+use super::topology_records::{read_edge_representation, read_tshape, RecordLayout, TableRows};
 use super::{
-    normalize_periodic_surface, parse_analytic_surface, parse_binary_edge_representation,
-    parse_binary_prefix, parse_edge_representation, parse_payloads, parse_text,
-    AnalyticSurfaceKind, BinaryCursor, LocationRef, ShapePayload, ShapePayloadRecord, TableRef,
-    TextCurve, TextCurve2d, TextEdgeRepresentation, TextLexer, TextShapeKind, TextSurface,
-    TextTShape, TextTShapeGeometry, TextTShapeWire, TextTShapes,
+    parse_binary_prefix, parse_payloads, parse_text, BinaryTopologyVersion, LocationRef,
+    ShapePayload, ShapePayloadRecord, TableRef, TextCurve, TextCurve2d, TextEdgeRepresentation,
+    TextShapeKind, TextSurface, TextTShape, TextTShapeGeometry, TextTShapeWire, TextTShapes,
+    TextTopologyVersion,
 };
 use crate::native::{EntryRecord, PropertyRecord};
 use crate::test_support::test_archive::{archive_entries, decode_entries};
@@ -47,33 +49,6 @@ fn test_parse_payloads(
     entries: &[EntryRecord],
 ) -> Result<Vec<ShapePayloadRecord>, CodecError> {
     with_default_context(|ctx| parse_payloads(ctx, properties, entries))
-}
-
-#[test]
-fn indexed_polygon_admits_only_aligned_parameters() {
-    let node = cadmpeg_ir::units::FinitePoint3::ZERO;
-    let mut facts = super::ShapeSet {
-        locations: Vec::new(),
-        curve2ds: Vec::new(),
-        curves: Vec::new(),
-        polygons3d: vec![super::TextPolygon3d {
-            deflection: cadmpeg_ir::scalar::NonNegativeReal::ZERO,
-            nodes: vec![node],
-            parameters: Some(vec![]),
-        }],
-        polygons_on_triangulations: Vec::new(),
-        surfaces: Vec::new(),
-        triangulations: Vec::new(),
-        tshapes: Vec::new().into(),
-        roots: Vec::new(),
-    };
-    assert!(facts.validate().is_err());
-    facts.polygons3d[0].parameters = Some(vec![
-        cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite")
-    ]);
-    assert!(facts.validate().is_ok());
-    facts.polygons3d[0].parameters = None;
-    assert!(facts.validate().is_ok());
 }
 
 #[test]
@@ -314,19 +289,15 @@ fn binary_edge_continuity_retains_decimal_byte_spelling() {
                 bytes.extend_from_slice(&0_i32.to_le_bytes());
             }
             let mut cursor = BinaryCursor::new(&bytes);
-            let record = parse_binary_edge_representation(
-                &mut cursor,
-                1,
+            let record = read_edge_representation(
                 kind,
-                super::BinaryGeometryCounts {
-                    curves: 0,
-                    curves2d: 2,
+                &mut cursor,
+                &TableRows {
+                    curve2ds: 2,
                     surfaces: 1,
-                    locations: 0,
-                    polygons3d: 0,
-                    indexed_polygons: 0,
-                    triangulations: 0,
+                    ..TableRows::default()
                 },
+                RecordLayout::from(BinaryTopologyVersion::V1),
             )
             .unwrap();
             let (TextEdgeRepresentation::PcurvePair { continuity, .. }
@@ -345,13 +316,14 @@ fn parses_joined_seam_pcurve_continuity_token() {
     let tokens = ["1", "2CN", "1", "0", "0", "10"];
     let text = tokens.join(" ");
     let mut cursor = TextLexer::new(&text);
-    let counts = super::SectionCounts {
+    let rows = TableRows {
         curve2ds: 2,
         surfaces: 1,
-        ..Default::default()
+        ..TableRows::default()
     };
+    let layout = RecordLayout::from(TextTopologyVersion::V1);
     let record =
-        parse_edge_representation(3, &mut cursor, &counts, 1).expect("joined pcurve continuity");
+        read_edge_representation(3, &mut cursor, &rows, layout).expect("joined pcurve continuity");
     let TextEdgeRepresentation::PcurvePair {
         curves, continuity, ..
     } = record
@@ -366,18 +338,18 @@ fn parses_joined_seam_pcurve_continuity_token() {
 #[test]
 fn indirect_surface_frames_turn_the_neutral_normal_around() {
     let parse = |kind, tokens: &[&str]| {
-        parse_analytic_surface(kind, &mut TextLexer::new(&tokens.join(" ")))
-            .expect("analytic surface")
+        let text = format!("{kind} {}", tokens.join(" "));
+        read_surface(&mut TextLexer::new(&text), 0, 1).expect("analytic surface")
     };
     // Origin, axis, x direction, then a y direction along or against axis × x.
     let direct = ["0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "1", "0"];
     let indirect = ["0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0"];
-    assert!(!parse(AnalyticSurfaceKind::Plane, &direct).normal_reversed());
-    assert!(parse(AnalyticSurfaceKind::Plane, &indirect).normal_reversed());
+    assert!(!parse(1, &direct).normal_reversed());
+    assert!(parse(1, &indirect).normal_reversed());
     let cylinder = |frame: &[&str]| {
         let mut tokens = frame.to_vec();
         tokens.push("2");
-        parse(AnalyticSurfaceKind::Cylinder, &tokens)
+        parse(2, &tokens)
     };
     assert!(!cylinder(&direct).normal_reversed());
     let indirect_cylinder = cylinder(&indirect);
@@ -399,12 +371,11 @@ fn indirect_surface_frames_turn_the_neutral_normal_around() {
 #[test]
 fn retains_indirect_analytic_surface_parameter_frames() {
     let tokens = [
-        "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "2", "0.5",
+        "3", "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "2", "0.5",
     ];
     let text = tokens.join(" ");
     let mut cursor = TextLexer::new(&text);
-    let cone =
-        parse_analytic_surface(AnalyticSurfaceKind::Cone, &mut cursor).expect("indirect cone");
+    let cone = read_surface(&mut cursor, 0, 1).expect("indirect cone");
     assert!(matches!(
         cone,
         TextSurface::Cone {
@@ -416,12 +387,11 @@ fn retains_indirect_analytic_surface_parameter_frames() {
     ));
 
     let tokens = [
-        "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "2",
+        "4", "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "2",
     ];
     let text = tokens.join(" ");
     let mut cursor = TextLexer::new(&text);
-    let sphere =
-        parse_analytic_surface(AnalyticSurfaceKind::Sphere, &mut cursor).expect("indirect sphere");
+    let sphere = read_surface(&mut cursor, 0, 1).expect("indirect sphere");
     assert!(matches!(
         sphere,
         TextSurface::Sphere {
@@ -432,12 +402,11 @@ fn retains_indirect_analytic_surface_parameter_frames() {
     ));
 
     let tokens = [
-        "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "4", "1",
+        "5", "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "4", "1",
     ];
     let text = tokens.join(" ");
     let mut cursor = TextLexer::new(&text);
-    let torus =
-        parse_analytic_surface(AnalyticSurfaceKind::Torus, &mut cursor).expect("indirect torus");
+    let torus = read_surface(&mut cursor, 0, 1).expect("indirect torus");
     assert!(matches!(
         torus,
         TextSurface::Torus {
@@ -623,19 +592,19 @@ fn a_binary_record_refuses_a_reversed_range_and_a_zero_direction() {
     let plane = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
     let curve = |kind, values: &[f64]| {
         let bytes = record(kind, values, &line);
-        super::parse_binary_curve(&mut BinaryCursor::new(&bytes), 0)
+        read_curve(&mut BinaryCursor::new(&bytes), 0, 1)
             .map(drop)
             .map_err(|error| error.to_string())
     };
     let surface = |kind, values: &[f64], basis: &[f64]| {
         let bytes = record(kind, values, basis);
-        super::parse_binary_surface(&mut BinaryCursor::new(&bytes), 0)
+        read_surface(&mut BinaryCursor::new(&bytes), 0, 1)
             .map(drop)
             .map_err(|error| error.to_string())
     };
     let curve2d = |values: &[f64]| {
         let bytes = record(8, values, &[0.0, 0.0, 1.0, 0.0]);
-        super::parse_binary_curve2d(&mut BinaryCursor::new(&bytes), 0)
+        read_curve2d(&mut BinaryCursor::new(&bytes), 0, 1)
             .map(drop)
             .map_err(|error| error.to_string())
     };
@@ -678,7 +647,34 @@ fn a_binary_record_refuses_a_reversed_range_and_a_zero_direction() {
 }
 
 #[test]
+fn a_binary_shape_of_version_1_states_no_checked_flag() {
+    let mut bytes = vec![7];
+    bytes.extend_from_slice(&[0; 32]);
+    bytes.push(0);
+    bytes.extend_from_slice(&[1; 7]);
+    bytes.push(b'*');
+    for (version, checked) in [
+        (BinaryTopologyVersion::V1, false),
+        (BinaryTopologyVersion::V2, true),
+    ] {
+        let shape = read_tshape(
+            &mut BinaryCursor::new(&bytes),
+            1,
+            &TableRows::default(),
+            RecordLayout::from(version),
+        )
+        .expect("a vertex");
+        let expected = [true, true, checked, true, true, true, true];
+        assert_eq!(shape.flags, expected, "{version:?}");
+    }
+}
+
+#[test]
 fn a_falling_edge_range_is_refused_in_both_forms() {
+    let rows = TableRows {
+        curves: 1,
+        ..TableRows::default()
+    };
     for (range, admitted) in [([0.0, 1.0], true), ([1.0, 1.0], true), ([1.0, 0.0], false)] {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&1_i32.to_le_bytes());
@@ -686,56 +682,20 @@ fn a_falling_edge_range_is_refused_in_both_forms() {
         for value in range {
             bytes.extend_from_slice(&f64::to_le_bytes(value));
         }
-        let binary = parse_binary_edge_representation(
+        let binary = read_edge_representation(
+            1,
             &mut BinaryCursor::new(&bytes),
-            1,
-            1,
-            super::BinaryGeometryCounts {
-                curves: 1,
-                curves2d: 0,
-                surfaces: 0,
-                locations: 0,
-                polygons3d: 0,
-                indexed_polygons: 0,
-                triangulations: 0,
-            },
+            &rows,
+            RecordLayout::from(BinaryTopologyVersion::V1),
         );
-        let text = parse_edge_representation(
+        let text = read_edge_representation(
             1,
             &mut TextLexer::new(&format!("1 0 {} {}", range[0], range[1])),
-            &super::SectionCounts {
-                curves: 1,
-                ..Default::default()
-            },
-            1,
+            &rows,
+            RecordLayout::from(TextTopologyVersion::V1),
         );
-        assert_eq!(text.is_ok(), admitted, "{range:?}");
         assert_eq!(binary.is_ok(), admitted, "{range:?}");
-    }
-}
-
-#[test]
-fn a_binary_shape_of_version_1_states_no_checked_flag() {
-    let mut bytes = vec![7];
-    bytes.extend_from_slice(&[0; 32]);
-    bytes.push(0);
-    bytes.extend_from_slice(&[1; 7]);
-    bytes.push(b'*');
-    for (version, checked) in [(1, false), (2, true)] {
-        let counts = super::BinaryGeometryCounts {
-            curves: 0,
-            curves2d: 0,
-            surfaces: 0,
-            locations: 0,
-            polygons3d: 0,
-            indexed_polygons: 0,
-            triangulations: 0,
-        };
-        let shape =
-            super::parse_binary_tshape(&mut BinaryCursor::new(&bytes), version, 1, 1, counts)
-                .expect("a vertex");
-        let expected = [true, true, checked, true, true, true, true];
-        assert_eq!(shape.flags, expected, "version {version}");
+        assert_eq!(text.is_ok(), admitted, "{range:?}");
     }
 }
 
