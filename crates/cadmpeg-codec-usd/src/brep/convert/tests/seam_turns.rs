@@ -10,7 +10,6 @@ use crate::brep::{
     OrientedEdgeRecord, ShellRecord, SurfaceKind,
 };
 
-/// A loop whose pcurves start and end at `end` and cover `u_span`.
 fn seam_loop(use_: usize, end: [f64; 2], u_span: [f64; 2]) -> LoopTrace {
     LoopTrace {
         uses: vec![use_],
@@ -49,8 +48,6 @@ fn closed_turn_rejects_partial_turns_and_crossing_holes() {
     assert!(closed_turn_axis(&unit_cylinder(), &crossing, 0).is_none());
 }
 
-/// Checks that first and last `u` control-point columns coincide and all trim
-/// pcurves sit within `u`.
 fn assert_u_closed_and_trimmed(converted: &Brep) {
     let surface = &converted.nurbs_surfaces[0];
     let [u, _] = surface_domain(surface).expect("domain");
@@ -63,8 +60,6 @@ fn assert_u_closed_and_trimmed(converted: &Brep) {
     assert_pcurves_within(converted, 0, u, 1e-10);
 }
 
-/// A partial-turn cylinder keeps its `BOX_MARGIN` slack on `u`, and a
-/// full-turn surface of revolution snaps `u` to `2π`.
 #[test]
 fn partial_turn_keeps_margin_and_revolution_snaps() {
     let arc = elliptic_arc([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0, PI)

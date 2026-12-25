@@ -78,10 +78,7 @@ pub(super) fn retire(
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Owner {
-    /// The configuration whose evaluation states it.
     Configuration(ConfigurationId),
-    /// The partition, by its index, that holds it and that no stated
-    /// configuration joins.
     Partition(usize),
 }
 
@@ -292,7 +289,7 @@ fn place_targets_in_states<V>(
     retired: &BTreeMap<String, V>,
     configuration: impl Fn(&V) -> Option<&ConfigurationId>,
 ) -> Result<(), CodecError> {
-    use cadmpeg_ir::design::refs::StateRef;
+    use cadmpeg_ir::design::refs::{InState, StateRef};
     let states = ir
         .design
         .evaluations
@@ -314,7 +311,10 @@ fn place_targets_in_states<V>(
             ))
         })
         .collect::<BTreeMap<_, _>>();
-    ir.place_targets_in_states(|id| states.get(configuration(retired.get(id)?)?))
+    ir.place_targets_in_states(|id| {
+        let state = states.get(configuration(retired.get(id)?)?)?;
+        Some(InState { state, id: None })
+    })
 }
 
 pub(crate) fn stored_state<'a>(

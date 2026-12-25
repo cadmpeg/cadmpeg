@@ -3,9 +3,7 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OperationStateGroupOpener {
-    /// `01 00` opener.
     Form00,
-    /// `01 01` opener.
     Form01,
 }
 
@@ -31,9 +29,7 @@ impl TryFrom<[u8; 2]> for OperationStateGroupOpener {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OperationStateGroupCount {
-    /// Single zero byte, without an explicit count.
     Empty,
-    /// `01 count`, including the implicit owner slot.
     Counted(u8),
 }
 

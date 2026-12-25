@@ -187,9 +187,6 @@ pub(crate) fn solid_with_cavity_partition() -> Vec<u8> {
     shell_regions_partition(b'V', false)
 }
 
-/// A body with a region of type `S` owning shell 3 and a region of type
-/// `second` owning shell 6, each shell with one face, then the exterior void
-/// region, which owns shell 11 without a face when `exterior_shell` is set.
 fn shell_regions_partition(second: u8, exterior_shell: bool) -> Vec<u8> {
     let mut bytes = body_partition(1, [1, 1, 1, 8, 1, 1]);
     for (shell, face, region) in [(3u16, 4u16, 8u16), (6, 7, 9)] {
@@ -443,9 +440,6 @@ pub(crate) fn swept_ring_partition(scale: f64) -> Vec<u8> {
     ring_face_partition(Some(scale))
 }
 
-/// The ring face of `disc_partition` whose edge names no curve and whose fin
-/// names an `SP_CURVE` (type 137, node 10) on no surface: the edge has
-/// neither a vertex nor a carrier.
 pub(crate) fn uncarried_ring_partition() -> Vec<u8> {
     uncarried(disc_partition())
 }
@@ -546,8 +540,6 @@ pub(super) fn vector(bytes: &mut Vec<u8>, values: [f64; 3]) {
     }
 }
 
-/// `disc_partition` with a `SWEPT_SURF` (node 10) as an unused
-/// support: a line section (node 11) swept along +Z with a null scale.
 pub(crate) fn intersection_swept_support_partition() -> Vec<u8> {
     intersection_ring_with(|bytes| {
         node(bytes, 67, 10);
@@ -632,11 +624,8 @@ pub(crate) fn wire_members_partition(broken_chain: bool) -> Vec<u8> {
 
 #[derive(Clone, Copy)]
 pub(crate) enum AcornVertexCase {
-    /// Two acorn shells whose vertices chain into the body's edge vertices.
     SharedBodyList,
-    /// An acorn shell whose `vertex` names an edge vertex owned by the shell.
     ShellOwnedEdgeVertex,
-    /// An acorn shell whose `vertex` names an edge vertex owned by the body.
     BodyOwnedEdgeVertex,
 }
 

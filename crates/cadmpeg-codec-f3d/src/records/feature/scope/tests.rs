@@ -251,11 +251,6 @@ fn parameter_scope_nested_vertex_recipe_streams_without_cloning() {
         .with(|count| assert_eq!(count.get(), 0));
 }
 
-/// Every flattened scope reader names the key it refuses.
-///
-/// Serde buffers a flattened field's keys into its own content map before the
-/// reader runs, so no path a surrounding deserializer tracks reaches inside
-/// one. The key reaches the refusal because the reading declaration states it.
 #[test]
 fn a_flattened_scope_reader_names_the_null_key_it_refuses() {
     use cadmpeg_test_support::refusal::refusal;

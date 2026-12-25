@@ -435,8 +435,6 @@ fn an_arc_runs_in_its_stored_direction() {
     }
 }
 
-/// The decoded profile whose member tables are `first` and `second`. The
-/// objects of `members` have the identifiers 200 and up.
 fn with_tables(members: &[Member2d], first: &[u32], second: &[u32]) -> DecodeResult {
     with_marked_tables(members, first, second, 1)
 }
@@ -558,8 +556,6 @@ fn curve_role_word_sets_construction_and_centerline_without_loss() {
     assert!(messages(&axis_result, CURRENT).is_empty());
 }
 
-/// The profile group whose profile is object 111 and whose own members start at
-/// object 210.
 fn second_group(members: &[Member2d]) -> Vec<crate::test_support::Object> {
     profile_group(110, &XY, 1, 210, members)
 }
@@ -697,4 +693,55 @@ fn a_spline_whose_knot_multiplicities_overflow_is_unread() {
     let result = spline_profile(&[(4, 0.0), (5, 0.25), (5, 0.5), (5, 1.0)]);
     assert_eq!(messages(&result, "sketch.unread").len(), 1);
     assert_eq!(result.ir().design.sketch_entities.len(), 1);
+}
+
+/// A sketch that the timeline does not list goes in before the first feature
+/// that uses it, and each folder keeps the members it held.
+#[test]
+fn a_shared_sketch_goes_in_before_its_user_and_moves_the_folders() {
+    use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
+    use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+    use cadmpeg_ir::design::ids::ContainerId;
+    use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_test_support::design::{bare_feature, feature_id, sketch_id};
+
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let member = |name: &str| Member::Feature(feature_id(name));
+    for name in ["a", "b", "c", "d"] {
+        ir.design.features.push(bare_feature(
+            feature_id(name),
+            FeatureOperation::unresolved(OperationFamily::Extrude),
+        ));
+    }
+    let folder = |name: &str, first, last| Folder {
+        name: Some(name.to_owned()),
+        first,
+        last,
+    };
+    ir.design.containers.push(Container::Ordered {
+        id: ContainerId::mint("test:model:container#timeline").unwrap(),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members: ["a", "b", "c", "d"].map(member).to_vec(),
+        folders: vec![folder("all", 0, 3), folder("users", 1, 2)],
+        rollback: Some(Rollback::End),
+        placement: None,
+    });
+    super::insert_shared_sketch_features(
+        &mut ir,
+        vec![super::SharedSketchOwner {
+            before_owner: feature_id("b"),
+            set_fid: feature_id("set"),
+            sketch: sketch_id("set"),
+            unstated: false,
+        }],
+    );
+    let Container::Ordered {
+        members, folders, ..
+    } = &ir.design.containers[0]
+    else {
+        panic!("the timeline is ordered");
+    };
+    assert_eq!(*members, ["a", "set", "b", "c", "d"].map(member));
+    assert_eq!(*folders, [folder("all", 0, 4), folder("users", 2, 3)]);
 }

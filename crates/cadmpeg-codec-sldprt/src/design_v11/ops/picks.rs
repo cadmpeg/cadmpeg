@@ -24,6 +24,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use super::super::names::native;
 use super::super::read::selections::Stored;
 use super::Reader;
+use crate::axis_tail::AxisTail;
 use crate::carchive::reader::{
     ComponentPath, ForeignEntity, ForeignVertex, WalkedEntity, WalkedFaceHop, WalkedLine,
 };
@@ -156,8 +157,6 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// The pick of the bodies, or of their faces, that the feature of `list` generates, where
-    /// `list` names a body.
     fn made_by(&self, kind: NameKind, list: &[u32]) -> Option<Picked> {
         let (_, feature) = self.preceding(*list.get(1)?)?;
         let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
@@ -171,7 +170,6 @@ impl<'a> Reader<'a> {
         Some(picked)
     }
 
-    /// The pick of `entity` as what a surface runs up to: the faces of a body, not the body.
     pub(super) fn reached(&self, entity: &WalkedEntity) -> Option<Picked> {
         match entity {
             WalkedEntity::Body(list) => self.made_by(NameKind::Face, list.as_ref()?),
@@ -179,13 +177,9 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The name of the edge or the face of the identity `hop`: an entity that its feature
-    /// generates, by the class of the hop and its first word, from the entity of the hop that it
-    /// wraps. `None` where a feature of the identity does not precede this one.
     fn identity_name(&self, hop: &WalkedFaceHop) -> Option<TopoName> {
         let edge = hop.names_edge();
         if !edge && !hop.unlisted() {
-            // A hop with a word that its list does not hold has none, and its class names it.
             if let Some(list) = hop.list() {
                 return self.name(&list);
             }
@@ -264,7 +258,11 @@ impl<'a> Reader<'a> {
 
     pub(super) fn sketch_line(&self, line: &WalkedLine) -> Option<Picked> {
         let placed = self.placed_sketch(line.sketch)?;
-        let [length, x, y, z, along @ ..] = line.held;
+        let AxisTail {
+            length,
+            point: [x, y, z],
+            direction: along,
+        } = line.held;
         let start = placed.at([x, y, z])?;
         let end = placed.at([
             x + length * along[0],
@@ -463,8 +461,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The sketch of the profile record, or its source sketch feature when the
-    /// geometry of the profile was not read.
     pub(super) fn profile_feature<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
         let record = self.profile_record()?;
         if let Some(sketch) = self.sketch(record) {

@@ -148,8 +148,6 @@ fn sheet_metal_differing_or_unresolved_style_k_parameter_has_no_allowance() {
     }
 }
 
-/// Project one style through the document path with the given unfold
-/// records and an optional style `KFactor` parameter value.
 fn projected_document(
     unfold_rules: Vec<unfold::Rule>,
     selections: Vec<unfold::Selection>,
@@ -253,7 +251,6 @@ fn sheet_metal_active_rule_and_equal_style_k_parameter_charge_only_the_relief_lo
     assert_eq!(codes(&losses), ["feature.sheet-metal-relief-native"]);
 }
 
-/// Adds the document parameter `name` that the record `raw` states.
 fn push_parameter(
     ir: &mut cadmpeg_ir::CadIr,
     raw: &crate::design::PmDcParameter,

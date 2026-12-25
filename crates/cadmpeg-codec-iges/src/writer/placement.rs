@@ -13,6 +13,7 @@ use super::{
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
     LineCurve, ParabolaCurve, SphereSurface, TorusSurface,
@@ -27,7 +28,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::body_placement::{placed_records, BodyCopies, SharedRecord};
+use cadmpeg_ir::topology::body_placement::{
+    placed_records, stretch_tolerances, BodyCopies, SharedRecord,
+};
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{
     Body, BodyKind, IncreasingParameterInterval, LoopBoundary, ParameterInterval, PcurveUse, Sense,
@@ -309,6 +312,15 @@ fn placed(
         }
     }
 
+    losses.extend(value_unwritable(
+        "IGES",
+        "drops the tolerance of these records, which the body transform scales out of the finite \
+         range",
+        stretch_tolerances(&mut placed.geometry, |id| {
+            moved_by(id).map(|(transform, _)| transform)
+        }),
+    ));
+
     let mut surface_maps = BTreeMap::new();
     for surface in &mut placed.geometry.surfaces {
         let Some((transform, body)) = moved_by(surface.id.as_str()) else {
@@ -589,7 +601,6 @@ fn snapped(value: f64, target: f64) -> f64 {
 struct Linear {
     columns: [Vector3; 3],
     determinant: f64,
-    /// The scale of a similarity.
     similarity: Option<f64>,
 }
 
@@ -619,9 +630,7 @@ impl Linear {
 
 #[derive(Clone)]
 enum ParameterMap {
-    /// `scale t + shift`.
     Affine { scale: f64, shift: f64 },
-    /// Linear between consecutive `[source, target]` breaks, which increase.
     Piecewise(Vec<[f64; 2]>),
 }
 

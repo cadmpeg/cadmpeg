@@ -141,8 +141,6 @@ fn construction_group_rejects_overflowed_first_transform() {
     assert_eq!(tail_findings(u64::MAX, false).len(), 1);
 }
 
-/// [`native`] whose scope is an empty scope of `kind` that references
-/// `members`.
 pub(super) fn native_with_scope(
     kind: crate::records::feature::scope::DesignFeatureKind,
     members: Vec<u32>,
@@ -163,7 +161,6 @@ pub(super) fn native_with_scope(
     native
 }
 
-/// The group findings for `native` beside an empty document.
 pub(super) fn group_findings(
     native: &crate::native::F3dNative,
 ) -> Vec<cadmpeg_ir::report::check::Finding> {
@@ -179,8 +176,6 @@ pub(super) fn group_findings(
     })
 }
 
-/// Moves the fixture group of `native` so that its member count is `prefix`
-/// bytes after the group header, and gives it `role`.
 fn shift_group(
     native: &mut crate::native::F3dNative,
     prefix: u64,

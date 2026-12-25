@@ -8,13 +8,6 @@ use crate::records::feature::surface_ops::{
 };
 use cadmpeg_core::decode::View;
 
-/// The boundary-settings records a `SurfacePatch` scope references, in scope
-/// reference order.
-///
-/// The settings record occupies one fixed ordinal per boundary component in
-/// each settings-bearing `SurfacePatch` scope form. Every reference member is
-/// offered to the record grammar and only the members it closes are kept. The
-/// single-group path form carries no settings record and therefore yields none.
 pub(super) fn surface_patch_boundaries(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -40,11 +33,6 @@ pub(super) fn surface_patch_boundaries(
     boundaries
 }
 
-/// One boundary-settings record read at the indexed header offset `at`.
-///
-/// The class level is two zero bytes, `u8 IsSeedSel`, `u32 PatchContinuity`,
-/// `u32 PatchFlip`, `f64 PatchScale`, and the `rPatchModelRef` reference. The
-/// base level's reference run closes the record and carries no settings.
 fn exact_surface_patch_boundary(bytes: &[u8], at: usize) -> Option<DesignSurfacePatchBoundary> {
     use crate::layout::surface_patch_boundary_settings_prefix as layout;
     let frame = bytes.get(at..)?;

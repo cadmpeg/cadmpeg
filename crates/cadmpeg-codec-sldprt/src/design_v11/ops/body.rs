@@ -71,8 +71,6 @@ impl Reader<'_> {
         Some(selection)
     }
 
-    /// `bodies`, which the object of the record names, with the text `stored`
-    /// of the bodies that the record also stores as its native text.
     pub(super) fn beside<O: MemberOrder>(
         &mut self,
         mut bodies: Selection<O>,
@@ -123,7 +121,6 @@ impl Reader<'_> {
     }
 }
 
-/// The text of the feature-local body identifiers `ids`.
 pub(super) fn local_ids(ids: &[u32]) -> String {
     let ids = ids.iter().map(u32::to_string).collect::<Vec<_>>();
     format!("sldprt:feature-input:local-body-ids:{}", ids.join(","))

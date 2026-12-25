@@ -27,6 +27,7 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         XtLoss::SchemaBaseUnestablished { .. } => Code::KernelSchemaBaseUnestablished,
         XtLoss::SchemaFieldListsAssumed { .. } => Code::KernelSchemaFieldsAssumed,
         XtLoss::CarrierBlendSubtypeAssumed { .. }
+        | XtLoss::CarrierSweptScaleAssumed { .. }
         | XtLoss::CarrierSpunFrameAssumed { .. }
         | XtLoss::CarrierMeshReceiveAssumed { .. }
         | XtLoss::CarrierPolylineParameterAssumed { .. }
@@ -80,7 +81,6 @@ pub(super) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     code.note(issue.to_string())
 }
 
-/// The losses of what geometric completion leaves undone.
 pub(super) fn completion_losses(ir: &CadIr, stats: &XtStats) -> Vec<LossNote> {
     use SldprtLossCode as Code;
     issue::completion_losses(ir, stats)

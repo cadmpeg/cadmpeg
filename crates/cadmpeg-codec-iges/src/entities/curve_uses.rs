@@ -12,14 +12,10 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FiniteVector;
 
-/// The range that the edges on a curve agree on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum AgreedRange<T> {
-    /// No edge states a range that fits.
     Unstated,
-    /// The range, with the first edge that states it.
     Stated(FiniteVector<2>, T),
-    /// Two edges state different ranges.
     Different,
 }
 
@@ -32,9 +28,6 @@ impl<T> AgreedRange<T> {
     }
 }
 
-/// The range on which the `edges` of the curve `geometry` agree. An edge that
-/// comes with two points takes part when the curve at its range ends lies at
-/// them, by [`close_with_tolerance`]. Edges with one range are one answer.
 pub(super) fn agreed_range<T>(
     ctx: &DecodeContext<'_>,
     geometry: &SolvedCurveGeometry,
@@ -57,8 +50,6 @@ pub(super) fn agreed_range<T>(
     Ok(agreed)
 }
 
-/// Whether the curve at the ends of `range` lies at `points`, by
-/// [`close_with_tolerance`].
 pub(super) fn range_ends_at(
     ctx: &DecodeContext<'_>,
     geometry: &SolvedCurveGeometry,

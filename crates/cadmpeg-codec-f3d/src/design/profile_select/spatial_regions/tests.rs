@@ -256,9 +256,6 @@ fn stored_groups_without_a_transition_are_stated_as_assumed() {
     );
 }
 
-/// The profile that an Extrude with the region selection `regions` binds in
-/// the fixture sketch, whose profiles have the normal `normal`, whether it is
-/// inferred, and the losses, which all name the Extrude.
 fn bound(
     regions: &[Vec<Vec<(u32, u32)>>],
     normal: Vector3,

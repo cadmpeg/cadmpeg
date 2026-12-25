@@ -567,10 +567,6 @@ End-of-ASM-data \n";
     .expect("fixture is within the service input limit");
 }
 
-/// Forward faces on self-intersecting tori. A negative major radius selects the
-/// inner sheet, where the neutral normal `Su × Sv` points toward the tube
-/// center, so there the positive-minor face reverses. The outer sheet and a
-/// ring torus with a negative major radius follow the minor-radius sign.
 #[test]
 fn an_inner_sheet_torus_face_reverses_for_a_positive_minor_radius() {
     let source: &[u8] = b"23200 0 1 0 \n\
@@ -1327,9 +1323,6 @@ fn tolerant_edge_tail_admits_only_nonnegative_finite_source_tolerance() {
     }
 }
 
-/// The ASM join maps are projections of the key records, not wire keys: a
-/// document that restates one is refused by name, and a document without it
-/// reads.
 #[test]
 fn a_restated_join_map_names_no_wire_key() {
     let brep = AsmBrep::default();

@@ -102,8 +102,6 @@ fn source(
     })
 }
 
-/// The conversion of a real to an integer has no neutral form, and a `Source`
-/// expression holds a text token.
 #[test]
 fn a_text_that_is_one_symbol_states_its_input_unplaced() {
     let result = decode(standard_catpart_with_typed_formula_relation(

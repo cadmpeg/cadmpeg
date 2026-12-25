@@ -111,8 +111,6 @@ fn a_prism_against_its_sketch_normal_is_a_reversed_extrude() {
     );
 }
 
-/// A reversed extrude whose solid lies along the normal has no start cap
-/// facing the normal on its sketch plane.
 #[test]
 fn a_reversed_extrude_over_a_solid_along_the_normal_stays_in_the_base_feature() {
     let mut ir = square_prism([0.0, SIDE]);
@@ -166,9 +164,6 @@ fn a_sketch_origin_off_the_model_origin_moves_the_profile() {
     }
 }
 
-/// The residual note of an Extrude whose side tokens under a negative
-/// `AlongDistance` follow the walk inferred for hole loops and loops with
-/// arcs.
 const REVERSED_RESIDUAL: &str = "hole loops and loops with arcs under its negative AlongDistance";
 
 #[test]

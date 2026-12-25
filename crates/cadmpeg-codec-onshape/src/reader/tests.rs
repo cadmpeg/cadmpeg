@@ -167,7 +167,6 @@ fn part_studio_parts_are_one_design_but_moved_parts_stay_placed() {
     assert!(!moved.ir.model.occurrences.is_empty());
 }
 
-/// The two-product studio with both placements owned by one root file product.
 fn rooted_two_part_studio() -> Model {
     let model = two_part_studio(0.0);
     let mut wire = json::to_value(&model.ir).unwrap();

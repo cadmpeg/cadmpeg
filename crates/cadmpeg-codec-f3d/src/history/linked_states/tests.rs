@@ -33,7 +33,6 @@ fn state(history: &str, state_id: i64, previous_state_id: Option<i64>) -> State 
         Vec::new(),
     )
 }
-/// The history of `source` whose states store the body links `links`.
 fn linked_history(source: &str, links: &[AsmHistoricalBodyDesignLink]) -> AsmHistory {
     let id = format!("f3d:asset/Breps.BlobParts/BREP.{source}.smbh:asm-history#1");
     crate::test_support::history::history(
@@ -99,7 +98,6 @@ fn operand(faces: &[&str]) -> DesignBodyRecipeOperand {
     })
     .unwrap()
 }
-/// The scope that owns the state pair `2 -> 9`.
 fn scope() -> DesignParameterScope {
     history_scope(
         &format!("{STREAM}:design-parameter-scope#100"),

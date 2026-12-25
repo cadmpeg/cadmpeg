@@ -51,11 +51,8 @@ pub(super) struct Resolution<'a> {
     vocabulary: Vocabulary,
     target: DialectId,
     document_xml: String,
-    /// The other retained entries that read, each name once, in arena order.
     entries: Vec<Retained>,
     omitted: Omissions,
-    /// Names of the archive members `omitted` already names by their entry
-    /// record.
     omitted_members: HashSet<String>,
 }
 
@@ -179,21 +176,19 @@ pub(crate) fn plan(
     Ok(body)
 }
 
-/// Whether `ir` states a design history or a body, which schema-4
-/// construction writes.
 fn states_model(ir: &CadIr) -> bool {
     super::parametric::has_history(ir) || !ir.geometry.bodies.is_empty()
 }
 
-/// Constructs a schema 4 document from the design history, or from the
-/// bodies of a document whose history has no `FreeCAD` form.
+/// Constructs a schema 4 document from the design history, or from the bodies
+/// and the product structure of a document whose history has no `FreeCAD` form.
 fn construct(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let ir = input.ir;
     if !super::parametric::has_history(ir) {
         return super::synthesis::plan(input);
     }
     match super::parametric::plan(ir) {
-        Err(CodecError::NotImplemented(reason)) if !ir.geometry.bodies.is_empty() => {
+        Err(CodecError::NotImplemented(reason)) => {
             super::synthesis::plan_without_history(input, &reason)
         }
         planned => planned,
@@ -235,14 +230,8 @@ pub(crate) fn uncarried_digest(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Baseline {
-    /// The digest matches: nothing outside [`CARRIED_NATIVE_ARENAS`] changed.
     Unedited,
-    /// The digest differs, or does not compute for the reason held, though
-    /// the decode that recorded it computed it: an edit outside
-    /// [`CARRIED_NATIVE_ARENAS`] has no serializer here and is left as the
-    /// source stores it.
     Edited(Option<String>),
-    /// The sidecar records no digest, so the document's edits are not known.
     Unrecorded,
 }
 
@@ -417,7 +406,6 @@ pub(super) fn retained_baseline<'a>(
     }))
 }
 
-/// A retained entry whose bytes check, and the CRC-32 of its bytes.
 #[derive(Debug)]
 pub(super) struct Retained {
     entry: StoredEntry,

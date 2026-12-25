@@ -656,17 +656,10 @@ fn a_ruled_surface_keeps_the_stored_vector_that_no_turn_changes() {
     assert!(!stated.noted(F3dLossCode::FeatureDirectionFrameAssumed));
 }
 
-/// The target of the direction pick of a ruled surface along `vector` whose
-/// selector stores the persistent identity `identity`, and the stated sense.
-/// The origin has its axes at the identities 40 to 42 and its planes at 43 to
-/// 45. The Work Plane of identity 899 has the normal Z, and the Work Axis of
-/// identity 949 has the direction Z.
 fn direction_target(identity: u64, vector: [f64; 3]) -> (PickTarget, Option<bool>) {
     owned_direction_target(identity, vector, None)
 }
 
-/// [`direction_target`] in a design with two components, where `owners` are
-/// the owner of the ruled surface and that of the Work Plane and Work Axis.
 fn owned_direction_target(
     identity: u64,
     vector: [f64; 3],
@@ -772,7 +765,6 @@ fn a_direction_selector_names_a_construction_plane_or_axis_that_agrees_with_the_
         let native = (PickTarget::Native { within: None }, None);
         assert_eq!(target([0.0, 1.0, 0.0]), native);
 
-        // The frame of the vector is that of the component of the feature.
         for (z, reversed) in [(1.0, None), (-1.0, Some(true))] {
             let owned = |owners| owned_direction_target(identity, [0.0, 0.0, z], Some(owners));
             assert_eq!(owned(["a", "a"]), (datum.clone(), reversed));
@@ -824,8 +816,6 @@ fn selection_inputs_that_do_not_start_with_the_first_ruled_edge_charge_their_ass
     assert!(read(Normal, &[110], &[111], doubled));
 }
 
-/// A trim that removes `pieces`, each by its number and the piece count of its
-/// face.
 fn cells(pieces: &[(u32, Option<u32>)]) -> DesignSurfaceTrimOperation {
     let chain = |record_index, byte_offset| DesignSurfaceTrimChainRecord {
         record_index,

@@ -25,7 +25,6 @@ pub(super) struct Index<'a> {
     recipes: FastMap<&'a str, Option<i64>>,
     tags: FastMap<(Option<&'a str>, i64), Vec<TaggedFace<'a>>>,
     discriminated: HashSet<&'a str>,
-    /// The faces of the bodies outside the current model.
     past: HashSet<&'a str>,
 }
 

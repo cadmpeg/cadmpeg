@@ -269,9 +269,6 @@ fn repro_shrink_json_keeps_reproduction_when_the_budget_ends() {
     assert!(reproduces(&bytes));
 }
 
-/// An `sldprt` design keeps source role codes as `codec:code` generation
-/// roles; the redacted fragment of each declared-measure finding must still
-/// read as CADIR.
 #[cfg(feature = "sldprt")]
 #[test]
 fn repro_cuts_the_declared_measure_findings_of_a_solidworks_design() {

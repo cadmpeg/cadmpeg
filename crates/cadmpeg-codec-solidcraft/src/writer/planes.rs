@@ -23,17 +23,20 @@ use cadmpeg_ir::design::construction::{
     PlaneValue, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use serde_json::Value;
 
 use super::lower::{Lineage, PlaneFrame};
 
 const FRAME_AGREEMENT: f64 = 1.0e-6;
+/// The largest sine of the angle between the normal of a stored plane and that
+/// of the principal plane it is an offset of.
+const RECOVERED_NORMAL_SINE: f64 = 1.414_213_208_847_814_8e-3;
 
 pub(super) fn has_native_options<K: ConstructionKind>(value: &Construction<K>) -> bool {
     value
@@ -86,8 +89,6 @@ pub(super) fn mirror_plane_ref(
     Ok(plane_ref(ir, plane, lineage, None)?.plane)
 }
 
-/// The resolved value of a plane whose only statement is that it coincides
-/// with one native record or with one entity of another component.
 fn unlinked_plane(plane: &Construction<kinds::Plane>) -> Option<&PlaneValue> {
     let [input] = plane.inputs.as_slice() else {
         return None;
@@ -223,11 +224,6 @@ fn live_plane(
     })
 }
 
-struct BasePlane {
-    plane: Value,
-    frame: PlaneFrame,
-}
-
 fn base_plane(
     ir: &CadIr,
     plane: &Construction<kinds::Plane>,
@@ -235,7 +231,7 @@ fn base_plane(
     lineage: &Lineage,
     ownership: Option<PlaneOwnership<'_>>,
     offset: Option<f64>,
-) -> Result<BasePlane, CodecError> {
+) -> Result<LoweredPlane, CodecError> {
     let Some(InputReference::Picks(selection)) = &input.reference else {
         return Err(refuse("does not reference a pick"));
     };
@@ -254,7 +250,6 @@ fn base_plane(
     let [pick] = picks.as_slice() else {
         return Err(refuse("reference is not one pick"));
     };
-    // The caller compares an offset plane with its resolved frame.
     let compared = offset.is_some() && plane.resolved.is_some();
     if pick.domain.is_some() || (pick.context.is_some() && !compared) {
         return Err(refuse("reference pick has unsupported fields"));
@@ -285,7 +280,7 @@ fn base_plane(
                 .get(feature)
                 .copied()
                 .ok_or_else(|| refuse("references a datum plane with no frame"))?;
-            Ok(BasePlane {
+            Ok(LoweredPlane {
                 plane: json!({"type": "construction", "feature": id}),
                 frame,
             })
@@ -305,7 +300,7 @@ fn face_offset_base(
     lineage: &Lineage,
     pick: &cadmpeg_ir::design::selection::Picked,
     ownership: PlaneOwnership<'_>,
-) -> Result<BasePlane, CodecError> {
+) -> Result<LoweredPlane, CodecError> {
     if ownership.non_root_component {
         return Err(refuse(
             "face offset datum plane in a non-root component is unsupported",
@@ -333,7 +328,7 @@ fn face_offset_base(
     };
     let plane = super::references::face_plane_ref(&face, &frame)?;
     let x_axis = Vector3::from(x_axis);
-    Ok(BasePlane {
+    Ok(LoweredPlane {
         plane,
         frame: PlaneFrame {
             origin: face.point,
@@ -347,69 +342,35 @@ fn recover_principal_offset(
     plane: &Construction<kinds::Plane>,
     signed: f64,
 ) -> Option<PrincipalEntity> {
-    let resolved = frame_of(plane.resolved.as_ref()?);
-    let origin = resolved.origin;
-    let normal = resolved.normal;
-    [
-        (PrincipalEntity::XyPlane, [0.0, 0.0, 1.0]),
-        (PrincipalEntity::XzPlane, [0.0, 1.0, 0.0]),
-        (PrincipalEntity::YzPlane, [1.0, 0.0, 0.0]),
-    ]
-    .into_iter()
-    .find(|(_, axis)| {
-        let alignment = dot(normal, *axis);
-        let along = dot(origin, *axis);
-        let off = origin
-            .iter()
-            .zip(*axis)
-            .map(|(coordinate, component)| coordinate - component * along)
-            .map(|residual| residual * residual)
-            .sum::<f64>()
-            .sqrt();
-        alignment > 1.0 - FRAME_AGREEMENT
-            && off < FRAME_AGREEMENT
-            && (along - signed).abs() < FRAME_AGREEMENT
-    })
-    .map(|(entity, _)| entity)
-}
-
-fn evaluated_length(ir: &CadIr, distance: &Dimension<Length>) -> Option<f64> {
-    match distance {
-        Dimension::Literal(length) => Some(length.get()),
-        Dimension::Parameter(id) | Dimension::Negated(id) => {
-            let parameter = ir.design.parameters.iter().find(|row| &row.id == id)?;
-            let scope = ir
-                .design
-                .scopes
-                .iter()
-                .find(|row| row.definition == parameter.scope)?;
-            let configured = ir
-                .configured_parameters(&scope.definition, scope.active_configuration.as_ref())
-                .ok()?;
-            let ParameterValue::Number(number) = configured.get(id)?.value.as_ref()? else {
-                return None;
-            };
-            Some(if matches!(distance, Dimension::Negated(_)) {
-                -number.get()
-            } else {
-                number.get()
-            })
-        }
-    }
+    let resolved = plane.resolved.as_ref()?;
+    let origin = resolved.origin.get();
+    let (entity, sense, along) =
+        PrincipalEntity::parallel_plane(origin, resolved.normal, RECOVERED_NORMAL_SINE)?;
+    let normal = entity.plane_normal()?;
+    let across = normal.perpendicular_part(origin.vector_from(Point3::new(0.0, 0.0, 0.0)));
+    (sense == Sense::Forward
+        && across.norm() < FRAME_AGREEMENT
+        && (along - signed).abs() < FRAME_AGREEMENT)
+        .then_some(entity)
 }
 
 fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
     left.iter().zip(right).map(|(a, b)| a * b).sum()
 }
 
-fn origin_plane(entity: PrincipalEntity) -> Result<BasePlane, CodecError> {
-    let (name, x_axis, normal) = match entity {
-        PrincipalEntity::XyPlane => ("XY", [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
-        PrincipalEntity::XzPlane => ("XZ", [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        PrincipalEntity::YzPlane => ("YZ", [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+/// The origin plane that is the principal plane `entity`, with its frame.
+pub(super) fn origin_plane(entity: PrincipalEntity) -> Result<LoweredPlane, CodecError> {
+    let (name, x_axis) = match entity {
+        PrincipalEntity::XyPlane => ("XY", [1.0, 0.0, 0.0]),
+        PrincipalEntity::XzPlane => ("XZ", [1.0, 0.0, 0.0]),
+        PrincipalEntity::YzPlane => ("YZ", [0.0, 1.0, 0.0]),
         _ => return Err(refuse("does not reference a principal plane")),
     };
-    Ok(BasePlane {
+    let normal = entity
+        .plane_normal()
+        .map(|normal| [normal.as_raw().x, normal.as_raw().y, normal.as_raw().z])
+        .ok_or_else(|| refuse("does not reference a principal plane"))?;
+    Ok(LoweredPlane {
         plane: json!({"type": "origin", "name": name}),
         frame: PlaneFrame {
             origin: [0.0, 0.0, 0.0],
@@ -425,7 +386,7 @@ fn signed_offset(
     reversed: bool,
     resolved: bool,
 ) -> Result<f64, CodecError> {
-    let Some(value) = evaluated_length(ir, distance) else {
+    let Some(value) = ir.dimension_value(distance).ok().flatten().map(Length::get) else {
         return Err(refuse(if resolved {
             "offset distance is unresolved"
         } else {
@@ -661,7 +622,6 @@ mod tests {
             .map(|loss| loss.code.to_string())
             .collect::<Vec<_>>();
         assert_eq!(codes, ["solidcraft/writer.plane-component-omitted"]);
-        // The parent is elsewhere, or no frame shows where it is.
         for refused in [offset_plane(9.0, true), offset_plane(7.0, false)] {
             assert!(lower(&refused, &Lineage::default()).is_err());
         }

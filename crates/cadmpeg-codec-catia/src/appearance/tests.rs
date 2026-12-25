@@ -164,8 +164,6 @@ fn part_model(stream: &[u8], entity: u32) -> (CadIr, Identity) {
     (ir, id)
 }
 
-/// The color of the edges of a set is no color of its container. Black is the
-/// one that no user chose.
 #[test]
 fn an_edge_color_does_not_color_a_container() {
     for (color, unbound) in [([0, 0, 0], None), ([0, 0, 9], Some(1))] {
@@ -192,8 +190,6 @@ fn an_edge_color_does_not_color_a_container() {
     }
 }
 
-/// The color of a selection of a face is the color of the face. A face with
-/// another color keeps that one, and the selection names its record.
 #[test]
 fn a_color_of_a_selected_face_binds_to_the_face() {
     let stream = displayed_part(
@@ -482,8 +478,6 @@ fn population_face_colors_bind_each_transferred_standard_population() {
     assert_eq!(seen.len(), 12);
 }
 
-/// Instance 12 is the pin 10 inside the hinge 7. Instance 14 is inside a
-/// component of another document.
 #[test]
 fn a_component_color_binds_to_the_occurrence_or_the_definition_of_its_record() {
     let data = displayed_stream(

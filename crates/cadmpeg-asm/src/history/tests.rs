@@ -226,7 +226,6 @@ fn archive_reuses_an_active_span_only_when_it_frames_the_same_bytes() {
     assert_eq!(moved.map(first).as_deref(), Some("face"));
 }
 
-/// A `delta_state` record with the given header integers and one board.
 fn delta_state(width: RefWidth, header: [i64; 8], changes: &[(i64, i64)]) -> Vec<u8> {
     let mut out = vec![0x0d, 0x0b];
     out.extend_from_slice(b"delta_state");

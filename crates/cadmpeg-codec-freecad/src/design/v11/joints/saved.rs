@@ -18,9 +18,7 @@ const RULED_OUT: f64 = 1e-5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Refusal {
-    /// No form that the element types allow holds.
     Contradicted,
-    /// The frames do not tell the forms that the element types allow apart.
     Open,
 }
 
@@ -51,15 +49,6 @@ impl Frames {
     }
 }
 
-/// The form of the joint between `sides` with stored distance `distance`, and
-/// whether `FreeCAD` exchanges the references first.
-///
-/// A form that adds an unread radius fits any frames far enough apart, so
-/// that it leaves the joint open, except where the axes alone rule out each
-/// other pair of element types. The joint is then a cylinder on a plane, and
-/// the radius is the one the frames give. An exchange that only the unread
-/// type implies leaves the joint open too: `FreeCAD` stores the order it
-/// solves.
 pub(super) fn settle(
     sides: [&Side; 2],
     frames: &Frames,
@@ -155,11 +144,7 @@ fn readings(side: &Side, radius: f64) -> Vec<Side> {
 }
 
 struct Miss {
-    /// The sine of the angle between the axes and the direction the form
-    /// gives them; zero where it gives none.
     turn: f64,
-    /// The length to add to the form's distance so that it holds. A form that
-    /// squares its separation has two.
     lengths: [f64; 2],
 }
 

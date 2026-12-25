@@ -61,8 +61,6 @@ fn a_wrapping_loop_with_no_far_side_is_refused() {
     assert!(regions(vec![circle(1.0, true)], &cylinder()).is_err());
 }
 
-/// A hole in an island inside a hole belongs to the island, wherever the
-/// island stands in the list of loops.
 #[test]
 fn a_hole_belongs_to_the_innermost_outer_loop() {
     let square = |low: f64, high: f64, outer: bool| {

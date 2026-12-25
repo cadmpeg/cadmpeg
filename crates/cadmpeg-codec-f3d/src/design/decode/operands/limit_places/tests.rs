@@ -22,7 +22,6 @@ const KEYS: [&str; 2] = [
     "44444444-4444-4444-4444-444444444444",
     "55555555-5555-5555-5555-555555555555",
 ];
-/// The types of the record classes 256, 257 and so on.
 const TYPES: [(&str, u32); 6] = [
     (LOCATOR_TYPE, 3),
     (LOCATOR_TYPE, 5),
@@ -45,13 +44,10 @@ fn reference(bytes: &mut Vec<u8>, index: u32) {
     bytes.extend([0; 2]);
 }
 
-/// The locator 100 of type version 3 or 5, its wrapper 102 and its path 101
-/// through the occurrences `keys`.
 fn locator(version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8> {
     locator_at(100, version, z, keys)
 }
 
-/// The locator `index`, its path `index + 1` and its wrapper `index + 2`.
 fn locator_at(index: u32, version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8> {
     let mut bytes = Vec::new();
     let (class, prefix) = if version == 3 {
@@ -166,14 +162,10 @@ fn a_recipe_selection_of_each_version_names_its_context() {
     }
 }
 
-/// The places that the group 43 of the scope reads from a locator through
-/// `KEYS`, 7 mm above the root, and a locator through `source`.
 fn profile_places(role: u64, source: &[&str]) -> (DesignConstructionOperandGroup, GroupPlaces) {
     group_places(role, source, false)
 }
 
-/// As [`profile_places`], for an operand group of a scope that places all of
-/// them where `operand`.
 fn group_places(
     role: u64,
     source: &[&str],

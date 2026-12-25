@@ -3,6 +3,7 @@
 //! extension.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::ControlFlow;
 
 use crate::native::F3dNative;
 use crate::records::{
@@ -11,6 +12,7 @@ use crate::records::{
     sketch_links::faults::{design_link_faults, subentity_tag_faults, LinkFault},
 };
 use cadmpeg_asm::brep::records::{EvaluatedToleranceSlot, TolerantEdgeTail, TolerantVertexTail};
+use cadmpeg_core::graph::follow;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
@@ -500,8 +502,6 @@ pub(super) fn unwritable_link_records(target: &CadIr, native: &F3dNative) -> Opt
     )
 }
 
-/// The persistent links and tags that the generic-tag attributes of the
-/// written entities cannot hold.
 fn unwritable_persistent_links(target: &CadIr, native: &F3dNative) -> Option<Unwritable> {
     let mut unresolved = BTreeSet::new();
     let mut unnumbered = BTreeSet::new();
@@ -531,9 +531,6 @@ fn unwritable_persistent_links(target: &CadIr, native: &F3dNative) -> Option<Unw
     })
 }
 
-/// The body visibilities that name the body or the Design entity of an
-/// earlier kept visibility. The Design stream holds one visibility for each
-/// body and one body for each Design entity.
 pub(super) fn shared_body_visibilities(native: &F3dNative) -> Option<Unwritable> {
     let mut bodies = HashSet::new();
     let mut entities = HashSet::new();
@@ -1202,6 +1199,11 @@ pub(super) fn validate_source_less_design_ownership(native: &F3dNative) -> Resul
             entity_modules.insert(*entity_id, design_type.module.clone());
         }
     }
+    let base = |design_type: &crate::records::entity_header::SegmentType| {
+        let base = design_type.base_type_guid.value()?;
+        types_by_guid.get(base.as_str()).copied()
+    };
+    let mut known = HashMap::new();
     for design_type in &native.design_types {
         if design_type
             .base_type_guid
@@ -1214,21 +1216,17 @@ pub(super) fn validate_source_less_design_ownership(native: &F3dNative) -> Resul
                 design_type.id()
             )));
         }
-        let mut ancestors = BTreeSet::new();
-        let mut cursor = design_type;
-        while let Some(base) = cursor
-            .base_type_guid
-            .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
-            .and_then(|base| types_by_guid.get(base))
-        {
-            if !ancestors.insert(base.type_guid.as_str()) {
-                return Err(CodecError::InvalidInput(format!(
-                    "F3D Design type hierarchy contains a cycle at {}",
-                    base.type_guid.as_str()
-                )));
+        let guid = design_type.type_guid.as_str();
+        let root = follow(guid, &mut known, |guid| {
+            match types_by_guid.get(guid).and_then(|held| base(held)) {
+                Some(base) => ControlFlow::Continue(base.type_guid.as_str()),
+                None => ControlFlow::Break(Some(())),
             }
-            cursor = base;
+        });
+        if root.is_none() {
+            return Err(CodecError::InvalidInput(format!(
+                "F3D Design type hierarchy contains a cycle above {guid}"
+            )));
         }
     }
     for header in &native.design_entity_headers {

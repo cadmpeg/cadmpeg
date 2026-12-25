@@ -29,9 +29,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{BodyKind, Point, Vertex};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::Tolerances;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceObjectAssociation};
@@ -98,7 +96,7 @@ use crate::xt::project::{
     TopologyLosses, TopologyProjection, TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
 };
 use crate::xt::record::FixedLayout;
-use crate::xt::topology::{CompositeCurve, Graph, Node, OffsetSurface};
+use crate::xt::topology::{spun_construction, CompositeCurve, Graph, Node, OffsetSurface};
 use crate::xt::transfer::coedge_curve::{attach_coedge_curves, stream_coedge_curves};
 use crate::xt::transfer::extras::extras_from_records;
 use crate::xt::transfer::wire::{attach_wire_topology, stream_wire};
@@ -351,8 +349,6 @@ pub trait XtHostHooks {
     }
 }
 
-/// The spun-surface assumption: a partial revolution transfers as the full
-/// revolution about its profile, while a full revolution transfers exactly.
 pub(crate) fn spun_frame_assumption(
     spun: &crate::xt::topology::SpunSurface,
     stream: usize,
@@ -537,31 +533,20 @@ struct DecodeState {
     ir: CadIr,
     annotations: AnnotationBuilder,
     unknowns: Vec<UnknownRecord>,
-    /// The stream index and unknown-record index of each retained stream.
     stream_unknowns: Vec<(usize, usize)>,
-    /// The retained records kept without decoding, with the arena classes
-    /// their bytes can hold.
     untyped: Vec<(UnknownId, BTreeSet<ArenaClass>)>,
     counts: XtCarrierCensus,
     native_facts: Vec<XtLoss>,
     projection_issues: Vec<XtProjectIssue>,
     given_up: Vec<GivenUpPart>,
     parts: PendingParts,
-    /// The `res_linear` each SHELL-named BODY of a decoded stream stores, read
-    /// when the document tolerances are stated after body selection.
     stored_resolutions: BTreeMap<BodyId, Option<f64>>,
-    /// Each decoded stream's tolerances, which its geometry passes read.
     stream_tolerances: BTreeMap<usize, Tolerances>,
     derived_bodies: Vec<(BodyId, DerivedBodyKind)>,
-    /// The stream index, ordinal, and source stream of each decoded stream.
     completion_streams: Vec<(usize, usize, StreamHandle)>,
     model_endpoint_witnesses: EndpointWitnesses,
     support_uv_lane_geometry_exhausted: bool,
-    /// The edges whose tolerance their intersection chart raised, with the
-    /// tolerance each EDGE record states.
     chart_edges: BTreeMap<cadmpeg_ir::ids::EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
-    /// Each curve that copies an intersection chart, with the construction of
-    /// the chart and its fit tolerance.
     bounded_trims: Vec<(CurveId, ProceduralCurveId, f64)>,
     completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders,
     blend_boundaries: BlendBoundaries,
@@ -593,9 +578,6 @@ struct StreamCarriers {
     pending_blend_supports: Vec<(usize, [u32; 2], [f64; 2])>,
     pending_blend_spines: Vec<(usize, u32)>,
     pending_ext11_support_uv: Vec<PendingExt11SupportUv>,
-    /// Admission validates each populated lane against its selected support
-    /// surface. Later topology completion only fills absent pcurves, so
-    /// this provenance remains valid through the invalidation pass.
     validated_support_uv_lanes: BTreeSet<(ProceduralCurveId, usize)>,
     chart_fit_tolerances: BTreeMap<CurveId, f64>,
     pending_intersection_supports: Vec<(ProceduralCurveId, usize, u32)>,
@@ -908,8 +890,6 @@ fn plan_budgets<'c>(
     }
 }
 
-/// Retain a whole stream verbatim as one unknown record that links the
-/// entities it emitted.
 fn retain_stream(
     state: &mut DecodeState,
     host: &XtHost<'_>,
@@ -1129,8 +1109,6 @@ fn decode_stream(
         pass.stream,
         links,
     )?;
-    // A lane the stream's later passes completed copies to a
-    // parameterization-equivalent side.
     complete_parameterization_equivalent_support_uv(&mut state.ir)?;
     drop(procedural_admission);
     let ir = &mut state.ir;
@@ -2624,6 +2602,12 @@ fn emit_swept_and_spun_surfaces(
                 None,
             ),
         )?;
+        if swept.scale_stated {
+            native_facts.push(XtLoss::CarrierSweptScaleAssumed {
+                stream: si,
+                offset: swept.pos,
+            });
+        }
         surfaces_by_xmt.insert(swept.xmt, surface_id);
         counts.swept_surfaces += 1;
     }
@@ -2634,14 +2618,9 @@ fn emit_swept_and_spun_surfaces(
         let Some(profile) = curves_by_xmt.get(&spun.profile).cloned() else {
             continue;
         };
-        let origin = FinitePoint3::new(Point3::new(
-            spun.base[0] * 1000.0,
-            spun.base[1] * 1000.0,
-            spun.base[2] * 1000.0,
-        ))
-        .ok_or_else(|| CodecError::malformed("SPUN_SURF base is not finite"))?;
-        let direction = UnitVector3::new(*spun.axis.as_raw())
-            .ok_or_else(|| CodecError::malformed("SPUN_SURF axis is not a unit vector"))?;
+        let axis = spun.axis.as_raw();
+        let construction = spun_construction(profile, spun.base, [axis.x, axis.y, axis.z])
+            .ok_or_else(|| CodecError::malformed("SPUN_SURF states no axis of revolution"))?;
         let surface_id: SurfaceId = scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::SpunSurface),
             host.profiles.identity.carrier_key(ri, Some(spun.xmt)),
@@ -2702,10 +2681,6 @@ fn emit_swept_and_spun_surfaces(
             XtProjectionSite::SpunConstruction,
             &procedural_id,
         )?;
-        let construction =
-            cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction::from_parts(
-                profile, origin, direction,
-            );
         let _attached = procedural_admission.add_surface(
             &mut ir.geometry,
             &surface_id.clone(),
@@ -3298,8 +3273,6 @@ fn complete_stream_lanes(
     Ok(())
 }
 
-/// Complete the intersection lanes across the accumulated model, each source
-/// under the tolerances of its own stream.
 fn complete_model_lanes(
     state: &mut DecodeState,
     host: &XtHost<'_>,
@@ -3827,9 +3800,7 @@ fn attach_intersection_supports(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SupportPass {
-    /// Swept, spun, mesh, and offset supports resolve after this pass.
     Defer,
-    /// Every support carrier that the stream resolves is bound.
     Final,
 }
 
@@ -3842,10 +3813,6 @@ enum SupportPass {
 ///
 /// Returns the id, chart construction, chart fit tolerance and record offset of
 /// each bounded curve.
-///
-/// # Errors
-///
-/// Propagates the identity refusal of `mint`.
 fn bound_chart_trims(
     ir: &mut CadIr,
     view: &crate::xt::graph::StreamView<'_>,

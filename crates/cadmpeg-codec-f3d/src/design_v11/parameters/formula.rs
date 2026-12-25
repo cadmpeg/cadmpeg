@@ -205,7 +205,6 @@ fn arithmetic(source: &str, placed: &[(Range<usize>, ParameterRef)]) -> Option<N
                     multiple: false,
                 } = stack.pop()?
                 {
-                    // Fusion's one-argument min and max are identities.
                     text.replace_range(offset..offset + 3, "   ");
                 }
                 text.push(')');

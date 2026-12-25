@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::super::own_rings::{resolve_group, Coincident};
+use super::super::super::own_rings::{group_regions, resolve_group, Coincident};
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_ir::scalar::Angle;
@@ -11,7 +11,6 @@ const ANGULAR_TOLERANCE: f64 = 1.0e-9;
 const OLDER: u32 = 3;
 const LATER: u32 = 40;
 
-/// A line of the Sketch or a circle given by its centre and radius.
 #[derive(Clone, Copy)]
 enum Shape {
     Line((f64, f64), (f64, f64)),
@@ -307,8 +306,29 @@ fn the_direction_and_the_piece_of_each_entry_tell_the_parts_of_two_circles_apart
     }
 }
 
-/// The number of uses of the exterior loop and of each hole loop of the one
-/// region that `rings` state.
+#[test]
+fn a_composed_first_region_with_two_exterior_loops_has_no_reading() {
+    let sketch_id = neutral_sketch_id(&placement());
+    let read = |second_is_outer: bool| {
+        let rings = [vec![(1, [0, 1, 1])], vec![(2, [0, 1, 1])]];
+        let mut selections = [
+            loop_selection(10, 0, &[1], true),
+            loop_selection(11, 1, &[1], true),
+        ];
+        let mut cursor = 536;
+        let stored = &mut selections[0].groups[0];
+        stored.region = stored_region(&rings, &mut cursor);
+        stored.region[1].outer = second_is_outer;
+        stored.further = vec![stored_region(&rings, &mut cursor)];
+        let named = [1, 2, 1, 2, 1]
+            .map(|id| neutral_sketch_curve_id(&sketch_id, id, 0))
+            .to_vec();
+        group_regions(&group(), &selections, named).map(|regions| regions.len())
+    };
+    assert_eq!(read(false), Some(2));
+    assert_eq!(read(true), None);
+}
+
 fn loop_lengths(
     outline: [Shape; 4],
     extra: &[(Shape, u32)],
@@ -404,8 +424,6 @@ fn few_lines_can_run_against_the_flags_of_a_ring_on_request() {
     }
 }
 
-/// The arc ends below the top line by more than rounding noise and by less than
-/// the tolerance, so the two have no crossing.
 #[test]
 fn the_end_of_an_arc_that_touches_a_line_cuts_it() {
     let outline = [

@@ -60,8 +60,6 @@ fn a_revolved_analytic_profile_keeps_the_parameter_of_its_bounds() {
             Point3::new(40.0 + 20.0 * cos, 0.0, -10.0 * sin),
         ),
         (&straight, 0.5, Point3::new(40.0, 0.0, 10.0)),
-        // A minor radius above the major one is a rational arc, which keeps
-        // the angle at its joints.
         (
             &ellipse(1.0 + 1.0e-12),
             quarter,
@@ -131,10 +129,6 @@ fn curve_context_record(name: &str, int_width: RefWidth) -> Vec<u8> {
     bytes
 }
 
-/// The decoder states the support context of a reversed intcurve cache on
-/// `-t`. Patching that context writes the record's subtype parameter again,
-/// for a reversed record, for a curve used only by reversed edges, and not
-/// when the two reversals cancel.
 #[test]
 fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
     use crate::sab::{Record, Token};

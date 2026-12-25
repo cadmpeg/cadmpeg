@@ -18,10 +18,7 @@ use crate::face::Refusal;
 use crate::plane::{cross, length, signed_area, sub, Uv};
 
 const CLOSURE_RATIO: f64 = 1e-6;
-/// Ratio to a period within which two rings lie at one height.
 const ONE_HEIGHT_RATIO: f64 = 1e-9;
-/// Ratio to a period cell's area within which a ring encloses the whole
-/// cell.
 const CELL_RATIO: f64 = 1e-6;
 const DOMAIN_CONTACT_RATIO: f64 = 1e-3;
 
@@ -277,11 +274,9 @@ fn rectangle(domain: [[f64; 2]; 2], frame: &Frame, holes: &[Vec<Node>]) -> Vec<N
 }
 
 struct Outline {
-    /// The position of its region.
     region: usize,
     corners: Vec<Uv>,
     area: f64,
-    /// The smallest and the largest value of each parameter.
     extent: [[f64; 2]; 2],
 }
 
@@ -392,8 +387,6 @@ fn strips(
         let mean = nodes.iter().map(|node| node.uv[1]).sum::<f64>() / count;
         entries.push((mean, rising, nodes));
     }
-    // Two rings at one height bound the whole period, which the order of
-    // their heights does not show.
     if let (Some(cross), [first, second]) = (frame.periods[1 - axis], entries.as_mut_slice()) {
         if let RingBand::Above { lower, turns } = ring_band(
             [first.0, second.0],

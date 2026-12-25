@@ -71,6 +71,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::parameters::Entries;
@@ -105,6 +106,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 const EPS_SKETCH_INCIDENCE: f64 = 1.0e-9;
+
+/// Largest sine of the angle between the normal of a sketch and that of the
+/// principal plane that supports it.
+const SUPPORT_NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
 
 const EPS_AXIS_ALONG_NORMAL: f64 = 1.0e-8;
 
@@ -198,20 +203,11 @@ pub(super) struct DimensionCircle {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Reading {
-    /// It has the center and radius of this stored circle or arc.
     Repeats(Candidate),
-    /// Its center lies on this stored circle or arc, which has its radius,
-    /// and no cylindrical face of the solid is found on it.
     OnCurve(Candidate),
-    /// It has the center and radius of this earlier built circle.
     RepeatsBuilt(SketchEntityId),
-    /// No stored curve of its sketch has its radius, and no cylindrical face
-    /// of the solid lies on it.
     NoCurveOfRadius,
-    /// A stored curve of its radius lies elsewhere in its sketch, and no
-    /// cylindrical face of the solid lies on it.
     Unwitnessed,
-    /// Its sketch has no resolved frame to compare with the solid.
     Unplaced,
 }
 
@@ -223,14 +219,9 @@ struct Candidate {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Outcome {
-    /// Left out; these dimensions, which named it, name the stored curve.
     Redirected(Vec<String>),
-    /// Left out; no relation of the sketch names it.
     Unnamed,
-    /// Stated construction although it is read on a stored curve: these
-    /// relations name it and do not move to that curve.
     Kept(Vec<String>),
-    /// Stated construction.
     Construction,
 }
 
@@ -313,7 +304,6 @@ pub(super) struct Context<'a> {
     pub(super) supports: &'a HashMap<FeatureId, (FeatureId, PrincipalEntity)>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
     pub(super) surfaces: &'a [cadmpeg_ir::geometry::Surface],
-    /// The linear tolerance of the document.
     pub(super) linear: f64,
 }
 
@@ -397,10 +387,7 @@ struct PlacedBlock<'a> {
     block: &'a SketchId,
     id: SketchEntityId,
     insertion: Option<(SketchEntityId, FinitePoint2)>,
-    /// The placement of the instance in the plane of the host.
     placed: Option<BlockInPlane>,
-    /// Each entity of the design that is a copy for the instance, by its position, with the
-    /// definition entity it copies and its solved curve.
     copies: Vec<(usize, SketchEntityId, PlanarCurve)>,
 }
 
@@ -502,9 +489,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
 struct DesignEntities<'a> {
     sketches: HashSet<&'a SketchId>,
     entities: &'a [SketchEntity<Planar>],
-    /// The position of each entity.
     positions: HashMap<&'a str, usize>,
-    /// The one point entity of each sketch that a point record states.
     points: HashMap<(&'a SketchId, &'a str), &'a SketchEntityId>,
 }
 
@@ -1218,21 +1203,15 @@ fn placement(
 }
 
 fn in_principal_plane(frame: &FrameValue, entity: PrincipalEntity) -> bool {
-    let axis = match entity {
-        PrincipalEntity::XyPlane => 2,
-        PrincipalEntity::XzPlane => 1,
-        PrincipalEntity::YzPlane => 0,
-        _ => return false,
-    };
-    let normal = frame.z_axis.as_raw();
-    let normal = [normal.x, normal.y, normal.z];
     let origin = frame.origin.get();
-    let origin = [origin.x, origin.y, origin.z];
-    let scale = origin
+    let scale = [origin.x, origin.y, origin.z]
         .iter()
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-    (normal[axis] - 1.0).abs() <= EPS_SKETCH_INCIDENCE
-        && origin[axis].abs() <= EPS_SKETCH_INCIDENCE * scale
+    entity
+        .plane_distance(origin, frame.z_axis, SUPPORT_NORMAL_SINE)
+        .is_some_and(|(sense, distance)| {
+            sense == Sense::Forward && distance.abs() <= EPS_SKETCH_INCIDENCE * scale
+        })
 }
 
 pub(super) fn selection(picks: Vec<Picked>) -> Result<OrderedSelection, &'static str> {

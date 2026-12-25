@@ -325,8 +325,6 @@ fn a_face_on_a_right_angle_cone_is_left_out() {
     assert_first_surface_faces_omitted(&circular_cone_cube(std::f64::consts::FRAC_PI_2));
 }
 
-/// `radius + v tan(angle)` repeats with period `pi`: a semi-angle of 2 rad
-/// is the semi-angle `pi - 2` over the reversed axis, at `(-u, -v)`.
 #[test]
 fn a_cone_past_a_right_angle_is_written_with_the_supplementary_semi_angle() {
     let ir = circular_cone_cube(2.0);

@@ -45,19 +45,16 @@ enum Tail {
 #[derive(Clone, Copy, PartialEq)]
 enum Guide {
     Group,
-    /// A profile child with the eight-byte tail at the extended placement.
     ShortTail,
     /// A profile child whose source record is at prefix +41 and whose tail
     /// is the twenty-byte form.
     ShortSource,
-    /// A profile child with the header-word source and the component-reference tail.
     HeaderWord,
     AfterGap,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum ShortGuide {
-    /// Eight-byte tail, extended source placement.
     Tail,
     /// Source record at prefix +41, twenty-byte tail.
     Source,
@@ -298,8 +295,6 @@ fn read(record: &Record, extra: &[(&str, u32, u64)]) -> LoftOperands {
     read_lanes(&[history()], &[lane("lane#7", record, 0, extra)])
 }
 
-/// Operands of a loft whose two sections use the long tail and whose one
-/// profile guide uses `guide`. The guide and both sections name `sketch_source`.
 pub(crate) fn operands_long_sections_short_guide(
     histories: &[FeatureHistory],
     loft: &Feature,

@@ -21,7 +21,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use crate::display_mesh::TopologyIndex;
-use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
+use crate::nurbs::nurbs_surface_parameter_domain;
 use crate::surface_distance::{box_reaches, on_nurbs_surface, pole_box};
 use crate::swept_distance::SweptCarrier;
 
@@ -70,11 +70,7 @@ enum Shape<'a> {
     Analytic(&'a SolvedSurfaceGeometry),
     Nurbs(Sampled<'a>),
     Swept(SweptCarrier<'a>),
-    /// The points at one signed distance along the normal of a support.
-    Offset {
-        support: Sampled<'a>,
-        distance: f64,
-    },
+    Offset { support: Sampled<'a>, distance: f64 },
     Unknown,
 }
 
@@ -87,7 +83,6 @@ struct Sampled<'a> {
 struct Sample {
     u_stations: Vec<f64>,
     v_stations: Vec<f64>,
-    /// A row of points along v for each station of u.
     rows: Vec<Vec<Option<Point3>>>,
 }
 
@@ -187,7 +182,7 @@ impl<'a> FaceCarrier<'a> {
         if let Shape::Nurbs(Sampled { surface, .. }) = &self.0 {
             for from_pole in [false, true] {
                 let start = if from_pole {
-                    nearest_pole_parameters(surface, point)
+                    surface.nearest_pole_parameters(point)
                 } else {
                     *parameters
                 };
@@ -262,7 +257,7 @@ fn nurbs_distance(
     let mut starts = nurbs.sample(ctx)?.minima(point);
     let nurbs = nurbs.surface;
     starts.extend(parameters);
-    starts.extend(nearest_pole_parameters(nurbs, point));
+    starts.extend(nurbs.nearest_pole_parameters(point));
     let mut least = None::<f64>;
     for start in starts {
         let found = nurbs_surface_parameter_and_point_near_point(ctx, nurbs, point, Some(start))?;
@@ -357,7 +352,7 @@ fn offset_distance(
         let starts = if from_sample {
             sampled.sample(ctx)?.minima(point)
         } else {
-            let pole = nearest_pole_parameters(support, point);
+            let pole = support.nearest_pole_parameters(point);
             parameters.iter().copied().chain(pole).collect()
         };
         for start in starts {

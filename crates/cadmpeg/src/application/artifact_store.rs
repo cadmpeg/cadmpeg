@@ -60,9 +60,7 @@ impl FileDestination {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReportDestination {
-    /// Write the report to standard output.
     Stdout,
-    /// Write the report to a file.
     File(FileDestination),
 }
 
@@ -230,11 +228,8 @@ pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, C
 
 #[derive(Debug)]
 pub(crate) enum SidecarLoad {
-    /// No sidecar is beside the document.
     Absent,
-    /// The sidecar describes the document's bytes.
     Matching(Box<DecodeSidecar>, Vec<LossNote>),
-    /// The sidecar is ignored: the loss says why.
     Stale(LossNote),
 }
 
@@ -433,11 +428,8 @@ impl SpoolChunk {
     }
 }
 
-/// Writes a file on a second thread, in chunks of [`SPOOL_CHUNK_BYTES`]. The
-/// thread gives each written chunk back as the next buffer.
 #[derive(Debug)]
 struct SpoolWriter {
-    /// Less than one chunk.
     buf: Vec<u8>,
     tx: Option<std::sync::mpsc::SyncSender<SpoolChunk>>,
     recycle: std::sync::mpsc::Receiver<Vec<u8>>,
@@ -445,8 +437,6 @@ struct SpoolWriter {
 }
 
 impl SpoolWriter {
-    /// Starts the thread for `file`. `buf` holds the bytes that come before the
-    /// first write.
     fn start(file: tempfile::NamedTempFile, buf: Vec<u8>) -> io::Result<Self> {
         let (data_tx, data_rx) = std::sync::mpsc::sync_channel::<SpoolChunk>(SPOOL_INFLIGHT_CHUNKS);
         let (recycle_tx, recycle_rx) =
@@ -474,7 +464,6 @@ impl SpoolWriter {
         })
     }
 
-    /// Gives `chunk` to the thread, or states the failure that ended the thread.
     fn send(&mut self, chunk: SpoolChunk) -> io::Result<()> {
         match &self.tx {
             Some(tx) if tx.send(chunk).is_ok() => Ok(()),
@@ -482,7 +471,6 @@ impl SpoolWriter {
         }
     }
 
-    /// Gives `chunk` to the thread after the buffered bytes, without a copy.
     fn write_shared(&mut self, chunk: std::sync::Arc<Vec<u8>>) -> io::Result<()> {
         self.flush()?;
         self.send(SpoolChunk::Shared(chunk))
@@ -515,7 +503,6 @@ impl Write for SpoolWriter {
         Ok(taken)
     }
 
-    /// Gives the buffered bytes to the thread.
     fn flush(&mut self) -> io::Result<()> {
         if self.buf.is_empty() {
             return Ok(());
@@ -538,13 +525,11 @@ fn spool_closed() -> io::Error {
 
 #[derive(Debug)]
 enum SpoolStorage {
-    /// The calling thread writes the file. `buf` holds less than one chunk.
     Direct {
         file: tempfile::NamedTempFile,
         buf: Vec<u8>,
     },
     Threaded(SpoolWriter),
-    /// The thread did not start.
     Closed,
 }
 
@@ -556,7 +541,6 @@ impl SpoolStorage {
         }
     }
 
-    /// The writer of the second thread, which takes over a direct file.
     fn threaded(&mut self) -> io::Result<&mut SpoolWriter> {
         if matches!(self, Self::Direct { .. }) {
             if let Self::Direct { file, buf } = std::mem::replace(self, Self::Closed) {
@@ -604,7 +588,6 @@ impl SpoolStorage {
     }
 }
 
-/// Writes `buf` and then `bytes`, and empties `buf`.
 fn write_through(
     file: &mut tempfile::NamedTempFile,
     buf: &mut Vec<u8>,
@@ -615,14 +598,10 @@ fn write_through(
     file.write_all(bytes)
 }
 
-/// The temporary file beside a CADIR output that receives the payload as
-/// the decode and the plan render it. Standard output has none: its plan
-/// holds the payload.
 #[derive(Debug)]
 pub(crate) struct PayloadSpool {
     dir: PathBuf,
     storage: RefCell<SpoolStorage>,
-    /// The spool holds bytes appended since its file was created.
     holds: Cell<bool>,
     failure: RefCell<Option<io::Error>>,
 }
@@ -828,9 +807,6 @@ pub(super) fn persist_decode_sidecar(
     Ok(SidecarPersistOutcome::Wrote(path))
 }
 
-/// Writes atomically to `path` the sidecar that binds `report` and
-/// `fidelity`, with `annotations` in place of its own, to the CADIR file
-/// `cadir_path` whose SHA-256 is `cadir_sha256`.
 fn write_decode_sidecar<R: serde::Serialize + ?Sized>(
     cadir_path: &Path,
     path: &Path,
@@ -880,11 +856,8 @@ fn write_decode_sidecar<R: serde::Serialize + ?Sized>(
 
 #[derive(Debug)]
 pub(crate) enum SidecarPersistOutcome {
-    /// Sidecar written beside the CADIR file.
     Wrote(PathBuf),
-    /// Stale sidecar removed because the CADIR has no decode origin.
     RemovedStale(PathBuf),
-    /// No sidecar present and none required.
     Absent,
 }
 

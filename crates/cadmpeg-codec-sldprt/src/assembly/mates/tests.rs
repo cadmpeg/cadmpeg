@@ -70,7 +70,6 @@ fn side_bytes(side: &Side) -> Vec<u8> {
 }
 
 struct Mate {
-    /// The flag byte of the operand-list head.
     flag: u8,
     sides: Vec<Side>,
     class: Class,
@@ -81,7 +80,6 @@ struct Mate {
     count: u32,
     texts: Vec<&'static str>,
     value: Option<f64>,
-    /// The bytes that end the record.
     tail: Vec<u8>,
 }
 

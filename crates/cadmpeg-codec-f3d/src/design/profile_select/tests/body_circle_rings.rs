@@ -12,8 +12,6 @@ use crate::loss::F3dLossCode;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-/// Add a plane face at `z = 0` that circles of the radii `inner` and `outer`
-/// bound.
 fn append_annular_cap(topology: &mut AsmHistoricalTopology, base: i64, inner: f64, outer: f64) {
     let hole = base + 100;
     append_cylinder_face(topology, base, outer, 0.0);
@@ -44,9 +42,6 @@ fn append_annular_cap(topology: &mut AsmHistoricalTopology, base: i64, inner: f6
     });
 }
 
-/// The body before the Extrude is a cylinder of radius 1. The Extrude adds a
-/// cylinder of radius 3 and a cap from the body to it. The sketch holds
-/// circles of the radii 1, 2 and 3.
 #[test]
 fn a_cap_that_a_body_cylinder_bounds_takes_each_ring_with_a_loss() {
     let id = "f3d:model:sketch#rings";

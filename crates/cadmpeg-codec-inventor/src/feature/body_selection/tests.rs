@@ -532,9 +532,6 @@ fn named(
     );
 }
 
-/// The bodies of a decoded history state take their names by the rule of
-/// the current bodies: a state body under the identity of a joined current
-/// body takes its name, and a body that no wrapper joins keeps none.
 #[test]
 fn every_decoded_history_state_names_its_joined_bodies() {
     let wrapper = wrapper_at(7);
@@ -897,7 +894,6 @@ fn native_base_result_makes_split_body_target_local() {
     check_native_base_split(1, Some(false), false, false);
 }
 
-/// The stored bodies of a carrier and the kinds their descriptors state.
 fn stored_bodies() -> (Topology, Vec<BodyNativeKey>) {
     use cadmpeg_ir::topology::BodyKind;
     let mut geometry = Topology::default();

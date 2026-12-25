@@ -398,8 +398,6 @@ fn a_fragmented_run_reads_in_logical_order_at_its_file_offsets() {
     assert!(design.records[1].field("ResultOUT").is_some());
 }
 
-/// A directory that lists one fragmented stream many times holds the bytes of
-/// one.
 #[test]
 fn a_repeated_fragmented_stream_is_held_once() {
     let mut stream = CATALOG_OPEN.to_vec();

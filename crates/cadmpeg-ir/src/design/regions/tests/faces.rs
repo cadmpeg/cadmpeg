@@ -654,12 +654,10 @@ fn a_line_no_longer_than_the_tolerance_bounds_no_face() {
         Ok(2)
     );
     assert_eq!(with(vec![dot("over", (5.0, 2.0))]), Ok(2));
-    // Such a line closes no loop.
     let mut drawn = rectangle("", (0.0, 0.0), (10.0, 10.0));
     assert!(arrange(&drawn).whole_loops().is_some());
     drawn.push(dot("apart", (20.0, 0.0)));
     assert_eq!(arrange(&drawn).whole_loops(), None);
-    // A curve that is not read may bound a face.
     assert_eq!(
         with(vec![unread_segment("closed", (20.0, 0.0), (25.0, 5.0))]),
         Err(UNREAD_CURVE)
@@ -698,7 +696,6 @@ fn a_chain_of_short_lines_closes_an_outline() {
         .as_ref()
         .is_ok_and(|regions| regions.iter().flatten().any(|face| !face.1.is_empty())));
     assert_eq!(with(5.4e-5, 6), closed);
-    // Without the chain the inner outline is open.
     assert_ne!(with(5.4e-5, 0), closed);
 }
 
@@ -1101,8 +1098,6 @@ fn loops_that_meet_side_by_side_bound_their_regions() {
     assert_eq!(regions(&island), Ok(2));
 }
 
-/// The left side of `a` runs along the right side of `b`, the chord `cut`
-/// divides `a`, and its end outside `a` bounds nothing.
 #[test]
 fn a_piece_has_the_edge_of_the_piece_it_runs_along() {
     let mut drawn = rectangle("a", (0.0, 0.0), (5.0, 5.0));

@@ -4,6 +4,7 @@
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
+use std::ops::ControlFlow;
 
 mod accounting;
 mod body_drop;
@@ -29,6 +30,7 @@ use crate::native::SldprtNative;
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{index_from_u32, DecodeArena, DecodeContext};
+use cadmpeg_core::graph::follow;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
@@ -287,9 +289,6 @@ impl RetainedImage<'_> {
     }
 }
 
-/// Writes a patched document onto its retained source records, or
-/// synthesizes it where there are none. `digests` are the codec digests the
-/// decode recorded, and `source_image` is the retained source image.
 pub(crate) fn write_semantic_with_records(
     patch: patch::Patch,
     (annotations, digests): (&Annotations, &CodecDigests),
@@ -1011,26 +1010,6 @@ fn native_skeleton_losses(
     losses
 }
 
-/// What the semantic writer does with each model arena.
-/// `subds` are `Dropped`: `WriterSubdOmitted` names every subdivision surface.
-///
-/// `retained_brep` states that the retained Parasolid partition was replayed
-/// because `brep_local_sha256` still matches. Only that partition carries
-/// pcurves and procedural constructions: the generated and patched partitions
-/// do not encode them. `pmi` is `Reported`: the retained SWIFT block carries
-/// the PMI its baseline digests and the Keywords history its notes,
-/// `WriterPmiOmitted` names PMI that neither holds, and `export:edit.dropped`
-/// names PMI that differs from what they hold. Design
-/// records reach the output through the native history lanes, synchronized
-/// from the neutral arenas declared `Written`; the other document arenas are
-/// not read.
-/// `appearances`, `appearance_bindings` and `attributes` are `Reported` because
-/// `WriterUnboundAppearancesOmitted`, `WriterAppearanceBindingsOmitted`, and
-/// `WriterAttributesOmitted` with `export:edit.dropped` account for their
-/// withheld records, respectively.
-/// `curves` is `Reported` unless `retained_brep` is true because
-/// `WriterSphereSeamCurvesOmitted` accounts for withheld degenerate sphere-seam curves.
-/// `tessellations` is `Reported`: PMI meshes are omitted and named.
 fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
     use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let brep_carried = if retained_brep { Written } else { Omitted };
@@ -1294,14 +1273,6 @@ fn member_records<'a>(
     Ok(Some((records, annotations)))
 }
 
-/// The retained Parasolid partition to replay, when the decoded B-rep is
-/// untouched since the decode that recorded its baseline.
-///
-/// The comparison is bitwise against the `brep_local_sha256` codec digest,
-/// which is what an edit-detection question needs and all it can be; see
-/// [`crate::decode::brep_local_sha256`]. A document without the digest — one
-/// synthesized rather than decoded, or written without its sidecar — has no
-/// partition to replay and is written out in full.
 fn retained_partition(
     ir: &CadIr,
     configurations: &[Configuration],
@@ -1763,17 +1734,12 @@ fn retained_blocks<'a>(
 
 #[derive(Clone, Copy)]
 struct RetainedBlockPatches<'a> {
-    /// The active configuration name in the document XML.
     active_configuration: bool,
-    /// The PMI records of these parameters; other records keep their bytes.
     edited_parameters: &'a HashSet<cadmpeg_ir::design::ids::ParameterId>,
     configurations: &'a [Configuration],
     parameters: &'a [Parameter],
-    /// The native records of the output.
     native: Option<&'a SldprtNative>,
-    /// The configurations, by name, whose stale mark the write sets.
     stale: &'a BTreeSet<String>,
-    /// The encode session the patches parse in.
     source: Option<&'a RetainedImage<'a>>,
     member_reads: &'a default_properties::PropertyReads,
     ctx: &'a DecodeContext<'a>,
@@ -1902,17 +1868,10 @@ fn opaque_blocks(
 }
 
 struct OpaqueBlocks {
-    /// The blocks written as stored, with their streams.
     blocks: Vec<(String, Vec<u8>)>,
-    /// The ids of retained blocks of a generated stream past the number of
-    /// members the write generates for it.
     replaced: Vec<String>,
-    /// Each retained block whose bytes the source fidelity does not hold,
-    /// as its id and stream.
     unavailable: Vec<String>,
-    /// The losses of the edited records that keep their stored bytes.
     kept_edits: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// The configurations whose stale mark the written blocks set.
     marked: BTreeSet<String>,
 }
 
@@ -1922,10 +1881,6 @@ struct MetadataMembers {
 }
 
 impl MetadataMembers {
-    /// Add `generated` as member `name`. Where the patch already wrote that
-    /// member, the generated payload replaces it unless it equals the
-    /// original or the patched payload; each attribute the patch wrote into a
-    /// replaced member is charged.
     fn push(
         &self,
         sections: &mut Vec<(String, Vec<u8>)>,
@@ -2060,8 +2015,6 @@ fn patch_retained_record(
     {
         return Ok(());
     }
-    // The retained record's token is checked once the values have the
-    // record's shape and before they are admitted.
     let retained = |token: &'static [u8]| require_token(payload, offset, token);
     let mismatch = |_: CodecError| Unwritten::RetainedMismatch;
     match MetadataRecord::project(attribute, length_scale, retained)? {
@@ -2616,11 +2569,11 @@ const TRANSFORMED_REFERENCE_PLANE_TOKEN: &[u8] = b"moTransRefPlaneData_c";
 const PART_RECORD_TOKEN: &[u8] = b"moPart_c";
 
 enum MetadataRecord {
-    /// Four envelope lengths in source units.
     BoundingEnvelope([f64; 4]),
-    /// The plane origin in source units and its six unitless frame values.
-    DefaultReferencePlane { origin: [f64; 3], frame: [f64; 6] },
-    /// Stored center, upper and lower corners, and radius in source units.
+    DefaultReferencePlane {
+        origin: [f64; 3],
+        frame: [f64; 6],
+    },
     TransformedReferenceEnclosure {
         center: [f64; 3],
         upper: [f64; 3],
@@ -2631,7 +2584,6 @@ enum MetadataRecord {
         first_word: u32,
         trailing_word: Option<u32>,
     },
-    /// Source linear unit code.
     SourceLinearUnitCode(i64),
 }
 
@@ -2952,51 +2904,54 @@ pub(crate) fn validate_feature_graph(
     if by_record.len() != features.len() {
         return Err(CodecError::Malformed("duplicate feature record id".into()));
     }
-    for feature in features {
-        let mut seen = HashSet::new();
-        let mut parent = feature.tree_parent.as_ref();
-        while let Some(link) = parent {
-            let node = match link.record_id() {
-                Some(id) => by_record.get(id).copied().ok_or_else(|| {
-                    CodecError::Malformed("feature references missing tree parent".into())
-                })?,
-                None => {
-                    let source = link.source_id().ok_or_else(|| {
-                        CodecError::Malformed("feature references missing parent".into())
-                    })?;
-                    if source == crate::records::FeatureSource::Reserved {
-                        break;
-                    }
-                    match by_source.get(&source) {
-                        Some(Some(node)) => *node,
-                        Some(None) => {
-                            return Err(CodecError::Malformed(
-                                "feature parent source id names more than one feature".into(),
-                            ));
-                        }
-                        None => {
-                            return Err(CodecError::Malformed(
-                                "feature references missing parent".into(),
-                            ));
-                        }
-                    }
-                }
+    let malformed = |reason: &str| CodecError::Malformed(reason.into());
+    let parent = |feature: &crate::records::Feature| {
+        let Some(link) = feature.tree_parent.as_ref() else {
+            return Ok(None);
+        };
+        if let Some(id) = link.record_id() {
+            return match by_record.get(id) {
+                Some(node) => Ok(Some(node.id.as_str())),
+                None => Err(malformed("feature references missing tree parent")),
             };
-            if !seen.insert(node.id.as_str()) {
-                return Err(CodecError::Malformed("feature tree cycle".into()));
+        }
+        match link.source_id() {
+            // The reserved marker names no object, so no chain runs through it.
+            Some(crate::records::FeatureSource::Reserved) => Ok(None),
+            Some(source) => match by_source.get(&source) {
+                Some(Some(node)) => Ok(Some(node.id.as_str())),
+                Some(None) => Err(malformed(
+                    "feature parent source id names more than one feature",
+                )),
+                None => Err(malformed("feature references missing parent")),
+            },
+            None => Err(malformed("feature references missing parent")),
+        }
+    };
+    let mut known = HashMap::new();
+    for feature in features {
+        let mut refused = Ok(());
+        let end = follow(feature.id.as_str(), &mut known, |id| {
+            match parent(by_record[id]) {
+                Ok(Some(next)) => ControlFlow::Continue(next),
+                Ok(None) => ControlFlow::Break(Some(())),
+                Err(error) => {
+                    refused = Err(error);
+                    ControlFlow::Break(None)
+                }
             }
-            parent = node.tree_parent.as_ref();
+        });
+        refused?;
+        if end.is_none() {
+            return Err(malformed("feature tree cycle"));
         }
     }
     Ok(())
 }
 
 struct DisplayLists {
-    /// The member, empty when it holds no mesh.
     payload: Vec<u8>,
-    /// The written meshes whose auxiliary channels the member does not hold.
     omitted: Vec<String>,
-    /// The meshes the member cannot hold, by the reason.
     unwritable: BTreeMap<String, Vec<String>>,
 }
 

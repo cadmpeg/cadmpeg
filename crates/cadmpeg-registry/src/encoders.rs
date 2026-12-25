@@ -29,9 +29,6 @@ mod tests {
     use super::build_encoder;
     use crate::Format;
 
-    /// Each encoder's decode demand, pinned: a geometry writer that starts
-    /// reading a design arena, or a writer that starts reading a product its
-    /// demand skips, must widen its demand here, where review sees it.
     #[test]
     fn every_encoder_declares_its_decode_demand() {
         for format in Format::all() {

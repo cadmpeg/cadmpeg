@@ -29,7 +29,6 @@ pub(super) fn extrude_start_at(bytes: &[u8], offset: usize) -> Option<DesignExtr
     }
 }
 
-/// Admit three `f64` values at `offset` that are a finite unit vector.
 pub(super) fn unit_normal_at(bytes: &[u8], offset: usize) -> Option<()> {
     let normal = f64s_at::<3>(bytes, offset)?;
     let squared = normal.iter().map(|value| value * value).sum::<f64>();

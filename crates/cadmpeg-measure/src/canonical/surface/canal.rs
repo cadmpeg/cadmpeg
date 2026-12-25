@@ -33,11 +33,9 @@ use crate::tolerance::{
     INVERSION_PARAMETER_RESOLUTION,
 };
 
-/// Newton steps that solve for one ball centre.
 // resource-cap: MAX_CANAL_CENTRE_STEPS = 4
 const MAX_CANAL_CENTRE_STEPS: usize = 32;
 
-/// Gauss–Newton steps that move a curve parameter to the foot point.
 // resource-cap: MAX_CANAL_FOOT_STEPS = 4
 const MAX_CANAL_FOOT_STEPS: usize = 32;
 
@@ -109,9 +107,7 @@ pub(crate) type FootGrid = Arc<[([f64; 2], Option<Point3>)]>;
 #[derive(Debug, Clone, Copy)]
 struct Foot {
     point: Point3,
-    /// The foot's parameters, which seed the next foot point.
     seed: [f64; 2],
-    /// Second partials at `seed` when already evaluated during polishing.
     second: Option<SecondPartials>,
 }
 
@@ -128,7 +124,6 @@ pub(crate) struct Frame {
     centre: Point3,
     axis: Vector3,
     start: Vector3,
-    /// `axis × start`, the direction at a quarter turn from `start`.
     across: Vector3,
     beta: f64,
     seeds: [Option<[f64; 2]>; 2],
@@ -180,7 +175,6 @@ impl Rates {
 pub(crate) struct CanalColumn {
     centre: Frame,
     rates: Rates,
-    /// The `t`-derivative of the section's `axis × start`.
     across_rate: Vector3,
 }
 
@@ -213,11 +207,6 @@ impl CanalColumn {
         }
     }
 
-    /// The rate `(t', s')` at which the foot point of a model point moving
-    /// at `velocity` from `point` follows it, from the foot point's
-    /// `partials` on this column: the foot conditions `(P − B)·B_i = 0`
-    /// differentiated, with the normal `(B − C)/r` whose `t`-derivative
-    /// reads the centre rate. `None` where the conditions are singular.
     fn foot_velocity(
         &self,
         canal: &CanalChart<'_>,
@@ -914,9 +903,6 @@ impl<'ir> CanalChart<'ir> {
         Ok(frame)
     }
 
-    /// The column at `t` whose section is `centre`: its rates differentiated
-    /// exactly where both supports have second partials at their feet, else
-    /// differenced.
     fn column_of(
         &self,
         eval: &Eval<'_, '_>,

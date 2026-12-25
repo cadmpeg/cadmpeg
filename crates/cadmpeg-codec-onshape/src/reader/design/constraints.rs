@@ -42,11 +42,6 @@ pub(super) struct Projected {
     pub(super) native: Vec<(SketchConstraintId, String)>,
 }
 
-/// The design constraints of `source`, whose design entities are `entities`.
-///
-/// # Errors
-///
-/// Returns the refusal of the session to evaluate a spline.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     source: &SolvedSketch,
@@ -99,8 +94,6 @@ pub(super) fn project(
     Ok(out)
 }
 
-/// A minted point with the construction flag of its curve and, at a start or
-/// an end, with the point id that Onshape stores there.
 fn described(
     mut point: SketchEntity<Planar>,
     curves: &HashMap<&SketchEntityId, &SolvedEntity>,
@@ -127,8 +120,6 @@ fn described(
     point
 }
 
-/// The native relation of `constraint`, with the stored parameters that are no
-/// operand or value of it.
 fn native<'e>(
     constraint: &'e SolvedRelation,
     points: &mut Points<'e, '_>,
@@ -162,18 +153,14 @@ fn native<'e>(
 struct Points<'e, 's> {
     ctx: &'e DecodeContext<'s>,
     curves: CurvePoints<'e>,
-    /// The first refusal of the session to evaluate a spline.
     refused: Option<ResourceLimit>,
 }
 
 impl<'e> Points<'e, '_> {
-    /// The operand at `locus`: a whole entity, or the point entity at the
-    /// start, end, or centre of a curve.
     fn operand(&mut self, locus: &'e Locus) -> Result<Operand<Planar>, &'static str> {
         self.at(place(locus)).map(Operand::Entity)
     }
 
-    /// The entity at `place`.
     fn at(&mut self, place: Place<'e, SketchEntityId>) -> Result<SketchEntityId, &'static str> {
         self.locate(&[place])?;
         let entity = match place {
@@ -183,7 +170,6 @@ impl<'e> Points<'e, '_> {
         entity.cloned().ok_or(NO_POINT)
     }
 
-    /// Finds the entities at `places`, or says why one has none.
     fn locate(&mut self, places: &[Place<'e, SketchEntityId>]) -> Result<(), &'static str> {
         if !places
             .iter()
@@ -225,12 +211,10 @@ impl SketchPlaces<Planar> for Points<'_, '_> {
     }
 }
 
-/// Two whole entities as a relation names them.
 fn whole(entities: [&SketchEntityId; 2]) -> [Place<'_, SketchEntityId>; 2] {
     entities.map(|entity| (entity, None))
 }
 
-/// `locus` as a relation names it.
 fn place(locus: &Locus) -> Place<'_, SketchEntityId> {
     let point = match locus.kind {
         LocusKind::Entity => None,
@@ -246,7 +230,6 @@ const UNFIT: &str = "an operand is not of the class that the constraint takes";
 const NO_POINT: &str = "the curve has no such point, or a sketch entity has its id";
 const TWO_POINTS: &str = "a horizontal or vertical constraint on two entities needs two points";
 
-/// The operand at `locus`, a point.
 fn point<'e>(
     locus: &'e Locus,
     points: &mut Points<'e, '_>,
@@ -258,7 +241,6 @@ fn point<'e>(
         .ok_or(TWO_POINTS)
 }
 
-/// The statement of `relation` in the design, or why it has none.
 fn relation<'e>(
     relation: &'e Relation,
     points: &mut Points<'e, '_>,

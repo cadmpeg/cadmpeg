@@ -356,8 +356,6 @@ fn sections<'r>(
     Ok((current.ok_or(MainLineError::MissingPrefix)?, out))
 }
 
-/// The marks from the one at node index `current` to the initial mark, or the
-/// `preceding` link that leads to none.
 fn preceding_marks(
     current: u32,
     marks: &BTreeMap<u32, PmarkState>,
@@ -854,12 +852,8 @@ pub struct Replay<'a, 'r> {
 
 #[derive(Debug, Clone)]
 struct Frame<'r> {
-    /// The bytes before the partition's first node.
     header: &'r [u8],
-    /// The partition's terminator and the bytes after it.
     end: &'r [u8],
-    /// The declaration of each node type, from its first node in the
-    /// partition.
     declarations: BTreeMap<u16, Option<&'r [u8]>>,
 }
 

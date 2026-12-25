@@ -150,22 +150,16 @@ fn widened(stage: CompositeStage) -> PatternLayout {
 }
 
 enum Center {
-    /// The centroid of the first seed.
     Centroid(OrderedSelection),
-    /// The placement of the feature whose whole shape the pattern repeats.
     Placement(Option<FeatureId>),
 }
 
 struct Layout<'a> {
     stating: &'a Stating<'a>,
-    /// The transformation of a multi-transform whose properties hold the
-    /// values. `None` where they are properties of the pattern.
     member: Option<&'a ReadMember>,
     center: Center,
     dropped: &'a mut Vec<&'static str>,
-    /// An operand that the pattern needs is stated nowhere.
     unstated: bool,
-    /// The values that no field of the layout takes.
     native_options: NativeOptions,
 }
 
@@ -338,8 +332,6 @@ impl Layout<'_> {
                 pitch: Some(gap(self, gaps.offset.get())?),
             },
             Some(ReadSpacing::Gaps(gaps)) => {
-                // The list has no field for the count. The option keeps the
-                // parameter bound to the pattern.
                 let name = format!("Occurrences{suffix}");
                 let number = self.dimension(&name, i64::from(count), f64::from(count));
                 if matches!(number, Dimension::Parameter(_)) {
@@ -366,8 +358,6 @@ impl Layout<'_> {
             .map_or(self.stating.feature, |member| &member.feature)
     }
 
-    /// The key of the native option that keeps the property `name` of the
-    /// object.
     fn option_key(&self, name: &str) -> Option<CodecName> {
         let codec = cadmpeg_core::codec_id!("fcstd");
         match self.member {
@@ -376,7 +366,6 @@ impl Layout<'_> {
         }
     }
 
-    /// The parameter `name` of the object, where it holds a number.
     fn parameter(&self, name: &str) -> Option<&DesignParameter> {
         self.stating
             .context

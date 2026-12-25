@@ -63,12 +63,9 @@ struct Use<'ir> {
 
 struct Target<'ir> {
     edge: usize,
-    /// The curve that the edge names, when it names one.
     curve: Option<usize>,
     ends: [Point3; 2],
     uses: Vec<Use<'ir>>,
-    /// The distinct surfaces of the faces, each with the coedge that is its
-    /// only use of the edge.
     surfaces: Vec<(&'ir SurfaceId, Option<usize>)>,
 }
 
@@ -77,11 +74,9 @@ struct Completed {
     curve: Option<usize>,
     geometry: SolvedCurveGeometry,
     range: ParameterInterval,
-    /// The measured distance of a fitted curve.
     fit: Option<f64>,
     tolerance: Option<PositiveLength>,
     pcurves: Vec<(usize, PcurveGeometry, FitTolerance)>,
-    /// Whether the vertices alone select the curve on its surfaces.
     assumed: bool,
 }
 
@@ -530,14 +525,12 @@ fn coedge_pcurves<'a>(
 
 enum Lift {
     Curve(Completed),
-    /// The interior points of a lift that the exact and fitted forms refine.
     Points(Vec<Point3>),
 }
 
 #[derive(Clone, Copy)]
 struct Hint<'a> {
     geometry: &'a PcurveGeometry,
-    /// The parameters at the start and at the end of the edge.
     range: [f64; 2],
 }
 

@@ -11,7 +11,6 @@ const LEAF_NUMBER: u32 = 3;
 const UNKNOWN_NUMBER: u32 = 9;
 const SECOND_MODULE: u64 = 400;
 
-/// `path` with a closing run of no reference and `numbers`.
 fn numbered_frame(path: DesignComponentPath, numbers: &[u32]) -> DesignComponentPath {
     let (mut path, count_at) = closing_frame(path, &[]);
     let mut run = vec![3];
@@ -31,7 +30,6 @@ fn numbered_frame(path: DesignComponentPath, numbers: &[u32]) -> DesignComponent
     path
 }
 
-/// [`fixture`] with one module and the numbers of its occurrences.
 fn numbered_fixture() -> (
     Vec<DesignComponentOccurrence>,
     BTreeMap<String, StreamComponents>,

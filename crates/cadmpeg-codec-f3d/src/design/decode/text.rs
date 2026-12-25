@@ -38,9 +38,6 @@ pub(in crate::design::decode) fn fixed_guid_ascii(
     Some((guid, end))
 }
 
-/// The UUID of `text`, whose UTF-16 code units start at `units_at`, without
-/// the enclosing braces of the 38-code-unit spelling, and the byte offset of
-/// its first UUID code unit.
 pub(in crate::design::decode) fn unbraced_guid(
     text: String,
     units_at: usize,

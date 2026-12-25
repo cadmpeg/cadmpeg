@@ -102,11 +102,8 @@ pub(crate) fn wrapper_words(code: u32) -> Option<usize> {
 /// A `FACE_ID_2001` list of a wrapping class.
 pub(crate) struct Wrapped<'a> {
     pub(crate) code: u32,
-    /// The source id of the feature that made the face.
     pub(crate) producer: u32,
-    /// The own words of the hop.
     pub(crate) words: &'a [u32],
-    /// The list of the face that the hop copies or offsets.
     pub(crate) inner: &'a [u32],
 }
 
@@ -124,9 +121,6 @@ pub(crate) fn split_wrapped(list: &[u32]) -> Option<Wrapped<'_>> {
     })
 }
 
-/// The instance that the own words `words` of a circular pattern's hop of the
-/// class `code` name: positive on the first arm, negative on the second, which
-/// turns against it. `None` for a hop of another class.
 pub(crate) fn circular_instance(code: u32, words: &[u32]) -> Option<i32> {
     match (code, words) {
         (code::CIRCULAR_PATTERN, &[first]) | (code::CIRCULAR_PATTERN_2, &[first, 0]) => {
@@ -137,8 +131,6 @@ pub(crate) fn circular_instance(code: u32, words: &[u32]) -> Option<i32> {
     }
 }
 
-/// The `FACE_ID_2001` list of a hop of `class` that wraps the hop of the list `inner` and
-/// writes `words` after it.
 pub(crate) fn wrapper_list(
     class: &str,
     producer: u32,
@@ -285,16 +277,12 @@ struct Hop<'a> {
     class: HopClass<'a>,
     producer: u32,
     timestamp: u32,
-    /// The offset of the class's own words.
     own: usize,
 }
 
 struct Vectors<'a> {
     lane: &'a FeatureInputLane,
-    /// The class of each declaration of the lane and the offset at which it
-    /// ends, by its offset.
     declarations: BTreeMap<usize, (&'a str, usize)>,
-    /// The class tag of `moFR_c`.
     record: u16,
 }
 

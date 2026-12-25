@@ -70,7 +70,6 @@ impl Kind {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Properties {
-    /// The byte `0` alone.
     Absent,
 }
 

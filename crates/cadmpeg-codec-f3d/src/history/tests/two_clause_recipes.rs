@@ -284,7 +284,6 @@ fn a_recipe_with_a_reference_to_the_edge_counts_its_faces_after_it() {
     );
 }
 
-/// The faces of a plate with one bend along its side.
 const PLATE_TOP: i64 = 41;
 const PLATE_SIDE: i64 = 42;
 const PLATE_END: i64 = 43;

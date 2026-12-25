@@ -254,12 +254,9 @@ pub(crate) fn blend_surface_parameters_for_fit(
 
 #[derive(Clone, Copy)]
 pub(crate) enum BlendParameterGrid<'a> {
-    /// Build the grid from the surface domain.
     #[cfg(test)]
     Build,
-    /// Search without a stored grid.
     Disabled,
-    /// Use the caller's grid samples.
     Provided(&'a [(Point2, Point3)]),
 }
 
@@ -1271,11 +1268,8 @@ struct Slot<K, V> {
     key: K,
     key_hash: u64,
     value: V,
-    /// The insertion that created the entry.
     seq: u64,
-    /// The write that set the value.
     stamp: u64,
-    /// Next slot index in the same hash bucket.
     next: Option<usize>,
 }
 
@@ -1291,9 +1285,7 @@ struct Certificates<K, V> {
     slots: Vec<Option<Slot<K, V>>>,
     fifo: VecDeque<usize>,
     buckets: HashMap<u64, usize, FastBuildHasher>,
-    /// Insertions so far, the base's included.
     inserted: u64,
-    /// Writes so far, the base's included.
     written: u64,
     steps: Vec<Step<K, V>>,
 }
@@ -1550,33 +1542,20 @@ type SurfaceFitKey = (Arc<str>, [u64; 3], Option<[u64; 2]>, u64);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum SettledRailOrder {
-    /// The serialized ordinal of the `s = 0` support.
     Read(usize),
-    /// No section at the stations evaluates, or two sections disagree.
     Unread,
 }
 
 pub(super) struct BlendSurfaceFrameCache {
     frames: Arc<Certificates<FrameKey, BlendSectionFrame>>,
     boundary_points: Arc<Certificates<BoundaryPointKey, Point3>>,
-    /// The `s = 0` support ordinal of each blend at its last evaluated
-    /// section. A blend keeps one rail order along its spine.
     section_starts: Arc<Certificates<Arc<str>, usize>>,
     surface_fits: Arc<Certificates<SurfaceFitKey, SurfaceFit>>,
-    /// Blends whose rail order was read by assumption. Clearing the
-    /// certificates keeps this record.
     section_orders_assumed: BTreeSet<String>,
-    /// The rail orders each blend read from its sections, as serialized
-    /// ordinals of the `s = 0` support. Clearing the certificates keeps this
-    /// record.
     section_orders_read: BTreeMap<String, BTreeSet<usize>>,
-    /// The settled rail order of each blend.
     settled_section_starts: Arc<BTreeMap<Arc<str>, SettledRailOrder>>,
-    /// Blend surfaces with at least one cached certificate or settled rail order.
     warm_surfaces: Arc<HashSet<Arc<str>, FastBuildHasher>>,
-    /// The frozen cache a fork cache reads.
     base: Option<Arc<BlendSurfaceFrameCache>>,
-    /// The settled rail orders a fork cache read from its base.
     settled_reads: Vec<(Arc<str>, Option<SettledRailOrder>)>,
 }
 
@@ -2317,9 +2296,6 @@ pub(super) fn blend_support_section_boundary_with_index_and_budget(
     Ok(if ordinal == start { 0.0 } else { 1.0 })
 }
 
-/// The serialized ordinal of the support whose contact is the `s = 0` rail.
-/// The section arc from that contact to the other one turns against the
-/// spine tangent, so `Pu × Pv` points away from the ball centre.
 fn section_start_support(first: Vector3, second: Vector3, tangent: Vector3) -> usize {
     usize::from(first.cross(second).dot(tangent) > 0.0)
 }
@@ -2692,8 +2668,6 @@ fn exact_ball_contact_with_index_and_budget(
     Ok((at_radius && closest).then_some(current.point))
 }
 
-/// The length of the component of `offset` in the tangent plane that the
-/// partials `du` and `dv` span.
 fn tangential_offset(offset: Vector3, du: Vector3, dv: Vector3) -> Option<f64> {
     let normal = FiniteVector3::new(du.cross(dv)).and_then(FiniteVector3::unit_nonzero)?;
     let normal_distance = offset.dot(normal);
@@ -2707,7 +2681,6 @@ fn tangential_offset(offset: Vector3, du: Vector3, dv: Vector3) -> Option<f64> {
     )
 }
 
-/// A support point of the closest-point solve and its first partials.
 struct BallContactPoint {
     parameters: Point2,
     residual: Vector3,
@@ -2903,95 +2876,6 @@ pub(crate) struct BoundaryInverseTarget {
     pub(crate) point: Point3,
     pub(crate) seed: Option<Point2>,
     pub(crate) tolerance: f64,
-}
-
-pub(super) fn blend_boundary_parameter_from_support_pcurve_with_budget(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    blend: &SurfaceId,
-    support: &SurfaceId,
-    support_pcurve: &PcurveGeometry,
-    curve_parameter: f64,
-    target: BoundaryInverseTarget,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    let Some(carrier) = index.surfaces(support.as_str(), cadmpeg_ir::index::StandardIndex) else {
-        return Ok(None);
-    };
-    let support_geometry = &carrier.geometry;
-    blend_boundary_parameter_from_support_pcurve_with_geometry_and_budget(
-        index,
-        blend,
-        &SupportCurveSample {
-            support,
-            support_geometry,
-            support_pcurve,
-            curve_parameter,
-        },
-        target,
-        geometry_budget,
-    )
-}
-
-struct SupportCurveSample<'inputs> {
-    support: &'inputs SurfaceId,
-    support_geometry: &'inputs SurfaceGeometry,
-    support_pcurve: &'inputs PcurveGeometry,
-    curve_parameter: f64,
-}
-
-fn blend_boundary_parameter_from_support_pcurve_with_geometry_and_budget(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    blend: &SurfaceId,
-    support_curve_sample: &SupportCurveSample<'_>,
-    target: BoundaryInverseTarget,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    let &SupportCurveSample {
-        support,
-        support_geometry,
-        support_pcurve,
-        curve_parameter,
-    } = support_curve_sample;
-
-    let Some(CircularBlendDefinition {
-        supports,
-        spine,
-        radius,
-        ..
-    }) = blend_surface_definition_with_index(index, blend)
-    else {
-        return Ok(None);
-    };
-    let mut selected = None;
-    for (ordinal, candidate) in supports.into_iter().enumerate() {
-        if parameterization_equivalent_surfaces_with_index(index, candidate, support)?
-            && selected.replace(ordinal).is_some()
-        {
-            return Ok(None);
-        }
-    }
-    let Some(support_ordinal) = selected else {
-        return Ok(None);
-    };
-    let Some(contact_pcurve) =
-        spine_contact_pcurve_with_index(index, support, spine, radius, 0, geometry_budget.ctx)?
-    else {
-        return Ok(None);
-    };
-    blend_boundary_parameter_from_contact_pcurve(
-        index,
-        &ContactCurveSample {
-            support,
-            support_geometry,
-            contact_pcurve,
-            blend,
-            support_ordinal,
-            support_pcurve,
-            curve_parameter,
-        },
-        target,
-        geometry_budget,
-    )
 }
 
 pub(super) struct ContactCurveSample<'inputs> {
@@ -4555,13 +4439,16 @@ fn constant_surface_offset_between_with_index(
     else {
         return Ok(None);
     };
-    let base_offset =
-        match analytic_surface_offset(&support_carrier.geometry, &offset_carrier.geometry) {
-            Some(offset) => Some(offset),
-            None => {
-                blend_surface_offset_with_index(index, support_base, offset_base, depth + 1, ctx)?
-            }
-        };
+    let analytic = match (&support_carrier.geometry, &offset_carrier.geometry) {
+        (SurfaceGeometry::Solved(support), SurfaceGeometry::Solved(offset)) => {
+            support.analytic_offset_distance(offset)
+        }
+        _ => None,
+    };
+    let base_offset = match analytic {
+        Some(offset) => Some(offset),
+        None => blend_surface_offset_with_index(index, support_base, offset_base, depth + 1, ctx)?,
+    };
     Ok(base_offset.map(|base_offset| base_offset + offset_distance - support_offset))
 }
 
@@ -4624,181 +4511,6 @@ fn blend_surface_offset_with_index(
         matches += usize::from(matched);
     }
     Ok((matches == 1).then_some(distance))
-}
-
-/// Return the constant offset distance between two analytic carriers, when one offsets the other.
-pub fn analytic_surface_offset(support: &SurfaceGeometry, offset: &SurfaceGeometry) -> Option<f64> {
-    match (support, offset) {
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface_2)),
-        ) if {
-            let support_normal = plane_surface.frame().axis().as_raw();
-            let support_u = plane_surface.frame().reference().as_raw();
-            let offset_normal = plane_surface_2.frame().axis().as_raw();
-            let offset_u = plane_surface_2.frame().reference().as_raw();
-            support_normal == offset_normal && support_u == offset_u
-        } =>
-        {
-            let support_origin = plane_surface.origin();
-            let support_normal = plane_surface.frame().axis().as_raw();
-            let offset_origin = plane_surface_2.origin();
-            let delta = Vector3::new(
-                offset_origin.x - support_origin.x,
-                offset_origin.y - support_origin.y,
-                offset_origin.z - support_origin.z,
-            );
-            let distance = delta.dot(*support_normal);
-            let residual = Vector3::new(
-                delta.x - distance * support_normal.x,
-                delta.y - distance * support_normal.y,
-                delta.z - distance * support_normal.z,
-            );
-            let scale = [
-                support_origin.x,
-                support_origin.y,
-                support_origin.z,
-                offset_origin.x,
-                offset_origin.y,
-                offset_origin.z,
-                distance,
-            ]
-            .into_iter()
-            .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-            let tolerance = 64.0 * f64::EPSILON * scale;
-            (residual.dot(residual) <= tolerance * tolerance).then_some(distance)
-        }
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface_2)),
-        ) if {
-            let support_origin = cylinder_surface.origin();
-            let support_axis = cylinder_surface.frame().axis().as_raw();
-            let support_ref = cylinder_surface.frame().reference().as_raw();
-            let offset_origin = cylinder_surface_2.origin();
-            let offset_axis = cylinder_surface_2.frame().axis().as_raw();
-            let offset_ref = cylinder_surface_2.frame().reference().as_raw();
-            support_origin == offset_origin
-                && support_axis == offset_axis
-                && support_ref == offset_ref
-        } =>
-        {
-            let support_radius = cylinder_surface.radius().get();
-            let offset_radius = cylinder_surface_2.radius().get();
-            Some(offset_radius - support_radius)
-        }
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface_2)),
-        ) if {
-            let support_axis = cone_surface.frame().axis().as_raw();
-            let support_ref = cone_surface.frame().reference().as_raw();
-            let support_ratio = cone_surface.ratio().get();
-            let support_angle = cone_surface.half_angle().get();
-            let offset_axis = cone_surface_2.frame().axis().as_raw();
-            let offset_ref = cone_surface_2.frame().reference().as_raw();
-            let offset_ratio = cone_surface_2.ratio().get();
-            let offset_angle = cone_surface_2.half_angle().get();
-            support_axis == offset_axis
-                && support_ref == offset_ref
-                && support_ratio.to_bits() == 1.0_f64.to_bits()
-                && offset_ratio.to_bits() == 1.0_f64.to_bits()
-                && support_angle.to_bits() == offset_angle.to_bits()
-        } =>
-        {
-            let support_origin = cone_surface.origin();
-            let support_axis = cone_surface.frame().axis().as_raw();
-            let support_radius = cone_surface.radius().get();
-            let support_angle = cone_surface.half_angle().get();
-            let offset_origin = cone_surface_2.origin();
-            let offset_radius = cone_surface_2.radius().get();
-            let delta = Vector3::new(
-                offset_origin.x - support_origin.x,
-                offset_origin.y - support_origin.y,
-                offset_origin.z - support_origin.z,
-            );
-            let axial_delta = delta.dot(*support_axis);
-            let residual = Vector3::new(
-                delta.x - axial_delta * support_axis.x,
-                delta.y - axial_delta * support_axis.y,
-                delta.z - axial_delta * support_axis.z,
-            );
-            let radial_delta = offset_radius - support_radius;
-            let distance = radial_delta * support_angle.cos() - axial_delta * support_angle.sin();
-            let tangent_residual =
-                radial_delta * support_angle.sin() + axial_delta * support_angle.cos();
-            let scale = [
-                support_origin.x,
-                support_origin.y,
-                support_origin.z,
-                offset_origin.x,
-                offset_origin.y,
-                offset_origin.z,
-                support_radius,
-                offset_radius,
-                axial_delta,
-                distance,
-                tangent_residual,
-            ]
-            .into_iter()
-            .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-            let tolerance = 64.0 * f64::EPSILON * scale;
-            (distance.is_finite()
-                && residual.dot(residual) <= tolerance * tolerance
-                && tangent_residual.abs() <= tolerance)
-                .then_some(distance)
-        }
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface_2)),
-        ) if {
-            let support_center = sphere_surface.center();
-            let support_axis = sphere_surface.frame().axis().as_raw();
-            let support_ref = sphere_surface.frame().reference().as_raw();
-            let support_radius = sphere_surface.radius().get();
-            let offset_center = sphere_surface_2.center();
-            let offset_axis = sphere_surface_2.frame().axis().as_raw();
-            let offset_ref = sphere_surface_2.frame().reference().as_raw();
-            let offset_radius = sphere_surface_2.radius().get();
-            support_center == offset_center
-                && support_axis == offset_axis
-                && support_ref == offset_ref
-                && support_radius.signum().to_bits() == offset_radius.signum().to_bits()
-        } =>
-        {
-            let support_radius = sphere_surface.radius().get();
-            let offset_radius = sphere_surface_2.radius().get();
-            Some((offset_radius - support_radius) * support_radius.signum())
-        }
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface_2)),
-        ) if {
-            let support_center = torus_surface.center();
-            let support_axis = torus_surface.frame().axis().as_raw();
-            let support_ref = torus_surface.frame().reference().as_raw();
-            let support_major = torus_surface.major_radius().get();
-            let support_minor = torus_surface.minor_radius().get();
-            let offset_center = torus_surface_2.center();
-            let offset_axis = torus_surface_2.frame().axis().as_raw();
-            let offset_ref = torus_surface_2.frame().reference().as_raw();
-            let offset_major = torus_surface_2.major_radius().get();
-            let offset_minor = torus_surface_2.minor_radius().get();
-            support_center == offset_center
-                && support_axis == offset_axis
-                && support_ref == offset_ref
-                && support_major.to_bits() == offset_major.to_bits()
-                && support_minor.signum().to_bits() == offset_minor.signum().to_bits()
-                && support_major > support_minor.abs()
-                && offset_major > offset_minor.abs()
-        } =>
-        {
-            let support_minor = torus_surface.minor_radius().get();
-            let offset_minor = torus_surface_2.minor_radius().get();
-            Some((offset_minor - support_minor) * support_minor.signum())
-        }
-        _ => None,
-    }
 }
 
 pub(crate) fn blend_contact_offset_matches(
@@ -5801,11 +5513,7 @@ type DerivedLane = (cadmpeg_ir::ids::ProceduralCurveId, usize, PcurveGeometry);
 /// which [`state_blend_supports_in_rail_order`] reads.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct CompletedRailOrders {
-    /// The blends whose rail order completion read from their sections only
-    /// as the serialized order.
     serialized: BTreeSet<String>,
-    /// The NURBS lanes that completion derived on each blend whose rail order
-    /// it assumed and did not read from a section.
     assumed: BTreeMap<SurfaceId, Vec<DerivedLane>>,
 }
 

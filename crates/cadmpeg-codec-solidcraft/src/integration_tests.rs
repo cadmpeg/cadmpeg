@@ -21,7 +21,6 @@ fn literal(value: impl serde::Serialize) -> serde_json::Value {
     json!({"kind": "literal", "value": value})
 }
 
-/// The wire form of a dimension that the parameter `name` drives.
 fn bound(name: &str) -> serde_json::Value {
     json!({"kind": "parameter", "value": format!("solidcraft:design:parameter#{name}")})
 }
@@ -441,7 +440,6 @@ fn sketch_constraints_and_dimensions_drive_the_design_parameters() {
     let k1 = constraint("k1").to_string();
     assert!(k1.contains("origin") && k1.contains(&entity("p1")), "{k1}");
     assert_eq!(constraint("k3")["kind"], "perpendicular");
-    // The length of a line is the distance of its ends.
     let k4 = constraint("k4");
     assert_eq!(k4["kind"], "distance");
     assert_eq!(k4["value"]["along"]["kind"], "aligned");
@@ -566,6 +564,12 @@ fn the_operation_families_carry_their_semantics() {
         operation(5)["layout"]["value"]["angular"]["spacing"]["value"],
         json!({"count": literal(4), "span": literal(std::f64::consts::TAU)})
     );
+    // Body1 is the box. The pattern before took the name Body2 for a copy.
+    let body = &operation(10)["target"]["picks"];
+    assert_eq!(body["kind"], "named");
+    assert!(body.to_string().contains("solidcraft:design:feature#1"));
+    assert_eq!(operation(10)["tools"]["picks"]["kind"], "unread");
+    assert_eq!(operation(11)["bodies"]["picks"]["kind"], "unread");
     let mirror = &operation(7)["layout"]["value"]["plane"];
     assert_eq!(
         mirror["resolved"]["origin"],
@@ -644,7 +648,9 @@ fn a_split_by_a_construction_plane_maps_to_the_neutral_split() {
     assert_eq!(kind(4), "split");
     assert_eq!(kind(5), "native");
     let split_body = &features[2]["definition"]["operation"]["value"]["mode"];
-    assert_eq!(split_body["targets"]["picks"]["kind"], "unread");
+    let split = &split_body["targets"]["picks"];
+    assert_eq!(split["kind"], "named");
+    assert!(split.to_string().contains("solidcraft:design:feature#1"));
     assert_eq!(split_body["tools"]["kind"], "plane");
     assert!(split_body["tools"]["inputs"]
         .to_string()
@@ -654,6 +660,8 @@ fn a_split_by_a_construction_plane_maps_to_the_neutral_split() {
         "unread"
     );
     let origin_split = &features[4]["definition"]["operation"]["value"]["mode"];
+    // After the first split the name stands for one of two pieces.
+    assert_eq!(origin_split["targets"]["picks"]["kind"], "unread");
     assert_eq!(origin_split["tools"]["kind"], "plane");
     assert_eq!(origin_split["tools"]["inputs"].as_array().unwrap().len(), 1);
     assert!(origin_split["tools"]["inputs"]
@@ -813,15 +821,12 @@ fn components_occurrences_and_joints_form_the_product_structure() {
             .collect()
     };
     assert_eq!(ids("product_definitions"), ["0", "1", "5"]);
-    // A component can hold features and occurrences at once.
     assert!(result
         .ir()
         .model
         .product_definitions
         .iter()
         .all(|definition| definition.kind.is_none()));
-    // Each placement is one occurrence, owned by the definition it sits in:
-    // the design places the two leaves, and the leaf places the pin once.
     assert_eq!(ids("occurrences"), ["2", "3", "6"]);
     let owned = |definition: &str| -> Vec<String> {
         let row = model["product_definitions"]
@@ -1107,7 +1112,6 @@ fn body_and_face_looks_colour_the_cached_body() {
         json!(geometry.bodies[0].id)
     );
     assert_eq!(mass["material"], model["physical_materials"][0]["id"]);
-    // 1.2 g/cm³ in the neutral kg/mm³.
     let density = model["physical_materials"][0]["density"].as_f64().unwrap();
     assert!((density - 1.2e-6).abs() < 1e-18, "{density}");
 }
@@ -1354,7 +1358,6 @@ fn an_image_or_point_member_that_does_not_expand_keeps_the_document() {
         let mut document = box_document("solidcraft/57");
         document[section] = record;
         let bytes = archive(&[
-            // Not a DEFLATE stream.
             RawEntry::compressed(name, 8, b"\xff\xff", png),
             RawEntry::stored("document.json", &serde_json::to_vec(&document).unwrap()),
             RawEntry::stored("container.json", br#"{"format":"solidcraft-container/1"}"#),

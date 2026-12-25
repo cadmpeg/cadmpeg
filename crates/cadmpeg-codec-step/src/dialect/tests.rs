@@ -23,8 +23,6 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// A Part 21 exchange whose `FILE_SCHEMA` list is `identifiers` and whose
-/// `FILE_DESCRIPTION` implementation level is `level`.
 fn exchange(identifiers: &[&str], level: &str) -> crate::parse::Exchange {
     let list = identifiers
         .iter()
@@ -42,12 +40,8 @@ fn exchange(identifiers: &[&str], level: &str) -> crate::parse::Exchange {
 }
 
 struct Case {
-    /// The `FILE_SCHEMA` identifiers, verbatim as written on the card.
     identifiers: &'static [&'static str],
-    /// Registry id the declaration must classify into.
     id: &'static str,
-    /// The `long_form_arcs` key the match must carry, or `None` when the
-    /// classified identifier declares no object identifier.
     arcs: Option<&'static str>,
 }
 

@@ -79,8 +79,6 @@ fn endpoint_derivatives(points: &[[f64; 3]], parameters: &[f64]) -> Option<[[f64
     (finite(first) && finite(last)).then_some([first, last])
 }
 
-/// The share of the total chord length at each point, or `None` where two
-/// neighbours are one point.
 fn chord_parameters(points: &[[f64; 3]]) -> Option<Vec<f64>> {
     let mut parameters = Vec::with_capacity(points.len());
     let mut total = 0.0;

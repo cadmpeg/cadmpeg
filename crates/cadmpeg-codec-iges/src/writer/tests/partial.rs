@@ -62,8 +62,6 @@ fn a_region_whose_voids_are_unstated_keeps_every_face() {
     assert_eq!(written.counts.get("510_face"), Some(&4));
 }
 
-/// A Type 508 loop states no closed boundary where the coedges of the
-/// document's loop do not meet.
 #[test]
 fn a_loop_whose_coedges_do_not_meet_is_written_with_a_loss() {
     let unchained = |ir: &cadmpeg_ir::CadIr| {

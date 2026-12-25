@@ -26,6 +26,7 @@ use super::output::{Output, OutputArgs};
 use super::print_json;
 use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveError};
 
+/// Input selection for `query item`.
 #[derive(Debug, Args)]
 pub(crate) struct ItemArgs {
     /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
@@ -578,8 +579,6 @@ pub(super) fn unknown_arena_message(requested: &str, addressable: &[String]) -> 
     )
 }
 
-/// The start of the message for an arena that no document or schema has, with
-/// the names near it.
 pub(super) fn unknown_arena(requested: &str, addressable: &[String]) -> String {
     let hint = did_you_mean(requested, addressable)
         .map(|suggestion| format!(" {suggestion};"))

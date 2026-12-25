@@ -2,9 +2,7 @@
 //! Intersection pcurve completion, edge incidence, and boundary transfer.
 
 use super::blend::{
-    blend_boundary_parameter_from_contact_pcurve,
-    blend_boundary_parameter_from_support_pcurve_with_budget,
-    blend_support_parameter_from_source_pcurve,
+    blend_boundary_parameter_from_contact_pcurve, blend_support_parameter_from_source_pcurve,
     blend_support_section_boundary_with_index_and_budget, blend_surface_definition_with_index,
     blend_surface_parameter_grid_with_index_and_budget,
     blend_surface_parameters_for_fit_with_grid_and_budget,
@@ -83,7 +81,6 @@ pub fn endpoint_witness_for_candidate(
         })
 }
 
-/// Return the parameter domain of one spline pcurve carrier.
 pub(crate) fn pcurve_parameter_range(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
@@ -1037,7 +1034,6 @@ struct RepairProbe<'a> {
     completed: [bool; 2],
 }
 
-/// The [`edge_vertex_repair_side`] of each of `probes`, in order.
 fn edge_vertex_repair_sides(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     probes: &[RepairProbe<'_>],
@@ -3817,16 +3813,6 @@ fn transferred_pcurve_sample_with_budget(
         (reverse_contact_target_uv, true)
     } else if contact_target_uv.is_some() {
         (contact_target_uv, true)
-    } else if let Some(target_uv) = blend_boundary_parameter_from_support_pcurve_with_budget(
-        index,
-        target_surface,
-        source_surface,
-        source_pcurve,
-        parameter,
-        target,
-        geometry_budget,
-    )? {
-        (Some(target_uv), true)
     } else if let Some(target_uv) =
         blend_boundary_parameter_from_support_spine_with_index_and_budget(
             index,
@@ -4063,7 +4049,6 @@ pub(super) fn blend_boundary_parameter_on_section_circle_with_index_and_budget(
 
 struct SupportSpineBoundary {
     parameters: Point2,
-    /// The support has a spine contact pcurve.
     contact_pcurve_available: bool,
 }
 
@@ -4422,7 +4407,9 @@ pub(super) fn surface_parameters_for_fit_with_index_and_budget(
     )
 }
 
-fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
+/// The parameters of `surface` at `point`, by the search of its kind within
+/// `tolerance`. `blend_parameter_grids` keeps the grid of each blend it meets.
+pub(super) fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     point: Point3,
@@ -5068,11 +5055,8 @@ pub(super) fn pcurve_matches_edge_endpoint_contract(
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PcurveEndpointCheck {
-    /// Both ends reach the edge vertices within the endpoint allowance.
     Matched([Point3; 2]),
-    /// The ends evaluate and miss the edge vertices.
     Mismatched,
-    /// The support surface or the pcurve does not evaluate at the ends.
     Unevaluated,
 }
 

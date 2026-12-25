@@ -3,23 +3,18 @@
 
 use crate::history_records::{AsmDeltaState, AsmHistoricalTransition, AsmHistory};
 
-/// The states of a bound chain from one state back to, and without,
-/// `previous`.
 pub(crate) struct StateInterval<'a> {
     states: &'a [AsmDeltaState],
-    /// State indexes, newest first.
     order: &'a [usize],
     pub(crate) previous: &'a AsmDeltaState,
 }
 
 impl<'a> StateInterval<'a> {
-    /// The states of the interval, newest first.
     pub(crate) fn states(&self) -> impl DoubleEndedIterator<Item = &'a AsmDeltaState> + 'a {
         let states = self.states;
         self.order.iter().map(move |&index| &states[index])
     }
 
-    /// The transitions that lead to the states of the interval, newest first.
     pub(crate) fn transitions(
         &self,
     ) -> impl DoubleEndedIterator<Item = &'a AsmHistoricalTransition> + 'a {
@@ -32,11 +27,6 @@ impl<'a> StateInterval<'a> {
 }
 
 impl AsmHistory {
-    /// The interval that ends at `state` and follows the state
-    /// `previous_state_id`. `None` where `state` is not a state of this
-    /// history, the history has no bound chain, the chain does not lead from
-    /// `state` to the preceding state, or another state holds the id of a state
-    /// of the interval or of the preceding state.
     pub(crate) fn interval(
         &self,
         state: &AsmDeltaState,

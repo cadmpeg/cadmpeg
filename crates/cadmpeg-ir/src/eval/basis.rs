@@ -52,8 +52,6 @@ impl SpanBasis {
     }
 }
 
-/// Knot span index of `t` for a clamped B-spline basis, or `None` when the
-/// knot vector cannot support `count` poles of the given degree.
 pub(super) fn bspline_span<'ctx, 'arena: 'ctx>(
     admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
     knots: &[f64],
@@ -338,9 +336,6 @@ pub(super) fn all_finite(scratch: &decode::Scratch<'_, '_>, values: &[f64]) -> O
     Some(true)
 }
 
-/// The quotient of three finite lanes over the exact knot difference, NaN where
-/// a lane or the quotient left the finite range, and `None` with the refusal
-/// recorded when the quotient was refused a resource.
 fn nan_quotient(scratch: &decode::Scratch<'_, '_>, lanes: Option<[FiniteReal; 3]>) -> Option<f64> {
     let Some([value, end, start]) = lanes else {
         return Some(f64::NAN);

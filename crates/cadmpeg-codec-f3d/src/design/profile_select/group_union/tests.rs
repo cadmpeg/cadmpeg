@@ -67,7 +67,6 @@ fn first_region_stays_when_the_shared_interval_does_not_cancel() {
     assert_eq!(regions, unchanged);
 }
 
-/// The linear tolerance of these regions, in centimetres.
 const EPS_SAME_POINT: f64 = 1.0e-7;
 
 fn line(id: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
@@ -180,7 +179,6 @@ fn whole_loop_regions_compose_a_first_region_that_skips_a_nested_loop() {
     ));
 }
 
-/// A slot 2 mm wide and high between two regions, open or closed at its ends.
 #[test]
 fn a_slot_is_open_inside_only_when_regions_border_every_side() {
     let id = SketchId::mint("synthetic:test:sketch#slot").unwrap();

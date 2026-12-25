@@ -28,7 +28,6 @@ type InstanceRow = (u32, Option<u8>, Option<u32>, Option<u32>, Option<u32>);
 
 const IDENTITY: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
-/// A quarter turn about +Z, row-major.
 const QUARTER_TURN_Z: [f64; 9] = [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
 
 fn transform(rotation: [f64; 9], translation: [f64; 3], scale: f64) -> TransformFact {
@@ -539,8 +538,6 @@ fn a_root_assembly_of_two_identity_bodies_reads_as_one_root_part_by_assumption()
     assert_eq!(bodies, ["xt:s0:body#9", "xt:s0:body#8"]);
 }
 
-/// A root ASSEMBLY 2 that places ASSEMBLY 6 twice; ASSEMBLY 6 places BODYs 9
-/// and 8 by the identity and BODY 12 by TRANSFORM 13.
 fn held_body_stream(ir: &mut CadIr) -> StreamAssembly {
     for xmt in [8, 9, 12] {
         body(ir, xmt);

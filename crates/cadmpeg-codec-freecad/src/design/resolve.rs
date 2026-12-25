@@ -155,17 +155,13 @@ struct Resolver<'a> {
     shapes: FastMap<&'a str, &'a PropertyRecord>,
     unique: FastMap<(&'a str, &'a str), Option<&'a PropertyRecord>>,
     occurrences: FastMap<(&'a str, &'a str, usize), Option<&'a str>>,
-    /// Whether the second object is a dependency of the first and comes
-    /// before it.
     precedes: &'a dyn Fn(&str, &str) -> bool,
     faces: FastMap<&'a str, &'a FaceId>,
     edges: FastMap<&'a str, &'a EdgeId>,
-    /// The bodies of an object's shape, where each is in the current model.
     outputs: &'a dyn Fn(&str) -> Option<Vec<BodyId>>,
 }
 
 impl<'a> Resolver<'a> {
-    /// Resolves one selection, where it names current entities.
     fn resolve(&self, selection: Resolvable<'_>) {
         match selection {
             Resolvable::Faces(read) => {
@@ -234,8 +230,6 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    /// The shape and the index of each sub-element that selection property
-    /// `property` names.
     fn subelements(
         &self,
         property: &str,
@@ -254,8 +248,10 @@ impl<'a> Resolver<'a> {
             }
             let shape = *self.shapes.get(object)?;
             for subelement in link.subelements() {
-                let indexed = subelement.rsplit('.').next()?;
-                let index = indexed.strip_prefix(indexed_name)?.parse::<usize>().ok()?;
+                let (kind, index) = indexed(subelement)?;
+                if kind != indexed_name {
+                    return None;
+                }
                 named.push((shape, index));
             }
         }
@@ -269,8 +265,6 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    /// The shape and the index of each edge a Part treatment numbers on the
-    /// object its `Base` links.
     fn numbered_subelements(
         &self,
         base: &str,
@@ -305,9 +299,6 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    /// Whether the first face of each edge of `edges` goes along the edge
-    /// against the edge's own direction. The shape can be an intermediate one:
-    /// the result names no entity of it.
     fn against(&self, edges: &ReadEdges, uses: &EdgeUses<'_>) -> Option<Vec<bool>> {
         let ReadEdges::Named { base, numbers, .. } = edges else {
             return None;
@@ -595,8 +586,6 @@ impl<'a, F: FnMut(&'a Picked)> Visit<'a> for NamedPicks<F> {
 
 struct EnteringPicks<'p, 'a> {
     picks: &'p StatePickContext<'a>,
-    /// The feature whose stored state enters the one that holds the
-    /// selections.
     entering: Option<&'p FeatureId>,
 }
 
@@ -722,6 +711,15 @@ fn feature_owners(ir: &CadIr) -> HashMap<FeatureId, String> {
         .collect()
 }
 
+/// The kind and the number of the edge or the face that the sub-element name
+/// `name` ends with, after the last `.` of a mapped name.
+fn indexed(name: &str) -> Option<(&'static str, usize)> {
+    let indexed = name.rsplit('.').next()?;
+    ["Edge", "Face"]
+        .into_iter()
+        .find_map(|kind| Some((kind, indexed.strip_prefix(kind)?.parse().ok()?)))
+}
+
 fn native_occurrence<'a>(
     pick: &Picked,
     owners: &HashMap<FeatureId, String>,
@@ -742,13 +740,7 @@ fn native_occurrence<'a>(
     let NativeNameValue::Text(name) = &name.value else {
         return None;
     };
-    let indexed = name.as_str().rsplit('.').next()?;
-    let (kind, number) = if let Some(number) = indexed.strip_prefix("Edge") {
-        ("Edge", number)
-    } else {
-        ("Face", indexed.strip_prefix("Face")?)
-    };
-    let index = number.parse::<usize>().ok()?;
+    let (kind, index) = indexed(name.as_str())?;
     let id = (*occurrences.get(&(shape.id.as_str(), kind, index))?)?;
     Some((kind, id))
 }
@@ -793,57 +785,8 @@ fn face_witness(
     lookup: &WitnessIndex<'_>,
     face_id: &str,
 ) -> Option<Witness> {
-    use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry};
-
     let face = &topology.faces[*lookup.faces.get(face_id)?];
-    let surface_record = &topology.surfaces[*lookup.surfaces.get(face.surface.as_str())?];
-    let shown = surface_record.geometry.solved()?.flattened()?;
-    let (point, direction, surface) = match shown.as_ref() {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            let normal = *plane.frame().axis();
-            let normal = if matches!(face.sense, cadmpeg_ir::topology::Sense::Forward) {
-                normal
-            } else {
-                normal.reversed()
-            };
-            (
-                Some(plane.origin()),
-                Some(normal),
-                Some(InlineSurface::Plane(*plane)),
-            )
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder) => (
-            Some(cylinder.origin()),
-            Some(*cylinder.frame().axis()),
-            Some(InlineSurface::Cylinder(*cylinder)),
-        ),
-        SolvedSurfaceGeometry::Cone(cone) => (
-            Some(cone.origin()),
-            Some(*cone.frame().axis()),
-            Some(InlineSurface::Cone(*cone)),
-        ),
-        SolvedSurfaceGeometry::Sphere(sphere) => (
-            Some(sphere.center()),
-            None,
-            Some(InlineSurface::Sphere(*sphere)),
-        ),
-        SolvedSurfaceGeometry::Torus(torus) => (
-            Some(torus.center()),
-            Some(*torus.frame().axis()),
-            Some(InlineSurface::Torus(*torus)),
-        ),
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            (None, None, Some(InlineSurface::Nurbs(nurbs.clone())))
-        }
-        SolvedSurfaceGeometry::Polygonal(poly) => {
-            (None, None, Some(InlineSurface::Polygonal(poly.clone())))
-        }
-        _ => return None,
-    };
-    Some(Witness {
-        point,
-        direction,
-        surface,
-        ..Witness::default()
-    })
+    let surface = &topology.surfaces[*lookup.surfaces.get(face.surface.as_str())?];
+    let witness = Witness::of_face(face, &surface.geometry);
+    (witness != Witness::default()).then_some(witness)
 }

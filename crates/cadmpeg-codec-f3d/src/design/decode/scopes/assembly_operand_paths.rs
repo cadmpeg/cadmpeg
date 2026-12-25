@@ -163,10 +163,6 @@ fn referenced_operand_path(
     })
 }
 
-/// The operand paths of a rigid group's members after its first two, in
-/// locator order. Each member's locator reference follows the previous one;
-/// every locator is a distinct record whose envelope overlaps no other
-/// member's.
 pub(super) fn exact_rigid_group_member_paths(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -898,9 +894,6 @@ fn exact_assembly_operand_path(
                                 });
                             }
                         }
-                        // After its pair word, a typed path can store a list count
-                        // and per list a key count and that many occurrence
-                        // identities; a zero tail has no lists.
                         if !bytes.get(position..limit)?.iter().all(|byte| *byte == 0) {
                             if type_guid.is_none() || View::u32_le_at(bytes, position)? > 1 {
                                 return None;

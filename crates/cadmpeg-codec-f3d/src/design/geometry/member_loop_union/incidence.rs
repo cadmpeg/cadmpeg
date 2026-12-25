@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate line and arc fragment ordinals against the participating curve graph.
 
-use super::super::counted_incidence::{
-    coincident_interval_overlap, unit_interval_covered, COVERAGE_GAP_TOLERANCE,
-};
+use super::super::counted_incidence::{coincident_interval_overlap, COVERAGE_GAP_TOLERANCE};
 use super::super::curve_pieces::{circle_angles, circle_pieces, numbered, CurvePieces};
 use super::super::{
     point_distance, sketch_entity_endpoints, sketch_geometry_point, ArrangementCurveKind,
@@ -12,16 +10,14 @@ use super::super::{
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::math::planar::segment::{spans_cover, PlanarSegment};
 use cadmpeg_ir::math::point_grid::PointGrid;
 
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PieceReading {
-    /// Every piece count equals the pieces of the member-list partition.
     Stored,
-    /// A circle with a coincident twin took an assumed node at angle pi.
     CoincidentCircleAssumed,
 }
 
@@ -49,62 +45,47 @@ pub(super) fn validate(
     let Some(edges) = boundary_edges(entities, boundary, ctx)? else {
         return Ok(None);
     };
-    let lie_on_edges = pieces.iter().all(|piece| {
-        let PlanarSegment::Line { start: a, end: b } = piece else {
-            return is_arc_edge(piece, &edges, tolerance);
-        };
-        edges.iter().any(|edge| {
-            let PlanarSegment::Line { start: c, end: d } = edge else {
-                return false;
-            };
-            (point_distance(*a, *c) <= tolerance && point_distance(*b, *d) <= tolerance)
-                || (point_distance(*a, *d) <= tolerance && point_distance(*b, *c) <= tolerance)
-        })
-    });
+    let lie_on_edges = pieces.iter().all(|piece| is_edge(piece, &edges, tolerance));
     Ok(lie_on_edges.then_some(reading))
 }
 
-fn is_arc_edge(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bool {
+/// Whether `piece` has the points of one edge, in either traversal direction.
+/// A full-turn piece is an edge when the arc edges on its circle together make
+/// one turn.
+fn is_edge(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bool {
     use std::f64::consts::TAU;
-    let PlanarSegment::Arc {
+    if let PlanarSegment::Arc {
         center,
         radius,
         start_angle,
         end_angle,
     } = piece
-    else {
-        return false;
-    };
-    let angular = tolerance / radius.get();
-    let extent = |from: f64, to: f64| (from.min(to).rem_euclid(TAU), (to - from).abs());
-    let (start, sweep) = extent(*start_angle, *end_angle);
-    let on_circle = edges
-        .iter()
-        .filter_map(|edge| {
-            let PlanarSegment::Arc {
-                center: other,
-                radius: other_radius,
-                start_angle: from,
-                end_angle: to,
-            } = edge
-            else {
-                return None;
-            };
-            (point_distance(*center, *other) <= tolerance
-                && (radius.get() - other_radius.get()).abs() <= tolerance)
-                .then(|| extent(*from, *to))
-        })
-        .collect::<Vec<_>>();
-    if sweep >= TAU - angular {
-        let turn = on_circle
-            .iter()
-            .map(|(_, other_sweep)| other_sweep)
-            .sum::<f64>();
-        return (turn - TAU).abs() <= angular;
+    {
+        let angular = tolerance / radius.get();
+        if (end_angle - start_angle).abs() >= TAU - angular {
+            let turn = edges
+                .iter()
+                .filter_map(|edge| match edge {
+                    PlanarSegment::Arc {
+                        center: other,
+                        radius: other_radius,
+                        start_angle: from,
+                        end_angle: to,
+                    } if point_distance(*center, *other) <= tolerance
+                        && (radius.get() - other_radius.get()).abs() <= tolerance =>
+                    {
+                        Some((to - from).abs())
+                    }
+                    _ => None,
+                })
+                .sum::<f64>();
+            return (turn - TAU).abs() <= angular;
+        }
     }
-    on_circle.iter().any(|(other_start, other_sweep)| {
-        let offset = (start - other_start).rem_euclid(TAU);
-        (sweep - other_sweep).abs() <= angular && (offset <= angular || TAU - offset <= angular)
+    edges.iter().any(|edge| {
+        piece.same_points(edge, |point, other| {
+            point_distance(point, other) <= tolerance
+        })
     })
 }
 
@@ -133,95 +114,7 @@ pub(super) fn lie_on_boundary(
     };
     Ok(pieces
         .iter()
-        .all(|piece| piece_is_covered(piece, &edges, tolerance)))
-}
-
-fn piece_is_covered(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bool {
-    let (length, spans) = match piece {
-        PlanarSegment::Line { start: a, end: b } => {
-            let length = point_distance(*a, *b);
-            if length <= tolerance {
-                return false;
-            }
-            let (du, dv) = ((b.u - a.u) / length, (b.v - a.v) / length);
-            let along = |point: Point2| (point.u - a.u) * du + (point.v - a.v) * dv;
-            let across = |point: Point2| ((point.u - a.u) * dv - (point.v - a.v) * du).abs();
-            let spans = edges
-                .iter()
-                .filter_map(|edge| {
-                    let PlanarSegment::Line { start: c, end: d } = edge else {
-                        return None;
-                    };
-                    (across(*c) <= tolerance && across(*d) <= tolerance).then(|| {
-                        let (from, to) = (along(*c), along(*d));
-                        [from.min(to), from.max(to)]
-                    })
-                })
-                .collect::<Vec<_>>();
-            (length, spans)
-        }
-        PlanarSegment::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => {
-            let sweep = end_angle - start_angle;
-            let length = sweep.abs();
-            if length * radius.get() <= tolerance {
-                return false;
-            }
-            let direction = sweep.signum();
-            let along =
-                |angle: f64| ((angle - start_angle) * direction).rem_euclid(std::f64::consts::TAU);
-            let mut spans = Vec::new();
-            for edge in edges {
-                let PlanarSegment::Arc {
-                    center: other,
-                    radius: other_radius,
-                    start_angle: from,
-                    end_angle: to,
-                } = edge
-                else {
-                    continue;
-                };
-                if point_distance(*center, *other) > tolerance
-                    || (radius.get() - other_radius.get()).abs() > tolerance
-                {
-                    continue;
-                }
-                let first = if direction > 0.0 {
-                    from.min(*to)
-                } else {
-                    from.max(*to)
-                };
-                let lo = along(first);
-                let extent = (to - from).abs();
-                for shift in [0.0, -std::f64::consts::TAU] {
-                    spans.push([lo + shift, lo + extent + shift]);
-                }
-            }
-            return spans_cover(length, spans, tolerance / radius.get());
-        }
-    };
-    spans_cover(length, spans, tolerance)
-}
-
-fn spans_cover(length: f64, spans: Vec<[f64; 2]>, tolerance: f64) -> bool {
-    let mut spans: Vec<[f64; 2]> = spans
-        .into_iter()
-        .map(|[from, to]| [from.max(0.0), to.min(length)])
-        .filter(|[from, to]| to - from > tolerance)
-        .collect();
-    spans.sort_by(|left, right| left[0].total_cmp(&right[0]));
-    let mut reach = 0.0_f64;
-    for [from, to] in spans {
-        if from > reach + tolerance {
-            return false;
-        }
-        reach = reach.max(to);
-    }
-    reach >= length - tolerance
+        .all(|piece| piece.covered_by(&edges, tolerance)))
 }
 
 fn boundary_edges(
@@ -437,9 +330,9 @@ pub(super) fn validate_twin_circle_coincident(
         }
     }
     let covered = frag_covered
-        .iter()
-        .chain(&piece_covered)
-        .all(|spans| unit_interval_covered(spans, COVERAGE_GAP_TOLERANCE));
+        .iter_mut()
+        .chain(&mut piece_covered)
+        .all(|spans| spans_cover(spans, [0.0, 1.0], COVERAGE_GAP_TOLERANCE));
     Ok(covered.then_some(PieceReading::CoincidentCircleAssumed))
 }
 
@@ -500,14 +393,6 @@ fn has_coincident_twin(
     })
 }
 
-/// The piece each member names: piece `ordinal` (counted from 1 along the
-/// curve's stored direction) of the `count` pieces into which the other
-/// curves of `entities` divide the member's line or arc. A circle that no
-/// other curve touches is one piece. A circle whose coincident twin has a
-/// member with the same words and whose count exceeds its nodes by one
-/// takes [`twin_circle_piece`] when `assume_twin_circles` is set. `None` when
-/// an entity is another kind of curve, a member repeats a piece, or an ordinal
-/// or count disagrees with the division.
 fn member_pieces(
     entities: &[SketchEntity],
     members: &[(SketchEntityUse, [u32; 2])],

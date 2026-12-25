@@ -14,7 +14,6 @@ const SLOTS: usize = 6;
 const LANE_AFTER_SELF_REFERENCE_LEN: usize = 40;
 
 pub(super) struct JointMembers {
-    /// Whether a freedom slot is filled.
     moves: bool,
     pub(super) ordinal: Option<Located<u32>>,
     pub(super) code: Located<u32>,
@@ -30,11 +29,6 @@ pub(super) fn read(
     (!joint.moves).then_some(joint.code)
 }
 
-/// The members of the joint record `joint`. Versions 5 and 6 store the kind
-/// code and the ordinal after the six freedom slots, versions 3 and 4 the
-/// ordinal before the slots and the kind code after the connectors. `None` in
-/// a joint record of another version, and in one that does not follow the
-/// grammar.
 pub(super) fn members(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -85,8 +79,6 @@ pub(super) fn after_properties<'a>(
     Some((record, view))
 }
 
-/// The bytes up to the end of the record `index`, and the cursor after its
-/// parent run.
 pub(super) fn after_parents<'a>(
     bytes: &'a [u8],
     records: &IndexedRecordOffsets,
@@ -109,8 +101,6 @@ pub(super) fn after_parents<'a>(
     Some((record, view))
 }
 
-/// Move past the six freedom slots. Gives the target of the self-reference of
-/// each filled slot, where it is a record of the same segment.
 pub(super) fn filled_slots(record: &[u8], view: &mut View<'_>) -> Option<Vec<Option<u64>>> {
     let mut filled = Vec::new();
     for _ in 0..SLOTS {
@@ -126,7 +116,6 @@ pub(super) fn filled_slots(record: &[u8], view: &mut View<'_>) -> Option<Vec<Opt
     Some(filled)
 }
 
-/// The u32 at the cursor.
 pub(super) fn word(view: &mut View<'_>) -> Option<Located<u32>> {
     Some(Located {
         offset: u64_from_index(view.position()),
@@ -134,10 +123,6 @@ pub(super) fn word(view: &mut View<'_>) -> Option<Located<u32>> {
     })
 }
 
-/// Move past a connector: its identity flag with the matrix that a clear flag
-/// has, the counted references of its occurrence path, and the reference to
-/// the component where that path starts. Gives the target of each reference of
-/// the path, where it is a record of the same segment.
 pub(super) fn connector(record: &[u8], view: &mut View<'_>) -> Option<Vec<Option<u64>>> {
     if !flag(view)? {
         view.skip(FRAME_MATRIX_LEN)?;

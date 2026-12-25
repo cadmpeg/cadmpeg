@@ -324,7 +324,7 @@ pub(crate) fn decode(
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
         features::part_copy::resolve_bodies(&design_bodies, &mut ir, &mut body.losses);
         features::state_current_bodies(&mut ir);
-        face_names::project(&body_names, &producer_links, &mut ir, &mut body.losses);
+        face_names::project(ctx, &body_names, &producer_links, &mut ir, &mut body.losses)?;
         let root_id = root_definition();
         let display_targets = crate::display::Targets {
             body_keys: &stored_bodies.keys,
@@ -497,12 +497,6 @@ struct IndexStreams<'s> {
     transmit: Option<(SelectedStream<'s>, &'s str)>,
 }
 
-/// Scan the streams under `member` once, selecting one body stream per
-/// `(content, index)` and collecting non-primary partition streams. When both a
-/// `.P_B` partition and a `.X_B` transmit share one `(content, index)`, the
-/// partition is admitted regardless of directory order and the transmit is
-/// returned as superseded. Two streams of the same kind for one key cannot
-/// occur because the compound snapshot rejects duplicate paths.
 fn scan_streams<'s, 'a>(
     snapshot: &'s CompoundSnapshot<'a>,
     member: &container::DocStreams<'s, 'a>,
@@ -599,37 +593,26 @@ fn superseded_transmit_losses(
 struct Source<'s, 'a> {
     snapshot: &'s CompoundSnapshot<'a>,
     entry: &'s CompoundStreamEntry,
-    /// The position of the stream in the directory, which its identities hold.
     ordinal: usize,
-    /// The body entries of the document that holds the stream.
     displays: &'s std::collections::BTreeMap<u32, parts_lite::Entry>,
-    /// Whether the stream holds the body state of its document, and not
-    /// construction bodies only.
     primary: bool,
-    /// Whether the stream is a `.P_B` partition or a `.X_B` transmit stream.
     kind: partition::Kind,
     /// The paired `PARASOLID/STREAM<n>.D_B` stream entry, if present.
     delta: Option<&'s CompoundStreamEntry>,
-    /// Whether an assembly embeds the document that holds the stream.
     embedded: bool,
 }
 
 struct Admitted {
-    /// The bodies by body identifier.
     keys: std::collections::BTreeMap<u32, BodyId>,
     face_node_ids: std::collections::BTreeMap<
         BodyId,
         std::collections::BTreeMap<u32, cadmpeg_ir::ids::FaceId>,
     >,
-    /// Every body of the partition.
     bodies: Vec<BodyId>,
-    /// The number of regions of the partition.
     regions: usize,
     design_bodies: Vec<BodyId>,
-    /// The numbers of bodies without and with the construction role.
     design: usize,
     construction: usize,
-    /// Whether the node framing reaches the terminator.
     terminated: bool,
     resolutions: std::collections::BTreeMap<BodyId, Option<f64>>,
     names: face_names::BodyNames,

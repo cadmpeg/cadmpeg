@@ -127,11 +127,6 @@ fn records_a_route_decoded_carry_no_untyped_mark() {
     assert!(result.source_fidelity().unrepresented().is_empty());
 }
 
-/// The router states a fall-through by name. A route that refuses records and
-/// then transfers no model leaves both its refusal notes and one fall-through
-/// note in the report of whatever route or fallback finishes the decode. The
-/// metadata fallback keeps the payload whole, so it charges no give-up
-/// beyond those of the records the route refused.
 #[test]
 fn a_route_that_refuses_and_falls_through_states_both_notes_in_the_report() {
     const ROUTES: &[crate::families::Route] = &[crate::families::Route {

@@ -16,18 +16,11 @@ const APEX_HALF_ANGLE: f64 = std::f64::consts::FRAC_PI_4;
 
 #[derive(Clone, Copy, Debug)]
 enum Apex {
-    /// Closed on the apex, on a degenerate curve at the apex, with no range.
     Point,
-    /// As `Point`, on the identity placement of the degenerate curve.
     Placed,
-    /// As `Point`, with the base circle stating no range either.
     UnrangedBase,
-    /// As `Point`, with the range `[0, 1]`.
     Ranged,
-    /// As `Point`, on a degenerate curve away from the apex.
     Far,
-    /// From the apex to the base vertex, on a degenerate curve at the apex,
-    /// with no range.
     Open,
 }
 

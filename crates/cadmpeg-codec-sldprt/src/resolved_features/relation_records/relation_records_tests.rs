@@ -449,7 +449,6 @@ fn native_relation_tags_are_scoped_to_the_declared_family() {
     }
 }
 
-/// The lane of [`token_form_lane`] in a stream that opens with `opening`.
 fn token_form_lane_opening(opening: &[u8], relation: u16, parameter: u16) -> FeatureInputLane {
     const NAME_CLASS: u16 = 0x72;
     let object = |position: u32| 0x40 + 2 * position;
@@ -529,7 +528,6 @@ fn token_form_lane_opening(opening: &[u8], relation: u16, parameter: u16) -> Fea
     lane
 }
 
-/// [`refused_dimension_lane`] built on `lane`.
 fn refused_dimension_lane_of(
     mut lane: FeatureInputLane,
     after: usize,
@@ -544,7 +542,6 @@ fn refused_dimension_lane_of(
     (lane, angle)
 }
 
-/// The linear tolerance of a document that states none.
 fn linear() -> cadmpeg_ir::scalar::PositiveLength {
     cadmpeg_ir::units::Tolerances::default().linear
 }
@@ -564,8 +561,6 @@ fn ambiguous_relation_declarations_leave_scalar_unbound() {
         .is_empty());
 }
 
-/// The sketch history with the features `first` and `second`, at ordinals `0`
-/// and `1`.
 fn first_and_second_sketch_history() -> Vec<FeatureHistory> {
     let mut history = sketch_history();
     history[0].features[0].id = "first".into();

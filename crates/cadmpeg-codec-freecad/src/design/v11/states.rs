@@ -33,7 +33,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::edit::{EditError, ExtentIndex};
 use cadmpeg_ir::design::evaluation::{BaseChain, Evaluation, StateBase, StateContent, StateDelta};
@@ -41,7 +40,9 @@ use cadmpeg_ir::design::feature::{builds_tool_body, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NameEntry, NameTable, NativeName, NativeNameValue};
-use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef, StateRef};
+use cadmpeg_ir::design::refs::{
+    EntityRef, Evaluated, InState, Member, Position, RecordRef, StateRef,
+};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{
@@ -102,36 +103,24 @@ macro_rules! with_arenas {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Home {
-    /// A definition lists one of its bodies: it stays in the geometry.
     Listed,
-    /// The `Tip`'s shape where the current state of Body `.0` holds no body:
-    /// it is that current state.
     Current(usize),
-    /// The state after member `member` of Body `body`.
     State { body: usize, member: usize },
-    /// The tool body of a feature.
     Tool(FeatureId),
-    /// No typed record: the object's native record keeps it.
     Native,
 }
 
 struct BodyStates {
     members: Vec<FeatureId>,
-    /// The index of its current state in the scope's `current`. `None` for a
-    /// flat pattern, which is no part of the current model.
     current: Option<usize>,
-    /// The member at whose position that current state is, the `Tip`.
     tip: Option<usize>,
 }
 
 struct Design {
     scope: ProductDefinitionId,
     bodies: Vec<BodyStates>,
-    /// Each Body member's Body and position.
     member_of: HashMap<FeatureId, (usize, usize)>,
     no_tool_body: HashSet<FeatureId>,
-    /// The feature of each object the design states one for. An object with a
-    /// derived unfold stores the shape after that unfold.
     feature_of: HashMap<String, FeatureId>,
 }
 
@@ -1297,10 +1286,8 @@ fn append_carriers(topology: &mut Topology, mut extra: Topology) {
 struct Snapshot {
     records: Topology,
     removed: Vec<RecordRef>,
-    /// Each body's id in the payload and in the state, in body order.
     renamed: Vec<(String, String)>,
     selection_ids: Vec<(String, String)>,
-    /// Each face, edge, and vertex's id in the payload and in the state.
     bound_ids: Vec<(String, String)>,
     id_map: IdMap,
     resolved: Resolved,
@@ -1397,7 +1384,6 @@ struct Restate<'s, 'c> {
     identities: IdentityMap<'s>,
     in_state: &'s (dyn Fn(&str) -> String + Sync),
     owners: &'s [Owners; 2],
-    /// The base records that no row shares or replaces.
     removed: Vec<RecordRef>,
 }
 
@@ -2134,9 +2120,9 @@ fn couple<'a>(
 }
 
 /// Restate the model-class and design records that name a record the pass
-/// moved out of the geometry: an appearance binding of a record a state holds
-/// names it in that state; one of any other moved record, or a tessellation
-/// of it, stays in its source record, with a loss; and a stored-geometry feature
+/// moved out of the geometry: one of a record that a state holds names it in
+/// that state; an appearance binding or a tessellation of any other moved
+/// record stays in its source record, with a loss; and a stored-geometry feature
 /// names the bodies of the state after it (§5.10).
 fn restate_references(
     ir: &mut CadIr,
@@ -2148,6 +2134,13 @@ fn restate_references(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let dropped = |id: &str| payload_of(id, |key| native.contains(key)).is_some();
+    ir.place_targets_in_states(|id| {
+        let (id, state) = rebound.get(id)?;
+        let id = Some(id.as_str());
+        Some(InState { state, id })
+    })?;
+    // The presentation records of a shape that no state holds stay in the GUI
+    // document and the shape's side entry.
     let away = |id: &str| {
         payload_of(id, |key| {
             native.contains(key) || payload_states.contains(key)
@@ -2155,31 +2148,15 @@ fn restate_references(
         .is_some()
     };
     let before = ir.model.appearance_bindings.len();
-    let mut restated = Vec::with_capacity(before);
-    for mut binding in std::mem::take(&mut ir.model.appearance_bindings) {
-        let Some(entity) = binding.target.entity.record_id().filter(|id| away(id)) else {
-            restated.push(binding);
-            continue;
-        };
-        let Some((id, state)) = rebound.get(entity) else {
-            continue;
-        };
-        match &mut binding.target.entity {
-            AppearanceTarget::Body(target) => *target = mint(id.clone())?,
-            AppearanceTarget::Face(target) => *target = mint(id.clone())?,
-            AppearanceTarget::Edge(target) => *target = mint(id.clone())?,
-            AppearanceTarget::Vertex(target) => *target = mint(id.clone())?,
-            _ => continue,
-        }
-        binding.target.state = Some(state.clone());
-        restated.push(binding);
-    }
-    ir.model.appearance_bindings = restated;
+    ir.model.appearance_bindings.retain(|binding| {
+        let entity = binding.target.entity.record_id();
+        binding.target.state.is_some() || !entity.is_some_and(away)
+    });
     let bindings = before - ir.model.appearance_bindings.len();
     let before = ir.model.tessellations.len();
     ir.model
         .tessellations
-        .retain(|tessellation| !away(tessellation.id.as_str()));
+        .retain(|mesh| mesh.state.is_some() || !away(mesh.id.as_str()));
     let tessellations = before - ir.model.tessellations.len();
     if bindings + tessellations > 0 {
         losses.push(FreecadLossCode::AppearanceStateNotTransferred.note(format!(

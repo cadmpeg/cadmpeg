@@ -128,8 +128,6 @@ fn paired_flag_notes_name_each_frame_up_to_the_bound() {
         .starts_with("1 further typed-reference dimension frame(s)"));
 }
 
-/// The native-link findings that validation gives the annotation frames of
-/// `native`.
 fn frame_findings(native: crate::native::F3dNative) -> Vec<cadmpeg_ir::report::check::Finding> {
     let frames = native
         .design_dimension_annotation_frames

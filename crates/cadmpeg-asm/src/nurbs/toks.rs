@@ -50,7 +50,6 @@ impl LexedPayload {
     }
 }
 
-/// Modern and legacy spellings of the same intcurve construction.
 const INTCURVE_ALIASES: &[(&str, &str)] = &[
     ("blend_int_cur", "bldcur"),
     ("spring_int_cur", "blndsprngcur"),
@@ -89,7 +88,6 @@ impl<'a> Cur<'a> {
         self.pos
     }
 
-    /// Move the cursor to token index `pos`.
     pub(super) fn set_pos(&mut self, pos: usize) {
         self.pos = pos;
     }
@@ -211,8 +209,6 @@ impl<'a> Cur<'a> {
         Some(value)
     }
 
-    /// Consume the two bounds of a range. Gives their values and the token
-    /// positions of the two numbers.
     pub(super) fn take_range(&mut self) -> Option<([f64; 2], [usize; 2])> {
         let low = self.take_range_value()?;
         let low_position = self.pos - 1;
@@ -274,7 +270,6 @@ pub(super) fn take_knot_table(
     Some((expanded, expansion.n_poles))
 }
 
-/// The B-spline marker at token `pos`, if any.
 pub(super) fn marker_at(toks: &[Token], pos: usize) -> Option<BsplineMarker> {
     match toks.get(pos)? {
         Token::Ident(name) if name == "nubs" => Some(BsplineMarker::Nubs),
@@ -283,13 +278,6 @@ pub(super) fn marker_at(toks: &[Token], pos: usize) -> Option<BsplineMarker> {
     }
 }
 
-/// Token indices of the `nubs`/`nurbs` markers `toks` itself owns: those
-/// outside every construction nested within it. The span's outer
-/// `SubtypeOpen` sets the initial nesting depth.
-///
-/// A `SubtypeClose` with no open scope is a malformed token stream and is
-/// refused: pinning the depth at zero would make every later marker read as one
-/// this span owns.
 pub(super) fn owned_marker_positions(toks: &[Token]) -> Option<Vec<usize>> {
     let (out, balanced) = walk_owned_markers(toks);
     balanced.then_some(out)
@@ -418,25 +406,11 @@ impl<'a> OwnedDefs<'a> {
     }
 }
 
-/// Token indices and names of the subtype definitions `toks` itself owns: the
-/// `SubtypeOpen`s at the outermost nesting level whose next token is an
-/// identifier, in order, `ref` included. A definition inside a nested scope
-/// belongs to that scope's construction, not to `toks`.
-///
-/// A `SubtypeClose` with no open scope is a malformed token stream and is
-/// refused.
 #[cfg(test)]
 pub(super) fn owned_subtype_defs(toks: &[Token]) -> Option<Vec<(usize, &str)>> {
     OwnedDefs::collect(toks).map(OwnedDefs::into_vec)
 }
 
-/// Token index of the first subtype definition `toks` owns whose name matches
-/// one of `names`, with the matched name. Names are tried in order; the first
-/// name with a hit wins.
-///
-/// A construction owns a record through its own definition. Nested definitions
-/// belong to their enclosing construction, so this function ignores matching
-/// markers in nested scopes.
 pub(super) fn find_owned_subtype_marker<'n>(
     toks: &[Token],
     names: &[&'n str],
@@ -507,7 +481,6 @@ pub(super) fn cache_scope(toks: &[Token]) -> Option<&[Token]> {
     located_cache_scope(toks).map(|(_, scope)| scope)
 }
 
-/// [`cache_scope`], with the token index of its first token.
 pub(super) fn located_cache_scope(toks: &[Token]) -> Option<(usize, &[Token])> {
     cache_scope_from_owned(toks, &OwnedDefs::collect(toks)?)
 }
@@ -547,9 +520,6 @@ fn canonical_intcurve_kind(name: &str) -> &str {
         .unwrap_or(name)
 }
 
-/// Token index of the `intcurve` subtype definition `toks` owns, given the
-/// subtype's modern name. The legacy spelling of the same construction is
-/// accepted as a second candidate.
 pub(super) fn find_owned_intcurve_subtype(toks: &[Token], modern: &str) -> Option<usize> {
     if modern.is_empty() {
         return None;
@@ -704,8 +674,6 @@ pub fn payload_subtype_toks<'r>(
 struct SubtypeDef {
     tokens: crate::sab::TokenSlice,
     start: usize,
-    /// Closing `SubtypeClose` token index (inclusive), or `0` when `from_definitions`
-    /// skipped precomputation (a balanced scope never closes at index 0).
     end: usize,
 }
 
@@ -722,8 +690,6 @@ pub fn definition_name(toks: &[Token], at: usize) -> Option<&str> {
     }
 }
 
-/// The record position and the token index of every subtype definition of a
-/// stream, in stream order.
 pub(crate) fn definitions(
     records: &[crate::sab::Record],
 ) -> impl Iterator<Item = (usize, usize)> + '_ {
@@ -747,8 +713,6 @@ pub(crate) fn definitions(
 /// back to the record table.
 pub struct SubtypeTable {
     defs: Vec<SubtypeDef>,
-    /// The stream's ASM save format version from the `asmheader` record. Tokens
-    /// omit this value, so the table carries it into token-space decoders.
     save_format_version: Option<u32>,
 }
 
@@ -858,7 +822,6 @@ impl SubtypeTable {
         self
     }
 
-    /// The stream's ASM save format version, when known.
     pub(super) fn save_format_version(&self) -> Option<u32> {
         self.save_format_version
     }
@@ -1120,9 +1083,6 @@ mod tests {
     };
     use crate::sab::Token;
 
-    /// A `defm_int_cur` record whose bend data nests a complete `int_int_cur`
-    /// construction is the deformable curve, not the intersection: the
-    /// intersection belongs to the construction the record embeds.
     #[test]
     fn a_nested_intcurve_construction_does_not_own_the_record() {
         let tokens = [

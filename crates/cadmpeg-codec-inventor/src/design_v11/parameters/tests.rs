@@ -264,8 +264,6 @@ fn a_parameter_is_placed_by_its_table_member_list() {
     assert_eq!(positions(&[table(9, &[6]), table(10, &[5])]), (None, None));
 }
 
-/// A parameter that drives an instance count is an integer. A parameter that
-/// reads it keeps its neutral expression.
 #[test]
 fn a_count_parameter_is_an_integer() {
     let mut count = parameter("count", "4", Some(4.0));
