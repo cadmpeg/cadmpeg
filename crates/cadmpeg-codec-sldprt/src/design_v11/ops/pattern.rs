@@ -793,9 +793,16 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
     };
     let bodies = reader.context.read.seeds(record).and_then(|(lane, list)| {
         let (at, count) = list.body_sources?;
-        picks::named(
+        let exact = reader.context.read.objects.witnessed.exact_profiles;
+        let named = exact.bodies_at(&lane.id, at, count);
+        if let Some(bodies) = named.and_then(|named| reader.body_picks(&named)) {
+            let stored = format!("{}@body-list:{at}", lane.id);
+            return Some(reader.beside(bodies, Some(stored)));
+        }
+        let bodies = picks::named(
             (0..count).map(|slot| picks::text(&format!("{}@body-list:{at}:{slot}", lane.id), None)),
-        )
+        )?;
+        Some(reader.selection(bodies))
     });
     if let Some(carrier) = reader
         .context
@@ -806,10 +813,7 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         native_options.extend(body_options(carrier));
     }
     let seeds = if let Some(bodies) = bodies {
-        PatternSeeds::Bodies {
-            bodies: reader.selection(bodies),
-            join: None,
-        }
+        PatternSeeds::Bodies { bodies, join: None }
     } else if record.input_class.as_deref() == Some("moMirrorSolid_c") {
         PatternSeeds::Bodies {
             bodies: reader

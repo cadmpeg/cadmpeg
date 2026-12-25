@@ -76,21 +76,66 @@ pub(super) fn chamfer(
             angle: Some(stating.dimension("Angle", angle, angle.get())),
         },
     };
-    let set = ChamferSet {
-        edges: edges(&read.edges, stating, &mut dropped),
-        size: Some(size),
-        reference: None,
-        flip: Some(Dimension::Literal(read.flip)),
-        measure: None,
-    };
+    let sets = chamfer_sets(
+        &read.edges,
+        read.against.as_deref(),
+        &size,
+        read.flip,
+        stating,
+        &mut dropped,
+    );
+    let mut native_options = NativeOptions::new();
+    if read.flip && sets.iter().any(|set| set.flip.is_none()) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:FlipDirection"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        );
+    }
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Chamfer(Box::new(Chamfer {
-        sets: vec![set],
+        sets,
         controls: BlendControls::default(),
-        native_options: BTreeMap::new(),
+        native_options,
         source_settings: BTreeMap::new(),
     }));
     (operation, false)
+}
+
+/// The sets of a chamfer of `size` on the edges of `read`: one set, or, where
+/// its two sizes differ, one for each direction that the first face goes along
+/// its edges in. `flip` exchanges the two faces. The set states no side where
+/// `against`, the direction at each edge, is not known.
+pub(super) fn chamfer_sets(
+    read: &ReadEdges,
+    against: Option<&[bool]>,
+    size: &ChamferSize,
+    flip: bool,
+    stating: &Stating<'_>,
+    dropped: &mut Vec<&'static str>,
+) -> Vec<ChamferSet> {
+    let set = |edges, flip: Option<bool>| ChamferSet {
+        edges,
+        size: Some(size.clone()),
+        reference: None,
+        flip: flip.map(Dimension::Literal),
+        measure: None,
+    };
+    if matches!(size, ChamferSize::Distance(_)) {
+        return vec![set(edges(read, stating, dropped), Some(flip))];
+    }
+    let sides = against.and_then(|against| Some((against, *against.first()?)));
+    let Some((against, first)) = sides else {
+        dropped.push("face that the first size of the chamfer is on");
+        return vec![set(edges(read, stating, dropped), None)];
+    };
+    [first, !first]
+        .into_iter()
+        .filter(|side| against.contains(side))
+        .filter_map(|side| {
+            let part = read.filtered(|place| against.get(place) == Some(&side))?;
+            Some(set(edges(&part, stating, dropped), Some(flip != side)))
+        })
+        .collect()
 }
 
 /// The design shell of `read`, and whether a stored operand is not in it. A
@@ -271,7 +316,7 @@ fn faces(read: &ReadFaces, stating: &Stating<'_>, dropped: &mut Vec<&'static str
     stating.selection(picks, selection)
 }
 
-fn edges<O: MemberOrder>(
+pub(super) fn edges<O: MemberOrder>(
     read: &ReadEdges,
     stating: &Stating<'_>,
     dropped: &mut Vec<&'static str>,
