@@ -739,11 +739,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
 #[test]
 fn procedural_support_requires_physical_edge_endpoint_agreement() {
     let plane = || SurfacePlan {
-        geometry: test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ),
+        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
         procedure: None,
     };
     let surfaces = BTreeMap::from([(10, plane()), (11, plane())]);
@@ -1283,11 +1279,7 @@ fn lifted_support_ends_set_the_endpoint_gate_residual() {
     let surfaces = BTreeMap::from([(
         4,
         SurfacePlan {
-            geometry: test_geometry::plane(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            ),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             procedure: None,
         },
     )]);

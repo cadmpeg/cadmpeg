@@ -4640,11 +4640,7 @@ mod route_tests {
         let surface = E5Surface {
             pos: 0,
             record_id: 100,
-            geometry: test_geometry::plane(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            ),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -4750,11 +4746,7 @@ mod route_tests {
         let surface = E5Surface {
             pos: 0,
             record_id: 100,
-            geometry: test_geometry::plane(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            ),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -4819,11 +4811,7 @@ mod route_tests {
         let surface = E5Surface {
             pos: 0,
             record_id: 100,
-            geometry: test_geometry::plane(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            ),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -4981,11 +4969,7 @@ mod route_tests {
             procedure: None,
             assumed_form: false,
         };
-        let left = plane(
-            100,
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let left = xy_plane(100);
         let right = plane(
             101,
             Vector3::new(0.0, 1.0, 0.0),
@@ -5351,11 +5335,7 @@ mod route_tests {
         let surface = crate::families::e5::records::E5Surface {
             pos: 0,
             record_id: 100,
-            geometry: test_geometry::plane(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            ),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -5756,11 +5736,7 @@ mod route_tests {
             matches!(curve, CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) if { circle_curve.radius().get() == 2.0 })
         );
 
-        let plane = test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let plane = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
         let plane_pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
         let plane_native = crate::families::e5::graph::E5Pcurve::Line {
             surface: 0,
@@ -5811,11 +5787,7 @@ mod route_tests {
                     &cadmpeg_ir::identity_namespace!("catia", "e5", "surf"),
                     0usize,
                 ),
-                geometry: test_geometry::plane(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                ),
+                geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
                 source_object: None,
             });
             let mut unused = Vec::new();
@@ -5840,11 +5812,7 @@ mod route_tests {
         let surface = E5Surface {
             pos: 0,
             record_id: 7,
-            geometry: test_geometry::plane(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            ),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -5877,11 +5845,7 @@ mod route_tests {
         E5Surface {
             pos: 0,
             record_id: 7,
-            geometry: test_geometry::plane(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            ),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,

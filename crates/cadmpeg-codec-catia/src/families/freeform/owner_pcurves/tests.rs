@@ -3,7 +3,7 @@
 use super::{attach, replaceable};
 use crate::families::FamilyEntityAdmission;
 use crate::test_support::test_b2::b2_frame;
-use crate::test_support::test_geometry::{circle_curve, line_pcurve, plane, sphere_surface};
+use crate::test_support::test_geometry::{circle_curve, line_pcurve, sphere_surface, xy_plane};
 use crate::wire::records::consolidated_records;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
@@ -175,11 +175,7 @@ fn fixture() -> CadIr {
                 RADIUS,
             )
         } else {
-            plane(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
+            xy_plane(Point3::new(0.0, 0.0, 0.0))
         };
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),

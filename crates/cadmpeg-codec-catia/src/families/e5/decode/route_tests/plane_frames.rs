@@ -133,11 +133,7 @@ fn e5_vertices_derive_from_line_pcurve_bounds_on_a_plane() {
     let surface = E5Surface {
         pos: 0,
         record_id: 100,
-        geometry: test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ),
+        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
         uv_scale: finite_pair([1.0, 1.0]),
         procedure: None,
         assumed_form: false,
@@ -493,11 +489,7 @@ fn xy_plane() -> E5Surface {
     E5Surface {
         pos: 0,
         record_id: 100,
-        geometry: test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ),
+        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
         uv_scale: finite_pair([1.0, 1.0]),
         procedure: None,
         assumed_form: false,

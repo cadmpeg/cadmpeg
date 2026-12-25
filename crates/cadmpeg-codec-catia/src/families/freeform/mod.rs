@@ -5037,13 +5037,7 @@ mod tests {
 
     #[test]
     fn paired_surface_lifts_require_one_matching_carrier() {
-        let plane = |z| {
-            test_geometry::plane(
-                Point3::new(0.0, 0.0, z),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-        };
+        let plane = |z| test_geometry::xy_plane(Point3::new(0.0, 0.0, z));
         let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
         let resolved = plane(0.0);
         let matching = plane(0.001);
@@ -5074,11 +5068,7 @@ mod tests {
 
     #[test]
     fn paired_surface_lifts_keep_a_finite_midpoint_in_a_wide_parameter_range() {
-        let plane = test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let plane = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
         let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
         assert_eq!(
             crate::test_support::with_service_context(|ctx| unique_paired_surface_lift_match(
@@ -5390,11 +5380,7 @@ mod tests {
             .expect("identity grammar");
         ir.geometry.surfaces.push(Surface {
             id: surface_id.clone(),
-            geometry: test_geometry::plane(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            ),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             source_object: Some(
                 crate::assemble::cgm_source("carrier", 0x1234)
                     .expect("build the CGM source object"),
@@ -5455,11 +5441,7 @@ mod tests {
             .expect("identity grammar");
         ir.geometry.surfaces.push(Surface {
             id: surface_id.clone(),
-            geometry: test_geometry::plane(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            ),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             source_object: Some(
                 crate::assemble::cgm_source("carrier", 0x1234)
                     .expect("build the CGM source object"),
@@ -5505,19 +5487,11 @@ mod tests {
         for (id, geometry) in [
             (
                 "known-0",
-                test_geometry::plane(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                ),
+                test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             ),
             (
                 "known-1",
-                test_geometry::plane(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                ),
+                test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             ),
             (
                 "unknown",

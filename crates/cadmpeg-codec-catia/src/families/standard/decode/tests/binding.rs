@@ -29,7 +29,7 @@ use crate::families::standard::topology::StandardTopology;
 use crate::native::owner_numeric_tail::CatiaOwnerNumericTail;
 use crate::test_support::test_b5::point;
 use crate::test_support::test_e5::{append_e5_record, e5_d8_rolling_ball_stream, e5_torus_stream};
-use crate::test_support::test_geometry::{circle_curve, line_pcurve, plane};
+use crate::test_support::test_geometry::{circle_curve, line_pcurve, xy_plane};
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::document::CadIr;
 
@@ -471,11 +471,7 @@ fn a_standard_face_takes_a_rolling_ball_with_wider_maximal_limits() {
 
 #[test]
 fn standard_plane_line_inverts_to_exact_parameter_line() {
-    let surface = plane(
-        Point3::new(1.0, 2.0, 3.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = xy_plane(Point3::new(1.0, 2.0, 3.0));
     let support = StandardCurveSupport {
         pos: 0,
         tag: 1,
@@ -522,11 +518,7 @@ fn standard_emission_reverses_face_pcurve_range() {
         ]);
         ir.geometry.surfaces.push(Surface {
             id: SurfaceId::mint("catia:test:surface#surface-0").expect("identity grammar"),
-            geometry: plane(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            ),
+            geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
             source_object: None,
         });
         ir.geometry.faces.push(Face {
@@ -623,11 +615,7 @@ fn standard_planar_solid_emission_preserves_native_face_sense() {
     let surface_id = SurfaceId::mint("catia:test:surface#0").expect("fixture surface id");
     ir.geometry.surfaces.push(Surface {
         id: surface_id.clone(),
-        geometry: plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ),
+        geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
         source_object: None,
     });
     ir.geometry.bodies.push(Body {
@@ -693,11 +681,7 @@ fn standard_planar_solid_emission_preserves_native_face_sense() {
 
 #[test]
 fn standard_plane_circle_pcurve_preserves_contained_carrier() {
-    let surface = plane(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = xy_plane(Point3::new(0.0, 0.0, 0.0));
     let center = Point3::new(0.0, 0.0, 0.0);
     let radius = 2.0;
     let support = StandardCurveSupport {
@@ -746,11 +730,7 @@ fn standard_plane_circle_pcurve_preserves_contained_carrier() {
 
 #[test]
 fn standard_plane_full_circle_pcurve_preserves_closed_carrier() {
-    let surface = plane(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = xy_plane(Point3::new(0.0, 0.0, 0.0));
     let center = Point3::new(0.0, 0.0, 0.0);
     let radius = 2.0;
     let start = Point3::new(radius, 0.0, 0.0);

@@ -13,7 +13,7 @@ use crate::families::standard::decode::edge_geometry::ensure_native_edge_support
 use crate::families::standard::decode::tests::binding::unit_square_surface;
 use crate::test_support::test_geometry::{
     circle_curve, cone_surface, cylinder_surface, ellipse_curve, line_curve, line_pcurve, plane,
-    sphere_surface, torus_surface,
+    sphere_surface, torus_surface, xy_plane,
 };
 
 #[test]
@@ -70,11 +70,7 @@ fn standard_full_circle_edge_uses_vertex_seam_and_radian_domain() {
     let surface_id = SurfaceId::mint("catia:test:surface#surface-0").expect("identity grammar");
     ir.geometry.surfaces.push(Surface {
         id: surface_id.clone(),
-        geometry: plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ),
+        geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
         source_object: None,
     });
     let support = StandardCurveSupport {
@@ -125,11 +121,7 @@ fn standard_full_circle_edge_uses_vertex_seam_and_radian_domain() {
 
 #[test]
 fn standard_plane_circle_pcurve_preserves_the_witnessed_long_arc() {
-    let surface = plane(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = xy_plane(Point3::new(0.0, 0.0, 0.0));
     let support = StandardCurveSupport {
         pos: 0,
         tag: 1,
@@ -162,11 +154,7 @@ fn standard_plane_circle_pcurve_preserves_the_witnessed_long_arc() {
 
 #[test]
 fn standard_plane_circle_pcurve_rejects_carrier_outside_face_plane() {
-    let surface = plane(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = xy_plane(Point3::new(0.0, 0.0, 0.0));
     let center = Point3::new(0.0, 0.0, 1.0);
     let radius = 2.0_f64.sqrt();
     let support = StandardCurveSupport {
@@ -195,11 +183,7 @@ fn standard_plane_circle_pcurve_rejects_carrier_outside_face_plane() {
 
 #[test]
 fn standard_plane_circle_pcurve_rejects_tilted_carrier() {
-    let surface = plane(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = xy_plane(Point3::new(0.0, 0.0, 0.0));
     let center = Point3::new(0.0, 0.0, 0.0);
     let radius = 2.0;
     let support = StandardCurveSupport {
@@ -228,11 +212,7 @@ fn standard_plane_circle_pcurve_rejects_tilted_carrier() {
 
 #[test]
 fn solved_planar_spline_line_inverts_to_exact_parameter_line() {
-    let surface = plane(
-        Point3::new(1.0, 2.0, 3.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = xy_plane(Point3::new(1.0, 2.0, 3.0));
     let support = StandardCurveSupport {
         pos: 0,
         tag: 1,

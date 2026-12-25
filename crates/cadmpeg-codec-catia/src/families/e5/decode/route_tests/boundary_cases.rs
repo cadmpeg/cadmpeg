@@ -37,11 +37,7 @@ fn boundary_curve(
 
 #[test]
 fn e5_boundary_line_rejects_overflowing_uv_start() {
-    let surface = test_geometry::plane(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
     let native = E5Pcurve::Line {
         surface: 0,
         origin: finite_pair([f64::MAX, 0.0]),
@@ -61,11 +57,7 @@ fn e5_boundary_line_rejects_overflowing_uv_start() {
 
 #[test]
 fn e5_boundary_line_rejects_overflowing_uv_end() {
-    let surface = test_geometry::plane(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
     let native = E5Pcurve::Line {
         surface: 0,
         origin: finite_pair([f64::MAX, 0.0]),
@@ -85,11 +77,7 @@ fn e5_boundary_line_rejects_overflowing_uv_end() {
 
 #[test]
 fn e5_plane_boundary_line_keeps_finite_wide_parameter_endpoints() {
-    let surface = test_geometry::plane(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
     let direction = 1.0e-7;
     let range = [-f64::MAX, f64::MAX];
     let native = E5Pcurve::Line {
@@ -117,11 +105,7 @@ fn e5_plane_boundary_line_keeps_finite_wide_parameter_endpoints() {
 
 #[test]
 fn e5_boundary_line_normalizes_subnormal_chord() {
-    let surface = test_geometry::plane(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
     let tiny = f64::from_bits(1);
     let native = E5Pcurve::Line {
         surface: 0,
@@ -150,11 +134,7 @@ fn e5_boundary_line_normalizes_subnormal_chord() {
 
 #[test]
 fn e5_plane_circle_boundary_lifts_to_world_circle_carrier() {
-    let surface = test_geometry::plane(
-        Point3::new(1.0, 2.0, 3.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = test_geometry::xy_plane(Point3::new(1.0, 2.0, 3.0));
     let native = crate::families::e5::graph::E5Pcurve::Circle {
         surface: 0,
         center: finite_pair([4.0, 5.0]),
@@ -227,11 +207,7 @@ fn e5_plane_circle_boundary_lifts_to_world_circle_carrier() {
 
 #[test]
 fn e5_plane_jet_boundary_lifts_control_net_affinely() {
-    let surface = test_geometry::plane(
-        Point3::new(1.0, 2.0, 3.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = test_geometry::xy_plane(Point3::new(1.0, 2.0, 3.0));
     let points = vec![[0.0, 0.0], [1.0, 2.0]];
     let first = vec![[1.0, 2.0], [1.0, 2.0]];
     let second = vec![[0.0, 0.0], [0.0, 0.0]];
@@ -278,11 +254,7 @@ fn e5_plane_jet_boundary_lifts_control_net_affinely() {
 #[test]
 fn e5_plane_jet_boundary_rejects_nonfinite_world_poles() {
     let large = f64::MAX * 0.75;
-    let surface = test_geometry::plane(
-        Point3::new(large, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = test_geometry::xy_plane(Point3::new(large, 0.0, 0.0));
     let native = E5Pcurve::Jet {
         surface: 0,
         first_arc: 0,
@@ -557,11 +529,7 @@ fn e5_pcurve_on_surface_rejects_nonfinite_scaled_line() {
     let surface = crate::families::e5::records::E5Surface {
         pos: 0,
         record_id: 7,
-        geometry: test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ),
+        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
         uv_scale: finite_pair([f64::MAX, 1.0]),
         procedure: None,
         assumed_form: false,
@@ -583,11 +551,7 @@ fn e5_pcurve_on_surface_rejects_nonfinite_scaled_circle() {
     let surface = crate::families::e5::records::E5Surface {
         pos: 0,
         record_id: 7,
-        geometry: test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ),
+        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
         uv_scale: finite_pair([f64::MAX, 1.0]),
         procedure: None,
         assumed_form: false,
@@ -611,11 +575,7 @@ fn e5_pcurve_on_surface_rejects_nonfinite_generated_jet_poles() {
     let surface = crate::families::e5::records::E5Surface {
         pos: 0,
         record_id: 7,
-        geometry: test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ),
+        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
         uv_scale: finite_pair([1.0, 1.0]),
         procedure: None,
         assumed_form: false,
@@ -637,11 +597,7 @@ fn e5_pcurve_on_surface_rejects_nonfinite_generated_jet_poles() {
 
 #[test]
 fn e5_boundary_circle_rejects_nonfinite_center() {
-    let surface = test_geometry::plane(
-        Point3::new(f64::MAX, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let surface = test_geometry::xy_plane(Point3::new(f64::MAX, 0.0, 0.0));
     let native = crate::families::e5::graph::E5Pcurve::Circle {
         surface: 0,
         center: finite_pair([f64::MAX, 0.0]),

@@ -410,11 +410,9 @@ fn standard_spline_uses_identity_bound_native_support_pcurves() {
     let native = StandardEdgeSupport {
         surface_object_ids: [20, 21],
         carriers: [
-            crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(test_geometry::plane(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )),
+            crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(
+                test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
+            ),
             crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(test_geometry::plane(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 1.0, 0.0),
@@ -461,11 +459,9 @@ fn native_support_pcurves_bind_standard_edge_endpoints() {
     let native = StandardEdgeSupport {
         surface_object_ids: [20, 21],
         carriers: [
-            crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(test_geometry::plane(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )),
+            crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(
+                test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
+            ),
             crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(test_geometry::plane(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 1.0, 0.0),
@@ -599,11 +595,7 @@ fn limit_curve_binding_retains_correlated_edge_candidates() {
         SurfaceId::mint("catia:test:surface#surface".to_string()).expect("identity grammar");
     ir.geometry.surfaces.push(Surface {
         id: surface_id.clone(),
-        geometry: test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ),
+        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
         source_object: None,
     });
     let support = StandardCurveSupport {
@@ -707,11 +699,7 @@ fn limit_curve_point_search_bound_skips_the_curve_with_a_loss() {
         SurfaceId::mint("catia:test:surface#surface".to_string()).expect("identity grammar");
     ir.geometry.surfaces.push(Surface {
         id: surface_id.clone(),
-        geometry: test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ),
+        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
         source_object: None,
     });
     let support = StandardCurveSupport {
@@ -959,12 +947,9 @@ fn native_support_matches_endpoints_and_reverses_pcurves() {
             )
         })
         .collect::<Vec<_>>();
-    let plane =
-        crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ));
+    let plane = crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(
+        test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
+    );
     let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
     let native = StandardEdgeSupport {
         surface_object_ids: [20, 21],

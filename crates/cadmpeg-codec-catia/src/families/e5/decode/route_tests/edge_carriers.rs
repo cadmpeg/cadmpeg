@@ -90,11 +90,7 @@ fn quarter_rim(map_accuracy: f64) -> (E5Topology, [E5Surface; 2]) {
         Vector3::new(1.0, 0.0, 0.0),
         1.0,
     );
-    let plane = test_geometry::plane(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    let plane = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
     let face = |record_id, surface, pcurve| E5Face {
         record_id,
         surface,
@@ -423,11 +419,7 @@ fn one_pass_refuses_every_face_that_misses_its_vertices() {
     assert_eq!(refused_faces(&topology, &carriers), HashSet::new());
     carriers[0].geometry = wide_cylinder(5.0e-3);
     assert_eq!(refused_faces(&topology, &carriers), HashSet::from([1]));
-    carriers[1].geometry = test_geometry::plane(
-        Point3::new(0.0, 0.0, 1.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
+    carriers[1].geometry = test_geometry::xy_plane(Point3::new(0.0, 0.0, 1.0));
     assert_eq!(refused_faces(&topology, &carriers), HashSet::from([1, 3]));
 }
 

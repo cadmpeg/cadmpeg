@@ -1064,7 +1064,7 @@ fn increasing_range(parameters: [f64; 2]) -> Option<[f64; 2]> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::test_geometry::{line_curve, plane};
+    use crate::test_support::test_geometry::{line_curve, xy_plane};
     use cadmpeg_core::decode::WorkBudget;
     use std::collections::HashMap;
 
@@ -1290,11 +1290,7 @@ mod tests {
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.push(Surface {
             id: SurfaceId::mint("catia:test:surface#0").expect("identity grammar"),
-            geometry: plane(
-                points[0],
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            ),
+            geometry: xy_plane(points[0]),
             source_object: None,
         });
         for run in &runs {
@@ -1507,11 +1503,7 @@ mod tests {
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.push(Surface {
             id: test_surface_id(),
-            geometry: plane(
-                TRIANGLE[0],
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            ),
+            geometry: xy_plane(TRIANGLE[0]),
             source_object: None,
         });
         for support in runs.iter().flat_map(|run| &run.supports) {
@@ -1743,11 +1735,7 @@ mod tests {
             let mut ir = CadIr::empty();
             ir.geometry.surfaces.push(Surface {
                 id: surface_id.clone(),
-                geometry: plane(
-                    points[0],
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                ),
+                geometry: xy_plane(points[0]),
                 source_object: None,
             });
             let mut annotations = AnnotationBuilder::new();

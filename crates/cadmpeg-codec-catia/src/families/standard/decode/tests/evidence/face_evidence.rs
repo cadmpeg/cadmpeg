@@ -9,7 +9,7 @@ use super::{
 };
 use crate::families::standard::decode::copy_standard_extrusion_definition;
 use crate::families::standard::decode::standard_extrusion_support_id;
-use crate::test_support::test_geometry::plane;
+use crate::test_support::test_geometry::xy_plane;
 
 #[test]
 fn standard_empty_vertex_population_creates_no_owner_or_annotations() {
@@ -240,11 +240,7 @@ fn standard_face_on_a_plane_with_no_loop_is_stated_partial_and_charged() {
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(Surface {
         id: surface_id.clone(),
-        geometry: plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ),
+        geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
         source_object: None,
     });
     let bindings = [(surface_id, true, 0)];

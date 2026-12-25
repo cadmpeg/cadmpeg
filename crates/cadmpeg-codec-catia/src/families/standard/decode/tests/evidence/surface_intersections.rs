@@ -387,12 +387,9 @@ fn standard_spline_retains_a_procedural_rolling_ball_support() {
         geometry: StandardCurveGeometry::Bspline,
     };
     let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
-    let plane =
-        crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ));
+    let plane = crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(
+        test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
+    );
     let rolling_ball_definition = ProceduralSurfaceDefinition::RollingBallJet(
         cadmpeg_ir::geometry::blends::RollingBallJetStations::try_new(
             5,
@@ -482,10 +479,8 @@ fn standard_intersection_entity_limit_refuses_before_procedural_curve_creation()
     };
     let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
     let carrier = |height| {
-        crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(test_geometry::plane(
+        crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(test_geometry::xy_plane(
             Point3::new(0.0, 0.0, height),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
         ))
     };
     let native = StandardEdgeSupport {

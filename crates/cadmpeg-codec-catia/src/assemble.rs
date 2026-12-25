@@ -1163,11 +1163,7 @@ mod route_tests {
     #[test]
     fn surface_circle_branch_preserves_tiny_nonzero_sweep() {
         let sweep = 1e-200_f64;
-        let surface = test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let surface = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
         let range = crate::test_support::with_service_context(|ctx| {
             circle_parameter_range_from_surface_branch(
                 ctx,
@@ -1193,11 +1189,7 @@ mod route_tests {
 
     #[test]
     fn surface_circle_branch_rejects_nonfinite_or_degenerate_inputs() {
-        let surface = test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let surface = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
         let args = || {
             (
                 Point3::new(0.0, 0.0, 0.0),
@@ -1577,11 +1569,7 @@ mod route_tests {
             }
             ir
         };
-        let plane = test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let plane = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
         assert_eq!(unresolved_carrier_counts(&chain(plane)), (0, 0));
         let unknown = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
         assert_eq!(unresolved_carrier_counts(&chain(unknown)), (0, CHAIN + 1));

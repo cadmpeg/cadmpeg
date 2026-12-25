@@ -1714,7 +1714,9 @@ fn translated_range(
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::test_geometry::{circle_curve, cylinder_surface, line_curve, plane};
+    use crate::test_support::test_geometry::{
+        circle_curve, cylinder_surface, line_curve, xy_plane,
+    };
     use std::f64::consts::{PI, TAU};
 
     use cadmpeg_ir::math::Vector3;
@@ -2067,11 +2069,7 @@ mod tests {
         });
         ir.geometry.surfaces.push(Surface {
             id: cap_id.clone(),
-            geometry: plane(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            ),
+            geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
             source_object: None,
         });
 

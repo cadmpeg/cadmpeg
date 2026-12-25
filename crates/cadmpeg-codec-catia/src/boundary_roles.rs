@@ -456,11 +456,7 @@ mod tests {
     }
 
     fn plane() -> SurfaceGeometry {
-        test_geometry::plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
+        test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0))
     }
 
     fn loop_id(index: usize) -> LoopId {
