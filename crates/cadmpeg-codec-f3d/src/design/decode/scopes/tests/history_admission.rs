@@ -118,9 +118,6 @@ fn refuses_duplicate_scope_envelopes_without_one_history_binding() {
     })
     .is_err());
 }
-/// Where several envelopes of a record are history-bound, the primary-indexed
-/// envelope is kept and the loss counts the envelopes that differ from it in
-/// payload or in their current or effective preceding history state.
 #[test]
 fn several_history_bound_envelopes_count_only_those_that_differ_from_the_primary() {
     let histories = [history(vec![
@@ -231,8 +228,6 @@ fn retains_later_equivalent_scope_envelope_without_history_binding() {
     assert_eq!(scopes.len(), 1);
     assert_eq!(scopes[0].byte_offset(), 200);
 }
-/// `copies` same-index `kind` envelopes without a history binding, at byte
-/// offsets 100, 200 and on. `fill` completes the envelope with its copy number.
 fn relocated_variants(
     kind: &DesignFeatureKind,
     copies: usize,
@@ -261,8 +256,6 @@ fn relocated_variants(
         })
         .collect()
 }
-/// Same-index Thicken envelopes as `relocated_variants` places them, one per
-/// signed thickness of `thicknesses`.
 fn thicken_variants(thicknesses: &[f64]) -> Vec<DesignParameterScope> {
     relocated_variants(
         &DesignFeatureKind::Thicken,
@@ -285,9 +278,6 @@ fn thicken_variants(thicknesses: &[f64]) -> Vec<DesignParameterScope> {
         },
     )
 }
-/// The payload comparison states every difference of a checked float: the
-/// later of two envelopes equal but for provenance is retained, and two
-/// envelopes whose thicknesses differ in the last place stay unresolved.
 #[test]
 fn scope_variants_that_differ_in_a_payload_float_are_not_equivalent() {
     let mut equivalent = thicken_variants(&[-1.0, -1.0]);
@@ -307,8 +297,6 @@ fn scope_variants_that_differ_in_a_payload_float_are_not_equivalent() {
     ))
     .is_err());
 }
-/// Envelopes that differ in suppression and in their payload stay unresolved
-/// without a history binding or a primary-indexed envelope.
 #[test]
 fn scope_variants_that_differ_in_suppression_and_payload_are_unresolved() {
     let mut variants = thicken_variants(&[-1.0, -2.0]);
@@ -332,8 +320,6 @@ fn scope_variants_that_differ_in_suppression_and_payload_are_unresolved() {
     ))
     .is_err());
 }
-/// Two Position envelopes without ordered references that differ and that
-/// nothing selects are not decoded, and an envelope with references stays.
 #[test]
 fn unresolved_position_envelopes_without_references_do_not_end_the_decode() {
     let position = |byte_offset: u64, ordinal: u32, members: Vec<u32>| {

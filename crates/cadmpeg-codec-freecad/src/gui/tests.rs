@@ -17,7 +17,6 @@ fn decode_gui(document: &[u8], gui: &[u8]) -> Result<DecodeResult, DecodeFailure
     decode_entries(&[("Document.xml", document), ("GuiDocument.xml", gui)])
 }
 
-/// A schema-1 GUI document whose `Model` view provider holds only `property`.
 fn model_gui(property: impl std::fmt::Display) -> String {
     format!(
         r#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Model"><Properties Count="1">{property}</Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#
@@ -1315,7 +1314,6 @@ fn assert_material_shininess_remains_source_only(shininess: &str, expected: &str
     assert!(recovered.ir().model.appearances.is_empty());
 }
 
-/// A `nan` material shininess stays source-only.
 #[test]
 fn a_non_finite_material_value_keeps_the_gui_source_only() {
     assert_material_shininess_remains_source_only(

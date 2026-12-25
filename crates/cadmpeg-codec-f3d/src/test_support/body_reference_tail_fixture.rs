@@ -21,7 +21,6 @@ pub(crate) fn frame(inline: bool, trailer: u32, leading: usize) -> (Vec<u8>, Pri
     )
 }
 
-/// A tail frame whose context UUID is stored as the string `context`.
 pub(crate) fn frame_with_context(
     inline: bool,
     trailer: u32,

@@ -6,7 +6,6 @@ mod decode;
 use crate::families::b5::graph::B5Graph;
 use cadmpeg_ir::ids::UnknownId;
 
-/// The graph of the closed triangle stream.
 fn closed_triangle() -> B5Graph {
     let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
     crate::test_support::with_service_context(|ctx| {

@@ -26,10 +26,7 @@ const FILE_DEFINITION: &str = "xref:product-definition#";
 
 #[derive(Clone, Copy)]
 struct Keyed<'k> {
-    /// The definition key of the component file.
     key: &'k str,
-    /// The id of the component's root definition, which becomes its `File`
-    /// definition.
     root: Option<&'k str>,
 }
 

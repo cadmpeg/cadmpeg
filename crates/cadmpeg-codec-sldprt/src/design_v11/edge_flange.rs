@@ -50,10 +50,6 @@ mod sheet;
 const MM_PER_M: f64 = 1000.0;
 const ANGLE_CEILING: f64 = std::f64::consts::PI;
 
-/// The native kinds, in English and in German, of the features that make no
-/// geometry between a base flange and an edge flange: the template's
-/// sheet-metal records, the flat pattern's bookkeeping and the cut list. A
-/// record whose class is known is told by it.
 const NEUTRAL_KINDS: [&str; 9] = [
     "sldprt:Sheet-Metal",
     "sldprt:Flat-Pattern",
@@ -264,8 +260,6 @@ fn wall_sketch(kind: &SheetMetalKind) -> Option<&cadmpeg_ir::design::ids::Sketch
     }
 }
 
-/// Whether the feature `feature`, a record of `histories`, makes no change to
-/// the sheet.
 fn leaves_sheet(feature: &Feature, histories: &[crate::records::FeatureHistory]) -> bool {
     let bookkeeping = || {
         let native = feature.native_ref.as_ref()?.as_str();

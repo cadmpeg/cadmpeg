@@ -19,7 +19,6 @@ const ACROSS: f64 = 1.0e-8;
 /// The least determinant of the unit normals of two profiles that cross.
 const LEAST_DETERMINANT: f64 = 1.0e-8;
 
-/// The Newton steps to the point where two profiles meet.
 const MEETING_STEPS: u8 = 32;
 
 const SIDES: [[f64; 2]; 4] = [[1.0, 1.0], [1.0, -1.0], [-1.0, 1.0], [-1.0, -1.0]];
@@ -43,20 +42,8 @@ pub(super) fn apart(one: Place, other: Place) -> f64 {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Profile {
-    /// The places whose product with the unit `normal` is `-offset`.
-    Line {
-        /// The unit normal.
-        normal: Place,
-        /// The signed distance of the origin from the line.
-        offset: f64,
-    },
-    /// A circle.
-    Circle {
-        /// The centre.
-        center: Place,
-        /// The positive radius.
-        radius: f64,
-    },
+    Line { normal: Place, offset: f64 },
+    Circle { center: Place, radius: f64 },
 }
 
 impl Profile {
@@ -155,7 +142,6 @@ pub(super) struct Measured {
 #[derive(Debug)]
 pub(super) struct Rails {
     sides: [Vec<Rail>; 2],
-    /// The place of the edge.
     edge: Place,
 }
 
@@ -211,9 +197,6 @@ impl Rails {
         Some([one.first()?.profile, other.first()?.profile])
     }
 
-    /// The radius of a small ball divided by the distance of its contacts from
-    /// the edge: `tan(a / 2)`, where the faces open by the angle `a` around the
-    /// ball. The normals toward the ball then have the cosine `-cos a`.
     fn wedge(&self, profiles: [Profile; 2], signs: [f64; 2]) -> Option<f64> {
         let [one, other] = profiles;
         let cosine = signs[0] * signs[1] * dot(one.normal(self.edge)?, other.normal(self.edge)?);

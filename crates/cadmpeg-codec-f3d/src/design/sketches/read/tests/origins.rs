@@ -9,8 +9,6 @@ use crate::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
 
-/// A sketch on the plane `z = 2`, with its stored translation at `u` along the
-/// plane.
 fn translated(scope: &str, record_index: u32, u: f64) -> DesignSketchPlacement {
     let matrix = [
         [1.0, 0.0, 0.0, u],

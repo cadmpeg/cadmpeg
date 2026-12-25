@@ -77,7 +77,6 @@ fn state(ir: &mut CadIr, positions: &[Position]) {
 
 struct Outside {
     all: BTreeSet<FeatureId>,
-    /// Those that have a result.
     with_result: BTreeSet<FeatureId>,
 }
 
@@ -103,12 +102,9 @@ fn outside(ir: &CadIr, held: &BTreeSet<FeatureId>) -> Result<Outside, CodecError
 
 struct Records {
     sketches: BTreeMap<SketchId, FeatureId>,
-    /// The record of each sketch.
     declarations: BTreeMap<SketchId, String>,
     entities: BTreeMap<SketchEntityId, (SketchId, Option<String>)>,
-    /// The features whose picks change to the records of their targets.
     outside: BTreeSet<FeatureId>,
-    /// The anchor of a selection that keeps no target.
     at: Anchor,
 }
 
@@ -294,11 +290,8 @@ impl VisitMut for Records {
 }
 
 enum Settled {
-    /// The list keeps a target.
     Kept,
-    /// Each pick is a record.
     Native,
-    /// A target has no record.
     Unread,
 }
 

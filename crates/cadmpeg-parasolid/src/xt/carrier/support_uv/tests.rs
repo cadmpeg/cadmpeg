@@ -466,10 +466,6 @@ fn empty_support_uv_phases_skip_at_local_geometry_work_limit() {
     });
 }
 
-/// [`blend_on_offset_spine`] with a cache-backed intersection of the first
-/// blend support and the blend, whose chart is the rail of the blend on that
-/// support and states `chordal_error`. Returns the model, the intersection,
-/// and its pending lane entry.
 fn rail_on_offset_spine_blend(
     chordal_error: f64,
 ) -> (

@@ -1673,7 +1673,6 @@ impl EdgeCarrier {
         }
     }
 
-    /// Map the carrier identity without changing its presence or parameter range.
     fn map_curve(&mut self, map: impl FnOnce(&CurveId) -> CurveId) {
         match self {
             Self::Free | Self::Endpoints(_) => {}

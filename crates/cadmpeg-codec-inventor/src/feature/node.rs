@@ -33,18 +33,12 @@ pub(crate) struct Node {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum NodeKind {
-    /// A feature or pattern record, with the native family of its label class.
     Feature(String),
     Sketch,
-    /// A browser work plane. `None` when the stored axes are not orthonormal.
     WorkPlane(Option<PlaneValue>),
-    /// A browser work axis. `None` when the stored span admits no direction.
     WorkAxis(Option<AxisValue>),
-    /// A browser work point. `None` when the stored origin is not finite.
     WorkPoint(Option<FinitePoint3>),
-    /// A user coordinate system. `None` when its stored axes admit no frame.
     WorkFrame(Option<FrameValue>),
-    /// The flat-pattern model of a sheet-metal part.
     FlatPattern,
 }
 
@@ -152,9 +146,6 @@ impl<'a> Nodes<'a> {
     }
 }
 
-/// Adds a node to `nodes` for each sketch whose owner has none. The browser
-/// history does not name such a sketch, and a sketch without a source record
-/// gets no node.
 pub(crate) fn state_unlisted_sketches(
     ctx: &DecodeContext<'_>,
     nodes: &mut Vec<Node>,

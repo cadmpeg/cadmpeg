@@ -138,8 +138,6 @@ fn an_unwrapped_circular_interval_keeps_its_partial_arc_bound() {
     assert!((bounds.high.y - 0.5).abs() <= TOLERANCE);
 }
 
-/// A cone on the z axis with unit radius at the origin and a 45 degree half
-/// angle.
 fn widening_cone() -> cadmpeg_ir::geometry::analytic::ConeSurface {
     cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),

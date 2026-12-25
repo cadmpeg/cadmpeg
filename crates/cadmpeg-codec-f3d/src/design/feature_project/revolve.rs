@@ -198,8 +198,6 @@ fn toward_normal(
         .then(|| LinearForm::toward_normal(&frame, origin, direction))
 }
 
-/// The side of the part `piece` of a sketch curve, or of the whole curve.
-/// `None` for a text and for a curve without a [`LinearForm::side`].
 fn curve_side(
     form: LinearForm,
     geometry: &SketchGeometry,
@@ -245,8 +243,6 @@ fn curve_side(
     }
 }
 
-/// Whether an axis runs against the turn that carries a profile on `side` of
-/// it toward the normal of its plane, or toward the reverse when `reversed`.
 fn turns_against(side: Side, reversed: bool) -> Option<bool> {
     match side {
         Side::Positive => Some(reversed),
@@ -403,11 +399,6 @@ pub(super) fn analytic_surface_axis(
     Some(AxisValue { origin, direction })
 }
 
-/// Resolve a Revolve axis selection that names a Design Geometry origin axis.
-///
-/// The type table identifies the origin axis, and no Sketch placement in the
-/// stream owns its identity. A body edge or face axis is a recipe operand, so
-/// an ASM topology identity with the same value is a different entity.
 pub(super) fn design_geometry_axis_selection(
     scope: &DesignParameterScope,
     axis_group: &DesignConstructionOperandGroup,

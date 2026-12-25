@@ -198,7 +198,6 @@ fn a_dropped_group_states_no_faces() {
     }
 }
 
-/// The assumption of a profile is not an assumption of the limits.
 #[test]
 fn a_profile_that_a_resolver_assumes_is_inferred() {
     let faces = PlanarProfileRef::historical_faces(4, vec![7, 9], vec![GROUP.into()]).unwrap();

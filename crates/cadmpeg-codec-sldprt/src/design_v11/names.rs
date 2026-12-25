@@ -60,7 +60,6 @@ pub(in crate::design_v11) mod class {
     /// `moThinOffsetSurfIdRep_c`: the face of a thin wall offset from that of a
     /// sketch entity, whose one field is the entity's id.
     pub(in crate::design_v11) const THIN_OFFSET: u32 = 78;
-    /// `moSurfaceIdRep_c`: the four-word set of a feature's faces.
     pub(super) const SURFACE: u32 = 36;
     pub(super) const WIZARD_HOLE: u32 = 49;
 }
@@ -96,12 +95,8 @@ impl<'a> Persistent<'a> {
 }
 
 enum Producer {
-    /// A member of the timeline.
     Feature(FeatureId),
-    /// A tree node that is no member: a folder or another node with no
-    /// design meaning.
     Node,
-    /// Several history records carry the id.
     Ambiguous,
 }
 
@@ -115,16 +110,10 @@ pub(super) fn body_copies(record: &crate::records::Feature) -> Option<u32> {
 enum Copies {
     MirrorPattern,
     MirrorBody,
-    /// A linear pattern, and whether it has a second direction.
-    Linear {
-        second: bool,
-    },
+    Linear { second: bool },
     Circular,
-    /// The copies of a Move/Copy Body, counted from 1.
     Steps,
-    /// The offset faces of a shell.
     Offsets,
-    /// The faces of the bodies that a split parts from the body it divides.
     Pieces,
 }
 
@@ -164,20 +153,13 @@ impl Copies {
 }
 
 pub(super) struct Names<'a> {
-    /// The stored lists of the faces, one entry for each list of a face.
     identities: &'a [NativeIdentity<FaceId>],
-    /// The stored lists of the faces that wrap the list of another face.
     wrapped: &'a [NativeIdentity<FaceId>],
     faces: FaceLists<'a>,
     bodies: IdValues<'a>,
     producers: HashMap<u32, Producer>,
-    /// The kind of copy that each feature makes, by its source id, where it
-    /// makes copies or offsets of faces.
     copies: HashMap<u32, Copies>,
-    /// The source ids of the features that hold bodies of another document.
     linked: HashSet<u32>,
-    /// The sketch entity that generates a side face, by the producer's source
-    /// id and the face's local identifier.
     generators: HashMap<(u32, u32), SketchEntityId>,
 }
 
@@ -428,8 +410,6 @@ impl<'a> Names<'a> {
             }
             let Wrapped { words, inner, .. } = split_wrapped(list)?;
             let of = Box::new(self.hop(inner, depends)?);
-            // `MIRROR_PATTERN_2` is a copy of a mirror about two planes. The `Mirror`
-            // layout has one plane and one instance, so no instance names that copy.
             if let (
                 code::DERIVED | code::DERIVED_2 | code::SPLIT_LINE | code::MIRROR_PATTERN_2,
                 &[index],
@@ -598,9 +578,6 @@ mod tests {
         }
     }
 
-    /// A copy is named by the feature that made it, its instance and the name
-    /// of the face it copies, and the offset face of a shell by the name of
-    /// the face it offsets.
     #[test]
     fn a_wrapped_list_names_a_copy_by_the_face_it_copies() {
         let feature = mint::<FeatureId>("synthetic:test:feature#boss");
@@ -658,9 +635,6 @@ mod tests {
         ));
     }
 
-    /// A mirror pattern about two planes tells its copies apart by the word of
-    /// the hop, and each copy is named by the feature, that word and the name
-    /// of the face it copies.
     #[test]
     fn the_copies_of_a_mirror_about_two_planes_have_names() {
         let feature = mint::<FeatureId>("synthetic:test:feature#boss");
@@ -695,8 +669,6 @@ mod tests {
         );
     }
 
-    /// A face that a feature derives from another one is named by that feature,
-    /// the code of its hop and the name of the other face.
     #[test]
     fn a_derived_face_is_named_by_the_face_that_it_derives() {
         let feature = mint::<FeatureId>("synthetic:test:feature#boss");

@@ -204,14 +204,9 @@ impl DroppedRecords {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stage {
-    /// The B-rep stream.
     Brep,
-    /// The Design, configuration and appearance streams.
     Design,
-    /// The records of the root definition's design scope, with the ASM
-    /// history of its timeline items.
     NeutralDesign,
-    /// A failure that must not trigger a reduction of the document.
     Terminal,
 }
 
@@ -318,23 +313,17 @@ impl Failure {
 
 #[derive(Clone)]
 enum SketchShapes<'a> {
-    /// No shape is omitted yet.
     Undecided,
-    /// The shapes are omitted, because the design holds their curves in the
-    /// items of the sketches with the native records `sketches`.
     Omitted {
-        /// The reduction before the omission.
         before: Box<Reduction<'a>>,
         sketches: BTreeSet<String>,
     },
-    /// The shapes are written as bodies.
     Written,
 }
 
 #[derive(Clone)]
 pub(super) struct Reduction<'a> {
     ir: Cow<'a, CadIr>,
-    /// The encode session.
     ctx: &'a DecodeContext<'a>,
     token: NativeToken,
     losses: Vec<LossNote>,
@@ -342,28 +331,16 @@ pub(super) struct Reduction<'a> {
     native: NativeDispositions,
     design_dropped: bool,
     neutral_dropped: bool,
-    /// Whether each trimmed curve is restated on the curve it trims
-    /// ([`Self::lower_trims`]).
     trims_lowered: bool,
     /// The keys of the dropped records that other records name: no written
     /// record names them (W1).
     dropped: DroppedRecords,
-    /// The form of the features whose states the writer cannot write.
     missing_states: MissingStateForm,
-    /// The parts of the design scope's form dropped after a failure.
     fallback: super::design::Fallback,
-    /// The faces omitted from each opened body, charged at [`Self::finish`]
-    /// for the bodies still written.
     opened: BTreeMap<String, Vec<String>>,
-    /// The open edges written over one of two arcs of their curve that join
-    /// their vertices, charged at [`Self::finish`] for the edges still written.
     assumed_arcs: Vec<(EdgeId, LossNote)>,
-    /// The reduction before the first held state, which the writer takes
-    /// again where it no longer writes the held items.
     unheld: Option<Box<Reduction<'a>>>,
     sketch_shapes: SketchShapes<'a>,
-    /// The native parameter records removed for the neutral Design stream to
-    /// regenerate, each with the neutral parameter it projects to.
     regenerated_parameters: Vec<(String, Option<ParameterId>)>,
 }
 
@@ -2080,9 +2057,6 @@ impl<'a> Reduction<'a> {
     }
 }
 
-/// The start of `edge`'s curve, where the curve closes over the edge's range
-/// (or its closed traversal) within `allowance`, or why it has none. A
-/// resource refusal of the evaluation is the outer error.
 fn closed_curve_start(
     edge: &cadmpeg_ir::topology::Edge,
     curves: &HashMap<&str, &cadmpeg_ir::geometry::Curve>,

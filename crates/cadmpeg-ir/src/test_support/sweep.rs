@@ -42,7 +42,6 @@ fn serde_args(attrs: &[syn::Attribute]) -> String {
         .join(", ")
 }
 
-/// The wire name of a variant under `rename_all = "snake_case"`.
 fn snake_case(ident: &str) -> String {
     let mut out = String::new();
     for (i, c) in ident.chars().enumerate() {

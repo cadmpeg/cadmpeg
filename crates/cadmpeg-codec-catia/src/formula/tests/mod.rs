@@ -23,7 +23,6 @@ mod legacy_admission;
 mod product;
 mod transfer;
 
-/// A formula input: its symbol, type, name, and value.
 type Input<'a> = (&'a str, &'a str, &'a str, f64);
 
 fn decode(bytes: Vec<u8>) -> DecodeResult {
@@ -32,8 +31,6 @@ fn decode(bytes: Vec<u8>) -> DecodeResult {
         .expect("decode a formula part")
 }
 
-/// Decodes the formula `expression` of the type `result` over `inputs`, with
-/// the stored result `output`. The output is the entity after the inputs.
 fn decode_formula(
     inputs: &[Input<'_>],
     result: &str,
@@ -50,8 +47,6 @@ fn decode_formula(
     ))
 }
 
-/// A value of the type `value_type` as a part states it: a `LENGTH` in
-/// millimetres, an `ANGLE` in degrees.
 fn value(value_type: &str, stated: f64) -> Value {
     match value_type {
         "LENGTH" => Value::Length(Length::new(stated).unwrap()),
@@ -66,7 +61,6 @@ fn assert_stored(parameter: &DesignParameter, value_type: &str, stated: f64, cas
     assert_eq!(stored(parameter), Some(value(value_type, stated)), "{case}");
 }
 
-/// The count that opens the message of the loss `code`.
 fn loss_count(decoded: &DecodeResult, code: CatiaLossCode) -> Option<usize> {
     let loss = decoded
         .report()

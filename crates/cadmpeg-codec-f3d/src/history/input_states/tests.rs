@@ -52,7 +52,6 @@ fn plane() -> PlaneSurface {
     )
     .unwrap()
 }
-/// A state with the edges 7 and 8, of which 7 has ends, and the plane face 3.
 fn topology() -> AsmHistoricalTopology {
     AsmHistoricalTopology {
         faces: vec![3].into(),
@@ -193,8 +192,6 @@ fn a_state_holds_the_geometry_of_the_entities_that_the_operands_select() {
         }]
     );
 }
-/// Two histories can hold one state number. The bound history of the scope
-/// holds its states.
 #[test]
 fn the_bound_history_of_the_scope_holds_its_states() {
     let histories = || {
@@ -309,7 +306,6 @@ fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParam
 fn hole_bound(scope: DesignParameterScope) -> DesignParameterScope {
     hole_bound_to(scope, topology())
 }
-/// Bind `scope`, a Hole whose transition ends in the state `result`.
 fn hole_bound_to(
     scope: DesignParameterScope,
     result: AsmHistoricalTopology,
@@ -359,7 +355,6 @@ fn placement(scope: &DesignParameterScope) -> Option<i64> {
         .placement_face
         .map(|placed| placed.slot)
 }
-/// The plane face of the fixture is at 8 mm and faces down; points are in centimetres.
 #[test]
 fn a_hole_without_a_face_proof_starts_on_the_plane_face_that_holds_its_points() {
     let scope = hole_bound(hole_scope([0.1, 0.1, 0.8], 1, &[]));
@@ -374,15 +369,10 @@ fn a_hole_without_a_face_proof_starts_on_the_plane_face_that_holds_its_points() 
     };
     assert_eq!(slots(&scope), [3]);
 }
-/// The placement face of a Hole whose transition states no support face.
 const PLACED: DesignPlacementFace = DesignPlacementFace {
     slot: 3,
     drilled: false,
 };
-/// The start face of a direct face recipe of a Hole whose transition deletes
-/// the plane face 3 on the surface slot 40 and inserts the face 6 with `surface`
-/// on the slot `carrier`. It also updates the coplanar face 9 where `updated`.
-/// The state before the Hole lies in another history where `apart`.
 fn start_of_a_replaced_face(
     surface: HistoricalFaceSurface,
     carrier: i64,

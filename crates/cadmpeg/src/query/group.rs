@@ -25,32 +25,16 @@ use super::print_json;
         .required(true)
 ))]
 pub(crate) struct GroupArgs {
-    /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: std::path::PathBuf,
-    /// Arena address: `<home>.<arena>` with home `geometry`, `model`,
-    /// `design`, or `process`, `native.<codec>.<arena>`, or a unique bare
-    /// `<arena>` name (including `names` for `design.names`). Same dotted names
-    /// as `query counts --json`.
     arena: Option<String>,
-    /// Arena address (same spelling as the positional ARENA argument).
     #[arg(long = "arena", value_name = "ARENA")]
     arena_flag: Option<String>,
-    /// Dotted object-key path to group by.
-    ///
-    /// A missing field, JSON `null`, an array, and an object are separate
-    /// groups (`<missing>`, `null`, `<array>`, `<object>`). A path through an
-    /// array (`members.kind`) counts the record once in the group of each
-    /// distinct value it reaches. A path that reaches no value in any record
-    /// is refused.
     #[arg(long, value_name = "PATH")]
     by: FieldPath,
-    /// Keep records where PATH equals VALUE. Same predicates as `query item`.
     #[arg(long = "where", value_name = "PATH=VALUE")]
     where_clauses: Vec<WhereClause>,
-    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
-    /// Native decode selection.
     #[command(flatten)]
     decode: super::load::QueryDecodeArgs,
 }

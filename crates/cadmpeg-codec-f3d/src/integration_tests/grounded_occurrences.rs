@@ -68,8 +68,6 @@ fn grounding(state: Grounding) -> (BTreeMap<u32, Option<bool>>, Vec<String>) {
     (stated, losses)
 }
 
-/// The occurrence path that the one pin of `ir` states; `None` where it states
-/// no occurrence.
 fn pinned(ir: &CadIr) -> Option<Vec<StepRef>> {
     let mut pins =
         ir.design
@@ -230,8 +228,6 @@ fn a_pin_into_a_linked_design_is_charged() {
     }
 }
 
-/// A pin fixes an occurrence of its own document, so the other members of an
-/// archive keep their stated grounding.
 #[test]
 fn a_pin_leaves_the_occurrences_of_another_archive_member_stated() {
     let free = document(Grounding {

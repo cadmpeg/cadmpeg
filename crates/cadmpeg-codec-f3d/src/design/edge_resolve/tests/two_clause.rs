@@ -106,7 +106,6 @@ fn a_group_stores_the_edges_that_only_the_tail_selects() {
     );
 }
 
-/// A member whose words match both grammars has the edge as its own edge.
 #[test]
 fn a_group_selection_marks_a_member_of_both_grammars() {
     let both = (Some(20), Some(20), 5);

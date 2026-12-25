@@ -39,7 +39,6 @@ pub(crate) struct Appearance {
 /// The appearance table of one member (§5.3).
 #[derive(Debug, Default)]
 pub(crate) struct AppearanceTable {
-    /// `base_index` of each tag-7 record, in stored order.
     entries: Vec<u32>,
     pub(crate) defined: BTreeMap<u32, Appearance>,
 }

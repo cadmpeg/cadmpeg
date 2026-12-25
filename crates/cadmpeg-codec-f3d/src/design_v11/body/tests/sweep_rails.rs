@@ -115,7 +115,6 @@ fn a_guide_rail_sweep_states_its_scaling_or_charges_it() {
     }
 }
 
-/// A Join Sweep with one body group for each `(record, member)` of `bodies`.
 fn joining_sweep(bodies: &[(u32, u32)]) -> Stated {
     let mut scope = scope(DesignFeatureKind::Sweep);
     let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
@@ -177,7 +176,6 @@ fn a_boolean_sweep_names_the_bodies_of_its_one_body_group() {
     ));
 }
 
-/// A sweep with a path and a guide rail that stores `values`.
 fn railed(values: [f64; 6]) -> Document {
     let mut scope = scope(DesignFeatureKind::Sweep);
     let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {

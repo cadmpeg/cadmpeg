@@ -421,7 +421,6 @@ fn vertex_orbit_constructor_rejects_zero_empty_repeated_and_unordered_members() 
     };
 }
 
-/// The linear successor scan and unmemoised walk that `build` replaced.
 fn linear_scan_build(rows: &[CurveTopologyRow]) -> (Vec<HalfEdge>, Vec<super::Loop>) {
     use super::Side;
     use std::collections::BTreeMap;

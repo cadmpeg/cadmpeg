@@ -200,13 +200,6 @@ pub fn reach_named_carriers<'a>(
     Ok(())
 }
 
-/// Visits the identity of each carrier of `geometry` that another carrier is
-/// built from: what a construction or a parameter-space curve names, and the
-/// segments of a composite curve.
-///
-/// # Errors
-///
-/// Propagates the refusal of `visit` and of the reference walk.
 pub(crate) fn visit_supports(
     ctx: &DecodeContext<'_>,
     geometry: &Topology,

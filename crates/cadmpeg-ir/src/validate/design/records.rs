@@ -31,9 +31,7 @@ use crate::products::{Occurrence, ProductDefinition, Storage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(in crate::validate) enum MemberKey<'a> {
-    /// A feature.
     Feature(&'a str),
-    /// A nested container.
     Container(&'a str),
 }
 
@@ -63,9 +61,7 @@ impl fmt::Display for MemberKey<'_> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(in crate::validate) enum PositionKey<'a> {
-    /// The start of an ordered container.
     Start(&'a str),
-    /// The position after a member.
     After(MemberKey<'a>),
 }
 
@@ -95,9 +91,7 @@ impl fmt::Display for PositionKey<'_> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::validate) enum OfKey<'a> {
-    /// The state at a position.
     State(PositionKey<'a>),
-    /// The tool body of a feature.
     Tool(&'a str),
 }
 
@@ -137,33 +131,20 @@ pub(in crate::validate) struct DesignRecords<'a> {
     container_parents: FastMap<&'a str, &'a str>,
     pub(in crate::validate) roots: BTreeMap<&'a str, &'a str>,
     pub(in crate::validate) scope_configurations: BTreeMap<&'a str, Vec<&'a DesignConfiguration>>,
-    /// The first product definition that lists each occurrence id.
     occurrence_owners: FastMap<&'a str, &'a str>,
     state_scopes: OnceLock<FastMap<&'a str, &'a str>>,
-    /// Memoized `container -> (scope, hops_to_root)`.
     container_scopes: OnceLock<FastMap<&'a str, (&'a str, usize)>>,
-    /// Memoized scopes holding a feature whose `component != scope`.
     several_scopes: OnceLock<FastSet<&'a str>>,
-    /// Memoized prototypes placed by `self.occurrences`.
     placed: OnceLock<BTreeSet<&'a str>>,
-    /// Memoized prototypes placed by any `ir.model.occurrences` entry.
     all_placed: OnceLock<FastSet<&'a str>>,
-    /// Memoized `spanned_definitions` per scope.
     spanned: Mutex<FastMap<&'a str, Arc<BTreeSet<&'a str>>>>,
     empty_spanned: Arc<BTreeSet<&'a str>>,
-    /// Memoized `moved_occurrences(ir)`.
     moved: OnceLock<BTreeSet<&'a str>>,
-    /// The occurrences whose prototype a configuration replaces.
     replaced: OnceLock<BTreeSet<&'a str>>,
-    /// Memoized body ids in `ir.geometry.bodies` with `transform.is_some()`.
     transformed_bodies: OnceLock<FastSet<&'a str>>,
-    /// Memoized evaluation ids with content keyed by `scope` then position.
     evaluations_by_scope_position: OnceLock<FastMap<&'a str, ScopeEvaluations<'a>>>,
-    /// Memoized planar sketches keyed by `owner`.
     sketches_by_owner: OnceLock<FastMap<&'a str, Vec<&'a Sketch>>>,
-    /// Memoized planar sketch constraints keyed by `sketch`.
     constraints_by_sketch: OnceLock<FastMap<&'a str, Vec<&'a SketchConstraint<Planar>>>>,
-    /// Memoized planar sketch entities keyed by `sketch`.
     entities_by_sketch: OnceLock<FastMap<&'a str, Vec<&'a SketchEntity<Planar>>>>,
 }
 

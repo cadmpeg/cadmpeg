@@ -162,10 +162,6 @@ fn point_normal(origin: [f64; 3], normal: [f64; 3]) -> Option<(Point3, UnitVecto
     Some((origin.into(), UnitVector3::normalized(normal.into())?))
 }
 
-/// The support frame of an offset plane on a planar face. The stored normal of a sketch on
-/// the offset plane is the support normal when the plane lies at the signed offset along it
-/// from the face. The sketch's stored x axis can be rotated in the plane, so it is only the
-/// assumed in-plane axis of the support.
 fn face_support(support: &Value, stored: &Value, distance: f64) -> Reading<sketch::SketchFrame> {
     let frame = sketch::stored_attachment(stored)?;
     let read = |row: &Value, key: &str| {

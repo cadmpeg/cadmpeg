@@ -459,12 +459,10 @@ fn a_label_of_another_form_has_no_nodes() {
     assert_eq!(parse(&nested(MAX_NAME_DEPTH + 1)), None);
 }
 
-/// The one label that `spec` states, by its name.
 fn named_as(records: Vec<NamedEntity>, spec: NamedEntity, kind: NameKind) -> Option<TopoName> {
     Some(read_as(records, spec, kind)?.0)
 }
 
-/// The name that the label `spec` states, and whether its reading is assumed.
 fn read_as(
     records: Vec<NamedEntity>,
     spec: NamedEntity,

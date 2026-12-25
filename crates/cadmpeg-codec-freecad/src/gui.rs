@@ -333,7 +333,6 @@ fn transfer_schema_one(
             ];
             let side = |name: &str| entries.get(values.get(name)?.attribute("file")?).copied();
             let indexed = lists.iter().filter_map(|name| side(name)).any(|mut view| {
-                // A legacy material list can prefix the count with a negative version.
                 matches!(view.i32_le(), Some(n) if n > 1 || (n < 0 && view.u32_le().is_some_and(|count| count > 1)))
             });
             let primitive = [

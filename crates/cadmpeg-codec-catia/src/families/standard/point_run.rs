@@ -67,7 +67,6 @@ struct Spine {
     vertices: Vec<[f64; 3]>,
 }
 
-/// Face-run start and face count of a parsed point-run spine.
 pub(crate) struct DisplaySpine {
     pub(crate) face_start: usize,
     pub(crate) face_count: usize,
@@ -127,11 +126,8 @@ pub(super) struct PointRunModel {
     freeform: Vec<freeform::FreeformFace>,
     /// Whether a freeform core stores `ff ff` after its tag.
     assumed_freeform_core: bool,
-    /// Edges that a polyline carries.
     sampled_edges: usize,
-    /// The ordinals of the faces whose cone comes from the display vertices.
     fitted_cones: Vec<usize>,
-    /// The faces whose boundaries state too many points for a loop role.
     losses: Vec<LossNote>,
 }
 
@@ -196,7 +192,6 @@ pub(super) fn decode(main: &[u8], surfaces: &[u8]) -> Result<Option<PointRunMode
     decode_tables(main, surfaces)
 }
 
-/// The solid whose edge tables name its faces without the display triangles.
 fn decode_tables(main: &[u8], surfaces: &[u8]) -> Result<Option<PointRunModel>, CodecError> {
     match assemble(main, surfaces).or_else(|| analytic::assemble(main, surfaces)) {
         Some(solid) => analytic::emit(std::slice::from_ref(&solid)),

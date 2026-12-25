@@ -1125,9 +1125,6 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
     .is_none());
 }
 
-/// A counted group with `owner_role` of a point at `position` and the line from
-/// the origin to (2, 0), in a sketch that also holds a line from the origin at
-/// 60 degrees, and the constraints of the dimension that owns the group.
 fn counted_group(
     (source_kind, unit, value): (&str, &str, f64),
     position: Point2,

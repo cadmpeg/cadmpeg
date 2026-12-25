@@ -53,31 +53,21 @@ pub(crate) struct HeldBody {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
-    /// The body is the result of a Base feature, in the state after it.
     Base,
-    /// The body is consumed by a Split feature, in the state before it.
     Split,
-    /// The sole body of a naming-bound feature state.
     Result,
-    /// The stored result wrapper selects the body key.
     LinkedResult,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Want {
-    /// Ordinal of the request among all requests of the part.
     index: usize,
-    /// Index of the feature record.
     record: usize,
-    /// Oldest-first ordinal of the state that holds the body.
     ordinal: u32,
-    /// State identifier of the `delta_state` header.
     state_id: i64,
-    /// Body key.
     key: i64,
     role: Role,
     result_key_absent: bool,
-    /// The feature's own record names the body as its result.
     stated: bool,
 }
 
@@ -109,19 +99,12 @@ pub(crate) struct Built {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unbuilt {
-    /// The carrier or the state did not materialize or decode.
     Undecoded,
-    /// A carrier of the body has no solved form.
     Unsolved,
-    /// The state has more than one body with the key.
     Ambiguous,
-    /// The body is not a closed manifold solid.
     NotClosed(Open),
-    /// The feature of the body is not a projected feature.
     Unlinked,
-    /// The request reached the body cap, a work cap, or a decode resource limit.
     Bounded,
-    /// A decode or admission limit refused this body.
     ResourceBounded(cadmpeg_core::decode::ResourceLimit),
 }
 
@@ -143,22 +126,14 @@ impl Built {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Extent {
-    /// Records that the body reaches, the body included.
     records: usize,
-    /// Bytes of the names of the body and its faces.
     name_bytes: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Open {
-    /// A reference names no record of the state, or leads to another body.
     Reference,
-    /// The body is not a solid body with faces.
     Kind,
-    /// An edge with a carrier joins other than two coedges or one
-    /// self-partnered coedge on an edge collapsed to a point. An edge
-    /// collapses to a point when its vertices are the same and its curve is
-    /// null or degenerate.
     Edge,
 }
 
@@ -485,13 +460,6 @@ fn history_body_id(ordinal: usize) -> Result<Identity, CodecError> {
         .map_err(|error| CodecError::malformed(format_args!("{error}")))
 }
 
-/// Whether the body is a solid body with faces whose every carried edge joins
-/// exactly two coedges, or one coedge that is its own radial partner on an
-/// edge collapsed to a point, apart from edges that have no carrier.
-///
-/// An edge collapses to a point when its start and end vertices are the same
-/// and its curve is null or degenerate. A full-circle edge has a circle or
-/// ellipse carrier, so one self-linked coedge on it does not close the body.
 fn closed(
     body: &cadmpeg_ir::topology::Body,
     geometry: &Topology,

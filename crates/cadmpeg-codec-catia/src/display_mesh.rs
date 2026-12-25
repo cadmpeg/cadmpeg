@@ -30,9 +30,7 @@ use crate::visualization_table::{
 };
 
 struct FaceRun {
-    /// Start of the face rows.
     face_start: usize,
-    /// Triangles of each trim packet, in face order.
     packets: Vec<Vec<[u32; 3]>>,
     edges: Vec<EdgeRow>,
     delimiter: bool,
@@ -134,12 +132,6 @@ pub(crate) fn attach(
     unselected
 }
 
-/// Emit each face run whose trim chain a `00 <form> 02 0a` marker declares.
-///
-/// The chain has as many packets as the face run has rows and ends on the
-/// first row. Its coordinate table is the closed table before the marker. A
-/// part that already holds a display tessellation keeps that mesh. `source`
-/// supplied `tables`. Returns whether every table belongs to such a run.
 pub(crate) fn attach_declared(
     tables: &VisualizationTables,
     source: &[u8],
@@ -947,8 +939,6 @@ fn tessellation_from_faces(
             triangles: &face.triangles,
         })
         .collect();
-    // An edge row that touches this piece keeps its interior samples, which
-    // no triangle need use.
     let samples = |handles: &BTreeSet<u32>| {
         let touching = run.edges.iter();
         touching
@@ -1101,8 +1091,6 @@ mod tests {
         ))
     }
 
-    /// The model and report after attaching the display mesh of the stream
-    /// `main`, and whether its tables stay unread.
     fn attached(main: &[u8]) -> (CadIr, DecodeBody, bool) {
         let mut ir = CadIr::empty();
         let mut report = report();

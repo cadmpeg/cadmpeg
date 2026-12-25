@@ -159,8 +159,6 @@ fn rectangular_pattern_states_seed_layout_and_instances() {
     assert_eq!(result.ir().design.scopes.len(), 1);
 }
 
-/// References 20 (the seed), the copies 21 and 22, the repeat 23 of copy 22 and
-/// the stale clone 24, all copies with the copy role.
 fn stale_references() -> Vec<OccurrenceSpec> {
     let mut references = references(&[0.0, 0.04, 0.08, 0.08, 0.04]);
     for spec in references.iter_mut().skip(1) {

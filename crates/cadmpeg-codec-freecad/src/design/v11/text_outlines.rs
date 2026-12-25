@@ -48,10 +48,8 @@ const MAX_TEXT_FACES: usize = 4096;
 // resource-cap: MAX_TEXT_CURVES = 4
 const MAX_TEXT_CURVES: usize = 65_536;
 
-/// How far the parameter range of a whole circle can be from a full turn.
 const ROUND: f64 = 1e-9;
 
-/// Why a text outline is not stated.
 type Reason = &'static str;
 
 #[derive(Debug)]
@@ -62,14 +60,12 @@ pub(super) struct Outline {
     pub(super) status: EvaluationStatus,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) loops: Vec<SketchLoop>,
-    /// One loop region per face, in stored order.
     regions: Vec<PickTarget>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct TextOutlines {
     pub(super) outlines: BTreeMap<FeatureId, Outline>,
-    /// The text whose outline is the whole profile of each feature.
     profiles: BTreeMap<FeatureId, FeatureId>,
 }
 
@@ -86,14 +82,6 @@ impl TextOutlines {
     }
 }
 
-/// Read the outline of each Draft object of `history` that an extrusion or a
-/// revolution takes whole as its profile. An object whose stored faces do not
-/// make such an outline has a loss that names the reason, and keeps its native
-/// kind.
-///
-/// # Errors
-///
-/// A resource refusal, or an identity that is not admitted.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -133,8 +121,6 @@ pub(super) fn read(
         let Some((text, drawn)) = texts.get(object).copied() else {
             continue;
         };
-        // The profile of curves with no face is the result of their object. The
-        // whole of a text in a Body is always read as an outline.
         let in_body = consumer.kind.starts_with("PartDesign::");
         let taken = filled || (in_body && drawn == Drawn::Text);
         if !taken {
@@ -198,12 +184,9 @@ pub(super) fn read(
     Ok(out)
 }
 
-/// What a Draft object draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Drawn {
-    /// A `ShapeString`.
     Text,
-    /// An object of another class, such as a rectangle.
     Curves,
 }
 
@@ -218,8 +201,6 @@ fn unstated(text: &ReadFeature, drawn: Drawn, reason: Reason) -> LossNote {
     ))
 }
 
-/// What the Draft object of `feature` draws in its plane, as its stored Proxy
-/// names it. `None` where it is no such object.
 fn drawn(feature: &ReadFeature, source: &Source<'_>) -> Option<Drawn> {
     if !matches!(
         feature.kind.as_str(),
@@ -235,9 +216,6 @@ fn drawn(feature: &ReadFeature, source: &Source<'_>) -> Option<Drawn> {
     })
 }
 
-/// The one object that an extrusion or a revolution takes whole as its
-/// profile, where no sketch is read from the link, and whether the link has no
-/// typed profile at all.
 fn profile_object<'a>(feature: &ReadFeature, source: &Source<'a>) -> Option<(&'a str, bool)> {
     let carrier = match feature.kind.as_str() {
         "Part::Extrusion" => "Base",
@@ -309,9 +287,7 @@ struct Shape {
 
 struct Ring {
     uses: Vec<Use>,
-    /// Points on the loop.
     corners: Vec<Point2>,
-    /// A box that holds the loop.
     low: Point2,
     high: Point2,
 }
@@ -526,17 +502,12 @@ fn joined(records: &Records<'_>, a: End, b: End) -> bool {
     a.0.distance(b.0.get()) <= records.tolerance([a.1, b.1])
 }
 
-/// A curve of the sketch.
 struct Drawing {
     curve: PlanarCurve,
-    /// Points whose box holds the curve.
     hull: Vec<FinitePoint2>,
-    /// Whether the curve is against the direction of its edge.
     against: bool,
 }
 
-/// The planar curve of `edge` between its vertices `ends`, which are `corners`
-/// in the sketch.
 fn curve(
     records: &Records<'_>,
     edge: &Edge,
@@ -588,7 +559,6 @@ fn curve(
             let radius = circle.radius();
             let x = *circle.frame().reference().as_raw();
             let y = *circle.frame().binormal().as_raw();
-            // The deviation of the far side of the circle from the plane.
             if (x.z.abs() + y.z.abs()) * radius.get() > tolerance {
                 return Err(OUT_OF_PLANE);
             }
@@ -672,7 +642,6 @@ fn is_whole(spline: &NurbsCurve, range: [f64; 2]) -> bool {
             .is_some_and(|knots| knots.iter().all(|knot| *knot == last))
 }
 
-/// `spline` in the sketch, with its poles as the hull.
 fn planar_spline(
     spline: &NurbsCurve,
     flat: impl Fn(FinitePoint3) -> Result<FinitePoint2, Reason>,

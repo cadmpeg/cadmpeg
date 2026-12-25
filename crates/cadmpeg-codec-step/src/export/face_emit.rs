@@ -2160,14 +2160,11 @@ pub(super) fn emit_spindle_surface_with<'a, S: EmitStore<'a>>(
     Some(reference)
 }
 
-/// The record of the stored directrix curve `curve_id`.
 fn emit_directrix<'a, S: EmitStore<'a>>(s: &mut S, curve_id: &str) -> Option<Ref> {
     let curve_id = s.tables().curves.get(curve_id).copied()?.id.as_str();
     emit_curve_with(s, curve_id)
 }
 
-/// `SURFACE_OF_LINEAR_EXTRUSION` of `directrix` along `direction`, whose
-/// magnitude scales the second parameter.
 fn emit_linear_sweep<'a, S: EmitStore<'a>>(
     s: &mut S,
     directrix: Ref,
@@ -2223,7 +2220,6 @@ pub(super) fn emit_procedural_surface_with<'a, S: EmitStore<'a>>(
                 let moved =
                     approximation::linear_sweep_directrix(&s.tables().model_index, source?)?;
                 let stored = s.tables().curves.get(directrix_id).copied()?;
-                // An unmoved directrix keeps the record of the stored curve.
                 if matches!(
                     stored.geometry.solved(),
                     Some(SolvedCurveGeometry::Nurbs(stored)) if *stored == moved

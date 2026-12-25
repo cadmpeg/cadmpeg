@@ -49,13 +49,11 @@ pub(super) const EPS_PERPENDICULAR: f64 = 1.0e-9;
 pub(crate) struct ReadBendWall {
     pub(super) parameters: BTreeMap<NonBlankString, String>,
     pub(super) wall: Result<ReadWall, &'static str>,
-    /// The sketch that shapes the wall.
     contour: Option<Contour>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct Contour {
-    /// The sketch object.
     sketch: String,
     edges: ReadSelection,
 }
@@ -72,7 +70,6 @@ pub(super) struct ReadWall {
     pub(super) relief: Option<ReadRelief>,
     pub(super) k_factor: Option<FiniteReal>,
     pub(super) corner: Option<ReadCorner>,
-    /// The object stores its unfolded shape.
     unfold: bool,
     pub(super) flat: Option<FlatState>,
 }
@@ -452,8 +449,6 @@ pub(super) fn settle(
     super::refold::settle(&stored, &bodies, &entering, sketches, features);
 }
 
-/// The object whose result each member of a Body starts from: the last member
-/// before it that can change the state of the Body.
 fn entering(bodies: &[ReadBody], features: &[ReadFeature]) -> HashMap<FeatureId, String> {
     let by_id = features
         .iter()
@@ -469,7 +464,6 @@ fn entering(bodies: &[ReadBody], features: &[ReadFeature]) -> HashMap<FeatureId,
             let Some(feature) = by_id.get(child) else {
                 continue;
             };
-            // A flat pattern is a result beside the history of its Body.
             if !matches!(
                 feature.operation,
                 ReadOperation::Sketch(_)
@@ -499,7 +493,6 @@ pub(super) struct StoredShapes<'a> {
     vertices: HashMap<&'a str, Vec<Point3>>,
     pub(super) shape_faces: HashMap<&'a str, Vec<&'a str>>,
     records: TopologyRecords<'a>,
-    /// The edges that bound a face.
     pub(super) face_edges: HashMap<&'a str, Vec<&'a str>>,
     pub(super) edge_faces: HashMap<&'a str, Vec<&'a str>>,
 }
@@ -528,9 +521,7 @@ impl PlateEdge {
 }
 
 struct Section {
-    /// The distance from the edge back to the line the bend starts at.
     setback: f64,
-    /// The length of the wall beyond the bend.
     wall: f64,
     corners: [[f64; 2]; 6],
 }
@@ -740,7 +731,6 @@ impl<'a> StoredShapes<'a> {
         curve.geometry.solved()?.flattened()
     }
 
-    /// The parameters of the curve at the start and the end of edge `id`.
     pub(super) fn range(&self, id: &str) -> Option<[f64; 2]> {
         Some(self.records.edges(id)?.param_range()?.get())
     }

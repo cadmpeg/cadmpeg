@@ -57,8 +57,6 @@ fn is_unread<O: MemberOrder>(selection: &Selection<O>) -> bool {
     matches!(selection.picks, Picks::Unread)
 }
 
-/// The curve pitch helix of the record `Coil`, whose lane holds the control
-/// stream that `fit` fits.
 fn fitted_coil(
     keywords: &[u8],
     fit: crate::resolved_features::helix::Fit,
@@ -449,8 +447,6 @@ fn surface_cut_uses_the_target_and_tool_in_stored_order() {
     }
 }
 
-/// A sweep of a generated circle joins the bodies before it. Where its lanes
-/// state no merge, the join is an assumption that the loss names.
 #[test]
 fn a_sweep_of_a_generated_circle_joins_the_bodies_before_it() {
     let ir = part_with_history(
@@ -556,7 +552,6 @@ fn combine_body_paths_keep_their_producers_and_local_identifiers() {
     }
 }
 
-/// A dimension whose text is an expression holds what its place says.
 #[test]
 fn an_expression_is_the_size_that_its_dimension_names() {
     let text = "&quot;D1@Other&quot; / 4";
@@ -893,9 +888,6 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
     }
 }
 
-/// The loft `Loft1` of a part whose sketch `Sketch1` and extrusion `Boss`
-/// precede it, with the operands that `stored` gives from the records of
-/// the sketch and the extrusion.
 fn loft_of(
     stored: impl FnOnce(&str, &str) -> LoftOperands,
     check: impl FnOnce(
@@ -997,8 +989,6 @@ fn a_loft_of_three_sections_states_their_assumed_order() {
     );
 }
 
-/// The stored record of a failing second section, from the record of the
-/// extrusion, and the reason the loss states.
 type FailedSection = fn(&str) -> (Result<String, String>, String);
 
 #[test]

@@ -193,17 +193,13 @@ pub(super) struct Holdings {
 }
 
 struct Output {
-    /// The records each record named that the output left out.
     needs: BTreeMap<String, BTreeSet<String>>,
-    /// The records the output holds in a partial form.
     partial: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy)]
 enum Unheld {
-    /// The output left the record out.
     Dropped,
-    /// The output holds the record in a partial form.
     Partial,
 }
 
@@ -354,11 +350,8 @@ fn identities(ir: &CadIr) -> BTreeSet<&str> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reach {
-    /// The output whose definitions a stated owner names.
     Held,
-    /// The output of another definition.
     Other,
-    /// No definition owns the record.
     Unowned,
 }
 

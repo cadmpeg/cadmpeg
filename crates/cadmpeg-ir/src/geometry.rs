@@ -202,16 +202,10 @@ pub enum SolvedSurfaceGeometry {
 }
 
 impl SolvedSurfaceGeometry {
-    /// Whether this is geometry, or the link to a native record that holds it.
-    /// A placed carrier states what its basis states.
     pub(crate) fn is_stated(&self) -> bool {
         !matches!(self.unplaced(), Self::Unknown { record: None })
     }
 
-    /// Placements enclosing the leaf of this carrier's inline basis chain.
-    ///
-    /// [`PlacedSurface`] stores its own depth, so this reads one field and
-    /// building a chain costs one addition per placement.
     #[must_use]
     pub(crate) const fn nesting_depth(&self) -> usize {
         match self {
@@ -500,8 +494,6 @@ pub enum SolvedCurveGeometry {
 }
 
 impl SolvedCurveGeometry {
-    /// Whether this is geometry, or the link to a native record that holds it.
-    /// A placed carrier states what its basis states.
     pub(crate) fn is_stated(&self) -> bool {
         let mut geometry = self;
         while let Self::Transformed(placed) = geometry {
@@ -510,10 +502,6 @@ impl SolvedCurveGeometry {
         !matches!(geometry, Self::Unknown { record: None })
     }
 
-    /// Placements enclosing the leaf of this carrier's inline basis chain.
-    ///
-    /// [`PlacedCurve`] stores its own depth, so this reads one field and
-    /// building a chain costs one addition per placement.
     #[must_use]
     pub(crate) const fn nesting_depth(&self) -> usize {
         match self {
@@ -860,7 +848,6 @@ impl CurveGeometry {
         }
     }
 
-    /// The solved cache, unless it links to a native record that is not read.
     pub(crate) fn read_cache(&self) -> Option<&SolvedCurveGeometry> {
         self.solved_cache()
             .filter(|cache| !matches!(cache, SolvedCurveGeometry::Unknown { .. }))

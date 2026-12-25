@@ -175,7 +175,6 @@ fn moved_vertex_supersedes_inherited_line_endpoint_parameter() {
     });
 }
 
-/// The one loss is for a line endpoint off its carrier, and ends with `ending`.
 #[track_caller]
 fn assert_off_carrier(losses: &[cadmpeg_ir::report::loss::LossNote], ending: &str) {
     let [loss] = losses else {

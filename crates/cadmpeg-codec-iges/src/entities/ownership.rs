@@ -64,16 +64,12 @@ pub(crate) fn mark_supports(
     }
 }
 
-/// The space that the target of a geometry pointer lies in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SupportSpace {
     Model,
-    /// The (u, v) space of a surface, where no distance is a length.
     Parameter,
 }
 
-/// Read only entity-defined geometry pointer slots, including a readable prefix
-/// of a failed construction. Groups and presentation do not establish ownership.
 fn visit_support_fields(
     owner: &DirectoryEntry,
     record: &ParameterRecord,
@@ -167,7 +163,6 @@ fn visit_variable_items(
     }
 }
 
-/// The parameter curves that Types 141, 142, and 508 name.
 pub(super) fn boundary_pcurve_sequences(
     directory: &[DirectoryEntry],
     records: &BTreeMap<u32, &ParameterRecord>,
@@ -186,9 +181,7 @@ pub(super) fn boundary_pcurve_sequences(
     pcurves
 }
 
-/// What the owners of circle and ellipse arcs state about the arc ends.
 pub(super) struct ArcOwners {
-    /// Curves in the (u, v) space of a surface.
     parametric: BTreeSet<u32>,
     /// Curves whose two ends their owner states as two places: a constituent
     /// of a Type 102 curve that has others, a model curve of a Type 141
@@ -236,18 +229,12 @@ impl ArcOwners {
         }
     }
 
-    /// Whether the arc at `sequence` is one complete turn when its ends are
-    /// closer than the Global minimum resolution. That resolution is a length,
-    /// so it joins no ends in parameter space. An arc under half a turn in a
-    /// chain of curves joins the two places that its neighbours reach.
     pub(super) fn closes(&self, sequence: u32, sweep: f64) -> bool {
         !self.parametric.contains(&sequence)
             && (sweep >= std::f64::consts::PI || !self.chained.contains(&sequence))
     }
 }
 
-/// The model-space curves that `owner` names, each with its Parameter index.
-/// The surfaces, points, and connect points that it names are left out.
 fn model_curves(
     owner: &DirectoryEntry,
     record: &ParameterRecord,

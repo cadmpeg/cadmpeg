@@ -14,7 +14,6 @@ fn interval(
     profile_interval(&profile_objects(histories, lane), feature)
 }
 
-/// Two features that one object name states both hold its bytes.
 #[test]
 fn features_at_one_offset_hold_one_object() {
     let mut history = native_history();

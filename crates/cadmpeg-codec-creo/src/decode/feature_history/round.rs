@@ -56,9 +56,7 @@ fn parallel_gap(
 
 struct SupportPair {
     planes: [PlaneEquation; 2],
-    /// Unit normal of the first plane.
     normal: [f64; 3],
-    /// Half of the gap between the planes.
     radius: f64,
 }
 
@@ -659,11 +657,9 @@ fn supports_round_cap(cap_normal: [f64; 3], support: PlaneEquation) -> bool {
 
 struct RoundSupportPlanes {
     caps: [PlaneEquation; 2],
-    /// Unit normal of the first cap.
     axis: [f64; 3],
     cap_gap: f64,
     supports: Vec<PlaneEquation>,
-    /// Every support face has a plane in `supports`.
     complete: bool,
 }
 

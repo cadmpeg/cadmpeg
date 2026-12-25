@@ -129,7 +129,6 @@ type IdentityIndex<'a> = FlatStrMap<'a, usize>;
 
 struct IdentityUniverse<'ir> {
     shards: Vec<BorrowedIdentityIndex<'ir, IdentityOwner>>,
-    /// Whether every model entity and native record has its own identity.
     distinct: bool,
 }
 

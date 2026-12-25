@@ -156,17 +156,13 @@ struct Resolver<'a> {
     shapes: FastMap<&'a str, &'a PropertyRecord>,
     unique: FastMap<(&'a str, &'a str), Option<&'a PropertyRecord>>,
     occurrences: FastMap<(&'a str, &'a str, usize), Option<&'a str>>,
-    /// Whether the second object is a dependency of the first and comes
-    /// before it.
     precedes: &'a dyn Fn(&str, &str) -> bool,
     faces: FastMap<&'a str, &'a FaceId>,
     edges: FastMap<&'a str, &'a EdgeId>,
-    /// The bodies of an object's shape, where each is in the current model.
     outputs: &'a dyn Fn(&str) -> Option<Vec<BodyId>>,
 }
 
 impl<'a> Resolver<'a> {
-    /// Resolves one selection, where it names current entities.
     fn resolve(&self, selection: Resolvable<'_>) {
         match selection {
             Resolvable::Faces(read) => {
@@ -235,8 +231,6 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    /// The shape and the index of each sub-element that selection property
-    /// `property` names.
     fn subelements(
         &self,
         property: &str,
@@ -270,8 +264,6 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    /// The shape and the index of each edge a Part treatment numbers on the
-    /// object its `Base` links.
     fn numbered_subelements(
         &self,
         base: &str,
@@ -306,9 +298,6 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    /// Whether the first face of each edge of `edges` goes along the edge
-    /// against the edge's own direction. The shape can be an intermediate one:
-    /// the result names no entity of it.
     fn against(&self, edges: &ReadEdges, uses: &EdgeUses<'_>) -> Option<Vec<bool>> {
         let ReadEdges::Named { base, numbers, .. } = edges else {
             return None;
@@ -566,8 +555,6 @@ impl<'a, F: FnMut(&'a Picked)> Visit<'a> for NamedPicks<F> {
 
 struct EnteringPicks<'p, 'a> {
     picks: &'p StatePickContext<'a>,
-    /// The feature whose stored state enters the one that holds the
-    /// selections.
     entering: Option<&'p FeatureId>,
 }
 

@@ -25,11 +25,8 @@ use crate::topology::{LoopBoundary, ShellMember};
 use crate::validate::design::records::{DesignRecords, MemberKey};
 
 pub(super) enum Agreement<'a> {
-    /// No target, or a target that names no context definition.
     None,
-    /// Every target names this definition.
     One(&'a str),
-    /// Every target names a definition, and they are not the same one.
     Several,
 }
 
@@ -328,8 +325,6 @@ impl<'a> Context<'a> {
         }
     }
 
-    /// Every use names one definition. A use with no body, or two definitions,
-    /// is no context: the specification requires each of them.
     fn agreed(
         &self,
         ids: &[&'a str],

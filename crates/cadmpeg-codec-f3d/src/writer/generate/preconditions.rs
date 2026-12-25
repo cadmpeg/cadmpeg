@@ -502,8 +502,6 @@ pub(super) fn unwritable_link_records(target: &CadIr, native: &F3dNative) -> Opt
     )
 }
 
-/// The persistent links and tags that the generic-tag attributes of the
-/// written entities cannot hold.
 fn unwritable_persistent_links(target: &CadIr, native: &F3dNative) -> Option<Unwritable> {
     let mut unresolved = BTreeSet::new();
     let mut unnumbered = BTreeSet::new();
@@ -533,9 +531,6 @@ fn unwritable_persistent_links(target: &CadIr, native: &F3dNative) -> Option<Unw
     })
 }
 
-/// The body visibilities that name the body or the Design entity of an
-/// earlier kept visibility. The Design stream holds one visibility for each
-/// body and one body for each Design entity.
 pub(super) fn shared_body_visibilities(native: &F3dNative) -> Option<Unwritable> {
     let mut bodies = HashSet::new();
     let mut entities = HashSet::new();

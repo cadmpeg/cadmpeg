@@ -16,10 +16,7 @@ pub(super) struct LeftOut<'parts, 'stream> {
     parts: &'parts mut PendingParts,
     stream: &'stream PartStream,
     ids: BTreeMap<(NodeKind, u32), Identity>,
-    /// The record that each dropped record needs.
     needs: BTreeMap<Identity, Identity>,
-    /// The scope and kind texts that name a given-up FACE, LOOP, or EDGE by
-    /// its document id, without a part.
     named: NamedRecords,
 }
 
@@ -108,9 +105,6 @@ impl<'parts, 'stream> LeftOut<'parts, 'stream> {
         self.ids.insert((kind, xmt), record);
     }
 
-    /// Names `record`, which projection states partial because it loses the
-    /// left-out record `key`, among the records that the charge of `key`
-    /// marks.
     pub(super) fn mark(&mut self, key: (NodeKind, u32), record: impl Into<Identity>) {
         let Some(mut root) = self.ids.get(&key).cloned() else {
             return;

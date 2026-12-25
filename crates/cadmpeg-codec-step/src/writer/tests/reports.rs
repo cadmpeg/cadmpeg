@@ -1236,7 +1236,6 @@ fn a_reversed_torus_parameter_frame_is_reported_as_normalized() {
     }));
 }
 
-/// A similarity transform, which the writer carries as a `SURFACE_REPLICA`.
 fn replica_transform() -> Transform {
     Transform::affine([
         [0.0, -2.0, 0.0, 10.0],

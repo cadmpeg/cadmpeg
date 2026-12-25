@@ -1336,7 +1336,6 @@ fn radius_binding_contradicts(
     let Some(dimensions) = definition.dimensions.as_ref() else {
         return false;
     };
-    // A radial dimension stores the radius, also for the diameter type.
     let radius_of = |ordinal: u32| {
         let dimension = dimensions.rows.get(usize::try_from(ordinal).ok()?)?;
         matches!(dimension.dimension_type, 1..=5)

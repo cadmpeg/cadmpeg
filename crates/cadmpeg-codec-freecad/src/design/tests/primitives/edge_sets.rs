@@ -7,7 +7,6 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::FcstdCodec;
 
-/// The `Edges` payload of `core_operations.FCStd` with `rows`.
 fn fillet_edges(rows: &[(i32, f64, f64)]) -> Vec<u8> {
     let mut bytes = u32::try_from(rows.len()).unwrap().to_le_bytes().to_vec();
     for (index, first, second) in rows {

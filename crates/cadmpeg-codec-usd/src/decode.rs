@@ -13,7 +13,6 @@ use cadmpeg_ir::SourceFidelity;
 
 use crate::loss::UsdLossCode;
 
-/// Source attribute holding the metres per scene unit.
 const ATTRIBUTE_METERS_PER_UNIT: &str = "meters_per_unit";
 const ATTRIBUTE_DEFAULT_PRIM: &str = "default_prim";
 

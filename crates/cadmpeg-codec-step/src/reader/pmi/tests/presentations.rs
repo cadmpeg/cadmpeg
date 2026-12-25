@@ -300,8 +300,6 @@ fn a_mapped_text_is_placed_by_its_target() {
     );
 }
 
-/// Two texts of one map have the target of the map in common and not their
-/// places.
 #[test]
 fn mapped_texts_at_different_places_state_no_placement() {
     let mapped = |second: &str| {

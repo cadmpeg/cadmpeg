@@ -51,7 +51,6 @@ pub(in crate::design_v11) fn settle(
         }
         let own = after.get(&feature.id);
         let earlier = features[..index].iter().rev().find(|earlier| {
-            // A curve holds no body, so a state is not stored after each.
             let curve = matches!(earlier.definition.operation, FeatureOperation::Curve(_));
             !earlier.is_stateless() && (!curve || after.contains_key(&earlier.id))
         });

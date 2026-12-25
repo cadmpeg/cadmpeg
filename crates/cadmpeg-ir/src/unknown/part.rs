@@ -259,11 +259,7 @@ fn charge(cause: Cause, head: &str, named: Identity, tail: Tail) -> LossNote {
 /// wire form leaves them out: its text states them.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GiveUpIds {
-    /// A give-up's loss: the given-up record or stub, and the lists the
-    /// text names after its head.
     Charge { named: Identity, tail: Tail },
-    /// A `record.dropped-with` note: `record` is dropped only because it
-    /// needs `needs`.
     Needs { record: Identity, needs: Identity },
 }
 
@@ -624,8 +620,6 @@ impl<'a> Part<'a> {
     }
 }
 
-/// The address a part's stub id is minted from: its kind, stream, and
-/// offset, each length-prefixed.
 fn part_address(kind: &str, stream: Option<&StreamName>, offset: u64) -> Vec<u8> {
     let stream = stream.map_or("", StreamName::as_str);
     let mut address = Vec::new();
@@ -637,9 +631,6 @@ fn part_address(kind: &str, stream: Option<&StreamName>, offset: u64) -> Vec<u8>
     address
 }
 
-/// The address the stub id of a record given up after the decode is minted
-/// from: its kind and its path in the document, each length-prefixed, after
-/// a tag no length of a part's kind takes.
 fn record_address(kind: &str, path: &str) -> Vec<u8> {
     let mut address = (u64::MAX - 1).to_be_bytes().to_vec();
     for field in [kind.as_bytes(), path.as_bytes()] {
@@ -668,7 +659,6 @@ pub struct GivenUpPart {
     stub: NativeUnknownRecord,
     retained: RetainedSourceRecord,
     loss: LossNote,
-    /// The loss message before the records the give-up drops.
     head: String,
     tail: Option<Tail>,
 }
@@ -677,7 +667,6 @@ pub struct GivenUpPart {
 pub(crate) struct Tail {
     dropped: Vec<String>,
     marked: Option<Vec<String>>,
-    /// The outcome of each stored state that the release changed.
     stated: Vec<String>,
     lost: Vec<String>,
 }
@@ -716,27 +705,10 @@ fn join_sorted(ids: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
 }
 
 impl GivenUpPart {
-    /// The stub id of a record the decode wrapper gives up after the decode,
-    /// minted from codec, the record's kind, and its path in the document,
-    /// which stand for the part's kind, stream, and offset.
-    ///
-    /// # Errors
-    ///
-    /// [`CodecError::Malformed`] when the codec name cannot open an id.
     pub(crate) fn record_id(codec: &str, kind: &str, path: &str) -> Result<UnknownId, CodecError> {
         part_id(codec, &record_address(kind, path))
     }
 
-    /// A record the decode wrapper gives up after the decode, as a part: its
-    /// kind is the record's, its stream is the record's path in the
-    /// document, its bytes are the record's canonical JSON `text`, kept
-    /// `untyped` with `classes`, and `loss` names it. It sits in no record,
-    /// so its stub links to the document.
-    ///
-    /// # Errors
-    ///
-    /// [`CodecError::Malformed`] when `path` is empty or the codec name
-    /// cannot open an id.
     pub(crate) fn of_record(
         codec: &'static str,
         kind: &'static str,
@@ -1182,7 +1154,6 @@ struct Admitted {
     codec: CodecId,
     links: Vec<Identity>,
     retained: RetainedSourceRecord,
-    /// The places of its losses among those of the call.
     losses: Vec<usize>,
 }
 

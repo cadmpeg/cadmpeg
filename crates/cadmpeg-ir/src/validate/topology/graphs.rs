@@ -1162,11 +1162,6 @@ pub(in crate::validate) fn check_shell_connectivity(
     }
 }
 
-/// Every edge that a face of a `Solid` body uses is used at least twice by
-/// the faces of that body, unless the edge has no curve or a degenerate one
-/// (Warning; part 10, Topology and model records). A body that holds a
-/// partial face or a marked region or shell, or is marked itself, is not
-/// read.
 pub(in crate::validate) fn check_solid_edge_uses(
     index: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
@@ -1343,8 +1338,6 @@ pub(in crate::validate) fn check_loopless_faces(
     }
 }
 
-/// A partial face and a marked region, shell, or body are reported at
-/// Warning (part 10, Topology and model records).
 pub(in crate::validate) fn check_partial_topology(ir: &CadIr, findings: &mut Vec<Finding>) {
     let geometry = &ir.geometry;
     let partial = geometry

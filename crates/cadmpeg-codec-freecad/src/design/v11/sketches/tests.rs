@@ -32,10 +32,6 @@ use crate::FcstdCodec;
 
 mod operand_shapes;
 
-/// A Body whose sketch lies on the Body's XY plane, offset by 1 mm along X
-/// and flipped. Line 1 runs from (0, 0) to (10, 0), line 2 is a
-/// construction line from (10, 0) to (10, 5), and circle 3 has its center
-/// at (5, 5).
 const BODY_SKETCH: &str = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4">
  <Object type="PartDesign::Body" name="Body" id="1"/>
@@ -348,7 +344,6 @@ fn a_cadir_write_carries_every_sketch_record() {
     );
 }
 
-/// The plane of the sketch read from `object`.
 fn placement<'a>(ir: &'a CadIr, object: &str) -> &'a Construction<kinds::Frame> {
     let id = format!("fcstd:design:sketch#{object}");
     let sketch = ir
@@ -1121,8 +1116,6 @@ fn an_external_geometry_is_a_projection_of_its_linked_subelement() {
     );
 }
 
-/// An external geometry of each source kind keeps its link, and a flag that
-/// no field states stays in the source settings.
 #[test]
 fn external_geometry_keeps_its_source_and_its_unread_flags() {
     let external = |sub: &str, flags: u32| {
@@ -1187,8 +1180,6 @@ fn external_geometry_keeps_its_source_and_its_unread_flags() {
     }
 }
 
-/// Whether decoding `document` charges `code` with a message that holds
-/// `subject`.
 fn charges(document: &str, code: crate::loss::FreecadLossCode, subject: &str) -> bool {
     let decoded = FcstdCodec
         .decode(
@@ -1365,8 +1356,6 @@ fn a_perpendicularity_at_two_ends_states_the_curves_and_the_shared_point() {
     }
 }
 
-/// The stored geometry of each bounded conic is that of
-/// `corpus/freecad_fcstd/fixtures/sketch_conics.FCStd`.
 #[test]
 fn a_constraint_names_the_ends_and_the_center_of_each_conic() {
     const EPS_POINT: f64 = 1.0e-9;
@@ -1777,8 +1766,6 @@ fn a_distance_of_a_point_and_a_line_is_aligned() {
     assert_eq!(*relations(&ir)[7], aligned);
 }
 
-/// `BODY_SKETCH` with an ellipse, its major axis, and the constraint
-/// `constraint`.
 fn ellipse_sketch(constraint: &str) -> String {
     BODY_SKETCH
         .replace(r#"<GeometryList count="3">"#, r#"<GeometryList count="5">"#)

@@ -40,8 +40,6 @@ pub(crate) struct E5Topology {
     /// Only edges reachable from a resolved face's loops are retained.
     pub(super) edges: BTreeMap<u32, E5Edge>,
     pub(super) pcurves: BTreeMap<u32, E5Pcurve>,
-    /// Class-`0x0e` parameter-bound records reached from the result body,
-    /// keyed by `record_id`.
     pub(super) bounds: BTreeMap<u32, E5Bounds>,
     /// Class-`0xc0`, `0xbf`, and `0xc1` curve-support records reached from the
     /// result body, keyed by `record_id`.
@@ -231,7 +229,6 @@ pub(super) struct E5BoundEntry {
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families::e5) struct E5PcurveJetSite {
     pub(super) knot: FiniteReal,
-    /// Multiplicity of this distinct knot.
     multiplicity: u32,
     pub(super) point: [FiniteReal; 2],
     /// `(u, v)` first derivative.
@@ -278,13 +275,9 @@ pub(super) enum E5Pcurve {
     /// `origin_u, origin_v, dir_u, dir_v, param_lo, param_hi`. The 64-byte
     /// remainder inserts a sentinel after the origin and appends a unit scale.
     Line {
-        /// `record_id` of the owning surface carrier.
         surface: u32,
-        /// `(u, v)` origin of the line in surface parameter space.
         origin: [FiniteReal; 2],
-        /// `(u, v)` direction of the line in surface parameter space.
         direction: [FiniteReal; 2],
-        /// `[param_lo, param_hi]` domain along `direction` from `origin`.
         range: [FiniteReal; 2],
     },
     /// Class `0x97`: `<surface_ref>, center_u, center_v, radius, param_lo,
@@ -292,17 +285,10 @@ pub(super) enum E5Pcurve {
     /// remainder stores two tail scalars. The 56-byte remainder stores one
     /// unit scale in their place.
     Circle {
-        /// `record_id` of the owning surface carrier.
         surface: u32,
-        /// `(u, v)` center of the circle, local to the knot spans `arcs`.
-        /// [`E5Graph::resolve`] states it in surface parameter space.
         center: [FiniteReal; 2],
-        /// One-based knot spans of the surface that hold the center, one per
-        /// chart axis. A surface without knots has one span.
         arcs: [u32; 2],
-        /// Circle radius in surface parameter units.
         radius: PositiveReal,
-        /// `[param_lo, param_hi]` angular domain.
         range: [FiniteReal; 2],
         /// Trailing scalars after the parameter range. The 64-byte remainder
         /// stores two independent values. The 56-byte remainder stores one
@@ -313,56 +299,35 @@ pub(super) enum E5Pcurve {
     /// fields, the two radii, the axis rotation, the parameter range, and one
     /// unit scale. The 80-byte remainder appends one scalar.
     Ellipse {
-        /// `record_id` of the owning surface carrier.
         surface: u32,
-        /// Center, stated as the center of a circle.
         center: [FiniteReal; 2],
-        /// One-based knot spans that hold the center, as for a circle.
         arcs: [u32; 2],
-        /// Radii along the rotated U and V axes.
         radii: [PositiveReal; 2],
-        /// Angle from the U axis to the axis of the first radius.
         rotation: FiniteReal,
-        /// Parameter range. One radian is the hypotenuse of the radii.
         range: [FiniteReal; 2],
     },
     /// Class `0x9b`: one chart function per axis over one parameter.
     Functions {
-        /// `record_id` of the owning surface carrier.
         surface: u32,
-        /// The U and the V coordinate.
         chart: [ChartFunction; 2],
-        /// Parameter range of the stored facet.
         range: [FiniteReal; 2],
     },
     /// Class `0xa0`: a nonperiodic degree-5 C2 B-spline p-curve encoded as a
     /// per-knot position/first-derivative/second-derivative jet ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#9-e5-0d-03-stream-variant)).
     Jet {
-        /// `record_id` of the owning surface carrier.
         surface: u32,
-        /// Index of the knot where arc one of the parameter bounds starts.
         first_arc: i32,
-        /// Knot-aligned UV jet samples.
         sites: Vec<E5PcurveJetSite>,
-        /// Stored native parameter range. The interval is increasing and
-        /// lies inside the knot domain.
         range: [FiniteReal; 2],
     },
     /// Class `0xaa`: a tensor-product-free NURBS p-curve with one surface
     /// reference, distinct knots and multiplicities, and 2D control points.
     Nurbs {
-        /// `record_id` of the owning surface carrier.
         surface: u32,
-        /// B-spline degree.
         degree: u32,
-        /// The full knot vector: each stored distinct knot, in strictly
-        /// increasing order, repeated by its stored multiplicity.
         knots: Vec<FiniteReal>,
-        /// `(u, v)` control points in parameter order.
         control_points: Vec<[FiniteReal; 2]>,
-        /// One weight per control point of a rational p-curve.
         weights: Option<Vec<FiniteReal>>,
-        /// Current parameter interval from the arc-local limit program.
         range: [FiniteReal; 2],
     },
 }
@@ -442,9 +407,7 @@ pub(super) struct E5BodyFace {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::families) enum Sign {
-    /// Positive orientation.
     Positive,
-    /// Negative orientation.
     Negative,
 }
 
@@ -558,21 +521,16 @@ struct RawFace {
     surface: u32,
     loops: Vec<u32>,
     trailer_sign: Sign,
-    /// Whether the byte after the sign is `01`, which marks the face of a datum
-    /// plane when no body names the face.
     datum: bool,
 }
 
 #[derive(Debug)]
 struct RawLoop<'a> {
     id: u32,
-    /// `None` when the loop record omits the surface reference. The face
-    /// reference supplies it.
     surface: Option<u32>,
     pcurves: Vec<u32>,
     edges: Vec<u32>,
     outer: bool,
-    /// Sign words after the repeated edge count.
     signs: &'a [u8],
 }
 
@@ -1227,7 +1185,6 @@ fn carrier_of(
     aliases.get(&id).copied()
 }
 
-/// The direct carrier at the end of the references from `id`.
 fn resolves_to_carrier(
     by_id: &HashMap<u32, Record<'_>>,
     resolved: &mut HashMap<u32, Option<u32>>,
@@ -1683,7 +1640,6 @@ fn parse_nurbs_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E
     let locals = program.locals();
     let range = super::parameters::current_limits(arcs, 0, locals, |arc| {
         let next = knots.get(arc.checked_add(1)?)?;
-        // A rational p-curve can state both limits from the start of arc one.
         let end = if rational { knots.last()? } else { next };
         Some([knots.get(arc)?.get(), end.get()])
     })?;

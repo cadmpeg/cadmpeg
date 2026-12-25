@@ -41,8 +41,6 @@ use super::{
     RECORD_MARKER, STREAM_HEADER_LEN,
 };
 
-/// `InstanceProperties.bin` with three appearance records: two of `KnownSchema`
-/// and, between them, one of a schema the archive does not define.
 fn three_record_instance() -> Vec<u8> {
     let mut instance = Vec::new();
     for (schema, guid) in [
@@ -794,8 +792,6 @@ fn invalid_instance_property_page_framing_gives_up_the_protein_entry() {
     crate::test_support::assert_pinned_refusal(f3d, PROTEIN_ENTRY_HEAD);
 }
 
-/// A damaged definition catalog or schema member costs what it states: the
-/// instance records of the same library still decode.
 #[test]
 fn a_damaged_catalog_or_schema_member_keeps_the_instance_records() {
     let instance = generated_instance_properties_for("11111111-2222-3333-4444-555555555555");
@@ -1028,7 +1024,6 @@ fn generated_f3d_rewrites_creation_timestamp() {
     );
 }
 
-/// The one sketch-curve link a synthetic archive carries under `form`.
 fn decoded_sketch_link(
     form: SketchLinkForm<'_>,
 ) -> Option<crate::records::sketch_links::SketchCurveLink> {
@@ -1063,8 +1058,6 @@ fn a_sketch_link_decodes_in_every_payload_form() {
             (Some(1), 2, 3)
         );
     }
-    // An integer form spells the unconstrained sense as the signed `-1` of the
-    // same 32-bit pattern the tagged field spells as `4294967295`.
     assert_eq!(
         decoded_sketch_link(SketchLinkForm::Integers(2, &[113, 0, -1, 2, 3, 0]))
             .expect("integer-form sketch link")
@@ -1318,8 +1311,6 @@ mod body_override_binding;
 
 mod appearance_assignments;
 
-/// A generic appearance whose diffuse color is opaque and whose transparency
-/// is `transparency`.
 fn transparent_generic_record(transparency: f64) -> cadmpeg_protein::DecodedRecord {
     use cadmpeg_protein::property::{DecodedProperty, PropertyContent, PropertyValue};
     appearance_record(

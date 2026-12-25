@@ -91,8 +91,6 @@ fn a_revolve_keeps_the_axis_of_another_sketch() {
     assert_eq!(picks(&shaft["profile"]), input(&["native"]));
 }
 
-/// The limit of a pad that selects the sketch, or its plane, is native. It
-/// names the sketch as its owner where the profile does not withhold it.
 #[test]
 fn a_limit_names_no_sketch_that_the_profile_withholds() {
     for selected in [SKETCH, 41] {

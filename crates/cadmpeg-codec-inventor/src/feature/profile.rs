@@ -394,14 +394,11 @@ struct LoopRegion {
 pub(super) struct ProfileIndex<'a> {
     bodies: HashMap<(&'a str, u32), Option<&'a ProfileBody>>,
     kernel_links: HashMap<(&'a str, u32), &'a PmDcKernelEntityLink>,
-    /// Neutral curve entity id by segment, sketch ordinal, and associative
-    /// id; `None` when the id names more than one curve.
     curves: HashMap<(&'a str, u32, i64), Option<String>>,
     selected_curves: HashMap<(&'a str, u32), Option<(u32, String)>>,
     by_id: HashMap<&'a str, &'a ReadEntity>,
     incomplete_sketches: HashMap<(&'a str, u32), Vec<Option<LoopCurve>>>,
     non_curves: std::collections::HashSet<String>,
-    /// Loops that resolved selections append to sketch profile tables.
     added: RefCell<HashMap<String, Vec<Vec<CurveUse>>>>,
 }
 
@@ -1130,16 +1127,10 @@ fn ring_nesting(rings: &[Vec<LoopCurve>]) -> Option<Nesting> {
 #[derive(Clone, Copy)]
 struct Piece<'a> {
     entity: &'a ReadEntity,
-    /// The whole curve in its stored direction.
     curve: LoopCurve,
-    /// Ascending parameters of the piece on the curve: a normalized line
-    /// parameter or an angle.
     range: [f64; 2],
-    /// Whether the piece is the whole curve.
     whole: bool,
-    /// The piece ends in traversal order.
     ends: [Point2; 2],
-    /// Whether traversal runs from the upper parameter to the lower one.
     reversed: bool,
 }
 
@@ -1297,9 +1288,6 @@ fn orient(pieces: &mut [Piece<'_>]) -> Option<()> {
     }
     for piece in pieces.iter_mut() {
         let [low, high] = piece.range;
-        // A traversal start at the upper end runs the piece backwards. The
-        // ends are compared as points: an angle a hair below the lower end
-        // would read as nearly a full turn above it.
         let start = piece.ends[0];
         piece.reversed =
             distance(start, piece.point_at(high)) < distance(start, piece.point_at(low));
@@ -1454,8 +1442,6 @@ enum LoopCurve {
         start: Point2,
         end: Point2,
     },
-    /// Counterclockwise from `start_angle` through `sweep`, negated when the
-    /// loop runs the arc backwards.
     Arc {
         center: Point2,
         radius: PositiveLength,
@@ -1517,7 +1503,6 @@ impl LoopCurve {
         })
     }
 
-    /// The curve as a bounded segment; a circle runs one turn from angle zero.
     fn segment(self) -> PlanarSegment {
         match self {
             Self::Line { start, end } => PlanarSegment::Line { start, end },
@@ -1545,7 +1530,6 @@ impl LoopCurve {
         self.segment().ends().into()
     }
 
-    /// The point halfway along the curve.
     fn middle(self) -> Point2 {
         match self {
             Self::Line { start, end } => {
@@ -1577,7 +1561,6 @@ fn distance(left: Point2, right: Point2) -> f64 {
     (left.u - right.u).hypot(left.v - right.v)
 }
 
-/// Whether a closed loop winds around a point off the loop.
 fn encloses(curves: &[LoopCurve], point: Point2) -> bool {
     loop_winding(point, curves.iter().map(|curve| curve.segment())) != 0
 }

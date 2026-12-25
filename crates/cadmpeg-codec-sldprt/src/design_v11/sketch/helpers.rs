@@ -1035,8 +1035,6 @@ mod tests {
         assert!(repeats(&entities, &outside, |_| false, &mut Vec::new()).is_empty());
     }
 
-    /// A helper point record that lies where a point of the sketch stays
-    /// leaves, and that point states its place: no curve names the record.
     #[test]
     fn a_helper_point_at_the_place_a_point_states_is_restated() {
         let mut design = Design {
@@ -1058,10 +1056,6 @@ mod tests {
         assert_eq!(kept, [entity_id("stays")]);
     }
 
-    /// A point record of selector 0 and point type 0 and a stated helper
-    /// point record leave where a curve that stays ends on them. Each leaves
-    /// as its own role, which names the curve, so the curve that stays holds
-    /// no role of a record that left.
     #[test]
     fn a_helper_point_leaves_where_a_curve_ends_on_it() {
         let mut design = Design::default();
@@ -1100,8 +1094,6 @@ mod tests {
             .all(|role| !left.records.contains(&role.of))));
     }
 
-    /// A hole that picks `sketch` as a whole, with the center source that a
-    /// planar position sketch states.
     fn whole_sketch_hole(sketch: SketchId) -> FeatureOperation {
         FeatureOperation::Hole(Box::new(Hole {
             positions: HolePositions::Points {
@@ -1375,9 +1367,6 @@ mod tests {
         );
     }
 
-    /// A helper curve that a closed profile loop uses or that a relation
-    /// with a value names is no helper the design can leave out; a free one
-    /// is, and it is a helper curve.
     #[test]
     fn a_helper_curve_leaves_only_where_no_loop_or_valued_relation_names_it() {
         let mut looped = line("looped", [0.0, 0.0], [10.0, 0.0]);

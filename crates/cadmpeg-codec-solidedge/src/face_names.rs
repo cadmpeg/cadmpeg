@@ -449,11 +449,9 @@ fn format_monikers(monikers: &BTreeSet<MonikerPair>) -> Option<NativeName> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProducerLink {
-    /// A carrier or unresolved-group copy whose faces belong to the emitted
-    /// group feature without a proven copy coordinate or seed face.
-    GroupFeature { group: FeatureId },
-    /// A copy part created by a mirror or smart pattern with a proven copy
-    /// index and seed name.
+    GroupFeature {
+        group: FeatureId,
+    },
     Instance {
         group: FeatureId,
         instance: InstanceIndex,
@@ -668,14 +666,8 @@ impl<'a> AmbiguityIndex<'a> {
 }
 
 enum SideState {
-    /// Every referenced surviving face agrees on one structured name built
-    /// solely from features strictly before the selecting feature.
     Named(TopoName, BTreeSet<FaceId>),
-    /// No referenced face survives in the final body.
     Missing,
-    /// At least one surviving face exists, but its structured name is absent,
-    /// ambiguous, or mentions a feature not strictly before the selecting
-    /// feature.
     Unresolved,
 }
 

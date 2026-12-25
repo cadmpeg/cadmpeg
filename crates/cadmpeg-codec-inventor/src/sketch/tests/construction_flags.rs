@@ -132,10 +132,6 @@ fn the_line_only_flag_bits_stay_unresolved_on_a_circular_arc() {
     }
 }
 
-/// A unit full circle about the origin with its center point: the circle
-/// alone closes a profile region. The half disc's sketch list names the
-/// midpoint constraint at ordinal 8; without that constraint the reference
-/// is dropped so the sketch still closes.
 fn full_circle_inventory() -> SketchInventory {
     let mut inventory = half_disc_inventory();
     inventory.constraints = Vec::new();

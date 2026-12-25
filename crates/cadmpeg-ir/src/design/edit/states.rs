@@ -52,7 +52,6 @@ pub(crate) fn record_refs(topology: &Topology) -> Vec<RecordRef> {
     found
 }
 
-/// Every record id of a topology.
 pub(crate) fn ids(topology: &Topology) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     macro_rules! collect {
@@ -283,12 +282,10 @@ struct ReachGraph<'t> {
     indexed: Vec<Indexed<'t>>,
     ids: Vec<&'t str>,
     record_slots: Vec<u32>,
-    /// The (record, named record) pairs that a replaced parent pointer names.
     replaced: HashSet<(u32, u32), FastBuildHasher>,
     head: Vec<u32>,
     next: Vec<u32>,
     child_slots: Vec<u32>,
-    /// Number of identity hashes performed while indexing.
     hashed: usize,
 }
 
@@ -391,7 +388,6 @@ struct Walked {
     visited: Vec<u64>,
     /// Each slot of `visited`, once.
     reached: Vec<u32>,
-    /// Number of identity hashes the walk performed.
     hashed: usize,
 }
 
@@ -764,9 +760,7 @@ struct Reach<'t> {
     ids: Vec<&'t str>,
     record_slots: Vec<u32>,
     visited: Vec<u64>,
-    /// Whether every id of the topology is reached.
     whole: bool,
-    /// Number of identity hashes performed during the walk.
     hashed: usize,
 }
 

@@ -19,9 +19,7 @@ const NAMESPACE: LossNamespace<'static> = crate::loss_namespace!("export");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExportLossCode {
-    /// The write path does not represent a non-empty model arena.
     ArenaOmitted(EntityKind),
-    /// The writer does not represent a product the decode skipped.
     ProductOmitted,
     /// The output holds a record of this kind as the source file stores it,
     /// without the document's edit (§3.4, Paths item 4).

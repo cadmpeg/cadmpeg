@@ -103,11 +103,6 @@ pub(crate) fn display_parse_calls() -> usize {
     DISPLAY_PARSE_CALLS.with(std::cell::Cell::get)
 }
 
-/// The evaluation tolerance of one face in the display lane.
-///
-/// The display lane quantizes coordinates to `f32`. It holds no detail finer
-/// than [`EPS_DISPLAY_QUANTIZATION`], so a face that states a finer tolerance,
-/// or none, evaluates at that bound. The face keeps the tolerance it states.
 #[derive(Debug, Clone, Copy)]
 struct FaceEvaluationTolerance(f64);
 
@@ -203,9 +198,7 @@ pub(crate) struct DisplayFace {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PersistentSurfaceReference {
-    /// A complete identity whose optional tail is entirely numeric.
     Complete(PersistentFaceIdentity),
-    /// A source-level reference whose trailing fields are opaque.
     SourceOnly {
         feature_source_id: FeatureSourceId,
         local_surface_id: u32,
@@ -214,12 +207,8 @@ pub(crate) enum PersistentSurfaceReference {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SurfaceTokenStatus {
-    /// Every trailing field parses as a signed 32-bit value.
     Complete,
-    /// A trailing field is not numeric, so only the source identity is kept.
     OpaqueTail,
-    /// The string carries no usable identity: the class name, the source id,
-    /// or the local id does not parse, or the source id is absent.
     Invalid,
 }
 
@@ -243,21 +232,14 @@ impl PersistentSurfaceReference {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SurfaceTokenAgreement {
-    /// Every duplicate reference states the same complete identity.
     Agree(PersistentFaceIdentity),
-    /// The references do not agree; the table keeps no persistent owner.
     Withhold(SurfaceTokenWithhold),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SurfaceTokenWithhold {
-    /// Identical source and local ids carry differing suffixes, or two
-    /// complete identities differ.
     Conflicting,
-    /// A reference keeps only its source identity behind an opaque tail.
     OpaqueTail,
-    /// No complete reference agrees: the slot is empty or carries no
-    /// complete identity.
     Invalid,
 }
 
@@ -299,11 +281,8 @@ pub(crate) fn agree_surface_tokens(
 /// table's gap holds, followed by the two u32 counts of that table's mesh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReusedTagVerdict {
-    /// No tag candidate stands before the table.
     Absent,
-    /// Exactly one tag candidate survives validation.
     Admit(u16),
-    /// Several candidates survive; the reuse is ambiguous.
     Withhold,
 }
 
@@ -409,21 +388,15 @@ fn admit_reused_face_tag_indexed(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PersistentJoinVerdict {
-    /// The saved references agree and no reused tag disputes the table.
     Admit(PersistentFaceIdentity),
-    /// Doubt withholds the join; the table keeps no persistent owner.
     Withhold(PersistentJoinWithhold),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PersistentJoinWithhold {
-    /// Duplicate complete identities disagree.
     ConflictingTokens,
-    /// A reference keeps only its source identity behind an opaque tail.
     OpaqueTokenTail,
-    /// The slot carries no agreeing complete identity.
     InvalidTokens,
-    /// Several reused-tag candidates survive before the table.
     AmbiguousReusedTag,
 }
 
@@ -652,12 +625,6 @@ const TABLE_DESCRIPTORS: [(usize, u32, u32); 6] = [
     (1, 8, 2),
 ];
 
-/// Read the six descriptors at `at` as display-list lanes.
-///
-/// `None` is a probe miss: the descriptors at this byte position do not state
-/// the display-list grammar. Channel bytes are charged only after the six
-/// descriptors match, the strip and position lanes are not empty and the
-/// auxiliary lanes agree with the strips.
 fn probe_table(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -785,15 +752,6 @@ fn probe_table(
     )))
 }
 
-/// Pair one display-list table's lanes into mesh rows.
-///
-/// `Ok(None)` is a probe miss and nothing else: the descriptors at this byte
-/// position do not state the display-list grammar. The descriptor is the record
-/// boundary, so once `probe_table` answers, the region is a table and every
-/// lane disagreement inside it is a `CodecError` naming the table's byte
-/// offset — a nonempty normal lane that does not cover the vertices, and strip
-/// spans that do not cut the vertex lane, alike. An empty native normal channel
-/// supplies an unshaded mesh while its descriptor and bytes remain retained.
 fn parse_table(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -899,11 +857,6 @@ pub(crate) fn section_display_faces(
     Ok(faces)
 }
 
-/// Offset of the first descriptor after a face-tessellation class name.
-///
-/// Both forms begin with two u32 cells. The extended form then carries a
-/// fixed 32-byte extension. A compact table begins with item
-/// size 4 at the same position, so it cannot satisfy the extension grammar.
 fn descriptor_table_offset(payload: &[u8], at: usize) -> usize {
     let extended = View::u32_le_at(payload, at + extended_face::FORM) == Some(1)
         && View::u32_le_at(payload, at + extended_face::ZERO_AT_12) == Some(0)
@@ -1076,11 +1029,6 @@ fn bounded_metadata_end(payload: &[u8], face: &DisplayFace, next: Option<&Displa
     })
 }
 
-/// The nonzero face key `K` at `M+0x64` of table `index`, in either header form (spec §8).
-///
-/// The Boolean word `S` at `M+0x60` states no part of the join, so a table
-/// keeps its key under either value. A word outside the values of a Boolean
-/// cell states no supported metadata block, so the table carries no key.
 pub(crate) fn display_face_key(payload: &[u8], faces: &[DisplayFace], index: usize) -> Option<u32> {
     let face = faces.get(index)?;
     let start = face.metadata.start();
@@ -1102,11 +1050,8 @@ struct SurfaceCandidate<'a> {
     surface: &'a SurfaceGeometry,
     tolerance: f64,
     inverse: cadmpeg_ir::transform::Transform,
-    /// Whether `inverse` is the identity.
     identity_inverse: bool,
     trim: Option<AnalyticTrim>,
-    /// Pole-patch boxes of a NURBS support, which refuse a point no patch of
-    /// the surface can come within the fit tolerance of.
     patch_boxes: Option<NurbsPatchBoxes>,
 }
 
@@ -1188,22 +1133,6 @@ impl MeshSamples {
     }
 }
 
-/// Bind a face-tessellation table when its vertices select one surface face.
-///
-/// Display coordinates are stored as f32, while the B-rep carriers are f64.
-/// The relative tolerance below covers that quantization. Complete analytic
-/// trims can distinguish faces on a shared analytic carrier. A NURBS support
-/// must provide a forward-evaluated parameter witness within the face or
-/// display quantization tolerance; an unconstrained nearest-support fit is
-/// not an ownership witness.
-///
-/// The pass spends at most [`TESSELLATION_OWNER_WORK_PER_ROW`] per row it
-/// walks, and never less than [`TESSELLATION_OWNER_WORK`]. Once spent, the
-/// remaining tables stay unassigned and one loss counts them.
-///
-/// No table binds to a face of `stored`, the bodies of the configurations
-/// that are not active: the `DisplayLists` tables are the active
-/// configuration's faces (spec §8).
 pub(crate) fn assign_unique_surface_owners(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1670,17 +1599,6 @@ fn approximate_trimmed_surface_owner(
     Ok(Some((*index, *deflection)))
 }
 
-/// The candidates whose stored bounded-face relation holds every mesh
-/// position, where that relation separates candidates a shared support leaves
-/// open.
-///
-/// A table is a cache of one support. A rebuild that moved the boundary of the
-/// face it belongs to leaves the cache outside that boundary, so a candidate
-/// that alone carries every position keeps it and the relation decides only
-/// among candidates the same support cannot separate (spec §8). The relation
-/// compares every distance with the display quantization tolerance: a stored
-/// face tolerance states how far the surface of the face may lie from a table
-/// position, and it extends no boundary.
 fn narrow_by_boundary(
     mesh: &MeshSamples,
     candidates: &[SurfaceCandidate<'_>],
@@ -1743,12 +1661,6 @@ pub(crate) fn assign_persistent_owners(
     })
 }
 
-/// Bind `DisplayLists` tables to faces through the face key at `M+0x64`.
-///
-/// A key binds only when exactly one table and exactly one emitted face carry
-/// it, so a repeated key on either side binds nothing. A face of `stored`
-/// is no owner (see [`assign_unique_surface_owners`]). The key states the join
-/// on its own: the Boolean word at `M+0x60` takes no part in it (spec §8).
 pub(crate) fn assign_face_key_owners(
     ir: &mut CadIr,
     face_keys: &[(FaceId, u32)],
@@ -2493,22 +2405,6 @@ fn shortest_arc_span(start: f64, end: f64) -> Option<f64> {
         .then_some(span)
 }
 
-/// Answer the segment count and the sagitta the chords leave.
-///
-/// A chord whose sagitta is `tolerance` subtends `2 * asin(half_chord)` with
-/// `half_chord = sqrt(tolerance / (2 * radius))`, the sine of the quarter
-/// span. `radius` is a positive IR radius and `tolerance` is a positive
-/// sampling tolerance, so the ratio is positive. It reaches one at a tolerance
-/// of twice the radius, which is not an error: the sagitta of the complete
-/// circle is the diameter, so a tolerance at or beyond it admits the whole
-/// circle in one segment, and the sine of the quarter span stays at one.
-///
-/// A request above `MAX_PLANAR_TRIM_ARC_SEGMENTS` gets that many segments, and
-/// the returned sagitta is the larger error those coarser chords leave, so the
-/// trim keeps an honest boundary tolerance.
-///
-/// `None` when the span is not finite or the segment count has no exact
-/// floating-point value.
 fn planar_arc_segments(span: f64, radius: f64, tolerance: f64) -> Option<(usize, f64)> {
     if !span.is_finite() {
         return None;
@@ -2971,12 +2867,6 @@ fn conical_trim(
     })
 }
 
-/// The reference of `frame` minus its component along the axis, and the axis
-/// cross that projection, each divided by its length.
-///
-/// The frame holds unit directions perpendicular within `1e-9`, so each length
-/// is within about `2e-9` of one, and the two results are unit length and
-/// perpendicular to the axis and to each other to rounding.
 fn perpendicular_basis(frame: &OrthonormalFrame3) -> (Vector3, Vector3) {
     let divided = |vector: Vector3| {
         let length = vector.norm();
@@ -3097,7 +2987,6 @@ fn signed_area_twice(left: Point2, middle: Point2, right: Point2) -> f64 {
 
 #[derive(Debug, Clone)]
 struct SweptEdge {
-    /// The index of the start vertex.
     index: usize,
     start: Point2,
     end: Point2,
@@ -3329,15 +3218,10 @@ const MIN_INDEXED_POLYGON_SCALE: f64 = 1.0e-200;
 #[derive(Debug, Clone)]
 struct TrimPolygon {
     points: Vec<Point2>,
-    /// The edges by `v`, when that pays.
     bands: Option<EdgeBands>,
-    /// The edges by their lowest `u`.
     edges: Vec<SweptEdge>,
-    /// `None` when a vertex is not finite.
     bounds: Option<(Point2, Point2)>,
-    /// Whether the polygon is convex, if it is simple.
     convex: bool,
-    /// The first tolerance whose simplicity was tested, and the answer.
     simple_at: std::sync::OnceLock<(u64, bool)>,
 }
 
@@ -3400,8 +3284,6 @@ impl TrimPolygon {
     }
 }
 
-/// Polygons whose coordinates reach this are not boxed, so no product in
-/// [`crossings_odd`] overflows.
 // resource-cap: MAX_BOXED_POLYGON_SCALE = N
 const MAX_BOXED_POLYGON_SCALE: f64 = 1.0e150;
 
@@ -3447,12 +3329,9 @@ impl PolygonBox {
 struct EdgeBands {
     v_min: f64,
     band_height: f64,
-    /// The largest absolute vertex coordinate.
     scale: f64,
     last_band: usize,
-    /// Band `b` lists the edges `edges[starts[b]..starts[b + 1]]`.
     starts: Vec<usize>,
-    /// Edges by the index of their start vertex.
     edges: Vec<usize>,
 }
 
@@ -4114,9 +3993,6 @@ fn surface_residual(
     )
 }
 
-/// The measure of `point` against `surface`; its normal is absent unless
-/// `with_normal` is set. Whether a measure exists, and its residual, do not
-/// depend on `with_normal`.
 fn surface_measure_with(
     ctx: &DecodeContext<'_>,
     surface: &SolvedSurfaceGeometry,

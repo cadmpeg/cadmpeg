@@ -5,9 +5,6 @@ use crate::geometry::nurbs::NurbsCurve;
 use crate::math::{interpolate, Point3};
 use crate::scalar::FiniteReal;
 
-/// The multiple of the allowance within which the pole between two chords lies
-/// where a point near both chords has one place on them. A pole at a corner
-/// lies farther from the point than either chord.
 const CORNER_REACH: f64 = 2.0;
 
 /// A spline of degree one that is not periodic and has positive weights: the
@@ -79,8 +76,6 @@ impl<'curve> DegreeOneSpline<'curve> {
         (places == 1).then_some(nearest)
     }
 
-    /// Whether the spline goes from the pole `first` to the pole `last`, which
-    /// has the same parameter, without a jump.
     fn joins(self, first: usize, last: usize) -> bool {
         (first..last).all(|index| self.pole(index) == self.pole(index + 1))
     }
@@ -89,8 +84,6 @@ impl<'curve> DegreeOneSpline<'curve> {
         Some(self.0.pole_rows().point_at(index)?.get())
     }
 
-    /// The point nearest to `target` on the chord that ends at the pole `end`.
-    /// `None` for a chord over no parameters or outside the finite range.
     fn foot(self, end: usize, target: Point3) -> Option<ChordFoot> {
         let [low, high] = [self.0.knots()[end], self.0.knots()[end + 1]];
         if low >= high {
@@ -209,19 +202,16 @@ mod tests {
                 .expect("degree-one spline")
         };
         let (near, far) = ([0.0; 3], [1.0, 0.0, 0.0]);
-        // Both chords start at the target, at the parameters 0 and 1.
         assert_eq!(
             place(&double_knot([near, far, near, far]), near, 0.01),
             None
         );
-        // The repeated pole joins the chords at the parameter 1.
         let joined = double_knot([near, far, far, [1.0, 1.0, 0.0]]);
         assert_eq!(place(&joined, far, 0.01), Some(1.0));
     }
 
     #[test]
     fn a_point_beside_a_corner_has_one_place() {
-        // 0.0099 from both chords, 0.014 from the corner.
         let curve = spline(&[[0.0; 3], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]], None);
         assert!(place(&curve, [0.9901, 0.0099, 0.0], 0.01).is_some());
     }
@@ -237,8 +227,6 @@ mod tests {
 
     #[test]
     fn a_rational_chord_inverts_through_its_weights() {
-        // With the first pole at the origin, C(t) = 2t P1 / (1 + t), which is
-        // the middle of the chord at t = 1/3.
         let curve = spline(&[[0.0; 3], [2.0, 0.0, 0.0]], Some(vec![1.0, 2.0]));
         let parameter = place(&curve, [1.0, 0.0, 0.0], 1e-9).expect("on the chord");
         assert!((parameter - 1.0 / 3.0).abs() < EPS);

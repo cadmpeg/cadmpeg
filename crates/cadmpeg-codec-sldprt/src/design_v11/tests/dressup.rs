@@ -38,8 +38,6 @@ fn rim(producer: u32, local: u32, ends: [u32; 2]) -> Vec<Vec<u32>> {
     ]
 }
 
-/// The lane `slot` with one vector of the record `record` for each edge of
-/// `edges`: its hops, and the record whose result holds it.
 pub(super) fn lane(
     slot: &str,
     record: &str,
@@ -438,7 +436,6 @@ fn a_fillet_states_a_conic_ratio_beside_its_radius() {
     });
 }
 
-/// A radius display on `D1` stays the radius beside another length.
 #[test]
 fn a_fillet_radius_display_on_d1_stays_the_radius() {
     let dimensions = [("D1", "&lt;MOD-RHO&gt;0.5"), ("D3", "2mm")];
