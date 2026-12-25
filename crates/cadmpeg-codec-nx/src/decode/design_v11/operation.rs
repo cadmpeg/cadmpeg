@@ -462,13 +462,8 @@ pub(super) fn native_name(name: &str) -> Option<NativeName> {
 
 fn pick(name: &str) -> Option<Picked> {
     Some(Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(native_name(name)?),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     })
 }
 

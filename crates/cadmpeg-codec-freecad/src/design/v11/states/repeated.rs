@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
 use serde::Serialize;
@@ -50,15 +51,14 @@ pub(super) fn pair(tip: &Topology, own: &Topology, map: &mut IdMap) -> Result<()
 
 /// The id of each signature that one record has.
 fn unique<'a>(records: &'a [(&'a str, Signature)]) -> HashMap<&'a [u8], &'a str> {
-    let mut ids = HashMap::<&[u8], Option<&str>>::new();
-    for (id, signature) in records {
-        ids.entry(signature.as_slice())
-            .and_modify(|one| *one = None)
-            .or_insert(Some(id));
-    }
-    ids.into_iter()
-        .filter_map(|(signature, id)| Some((signature, id?)))
-        .collect()
+    unique_index(
+        records
+            .iter()
+            .map(|(id, signature)| (signature.as_slice(), *id)),
+    )
+    .into_iter()
+    .filter_map(|(signature, id)| Some((signature, id?)))
+    .collect()
 }
 
 /// The wire value of `value` without its fields `skip`, with a zero of either

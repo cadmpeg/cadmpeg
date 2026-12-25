@@ -20,16 +20,15 @@ use super::treatment_candidates::{
 };
 use super::treatment_index::TreatmentCache;
 use crate::design::edge_resolve::shared_edge::primary_side_shared_edge;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::same_axis_line;
 use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use crate::records::feature::scope_layout::sole;
 use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 pub(crate) fn bind_edge_operand_history_candidates(
     operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
@@ -66,7 +65,7 @@ pub(super) struct EdgeOperandBatch {
 }
 
 pub(super) struct EdgeOperandPlan<'a> {
-    recipe_record_indices: crate::history_records::fast_map::FastMap<&'a str, i32>,
+    recipe_record_indices: FastMap<&'a str, i32>,
     pub(super) independent: bool,
     first_error: Option<(usize, cadmpeg_core::CodecError)>,
     inferred: Vec<(usize, EdgeReading, String, i64, i64)>,
@@ -88,7 +87,7 @@ where
     if projection_was_finalized(histories) {
         return Ok(None);
     }
-    let mut recipe_record_indices = crate::history_records::fast_map::FastMap::default();
+    let mut recipe_record_indices = FastMap::default();
     for recipe in recipes {
         if let Some(index) = recipe.record_index {
             recipe_record_indices.insert(recipe.id.as_str(), index.value);
@@ -96,7 +95,7 @@ where
     }
     let lookup = StateLookup::new(histories);
     let scope_index = super::binding_histories::scope_index(scopes);
-    let mut state_keys = crate::history_records::fast_map::FastSet::default();
+    let mut state_keys = FastSet::default();
     let independent = histories
         .iter()
         .flat_map(AsmHistory::states)
@@ -272,10 +271,7 @@ impl EdgeOperandPlan<'_> {
         topology: &'a AsmHistoricalTopology,
         group: Vec<EdgeOperandJob<'g>>,
         (stepped_by_state, held, treatment_cache): (
-            &'a crate::history_records::fast_map::FastMap<
-                usize,
-                Option<Box<AsmHistoricalTopology>>,
-            >,
+            &'a FastMap<usize, Option<Box<AsmHistoricalTopology>>>,
             &'a crate::history_records::HeldTopologies<'a>,
             &mut TreatmentCache<'a>,
         ),
@@ -427,7 +423,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
         independent,
         |histories, history_index, previous_index, topology, group, batch| {
             let held = crate::history_records::HeldTopologies::new(histories);
-            let mut stepped_by_state = crate::history_records::fast_map::FastMap::default();
+            let mut stepped_by_state = FastMap::default();
             if let Some(history) = histories.get(history_index) {
                 if let Some(previous) = history.states().get(previous_index) {
                     for job in &group {
@@ -551,7 +547,7 @@ pub(super) struct EdgeOperandCaches<'a> {
 pub(super) fn bind_historical_edge_operand<'a>(
     operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
     transition: &EdgeOperandTransition<'_, 'a>,
-    recipe_record_indices: &crate::history_records::fast_map::FastMap<&str, i32>,
+    recipe_record_indices: &FastMap<&str, i32>,
     caches: &mut EdgeOperandCaches<'a>,
     face_boundaries: &mut FaceBoundaryArena,
 ) -> Result<EdgeReading, cadmpeg_core::CodecError> {
@@ -1675,9 +1671,9 @@ pub(super) fn unique_open_boundary_recipe_edge(
             .filter_map(free_edges)
             .flatten()
             .collect::<BTreeSet<_>>();
-        let edge = super::own_edge::sole(&marked).or_else(|| {
+        let edge = sole(marked.into_iter()).or_else(|| {
             let mut marks = own.iter().filter_map(free_edges);
-            super::own_edge::sole(&marks.find(|edges| !edges.is_empty())?)
+            sole(marks.find(|edges| !edges.is_empty())?.into_iter())
         })?;
         return Some((edge, EdgeReading::FirstNamed));
     }
@@ -1885,7 +1881,7 @@ fn named_wire_edge(
 
 fn bind_cross_history_pattern_direction_edges(
     operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
-    scope_index: &crate::history_records::fast_map::FastMap<
+    scope_index: &FastMap<
         (Option<&str>, u32),
         Option<&crate::records::feature::scope::DesignParameterScope>,
     >,

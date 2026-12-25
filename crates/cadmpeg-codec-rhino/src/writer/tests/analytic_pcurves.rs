@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Faces on cylinders and cones whose coedges carry no pcurve, written with
+//! Faces on cylinders and cones with a coedge that carries no pcurve, written with
 //! the parameter lines of their line and circle edges and the patch pcurves
 //! of their NURBS edges on a cylinder or a cone of circular section.
 
@@ -976,6 +976,41 @@ fn a_fillet_whose_nurbs_edge_bounds_its_height_is_written() {
         "{losses:#?}"
     );
     assert_round_trip("fillet", &ir);
+}
+
+/// A face with a pcurve on one of its coedges only is written with the pcurves
+/// of its edges.
+#[test]
+fn a_half_cylinder_with_a_pcurve_on_one_coedge_is_written() {
+    let mut ir = half_cylinder_under_a_cut(1.0);
+    let line = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+        cadmpeg_ir::math::Point2::new(0.0, 0.0),
+        cadmpeg_ir::math::Point2::new(1.0, 0.0),
+    );
+    let pcurve = id::<cadmpeg_ir::ids::PcurveId>("pcurve", "low");
+    ir.geometry
+        .pcurves
+        .push(cadmpeg_ir::geometry::pcurve::Pcurve {
+            id: pcurve.clone(),
+            geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
+                line.expect("a parameter line"),
+            ),
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(None, None, None),
+        });
+    let low = id::<CoedgeId>("coedge", "low");
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|coedge| coedge.id == low)
+        .expect("the bottom coedge");
+    coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse {
+        pcurve,
+        isoparametric: None,
+        parameter_range: None,
+    }];
+    ir.finalize();
+    assert_round_trip("one stated pcurve", &ir);
 }
 
 /// A face whose patch pcurve would take the identity of a pcurve record

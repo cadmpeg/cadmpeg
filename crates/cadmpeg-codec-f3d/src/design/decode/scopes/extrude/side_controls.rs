@@ -12,8 +12,8 @@ use crate::records::feature::extrude::{
 };
 use std::num::NonZeroU32;
 
-const ONE_SIDED: u32 = 1;
-const SYMMETRIC: u32 = 3;
+pub(super) const ONE_SIDED: u32 = 1;
+pub(super) const SYMMETRIC: u32 = 3;
 const DISTANCE: u32 = 1;
 const TO_TARGET: u32 = 2;
 const THROUGH_ALL: u32 = 4;
@@ -25,7 +25,15 @@ const SECOND_PREFIX: usize = tapered_all::ZERO_RUN_2 - tapered_all::SECOND_SIDE_
 const SECOND_CONTROL: usize = tapered_all::SECOND_CONTROL - tapered_all::SECOND_SIDE_EXTENT;
 /// The offset, after the first-side extent, of the byte that follows the control
 /// word of the second side.
-pub(super) const SECOND_FIELDS_END: usize = extent_pair::SECOND_SIDE_EXTENT + SECOND_CONTROL + 4;
+const SECOND_FIELDS_END: usize = extent_pair::SECOND_SIDE_EXTENT + SECOND_CONTROL + 4;
+
+/// The places of the word that ends a distance tail, after the first-side
+/// extent: with an absent and with a present side-two taper slot, whose
+/// reference takes `reference_len` bytes. One zero byte follows the slot.
+pub(super) const fn last_words(reference_len: usize) -> [usize; 2] {
+    [SECOND_FIELDS_END + 2, SECOND_FIELDS_END + reference_len + 1]
+}
+
 /// The distances between the side extents of the compact and of the widened
 /// legacy extent lane.
 const LEGACY_LANES: [usize; 2] = [

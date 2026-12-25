@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::nurbs::{
 };
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 pub(crate) mod monikers;
@@ -83,11 +84,7 @@ pub(crate) struct EdgeLine {
 impl EdgeLine {
     /// The end point: the start advanced by the length along the direction.
     pub(crate) fn end(&self) -> Vector3 {
-        Vector3::new(
-            self.start.x + self.direction.x * self.length,
-            self.start.y + self.direction.y * self.length,
-            self.start.z + self.direction.z * self.length,
-        )
+        self.start + self.direction.scale(self.length)
     }
 }
 
@@ -169,7 +166,7 @@ fn edge_line_at(bytes: &[u8], at: usize) -> Option<EdgeLine> {
         return None;
     }
     Some(EdgeLine {
-        start: Vector3::new(start.x * MM_PER_M, start.y * MM_PER_M, start.z * MM_PER_M),
+        start: start.scale(MM_PER_M),
         direction,
         length: length * MM_PER_M,
     })
@@ -178,12 +175,7 @@ fn edge_line_at(bytes: &[u8], at: usize) -> Option<EdgeLine> {
 /// The point a vertex proxy stores, in millimetres. `None` where the proxy
 /// holds no geometry record or a value is not finite.
 pub(crate) fn vertex_point(bytes: &[u8]) -> Option<Vector3> {
-    let point = vector(bytes, geometry_at(bytes)?)?;
-    Some(Vector3::new(
-        point.x * MM_PER_M,
-        point.y * MM_PER_M,
-        point.z * MM_PER_M,
-    ))
+    Some(vector(bytes, geometry_at(bytes)?)?.scale(MM_PER_M))
 }
 
 /// A limiting vertex with the full vertex geometry class identifier.
@@ -193,20 +185,11 @@ pub(crate) fn key_point(bytes: &[u8]) -> Option<Vector3> {
     {
         return None;
     }
-    let point = vector(bytes, at)?;
-    Some(Vector3::new(
-        point.x * MM_PER_M,
-        point.y * MM_PER_M,
-        point.z * MM_PER_M,
-    ))
+    Some(vector(bytes, at)?.scale(MM_PER_M))
 }
 
 fn point(at: Vector3) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(at.x, at.y, at.z))
-}
-
-fn add(a: Vector3, b: Vector3) -> Vector3 {
-    Vector3::new(a.x + b.x, a.y + b.y, a.z + b.z)
 }
 
 fn empty_witness() -> Witness {
@@ -223,13 +206,6 @@ fn empty_witness() -> Witness {
 
 fn geometry_class(bytes: &[u8], at: usize, class: [u8; 6]) -> Option<()> {
     (bytes.get(at.checked_sub(16)?..at.checked_sub(10)?)? == class).then_some(())
-}
-
-fn arc_point(center: Vector3, axis: Vector3, radial: Vector3, angle: f64) -> Vector3 {
-    add(
-        add(center, radial.scale(angle.cos())),
-        axis.cross(radial).scale(angle.sin()),
-    )
 }
 
 fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
@@ -277,18 +253,14 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
     let axis = vector(bytes, at.checked_add(bend_arc::NORMAL)?)?;
     let radial = vector(bytes, at.checked_add(bend_arc::RADIUS_VECTOR)?)?.scale(MM_PER_M);
     let radius = radial.norm();
-    let curve = CircleCurve::try_new(
-        Point3::new(center.x, center.y, center.z),
-        axis,
-        radial.scale(1.0 / radius),
-        radius,
-    )
-    .ok()?;
+    let origin = Point3::new(center.x, center.y, center.z);
+    let curve = CircleCurve::try_new(origin, axis, radial.scale(1.0 / radius), radius).ok()?;
     let endpoints = match angles {
-        Some((start, end)) => Some([
-            point(arc_point(center, axis, radial, start))?,
-            point(arc_point(center, axis, radial, end))?,
-        ]),
+        Some((start, end)) => {
+            let axis = *curve.frame().axis();
+            let at = |angle| FinitePoint3::new(origin + Turn::new(axis, angle).vector(radial));
+            Some([at(start)?, at(end)?])
+        }
         None => None,
     };
     Some(Witness {
@@ -715,13 +687,9 @@ fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>) {
 
 fn native_pick(native: Option<NativeName>, witness: Option<Witness>) -> Picked {
     Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native,
-        domain: None,
         witness,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     }
 }
 
