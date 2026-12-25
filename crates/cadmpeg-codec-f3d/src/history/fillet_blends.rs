@@ -818,8 +818,9 @@ pub(crate) fn bind_treatment_edges(
                 );
                 let open =
                     candidate.is_none() && bound.sets.iter().any(|set| replaceable(set).is_some());
-                let replaced =
-                    open.then(|| super::tied_members::replaced_edges(transition, input, output));
+                let replaced = open
+                    .then(|| super::tied_members::replaced_edges(transition, input, output))
+                    .flatten();
                 out.push((
                     position,
                     candidate,

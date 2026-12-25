@@ -8,11 +8,14 @@ use crate::design::edge_resolve::group_edges::{
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
+    AsmHistoricalSurfaceRadius, AsmHistoricalTopology, AsmHistoricalTransition,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
+use crate::records::topology::edge_identity::{
+    DesignEdgeIdentityLayout, DesignEdgeIdentityOperand, DesignEdgeIdentityOperandDraft,
+    DesignEdgeOperand,
+};
 use crate::records::topology::edge_recipe::{DesignEdgeRecipeStructure, DesignTopologyRecipeSide};
 use crate::test_support::history::{
     edge_sample, face_edge_transition, history_scope, operand_group_wire, single_loop_faces,
@@ -126,7 +129,16 @@ fn two_blends() -> AsmHistoricalTopology {
 }
 
 fn shown(input: &AsmHistoricalTopology, output: &AsmHistoricalTopology) -> ReplacedEdges {
-    replaced_edges(&face_edge_transition(&[20, 21], &[17, 18]), input, output)
+    replaced_edges(&inserted_faces(output), input, output).expect("read supports")
+}
+
+/// The transition that deletes edges 17 and 18 and inserts the new faces of
+/// `output`.
+fn inserted_faces(output: &AsmHistoricalTopology) -> AsmHistoricalTransition {
+    let inserted = [20, 21]
+        .into_iter()
+        .filter(|face| output.faces.contains(face));
+    face_edge_transition(&inserted.collect::<Vec<_>>(), &[17, 18])
 }
 
 fn found(replaced: &[(i64, Option<f64>)], passed: &[i64]) -> ReplacedEdges {
@@ -215,6 +227,20 @@ fn member(record_index: u32, edges: &[i64]) -> DesignEdgeOperand {
 /// The sets of a fillet after completion, where `shown` is what the new faces
 /// show.
 fn completed(sets: &[Set<'_>], shown: Option<ReplacedEdges>) -> (Vec<GroupEdges>, Vec<LossNote>) {
+    let operands = sets
+        .iter()
+        .flat_map(|(members, ..)| *members)
+        .map(|(record, edges)| member(*record, edges))
+        .collect::<Vec<_>>();
+    completed_of(sets, shown, &operands, &[])
+}
+
+fn completed_of(
+    sets: &[Set<'_>],
+    shown: Option<ReplacedEdges>,
+    operands: &[DesignEdgeOperand],
+    identities: &[DesignEdgeIdentityOperand],
+) -> (Vec<GroupEdges>, Vec<LossNote>) {
     let scope = scope();
     let groups = (43..)
         .zip(sets)
@@ -222,11 +248,6 @@ fn completed(sets: &[Set<'_>], shown: Option<ReplacedEdges>) -> (Vec<GroupEdges>
             let members = members.iter().map(|member| member.0).collect::<Vec<_>>();
             group(record, &members)
         })
-        .collect::<Vec<_>>();
-    let operands = sets
-        .iter()
-        .flat_map(|(members, ..)| *members)
-        .map(|(record, edges)| member(*record, edges))
         .collect::<Vec<_>>();
     let mut treatment = Treatment {
         scope: &scope,
@@ -249,8 +270,8 @@ fn completed(sets: &[Set<'_>], shown: Option<ReplacedEdges>) -> (Vec<GroupEdges>
     let mut losses = Vec::new();
     complete(
         std::slice::from_mut(&mut treatment),
-        &operands,
-        &[],
+        operands,
+        identities,
         &replaced,
         &mut losses,
     );
@@ -374,4 +395,77 @@ fn a_set_without_a_read_transition_stays_open() {
     let (edges, losses) = completed(&[tied_set()], None);
     assert_eq!(edges, [GroupEdges::Unread]);
     assert!(losses.is_empty());
+}
+
+#[test]
+fn a_new_face_without_all_its_supports_leaves_the_transition_unread() {
+    // No other face has edge 33 of face 21.
+    let mut incomplete = single_loop_faces(&[
+        (10, &[30, 32]),
+        (11, &[31]),
+        (20, &[30, 31]),
+        (21, &[32, 33]),
+    ]);
+    cylinder(&mut incomplete, 20, 3.0);
+    cylinder(&mut incomplete, 21, 5.0);
+    let mut without_carrier = two_blends();
+    without_carrier.face_surfaces.retain(|row| row.entity != 21);
+    for output in [incomplete, without_carrier] {
+        let transition = inserted_faces(&output);
+        assert_eq!(replaced_edges(&transition, &stacked(), &output), None);
+    }
+}
+
+fn identity(record_index: u32, slot: i64) -> DesignEdgeIdentityOperand {
+    DesignEdgeIdentityOperand::try_new(DesignEdgeIdentityOperandDraft {
+        id: format!("f3d:Design/BulkStream.dat:edge-identity#{record_index}"),
+        scope_record_index: 42,
+        group_record_index: 43,
+        group_member_ordinal: 0,
+        record_index,
+        byte_offset: 0,
+        class_tag: "369".to_owned().try_into().unwrap(),
+        layout: DesignEdgeIdentityLayout::Full,
+        local_id: 1,
+        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: 42,
+        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        context_id_offset: 118,
+        historical: None,
+        treatment_radius_candidates: Vec::new(),
+        transition_edge_candidates: Vec::new(),
+        resolved_edge_slots: Vec::new(),
+        resolved_edge_slot: Some(slot),
+        resolution_identity_id: None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_member_whose_identity_names_another_edge_leaves_the_set_open() {
+    let mut first = member(50, &TIED);
+    first.resolved_edge_slot = Some(17);
+    let operands = [first, member(54, &TIED)];
+    for (slot, completes) in [(17, true), (18, false)] {
+        let identity = identity(50, slot);
+        let (edges, losses) = completed_of(
+            &[tied_set()],
+            Some(ReplacedEdges::default()),
+            &operands,
+            &[identity],
+        );
+        let expected = if completes {
+            GroupEdges::state(1, TIED).assumed()
+        } else {
+            GroupEdges::Unread
+        };
+        assert_eq!(edges, [expected]);
+        assert_eq!(losses.is_empty(), !completes);
+    }
 }

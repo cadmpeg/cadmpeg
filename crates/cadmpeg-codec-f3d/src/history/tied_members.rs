@@ -9,11 +9,15 @@ use super::fillet_blends::{
     replaceable, FILLET_BLEND_EXTENT_TOLERANCE, FILLET_BLEND_RADIUS_TOLERANCE,
 };
 use super::topology_cache::BoundaryEdges;
-use super::treatment_candidates::{shared_support_edges, treatment_face_supports};
+use super::treatment_candidates::{
+    shared_support_edges, treatment_face_supports, unique_face_carriers,
+};
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
-use crate::design::edge_resolve::{first_side_pair_note, first_side_shared_edges};
+use crate::design::edge_resolve::{
+    first_side_pair_note, first_side_shared_edges, resolved_edge_operand,
+};
 use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::keyed_rows::unique_rows;
 use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
@@ -135,11 +139,12 @@ impl StripRows<'_> {
 /// along it. Where they share several, it replaces the one beside which it
 /// runs longest, and of edges with one length the nearest. An edge beside a new face that the rows do not read is
 /// neither replaced nor passed.
+/// `None` where the supports of a new face are not all read.
 pub(super) fn replaced_edges(
     transition: &AsmHistoricalTransition,
     input: &AsmHistoricalTopology,
     output: &AsmHistoricalTopology,
-) -> ReplacedEdges {
+) -> Option<ReplacedEdges> {
     let input_boundaries = BoundaryEdges::new(input);
     let output_boundaries = BoundaryEdges::new(output);
     let spines = blend_spines(output);
@@ -172,6 +177,21 @@ pub(super) fn replaced_edges(
         input,
         &output_boundaries,
     );
+    let read = faces
+        .iter()
+        .filter(|(.., complete)| *complete)
+        .map(|(face, ..)| *face)
+        .collect::<FastSet<_>>();
+    let carriers = unique_face_carriers(output);
+    let kept = input.surfaces.iter().copied().collect::<FastSet<_>>();
+    let mut inserted = transition.topology.faces.inserted.iter();
+    let every_support_read = inserted.all(|face| {
+        let carrier = carriers.get(face).copied().flatten();
+        read.contains(face) || carrier.is_some_and(|carrier| kept.contains(&carrier))
+    });
+    if !every_support_read {
+        return None;
+    }
     for (face, carrier, supports, _) in &faces {
         let shared = shared_support_edges(supports, &input_boundaries)
             .map(|(_, edge)| edge)
@@ -219,7 +239,7 @@ pub(super) fn replaced_edges(
         found.passed.remove(edge);
     }
     found.passed.retain(|edge| !unread.contains(edge));
-    found
+    Some(found)
 }
 
 /// State the edges of each open set whose members have together as many
@@ -311,17 +331,35 @@ fn covered_edges(
         members.push(operand);
     }
     let edges = first_side_shared_edges(&members)?;
-    let named = identities
+    let identities = identities
         .iter()
         .filter(|identity| {
             identity.scope_record_index == group.scope_record_index
                 && identity.group_record_index == group.record_index
                 && native_stream(&identity.id) == stream
         })
-        .flat_map(|identity| {
-            let sole = identity.resolved_edge_slot.iter();
-            sole.chain(&identity.resolved_edge_slots)
-        });
+        .collect::<Vec<_>>();
+    let contradicted = members.iter().any(|operand| {
+        resolved_edge_operand(operand).is_some_and(|recipe| {
+            identities
+                .iter()
+                .filter(|identity| identity.record_index() == operand.record_index())
+                .any(|identity| {
+                    let slots = &identity.resolved_edge_slots;
+                    identity
+                        .resolved_edge_slot
+                        .is_some_and(|slot| slot != recipe)
+                        || (!slots.is_empty() && !slots.contains(&recipe))
+                })
+        })
+    });
+    if contradicted {
+        return None;
+    }
+    let named = identities.iter().flat_map(|identity| {
+        let sole = identity.resolved_edge_slot.iter();
+        sole.chain(&identity.resolved_edge_slots)
+    });
     named
         .chain(stated)
         .all(|slot| edges.contains(slot))
