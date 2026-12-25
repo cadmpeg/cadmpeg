@@ -52,15 +52,9 @@ pub(crate) fn retained_for_decode(
         return Ok(Manufacturing::default());
     };
     let mut cam = Manufacturing {
-        setups: namespace
-            .arena_as_for_decode(ctx, "cam_setups")
-            .map_err(native_error)?,
-        operations: namespace
-            .arena_as_for_decode(ctx, "cam_operations")
-            .map_err(native_error)?,
-        tools: namespace
-            .arena_as_for_decode(ctx, "cam_tools")
-            .map_err(native_error)?,
+        setups: crate::native::load_cam_setups(ctx, namespace).map_err(native_error)?,
+        operations: crate::native::load_cam_operations(ctx, namespace).map_err(native_error)?,
+        tools: crate::native::load_cam_tools(ctx, namespace).map_err(native_error)?,
     };
     cam.setups.sort_by(|left, right| {
         (&left.source.member, left.source.start).cmp(&(&right.source.member, right.source.start))
@@ -163,10 +157,10 @@ impl Projection {
 pub(crate) fn projection(ir: &CadIr) -> Projection {
     let ns = ir.native.namespace_any("f3d").unwrap();
     Projection {
-        setups: ns.arena_as("cam_setup_definitions").unwrap(),
-        operations: ns.arena_as("cam_operation_definitions").unwrap(),
-        tools: ns.arena_as("cam_tool_definitions").unwrap(),
-        parameters: ns.arena_as("cam_parameters").unwrap(),
+        setups: crate::native::arena_json_values(ns, "cam_setup_definitions").unwrap(),
+        operations: crate::native::arena_json_values(ns, "cam_operation_definitions").unwrap(),
+        tools: crate::native::arena_json_values(ns, "cam_tool_definitions").unwrap(),
+        parameters: crate::native::arena_json_values(ns, "cam_parameters").unwrap(),
     }
 }
 

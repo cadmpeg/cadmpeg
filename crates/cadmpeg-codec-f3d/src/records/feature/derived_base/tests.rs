@@ -18,11 +18,12 @@ fn scope(
     state: i64,
     owner: Option<u32>,
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record_index}"),
         kind,
         record_index,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = 100;
@@ -81,7 +82,22 @@ fn derived_base_scopes_group_by_owner_when_their_states_chain() {
 }
 
 fn timeline(items: &[u64]) -> DesignFeatureTimeline {
-    crate::design::test_support::timeline_with(STREAM, 0, 1, 0, 1, items)
+    DesignFeatureTimeline::try_new(
+        crate::ids::native_design_feature_timeline_id_in_stream(STREAM, 0),
+        crate::records::entity_header::DesignTimelineFrame::test_items(
+            0,
+            items
+                .iter()
+                .map(|&value| Located { value, offset: 0 })
+                .collect(),
+        )
+        .unwrap(),
+        crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+        std::num::NonZeroU64::new(1).unwrap(),
+        0,
+        std::num::NonZeroU64::new(1).unwrap(),
+    )
+    .unwrap()
 }
 
 #[test]

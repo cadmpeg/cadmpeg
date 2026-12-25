@@ -17,7 +17,9 @@ const COMPANION: u32 = 300;
 
 fn scope(kind: DesignFeatureKind, references: Vec<u32>) -> DesignParameterScope {
     let mut draft =
-        DesignParameterScope::empty("f3d:Design/BulkStream.dat:scope#17", kind, SCOPE).into_draft();
+        DesignParameterScope::try_empty("f3d:Design/BulkStream.dat:scope#17", kind, SCOPE)
+            .unwrap()
+            .into_draft();
     draft.reference_members = ReferenceRun::unlocated(references);
     draft.layout_fixture_frame();
     DesignParameterScope::try_new(draft).unwrap()

@@ -60,7 +60,7 @@ pub(crate) fn rigid_scope(id: &str, flags: Option<DesignScopeTailFlags>) -> Desi
         transform: Transform::identity().rows().try_into().unwrap(),
         transform_offset: 0,
     };
-    let mut scope = DesignParameterScope::empty(id, DesignFeatureKind::Assemble, 100);
+    let mut scope = DesignParameterScope::try_empty(id, DesignFeatureKind::Assemble, 100).unwrap();
     scope
         .try_edit(|draft| {
             crate::design::test_support::lengthen_scope_frame(draft, 268);
