@@ -138,6 +138,12 @@ pub(crate) struct ExactProfiles {
     /// Where the walk of each lane read a thin wall spec, and its wall type, in
     /// stream order.
     thin_walls: HashMap<String, Vec<(usize, u32)>>,
+    /// Where the walk of each lane read an end of a revolution, and its end
+    /// condition, in stream order.
+    turn_ends: HashMap<String, Vec<(usize, u32)>>,
+    /// Where the walk of each lane read the data of a revolved surface, and its
+    /// reverse byte, in stream order.
+    surface_turns: HashMap<String, Vec<(usize, u32)>>,
     /// The counted lists of references that the walk of each lane read.
     reference_lists: HashMap<String, Vec<crate::carchive::references::ReferenceList>>,
     /// The macro features of each lane that take the mesh of another feature,
@@ -157,6 +163,8 @@ pub(crate) struct ExactProfiles {
     children: HashMap<String, Vec<(u32, Vec<u32>)>>,
     /// The surface extensions that the walk of each lane read.
     extensions: HashMap<String, Vec<crate::carchive::reader::WalkedExtension>>,
+    /// The curves of the contacts of the fill surfaces of each lane.
+    curve_contacts: HashMap<String, Vec<crate::carchive::reader::WalkedCurveContact>>,
     /// The body mirrors that the walk of each lane read.
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     /// What the components of the references of each lane name, with the
@@ -265,6 +273,36 @@ impl ExactProfiles {
     /// Keep the thin wall specs that the walk of the lane `lane` read.
     pub(crate) fn insert_thin_walls(&mut self, lane: &str, walls: Vec<(usize, u32)>) {
         self.thin_walls.insert(lane.to_owned(), walls);
+    }
+
+    /// Keep the ends of the revolutions of the lane `lane`.
+    pub(crate) fn insert_turn_ends(&mut self, lane: &str, ends: Vec<(usize, u32)>) {
+        self.turn_ends.insert(lane.to_owned(), ends);
+    }
+
+    /// The end condition of the one end of a revolution in `span` of the lane
+    /// `lane`.
+    pub(crate) fn turn_end(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
+        one_word(self.turn_ends.get(lane)?, span)
+    }
+
+    /// Keep the reverse bytes of the revolved surfaces of the lane `lane`.
+    pub(crate) fn insert_surface_turns(&mut self, lane: &str, turns: Vec<(usize, u32)>) {
+        self.surface_turns.insert(lane.to_owned(), turns);
+    }
+
+    /// The turn sense of the one revolved surface in `span` of the lane `lane`.
+    pub(crate) fn surface_turn(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<super::turn_sense::TurnSense> {
+        use super::turn_sense::TurnSense;
+        match one_word(self.surface_turns.get(lane)?, span)? {
+            0 => Some(TurnSense::Stored),
+            1 => Some(TurnSense::Reversed),
+            _ => None,
+        }
     }
 
     /// Keep the counted lists of references that the walk of the lane `lane`
@@ -473,6 +511,32 @@ impl ExactProfiles {
         let after = entities.partition_point(|(end, _)| *end <= extension.at);
         let limit = entities.get(after).filter(|(end, _)| *end <= span.end);
         Some((extension, limit.and_then(|(_, entity)| entity.as_ref())))
+    }
+
+    /// Keep the curves of fill surface contacts that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn insert_curve_contacts(
+        &mut self,
+        lane: &str,
+        contacts: Vec<crate::carchive::reader::WalkedCurveContact>,
+    ) {
+        self.curve_contacts.insert(lane.to_owned(), contacts);
+    }
+
+    /// The curves of the contacts in `span` of the lane `lane`, in stream
+    /// order. None where the walk stopped before the end of the span.
+    pub(crate) fn curve_contacts(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::reader::WalkedCurveContact] {
+        let contacts = self.curve_contacts.get(lane).map_or(&[][..], Vec::as_slice);
+        if self.stopped_in(lane, span) {
+            return &[];
+        }
+        let [first, last] =
+            [span.start, span.end].map(|at| contacts.partition_point(|contact| contact.end <= at));
+        contacts.get(first..last).unwrap_or_default()
     }
 
     /// Keep the body mirrors that the walk of the lane `lane` read.

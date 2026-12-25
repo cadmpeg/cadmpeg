@@ -125,7 +125,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
         let [profile] = profiles.as_mut_slice() else {
             continue;
         };
-        let Some(area) = extrusion_profile_signed_area(ctx, profile)? else {
+        let Some(area) = extrusion_profile_signed_area(profile) else {
             continue;
         };
         let vertex_curves = profile

@@ -45,6 +45,7 @@ use crate::psm::{Cluster, Object, TypeTable};
 
 pub(crate) mod current_members;
 pub(crate) mod loft_guides;
+pub(crate) mod member_chain;
 mod pattern_profile;
 mod profile_sets;
 mod relations;

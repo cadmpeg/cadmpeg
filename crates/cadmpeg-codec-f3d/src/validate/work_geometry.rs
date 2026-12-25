@@ -444,17 +444,20 @@ pub(super) fn valid_vertex_recipe(
         Some(resolution) => {
             let state_id = resolution.state_id;
             let vertex_slot = resolution.vertex_slot();
+            // The state ids of two body histories can be equal, and the
+            // resolution does not name its history.
             let histories = ctx.documents.of(&scope.id);
-            let mut states = histories
-                .iter()
-                .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-                .filter(|(_, state)| state.state_id == state_id);
-            states.next().is_some_and(|(history, state)| {
-                states.next().is_none()
-                    && history.topology(state).map_or_else(
+            histories.iter().any(|history| {
+                let mut states = history
+                    .states()
+                    .iter()
+                    .filter(|state| state.state_id == state_id);
+                states.any(|state| {
+                    history.topology(state).map_or_else(
                         || ctx.documents.is_finalized(&scope.id),
                         |topology| topology.vertices.contains(&vertex_slot),
                     )
+                })
             })
         }
     };
