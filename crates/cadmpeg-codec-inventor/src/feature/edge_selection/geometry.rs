@@ -451,4 +451,4 @@ pub(super) fn selected(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

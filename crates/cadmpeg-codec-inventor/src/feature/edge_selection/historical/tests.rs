@@ -25,6 +25,17 @@ fn operations(features: &[Feature]) -> Operations {
         .collect()
 }
 
+/// The edges of `selectors` in a stream that holds only `records`.
+fn selected(
+    ctx: &DecodeContext<'_>,
+    records: &[Record],
+    selectors: &[StoredSelector],
+    schema: u32,
+) -> Result<HashMap<u32, SelectedEdge>, CodecError> {
+    let subtypes = SubtypeTable::from_records(records);
+    super::selected(ctx, records, &subtypes, selectors, schema)
+}
+
 /// Join native edge records and return the historical edge groups read.
 fn project(
     ctx: &DecodeContext<'_>,

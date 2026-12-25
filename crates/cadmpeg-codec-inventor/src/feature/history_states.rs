@@ -18,6 +18,7 @@ use cadmpeg_asm::history::{
     FramedSpan, HistoryChain, RecordArchiveFrames,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
+use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -895,13 +896,42 @@ pub(crate) struct Closed<'a> {
     pub(crate) active_count: i64,
     /// States of the chain and the first state of each source index.
     pub(crate) index: StateIndex,
+    /// The save format version of the carrier header.
+    save_format_version: Option<u32>,
     frames: RefCell<Option<RecordArchiveFrames>>,
     archive: OnceCell<Option<HashMap<i64, Record>>>,
+    subtypes: OnceCell<SubtypeTable>,
+}
+
+/// The records of the carrier stream that a state selects from.
+#[derive(Clone, Copy)]
+pub(crate) struct Stream<'c> {
+    /// Records of every revision, by revision identifier.
+    pub(crate) archive: &'c HashMap<i64, Record>,
+    /// The subtype definitions of the stream, which `{ref N}` numbers in
+    /// every state.
+    pub(crate) subtypes: &'c SubtypeTable,
+}
+
+/// Subtype definitions of the carrier, in byte order: the active records,
+/// then the archived revisions. A `{ref N}` in a history state names
+/// definition `N` of this table, including a definition the state does not list.
+pub(crate) fn stream_subtype_table(
+    archive: &HashMap<i64, Record>,
+    save_format_version: Option<u32>,
+) -> SubtypeTable {
+    let mut records: Vec<&Record> = archive.values().collect();
+    records.sort_by_key(|record| (record.offset, record.index));
+    SubtypeTable::from_record_refs(&records).with_save_format_version(save_format_version)
 }
 
 impl<'a> Closed<'a> {
     /// Join a prepared chain to its state index.
-    pub(crate) fn new(chain: Chain<'a>, index: StateIndex) -> Self {
+    pub(crate) fn new(
+        chain: Chain<'a>,
+        index: StateIndex,
+        save_format_version: Option<u32>,
+    ) -> Self {
         let Chain {
             views,
             frames,
@@ -913,8 +943,10 @@ impl<'a> Closed<'a> {
             archived_ids,
             active_count,
             index,
+            save_format_version,
             frames: RefCell::new(Some(frames)),
             archive: OnceCell::new(),
+            subtypes: OnceCell::new(),
         }
     }
 
@@ -971,6 +1003,18 @@ impl<'a> Closed<'a> {
                 historical_record_archive(&self.views, frames)
             })
             .as_ref()
+    }
+
+    /// The archive with its subtype definitions. `None` when the archive does
+    /// not close.
+    pub(crate) fn stream(&self) -> Option<Stream<'_>> {
+        let archive = self.archive()?;
+        Some(Stream {
+            archive,
+            subtypes: self
+                .subtypes
+                .get_or_init(|| stream_subtype_table(archive, self.save_format_version)),
+        })
     }
 }
 
@@ -1069,7 +1113,11 @@ fn read<'a>(
     };
     Ok(
         match index_chain(&chain, carrier.schema, MAX_STATE_SCAN_WORK) {
-            Reading::Read(index) => Read::Closed(Box::new(Closed::new(*chain, index))),
+            Reading::Read(index) => Read::Closed(Box::new(Closed::new(
+                *chain,
+                index,
+                header.metadata.save_format_version,
+            ))),
             Reading::Unread(reason) => Read::Unread(UnreadChain { reason, start }),
         },
     )

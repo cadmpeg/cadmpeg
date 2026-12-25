@@ -298,7 +298,7 @@ fn a_walk_gives_the_states_from_the_newest_to_the_oldest_that_it_is_asked_for() 
     let Reading::Read(index) = index_chain(&chain, 44, MAX_STATE_SCAN_WORK) else {
         panic!("the chain reads");
     };
-    let closed = Closed::new(*chain, index);
+    let closed = Closed::new(*chain, index, None);
     let visited = |oldest| {
         let mut states = Vec::new();
         let walked = closed.walk_back_to(oldest, |state| {

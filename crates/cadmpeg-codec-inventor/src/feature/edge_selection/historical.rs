@@ -149,9 +149,12 @@ pub(crate) const fn supported_schema(schema: u32) -> bool {
     matches!(schema, 38 | 40 | 41 | 42 | 43 | 44)
 }
 
+/// The edge of each selector whose matched owners in `records` agree.
+/// `subtypes` holds the definitions of the stream that `records` come from.
 pub(in crate::feature) fn selected(
     ctx: &DecodeContext<'_>,
     records: &[Record],
+    subtypes: &SubtypeTable,
     selectors: &[StoredSelector],
     schema: u32,
 ) -> Result<HashMap<u32, SelectedEdge>, CodecError> {
@@ -159,7 +162,6 @@ pub(in crate::feature) fn selected(
         return Ok(HashMap::new());
     }
     let by_index = super::records_by_index(records);
-    let subtypes = SubtypeTable::from_records(records);
     let mut matches = super::MatchedOwners::default();
     for record in records {
         if let Some(matched) = super::matched_qualified(record, schema) {
@@ -196,7 +198,7 @@ pub(in crate::feature) fn selected(
                 break;
             };
             let Some((found, approximation)) =
-                super::geometry::revision(ctx, edge, &by_index, &subtypes)?
+                super::geometry::revision(ctx, edge, &by_index, subtypes)?
             else {
                 agree = false;
                 break;

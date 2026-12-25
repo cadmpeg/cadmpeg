@@ -11,6 +11,7 @@ use crate::{
     record_issue::{RecordIssue, RecordIssueFamily},
     rse::{RseInventory, SegmentKind},
 };
+use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_asm::sab::{Record, Token};
 #[cfg(test)]
 use cadmpeg_core::decode::View;
@@ -838,7 +839,8 @@ pub(super) fn inventory(
     });
     let state_selectors = stored_selectors.clone();
     let historical: HashMap<_, _> = if archive_complete {
-        historical::selected(ctx, &records, &stored_selectors, carrier.schema)?
+        let subtypes = SubtypeTable::from_records(&records);
+        historical::selected(ctx, &records, &subtypes, &stored_selectors, carrier.schema)?
             .into_iter()
             .map(|(source, edge)| ((token.clone(), source), edge))
             .collect()
