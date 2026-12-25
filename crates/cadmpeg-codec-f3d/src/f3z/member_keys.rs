@@ -255,7 +255,7 @@ impl MemberKeys {
                 for record in records {
                     if let Some(target) = map(record.id()) {
                         targets.push((record.id().to_owned(), target));
-                        rescoped.push(super::merge::rescope_record(ctx, record, name, &map)?);
+                        rescoped.push(super::native_ids::rescope_record(ctx, record, name, &map)?);
                     } else {
                         rescoped.push(record.clone());
                     }
