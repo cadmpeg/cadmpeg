@@ -42,12 +42,8 @@ pub(crate) struct SketchText {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum SketchTextSize {
-    /// The cap height.
     CapHeight(PositiveLength),
-    /// The font size in points.
     Points(std::num::NonZeroU32),
-    /// A cap height slot that is neither positive nor `-1`, or a point
-    /// size of `0`.
     Unread,
 }
 
@@ -64,8 +60,6 @@ pub(crate) struct SketchPlaneFrame {
     origin: FinitePoint3,
     normal: FiniteVector3,
     u_axis: FiniteVector3,
-    /// Whether the record of the frame marks a normal that points into the
-    /// face the sketch lies on (`sldprt.md` §2).
     inward: bool,
 }
 
@@ -213,10 +207,6 @@ pub(crate) enum Helper {
     /// point remains, and the decoder charges `design.hole-point-type-assumed`
     /// (open item EV-253).
     SelectorZero,
-    /// A curve handle whose slot holds no curve record. The handle states no
-    /// curve of the sketch: no layout of the sketch gives it curve geometry,
-    /// and the entity list of the application holds no curve for it. A
-    /// relation, a profile loop, a feature or a name keeps it.
     Unlisted,
 }
 
@@ -237,7 +227,6 @@ pub(crate) struct SketchEntity {
     pub(crate) construction: bool,
     construction_read: bool,
     projection_instance: Option<String>,
-    /// The entity of the block definition that the entity is a copy of.
     projection_source: Option<SketchEntityId>,
     pub(crate) native_ref: Option<String>,
     pub(crate) geometry_ref: Option<String>,
@@ -387,7 +376,6 @@ pub(crate) enum SketchGeometryDefinition<P = Point2, L = Length, M = EllipseRadi
         center: P,
         major_angle: Angle,
         radii: M,
-        /// The range of the parameter, of an elliptical arc.
         bounds: Option<[Angle; 2]>,
     },
     Nurbs {
@@ -495,7 +483,6 @@ impl SketchGeometry {
         })
     }
 
-    /// The start and the end of the curve, where it has two.
     pub(crate) fn ends(&self) -> Option<[Point2; 2]> {
         let ends = match self.definition() {
             SketchGeometryDefinition::Nurbs { curve } => curve.end_poles()?,
@@ -504,8 +491,6 @@ impl SketchGeometry {
         Some(ends.map(FinitePoint2::get))
     }
 
-    /// The ends of an edge on the curve. The edge of a circle and of a full
-    /// ellipse starts and ends at the parameter 0.
     pub(crate) fn edge_ends(&self) -> Option<[Point2; 2]> {
         self.ends().or_else(|| {
             let curve = self.planar_curve().filter(PlanarCurve::closes)?;

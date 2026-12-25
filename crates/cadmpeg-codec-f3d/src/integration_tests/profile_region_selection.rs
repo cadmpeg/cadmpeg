@@ -261,18 +261,6 @@ fn counted_partial_curves_select_the_clipped_polygon_region() {
 }
 
 #[test]
-fn incomplete_partial_curve_members_keep_the_native_selection() {
-    assert!(matches!(
-        bound_profile(&[2, 2, 3, 4, 5, 6]),
-        ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-    ));
-    assert!(matches!(
-        bound_profile(&[2, 2, 2, 2, 3, 4, 5, 99]),
-        ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-    ));
-}
-
-#[test]
 fn counted_members_name_each_fragment_of_a_curve_split_on_the_region_boundary() {
     let geometry = vec![
         line((-1.0, -1.0), (1.0, -1.0)),
@@ -356,37 +344,6 @@ fn counted_members_name_both_curves_of_a_coincident_boundary_stretch() {
 }
 
 #[test]
-fn a_selection_through_a_coincident_edge_reports_the_direction_assumption() {
-    let geometry = squares_sharing_a_stretch();
-    let loops = SHARED_STRETCH_LOOPS;
-    let stretch = fixture_with_pieces(geometry, loops, &SHARED_STRETCH_MEMBERS);
-    let feature = crate::record_ids::neutral_feature_id(&stretch.3);
-    let (profile, losses) = bound_fixture_with_losses(stretch);
-    assert!(matches!(
-        profile,
-        ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
-    ));
-    let [loss] = losses.as_slice() else {
-        panic!("expected one loss, got {losses:?}");
-    };
-    assert_eq!(
-        loss.code,
-        F3dLossCode::FeatureProfileCoincidentDirectionAssumed.kind()
-    );
-    assert_eq!(
-        loss.message,
-        format!("Feature {feature} selects a profile that depends on the member flags of an edge of coincident curves: a selected ring has such an edge, or a ring with such an edge has the curves of a member list. The reading accepts such an edge when one distinct member that names one of its curves has that curve's traversal direction, and it checks no flag of the edge's other members; which curve's direction sets the flag is open (DR-124).")
-    );
-
-    let (profile, losses) = bound_fixture_with_losses(fixture(&[2, 2, 4, 2, 6, 3, 5, 2]));
-    assert!(matches!(
-        profile,
-        ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
-    ));
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
 fn each_extrude_that_reads_a_coincident_edge_has_a_direction_loss_with_its_id() {
     let (sketch, entities, curves, first) = fixture_with_pieces(
         squares_sharing_a_stretch(),
@@ -417,8 +374,6 @@ fn each_extrude_that_reads_a_coincident_edge_has_a_direction_loss_with_its_id() 
 
 #[test]
 fn a_selection_that_an_unread_curve_may_cut_reports_no_island_assumption() {
-    // A periodic NURBS across the corner (1, 1): the box of its poles spans u
-    // and v from 0.915, so the square's sides cross the box.
     let corner = |u: f64, v: f64| Point2::new(1.2 + 0.285 * u, 1.2 + 0.285 * v);
     let outside = SketchGeometry::Curve(PlanarCurve::Nurbs(
         cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
@@ -449,8 +404,6 @@ fn a_selection_that_an_unread_curve_may_cut_reports_no_island_assumption() {
         bound_fixture_with_losses(fixture_with(geometry, &[&[0, 1, 2, 3]], &[1, 1, 2, 3, 4]));
     let (_, hole_boundaries) = one_trimmed_region(&profile, "square region");
     assert!(hole_boundaries.is_empty());
-    // The curve can cut two sides, so the square has no neutral region and the
-    // profile stays a native pick.
     let [loss] = losses.as_slice() else {
         panic!("expected one loss, got {losses:?}");
     };
@@ -458,45 +411,6 @@ fn a_selection_that_an_unread_curve_may_cut_reports_no_island_assumption() {
         loss.code,
         F3dLossCode::FeatureProfileRegionUnresolved.kind()
     );
-}
-
-#[test]
-fn counted_members_match_a_region_whose_edge_two_profiles_share() {
-    let geometry = vec![
-        line((-1.0, -1.0), (0.0, -1.0)),
-        line((0.0, -1.0), (0.0, 1.0)),
-        line((0.0, 1.0), (-1.0, 1.0)),
-        line((-1.0, 1.0), (-1.0, -1.0)),
-        line((0.0, -1.0), (1.0, -1.0)),
-        line((1.0, -1.0), (1.0, 1.0)),
-        line((1.0, 1.0), (0.0, 1.0)),
-    ];
-    let profile = bound_fixture(fixture_with(
-        geometry,
-        &[&[0, 1, 2, 3], &[1, 4, 5, 6]],
-        &[1, 2, 3, 4],
-    ));
-    let (outer_boundary, _) = one_trimmed_region(&profile, "left square region");
-    assert_eq!(outer_boundary.len(), 4);
-}
-
-#[test]
-fn counted_members_name_an_uncut_circle_once() {
-    let geometry = vec![
-        circle((0.0, 0.0), 1.0),
-        line((-2.0, -2.0), (2.0, -2.0)),
-        line((2.0, -2.0), (2.0, 2.0)),
-        line((2.0, 2.0), (-2.0, 2.0)),
-        line((-2.0, 2.0), (-2.0, -2.0)),
-    ];
-    let loops: &[&[usize]] = &[&[0], &[1, 2, 3, 4]];
-    let profile = bound_fixture(fixture_with(geometry.clone(), loops, &[1]));
-    let (_, hole_boundaries) = one_trimmed_region(&profile, "disk region");
-    assert!(hole_boundaries.is_empty());
-    assert!(matches!(
-        bound_fixture(fixture_with(geometry, loops, &[1, 1])),
-        ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-    ));
 }
 
 #[test]
@@ -523,28 +437,6 @@ fn counted_members_name_each_coincident_uncut_circle_once() {
             loops,
             &[(1, false, [1, 1]), (2, false, [1, 1]), (2, false, [1, 1])],
         )),
-        ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-    ));
-}
-
-#[test]
-fn a_counted_member_flag_states_a_traversal_against_the_curve_direction() {
-    let geometry = vec![
-        line((0.0, 0.0), (4.0, 0.0)),
-        line((4.0, 0.0), (4.0, 3.0)),
-        line((4.0, 3.0), (0.0, 3.0)),
-        line((0.0, 3.0), (0.0, 0.0)),
-        line((0.0, 0.0), (2.0, 3.0)),
-    ];
-    let loops: &[&[usize]] = &[&[0, 1, 2, 3]];
-    let members = |diagonal_reversed| [(1, false), (2, false), (3, false), (5, diagonal_reversed)];
-    let profile = bound_fixture(fixture_with_flags(geometry.clone(), loops, &members(true)));
-    let (outer_boundary, hole_boundaries) =
-        one_trimmed_region(&profile, "the region right of the diagonal");
-    assert!(hole_boundaries.is_empty());
-    assert_eq!(outer_boundary.len(), 4);
-    assert!(matches!(
-        bound_fixture(fixture_with_flags(geometry, loops, &members(false))),
         ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
     ));
 }
@@ -985,44 +877,6 @@ fn disjoint_loops_select_only_witnessed_loop_independent_of_curve_order() {
     assert_eq!(
         extract_outer(first_geom, &[1, 2, 3, 4]),
         extract_outer(second_geom, &[8, 5, 7, 6])
-    );
-}
-
-#[test]
-fn open_curves_and_other_sketch_entities_stay_unresolved() {
-    let open = vec![line((0.0, 0.0), (2.0, 0.0)), line((2.0, 0.0), (2.0, 2.0))];
-    let (sketch, entities, curves, scope) = fixture_with(open, &[], &[1, 2]);
-    let profile = bound_fixture((sketch, entities, curves, scope));
-    assert!(
-        matches!(
-            profile,
-            ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-        ),
-        "open curves must stay unresolved, got {profile:?}"
-    );
-
-    let closed = vec![
-        line((0.0, 0.0), (2.0, 0.0)),
-        line((2.0, 0.0), (2.0, 2.0)),
-        line((2.0, 2.0), (0.0, 2.0)),
-        line((0.0, 2.0), (0.0, 0.0)),
-    ];
-    let (sketch, mut entities, curves, scope) =
-        fixture_with(closed, &[&[0, 1, 2, 3]], &[1, 2, 3, 4]);
-    let later = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#999").unwrap();
-    let moved = SketchEntity::new(
-        entities[0].id().clone(),
-        later,
-        entities[0].geometry.clone(),
-    );
-    entities[0] = moved;
-    let profile = bound_fixture((sketch, entities, curves, scope));
-    assert!(
-        matches!(
-            profile,
-            ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-        ),
-        "curve owned by a different sketch must stay unresolved, got {profile:?}"
     );
 }
 

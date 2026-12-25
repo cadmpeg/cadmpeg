@@ -355,7 +355,6 @@ pub(crate) enum DesignAssemblyAlignmentForm {
         carriers: DesignAssemblyLegacyOperands,
         solved_frame: DesignAssemblySolvedFrame,
         limits: Option<DesignAssemblyLimits>,
-        /// Preserve omission of the redundant frame field in older native records.
         frames_field_present: bool,
     },
     Frames {
@@ -469,12 +468,6 @@ impl DesignAssemblyAlignment {
             }
             _ => None,
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn operand_paths(&self) -> Option<[DesignAssemblyOperandPath; 2]> {
-        self.operand_path_refs()
-            .map(|paths| paths.map(Clone::clone))
     }
 
     pub(crate) fn operand_path_refs(&self) -> Option<[&DesignAssemblyOperandPath; 2]> {
@@ -1542,8 +1535,6 @@ impl DesignAssemblyOperandPath {
             identity_guids,
         )
     }
-    /// A path whose record `type_guid` admitted it, or `None` for a path
-    /// admitted by its class tag.
     pub(crate) fn try_new_typed(
         link: DesignAssemblyOperandPathLink,
         record_index: u32,
@@ -1631,7 +1622,6 @@ impl DesignAssemblyOperandPath {
     pub(crate) fn class_tag(&self) -> &DesignClassTag {
         &self.class_tag
     }
-    /// Whether the path record's type, not its class tag, admitted it.
     pub(crate) fn admitted_by_type(&self) -> bool {
         self.type_guid.is_some()
     }
@@ -1669,9 +1659,6 @@ impl DesignAssemblyOperandPath {
     pub(crate) fn identity_pair_words(&self) -> &[Located<u32>] {
         &self.identity_pair_words
     }
-    /// This path with the word after the u32 value 2 of each identity pair,
-    /// in source order. Only a typed path stores the words, each 0 or 1, at
-    /// most one per identity pair.
     pub(crate) fn with_identity_pair_words(
         mut self,
         words: Vec<Located<u32>>,
@@ -1694,8 +1681,6 @@ impl DesignAssemblyOperandPath {
         self.identity_pair_words = words;
         Ok(self)
     }
-    /// This path with the ordered occurrence lists after its identity GUIDs.
-    /// A continued path keeps each record's lists before the next record's lists.
     pub(crate) fn with_occurrence_lists(
         mut self,
         lists: Vec<Vec<Located<DesignOccurrenceKey>>>,
@@ -1718,8 +1703,6 @@ impl DesignAssemblyOperandPath {
         self.occurrence_lists = lists;
         Ok(self)
     }
-    /// This path continued by a further path record of its own form: two
-    /// class-330 records, or two records admitted by the typed path type.
     pub(crate) fn try_append(self, continuation: Self) -> Option<Self> {
         if self.is_root() || continuation.is_root() {
             return None;

@@ -21,10 +21,8 @@ use crate::families::a5a8::records::FreeformSurface;
 use crate::families::standard::records::StandardFaceBounds;
 use crate::places::Places;
 
-/// The least number of distinct boundary points that bind a spline surface.
 const SPLINE_WITNESSES: usize = 3;
 
-/// The places of a face with an unknown surface and of that surface.
 #[derive(Clone, Copy)]
 pub(super) struct UnknownFace {
     pub(super) face: usize,
@@ -48,15 +46,11 @@ pub(super) fn unknown_faces(ir: &CadIr, places: &Places) -> Vec<UnknownFace> {
         .collect()
 }
 
-/// The ordinal of a face in the standard face population.
 pub(super) fn standard_ordinal(face: &Face) -> Option<usize> {
     let ordinal = face.id.as_str().strip_prefix("catia:standard:face#")?;
     ordinal.parse().ok()
 }
 
-/// The distinct boundary points of a face: its vertices and the middle of each
-/// edge with an evaluated interval. `None` where a part of its boundary is not
-/// in the document.
 pub(super) fn boundary_witnesses(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -97,7 +91,6 @@ pub(super) fn boundary_witnesses(
     Ok(Some(points))
 }
 
-/// Writes one candidate surface to the surface at each place.
 pub(super) fn write_carriers(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl AnnotationStorage>,
@@ -113,8 +106,6 @@ pub(super) fn write_carriers(
     Ok(count)
 }
 
-/// A face owner record: its model-space box and the places of the spline
-/// carriers that its chart rectangle admits.
 pub(super) struct CarrierOwner {
     pub(super) bounds: [[f32; 2]; 3],
     pub(super) carriers: Vec<usize>,
@@ -132,10 +123,6 @@ impl CarrierOwner {
     }
 }
 
-/// Binds spline carriers to the standard faces with unknown surfaces. An owner
-/// admits a face inside its box, with each of its carriers that holds the
-/// boundary points of the face. A face takes the carrier that it has in every
-/// assignment of distinct owners to all these faces.
 pub(super) fn bind_owned_carriers(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -158,8 +145,6 @@ pub(super) fn bind_owned_carriers(
     }
     let mut domains = Vec::new();
     for &(item, ordinal) in &faces {
-        // Each face needs an owner, so one face without a candidate leaves none
-        // of them bound.
         let Some(Some(bounds)) = face_bounds.get(ordinal) else {
             return Ok(0);
         };
@@ -226,7 +211,6 @@ fn holds_all(
     Ok(true)
 }
 
-/// The one candidate that each surface takes from all its faces.
 pub(super) fn agreed<T: Copy + PartialEq>(
     votes: impl IntoIterator<Item = (usize, T)>,
 ) -> HashMap<usize, T> {

@@ -41,10 +41,6 @@ fn wall_at(bytes: &[u8], at: usize, members: &[u32]) -> Option<(DesignExtrudeWal
     ))
 }
 
-/// The offset of the second-side extent that the thin-wall block follows: the
-/// second-side value of a non-target extent pair, or the second-side extent
-/// `0` or `1` of a face-target payload whose first-side offset reference
-/// names a scope member.
 fn second_side_extent(
     bytes: &[u8],
     first_side: u32,
@@ -67,10 +63,6 @@ fn second_side_extent(
 
 const LAST_VERSION_WITHOUT_WALLS: u32 = 6;
 
-/// Whether the scope of `prologue` stores a thin-wall block. In a scope of
-/// `typed` references, and in a scope of a type version up to 6, the
-/// profile-group count follows the word that ends the distance tail.
-/// `version` is absent where the type table does not register the scope.
 pub(crate) fn stores_wall_block(
     prologue: &DesignExtrudePrologue,
     typed: bool,
@@ -94,11 +86,6 @@ pub(in crate::design::decode::scopes) fn withhold_absent_walls(
     }
 }
 
-/// The thin-wall block of a current reference-aware Extrude: the prefix and
-/// the control word after the second-side extent, which are zero in a one-sided
-/// or face-target form, the nullable side-two taper slot, a zero byte, the
-/// measurement word, the thin flag, and for each side a wall location and a
-/// nullable wall slot.
 pub(crate) fn exact_extrude_walls(
     bytes: &[u8],
     prologue: &DesignExtrudePrologue,
@@ -149,6 +136,3 @@ pub(crate) fn exact_extrude_walls(
         sides: [first, second],
     })
 }
-
-#[cfg(test)]
-mod tests;

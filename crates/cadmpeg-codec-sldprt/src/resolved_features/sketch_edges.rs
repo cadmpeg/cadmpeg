@@ -24,15 +24,10 @@ const EPS_SKETCH_EDGES_NURBS_VERTEX_INVERSION_MM: f64 = 1.0e-2;
 const EPS_SKETCH_EDGES_CIRCLE_CONTAINS_POINT_E9: f64 = 1.0e-9;
 const EPS_SKETCH_EDGES_ELLIPSE_CONTAINS_POINT_E9: f64 = 1.0e-9;
 
-/// The projection tolerance of one edge projected onto a sketch plane.
-///
-/// The projection resolves to [`EPS_SKETCH_EDGES_PROJECT_EDGE_E9`]. An edge
-/// that states a finer tolerance, or no tolerance, projects at that bound.
 #[derive(Debug, Clone, Copy)]
 struct EdgeProjectionTolerance(f64);
 
 impl EdgeProjectionTolerance {
-    /// The projection tolerance of `edge`.
     fn of(edge: &cadmpeg_ir::topology::Edge) -> Self {
         Self(
             edge.tolerance

@@ -15,8 +15,6 @@ pub(crate) struct TrimmedRegions {
     /// The linear tolerance of the document, in millimetres.
     tolerance: f64,
     neutral: Arrangements,
-    /// The arrangements at the tolerance of the document, where that joins
-    /// more points than the neutral one.
     coarse: Option<Arrangements>,
 }
 
@@ -35,8 +33,6 @@ impl TrimmedRegions {
         self.tolerance
     }
 
-    /// The region that `outer` and `holes` bound in `sketch`, where each use
-    /// runs whole pieces of its curve. The neutral tolerance comes first,
     /// because a reader of the region cuts the curves again at it. Rings that
     /// name an ellipse and use every curve whole need no arrangement.
     pub(crate) fn region<H>(

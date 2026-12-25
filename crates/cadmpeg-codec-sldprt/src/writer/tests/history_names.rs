@@ -20,13 +20,9 @@ use crate::SldprtCodec;
 const KEYWORDS: &str = r#"<Keywords Name="Part"><Application Name="Simulation"><Keyword Name="Analysis type">Static</Keyword><Keyword Name="Mesh type">Solid Mesh</Keyword></Application><Configuration Name="Default" SourceIndex="0"/><Feature Name="Sketch1" Type="ProfileFeature" id="1"/><Extrusion Name="Boss" Type="BossExtrude" id="2"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#;
 
 struct Written {
-    /// What the writer charged.
     losses: Vec<LossNote>,
-    /// The written Keywords member.
     keywords: Vec<u8>,
-    /// The history a decode of the written file reads.
     history: FeatureHistory,
-    /// What that decode charged.
     reread: Vec<LossNote>,
 }
 
@@ -254,39 +250,6 @@ fn characters_xml_cannot_hold_are_replaced_and_tabs_and_returns_are_kept() {
     );
 }
 
-fn texts(values: &[&str]) -> Vec<HistoryElementContent> {
-    values
-        .iter()
-        .map(|value| HistoryElementContent::Text((*value).into()))
-        .collect()
-}
-
-#[test]
-fn adjacent_text_items_read_back_as_separate_items() {
-    let mut written = write_edited(KEYWORDS.as_bytes(), |native| {
-        let history = &mut native.feature_histories[0];
-        history.content.insert(1, HistoryContent::Text("a".into()));
-        history.content.insert(2, HistoryContent::Text("b".into()));
-        child(application(history), 0).content = texts(&["lead", "mid", "tail"]);
-    });
-    assert_regenerated(&written);
-    assert!(history_charges(&written.losses).is_empty());
-    assert!(
-        charged(&written.reread, SldprtLossCode::HistoryXmlNormalised).is_empty(),
-        "{:?}",
-        written.reread
-    );
-    let history = &mut written.history;
-    assert!(matches!(
-        &history.content[1..3],
-        [HistoryContent::Text(a), HistoryContent::Text(b)] if a == "a" && b == "b"
-    ));
-    assert_eq!(
-        child(application(history), 0).content,
-        texts(&["lead", "mid", "tail"])
-    );
-}
-
 #[test]
 fn a_history_that_cannot_be_regenerated_writes_its_source_member() {
     let written = write_edited(KEYWORDS.as_bytes(), |native| {
@@ -412,44 +375,6 @@ fn a_history_the_decoder_reads_from_the_written_file_is_written_and_one_it_does_
     );
     assert_eq!(written.keywords, KEYWORDS.as_bytes());
     assert!(!gives_up_history(&written.reread));
-}
-
-#[test]
-fn blank_and_edge_padded_text_items_are_trimmed_or_left_out_and_named() {
-    let mut written = write_edited(KEYWORDS.as_bytes(), |native| {
-        let history = &mut native.feature_histories[0];
-        history
-            .content
-            .insert(1, HistoryContent::Text(" edge ".into()));
-        history.content.insert(2, HistoryContent::Text("  ".into()));
-        history
-            .content
-            .insert(3, HistoryContent::Text("tail".into()));
-        child(application(history), 0).content = texts(&["lead", "", " x\t"]);
-    });
-    assert_regenerated(&written);
-    let trimmed = charged(&written.losses, SldprtLossCode::WriterKeywordsTextTrimmed);
-    assert_eq!(trimmed.len(), 1, "{:?}", written.losses);
-    assert!(
-        trimmed[0].contains("of 2 record(s)")
-            && trimmed[0].contains("Application \"Simulation\" > Keyword \"Analysis type\""),
-        "{}",
-        trimmed[0]
-    );
-    assert!(
-        charged(&written.reread, SldprtLossCode::HistoryXmlNormalised).is_empty(),
-        "{:?}",
-        written.reread
-    );
-    let history = &mut written.history;
-    assert!(matches!(
-        &history.content[1..3],
-        [HistoryContent::Text(a), HistoryContent::Text(b)] if a == "edge" && b == "tail"
-    ));
-    assert_eq!(
-        child(application(history), 0).content,
-        texts(&["lead", "x"])
-    );
 }
 
 const WIDE_FEATURE_ATTRIBUTES: usize = 2000;

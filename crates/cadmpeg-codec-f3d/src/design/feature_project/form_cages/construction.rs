@@ -106,14 +106,6 @@ impl FormNativeReference {
             resource: None,
         }
     }
-
-    #[doc = "Attach an alternative group label to the reference."]
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn with_group(mut self, group: FormReferenceGroup) -> Self {
-        self.group = Some(group);
-        self
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]

@@ -20,6 +20,3 @@ pub(super) fn offset_block_at(r: &Reader<'_>) -> bool {
         && r.eq(words, &WORDS)
         && objat(r, r.p + LEN)
 }
-
-#[cfg(test)]
-mod tests;

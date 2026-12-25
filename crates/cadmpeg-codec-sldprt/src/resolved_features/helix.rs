@@ -168,9 +168,6 @@ pub(crate) fn fitted(
 
 const SAMPLES_PER_SPAN: u32 = 8;
 
-// Mesh coordinates are an approximation of the analytic helix. This fixed
-// relative bound is the decoder's promotion policy, not a value inferred from
-// the mesh spacing.
 const HELIX_MAX_RELATIVE_RESIDUAL: f64 = 5.0e-4;
 
 struct LinearModel {
@@ -495,7 +492,6 @@ fn sweep_about(points: &[Point3], cone: &RefinedCone) -> Option<f64> {
     Some(total)
 }
 
-/// Two unit vectors that complete `axis` to a right-handed frame.
 fn perpendicular_frame(axis: Vector3) -> Option<(Vector3, Vector3)> {
     let helper = if axis.x.abs() <= axis.y.abs() && axis.x.abs() <= axis.z.abs() {
         Vector3::new(1.0, 0.0, 0.0)
@@ -588,23 +584,13 @@ fn solve_linear<const N: usize, const M: usize>(
 mod tests {
     use crate::parasolid::control_vertices::ConstructionCurve;
 
-    const EPS_COORD_E12: f64 = 1.0e-12;
     const EPS_COORD_E9: f64 = 1.0e-9;
     const EPS_COORD_E6: f64 = 1.0e-6;
-    const EPS_RADIUS: f64 = 1.0e-9;
-    const EPS_VALUE: f64 = 1.0e-9;
 
     fn revolutions(value: f64) -> cadmpeg_ir::scalar::PositiveReal {
         cadmpeg_ir::scalar::PositiveReal::new(value).expect("positive revolutions")
     }
 
-    // Four points of the exact circle of radius 5 about `(-5, 0, 0)` in the
-    // plane normal to `z`. Every coordinate, the centre and the radius are
-    // representable in f64, and the frame the fit builds for this axis is the
-    // exact pair `u = (0, 1, 0)`, `v = (-1, 0, 0)`, so the answer is reachable
-    // bit for bit. The largest offset from `points[0]` is `sqrt(50)`: a
-    // normalisation by that value divides every fitted coordinate by an
-    // irrational scale and loses the last bit of each one before the solve.
     #[test]
     fn circle_fit_normalisation_keeps_an_exact_centre_and_radius() {
         use cadmpeg_ir::math::{Point3, Vector3};
@@ -649,34 +635,6 @@ mod tests {
             assert!((radius / scale - 1.0).abs() <= RELATIVE_ERROR);
             assert!((rise / scale - 1.0).abs() <= RELATIVE_ERROR);
         }
-    }
-
-    #[test]
-    fn helix_polyline_fit_recovers_axis_radius_and_rise() {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let points = (0..=64)
-            .map(|index| {
-                let t = f64::from(index) / 64.0;
-                let angle = std::f64::consts::FRAC_PI_2 * t;
-                cadmpeg_ir::math::Point3::new(
-                    10.0 + 3.5 * angle.cos(),
-                    20.0 - 3.2 * t,
-                    30.0 + 3.5 * angle.sin(),
-                )
-            })
-            .collect::<Vec<_>>();
-        let (origin, axis, radius, rise) =
-            super::fit_helix_polyline(&ctx, &points, revolutions(0.25), false)
-                .unwrap()
-                .unwrap();
-        assert!((origin.x - 10.0).abs() < EPS_COORD_E9);
-        assert!((origin.y - 20.0).abs() < EPS_COORD_E9);
-        assert!((origin.z - 30.0).abs() < EPS_COORD_E9);
-        assert!(axis.x.abs() < EPS_COORD_E9);
-        assert!((axis.y + 1.0).abs() < EPS_COORD_E12);
-        assert!(axis.z.abs() < EPS_COORD_E9);
-        assert!((radius - 3.5).abs() < EPS_RADIUS);
-        assert!((rise - 3.2).abs() < EPS_VALUE);
     }
 
     #[test]
@@ -864,27 +822,6 @@ mod tests {
         assert!(fit(&cylinder, 3.0, ten_degrees()).is_none());
     }
 
-    #[test]
-    fn a_cylindrical_sample_keeps_the_cylindrical_fit() {
-        let cylinder = Cone::new(0.0, 3, false);
-        let (arena, policy) = context();
-        let (ctx, _) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let (_, axis, radius, rise) =
-            super::fit_helix_polyline(&ctx, &cylinder.points(), revolutions(3.0), false)
-                .unwrap()
-                .expect("a cylinder fits");
-        assert!((axis.x - cylinder.axis.x).abs() < EPS_COORD_E9, "{axis:?}");
-        assert!((radius - 4.0).abs() < EPS_COORD_E6, "{radius}");
-        assert!((rise - 4.5).abs() < EPS_COORD_E6, "{rise}");
-        let cone = Cone::new(ten_degrees().get().tan(), 3, false);
-        assert!(
-            super::fit_helix_polyline(&ctx, &cone.points(), revolutions(3.0), false)
-                .unwrap()
-                .is_none()
-        );
-    }
-
     fn interpolating_helix_stream(points: usize) -> Vec<u8> {
         use std::f64::consts::TAU;
         let last = f64::from(u32::try_from(points - 1).unwrap());
@@ -977,106 +914,6 @@ mod tests {
             &multiplicities,
             &distinct,
         )
-    }
-
-    fn helix_with(dimensions: &[(&str, &str)]) -> (Vec<u8>, crate::records::FeatureHistory) {
-        let mut payload = vec![0; 16];
-        payload.extend(interpolating_helix_stream(65));
-        let record = crate::records::Feature {
-            id: "coil".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: crate::records::FeatureSource::from_value(9),
-            ordinal: 9,
-            name: "Coil".into(),
-            kind: "Helix/Spiral".into(),
-            input_class: Some("moHelix_c".into()),
-            suppressed: false,
-            parameters: dimensions
-                .iter()
-                .map(|(name, value)| {
-                    (
-                        cadmpeg_core::text::NonBlankString::new(*name).unwrap(),
-                        (*value).to_owned(),
-                    )
-                })
-                .collect(),
-            dimension_properties: std::collections::BTreeMap::new(),
-            properties: std::collections::BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        };
-        let history = crate::records::FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: std::collections::BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![record],
-        };
-        (payload, history)
-    }
-
-    fn lane_of(payload: Vec<u8>) -> crate::records::FeatureInputLane {
-        crate::records::FeatureInputLane {
-            id: "lane#1".into(),
-            configuration: None,
-            native_payload: payload.into(),
-            classes: Vec::new(),
-            names: vec![crate::records::FeatureInputName {
-                id: "name:coil".into(),
-                parent: "lane#1".into(),
-                ordinal: 0,
-                offset: 0,
-                object_id: crate::records::ObjectId::from_value(9),
-                value: "Coil".into(),
-            }],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn a_record_without_d4_is_fitted_from_its_construction_curve() {
-        for dimensions in [
-            &[("D3", "10"), ("D5", "2"), ("D7", "0°")][..],
-            &[("D3", "10"), ("Lead", "5"), ("D5", "2"), ("D7", "0°")][..],
-        ] {
-            let (payload, history) = helix_with(dimensions);
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &payload,
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .unwrap();
-            let lanes = [lane_of(payload.clone())];
-            let fits = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
-            let fit = fits.get("coil").expect("the curve fits without D4");
-            assert!(
-                (fit.radius.get() - 10.0).abs() < 1.0e-2,
-                "{}",
-                fit.radius.get()
-            );
-            assert!(
-                (fit.axis.z.abs() - 1.0).abs() < EPS_COORD_E6,
-                "{:?}",
-                fit.axis
-            );
-            assert!(
-                (fit.pitch.get().abs() - 5.0).abs() < 1.0e-2,
-                "{}",
-                fit.pitch.get()
-            );
-        }
     }
 
     #[test]

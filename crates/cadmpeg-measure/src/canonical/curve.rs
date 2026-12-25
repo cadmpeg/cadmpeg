@@ -20,15 +20,15 @@ use crate::geom::{combine, offset};
 use crate::reason::UnavailableReason;
 use crate::report::CurveKind;
 
-/// Gauss-Newton steps that move an accepted curve parameter to the foot point.
 // resource-cap: MAX_FOOT_POINT_STEPS = 4
 const MAX_FOOT_POINT_STEPS: usize = 16;
 
 #[derive(Debug, Clone)]
 pub(crate) enum CurveShape {
-    /// `P = origin + t·direction`; `direction` has the curve's speed.
-    Line { origin: Point3, direction: Vector3 },
-    /// `P = center + a·cos t·e1 + b·sin t·e2` with unit orthogonal `e1`, `e2`.
+    Line {
+        origin: Point3,
+        direction: Vector3,
+    },
     Conic {
         center: Point3,
         e1: Vector3,
@@ -36,11 +36,10 @@ pub(crate) enum CurveShape {
         major: f64,
         minor: f64,
     },
-    /// One point.
-    Degenerate { point: Point3 },
-    /// Evaluated by the IR evaluators and mapped by the body placement.
+    Degenerate {
+        point: Point3,
+    },
     Evaluated,
-    /// No parameterization in this build.
     Unsupported(UnavailableReason),
 }
 
@@ -518,9 +517,6 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
-    /// The model-space second derivative at `t`; `None` for a curve with no
-    /// second-derivative evaluator: a procedural curve without a solved
-    /// cache, a degenerate curve, or one without a parameterization.
     pub(crate) fn second_derivative(
         &self,
         eval: &Eval<'_, '_>,

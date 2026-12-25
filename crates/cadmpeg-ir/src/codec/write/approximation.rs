@@ -57,14 +57,12 @@ struct FitEvaluation<'c> {
     exact_curve_work: WorkBudget,
     strict_curve_work: WorkBudget,
     refusal: Cell<Option<ResourceLimit>>,
-    /// The pools a fit run ahead draws on.
     ahead: Option<Drawn<'c>>,
 }
 
 struct Drawn<'p> {
     pools: &'p AheadPools,
     item: usize,
-    /// The work of each counter, in the order of [`FitEvaluation::counters`].
     work: [Cell<usize>; 3],
     exhausted_by_settle: [Cell<bool>; 3],
     samples: Cell<usize>,
@@ -141,11 +139,8 @@ impl<'c> FitEvaluation<'c> {
 #[derive(Clone, Copy, Debug)]
 struct FitBudget {
     samples: usize,
-    /// Poles left to write. A fit's grid may hold at most this many.
     poles: usize,
-    /// The largest grid, in poles, that a fit on this budget asked for.
     largest_grid: usize,
-    /// Whether a fit on this budget was refused a point evaluation.
     samples_ran_out: bool,
 }
 
@@ -170,7 +165,6 @@ struct SurfaceFit {
 #[derive(Debug)]
 struct AheadFit<T> {
     fit: T,
-    /// The work of each counter, in the order of [`FitEvaluation::counters`].
     work: [usize; 3],
     strict_exhausted: bool,
     assumed_strict_exhausted: bool,
@@ -257,11 +251,9 @@ enum AheadResult {
 }
 
 struct AheadPools {
-    /// The work of each counter, in the order of [`FitEvaluation::counters`].
     work: [PrefixSums; 3],
     samples: PrefixSums,
     poles: PrefixSums,
-    /// The export's work and budgets when the fits started, which each fit is allowed.
     start_work: [usize; 3],
     strict_initially_exhausted: bool,
     start: FitBudget,
@@ -855,9 +847,6 @@ impl<'a> Approximator<'a> {
     }
 }
 
-/// Samples the procedural surface `surface` into a cubic B-spline within its residual limit,
-/// drawing on `evaluation` and `budget`. A surface swept along a fixed direction is of
-/// degree one along the sweep.
 fn fit_surface(
     ir: &CadIr,
     index: &ModelIndex<'_>,
@@ -1463,8 +1452,6 @@ fn fit_exact_intersection(
     })
 }
 
-/// A sampled B-spline carrier for the procedural curve `curve`, drawing on `evaluation` and
-/// `budget`.
 fn sample_curve(
     ir: &CadIr,
     index: &ModelIndex<'_>,
@@ -1996,15 +1983,12 @@ fn face_domain(index: &ModelIndex<'_>, faces: &[&Face]) -> Option<[[f64; 2]; 2]>
 
 #[derive(Clone, Copy)]
 enum ExactCarrier<'ir> {
-    /// A transversal intersection of two solved surfaces.
     Intersection([crate::eval::SectionSupport<'ir>; 2]),
-    /// The contact of a constant blend with its solved support `side`.
     BlendRail {
         supports: [crate::eval::SectionSupport<'ir>; 2],
         side: usize,
         radius: f64,
     },
-    /// A constant blend's crossing with a solved surface that is not a support.
     BlendCap {
         supports: [crate::eval::SectionSupport<'ir>; 2],
         radius: f64,
@@ -2243,9 +2227,6 @@ fn spine_blend_face_domain(
     )?
 }
 
-/// The parameter domain of a rail curve: its stated range, its solved
-/// B-spline domain, the hull of its edge ranges, or the domain of the curve that
-/// it is offset from.
 fn curve_domain(
     index: &ModelIndex<'_>,
     edges: &CurveEdges<'_>,
@@ -2425,7 +2406,6 @@ pub fn linear_sweep_directrix<'ir>(
 struct Grid {
     rows: Vec<Vec<Point3>>,
     knots: [Vec<f64>; 2],
-    /// The largest distance between the carrier and the points at its probes.
     miss: f64,
 }
 
@@ -2467,7 +2447,6 @@ impl Patch {
 
 struct Axis {
     patches: Vec<Patch>,
-    /// The most patches the axis may have. No span may have more than [`MAX_PATCHES`].
     limit: usize,
 }
 
@@ -2533,7 +2512,6 @@ impl Axis {
         samples
     }
 
-    /// Clamped knots of the piecewise cubic Bézier chain over the axis.
     fn knots(&self) -> Vec<f64> {
         let mut knots: Vec<f64> = self
             .patches
@@ -2578,8 +2556,6 @@ fn blend(points: [Point3; 4], weights: [f64; 4]) -> Point3 {
     Point3::new(lane(|p| p.x), lane(|p| p.y), lane(|p| p.z))
 }
 
-/// Replace each run of samples at fractions 0, 1/3, 2/3 and 1 by the Bézier
-/// poles of the cubic that interpolates them.
 fn controls(points: &mut [Point3]) {
     let mut start = 0;
     while let Some([first, second, third, last]) = points.get_mut(start..start + 4) {
@@ -2606,7 +2582,6 @@ fn four(row: &[Point3], start: usize) -> Option<[Point3; 4]> {
     }
 }
 
-/// Point of the Bézier patch whose first pole is `(i, j)`.
 fn patch(rows: &[Vec<Point3>], i: usize, j: usize, u: f64, v: f64, curve: bool) -> Option<Point3> {
     let mut columns = [Point3::new(0.0, 0.0, 0.0); 4];
     for (k, column) in columns.iter_mut().enumerate() {
@@ -2620,8 +2595,6 @@ fn patch(rows: &[Vec<Point3>], i: usize, j: usize, u: f64, v: f64, curve: bool) 
     Some(bezier(columns, u))
 }
 
-/// Sample a cubic Bézier-chain carrier over `axes`, and split each patch
-/// whose probes miss `tolerance`.
 fn sample(
     mut axes: [Axis; 2],
     curve: bool,

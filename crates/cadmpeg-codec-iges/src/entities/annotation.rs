@@ -419,25 +419,18 @@ pub(crate) fn is_witness_line(entry: &DirectoryEntry) -> bool {
     (entry.entity_type, entry.form) == (106, 40)
 }
 
-/// What a parameter of an annotation points to.
 #[derive(Clone, Copy)]
 enum Child {
     Note,
     Leader,
-    /// The leader to the centre of a radius dimension.
     CenterLeader,
     Witness,
-    /// The witness line or the leader of an ordinate dimension.
     Ordinate,
-    /// A curve that a curve dimension measures.
     Curve,
-    /// The circle or the closed curve around the note of a point dimension.
     Enclosure,
-    /// The geometry of a general symbol.
     Geometry,
 }
 
-/// The records that the pointers of an annotation resolve in.
 #[derive(Clone, Copy)]
 struct Children<'a> {
     record: &'a ParameterRecord,
@@ -459,8 +452,6 @@ impl<'a> Children<'a> {
             .copied()
     }
 
-    /// Whether parameter `index` points to a valid `child` that depends on the
-    /// annotation.
     fn valid(&self, index: usize, child: Child) -> bool {
         let table = self.global_table;
         let Some(entry) = self.entry(index).filter(|entry| {
@@ -567,8 +558,6 @@ pub(crate) fn parameterized_curve_type(entry: &DirectoryEntry) -> bool {
     )
 }
 
-/// The children of a dimension after its note, which is parameter 1: the
-/// parameter index, what it points to, and whether zero is a value of it.
 const fn dimension_layout(entity_type: i64, form: i64) -> &'static [(usize, Child, bool)] {
     use Child::{CenterLeader, Curve, Enclosure, Leader, Ordinate, Witness};
     match (entity_type, form) {

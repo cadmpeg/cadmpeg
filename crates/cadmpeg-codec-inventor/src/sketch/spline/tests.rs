@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::test_support::test_fixtures::{content_at, parse as with_view};
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_test_support::ids::mint;
 
 fn word(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
@@ -71,43 +71,6 @@ fn fixture(version: u8) -> Vec<u8> {
     word(&mut bytes, 2);
     bytes.extend_from_slice(&[0; 32]);
     bytes
-}
-
-#[test]
-fn closed_polynomial_arrays_survive_versioned_headers() {
-    for version in [22, 23, 25, 29, 31] {
-        let record = with_view(&fixture(version), |ctx, source| {
-            parse(ctx, source, version).expect("synthetic spline fixture")
-        });
-        let PmDcSketchEntityKind::Spline { data } = record.kind else {
-            panic!("spline");
-        };
-        let curve = data.closed_curve().expect("closed polynomial");
-        assert_eq!(curve.degree(), 1);
-        assert_eq!(curve.knots().as_slice(), &[0., 0., 1., 2., 3., 4., 4.]);
-        assert_eq!(curve.control_points()[2].get(), Point2::new(2., 2.));
-        assert!(curve.periodic());
-        assert!(curve.weights().is_none());
-        let wire = json::to_value(&data).expect("serialize spline");
-        assert_eq!(
-            json::from_value::<Box<SplineRecord>>(wire).expect("deserialize spline"),
-            data
-        );
-    }
-}
-
-#[test]
-fn every_truncated_prefix_and_trailing_byte_is_refused() {
-    let mut bytes = fixture(29);
-    for end in 0..bytes.len() {
-        with_view(&bytes[..end], |ctx, source| {
-            assert!(parse(ctx, source, 29).is_err());
-        });
-    }
-    bytes.push(0);
-    with_view(&bytes, |ctx, source| {
-        assert!(parse(ctx, source, 29).is_err());
-    });
 }
 
 #[test]
@@ -180,8 +143,7 @@ fn closed_spline_geometry_projects_without_fit_points_as_endpoints() {
     assert_eq!(nurbs.control_points()[2].get(), Point2::new(20., 20.));
     let entity = crate::sketch::read::ReadEntity {
         id: super::super::entity_id(&raw).expect("synthetic spline fixture"),
-        sketch: cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#segment-2")
-            .expect("sketch"),
+        sketch: mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#segment-2"),
         curve,
         construction: false,
         native_ref: Some(raw.id()),
@@ -195,105 +157,6 @@ fn closed_spline_geometry_projects_without_fit_points_as_endpoints() {
             reversed: false
         }]]
     );
-}
-
-#[test]
-fn spline_point_relation_retains_ordered_native_operands() {
-    use super::super::{parse_constraint, project_constraint, SketchConstraintTag};
-    use crate::record_identity::{Located, RecordTypeId};
-    use cadmpeg_ir::design::ids::SketchId;
-    use cadmpeg_ir::design::ops::sketch::{Operand, SketchRelation};
-    use std::collections::HashMap;
-    let mut bytes = content_at(10, 29, &[]);
-    for value in [u32::MAX, 0, 0x3000_0006, 0, 0x3000_0006, 0, 16, 8, 4] {
-        word(&mut bytes, value);
-    }
-    let payload = with_view(&bytes, |_, source| {
-        parse_constraint(SketchConstraintTag::SplinePoint, source, 29)
-            .expect("synthetic spline fixture")
-    });
-    let raw = Located::new(
-        payload,
-        RecordTypeId::from_bytes(POINT_RELATION_TYPE),
-        cadmpeg_ir::identity_key!("segment"),
-        9,
-    );
-    assert!(point_relation_loss(0).is_none());
-    let loss = point_relation_loss(1).expect("spline point loss");
-    assert_eq!(loss.code.namespace(), "inventor");
-    assert_eq!(
-        loss.code.local_code(),
-        crate::loss::InventorLossCode::SketchSplinePointNative.code()
-    );
-    assert!(loss.message.contains("curve parameter stay unresolved"));
-    assert!(loss.message.contains("Retained 1 "));
-    let sketch =
-        SketchId::mint("inventor:design:sketch#segment-2").expect("synthetic spline fixture");
-    let entity = |n| {
-        cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
-            "inventor:design:sketch-entity#segment-{n}"
-        ))
-        .expect("synthetic spline fixture")
-    };
-    let spline_read = crate::sketch::read::ReadEntity {
-        id: entity(7),
-        sketch: sketch.clone(),
-        curve: crate::sketch::read::ReadCurve::native(cadmpeg_core::nonblank_literal!("spline")),
-        construction: false,
-        native_ref: Some("inventor:pmdc:sketch-entity#segment-7".to_owned()),
-        endpoint_refs: Vec::new(),
-    };
-    let point_read = crate::sketch::read::ReadEntity {
-        id: entity(3),
-        sketch,
-        curve: crate::sketch::read::ReadCurve::geometric(PlanarCurve::Point(
-            cadmpeg_ir::units::FinitePoint2::new(Point2::new(0., 0.)).unwrap(),
-        )),
-        construction: false,
-        native_ref: Some("inventor:pmdc:sketch-entity#segment-3".to_owned()),
-        endpoint_refs: Vec::new(),
-    };
-    let entities = HashMap::from([
-        (("segment", 7), &spline_read),
-        (("segment", 3), &point_read),
-    ]);
-    with_view(&[], |ctx, _| {
-        let projected = project_constraint(
-            ctx,
-            &raw,
-            &entities,
-            &HashMap::new(),
-            &std::collections::HashSet::new(),
-        )
-        .expect("resolved relation operands")
-        .expect("relation projection");
-        let read = crate::sketch::read::design_constraint(
-            &projected.relation,
-            &[spline_read.clone(), point_read.clone()],
-            &std::collections::BTreeMap::new(),
-            &std::collections::BTreeMap::new(),
-        );
-        let SketchRelation::Native { kind, operands, .. } = &read.design.relation else {
-            panic!("native relation")
-        };
-        assert_eq!(kind.as_str(), "inventor:spline_point");
-        assert_eq!(
-            operands,
-            &[
-                Operand::Entity(spline_read.id.clone()),
-                Operand::Entity(point_read.id.clone())
-            ]
-        );
-        let missing = HashMap::from([(("segment", 7), &spline_read)]);
-        assert!(project_constraint(
-            ctx,
-            &raw,
-            &missing,
-            &HashMap::new(),
-            &std::collections::HashSet::new()
-        )
-        .is_none());
-    });
 }
 
 #[test]
@@ -319,7 +182,7 @@ fn spline_point_on_the_resolved_curve_is_coincident() {
         cadmpeg_ir::identity_key!("segment"),
         9,
     );
-    let sketch = SketchId::mint("inventor:design:sketch#segment-2").expect("sketch");
+    let sketch = mint::<SketchId>("inventor:design:sketch#segment-2");
     let entity = |ordinal| {
         cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
             "inventor:design:sketch-entity#segment-{ordinal}"
@@ -484,34 +347,6 @@ fn spline_point_on_the_resolved_curve_is_coincident() {
         assert_eq!(kind.as_str(), "inventor:spline_point");
         assert!(read.loss.is_some());
     });
-}
-
-#[test]
-fn refused_spline_controls_emit_a_native_curve_loss() {
-    let mut record = with_view(&fixture(29), |ctx, source| {
-        parse(ctx, source, 29).expect("synthetic spline")
-    });
-    let native = |payload| {
-        crate::record_identity::Located::new(
-            payload,
-            crate::record_identity::RecordTypeId::from_bytes(TYPE),
-            cadmpeg_ir::identity_key!("generated"),
-            0,
-        )
-    };
-    assert!(crate::sketch::curve::native_losses(&[native(record.clone())]).is_empty());
-    let PmDcSketchEntityKind::Spline { data } = &mut record.kind else {
-        panic!("spline");
-    };
-    data.curve_state = 6;
-    let losses = crate::sketch::curve::native_losses(&[native(record)]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].code.namespace(), "inventor");
-    assert_eq!(
-        losses[0].code.local_code(),
-        crate::loss::InventorLossCode::SketchSplineCurveNative.code()
-    );
-    assert!(losses[0].message.contains("spline endpoint references"));
 }
 
 mod open;

@@ -14,8 +14,6 @@ pub(super) const COARSE_GRID: usize = 8;
 pub(super) const COARSE_AXIS: usize = COARSE_GRID + 1;
 pub(super) const COARSE_NODES: usize = COARSE_AXIS * COARSE_AXIS;
 
-/// Relative rounding allowance of an evaluated surface point against the
-/// hull of the poles that state it.
 const EPS_HULL_ROUNDING: f64 = 1.0e-9;
 
 type Aabb = ([f64; 3], [f64; 3]);
@@ -86,7 +84,6 @@ fn first_poles(knots: &[f64], degree: usize, count: usize) -> Option<Vec<usize>>
 
 pub(super) enum CoarseHullState {
     Unbuilt,
-    /// The surface states no bounds.
     NoBounds,
     Built(CoarseHull),
 }
@@ -111,10 +108,7 @@ impl CoarseHullState {
 }
 
 pub(super) struct CoarseHull {
-    /// Unique `(u_span, v_span)` support pole AABBs (`None` if out of bounds or
-    /// any pole has weight `<= 0`). Length is in `1..=COARSE_NODES`.
     boxes: Vec<Option<Aabb>>,
-    /// Maps each coarse node index `0..COARSE_NODES` into `boxes`.
     node_box: [u8; COARSE_NODES],
 }
 
@@ -286,8 +280,6 @@ fn positive_weight_point(pole: &WeightedPole3<FinitePoint3>) -> Option<FinitePoi
     (pole.weight.get() > 0.0).then_some(pole.point)
 }
 
-/// The distance from `point` to the box, less the rounding allowance, or zero
-/// when no bound holds.
 #[inline]
 fn box_distance(low: [f64; 3], high: [f64; 3], point: Point3) -> f64 {
     let coordinates = [point.x, point.y, point.z];

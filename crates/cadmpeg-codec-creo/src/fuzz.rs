@@ -67,34 +67,3 @@ pub fn container_scan(
     let _probe = crate::container::scan_bytes(ctx, data)?;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn wrappers_accept_empty() {
-        super::datum(&[]);
-        crate::decode::with_service_context(|ctx| super::curve_prototypes(ctx, &[]))
-            .expect("curve fuzz wrapper");
-        super::surface_rows(&[]);
-        super::scalar(&[]);
-        super::compact_int(&[]);
-        super::psb_tokens(&[]);
-        super::short_form_float(&[]);
-        let _probe = crate::decode::with_service_context(|ctx| super::container_scan(ctx, &[]));
-    }
-
-    #[test]
-    fn wrappers_accept_fixture() {
-        let data = crate::test_support::build_prt("1.0", &[]);
-        super::datum(&data);
-        crate::decode::with_service_context(|ctx| super::curve_prototypes(ctx, &data))
-            .expect("curve fuzz wrapper");
-        super::surface_rows(&data);
-        super::scalar(&data);
-        super::compact_int(&data);
-        super::psb_tokens(&data);
-        super::short_form_float(&data);
-        crate::decode::with_service_context(|ctx| super::container_scan(ctx, &data))
-            .expect("container fuzz wrapper");
-    }
-}

@@ -269,7 +269,6 @@ fn ring_torus_stays_plain_without_sheet_losses() {
     ));
 }
 
-/// The container section holds a body stream, so the decode of the stream keeps no second copy.
 #[test]
 fn the_decode_of_a_body_stream_retains_no_copy_of_it() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();

@@ -12,13 +12,9 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Class {
-    /// Pairs `(a, b)` of a clean class.
     Paired(Vec<(usize, usize)>),
-    /// A body with no partner on the other side.
     Unmatched(usize),
-    /// A body with no comparable quantity.
     Unmeasured(usize),
-    /// The members of a class that is not clean.
     Ambiguous(Vec<usize>),
 }
 

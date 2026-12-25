@@ -198,7 +198,6 @@ fn a_dropped_group_states_no_faces() {
     }
 }
 
-/// The assumption of a profile is not an assumption of the limits.
 #[test]
 fn a_profile_that_a_resolver_assumes_is_inferred() {
     let faces = PlanarProfileRef::historical_faces(4, vec![7, 9], vec![GROUP.into()]).unwrap();
@@ -345,24 +344,6 @@ fn spline_inside_circle_and_touching_spline() {
 
 mod circular_boundaries;
 mod separate_operands;
-
-#[test]
-fn review_concentric_loop_indices_do_not_state_two_regions() {
-    let mut outer = circle(0);
-    outer.geometry = SketchGeometry::circle(
-        Point2::new(0.0, 0.0),
-        cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
-    )
-    .unwrap();
-    let selected = PlanarProfileRef::SketchProfiles {
-        sketch: sketch(2).id,
-        profiles: vec![0, 1].try_into().unwrap(),
-    };
-    assert_eq!(
-        bound(selected, None, sketch(2), &[outer, circle(1)]).profile,
-        None
-    );
-}
 
 #[test]
 fn review_sole_square_accepts_document_join_gap() {

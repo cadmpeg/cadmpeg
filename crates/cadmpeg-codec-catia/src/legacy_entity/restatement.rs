@@ -75,7 +75,6 @@ const MAX_LOCATION_NODES_PER_RECORD: usize = 64;
 
 pub(crate) struct DesignSource<'a> {
     bytes: Cow<'a, [u8]>,
-    /// The start of each restated stream, and the catalog offset of its run.
     streams: Vec<(u64, u64)>,
 }
 
@@ -315,7 +314,6 @@ fn count(items: usize) -> Option<Vec<u8>> {
 struct Names {
     entries: Vec<String>,
     places: HashMap<String, u32>,
-    /// The one-based ordinal of the last entry.
     last: u32,
 }
 
@@ -349,8 +347,6 @@ impl Names {
 
     fn catalog(&self) -> Option<Vec<u8>> {
         (self.entries.len() <= CATALOG_ENTRIES).then_some(())?;
-        // The count is one more than the entries, in a token whose value is one
-        // less than the same token of an identity.
         let mut body = identity(self.last);
         for entry in &self.entries {
             match u8::try_from(entry.len() + 1) {
@@ -676,14 +672,11 @@ struct Location {
 
 struct Locations<'r> {
     nodes: HashMap<u32, Node<'r>>,
-    /// The nodes that a record which is no node selects.
     selected: HashSet<u32>,
-    /// The nodes that further locations can open.
     room: usize,
 }
 
 struct Node<'r> {
-    /// `None` for faces that merge.
     entity: Option<u32>,
     key: Cow<'r, NodeKey>,
     children: Vec<Option<u32>>,

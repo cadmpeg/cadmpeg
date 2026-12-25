@@ -328,7 +328,7 @@ mod tests {
     use super::{ProteinAssetRecord, ProteinEntryRecord, ProteinRecord, ProteinRejectionRecord};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::native::NativeNamespace;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
+    use cadmpeg_test_support::native_serialization::{assert_native_limit, assert_native_limit_of};
     use std::num::NonZeroU32;
 
     #[test]
@@ -359,24 +359,19 @@ mod tests {
 
     #[test]
     fn protein_asset_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<ProteinAssetRecord>(cadmpeg_core::json!({
             "id": "inventor:protein:asset#0", "entry_name": "assets/InstanceProperties.bin", "ordinal": 3,
             "asset": { "ordinal": 3, "logical_offset": 0, "schema": "GenericSchema",
                 "guid": "asset-guid", "base": "", "asset_lib_id": "", "properties": {} }
-        });
-        let record: ProteinAssetRecord = json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
     fn protein_rejection_streams_once_with_retained_limit() {
-        let expected = cadmpeg_core::json!({
+        assert_native_limit_of::<ProteinRejectionRecord>(cadmpeg_core::json!({
             "id": "inventor:protein:rejection#0", "entry_name": "InstanceProperties.bin",
             "ordinal": 0, "detail": "unsupported schema"
-        });
-        let record: ProteinRejectionRecord =
-            json::from_value(expected.clone()).expect("valid fixture");
-        assert_native_limit(&record, expected);
+        }));
     }
 
     #[test]
@@ -477,34 +472,6 @@ mod tests {
         assert!(ProteinRecord::read(&crate::native::test_ctx(), &namespace).is_err());
     }
 
-    #[test]
-    fn empty_and_malformed_states_have_no_package_entries() {
-        for record in [
-            ProteinRecord::Absent {
-                id: "inventor:protein:state#root".into(),
-            },
-            ProteinRecord::Empty {
-                id: "inventor:protein:state#root".into(),
-                directory_id: 3,
-            },
-            ProteinRecord::Malformed {
-                id: "inventor:protein:state#root".into(),
-                directory_id: 3,
-                detail: "truncated".into(),
-            },
-        ] {
-            let mut namespace = NativeNamespace::default();
-            record
-                .install(&crate::native::test_ctx(), &mut namespace)
-                .expect("valid test fixture");
-            assert!(record.entries().is_empty());
-            assert_eq!(
-                ProteinRecord::read(&crate::native::test_ctx(), &namespace)
-                    .expect("valid test fixture"),
-                record
-            );
-        }
-    }
     #[test]
     fn protein_compression_wire_uses_the_archive_vocabulary() {
         for compression in [

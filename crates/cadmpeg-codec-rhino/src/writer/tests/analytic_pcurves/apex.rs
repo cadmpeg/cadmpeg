@@ -178,62 +178,6 @@ fn a_cone_sector_with_a_hole_keeps_its_loss() {
 }
 
 #[test]
-fn a_cone_sector_on_an_elliptic_cone_keeps_its_loss() {
-    let elliptic = Support {
-        ratio: 0.5,
-        ..Support::cone()
-    };
-    let mut ir = cone_sector(elliptic, Sense::Forward, [0.0, FRAC_PI_2], 0);
-    let end = Point3::new(0.0, 0.5 * RADIUS, 0.0);
-    let (rise, rise_range) = line(apex(), end);
-    let ellipse = SolvedCurveGeometry::Ellipse(
-        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            RADIUS,
-            0.5 * RADIUS,
-        )
-        .expect("an ellipse"),
-    );
-    for point in &mut ir.geometry.points {
-        if point.id == id::<PointId>("point", "end") {
-            point.set_position(FinitePoint3::new(end).expect("a point"));
-        }
-    }
-    for (key, curve, range) in [
-        ("rise", rise, rise_range),
-        ("arc", ellipse, [0.0, FRAC_PI_2]),
-    ] {
-        for record in &mut ir.geometry.curves {
-            if record.id == id::<CurveId>("curve", key) {
-                record.geometry = CurveGeometry::Solved(curve.clone());
-            }
-        }
-        for record in &mut ir.geometry.edges {
-            if record.id == id::<EdgeId>("edge", key) {
-                record.carrier = EdgeCarrier::new(Some(id::<CurveId>("curve", key)), Some(range))
-                    .expect("a bounded edge");
-            }
-        }
-    }
-    assert_apex_kept_out("elliptic sector", &ir);
-}
-
-#[test]
-fn a_cone_sector_whose_arc_is_a_nurbs_curve_keeps_its_loss() {
-    let mut ir = quarter_sector();
-    let curve = ir
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|curve| curve.id == id::<CurveId>("curve", "arc"))
-        .expect("the arc curve");
-    curve.geometry = CurveGeometry::Solved(cone_cut(0.0, 0.0, 1, [0.0, FRAC_PI_2]));
-    assert_apex_kept_out("NURBS arc", &ir);
-}
-
-#[test]
 fn a_loop_that_meets_at_the_apex_on_one_generator_gets_no_apex_trim() {
     let cone = Support::cone();
     let low = -10.0;

@@ -124,9 +124,6 @@ pub(super) fn tolerance_targets(
     Ok(targets)
 }
 
-/// The unique face that a surface attachment of one annotation selects, and
-/// the note when its identifier names both sections. `link` names the
-/// annotation.
 pub(super) fn attached_face(
     index: &TargetIndex<'_>,
     id: u32,
@@ -275,8 +272,6 @@ fn resolve_edge_dimension(
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SurfaceFaces {
     Faces(Vec<FaceId>),
-    /// The identifier names a visible surface with these faces and a datum
-    /// surface.
     Ambiguous(Vec<FaceId>),
     Unresolved,
 }
@@ -318,7 +313,6 @@ fn ambiguous_link_note(link: &str, id: u32, outcome: &str) -> LossNote {
     ))
 }
 
-/// The bounded faces of a document by the surface and the edge that they use.
 pub(super) struct TargetIndex<'a> {
     geometry: &'a Topology,
     faces: BTreeMap<&'a SurfaceId, Vec<&'a FaceId>>,

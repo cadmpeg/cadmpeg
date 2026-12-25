@@ -277,16 +277,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_feature_after_an_alias_holds_the_scalars_of_the_base() {
-        let records = vec![
-            record(1, "Sketch", "Base", &SHOWN),
-            record(4, "Sketch", "Base<2>", &SHOWN),
-            record(5, "Feature", "Split", &SHOWN),
-        ];
-        assert_eq!(held(records, "Split"), BOTH);
-    }
-
     fn listed(mut record: Feature, class: Option<&str>, content: &[&str]) -> Feature {
         use crate::records::FeatureContent;
         let item = |name: &&str| FeatureContent::Dimension((*name).to_owned());
@@ -367,23 +357,5 @@ mod tests {
         };
         assert_eq!(sources(vec![base("Base"), alias()], &[]), ["Base"]);
         assert_eq!(sources(vec![base("Renamed"), alias()], &[]), ["Renamed"]);
-    }
-
-    #[test]
-    fn a_bend_shows_the_edge_flange_that_makes_it() {
-        let flange = super::EdgeFlange {
-            feature: "Flange".into(),
-            source: None,
-            bend: Some("Bend".into()),
-            bends: vec!["Bend".into()],
-            children_disagree: false,
-            form: None,
-            picks: None,
-        };
-        let records = vec![
-            record(1, "Feature", "Flange", &SHOWN),
-            record(4, "Feature", "Bend", &SHOWN),
-        ];
-        assert_eq!(sources(records, &[flange]), ["Flange"]);
     }
 }

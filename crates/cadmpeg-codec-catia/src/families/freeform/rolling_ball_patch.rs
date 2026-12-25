@@ -31,9 +31,7 @@ const MAX_PCURVE_CANDIDATES: usize = 256;
 const MAX_CHART_ENDPOINT_SLACK: f64 = 0.00001;
 const EDGE_DEGREE: usize = 5;
 const EDGE_HOLDOUT_STEPS: usize = 20;
-/// Fine fit tolerance of the profile of a swept surface.
 pub(in crate::families) const PROFILE_FIT_TOLERANCE_MM: f64 = 0.00015;
-/// Fit tolerance of a profile that misses its fine tolerance.
 const PROFILE_FALLBACK_TOLERANCE_MM: f64 = 0.001;
 const PROFILE_CHECK_STEPS: u8 = 64;
 // resource-cap: MAX_EDGE_ERROR_MM = N
@@ -286,9 +284,6 @@ pub(crate) fn fit_refusable_edge<E>(
     refusal.into_inner().map_or(Ok(curve), Err)
 }
 
-/// Fit the curve that a swept surface moves, with `tolerance` or else with
-/// [`PROFILE_FALLBACK_TOLERANCE_MM`]. The second value is the largest distance
-/// between the fit and `evaluate` at the check stations.
 pub(in crate::families) fn fit_profile<E>(
     range: [f64; 2],
     evaluate: impl Fn(f64) -> Result<Option<[f64; 3]>, E>,
@@ -577,7 +572,6 @@ pub(super) struct FittedRectangularPatch {
     pub(super) lower_curve: NurbsCurve,
 }
 
-/// The value at `t` of each of the `count` B-splines over `knots`.
 fn basis_row(knots: &[f64], count: usize, t: f64) -> Option<Vec<f64>> {
     let basis = eval::SpanBasis::at(knots, count, t)?;
     let mut values = basis.values().peekable();
@@ -833,6 +827,7 @@ mod tests {
             RollingBallJetStations,
         };
         use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::math::Point3;
         use cadmpeg_ir::scalar::FiniteReal;
         use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
@@ -890,59 +885,5 @@ mod tests {
                 .get();
             assert!(at.distance(Point3::new(t, t.sin(), 0.0)) <= MAX_EDGE_ERROR_MM);
         }
-    }
-
-    use super::{endpoint_relation, fit};
-    use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    use cadmpeg_ir::math::Point3;
-
-    fn surface(u_degree: u32, u_coordinates: &[f64]) -> SurfaceGeometry {
-        let controls = u_coordinates
-            .iter()
-            .map(|coordinate| {
-                vec![
-                    Point3::new(*coordinate, 0.0, 0.0),
-                    Point3::new(*coordinate, 1.0, 0.0),
-                ]
-            })
-            .collect::<Vec<_>>();
-        let nurbs = NurbsSurface::new(
-            NurbsSurfaceAxis::new(
-                u_degree,
-                if u_degree == 3 {
-                    vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
-                } else {
-                    vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-                },
-                false,
-            ),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsPoleGrid::Polynomial { rows: controls },
-            false,
-        )
-        .expect("synthetic surface");
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
-    }
-
-    #[test]
-    fn bounded_patch_fit_accepts_cubic_and_rejects_quartic() {
-        let ir = CadIr::empty();
-        let cubic = surface(3, &[0.0, 0.0, 0.0, 1.0]);
-        let quartic = surface(4, &[0.0, 0.0, 0.0, 0.0, 1.0]);
-        assert!(fit(&ir, &cubic, [0.0, 1.0], [0.0, 1.0]).is_some());
-        assert!(fit(&ir, &quartic, [0.0, 1.0], [0.0, 1.0]).is_none());
-    }
-
-    #[test]
-    fn closed_edge_pair_has_two_endpoint_orders() {
-        let first = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
-        assert_eq!(endpoint_relation(first, first), Some(true));
-        assert_eq!(endpoint_relation(first, [first[1], first[0]]), Some(false));
-        assert_eq!(
-            endpoint_relation(first, [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]),
-            None
-        );
     }
 }

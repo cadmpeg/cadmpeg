@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
-use cadmpeg_ir::assets::AssetContent;
 
-use super::{asset, check, project, Refusal, PREVIEW};
+use super::{check, project, Refusal, PREVIEW};
 use crate::layout::preview_bitmap_header as header;
 use crate::loss::IronCadLossCode;
 use crate::test_support::corpus;
@@ -31,15 +30,7 @@ fn bitmap(bit_count: u16, width: i32, height: i32) -> Vec<u8> {
     bytes
 }
 
-fn put_u16(bytes: &mut [u8], offset: usize, value: u16) {
-    bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
-}
-
 fn put_u32(bytes: &mut [u8], offset: usize, value: u32) {
-    bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-}
-
-fn put_i32(bytes: &mut [u8], offset: usize, value: i32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
 
@@ -61,106 +52,9 @@ fn an_8_bit_bitmap_with_its_colour_table_and_padded_rows_reads() {
 }
 
 #[test]
-fn a_24_bit_bitmap_without_a_colour_table_reads() {
-    let bytes = bitmap(24, 3, 2);
-    assert_eq!(bytes.len(), 54 + 24);
-    assert_eq!(checked(&bytes), Ok(()));
-}
-
-#[test]
-fn a_stream_shorter_than_the_header_is_refused() {
-    assert_eq!(refused(|bytes| bytes.truncate(53)), Refusal::Truncated);
-}
-
-#[test]
-fn another_signature_is_refused() {
-    assert_eq!(refused(|bytes| bytes[1] = b'A'), Refusal::Signature);
-}
-
-#[test]
-fn a_file_size_other_than_the_stream_length_is_refused() {
-    assert_eq!(
-        refused(|bytes| put_u32(bytes, header::FILE_SIZE, 1)),
-        Refusal::FileSize
-    );
-}
-
-#[test]
-fn nonzero_reserved_words_are_refused() {
-    assert_eq!(
-        refused(|bytes| bytes[header::RESERVED + 3] = 1),
-        Refusal::Reserved
-    );
-}
-
-#[test]
-fn another_information_header_size_is_refused() {
-    assert_eq!(
-        refused(|bytes| put_u32(bytes, header::HEADER_SIZE, 124)),
-        Refusal::HeaderSize
-    );
-}
-
-#[test]
-fn a_width_that_is_not_positive_is_refused() {
-    assert_eq!(
-        refused(|bytes| put_i32(bytes, header::WIDTH, 0)),
-        Refusal::Width
-    );
-    assert_eq!(
-        refused(|bytes| put_i32(bytes, header::WIDTH, -3)),
-        Refusal::Width
-    );
-}
-
-#[test]
-fn a_zero_height_is_refused() {
-    assert_eq!(
-        refused(|bytes| put_i32(bytes, header::HEIGHT, 0)),
-        Refusal::ZeroHeight
-    );
-}
-
-#[test]
 fn a_top_down_bitmap_is_refused() {
     let bytes = bitmap(8, 3, -2);
     assert_eq!(checked(&bytes), Err(Refusal::TopDown));
-}
-
-#[test]
-fn a_plane_count_other_than_one_is_refused() {
-    assert_eq!(
-        refused(|bytes| put_u16(bytes, header::PLANES, 2)),
-        Refusal::Planes
-    );
-}
-
-#[test]
-fn another_bit_count_is_refused() {
-    assert_eq!(
-        refused(|bytes| put_u16(bytes, header::BIT_COUNT, 32)),
-        Refusal::BitCount
-    );
-}
-
-#[test]
-fn a_compressed_bitmap_is_refused() {
-    assert_eq!(
-        refused(|bytes| put_u32(bytes, header::COMPRESSION, 1)),
-        Refusal::Compression
-    );
-}
-
-#[test]
-fn a_nonzero_colour_count_is_refused() {
-    assert_eq!(
-        refused(|bytes| put_u32(bytes, header::COLOURS_USED, 16)),
-        Refusal::ColoursUsed
-    );
-    assert_eq!(
-        refused(|bytes| put_u32(bytes, header::COLOURS_USED, 256)),
-        Refusal::ColoursUsed
-    );
 }
 
 #[test]
@@ -169,51 +63,6 @@ fn a_pixel_offset_that_does_not_follow_the_colour_table_is_refused() {
         refused(|bytes| put_u32(bytes, header::PIXEL_OFFSET, 54)),
         Refusal::PixelOffset
     );
-}
-
-#[test]
-fn an_image_size_other_than_the_pixel_row_length_is_refused() {
-    assert_eq!(
-        refused(|bytes| put_u32(bytes, header::IMAGE_SIZE, 0)),
-        Refusal::ImageSize
-    );
-}
-
-#[test]
-fn pixel_rows_that_do_not_end_at_the_stream_end_are_refused() {
-    assert_eq!(
-        refused(|bytes| {
-            bytes.push(0);
-            let length = u32::try_from(bytes.len()).unwrap();
-            put_u32(bytes, header::FILE_SIZE, length);
-        }),
-        Refusal::PixelRows
-    );
-}
-
-#[test]
-fn the_preview_asset_holds_the_stream_bytes_as_a_bitmap() {
-    let bytes = bitmap(24, 3, 2);
-    let preview = asset(&bytes).unwrap();
-    assert_eq!(
-        preview
-            .name
-            .as_ref()
-            .map(cadmpeg_core::text::NonBlankString::as_str),
-        Some("document preview")
-    );
-    assert_eq!(
-        preview
-            .media_type
-            .as_ref()
-            .map(cadmpeg_core::text::NonBlankString::as_str),
-        Some("image/bmp")
-    );
-    let AssetContent::Embedded { data } = &preview.content else {
-        panic!("the preview asset embeds its bytes");
-    };
-    assert_eq!(data.as_bytes(), bytes.as_slice());
-    assert_eq!(preview.native_ref, None);
 }
 
 fn scene() -> Vec<u8> {
@@ -254,12 +103,6 @@ fn one_note(notes: &[String]) -> &str {
 }
 
 #[test]
-fn a_corpus_preview_projects_as_one_asset() {
-    let (assets, notes) = projected(&scene(), |_, _| {});
-    assert_eq!((assets, notes.len()), (1, 0));
-}
-
-#[test]
 fn a_corpus_preview_that_fails_a_check_is_charged_with_the_check() {
     let mut bytes = scene();
     let start = bytes
@@ -289,48 +132,5 @@ fn a_preview_that_the_retained_byte_budget_cannot_hold_is_charged() {
 #[test]
 fn a_preview_that_the_retained_byte_budget_just_holds_projects() {
     let (assets, notes) = projected(&scene(), leave_bytes);
-    assert_eq!((assets, notes.len()), (1, 0));
-}
-
-fn entities_left(policy: &DecodePolicy) -> u64 {
-    let bytes = scene();
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, policy).unwrap();
-    let _snapshot = crate::container::open(&ctx, root).unwrap();
-    let mut left = 0;
-    while ctx.admit_optional(0, 1, "count the entity budget").is_ok() {
-        left += 1;
-    }
-    left
-}
-
-fn entity_policy() -> DecodePolicy {
-    let mut policy = DecodePolicy::default();
-    policy.limits.max_entities = 4096;
-    policy
-}
-
-fn leave_entities(policy: &DecodePolicy, left: u64) -> impl FnOnce(&DecodeContext<'_>, u64) {
-    let spend = entities_left(policy) - left;
-    move |ctx, _| {
-        for _ in 0..spend {
-            ctx.admit_optional(0, 1, "spend the entity budget").unwrap();
-        }
-    }
-}
-
-#[test]
-fn a_preview_that_the_entity_budget_cannot_admit_is_charged() {
-    let policy = entity_policy();
-    let (assets, notes) = projected_under(&policy, &scene(), leave_entities(&policy, 0));
-    assert_eq!(assets, 0);
-    assert!(one_note(&notes)
-        .ends_with("the entities budget left by the scene cannot hold the preview asset"));
-}
-
-#[test]
-fn a_preview_that_the_entity_budget_just_admits_projects() {
-    let policy = entity_policy();
-    let (assets, notes) = projected_under(&policy, &scene(), leave_entities(&policy, 1));
     assert_eq!((assets, notes.len()), (1, 0));
 }

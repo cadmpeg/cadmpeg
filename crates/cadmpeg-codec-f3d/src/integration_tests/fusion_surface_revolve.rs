@@ -92,8 +92,6 @@ fn a_two_sided_revolve_with_a_negative_angle_starts_on_side_one() {
     assert_eq!(revolve["output"]["boolean"]["kind"], "new_body");
 }
 
-/// Fusion: a rectangle revolved about its side, Symmetric 180 deg, cuts a full
-/// disc from the box of the component.
 #[test]
 fn a_symmetric_cut_of_180_degrees_states_the_angle_of_each_side() {
     let bytes = include_bytes!("../../../../corpus/f3d/revolve_root_sketch_moved.f3d");

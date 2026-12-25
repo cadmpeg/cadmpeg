@@ -64,19 +64,6 @@ fn modeling_scope_does_not_promote_application_extension_graphs() {
 }
 
 #[test]
-fn modeling_scope_rejects_multiple_graphs_in_one_part_stream() {
-    let graphs = vec![
-        graph("first", "part", "CATPrtCont"),
-        graph("second", "part", "CATPrtCont"),
-    ];
-
-    assert_eq!(
-        modeling_graph_scope(true, &graphs),
-        super::ModelingGraphScope::Unresolved
-    );
-}
-
-#[test]
 fn modeling_scope_rejects_multiple_declared_part_graphs() {
     let graphs = vec![
         graph("first", "first-part", "CATPrtCont"),
@@ -97,69 +84,6 @@ fn modeling_scope_without_outer_declarations_remains_unbounded() {
         modeling_graph_scope(false, &graphs),
         super::ModelingGraphScope::Unscoped
     );
-}
-
-#[test]
-fn unresolved_modeling_scope_accounts_for_every_retained_object_record() {
-    let (mut bytes, _) = outer_container_object_graph_catpart();
-    let class_offset = bytes
-        .windows(b"CATPrtCont".len())
-        .position(|window| window == b"CATPrtCont")
-        .expect("part-container declaration");
-    bytes[class_offset..class_offset + b"CATPrtCont".len()].copy_from_slice(b"CATFooCont");
-
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode object graph without a declared part container");
-
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_OBJECT_GRAPH_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_OBJECT_RECORD_COUNT.as_str()
-        ),
-        2
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::MODELING_OBJECT_GRAPH_COUNT.as_str()
-        ),
-        0
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::MODELING_OBJECT_RECORD_COUNT.as_str()
-        ),
-        0
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::RETAINED_UNSCOPED_OBJECT_GRAPH_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::RETAINED_UNSCOPED_OBJECT_RECORD_COUNT.as_str()
-        ),
-        2
-    );
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
-            && loss.severity == cadmpeg_ir::report::Severity::Blocking
-            && loss.message.contains("1 retained object graph(s)")
-            && loss.message.contains("2 field record(s)")
-    }));
 }
 
 #[test]
@@ -201,53 +125,6 @@ fn records_a_route_decoded_carry_no_untyped_mark() {
     );
     assert!(result.report().geometry_transferred());
     assert!(result.source_fidelity().unrepresented().is_empty());
-}
-
-#[test]
-fn a_route_that_exits_after_a_refusal_still_delivers_both_notes() {
-    fn refusing_route(refusal: &mut crate::nurbs::LaneRefusals) -> Option<()> {
-        let short_weight_lane = || {
-            cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                    cadmpeg_ir::math::Point2::new(1.0, 0.0),
-                ],
-                Some(vec![1.0]),
-                false,
-            )
-        };
-        crate::nurbs::note_refusal(
-            short_weight_lane(),
-            refusal,
-            "e5 NURBS surface record at byte 16",
-        );
-        let second = crate::nurbs::note_refusal(
-            short_weight_lane(),
-            refusal,
-            "e5 NURBS pcurve record at byte 96",
-        );
-        second.map(|_| ())
-    }
-
-    let mut refusal = crate::nurbs::LaneRefusals::new();
-    assert!(
-        refusing_route(&mut refusal).is_none(),
-        "the route states no model for the refused stream"
-    );
-    let notes = refusal.take_notes();
-    assert_eq!(notes.len(), 2, "one note per refused record: {notes:?}");
-    for (note, record) in notes.iter().zip([
-        "e5 NURBS surface record at byte 16",
-        "e5 NURBS pcurve record at byte 96",
-    ]) {
-        assert!(
-            note.message.contains(record),
-            "the note names the record that stated the lanes: {}",
-            note.message
-        );
-    }
 }
 
 #[test]

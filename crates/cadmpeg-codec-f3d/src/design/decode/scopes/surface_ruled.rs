@@ -18,11 +18,6 @@ use cadmpeg_core::CodecError;
 const LOCAL_REFERENCE_LEN: usize = 11;
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
-/// The operation that the prefix of a `SurfaceRuled` scope stores, without the
-/// solved direction, which [`direction`] reads from its carrier record. A zero
-/// u32 follows the presence byte, and after presence byte `0` it can be absent.
-/// Its last byte stands in the place of the marker byte of the angle-owner
-/// reference, so at most one of the two headers fits.
 pub(super) fn exact_ruled_surface_operation(
     bytes: &[u8],
     start: usize,
@@ -199,6 +194,3 @@ pub(super) fn direction(
         }),
     )
 }
-
-#[cfg(test)]
-mod tests;

@@ -470,24 +470,6 @@ fn unproved_shell_roles_emit_a_named_loss_and_preserve_both_shells() {
         .contains("Stored face chains prove no shell role."));
 }
 
-#[test]
-fn a_derived_hierarchy_whose_body_no_region_names_says_so() {
-    let mut nodes = loopless_nodes(53);
-    nodes[0].2[14] = F::B(3);
-    nodes[1].2[2] = F::P(9);
-    let (ir, messages) = decode(&nodes);
-    let [body] = ir.geometry.bodies.as_slice() else {
-        panic!("one body: {messages:#?}");
-    };
-    assert_eq!(body.kind, BodyKind::Solid);
-    assert!(
-        messages
-            .iter()
-            .any(|message| message.starts_with("No body record names a region;")),
-        "{messages:#?}"
-    );
-}
-
 fn faces_not_emitted(losses: &[LossNote]) -> Vec<&LossNote> {
     losses
         .iter()

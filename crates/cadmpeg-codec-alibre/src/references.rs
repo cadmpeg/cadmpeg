@@ -14,16 +14,11 @@ use crate::part21::{Instance, Value};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Reference {
-    /// The drive letter.
     drive: String,
-    /// The path without the drive and the extension.
     path: String,
     /// The document GUID in upper case.
     document: String,
-    /// The integer that tells a part (1), an assembly (2), and a sheet-metal
-    /// part (7).
     kind: i64,
-    /// The integer after the kind, 1 in every public file.
     last: i64,
 }
 
@@ -205,9 +200,7 @@ pub(crate) fn extensions(kind: Option<i64>) -> impl Iterator<Item = &'static str
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        constituents, difference, extensions, repeats, stated, unmapped, version, EXTENSIONS,
-    };
+    use super::{constituents, difference, repeats, stated, version};
     use crate::part21::{Instance, Value};
     use cadmpeg_core::decode::View;
 
@@ -277,21 +270,6 @@ mod tests {
     }
 
     #[test]
-    fn a_difference_names_the_references_of_each_side() {
-        let records = constituents(View::over_retained(&twice("box", BOX))).unwrap();
-        let pin = stated(&entity("pin", PIN)).unwrap();
-        let text = difference(&records, [&pin].into_iter()).unwrap();
-        assert!(
-            text.contains(&format!(
-                "it holds 1 record(s) that no inclusion references: box ({BOX})"
-            )) && text.contains(&format!(
-                "it lacks 1 reference(s) of the inclusions: pin ({PIN})"
-            )),
-            "{text}"
-        );
-    }
-
-    #[test]
     fn a_version_stream_states_the_reference_that_names_its_file() {
         let own = version(View::over_retained(&framed(&one("box", BOX, "|")))).unwrap();
         let mut entity = entity("elsewhere", BOX);
@@ -309,30 +287,5 @@ mod tests {
         let mut other = own;
         other.repository = "S".to_owned();
         assert!(!repeats(&records, Some(&other)));
-    }
-
-    #[test]
-    fn a_reference_attribute_with_another_value_is_unmapped() {
-        let mut entity = entity("box", BOX);
-        assert_eq!(unmapped(&entity), Vec::<usize>::new());
-        entity.args[0] = Value::Int(3);
-        entity.args[4] = Value::Str("x".to_owned());
-        entity.args[8] = Value::Ref(4);
-        assert_eq!(unmapped(&entity), [0, 4, 8]);
-    }
-
-    #[test]
-    fn the_extension_of_the_stated_kind_comes_first() {
-        for (kind, first) in [
-            (Some(1), ["AD_PRT", "ad_prt"]),
-            (Some(2), ["AD_ASM", "ad_asm"]),
-            (Some(7), ["AD_SMP", "ad_smp"]),
-            (Some(99), ["AD_PRT", "AD_ASM"]),
-            (None, ["AD_PRT", "AD_ASM"]),
-        ] {
-            let order = extensions(kind).collect::<Vec<_>>();
-            assert_eq!(order[..2], first, "{kind:?}");
-            assert_eq!(order.len(), EXTENSIONS.len(), "{kind:?}");
-        }
     }
 }

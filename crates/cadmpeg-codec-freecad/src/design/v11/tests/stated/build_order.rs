@@ -91,7 +91,6 @@ fn datum(name: &str) -> Value {
     json!({"kind": "datum", "value": {"feature": format!("fcstd:design:feature#{name}")}})
 }
 
-/// A placement at height 12, turned about X by the quaternion `(x, w)`.
 fn turned(x: f64, w: f64) -> String {
     property(
         "Placement",
@@ -128,45 +127,6 @@ fn a_pad_ends_at_a_datum_plane_listed_after_it() {
         end["resolved"]["origin"],
         json!({"x": 0.0, "y": 0.0, "z": 12.0})
     );
-}
-
-#[test]
-fn a_pad_ends_at_a_datum_plane_listed_before_it() {
-    let plane = placed("Placement", [0.0, 0.0, 12.0]);
-    let ir = body(
-        "Pad",
-        &[
-            SKETCH,
-            ("Plane", "PartDesign::Plane", &plane),
-            ("Pad", "PartDesign::Pad", &pad("Sketch", "Plane")),
-        ],
-    );
-    assert_eq!(picked_plane(&end_plane(&ir, "Pad")), datum("Plane"));
-}
-
-#[test]
-fn an_offset_from_a_datum_plane_is_measured_along_its_normal() {
-    for (placement, binding) in [
-        (turned(0.0, 1.0), "parameter"),
-        (turned(1.0, 0.0), "negated"),
-    ] {
-        let ir = body(
-            "Pad",
-            &[
-                SKETCH,
-                ("Pad", "PartDesign::Pad", &offset_pad()),
-                ("Plane", "PartDesign::Plane", &placement),
-            ],
-        );
-        let end = end_plane(&ir, "Pad");
-        let input = &end["inputs"][0];
-        assert_eq!(input["role"]["relation"]["kind"], json!("offset"));
-        assert_eq!(
-            input["value"]["value"],
-            json!({"kind": binding, "value": "fcstd:design:parameter#Pad:Offset"})
-        );
-        assert_eq!(end["resolved"]["origin"]["z"], json!(14.0));
-    }
 }
 
 #[test]

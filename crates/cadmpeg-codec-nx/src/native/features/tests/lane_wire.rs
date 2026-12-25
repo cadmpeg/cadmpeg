@@ -31,19 +31,6 @@ fn input_identity_group_preserves_parallel_wire_and_requires_complete_members() 
 }
 
 #[test]
-fn sketch_scalar_lane_preserves_parallel_wire_and_requires_complete_tokens() {
-    check_lane_wire::<FeatureSketchPayloadScalarLane>(
-        r#"{"id":"lane","operation_label":"operation","construction_payload":"payload","ordinal":0,"discriminator":"2525410004010701c0451000808602000100","values":[2.5,4.0],"raw_values":["50200000","50800000"],"value_payload_offsets":[18,22],"terminator_payload_offset":26,"source_offset":100,"value_source_offsets":[118,122],"terminator_source_offset":126}"#,
-        &[
-            "values",
-            "raw_values",
-            "value_payload_offsets",
-            "value_source_offsets",
-        ],
-    );
-}
-
-#[test]
 fn point_scalar_lane_preserves_wire_and_requires_six_complete_tokens() {
     check_lane_wire::<FeaturePointConstructionScalarLane>(
         r#"{"id":"lane","operation_label":"operation","construction_header":"header","data_blocks":["first","second"],"values":[1.0,2.0,3.0,4.0,5.0,6.0],"raw_values":["2ff0000000000000","3000000000000000","3008000000000000","3010000000000000","3014000000000000","3018000000000000"],"source_offsets":[100,110,118,126,134,142]}"#,

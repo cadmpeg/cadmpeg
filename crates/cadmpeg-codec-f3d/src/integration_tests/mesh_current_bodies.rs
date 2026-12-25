@@ -48,8 +48,6 @@ fn assert_boxes(bytes: &'static [u8], expected: &[[[f64; 3]; 2]]) {
     }
 }
 
-/// A mesh whose texture file is not one readable image keeps its triangles and
-/// names the file as an external image.
 #[test]
 fn a_mesh_with_a_missing_texture_file_transfers() {
     use cadmpeg_ir::assets::AssetContent;
@@ -82,8 +80,6 @@ fn a_mesh_with_a_missing_texture_file_transfers() {
     }
 }
 
-/// The folders of a stored texture path can name a person, so the document and
-/// the report hold the file name alone.
 #[test]
 fn a_missing_texture_file_is_named_without_its_folders() {
     let mut ids = std::collections::BTreeSet::new();
@@ -111,8 +107,6 @@ fn a_missing_texture_file_is_named_without_its_folders() {
     assert_eq!(ids.len(), 2, "two stored paths are two files");
 }
 
-/// A tessellated 20 mm box is a current mesh body. Its record names its Scene
-/// state without a Scene node.
 #[test]
 fn a_tessellated_box_transfers_its_mesh() {
     assert_boxes(

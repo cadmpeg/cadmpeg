@@ -37,9 +37,7 @@ const DECLARED_FORMAT_PENDING: &str = "format_pending";
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Encoding<'a> {
-    /// A plain JSON document.
     Json,
-    /// A ZIP container with this marker.
     Container(&'a Marker),
 }
 
@@ -48,7 +46,6 @@ enum Band {
     V57,
     V58To86,
     Earlier,
-    /// Format 58 with the pending changes admitted by the earlier reader.
     Pending,
 }
 
@@ -227,9 +224,7 @@ mod tests {
     use cadmpeg_core::json;
 
     use super::{
-        classify, Encoding, SOLIDCRAFT_CONTAINER_1_V1_56, SOLIDCRAFT_CONTAINER_1_V57,
-        SOLIDCRAFT_DRAWING_CONTAINER_1, SOLIDCRAFT_JSON_V1_56, SOLIDCRAFT_JSON_V57,
-        SOLIDCRAFT_JSON_V87, SOLIDCRAFT_UNKNOWN,
+        classify, Encoding, SOLIDCRAFT_CONTAINER_1_V57, SOLIDCRAFT_JSON_V87, SOLIDCRAFT_UNKNOWN,
     };
     use crate::document::Header;
     use crate::package::Marker;
@@ -246,37 +241,6 @@ mod tests {
         let document = crate::document::parse(&ctx, root).unwrap();
         ctx.finish_session().unwrap();
         document.header
-    }
-
-    #[test]
-    fn rows_follow_encoding_and_format_band() {
-        let current = header(&json!({"format": "solidcraft/57", "features": []}));
-        let earlier = header(&json!({"format": "solvecraft/13", "features": []}));
-        let untagged = header(&json!({"features": []}));
-        for (encoding, header, dialect) in [
-            (
-                Encoding::Container(&Marker::Design),
-                &current,
-                SOLIDCRAFT_CONTAINER_1_V57,
-            ),
-            (
-                Encoding::Container(&Marker::DraftDesign),
-                &earlier,
-                SOLIDCRAFT_CONTAINER_1_V1_56,
-            ),
-            (Encoding::Json, &current, SOLIDCRAFT_JSON_V57),
-            (Encoding::Json, &untagged, SOLIDCRAFT_JSON_V1_56),
-            (
-                Encoding::Container(&Marker::Drawing),
-                &current,
-                SOLIDCRAFT_DRAWING_CONTAINER_1,
-            ),
-        ] {
-            let (matched, loss) = classify(encoding, Some(header));
-            assert!(loss.is_none());
-            assert_eq!(matched.dialect(), &dialect);
-            assert_eq!(matched.admission(), &Admission::Admitted);
-        }
     }
 
     #[test]

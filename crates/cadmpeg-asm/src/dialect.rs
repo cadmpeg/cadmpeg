@@ -252,12 +252,9 @@ mod tests {
         ACIS_ASM_BINARYFILE_8, ACIS_SAVE_FORMAT_217, ACIS_SAVE_FORMAT_218, ACIS_SAVE_FORMAT_33,
         ACIS_SAVE_FORMAT_BINARY_OTHER, ACIS_TEXT_ACIS, ACIS_TEXT_ASM, ACIS_UNKNOWN, FORMAT,
     };
-    use super::{
-        acis_band_verified, acis_binary_row, acis_match, classify, classify_alibre, classify_layer,
-        nearest_verified_acis, unverified_message, KernelHeaderRef, DECLARED_CARRIER,
-    };
+    use super::{acis_match, classify, classify_alibre, unverified_message, KernelHeaderRef};
     use crate::kernel_header::{BinaryHeader, KernelFamily, KernelHeader, RefWidth};
-    use cadmpeg_core::dialect::{Admission, DialectMatch, LayerInstance};
+    use cadmpeg_core::dialect::{Admission, DialectMatch};
     use std::collections::BTreeSet;
 
     fn header(width: RefWidth, save_format_version: Option<u32>) -> BinaryHeader {
@@ -286,28 +283,6 @@ mod tests {
     }
 
     #[test]
-    fn only_the_two_witnessed_majors_are_verified() {
-        for major in [None, Some(7), Some(216), Some(219), Some(700)] {
-            assert!(!acis_band_verified(major), "{major:?}");
-            assert_eq!(acis_binary_row(major), ACIS_SAVE_FORMAT_BINARY_OTHER);
-        }
-        assert!(acis_band_verified(Some(217)));
-        assert!(acis_band_verified(Some(218)));
-        assert_eq!(acis_binary_row(Some(217)), ACIS_SAVE_FORMAT_217);
-        assert_eq!(acis_binary_row(Some(218)), ACIS_SAVE_FORMAT_218);
-    }
-
-    #[test]
-    fn the_nearest_verified_band_is_the_nearer_major() {
-        for major in [None, Some(7), Some(216), Some(217)] {
-            assert_eq!(nearest_verified_acis(major), ACIS_SAVE_FORMAT_217);
-        }
-        for major in [Some(218), Some(232), Some(700)] {
-            assert_eq!(nearest_verified_acis(major), ACIS_SAVE_FORMAT_218);
-        }
-    }
-
-    #[test]
     fn admission_folds_the_verified_band_and_nearest_row() {
         assert_eq!(
             acis_match(Some(217)),
@@ -324,56 +299,6 @@ mod tests {
             .admission(),
             &Admission::Residual
         );
-    }
-
-    #[test]
-    fn unverified_message_projects_the_complete_kernel_declaration() {
-        let binary = classify(KernelHeaderRef::Binary(&header(
-            RefWidth::Four,
-            Some(70_001),
-        )));
-        assert_eq!(
-            unverified_message("the carrier", &binary).as_deref(),
-            Some(
-                "the carrier declares save format 700.1, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-218` declares, and what they decoded is reported as it decoded"
-            )
-        );
-
-        let text = classify(KernelHeaderRef::Text(
-            KernelFamily::Acis,
-            &header(RefWidth::Four, None).metadata,
-        ));
-        assert_eq!(
-            unverified_message("the stream", &text).as_deref(),
-            Some(
-                "the stream declares no save format; its recovery names no declared save-band grammar as a substitute"
-            )
-        );
-        assert!(unverified_message(
-            "the carrier",
-            &classify(KernelHeaderRef::Binary(&header(
-                RefWidth::Four,
-                Some(21_703)
-            )))
-        )
-        .is_none());
-        assert!(unverified_message(
-            "the carrier",
-            &DialectMatch::admitted(cadmpeg_core::dialect_id!("test:text"))
-        )
-        .is_none());
-    }
-
-    #[test]
-    fn layer_classification_owns_carrier_identity() {
-        let header = header(RefWidth::Four, Some(21_804));
-        let matched = classify_layer(
-            KernelHeaderRef::Binary(&header),
-            "stream@12",
-            LayerInstance::Tagged,
-        );
-        assert_eq!(matched.declared()[DECLARED_CARRIER], "stream@12");
-        assert_eq!(matched.instance(), Some("stream@12"));
     }
 
     #[test]

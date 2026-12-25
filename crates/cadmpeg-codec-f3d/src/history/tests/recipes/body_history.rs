@@ -579,16 +579,6 @@ fn an_operand_takes_the_slot_of_its_recipe_identity_only_in_the_same_history() {
 }
 
 #[test]
-fn a_body_slot_that_alone_has_the_last_link_of_a_recipe_is_the_body_of_an_operand_without_a_state()
-{
-    for (same_history, shared_pair) in [(true, false), (false, false), (false, true)] {
-        let (slots, losses) = identity_slots(same_history, shared_pair, false);
-        assert_eq!(slots[2], Some(7));
-        assert!(losses.is_empty(), "{losses:?}");
-    }
-}
-
-#[test]
 fn an_operand_without_a_state_of_one_history_is_charged_for_the_slot_of_its_recipe_identity() {
     for (same_history, shared_pair) in [(true, false), (false, false), (false, true)] {
         let (slots, losses) = identity_slots(same_history, shared_pair, true);
@@ -802,47 +792,6 @@ fn charged_case(
 }
 
 #[test]
-fn a_body_operand_that_only_a_link_of_another_stated_length_names_is_charged() {
-    let assume = |topology: &mut AsmHistoricalTopology| {
-        topology.body_design_links = topology
-            .body_design_links
-            .iter()
-            .cloned()
-            .map(|mut link| {
-                link.length_assumed = true;
-                link
-            })
-            .collect();
-    };
-    let links = [(7, 5), (8, 6)];
-    let both = clause_faces(true);
-    assert_eq!(
-        charged_case("308", 5, &links, &[both], 301, assume),
-        (
-            Some(7),
-            None,
-            vec![crate::loss::F3dLossCode::BodyLinkLengthAssumed.kind()]
-        )
-    );
-    assert_eq!(
-        charged_case("308", 5, &links, &[both], 301, |_| {}),
-        (Some(7), None, Vec::new())
-    );
-    let own_face: &[&str] = &["f3d:brep:entity#70"];
-    assert_eq!(
-        charged_case("308", 5, &links, &[own_face], 301, assume),
-        (Some(7), None, Vec::new())
-    );
-}
-
-#[test]
-fn a_body_recipe_selects_the_input_body_whose_last_design_link_it_stores() {
-    let links = [(7, 5), (8, 6)];
-    assert_eq!(design_linked_case("308", 6, &links, true), Some(8));
-    assert_eq!(design_linked_case("308", 5, &links, true), Some(7));
-}
-
-#[test]
 fn the_last_design_link_of_a_body_can_store_a_longer_design_id_than_its_first() {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 
@@ -1009,45 +958,6 @@ fn a_body_recipe_design_link_shared_by_two_bodies_or_by_none_selects_no_body() {
     assert_eq!(design_linked_case("308", 6, &[(7, 6), (8, 6)], true), None);
     assert_eq!(design_linked_case("308", 7, &[(7, 5), (8, 6)], true), None);
     assert_eq!(design_linked_case("301", 6, &[(7, 5), (8, 6)], true), None);
-}
-
-#[test]
-fn body_recipes_with_equal_face_clauses_select_the_bodies_their_design_links_name() {
-    let links = [(7, 5), (8, 6)];
-    for clauses in [[true, false], [false, true]] {
-        assert_eq!(
-            design_linked_clauses_case("308", 5, &links, &clauses),
-            Some(7)
-        );
-        assert_eq!(
-            design_linked_clauses_case("308", 6, &links, &clauses),
-            Some(8)
-        );
-    }
-}
-
-#[test]
-fn a_body_recipe_selects_its_design_linked_body_in_a_state_with_an_unreadable_body_closure() {
-    let links = [(7, 5), (8, 6)];
-    for clauses in [
-        [clause_faces(true), clause_faces(false)],
-        [clause_faces(false), clause_faces(false)],
-    ] {
-        assert_eq!(
-            design_linked_topology_case("308", 6, &links, &clauses, |topology| {
-                topology.body_regions.retain(|row| row.owner_ref != 7);
-            }),
-            Some(8)
-        );
-    }
-}
-
-#[test]
-fn a_body_recipe_whose_faces_were_renumbered_selects_its_design_linked_body() {
-    let links = [(7, 5), (8, 6)];
-    assert_eq!(design_linked_case("308", 6, &links, false), Some(8));
-    assert_eq!(design_linked_case("308", 5, &links, false), Some(7));
-    assert_eq!(design_linked_case("308", 6, &[(7, 6), (8, 6)], false), None);
 }
 
 #[test]

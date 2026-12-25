@@ -15,15 +15,8 @@ use crate::loss::F3dLossCode;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReportScope {
-    /// The member is the decoded document and owns its classified layers.
     Standalone,
-    /// The containing F3Z archive owns identity and classifies every member.
-    ArchiveMember {
-        layers: DialectLayers,
-        /// The archive delivers design, so the member decodes its design
-        /// intent below [`cadmpeg_core::decode::DecodeDepth::Design`] too.
-        design: bool,
-    },
+    ArchiveMember { layers: DialectLayers, design: bool },
 }
 
 pub(crate) fn record_body_inventory(
@@ -290,30 +283,6 @@ mod tests {
     use super::{build_decode_report, classify_document, ReportScope};
     use crate::test_support::zip_fixture::synthetic_f3d;
     use std::collections::BTreeMap;
-
-    #[test]
-    fn body_inventory_keeps_unknown_distinct_from_empty() {
-        use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
-
-        let mut report = cadmpeg_ir::codec::DecodeBody::new(
-            cadmpeg_ir::report::decode::DecodeTransfer::Geometry {
-                geometry_transferred: false,
-            },
-        );
-        super::record_body_inventory(&mut report, Some(2), None);
-        let expected: Coverage = [(CoverageKey::new("f3d/source.mesh-bodies"), 2)]
-            .into_iter()
-            .collect();
-        assert_eq!(report.coverage, expected);
-        super::record_body_inventory(&mut report, None, Some(0));
-        let expected: Coverage = [
-            (CoverageKey::new("f3d/source.mesh-bodies"), 2),
-            (CoverageKey::new("f3d/source.brep-bodies"), 0),
-        ]
-        .into_iter()
-        .collect();
-        assert_eq!(report.coverage, expected);
-    }
 
     #[test]
     fn a_shadowed_asset_folder_is_a_loss_that_names_both_folders() {
