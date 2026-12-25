@@ -93,9 +93,9 @@ use super::{
     parasolid_attribute_field_uses, parasolid_entity_51_structured_uses,
     ParasolidAttributeClassUse, ParasolidAttributeDefinition, ParasolidAttributeFieldValueKind,
     ParasolidEntity51NumericKind, ParasolidEntity51NumericUse, ParasolidEntity51Record,
-    ParasolidEntity51StringUse, ParasolidEntity51StructuredUse, ParasolidEntity54StringRecord,
-    ParasolidEntity58TagRecord, ParasolidEntity62UnicodeRecord, ParasolidEntityVectorRecord,
-    ParasolidFieldNamesRecord, ParasolidTopologyAttributeListReference, ParasolidVectorValueKind,
+    ParasolidEntity51StringUse, ParasolidEntity51StructuredUse, ParasolidEntity58TagRecord,
+    ParasolidEntity62UnicodeRecord, ParasolidEntityVectorRecord, ParasolidFieldNamesRecord,
+    ParasolidTopologyAttributeListReference, ParasolidVectorValueKind,
 };
 use cadmpeg_core::printable::PrintableString;
 use cadmpeg_parasolid::records::group::GroupSelector;
