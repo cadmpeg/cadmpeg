@@ -37,11 +37,12 @@ fn feature_outputs_keep_the_copies_of_a_base_feature_copy() {
     use crate::records::feature::scope::DesignFeatureKind;
     for kind in [DesignFeatureKind::BaseFeature, DesignFeatureKind::Move] {
         let (mut feature, base_scope, history, body) = native_base_feature();
-        let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+        let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
             &base_scope.id,
             kind.clone(),
             1,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = base_scope.history_state_id();

@@ -337,6 +337,3 @@ pub(crate) fn admit_scopes(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

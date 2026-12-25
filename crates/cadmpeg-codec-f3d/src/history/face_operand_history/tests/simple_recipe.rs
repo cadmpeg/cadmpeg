@@ -77,7 +77,8 @@ fn member_of_a_moved_pair(candidates: &[i64]) -> (Vec<i64>, Vec<LossKind>) {
     )];
     let [history] = &histories;
     let mut scope =
-        DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::OffsetFaces, 10);
+        DesignParameterScope::try_empty("f3d:test:scope#10", DesignFeatureKind::OffsetFaces, 10)
+            .unwrap();
     let DesignScopePayloadMut::OffsetFaces(stored) = scope.payload_mut() else {
         panic!("offset faces scope")
     };

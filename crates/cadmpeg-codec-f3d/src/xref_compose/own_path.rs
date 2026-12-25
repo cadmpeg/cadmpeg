@@ -14,7 +14,6 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::design::components::neutral_affine;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::scope_joint::ScopeJoint;
 use crate::records::xref::{XrefOwnedPose, XrefReference};
 use crate::tree::{pose_below, InstanceTree, OwnerRecords};
@@ -203,7 +202,7 @@ fn place(
         return Ok(placed);
     };
     let mut references = BTreeMap::new();
-    for reference in namespace.arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references") {
+    for reference in crate::native::iter_xref_references(ctx, namespace) {
         let reference = reference?;
         if !reference.owned_poses.is_empty() {
             references.insert(reference.id.clone(), reference);
@@ -212,8 +211,7 @@ fn place(
     if references.is_empty() {
         return Ok(placed);
     }
-    let records = namespace
-        .arena_iter_as_for_decode::<DesignComponentOccurrence>(ctx, "design_component_occurrences")
+    let records = crate::native::iter_component_occurrences(ctx, namespace)
         .map(|carrier| carrier.map(|carrier| (carrier.id, u64::from(carrier.record_index))))
         .collect::<Result<HashMap<_, _>, _>>()?;
     let model = &ir.model;

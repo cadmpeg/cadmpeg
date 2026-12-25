@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::{assert_wire_preserved, assert_wire_refused};
+use crate::bytes::test_support::{assert_wire_preserved, assert_wire_refused};
 use cadmpeg_core::serde_erase::json;
 
 fn borrowed_assembly_path(with_identity: bool) -> super::DesignAssemblyOperandPath {

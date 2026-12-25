@@ -35,11 +35,12 @@ fn direct_body_fixture() -> (
     use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId};
     use cadmpeg_ir::topology::{Body, BodyKind, Region, Shell};
 
-    let scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         crate::records::feature::scope::DesignFeatureKind::CoilPrimitive,
         10,
-    );
+    )
+    .unwrap();
     let group_id = "f3d:Design/BulkStream.dat:design-construction-operand-group#20";
     let group = DesignConstructionOperandGroup::try_from(
         crate::records::topology::construction::DesignConstructionOperandGroupDraft {
