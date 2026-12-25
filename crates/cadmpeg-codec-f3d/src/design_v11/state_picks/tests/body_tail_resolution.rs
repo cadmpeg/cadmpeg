@@ -23,15 +23,15 @@ use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design_v11::body::tests::{group, picks, scope_at, Document, SCOPE, STREAM};
 use crate::design_v11::exactness::Mark;
 use crate::loss::F3dLossCode;
-use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
-use crate::records::feature::combine::{
+use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+use cadmpeg_f3d_native::records::feature::combine::{
     BooleanKind, DesignCombineBodyNode, DesignCombineBodySelection, DesignCombineDestination,
     DesignCombineForm, DesignCombineOperation, DesignCombineTools,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 fn history_only_pair(
     ordinal: u64,

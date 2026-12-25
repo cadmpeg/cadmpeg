@@ -15,9 +15,9 @@ use super::{
     places_before_operation_tables, project_operation_poses_around, ContainedPass, InstanceScopes,
     PoseScope,
 };
-use crate::records::feature::scope_joint::ScopeJoint;
 use crate::xref::operation_pose::OperationPose;
 use crate::xref::XrefTable;
+use cadmpeg_f3d_native::records::feature::scope_joint::ScopeJoint;
 
 pub(crate) struct PosePasses<'a> {
     pub(crate) token: NativeToken,

@@ -5,8 +5,6 @@
 //! record after the operand. The nested record of an operand with a separate
 //! status record is `N + 2` instead of `N + 3`.
 
-use crate::bytes::property_block::PropertyBlock;
-use crate::bytes::take_reference;
 use crate::design::decode::dimension_frames::adjacent_recipes;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::layout::{
@@ -15,6 +13,8 @@ use crate::layout::{
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::bytes::take_reference;
 
 const REFERENCE_LEN: usize = 11;
 

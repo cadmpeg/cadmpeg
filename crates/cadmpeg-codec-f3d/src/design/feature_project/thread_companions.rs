@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
 
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 pub(super) fn insert_positions<'a>(
     stream: &'a str,

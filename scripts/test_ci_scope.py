@@ -657,7 +657,10 @@ class ScopeTests(unittest.TestCase):
         self.assertFalse(scope['full'])
         self.assertEqual(scope['codec_scope'], ['f3d'])
         self.assertEqual(scope['test_shards'], ['codec', 'CLI'])
-        self.assertEqual(scope['packages'], ['cadmpeg', 'cadmpeg-codec-f3d', 'cadmpeg-registry'])
+        self.assertEqual(
+            scope['packages'],
+            sorted(['cadmpeg', *ci_codec_families.family_crates('f3d'), 'cadmpeg-registry']),
+        )
         self.assertTrue(scope['fuzz'])
         self.assertFalse(scope['schema'])
         self.assertFalse(scope['step_cli'])
@@ -709,8 +712,10 @@ class ScopeTests(unittest.TestCase):
                 self.assertFalse(scope['full'])
                 self.assertEqual(scope['codec_scope'], [expected_codec])
                 self.assertEqual(scope['test_shards'], expected_shards)
-                self.assertEqual(scope['packages'],
-                                 sorted(['cadmpeg', f'cadmpeg-codec-{expected_codec}', 'cadmpeg-registry']))
+                self.assertEqual(
+                    scope['packages'],
+                    sorted(['cadmpeg', *ci_codec_families.family_crates(expected_codec), 'cadmpeg-registry']),
+                )
 
         # Missing status or any non-`A` status fails closed.
         for status in (None, {}, {'corpus/f3d/new.f3d': 'M'},

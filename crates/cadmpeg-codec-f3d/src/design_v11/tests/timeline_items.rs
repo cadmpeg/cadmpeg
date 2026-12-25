@@ -354,14 +354,15 @@ fn an_item_takes_its_suppression_from_its_thread_companion_flag() {
 
 #[test]
 fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_record() {
-    use crate::records::feature::thread::{
+    use cadmpeg_f3d_native::records::feature::thread::{
         DesignThreadAngle, DesignThreadConstruction, DesignThreadDiameters, DesignThreadForm,
         DesignThreadNominalSize,
     };
 
     let hole = scope(STREAM, DesignFeatureKind::Hole, 10);
     let mut thread = scope(STREAM, DesignFeatureKind::Thread, 12);
-    let crate::records::feature::scope::DesignScopePayloadMut::Thread(slot) = thread.payload_mut()
+    let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Thread(slot) =
+        thread.payload_mut()
     else {
         panic!("thread payload")
     };

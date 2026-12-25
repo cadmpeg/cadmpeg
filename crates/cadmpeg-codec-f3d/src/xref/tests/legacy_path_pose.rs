@@ -110,7 +110,7 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
     assert_eq!(parsed.component_record_index, 629);
     assert_eq!(parsed.contained_record_index, 679);
     assert_eq!(parsed.legacy_identity, Some(SID_TOWER));
-    let retained = crate::records::xref::XrefContainedPose {
+    let retained = cadmpeg_f3d_native::records::xref::XrefContainedPose {
         carrier_record_index: parsed.carrier_record_index,
         frame_bytes: parsed.frame_bytes.clone().into(),
         contained_record_index: parsed.contained_record_index,
@@ -179,7 +179,7 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
     let parsed_nested = super::super::contained_component_path_pose(&nested, None).expect("nested");
     assert_eq!(parsed_nested.legacy_identity, Some(SID_TOWER));
     assert_eq!(parsed_nested.contained_record_index, 1180);
-    let retained_nested = crate::records::xref::XrefContainedPose {
+    let retained_nested = cadmpeg_f3d_native::records::xref::XrefContainedPose {
         carrier_record_index: parsed_nested.carrier_record_index,
         frame_bytes: parsed_nested.frame_bytes.clone().into(),
         contained_record_index: parsed_nested.contained_record_index,

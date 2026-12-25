@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical bounds and the historical body index.
 
-use crate::history_records::face_points::FaceBoundaries;
-use crate::history_records::keyed_rows::KeyedRows;
-use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+use cadmpeg_f3d_native::history_records::face_points::FaceBoundaries;
+use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 
 pub(super) struct HistoricalBodyIndex<'a> {
     pub(super) body_regions: KeyedRows<'a, AsmHistoricalRelation>,

@@ -9,7 +9,7 @@ use super::{extrude_distance_tail, member_slots_end};
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::layout::current_extrude_non_target_extent_pair as extent_pair;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
-use crate::records::feature::extrude::{
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeDistanceTail, DesignExtrudeExtent, DesignExtrudePrologue,
 };
 

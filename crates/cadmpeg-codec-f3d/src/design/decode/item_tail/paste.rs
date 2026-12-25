@@ -10,12 +10,12 @@ use super::{
     ItemTails, ResultsForm, COMPANION_TYPE_GUID, KIND_UNITS, LOCAL_REFERENCE_LEN, OWNER_GUID,
     RESULTS_FORMS, RESULTS_TYPE_GUID, STATE_LEN, TIMESTAMPS_TYPE_GUID,
 };
-use crate::bytes::{lp_utf16_bounded_view_no_control, take_reference};
 use crate::design::decode::scopes::base_feature::PASTE_BODIES_TYPE_GUID;
 use crate::design::decode::scopes::parameter_scope::{family, tail_label};
 use crate::layout::named_parameter_scope_tail as tail;
-use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelinePaste};
-use crate::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded_view_no_control, take_reference};
+use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, DesignTimelinePaste};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
 impl ItemTails<'_> {
     pub(in crate::design::decode) fn pastes(

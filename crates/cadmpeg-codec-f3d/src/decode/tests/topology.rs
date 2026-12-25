@@ -162,16 +162,20 @@ fn history_topology_decode_matches_full_brep_graph() {
             &records,
             &bytes,
             "full",
-            crate::ids::ID_FORMAT,
+            cadmpeg_f3d_native::ids::ID_FORMAT,
             1,
         )
         .expect("valid BREP tolerances");
         let mut full = crate::history::topology_rows::historical_topology_with_tags(&full_brep)
             .expect("topology budget")
             .expect("full topology");
-        let history_brep =
-            crate::brep::decode_history_topology(&ctx, &records, &bytes, crate::ids::ID_FORMAT)
-                .expect("valid BREP tolerances");
+        let history_brep = crate::brep::decode_history_topology(
+            &ctx,
+            &records,
+            &bytes,
+            cadmpeg_f3d_native::ids::ID_FORMAT,
+        )
+        .expect("valid BREP tolerances");
         let history = crate::history::topology_rows::historical_topology_with_tags(&history_brep)
             .expect("topology budget")
             .expect("history topology");
@@ -179,7 +183,7 @@ fn history_topology_decode_matches_full_brep_graph() {
         full.face_samples.retain(|sample| {
             !matches!(
                 sample.surface,
-                crate::history_records::HistoricalFaceSurface::Nurbs(_)
+                cadmpeg_f3d_native::history_records::HistoricalFaceSurface::Nurbs(_)
             )
         });
         assert_eq!(history, full);

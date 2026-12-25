@@ -9,9 +9,9 @@ use super::{
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::profiles::PlanarProfileRef;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 
 pub(super) fn resolve(
     group: &DesignConstructionOperandGroup,
@@ -20,11 +20,11 @@ pub(super) fn resolve(
     states: (i64, i64),
     sweep: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
-    let Some(stream) = crate::ids::native_stream(&group.id) else {
+    let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&group.id) else {
         return Ok(None);
     };
     let mut selections = resolution.profile_curves.iter().filter(|selection| {
-        crate::ids::native_stream(&selection.id) == Some(stream)
+        cadmpeg_f3d_native::ids::native_stream(&selection.id) == Some(stream)
             && selection.scope_record_index == group.scope_record_index
             && selection.group_record_index == group.record_index
     });
