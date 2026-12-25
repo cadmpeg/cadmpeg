@@ -4873,8 +4873,11 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "V3",
           "storage": {
-            "document": {},
+            "document": {
+              "document_id": "9E804B40-2B61-46B9-A8C0-E3F8EC66D265"
+            },
             "kind": "file"
           },
           "units": {
@@ -5215,9 +5218,17 @@
     "source": {
       "attributes": {
         "acis_save_format_version": "3300",
+        "creation_author": "default user",
+        "creation_time": "13 Dec 2026 21:51:48 GMT",
         "kernel_family": "acis",
+        "last_accessed_author": "default user",
+        "last_accessed_time": "13 Dec 2026 21:51:48 GMT",
+        "last_modification_author": "default user",
+        "last_modification_time": "13 Dec 2026 21:51:48 GMT",
+        "minor_version_number": "1",
         "product_family": "Alibre, Inc",
-        "product_version": "ACIS 33.0.1 NT"
+        "product_version": "ACIS 33.0.1 NT",
+        "step_file_version": "PRODUCTVERSION 28,1,1,28227"
       },
       "identity": {
         "dialects": {
@@ -5287,18 +5298,6 @@
       "kind": "classified"
     },
     "losses": [
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
-        "severity": "warning"
-      },
       {
         "code": {
           "kind": "namespaced",
@@ -6285,7 +6284,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "dd481d9d574f93995dddc8a750dd60e46a206c60c8b3e5f5c724aa25257581c6",
+    "content_digest": "c2556cf9c3e4d92628bffd4b0f026d81aec509242fb422368cdf3a6c99d4c1d3",
     "decode_digest": "775c1b6f194395f2460e45007214ae882b3a64bf804d6c7f659912add0e425ed",
     "file_digests": {},
     "retained_records": {},

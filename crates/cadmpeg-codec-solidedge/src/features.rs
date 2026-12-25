@@ -366,13 +366,13 @@ fn follow_constructions(
     }
 }
 
-/// The counted `JM` function names of `bytes`, each without its zero byte and
-/// with the offset after it (§4.2).
+/// The counted `JM` or `SE` function names of `bytes`, each without its zero
+/// byte and with the offset after it (§4.2).
 fn counted_names(bytes: &[u8]) -> impl Iterator<Item = (&[u8], usize)> {
     bytes
         .windows(2)
         .enumerate()
-        .filter(|(_, window)| *window == b"JM")
+        .filter(|(_, window)| matches!(*window, b"JM" | b"SE"))
         .filter_map(|(start, _)| {
             let count = View::u32_le_at(bytes, start.checked_sub(4)?)?;
             let end = start.checked_add(usize::try_from(count).ok()?)?;
@@ -382,7 +382,7 @@ fn counted_names(bytes: &[u8]) -> impl Iterator<Item = (&[u8], usize)> {
 }
 
 /// The function name of a construction object and the offset after it,
-/// including the zero byte: its only counted `JM` name (§4.2).
+/// including the zero byte: its only counted `JM` or `SE` name (§4.2).
 pub(crate) fn construction_function(bytes: &[u8]) -> Option<(String, usize)> {
     let mut names = counted_names(bytes);
     let (name, end) = names.next()?;
@@ -559,13 +559,29 @@ fn ordered_chain(predecessors: &BTreeMap<u32, u32>) -> Result<Vec<u32>, &'static
     Ok(order)
 }
 
+fn is_template_owner(object: &Object<'_>) -> bool {
+    const SYNC_COORSYS: &[u8] = b"SYNC_COORSYS\0";
+    const SECTION_VIEWS: &[u8] = b"SECTIONVIEWMANAGER\0";
+    let Some(end) = View::u32_le_at(object.bytes, 12)
+        .and_then(|value| usize::try_from(value).ok())
+        .and_then(|length| 16usize.checked_add(length))
+    else {
+        return false;
+    };
+    matches!(
+        object.bytes.get(16..end),
+        Some(SYNC_COORSYS | SECTION_VIEWS)
+    )
+}
+
 pub(crate) fn has_feature_objects(cluster: &Cluster<'_>, types: &TypeTable) -> bool {
-    cluster.objects().any(|object| {
-        matches!(
-            types.class_name(object.form, object.flags),
-            Some(PART_CLASS | GROUP_CLASS | OWNER_CLASS | "PartObject" | "JMPartOwner")
-        )
-    })
+    cluster
+        .objects()
+        .any(|object| match types.class_name(object.form, object.flags) {
+            Some(PART_CLASS | GROUP_CLASS | "PartObject") => true,
+            Some(OWNER_CLASS | "JMPartOwner") => !is_template_owner(&object),
+            _ => false,
+        })
 }
 
 /// The next little-endian `u32` of `bytes` at `*at`, advancing past it.
@@ -962,6 +978,8 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         "JMHelixProtrusionFunction" | "JMHelixCutoutFunction" => OperationFamily::HelicalSweep,
         "JMLoftedProtrusionFunction" | "JMLoftedCutoutFunction" => OperationFamily::Loft,
         "JMScaleBodyFunction" => OperationFamily::TransformBodies,
+        "JMMultibodyBooleanFunction" => OperationFamily::Combine,
+        "JMRibAssocFunction" => OperationFamily::Rib,
         "JMAddDraftAssocFuntionEx" => OperationFamily::Draft,
         "SEMoveFaceAssocFunction" => OperationFamily::MoveFaces,
         "JMHoleFunction" => OperationFamily::Hole,
@@ -999,9 +1017,16 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
             Some(OperationFamily::Curve)
         }
         Kind::Construction(Some(function))
-            if function == crate::spatial_sketch::CURVE_BY_TABLE_FUNCTION =>
+            if function == crate::spatial_sketch::CURVE_BY_TABLE_FUNCTION
+                || function == "SEDerivedCurveAssocFunction" =>
         {
             Some(OperationFamily::Curve)
+        }
+        Kind::Construction(Some(function)) if function == "SEFaceOffsetAssocFunction" => {
+            Some(OperationFamily::Offset)
+        }
+        Kind::Construction(Some(function)) if function == "JMCopySurfaceAssocFunc" => {
+            Some(OperationFamily::Extract)
         }
         Kind::Construction(Some(function))
             if function == crate::spatial_sketch::SKETCH_3D_FUNCTION =>
@@ -1361,10 +1386,13 @@ fn assembly_copies(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let already_projected: BTreeSet<FeatureId> =
+        ir.design.features.iter().map(|f| f.id.clone()).collect();
     let listed: Vec<_> = cluster
         .objects()
         .filter(|object| {
             types.class_name(object.form, object.flags) == Some("CLSID_JAssemblyCopyFeature")
+                && !already_projected.contains(&feature_id(object.id))
         })
         .map(|object| Listed {
             object: object.id,
