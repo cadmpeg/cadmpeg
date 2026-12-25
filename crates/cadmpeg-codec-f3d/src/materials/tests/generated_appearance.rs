@@ -749,6 +749,37 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
 }
 
+/// A body whose physical material no library states keeps its appearance, and
+/// the report names the material.
+#[test]
+fn a_physical_material_that_no_library_states_charges_a_loss() {
+    let vis = "11111111-2222-3333-4444-555555555521";
+    let protein = synthetic_rgba_protein_zip(&[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])], &[]);
+    let f3d = synthetic_rgba_f3d(
+        &[(42, 985)],
+        &[RgbaOwnerSpec {
+            entity: 985,
+            rgba: [0.2, 0.4, 0.6, 1.0],
+            phys_guid: "22222222-2222-3333-4444-555555555521",
+            phys_token: "PrismMaterial-018",
+            body_name: "LeftPlate",
+            visual_guid: vis,
+        }],
+        &protein,
+    );
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    assert_eq!(result.ir().model.appearance_bindings.len(), 1);
+    assert!(result.ir().model.mass_properties.is_empty());
+    let charges = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::BodyPhysicalMaterialUnresolved.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(charges.len(), 1);
+    assert!(charges[0].message.contains("PrismMaterial-018"));
+}
+
 /// The report names a history-only body once, with its presentation.
 #[test]
 fn the_owner_of_a_history_only_pair_charges_no_unresolved_owner() {
