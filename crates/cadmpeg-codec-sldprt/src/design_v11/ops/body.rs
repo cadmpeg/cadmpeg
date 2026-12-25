@@ -6,7 +6,7 @@ use cadmpeg_ir::design::construction::kinds;
 use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{NameKind, NativeName, TopoName};
+use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::body::{
     Combine, DeleteBodies, DeleteFaces, Flex, FlexKind, Heal, Kept, MoveFaces, PieceForm,
     ReplaceFaces, Retention, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool,
@@ -30,6 +30,7 @@ use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::reader::{ScaleCenter, WalkedEntity, WalkedSplitForm};
 use crate::carchive::references::ReferenceList;
+use crate::carchive::surface_words::PieceBox;
 use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::modify::body_retention_mode;
@@ -55,15 +56,12 @@ impl Reader<'_> {
     }
 
     /// The pieces of `targets` that the feature keeps, each by the body that
-    /// its box numbers and by the center of the box.
+    /// it is part of and by the center of its box.
     fn piece_boxes<S>(&mut self, targets: &[Picked]) -> Option<Kept<S>> {
         let boxes = self.context.read.kept_pieces(self.record);
-        let pieces = boxes.iter().map(|piece| {
-            // A sole body is that of each piece; the number then counts the pieces.
-            let target = match targets {
-                [target] => target,
-                _ => targets.get(usize::try_from(piece.body).ok()?.checked_sub(1)?)?,
-            };
+        let owners = piece_owners(targets, boxes)?;
+        let pieces = boxes.iter().zip(owners).map(|(piece, owner)| {
+            let target = targets.get(owner)?;
             let [x, y, z] = piece.center_m.map(|value| value * NATIVE_TO_IR);
             Some(Picked {
                 domain: Some(PickDomain::Containing(FinitePoint3::new(Point3::new(
@@ -172,6 +170,70 @@ impl Reader<'_> {
             _ => self.unread_picks("the bodies"),
         }
     }
+}
+
+/// The places in `targets` of the bodies that the pieces `boxes` are part of. A
+/// face of a piece can be the one that names its body. The pieces of one body
+/// of the result have one number, and the numbers follow the order of the
+/// targets, so the other pieces have the body of a piece of their number, the
+/// body whose name shares the most hops with a face, or that at their number.
+fn piece_owners(targets: &[Picked], boxes: &[PieceBox]) -> Option<Vec<usize>> {
+    if boxes.is_empty() {
+        return None;
+    }
+    if targets.len() == 1 {
+        return Some(vec![0; boxes.len()]);
+    }
+    let lists = targets.iter().map(|target| match &target.native {
+        Some(NativeName {
+            value: NativeNameValue::Integers(values),
+            ..
+        }) => values.as_slice(),
+        _ => &[],
+    });
+    let lists = lists.collect::<Vec<_>>();
+    // How many leading words the name of each target shares with a face.
+    let shared = |piece: &PieceBox, list: &[i64]| {
+        let faces = piece.faces.iter().map(|face| {
+            let pairs = list.iter().zip(face);
+            let shared = pairs.take_while(|(own, word)| **own == i64::from(**word));
+            shared.count()
+        });
+        faces.max().unwrap_or(0)
+    };
+    let named = |piece: &PieceBox| {
+        let whole = |list: &&[i64]| !list.is_empty() && shared(piece, list) == list.len();
+        only(lists.iter().map(whole))
+    };
+    let nearest = |piece: &PieceBox| {
+        let shared = lists.iter().map(|list| shared(piece, list));
+        let shared = shared.collect::<Vec<_>>();
+        let most = *shared.iter().max()?;
+        let near = shared.iter().map(|own| *own == most);
+        only(near).filter(|_| most >= NAMED_MAKER)
+    };
+    let owner = |piece: &PieceBox| {
+        let mut fellows = boxes.iter().filter(|other| other.number == piece.number);
+        named(piece)
+            .or_else(|| fellows.find_map(named))
+            .or_else(|| nearest(piece))
+            .or_else(|| {
+                let place = usize::try_from(piece.number).ok()?.checked_sub(1)?;
+                (place < targets.len()).then_some(place)
+            })
+    };
+    boxes.iter().map(owner).collect()
+}
+
+/// The leading words of a `FACE_ID_2001` list that name the feature of its first
+/// hop.
+const NAMED_MAKER: usize = 3;
+
+/// The place of the one `true` in `flags`.
+fn only(flags: impl Iterator<Item = bool>) -> Option<usize> {
+    let mut places = flags.enumerate().filter(|(_, flag)| *flag);
+    let (place, _) = places.next()?;
+    places.next().is_none().then_some(place)
 }
 
 pub(super) fn local_ids(ids: &[u32]) -> String {
@@ -694,4 +756,58 @@ pub(super) fn flex(mut reader: Reader<'_>) -> FeatureOperation {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::names::native;
+    use super::{piece_owners, PieceBox};
+    use cadmpeg_ir::design::selection::{PickTarget, Picked};
+
+    /// The owners of pieces, each with its number and the lists of its faces,
+    /// among the bodies that `targets` name.
+    fn owners(targets: &[&[u32]], pieces: &[(u32, &[&[u32]])]) -> Option<Vec<usize>> {
+        let targets = targets.iter().map(|list| {
+            let mut target = Picked::new(PickTarget::Native { within: None });
+            target.native = Some(native(list));
+            target
+        });
+        let boxes = pieces.iter().map(|(number, faces)| PieceBox {
+            at: 0,
+            center_m: [0.0; 3],
+            faces: faces.iter().map(|face| face.to_vec()).collect(),
+            number: *number,
+            count: None,
+        });
+        piece_owners(&targets.collect::<Vec<_>>(), &boxes.collect::<Vec<_>>())
+    }
+
+    const FIRST: &[u32] = &[74, 5, 100, 0, 1];
+    const SECOND: &[u32] = &[74, 7, 200, 0, 1];
+
+    #[test]
+    fn a_piece_is_part_of_the_body_that_its_face_names() {
+        // The tools cut each body into two, which have numbers of their own.
+        let pieces: [(u32, &[&[u32]]); 4] =
+            [(1, &[FIRST]), (2, &[FIRST]), (3, &[SECOND]), (4, &[SECOND])];
+        assert_eq!(owners(&[FIRST, SECOND], &pieces), Some(vec![0, 0, 1, 1]));
+    }
+
+    #[test]
+    fn a_piece_without_the_named_face_takes_the_body_of_its_number() {
+        let other: &[u32] = &[74, 9, 300, 0, 4];
+        // Another piece of the same body names its face.
+        let pieces: [(u32, &[&[u32]]); 3] = [(1, &[FIRST]), (2, &[FIRST]), (2, &[other])];
+        assert_eq!(owners(&[FIRST, SECOND], &pieces), Some(vec![0, 0, 0]));
+        // Another face of the feature that made the second body.
+        let near: &[u32] = &[74, 7, 200, 0, 3];
+        assert_eq!(owners(&[FIRST, SECOND], &[(1, &[near])]), Some(vec![1]));
+        // Two bodies of one feature are equally near, so the number decides.
+        let twin: &[u32] = &[74, 7, 200, 0, 2];
+        assert_eq!(owners(&[SECOND, twin], &[(2, &[near])]), Some(vec![1]));
+        assert_eq!(owners(&[FIRST, SECOND], &[(2, &[other])]), Some(vec![1]));
+        assert_eq!(owners(&[FIRST, SECOND], &[(3, &[other])]), None);
+        assert_eq!(owners(&[FIRST], &[(3, &[other])]), Some(vec![0]));
+        assert_eq!(owners(&[FIRST], &[]), None);
+    }
 }
