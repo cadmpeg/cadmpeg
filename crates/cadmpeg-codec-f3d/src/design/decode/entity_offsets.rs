@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
-use crate::ids::native_stream;
-use crate::records::entity_header::DesignEntityHeader;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
 
 pub(super) struct EntityOffsets<'a>(HashMap<&'a str, Vec<u64>>);
 

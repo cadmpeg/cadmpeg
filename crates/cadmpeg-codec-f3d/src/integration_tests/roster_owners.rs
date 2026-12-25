@@ -3,7 +3,6 @@
 
 use super::EditableDecodeResult;
 use crate::loss::F3dLossCode;
-use crate::records::bodies::DesignBodyBinding;
 use crate::test_support::body_map_fixture::f3d_with_breps_and_design;
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::roster_design::{
@@ -11,6 +10,7 @@ use crate::test_support::roster_design::{
     OTHER_COMPONENT, OTHER_CONTAINER, UNLISTED,
 };
 use crate::test_support::sketch_region_fixture::{triangle_bodies_smbh, TriangleBody, MODEL_BODY};
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 
 const BLOB: &str = "BREP.snapshot.smbh";
 

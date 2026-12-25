@@ -2,14 +2,13 @@
 
 #[test]
 fn surface_patch_recipe_uses_the_unique_common_boundary_edge() {
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         dimensions::DesignRecipeReference,
-        topology::{
-            edge_recipe::DesignSurfacePatchRecipeClause,
-            edge_recipe::DesignSurfacePatchRecipeStructure,
+        topology::edge_recipe::{
+            DesignSurfacePatchRecipeClause, DesignSurfacePatchRecipeStructure,
         },
     };
     use cadmpeg_ir::ids::{EdgeId, FaceId};

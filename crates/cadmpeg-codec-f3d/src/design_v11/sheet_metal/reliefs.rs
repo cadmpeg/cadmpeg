@@ -11,7 +11,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::{positive, MM_PER_CM};
 use crate::loss::F3dLossCode;
-use crate::records::sheet_metal_settings::DesignRuleReliefs;
+use cadmpeg_f3d_native::records::sheet_metal_settings::DesignRuleReliefs;
 
 pub(super) fn project(
     stored: DesignRuleReliefs,

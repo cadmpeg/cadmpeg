@@ -11,14 +11,14 @@ use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::body_closures::{BodyClosures, WalkedClosures};
-use crate::history_records::chain::{gallop_partition_point, SlidingTopologies};
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::states::PlacedState;
-use crate::history_records::tail::TailRecord;
-use crate::history_records::{
+use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::history_records::chain::{gallop_partition_point, SlidingTopologies};
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::states::PlacedState;
+use cadmpeg_f3d_native::history_records::tail::TailRecord;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
 };
-use crate::loss::F3dLossCode;
 
 // resource-cap: MAX_HISTORY_TAIL_WORK = 4
 const MAX_HISTORY_TAIL_WORK: usize = 1 << 21;
@@ -199,7 +199,8 @@ fn collect_with_work(
                 .iter()
                 .map(|&(history_index, ref group_jobs)| {
                     let history = &histories[history_index];
-                    let states = crate::history_records::states::history_state_index(history);
+                    let states =
+                        cadmpeg_f3d_native::history_records::states::history_state_index(history);
                     let mut touch_cache = precompute_touch_cache(
                         changes,
                         history_index,
@@ -248,7 +249,8 @@ fn collect_with_work(
                 let history_index = *history_index;
                 let local = WorkBudget::drawing_from(&pool, limit);
                 let history = &histories[history_index];
-                let states = crate::history_records::states::history_state_index(history);
+                let states =
+                    cadmpeg_f3d_native::history_records::states::history_state_index(history);
                 let mut window = SlidingTopologies::new(history);
                 let mut ordered_jobs = group_jobs.clone();
                 if let Some(ref win) = window {
@@ -403,7 +405,8 @@ fn precompute_touch_cache<'h>(
         return Some(FastMap::default());
     }
     let max_needed_rank = transitions.last().map_or(0, |&(pos, _, _)| pos);
-    let spacing = crate::history_records::chain::checkpoint_spacing(state_slice.len()).max(1);
+    let spacing =
+        cadmpeg_f3d_native::history_records::chain::checkpoint_spacing(state_slice.len()).max(1);
     let chunk_count = workers.min(12).min(transitions.len() / 2).max(1);
     let chunk_len = transitions.len().div_ceil(chunk_count);
     let chunks: Vec<&[(usize, usize, usize)]> = transitions.chunks(chunk_len).collect();
@@ -664,9 +667,9 @@ fn collect_group(
     let mut touch_cache = FastMap::default();
     for &(history_index, body, change) in jobs {
         let history = &histories[history_index];
-        let states = state_maps
-            .entry(history_index)
-            .or_insert_with(|| crate::history_records::states::history_state_index(history));
+        let states = state_maps.entry(history_index).or_insert_with(|| {
+            cadmpeg_f3d_native::history_records::states::history_state_index(history)
+        });
         let mut touch_store = TouchStore::Local(&mut touch_cache);
         let mut revisions = revision_maps.remove(&history_index);
         if let Some(tail) = eval_job(
@@ -1009,8 +1012,8 @@ struct CachedBodyClosures {
 impl CachedBodyClosures {
     fn from_topology(topology: &AsmHistoricalTopology) -> Self {
         let mut out = Self::default();
-        let seed_rel = |rows: &crate::history_records::SharedVec<
-            crate::history_records::AsmHistoricalRelation,
+        let seed_rel = |rows: &cadmpeg_f3d_native::history_records::SharedVec<
+            cadmpeg_f3d_native::history_records::AsmHistoricalRelation,
         >,
                         map: &mut FastMap<i64, Vec<i64>>| {
             map.reserve(rows.len());
@@ -1064,8 +1067,8 @@ impl CachedBodyClosures {
     fn apply_rel_undo(
         map: &mut FastMap<i64, Vec<i64>>,
         undo: &mut FastMap<i64, Option<Vec<i64>>>,
-        delta: &crate::history_records::AsmHistoricalRowDelta<
-            crate::history_records::AsmHistoricalRelation,
+        delta: &cadmpeg_f3d_native::history_records::AsmHistoricalRowDelta<
+            cadmpeg_f3d_native::history_records::AsmHistoricalRelation,
         >,
     ) {
         for &removed in &delta.removed {
@@ -1328,7 +1331,7 @@ impl CachedBodyClosures {
         topology: &AsmHistoricalTopology,
         changed: &[i64],
     ) -> Option<Vec<i64>> {
-        let queried: crate::history_records::fast_map::FastSet<i64> =
+        let queried: cadmpeg_f3d_native::history_records::fast_map::FastSet<i64> =
             changed.iter().copied().collect();
         let mut bodies = Vec::new();
         for &body in &topology.bodies {
@@ -1508,13 +1511,13 @@ fn changed_bodies(
 }
 
 fn sorted_rows_equal<T: PartialEq>(
-    left: &crate::history_records::SharedVec<T>,
-    right: &crate::history_records::SharedVec<T>,
+    left: &cadmpeg_f3d_native::history_records::SharedVec<T>,
+    right: &cadmpeg_f3d_native::history_records::SharedVec<T>,
     slots: &[i64],
     key: impl Fn(&T) -> i64,
     work: &WorkBudget,
 ) -> bool {
-    let range = |rows: &crate::history_records::SharedVec<T>,
+    let range = |rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
                  start_page: &mut usize,
                  start_off: &mut usize,
                  slot: i64|
@@ -1607,9 +1610,9 @@ fn same_body(
     let closure = |topology: &AsmHistoricalTopology, closures: &mut BodyClosures<'_>| {
         let mut slots = Vec::new();
         let bodies = if topology.bodies.contains(&body) {
-            crate::history_records::PagedSlots::from(vec![body])
+            cadmpeg_f3d_native::history_records::PagedSlots::from(vec![body])
         } else {
-            crate::history_records::PagedSlots::default()
+            cadmpeg_f3d_native::history_records::PagedSlots::default()
         };
         let walked = closures.walk(&bodies, |_, slot| slots.push(slot));
         if !work.charge_by(work_units(slots.len())) {
@@ -1736,15 +1739,15 @@ fn same_body_slots(
 }
 
 fn attribute_only(
-    before: &crate::history_records::AsmDeltaState,
-    after: &crate::history_records::AsmDeltaState,
+    before: &cadmpeg_f3d_native::history_records::AsmDeltaState,
+    after: &cadmpeg_f3d_native::history_records::AsmDeltaState,
     work: &WorkBudget,
     revisions: &mut Revisions<'_>,
 ) -> bool {
     let Some(transition) = &after.transition else {
         return false;
     };
-    let crate::history_records::AsmHistoricalTopologyDelta {
+    let cadmpeg_f3d_native::history_records::AsmHistoricalTopologyDelta {
         bodies,
         regions,
         shells,
@@ -1758,7 +1761,7 @@ fn attribute_only(
         curves,
         pcurves,
     } = &transition.topology;
-    let empty = crate::history_records::AsmHistoricalEntityDelta::default();
+    let empty = cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta::default();
     if !bodies.inserted.is_empty()
         || !bodies.deleted.is_empty()
         || [
@@ -1982,7 +1985,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 mod cached_closure_tests {
     use super::*;
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
         AsmHistoricalOptionalCarrierBinding, AsmHistoricalRelation,
     };
@@ -1990,9 +1993,9 @@ mod cached_closure_tests {
     fn fresh_closure(topology: &AsmHistoricalTopology, body: i64) -> Option<Vec<i64>> {
         let mut slots = Vec::new();
         let bodies = if topology.bodies.contains(&body) {
-            crate::history_records::PagedSlots::from(vec![body])
+            cadmpeg_f3d_native::history_records::PagedSlots::from(vec![body])
         } else {
-            crate::history_records::PagedSlots::default()
+            cadmpeg_f3d_native::history_records::PagedSlots::default()
         };
         let mut closures = BodyClosures::new(topology);
         closures.walk(&bodies, |_, slot| slots.push(slot))?;

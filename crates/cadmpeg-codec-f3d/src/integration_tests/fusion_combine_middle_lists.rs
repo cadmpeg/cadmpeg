@@ -178,7 +178,7 @@ fn a_tool_of_another_component_is_valid_beside_a_document_that_keeps_its_history
                 crate::history::projection_was_finalized(std::slice::from_ref(*history))
                     == finalized
             })
-            .map(|history| crate::ids::document_prefix(&history.id))
+            .map(|history| cadmpeg_f3d_native::ids::document_prefix(&history.id))
             .collect::<std::collections::BTreeSet<_>>()
     };
     let tool = native
@@ -186,7 +186,7 @@ fn a_tool_of_another_component_is_valid_beside_a_document_that_keeps_its_history
         .iter()
         .find(|operand| operand.component_body.is_some())
         .expect("a tool of another component");
-    let document = crate::ids::document_prefix(&tool.id);
+    let document = cadmpeg_f3d_native::ids::document_prefix(&tool.id);
     assert!(scope_of(true).contains(document));
     assert!(!scope_of(false).is_empty() && !scope_of(false).contains(document));
     let findings = crate::test_support::with_decode_context(|ctx| {

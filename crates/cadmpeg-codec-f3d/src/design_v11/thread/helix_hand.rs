@@ -6,7 +6,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::ProceduralSurface;
 use cadmpeg_ir::math::Vector3;
 
-use crate::records::feature::thread::DesignThreadConstruction;
+use cadmpeg_f3d_native::records::feature::thread::DesignThreadConstruction;
 
 const EPS_PITCH_RELATIVE: f64 = 1.0e-6;
 

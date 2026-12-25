@@ -11,10 +11,10 @@ use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::design_facts::{feature, operation, wire};
 use crate::test_support::native_fixture::f3d_native;
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 #[test]
 fn an_extrude_ends_at_a_face_in_the_frame_of_the_component_that_holds_it() {

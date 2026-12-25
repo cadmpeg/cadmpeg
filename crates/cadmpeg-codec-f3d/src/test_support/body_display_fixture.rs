@@ -8,7 +8,7 @@ use super::streams_fixture::{
     GeneratedDesignMetastreamVariant,
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
+use cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Display {

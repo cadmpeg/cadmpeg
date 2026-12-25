@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::extrude::{DesignExtrudeOperation, DesignExtrudePrologue};
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::topology::construction::{
+use crate::test_support::operand_group_frame;
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudeOperation, DesignExtrudePrologue,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
     DesignConstructionOperandRole,
 };
-use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
-use crate::test_support::operand_group_frame;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 
 fn scope(extent: DesignExtrudeExtent, start: DesignExtrudeStart) -> DesignParameterScope {
     let mut scope = DesignParameterScope::try_empty(

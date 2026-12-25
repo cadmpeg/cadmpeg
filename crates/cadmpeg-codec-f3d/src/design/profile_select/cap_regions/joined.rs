@@ -11,14 +11,14 @@ use crate::design::geometry::{atomic_sketch_regions, atomic_sketch_regions_cache
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchGeometry};
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::sole_relation_members;
-use crate::history_records::{
-    AsmHistoricalEnvelope, AsmHistoricalTopology, AsmHistoricalTransition,
-};
-use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::sole_relation_members;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalEnvelope, AsmHistoricalTopology, AsmHistoricalTransition,
+};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
@@ -281,7 +281,7 @@ fn unchanged_faces_agree(
     tolerance: f64,
 ) -> bool {
     fn grouped<T>(
-        rows: &crate::history_records::SharedVec<T>,
+        rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
         key: impl Fn(&T) -> i64,
     ) -> FastMap<i64, Vec<&T>> {
         let mut groups = FastMap::<_, Vec<_>>::default();

@@ -35,10 +35,10 @@ use cadmpeg_asm::brep::AsmBrep;
 
 use crate::brep::Brep;
 use crate::geometry_admission::{self, Note};
-use crate::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_asm::history::content::{changes_attributes_only, payload};
 use cadmpeg_asm::history::{DeltaStateView, EntityChange, EntityVersionWalker, SlotVersions};
 use cadmpeg_asm::sab::Record;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 use self::step::{HeadState, Refusals, WantRead};
 
@@ -619,7 +619,7 @@ impl StateReader {
         for state in &mut states {
             state.state_id = ordered_id(state.state_id, state.previous_ref, state.next_ref);
         }
-        let crate::history_records::CachedRecordArchive {
+        let cadmpeg_f3d_native::history_records::CachedRecordArchive {
             archive,
             active_count,
             archived_ids,
@@ -1723,7 +1723,7 @@ struct DecoderFactory<'a> {
     prefix: &'a str,
     header: &'a cadmpeg_asm::kernel_header::KernelHeader,
     subtypes: &'a cadmpeg_asm::nurbs::toks::SubtypeTable,
-    archive: &'a crate::history_records::archive::HistoricalRecordArchive,
+    archive: &'a cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive,
     tolerances: &'a Tolerances,
     frozen_carriers: Option<std::sync::Arc<cadmpeg_asm::brep::carriers::FrozenCarriers>>,
 }
@@ -2131,7 +2131,7 @@ struct StateDecoder<'a> {
     blob: &'a Blob<'a>,
     header: &'a cadmpeg_asm::kernel_header::KernelHeader,
     carriers: cadmpeg_asm::brep::carriers::StreamCarriers<'a>,
-    archive: &'a crate::history_records::archive::HistoricalRecordArchive,
+    archive: &'a cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive,
     tolerances: &'a Tolerances,
     budget: &'a WorkBudget,
     table: std::cell::RefCell<table::RecordTable<'a>>,
@@ -2261,7 +2261,9 @@ impl StateDecoder<'_> {
             return Ok(body.clone());
         }
         let id = match self.blob.namespace {
-            Some(namespace) => Brep::qualified_body(crate::ids::ID_FORMAT, namespace, body)?,
+            Some(namespace) => {
+                Brep::qualified_body(cadmpeg_f3d_native::ids::ID_FORMAT, namespace, body)?
+            }
             None => body.clone(),
         };
         if self.prefix.is_empty() {
@@ -2292,7 +2294,7 @@ impl StateDecoder<'_> {
         #[cfg(test)]
         let hashed = versions
             .iter()
-            .collect::<crate::history_records::fast_map::FastMap<i64, i64>>();
+            .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64>>();
         #[cfg(test)]
         let fresh = super::history_bodies::materialize_hashed_table(&hashed, self.archive);
         #[cfg(test)]
@@ -2363,7 +2365,7 @@ impl StateDecoder<'_> {
                     header: Some(self.header),
                     carriers: &self.carriers,
                     stream: self.blob.stream,
-                    format: crate::ids::ID_FORMAT,
+                    format: cadmpeg_f3d_native::ids::ID_FORMAT,
                 },
                 self.unit_workers,
             )
@@ -2494,7 +2496,7 @@ impl StateDecoder<'_> {
         let mut brep = Brep::from_asm(asm)?;
         brep.retain_bodies(ctx, kept)?;
         if let Some(namespace) = self.blob.namespace {
-            brep.qualify_ids(ctx, crate::ids::ID_FORMAT, namespace)?;
+            brep.qualify_ids(ctx, cadmpeg_f3d_native::ids::ID_FORMAT, namespace)?;
         }
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
@@ -2631,13 +2633,14 @@ impl StateDecoder<'_> {
 }
 
 pub(crate) fn state_ids(blob: &Blob<'_>) -> Option<BTreeMap<i64, String>> {
-    let index =
-        crate::history_records::framing::HistoryHeaderIndex::read(blob.bytes, blob.width, 0)?;
+    let index = cadmpeg_f3d_native::history_records::framing::HistoryHeaderIndex::read(
+        blob.bytes, blob.width, 0,
+    )?;
     Some(ordered_states(&index.history(blob.stream)))
 }
 
 pub(crate) fn ordered_states(
-    history: &crate::history_records::AsmHistory,
+    history: &cadmpeg_f3d_native::history_records::AsmHistory,
 ) -> BTreeMap<i64, String> {
     history
         .states()

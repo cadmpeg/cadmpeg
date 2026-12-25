@@ -13,12 +13,12 @@ use super::face_operand_history::{
 };
 use super::feature_states::FeatureStates;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
-use crate::history_records::AsmHistory;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::ids::FaceId;
 use std::collections::HashMap;
 
@@ -56,7 +56,7 @@ pub(crate) fn bind_datum_face_history(
         .iter()
         .filter(|scope| kinds.contains(&scope.kind()) && scope.history_state_id().is_none())
         .filter_map(|scope| {
-            let stream = crate::ids::native_stream(&scope.id)?;
+            let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
             let state = features.before(scope).last()?.left.known()?;
             Some(((stream, scope.record_index), state))
         })
@@ -79,7 +79,7 @@ pub(crate) fn bind_datum_face_history(
                 && operand.alternate_selector_candidate_faces.is_empty()
         })
         .filter_map(|(position, operand)| {
-            let stream = crate::ids::native_stream(&operand.id)?;
+            let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id)?;
             let &(history_index, state_index) =
                 datum_scopes.get(&(stream, operand.scope_record_index))?;
             let record_index = i64::from(*record_indices.get(operand.recipe_id.as_str())?);
@@ -109,7 +109,7 @@ pub(crate) fn bind_datum_face_history(
                 .get(history)
                 .filter(|_| named_blobs)
                 .and_then(|held| historical_brep_source(&held.id))
-                .and_then(crate::ids::decode_identity_key_component);
+                .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component);
             let in_blob = |faces: Vec<FaceId>| -> Result<Vec<FaceId>, CodecError> {
                 let Some(source) = &source else {
                     return Ok(faces);

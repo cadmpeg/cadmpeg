@@ -170,7 +170,7 @@ fn a_consumed_body_with_no_current_peer_takes_its_cluster_definition_else_the_hi
     assert_eq!(alone.unowned, BTreeSet::from([79]));
 }
 
-fn history_only(key: u64) -> crate::records::bodies::DesignBodyBinding {
+fn history_only(key: u64) -> cadmpeg_f3d_native::records::bodies::DesignBodyBinding {
     let offset = 1000 * key;
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "id": format!("f3d:Design/BulkStream.dat:design-body-binding#{offset}"),
@@ -240,7 +240,7 @@ fn only_the_consumed_bodies_of_the_root_component_take_the_root_definition() {
 fn consumed_of(
     design: &Design,
     pairs: &std::collections::HashMap<String, HistoryPairOwner>,
-    bindings: &[crate::records::bodies::DesignBodyBinding],
+    bindings: &[cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
     history: Option<ProductDefinitionId>,
 ) -> Consumed {
     let current = design

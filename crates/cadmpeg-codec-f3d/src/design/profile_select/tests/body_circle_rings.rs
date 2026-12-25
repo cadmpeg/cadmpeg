@@ -7,8 +7,8 @@ use super::resolution_rules::{
 };
 use crate::design::profile_select::ResolvedProfileSelection;
 use crate::design::profiles::SketchProfileRegion;
-use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 

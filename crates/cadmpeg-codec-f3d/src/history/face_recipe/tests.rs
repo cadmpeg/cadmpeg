@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{fan_matches, FaceRecipeIndex};
-use crate::history_records::{
-    AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
-};
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 use crate::test_support::history::four_face_bounded_operand;
 use crate::test_support::history::tetrahedron_topology;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 use std::collections::BTreeSet;
 mod feature_side;
 mod own_name;
@@ -55,7 +55,7 @@ fn bounded_face_nodes_use_the_clause_to_cross_a_four_face_edge() {
         reference.token_offset = ordinal;
         reference.design_reference = i64::try_from(ordinal).unwrap();
         reference.design_reference_offset = ordinal;
-        reference.candidate_faces = vec![crate::ids::brep_face_id(
+        reference.candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(
             100 + i64::try_from(ordinal).unwrap(),
         )];
         operand.recipe_references.push(reference);
@@ -66,10 +66,10 @@ fn bounded_face_nodes_use_the_clause_to_cross_a_four_face_edge() {
     assert_eq!(index.resolve_loop(&operand), Some(100));
     operand.recipe_references[1]
         .candidate_faces
-        .push(crate::ids::brep_face_id(104));
+        .push(cadmpeg_f3d_native::ids::brep_face_id(104));
     operand.recipe_references[3]
         .candidate_faces
-        .push(crate::ids::brep_face_id(105));
+        .push(cadmpeg_f3d_native::ids::brep_face_id(105));
     set_node_fans(&mut operand, 0, [&[0, 1, 1, 3, 3], &[0, 1, 2]]);
     set_node_fans(&mut operand, 2, [&[0, 2, 3], &[0, 1, 1, 3, 3]]);
     assert_eq!(index.resolve(&operand), Some(100));
@@ -116,7 +116,7 @@ fn add_closed_edge_node(operand: &mut DesignFaceOperand, fan: [i32; 2]) {
     reference.token_offset = 4;
     reference.design_reference = 4;
     reference.design_reference_offset = 4;
-    reference.candidate_faces = vec![crate::ids::brep_face_id(104)];
+    reference.candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(104)];
     operand.recipe_references.push(reference);
     let fields = vec![0, -1, 4, -1, 1, -1, 2, fan[0], -1, fan[1], -1, 0, 0, -1];
     let structure = crate::test_support::with_decode_context(|ctx| {
@@ -259,19 +259,19 @@ fn index_of_loops(edges: &[(i64, i64, i64)], loops: &[(i64, &[i64])]) -> FaceRec
     FaceRecipeIndex::new(&topology)
 }
 fn clause_edges(index: &FaceRecipeIndex, clauses: &[&[i32]], edges: &[i64]) -> Vec<i64> {
-    let node = crate::records::topology::face::DesignFaceRecipeStructure {
+    let node = cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeStructure {
         root: 0,
         prelude: [1, i32::try_from(clauses.len()).unwrap()],
         sides: clauses
             .iter()
-            .map(
-                |clause| crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
+            .map(|clause| {
+                cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide {
                     header_value: clause[0],
                     scalars: clause[1..].to_vec(),
                     payload_prefix: vec![0],
                     entries: Vec::new(),
-                },
-            )
+                }
+            })
             .collect(),
         postlude_value: None,
     };
@@ -368,12 +368,12 @@ fn name_twins(operand: &mut DesignFaceOperand, second: impl Fn(i64) -> Vec<i64>)
     for (ordinal, reference) in (0..).zip(&mut operand.recipe_references) {
         reference
             .candidate_faces
-            .push(crate::ids::brep_face_id(110 + ordinal));
+            .push(cadmpeg_f3d_native::ids::brep_face_id(110 + ordinal));
         let mut other = reference.clone();
         other.design_reference = 10 + ordinal;
         other.candidate_faces = second(ordinal)
             .into_iter()
-            .map(crate::ids::brep_face_id)
+            .map(cadmpeg_f3d_native::ids::brep_face_id)
             .collect();
         seconds.push(other);
     }
@@ -402,7 +402,7 @@ fn every_name_selects_the_one_complete_boundary_whose_faces_carry_all_references
 #[test]
 fn a_sketch_source_that_every_name_selects_is_marked() {
     use crate::history::sketch_derivations::{resolve_face_source, SketchDerivationCaches};
-    use crate::history_records::AsmHistoricalPersistentSubentityTag;
+    use cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag;
     let source = |operand: &mut DesignFaceOperand| {
         let mut topology = twin_tetrahedra();
         for reference in &operand.recipe_references {
@@ -411,7 +411,7 @@ fn a_sketch_source_that_every_name_selects_is_marked() {
                     .persistent_subentity_tags
                     .push(AsmHistoricalPersistentSubentityTag {
                         entity_kind:
-                            crate::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
+                            cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
                         entity_ref: crate::history::body_closures::stable_ref(face.as_str())
                             .unwrap(),
                         selector: reference.selector,
@@ -438,8 +438,11 @@ fn a_sketch_source_that_every_name_selects_is_marked() {
     assert_eq!(source(&mut four_face_bounded_operand()), Some((100, false)));
 }
 
-fn edge_ref(ordinal: u64, edge: i64) -> crate::records::dimensions::DesignRecipeReference {
-    crate::records::dimensions::DesignRecipeReference {
+fn edge_ref(
+    ordinal: u64,
+    edge: i64,
+) -> cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
+    cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
         selector: 1,
         selector_offset: ordinal,
         token: format!("edge{ordinal}"),
