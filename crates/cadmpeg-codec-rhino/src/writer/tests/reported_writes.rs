@@ -12,7 +12,6 @@ use cadmpeg_ir::topology::{Point, Shell};
 use super::{adjacent_quad_sheet, written};
 use crate::loss::RhinoLossCode;
 
-/// The tolerance of a decoded coordinate that the archive stores as `f64`.
 const EPS_COORDINATE: f64 = 1.0e-12;
 
 fn has_loss(losses: &[String], code: &str, needle: &str) -> bool {
@@ -56,13 +55,11 @@ fn a_body_with_two_shells_is_written_as_one_brep_per_shell() {
     );
 }
 
-/// Places the first body of `ir` by the affine `rows`.
 fn place_first_body(ir: &mut CadIr, rows: [[f64; 4]; 3]) {
     ir.geometry.bodies[0].transform =
         Some(cadmpeg_ir::transform::Transform::affine(rows).expect("finite rows"));
 }
 
-/// Each of `expected` is the position of a written point.
 #[track_caller]
 fn assert_points_written(decoded: &CadIr, expected: [Point3; 3]) {
     for expected in expected {

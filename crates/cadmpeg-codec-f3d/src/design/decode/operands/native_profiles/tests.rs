@@ -49,8 +49,6 @@ fn scope() -> DesignParameterScope {
     )
 }
 
-/// The member `record` with the faces `slots` and, where `named`, with names
-/// that occur in the preceding state.
 fn face(record: u32, ordinal: u32, slots: &[i64], named: bool) -> DesignFaceOperand {
     let mut member = bounded_face_member(100, record, ordinal);
     member.resolved_face_slots = slots.to_vec();
@@ -62,7 +60,6 @@ fn face(record: u32, ordinal: u32, slots: &[i64], named: bool) -> DesignFaceOper
     member
 }
 
-/// The entity selection `record` of the group.
 fn entity(record: u32) -> DesignEntitySelectionOperand {
     let guid = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned();
     DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
@@ -108,8 +105,6 @@ fn records<'a>(
     }
 }
 
-/// The messages after the native profile `native` of `scope` is charged beside
-/// `losses`.
 fn charged(native: &str, records: &MemberRecords<'_>, mut losses: Vec<LossNote>) -> Vec<String> {
     let scope = scope();
     let native = ProfileRef::Planar(PlanarProfileRef::Native(native.to_owned()));
@@ -219,7 +214,6 @@ fn a_stated_reason_has_no_second_one() {
     let absent = F3dLossCode::FeatureExtrudeProfileSketchAbsent.note(own.clone());
     assert_eq!(charged(id, &records, vec![absent]), [own]);
 
-    // The loss of the profile group takes the feature.
     let disputed = format!("Extrude profile group {id} stays native: a cap cannot be read.");
     for code in [
         F3dLossCode::FeatureExtrudeProfileFaceSetDisputed,
@@ -231,7 +225,6 @@ fn a_stated_reason_has_no_second_one() {
         );
     }
 
-    // The losses of another feature and of another group give no reason.
     let other = F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
         "{}1 keeps its profile as a native pick.",
         feature()
@@ -308,7 +301,6 @@ fn edge(record: u32) -> DesignEdgeOperand {
     .unwrap()
 }
 
-/// A Sweep scope of `stream`, with a readable construction where `construction`.
 fn sweep(stream: &str, construction: bool) -> DesignParameterScope {
     DesignParameterScope::empty(
         &format!("{stream}:design-parameter-scope#42"),
@@ -329,7 +321,6 @@ fn sweep(stream: &str, construction: bool) -> DesignParameterScope {
     )
 }
 
-/// The profile group of a Sweep of `stream` with one member.
 fn section(stream: &str, member: u32) -> DesignConstructionOperandGroup {
     let id = format!("{stream}:design-construction-operand-group#90");
     let mut wire = operand_group_wire(&id, 42, &[member]);
@@ -399,7 +390,6 @@ fn a_sketch_operand_that_a_sweep_does_not_keep_has_its_own_cause() {
     let (archive, _, headers, entities) = crate::test_support::multiple_profiles::fixture(2);
     let groups = [section(stream, 100)];
     let scope = sweep(stream, true);
-    // The operand 100 names the Sketch of the first entity header.
     for (entities, cause) in [
         (
             &entities[1..],
@@ -460,7 +450,6 @@ fn face_without_history() -> DesignFaceOperand {
     face(110, 0, &[], true)
 }
 
-/// The Extrude `number` with the profile picks `picks`.
 fn extrude(number: u32, picks: &serde_json::Value) -> Feature {
     json::from_value(cadmpeg_core::json!({
         "id": format!("f3d:model:feature#{number}"),
@@ -474,7 +463,6 @@ fn extrude(number: u32, picks: &serde_json::Value) -> Feature {
     .unwrap()
 }
 
-/// The pick of the operand `record`, with the face that it resolves to.
 fn pick(record: u32, face: Option<&str>) -> serde_json::Value {
     let mut pick = cadmpeg_core::json!({
         "target": {"kind": "native", "value": {}},
@@ -504,7 +492,6 @@ fn a_face_profile_that_no_state_holds_has_one_reason() {
     let mut losses = vec![
         F3dLossCode::FeatureProfileRegionUnresolved.note(region.to_owned()),
         F3dLossCode::FeaturePickStateUnstored.note(unstored.to_owned()),
-        // This loss of the operand names no cause.
         F3dLossCode::FeatureDesignOperandNative
             .note(format!("feature {}: native.", features[0].id)),
     ];
@@ -520,7 +507,6 @@ fn a_face_profile_that_no_state_holds_has_one_reason() {
     assert!(first.contains("[111]"), "{first}");
     assert!(last.starts_with("Feature f3d:model:feature#33 keeps"));
 
-    // A second call adds nothing.
     let count = losses.len();
     charge_unheld_profiles(&features, &mut losses);
     assert_eq!(losses.len(), count);

@@ -15,16 +15,12 @@ use crate::psm::{Cluster, Object, TypeTable};
 /// The class name of a profile set object (§5.1).
 pub(super) const PROFILE_SET_CLASS: &str = "CLSID_JProfileSet";
 
-/// One parsed profile set: its object identifier and its member profiles in
-/// stored order (first list, then second list).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ProfileSet {
     pub(super) id: u32,
     pub(super) profiles: Vec<u32>,
 }
 
-/// Index mapping each `CLSID_JProfile` identifier to its single owning
-/// [`ProfileSet`], storing each set once so indexing uses linear memory.
 #[derive(Debug, Default)]
 pub(super) struct ProfileSets {
     sets: Vec<ProfileSet>,
@@ -125,7 +121,6 @@ pub(super) fn index(cluster: &Cluster<'_>, types: &TypeTable) -> ProfileSets {
     out
 }
 
-/// Whether all frames in `frames` are equal to the first frame.
 pub(super) fn all_frames_equal(frames: &[&FrameValue]) -> bool {
     let Some((&first, rest)) = frames.split_first() else {
         return false;

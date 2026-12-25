@@ -148,8 +148,6 @@ fn native_patch_edits_nurbs_surfaces_beside_untyped_surfaces() {
         )));
 }
 
-/// A triangle on an untyped surface whose three corner points the native
-/// patch writes in place.
 fn untyped_triangle_body() -> Vec<u8> {
     triangle_sheet(&[Triangle::at(10, [0.0; 3]).on_surface(999)]).stream_body()
 }
@@ -254,8 +252,6 @@ fn native_patch_falls_back_for_a_moved_point_with_no_source_position() {
             .is_some()
     );
 
-    // A point the decoder built has no provenance, or a stream and no
-    // position: the patch declines and the writer rebuilds the BREP.
     let mut unnoted = annotations.clone();
     unnoted.provenance.remove(id.as_str());
     assert!(
@@ -595,10 +591,6 @@ fn opaque_curve_is_retained_and_does_not_block_point_edits() {
         )));
 }
 
-/// A Parasolid stream whose header states a body offset past the bytes the
-/// extractor gives it: a second `PS\0\0` signature stands inside this stream's
-/// own description, so the extracted payload ends before the header does.
-/// `crate::brep::xt_host::decode_bodies` refuses it by name.
 fn deltas_stream_whose_header_overruns_its_payload() -> Vec<u8> {
     const SCHEMA: &[u8] = b"SCH_SW_33103_11000";
     let schema_length = u32::try_from(SCHEMA.len()).expect("length fits u32");
@@ -642,8 +634,6 @@ fn native_patch_refuses_a_baseline_its_own_decoder_refuses() {
         .expect("a finite position is a point"),
     );
 
-    // The retained baseline carries a deltas site beside the partition the
-    // patch route edits. Both sites join the baseline decode.
     let mut image = crate::test_support::container::outer_header();
     image.extend(make_block(
         0x20,
@@ -679,9 +669,6 @@ fn native_patch_refuses_a_baseline_its_own_decoder_refuses() {
     );
 }
 
-/// The patch replaces the positions and the carrier values of the partition.
-/// An edit of anything else of the B-rep beside a carrier that a new partition
-/// cannot hold must leave the patch, or the file would keep the stored value.
 #[test]
 fn a_partition_patch_declines_an_edit_that_it_does_not_write() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -798,8 +785,6 @@ fn native_partition_patch_refuses_changed_face_colours_and_pcurves() {
         .contains("cannot write changed pcurve geometry or metadata"));
 }
 
-/// Each pass of one write patches against the partition the first pass
-/// decoded: passes after the first charge the session no further entities.
 #[test]
 fn every_pass_of_a_write_patches_against_one_partition_decode() {
     let mut nodes = triangle_sheet(&[Triangle::at(10, [0.0; 3]).with_curves([999, 71, 72])]);

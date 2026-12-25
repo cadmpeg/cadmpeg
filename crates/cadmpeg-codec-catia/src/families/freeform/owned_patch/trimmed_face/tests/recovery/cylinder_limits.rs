@@ -124,7 +124,6 @@ fn omitted_cylinder_coordinates_reach_a_face_with_nonzero_lower_limit() {
         decode_strip(&bytes, |face| {
             let face = face.expect("closed cylinder strip");
             let upper = lower + 3.0;
-            // Native cylinder pcurves store circumferential arc length, not radians.
             let angle = 1.0 / 3.0;
             let corners = [[0.0, lower], [angle, lower], [angle, upper], [0.0, upper]];
             let expected: BTreeMap<_, _> = vertex_ids

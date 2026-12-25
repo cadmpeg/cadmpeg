@@ -21,7 +21,6 @@ use crate::reader::pmi::dimensions::number_format;
 use crate::reader::pmi::named_zone;
 use crate::writer::{refs, string, Ref};
 
-/// The aspects that a dimension names.
 enum Ends {
     Size(Ref),
     Location(Ref, Ref),
@@ -108,8 +107,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// The aspects of the targets. A location is between two sides that the
-    /// document states, and no distance of a feature to itself is written.
     fn ends(
         &mut self,
         annotation: &'a PmiAnnotation,
@@ -172,7 +169,6 @@ impl<'a> Writer<'_, 'a> {
         path: Option<Ref>,
     ) -> Ref {
         let kind = &dimension.dimension;
-        // The reader names a kind that its entity alone gives by that entity.
         let entity = match kind {
             PmiDimensionKind::Native(name) if name.codec.as_str() == "step" => {
                 pmi_words::free_text(name, |_| false)
@@ -183,7 +179,6 @@ impl<'a> Writer<'_, 'a> {
         let angular =
             kind.is_angular() || native && dimension.quantity() == Some(PmiQuantity::Angle);
         let own = Self::name(annotation);
-        // The name of a size states its category.
         let name = match (kind, ends) {
             (PmiDimensionKind::Diameter, _) => "diameter",
             (PmiDimensionKind::Radius, _) => "radius",
@@ -272,7 +267,6 @@ impl<'a> Writer<'_, 'a> {
         }
         let mut notes = Vec::new();
         let mut principle = "";
-        // The reader takes the note of a dimension with no other tolerance as basic.
         let toleranced = match dimension.tolerance {
             Some(Tolerance::Fit { .. }) => true,
             Some(Tolerance::Deviations(_)) => quantity.is_some(),
@@ -351,7 +345,6 @@ impl<'a> Writer<'_, 'a> {
         )
     }
 
-    /// The nominal with its qualifiers, and the limits.
     fn values(
         &mut self,
         annotation: &'a PmiAnnotation,
@@ -420,7 +413,6 @@ impl<'a> Writer<'_, 'a> {
         items
     }
 
-    /// A placement whose x axis is `direction`.
     fn orientation(&mut self, direction: &NonzeroVector<3>) -> Option<Ref> {
         let [x, y, z] = *direction.as_raw();
         let along = cadmpeg_ir::math::Vector3::new(x, y, z).unit()?;
@@ -546,9 +538,6 @@ impl<'a> Writer<'_, 'a> {
         )
     }
 
-    /// Takes the value format of each dimension from the one dimension
-    /// presentation that depicts it, or from the setting that the reader kept
-    /// where no presentation states another.
     pub(super) fn plan_formats(&mut self, annotations: &'a [PmiAnnotation]) {
         let mut depicting = HashMap::<&str, Vec<Option<&NumberFormat>>>::new();
         for annotation in annotations {
@@ -585,7 +574,6 @@ impl<'a> Writer<'_, 'a> {
     }
 }
 
-/// Whether the value format `text` states what `format` states of the digits.
 pub(super) fn shows(text: &str, format: &NumberFormat) -> bool {
     let stated = number_format(text);
     let decimals = stated.as_ref().and_then(|stated| stated.decimals);
@@ -594,14 +582,11 @@ pub(super) fn shows(text: &str, format: &NumberFormat) -> bool {
         && (format.trim_zeros.is_none() || format.trim_zeros == trimmed)
 }
 
-/// The number of digits before the mark of `value` with `decimals` after it.
 fn whole_digits(value: f64, decimals: u8) -> usize {
     let text = format!("{:.*}", usize::from(decimals), value.abs());
     text.split('.').next().map_or(1, str::len)
 }
 
-/// The deviations that are written as limits about the nominal. Those of a
-/// fit are, because the fit takes the one `plus_minus_tolerance`.
 fn limits<'d>(annotation: &PmiAnnotation, dimension: &'d PmiDimension) -> Option<&'d Deviations> {
     let tolerance = dimension.tolerance.as_ref()?;
     let written = matches!(tolerance, Tolerance::Fit { .. })
@@ -631,7 +616,6 @@ fn native_limit(annotation: &PmiAnnotation, name: &str) -> Option<PmiValue> {
     }
 }
 
-/// Whether the reader takes `name` of a size as its category.
 fn is_size_category(name: &str) -> bool {
     matches!(
         name.trim().to_ascii_lowercase().as_str(),

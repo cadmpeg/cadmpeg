@@ -32,13 +32,10 @@ use crate::loss::F3dLossCode;
 
 const TOLERANCE: f64 = 1e-9;
 const SKETCH: &str = "dims";
-/// The tilt of line `m` from the sketch's x axis.
 const TILT: f64 = std::f64::consts::FRAC_PI_6;
-/// The rectangle's diagonal, in mm.
 fn diagonal() -> f64 {
     40.0_f64.hypot(20.0)
 }
-/// The dimension constraints and the parameters they bind.
 const DIMENSIONS: [(&str, &str); 7] = [
     ("side", "Side"),
     ("gap", "Gap"),
@@ -49,7 +46,6 @@ const DIMENSIONS: [(&str, &str); 7] = [
     ("tilt", "Tilt"),
 ];
 
-/// Every `writer.sketch-content-omitted` note of `report`.
 fn omitted(report: &ExportReport) -> String {
     loss(
         report,
@@ -71,13 +67,6 @@ fn bound<T>(key: &str) -> Dimension<T> {
     Dimension::Parameter(parameter_id(key))
 }
 
-/// The unit cube with one sketch on `plane`, whose x and y axes are `x` and
-/// `y`: a 40 by 20 rectangle `p1`..`p4`, `l1`..`l4`; a circle of diameter 8
-/// about `cc` (15, 10); an arc of radius 3 about `ac` (30, 10); and a line
-/// `m` at 30° to `l1`. Its seven dimensions bind `Side` (the diagonal `p1`
-/// to `p3`), `Gap = 20 mm` (`l1` to `l3`), `Across = 15 mm` (horizontal, `p1`
-/// to `cc`), `Up = 10 mm` (vertical, `p1` to `cc`), `Hole = 8 mm`
-/// (diameter), `Bend = 3 mm` (radius) and `Tilt = 30 deg` (`l1` to `m`).
 fn dimensioned(plane: PrincipalEntity, x: [f64; 3], y: [f64; 3]) -> CadIr {
     let mut ir = scoped_cube();
     let mut source = Source::new(SKETCH, picked(principal(plane)), frame([0.0; 3], x, y));
@@ -221,12 +210,10 @@ fn dimensioned(plane: PrincipalEntity, x: [f64; 3], y: [f64; 3]) -> CadIr {
     ir
 }
 
-/// The fixture on `XY`.
 pub(super) fn on_xy() -> CadIr {
     dimensioned(PrincipalEntity::XyPlane, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
 }
 
-/// The kind of a decoded constraint and the parameter it binds.
 fn binding<'a>(
     decoded: &CadIr,
     relation: &'a SketchRelation<Planar>,
@@ -283,7 +270,6 @@ fn binding<'a>(
     })
 }
 
-/// The kinds of the decoded constraints bound to each parameter, by name.
 fn bound_kinds(decoded: &CadIr) -> BTreeMap<String, BTreeSet<&'static str>> {
     let mut out = BTreeMap::<String, BTreeSet<&'static str>>::new();
     for constraint in &decoded.design.sketch_constraints {
@@ -304,7 +290,6 @@ fn bound_kinds(decoded: &CadIr) -> BTreeMap<String, BTreeSet<&'static str>> {
 
 #[test]
 fn dimensions_decode_back_by_kind() {
-    // Each plane with whether the source x axis lies along Fusion's u axis.
     let planes = [
         (
             "XY",
@@ -432,7 +417,6 @@ fn a_dimension_parameter_is_owned_by_its_sketch() {
         && parameter.owner.is_none()));
 }
 
-/// One dimension frame read from the Design segment.
 struct WrittenFrame {
     mask: u64,
     prefix: String,
@@ -743,8 +727,6 @@ fn the_container_scope_and_collections_list_the_dimensions() {
 fn the_fixed_clock_note_names_each_dimension_table() {
     let (report, _, bytes) = write_bytes(&on_xy());
     let frames = written_frames(&segment(&bytes, "FusionDesignSegmentType1")).len();
-    // The component and Base Feature tables, three of the sketch and one
-    // of each dimension's parameter.
     assert_eq!(fixed_clock_tables(&report, &bytes).len(), 3 + 3 + frames);
 }
 
@@ -789,8 +771,6 @@ fn the_residual_note_names_the_ordinals_suffixes_and_angular_point_order() {
     }
 }
 
-/// The driven state of each decoded constraint bound to a parameter, by the
-/// parameter's name.
 fn driving(decoded: &CadIr) -> BTreeMap<String, Option<bool>> {
     decoded
         .design
@@ -836,7 +816,6 @@ fn dimension_trailers(design: &Segment) -> BTreeMap<String, Vec<u8>> {
     trailers
 }
 
-/// The design parameter `key` of `ir`.
 fn parameter_mut<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut DesignParameter {
     ir.design
         .parameters
@@ -845,8 +824,6 @@ fn parameter_mut<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut DesignParameter {
         .expect("the parameter")
 }
 
-/// A second aligned distance `key` from `l1` to `l3`, bound to the
-/// parameter `bound_to`.
 fn add_gap_dimension(ir: &mut CadIr, key: &str, bound_to: &str) {
     let operand = |name: &str| {
         cadmpeg_ir::design::ops::sketch::Operand::Entity(super::sketch::entity_id(SKETCH, name))
@@ -882,8 +859,6 @@ fn drive(ir: &mut CadIr, key: &str) {
 
 #[test]
 fn driven_and_driving_dimensions_read_back_with_their_state() {
-    // `Gap` (an aligned distance of 20 mm) and `Hole` (a diameter of 8 mm)
-    // are driven; the other five dimensions are driving.
     let mut ir = on_xy();
     drive(&mut ir, "gap");
     drive(&mut ir, "hole");
@@ -1008,11 +983,6 @@ fn a_driven_parameter_without_a_cached_value_states_the_measurement() {
     assert_eq!(driving(&decoded).get("Gap"), Some(&Some(false)));
 }
 
-/// The record of a driven dimension's parameter keeps the literal its source
-/// record stores (the source setting `f3d:literal`, 21 mm), which differs
-/// from the measured value (20 mm, the parameter's value) that its frame
-/// states. Read back, the parameter is `Driven` with the measured value, and
-/// keeps the literal.
 #[test]
 fn a_driven_parameter_keeps_the_literal_its_source_record_stores() {
     use cadmpeg_ir::design::options::NativeOption;

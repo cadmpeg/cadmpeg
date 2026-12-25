@@ -14,9 +14,6 @@ use cadmpeg_ir::{
     CadIr,
 };
 
-/// The face appearance bindings that no written face colour holds: one whose
-/// appearance is missing or states no base colour, one whose colour the face
-/// does not show, and one that names one instance or state of the face.
 fn unwritten_face_bindings(ir: &CadIr) -> Vec<&str> {
     let display = DisplayIndex::of(ir);
     ir.model
@@ -209,9 +206,6 @@ pub(super) fn losses(ir: &CadIr, regenerated_brep: bool) -> Vec<LossNote> {
     losses
 }
 
-/// Why the semantic exporter did not write one metadata attribute.
-///
-/// The order is the order of the loss notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Unwritten {
     /// A position states no value.
@@ -246,8 +240,6 @@ pub(crate) enum Unwritten {
     OwnerRegenerated,
 }
 
-/// What the output holds for one attribute the semantic exporter did not
-/// write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Held {
     /// The record as the source file stores it: the attribute's edit is
@@ -259,7 +251,6 @@ pub(crate) enum Held {
 }
 
 impl Unwritten {
-    /// What the attributes state.
     fn stated(self) -> &'static str {
         match self {
             Self::NoValue => "state a null value",
@@ -294,7 +285,6 @@ impl Unwritten {
         }
     }
 
-    /// What the exporter wrote instead.
     fn instead(self, held: Held) -> &'static str {
         match (self, held) {
             (Self::SavedProperty, Held::Source) => {
@@ -312,8 +302,6 @@ impl Unwritten {
     }
 }
 
-/// The metadata attributes one semantic write did not write, by id. The
-/// first reason recorded for an id is kept.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct UnwrittenAttributes(BTreeMap<String, (Unwritten, Held)>);
 
@@ -331,9 +319,6 @@ impl UnwrittenAttributes {
         self.0.get(id).map(|(reason, _)| *reason)
     }
 
-    /// One note per reason and holding: `export:edit.dropped` naming every
-    /// record kept as the source stored it, and `WriterAttributesOmitted`
-    /// naming the attributes with no record.
     pub(crate) fn notes(&self) -> Vec<LossNote> {
         let mut grouped = BTreeMap::<(Held, Unwritten), Vec<&str>>::new();
         for (id, (reason, held)) in &self.0 {

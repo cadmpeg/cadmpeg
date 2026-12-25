@@ -40,7 +40,6 @@ use crate::records::topology::extrude_selection::{DesignExtrudeFaceRole, DesignO
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 
-/// The records that show what a scope selects.
 pub(crate) struct Sources<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
@@ -53,18 +52,14 @@ pub(crate) struct Sources<'a> {
     pub(crate) linear_tolerance: f64,
 }
 
-/// The profile and the axis of each scope, and the faces of each group, that
-/// an extrusion or a revolution selects.
 #[derive(Default)]
 pub(crate) struct Selected {
     scopes: HashMap<String, DesignSweptSelection>,
     groups: HashMap<String, DesignGroupSelection>,
 }
 
-/// The count of trimmed regions from which they are read in parallel.
 const PARALLEL_TRIMMED_REGIONS: usize = 16;
 
-/// A region of a profile, with its sketch.
 type PendingRegion<'a> = (&'a Sketch, &'a SketchProfileRegion);
 
 enum StagedProfile {
@@ -76,8 +71,6 @@ enum StagedProfile {
     },
 }
 
-/// What the extrusions, with the faces that some of them end at, and the
-/// revolutions select.
 pub(crate) fn read(
     (extrusions, targets): (&[Extrusion<'_>], &Targets),
     revolutions: &[Revolution<'_>],
@@ -166,8 +159,6 @@ pub(crate) fn read(
     selected
 }
 
-/// The group, the state and the face slots of a profile that is the faces of
-/// one group in a stored state.
 fn face_pick(profile: Option<&PlanarProfileRef>) -> Option<(&str, i64, &[i64])> {
     let Some(PlanarProfileRef::HistoricalFaces {
         state_id,
@@ -190,7 +181,6 @@ impl Selected {
         }
     }
 
-    /// State the faces `slots`, which the group `native` selects in a state.
     fn faces(
         &mut self,
         sources: &Sources<'_>,
@@ -234,8 +224,6 @@ impl Selected {
     }
 }
 
-/// The groups of `groups`, the groups of `scope`, that limit it, and the state
-/// and the faces that each selects.
 fn limits(
     scope: &DesignParameterScope,
     groups: &[&DesignConstructionOperandGroup],
@@ -279,16 +267,10 @@ fn limits(
     ends.into_iter().filter_map(limit).collect()
 }
 
-/// The sketches that operands name regions of.
 pub(crate) struct OperandSources<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
-    /// The Face source carriers, whose source pairs hold sketch-profile operands.
     pub(crate) faces: &'a [DesignFaceSourceGroup],
-    /// The profile that the profile binder resolved for each Loft section and
-    /// Face source operand, by stream and operand record index.
     pub(crate) profiles: &'a HashMap<(String, u32), PlanarProfileRef>,
-    /// The profile resolved for each Loft section group, by stream, scope
-    /// record index, and group record index.
     pub(crate) loft_sections: &'a HashMap<(String, u32, u32), ProfileRef>,
     pub(crate) placements: &'a [DesignSketchPlacement],
     pub(crate) curves: &'a [SketchCurveIdentity],
@@ -361,8 +343,6 @@ impl OperandSources<'_> {
             ProfileRef::Planar(_) => None,
         }
     }
-    /// The regions of the profile that the profile binder resolved for
-    /// `operand` of `stream`.
     fn bound_regions(
         &self,
         stream: &str,
@@ -382,8 +362,6 @@ impl OperandSources<'_> {
         })
     }
 
-    /// The regions that `operand` of `stream` stores, where the sketch holds
-    /// the curves of every one.
     fn regions(
         &self,
         stream: &str,
@@ -413,8 +391,6 @@ impl OperandSources<'_> {
     }
 }
 
-/// The boundary curves of the one profile of a spatial Sketch that `profile`
-/// selects.
 fn spatial_profile_curves(
     profile: &ProfileRef,
     spatial_sketches: &[SpatialSketch],
@@ -437,7 +413,6 @@ fn spatial_profile_curves(
     (!entities.is_empty()).then_some(DesignSelectedProfile::SpatialEntities(entities))
 }
 
-/// State the regions that the sketch profile operands of each scope select.
 /// Returns the losses of each Extrude whose operands name several sketches.
 pub(crate) fn bind_operand_regions(
     scopes: &mut [DesignParameterScope],
@@ -662,7 +637,6 @@ fn profile_staged<'a>(
     }
 }
 
-/// The regions of `sketch` that `selected` bounds.
 fn regions<'a>(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -675,7 +649,6 @@ fn regions<'a>(
         .collect()
 }
 
-/// The region of `sketch` that `selected` bounds.
 fn region(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -691,7 +664,6 @@ fn region(
     }
 }
 
-/// The region that whole loops of `sketch` bound.
 fn loop_region(sketch: &Sketch, loops: &SketchProfileLoops) -> Option<SketchRegion> {
     let ring = |index: u32| ring(sketch, usize::try_from(index).ok()?);
     Some(SketchRegion {

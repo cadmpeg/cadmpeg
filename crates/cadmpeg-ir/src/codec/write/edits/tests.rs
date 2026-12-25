@@ -28,7 +28,6 @@ fn expression(text: &str, refs: &[&str]) -> Expression {
     Expression::Neutral(Neutral(parse(text, &refs, &[]).unwrap()))
 }
 
-/// A document of the length parameters `a`, 1 mm, and `b`, which is `a`.
 fn two_lengths() -> CadIr {
     let mut ir = CadIr::empty();
     for (name, definition) in [
@@ -48,8 +47,6 @@ fn two_lengths() -> CadIr {
     ir
 }
 
-/// The path of each difference between two designs of one feature, which
-/// holds `read` in one and `stored` in the other.
 fn differences(read: &Value, stored: &Value) -> Vec<String> {
     differences_in(DOCUMENT, read, stored)
 }
@@ -64,8 +61,6 @@ fn differences_in(comparison: Comparison, read: &Value, stored: &Value) -> Vec<S
         .collect()
 }
 
-/// A comparison that visits a shared field twice visits the innermost of
-/// these objects 2^40 times.
 #[test]
 fn deeply_nested_records_are_compared() {
     const DEPTH: usize = 40;
@@ -102,7 +97,6 @@ fn a_derived_field_is_no_difference() {
     }
 }
 
-/// A write rounds a length, and rounds no count.
 #[test]
 fn whole_numbers_differ_by_one() {
     let read_back = Comparison {
@@ -119,8 +113,6 @@ fn whole_numbers_differ_by_one() {
     );
 }
 
-/// `b` cannot name itself through `a`, so `a` takes `b` only after `b` is a
-/// number of its own.
 #[test]
 fn an_expression_waits_for_the_one_that_admits_it() {
     let stored = two_lengths();

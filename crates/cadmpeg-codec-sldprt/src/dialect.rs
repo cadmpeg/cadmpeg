@@ -126,8 +126,6 @@ pub(crate) enum SldprtDialect {
     Unknown,
 }
 
-/// Dialect layers admitted from one container and classification damage that
-/// could not be represented in the unique layer identity set.
 pub(crate) struct LayerClassification {
     host: SldprtDialect,
     layers: DialectLayers,
@@ -160,7 +158,6 @@ impl crate::SldprtCodec {
     ];
 }
 
-/// Classify the host document and every framed Parasolid stream it carries.
 pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassification, CodecError> {
     let mut kernels = Vec::new();
     for section in scan.sections() {
@@ -169,8 +166,6 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassific
             Section::Compound(stream) => ("compound", u64::from(stream.directory_id)),
         };
         for stream in section.ps_streams() {
-            // A nameless section states its absence by omission: the site
-            // key and the stream offset already separate two of them.
             let carrier = match section.name() {
                 Some(name) => format!("{site_prefix}@{site_ordinal}:{name}+{}", stream.offset),
                 None => format!("{site_prefix}@{site_ordinal}+{}", stream.offset),
@@ -215,7 +210,6 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassific
 }
 
 impl SldprtDialect {
-    /// The registry-generated id for this variant.
     pub(crate) const fn id(self) -> DialectId {
         match self {
             Self::SwVersionPre12000 => SLDPRT_SW_VERSION_PRE_12000,
@@ -239,7 +233,6 @@ impl SldprtDialect {
         }
     }
 
-    /// Feature-operation form-code padding width selected by this row.
     pub(crate) const fn form_code_padding(self) -> Option<usize> {
         match self {
             Self::SwVersionPre12000 => Some(4),
@@ -279,10 +272,6 @@ impl SldprtDialect {
         .with_declared(declared)
     }
 
-    /// Classifies one scanned document, reading the declaration from the scan.
-    ///
-    /// The read is [`crate::container::declared_sw_version`], so the retained
-    /// declaration has one extraction and one report location.
     #[cfg(test)]
     fn classify_scan(scan: &ContainerScan<'_>) -> DialectMatch {
         let declaration = crate::container::declared_sw_version(scan);
@@ -320,8 +309,6 @@ fn storage_disagreements(scan: &ContainerScan<'_>) -> Vec<LossNote> {
 /// The outer version word of every observed native envelope (`sldprt.md` §1.1).
 const OBSERVED_OUTER_VERSION: u32 = 4;
 
-/// Report a native envelope whose outer version word is not the observed
-/// value: the block grammar is applied to it as an assumption.
 fn outer_version_loss(scan: &ContainerScan<'_>) -> Option<LossNote> {
     let version = scan
         .version
@@ -331,8 +318,6 @@ fn outer_version_loss(scan: &ContainerScan<'_>) -> Option<LossNote> {
     )))
 }
 
-/// The given-up sections that can hold the `swSolidWorks` envelope: every
-/// given-up stream or block, by its stored name where one was read.
 fn unread_envelopes(scan: &ContainerScan<'_>) -> Vec<String> {
     let mut unnamed = 0_usize;
     let mut sections = Vec::new();
@@ -353,7 +338,6 @@ fn unread_envelopes(scan: &ContainerScan<'_>) -> Vec<String> {
     sections
 }
 
-/// Report an unchecked document identity or a storage-based layout assumption.
 fn host_loss(matched: &DialectMatch, unread_envelopes: &[String]) -> Option<LossNote> {
     if !unread_envelopes.is_empty() {
         if let Some(version) = matched

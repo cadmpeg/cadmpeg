@@ -153,8 +153,6 @@ fn compact_surface_selection_ends_with_its_entry_signature() {
     );
 }
 
-/// A `moCompSurfaceBody_c` lane whose body holds one surface vector of `count`
-/// entries under `role`, with the offset of that vector and the lane payload.
 fn surface_body_vector(count: u32, role: [u8; 4]) -> (usize, Vec<u8>, FeatureInputLane) {
     let class_name = "moCompSurfaceBody_c";
     let class_body = 6 + class_name.len();

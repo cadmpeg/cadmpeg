@@ -25,13 +25,6 @@ pub(crate) struct Geometry<'a> {
     pub(crate) spatial_entities: &'a mut Vec<SpatialSketchEntity>,
 }
 
-/// The positions in `entities` of the entities that `curves` select, in path
-/// order. A curve selects the one entity that `represents` it, else the
-/// `entity` that it states, which `entities` gains when it lacks the
-/// identifier. `same` gives whether two entities of one identifier agree.
-///
-/// A curve that several entities represent and an entity that two curves
-/// select bind no path, and `entities` stays as it is.
 fn bind<E, G>(
     entities: &mut Vec<E>,
     curves: Vec<paths::Curve<G>>,
@@ -211,8 +204,6 @@ fn agrees<'map>(
     }
 }
 
-/// The placements of a sweep's component sources that no stored surface
-/// confirms.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct SourceForms {
     /// The section it uses, or its path, names its sketch at prefix +41.
@@ -221,8 +212,6 @@ struct SourceForms {
     section_header: bool,
 }
 
-/// The unconfirmed placements through which a lane names the sketches of the
-/// sweep `record`.
 fn source_forms(record: &Feature, lanes: &LaneObjects<'_>) -> SourceForms {
     let mut forms = SourceForms::default();
     for (lane, objects) in lanes.iter() {
@@ -244,8 +233,6 @@ fn source_forms(record: &Feature, lanes: &LaneObjects<'_>) -> SourceForms {
     forms
 }
 
-/// The path operand each lane that holds `record` states, and whether a lane
-/// stores a wire contact that states no unique path.
 fn votes<'a>(
     record: &Feature,
     lanes: &LaneObjects<'a>,
@@ -265,7 +252,6 @@ fn votes<'a>(
     (votes, retained)
 }
 
-/// The operand of the first of `votes`, when every other vote states the same.
 fn agreed_operand<'v>(votes: &'v [(&FeatureInputLane, read::Read)]) -> Option<&'v read::Operand> {
     unanimous(
         votes
@@ -275,15 +261,11 @@ fn agreed_operand<'v>(votes: &'v [(&FeatureInputLane, read::Read)]) -> Option<&'
     votes.first()?.1.operand()
 }
 
-/// The operands of a sweep that its lanes store.
 pub(crate) struct SweepOperands {
-    /// The record whose sketch or curve is the path.
     pub(crate) path: Option<String>,
-    /// The radius of a generated circular section.
     pub(crate) radius: Option<PositiveLength>,
 }
 
-/// The operands of the sweep `record` that every lane that holds it stores.
 pub(crate) fn operands(
     record: &Feature,
     histories: &[FeatureHistory],
@@ -300,8 +282,6 @@ pub(crate) fn operands(
     })
 }
 
-/// Read the sweeps of `nodes`, adding to `geometry` the path curves that its
-/// sketches lack.
 pub(crate) fn sweeps<'map>(
     nodes: &[Node],
     histories: &[FeatureHistory],

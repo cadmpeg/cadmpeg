@@ -20,7 +20,6 @@ fn curve(name: usize) -> SketchEntityId {
     SketchEntityId::mint(format!("f3d:model:sketch-entity#{name}")).unwrap()
 }
 
-/// A sketch with one loop of one curve for each of `loops`.
 fn sketch(loops: usize) -> Sketch {
     let profiles = (0..loops).map(|name| {
         vec![SketchEntityUse {
@@ -85,8 +84,6 @@ fn scope() -> DesignParameterScope {
     scope
 }
 
-/// What an extrusion of `profile` with one group of faces states, where the
-/// history gives `target` as the faces that it ends at.
 fn bound(
     profile: PlanarProfileRef,
     target: Option<(i64, i64)>,
@@ -96,7 +93,6 @@ fn bound(
     bound_under(false, profile, target, sketch, entities)
 }
 
-/// [`bound`], where a resolver narrows the profile with or without an assumption.
 fn bound_under(
     inferred: bool,
     profile: PlanarProfileRef,
@@ -435,7 +431,6 @@ fn trimmed_nurbs_region_resolves_via_fallback() {
             .unwrap(),
         )),
     );
-    // Extending bottom chord cut by the arch at (0,0) and (4,0) -> fragment 1 of 3.
     let base = SketchEntity::new(
         curve(1),
         sk.id.clone(),
@@ -515,7 +510,6 @@ fn leaf_loop_sketch_profiles_resolve_without_exterior_flags_while_enclosing_loop
     let sk = sketch(3);
     let entities = [left, inner, disjoint];
 
-    // Loops 1 and 2 contain zero inner loops: both resolve cleanly with holes: [].
     let leaf_pair = PlanarProfileRef::SketchProfiles {
         sketch: sk.id.clone(),
         profiles: vec![1, 2].try_into().unwrap(),
@@ -531,7 +525,6 @@ fn leaf_loop_sketch_profiles_resolve_without_exterior_flags_while_enclosing_loop
         .iter()
         .all(|region| region.holes.is_empty()));
 
-    // Loop 0 encloses loop 1 with no exterior flags: MUST remain unresolved.
     let enclosing = PlanarProfileRef::SketchProfiles {
         sketch: sk.id.clone(),
         profiles: vec![0].try_into().unwrap(),

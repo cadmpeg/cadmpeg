@@ -10,8 +10,6 @@ const TAPER_SLOT: usize = SECOND + 10;
 const REFERENCE_COUNT: usize = 200;
 const TAPER: u32 = 255;
 
-/// A current reference-aware distance prologue with seven null slots, a
-/// distance first side, and the side-two taper slot naming `TAPER`.
 fn frame(direction: u32, second: u32, target_option: u32, measurement: u32) -> Vec<u8> {
     let mut bytes = vec![0; 240];
     bytes[28..32].copy_from_slice(&4u32.to_le_bytes());
@@ -89,12 +87,9 @@ fn a_two_sided_or_symmetric_distance_prologue_reads_its_target_option_and_measur
     );
 }
 
-/// The record index of the group that the seventh slot of [`slotted`] names.
 const GROUP: u32 = 400;
 const SLOTTED_FIRST: usize = 87;
 
-/// A one-sided prologue whose seventh slot names `GROUP`, with the first-side
-/// extent `first` and the control word `control`.
 fn slotted(first: u32, control: u32) -> Vec<u8> {
     let mut bytes = vec![0; 240];
     bytes[28..32].copy_from_slice(&2u32.to_le_bytes());
@@ -320,7 +315,6 @@ fn a_solid_one_sided_distance_keeps_an_opaque_target_option_word() {
     );
     assert_eq!(read(&solid(0)).unwrap().opaque_distance_word(), None);
 
-    // A sheet, another direction, or another side extent does not take it.
     for (offset, value) in [(41, 0), (32, 3), (36, 1), (SECOND, 1)] {
         let mut different = solid(WORD);
         different[offset] = value;
@@ -328,8 +322,6 @@ fn a_solid_one_sided_distance_keeps_an_opaque_target_option_word() {
     }
 }
 
-/// A solid eleven-byte-reference scope of a symmetric or two-sided distance
-/// with both side extents `1`.
 fn solid_two_extents(direction: u32, target_option: u32, last: u32) -> Vec<u8> {
     let mut bytes = frame(direction, 1, target_option, last);
     bytes[36..40].copy_from_slice(&2u32.to_le_bytes());
@@ -370,7 +362,6 @@ fn a_solid_symmetric_distance_keeps_an_opaque_target_option_word() {
     }
     assert!(read(&solid_two_extents(3, WORD, 0)).is_none());
     assert!(read(&solid_two_extents(3, WORD, 3)).is_none());
-    // A sheet, another face extension, or an absent second extent refuses it.
     for (offset, value) in [(41, 0), (36, 0), (SECOND, 0)] {
         let mut different = solid_two_extents(3, WORD, 2);
         different[offset] = value;

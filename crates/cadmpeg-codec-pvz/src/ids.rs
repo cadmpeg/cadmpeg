@@ -12,24 +12,18 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::tessellation::TessellationId;
 
-/// Key text for one geometry member.
 fn member_key(member: &str) -> IdentityKey {
     IdentityKey::encode_segment(member)
 }
 
-/// Identity scope of the B-rep records of `member`. The body the B-rep
-/// writer names under this scope is [`body`] of `member`.
 pub(crate) fn member_scope(member: &str) -> IdentityKey {
     member_key(member)
 }
 
-/// The source stream of package member `member`, whose offsets are offsets
-/// in the member's expanded bytes.
 pub(crate) fn member_stream_name(member: &str) -> cadmpeg_ir::StreamName {
     cadmpeg_ir::stream_name!("pvz:").with_suffix(member)
 }
 
-/// The document definition that places each of several root definitions.
 pub(crate) fn document() -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("pvz", "model", "document"),
@@ -37,7 +31,6 @@ pub(crate) fn document() -> ProductDefinitionId {
     )
 }
 
-/// The definition at `index`.
 pub(crate) fn definition(index: usize) -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("pvz", "model", "definition"),
@@ -45,7 +38,6 @@ pub(crate) fn definition(index: usize) -> ProductDefinitionId {
     )
 }
 
-/// The attribute of property `property` of the definition at `definition`.
 pub(crate) fn definition_attribute(definition: usize, property: usize) -> AttributeId {
     AttributeId::compose(
         &cadmpeg_ir::identity_namespace!("pvz", "model", "definition-attribute"),
@@ -53,7 +45,6 @@ pub(crate) fn definition_attribute(definition: usize, property: usize) -> Attrib
     )
 }
 
-/// The occurrence at `index` in expansion order.
 pub(crate) fn occurrence(index: usize) -> OccurrenceId {
     OccurrenceId::compose(
         &cadmpeg_ir::identity_namespace!("pvz", "model", "occurrence"),
@@ -61,7 +52,6 @@ pub(crate) fn occurrence(index: usize) -> OccurrenceId {
     )
 }
 
-/// Mesh `index` of `member`.
 pub(crate) fn tessellation(member: &str, index: usize) -> TessellationId {
     TessellationId::compose(
         &cadmpeg_ir::identity_namespace!("pvz", "model", "tessellation"),
@@ -69,7 +59,6 @@ pub(crate) fn tessellation(member: &str, index: usize) -> TessellationId {
     )
 }
 
-/// The appearance `member` defines for `base_index`.
 pub(crate) fn appearance(member: &str, base_index: u32) -> AppearanceId {
     AppearanceId::compose(
         &cadmpeg_ir::identity_namespace!("pvz", "model", "appearance"),
@@ -77,7 +66,6 @@ pub(crate) fn appearance(member: &str, base_index: u32) -> AppearanceId {
     )
 }
 
-/// The binding of mesh `index` of `member` to its appearance.
 pub(crate) fn appearance_binding(member: &str, index: usize) -> AppearanceBindingId {
     AppearanceBindingId::compose(
         &cadmpeg_ir::identity_namespace!("pvz", "model", "appearance-binding"),

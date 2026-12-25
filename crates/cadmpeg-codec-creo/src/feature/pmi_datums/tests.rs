@@ -415,7 +415,6 @@ fn does_not_label_join_when_an_unparsed_row_could_repeat_a_known_label() {
     assert_eq!(unparsed_label_slots, 2);
 }
 
-/// A definition array whose later rows replay `p_ldr.note_att` surface leaders.
 fn definition_array_with_leaders(count: u8, nulls: usize, leaders: &[u8]) -> Vec<u8> {
     let mut bytes = array(
             b"\x00gtol_datum_def_xar",

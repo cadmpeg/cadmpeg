@@ -48,7 +48,6 @@ const PARAMETER_IDS: &[&str] = &[
 const PATH_CONNECTION_ROUNDOFF_FACTOR: f64 = 64.0;
 const PATH_CONNECTION_WORK_LIMIT: usize = 1_000_000;
 
-/// Refuse a record whose parameter list has no sweep form.
 pub(super) fn validate_record(feature: &Value) -> Reading<()> {
     read_record(feature).map_err(|refusal| Refusal::new(Cause::Parameters, refusal))
 }
@@ -177,7 +176,6 @@ pub(super) fn map(feature: &Value, inputs: &topology::Inputs<'_>) -> Reading<Ope
     Ok(Operation::Sweep)
 }
 
-/// Whether every path selection is an edge that a helix operation names.
 fn helix_path(feature: &Value) -> Reading<bool> {
     let mut named = false;
     for query in features::queries(feature, "path")? {

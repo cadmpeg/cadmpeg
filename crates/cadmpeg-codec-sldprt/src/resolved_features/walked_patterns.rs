@@ -14,40 +14,24 @@ use crate::carchive::PatternSeeds;
 #[cfg(test)]
 mod tests;
 
-/// The feature patterns each lane's walk read, by lane id.
 pub(crate) type WalkedPatterns = HashMap<String, Vec<PatternSeeds>>;
 
-/// Metres to the millimetres of the model.
 const NATIVE_TO_IR: f64 = 1000.0;
 
-/// How far an axis tail's direction may lie from unit length.
 const EPS_UNIT_DIRECTION: f64 = 1e-9;
 
 /// How far a circular pattern's angle may lie from a full turn.
 pub(crate) const EPS_FULL_TURN_RAD: f64 = 1e-9;
 
-/// The operands a circular pattern's walked object states. Each is `None`
-/// where the object states it in no admitted form.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedCircular {
-    /// The seeds' feature names, in list order.
     pub(crate) seeds: Option<Vec<String>>,
-    /// A point on the axis, in millimetres, and the unit axis direction.
     pub(crate) axis: Option<(FinitePoint3, UnitVector3)>,
-    /// The start and the end of the segment of the axis line, in
-    /// millimetres, where the axis reference is an `moLineRef_w`.
     pub(crate) segment: Option<(FinitePoint3, FinitePoint3)>,
-    /// The name of the dimension that holds the instance count, and the count.
     pub(crate) count: Option<(String, u32)>,
-    /// The name of the dimension that holds the angle, and the angle in
-    /// radians.
     pub(crate) angle: Option<(String, f64)>,
 }
 
-/// The walked operands of the circular pattern `name` of lane `lane`: the one
-/// walked pattern of that name. `listed` names the dimensions the feature's
-/// record lists; the count and the angle are the one integer and the one
-/// angle parameter object of the pattern that it lists.
 pub(crate) fn walked_circular(
     walked: &WalkedPatterns,
     lane: &str,

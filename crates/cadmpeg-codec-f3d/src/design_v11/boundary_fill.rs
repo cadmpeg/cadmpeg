@@ -14,8 +14,6 @@ use super::body::Source;
 use crate::loss::F3dLossCode;
 use crate::records::feature::boundary_fill::{DesignBoundaryFill, DesignBoundaryFillOperands};
 
-/// A fill of the cells that the body and plane tools bound. A cell is a record
-/// of the cell list.
 pub(super) fn boundary_fill(
     stored: Option<&DesignBoundaryFill>,
     source: &mut Source<'_>,
@@ -74,8 +72,6 @@ pub(super) fn boundary_fill(
     }))
 }
 
-/// The members of the body groups and the plane groups that the scope lists,
-/// then those of its other groups.
 fn listed_tools(operands: &DesignBoundaryFillOperands, source: &mut Source<'_>) -> SetSelection {
     let mut records = Vec::new();
     for (list, slot) in [
@@ -125,7 +121,6 @@ fn listed_tools(operands: &DesignBoundaryFillOperands, source: &mut Source<'_>) 
     source.listed(records, "the tools")
 }
 
-/// The members of every group of a scope whose operand lists are unread.
 fn assumed_tools(source: &mut Source<'_>) -> SetSelection {
     if !source.read.groups(source.scope).is_empty() {
         source.assume(

@@ -132,7 +132,6 @@ impl LimitState {
         }
     }
 
-    /// The nearby branch point a terminator stores in its second row.
     pub(crate) fn branch_point(&self) -> Option<FiniteVector<3>> {
         match self {
             Self::Xyz3(LimitRows::Two([_, branch])) => Some(*branch),

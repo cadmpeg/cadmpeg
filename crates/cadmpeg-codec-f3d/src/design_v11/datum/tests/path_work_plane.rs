@@ -13,7 +13,6 @@ fn a_path_work_plane_states_its_path_at_the_path_distance_and_normal_to_the_path
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
     use cadmpeg_ir::scalar::FiniteReal;
 
-    /// The one stored fact a case changes from the rule's form.
     #[derive(Clone, Copy, PartialEq)]
     enum Alter {
         Nothing,

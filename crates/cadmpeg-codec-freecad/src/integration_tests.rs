@@ -377,12 +377,6 @@ fn public_cc0_fixtures_decode_deterministically_without_blocking_loss() {
     }
 }
 
-/// Every reported dialect path, end to end through the public codec surface.
-///
-/// The unit tests in `dialect/tests.rs` pin `classify` against the registry.
-/// This one pins what a caller sees: the match on the container summary, the
-/// match and the loss on the decode report, and the `SourceMeta` mirror, for a
-/// declared schema and for one outside the declared rows.
 #[test]
 fn dialect_pipeline_reports_identity_admission_and_the_unverified_loss() {
     let unverified = crate::loss::FreecadLossCode::SourceDialectUnverified
@@ -390,7 +384,6 @@ fn dialect_pipeline_reports_identity_admission_and_the_unverified_loss() {
         .code;
     let body = "<Objects Count=\"0\"></Objects><ObjectData Count=\"0\"></ObjectData>";
 
-    // A declared schema: its own row, admitted, no dialect loss.
     let bytes = archive(&format!(
         "<Document SchemaVersion=\"4\" FileVersion=\"1\" ProgramVersion=\"1.0\">{body}</Document>"
     ));
@@ -430,8 +423,6 @@ fn dialect_pipeline_reports_identity_admission_and_the_unverified_loss() {
     assert!(!source.attributes.contains_key("schema_version"));
     assert!(!source.attributes.contains_key("file_version"));
 
-    // A schema outside the declared rows: the totality row, admitted with the
-    // schema-4 vocabulary substituted, and the loss naming the substitution.
     let bytes = archive(&format!(
         "<Document SchemaVersion=\"5\" FileVersion=\"1\">{body}</Document>"
     ));
@@ -491,8 +482,6 @@ fn dialect_pipeline_reports_identity_admission_and_the_unverified_loss() {
         .declared()
         .contains_key("program_version"));
 
-    // A full decode attempts the nearest declared strategy rather than
-    // refusing on the discriminant, and reports the same match and loss.
     let result = decode(bytes);
     assert_eq!(result.report().dialects(), summary.dialects());
     assert_eq!(
@@ -561,13 +550,8 @@ fn an_undeclared_schema_version_alone_recovers_the_schema_four_content() {
             .filter(|loss| loss.code == unverified)
             .count()
     };
-    // The declared versions carry no dialect loss; only the drifted one does.
     assert_eq!(charged(&baseline), 0);
     assert_eq!(charged(&drifted), 1);
-    // Schema 2 is excluded: it selects the `Features` vocabulary, which this
-    // `Objects` document does not carry, so the version cannot be varied alone.
-    // `schema_two_uses_the_feature_envelope_and_common_property_grammar` covers
-    // that row on a document of its own.
     for version in ["3", "4"] {
         let declared = decode(rewrite_schema_version(CORE_OPERATIONS, version));
         assert_eq!(charged(&declared), 0, "schema {version} charged a loss");
@@ -589,8 +573,6 @@ fn an_undeclared_schema_version_alone_recovers_the_schema_four_content() {
 /// fails, under an undeclared version exactly as under schema 4.
 #[test]
 fn a_structurally_alien_document_under_a_foreign_version_still_fails() {
-    // The schema-2 `Features` vocabulary is alien to the `Objects` strategy the
-    // undeclared version attempts, so the parse fails on the missing section.
     let alien = "<Features Count=\"0\"></Features><FeatureData Count=\"0\"></FeatureData>";
     for version in ["5", "4"] {
         let bytes = archive(&format!(

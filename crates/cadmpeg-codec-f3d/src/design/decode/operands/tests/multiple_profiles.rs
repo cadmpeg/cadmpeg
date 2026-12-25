@@ -8,7 +8,6 @@ use crate::test_support::multiple_profiles::fixture;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// Binds the sketch profiles of `archive` to `scope` and returns the losses.
 #[track_caller]
 fn bound_losses(
     archive: &[u8],

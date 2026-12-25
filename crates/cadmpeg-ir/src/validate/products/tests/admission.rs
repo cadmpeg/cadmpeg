@@ -44,7 +44,6 @@ fn missing_body(ir: &mut CadIr) {
     ir.model.product_definitions.push(row);
 }
 
-/// A root that owns one occurrence of a part, which is the valid baseline.
 fn assembly() -> CadIr {
     let mut ir = CadIr::empty();
     let mut root = definition("test:model:product#root", &["test:model:occurrence#part"]);

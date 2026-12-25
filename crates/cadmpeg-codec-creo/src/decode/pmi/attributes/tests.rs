@@ -66,8 +66,6 @@ fn a_truncated_last_row_does_not_form_a_complete_table() {
         let unread = attributes(ctx, View::over_retained(&data))
             .expect("allocation")
             .expect_err("no complete table");
-        // The row grammar is partial, so a row it does not match is a form
-        // without a reading.
         assert_eq!(unread.cause, Cause::Undecoded);
     });
 }
@@ -81,7 +79,6 @@ fn a_row_count_past_the_section_breaks_the_array_framing() {
         .expect("the array header")
         + 3;
     assert_eq!(data[count], 4, "a one-byte count of four rows");
-    // Two bytes follow the count: fewer than one per declared row.
     crate::decode::with_service_context(|ctx| {
         let unread = attributes(ctx, View::over_retained(&data[..count + 3]))
             .expect("allocation")

@@ -15,8 +15,6 @@ use crate::test_support::history::{history_of_topologies, plane_faces, PlaneFace
 
 const TOLERANCE: f64 = 1e-6;
 
-/// Two squares on the XY plane: profile 0 spans 0..10 and profile 1 spans
-/// 20..30 along x.
 fn two_squares() -> (SpatialSketch, Vec<SpatialSketchEntity>) {
     let id = SpatialSketchId::mint("f3d:model:spatial-sketch#squares").unwrap();
     let mut entities = Vec::new();
@@ -29,7 +27,6 @@ fn two_squares() -> (SpatialSketch, Vec<SpatialSketchEntity>) {
             let start = corners[usize::try_from(k).unwrap()];
             let end = corners[usize::try_from((k + 1) % 4).unwrap()];
             let entity = neutral_spatial_sketch_curve_id(&id, primary, 0);
-            // The last side is stored backwards and used reversed.
             let (stored_start, stored_end, reversed) = if k == 3 {
                 (end, start, true)
             } else {
@@ -72,7 +69,6 @@ fn square(x: f64) -> Vec<(f64, f64)> {
     vec![(x, 0.0), (x + 10.0, 0.0), (x + 10.0, 10.0), (x, 10.0)]
 }
 
-/// A history whose state 1 follows the empty state 0 and holds `faces`.
 fn extrusion(faces: &[PlaneFace]) -> AsmHistory {
     history_of_topologies(
         "synthetic:test",
@@ -96,7 +92,6 @@ fn far_caps_that_trace_the_selected_profiles_certify_them() {
         )
     };
     assert!(agree(&[0]));
-    // Every profile is more than the far cap holds.
     assert!(!agree(&[0, 1]));
     assert!(!agree(&[1]));
 }
