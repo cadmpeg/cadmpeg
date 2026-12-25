@@ -30,7 +30,8 @@ use stored_boundaries::{BoundaryAssumptions, StoredBoundaries};
 use crate::families::standard::fbb::EdgeTableForm;
 use crate::families::standard::records::{AnalyticSurfaceKind, StandardSurfaceRecord};
 use crate::families::standard::topology::StandardTopology;
-use cadmpeg_core::decode::{DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
+use cadmpeg_core::matching::complete_within;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, EntityRewrite};
 use cadmpeg_ir::eval::arc_chart::ArcChart;
@@ -86,7 +87,6 @@ use crate::families::{FamilyEntityAdmission, FamilyOutput};
 use crate::loss::CatiaLossCode;
 use crate::math::unit_vector;
 use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
-use crate::solve::matching::{distinct_domain_matching, retain_distinct_matching_supports};
 use crate::surface_distance::on_nurbs_surface;
 use crate::variant::Variant;
 use crate::wire::records::ConsolidatedRecord;
@@ -2521,7 +2521,6 @@ fn try_decode_standard_population<'a>(
     let journal_planes = crate::families::freeform::standard_carriers::recover_missing_plane_normals(
         &scan.data,
         sources,
-        consolidated_records,
         shared_journal,
         &shared.face_carriers,
         (brep, &records),
@@ -6065,12 +6064,14 @@ fn point_on_nurbs_surface(
     on_nurbs_surface(ctx, surface, point, reach, &mut parameters)
 }
 
+/// The carrier that each face takes in every assignment of the faces to
+/// distinct owners. `None` where no assignment exists or the search uses up
+/// `budget`.
 fn invariant_face_carrier_bindings(
-    ctx: &DecodeContext<'_>,
     face_edges: &[Vec<(usize, Vec<usize>)>],
     owner_count: usize,
     budget: &WorkBudget,
-) -> Result<Option<Vec<Option<usize>>>, cadmpeg_core::CodecError> {
+) -> Option<Vec<Option<usize>>> {
     let mut normalized = Vec::new();
     for edges in face_edges {
         let mut by_owner = BTreeMap::<usize, HashSet<usize>>::new();
@@ -6090,23 +6091,16 @@ fn invariant_face_carrier_bindings(
         }
         normalized.push(by_owner);
     }
-    let mut domains = Vec::new();
-    for edges in &normalized {
-        let domain = edges.keys().copied().collect::<Vec<_>>();
-        domains.push(domain);
-    }
-    let matching =
-        distinct_domain_matching(ctx, domains.iter().map(Vec::as_slice), owner_count, budget)?;
-    let Some(matching) = matching else {
-        return Ok(None);
+    let choices = |face: usize| normalized[face].keys().copied();
+    let matching = complete_within(normalized.len(), choices, || {
+        budget.charge().then_some(()).ok_or(BudgetExhausted)
+    });
+    let Ok(Some(matching)) = matching else {
+        return None;
     };
-    let Some(_) =
-        retain_distinct_matching_supports(ctx, &mut domains, owner_count, &matching, budget)?
-    else {
-        return Ok(None);
-    };
+    let possible = matching.possible(choices);
     let mut bindings = Vec::new();
-    for (owners, labels) in domains.iter().zip(&normalized) {
+    for (owners, labels) in possible.iter().zip(&normalized) {
         let mut carriers = HashSet::new();
         for carrier in owners
             .iter()
@@ -6122,7 +6116,7 @@ fn invariant_face_carrier_bindings(
             bindings.push(None);
         }
     }
-    Ok(Some(bindings))
+    Some(bindings)
 }
 
 fn owner_matches_a5_carrier(
@@ -6383,8 +6377,7 @@ fn bind_standard_a5_owner_surfaces(
         }
         face_edges.push(edges);
     }
-    let Some(bindings) = invariant_face_carrier_bindings(ctx, &face_edges, owners.len(), budget)?
-    else {
+    let Some(bindings) = invariant_face_carrier_bindings(&face_edges, owners.len(), budget) else {
         return Ok(0);
     };
     let mut bound = 0;
