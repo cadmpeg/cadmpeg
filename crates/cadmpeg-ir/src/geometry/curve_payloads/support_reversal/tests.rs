@@ -27,7 +27,6 @@ fn line_side(origin: Point2, direction: Point2) -> IntcurveSupportSide {
     }
 }
 
-/// The direction of a side's line pcurve.
 fn line_direction(side: &IntcurveSupportSide) -> Point2 {
     match &side.pcurve.as_ref().expect("pcurve").geometry {
         PcurveGeometry::Line(line) => *line.direction().as_raw(),
@@ -113,9 +112,6 @@ fn definitions() -> Vec<ProceduralCurveDefinition> {
     ]
 }
 
-/// Each family restates its context on `-t`: the interval `[1, 4]` becomes
-/// `[-4, -1]`, the discontinuity `2` becomes `-2`, and each line pcurve runs
-/// in the opposite direction. A second reversal restores the definition.
 #[test]
 fn context_families_reverse_about_zero_and_back() {
     let assert_context = |context: &IntcurveSupportContext| {

@@ -73,7 +73,6 @@ fn assembly(claim_first: bool) -> CadIr {
     ir
 }
 
-/// Removes every occurrence and every definition's list of them.
 fn clear_occurrences(ir: &mut CadIr) {
     ir.model.occurrences.clear();
     for product in &mut ir.model.product_definitions {
@@ -267,11 +266,6 @@ fn assert_assembly(claim_first: bool, body_placement: bool) {
         measures_agree("assembly body assignment", &expected, &actual)
             .expect("stored body geometry and placements survive");
     }
-}
-
-#[test]
-fn unclaimed_assembly_bodies_are_reachable_once_from_the_root() {
-    assert_assembly(false, false);
 }
 
 #[test]

@@ -776,10 +776,6 @@ pub(in super::super) fn schema_operation(
     })
 }
 
-/// The placed plane of a datum feature that owns exactly one plane row of the
-/// nonvisible surface namespace, from the complete local system of that row's
-/// prototype. Several owned plane rows, a duplicate row identifier, a row
-/// without a unique prototype, or an incomplete local system state no plane.
 fn nonvisible_datum_plane_frame(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -912,9 +908,6 @@ pub(in super::super) fn feature_is_sheet_extrusion_with(
             .is_some_and(|name| numbered_feature_name_has_family(name, "Extrude"))
 }
 
-/// A chamfer's setback and whether it comes from the dimension table: the
-/// generated cone measurement takes precedence, and the stated distance is
-/// read only when there is no measurement.
 fn chamfer_setback(
     measured: Option<PositiveLength>,
     stated: impl FnOnce() -> Option<PositiveLength>,
@@ -927,14 +920,6 @@ fn chamfer_setback(
             (stated, from_dimension)
         }
     }
-}
-
-#[cfg(test)]
-pub(in super::super) fn feature_allows_linear_extrusion(
-    scan: &ContainerScan,
-    feature_id: u32,
-) -> bool {
-    feature_allows_linear_extrusion_with(scan, &FeatureSchemaClasses::new(scan), feature_id)
 }
 
 pub(in super::super) fn feature_allows_linear_extrusion_with(
@@ -980,7 +965,6 @@ pub(in super::super) fn feature_allows_additive_linear_extrusion_with(
         })
 }
 
-/// Whether a feature before the next one is read to leave a body.
 pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRecord]) -> bool {
     features.iter().any(|feature| {
         !feature.outputs.is_empty()

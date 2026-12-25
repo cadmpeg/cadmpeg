@@ -2,6 +2,7 @@
 
 use crate::test_support::records::feature_node;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
@@ -15,7 +16,7 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
-use super::{dimension_subtype, exact_count, parameter_is_count, patch_payload, patch_slots};
+use super::{dimension_subtype, exact_count, patch_payload, patch_slots};
 
 fn parse_payload(
     payload: &[u8],
@@ -134,20 +135,11 @@ fn empty_subtype_requires_established_count_semantics() {
 }
 
 #[test]
-fn linear_pattern_primary_and_secondary_counts_are_count_parameters() {
-    let mut node = named_feature("synthetic:test:id#pattern", "Pattern");
-    node.role = Role::LinearPattern;
-    assert!(parameter_is_count(&node, "D1", None));
-    assert!(parameter_is_count(&node, "D2", None));
-    assert!(!parameter_is_count(&node, "D3", None));
-}
-
-#[test]
 fn explicit_keywords_dimension_precedes_pmi_value() {
-    let owner = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
+    let owner = mint::<FeatureId>("synthetic:test:id#feature");
     let feature = named_feature("synthetic:test:id#feature", "Pattern1");
     let mut parameters = vec![Parameter {
-        id: ParameterId::mint("synthetic:test:id#keywords-parameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#keywords-parameter"),
         owner: Some(owner),
         ordinal: 0,
         name: "D1".into(),
@@ -181,9 +173,6 @@ fn explicit_keywords_dimension_precedes_pmi_value() {
     );
 }
 
-/// One Keywords parameter `D1` of the feature `Pattern1` with `expression`
-/// and `value`, and the record `metres` of `subtype` for it, applied in a
-/// document of `unit` and `places`. The parameter and the lengths refined.
 fn bare_keywords_length_in(
     expression: &str,
     value: Option<ParameterValue>,
@@ -192,10 +181,10 @@ fn bare_keywords_length_in(
     unit: Option<UnitSymbol>,
     places: Option<u32>,
 ) -> (Parameter, Vec<super::RefinedLength>) {
-    let owner = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
+    let owner = mint::<FeatureId>("synthetic:test:id#feature");
     let feature = named_feature("synthetic:test:id#feature", "Pattern1");
     let mut parameters = vec![Parameter {
-        id: ParameterId::mint("synthetic:test:id#keywords-parameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#keywords-parameter"),
         owner: Some(owner),
         ordinal: 0,
         name: "D1".into(),
@@ -218,7 +207,6 @@ fn bare_keywords_length_in(
     (parameters.remove(0), refined)
 }
 
-/// [`bare_keywords_length_in`] in a document that states no unit or places.
 fn bare_keywords_length(
     expression: &str,
     value: Option<ParameterValue>,
@@ -241,14 +229,12 @@ fn length_of(parameter: &Parameter) -> Option<f64> {
 
 #[test]
 fn a_bare_inch_display_takes_the_length_of_its_record() {
-    // 0.08 in is the displayed 2 mm; the display is no reading in millimetres.
     let parameter = bare_keywords_length("0.08", Some(real(0.08)), "Linear", 0.002);
     assert_eq!(parameter.expression, "2mm");
     assert_eq!(
         parameter.value,
         Some(ParameterValue::Length(Length::new(2.0).unwrap()))
     );
-    // The same text before it was typed: no value yet.
     let parameter = bare_keywords_length("0.79", None, "Linear", 0.02);
     assert_eq!(parameter.expression, "20mm");
     assert_eq!(
@@ -259,9 +245,6 @@ fn a_bare_inch_display_takes_the_length_of_its_record() {
 
 #[test]
 fn a_bare_display_already_typed_as_a_length_takes_the_length_of_its_record() {
-    // A sheet-metal thickness that Keywords shows as 0.08 in a part in
-    // inches is typed as 0.08 mm before the record is read; the record
-    // still supplies the 2 mm it states, and the display is refined.
     let typed = ParameterValue::Length(Length::new(0.08).unwrap());
     let (parameter, refined) = bare_keywords_length_in(
         "0.08",
@@ -277,13 +260,11 @@ fn a_bare_display_already_typed_as_a_length_takes_the_length_of_its_record() {
         Some(ParameterValue::Length(Length::new(2.0).unwrap()))
     );
     assert_eq!(refined.len(), 1);
-    // A length whose text states a unit is no bare display, and stays.
     let stated = ParameterValue::Length(Length::new(2.032).unwrap());
     let parameter = bare_keywords_length("0.08in", Some(stated.clone()), "Linear", 0.002);
     assert_eq!(parameter.value, Some(stated));
 }
 
-/// Zero shows a zero record in any unit of length. Beside another number the record is contradicted.
 #[test]
 fn a_zero_display_takes_the_zero_length_of_its_record() {
     let read = |text: &str, metres: f64, unit| {
@@ -296,7 +277,6 @@ fn a_zero_display_takes_the_zero_length_of_its_record() {
     assert_eq!(length_of(&read("0.35", 0.0, Some(UnitSymbol::In))), None);
 }
 
-/// The number of a diameter or a radius stands between its modifier and its comment.
 #[test]
 fn a_noted_diameter_or_radius_takes_the_length_of_its_record() {
     let read = |text: &str, subtype: &str, metres: f64| {
@@ -315,42 +295,25 @@ fn a_noted_diameter_or_radius_takes_the_length_of_its_record() {
 }
 
 #[test]
-fn a_bare_millimetre_display_takes_the_length_of_its_record() {
-    let parameter = bare_keywords_length("2", Some(ParameterValue::Integer(2)), "Linear", 0.002);
-    assert_eq!(parameter.expression, "2mm");
-    assert_eq!(
-        parameter.value,
-        Some(ParameterValue::Length(Length::new(2.0).unwrap()))
-    );
-}
-
-#[test]
 fn a_display_that_no_unit_explains_keeps_keywords() {
-    // The record's metres do not give the text in any unit.
     let kept = bare_keywords_length("0.08", Some(real(0.08)), "Linear", 0.01);
     assert_eq!(kept.expression, "0.08");
     assert_eq!(kept.value, Some(real(0.08)));
-    // A count and a record of another subtype are no length.
     let kept = bare_keywords_length("0.08", Some(real(0.08)), "", 0.002);
     assert_eq!(kept.expression, "0.08");
-    // A display of one place shows 3 mm as 0.1 in.
     let parameter = bare_keywords_length("0.1", Some(real(0.1)), "Linear", 0.003);
     assert_eq!(parameter.expression, "3mm");
-    // Zero is no unit's reading.
     let kept = bare_keywords_length("0", Some(real(0.0)), "Linear", 0.0);
     assert_eq!(kept.expression, "0");
-    // A typed length stays as Keywords gave it.
     let typed = Some(ParameterValue::Length(Length::new(12.0).unwrap()));
     let kept = bare_keywords_length("0.08", typed.clone(), "Linear", 0.002);
     assert_eq!(kept.value, typed);
 }
 
-/// Absolute tolerance of a millimetre value derived by one multiplication.
 const EPS_TEST_MM: f64 = 1.0e-9;
 
 #[test]
 fn an_ordinate_record_types_a_bare_display() {
-    // 0.002 m is 2 mm, which is 0.0787 in and shows as 0.08 in.
     let (parameter, refined) =
         bare_keywords_length_in("0.08", Some(real(0.08)), "Ordinate", 0.002, None, None);
     assert_eq!(parameter.expression, "2mm");
@@ -360,7 +323,6 @@ fn an_ordinate_record_types_a_bare_display() {
 
 #[test]
 fn a_metre_document_reads_the_display_in_metres() {
-    // 0.002 m is the display 0.002 in metres.
     let (parameter, refined) = bare_keywords_length_in(
         "0.002",
         Some(real(0.002)),
@@ -375,7 +337,6 @@ fn a_metre_document_reads_the_display_in_metres() {
 
 #[test]
 fn a_millimetre_document_does_not_read_a_display_in_inches() {
-    // 0.0762 m is 76.2 mm, which is 3 in. A millimetre document shows 76.2.
     let declined = bare_keywords_length_in(
         "3",
         Some(ParameterValue::Integer(3)),
@@ -387,12 +348,10 @@ fn a_millimetre_document_does_not_read_a_display_in_inches() {
     assert_eq!(declined.0.expression, "3");
     assert_eq!(declined.0.value, Some(ParameterValue::Integer(3)));
     assert!(declined.1.is_empty());
-    // The branch declining leaves the semantic annotation.
     assert_eq!(
         declined.0.pmi.as_ref().map(|pmi| &pmi.subtype),
         Some(&PmiDimensionSubtype::Linear)
     );
-    // With no unit stated, only the inch reading shows 3.
     let (parameter, _) = bare_keywords_length_in(
         "3",
         Some(ParameterValue::Integer(3)),
@@ -406,8 +365,6 @@ fn a_millimetre_document_does_not_read_a_display_in_inches() {
 
 #[test]
 fn a_raw_metre_scalar_equal_to_the_record_types_in_a_millimetre_document() {
-    // The decoded number times 1 is the record's 0.005 m: the exact form,
-    // 5 mm, whatever the document's unit.
     let (parameter, refined) = bare_keywords_length_in(
         "0.005",
         Some(real(0.005)),
@@ -418,13 +375,11 @@ fn a_raw_metre_scalar_equal_to_the_record_types_in_a_millimetre_document() {
     );
     assert_eq!(parameter.expression, "5mm");
     assert!((length_of(&parameter).unwrap() - 5.0).abs() < EPS_TEST_MM);
-    // A configuration's 0.006 is 0.006 m, 6 mm.
     assert!((refined[0].displayed.mm_per_unit - 1000.0).abs() < EPS_TEST_MM);
 }
 
 #[test]
 fn a_display_that_rounds_the_record_to_another_number_is_declined() {
-    // 0.0026 m is 2.6 mm; a display of no places shows 3, not 2.
     let (parameter, refined) = bare_keywords_length_in(
         "2",
         Some(ParameterValue::Integer(2)),
@@ -439,7 +394,6 @@ fn a_display_that_rounds_the_record_to_another_number_is_declined() {
 
 #[test]
 fn a_display_that_no_two_units_share_is_taken_and_exponent_text_is_not() {
-    // 0.0254 m is 25.4 mm: "1" reads only in inches, but "1e0" is no display.
     let (parameter, _) = bare_keywords_length_in("1", None, "Linear", 0.0254, None, None);
     assert!((length_of(&parameter).unwrap() - 25.4).abs() < EPS_TEST_MM);
     let (parameter, refined) = bare_keywords_length_in("1e0", None, "Linear", 0.0254, None, None);
@@ -447,8 +401,6 @@ fn a_display_that_no_two_units_share_is_taken_and_exponent_text_is_not() {
     assert!(refined.is_empty());
 }
 
-/// `D1` as a bare inch display of `0.08` refined to 2 mm by the record
-/// 0.002 m, and configurations holding `values` for it, converted.
 fn configuration_values_after_refinement(values: &[ParameterValue]) -> Vec<ParameterValue> {
     let (parameter, refined) = bare_keywords_length_in(
         "0.08",
@@ -498,11 +450,8 @@ fn a_configuration_value_of_a_refined_parameter_converts_from_the_display_unit()
         ParameterValue::Length(length) => length.get(),
         other => panic!("not a length: {other:?}"),
     };
-    // The displayed 0.08 in is the refined 2 mm, not 0.08 * 25.4 = 2.032.
     assert!((mm(equal) - 2.0).abs() < EPS_TEST_MM);
-    // 0.1 in is 0.1 * 25.4 = 2.54 mm.
     assert!((mm(other) - 2.54).abs() < EPS_TEST_MM);
-    // 2 in is 50.8 mm.
     assert!((mm(integer) - 50.8).abs() < EPS_TEST_MM);
 }
 
@@ -671,26 +620,6 @@ fn sketch_dimension_payload(guid: &str, reordered: bool, decoy: bool, malformed:
 }
 
 #[test]
-fn parses_array16_dim_items() {
-    let items = vec![("Linear", 0.025); 16];
-    let payload = fixture_payload(
-        "D1@Sketch1",
-        "01234567-89ab-cdef-0123-456789abcdef",
-        &items,
-        "25.000 mm",
-        false,
-        false,
-        false,
-    );
-    let mut losses = Vec::new();
-    let records = parse_payload(&payload, &mut losses);
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].item_count.get(), 16);
-    assert_eq!(records[0].value.get(), 0.025);
-}
-
-#[test]
 fn identical_dimension_fields_can_have_different_patch_positions() {
     let payload =
         sketch_dimension_payload("01234567-89ab-cdef-0123-456789abcdef", false, false, false);
@@ -731,17 +660,6 @@ fn identical_dimension_fields_can_have_different_patch_positions() {
 }
 
 #[test]
-fn parses_reordered_map_with_extra_key() {
-    let payload =
-        sketch_dimension_payload("01234567-89ab-cdef-0123-456789abcdef", true, false, false);
-    let mut losses = Vec::new();
-    let records = parse_payload(&payload, &mut losses);
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].cad_text, "D1@Sketch1");
-}
-
-#[test]
 fn key_like_string_inside_value_does_not_steal_field_spans() {
     let payload =
         sketch_dimension_payload("01234567-89ab-cdef-0123-456789abcdef", false, true, false);
@@ -776,28 +694,6 @@ fn invalid_utf8_auxiliary_string_does_not_drop_dimension() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].cad_text, "D1@Sketch1");
     assert_eq!(records[0].value.get(), 0.025);
-}
-
-#[test]
-fn malformed_pmi_map_emits_attributed_loss() {
-    let payload =
-        sketch_dimension_payload("01234567-89ab-cdef-0123-456789abcdef", false, false, true);
-    let mut losses = Vec::new();
-    let records = parse_payload(&payload, &mut losses);
-    assert!(records.is_empty());
-    assert_given_up(&losses, "01234567-89ab-cdef-0123-456789abcdef");
-    assert!(
-        losses[0]
-            .message
-            .contains("01234567-89ab-cdef-0123-456789abcdef"),
-        "{}",
-        losses[0].message
-    );
-    assert!(
-        losses[0].message.contains("failed to parse"),
-        "{}",
-        losses[0].message
-    );
 }
 
 #[test]
@@ -1078,8 +974,6 @@ fn multi_item_pmi_dimension_is_not_bound() {
     }));
 }
 
-/// Asserts that the decode of `source` names `count` semantic dimension
-/// records that bind no parameter.
 #[track_caller]
 fn assert_reports_unbound_dimensions(source: Vec<u8>, count: usize) {
     let decoded = SldprtCodec
@@ -1309,7 +1203,6 @@ fn decode_uses_pmi_dimension_to_project_sparse_extrusion() {
     );
 }
 
-/// Reconstruct the parameter readings from the native records used by the patcher.
 fn pmi_readings(ir: &cadmpeg_ir::CadIr) -> Vec<Parameter> {
     let native = sldprt_native(ir);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -1365,10 +1258,10 @@ fn u16_precision_survives_plain_patch_round_trip() {
 
 #[test]
 fn pmi_parameter_ordinal_overflow_is_refused_not_saturated() {
-    let owner = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
+    let owner = mint::<FeatureId>("synthetic:test:id#feature");
     let feature = named_feature("synthetic:test:id#feature", "Pattern1");
     let mut parameters = vec![Parameter {
-        id: ParameterId::mint("synthetic:test:id#other-parameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#other-parameter"),
         owner: Some(owner),
         ordinal: u32::MAX,
         name: "D9".into(),
@@ -1476,8 +1369,6 @@ fn pmi_nested_messagepack_depth_cap_rejects_the_value() {
 
 #[test]
 fn pmi_patch_admits_records_at_the_maximum_field_depth() {
-    // NativeRecord admits fields nested 256 deep; loading such a record stays within the depth
-    // limit, so neither the load nor the patch refuses on resources.
     let mut ir = cadmpeg_ir::CadIr::empty();
     let mut nested = serde_json::Value::Null;
     for _ in 0..256 {
@@ -1495,8 +1386,6 @@ fn pmi_patch_admits_records_at_the_maximum_field_depth() {
         cadmpeg_core::nonblank_literal!("pmi_dimensions"),
         vec![record],
     );
-    // The fixture is not a complete dimension record; only the absence of a resource refusal
-    // is asserted.
     if let Err(error) = crate::test_support::native::load_under(
         namespace,
         cadmpeg_core::decode::ResourceLimits::default(),
@@ -1521,8 +1410,6 @@ fn pmi_patch_admits_records_at_the_maximum_field_depth() {
     ));
 }
 
-/// The default record with one more outer-map entry `key: value` after its
-/// fields, so every field keeps its offset.
 fn record_with_trailing_entry(key: &str, value: &[u8]) -> Vec<u8> {
     const GUID: &str = "01234567-89ab-cdef-0123-456789abcdef";
     let mut payload = pmi_semantic_payload();

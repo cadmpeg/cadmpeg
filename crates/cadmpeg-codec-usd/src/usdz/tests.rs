@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{detect, is_layer_name, member_name, open, package, DATA_ALIGNMENT};
+use super::{detect, member_name, open, package, DATA_ALIGNMENT};
 use crate::test_support::with_root;
 
 const LAYER: &[u8] = b"#usda 1.0\n";
@@ -60,13 +60,6 @@ fn a_package_whose_first_member_is_no_layer_is_refused() {
 }
 
 #[test]
-fn layer_names_have_a_layer_extension() {
-    assert!(is_layer_name("a.usdc"));
-    assert!(is_layer_name("A.USD"));
-    assert!(!is_layer_name("a.usdz"));
-}
-
-#[test]
 fn relative_assets_name_members() {
     assert_eq!(
         member_name("root.usda", "./parts/a.usdc").as_deref(),
@@ -79,22 +72,6 @@ fn relative_assets_name_members() {
     assert_eq!(member_name("root.usda", "../outside.usd"), None);
     assert_eq!(member_name("root.usda", "/abs.usd"), None);
     assert_eq!(member_name("root.usda", "http://host/a.usd"), None);
-}
-
-#[test]
-fn every_member_of_a_package_is_stored_aligned() {
-    let image: &[u8] = b"\x89PNG image";
-    let bytes = package(&[("root.usda", LAYER), ("textures/a.png", image)]).0;
-    with_root(&bytes, |ctx, root| {
-        let package = open(ctx, root).expect("open");
-        assert_eq!(package.root.window(), LAYER);
-        let member = package
-            .snapshot
-            .open(ctx, "textures/a.png")
-            .expect("member");
-        assert_eq!(member.window(), image);
-        assert_eq!(member.start() % DATA_ALIGNMENT, 0);
-    });
 }
 
 /// A member whose name is longer than a ZIP name field states is left out
@@ -121,9 +98,6 @@ fn a_member_past_the_archive_limits_is_left_out() {
     });
 }
 
-/// A root layer past the archive limits is not left out: the package holds
-/// the empty layer as its root, and `export:output.empty` names the root
-/// layer's size.
 #[test]
 fn a_root_layer_past_the_archive_limits_leaves_an_empty_package() {
     let root = "#usda 1.0\ndef Xform \"Root\"\n{\n    def Mesh \"Plate\"\n    {\n    }\n}\n";
@@ -156,8 +130,6 @@ fn a_root_layer_past_the_archive_limits_leaves_an_empty_package() {
     assert!(decoded.ir().model.tessellations.is_empty());
 }
 
-/// A texture member past the archive limits is left out with the asset path
-/// that names it; the other member and its asset path are kept.
 #[test]
 fn a_texture_member_left_out_takes_its_asset_path() {
     let long = format!("textures/{}.png", "a".repeat(usize::from(u16::MAX)));

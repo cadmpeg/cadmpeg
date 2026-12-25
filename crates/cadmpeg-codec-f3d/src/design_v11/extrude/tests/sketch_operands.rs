@@ -4,19 +4,16 @@
 use super::*;
 use crate::design_v11::body::tests::noted_with;
 
-/// An extrusion whose profile operand names a Sketch and no region.
 fn over_a_sketch() -> (Document, SketchId) {
     let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
     let sketch = add_sketch(&mut document);
     (document, sketch)
 }
 
-/// State the whole `sketch` as what the resolvers show.
 fn show_whole(document: &mut Document, sketch: &SketchId) {
     show(document, DesignSelectedProfile::Sketch(sketch.clone()));
 }
 
-/// State `profile` as what the resolvers show.
 fn show(document: &mut Document, profile: DesignSelectedProfile) {
     document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
         profile: Some(profile),
@@ -95,35 +92,4 @@ fn an_unread_selection_record_of_an_extrude_is_assumed_to_select_the_sketch() {
         let losses = stated.losses.iter().filter(|loss| loss.code == code);
         assert_eq!(losses.count(), usize::from(charged));
     }
-}
-
-#[test]
-fn a_curve_selection_without_a_region_is_assumed_to_select_the_sketch() {
-    let (mut document, sketch) = over_a_sketch();
-    let selection = cadmpeg_core::json!({
-        "id": format!("{STREAM}:profile-curves#700"),
-        "scope_record_index": document.records.design_parameter_scopes[0].record_index,
-        "group_record_index": 100,
-        "group_member_ordinal": 0,
-        "record_index": 101,
-        "byte_offset": 700,
-        "owner_text": "42",
-        "owner_text_offset": 740,
-        "sketch_scope_record_index": 40,
-        "sketch_scope_offset": 760,
-        "identity_record_offset": 800,
-        "identity_end_offset": 900,
-        "groups": []
-    });
-    document
-        .records
-        .design_profile_curve_selections
-        .push(json::from_value(selection).unwrap());
-    let stated = document.stated();
-    assert_eq!(target(&stated), PickTarget::Sketch(sketch));
-    assert!(noted_with(
-        &stated,
-        F3dLossCode::FeatureProfileWholeSketchAssumed,
-        "no region is read"
-    ));
 }

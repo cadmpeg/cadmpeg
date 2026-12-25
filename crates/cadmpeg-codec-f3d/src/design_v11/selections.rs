@@ -24,7 +24,6 @@ pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
     }
 }
 
-/// The geometry that an input state holds for a face.
 pub(super) fn face_witness(sample: &AsmHistoricalFaceSample) -> Witness {
     Witness {
         surface: Some(sample.surface.inline()),
@@ -32,7 +31,6 @@ pub(super) fn face_witness(sample: &AsmHistoricalFaceSample) -> Witness {
     }
 }
 
-/// A sketch outside the timeline is selected from the current scope.
 pub(super) fn profile_anchor(
     mut selection: cadmpeg_ir::design::selection::OrderedSelection,
     unordered: &std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,

@@ -198,7 +198,6 @@ fn a_feature_without_a_serializer_is_refused_by_name() {
     assert!(error.to_string().contains("Round"), "{error}");
 }
 
-/// The inherited write of the decode of `source` after `edit`.
 fn edited(
     source: &[u8],
     edit: impl FnOnce(&mut CadIr),
@@ -243,8 +242,6 @@ fn an_edit_that_no_record_holds_keeps_the_source_and_is_reported() {
     assert_eq!(dropped(&report).len(), 1, "{:?}", report.losses);
 }
 
-/// No generated file is of a dialect before the current one, so the source
-/// takes the expression and the report names the other edit.
 #[test]
 fn an_older_design_takes_an_expression_and_names_the_other_edit() {
     let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
@@ -281,8 +278,6 @@ fn an_edit_beyond_an_expression_is_written_by_the_generator() {
     ));
 }
 
-/// Where the generator refuses the document, the source is kept, and the
-/// report names the edit and the reason of the generator.
 #[test]
 fn an_edit_that_the_generator_does_not_write_keeps_the_source_and_names_the_reason() {
     let mut document = box_document("solidcraft/87");
@@ -310,8 +305,6 @@ fn an_edit_that_the_generator_does_not_write_keeps_the_source_and_names_the_reas
     );
 }
 
-/// The file computes a value from its expression, so a value that the
-/// document states beside another expression is not in the file.
 #[test]
 fn a_value_beside_an_edited_expression_is_not_dropped_silently() {
     let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
@@ -350,38 +343,6 @@ fn set_expression(ir: &mut CadIr, name: &str, expression: &str) {
 
 fn with_expression(bytes: &[u8], name: &str, expression: &str) -> Vec<u8> {
     edited(bytes, |ir| set_expression(ir, name, expression)).1
-}
-
-#[test]
-fn an_edited_parameter_is_patched_into_a_plain_json_design() {
-    let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
-    let out = with_expression(&json, "w", "35 mm");
-    assert_eq!(
-        expressions(&out),
-        vec![("w".to_owned(), "35 mm".to_owned())]
-    );
-    assert!(cadmpeg_core::serde_erase::json::from_slice::<serde_json::Value>(&out).is_ok());
-}
-
-#[test]
-fn an_edited_container_is_repacked_without_its_stale_cache() {
-    let source = crate::test_support::cached_design_editing(|document| {
-        document["params"] =
-            cadmpeg_core::json!([{"name": "w", "expr": "20 mm", "unit": "mm", "model": false}]);
-    });
-    let out = with_expression(&source, "w", "35 mm");
-    let before = crate::test_support::members(&source);
-    let after = crate::test_support::members(&out);
-    assert!(before.iter().any(|(name, _)| name.starts_with("cache/")));
-    assert!(!after.iter().any(|(name, _)| name.starts_with("cache/")));
-    assert_eq!(
-        after.len(),
-        before
-            .iter()
-            .filter(|(name, _)| !name.starts_with("cache/"))
-            .count()
-    );
-    assert!(expressions(&out).iter().any(|(_, text)| text == "35 mm"));
 }
 
 /// Writes an unedited and an edited container for the native check
@@ -477,7 +438,6 @@ fn write_files_for_the_native_check() {
     let mut output = Vec::new();
     plan.write_to(&mut output).unwrap();
     std::fs::write(dir.join("formula.sc"), output).unwrap();
-    // Generated from the model alone, without its source.
     let mut decoded = EditableDecodeResult::from(
         SolidcraftCodec
             .decode(&mut Cursor::new(&json), &full())

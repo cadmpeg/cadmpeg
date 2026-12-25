@@ -71,8 +71,6 @@ use super::topology::{FaceFields, FaceLoopFailure, Graph, Node, OffsetSurface};
 use crate::geometry::Refusal;
 use left_out::LeftOut;
 
-/// What a FACE does with the loops before a LOOP that is missing, that names no
-/// FACE, or that another FACE owns.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChainCutLoops {
     /// The chain is unresolved, and those loops are not stated.
@@ -81,37 +79,17 @@ pub(crate) enum ChainCutLoops {
     Keep,
 }
 
-/// Host facts one projection reads.
-///
-/// The host states its identity and annotation profiles, its projection
-/// policy, its container stream handle, and its stream policies.
 #[derive(Clone)]
 pub(crate) struct XtProjectionHost<'a> {
-    /// Identity and annotation profiles every minted record reads.
     pub(crate) profiles: XtProfiles<'a>,
-    /// Projection policy every label and exactness write reads.
     pub(crate) projection: &'a dyn EmittedProjectionHost,
-    /// Stream handle the host container records name.
     pub(crate) container_stream: StreamHandle,
-    /// Whether an edge on an intersection chart states the chart's fit
-    /// tolerance, widened to the distance of its vertices from its ends.
     pub(crate) chart_edge_tolerance: bool,
-    /// Whether a vertexless ring edge requires a partner FIN that names its
-    /// FIN back and has the opposite sense.
     pub(crate) ring_partners: RingPartners,
-    /// How a LOOP whose FIN forward links are not all reciprocal is read.
     pub(crate) unpaired_fin_link: super::topology::UnpairedFinLink,
-    /// How a boundary-dummy FIN with a null vertex is read
-    /// ([`dummy_fin_ring_end`]).
     pub(crate) dummy_fin_end: super::topology::DummyFinEnd,
-    /// Whether the decode derives the intersection pcurves and support-UV
-    /// lanes that the stream does not store.
     pub(crate) derive_intersection_lanes: bool,
-    /// Whether a FACE that names no LOOP and does not cover a whole closed
-    /// surface is given up, and whether the faces of a SHELL that reaches no
-    /// stored BODY record join the derived hierarchy.
     pub(crate) stored_ownership: bool,
-    /// Loops before a missing LOOP, or a LOOP another FACE owns.
     pub(crate) chain_cut_loops: ChainCutLoops,
 }
 
@@ -119,16 +97,11 @@ mod left_out;
 
 const EPS_EMIT_CANONICAL_TRIM_RANGE_E6: f64 = 1.0e-6;
 
-/// The relative margin by which the tolerance of an edge that keeps off-chart
-/// trim limits exceeds the distance from a vertex to its edge end, so that
-/// the distance stays within the tolerance after a metre round trip.
 const OFF_CHART_TOLERANCE_MARGIN: f64 = 1.0e-9;
 
 type IntersectionPcurveIndex =
     BTreeMap<(CurveId, SurfaceId), (PcurveGeometry, [f64; 2], Option<FitTolerance>)>;
 
-/// A face whose non-loop fields are decoded, held until its loops resolve so
-/// the face is constructed once with its complete boundary.
 struct PendingFace {
     xmt: u32,
     id: FaceId,
@@ -138,74 +111,40 @@ struct PendingFace {
     tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
 }
 
-/// One Parasolid stream offered to topology projection.
 pub(crate) struct TopologyStream<'inputs> {
-    /// Ordinal of the stream in the caller's stream list.
     pub(crate) stream_index: usize,
-    /// Node graph decoded from the stream.
     pub(crate) graph: &'inputs Graph,
-    /// Emitted point carriers by XMT identity.
     pub(crate) points: &'inputs BTreeMap<u32, PointId>,
-    /// Emitted surface carriers by XMT identity.
     pub(crate) surfaces: &'inputs BTreeMap<u32, SurfaceId>,
-    /// The stub id of each carrier record of the stream given up, by XMT.
     pub(crate) refused_carriers: &'inputs BTreeMap<u32, Identity>,
-    /// The XMT indices of the records the stream frames, which a projection
-    /// that requires stored ownership reads.
     pub(crate) framed: &'inputs BTreeSet<u32>,
-    /// Emitted curve carriers by XMT identity.
     pub(crate) curves: &'inputs BTreeMap<u32, CurveId>,
-    /// XMT identities of emitted curve carriers whose record sense is negative
-    /// and whose node the topology graph does not hold.
     pub(crate) reversed_curves: &'inputs BTreeSet<u32>,
-    /// Emitted parameter-space curves by XMT identity.
     pub(crate) pcurves: &'inputs BTreeMap<u32, PcurveId>,
-    /// Surface support of each parameter-space curve, by XMT identity.
     pub(crate) pcurve_supports: &'inputs BTreeMap<u32, SurfaceId>,
-    /// Trim ranges by curve XMT identity.
     pub(crate) trim_ranges: &'inputs BTreeMap<u32, [f64; 2]>,
-    /// The fit tolerance of each intersection chart curve, in millimetres.
     pub(crate) chart_fit_tolerances: &'inputs BTreeMap<CurveId, f64>,
-    /// Stream handle the emitted annotations name.
     pub(crate) source_stream: &'inputs cadmpeg_ir::annotations::StreamHandle,
-    /// Model entity counts before this stream's topology is emitted.
     pub(crate) intersection_starts: IntersectionEntityStarts,
-    /// Count of procedural curves before this stream's topology is emitted.
     pub(crate) procedural_start: usize,
-    /// Host facts this projection reads.
     pub(crate) host: &'inputs XtProjectionHost<'inputs>,
 }
 
-/// Work and transfer budgets topology projection and its completion passes spend.
 pub(crate) struct TopologyBudgets<'inputs> {
-    /// Budget for exact-boundary intersection pcurve transfer.
     pub(crate) exact_transfer: &'inputs TransferBudget<'inputs>,
-    /// Effective fit tolerances and attempt outcomes of the intersection lanes.
     pub(crate) completion_ledger: &'inputs CompletionLedger,
-    /// Geometry work budget for adaptive certification.
     pub(crate) adaptive_geometry: &'inputs GeometryWorkBudget<'inputs>,
-    /// Geometry work budget for pcurve completion.
     pub(crate) completion_geometry: &'inputs GeometryWorkBudget<'inputs>,
-    /// Parent of the geometry work slice of each FIN pcurve endpoint check.
     pub(crate) fin_pcurve_check: &'inputs GeometryWorkBudget<'inputs>,
-    /// Maximum worker threads leased for parallel topology edge projection.
     pub(crate) workers: usize,
 }
 
-/// Where topology projection states what it leaves out: the issues the host
-/// maps to its losses, and the records of the stream it gives up.
 pub(crate) struct TopologyLosses<'losses> {
-    /// Projection decisions that omit part of the emitted model.
     pub(crate) issues: &'losses mut Vec<XtProjectIssue>,
-    /// The parts of the streams the decode gives up.
     pub(crate) parts: &'losses mut PendingParts,
-    /// The stream as its given-up parts name it.
     pub(crate) part_stream: &'losses PartStream,
 }
 
-/// The IR vertex of one ring that holds one isolated FIN.
-///
-/// The isolated FIN's vertex must resolve to a projected VERTEX node.
 fn isolated_fin_vertex(
     graph: &Graph,
     ring: &[u32],
@@ -218,33 +157,16 @@ fn isolated_fin_vertex(
     vertices.get(&vertex_xmt).cloned()
 }
 
-/// The edge, support, pcurve, and endpoint-check interval of one FIN whose
-/// check waits for lane completion, and whether its ends missed the edge
-/// vertices before completion.
 type DeferredFinCandidate = (EdgeId, SurfaceId, PcurveId, Option<[f64; 2]>, bool);
 
-/// The proofs and deferred attachments one stream's topology projection returns.
 pub(crate) struct TopologyProjection {
-    /// Endpoint witnesses of the admitted intersection pcurves.
     pub(crate) endpoint_witnesses: EndpointWitnesses,
-    /// FIN pcurves whose support did not evaluate during projection.
     pub(crate) deferred_fin_pcurves: Vec<DeferredFinPcurve>,
-    /// FIN pcurves on curved edges that attach to no coedge.
     pub(crate) rejected_fin_pcurves: usize,
-    /// Edges whose trim limits miss their vertices and whose range derives
-    /// from the vertices.
     pub(crate) reanchored_edge_intervals: usize,
-    /// The count of edges whose trim limits evaluate to the chart points
-    /// closest to vertices off an intersection chart, and the largest distance
-    /// from such a vertex to its edge end, in millimetres.
     pub(crate) off_chart_edge_intervals: Option<(usize, f64)>,
-    /// Edges whose trim limits no reading binds to their curve.
     pub(crate) dropped_edge_intervals: usize,
-    /// The body of the hierarchy derived where the stored ownership records
-    /// do not link the faces to a body.
     pub(crate) derived_body: Option<BodyId>,
-    /// The edges whose tolerance their intersection chart's fit tolerance
-    /// raised, with the tolerance each EDGE record states.
     pub(crate) chart_edges: BTreeMap<EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
 }
 
@@ -268,18 +190,6 @@ struct EdgeRangeJob {
     cache_fit_tolerance: Option<f64>,
 }
 
-/// Emit the bodies, shells, faces, loops, coedges, edges, and vertices of one
-/// decoded stream into `ir`, then attach the intersection-derived carriers.
-///
-/// Projection omits a loop whose ring does not resolve and a face whose boundary
-/// does not resolve, reporting each as an [`XtProjectIssue`]. The host maps the
-/// returned endpoint witnesses and issues into its own report material.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when an identity leaves the identity grammar, a
-/// shared constructor rejects its inputs, or a bounded read refuses to
-/// continue.
 pub(crate) fn emit_topology(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -294,7 +204,6 @@ pub(crate) fn emit_topology(
         parts,
         part_stream,
     } = topology_losses;
-    // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
@@ -365,8 +274,6 @@ pub(crate) fn emit_topology(
         }
         valid_face_xmts.extend(graph.faces_naming_shell(shell.xmt()));
     }
-    // Where no SHELL record names a face, the faces with a null SHELL still
-    // state the model; they join the derived hierarchy.
     if valid_face_xmts.is_empty() {
         valid_face_xmts.extend(graph.faces_naming_shell(0));
     }
@@ -379,8 +286,6 @@ pub(crate) fn emit_topology(
                 face_loop_rings.insert(*face_xmt, rings);
             }
             Err(failure) => {
-                // A LOOP whose ring does not resolve leaves the other loops of
-                // its face stated.
                 let mut omitted = BTreeSet::new();
                 let mut next = failure;
                 let mut completed = false;
@@ -514,8 +419,6 @@ pub(crate) fn emit_topology(
         else {
             continue;
         };
-        // A face on a stored carrier that the decode does not type keeps its
-        // topology: nothing says that the carrier has a boundary.
         let untyped_stored = face_fields.surface.is_some_and(|xmt| {
             framed.contains(&u32::from(xmt))
                 && surface_geometries.get(surface).is_some_and(|geometry| {
@@ -646,7 +549,6 @@ pub(crate) fn emit_topology(
         });
     }
 
-    // Each region with its owner and its position in the region arena.
     let mut regions: BTreeMap<u32, (RegionId, BodyId, usize)> = BTreeMap::new();
     let mut shells: BTreeMap<u32, ShellId> = BTreeMap::new();
     let mut hierarchy_shells: Vec<HierarchyShell> = Vec::new();
@@ -900,8 +802,6 @@ pub(crate) fn emit_topology(
         }
     }
     let mut curve_point_cache = CurvePointCache::default();
-    // A vertex that projection builds for a record it may later leave out,
-    // with that record.
     let mut vertex_needs: BTreeMap<VertexId, (NodeKind, u32)> = BTreeMap::new();
     let mut reanchored_edge_intervals = 0_usize;
     let mut off_chart_edge_intervals: Option<(usize, f64)> = None;
@@ -911,7 +811,6 @@ pub(crate) fn emit_topology(
     let mut edges_against_source: BTreeSet<u32> = BTreeSet::new();
     let mut prepared_edges = Vec::new();
     let mut range_jobs = Vec::new();
-    // Resolve lifts against the source carriers before adding synthetic edge curves.
     let mut ring_vertices = None;
     let mut first_fins = None;
     let source_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
@@ -929,8 +828,6 @@ pub(crate) fn emit_topology(
             continue;
         };
         let edge_id = left_out_id(XtIdentityKind::Edge, node.xmt())?;
-        // An EDGE with a null FIN reference is read through the first FIN
-        // that names it.
         let fin = graph.get_target(NodeKind::Fin, fields.fin).or_else(|| {
             fields
                 .fin
@@ -987,8 +884,6 @@ pub(crate) fn emit_topology(
         let curve = curve_xmt.and_then(|xmt| curves.get(&xmt)).cloned();
         let param_range = curve_xmt.and_then(|xmt| trim_ranges.get(&xmt)).copied();
         let closed_edge = graph.closed_null_fin_edge(fin.xmt());
-        // A closed edge takes a synthesized vertex, unless the edge is refused
-        // as a ring.
         let synthesizes_start = closed_edge
             && (host.ring_partners == RingPartners::Optional
                 || ring_partner_refusal(graph, fin.xmt(), &fin_fields).is_none());
@@ -1588,8 +1483,6 @@ pub(crate) fn emit_topology(
                 }
             }
         }
-        // The stored senses order an edge without a range only relative to its curve record, so
-        // its vertices can still sit on an open spline in the reverse order.
         if param_range.is_none() && start != end {
             let runs_against_curve = curve
                 .as_ref()
@@ -1792,8 +1685,6 @@ pub(crate) fn emit_topology(
             continue;
         };
         let ring = valid_loop_rings[&loop_xmt];
-        // The first FIN of the ring that does not resolve, with the record it
-        // names and projection left out.
         let unresolved_fin = if let [fin_xmt] = ring {
             graph.isolated_fin_vertex(*fin_xmt).map(|vertex| {
                 (!vertices.contains_key(&vertex)).then_some(Some((NodeKind::Vertex, vertex)))
@@ -1874,9 +1765,6 @@ pub(crate) fn emit_topology(
             }
         }
     }
-    // Preserve the endpoint proof only when the admitted carrier is the exact
-    // intersection candidate consumed by the later attachment pass. A valid
-    // unrelated coedge pcurve must not become a general admission shortcut.
     let mut endpoint_witnesses = EndpointWitnesses::new();
     let mut intersection_pcurves = IntersectionPcurveIndex::new();
     let owners = ir.geometry.procedural_curve_owners();
@@ -2354,9 +2242,6 @@ pub(crate) fn emit_topology(
         } else {
             false
         };
-        // A cut the chain of this FACE reaches stays reported beside the give-up
-        // of the LOOP it stops at: the two issues name different records, and
-        // the FACE loses the loops after the cut either way.
         if let Some(cut @ FaceLoopFailure::LoopChainCut { .. }) = later_cuts.remove(&pending.xmt) {
             projection_issues.push(XtProjectIssue::FaceLoopUnresolved {
                 stream: stream_index,
@@ -2557,9 +2442,6 @@ pub(crate) fn emit_topology(
     })
 }
 
-/// The LOOP a face's chain names that is missing, that names no FACE, or that
-/// another FACE owns. The null reference and node `0` both name no FACE. A
-/// pointer that names a record which is no FACE keeps the chain unresolved.
 fn chain_cut(graph: &Graph, face_xmt: u32, failure: FaceLoopFailure) -> Option<u32> {
     let FaceLoopFailure::InvalidLoopChain { loop_xmt } = failure else {
         return None;
@@ -2580,12 +2462,6 @@ fn chain_cut(graph: &Graph, face_xmt: u32, failure: FaceLoopFailure) -> Option<u
     cuts.then_some(loop_xmt)
 }
 
-/// Leaves out the boundary of each FACE whose loop chain does not resolve,
-/// except the LOOPs in `stated_loops`, which projection states. Each other
-/// LOOP that names such a FACE is given up, or is dropped with the FACE where projection left the FACE out. Each
-/// FIN of that LOOP is dropped with it, and each EDGE and VERTEX that such a
-/// FIN names, or an EDGE that names such a FIN, is dropped with the FIN when
-/// projection has no candidate for it.
 fn leave_out_unresolved_boundaries(
     left_out: &mut LeftOut<'_, '_>,
     (graph, id): (
@@ -2712,7 +2588,6 @@ fn leave_out_unresolved_boundaries(
     Ok(())
 }
 
-/// The POINT that the VERTEX `vertex` names, by kind and XMT index.
 fn vertex_point_key(vertex: &Node) -> Option<(NodeKind, u32)> {
     vertex
         .vertex_fields()
@@ -2720,10 +2595,6 @@ fn vertex_point_key(vertex: &Node) -> Option<(NodeKind, u32)> {
         .map(|target| (NodeKind::Point, u32::from(target)))
 }
 
-/// The record whose give-up breaks the loop chain of a face at LOOP
-/// `loop_xmt`, as `failure` states it: a FIN of the ring, a record that FIN
-/// names, or the EDGE of a FIN, which the graph does not hold and another
-/// site gave up.
 fn given_up_cause(
     graph: &Graph,
     left_out: &LeftOut<'_, '_>,
@@ -2767,9 +2638,6 @@ fn given_up_cause(
         .find(|&(kind, xmt)| graph.get(kind, xmt).is_none() && left_out.get(kind, xmt).is_some())
 }
 
-/// Bounds a face that covers a whole sphere by a vertex loop at each pole.
-/// Parasolid stores such a face with no loop at all, but a neutral face
-/// needs a boundary.
 fn whole_sphere_pole_loops(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
@@ -2821,32 +2689,16 @@ fn whole_sphere_pole_loops(
     Ok(loops)
 }
 
-/// One Parasolid stream whose unresolved carrier references are retained.
 pub(crate) struct UnresolvedTopologyStream<'inputs> {
-    /// Ordinal of the stream in the caller's stream list.
     pub(crate) stream_index: usize,
-    /// Node graph decoded from the stream.
     pub(crate) graph: &'inputs Graph,
-    /// Emitted surface carriers by XMT identity, extended with the retained
-    /// unresolved surfaces.
     pub(crate) surfaces: &'inputs mut BTreeMap<u32, SurfaceId>,
-    /// Emitted curve carriers by XMT identity, extended with the retained
-    /// unresolved curves.
     pub(crate) curves: &'inputs mut BTreeMap<u32, CurveId>,
-    /// Emitted parameter-space curves by XMT identity.
     pub(crate) pcurves: &'inputs BTreeMap<u32, PcurveId>,
-    /// Stream handle the emitted annotations name.
     pub(crate) source_stream: &'inputs cadmpeg_ir::annotations::StreamHandle,
-    /// Host facts this projection reads.
     pub(crate) host: &'inputs XtProjectionHost<'inputs>,
 }
 
-/// Retain an unknown surface or curve carrier for every face and edge reference
-/// that names no decoded carrier, so the emitted model keeps the reference.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when a minted identity leaves the identity grammar.
 pub(crate) fn retain_unresolved_topology_carriers(
     ir: &mut CadIr,
     unresolved_topology_stream: UnresolvedTopologyStream<'_>,
@@ -2961,9 +2813,6 @@ pub(crate) fn retain_unresolved_topology_carriers(
     Ok(())
 }
 
-/// The first `FIN.curve` that resolves to a carrier, by `resolves`, among the
-/// FINs of the edge whose `EDGE.fin` is `first_fin`, in radial order from
-/// `EDGE.fin`.
 fn edge_fin_curve_xmt(
     graph: &Graph,
     first_fin: u32,
@@ -2985,7 +2834,6 @@ fn edge_fin_curve_xmt(
     None
 }
 
-/// Record one annotation linking an emitted identity to the source record.
 pub(crate) fn annotate_node(
     annotations: &mut AnnotationBuilder,
     id: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
@@ -3001,7 +2849,6 @@ pub(crate) fn annotate_node(
     );
 }
 
-/// Source-record tag of one solved surface carrier.
 pub(crate) fn surface_tag(
     annotation: &dyn super::identity::XtAnnotationProfile,
     geometry: &SolvedSurfaceGeometry,
@@ -3019,7 +2866,6 @@ pub(crate) fn surface_tag(
     }
 }
 
-/// Source-record tag of one solved curve carrier.
 pub(crate) fn curve_tag(
     annotation: &dyn super::identity::XtAnnotationProfile,
     geometry: &SolvedCurveGeometry,
@@ -3064,16 +2910,9 @@ pub(crate) struct ClosedEdge<'inputs> {
     pub(crate) tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
 }
 
-/// Work cap of the evaluations that place one closed-edge vertex. The slice
-/// is independent of the stream's adaptive geometry budget.
 // resource-cap: MAX_CLOSED_EDGE_VERTEX_WORK = 4
 const MAX_CLOSED_EDGE_VERTEX_WORK: usize = 1 << 24;
 
-/// The end of the boundary-dummy FIN `fin_xmt`, whose vertex is null and
-/// whose loop and FIN links are null, from the fin ring of the one VERTEX
-/// that names it. The dummy runs its edge opposite to its partner FIN, so
-/// its end is the partner's start, the vertex of the FIN before the partner
-/// in its loop; another VERTEX, or no unique one, leaves the end unread.
 fn dummy_fin_ring_end(
     graph: &crate::xt::topology::Graph,
     ring_vertices: &mut Option<BTreeMap<u32, Option<u32>>>,
@@ -3185,7 +3024,6 @@ pub(crate) fn ring_bcurve_domain(geometry: &CurveGeometry) -> Option<[f64; 2]> {
     }
 }
 
-/// Why the partner FIN of a ring edge's FIN does not close the ring.
 fn ring_partner_refusal(
     graph: &crate::xt::topology::Graph,
     fin_xmt: u32,
@@ -3220,8 +3058,6 @@ pub(crate) fn closed_edge_curve_point(
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<FinitePoint3>, CodecError> {
     let parameter = range.map_or_else(
-        // A procedural curve evaluates through its solved cache, in the
-        // cache's parameter.
         || match geometry.solved() {
             Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
                 nurbs.knots().first().copied().unwrap_or(0.0)
@@ -3303,19 +3139,6 @@ pub(crate) fn synthesize_closed_edge_vertex(
     Ok(vertex)
 }
 
-/// The interval of an edge with no stated range, from its vertices, and
-/// whether the edge runs against its curve.
-///
-/// A circle or ellipse edge runs along the curve from `start` to `end`, the
-/// full turn from the vertex when the edge is closed; each vertex lies within
-/// its tolerance, or the linear resolution, of the carrier. A non-periodic
-/// NURBS edge spans the unique curve parameters of its two vertices, else the
-/// nearest parameters within the larger of the vertex
-/// tolerances and the curve's cache fit tolerance.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when a bounded curve evaluation refuses to continue.
 fn vertex_range_nurbs(
     ctx: &DecodeContext<'_>,
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
@@ -3393,11 +3216,6 @@ fn vertex_range(
     .map(|(range, _)| (range, false)))
 }
 
-/// The point at the start of the cacheless surface curve `curve`: the
-/// support surface at the start of the parameter-space curve that its
-/// construction `construction` states. A support that the model evaluator
-/// does not evaluate, such as a cacheless `BLEND_SURF`, evaluates through the
-/// Parasolid carrier construction at the same support parameters.
 fn surface_curve_start(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     curve: &CurveId,
@@ -3432,9 +3250,6 @@ fn surface_curve_start(
     lifted_curve_start(index, surface, &pcurve.geometry, start, vertex_budget)
 }
 
-/// The point of `surface` at the parameters that `pcurve` has at `start`,
-/// through the Parasolid carrier construction for a support that the model
-/// evaluator does not evaluate.
 fn lifted_curve_start(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -3464,11 +3279,6 @@ fn lifted_curve_start(
     )
 }
 
-/// Clamp a raw trim range to the curve's parameter domain, in millimetres for
-/// a line and in the stored parameterization otherwise.
-///
-/// Returns `None` when the range leaves the domain by more than modeler
-/// floating-point noise.
 pub(crate) fn canonical_trim_range(geometry: &CurveGeometry, raw: [f64; 2]) -> Option<[f64; 2]> {
     match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => {
@@ -3482,14 +3292,6 @@ pub(crate) fn canonical_trim_range(geometry: &CurveGeometry, raw: [f64; 2]) -> O
     }
 }
 
-/// The trim range that an EDGE binding reads from a raw `TRIMMED_CURVE` range:
-/// [`canonical_trim_range`], with a non-periodic B-spline range clamped to
-/// its active knot domain. The binding checks the clamped ends against the edge
-/// vertices.
-///
-/// Returns `None` when [`canonical_trim_range`] refuses a range on another
-/// curve, when a bound is not finite, or when the clamp collapses a nonempty
-/// range to one parameter.
 pub(crate) fn bound_trim_range(geometry: &CurveGeometry, raw: [f64; 2]) -> Option<[f64; 2]> {
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = geometry else {
         return canonical_trim_range(geometry, raw);
@@ -3503,10 +3305,6 @@ pub(crate) fn bound_trim_range(geometry: &CurveGeometry, raw: [f64; 2]) -> Optio
         .then_some(range)
 }
 
-/// Clamp a raw trim range over a parameter-space B-spline to its knot domain
-/// when it leaves that domain by no more than modeler floating-point noise.
-///
-/// Every other range is returned unchanged.
 pub(crate) fn canonical_pcurve_trim_range(geometry: &PcurveGeometry, raw: [f64; 2]) -> [f64; 2] {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return raw;
@@ -3519,8 +3317,6 @@ pub(crate) fn canonical_pcurve_trim_range(geometry: &PcurveGeometry, raw: [f64; 
         .unwrap_or(raw)
 }
 
-/// `raw` clamped to `domain`, or `None` when it leaves the domain by more than
-/// modeler floating-point noise.
 fn clamped_to_domain(domain: [f64; 2], raw: [f64; 2]) -> Option<[f64; 2]> {
     let epsilon = EPS_EMIT_CANONICAL_TRIM_RANGE_E6 * (1.0 + domain[0].abs().max(domain[1].abs()));
     range_within_domain(raw, IncreasingParameterInterval::new(domain)?, epsilon)
@@ -3539,11 +3335,6 @@ fn range_within_domain(
 // resource-cap: MAX_CURVE_POINT_CACHE_ENTRIES = N
 const MAX_CURVE_POINT_CACHE_ENTRIES: usize = 131_072;
 
-/// Curve-point evaluations of one stream, keyed by curve identity and parameter
-/// bits.
-///
-/// The cache capacity is bounded; an evaluation that fills it still returns its
-/// point.
 #[derive(Default)]
 pub(crate) struct CurvePointCache {
     entries: BTreeMap<CurveId, BTreeMap<u64, Option<FinitePoint3>>>,
@@ -3551,13 +3342,6 @@ pub(crate) struct CurvePointCache {
 }
 
 impl CurvePointCache {
-    /// Evaluate one curve point, reusing a cached result for the same curve and
-    /// parameter bits.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CodecError`] when a bounded curve evaluation refuses to
-    /// continue.
     fn point_with_budget(
         &mut self,
         curve: &CurveId,
@@ -3575,8 +3359,6 @@ impl CurvePointCache {
                     cadmpeg_ir::eval::decode::curve_point(admission, geometry, parameter)
                 }),
         )?;
-        // A point that an exhausted budget did not reach stays uncached, so a
-        // later evaluation in a slice of its own can reach it.
         if self.len < MAX_CURVE_POINT_CACHE_ENTRIES
             && (point.is_some() || !geometry_budget.exhausted())
         {
@@ -3739,22 +3521,8 @@ fn model_normal_reversed(graph: &Graph, xmt: u32) -> bool {
     .unwrap_or(false)
 }
 
-/// A pcurve trim range can exceed the pcurve's knot domain by modeler
-/// floating-point noise. Snap an endpoint within this relative distance of
-/// the domain onto it; an endpoint farther outside drops the range.
 const PCURVE_DOMAIN_SNAP_RELATIVE: f64 = 1.0e-6;
 
-/// Extend each non-periodic, non-rational degree-1 pcurve whose trim ranges
-/// leave its knot domain by more than the snap distance, so that the domain
-/// covers every trim range. A degree-1 span continues as its line: a new end
-/// knot pair and a pole on that line extend the first or last span, and the
-/// serialized knots and poles keep their values. Returns the number of
-/// extended pcurves.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when an extended pcurve leaves the shared NURBS
-/// contract.
 pub(crate) fn extend_linear_pcurve_domains(
     ir: &mut CadIr,
     pcurves: &BTreeMap<u32, PcurveId>,
@@ -3825,8 +3593,6 @@ pub(crate) fn extend_linear_pcurve_domains(
     Ok(extended)
 }
 
-/// The knots and poles of a clamped, non-periodic, non-rational degree-1
-/// NURBS pcurve whose end spans have positive length.
 fn linear_pcurve_points(geometry: &PcurveGeometry) -> Option<(Vec<f64>, Vec<Point2>)> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
@@ -3850,8 +3616,6 @@ fn linear_pcurve_points(geometry: &PcurveGeometry) -> Option<(Vec<f64>, Vec<Poin
     clamped.then_some((knots, points))
 }
 
-/// The point at `parameter` on the line through the two poles of one
-/// degree-1 span, whose knots are `span`.
 fn linear_pcurve_point(span: &[f64], poles: &[Point2], parameter: f64) -> Point2 {
     let ratio = (parameter - span[0]) / (span[1] - span[0]);
     Point2 {
@@ -3897,7 +3661,6 @@ fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Option<[
     )
 }
 
-/// Inputs to orienting an edge's curve range against its endpoint vertices.
 struct EdgeGeometryRange<'inputs> {
     /// Curve geometry the range parameterizes.
     geometry: &'inputs CurveGeometry,
@@ -3927,17 +3690,6 @@ struct EdgeGeometryRange<'inputs> {
 /// a full turn through the rounding of its ends.
 const EPS_CONIC_FULL_TURN_SWEEP: f64 = 1.0e-9;
 
-/// Orient an edge's curve range so its evaluated endpoints match the edge
-/// vertices, and report whether the edge runs against the curve direction.
-///
-/// A procedural curve that does not evaluate within the work budget keeps
-/// the direction of the stated range: a decreasing range runs against the
-/// curve. Returns `None` when the evaluated endpoints match neither vertex
-/// order within tolerance.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when a bounded curve evaluation refuses to continue.
 fn orient_edge_range_for_geometry_with_budget(
     edge_geometry_range: &EdgeGeometryRange<'_>,
     curve_point_cache: &mut CurvePointCache,
@@ -4004,7 +3756,6 @@ fn orient_edge_range_for_geometry_with_budget(
     ))
 }
 
-/// The reading that gives an edge its curve range.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum EdgeRangeReading {
     /// The trim limits of the edge.
@@ -4019,21 +3770,8 @@ enum EdgeRangeReading {
     OffChart(f64),
 }
 
-/// An oriented edge range, whether the edge runs against it, and the reading
-/// that gives it.
 type ReadEdgeRange = (([f64; 2], bool), EdgeRangeReading);
 
-/// Orient an edge's range against its vertices, and name the reading that
-/// gives the range.
-///
-/// `edge_geometry_range.range` holds the trim limits, or the curve domain
-/// when `range_from_domain`. When the trim limits miss the vertices, the
-/// range derives as for an edge without trim limits: from `domain_range`,
-/// then from the closest points of a degree-1 B-curve to the vertices.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when a bounded curve evaluation refuses to continue.
 fn orient_edge_range_with_budget(
     edge_geometry_range: &EdgeGeometryRange<'_>,
     domain_range: Option<[f64; 2]>,
@@ -4085,8 +3823,6 @@ fn orient_edge_range_with_budget(
     .map(|oriented| (oriented, EdgeRangeReading::Vertices)))
 }
 
-/// The largest of the stated edge, vertex, and cache-fit tolerances, at least
-/// the document's linear tolerance.
 pub(crate) fn edge_range_allowance(tolerances: [Option<f64>; 4], document_tolerance: f64) -> f64 {
     tolerances.into_iter().flatten().fold(
         cadmpeg_ir::units::COINCIDENCE_TOLERANCE.max(document_tolerance),
@@ -4094,9 +3830,6 @@ pub(crate) fn edge_range_allowance(tolerances: [Option<f64>; 4], document_tolera
     )
 }
 
-/// Orient `range`, whose ends evaluate to `at`, against the edge vertex
-/// positions: whether the edge runs against the range, or `None` when neither
-/// vertex order matches within `allowance`.
 pub(crate) fn orient_range_by_ends(
     range: [f64; 2],
     at: [Point3; 2],
@@ -4140,7 +3873,6 @@ fn open_polyline(geometry: &CurveGeometry) -> Option<DegreeOneSpline<'_>> {
     DegreeOneSpline::of(nurbs).filter(|polyline| !polyline.is_closed())
 }
 
-/// The analytic support surfaces of an intersection curve carrier.
 fn intersection_supports<'ir>(
     ir: &'ir CadIr,
     geometry: &CurveGeometry,
@@ -4165,18 +3897,6 @@ fn intersection_supports<'ir>(
     Some([first?, second?])
 }
 
-/// Bind the trim limits of an edge on a degree-1 intersection chart whose
-/// vertices lie off the chart.
-///
-/// Each trim limit evaluates within the allowance of the chart point closest
-/// to its vertex. Each vertex lies within the allowance of both analytic
-/// support surfaces. The vertex distance from the chart is at most the
-/// allowance more than the largest distance from a support of that chart
-/// point or of the midpoint of its chart span.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when a bounded curve evaluation refuses to continue.
 fn off_chart_edge_range_with_budget(
     ir: &CadIr,
     edge_geometry_range: &EdgeGeometryRange<'_>,
@@ -4337,10 +4057,6 @@ pub fn ordered_curve_candidates(graph: &Graph) -> Vec<(CurveGeometry, &Node)> {
     )
 }
 
-/// Each graph-owned CONE record whose otherwise valid fields state a form
-/// that has no surface, with the cause and text of its give-up. A half-angle
-/// pair off the unit identity breaks the record's rules; a negative
-/// half-angle field states a form that the decoder has no surface for.
 #[must_use]
 pub(crate) fn surface_refusals(si: usize, graph: &Graph) -> Vec<(&Node, Cause, String)> {
     graph
@@ -4370,39 +4086,21 @@ pub(crate) fn surface_refusals(si: usize, graph: &Graph) -> Vec<(&Node, Cause, S
         .collect()
 }
 
-/// Emits one offset surface when its support is already emitted.
 pub(crate) struct OffsetEmitter<'a> {
-    /// Model the surface is appended to.
     pub(crate) ir: &'a mut CadIr,
-    /// Annotations the emitted carriers name.
     pub(crate) annotations: &'a mut AnnotationBuilder,
-    /// Emitted surface carriers by XMT identity.
     pub(crate) surfaces_by_xmt: &'a mut BTreeMap<u32, SurfaceId>,
-    /// Append-only procedural admission of the model.
     pub(crate) procedural_admission: &'a mut cadmpeg_ir::document::procedural::ProceduralAdmission,
-    /// Saved offset carriers with their fit tolerances.
     pub(crate) saved: &'a BTreeMap<u32, (SurfaceId, f64)>,
-    /// Carrier census the emitted offset surfaces count into.
     pub(crate) counts: &'a mut XtCarrierCensus,
-    /// Identity scope of the stream.
     pub(crate) scope: &'a XtIdScope,
-    /// Stream handle the emitted annotations name.
     pub(crate) source_stream: &'a StreamHandle,
-    /// Source format of the emitted source objects.
     pub(crate) codec_format: cadmpeg_ir::design::names::CodecId,
-    /// Identity and annotation profiles the emitted records read.
     pub(crate) profiles: XtProfiles<'a>,
-    /// Projection policy the emitted records read.
     pub(crate) projection: &'a dyn EmittedProjectionHost,
 }
 
 impl OffsetEmitter<'_> {
-    /// Emit the offset surface at `oi` when its support surface is emitted.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CodecError`] when an identity, payload, or cache tolerance does
-    /// not admit.
     pub(crate) fn try_emit(
         &mut self,
         oi: usize,
@@ -4507,11 +4205,6 @@ impl OffsetEmitter<'_> {
     }
 }
 
-/// Resolve every pending offset surface whose support chain is now emitted.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when an offset surface does not admit.
 pub(crate) fn resolve_offsets(
     emitter: &mut OffsetEmitter<'_>,
     pending: &mut Vec<(usize, OffsetSurface)>,
@@ -4547,14 +4240,12 @@ fn ordered_fixed_candidates<T>(
     candidates.into_values().collect()
 }
 
-/// Merge every endpoint witness of `source` into `target`.
 pub(crate) fn extend_endpoint_witnesses(target: &mut EndpointWitnesses, source: EndpointWitnesses) {
     for (key, witnesses) in source {
         target.entry(key).or_default().extend(witnesses);
     }
 }
 
-/// Copy every endpoint witness of `source` into `target`.
 pub(crate) fn copy_endpoint_witnesses(target: &mut EndpointWitnesses, source: &EndpointWitnesses) {
     for ((curve, surface), witnesses) in source {
         let key = (curve.clone(), surface.clone());
@@ -4570,11 +4261,8 @@ pub(crate) fn copy_endpoint_witnesses(target: &mut EndpointWitnesses, source: &E
     }
 }
 
-/// End-pole gap, as a fraction of the polygon's length, below which a control polygon is closed.
 const CLOSED_POLYGON_GAP: f64 = 1.0e-6;
 
-/// Whether `start` lies after `end` along an open spline. The control polygon stays close to the
-/// spline, and the position of a point along the polygon needs no evaluation of the curve.
 fn open_spline_runs_from_end_to_start(
     geometry: &CurveGeometry,
     start: Point3,
@@ -4591,7 +4279,6 @@ fn open_spline_runs_from_end_to_start(
         .windows(2)
         .map(|pair| pair[0].distance(pair[1]))
         .sum::<f64>();
-    // A curve that closes on itself has a seam, so the order of two positions says nothing.
     if first.distance(*last) <= length * CLOSED_POLYGON_GAP {
         return false;
     }
@@ -4604,7 +4291,6 @@ fn open_spline_runs_from_end_to_start(
     }
 }
 
-/// The distance along a control polygon of the polygon point nearest to `point`.
 fn polygon_position(poles: &[Point3], point: Point3) -> Option<f64> {
     let mut walked = 0.0;
     let mut nearest: Option<(f64, f64)> = None;
@@ -4645,11 +4331,6 @@ pub fn retain_live_annotations(
     annotations.retain_records_of(ir, |id| unknowns.contains(id));
 }
 
-/// Retain the unknown-record links that name a live carrier.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when the annotation builder refuses a derivation.
 pub(crate) fn retain_live_unknown_links(
     ir: &CadIr,
     unknowns: &mut [UnknownRecord],
@@ -4688,11 +4369,6 @@ pub(crate) fn retain_live_unknown_links(
     Ok(())
 }
 
-/// Emit a point-only body when the model states points and no body topology.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when a derived identity leaves the identity grammar.
 pub(crate) fn finalize_point_topology(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
@@ -4820,8 +4496,6 @@ pub enum DerivedBodyKind {
     Absent,
 }
 
-/// Whether a FACE that names no loop covers the whole of `geometry`: a
-/// surface with no boundary, or a mesh, whose triangles bound it.
 fn loopless_whole_surface(geometry: &SurfaceGeometry) -> bool {
     match geometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) => {
@@ -4832,10 +4506,6 @@ fn loopless_whole_surface(geometry: &SurfaceGeometry) -> bool {
     }
 }
 
-/// Whether the stored ownership records link every admitted face to a body.
-/// Where the face's SHELL names a stored REGION that names a stored BODY, the
-/// SHELL names that BODY or no body. Otherwise the SHELL names a body, whose
-/// record `stored_body` requires.
 fn faces_link_to_bodies(
     graph: &Graph,
     faces_by_shell: &BTreeMap<u32, Vec<u32>>,
@@ -4866,9 +4536,6 @@ fn faces_link_to_bodies(
     })
 }
 
-/// Emit one derived body, region, and shell `0` that holds every admitted
-/// face of a stream whose stored ownership records do not link its faces to
-/// a body, and return the body.
 fn emit_derived_hierarchy(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
@@ -5008,13 +4675,6 @@ fn split_partial_hierarchy(
     Ok(())
 }
 
-/// Classify every body from its shell members and coedge uses.
-///
-/// A body with wire edges or free vertices is a wire body, or a general body
-/// when it also has faces. Any other body is a solid when every edge it uses
-/// has two coedge uses, or when it uses no edge and each of its faces lies
-/// on a closed surface and states no loop other than vertex loops. Any other
-/// body is a sheet.
 pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
     let body_count = ir.geometry.bodies.len();
     let mut body_indices: Lookup<&str, usize> =
@@ -5130,9 +4790,6 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
     }
 }
 
-/// Whether `geometry` bounds a region without a boundary curve: a sphere, a
-/// torus, or a polygonal surface whose every triangle side joins exactly two
-/// triangles.
 pub(crate) fn closed_surface(geometry: &SurfaceGeometry) -> bool {
     match geometry {
         SurfaceGeometry::Solved(

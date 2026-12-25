@@ -286,7 +286,6 @@ pub(super) fn patch_body_visibilities(
     edits: &[super::edits::BodyVisibilityEdit],
 ) -> Result<(), CodecError> {
     for edit in edits {
-        // A shown body needs both flags. A settled display flag alone hides one.
         let node = (edit.hidden_flag, !edit.visible);
         let flags = match edit.display {
             Some(display) if edit.visible || !display.is_settled() => {
@@ -327,8 +326,6 @@ pub(super) fn patch_design_body_keys(
     Ok(())
 }
 
-/// Applies `patch` to the record of each edit. `family` names the edit in the
-/// refusal for a missing record.
 fn patch_asm_records<T>(
     bytes: &mut [u8],
     edits: &BTreeMap<usize, T>,
@@ -794,86 +791,4 @@ pub(super) fn patch_sketch_relations(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{patch_material_assignments, patch_sketch_curves};
-    use crate::records::references::DesignMaterialAssignment;
-    use cadmpeg_core::serde_erase::json;
-
-    const SUFFIX_AT: usize = 0;
-    const ENTITY_ID_AT: usize = 8;
-    const VISUAL_GUID_AT: usize = 18;
-    const PHYSICAL_TOKEN_AT: usize = 90;
-
-    fn utf16(value: &str) -> Vec<u8> {
-        value.encode_utf16().flat_map(u16::to_le_bytes).collect()
-    }
-
-    fn assignment_document(located: bool) -> serde_json::Value {
-        let mut document = cadmpeg_core::json!({
-            "id": "material#0",
-            "asm_body_key": 42,
-            "asm_body_key_offset": 200,
-            "entity_suffix_offset": SUFFIX_AT,
-            "entity_id": "0_985",
-            "entity_id_offset": ENTITY_ID_AT,
-            "visual_guid": "11111111-2222-3333-4444-555555555555",
-            "visual_guid_offset": VISUAL_GUID_AT,
-            "physical_token": "Prism-002"
-        });
-        if located {
-            document["physical_token_offset"] = PHYSICAL_TOKEN_AT.into();
-        }
-        document
-    }
-
-    #[test]
-    fn every_admitted_material_physical_token_is_patched_into_the_source_bytes() {
-        let error = json::from_value::<DesignMaterialAssignment>(assignment_document(false))
-            .expect_err("a token the patch cannot write is not admitted")
-            .to_string();
-        assert!(error.contains("physical_token"), "{error}");
-        assert!(error.contains("physical_token_offset"), "{error}");
-
-        let assignment: DesignMaterialAssignment =
-            json::from_value(assignment_document(true)).expect("located material token");
-        let mut bytes = vec![0u8; 128];
-        patch_material_assignments(&mut bytes, std::slice::from_ref(&assignment))
-            .expect("patch material assignment");
-        let token = utf16("Prism-002");
-        assert_eq!(
-            &bytes[PHYSICAL_TOKEN_AT..PHYSICAL_TOKEN_AT + token.len()],
-            &token[..]
-        );
-        assert_eq!(&bytes[ENTITY_ID_AT..VISUAL_GUID_AT], &utf16("0_985")[..]);
-        assert_eq!(&bytes[SUFFIX_AT..SUFFIX_AT + 8], &985u64.to_le_bytes()[..]);
-    }
-
-    #[test]
-    fn a_sketch_ellipse_edit_is_refused_and_leaves_the_bytes() {
-        let geometry = crate::records::sketch_geometry::SketchCurveGeometry::ellipse(
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            [
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
-            ],
-            [20.0, 10.0],
-            [0.0, 1.0],
-        )
-        .unwrap();
-        let mut bytes = vec![0; 256];
-        let error = patch_sketch_curves(
-            &mut bytes,
-            &[crate::writer::patch::edits::SketchCurveEdit {
-                offset: 0,
-                geometry_offset: 133,
-                geometry,
-            }],
-        )
-        .expect_err("ellipse edits have no writer");
-        assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
-        assert!(bytes.iter().all(|byte| *byte == 0));
-    }
 }

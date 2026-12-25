@@ -19,8 +19,6 @@ const EPS_POSITIVE_RADIUS: f64 = 1.0e-12;
 const EPS_AXIS_ORTHO: f64 = 1.0e-10;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 const EPS_DISTANCE_NONZERO: f64 = 1.0e-12;
-/// Largest half distance between the two lines in which a plane cuts a
-/// cylinder, as a part of its radius, at which they do not count as two.
 const EPS_PLANE_CYLINDER_SECANT: f64 = 1.0e-9;
 const EPS_HEIGHT_RESIDUAL: f64 = 1.0e-12;
 const EPS_RADIUS_NONZERO: f64 = 1.0e-12;
@@ -29,8 +27,6 @@ const EPS_METRIC_AGREEMENT: f64 = 1.0e-10;
 const EPS_DETERMINANT: f64 = 1.0e-12;
 const EPS_PARAMETER_DEDUP: f64 = 1.0e-9;
 
-/// Bounded candidate roots held without a heap allocation. Every producer in
-/// this module examines at most four algebraic roots.
 #[derive(Clone, Debug, Default)]
 pub(in super::super) enum FixedCandidates<T> {
     #[default]
@@ -107,7 +103,6 @@ impl<T> IntoIterator for FixedCandidates<T> {
     }
 }
 
-/// Split `point - origin` into its length along the unit `axis` and the rest.
 fn axial_split(origin: [f64; 3], point: [f64; 3], axis: [f64; 3]) -> (f64, [f64; 3]) {
     let relative = sub(point, origin);
     let axial = dot(relative, axis);
@@ -492,8 +487,6 @@ pub(in super::super) fn apex_plane_cone_generator_candidates(
     let plane_offset = std::array::from_fn(|index| apex[index] - plane.origin[index]);
     let plane_distance = dot(normal, plane_offset);
     let scale = cone.radius().max((cone.radius() / slope).abs());
-    // An apex-based cone has no reference radius. Retain only the arithmetic
-    // error bound of the plane dot product when its geometric scale is zero.
     let roundoff = normal
         .into_iter()
         .zip(plane_offset)

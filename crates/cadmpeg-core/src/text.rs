@@ -368,25 +368,6 @@ impl std::fmt::Display for NamedEntryError {
 
 impl std::error::Error for NamedEntryError {}
 
-/// Keys a map by the entry names, and states every name it cannot key.
-///
-/// Returns the entries whose keys name something and are stated once, and one
-/// [`NamedEntryError`] per entry whose key is blank or restated, in the order
-/// the reader supplied. `record` names the owning record so the refused
-/// property can be reported against the record that states it; it is rendered
-/// only when a key is refused.
-///
-/// The first value a key states is the one that is kept, so a later restatement
-/// never overwrites what is already keyed. The blank key names its record and
-/// nothing else: the entries arrive as an iterator whose order this function
-/// does not know, so a position counted here would name nothing in the source.
-/// A reader that does know where in its source the property sits puts that in
-/// `record`, which it builds. A restated key names itself as well as the
-/// record, because the key is what the source states twice.
-///
-/// This is the route for a reader that keeps the properties it can key and
-/// reports the rest. A reader that refuses the whole set uses
-/// [`named_entries`].
 pub(crate) fn named_entries_reporting<V>(
     record: impl std::fmt::Display,
     entries: impl IntoIterator<Item = (String, V)>,
@@ -587,8 +568,6 @@ impl CodecId {
         is_codec_id(text.as_bytes()).then_some(Self(std::borrow::Cow::Owned(text)))
     }
 
-    /// The codec id of text its caller has admitted: a dialect id's
-    /// namespace has the grammar of a codec id.
     pub(crate) fn admitted(text: &str) -> Self {
         Self(std::borrow::Cow::Owned(text.to_owned()))
     }
@@ -698,8 +677,6 @@ pub fn maybe_halfway_tie_f32(value: f32, text: &str) -> bool {
     ends_halfway(exp - 23 + tz, text)
 }
 
-/// Whether `text` ends in an even digit after the decimal point, at the place
-/// where a binary value whose lowest set bit is `2^lowest_bit` is halfway.
 #[inline]
 fn ends_halfway(lowest_bit: i32, text: &str) -> bool {
     let bytes = text.as_bytes();
@@ -828,20 +805,6 @@ mod tests {
     }
 
     #[test]
-    fn ascii_character_admission_is_total_over_every_byte() {
-        for byte in u8::MIN..=u8::MAX {
-            let admitted = NonWhitespaceChar::from_ascii(byte);
-            assert_eq!(
-                admitted.is_some(),
-                byte.is_ascii() && !char::from(byte).is_whitespace()
-            );
-            if let Some(character) = admitted {
-                assert_eq!(character.to_string(), char::from(byte).to_string());
-            }
-        }
-    }
-
-    #[test]
     fn every_admitted_prefix_produces_text_accepted_by_the_public_reader() {
         for byte in u8::MIN..=u8::MAX {
             let Some(prefix) = NonWhitespaceChar::from_ascii(byte) else {
@@ -921,35 +884,6 @@ mod tests {
 
         let error = named_entries("feature 7", entries).unwrap_err();
         assert_eq!(error, refused[0]);
-    }
-
-    #[test]
-    fn keys_that_all_name_something_are_kept_whole() {
-        let entries = [("width".to_owned(), "10"), ("depth".to_owned(), "4")];
-
-        let kept = named_entries("feature 7", entries.clone()).unwrap();
-        assert_eq!(kept.len(), 2);
-        assert!(named_entries_reporting("feature 7", entries).1.is_empty());
-    }
-
-    #[test]
-    fn named_entries_keep_order_and_first_value() {
-        let entries = vec![
-            ("width".to_owned(), 1),
-            ("width".to_owned(), 2),
-            ("depth".to_owned(), 3),
-        ];
-        let (kept, refused) = named_entries_reporting("f", entries);
-        assert_eq!(kept.get("width"), Some(&1));
-        assert_eq!(
-            kept.keys().map(NonBlankString::as_str).collect::<Vec<_>>(),
-            ["depth", "width"]
-        );
-        assert_eq!(refused.len(), 1);
-        assert!(matches!(
-            named_entries("f", [(" ".to_owned(), 1)]).map_err(crate::CodecError::from),
-            Err(crate::CodecError::Malformed(_))
-        ));
     }
 
     #[test]

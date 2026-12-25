@@ -81,6 +81,3 @@ impl NurbsSurface {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

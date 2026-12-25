@@ -16,9 +16,6 @@ use crate::UsdCodec;
 /// Relative error of one binary32 rounding.
 const EPS_BINARY32: f64 = 1e-7;
 
-/// A textured quad: two triangles' worth of face-varying, indexed `st`
-/// coordinates, and a material whose preview surface reads `wood.png`
-/// through a transform and the green channel of `orm.png` as roughness.
 const QUAD: &str = r#"#usda 1.0
 def Mesh "Quad" (
     prepend apiSchemas = ["MaterialBindingAPI"]
@@ -90,8 +87,6 @@ fn files() -> Files {
     Files(vec![("wood.png", b"wood"), ("orm.png", b"orm")])
 }
 
-/// The slots, files, scales, and coordinate sets of the textures of the
-/// first appearance.
 fn textures(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> Vec<(String, String, f64, Option<String>)> {
@@ -352,8 +347,6 @@ fn textures_that_name_one_package_member_share_its_asset() {
     );
 }
 
-/// A package holds the images that the model names by path when the
-/// write is given their source, and reports the paths it cannot read.
 #[test]
 fn a_package_holds_the_images_that_its_asset_source_reads() {
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -425,15 +418,11 @@ fn a_texture_that_names_no_file_keeps_its_path() {
     assert_eq!(files, ["./wood.png", "./orm.png"]);
 }
 
-/// Files of a machine whose identities are absolute paths, each read
-/// relative to the file that names it.
 #[derive(Debug)]
 struct Disk;
 
-/// The directory of the input on the machine of [`Disk`].
 const HERE: &str = "/srv/reader/project";
 
-/// A layer that is a link, and the file it leads to.
 const LINK: (&str, &str) = (
     "/srv/reader/project/linked/panel.usda",
     "/srv/reader/library/parts/panel.usda",
@@ -485,8 +474,6 @@ impl cadmpeg_core::decode::Companions for Disk {
     }
 }
 
-/// A layer in the folder `parts` whose material names an image and an MDL
-/// module relative to it.
 const PANEL: &str = r#"#usda 1.0
 (
     defaultPrim = "Panel"
@@ -530,8 +517,6 @@ def Xform "Panel"
 }
 "#;
 
-/// A model names each image and module by the path that the layers state,
-/// read from the input, and never by its place on the machine that reads it.
 #[test]
 fn a_model_and_its_outputs_hold_no_path_of_the_machine() {
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -585,8 +570,6 @@ fn a_model_and_its_outputs_hold_no_path_of_the_machine() {
         .any(|asset| matches!(&asset.content, AssetContent::Embedded { data } if data.as_bytes() == b"wood")));
 }
 
-/// Where a link leads to the file of a layer, the path of an image from the
-/// input can name another file than the layer reads.
 #[test]
 fn an_image_that_its_path_from_the_input_does_not_open_is_unlocated() {
     let root =
@@ -606,7 +589,6 @@ fn an_image_that_its_path_from_the_input_does_not_open_is_unlocated() {
     );
 }
 
-/// The MDL search path finds a module of a bare name, wherever the output is.
 #[test]
 fn a_module_of_the_search_path_is_no_external_file() {
     let layer = PANEL

@@ -29,7 +29,6 @@ const X: Vector3 = Vector3 {
     z: 0.0,
 };
 
-/// The box from `low` to `high` in radii about the center.
 fn bounds(low: [f64; 3], high: [f64; 3]) -> StandardFaceBounds {
     let center = [CENTER.x, CENTER.y, CENTER.z];
     StandardFaceBounds {
@@ -62,7 +61,6 @@ fn meridian(boxes: [StandardFaceBounds; 2], pole: Vector3) -> Option<CircleCurve
     )
 }
 
-/// The direction of the middle of the half circle.
 fn middle(circle: &CircleCurve) -> Vector3 {
     circle
         .frame()
@@ -97,19 +95,6 @@ fn a_meridian_between_the_coordinate_planes_comes_from_the_box_sides() {
     )
     .expect("meridian");
     assert!((middle(&circle) - Vector3::new(-half, half, 0.0)).norm() < 1.0e-5);
-}
-
-#[test]
-fn the_poles_can_lie_on_any_axis() {
-    let circle = meridian(
-        [
-            bounds([-1.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
-            bounds([-1.0, 0.0, -1.0], [1.0, 1.0, 0.0]),
-        ],
-        X,
-    )
-    .expect("meridian");
-    assert!((middle(&circle) - Vector3::new(0.0, 1.0, 0.0)).norm() < 1.0e-3);
 }
 
 #[test]

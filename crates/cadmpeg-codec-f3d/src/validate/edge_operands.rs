@@ -12,7 +12,6 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{HashMap, HashSet};
 
-/// Validate edge operands and their recipe frames; returns their record set.
 pub(super) fn validate_edge_operands<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -170,14 +169,6 @@ pub(super) fn validate_edge_operands<'a>(
     Ok(edge_operand_records)
 }
 
-/// Validate `asm_face_boundaries` and every edge-operand reference to them.
-///
-/// Each boundary belongs to one delta state, carries the identity derived from
-/// that state and its face slot, and is named by at least one reference
-/// context. Each context names result-state boundaries of its result faces and
-/// preceding-state boundaries of its preceding and support faces, in face
-/// order. `expected` holds the boundaries re-derived from the historical
-/// topology of each document that still retains it.
 pub(super) fn validate_face_boundaries<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -382,10 +373,6 @@ pub(super) fn validate_edge_treatment_vertex_operands<'a>(
     Ok(records)
 }
 
-/// Report Fillet/Chamfer edge groups with incomplete selection operands. The
-/// groups are design-intent records, so a document without them has nothing
-/// to check. An unclosed group stands for the selection group; each closed
-/// group must still be backed.
 pub(super) fn validate_edge_treatment_groups<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,

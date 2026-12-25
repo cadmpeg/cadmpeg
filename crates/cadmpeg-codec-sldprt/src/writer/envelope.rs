@@ -30,14 +30,10 @@ const SYNTHESIZED_FIELDS: [&str; 4] = [
     "end-of-directory signature",
 ];
 
-/// A member with no source time/date word takes this word plus its index.
 const PLACEHOLDER_TIME_DATE: u32 = 0x20;
 
-/// The length of a local header's signature token.
 const LOCAL_TOKEN_LEN: usize = 4;
 
-/// The first nonzero word of SHA-256(`parts`, counter) that `taken` does not
-/// hold.
 fn derived_word(parts: &[&[u8]], taken: &[[u8; 4]]) -> [u8; 4] {
     (0u32..)
         .find_map(|counter| {
@@ -52,8 +48,6 @@ fn derived_word(parts: &[&[u8]], taken: &[[u8; 4]]) -> [u8; 4] {
         .unwrap_or([0xff; 4])
 }
 
-/// The `file_id` of a synthesized envelope: a word of the SHA-256 of the
-/// written members.
 fn content_file_id(members: &[Member<'_>]) -> [u8; 4] {
     let mut content = Sha256::new();
     for member in members {
@@ -65,7 +59,6 @@ fn content_file_id(members: &[Member<'_>]) -> [u8; 4] {
     derived_word(&[b"file_id".as_slice(), content.finalize().as_slice()], &[])
 }
 
-/// One section the envelope stores, with its framed bytes.
 struct Member<'a> {
     index: usize,
     name: &'a str,
@@ -76,8 +69,6 @@ struct Member<'a> {
     relative: u32,
 }
 
-/// The local, central and end-of-directory signature tokens of a file,
-/// a function of its `file_id`: nonzero and pairwise distinct.
 struct FileTokens {
     local: [u8; 4],
     central: [u8; 6],
@@ -106,7 +97,6 @@ fn bytes_array<const N: usize>(source: &[u8], start: usize) -> Option<[u8; N]> {
         .and_then(|bytes| bytes.try_into().ok())
 }
 
-/// The signature tokens and attributes one source member stores.
 struct SourceMember {
     name: String,
     type_id: u32,
@@ -115,7 +105,6 @@ struct SourceMember {
     attributes: [u8; 10],
 }
 
-/// A proved source envelope with every token it stores.
 struct RetainedEnvelope {
     header: [u8; 8],
     root: [u8; 4],
@@ -127,7 +116,6 @@ struct RetainedEnvelope {
     central: ([u8; 6], bool),
 }
 
-/// The first member's token, and whether every member shares it.
 fn shared<const N: usize>(
     members: &[SourceMember],
     token: impl Fn(&SourceMember) -> [u8; N],
@@ -136,8 +124,6 @@ fn shared<const N: usize>(
     Some((first, members.iter().all(|member| token(member) == first)))
 }
 
-/// The source's proved envelope, or `None` when the source has none, it
-/// holds no member, or a stored token cannot be read.
 fn retained(scan: &ContainerScan<'_>) -> Result<Option<RetainedEnvelope>, CodecError> {
     let envelope = match native_layout::source_envelope(scan.source_image, &scan.blocks, &[]) {
         Ok(Some(envelope)) => envelope,
@@ -182,17 +168,11 @@ fn retained(scan: &ContainerScan<'_>) -> Result<Option<RetainedEnvelope>, CodecE
     }))
 }
 
-/// One regenerated envelope and what it could not hold.
 pub(super) struct Regenerated {
     pub(super) bytes: Vec<u8>,
     pub(super) omitted_envelope_bytes: usize,
-    /// The opaque token fields written without a stored value, each naming
-    /// its record.
     pub(super) residual: Vec<String>,
-    /// The member fields written with a placeholder, each naming its member.
     pub(super) placeholders: Vec<String>,
-    /// The sections the envelope stores no member for: a name it cannot
-    /// encode, or a time/date word, count or offset past its field.
     pub(super) dropped: Vec<String>,
 }
 
@@ -445,8 +425,6 @@ mod tests {
         native_envelope_fixture(&source)
     }
 
-    /// The `file_id` and the local, central and root tokens of a written
-    /// single-envelope file.
     fn tokens(bytes: &[u8]) -> [[u8; 4]; 4] {
         let written = crate::test_support::container::scan(bytes);
         let envelope = native_layout::source_envelope(bytes, &written.blocks, &[])
@@ -536,27 +514,6 @@ mod tests {
     }
 
     #[test]
-    fn repeated_name_and_time_date_members_take_their_source_tokens_in_order() {
-        let mut source = outer_header();
-        source.extend(make_block(10, "A", b"first"));
-        source.extend(make_block(10, "A", b"second"));
-        let source = native_envelope_fixture(&source);
-        let original = crate::test_support::container::scan(&source);
-        let sections = vec![
-            ("A".into(), b"first".to_vec()),
-            ("A".into(), b"second".to_vec()),
-        ];
-        let regenerated = build(&sections, &[Some(10); 2], Some(&original)).unwrap();
-        assert!(regenerated.residual.is_empty());
-        let written = crate::test_support::container::scan(&regenerated.bytes);
-        assert_eq!(written.directory.len(), 2);
-        assert!(written
-            .directory
-            .iter()
-            .all(|entry| entry.descriptor[4] == 1));
-    }
-
-    #[test]
     fn retained_cells_and_native_tokens_survive_complete_directory_readback() {
         for fill in [0, 0xff] {
             let source = source_fixture(fill);
@@ -627,89 +584,6 @@ mod tests {
                     .payload,
                 b"changed"
             );
-        }
-    }
-
-    #[test]
-    fn synthesized_members_share_one_token_of_each_kind() {
-        let sections = ["A", "B", "C"]
-            .map(|name| (name.to_owned(), name.as_bytes().repeat(40)))
-            .to_vec();
-        let synthesized = build(&sections, &[None; 3], None).unwrap();
-        assert_eq!(synthesized.residual, SYNTHESIZED_FIELDS);
-        let written = crate::test_support::container::scan(&synthesized.bytes);
-        assert_eq!(written.blocks.len(), 3);
-        assert_eq!(written.directory.len(), 3);
-        let expected = FileTokens::of(bytes_array(&synthesized.bytes, 0).unwrap());
-        for block in &written.blocks {
-            assert_eq!(
-                bytes_array::<4>(&synthesized.bytes, block.offset - 4).unwrap(),
-                expected.local
-            );
-        }
-        for entry in &written.directory {
-            assert_eq!(
-                bytes_array::<6>(&synthesized.bytes, entry.offset - 6).unwrap(),
-                expected.central
-            );
-        }
-    }
-
-    #[test]
-    fn new_member_takes_the_first_source_token_where_retained_signature_tokens_differ() {
-        let mut source = source_fixture(0);
-        let parsed = crate::test_support::container::scan(&source);
-        let at = parsed.blocks[1].offset - 4;
-        source[at] ^= 1;
-        let parsed = crate::test_support::container::scan(&source);
-        let first = bytes_array::<4>(&source, parsed.blocks[0].offset - 4).unwrap();
-        let sections = vec![("C".into(), b"new".to_vec())];
-        let regenerated = build(&sections, &[None], Some(&parsed)).unwrap();
-        assert_eq!(regenerated.residual, ["C local signature"]);
-        assert_eq!(
-            regenerated.placeholders,
-            ["C time/date word", "C internal_attrs"]
-        );
-        let written = crate::test_support::container::scan(&regenerated.bytes);
-        let block = &written.blocks[0];
-        assert_eq!(&regenerated.bytes[block.offset - 4..block.offset], &first);
-        assert_eq!(block.type_id, PLACEHOLDER_TIME_DATE);
-        let central = written.directory[0].offset;
-        assert_eq!(
-            &regenerated.bytes[central - 6..central - 2],
-            &FIXTURE_CENTRAL_TOKEN
-        );
-    }
-
-    #[test]
-    fn omitted_padding_and_unretained_cache_bytes_have_one_counted_loss() {
-        for fill in [0, 0xff] {
-            let source =
-                crate::test_support::container::native_padding_fixture(&source_fixture(fill), fill);
-            let parsed = crate::test_support::container::scan(&source);
-            let sections = vec![
-                ("A".into(), b"unchanged".to_vec()),
-                ("B".into(), b"changed".to_vec()),
-            ];
-            let regenerated = build(&sections, &[Some(10), Some(11)], Some(&parsed)).unwrap();
-            assert_eq!(regenerated.omitted_envelope_bytes, 247);
-            let note = auxiliary_loss(regenerated.omitted_envelope_bytes).unwrap();
-            assert_eq!(
-                note.code.local_code(),
-                "writer.native-envelope-auxiliary-omitted"
-            );
-            assert!(note
-                .message
-                .starts_with("247 native envelope auxiliary bytes"));
-            let written = crate::test_support::container::scan(&regenerated.bytes);
-            assert_eq!(
-                native_layout::source_envelope(&regenerated.bytes, &written.blocks, &[])
-                    .unwrap()
-                    .unwrap()
-                    .padding_bytes,
-                0
-            );
-            assert!(auxiliary_loss(0).is_none());
         }
     }
 

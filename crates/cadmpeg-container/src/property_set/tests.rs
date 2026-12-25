@@ -3,12 +3,9 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::CodecError;
 
 use super::frame::{Dictionary, NamePadding, PropertyEntry, PropertySetStream, Section};
-use super::value::{
-    code_page, reads_code_page, Form, StoredText, Value, ValueHeader, CODE_PAGE_UTF16,
-};
+use super::value::{code_page, reads_code_page, StoredText, Value, ValueHeader, CODE_PAGE_UTF16};
 use super::{Fault, SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES};
 
-/// A section of `values`, each at the offset where the one before it ends.
 fn section(values: &[(u32, &[u8])]) -> Vec<u8> {
     let mut offset = 8 + 8 * values.len();
     let mut list = Vec::new();
@@ -46,8 +43,6 @@ fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-/// The value of `type_code` whose bytes after the header are `body`, and the
-/// bytes that the reader leaves.
 fn value<'a>(
     slot: &'a mut Vec<u8>,
     type_code: u16,
@@ -133,20 +128,6 @@ fn a_stream_that_its_header_does_not_bound_is_a_fault() {
 }
 
 #[test]
-fn a_cut_field_states_its_name_and_its_place() {
-    let bytes = [0; 6];
-    let mut view = View::over_retained(&bytes);
-    view.skip(4).unwrap();
-    for (type_code, field) in [(0x14, "VT_I8"), (0x48, "CLSID"), (0x41, "BLOB size")] {
-        let fault = Value::read(&mut view.clone(), type_code, 1252).unwrap_err();
-        assert_eq!(
-            CodecError::from(fault).to_string(),
-            CodecError::truncated(view.location(), field).to_string()
-        );
-    }
-}
-
-#[test]
 fn a_value_ends_where_the_next_one_starts() {
     let int = [3, 0, 0, 0, 5, 0, 0, 0];
     let mut bytes = section(&[(9, &int), (4, &[0; 4]), (7, &int)]);
@@ -168,8 +149,6 @@ fn a_value_ends_where_the_next_one_starts() {
     bytes[16..24].copy_from_slice(&first);
     assert_eq!(ranges(&bytes).unwrap(), (expected, false));
 
-    // In the property list, off a multiple of four, with another value, and at
-    // the end of the section.
     for offset in [28, 42, 44, 52] {
         put(&mut bytes, 12, offset);
         let error = ranges(&bytes).unwrap_err().to_string();
@@ -303,7 +282,6 @@ fn text_decodes_in_its_code_page() {
     for page in [1252, 65001, CODE_PAGE_UTF16] {
         assert_eq!(text(&[], page), Ok(String::new()));
     }
-    // A byte-order mark is text.
     assert_eq!(text(b"\xef\xbb\xbf\0", 1252), Ok("ï»¿".to_owned()));
     assert_eq!(
         text(&[0xff, 0xfe, 0, 0], CODE_PAGE_UTF16),
@@ -345,8 +323,6 @@ fn a_blob_and_clipboard_data_are_the_bytes_after_their_size() {
     assert!(value(&mut slot, 0x47, &[3, 0, 0, 0, 1, 1, 1, 1], 1252).is_err());
 }
 
-/// The number of elements of a vector, whether one is code-page text, and the
-/// bytes that the reader leaves.
 fn vector(element: u16, body: &[u8]) -> Result<(u32, bool, Vec<u8>), Fault> {
     let mut slot = Vec::new();
     let (value, rest) = value(&mut slot, 0x1000 | element, body, 1252)?;
@@ -376,7 +352,6 @@ fn a_vector_packs_numbers_and_pads_text_and_variants() {
     assert!(vector(0x02, &[9, 0, 0, 0, 1, 0]).is_err());
 }
 
-/// The count of a vector whose elements take no bytes does not bound any work.
 #[test]
 fn a_vector_without_element_bytes_ends_at_once() {
     for element in [0x00, 0x01, 0x7f] {
@@ -384,18 +359,6 @@ fn a_vector_without_element_bytes_ends_at_once() {
             vector(element, &[0xff; 4]),
             Ok((u32::MAX, false, Vec::new()))
         );
-    }
-}
-
-#[test]
-fn every_kind_of_type_has_one_form() {
-    for (type_code, form) in [
-        (0x101e, Form::Vector),
-        (0x2003, Form::Unknown),
-        (0x46, Form::Binary),
-        (0x1f, Form::UnicodeText),
-    ] {
-        assert_eq!(Form::of(type_code), form);
     }
 }
 

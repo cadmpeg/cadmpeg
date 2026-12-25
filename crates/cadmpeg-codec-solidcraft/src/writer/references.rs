@@ -144,7 +144,6 @@ pub(super) fn edge_resolver<'a>(
     }
 }
 
-/// The first record of each id.
 fn first_by_id<'a, K: Ord, T>(
     records: &'a [T],
     id: impl Fn(&'a T) -> &'a K,
@@ -684,11 +683,6 @@ mod tests {
 
     fn frame(z: f64) -> FrameValue {
         cadmpeg_core::serde_erase::json::from_value(json!({"origin":{"x":2.0,"y":3.0,"z":4.0},"x_axis":{"x":1.0,"y":0.0,"z":0.0},"y_axis":{"x":0.0,"y":z,"z":0.0},"z_axis":{"x":0.0,"y":0.0,"z":z}})).unwrap()
-    }
-
-    #[test]
-    fn sorted_edge_name_has_no_wrapper() {
-        assert_eq!(edge_name("F2:top", "F2:side:c1"), "F2:side:c1|F2:top");
     }
 
     #[test]

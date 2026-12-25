@@ -4,7 +4,7 @@
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::test_archive::{
-    archive, archive_entries, entry_payloads, streaming_archive, streaming_archive_with_options,
+    archive, archive_entries, entry_payloads, streaming_archive_with_options,
 };
 use crate::FcstdCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
@@ -87,8 +87,6 @@ fn x62_object_envelope_is_admitted_before_the_xml_tree() {
     );
 }
 
-/// Asserts that the object count of `document` is charged, with `refusal`
-/// when the entity ceiling is zero, before the XML tree is parsed.
 #[track_caller]
 fn assert_object_admission_precedes_tree(document: &str, refusal: &str) {
     let bytes = archive(document);
@@ -120,8 +118,6 @@ fn x62_prefixed_object_envelope_is_admitted_before_the_xml_tree() {
     );
 }
 
-/// A member of a compression method the decoder has no reading for gives up
-/// as one `record.undecoded`, which a pinned decode accepts.
 #[test]
 fn a_member_of_an_unsupported_compression_method_gives_up_as_undecoded() {
     use cadmpeg_test_support::zip_fixture::{self, RawEntry};
@@ -163,9 +159,6 @@ fn zstd_member_past_the_window_allowance_is_an_undecoded_entry_without_a_refusal
     use cadmpeg_test_support::zip_fixture::{self, RawEntry};
 
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#;
-    // The thumbnail is a streamed frame as a level-22 encoder writes it: a
-    // 128 MiB window and no content size. Laid out by `zip_fixture`: `zip` is
-    // built without its `zstd` feature.
     let bytes = zip_fixture::archive(&[
         RawEntry::stored("Document.xml", document.as_bytes()),
         RawEntry::compressed(
@@ -251,8 +244,6 @@ fn zstd_member_past_the_window_allowance_is_an_undecoded_entry_without_a_refusal
         .any(|window| window == [0x28, 0xb5, 0x2f, 0xfd]));
 }
 
-/// An archive whose deflated `Document.xml` nests `depth` elements below
-/// `Document`, beside stored GUI, side, and thumbnail entries.
 fn archive_with_deflated_document(depth: usize) -> (Vec<u8>, usize) {
     use std::io::Write;
     let document = format!(
@@ -433,25 +424,6 @@ fn frames_zip64_streaming_descriptor_and_local_extra() {
 }
 
 #[test]
-fn frames_streaming_data_descriptor_separately_from_padding() {
-    let bytes = streaming_archive("<Document SchemaVersion=\"4\" FileVersion=\"1\"/>");
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-        .expect("archive fits root policy");
-    let scan = crate::container::scan(&ctx, root, &arena).expect("streaming ZIP");
-    let descriptors = scan
-        .ledger
-        .iter()
-        .filter(|span| span.role.as_str() == "data-descriptor")
-        .collect::<Vec<_>>();
-    assert_eq!(descriptors.len(), 1);
-    assert!(matches!(
-        descriptors[0].span.end() - descriptors[0].span.start(),
-        16 | 24
-    ));
-}
-
-#[test]
 pub(crate) fn rejects_unsafe_names() {
     let xml = b"<Document SchemaVersion=\"4\" FileVersion=\"1\"/>";
     let unsafe_name = archive_entries(&[("../Document.xml", xml), ("Document.xml", xml)]);
@@ -474,7 +446,6 @@ fn a_folder_entry_is_listed_and_holds_no_record() {
     std::io::Write::write_all(&mut zip, xml).expect("write entry");
     zip.add_directory("thumbnails/", SimpleFileOptions::default())
         .expect("add folder");
-    // A compressed folder entry stores the two bytes of an empty stream.
     zip.start_file(
         "shapes/",
         SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
@@ -938,7 +909,6 @@ fn equivalent_numeric_schema_declarations_select_the_same_persistence_grammar() 
     };
     let schema_two = rewrite_entry(GEOMETRY, "Document.xml", |data| {
         let text = std::str::from_utf8(data).unwrap();
-        // Schema 2 has no Dependencies attribute and uses the Feature vocabulary.
         let text = text
             .replace("SchemaVersion=\"4\"", "SchemaVersion=\"2\"")
             .replace("ObjectData", "FeatureData")

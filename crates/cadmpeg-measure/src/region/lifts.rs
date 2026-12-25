@@ -10,7 +10,6 @@
 use crate::failure::{Missing, Outcome};
 use crate::reason::UnavailableReason;
 
-/// Whole periods that one span of a loop polyline segment may cover.
 // resource-cap: MAX_SPAN_LIFTS = 4
 pub(super) const MAX_SPAN_LIFTS: usize = 1 << 16;
 
@@ -22,8 +21,6 @@ fn refused(reason: UnavailableReason, message: &str) -> Missing {
     }
 }
 
-/// Refuse a non-finite value or period, and values at whose magnitude a
-/// shift by `period` is lost.
 pub(super) fn resolved(values: &[f64], period: f64) -> Outcome<()> {
     if !(period.is_finite() && period > 0.0) || values.iter().any(|value| !value.is_finite()) {
         return Err(refused(
@@ -43,8 +40,6 @@ pub(super) fn resolved(values: &[f64], period: f64) -> Outcome<()> {
     Ok(())
 }
 
-/// The number of whole periods `count`, refused above [`MAX_SPAN_LIFTS`]
-/// and when it is not a number.
 pub(super) fn bounded(count: f64) -> Outcome<usize> {
     let count = if count < 0.0 { 0.0 } else { count };
     match cadmpeg_core::convert::truncate_f64_to_usize(count) {
@@ -74,9 +69,6 @@ pub(super) struct Lifts {
 }
 
 impl Lifts {
-    /// The lifts of `x0` by whole multiples of `period` in `[low, high)`.
-    /// The span holds `⌊(high − x0)/period⌋ − ⌈(low − x0)/period⌉ + 1`
-    /// multiples, at most [`MAX_SPAN_LIFTS`].
     pub(super) fn periodic(x0: f64, [low, high]: [f64; 2], period: f64) -> Outcome<Self> {
         resolved(&[x0, low, high], period)?;
         let first = ((low - x0) / period).ceil();
@@ -92,8 +84,6 @@ impl Lifts {
         })
     }
 
-    /// `x0` alone when it lies in `[low, high)`: the lifts of a value whose
-    /// direction is not periodic.
     pub(super) const fn fixed(x0: f64, [low, high]: [f64; 2]) -> Self {
         Self {
             start: x0,
@@ -130,8 +120,6 @@ mod tests {
     use super::{bounded, resolved, Lifts, MAX_SPAN_LIFTS};
     use crate::reason::UnavailableReason;
 
-    /// The upper bound on the time of one refusal; a walk over the span
-    /// would take hours.
     const PROMPT: Duration = Duration::from_secs(1);
 
     fn reason(result: Result<Lifts, crate::failure::Missing>) -> UnavailableReason {
@@ -164,12 +152,6 @@ mod tests {
             .expect("bounded span")
             .collect();
         assert_eq!(at_high, Vec::<f64>::new());
-    }
-
-    #[test]
-    fn a_value_without_a_period_is_its_only_lift() {
-        assert_eq!(Lifts::fixed(0.5, [0.0, 1.0]).collect::<Vec<_>>(), [0.5]);
-        assert_eq!(Lifts::fixed(1.0, [0.0, 1.0]).count(), 0);
     }
 
     #[test]

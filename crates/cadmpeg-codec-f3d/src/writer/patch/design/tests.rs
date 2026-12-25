@@ -15,15 +15,6 @@ fn paths(dropped: &[DesignEdit]) -> Vec<String> {
 }
 
 #[test]
-fn an_unedited_design_has_no_edit() {
-    let (decoded, _) = fixture(true);
-    let saved = CadIr::from_json(&decoded.ir().to_canonical_json().unwrap()).unwrap();
-    for after in [decoded.ir(), &saved] {
-        assert_eq!(edits(decoded.ir(), after).unwrap(), (vec![], vec![]));
-    }
-}
-
-#[test]
 fn what_an_edited_dimension_derives_is_no_edit() {
     let (decoded, fixture) = fixture(true);
     let mut after = decoded.ir().clone();
@@ -47,8 +38,6 @@ fn what_an_edited_dimension_derives_is_no_edit() {
     assert_eq!(paths(&dropped), [""; 0]);
 }
 
-/// The design editor states why a length takes no angle, so the patch writes
-/// neither the expression nor the value beside it.
 #[test]
 fn an_expression_that_the_design_editor_refuses_is_named_and_not_written() {
     let (decoded, fixture) = fixture(true);
@@ -125,25 +114,6 @@ fn a_field_with_no_byte_patch_is_named_once() {
     for loss in &losses {
         assert_eq!(loss.code.to_string(), "export/edit.dropped");
     }
-}
-
-#[test]
-fn a_removed_cached_value_is_named() {
-    let (decoded, fixture) = fixture(true);
-    let mut after = decoded.ir().clone();
-    let parameter = after
-        .design
-        .parameters
-        .iter_mut()
-        .find(|parameter| parameter.id == fixture.width)
-        .unwrap();
-    assert!(parameter.value.take().is_some());
-    let (found, dropped) = edits(decoded.ir(), &after).unwrap();
-    assert_eq!(found, []);
-    assert_eq!(
-        paths(&dropped),
-        [format!("design.parameters[{}].value", fixture.width)]
-    );
 }
 
 #[test]

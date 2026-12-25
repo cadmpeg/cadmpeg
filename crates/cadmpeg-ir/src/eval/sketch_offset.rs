@@ -115,10 +115,6 @@ pub(super) fn fitted_nurbs_offset_candidate(
         distances[ordinal] = offset_projection(-source_unit.y, source_unit.x)?.get();
     }
     let scale = 1.0 + distances[0].abs().max(distances[1].abs());
-    // Both thresholds are comparison thresholds of this predicate, not the
-    // document tolerance: the constant is the double-precision noise floor of
-    // the distance arithmetic above, it is never read from the source, and no
-    // stated tolerance is stored or reported at the floored magnitude.
     ((distances[0] - distances[1]).abs()
         <= linear_tolerance.max(EPS_EVAL_FITTED_NURBS_OFFSET_CANDIDATE_E9 * scale)
         && distances[0].abs() > linear_tolerance.max(EPS_EVAL_FITTED_NURBS_OFFSET_CANDIDATE_E9))

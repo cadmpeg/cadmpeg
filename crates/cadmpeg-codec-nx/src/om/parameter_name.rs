@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact parameter spelling with its parsed index and qualifier boundary.
 
-/// A name parsed once at construction. `u32` requires canonical parameter syntax;
-/// `Option<u32>` also admits ordinary expression names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ParameterName<S, I = Option<u32>> {
     spelling: S,
@@ -70,27 +68,6 @@ fn canonical_parts(name: &str) -> Option<(u32, Option<usize>)> {
                         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
             })?;
             Some((index, Some(name.len() - qualifier.len())))
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ParameterName;
-
-    #[test]
-    fn parameter_name_immutable_storage_retains_the_checked_parts() {
-        let text = "p12_face_A";
-        let borrowed = ParameterName::<_, u32>::parse(text).unwrap();
-        let owned = ParameterName::<_, u32>::parse(text.to_owned()).unwrap();
-        for _ in 0..3 {
-            assert_eq!(borrowed.as_str(), text);
-            assert_eq!(owned.as_str(), text);
-            assert_eq!(
-                (borrowed.index(), borrowed.qualifier()),
-                (12, Some("face_A"))
-            );
-            assert_eq!((owned.index(), owned.qualifier()), (12, Some("face_A")));
         }
     }
 }

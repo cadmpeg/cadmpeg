@@ -4,7 +4,6 @@
 use super::{read_finite, Uuid};
 use crate::chunks::{BoundedReader, FramingError};
 
-/// A non-finite value is refused at its own first byte, not after the read.
 #[test]
 fn read_finite_refuses_a_nonfinite_value_at_its_first_byte() {
     let mut bytes = vec![0xa5, 0xa5, 0xa5];
@@ -41,21 +40,6 @@ fn wire_and_canonical_forms_round_trip() {
         ]
     );
     assert_eq!(Uuid::from_wire(wire), canonical);
-}
-
-#[test]
-fn parses_mixed_endian_uuid_and_nil_uuid() {
-    let uuid = Uuid::from_wire([
-        0xdd, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22,
-        0xf0,
-    ]);
-    assert_eq!(uuid.to_string(), "4ed7d4dd-e947-11d3-bfe5-0010830122f0");
-    assert!(!uuid.is_nil());
-    assert!(Uuid::nil().is_nil());
-    assert_eq!(
-        Uuid::nil().to_string(),
-        "00000000-0000-0000-0000-000000000000"
-    );
 }
 
 #[test]

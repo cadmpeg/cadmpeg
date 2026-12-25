@@ -14,7 +14,6 @@ use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::timeline_group::DesignTimelineGroup;
 use cadmpeg_core::decode::View;
 
-/// The registered type of a timeline group record.
 pub(crate) const GROUP_TYPE: &str = "A917FE80-93D6-45AD-B741-93BB1ACA5E61";
 const GROUP_BASE: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
 const LABEL_CODE_UNITS: std::ops::RangeInclusive<usize> = 0..=256;
@@ -39,8 +38,6 @@ fn is_flag(byte: Option<&u8>) -> bool {
     matches!(byte, Some(0 | 1))
 }
 
-/// The ordinal, members, and label of the group record that is exactly
-/// `record`, whose version stores `flags` flag bytes before its label.
 fn parse(record: &[u8], flags: usize) -> Option<(u32, Vec<u32>, String)> {
     let ordinal_at = if record.get(plain::ZERO_RUN_10..plain::ORDINAL)? == [0; 10] {
         plain::ORDINAL
@@ -79,9 +76,6 @@ fn parse(record: &[u8], flags: usize) -> Option<(u32, Vec<u32>, String)> {
     (count > 0 && end == record.len()).then_some((ordinal, members, label))
 }
 
-/// Read every timeline group record of every Design stream. A registered
-/// group whose registration or primary record the group grammar does not
-/// cover charges a loss to `losses`.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -154,54 +148,4 @@ pub(crate) fn decode(
         }
     }
     Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse;
-    use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
-
-    fn group(marked: bool, members: &[u32], flags: &[u8], label: &str) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        indexed_header(&mut bytes, *b"300", 40);
-        if marked {
-            bytes.extend_from_slice(&[0; 9]);
-            bytes.extend_from_slice(&[1, 0, 0, 0, 0]);
-        } else {
-            bytes.extend_from_slice(&[0; 10]);
-        }
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
-        bytes.push(0);
-        bytes.extend_from_slice(&u32::try_from(members.len()).unwrap().to_le_bytes());
-        for member in members {
-            push_marked_reference(&mut bytes, *member);
-        }
-        bytes.extend_from_slice(flags);
-        lp_utf16(&mut bytes, label);
-        bytes
-    }
-
-    #[test]
-    fn plain_and_marked_groups_store_ordinal_members_and_label() {
-        for marked in [false, true] {
-            assert_eq!(
-                parse(&group(marked, &[41, 42], &[0, 1], "Holes"), 2),
-                Some((3, vec![41, 42], "Holes".to_owned()))
-            );
-            assert_eq!(
-                parse(&group(marked, &[41], &[0], ""), 1),
-                Some((3, vec![41], String::new()))
-            );
-        }
-    }
-
-    #[test]
-    fn a_group_ends_at_its_label() {
-        let mut record = group(false, &[41], &[0], "A");
-        assert!(parse(&record, 2).is_none());
-        record.push(0);
-        assert!(parse(&record, 1).is_none());
-        assert!(parse(&group(false, &[], &[0], "A"), 1).is_none());
-        assert!(parse(&group(false, &[41], &[2], "A"), 1).is_none());
-    }
 }

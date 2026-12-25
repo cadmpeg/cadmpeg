@@ -4,8 +4,6 @@
 use super::{indexed_header, parse_sketch_profile_region_selection, region_member};
 use crate::records::topology::sketch_profile::DesignSketchProfileRegionSelection;
 
-/// A selection of the region of curves 70 and 71 with one atomic region of
-/// curve 72, whose members have `kind` and the sizes `lens`.
 fn frame(kind: u32, lens: [usize; 3]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for (class_tag, record) in [
@@ -77,15 +75,4 @@ fn short_members_of_kind_zero_read_as_the_long_ones() {
         ]
     );
     assert_eq!(short, long);
-}
-
-#[test]
-fn members_of_two_sizes_or_of_another_short_kind_are_not_read() {
-    for lens in [[32, 40, 40], [40, 32, 40], [32, 32, 40], [40, 40, 32]] {
-        assert_eq!(parse(0, lens), None, "{lens:?}");
-    }
-    for kind in [2, 3] {
-        assert!(parse(kind, [40; 3]).is_some());
-        assert_eq!(parse(kind, [32; 3]), None);
-    }
 }

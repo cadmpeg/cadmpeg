@@ -53,7 +53,6 @@ pub(crate) struct TimelineRun {
     pub(crate) leaders: HashMap<u32, u32>,
 }
 
-/// Authored scope ordinals evaluated independently for every Design stream.
 pub(crate) fn authored_scope_ordinals_per_stream<'a>(
     scopes: &'a [DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
@@ -107,8 +106,6 @@ pub(crate) fn unplaced_positions(
     counts
 }
 
-/// The scopes that state an order in a stream without a timeline. A Position
-/// without ordered references does not disturb the order of the other scopes.
 fn without_unlisted_positions<'a>(
     scopes: &[&'a DesignParameterScope],
 ) -> Vec<&'a DesignParameterScope> {

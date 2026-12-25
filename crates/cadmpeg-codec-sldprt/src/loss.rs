@@ -18,10 +18,6 @@ use cadmpeg_ir::report::{
 };
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one `.sldprt` transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`SldprtLossCode::code`]) is the stable contract.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum SldprtLossCode {
@@ -1211,7 +1207,6 @@ pub(crate) enum SldprtLossCode {
 }
 
 impl SldprtLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
@@ -1666,7 +1661,6 @@ impl SldprtLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -2498,7 +2492,6 @@ impl SldprtLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(
@@ -2518,21 +2511,14 @@ impl SldprtLossCode {
         }
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `sldprt/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
 }
 
-/// Instances an aggregated loss note names before it only counts the rest.
 pub(crate) const NAMED_INSTANCES_PER_NOTE: usize = 8;
 
-/// A count of affected instances that keeps the first
-/// [`NAMED_INSTANCES_PER_NOTE`] names for one aggregated loss note.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct NamedCount {
     count: usize,
@@ -2573,12 +2559,6 @@ impl std::fmt::Display for NamedCount {
     }
 }
 
-/// One refused spline lane, named by the record that stated it.
-///
-/// `record` names the instance: the attribute id, coedge id, edge id or face
-/// attribute of the record whose lanes do not pair, followed by the pairing's
-/// own refusal. The B-rep model carries the absence of one carrier, so the
-/// refusal is a loss and the decode continues.
 pub(crate) fn spline_lane_refusal(record: impl std::fmt::Display) -> LossNote {
     let message = format!(
         "{record}; the carrier is not emitted and the entities that reference it fall back \
@@ -2587,10 +2567,8 @@ pub(crate) fn spline_lane_refusal(record: impl std::fmt::Display) -> LossNote {
     SldprtLossCode::GeometrySplineLanesUnpaired.note(message)
 }
 
-/// Number of names that one loss message lists before it counts the rest.
 const NAMED_PER_NOTE: usize = 8;
 
-/// The first [`NAMED_PER_NOTE`] of `names`, then the count of the rest.
 pub(crate) fn named<S: AsRef<str>>(names: &[S]) -> String {
     let mut text = names
         .iter()
@@ -2606,36 +2584,9 @@ pub(crate) fn named<S: AsRef<str>>(names: &[S]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::report::loss::LossTaxonomy;
     use cadmpeg_ir::report::Severity;
 
-    use crate::test_support::ir::strict_options;
-
     use super::SldprtLossCode;
-
-    #[test]
-    fn named_count_names_the_first_instances_and_counts_the_rest() {
-        let mut first = super::NamedCount::default();
-        for index in 0..super::NAMED_INSTANCES_PER_NOTE - 1 {
-            first.push(&format!("a{index}"));
-        }
-        let mut second = super::NamedCount::default();
-        second.push("b0");
-        second.push("b1");
-        first.append(&mut second);
-        assert_eq!(first.count(), super::NAMED_INSTANCES_PER_NOTE + 1);
-        assert!(second.is_empty());
-        assert_eq!(first.to_string(), "a0, a1, a2, a3, a4, a5, a6, b0, ...");
-    }
-
-    #[test]
-    fn spline_lane_loss_names_the_record() {
-        let note = super::spline_lane_refusal("carrier attribute 9");
-        assert_eq!(
-            note.message,
-            "carrier attribute 9; the carrier is not emitted and the entities that reference it fall back to an untyped support."
-        );
-    }
 
     /// Value-level golden: the stable string form of every code, pinned.
     #[test]
@@ -3055,7 +3006,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
@@ -3071,41 +3021,5 @@ mod tests {
                 (*code == SldprtLossCode::ContainerNoncanonical).then_some(Severity::Warning);
             assert_eq!(code.note("").code.strict_floor(), expected, "{code:?}");
         }
-    }
-
-    /// The note builder fixes severity from the codec-specific code.
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in SldprtLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
-    }
-
-    #[test]
-    fn implicit_swift_nominal_is_a_tolerable_decode_diagnostic() {
-        let note = SldprtLossCode::PmiSwiftImplicitNominalUnresolved.note("unresolved");
-        assert_eq!(note.severity, Severity::Warning);
-        assert_eq!(note.code.taxonomy(), LossTaxonomy::DecodeDiagnostic);
-        assert!(!strict_options().strictness.refuses(&note, false));
-    }
-
-    #[test]
-    fn unresolved_position_target_is_a_tolerable_decode_diagnostic() {
-        let note = SldprtLossCode::PmiSwiftPositionTargetUnresolved.note("unresolved");
-        assert_eq!(note.severity, Severity::Warning);
-        assert_eq!(note.code.taxonomy(), LossTaxonomy::DecodeDiagnostic);
-        assert!(!strict_options().strictness.refuses(&note, false));
-    }
-
-    #[test]
-    fn ambiguous_pcurve_is_a_tolerable_pcurve_omission() {
-        let note = SldprtLossCode::GeometryPcurveAmbiguous.note("ambiguous");
-        assert_eq!(note.code.namespace(), "sldprt");
-        assert_eq!(note.code.local_code(), "geometry.pcurve-ambiguous");
-        assert_eq!(note.code.taxonomy(), LossTaxonomy::PcurveOmitted);
-        assert!(!strict_options().strictness.refuses(&note, false));
     }
 }

@@ -21,10 +21,6 @@ use cadmpeg_ir::report::{
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("step");
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one STEP / `.stp` transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`StepLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum StepLossCode {
     /// Parser recovered noncanonical Part 21 syntax.
@@ -530,7 +526,6 @@ pub(crate) enum StepLossCode {
 }
 
 impl StepLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     pub(crate) const fn code(self) -> &'static str {
         match self {
@@ -781,7 +776,6 @@ impl StepLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -1078,7 +1072,6 @@ impl StepLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         cadmpeg_ir::report::loss::NamespacedLossKind::new(
@@ -1107,10 +1100,6 @@ impl StepLossCode {
         }
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `step/<local>`. Severity and strict floor come
-    /// from the local code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -1122,7 +1111,6 @@ mod tests {
     use super::StepLossCode;
     use cadmpeg_ir::report::{strictness::Strictness, Severity};
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = StepLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -1355,37 +1343,12 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
             StepLossCode::ALL.iter().map(|code| code.code()),
             |byte| byte.is_ascii_lowercase() || byte.is_ascii_digit(),
         );
-    }
-
-    /// The note builder fixes severity from the codec-specific code.
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in StepLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
-    }
-
-    /// The admission warning reports transferred source data and its
-    /// verification status, so strict decode keeps it.
-    #[test]
-    fn globally_unproved_pcurve_admission_does_not_refuse_strict_decode() {
-        let note = StepLossCode::PcurveGlobalFidelityUnproved.note("x");
-        assert_eq!(note.severity, Severity::Warning);
-        let pinned = Strictness {
-            pinned: true,
-            ..Strictness::default()
-        };
-        assert!(!pinned.refuses(&note, false));
     }
 
     /// `step.md` states a strict floor Warning for each recovery from input

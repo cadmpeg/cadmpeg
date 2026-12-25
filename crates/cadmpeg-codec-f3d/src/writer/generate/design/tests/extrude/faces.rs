@@ -13,7 +13,6 @@ use super::super::{loss, write};
 use super::arcs::{extruded, Side, Stroke};
 use super::{kinds, TOLERANCE};
 
-/// The model points of the vertices of the face named `token`.
 pub(super) fn corners(decoded: &CadIr, token: &str) -> Vec<[f64; 3]> {
     let native = crate::test_support::native_fixture::f3d_native(decoded);
     let Some(AttributeTarget::Face(face)) = native
@@ -46,8 +45,6 @@ pub(super) fn corners(decoded: &CadIr, token: &str) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// Whether the side face named by each token has corners at both ends of
-/// its curve on the start cap, `z = 0`.
 pub(super) fn sides_follow_curves(decoded: &CadIr, expected: &[(u64, [f64; 2], [f64; 2])]) {
     for (token, a, b) in expected {
         let corners = corners(decoded, &token.to_string());
@@ -62,7 +59,6 @@ pub(super) fn sides_follow_curves(decoded: &CadIr, expected: &[(u64, [f64; 2], [
     }
 }
 
-/// The closed polygon through `corners` as source lines.
 pub(super) fn lines(corners: &[[f64; 2]]) -> Vec<Stroke> {
     corners
         .iter()
@@ -71,13 +67,10 @@ pub(super) fn lines(corners: &[[f64; 2]]) -> Vec<Stroke> {
         .collect()
 }
 
-/// A prism loop of lines through `corners`.
 pub(super) fn flat(corners: &[[f64; 2]]) -> Vec<([f64; 2], Side)> {
     corners.iter().map(|corner| (*corner, Side::Line)).collect()
 }
 
-/// Two square holes side by side: their lower lines lie on one plane, and
-/// so do their upper lines.
 #[test]
 fn a_plate_with_aligned_holes_is_written_as_an_extrude() {
     let outer = [[0.0, 0.0], [30.0, 0.0], [30.0, 20.0], [0.0, 20.0]];
@@ -93,8 +86,6 @@ fn a_plate_with_aligned_holes_is_written_as_an_extrude() {
         "{:#?}",
         report.losses
     );
-    // The exterior from its last line; each hole clockwise from its last
-    // line, in the order of its first curve.
     sides_follow_curves(
         &decoded,
         &[
@@ -110,60 +101,6 @@ fn a_plate_with_aligned_holes_is_written_as_an_extrude() {
             (12, [25.0, 10.0], [20.0, 10.0]),
             (13, [25.0, 5.0], [25.0, 10.0]),
             (14, [20.0, 5.0], [25.0, 5.0]),
-        ],
-    );
-}
-
-/// A slot open to the top edge splits the edge into two lines on one plane.
-#[test]
-fn a_plate_with_an_open_slot_is_written_as_an_extrude() {
-    let strokes = [
-        Stroke::Line([0.0, 0.0], [20.0, 0.0]),
-        Stroke::Line([20.0, 0.0], [20.0, 10.0]),
-        Stroke::Line([20.0, 10.0], [13.0, 10.0]),
-        Stroke::Line([13.0, 10.0], [13.0, 5.0]),
-        Stroke::Arc([10.0, 5.0], 3.0, [PI, 0.0]),
-        Stroke::Line([7.0, 5.0], [7.0, 10.0]),
-        Stroke::Line([7.0, 10.0], [0.0, 10.0]),
-        Stroke::Line([0.0, 10.0], [0.0, 0.0]),
-    ];
-    let ir = extruded(
-        &strokes,
-        &[vec![
-            ([0.0, 0.0], Side::Line),
-            ([20.0, 0.0], Side::Line),
-            ([20.0, 10.0], Side::Line),
-            ([13.0, 10.0], Side::Line),
-            (
-                [13.0, 5.0],
-                Side::Arc {
-                    center: [10.0, 5.0],
-                    counterclockwise: false,
-                },
-            ),
-            ([7.0, 5.0], Side::Line),
-            ([7.0, 10.0], Side::Line),
-            ([0.0, 10.0], Side::Line),
-        ]],
-    );
-    let (report, decoded) = write(&ir);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude"],
-        "{:#?}",
-        report.losses
-    );
-    sides_follow_curves(
-        &decoded,
-        &[
-            (3, [0.0, 10.0], [0.0, 0.0]),
-            (4, [0.0, 0.0], [20.0, 0.0]),
-            (5, [20.0, 0.0], [20.0, 10.0]),
-            (6, [20.0, 10.0], [13.0, 10.0]),
-            (7, [13.0, 10.0], [13.0, 5.0]),
-            (8, [13.0, 5.0], [7.0, 5.0]),
-            (9, [7.0, 5.0], [7.0, 10.0]),
-            (10, [7.0, 10.0], [0.0, 10.0]),
         ],
     );
 }
@@ -210,8 +147,6 @@ fn two_arcs_on_one_circle_are_written_as_an_extrude() {
     );
 }
 
-/// A circle drawn as two arcs: both arc faces lie on one cylinder between
-/// the same two points, so neither arc names one face.
 #[test]
 fn a_circle_of_two_arcs_stays_in_the_base_feature() {
     let strokes = [

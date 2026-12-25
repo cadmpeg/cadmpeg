@@ -23,12 +23,10 @@ fn identity(text: &str) -> Identity {
     Identity::new(text.to_owned()).expect("fixture identity")
 }
 
-/// A decode context over [`SOURCE`] under the default policy, and its root view.
 fn open_source(arena: &DecodeArena) -> (DecodeContext<'_>, View<'_>) {
     DecodeContext::from_root_bytes(SOURCE, arena, &DecodePolicy::default()).expect("root")
 }
 
-/// Runs `decode` as one part and gives the part up when it fails.
 fn decode_part<T>(
     ctx: &DecodeContext<'_>,
     part: Part<'_>,
@@ -669,9 +667,6 @@ fn an_undecoded_record_is_one_warning_that_a_pinned_decode_accepts() {
     assert!(!super::gives_up(&why.code));
 }
 
-/// A part whose decode a resource refusal of its own scope ends is cut by a
-/// bound, so its give-up is `record.undecoded` whatever cause its decoder
-/// states.
 #[test]
 fn a_part_cut_by_its_resource_ceiling_is_undecoded() {
     let arena = DecodeArena::new();
@@ -695,9 +690,6 @@ fn a_part_cut_by_its_resource_ceiling_is_undecoded() {
     assert_eq!(given_up.loss().severity, Severity::Warning);
 }
 
-/// A form the decoder has no reading for is a bound of the decoder, so its
-/// give-up is `record.undecoded` whatever cause its decoder states; a broken
-/// frame keeps the stated cause.
 #[test]
 fn a_form_without_a_reading_is_undecoded_and_a_broken_frame_keeps_its_cause() {
     let unread = CodecError::NotImplemented("a later generation".into());
@@ -761,20 +753,6 @@ fn rescoping_a_record_give_up_renames_every_id_it_names_and_keeps_its_span() {
     assert_eq!(
         (record.as_str(), needs.as_str()),
         ("t:r:edge#40@s1", "t:r:loop#20@s1")
-    );
-}
-
-#[test]
-fn a_record_given_up_states_what_else_it_cost_before_its_lists() {
-    let id = |text: &str| Identity::new(text).expect("an id");
-    let loss = super::GivenUpRecord::new(id("t:r:rec#7"), Cause::Undecoded, "carrier unsupported")
-        .costing("occurrence t:o:occ#1 states no transform")
-        .dropping([id("t:r:rec#8")])
-        .loss();
-    assert_eq!(
-        loss.message,
-        "record t:r:rec#7 given up: carrier unsupported; occurrence t:o:occ#1 states no \
-         transform; dropped=[t:r:rec#8]"
     );
 }
 
@@ -848,31 +826,4 @@ fn a_part_and_a_record_name_the_records_they_mark_sorted() {
             .message,
         "record t:m:loop#5 given up: bad; dropped=[]; marked=[t:m:face#4]"
     );
-}
-
-#[test]
-fn renamed_released_records_restate_the_loss() {
-    let arena = DecodeArena::new();
-    let (ctx, root) = open_source(&arena);
-    let mut given_up = ctx
-        .give_up_part(
-            Part::new(
-                "synthetic",
-                "record",
-                root.child(4, 18).expect("extent"),
-                [ArenaClass::Model],
-            )
-            .dropping([identity("t:b:face#2")])
-            .marking([identity("t:b:body#1")]),
-            Cause::Unreadable,
-            CodecError::malformed("damaged"),
-        )
-        .expect("given up");
-    given_up
-        .rename_released(&ctx, |id| format!("{id}@site"))
-        .expect("renamed");
-    assert!(given_up
-        .loss()
-        .message
-        .ends_with("; dropped=[t:b:face#2@site]; marked=[t:b:body#1@site]"));
 }

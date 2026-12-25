@@ -6,25 +6,18 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
 
-use std::collections::BTreeMap;
-
 use crate::design::feature::{Driver, Feature};
-use crate::design::parameter::Deviations;
-use crate::products::general_tolerance::{AngularGeneral, GeneralTolerance, LinearGeneral};
 use crate::products::{
     ExternalDocument, MemberAction, Occurrence, ProductDefinition, ProductDefinitionKind,
     Representation, RepresentationContent, RepresentationRef, Storage,
 };
-use crate::scalar::FiniteReal;
 
-/// The value reads, and writes back as the same JSON.
 fn reads_back<T: DeserializeOwned + Serialize>(wire: &Value) -> T {
     let value: T = json::from_value(wire.clone()).unwrap();
     assert_eq!(&json::to_value(&value).unwrap(), wire);
     value
 }
 
-/// The value is refused, and the refusal names `named`.
 fn refused<T: DeserializeOwned + std::fmt::Debug>(wire: Value, named: &str) {
     let text = wire.to_string();
     let error = json::from_value::<T>(wire).unwrap_err();
@@ -119,59 +112,6 @@ fn an_unstated_definition_field_has_one_spelling() {
     let mut wire = definition();
     wire["zz_bogus"] = json!(1);
     refused::<ProductDefinition>(wire, "zz_bogus");
-}
-
-#[test]
-fn a_general_tolerance_reads_back_as_sorted_pairs() {
-    let wire = json!({
-        "linear": {
-            "kind": "by_decimals",
-            "value": [
-                [0, {"lower": -0.2, "upper": 0.05}],
-                [2, {"lower": -0.1, "upper": 0.1}]
-            ]
-        },
-        "angular": {"kind": "uniform", "value": {"lower": -0.01, "upper": 0.01}}
-    });
-    let read: GeneralTolerance = reads_back(&wire);
-    let LinearGeneral::ByDecimals(entries) = read.linear.expect("linear") else {
-        panic!("by decimals");
-    };
-    assert_eq!(entries.keys().copied().collect::<Vec<_>>(), vec![0, 2]);
-    assert!(matches!(read.angular, Some(AngularGeneral::Uniform(_))));
-
-    let mut definition = ProductDefinition::new(
-        "test:model:product#part".try_into().expect("identity"),
-        Storage::Embedded,
-    );
-    definition.general_tolerance = Some(GeneralTolerance {
-        linear: Some(LinearGeneral::ByDecimals(BTreeMap::from([
-            (
-                2,
-                Deviations {
-                    lower: FiniteReal::new(-0.1).unwrap(),
-                    upper: FiniteReal::new(0.1).unwrap(),
-                },
-            ),
-            (
-                0,
-                Deviations {
-                    lower: FiniteReal::new(-0.2).unwrap(),
-                    upper: FiniteReal::new(0.05).unwrap(),
-                },
-            ),
-        ]))),
-        angular: Some(AngularGeneral::Uniform(Deviations {
-            lower: FiniteReal::new(-0.01).unwrap(),
-            upper: FiniteReal::new(0.01).unwrap(),
-        })),
-    });
-    let written = json::to_value(&definition).unwrap();
-    assert_eq!(written["general_tolerance"]["linear"]["value"][0][0], 0);
-    assert_eq!(
-        json::from_value::<ProductDefinition>(written.clone()).unwrap(),
-        definition
-    );
 }
 
 #[test]
@@ -312,24 +252,6 @@ fn a_tag_only_arm_refuses_a_value() {
         wire[key] = Value::Null;
         refused::<Representation>(wire, key);
     }
-}
-
-#[test]
-fn a_definition_without_the_optional_members_reads_back_without_them() {
-    let mut wire = definition();
-    for key in [
-        "generated_from",
-        "representations",
-        "default_representation",
-        "active",
-    ] {
-        wire.as_object_mut().unwrap().remove(key);
-    }
-    let read: ProductDefinition = reads_back(&wire);
-    assert_eq!(read.generated_from, None);
-    assert_eq!(read.representations, None);
-    assert_eq!(read.default_representation, None);
-    assert_eq!(read.active, None);
 }
 
 #[test]

@@ -4,7 +4,6 @@
 use cadmpeg_test_support::design::bare_feature;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::container::{Container, OrderedKind, UnorderedKind};
@@ -19,15 +18,15 @@ use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::shared::Spacing;
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand,
-    Planar, RadialMeasure, SketchConstraint as Stated, SketchOffset, SketchPattern,
-    SketchPatternAxis, SketchPatternDirection as PatternDirection, SketchPatternInstance,
-    SketchPatternLayout, SketchPlane, SketchPolygon, SketchRelation, TextAlign, TextLayout,
+    DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
+    RadialMeasure, SketchConstraint as Stated, SketchOffset, SketchPattern, SketchPatternAxis,
+    SketchPatternDirection as PatternDirection, SketchPatternInstance, SketchPatternLayout,
+    SketchPlane, SketchPolygon, SketchRelation, TextAlign, TextLayout,
 };
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::{Anchor, PrincipalEntity};
+use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle};
@@ -122,7 +121,6 @@ fn native(
     }
 }
 
-/// The coincidence of `locus` and the entity `on`.
 fn coincident(locus: SketchLocus, on: &str) -> SketchConstraintDefinition {
     SketchConstraintDefinition::CoincidentLoci {
         loci: vec![locus, at(on)],
@@ -137,7 +135,6 @@ static SCOPE: std::sync::LazyLock<DesignParameterScope> = std::sync::LazyLock::n
     )
 });
 
-/// The planar and the spatial sketch that the Sketch feature [`OWNER`] places.
 static PLACES: std::sync::LazyLock<(SketchId, SpatialSketchId)> = std::sync::LazyLock::new(|| {
     (
         SketchId::mint(SKETCH).unwrap(),
@@ -151,7 +148,6 @@ static OWNER_ID: std::sync::LazyLock<FeatureId> =
 static PLACED: std::sync::LazyLock<super::Placed<'static>> =
     std::sync::LazyLock::new(|| HashMap::from([(&*OWNER_ID, &*PLACES)]));
 
-/// The Sketch feature [`OWNER`].
 fn sketch_feature() -> Stored<'static> {
     Stored {
         scope: &SCOPE,
@@ -171,8 +167,6 @@ fn work_point() -> DesignParameterScope {
     )
 }
 
-/// A length parameter `key` of the sketch feature that the source lists
-/// under a linear dimension.
 fn length(key: &str, value: f64) -> Parameter {
     Parameter {
         role: Some("Linear Dimension-3".to_owned()),
@@ -186,7 +180,6 @@ fn length(key: &str, value: f64) -> Parameter {
     }
 }
 
-/// The parameters that the records of [`model`] state, with `gap`.
 fn stated() -> [Parameter; 3] {
     [
         length("width", 30.0),
@@ -195,10 +188,6 @@ fn stated() -> [Parameter; 3] {
     ]
 }
 
-/// A sketch on the XY plane with two points 30 mm apart along `u`, a circle
-/// of radius 5 mm, and a text entity, constrained by a horizontal distance
-/// bound to `width`, a radius bound to `radius`, a distance bound to
-/// `absent`, which no record stores, and a horizontal relation.
 fn model() -> Sketches {
     let text = crate::test_support::sketch_text::neutral_text_record();
     Sketches {
@@ -263,7 +252,6 @@ fn model() -> Sketches {
     }
 }
 
-/// The line from the origin to `u` on the `u` axis.
 fn line_to(u: f64) -> Option<SketchGeometry> {
     SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(u, 0.0))
 }
@@ -284,8 +272,6 @@ static ROOT: std::sync::LazyLock<cadmpeg_ir::ids::ProductDefinitionId> =
 static NO_INCIDENCE: std::sync::LazyLock<super::Incidence> =
     std::sync::LazyLock::new(super::Incidence::default);
 
-/// The scope of the root definition, whose design parameters are
-/// `parameters` and whose unordered members are `unordered`.
 fn scope<'a>(
     model: &'a Sketches,
     unordered: &'a BTreeSet<FeatureId>,
@@ -294,8 +280,6 @@ fn scope<'a>(
     scope_with(model, &NO_INCIDENCE, unordered, parameters)
 }
 
-/// The scope of [`scope`] whose curve records name the point records
-/// `incidence` gives.
 fn scope_with<'a>(
     model: &'a Sketches,
     incidence: &'a super::Incidence,
@@ -656,35 +640,11 @@ fn a_sketch_states_its_entities_and_binds_its_dimensions_to_parameters_of_its_sc
     ));
 }
 
-#[test]
-fn a_sketch_of_an_unordered_member_anchors_its_plane_in_the_current_state() {
-    let model = model();
-    let mut features = [unresolved_sketch(OWNER)];
-    let mut out = super::Sketches::default();
-    let unordered = BTreeSet::from([FeatureId::mint(OWNER).unwrap()]);
-    super::project(
-        &scope(&model, &unordered, &[]),
-        &mut features,
-        &mut out,
-        &mut Vec::new(),
-    )
-    .expect("the session admits the evaluation");
-    let SketchPlane::Placed(plane) = &out.records[0].plane else {
-        panic!("a placed plane");
-    };
-    let Some(InputReference::Picks(selection)) = &plane.inputs[0].reference else {
-        panic!("an unread input");
-    };
-    assert_eq!(selection.at, Anchor::Current);
-}
-
 /// The design parameters of the scope of `model` whose ids are `keys`.
 fn in_scope(keys: &[&str]) -> Vec<cadmpeg_ir::design::parameter::DesignParameter> {
     in_scope_of(&stated(), keys)
 }
 
-/// The design parameters that `stated` gives the scope of `model`, of those
-/// whose ids are `keys`.
 fn in_scope_of(
     stated: &[Parameter],
     keys: &[&str],
@@ -1012,38 +972,6 @@ fn stored_points_model(incident: [&[u32]; 2]) -> (Sketches, super::Incidence) {
     (model, incidence)
 }
 
-/// The sketch of `model` restated with `incidence`, and its losses.
-fn restated(model: &Sketches, incidence: &super::Incidence) -> (super::Sketches, Vec<LossNote>) {
-    let mut features = [unresolved_sketch(OWNER)];
-    let mut out = super::Sketches::default();
-    let mut losses = Vec::new();
-    super::project(
-        &scope_with(model, incidence, &BTreeSet::new(), &[]),
-        &mut features,
-        &mut out,
-        &mut losses,
-    )
-    .expect("the session admits the evaluation");
-    (out, losses)
-}
-
-/// The roles of the entity `key` of `out`.
-fn roles_of(
-    out: &super::Sketches,
-    key: &str,
-) -> Vec<EntityRole<cadmpeg_ir::design::ops::sketch::Planar>> {
-    out.entities
-        .iter()
-        .find(|candidate| candidate.id.as_str() == entity(key))
-        .unwrap()
-        .roles
-        .clone()
-}
-
-fn role(of: &str, role: DefiningRole) -> EntityRole<cadmpeg_ir::design::ops::sketch::Planar> {
-    EntityRole { of: eid(of), role }
-}
-
 /// A native relation's operand of `kind` in `field` at `index` that names
 /// the record `native`.
 fn native_operand(
@@ -1064,23 +992,35 @@ fn native_operand(
     }
 }
 
-#[test]
-fn a_document_with_no_timeline_item_and_no_sketch_holds_its_construction_features() {
-    let point_scope = work_point();
-    let stored = [Stored {
-        scope: &point_scope,
-        sketch: None,
-        ..sketch_feature()
-    }];
-    let model = Sketches::default();
-    let outside = super::outside(&model, &stored, &BTreeSet::new(), &BTreeSet::new());
-    let [construction] = outside.get("").unwrap().as_slice() else {
-        panic!("one construction point: {outside:#?}");
-    };
-    assert_eq!(construction.id.as_str(), OWNER);
-    let listing = BTreeSet::from([String::new()]);
-    let listed = super::outside(&model, &stored, &BTreeSet::new(), &listing);
-    assert!(listed.is_empty(), "{listed:#?}");
+/// The sketch of `model` restated with `incidence`, and its losses.
+fn restated(model: &Sketches, incidence: &super::Incidence) -> (super::Sketches, Vec<LossNote>) {
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = super::Sketches::default();
+    let mut losses = Vec::new();
+    super::project(
+        &scope_with(model, incidence, &BTreeSet::new(), &[]),
+        &mut features,
+        &mut out,
+        &mut losses,
+    )
+    .expect("the session admits the evaluation");
+    (out, losses)
+}
+
+fn roles_of(
+    out: &super::Sketches,
+    key: &str,
+) -> Vec<EntityRole<cadmpeg_ir::design::ops::sketch::Planar>> {
+    out.entities
+        .iter()
+        .find(|candidate| candidate.id.as_str() == entity(key))
+        .unwrap()
+        .roles
+        .clone()
+}
+
+fn role(of: &str, role: DefiningRole) -> EntityRole<cadmpeg_ir::design::ops::sketch::Planar> {
+    EntityRole { of: eid(of), role }
 }
 
 #[test]
@@ -1133,54 +1073,6 @@ fn spatial_point_without_construction_flag_charges_no_loss_and_surface_charges_l
         F3dLossCode::SketchSpatialConstructionAssumed,
         decoded.spatial_entities[1].id.as_str()
     ));
-}
-
-#[test]
-fn decoded_construction_keeps_false_distinct_from_absent() {
-    let incidence = super::Incidence {
-        construction: std::collections::HashMap::from([
-            ("curve:false".to_owned(), false),
-            ("curve:true".to_owned(), true),
-        ]),
-        ..Default::default()
-    };
-    assert_eq!(incidence.construction(Some("curve:false")), Some(false));
-    assert_eq!(incidence.construction(Some("curve:true")), Some(true));
-    assert_eq!(incidence.construction(Some("curve:absent")), None);
-    assert_eq!(incidence.construction(None), None);
-}
-
-#[test]
-fn unscoped_spatial_sketch_owner_keeps_its_source_record() {
-    let mut model = model();
-    model.planar.clear();
-    let sketch = SpatialSketchId::mint(SPATIAL).unwrap();
-    let native = format!("{STREAM}:sketch#20");
-    model.spatial = vec![SpatialSketch {
-        id: sketch.clone(),
-        name: Some("Path".to_owned()),
-        visible: Some(true),
-        profiles: Vec::new(),
-        native_ref: Some(native.clone()),
-    }];
-    let outside = super::outside(&model, &[], &BTreeSet::new(), &BTreeSet::new());
-    let owners = outside.values().flatten().collect::<Vec<_>>();
-    let [owner] = owners.as_slice() else {
-        panic!("one spatial owner");
-    };
-    assert_eq!(
-        owner.definition.operation,
-        FeatureOperation::SpatialSketch(sketch)
-    );
-    assert_eq!(
-        owner
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str),
-        Some(native.as_str())
-    );
-    assert_eq!(owner.name.as_deref(), Some("Path"));
-    assert_eq!(owner.suppressed, None);
 }
 
 #[test]

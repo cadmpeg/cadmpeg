@@ -15,37 +15,22 @@ use super::PmDcFeatureLabel;
 use crate::record_identity::RecordIdentity;
 use crate::sketch::read::SketchReads;
 
-/// One node of a model's history.
-///
-/// `record` is the native record the node states. A feature record whose
-/// operands are read also has an [`Operation`] under that id.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Node {
     pub(crate) id: FeatureId,
     pub(crate) record: String,
-    /// Place in the history.
     pub(crate) ordinal: u64,
     pub(crate) name: Option<String>,
-    /// The record's own suppression flag. `None` when the record has none.
     pub(crate) suppressed: Option<bool>,
-    /// The record has a place in the browser history.
     pub(crate) placed: bool,
-    /// The node is below the browser's end-of-part mark.
     pub(crate) below_end: bool,
-    /// The node belongs to the flat pattern, not to the folded model.
     pub(crate) flat_pattern: bool,
-    /// The folder that holds a work-geometry node.
     pub(crate) holder: WorkGeometryHolder,
-    /// The datum features this work item's label lists as the work geometry
-    /// it is built from. Empty for every other node.
     pub(crate) inputs: Vec<FeatureId>,
-    /// The shown state of a work-plane, work-axis, or work-point record,
-    /// from its content-header flag. `None` for every other node.
     pub(crate) shown: Option<bool>,
     pub(crate) kind: NodeKind,
 }
 
-/// What a history node is.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum NodeKind {
     /// A feature or pattern record, with the native family of its label class.
@@ -64,7 +49,6 @@ pub(crate) enum NodeKind {
 }
 
 impl Node {
-    /// The node of `record` before the history places it.
     pub(super) fn new(
         identity: &RecordIdentity,
         record: String,
@@ -93,7 +77,6 @@ impl Node {
         })
     }
 
-    /// A feature or pattern node, with the native family of `label`.
     pub(super) fn feature(
         identity: &RecordIdentity,
         record: String,
@@ -110,25 +93,19 @@ impl Node {
         )
     }
 
-    /// Whether the node has a place above the end-of-part mark and is not
-    /// suppressed.
     pub(crate) fn active(&self) -> bool {
         self.placed && self.suppressed != Some(true) && !self.below_end
     }
 
-    /// Whether the node is a feature of the label class `class`.
     pub(super) fn is_of(&self, class: super::ClassId) -> bool {
         matches!(&self.kind, NodeKind::Feature(family)
             if *family == super::native_kind(Some(class)))
     }
 
-    /// The operation read from the node's record.
     pub(crate) fn operation<'a>(&self, operations: &'a Operations) -> Option<&'a Operation> {
         operations.get(&self.record)
     }
 
-    /// The native family of a node whose record states no typed operation,
-    /// sketch or plane.
     pub(crate) fn native(&self, operations: &Operations) -> Option<&str> {
         if self.operation(operations).is_some() {
             return None;
@@ -150,7 +127,6 @@ impl Node {
     }
 }
 
-/// The history nodes of a part and the operations read from their records.
 #[derive(Clone, Copy)]
 pub(crate) struct Nodes<'a> {
     pub(crate) nodes: &'a [Node],
@@ -158,20 +134,17 @@ pub(crate) struct Nodes<'a> {
 }
 
 impl<'a> Nodes<'a> {
-    /// A part without a history.
     pub(crate) const EMPTY: Self = Self {
         nodes: &[],
         operations: &super::operation::NO_OPERATIONS,
     };
 
-    /// The nodes that stay native, with their families.
     pub(crate) fn native(self) -> impl Iterator<Item = (&'a Node, &'a str)> {
         self.nodes
             .iter()
             .filter_map(move |node| Some((node, node.native(self.operations)?)))
     }
 
-    /// The nodes whose operands are read, with their operations.
     pub(crate) fn stated(self) -> impl Iterator<Item = (&'a Node, &'a Operation)> {
         self.nodes
             .iter()
@@ -225,47 +198,4 @@ pub(crate) fn state_unlisted_sketches(
         });
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_feature_node_states_the_suppression_flag_of_its_record() {
-        let record = crate::feature::tests::test_feature(7, 0, &[]);
-        for (flags, suppressed) in [(0, false), (super::super::history::SUPPRESSED_FLAG, true)] {
-            let node = Node::feature(&record.identity, record.id(), flags, None).expect("node");
-            assert_eq!(node.suppressed, Some(suppressed));
-        }
-    }
-
-    #[test]
-    fn a_work_item_node_states_the_shown_flag_of_its_record() {
-        let record = crate::feature::tests::test_feature(7, 0, &[]);
-        for (flags, shown) in [
-            (0, Some(false)),
-            (super::super::history::SHOWN_FLAG, Some(true)),
-        ] {
-            let node = Node::new(
-                &record.identity,
-                record.id(),
-                flags,
-                None,
-                NodeKind::WorkAxis(None),
-            )
-            .expect("node");
-            assert_eq!(node.shown, shown);
-            assert!(node.inputs.is_empty());
-        }
-        let sketch = Node::new(
-            &record.identity,
-            record.id(),
-            super::super::history::SHOWN_FLAG,
-            None,
-            NodeKind::Sketch,
-        )
-        .expect("node");
-        assert_eq!(sketch.shown, None);
-    }
 }

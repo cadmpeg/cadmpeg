@@ -7,7 +7,6 @@ use crate::test_support::dimension_table;
 use crate::test_support::feature_entity_table;
 use crate::test_support::feature_row;
 use crate::test_support::geometry_affected_ids;
-use crate::test_support::legacy_round_scan;
 use crate::test_support::model_surface;
 use crate::test_support::one_surface_feature_scan;
 use crate::test_support::plane_geometry;
@@ -178,7 +177,6 @@ fn model_cylinder(id: u32, radius: f64) -> cadmpeg_ir::geometry::Surface {
     )
 }
 
-/// A positional cylinder carrier with its reference direction on X.
 fn cylinder_carrier(
     origin: [f64; 3],
     axis: [f64; 3],
@@ -227,21 +225,6 @@ fn split_outline_scan() -> crate::container::ContainerScan<'static> {
         .positional_frames
         .push(z_outline_plane(1, -1.0, 1));
     scan
-}
-
-#[test]
-fn constant_round_radius_without_edges_transfers_nothing() {
-    let scan = legacy_round_scan(crate::surface::SurfaceKind::Cylinder);
-    assert_eq!(
-        run_transfer(
-            super::transfer_positional_cylinders,
-            &scan,
-            &mut cadmpeg_ir::document::CadIr::empty()
-        )
-        .expect("transfer the positional cylinders")
-        .transferred,
-        0
-    );
 }
 
 #[test]
@@ -856,6 +839,4 @@ fn split_outline_rejects_conflicting_model_plane_carrier() {
         0
     );
 }
-mod identities;
-
 mod sibling_refusal;

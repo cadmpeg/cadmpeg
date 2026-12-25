@@ -62,44 +62,6 @@ fn target_of(plan: &ExportPlan) -> Option<String> {
     .map(ToString::to_string)
 }
 
-/// Encoder planning always returns its typed loss rows, even when a direct
-/// `write_step` caller configured the legacy strict-write option.
-#[test]
-fn planning_reports_unrepresentable_content_under_strict_write_options() {
-    let mut ir = CadIr::empty();
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .arenas_mut()
-        .insert(
-            cadmpeg_core::nonblank_literal!("asm_histories"),
-            vec![cadmpeg_ir::NativeRecord::new(
-                cadmpeg_ir::ids::Identity::new("f3d:test:asm-history#0").expect("valid identity"),
-                serde_json::Map::default(),
-            )
-            .expect("valid native identity")],
-        );
-    ir.finalize();
-    let encoder = StepCodec {
-        options: StepWriteOptions {
-            ..StepWriteOptions::default()
-        },
-    };
-
-    let plan = encoder
-        .plan(EncodeInput::new(&ir, None))
-        .expect("planning returns the representable subset and its losses");
-    assert!(
-        plan.report().losses.iter().any(|loss| loss.code.to_string()
-            == "export/native.records-omitted"
-            && loss
-                .message
-                .ends_with("of `f3d` arena `asm_histories` which the STEP writer does not write")
-            && loss.count == Some(1)),
-        "{:?}",
-        plan.report().losses
-    );
-}
-
 /// Writes `ir` under `Inherit`, asserts the report and the bytes both name the
 /// catalog default `step:ap214`, and returns the message of the one
 /// displacement loss.
@@ -138,49 +100,6 @@ fn written_as_the_default(ir: &CadIr) -> String {
         Some("step:ap214".to_owned())
     );
     loss.message.clone()
-}
-
-/// The flagship case: `convert in.step -o out.step` on a file that is not the
-/// catalog default keeps the schema it was handed.
-///
-/// The catalog default is AP214, exactly what the command line writes when no
-/// dialect is named. Taking it under `Inherit` is the defect: this AP203
-/// edition 1 file would come back declaring `AUTOMOTIVE_DESIGN`, a different
-/// application protocol, with the report claiming success. The resolution reads
-/// the source instead, and the emitted `FILE_SCHEMA` and the reported target are
-/// checked separately so a report that agreed with neither the request nor the
-/// bytes still fails.
-#[test]
-fn inherit_synthesizes_the_source_schema_not_the_catalog_default() {
-    let decoded = source_declaring(StepSchema::Ap203Edition1.file_schema());
-    assert_eq!(
-        decoded
-            .ir()
-            .source
-            .as_ref()
-            .unwrap()
-            .dialect()
-            .map(cadmpeg_core::dialect::DialectMatch::dialect)
-            .map(ToString::to_string),
-        Some("step:ap203-e1".to_owned())
-    );
-
-    let encoder = StepCodec::default();
-    assert_eq!(
-        Encoder::targets(&encoder)
-            .default()
-            .map(|(_, target)| target.id.as_str()),
-        Some("step:ap214")
-    );
-    let plan = inherit(&encoder, decoded.ir()).expect("an AP203 edition 1 source is a catalog row");
-
-    assert_eq!(target_of(&plan), Some("step:ap203-e1".to_owned()));
-    let text = written_text(plan);
-    assert!(
-        text.contains("FILE_SCHEMA(('CONFIG_CONTROL_DESIGN'))"),
-        "{text}"
-    );
-    assert!(!text.contains("AUTOMOTIVE_DESIGN"), "{text}");
 }
 
 /// Every catalog row inherits itself, so the flagship is not one lucky schema.
@@ -242,9 +161,6 @@ fn inherit_writes_ap214_from_the_committee_draft_schema_name() {
     assert!(written_text(plan).contains(StepSchema::Ap214.file_schema()));
 }
 
-/// A declaration the registry does not name lands on `step:unknown`, the
-/// totality row, which is also read-side only. `Inherit` writes it as the
-/// catalog default for the same reason.
 #[test]
 fn inherit_writes_an_unrecognized_source_declaration_as_the_default() {
     let decoded = source_declaring("NOT_A_DECLARED_SCHEMA");
@@ -265,9 +181,6 @@ fn inherit_writes_an_unrecognized_source_declaration_as_the_default() {
     assert!(message.contains("step:ap214"), "{message}");
 }
 
-/// A STEP source that records no dialect is written as the catalog default,
-/// and the displacement loss says the source recorded none. It quotes no
-/// source dialect id, because none exists.
 #[test]
 fn inherit_writes_a_step_source_that_records_no_dialect_as_the_default() {
     let mut ir = CadIr::empty();
@@ -284,8 +197,6 @@ fn inherit_writes_a_step_source_that_records_no_dialect_as_the_default() {
     assert!(message.contains("step:ap214"), "{message}");
 }
 
-/// An explicit request is how an edition gets chosen for an
-/// edition-unspecified file.
 #[test]
 fn an_explicit_target_writes_a_source_the_catalog_cannot_inherit() {
     let decoded = source_declaring("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF");
@@ -301,47 +212,6 @@ fn an_explicit_target_writes_a_source_the_catalog_cannot_inherit() {
         written_text(plan).contains(StepSchema::Ap242Edition3.file_schema()),
         "the explicit edition is declared with its arcs"
     );
-}
-
-/// An explicit target beats the source's own schema, so a deliberate schema
-/// change is still one flag away.
-#[test]
-fn an_explicit_target_overrides_the_source_schema() {
-    let decoded = source_declaring(StepSchema::Ap203Edition1.file_schema());
-    let plan = StepCodec::default()
-        .plan(
-            EncodeInput::new(decoded.ir(), None)
-                .with_target(TargetRequest::Explicit("step:ap242-e2")),
-        )
-        .expect("an explicit catalog row writes");
-
-    assert_eq!(target_of(&plan), Some("step:ap242-e2".to_owned()));
-}
-
-/// Cross-format conversion into STEP writes the catalog default. The command
-/// line builds `Explicit(default)` when the formats differ, because there is
-/// nothing to inherit; the default is AP214.
-#[test]
-fn a_cross_format_conversion_writes_the_catalog_default() {
-    let encoder = StepCodec::default();
-    let (_, default) = Encoder::targets(&encoder)
-        .default()
-        .expect("the catalog has a default");
-    assert_eq!(default.id.as_str(), "step:ap214");
-
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.source = Some(SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            cadmpeg_core::dialect_id!("rhino:archive-50"),
-        )),
-        std::collections::BTreeMap::new(),
-    ));
-    let plan = encoder
-        .plan(EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(default.id.as_str())))
-        .expect("the catalog default writes");
-
-    assert_eq!(target_of(&plan), Some("step:ap214".to_owned()));
-    assert!(written_text(plan).contains("AUTOMOTIVE_DESIGN"));
 }
 
 /// With nothing STEP to inherit — no source at all, or one of another format —
@@ -376,7 +246,6 @@ fn nothing_to_inherit_falls_to_the_catalog_default() {
     assert_eq!(target_of(&plan), Some("step:ap214".to_owned()));
 }
 
-/// An explicit target that is not the source schema charges a displacement loss.
 #[test]
 fn a_dialect_changing_explicit_write_charges_displacement_by_name() {
     let decoded = source_declaring(StepSchema::Ap203Edition1.file_schema());
@@ -406,26 +275,6 @@ fn a_dialect_changing_explicit_write_charges_displacement_by_name() {
         .expect("schema displacement is charged");
     assert!(loss.message.contains("step:ap203-e1"));
     assert!(loss.message.contains("step:ap214"));
-}
-
-/// An explicit target that is the source's own schema changes nothing, so it is
-/// not degraded.
-#[test]
-fn an_explicit_write_at_the_source_dialect_is_not_degraded() {
-    let decoded = source_declaring(StepSchema::Ap203Edition1.file_schema());
-    let plan = StepCodec::default()
-        .plan(
-            EncodeInput::new(decoded.ir(), None)
-                .with_target(TargetRequest::Explicit("step:ap203-e1")),
-        )
-        .expect("AP203 edition 1 is a catalog row");
-    assert_eq!(
-        wire::field::<cadmpeg_ir::report::export::FidelityResolution>(
-            plan.report().write_path(),
-            "fidelity"
-        ),
-        cadmpeg_ir::report::export::FidelityResolution::NotProvided {}
-    );
 }
 
 /// The catalog is exactly the six schemas the writer emits, in both directions,

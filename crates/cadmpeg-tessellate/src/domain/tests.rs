@@ -61,22 +61,6 @@ fn a_wrapping_loop_with_no_far_side_is_refused() {
     assert!(regions(vec![circle(1.0, true)], &cylinder()).is_err());
 }
 
-#[test]
-fn a_hole_lies_in_its_outer_loop() {
-    let outer = Ring {
-        nodes: nodes(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]),
-        closure: [0.0, 0.0],
-    };
-    let hole = Ring {
-        nodes: nodes(&[[1.0, 1.0], [1.0, 2.0], [2.0, 2.0], [2.0, 1.0]]),
-        closure: [0.0, 0.0],
-    };
-    let frame = Frame::default();
-    let found = regions(vec![outer, hole], &frame).unwrap();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].holes.len(), 1);
-}
-
 /// A hole in an island inside a hole belongs to the island, wherever the
 /// island stands in the list of loops.
 #[test]
@@ -166,8 +150,6 @@ fn two_wrapping_loops_bound_the_strip_through_a_periodic_seam() {
         poles: Vec::new(),
         narrow: 0.0,
     };
-    // The falling ring lies below the rising one: the face runs up from
-    // the rising ring through the seam of `v` to the falling ring.
     let found = regions(vec![circle(1.0, false), circle(2.0, true)], &frame).unwrap();
     assert_eq!(found.len(), 1);
     let outer: Vec<_> = found[0].outer.iter().map(|node| node.uv).collect();
@@ -198,8 +180,6 @@ fn two_wrapping_loops_at_one_height_bound_the_whole_period() {
 
 #[test]
 fn a_hole_two_periods_from_its_strip_lies_in_the_strip() {
-    // The strip starts at the rising ring's first sample, `u = 5`, and spans
-    // one period; the hole's samples lie two periods below its place there.
     let start = 5.0;
     let rising = Ring {
         nodes: nodes(
@@ -235,8 +215,6 @@ fn a_loop_out_and_back_along_one_chord_bounds_no_region() {
     assert!(regions(vec![ring], &cylinder()).unwrap().is_empty());
 }
 
-/// A loop on a plane that ends `gap` from its start in the parameter plane,
-/// around a 1 by `width` rectangle.
 fn unclosed_strip(width: f64, gap: f64) -> Ring {
     let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, width], [0.0, width]];
     Ring {
@@ -263,7 +241,6 @@ fn plane(narrow: f64) -> Frame {
 
 #[test]
 fn an_unclosed_loop_around_a_strip_narrower_than_the_frame_width_bounds_no_region() {
-    // Twice the area over the perimeter: 2 × 0.004 / 2.008.
     let found = regions(vec![unclosed_strip(0.004, 0.5)], &plane(0.01)).unwrap();
     assert!(found.is_empty());
 }

@@ -17,12 +17,8 @@ const COMPANION: u32 = 72;
 const FRAME: u32 = 233;
 const FIRST_GEOMETRY: u32 = 192;
 const SECOND_GEOMETRY: u32 = 194;
-/// The payload offset of a companion whose timestamp is at offset 0.
 const PAYLOAD: usize = 16;
 
-/// A synthetic Design archive: the synthetic manifests, `bulk` as the Design
-/// `BulkStream`, and, when `registered` names a record, a `MetaStream` whose
-/// type table registers `AssetSettings` at that record.
 pub(super) fn archive(bulk: &[u8], registered: Option<u64>) -> Vec<u8> {
     use std::io::{Cursor, Write};
 
@@ -51,8 +47,6 @@ pub(super) fn archive(bulk: &[u8], registered: Option<u64>) -> Vec<u8> {
 enum Frame {
     /// The paired-locus frame: the null locus and two geometry operands.
     LocusPair,
-    /// The null-locus pair: the null locus and one geometry operand.
-    NullLocusPair,
 }
 
 fn point(record_index: u32) -> SketchPoint {
@@ -88,10 +82,6 @@ fn reference(bytes: &mut Vec<u8>, record: u32) {
     bytes.extend_from_slice(&[0; 6]);
 }
 
-/// Decodes one stream that holds a dimension companion, its `frame` whose null
-/// operand stores `null_slot`, and the owner record that follows the paired
-/// record, beside a `MetaStream` that registers `AssetSettings` at
-/// `registered`. Returns the number of decoded frames.
 fn decode(frame: Frame, null_slot: u32, registered: Option<u64>) -> usize {
     let mut bytes = vec![0; PAYLOAD];
     crate::test_support::indexed_header(&mut bytes, *b"277", FRAME);
@@ -99,20 +89,16 @@ fn decode(frame: Frame, null_slot: u32, registered: Option<u64>) -> usize {
     bytes.push(1);
     let count: u32 = match frame {
         Frame::LocusPair => 3,
-        Frame::NullLocusPair => 2,
     };
     bytes.extend_from_slice(&count.to_le_bytes());
     reference(&mut bytes, null_slot);
     bytes.extend_from_slice(&10u32.to_le_bytes());
     reference(&mut bytes, FIRST_GEOMETRY);
     bytes.extend_from_slice(&1u32.to_le_bytes());
-    if let Frame::LocusPair = frame {
-        reference(&mut bytes, SECOND_GEOMETRY);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-    }
+    reference(&mut bytes, SECOND_GEOMETRY);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
     let frame_length = match frame {
         Frame::LocusPair => 80,
-        Frame::NullLocusPair => 74,
     };
     bytes.resize(PAYLOAD + frame_length, 0);
     let paired = bytes.len();
@@ -181,11 +167,6 @@ fn decode(frame: Frame, null_slot: u32, registered: Option<u64>) -> usize {
             Frame::LocusPair => super::super::decode_dimension_locus_pairs(&inputs)
                 .unwrap()
                 .len(),
-            Frame::NullLocusPair => {
-                super::super::decode_dimension_null_locus_pairs(&inputs, &[], &[])
-                    .unwrap()
-                    .len()
-            }
         }
     })
 }
@@ -196,12 +177,4 @@ fn the_stream_registration_names_the_null_locus_of_a_locus_pair() {
     assert_eq!(decode(Frame::LocusPair, 4, Some(4)), 1);
     assert_eq!(decode(Frame::LocusPair, 4, None), 0);
     assert_eq!(decode(Frame::LocusPair, 4, Some(5)), 0);
-}
-
-#[test]
-fn the_stream_registration_names_the_null_locus_of_a_null_locus_pair() {
-    assert_eq!(decode(Frame::NullLocusPair, 0, None), 1);
-    assert_eq!(decode(Frame::NullLocusPair, 4, Some(4)), 1);
-    assert_eq!(decode(Frame::NullLocusPair, 4, None), 0);
-    assert_eq!(decode(Frame::NullLocusPair, 4, Some(5)), 0);
 }

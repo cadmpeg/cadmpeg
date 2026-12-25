@@ -55,14 +55,10 @@ pub fn ring<K: Copy + PartialEq>(
     (ring.len() == count).then_some(ring)
 }
 
-/// Closes the radial rings of `coedges` past the coedges of `removed`, each
-/// given with the next coedge of its ring.
 pub(crate) fn close<'a>(
     coedges: &mut [Coedge],
     removed: impl IntoIterator<Item = (&'a str, &'a CoedgeId)>,
 ) {
-    // Each round doubles the distance that a jump covers. The rounds apply as
-    // many steps as there are removed coedges, so a malformed cycle ends too.
     let mut jumps: HashMap<&str, &CoedgeId, FastBuildHasher> = removed.into_iter().collect();
     let mut steps = jumps.len();
     if steps == 0 || coedges.is_empty() {
@@ -137,7 +133,6 @@ mod tests {
         let walk = |next: &[usize], count| ring(0, count, |at| next.get(at).copied());
         assert_eq!(walk(&[0], 1), Some(vec![0]));
         assert_eq!(walk(&[2, 0, 1], 3), Some(vec![0, 2, 1]));
-        // Closes early, closes late, closes on another use, and leaves the ring.
         assert_eq!(walk(&[1, 0, 2], 3), None);
         assert_eq!(walk(&[1, 2, 0], 2), None);
         assert_eq!(walk(&[1, 2, 1], 3), None);

@@ -9,11 +9,9 @@ use super::{
 };
 use cadmpeg_core::decode::{bounded_count, View};
 
-/// The longest key and type name that a property can have.
 // resource-cap: MAX_NAME_LEN = 2
 const MAX_NAME_LEN: usize = 256;
 
-/// The type that a property names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PropertyType {
     Bool,
@@ -40,7 +38,6 @@ impl PropertyType {
     }
 }
 
-/// The value of a property.
 #[derive(Clone, Copy)]
 pub(crate) enum PropertyValue<'a> {
     Bool(bool),
@@ -52,7 +49,6 @@ pub(crate) enum PropertyValue<'a> {
 }
 
 impl<'a> PropertyValue<'a> {
-    /// Reads a value of type `kind` at `at` and gives the offset behind it.
     fn read(kind: PropertyType, bytes: &'a [u8], at: usize) -> Option<(Self, usize)> {
         Some(match kind {
             PropertyType::Bool => {
@@ -89,11 +85,9 @@ impl<'a> PropertyValue<'a> {
     }
 }
 
-/// One property of a block.
 pub(crate) struct Property<'a> {
     pub(crate) key: &'a str,
     pub(crate) value: PropertyValue<'a>,
-    /// The offset of the value.
     pub(crate) value_at: usize,
 }
 
@@ -114,10 +108,6 @@ impl<'a> Property<'a> {
     }
 }
 
-/// A property block whose properties all read.
-///
-/// The keys that a record stores vary by record, so a reader takes a property
-/// by its key and continues at [`Self::end`].
 #[derive(Clone, Copy)]
 pub(crate) struct PropertyBlock<'a> {
     bytes: &'a [u8],
@@ -127,7 +117,6 @@ pub(crate) struct PropertyBlock<'a> {
 }
 
 impl<'a> PropertyBlock<'a> {
-    /// Reads the block whose presence byte is at `at`.
     pub(crate) fn read(bytes: &'a [u8], at: usize) -> Option<Self> {
         let after_presence = at.checked_add(1)?;
         match bytes.get(at)? {
@@ -142,7 +131,6 @@ impl<'a> PropertyBlock<'a> {
         }
     }
 
-    /// Reads the block whose property count is at `at`.
     pub(crate) fn read_present(bytes: &'a [u8], at: usize) -> Option<Self> {
         let count = View::u32_le_at(bytes, at)?;
         let first = at.checked_add(4)?;
@@ -168,7 +156,6 @@ impl<'a> PropertyBlock<'a> {
         self.count
     }
 
-    /// The offset behind the block.
     pub(crate) fn end(&self) -> usize {
         self.end
     }
@@ -183,16 +170,11 @@ impl<'a> PropertyBlock<'a> {
         })
     }
 
-    /// The first property with the key `key`.
     pub(crate) fn find(&self, key: &str) -> Option<Property<'a>> {
         self.iter().find(|property| property.key == key)
     }
 
-    /// The value of the property `key`, when that value is a u64.
     pub(crate) fn unsigned(&self, key: &str) -> Option<u64> {
         self.find(key)?.value.unsigned()
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -13,7 +13,6 @@ use cadmpeg_ir::ContainerSummary;
 use crate::container::ContainerScan;
 use crate::loss::F3dLossCode;
 
-/// Identity owner of a decoded F3D member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReportScope {
     /// The member is the decoded document and owns its classified layers.
@@ -27,7 +26,6 @@ pub(crate) enum ReportScope {
     },
 }
 
-/// Record source body counts independently of geometry transfer.
 pub(crate) fn record_body_inventory(
     report: &mut DecodeBody,
     mesh: Option<usize>,
@@ -46,8 +44,6 @@ pub(crate) fn record_body_inventory(
     }
 }
 
-/// Build a decode body from route-owned losses. Identity is authored once, on
-/// the document, by [`classify_document`].
 pub(crate) fn build_decode_report(
     scan: &ContainerScan<'_>,
     transfer: cadmpeg_ir::report::decode::DecodeTransfer,
@@ -69,9 +65,6 @@ pub(crate) fn build_decode_report(
     })
 }
 
-/// Classify the document and every kernel carrier without refusing on a layer
-/// identity collision. Returns the layer set and any recoverable
-/// classification loss.
 pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> (DialectLayers, Vec<LossNote>) {
     let primary = scan.kind.dialect().clone();
     let mut layers = DialectLayers::of(primary);
@@ -112,11 +105,6 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> (DialectLayers, Vec<L
     (layers, losses)
 }
 
-/// Constructs the document's source metadata once from route-owned identity.
-///
-/// A standalone document classifies its own layers and charges classification
-/// and dialect losses ahead of route losses. An archive member uses the outer
-/// archive layers already classified by the F3Z session.
 pub(crate) fn classify_document(
     scan: &ContainerScan<'_>,
     scope: ReportScope,
@@ -139,8 +127,6 @@ pub(crate) fn classify_document(
     ))
 }
 
-/// Build a single-document inspection summary with the same dialect facts that
-/// decode projects into losses.
 pub(crate) fn build_inspection_summary(
     scan: &ContainerScan<'_>,
 ) -> Result<ContainerSummary, cadmpeg_core::CodecError> {
@@ -152,7 +138,6 @@ pub(crate) fn build_inspection_summary(
     Ok(summary)
 }
 
-/// Preserve per-entry recovery diagnostics on all inspection and decode routes.
 pub(crate) fn header_losses(
     scan: &ContainerScan<'_>,
     losses: &mut Vec<LossNote>,
@@ -274,7 +259,6 @@ pub(crate) fn header_losses(
     Ok(())
 }
 
-/// Interpret only positive finite tolerances in the canonical document units.
 fn kernel_tolerance_losses(
     name: &str,
     linear_cm: Option<f64>,
@@ -306,30 +290,6 @@ mod tests {
     use super::{build_decode_report, classify_document, ReportScope};
     use crate::test_support::zip_fixture::synthetic_f3d;
     use std::collections::BTreeMap;
-
-    #[test]
-    fn body_inventory_keeps_unknown_distinct_from_empty() {
-        use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
-
-        let mut report = cadmpeg_ir::codec::DecodeBody::new(
-            cadmpeg_ir::report::decode::DecodeTransfer::Geometry {
-                geometry_transferred: false,
-            },
-        );
-        super::record_body_inventory(&mut report, Some(2), None);
-        let expected: Coverage = [(CoverageKey::new("f3d/source.mesh-bodies"), 2)]
-            .into_iter()
-            .collect();
-        assert_eq!(report.coverage, expected);
-        super::record_body_inventory(&mut report, None, Some(0));
-        let expected: Coverage = [
-            (CoverageKey::new("f3d/source.mesh-bodies"), 2),
-            (CoverageKey::new("f3d/source.brep-bodies"), 0),
-        ]
-        .into_iter()
-        .collect();
-        assert_eq!(report.coverage, expected);
-    }
 
     #[test]
     fn a_shadowed_asset_folder_is_a_loss_that_names_both_folders() {

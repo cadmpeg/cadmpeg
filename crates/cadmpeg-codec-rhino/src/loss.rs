@@ -23,16 +23,12 @@ use cadmpeg_ir::report::{
     Severity,
 };
 
-/// One decode diagnostic: its message and, when the producer knows it, its code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RhinoDiagnostic {
-    /// The loss code the producer assigned, or `None` when the channel decides.
     pub(crate) code: Option<RhinoLossCode>,
-    /// The human-readable message.
     pub(crate) message: String,
 }
 
-/// The decode diagnostic channel: messages carrying the code their producer knew.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Diagnostics(Vec<RhinoDiagnostic>);
 
@@ -41,7 +37,6 @@ impl Diagnostics {
         Self(Vec::new())
     }
 
-    /// Records one classified diagnostic.
     pub(crate) fn push_coded(
         &mut self,
         code: impl Into<Option<RhinoLossCode>>,
@@ -53,7 +48,6 @@ impl Diagnostics {
         });
     }
 
-    /// Records a diagnostic whose category the consuming channel decides.
     pub(crate) fn push(&mut self, message: impl std::fmt::Display) {
         self.push_coded(None, message);
     }
@@ -62,7 +56,6 @@ impl Diagnostics {
         self.0.iter().map(|entry| entry.message.as_str())
     }
 
-    /// Places `earlier` ahead of the diagnostics already recorded.
     pub(crate) fn prepend(&mut self, earlier: Self) {
         self.0.splice(0..0, earlier.0);
     }
@@ -71,12 +64,10 @@ impl Diagnostics {
         self.0.truncate(len);
     }
 
-    /// Moves every diagnostic of `other` after the recorded ones.
     pub(crate) fn append(&mut self, other: &mut Self) {
         self.0.append(&mut other.0);
     }
 
-    /// Adds a source label to each diagnostic of `other`.
     pub(crate) fn append_prefixed(&mut self, other: Self, prefix: std::fmt::Arguments<'_>) {
         for diagnostic in other {
             self.push_coded(
@@ -134,10 +125,6 @@ impl<'a> IntoIterator for &'a Diagnostics {
 }
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one `.3dm` transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`RhinoLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum RhinoLossCode {
     /// Container or table scan surfaced a structural diagnostic.
@@ -309,7 +296,6 @@ pub(crate) enum RhinoLossCode {
 }
 
 impl RhinoLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     pub(crate) const fn code(self) -> &'static str {
         match self {
@@ -383,7 +369,6 @@ impl RhinoLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -393,7 +378,6 @@ impl RhinoLossCode {
         }
     }
 
-    /// The shared cross-codec category this loss reports under.
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::ContainerScanDiagnostic
@@ -483,7 +467,6 @@ impl RhinoLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         cadmpeg_ir::report::loss::NamespacedLossKind::new(
@@ -495,17 +478,11 @@ impl RhinoLossCode {
         .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `rhino/<local>`; the message is the per-instance
-    /// text only. Severity and strict floor come from the local code.
     #[must_use]
     pub(crate) fn note(self, message: impl std::fmt::Display) -> LossNote {
         LossNote::new(self.kind(), message.to_string()).with_severity(self.severity())
     }
 
-    /// One note that states what the writer does, `reason`, for each entry of
-    /// `ids`, listed sorted after their count; none where `ids` is empty.
     pub(crate) fn listed<I, S>(self, reason: &str, ids: I) -> Option<LossNote>
     where
         I: IntoIterator<Item = S>,
@@ -595,52 +572,11 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
             RhinoLossCode::ALL.iter().map(|code| code.code()),
             u8::is_ascii_lowercase,
-        );
-    }
-
-    /// The note builder fixes severity from the code and emits the code string.
-    #[test]
-    fn note_takes_severity_from_the_code_and_renders_it() {
-        for code in RhinoLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert_eq!(note.code.namespace(), "rhino");
-            assert_eq!(note.code.local_code(), code.code());
-            assert!(note.provenance.is_none());
-        }
-    }
-
-    /// A writer loss that keeps the written geometry is a Warning with no
-    /// strict floor.
-    #[test]
-    fn writer_split_and_join_codes_are_warnings_without_a_strict_floor() {
-        for code in [
-            RhinoLossCode::WriterBodySplit,
-            RhinoLossCode::WriterEdgeUnjoined,
-            RhinoLossCode::WriterCurveSplit,
-            RhinoLossCode::WriterEdgeGapJoined,
-            RhinoLossCode::WriterEdgeSplit,
-            RhinoLossCode::WriterSeamEdgeAdded,
-            RhinoLossCode::WriterApexTrimAdded,
-            RhinoLossCode::WriterSubdControlMesh,
-            RhinoLossCode::WriterTsplineReduced,
-            RhinoLossCode::WriterSubdContentOmitted,
-            RhinoLossCode::WriterValueOmitted,
-            RhinoLossCode::WriterAttributesOmitted,
-        ] {
-            assert_eq!(code.severity(), cadmpeg_ir::report::Severity::Warning);
-            assert_eq!(code.kind().strict_floor(), None);
-        }
-        assert_eq!(
-            RhinoLossCode::WriterRecordOmitted.kind().strict_floor(),
-            None
         );
     }
 

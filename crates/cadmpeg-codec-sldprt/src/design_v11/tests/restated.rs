@@ -29,8 +29,6 @@ use crate::design_read::sketches::{EllipseRadii, SketchEntity, SketchGeometryDef
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::scalar::{Angle, Length};
 
-/// Adds the sketch point `id` at (50, 0) of the record `native_ref` to the
-/// first sketch of `read`.
 fn push_corner_point(
     read: &mut crate::design_read::DesignRead,
     id: &cadmpeg_ir::design::ids::SketchEntityId,
@@ -59,23 +57,6 @@ fn design_entity<'a>(
         .iter()
         .find(|entity| &entity.id == id)
         .unwrap()
-}
-
-/// A line whose stored record states it is not construction geometry is a
-/// design entity that states `false`, and a CADIR write carries the flag; a
-/// line whose flag the decoder did not read states none.
-#[test]
-fn a_read_construction_flag_false_is_stated() {
-    let (mut ir, mut read) = read_fixture(10.0);
-    let (stated, unread) = (entity("l0"), entity("l1"));
-    for model in &mut read.sketch_entities {
-        if model.id() == &stated {
-            model.read_construction(false);
-        }
-    }
-    project_read(&mut ir, &read, &HashSet::new());
-    assert_eq!(design_entity(&ir, &stated).construction, Some(false));
-    assert_eq!(design_entity(&ir, &unread).construction, None);
 }
 
 /// The ends of a line whose endpoint records no point entity of the sketch

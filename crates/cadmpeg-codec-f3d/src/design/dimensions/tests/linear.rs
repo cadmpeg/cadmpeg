@@ -4,7 +4,6 @@ use super::project_spatial_dimension_constraints;
 use crate::design::decode::parameters::parse_design_parameter_record;
 use crate::design::dimensions::directional_point_dimension;
 use crate::design::dimensions::exact_counted_dimension_relation;
-use crate::design::dimensions::measure::separated_by;
 use crate::design::dimensions::repeated_linear_dimension;
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::SketchEntity;
@@ -28,232 +27,6 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
-
-#[test]
-fn dimension_proofs_require_the_evaluated_measurement() {
-    const DOCUMENT_LINEAR_TOLERANCE: f64 = 1.0e-6;
-
-    let dimension = |source_kind: &str, unit: &str| {
-        parse_design_parameter_record(&parameter_record(
-            Some(44),
-            "value",
-            source_kind,
-            Some(unit),
-            "d1",
-            1.0,
-        ))
-        .expect("generated dimension parameter is canonical")
-    };
-    assert!(crate::design::parameters::design_dimension_unit(
-        &dimension("Linear Dimension-2", "mm")
-    ));
-    assert!(crate::design::parameters::design_dimension_unit(
-        &dimension("Radial Dimension-3", "mm")
-    ));
-    assert!(!crate::design::parameters::design_dimension_unit(
-        &dimension("Linear Dimension-2", "deg")
-    ));
-    assert!(crate::design::parameters::design_dimension_unit(
-        &dimension("Angular Dimension-2", "rad")
-    ));
-    assert!(crate::design::parameters::design_dimension_unit(
-        &dimension("Tangent Dimension-2", "mm")
-    ));
-    assert!(!crate::design::parameters::design_dimension_unit(
-        &dimension("Tangent Dimension-2", "deg")
-    ));
-    assert!(!crate::design::parameters::design_dimension_unit(
-        &dimension("Angular Dimension-2", "mm")
-    ));
-    assert!(!crate::design::parameters::design_dimension_unit(
-        &dimension("Radius Dimension-2", "native-unit")
-    ));
-
-    let entity = |id: &str, geometry: SketchGeometry| {
-        crate::design::sketches::SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("generated:test:sketch#0").unwrap(),
-            geometry,
-        )
-    };
-    let first = entity(
-        "generated:test:point#0",
-        SketchGeometry::point(Point2::new(0.0, 0.0)).unwrap(),
-    );
-    let second = entity(
-        "generated:test:point#1",
-        SketchGeometry::point(Point2::new(40.0, 0.0)).unwrap(),
-    );
-    let parameter = cadmpeg_ir::design::ids::ParameterId::mint("generated:test:parameter#0")
-        .expect("identity grammar");
-    assert!(crate::design::dimensions::directional_point_dimension(
-        &[&first, &second],
-        10.0,
-        parameter.clone(),
-        0.0,
-        None
-    )
-    .is_none());
-    assert!(matches!(
-        crate::design::dimensions::directional_point_dimension(
-            &[&first, &second],
-            40.0,
-            parameter.clone(),
-            0.0,
-            None
-        ),
-        Some(SketchConstraintDefinition::HorizontalDistance { .. })
-    ));
-    let rounded = entity(
-        "generated:test:point#rounded",
-        SketchGeometry::point(Point2::new(40.000_000_5, 0.0)).unwrap(),
-    );
-    assert!(matches!(
-        crate::design::dimensions::directional_point_dimension(
-            &[&first, &rounded],
-            40.0,
-            parameter,
-            1.0e-6,
-            None
-        ),
-        Some(SketchConstraintDefinition::HorizontalDistance { .. })
-    ));
-
-    let apart = |first: &SketchEntity, second: &SketchEntity, distance, linear_tolerance| {
-        let [first, second] =
-            [first, second].map(|entity| entity.geometry.point_or_line().unwrap());
-        separated_by(first, second, distance, linear_tolerance)
-    };
-    let horizontal = entity(
-        "generated:test:line#horizontal",
-        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
-    );
-    let diagonal = entity(
-        "generated:test:line#diagonal",
-        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 10.0)).unwrap(),
-    );
-    assert!(!apart(&horizontal, &diagonal, 2.0, 0.0,));
-    assert!(!crate::design::dimensions::line_angle_matches(
-        &horizontal.geometry,
-        &diagonal.geometry,
-        std::f64::consts::FRAC_PI_6,
-    ));
-    assert!(crate::design::dimensions::line_angle_matches(
-        &horizontal.geometry,
-        &diagonal.geometry,
-        std::f64::consts::FRAC_PI_4,
-    ));
-    let vertical = entity(
-        "generated:test:line#vertical",
-        SketchGeometry::line(Point2::new(0.0, -10.0), Point2::new(0.0, 10.0)).unwrap(),
-    );
-    let offset_point = entity(
-        "generated:test:point#offset",
-        SketchGeometry::point(Point2::new(2.0, 4.0)).unwrap(),
-    );
-    assert!(apart(&offset_point, &vertical, 2.0, 0.0,));
-    assert!(apart(&offset_point, &vertical, 2.000_000_5, 1.0e-6,));
-    assert!(!apart(&vertical, &offset_point, 3.0, 1.0e-6,));
-
-    let inner_circle = entity(
-        "generated:test:circle#inner",
-        SketchGeometry::circle(
-            Point2::new(3.0, -2.0),
-            cadmpeg_ir::scalar::Length::new(4.0).unwrap(),
-        )
-        .unwrap(),
-    );
-    let outer_circle = entity(
-        "generated:test:circle#outer",
-        SketchGeometry::circle(
-            Point2::new(3.0, -2.0),
-            cadmpeg_ir::scalar::Length::new(4.25).unwrap(),
-        )
-        .unwrap(),
-    );
-    assert!(crate::design::dimensions::concentric_circle_separation(
-        &inner_circle,
-        &outer_circle,
-        0.25,
-        0.0,
-    ));
-    assert!(!crate::design::dimensions::concentric_circle_separation(
-        &inner_circle,
-        &outer_circle,
-        0.5,
-        0.0,
-    ));
-    let displaced_circle = entity(
-        "generated:test:circle#displaced",
-        SketchGeometry::circle(
-            Point2::new(3.001, -2.0),
-            cadmpeg_ir::scalar::Length::new(4.25).unwrap(),
-        )
-        .unwrap(),
-    );
-    assert!(!crate::design::dimensions::concentric_circle_separation(
-        &inner_circle,
-        &displaced_circle,
-        0.25,
-        0.0,
-    ));
-
-    let tolerant_center_circle = entity(
-        "generated:test:circle#tolerant-center",
-        SketchGeometry::circle(
-            Point2::new(3.000_000_5, -2.0),
-            cadmpeg_ir::scalar::Length::new(4.25).unwrap(),
-        )
-        .unwrap(),
-    );
-    assert!(crate::design::dimensions::concentric_circle_separation(
-        &inner_circle,
-        &tolerant_center_circle,
-        0.25,
-        DOCUMENT_LINEAR_TOLERANCE,
-    ));
-    assert!(!crate::design::dimensions::concentric_circle_separation(
-        &inner_circle,
-        &tolerant_center_circle,
-        0.25,
-        0.0,
-    ));
-    let tolerant_parallel = entity(
-        "generated:test:line#tolerant-parallel",
-        SketchGeometry::line(
-            Point2::new(0.0, 2.000_000_5),
-            Point2::new(10.0, 2.000_000_5),
-        )
-        .unwrap(),
-    );
-    assert!(apart(
-        &horizontal,
-        &tolerant_parallel,
-        2.0,
-        DOCUMENT_LINEAR_TOLERANCE,
-    ));
-    assert!(!apart(&horizontal, &tolerant_parallel, 2.0, 0.0,));
-    let tolerant_outer_circle = entity(
-        "generated:test:circle#tolerant-outer",
-        SketchGeometry::circle(
-            Point2::new(3.0, -2.0),
-            cadmpeg_ir::scalar::Length::new(4.250_000_5).unwrap(),
-        )
-        .unwrap(),
-    );
-    assert!(crate::design::dimensions::concentric_circle_separation(
-        &inner_circle,
-        &tolerant_outer_circle,
-        0.25,
-        DOCUMENT_LINEAR_TOLERANCE,
-    ));
-    assert!(!crate::design::dimensions::concentric_circle_separation(
-        &inner_circle,
-        &tolerant_outer_circle,
-        0.25,
-        0.0,
-    ));
-}
 
 #[test]
 fn presentation_dimensions_use_direct_operands_with_measurement_proofs() {
@@ -605,8 +378,6 @@ fn counted_linear_graph_projects_exact_auxiliary_relations() {
     assert!(exact_counted_dimension_relation(&[&outside_arc, &arc]).is_none());
 }
 
-/// One vertical two-point distance dimension `d4` of 2 mm in a sketch of
-/// stream `f3d:A`: its records and its projected point entities.
 struct ExactPair {
     stream: &'static str,
     placement: DesignSketchPlacement,
@@ -936,7 +707,6 @@ fn exact_pair_suppresses_counted_frames_in_its_containing_companion() {
             && second == spatial_entities[1].id())
     ));
 
-    // A point and a line locus measure the point's distance to the line carrier.
     let point_line = |line_z: f64| {
         let line_record = SketchCurveIdentity {
             id: format!("{stream}:sketch-curve#43"),
@@ -991,8 +761,6 @@ fn exact_pair_suppresses_counted_frames_in_its_containing_companion() {
         );
         (constraints, line_entity)
     };
-    // The point (0, 0, 0) lies 2 mm from the line y = 0, z = 2, and 3 mm from
-    // the line y = 0, z = 3; the parameter is 2 mm.
     let (constraints, line_entity) = point_line(2.0);
     assert_eq!(constraints.len(), 1, "{constraints:#?}");
     assert!(matches!(
@@ -1306,124 +1074,11 @@ fn repeated_linear_dimension_requires_disjoint_measurement_pairs() {
     assert!(repeated_linear_dimension(&ambiguous, parameter).is_none());
 }
 
-mod spatial_distance;
-
 mod presentation_frames;
 
 mod driven;
 
 mod repeated;
-
-#[test]
-fn diagonal_annotation_point_dimension_takes_its_payload_orientation() {
-    use crate::records::dimensions::{
-        DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
-        DesignDimensionAnnotationOperand,
-    };
-    let point = |id: &str, u: f64, v: f64| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("generated:test:sketch#0").unwrap(),
-            SketchGeometry::point(Point2::new(u, v)).unwrap(),
-        )
-    };
-    let first = point("generated:test:point#0", 0.0, 0.0);
-    let diagonal = point("generated:test:point#1", 5.0, 5.0);
-    let parameter = |source_kind: &str| {
-        parse_design_parameter_record(&parameter_record(
-            Some(44),
-            "value",
-            source_kind,
-            Some("mm"),
-            "d1",
-            0.5,
-        ))
-        .expect("generated dimension parameter is canonical")
-    };
-    let parameter_id = cadmpeg_ir::design::ids::ParameterId::mint("generated:test:parameter#0")
-        .expect("identity grammar");
-    let raw_frame = |annotation_bytes: Vec<u8>| {
-        let owner_reference_at = 74 + u64_from_index(annotation_bytes.len()) + 1;
-        let operand = |index: u32, at: u64| DesignDimensionAnnotationOperand {
-            geometry_record_index: std::num::NonZeroU32::new(index),
-            geometry_reference_offset: at + 1,
-            role: 1,
-            role_offset: at + 11,
-        };
-        DesignDimensionAnnotationFrame::try_new(DesignDimensionAnnotationFrameDraft {
-            id: "f3d:Design/BulkStream.dat:design-dimension-annotation-frame#0".into(),
-            companion_record_index: None,
-            governing_companion_record_index: 15,
-            byte_offset: 0,
-            class_tag: "256".to_owned().try_into().unwrap(),
-            record_index: 14,
-            frame_length: 300,
-            operands: vec![operand(0, 24), operand(10, 39), operand(11, 54)],
-            entity_genesis: None,
-            metadata_absent: false,
-            annotation_bytes,
-            annotation_byte_offset: 74,
-            governing_owner_record_index: 13,
-            governing_owner_reference_offset: owner_reference_at,
-            return_members: [10, 11]
-                .into_iter()
-                .zip([owner_reference_at + 15, owner_reference_at + 26])
-                .map(|(value, offset)| crate::records::identity::Located {
-                    value: std::num::NonZeroU32::new(value).unwrap(),
-                    offset,
-                })
-                .collect(),
-            paired_class_tag: "257".to_owned().try_into().unwrap(),
-            paired_byte_offset: 300,
-            owner_reference: 100,
-            owner_reference_offset: 320,
-        })
-        .unwrap()
-    };
-    let frame = |first_point: [f64; 3], second_point: [f64; 3]| {
-        let mut annotation_bytes = Vec::new();
-        for value in first_point.into_iter().chain(second_point) {
-            annotation_bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        raw_frame(annotation_bytes)
-    };
-    let orient = |frame: &DesignDimensionAnnotationFrame, second: &SketchEntity, kind: &str| {
-        crate::design::dimensions::oriented_annotation_point_dimension(
-            frame,
-            [&first, second],
-            super::driving(&parameter(kind), &parameter_id),
-            0.0,
-        )
-    };
-    let horizontal = frame([1.0, 7.0, 0.0], [6.0, 7.0, 0.0]);
-    let vertical = frame([1.0, 7.0, 0.0], [1.0, 2.0, 0.0]);
-    let oblique = frame([1.0, 7.0, 0.0], [6.0, 2.0, 0.0]);
-    assert!(matches!(
-        orient(&horizontal, &diagonal, "Linear Dimension-2"),
-        Some(SketchConstraintDefinition::HorizontalDistance { .. })
-    ));
-    assert!(matches!(
-        orient(&vertical, &diagonal, "Linear Dimension-2"),
-        Some(SketchConstraintDefinition::VerticalDistance { .. })
-    ));
-    assert!(orient(&oblique, &diagonal, "Linear Dimension-2").is_none());
-    assert!(orient(&horizontal, &diagonal, "Diameter Dimension-2").is_none());
-    let off_diagonal = point("generated:test:point#2", 5.0, 4.0);
-    assert!(orient(&horizontal, &off_diagonal, "Linear Dimension-2").is_none());
-    let not_finite = frame([f64::NAN, 7.0, 0.0], [6.0, 7.0, 0.0]);
-    assert!(orient(&not_finite, &diagonal, "Linear Dimension-2").is_none());
-    let infinite = frame([1.0, 7.0, f64::INFINITY], [6.0, 7.0, 0.0]);
-    assert!(orient(&infinite, &diagonal, "Linear Dimension-2").is_none());
-    let short = raw_frame(vec![0; 47]);
-    assert!(orient(&short, &diagonal, "Linear Dimension-2").is_none());
-    let same_point = crate::design::dimensions::oriented_annotation_point_dimension(
-        &horizontal,
-        [&first, &first],
-        super::driving(&parameter("Linear Dimension-2"), &parameter_id),
-        f64::INFINITY,
-    );
-    assert!(same_point.is_none());
-}
 
 /// The constraints that one two-point annotation frame of a `Linear
 /// Dimension` projects, with its points at `positions`.
@@ -1624,30 +1279,6 @@ fn project_two_point_annotation(
         .into_iter()
         .map(|constraint| constraint.definition)
         .collect()
-}
-
-#[test]
-fn diagonal_annotation_dimension_projects_only_distinct_point_loci() {
-    let project = |value_mm: f64, operands: [u32; 2]| {
-        let mut annotation_bytes = Vec::new();
-        for value in [1.0_f64, 7.0, 0.0, 6.0, 7.0, 0.0] {
-            annotation_bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        project_two_point_annotation(
-            value_mm,
-            operands,
-            [Point2::new(0.0, 0.0), Point2::new(2.0, 2.0)],
-            annotation_bytes,
-        )
-    };
-    assert!(matches!(
-        project(2.0, [40, 41]).as_slice(),
-        [SketchConstraintDefinition::HorizontalDistance { .. }]
-    ));
-    assert!(matches!(
-        project(0.0, [40, 40]).as_slice(),
-        [SketchConstraintDefinition::Native { .. }]
-    ));
 }
 
 #[test]

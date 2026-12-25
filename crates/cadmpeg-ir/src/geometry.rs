@@ -113,8 +113,6 @@ pub enum LegacyExtensionFlags {
 }
 
 /// Mutually exclusive pre-revision and revision-gated offset layouts.
-// A source states raw scalars; an `OffsetSurfaceConstruction` holds the
-// admitted extension, whose scalars are `FiniteReal` values.
 #[derive(
     Debug,
     Clone,
@@ -1321,12 +1319,10 @@ pub(crate) struct ProceduralCurveRow {
 }
 
 impl ProceduralSurfaceRow {
-    /// The construction's identity.
     pub(crate) fn id_str(&self) -> &str {
         self.id.as_str()
     }
 
-    /// The row a construction and its carrier state.
     pub(crate) fn new(surface: SurfaceId, procedural: &ProceduralSurface) -> Self {
         Self {
             id: procedural.id.clone(),
@@ -1336,7 +1332,6 @@ impl ProceduralSurfaceRow {
         }
     }
 
-    /// The carrier and the construction this row states.
     pub(crate) fn into_parts(self) -> (SurfaceId, ProceduralSurface) {
         (
             self.surface,
@@ -1346,12 +1341,10 @@ impl ProceduralSurfaceRow {
 }
 
 impl ProceduralCurveRow {
-    /// The construction's identity.
     pub(crate) fn id_str(&self) -> &str {
         self.id.as_str()
     }
 
-    /// The row a construction and its carrier state.
     pub(crate) fn new(curve: CurveId, procedural: &ProceduralCurve) -> Self {
         Self {
             id: procedural.id.clone(),
@@ -1360,7 +1353,6 @@ impl ProceduralCurveRow {
         }
     }
 
-    /// The carrier and the construction this row states.
     pub(crate) fn into_parts(self) -> (CurveId, ProceduralCurve) {
         (
             self.curve,
@@ -1375,7 +1367,6 @@ impl ProceduralCurveRow {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_carrier_parameter_range,
     crate::topology::IncreasingParameterInterval,

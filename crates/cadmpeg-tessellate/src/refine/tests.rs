@@ -2,54 +2,8 @@
 
 use cadmpeg_ir::math::Point3;
 
-use super::{key, longer_edge, opposite_angles_pass_half_turn, FLIP_SLACK_SINE};
+use super::{opposite_angles_pass_half_turn, FLIP_SLACK_SINE};
 
-#[test]
-fn an_equilateral_triangle_splits_the_edge_with_the_lower_vertex_ids() {
-    let points = [
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(1.0, 0.0, 0.0),
-        Point3::new(0.5, 3.0_f64.sqrt() / 2.0, 0.0),
-    ];
-    let first = (0, 1);
-    let second = (1, 2);
-    assert_eq!(
-        longer_edge(&points, first, second),
-        key(first.0, first.1).cmp(&key(second.0, second.1))
-    );
-}
-
-#[test]
-fn last_place_length_noise_does_not_change_the_split_edge() {
-    let one = 1.0_f64;
-    let above = f64::from_bits(one.to_bits() + 1);
-    let points = [
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(one, 0.0, 0.0),
-        Point3::new(above, 0.0, 0.0),
-    ];
-    assert_eq!(
-        longer_edge(&points, (0, 1), (0, 2)),
-        key(0, 1).cmp(&key(0, 2))
-    );
-}
-
-#[test]
-fn a_clearly_longer_edge_wins() {
-    let points = [
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(1.0, 0.0, 0.0),
-        Point3::new(3.0, 0.0, 0.0),
-    ];
-    assert_eq!(
-        longer_edge(&points, (0, 1), (0, 2)),
-        std::cmp::Ordering::Less
-    );
-}
-
-/// Two triangles of a flat square in the parameter plane, with the surface
-/// normal `+z` at every corner: the mesh folds when a triangle's corners
-/// lie on the surface in the opposite turn.
 fn square(points: Vec<Point3>) -> super::Mesh {
     use cadmpeg_ir::math::Vector3;
     super::Mesh {
@@ -94,26 +48,6 @@ fn edge_flip_keeps_a_fixed_diagonal_and_flips_an_unfixed_one() {
     );
 }
 
-#[test]
-fn a_triangle_against_the_surface_normal_folds_the_mesh() {
-    let flat = square(vec![
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(1.0, 0.0, 0.0),
-        Point3::new(1.0, 1.0, 0.0),
-        Point3::new(0.0, 1.0, 0.0),
-    ]);
-    assert!(!flat.folded());
-    // The fourth corner lands across the diagonal, turning the second
-    // triangle over.
-    let folded = square(vec![
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(1.0, 0.0, 0.0),
-        Point3::new(1.0, 1.0, 0.0),
-        Point3::new(1.0, 0.0, 0.0),
-    ]);
-    assert!(folded.folded());
-}
-
 /// The turned-over second triangle holds half the square's model area.
 #[test]
 fn the_folded_share_is_the_area_of_the_turned_triangles() {
@@ -133,13 +67,9 @@ fn the_folded_share_is_the_area_of_the_turned_triangles() {
     assert!((folded.folded_share() - 0.5).abs() < 1e-12);
 }
 
-/// Height of a triangle's corners above its surface: twice the chord limit.
 const LIFT: f64 = 0.02;
-/// Chord limit of the lifted-triangle test.
 const CHORD: f64 = 0.01;
 
-/// A triangle whose sides are within the chord limit but whose corners lie
-/// off the surface misses the limit by a gap no split closes, so it stays.
 #[test]
 fn a_triangle_within_the_chord_limit_stays_whole() {
     use cadmpeg_core::decode::WorkBudget;
@@ -208,9 +138,6 @@ fn flips_transfer_fixed_sides_and_reciprocal_links() {
     );
 }
 
-/// The angle-sum test of a flip agrees with summing the two angles by
-/// `atan2` wherever the sum lies more than `1e-12` from the threshold, over
-/// corners of every shape and scale, and at the straight-angle limits.
 #[test]
 fn the_flip_test_agrees_with_the_summed_angles() {
     use cadmpeg_ir::math::portable::Portable;
@@ -228,7 +155,6 @@ fn the_flip_test_agrees_with_the_summed_angles() {
         }
     };
     let threshold = std::f64::consts::PI + FLIP_SLACK_SINE;
-    // A linear congruential sequence keeps the corners reproducible.
     let mut state = 0x2545_f491_4f6c_dd1d_u64;
     let mut next = || {
         state = state

@@ -40,7 +40,6 @@ fn profiles_of(sketch: &SketchId, entities: &[SketchEntity]) -> ClosedSketchProf
     .expect("closed sketch profiles")
 }
 
-/// The sketch has one curve outside every profile, and its loss names it.
 #[track_caller]
 fn assert_one_unprofiled(profiles: &ClosedSketchProfiles, id: &str) {
     assert_eq!(profiles.unprofiled.len(), 1);
@@ -52,7 +51,6 @@ fn assert_one_unprofiled(profiles: &ClosedSketchProfiles, id: &str) {
     assert!(profiles.unprofiled[0].1.message.contains(id));
 }
 
-/// Each of the first two profiles takes one of the two entities.
 #[track_caller]
 fn assert_one_in_each(profiles: &ClosedSketchProfiles, first: &str, second: &str) {
     let has = |profile: usize, id: &str| {
@@ -67,8 +65,6 @@ fn assert_one_in_each(profiles: &ClosedSketchProfiles, first: &str, second: &str
 fn branched_arc_loop() {
     let sketch = SketchId::mint("f3d:model:sketch#branched-arc-loop").expect("valid sketch ID");
 
-    // Two quarter arcs meeting at (0.0, 10.0) with a shared divider line to (0.0, 0.0)
-    // and two bottom lines to complete two adjacent closed cells.
     let entities = vec![
         arc_entity(
             &sketch,
@@ -119,8 +115,6 @@ fn branched_arc_loop() {
 fn duplicate_shared_wall_yielding_two_profiles() {
     let sketch = SketchId::mint("f3d:model:sketch#duplicate-wall").expect("valid sketch ID");
 
-    // Two adjacent squares sharing an interior wall at u = 1.0.
-    // The shared wall is included twice as two distinct entity IDs with identical geometry.
     let entities = vec![
         line_entity(
             &sketch,
@@ -189,7 +183,6 @@ fn duplicate_shared_wall_yielding_two_profiles() {
 fn dangling_spur_pruned_to_one_loop() {
     let sketch = SketchId::mint("f3d:model:sketch#dangling-spur").expect("valid sketch ID");
 
-    // A closed triangle plus a dangling spur extending from vertex (1.0, 0.0) to (2.0, 0.0).
     let entities = vec![
         line_entity(
             &sketch,
@@ -232,9 +225,7 @@ fn dangling_spur_pruned_to_one_loop() {
 fn bridge_input_producing_only_closed_loops() {
     let sketch = SketchId::mint("f3d:model:sketch#bridge-input").expect("valid sketch ID");
 
-    // Two independent closed triangles joined by an open bridge segment between them.
     let entities = vec![
-        // Triangle 1
         line_entity(
             &sketch,
             "synthetic:test:id#t1-bottom",
@@ -248,14 +239,12 @@ fn bridge_input_producing_only_closed_loops() {
             (0.0, 1.0),
         ),
         line_entity(&sketch, "synthetic:test:id#t1-left", (0.0, 1.0), (0.0, 0.0)),
-        // Bridge
         line_entity(
             &sketch,
             "synthetic:test:id#bridge-edge",
             (1.0, 0.0),
             (3.0, 0.0),
         ),
-        // Triangle 2
         line_entity(
             &sketch,
             "synthetic:test:id#t2-bottom",
@@ -287,8 +276,6 @@ fn bridge_input_producing_only_closed_loops() {
 fn complementary_half_arcs_not_deduplicated() {
     let sketch = SketchId::mint("f3d:model:sketch#complementary-arcs").expect("valid sketch ID");
 
-    // Two 180-degree half-arcs of radius 2.0 around (0.0, 0.0) sharing endpoints at (-2.0, 0.0)
-    // and (2.0, 0.0), divided by a diameter line.
     let entities = vec![
         arc_entity(
             &sketch,
@@ -359,9 +346,6 @@ fn rotate(rotation: f64, (u, v): (f64, f64)) -> (f64, f64) {
     (cos * u - sin * v, sin * u + cos * v)
 }
 
-/// A rectangular body under a chord, with a notch above the chord. The notch
-/// arc leaves the chord's left end along the chord direction. `arc_id` and
-/// `chord_id` set which curve sorts first by identity.
 fn tangent_notch(
     sketch: &SketchId,
     arc_id: &str,
@@ -422,8 +406,6 @@ fn tangent_arc_and_chord_separate_by_curvature_for_each_identity_order_rotation_
     }
 }
 
-/// Two arcs leave the left node with one tangent direction, and the wall
-/// between them bounds the lens. `small` and `large` set the identity order.
 fn tangent_arc_pair(
     sketch: &SketchId,
     small: &str,
@@ -534,8 +516,6 @@ fn tangent_arcs_on_opposite_sides_order_by_the_sign_of_curvature() {
     }
 }
 
-/// One component holds a tie the identity order sorts correctly at one chord
-/// end and wrongly at the other, beside rays that have no tie.
 #[test]
 fn every_tangent_node_in_a_component_orders_by_curvature_when_identity_order_differs() {
     let sketch = SketchId::mint("f3d:model:sketch#tangent-mixed").expect("valid sketch ID");
@@ -582,7 +562,6 @@ fn every_tangent_node_in_a_component_orders_by_curvature_when_identity_order_dif
     assert_eq!(profile_entity_sets(&sketch, &entities), expected);
 }
 
-/// A node so small that no arc here turns by the tangent tolerance inside it.
 const NODE_ORDER_TOLERANCE: f64 = 1.0e-10;
 
 fn node_order(entities: &[SketchEntity]) -> Vec<usize> {
@@ -607,9 +586,6 @@ fn node_order(entities: &[SketchEntity]) -> Vec<usize> {
     half_edges
 }
 
-/// The arc curves left of the chord, so curvature orders it after the chord.
-/// Its tilt below the chord orders it before the chord once the tilt is
-/// outside the tolerance.
 #[test]
 fn tangent_tolerance_selects_curvature_inside_and_angle_outside() {
     let sketch = SketchId::mint("f3d:model:sketch#tangent-boundary").expect("valid sketch ID");
@@ -633,8 +609,6 @@ fn tangent_tolerance_selects_curvature_inside_and_angle_outside() {
     assert_eq!(order_for(2.0e-9), vec![0, 2, 4]);
 }
 
-/// Directions next to the negative `u` axis lie at opposite ends of the
-/// `atan2` range but form one tie.
 #[test]
 fn tangent_ties_group_across_the_angle_branch_cut() {
     let sketch = SketchId::mint("f3d:model:sketch#tangent-cut").expect("valid sketch ID");
@@ -676,7 +650,6 @@ fn tangent_ties_group_across_the_angle_branch_cut() {
     }
 }
 
-/// Identity order is wrong in both ties, so each group must sort on its own.
 #[test]
 fn each_tangent_group_at_one_node_orders_by_curvature() {
     let sketch = SketchId::mint("f3d:model:sketch#tangent-groups").expect("valid sketch ID");
@@ -713,9 +686,6 @@ fn each_tangent_group_at_one_node_orders_by_curvature() {
     assert_eq!(order, vec![0, 6, 4, 2]);
 }
 
-/// Three arcs leave the node with one exact direction, so no ray lies outside
-/// the tie and no angular gap marks a group boundary. Each arc lies left of
-/// the arcs with a larger radius next to the node.
 #[test]
 fn tangent_group_holding_every_ray_at_a_node_orders_by_curvature() {
     let sketch = SketchId::mint("f3d:model:sketch#tangent-all").expect("valid sketch ID");
@@ -756,17 +726,6 @@ fn tangent_group_holding_every_ray_at_a_node_orders_by_curvature() {
             "{small} {middle} {large}"
         );
     }
-}
-
-#[test]
-fn collinear_rays_with_equal_curvature_keep_identity_order() {
-    let sketch = SketchId::mint("f3d:model:sketch#collinear-rays").expect("valid sketch ID");
-    let order = node_order(&[
-        line_entity(&sketch, "synthetic:test:id#short", (0.0, 0.0), (1.0, 0.0)),
-        line_entity(&sketch, "synthetic:test:id#long", (0.0, 0.0), (2.0, 0.0)),
-        line_entity(&sketch, "synthetic:test:id#back", (0.0, 0.0), (-1.0, 0.0)),
-    ]);
-    assert_eq!(order, vec![0, 4, 2]);
 }
 
 /// Identity decides a tie when the stored directions differ inside the

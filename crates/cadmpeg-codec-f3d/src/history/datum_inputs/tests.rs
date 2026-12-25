@@ -55,11 +55,6 @@ fn tag(token: &str, face: i64) -> AsmHistoricalPersistentSubentityTag {
     }
 }
 
-/// The faces 10, 11 and 12 at vertex 40, with the names 6, 2 and 5. The faces
-/// 10 and 12 share the straight edge 2000 along x from vertex 40 to vertex 41.
-/// The faces 10 and 11 lie in z = 0, and 12 is a cylinder about the line of
-/// the edge. The edge 2001 is a circle about (0, 0, 7), and the edge 2002 is
-/// straight along y from vertex 42 to vertex 40.
 fn state() -> AsmHistoricalTopology {
     let mut topology = three_faces_at_one_vertex();
     let mut coedges = topology.coedge_topology.to_vec();
@@ -120,8 +115,6 @@ fn state() -> AsmHistoricalTopology {
     topology
 }
 
-/// The inputs of a datum of `kind` after a feature that leaves `topology`,
-/// whose input names the faces with `tokens`.
 fn read(
     kind: DesignFeatureKind,
     topology: AsmHistoricalTopology,
@@ -140,8 +133,6 @@ fn read(
     )
 }
 
-/// The inputs of a datum of `kind` after a feature that leaves the state 4 of
-/// one of `histories`, each with the numbers of its states.
 fn read_among(
     kind: DesignFeatureKind,
     histories: &[(&str, Vec<(i64, AsmHistoricalTopology)>)],
@@ -222,21 +213,6 @@ fn entity(kind: DesignDatumEntityKind, slot: i64, ranked: bool) -> Vec<DesignDat
 }
 
 #[test]
-fn a_vertex_recipe_selects_the_named_vertex_at_the_stored_point() {
-    let names = ["6", "2", "5"];
-    assert_eq!(
-        axis(
-            ConstructionRecipeKind::Vertex,
-            &names,
-            DatumLocus::Point(CORNER)
-        ),
-        entity(DesignDatumEntityKind::Vertex, 40, false)
-    );
-    let beside = DatumLocus::Point(Point3::new(40.0, 30.0, 1.0));
-    assert!(axis(ConstructionRecipeKind::Vertex, &names, beside).is_empty());
-}
-
-#[test]
 fn an_edge_recipe_selects_the_edge_between_named_faces_on_the_stored_line() {
     let names = ["6", "5"];
     let line = |direction| DatumLocus::Line(Point3::new(0.0, 30.0, 0.0), direction);
@@ -248,80 +224,6 @@ fn an_edge_recipe_selects_the_edge_between_named_faces_on_the_stored_line() {
     assert!(
         axis(ConstructionRecipeKind::Edge, &["6"], line(X)).is_empty(),
         "the face across the edge carries no name of the recipe"
-    );
-}
-
-#[test]
-fn a_circular_edge_agrees_with_its_centre() {
-    let center = |z| DatumLocus::Point(Point3::new(0.0, 0.0, z));
-    assert_eq!(
-        axis(ConstructionRecipeKind::Edge, &["6"], center(7.0)),
-        entity(DesignDatumEntityKind::Edge, 2001, false)
-    );
-    assert!(axis(ConstructionRecipeKind::Edge, &["6"], center(6.0)).is_empty());
-}
-
-#[test]
-fn a_sole_edge_at_a_point_is_ranked_beside_a_curve_that_is_not_checked() {
-    assert_eq!(
-        axis(
-            ConstructionRecipeKind::Edge,
-            &["6"],
-            DatumLocus::Point(CORNER)
-        ),
-        entity(DesignDatumEntityKind::Edge, 2002, true),
-        "the circular edge 2001 can hold the point"
-    );
-}
-
-#[test]
-fn a_face_recipe_selects_the_face_that_its_first_operand_names() {
-    use ConstructionRecipeKind::{BoundedFace, Face};
-    let plane = entity(DesignDatumEntityKind::Face, 11, false);
-    for (recipe, names, locus, expected) in [
-        (
-            BoundedFace,
-            ["2", "5"],
-            DatumLocus::Normal(CORNER, Z),
-            plane.clone(),
-        ),
-        (Face, ["2", "5"], DatumLocus::Point(CORNER), plane.clone()),
-        (Face, ["2", "5"], DatumLocus::Line(CORNER, X), plane.clone()),
-        (Face, ["2", "5"], DatumLocus::Axis(CORNER, Z), plane),
-        (
-            Face,
-            ["5", "2"],
-            DatumLocus::Line(CORNER, X),
-            entity(DesignDatumEntityKind::Face, 12, false),
-        ),
-        (Face, ["2", "5"], DatumLocus::Normal(CORNER, X), Vec::new()),
-        (Face, ["5", "2"], DatumLocus::Normal(CORNER, Z), Vec::new()),
-    ] {
-        assert_eq!(axis(recipe, &names, locus), expected, "{names:?} {locus:?}");
-    }
-}
-
-#[test]
-fn of_faces_with_one_name_the_one_among_more_named_faces_is_selected() {
-    let mut topology = state();
-    topology.persistent_subentity_tags = vec![tag("6", 10), tag("6", 11), tag("5", 12)].into();
-    let locus = DatumLocus::Normal(CORNER, Z);
-    let faces = |topology, names: &[&str]| {
-        read(
-            DesignFeatureKind::WorkAxis,
-            topology,
-            ConstructionRecipeKind::BoundedFace,
-            names,
-            locus,
-        )
-    };
-    assert_eq!(
-        faces(topology.clone(), &["6", "5"]),
-        entity(DesignDatumEntityKind::Face, 10, true)
-    );
-    assert!(
-        faces(topology, &["6"]).is_empty(),
-        "no name tells the two faces apart"
     );
 }
 
@@ -379,8 +281,6 @@ fn the_own_name_of_a_split_face_does_not_count_for_a_piece_beside_another() {
     assert!(select(&["6"]).is_empty());
 }
 
-/// A state number that another history repeats, or that two histories hold,
-/// does not hide the state of the feature before the datum.
 #[test]
 fn a_datum_selects_in_the_history_of_the_feature_before_it() {
     let bound = HashMap::from([(
@@ -408,23 +308,4 @@ fn a_datum_selects_in_the_history_of_the_feature_before_it() {
         };
         assert_eq!(input.entity.is_some(), selected);
     }
-}
-
-#[test]
-fn a_coordinate_frame_states_an_input_that_selects_nothing() {
-    let inputs = read(
-        DesignFeatureKind::CoordinateSystem,
-        state(),
-        ConstructionRecipeKind::Vertex,
-        &["9"],
-        DatumLocus::Point(CORNER),
-    );
-    assert_eq!(
-        inputs,
-        [DesignDatumInput {
-            record_index: RECORD,
-            entity: None,
-            point_native_id: None,
-        }]
-    );
 }

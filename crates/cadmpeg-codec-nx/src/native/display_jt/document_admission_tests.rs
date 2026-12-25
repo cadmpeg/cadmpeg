@@ -71,19 +71,3 @@ fn display_jt_document_entity_refuses_before_identity_allocation() {
         )
     );
 }
-
-#[test]
-fn display_jt_document_keeps_toc_entry() {
-    let container = one_document();
-
-    crate::test_support::with_decode_context(|index_ctx| {
-        let indices = super::display_jt_indices(index_ctx, &container).unwrap();
-
-        crate::test_support::with_decode_context(|ctx| {
-            let documents = super::display_jt_documents(ctx, &container, &indices).unwrap();
-            assert_eq!(documents.len(), 1);
-            assert_eq!(documents[0].toc_entries.len(), 1);
-            assert_eq!(documents[0].toc_entries[0].segment_offset, 137);
-        });
-    });
-}

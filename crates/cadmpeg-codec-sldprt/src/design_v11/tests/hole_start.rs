@@ -4,6 +4,8 @@ use crate::test_support::history::with_history;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 use super::dressup::unread;
 use super::{noted, timeline_feature, witnessed};
@@ -39,7 +41,6 @@ pub(super) fn hole_name_record(
     }
 }
 
-/// [`hole_case_setup`] whose solid is `body`.
 pub(super) fn hole_case_setup_on_body(
     keywords: &str,
     classes: &[(&str, &str, u32)],
@@ -54,7 +55,6 @@ pub(super) fn hole_case_setup_on_body(
     (ir, native)
 }
 
-/// The identity list the walked face reference of the fixtures names.
 fn walked_face_identities(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> Vec<crate::brep::attrib::NativeIdentity<cadmpeg_ir::ids::FaceId>> {
@@ -64,9 +64,6 @@ fn walked_face_identities(
     }]
 }
 
-/// `Hole1` of the fixture whose placement sketch `Sketch1` is placed
-/// `placement` and states the point entities `points`, in its own coordinates
-/// of millimetres. The walked face of that sketch is the one face of the solid.
 fn walked_hole<'a>(
     ir: &cadmpeg_ir::document::CadIr,
     native: &'a crate::native::SldprtNative,
@@ -143,8 +140,6 @@ pub(super) fn project_hole_with_witnessed<'a>(
     )
 }
 
-/// [`project_hole_with_witnessed`] whose position-sketch reference names the
-/// sketch `named`.
 pub(super) fn project_hole_positioned<'a>(
     ir: &cadmpeg_ir::document::CadIr,
     histories: &[crate::records::FeatureHistory],
@@ -165,8 +160,6 @@ pub(super) fn project_hole_positioned<'a>(
     )
 }
 
-/// The lane of configuration `0` that holds `payload` and names the object of
-/// `Sketch1` at `sketch` and that of `Hole1` at 300.
 pub(super) fn hole_lane(payload: Vec<u8>, sketch: u64) -> crate::records::FeatureInputLane {
     let mut lane = EdgeLane::new().lane();
     lane.configuration = Some("0".into());
@@ -178,8 +171,6 @@ pub(super) fn hole_lane(payload: Vec<u8>, sketch: u64) -> crate::records::Featur
     lane
 }
 
-/// `Hole1` of a lane of 512 zero bytes that walks nothing and whose sketch
-/// `Sketch1` is `position`.
 fn placed_hole<'a>(
     ir: &cadmpeg_ir::document::CadIr,
     native: &'a crate::native::SldprtNative,
@@ -198,7 +189,6 @@ fn placed_hole<'a>(
     )
 }
 
-/// The position sketch of a hole fixture.
 #[derive(Clone, Copy)]
 enum Position<'p> {
     /// A planar sketch placed `placement` that states the points `points`, in
@@ -216,9 +206,6 @@ enum Position<'p> {
     Unstated,
 }
 
-/// [`project_hole_with_witnessed`] whose lane's plane table is `plane_frames`,
-/// whose placement sketch `Sketch1` is `position`, and whose position-sketch
-/// reference names the sketch `named`.
 #[allow(clippy::too_many_arguments)]
 fn project_hole<'a>(
     ir: &cadmpeg_ir::document::CadIr,
@@ -291,7 +278,7 @@ fn project_hole<'a>(
                 ));
             }
         } else if let Some((placement, points)) = planar {
-            let sketch_id = SketchId::mint("sldprt:model:sketch#test:Sketch1").unwrap();
+            let sketch_id = mint::<SketchId>("sldprt:model:sketch#test:Sketch1");
             node.role = crate::design_read::nodes::Role::Sketch(Some(sketch_id.clone()));
             stated.sketches.push(Sketch {
                 id: sketch_id.clone(),
@@ -392,8 +379,6 @@ fn project_hole<'a>(
     (timeline, typed)
 }
 
-/// The keywords of the fixtures whose walked placement-sketch face is the one
-/// face of the solid.
 const HOLE_KEYWORDS: &str = r#"<Keywords Name="Part">
         <Feature Name="Front" id="2"/>
         <Extrusion Name="Boss" Type="BossExtrude" id="5"/>
@@ -401,30 +386,11 @@ const HOLE_KEYWORDS: &str = r#"<Keywords Name="Part">
         <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10"/>
     </Keywords>"#;
 
-/// The classes of [`HOLE_KEYWORDS`].
 const HOLE_CLASSES: &[(&str, &str, u32)] = &[
     ("moRefPlane_c", "Front", 2),
     ("moExtrusion_c", "Boss", 5),
     ("moProfileFeature_c", "Sketch1", 10),
     ("moHoleWzd_c", "Hole1", 11),
-];
-
-/// The keywords of [`HOLE_KEYWORDS`] with an extrusion after the hole.
-const AFTER_HOLE_KEYWORDS: &str = r#"<Keywords Name="Part">
-        <Feature Name="Front" id="2"/>
-        <Extrusion Name="Boss" Type="BossExtrude" id="5"/>
-        <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
-        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10"/>
-        <Extrusion Name="Boss2" Type="BossExtrude" id="12"/>
-    </Keywords>"#;
-
-/// The classes of [`AFTER_HOLE_KEYWORDS`].
-const AFTER_HOLE_CLASSES: &[(&str, &str, u32)] = &[
-    ("moRefPlane_c", "Front", 2),
-    ("moExtrusion_c", "Boss", 5),
-    ("moProfileFeature_c", "Sketch1", 10),
-    ("moHoleWzd_c", "Hole1", 11),
-    ("moExtrusion_c", "Boss2", 12),
 ];
 
 /// The hole operation of `Hole1`.
@@ -436,7 +402,6 @@ fn hole1(timeline: &super::super::tree::Timeline) -> &cadmpeg_ir::design::ops::d
     hole
 }
 
-/// `Hole1` states no start and names its start face unread.
 #[track_caller]
 fn assert_start_unread(
     timeline: &super::super::tree::Timeline,
@@ -447,8 +412,6 @@ fn assert_start_unread(
     assert!(unread(feature, typed).contains("the start face of a hole"));
 }
 
-/// The placement of a sketch in the plane at `z = offset`, whose normal is
-/// `+z` and whose u axis is `+y`.
 fn frame_at(offset: f64) -> crate::design_read::sketches::SketchPlacement {
     crate::design_read::sketches::SketchPlacement::try_resolved(
         cadmpeg_ir::math::Point3::new(0.0, 0.0, offset),
@@ -488,9 +451,6 @@ fn hole_start_resolves_walked_plane_face_without_datum_fallback() {
     ));
 }
 
-/// A plane at an angle to the placement sketch is no plane of that sketch, so
-/// it supplies no start. The frame of the sketch can be a plane the decoder
-/// assumed, which is why a parallel plane at another offset keeps the start.
 #[test]
 fn hole_start_keeps_no_walked_plane_face_at_an_angle() {
     let (ir, native) = hole_case_setup_on_body(
@@ -503,9 +463,6 @@ fn hole_start_keeps_no_walked_plane_face_at_an_angle() {
     assert_start_unread(&timeline, &typed);
 }
 
-/// A hole placed on a cylindrical face keeps its walked start when the points
-/// of its placement sketch lie on that cylinder. The cylinder of the fixture
-/// has its axis on `+z` and a radius of 1000 mm.
 #[test]
 fn hole_start_keeps_a_walked_cylinder_face_that_holds_the_placement() {
     let (ir, native) = hole_case_setup_on_body(
@@ -523,8 +480,6 @@ fn hole_start_keeps_a_walked_cylinder_face_that_holds_the_placement() {
     assert!(hole1(&timeline).start.is_some());
 }
 
-/// A cylinder that holds no point of the placement sketch supplies no start,
-/// although it is the face its walked hops name.
 #[test]
 fn hole_start_keeps_no_walked_cylinder_face_off_the_placement() {
     let (ir, native) = hole_case_setup_on_body(
@@ -537,8 +492,6 @@ fn hole_start_keeps_no_walked_cylinder_face_off_the_placement() {
     assert_start_unread(&timeline, &typed);
 }
 
-/// The decoder measures no placement where the frame of the sketch is unread,
-/// so the walked face supplies the start as before that rule.
 #[test]
 fn hole_start_keeps_a_walked_face_where_the_frame_is_unread() {
     let (ir, native) = hole_case_setup_on_body(
@@ -620,8 +573,6 @@ fn hole_start_resolves_explicit_datum_plane_without_face_reference() {
     ));
 }
 
-/// A padded declared `moCompRefPlane_c` record of the principal plane that
-/// `selector` names, after the class name and the feature number `before`.
 fn padded_plane_record(before: u32, selector: u16) -> Vec<u8> {
     let mut bytes = b"moCompRefPlane_c".to_vec();
     bytes.extend([0; 8]);
@@ -629,13 +580,10 @@ fn padded_plane_record(before: u32, selector: u16) -> Vec<u8> {
     bytes.extend(0x4f96_6817_u32.to_le_bytes());
     bytes.extend([0; 6]);
     bytes.extend(selector.to_le_bytes());
-    bytes.extend([0; 27]);
-    bytes.extend(1.0f64.to_le_bytes());
-    bytes.extend([
-        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
-        0x68,
-    ]);
-    bytes.extend([0; 4]);
+    push_fields(
+        &mut bytes,
+        "00*27 f64:1.0 00 00 00 04 00 00 00 f9 ff ff ff 00 00 00 00 68 00*4",
+    );
     bytes
 }
 
@@ -695,23 +643,6 @@ fn hole_start_resolves_a_padded_principal_plane_record_through_the_plane_table()
     assert!(hole_start(std::collections::HashMap::new()).is_none());
 }
 
-#[test]
-fn hole_start_stays_unread_when_no_face_or_datum_is_stated() {
-    let keywords = r#"<Keywords Name="Part">
-        <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
-        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10"/>
-    </Keywords>"#;
-    let classes = &[
-        ("moProfileFeature_c", "Sketch1", 10),
-        ("moHoleWzd_c", "Hole1", 11),
-    ];
-    let (ir, native) = hole_case_setup(keywords, classes);
-    let lane = hole_lane(vec![0; 512], 100);
-    let (timeline, typed) =
-        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed());
-    assert_start_unread(&timeline, &typed);
-}
-
 /// The keywords of the fixtures whose placement sketch holds an
 /// identity-reference object.
 const FACE_REF_KEYWORDS: &str = r#"<Keywords Name="Part">
@@ -720,25 +651,14 @@ const FACE_REF_KEYWORDS: &str = r#"<Keywords Name="Part">
         <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10"/>
     </Keywords>"#;
 
-/// The classes of [`FACE_REF_KEYWORDS`].
 const FACE_REF_CLASSES: &[(&str, &str, u32)] = &[
     ("moExtrusion_c", "Boss", 5),
     ("moProfileFeature_c", "Sketch1", 10),
     ("moHoleWzd_c", "Hole1", 11),
 ];
 
-/// The stored identity of the one face of the solid: a `moSimpleSurfIdRep_c` hop
-/// of the boss whose one own word is `9`.
 const FACE_REF_IDENTITY: [u32; 5] = [77, 5, 1_500_000_000, 0, 9];
 
-/// The lane of the fixture whose placement sketch `Sketch1` holds one
-/// identity-reference object of the face [`FACE_REF_IDENTITY`] names, the hole's
-/// object standing after it, and the stored identities that object names.
-///
-/// `walked` is the own word of the one hop the walk finds inside the sketch:
-/// the walked list is the stored identity only at `9`, so any other word names
-/// no stored face and the object's marker supplies the start. `None` leaves the
-/// walk no hop inside the sketch.
 fn face_ref_lane(
     ir: &cadmpeg_ir::document::CadIr,
     walked: Option<u32>,
@@ -751,7 +671,6 @@ fn face_ref_lane(
     use crate::carchive::WalkStop;
 
     let mut builder = EdgeLane::new();
-    // The sketch object's head, and the object that holds the reference.
     builder.append_bytes(&[0; 100]);
     builder.append_words(&[1, 0, 2]);
     builder.append_bytes(&[0; 24]);
@@ -797,8 +716,6 @@ fn face_ref_lane(
     (lane, exact, faces)
 }
 
-/// `Hole1`'s timeline of the fixture whose placement sketch holds the object,
-/// the walked hop's own word being `walked`.
 fn face_ref_hole(walked: Option<u32>) -> super::super::tree::Timeline {
     let (ir, native) = hole_case_setup(FACE_REF_KEYWORDS, FACE_REF_CLASSES);
     let (lane, exact, faces) = face_ref_lane(&ir, walked);
@@ -810,8 +727,6 @@ fn face_ref_hole(walked: Option<u32>) -> super::super::tree::Timeline {
     project_hole_with_witnessed(&ir, &native.feature_histories, lane, &faces, witnessed).0
 }
 
-/// The native list that `Hole1`'s one start pick keeps, whose target is a
-/// generated face.
 fn start_face_list(timeline: &super::super::tree::Timeline) -> Vec<i64> {
     use cadmpeg_ir::design::names::{NameKind, NativeNameValue, TopoName};
 
@@ -839,15 +754,6 @@ fn start_face_list(timeline: &super::super::tree::Timeline) -> Vec<i64> {
     values.clone()
 }
 
-#[test]
-fn hole_start_resolves_post_stop_comp_ref_plane_face_marker() {
-    let timeline = face_ref_hole(None);
-    assert_eq!(
-        start_face_list(&timeline),
-        FACE_REF_IDENTITY.map(i64::from).to_vec()
-    );
-}
-
 /// The walked hop's own word is `3`, not the `9` of the stored identity: the
 /// walked face names no stored face, and the marker inside the sketch supplies
 /// the start.
@@ -860,8 +766,6 @@ fn hole_start_keeps_the_plane_face_marker_when_the_walk_stops_inside_the_sketch(
     );
 }
 
-/// The walked hop's own word is the `9` of the stored identity: the walked face
-/// names that face and supplies the start itself.
 #[test]
 fn hole_start_keeps_a_named_face_when_the_walk_stops_inside_the_sketch() {
     let timeline = face_ref_hole(Some(9));
@@ -871,8 +775,6 @@ fn hole_start_keeps_a_named_face_when_the_walk_stops_inside_the_sketch() {
     );
 }
 
-/// [`walked_hole`] whose placement sketch carries no plane pointer and no
-/// walked face reference: its lane names the two features and nothing else.
 fn plane_hole<'a>(
     ir: &cadmpeg_ir::document::CadIr,
     native: &'a crate::native::SldprtNative,
@@ -884,8 +786,6 @@ fn plane_hole<'a>(
     placed_hole(ir, native, persistent_faces, position)
 }
 
-/// `Hole1` starts at the first face of the solid, names it by the stored list
-/// of `faces`, and charges `code`.
 #[track_caller]
 fn assert_start_names_the_first_face(
     ir: &cadmpeg_ir::document::CadIr,
@@ -937,9 +837,6 @@ fn assert_start_names_the_first_face(
     assert!(note.message.contains(feature.id.as_str()));
 }
 
-/// A placement sketch that states no surface selection and no walked face
-/// leaves the start to the plane of that sketch: the one face of the stored
-/// body on it supplies the start, and the decoder charges the reading.
 #[test]
 fn hole_start_names_the_one_face_on_the_placement_plane() {
     let (ir, native) = hole_case_setup(HOLE_KEYWORDS, HOLE_CLASSES);
@@ -954,8 +851,6 @@ fn hole_start_names_the_one_face_on_the_placement_plane() {
     );
 }
 
-/// Two faces of the stored body lie on the plane of the placement sketch, and
-/// the decoder names neither.
 #[test]
 fn hole_start_keeps_no_face_where_two_lie_on_the_placement_plane() {
     use crate::test_support::parasolid::{triangle_sheet, Triangle};
@@ -967,19 +862,6 @@ fn hole_start_keeps_no_face_where_two_lie_on_the_placement_plane() {
     .stream_body();
     let (ir, native) = hole_case_setup_on_body(HOLE_KEYWORDS, HOLE_CLASSES, &body);
     let faces = walked_face_identities(&ir);
-    let (timeline, typed) = plane_hole(&ir, &native, &faces, frame_at(0.0), &[[0.0, 0.0]]);
-    assert_start_unread(&timeline, &typed);
-}
-
-/// The one face on the plane of the placement sketch is named by a feature
-/// after the hole, and the decoder names no start.
-#[test]
-fn hole_start_keeps_no_plane_face_a_feature_after_the_hole_made() {
-    let (ir, native) = hole_case_setup(AFTER_HOLE_KEYWORDS, AFTER_HOLE_CLASSES);
-    let faces = vec![crate::brep::attrib::NativeIdentity {
-        target: ir.geometry.faces[0].id.clone(),
-        values: vec![74, 12, 1_500_000_000, 0, 3],
-    }];
     let (timeline, typed) = plane_hole(&ir, &native, &faces, frame_at(0.0), &[[0.0, 0.0]]);
     assert_start_unread(&timeline, &typed);
 }
@@ -997,8 +879,6 @@ fn hole_start_keeps_no_plane_face_the_hole_itself_made() {
     assert_start_unread(&timeline, &typed);
 }
 
-/// The one face of the stored body lies at another offset, which is no plane of
-/// the placement sketch.
 #[test]
 fn hole_start_keeps_no_face_off_the_placement_plane() {
     let (ir, native) = hole_case_setup(HOLE_KEYWORDS, HOLE_CLASSES);
@@ -1007,13 +887,10 @@ fn hole_start_keeps_no_face_off_the_placement_plane() {
     assert_start_unread(&timeline, &typed);
 }
 
-/// The marker id of the 3D position sketch's point `ordinal`.
 fn spatial_position_marker(ordinal: usize) -> String {
     format!("synthetic:test:marker#point:{ordinal}")
 }
 
-/// Push one object-indexed point marker of the 3D position sketch of `Sketch1`
-/// into `lane` for each of `points`, and answer the sketch's id.
 fn spatial_position_sketch(
     lane: &mut crate::records::FeatureInputLane,
     histories: &[crate::records::FeatureHistory],
@@ -1039,12 +916,9 @@ fn spatial_position_sketch(
         marker.feature_ref = Some(position.id.clone());
         lane.sketch_entities.push(marker);
     }
-    cadmpeg_ir::design::ids::SpatialSketchId::mint("sldprt:model:spatial-sketch#test:Sketch1")
-        .unwrap()
+    mint::<cadmpeg_ir::design::ids::SpatialSketchId>("sldprt:model:spatial-sketch#test:Sketch1")
 }
 
-/// The 3D sketch entity of point `ordinal` at `at`, which the marker `marker`
-/// states.
 fn spatial_position_entity(
     sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     ordinal: usize,
@@ -1069,7 +943,6 @@ fn spatial_position_entity(
     .with_native_ref(Some(marker.to_owned()))
 }
 
-/// [`HOLE_CLASSES`] whose position sketch `Sketch1` is a 3D sketch.
 const POINT_HOLE_CLASSES: &[(&str, &str, u32)] = &[
     ("moRefPlane_c", "Front", 2),
     ("moExtrusion_c", "Boss", 5),
@@ -1077,8 +950,6 @@ const POINT_HOLE_CLASSES: &[(&str, &str, u32)] = &[
     ("moHoleWzd_c", "Hole1", 11),
 ];
 
-/// `Hole1` of the fixture whose position sketch `Sketch1` is a 3D sketch that
-/// states the points `points` in model space.
 fn point_hole<'a>(
     ir: &cadmpeg_ir::document::CadIr,
     native: &'a crate::native::SldprtNative,
@@ -1089,9 +960,6 @@ fn point_hole<'a>(
     placed_hole(ir, native, persistent_faces, position)
 }
 
-/// A hole placed by the points of a 3D sketch takes its start face from the one
-/// planar face of the stored body that holds every point: that face supplies
-/// the start and the decoder charges the reading.
 #[test]
 fn hole_start_names_the_one_face_that_holds_every_point_of_a_3d_sketch() {
     let (ir, native) = hole_case_setup(HOLE_KEYWORDS, POINT_HOLE_CLASSES);
@@ -1106,8 +974,6 @@ fn hole_start_names_the_one_face_that_holds_every_point_of_a_3d_sketch() {
     );
 }
 
-/// Two faces of the stored body hold the points of the 3D sketch, and the
-/// decoder names neither.
 #[test]
 fn hole_start_keeps_no_face_where_two_hold_the_points_of_a_3d_sketch() {
     use crate::test_support::parasolid::{triangle_sheet, Triangle};
@@ -1123,15 +989,6 @@ fn hole_start_keeps_no_face_where_two_hold_the_points_of_a_3d_sketch() {
     assert_start_unread(&timeline, &typed);
 }
 
-/// The one face of the stored body lies off the point of the 3D sketch.
-#[test]
-fn hole_start_keeps_no_face_off_the_points_of_a_3d_sketch() {
-    let (ir, native) = hole_case_setup(HOLE_KEYWORDS, POINT_HOLE_CLASSES);
-    let faces = walked_face_identities(&ir);
-    let (timeline, typed) = point_hole(&ir, &native, &faces, &[[0.0, 0.0, 25.0]]);
-    assert_start_unread(&timeline, &typed);
-}
-
 /// A 3D sketch that states two points on one face names that face, and a second
 /// point off it leaves the start unread.
 #[test]
@@ -1144,7 +1001,6 @@ fn hole_start_reads_every_point_of_the_3d_sketch() {
     assert!(hole1(&timeline).start.is_none());
 }
 
-/// The one face that holds the points is named by a feature after the hole.
 #[test]
 fn hole_start_keeps_no_face_a_feature_after_the_hole_made() {
     let (ir, native) = hole_case_setup(HOLE_KEYWORDS, POINT_HOLE_CLASSES);

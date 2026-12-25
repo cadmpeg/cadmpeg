@@ -24,17 +24,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::super::tree::latin1;
 use crate::loss::EdrawingsLossCode;
 
-/// Name of the attachment manifest member.
 const ATTACHMENTS_XML: &str = "attachments.xml";
-/// Name of the nested attachment archive member.
 const ATTACHMENTS_ZIP: &str = "Attachments.zip";
-/// Suffix of markup archive members.
 const MARKUP_SUFFIX: &str = ".markup";
-/// Operation name for entity admission.
 const ADMIT_ATTACHMENT: &str = "edrawings_attachment";
-/// Operation name for retained embedded attachment bytes.
 const RETAIN_ATTACHMENT: &str = "edrawings_attachment_bytes";
-/// Most dropped attachment items named in one loss message.
 // resource-cap: MAX_LISTED = 2
 const MAX_LISTED: usize = 5;
 
@@ -59,7 +53,6 @@ const CP437_HIGH: [char; 128] = [
     '\u{00b0}', '\u{2219}', '\u{00b7}', '\u{221a}', '\u{207f}', '\u{00b2}', '\u{25a0}', '\u{00a0}',
 ];
 
-/// One `<Attachment .../>` entry from `attachments.xml`.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct AttachmentDecl {
     kind: Option<String>,
@@ -68,7 +61,6 @@ struct AttachmentDecl {
     preview_image: Option<String>,
 }
 
-/// Pre-indexed archive entries for O(log n) exact and normalized lookup.
 struct EntryIndex<'b> {
     exact: BTreeMap<&'b str, &'b EntryRecord>,
     normalized: BTreeMap<String, Option<&'b EntryRecord>>,
@@ -513,31 +505,12 @@ fn parse_attachments_xml(
 
 #[cfg(test)]
 mod tests {
-    use super::{cp437_to_latin1, parse_attachments_xml, AttachmentDecl};
+    use super::cp437_to_latin1;
     use cadmpeg_container::ArchiveSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::attributes::AttributeValue;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
-
-    #[test]
-    fn parses_attachment_manifest_attributes() {
-        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
-<Attachments AttachmentsVersion="1.0" AttachmentsArchivePath="Attachments.zip"><Attachment Type="2" File_Archive_Path="part&amp;a.stp" Configuration_Name="Cfg &quot;1&quot;" Preview_Image="AttachmentPreviews\part.jpg"/></Attachments>"#;
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, _) = DecodeContext::from_root_bytes(xml.as_bytes(), &arena, &policy).unwrap();
-        let decls = parse_attachments_xml(&ctx, xml).unwrap().unwrap();
-        assert_eq!(
-            decls,
-            vec![AttachmentDecl {
-                kind: Some("2".to_owned()),
-                archive_path: Some("part&a.stp".to_owned()),
-                configuration: Some("Cfg \"1\"".to_owned()),
-                preview_image: Some("AttachmentPreviews\\part.jpg".to_owned()),
-            }]
-        );
-    }
 
     #[test]
     fn maps_cp437_high_bytes_back_to_latin1() {

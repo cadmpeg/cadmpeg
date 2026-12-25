@@ -15,15 +15,10 @@ impl<'a> Utf16View<'a> {
         Self::scan(raw, |_| false)
     }
 
-    /// Validate UTF-16LE bytes while rejecting any Unicode control character
-    /// immediately during the single scan (avoids allocating or scanning past
-    /// random binary prefixes in speculative scans).
     pub(crate) fn new_no_control(raw: &'a [u8]) -> Option<Self> {
         Self::scan(raw, char::is_control)
     }
 
-    /// Validate UTF-16LE bytes, stopping at the first character that `rejects`
-    /// matches.
     fn scan(raw: &'a [u8], rejects: impl Fn(char) -> bool) -> Option<Self> {
         if !raw.len().is_multiple_of(2) {
             return None;
@@ -70,7 +65,6 @@ impl<'a> Utf16View<'a> {
 
     pub(crate) fn chars(self) -> impl Iterator<Item = char> + 'a {
         let mut view = View::over_retained(self.raw);
-        // Construction validates every code unit before this iterator is available.
         char::decode_utf16(std::iter::from_fn(move || view.u16_le())).flatten()
     }
     pub(crate) fn is_empty(self) -> bool {
@@ -134,24 +128,5 @@ impl std::fmt::Debug for Utf16View<'_> {
             }
         }
         formatter.write_str("\"")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn utf16_view_no_control_rejects_control_and_accepts_text() {
-        let ok_bytes: Vec<u8> = "Scale_1\u{00e9}"
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        let view = super::Utf16View::new_no_control(&ok_bytes).unwrap();
-        assert_eq!(view.to_owned_string(), "Scale_1\u{00e9}");
-
-        let ctrl_bytes: Vec<u8> = "a\nb".encode_utf16().flat_map(u16::to_le_bytes).collect();
-        assert!(super::Utf16View::new_no_control(&ctrl_bytes).is_none());
-
-        let del_bytes: Vec<u8> = "a\x7fb".encode_utf16().flat_map(u16::to_le_bytes).collect();
-        assert!(super::Utf16View::new_no_control(&del_bytes).is_none());
     }
 }

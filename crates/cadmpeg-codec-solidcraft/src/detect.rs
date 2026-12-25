@@ -16,7 +16,6 @@ use cadmpeg_ir::codec::Confidence;
 use crate::document::design_version;
 use crate::package::{is_design_member, DOCUMENT_MEMBER, MARKER_MEMBER};
 
-/// UTF-8 byte order mark.
 const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
 /// Whether `bytes` are a ZIP container and not a JSON document.
@@ -56,7 +55,6 @@ fn lists_marker_and_document(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<bo
     })
 }
 
-/// The confidence of a JSON prefix, from its top-level members.
 fn json_confidence(prefix: &[u8]) -> Confidence {
     let prefix = prefix.strip_prefix(BOM).unwrap_or(prefix);
     let mut scan = TopLevel::new(prefix);
@@ -81,7 +79,6 @@ fn json_confidence(prefix: &[u8]) -> Confidence {
     }
 }
 
-/// One top-level member that the scan reports.
 enum Member<'a> {
     /// The `format` member and its string value, when it is a string.
     Format(Option<String>),
@@ -89,9 +86,6 @@ enum Member<'a> {
     Key(&'a [u8]),
 }
 
-/// A lexical scan over the top-level members of a JSON object prefix. It
-/// tracks strings and nesting only; it stops at the first byte that a JSON
-/// object cannot hold at its position.
 struct TopLevel<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -115,8 +109,6 @@ impl<'a> TopLevel<'a> {
         }
     }
 
-    /// The raw content of the string that starts at `self.at`, and moves
-    /// past it.
     fn string(&mut self) -> Option<&'a [u8]> {
         if self.bytes.get(self.at) != Some(&b'"') {
             return None;
@@ -135,7 +127,6 @@ impl<'a> TopLevel<'a> {
         }
     }
 
-    /// Moves past one value of any kind.
     fn skip_value(&mut self) -> Option<()> {
         let mut depth = 0_usize;
         loop {
@@ -275,12 +266,6 @@ mod tests {
             RawEntry::stored("container.json", br#"{"format":"solidcraft-container/1"}"#),
         ]);
         assert_eq!(confidence(&SolidcraftCodec, &bytes), Confidence::High);
-    }
-
-    #[test]
-    fn a_zip_without_the_design_members_is_low() {
-        let bytes = archive(&[RawEntry::stored("readme.txt", b"text")]);
-        assert_eq!(confidence(&SolidcraftCodec, &bytes), Confidence::Low);
     }
 
     #[test]

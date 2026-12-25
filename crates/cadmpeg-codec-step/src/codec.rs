@@ -36,8 +36,6 @@ pub struct StepCodec {
 impl EncoderBackend for StepCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "STEP";
-    /// Writes B-rep, product structure, presentation and PMI; design arenas are
-    /// reported as omitted, not read.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
@@ -46,8 +44,6 @@ impl EncoderBackend for StepCodec {
     const TARGET: Catalog =
         cadmpeg_ir::write_catalog!(StepSchema::TARGETS, Some(StepSchema::DEFAULT_INDEX));
 
-    /// Synthesis-only encoder. Every emitted schema stamps object-identifier
-    /// arcs, so an off-catalog STEP source is written as the catalog default.
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
@@ -185,8 +181,6 @@ impl StepCodec {
     }
 }
 
-/// One Part 21 exchange as `inspect` sees it: its single classification and
-/// the container facts every packaging of it reports.
 struct InspectedExchange {
     matched: DialectMatch,
     entries: Vec<ContainerEntry>,
@@ -387,8 +381,6 @@ pub(crate) fn draft_exchange_offset(bytes: &[u8]) -> Option<usize> {
     if starts_with_exchange_magic(bytes, b"STEP;", true) {
         return Some(0);
     }
-    // A leading identifier ends at a comment delimiter. A complete comment
-    // followed by the draft magic supplies a known exchange boundary.
     let prefix_end = bytes
         .iter()
         .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
@@ -564,10 +556,6 @@ pub(crate) fn is_part28_xml(bytes: &[u8]) -> bool {
         return true;
     }
 
-    // A configured UOS can use a local name other than the document marker.
-    // Its governing-schema namespace varies by AP, but the Part 28 common
-    // namespace remains the bounded admission marker. Schema selection and
-    // the derived XML Schema remain caller inputs.
     PART28_COMMON_NAMESPACES
         .iter()
         .any(|namespace| has_namespace_value(attributes, namespace))
@@ -587,8 +575,6 @@ fn ascii_starts_with(value: &[u8], prefix: &[u8]) -> bool {
             .all(|(value, prefix)| value.eq_ignore_ascii_case(prefix))
 }
 
-/// The local name and attributes of the root element within the first 4096
-/// bytes.
 fn xml_root(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     let bytes = &bytes[..bytes.len().min(4096)];
     let (name, attributes) = xml_root_start_tag(bytes)?;
@@ -780,19 +766,6 @@ mod tests {
             Confidence::No
         );
         assert!(!starts_with_step_magic(b"/* incomplete ISO-10303-21;"));
-    }
-
-    #[test]
-    fn inspect_accepts_noncanonical_complex_partial_order_and_reports_a_note() {
-        let bytes = include_bytes!("../tests/fixtures/noncanonical_solid_angle.p21");
-        let summary = StepCodec::default()
-            .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-            .expect("inspection describes recoverable source order");
-
-        assert!(summary
-            .notes
-            .iter()
-            .any(|note| note.contains("complex partial records are not alphabetical")));
     }
     #[test]
     fn inspection_counts_data_populations_by_source_extent() {

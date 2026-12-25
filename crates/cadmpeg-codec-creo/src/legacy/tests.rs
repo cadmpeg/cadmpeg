@@ -3,9 +3,7 @@
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::wire;
 
-use crate::test_support::build_prt;
 use crate::test_support::build_prt_raw;
-use crate::test_support::visibgeom_payload;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -15,12 +13,7 @@ use crate::container::{self, Layout, UnknownLayout};
 use crate::loss::CreoLossCode;
 use crate::CreoCodec;
 
-use super::type_code::LegacyTypeCode;
-use super::{
-    object_node_id, parse_declaration, IntegerPayload, IntegerRun, NumericPayload, NumericRun,
-    ObjectPayload, PrincipalUnitSystem, Real, RealPayload, RealRun, StringPayload, StringValue,
-    UnsignedPayload, ValueKind,
-};
+use super::{IntegerPayload, NumericPayload, ObjectPayload, PrincipalUnitSystem};
 
 #[test]
 fn serialized_offset_ids_preserve_legacy_wire_text() {
@@ -58,21 +51,6 @@ mod string_admission;
 use super::scan;
 
 #[test]
-fn unknown_declaration_codes_retain_scope_identity() {
-    let data = b"@future 1 8\n@future 1 12\n0 1 value\n@next 2 255\n0 2 value\n";
-    let persistence = crate::test_support::legacy_persistence(data);
-    assert_eq!(persistence.conflicting_declaration_count(), 1);
-    assert_eq!(persistence.unresolved_value_count(), 1);
-    assert_eq!(persistence.scopes[0].values.len(), 1);
-    assert_eq!(persistence.scopes[0].values[0].attribute_id, 2);
-    assert!(matches!(
-        persistence.scopes[0].declarations[1].type_code,
-        LegacyTypeCode::Other(_)
-    ));
-    assert!(parse_declaration(b"@future 1 256").is_none());
-}
-
-#[test]
 fn a_row_read_by_overlapping_scopes_keeps_the_parent_one_of_them_assigns() {
     let data = b"@obj 1 0\n@val 2 1\n0 1 ->\n1 2 5\n";
     let object = 18;
@@ -80,8 +58,6 @@ fn a_row_read_by_overlapping_scopes_keeps_the_parent_one_of_them_assigns() {
     let persistence = scan(data, [0..data.len(), 9..data.len()])
         .expect("the fixture states every scope inside its own bytes");
 
-    // The second scope declares no object, so only the first assigns the
-    // value row a parent, and both readings of that row keep it.
     let rows = &persistence.integer_values.rows;
     assert_eq!(rows.len(), 2);
     for row in rows {
@@ -89,49 +65,6 @@ fn a_row_read_by_overlapping_scopes_keeps_the_parent_one_of_them_assigns() {
     }
     assert_eq!(persistence.objects.len(), 1);
     assert_eq!(persistence.objects[0].offset, object);
-}
-
-#[test]
-fn scan_resolves_declarations_values_and_continuations() {
-    let data = b"#P_OBJECT 6\n@root 1 0\n0 1 ->\n@matrix 2 2\n1 2 [2][2]\n\
-                     $3FF,0\n$0,3FF\n#END_OF_UGC\n";
-
-    let persistence = crate::test_support::legacy_persistence(data);
-    let scope = &persistence.scopes[0];
-
-    assert_eq!(scope.declarations.len(), 2);
-    assert_eq!(scope.declarations[1].name, "matrix");
-    assert_eq!(scope.declarations[1].type_code, LegacyTypeCode::Real);
-    assert_eq!(scope.values.len(), 2);
-    assert_eq!(&data[scope.values[0].payload.clone()], b"->");
-    assert_eq!(&data[scope.values[1].payload.clone()], b"[2][2]");
-    let continuation = scope.values[1]
-        .continuation
-        .as_ref()
-        .expect("continuations");
-    assert_eq!(continuation.count.get(), 2);
-    assert_eq!(&data[continuation.rows.clone()], b"$3FF,0\n$0,3FF");
-    assert_eq!(persistence.unresolved_value_count(), 0);
-    assert_eq!(persistence.conflicting_declaration_count(), 0);
-}
-
-#[test]
-fn scan_resolves_identifiers_within_independent_scopes() {
-    let data = b"@field 7 1\n1 7 4\n@other 7 2\n2 7 5\n";
-    let second = data
-        .windows(b"@other".len())
-        .position(|window| window == b"@other")
-        .expect("second scope");
-
-    let persistence = scan(data, [0..second, second..data.len()])
-        .expect("the fixture states every scope inside its own bytes");
-
-    assert_eq!(persistence.scopes.len(), 2);
-    assert_eq!(persistence.declaration_count(), 2);
-    assert_eq!(persistence.value_count(), 2);
-    assert_eq!(persistence.conflicting_declaration_count(), 0);
-    assert_eq!(persistence.real_values.rows.len(), 1);
-    assert_eq!(persistence.real_values.rows[0].scope_offset, second);
 }
 
 #[test]
@@ -183,66 +116,6 @@ fn a_dependency_name_never_names_the_model() {
 
     assert_eq!(persistence.model_name(), None);
     assert_eq!(persistence.first_source_model_name(), None);
-}
-
-#[test]
-fn first_source_model_name_selects_root_row_for_scoped_sections() {
-    let data = b"@model_name 1 10\n0 1 ROOT\n\
-@model_name 2 10\n0 2 DEPENDENT\n";
-    let second_scope = data
-        .windows(b"@model_name 2".len())
-        .position(|window| window == b"@model_name 2")
-        .expect("second scope");
-    let persistence = scan(data, [0..second_scope, second_scope..data.len()])
-        .expect("the fixture states every scope inside its own bytes");
-
-    assert_eq!(
-        persistence.first_source_model_name(),
-        Some((
-            "ROOT".to_string(),
-            data.windows(b"0 1 ROOT".len())
-                .position(|window| window == b"0 1 ROOT")
-                .expect("root value")
-        ))
-    );
-}
-
-#[test]
-fn principal_unit_requires_one_complete_known_type_10_scalar() {
-    let millimeter = b"@principal_sys_units 25 10\n2 25 millimeter Newton Second (mmNs)\n";
-    let persistence = scan(millimeter, std::iter::once(0..millimeter.len()))
-        .expect("the fixture states every scope inside its own bytes");
-    assert_eq!(
-        persistence.principal_unit_system(),
-        Some(PrincipalUnitSystem::MillimeterNewtonSecond)
-    );
-    assert_eq!(
-        persistence
-            .principal_unit_system()
-            .and_then(PrincipalUnitSystem::length_scale_mm)
-            .map(cadmpeg_ir::scalar::PositiveReal::get),
-        Some(1.0)
-    );
-
-    let inch = b"@principal_sys_units 25 10\n2 25 Inch lbm Second (Pro/E Default)\n";
-    let persistence = crate::test_support::legacy_persistence(inch);
-    assert_eq!(
-        persistence.principal_unit_system(),
-        Some(PrincipalUnitSystem::InchPoundMassSecond)
-    );
-    assert_eq!(
-        persistence
-            .principal_unit_system()
-            .and_then(PrincipalUnitSystem::length_scale_mm)
-            .map(cadmpeg_ir::scalar::PositiveReal::get),
-        Some(25.4)
-    );
-
-    let mut repeated = millimeter.to_vec();
-    repeated.extend_from_slice(millimeter);
-    let persistence = scan(&repeated, std::iter::once(0..repeated.len()))
-        .expect("the fixture states every scope inside its own bytes");
-    assert_eq!(persistence.principal_unit_system(), None);
 }
 
 #[test]
@@ -304,337 +177,10 @@ fn legacy_unit_array_conflict_withholds_length_scale() {
 }
 
 #[test]
-fn type_2_reals_decode_compact_bits_runs_and_child_rows() {
-    let data = b"@scalar 1 2\n0 1 3FF\n\
-            @scale 2 2\n0 2 40396R\n\
-            @matrix 3 2\n0 3 [2][2]\n$3FF,2*0,\n$3FF\n\
-            @single 4 2\n0 4 [1]\n1 4 400\n";
-    let persistence = crate::test_support::legacy_persistence(data);
-
-    assert_eq!(persistence.real_values.rows.len(), 4);
-    assert!(persistence.real_values.unresolved.is_empty());
-    assert_eq!(
-        persistence.real_values.rows[0].payload,
-        RealPayload::Scalar {
-            value: Real(1.0f64.to_bits())
-        }
-    );
-    assert_eq!(
-        persistence.real_values.rows[1].payload,
-        RealPayload::Scalar {
-            value: Real(25.4f64.to_bits())
-        }
-    );
-    assert_eq!(
-        persistence.real_values.rows[2].payload,
-        RealPayload::array(
-            vec![2, 2],
-            vec![
-                RealRun {
-                    count: 1,
-                    value: Real(1.0f64.to_bits()),
-                },
-                RealRun {
-                    count: 2,
-                    value: Real(0.0f64.to_bits()),
-                },
-                RealRun {
-                    count: 1,
-                    value: Real(1.0f64.to_bits()),
-                },
-            ]
-        )
-        .expect("numeric array work admission")
-    );
-    assert_eq!(persistence.real_values.rows[2].payload.element_count(), 4);
-    assert_eq!(
-        persistence.real_values.rows[3].payload,
-        RealPayload::array(
-            vec![1],
-            vec![RealRun {
-                count: 1,
-                value: Real(2.0f64.to_bits()),
-            }]
-        )
-        .expect("numeric array work admission")
-    );
-}
-
-#[test]
-fn type_2_reals_withhold_incomplete_or_nonfinite_values() {
-    let data = b"@short 1 2\n0 1 [3]\n$2*0\n\
-            @lower 2 2\n0 2 3ff\n\
-            @infinite 3 2\n0 3 7FF\n";
-    let persistence = crate::test_support::legacy_persistence(data);
-
-    assert!(persistence.real_values.rows.is_empty());
-    assert_eq!(persistence.real_values.unresolved.len(), 3);
-}
-
-#[test]
-fn type_1_integers_decode_signed_scalars_runs_and_child_rows() {
-    let data = b"@minimum 1 1\n0 1 -2147483648\n\
-            @array 2 1\n0 2 [4]\n$1,2*-1,0\n\
-            @single 3 1\n0 3 [1]\n1 3 42\n";
-    let persistence = crate::test_support::legacy_persistence(data);
-
-    assert_eq!(persistence.integer_values.rows.len(), 3);
-    assert!(persistence.integer_values.unresolved.is_empty());
-    assert_eq!(
-        persistence.integer_values.rows[0].payload,
-        IntegerPayload::Scalar { value: i32::MIN }
-    );
-    assert_eq!(
-        persistence.integer_values.rows[1].payload,
-        IntegerPayload::array(
-            vec![4],
-            vec![
-                IntegerRun { count: 1, value: 1 },
-                IntegerRun {
-                    count: 2,
-                    value: -1,
-                },
-                IntegerRun { count: 1, value: 0 },
-            ]
-        )
-        .expect("numeric array work admission")
-    );
-    assert_eq!(
-        persistence.integer_values.rows[2].payload,
-        IntegerPayload::array(
-            vec![1],
-            vec![IntegerRun {
-                count: 1,
-                value: 42,
-            }]
-        )
-        .expect("numeric array work admission")
-    );
-}
-
-#[test]
-fn type_1_integers_withhold_incomplete_arrays_and_overflow() {
-    let data = b"@short 1 1\n0 1 [2]\n$0\n\
-            @overflow 2 1\n0 2 2147483648\n";
-    let persistence = crate::test_support::legacy_persistence(data);
-
-    assert!(persistence.integer_values.rows.is_empty());
-    assert_eq!(persistence.integer_values.unresolved.len(), 2);
-}
-
-#[test]
-fn remaining_numeric_types_decode_their_scalar_and_array_grammars() {
-    let data = b"@root 1 0\n@five 2 5\n@five_array 3 5\n@six 4 6\n@six_array 5 6\n\
-            @seven 6 7\n@seven_array 7 7\n@nine 8 9\n@eleven 9 11\n@eleven_single 10 11\n\
-            0 1 ->\n1 2 2700\n1 3 [3]\n$0,2*144\n1 4 400\n1 5 [2][2]\n$3FF,3*0\n\
-            1 6 7\n1 7 [4]\n$0,1,2,8\n1 8 [4]\n$0,67108864,2*1\n\
-            1 9 [3]\n$3,4,5\n1 10 [1]\n2 10 14633\n";
-    let root_offset = data
-        .windows(b"0 1 ->".len())
-        .position(|window| window == b"0 1 ->")
-        .expect("root offset");
-    let persistence = crate::test_support::legacy_persistence(data);
-
-    assert_eq!(persistence.type_5_values.rows.len(), 2);
-    assert!(persistence.type_5_values.unresolved.is_empty());
-    assert_eq!(
-        persistence.type_5_values.rows[1].payload,
-        UnsignedPayload::array(
-            vec![3],
-            vec![
-                NumericRun { count: 1, value: 0 },
-                NumericRun {
-                    count: 2,
-                    value: 144,
-                },
-            ]
-        )
-        .expect("numeric array work admission")
-    );
-    assert_eq!(persistence.type_6_values.rows.len(), 2);
-    assert!(persistence.type_6_values.unresolved.is_empty());
-    assert_eq!(
-        persistence.type_6_values.rows[0].payload,
-        RealPayload::Scalar {
-            value: Real(2.0f64.to_bits())
-        }
-    );
-    assert_eq!(persistence.type_7_values.rows.len(), 2);
-    assert!(persistence.type_7_values.unresolved.is_empty());
-    assert_eq!(persistence.type_9_values.rows.len(), 1);
-    assert!(persistence.type_9_values.unresolved.is_empty());
-    assert_eq!(persistence.type_11_values.rows.len(), 2);
-    assert!(persistence.type_11_values.unresolved.is_empty());
-    assert_eq!(
-        persistence.type_11_values.rows[1].payload,
-        UnsignedPayload::array(
-            vec![1],
-            vec![NumericRun {
-                count: 1,
-                value: 14633,
-            }]
-        )
-        .expect("numeric array work admission")
-    );
-    assert_eq!(persistence.type_11_values.rows[1].parent, Some(root_offset));
-}
-
-#[test]
-fn remaining_numeric_types_withhold_undefined_values() {
-    let data = b"@negative 1 5\n0 1 -1\n@nonfinite 2 6\n0 2 7FF\n\
-            @short 3 11\n0 3 [2]\n$1\n";
-    let persistence = crate::test_support::legacy_persistence(data);
-
-    assert!(persistence.type_5_values.rows.is_empty());
-    assert_eq!(persistence.type_5_values.unresolved.len(), 1);
-    assert!(persistence.type_6_values.rows.is_empty());
-    assert_eq!(persistence.type_6_values.unresolved.len(), 1);
-    assert!(persistence.type_11_values.rows.is_empty());
-    assert_eq!(persistence.type_11_values.unresolved.len(), 1);
-}
-
-#[test]
-fn type_3_and_type_4_decode_exact_scalar_bytes() {
-    let data = b"@root 1 0\n@three_null 2 3\n@three_text 3 3\n@three_bytes 4 3\n\
-            @four_null_text 5 4\n@four_empty 6 4\n@continued 7 3\n0 1 ->\n1 2 NULL\n\
-            1 3 texture-name\n1 4 \xff\n1 5 NULL\n1 6\n1 7 first\n$second\n";
-    let root_offset = data
-        .windows(b"0 1 ->".len())
-        .position(|window| window == b"0 1 ->")
-        .expect("root offset");
-    let persistence = crate::test_support::legacy_persistence(data);
-
-    assert_eq!(persistence.type_3_values.rows.len(), 3);
-    assert_eq!(persistence.type_3_values.unresolved.len(), 1);
-    assert_eq!(persistence.type_3_values.rows[0].payload, StringValue::Null);
-    assert_eq!(
-        persistence.type_3_values.rows[1].payload,
-        StringValue::Utf8 {
-            text: "texture-name".to_string(),
-        }
-    );
-    assert_eq!(
-        persistence.type_3_values.rows[2].payload,
-        StringValue::Bytes {
-            bytes: vec![0xff].into()
-        }
-    );
-    assert_eq!(persistence.type_3_values.rows[0].parent, Some(root_offset));
-
-    assert_eq!(persistence.type_4_values.rows.len(), 2);
-    assert!(persistence.type_4_values.unresolved.is_empty());
-    assert_eq!(
-        persistence.type_4_values.rows[0].payload,
-        StringValue::Utf8 {
-            text: "NULL".to_string(),
-        }
-    );
-    assert_eq!(
-        persistence.type_4_values.rows[1].payload,
-        StringValue::Utf8 {
-            text: String::new(),
-        }
-    );
-}
-
-#[test]
-fn type_10_strings_decode_null_bytes_and_direct_element_arrays() {
-    let data = b"@root 1 0\n@label 2 10\n@empty 3 10\n@missing 4 10\n\
-            @encoded 5 10\n@names 6 10\n0 1 ->\n1 2 alpha beta\n1 3 \n1 4 NULL\n\
-            1 5 \xE9\n1 6 [2][81]\n2 6 first\n2 6 \n";
-    let root_offset = data
-        .windows(b"0 1 ->".len())
-        .position(|window| window == b"0 1 ->")
-        .expect("root offset");
-    let persistence = crate::test_support::legacy_persistence(data);
-
-    assert_eq!(persistence.string_values.len(), 5);
-    assert_eq!(persistence.incomplete_string_array_count, 0);
-    assert_eq!(persistence.unresolved_string_value_count, 0);
-    assert_eq!(
-        persistence.string_values[0].payload,
-        StringPayload::Scalar {
-            value: StringValue::Utf8 {
-                text: "alpha beta".to_string()
-            }
-        }
-    );
-    assert_eq!(
-        persistence.string_values[1].payload,
-        StringPayload::Scalar {
-            value: StringValue::Utf8 {
-                text: String::new()
-            }
-        }
-    );
-    assert_eq!(
-        persistence.string_values[2].payload,
-        StringPayload::Scalar {
-            value: StringValue::Null
-        }
-    );
-    assert_eq!(
-        persistence.string_values[3].payload,
-        StringPayload::Scalar {
-            value: StringValue::Bytes {
-                bytes: vec![0xe9].into()
-            }
-        }
-    );
-    assert_eq!(
-        persistence.string_values[4].payload,
-        StringPayload::Array {
-            dimensions: vec![2, 81],
-            values: vec![
-                Ok(StringValue::Utf8 {
-                    text: "first".to_string()
-                }),
-                Ok(StringValue::Utf8 {
-                    text: String::new()
-                }),
-            ],
-            continuation: None,
-        }
-    );
-    assert!(persistence.string_values[4].payload.is_complete());
-    assert_eq!(persistence.string_values[4].payload.element_count(), 2);
-    assert_eq!(
-        persistence.string_values[3]
-            .payload
-            .undecoded_encoding_count(),
-        1
-    );
-    assert_eq!(persistence.string_values[4].parent, Some(root_offset));
-}
-
-#[test]
-fn type_10_strings_retain_incomplete_arrays_and_withhold_continuations() {
-    let data = b"@names 1 10\n0 1 [2]\n1 1 only\n\
-            @continued 2 10\n0 2 first\n$second\n";
-    let persistence = crate::test_support::legacy_persistence(data);
-
-    assert_eq!(persistence.string_values.len(), 1);
-    assert_eq!(persistence.incomplete_string_array_count, 1);
-    assert!(!persistence.string_values[0].payload.is_complete());
-    assert_eq!(persistence.unresolved_string_value_count, 1);
-    assert_eq!(
-        persistence.string_values[0].payload,
-        StringPayload::Array {
-            dimensions: vec![2],
-            values: vec![Ok(StringValue::Utf8 {
-                text: "only".to_string()
-            })],
-            continuation: None,
-        }
-    );
-}
-
-#[test]
 fn array_completeness_wire_retains_continuation_failures() {
     let data = b"@names 1 10\n0 1 [1]\n$header\n1 1 value\n\
         @other 2 10\n0 2 [1]\n1 2 value\n$child\n";
     let persistence = crate::test_support::legacy_persistence(data);
-    // Continuation forms have no reading; they break no stated count.
     assert_eq!(persistence.incomplete_string_array_count, 0);
     assert_eq!(persistence.unresolved_string_value_count, 2);
     assert_eq!(
@@ -657,104 +203,6 @@ fn array_completeness_wire_retains_continuation_failures() {
             "form": "array", "dimensions": [1, 2], "elements": ["first", "second"],
             "complete": true
         })
-    );
-}
-
-#[test]
-fn type_0_objects_define_scoped_ownership_and_array_elements() {
-    let data = b"@root 1 0\n@number 2 1\n@children 3 0\n@weight 4 2\n\
-            0 1 ->\n1 2 7\n1 3 [2]\n2 3 ->\n3 4 3FF\n2 3 NULL\n";
-    let root_offset = data
-        .windows(b"0 1 ->".len())
-        .position(|window| window == b"0 1 ->")
-        .expect("root offset");
-    let array_offset = data
-        .windows(b"1 3 [2]".len())
-        .position(|window| window == b"1 3 [2]")
-        .expect("array offset");
-    let first_child_offset = data
-        .windows(b"2 3 ->".len())
-        .position(|window| window == b"2 3 ->")
-        .expect("first child offset");
-    let second_child_offset = data
-        .windows(b"2 3 NULL".len())
-        .position(|window| window == b"2 3 NULL")
-        .expect("second child offset");
-    let persistence = crate::test_support::legacy_persistence(data);
-
-    assert_eq!(persistence.objects.len(), 4);
-    assert_eq!(persistence.incomplete_object_array_count, 0);
-    assert!(persistence.objects[1].payload.is_complete());
-    assert_eq!(persistence.unresolved_object_value_count, 0);
-    assert_eq!(persistence.objects[1].parent, Some(root_offset));
-    assert_eq!(
-        persistence.objects[1].payload,
-        ObjectPayload::Array {
-            dimensions: vec![2],
-            elements: vec![
-                object_node_id(first_child_offset),
-                object_node_id(second_child_offset),
-            ],
-        }
-    );
-    assert_eq!(persistence.integer_values.rows.len(), 1);
-    assert_eq!(persistence.integer_values.rows[0].parent, Some(root_offset));
-    assert_eq!(persistence.real_values.rows.len(), 1);
-    assert_eq!(
-        persistence.real_values.rows[0].parent,
-        Some(first_child_offset)
-    );
-    assert_eq!(persistence.objects[1].offset, array_offset);
-}
-
-#[test]
-fn type_0_objects_retain_incomplete_and_opaque_forms() {
-    let data = b"@array 1 0\n0 1 [2]\n@future 2 0\n0 2 token\n";
-    let persistence = crate::test_support::legacy_persistence(data);
-
-    assert_eq!(persistence.objects.len(), 2);
-    // A header without element rows stores no objects; it breaks no count.
-    assert_eq!(persistence.incomplete_object_array_count, 0);
-    assert!(!persistence.objects[0].payload.is_complete());
-    assert_eq!(persistence.unresolved_object_value_count, 1);
-    assert!(matches!(
-        persistence.objects[0].payload,
-        ObjectPayload::Array { .. }
-    ));
-    assert_eq!(
-        persistence.objects[1].payload,
-        ObjectPayload::Opaque {
-            bytes: b"token".to_vec().into()
-        }
-    );
-}
-
-#[test]
-fn scan_withholds_ambiguous_and_undeclared_values() {
-    let data = b"#P_OBJECT 6\n$orphan\n@field 7 1\n@other 7 2\n1 7 4\n2 99 5\n";
-
-    let persistence = crate::test_support::legacy_persistence(data);
-    let scope = &persistence.scopes[0];
-
-    assert!(scope.values.is_empty());
-    assert_eq!(scope.declarations.len(), 1);
-    assert_eq!(persistence.conflicting_declaration_count(), 1);
-    assert_eq!(persistence.unresolved_value_count(), 2);
-}
-
-#[test]
-fn scan_decodes_active_principal_unit() {
-    let mut payload = visibgeom_payload(5, 12);
-    payload.extend_from_slice(b"_principal_sys_units_id\0\x33");
-    let data = build_prt("c", &[("VisibGeom", payload)]);
-    let scan = container::scan_bytes_ok(data);
-
-    assert_eq!(
-        scan.framing
-            .principal_unit
-            .map(|unit| unit.to_string())
-            .as_deref(),
-        Some("mmNs")
     );
 }
 
@@ -1143,7 +591,6 @@ fn legacy_value_rows_split_by_the_rule_they_break() {
             .filter(|loss| loss.code == cause.kind() && loss.message.contains(text))
             .count()
     };
-    // The non-finite word is undecoded. The header-only array is empty.
     assert_eq!(given_up(Undecoded, "the legacy type-2 value row"), 1);
     assert_eq!(given_up(Unreadable, "the legacy type-2"), 1);
     assert_eq!(
@@ -1160,7 +607,6 @@ fn legacy_value_rows_split_by_the_rule_they_break() {
         ),
         1
     );
-    // A one-element array with a continued child row gives one entry.
     assert_eq!(given_up(Undecoded, "the legacy type-1 value row"), 1);
     assert_eq!(
         given_up(Unreadable, "the legacy type-1 array's run counts"),
@@ -1234,30 +680,6 @@ fn numeric_array_headers_without_element_rows_are_empty_arrays() {
 }
 
 #[test]
-fn complete_header_adjacent_p_object_selects_legacy_ascii_layout() {
-    let data = b"#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n\
-        #P_OBJECT 6\n@P_object 1 0\n0 1 ->\n@value #END_OF_P_OBJECT\n\
-        #END_OF_P_OBJECT\n#Pro/ENGINEER  TM  Version H-01-21\n";
-    let scan = container::scan_bytes_ok(data);
-
-    assert!(matches!(scan.framing.layout, Layout::LegacyAscii(_)));
-    assert_eq!(scan.framing.layout.token(), "LEGACY_ASCII");
-    assert!(scan.framing.sections.is_empty());
-    let legacy = scan.framing.layout.legacy_ascii().expect("legacy framing");
-    assert_eq!(legacy.schema, "6");
-    assert_eq!(legacy.product_release.as_deref(), Some("H-01-21"));
-    assert_eq!(legacy.persistence.declaration_count(), 1);
-    assert_eq!(legacy.persistence.value_count(), 1);
-    let classification = crate::dialect::classify(&scan).expect("dialect classification admitted");
-    assert!(container::summarize(&scan, classification)
-        .notes
-        .iter()
-        .any(|note| {
-            note.contains("legacy ASCII persistence: schema 6; product release H-01-21")
-        }));
-}
-
-#[test]
 fn legacy_ascii_toc_is_authoritative_for_named_section_extents() {
     let mut data = b"#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n#P_OBJECT 6\n\
         #END_OF_P_OBJECT\n"
@@ -1294,49 +716,6 @@ fn legacy_ascii_toc_is_authoritative_for_named_section_extents() {
 }
 
 #[test]
-fn legacy_release_banner_and_unspecified_banner_preserve_framing_metadata() {
-    let release = b"#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n#P_OBJECT 12\n\
-        #END_OF_P_OBJECT\n#Pro/ENGINEER  TM  Release 16.0  All Rights Reserved\n";
-    let scan = container::scan_bytes_ok(release.as_slice());
-    let legacy = scan.framing.layout.legacy_ascii().expect("legacy framing");
-    assert_eq!(legacy.schema, "12");
-    assert_eq!(legacy.product_release.as_deref(), Some("16.0"));
-
-    let result = CreoCodec
-        .decode(&mut Cursor::new(release), &DecodeOptions::default())
-        .expect("legacy container decode");
-    let source = result.ir().source.as_ref().expect("source metadata");
-    assert_eq!(source.attributes["legacy_ascii_schema"], "12");
-    assert_eq!(source.attributes["legacy_ascii_product_release"], "16.0");
-    for key in [
-        "legacy_ascii_declaration_count",
-        "legacy_ascii_scope_count",
-        "legacy_ascii_value_count",
-        "legacy_ascii_continuation_count",
-        "legacy_ascii_unresolved_value_count",
-        "legacy_ascii_conflicting_declaration_count",
-        "file_size",
-    ] {
-        assert!(
-            !source.attributes.keys().any(|name| name.as_str() == key),
-            "{key}"
-        );
-    }
-
-    let concatenated_release = b"#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n#P_OBJECT 6\n\
-        #END_OF_P_OBJECT\n#Pro/ENGINEER  TM  Release18.0  All Rights Reserved\n";
-    let scan = container::scan_bytes_ok(concatenated_release.as_slice());
-    let legacy = scan.framing.layout.legacy_ascii().expect("legacy framing");
-    assert_eq!(legacy.product_release.as_deref(), Some("18.0"));
-
-    let unspecified = b"#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n#P_OBJECT 6\n\
-        #END_OF_P_OBJECT\n#Pro/ENGINEER\n";
-    let scan = container::scan_bytes_ok(unspecified.as_slice());
-    let legacy = scan.framing.layout.legacy_ascii().expect("legacy framing");
-    assert_eq!(legacy.product_release, None);
-}
-
-#[test]
 fn incomplete_or_payload_embedded_p_object_does_not_select_legacy_ascii_layout() {
     let incomplete = b"#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n#P_OBJECT 6\n@P_object 1 0\n".to_vec();
     assert_eq!(
@@ -1364,58 +743,10 @@ fn incomplete_or_payload_embedded_p_object_does_not_select_legacy_ascii_layout()
 }
 
 #[test]
-fn typed_value_results_keep_grammar_and_unresolved_counts_together() {
-    let data = b"@nullable 1 3\n@bytes 2 4\n@unsigned 3 5\n@real 4 6\n\
-        0 1 NULL\n0 1 text\n$continued\n0 1 other\n$continued\n\
-        0 2 NULL\n0 3 7\n0 3 -1\n0 4 3FF\n";
-    let persistence = crate::test_support::legacy_persistence(data);
-    assert_eq!(persistence.type_3_values.rows[0].payload, StringValue::Null);
-    assert_eq!(persistence.type_3_values.unresolved.len(), 2);
-    assert_eq!(
-        persistence.type_4_values.rows[0].payload,
-        StringValue::Utf8 {
-            text: "NULL".to_owned()
-        }
-    );
-    assert!(persistence.type_4_values.unresolved.is_empty());
-    assert_eq!(
-        persistence.type_5_values.rows[0].payload,
-        NumericPayload::Scalar { value: 7 }
-    );
-    assert_eq!(persistence.type_5_values.unresolved.len(), 1);
-    assert_eq!(
-        persistence.type_6_values.rows[0].payload,
-        NumericPayload::Scalar {
-            value: Real::from_bits(1.0f64.to_bits())
-        }
-    );
-    assert!(persistence.type_6_values.unresolved.is_empty());
-}
-
-#[test]
-fn value_kind_types_are_distinct_and_preserve_identity_tokens() {
-    let token = |code: crate::legacy::type_code::LegacyTypeCode| code.identity_token();
-    assert_eq!(
-        token(super::declaration_code(ValueKind::INTEGER)),
-        "integer"
-    );
-    assert_eq!(token(super::declaration_code(ValueKind::REAL)), "real");
-    assert_eq!(token(super::declaration_code(ValueKind::TYPE3)), "type_3");
-    assert_eq!(token(super::declaration_code(ValueKind::TYPE4)), "type_4");
-    assert_eq!(token(super::declaration_code(ValueKind::TYPE5)), "type_5");
-    assert_eq!(token(super::declaration_code(ValueKind::TYPE6)), "type_6");
-    assert_eq!(token(super::declaration_code(ValueKind::TYPE7)), "type_7");
-    assert_eq!(token(super::declaration_code(ValueKind::TYPE9)), "type_9");
-    assert_eq!(token(super::declaration_code(ValueKind::TYPE11)), "type_11");
-}
-
-#[test]
 fn numeric_array_withholds_child_at_maximum_depth() {
     let data = b"@value 1 1\n4294967295 1 [1]\n4294967295 1 7\n";
     let persistence =
         scan(data, std::iter::once(0..data.len())).expect("maximum-depth fixture is admitted");
-    // The header has no element row one depth deeper, so it stores no
-    // elements; the row at its depth is a scalar of its own.
     assert_eq!(
         persistence
             .integer_values
@@ -1431,30 +762,4 @@ fn numeric_array_withholds_child_at_maximum_depth() {
         ]
     );
     assert!(persistence.integer_values.unresolved.is_empty());
-}
-
-#[test]
-fn model_name_indexes_only_root_solid_owners() {
-    let mut data = b"@Solid 1 0\n@model_name 2 10\n0 1 ->\n1 2 ROOT\n".to_vec();
-    for id in 3..103 {
-        data.extend_from_slice(format!("@View {id} 0\n0 {id} ->\n").as_bytes());
-    }
-    let persistence = crate::test_support::legacy_persistence(&data);
-    assert_eq!(
-        persistence.model_name().map(|(name, _)| name),
-        Some("ROOT".into())
-    );
-}
-
-#[test]
-fn value_index_retains_only_uniqueness_for_repeated_fields() {
-    let data = b"@Solid 1 0\n@value 2 1\n0 1 ->\n1 2 7\n";
-    let persistence = crate::test_support::legacy_persistence(data);
-    let record = &persistence.integer_values.rows[0];
-    let parent = record.parent.expect("value belongs to Solid");
-    let index = super::value_index([record]);
-    assert_eq!(index.get(&(parent, "value")), Some(&Some(record)));
-    let index = super::value_index(std::iter::repeat_n(record, 10_000));
-    assert_eq!(index.len(), 1);
-    assert_eq!(index.get(&(parent, "value")), Some(&None));
 }

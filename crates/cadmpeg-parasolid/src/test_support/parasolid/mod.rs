@@ -19,7 +19,7 @@ pub fn parasolid_with_body(description: &str, schema: &str, body: &[u8]) -> Vec<
         .to_be_bytes(),
     );
     b.extend_from_slice(description.as_bytes());
-    b.extend_from_slice(&[0x00, 0x00]); // padding
+    b.extend_from_slice(&[0x00, 0x00]);
     b.push(u8::try_from(schema.len()).unwrap_or_else(|error| panic!("length fits u8: {error:?}")));
     b.extend_from_slice(schema.as_bytes());
     b.extend_from_slice(body);
@@ -46,11 +46,11 @@ pub fn bef64(b: &mut Vec<u8>, v: f64) {
 pub fn plane_carrier(attr: u16, origin: [f64; 3], normal: [f64; 3], refdir: [f64; 3]) -> Vec<u8> {
     let mut b = vec![0x00, 0x32];
     be16(&mut b, attr);
-    be32(&mut b, 0); // ordinal
+    be32(&mut b, 0);
     for _ in 0..5 {
-        be16(&mut b, 0); // refs[5]
+        be16(&mut b, 0);
     }
-    b.push(0x2b); // marker
+    b.push(0x2b);
     for v in origin.into_iter().chain(normal).chain(refdir) {
         bef64(&mut b, v);
     }
@@ -301,7 +301,6 @@ pub fn sphere_carrier(attr: u16, center: [f64; 3], radius: f64) -> Vec<u8> {
     b
 }
 
-/// Offset of the orientation marker in a compact carrier from `circle_carrier`.
 const COMPACT_MARKER_AT: usize = 18;
 
 pub fn circle_carrier(attr: u16, center: [f64; 3], axis: [f64; 3], radius: f64) -> Vec<u8> {
@@ -379,7 +378,6 @@ pub fn closed_cylinder_body() -> Vec<u8> {
 pub fn sphere_patch_body() -> Vec<u8> {
     let mut b = Vec::new();
     b.extend(sphere_carrier(100, [0.0, 0.0, 0.0], 1.0));
-    // Each circle runs along its edge in a loop without forward links.
     for (attr, axis) in [
         (70, [1.0, 0.0, 0.0]),
         (71, [0.0, 1.0, 0.0]),
@@ -394,7 +392,6 @@ pub fn sphere_patch_body() -> Vec<u8> {
     b.extend(coedge(30, 20, 31, 50, 0, 40, false));
     b.extend(coedge(31, 20, 32, 51, 0, 41, false));
     b.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    // Each edge is the great circle through its vertices.
     b.extend(edge_use(40, 72));
     b.extend(edge_use(41, 70));
     b.extend(edge_use(42, 71));
@@ -770,16 +767,16 @@ pub fn markerless_nurbs_surface_carrier(
 /// Bridge `00 0e`: `refs[2]` = loop head, `refs[4]` = surface carrier.
 pub fn bridge(attr: u16, loop_attr: u16, surface_attr: u16) -> Vec<u8> {
     let mut b = vec![0x00, 0x0e];
-    be16(&mut b, attr); // p+0
-    be32(&mut b, 0); // p+2 seq
-    be16(&mut b, 0); // p+6 ref0
-    b.extend_from_slice(&MAGIC); // p+8..16
+    be16(&mut b, attr);
+    be32(&mut b, 0);
+    be16(&mut b, 0);
+    b.extend_from_slice(&MAGIC);
     let refs = [0u16, 0, loop_attr, 0, surface_attr];
     for r in refs {
-        be16(&mut b, r); // p+16..26
+        be16(&mut b, r);
     }
-    b.push(0x2b); // p+26 marker
-    b.extend_from_slice(&[0u8; 10]); // p+27..37 tail
+    b.push(0x2b);
+    b.extend_from_slice(&[0u8; 10]);
     b
 }
 
@@ -852,11 +849,11 @@ pub fn entity53_color(attr: u16, rgb: [f64; 3]) -> Vec<u8> {
 /// Loop head `00 0f`: `refs[1]` = first coedge, `refs[2]` = owning bridge.
 pub fn loop_head(attr: u16, first_coedge: u16, bridge_attr: u16) -> Vec<u8> {
     let mut b = vec![0x00, 0x0f];
-    be16(&mut b, attr); // p+0
-    be32(&mut b, 0); // p+2 seq
+    be16(&mut b, attr);
+    be32(&mut b, 0);
     let refs = [0u16, first_coedge, bridge_attr, 0];
     for r in refs {
-        be16(&mut b, r); // p+6..14
+        be16(&mut b, r);
     }
     b
 }
@@ -896,12 +893,12 @@ pub fn coedge(
     reversed: bool,
 ) -> Vec<u8> {
     let mut b = vec![0x00, 0x11];
-    be16(&mut b, attr); // p+0
+    be16(&mut b, attr);
     let refs = [0u16, owner_loop, 0, next, start_vuse, twin, edge_use, 0, 0];
     for r in refs {
-        be16(&mut b, r); // p+2..20
+        be16(&mut b, r);
     }
-    b.push(if reversed { 0x2d } else { 0x2b }); // p+20 marker
+    b.push(if reversed { 0x2d } else { 0x2b });
     b
 }
 
@@ -949,9 +946,6 @@ pub fn edge_use(attr: u16, curve_attr: u16) -> Vec<u8> {
     edge_use_with_canonical(attr, 0, curve_attr, 900)
 }
 
-/// Bare edge-use `refs[0]` names the forward coedge that stores the edge
-/// direction. A zero canonical reference is reserved for compact fixtures
-/// whose unique forward coedge supplies the same relation.
 fn edge_use_with_canonical(
     attr: u16,
     canonical_coedge: u16,
@@ -959,13 +953,13 @@ fn edge_use_with_canonical(
     owner: u16,
 ) -> Vec<u8> {
     let mut b = vec![0x00, 0x10];
-    be16(&mut b, attr); // p+0
-    be32(&mut b, 0); // p+2 seq
-    be16(&mut b, 0); // p+6 ref0
-    b.extend_from_slice(&MAGIC); // p+8..16
+    be16(&mut b, attr);
+    be32(&mut b, 0);
+    be16(&mut b, 0);
+    b.extend_from_slice(&MAGIC);
     let refs = [canonical_coedge, 0, 0, curve_attr, 0, 0];
     for r in refs {
-        be16(&mut b, r); // p+16..28
+        be16(&mut b, r);
     }
     be16(&mut b, owner);
     b
@@ -1204,13 +1198,13 @@ pub fn complete_fixture_vertex_owners(bytes: &mut Vec<u8>) {
 /// World point `00 1d`: xyz f64 BE (metres) at body+14.
 pub fn world_point(attr: u16, xyz: [f64; 3]) -> Vec<u8> {
     let mut b = vec![0x00, 0x1d];
-    be16(&mut b, attr); // p+0
-    be32(&mut b, 0); // p+2 seq
+    be16(&mut b, attr);
+    be32(&mut b, 0);
     for _ in 0..4 {
-        be16(&mut b, 0); // p+6..14 refs[4]
+        be16(&mut b, 0);
     }
     for v in xyz {
-        bef64(&mut b, v); // p+14..38
+        bef64(&mut b, v);
     }
     b
 }
@@ -1291,7 +1285,6 @@ fn typed_prefix(bytes: &mut Vec<u8>, tag: [u8; 2], attr: u16, node_id: u32) {
     be32(bytes, node_id);
 }
 
-/// Append one validated XT ownership graph for a compact face bridge.
 fn typed_single_face_ownership(
     bytes: &mut Vec<u8>,
     body_attr: u16,

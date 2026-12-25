@@ -17,7 +17,6 @@ use crate::scalar::{FiniteReal, PositiveLength};
 
 const LARGEST: &str = "no single largest piece";
 
-/// The fillet whose transition is a `SweptAround` between sets of `radii`.
 fn swept(radii: Vec<Dimension<PositiveLength>>) -> CadIr {
     let between = (0..u32::try_from(radii.len()).unwrap()).collect();
     let sets = radii

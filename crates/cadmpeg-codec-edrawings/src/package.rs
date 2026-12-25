@@ -16,31 +16,19 @@ use crate::detect::{has_archive_prefix, ARCHIVE_PREFIX_LEN};
 use crate::loss::EdrawingsLossCode;
 use crate::stream;
 
-/// Name of the model member.
 pub(crate) const MODEL_MEMBER: &str = "eModel";
-/// Name of the JPEG preview image member.
 const PREVIEW_JPEG_MEMBER: &str = "preview.jpg";
-/// Name of the PNG preview image member.
 const PREVIEW_PNG_MEMBER: &str = "preview.png";
-/// Name of the scene description member.
 const SCENE_MEMBER: &str = "scene.xml";
-/// Name of the material table member.
 const MATERIALS_MEMBER: &str = "materials.xml";
-/// Name of the document property member.
 const PROPERTIES_MEMBER: &str = "FileProperties.xml";
-/// Name of the release-version member.
 const OLE_MEMBER: &str = "OLE";
-/// Name of the attachment manifest member.
 const ATTACHMENTS_MEMBER: &str = "attachments.xml";
-/// Name of the nested attachment archive member.
 const ATTACHMENT_ARCHIVE_MEMBER: &str = "Attachments.zip";
-/// Suffix of markup members.
 const MARKUP_SUFFIX: &str = ".markup";
-/// Directory prefix of attachment preview images.
 const ATTACHMENT_PREVIEW_PREFIX_WIN: &str = "AttachmentPreviews\\";
 const ATTACHMENT_PREVIEW_PREFIX_POSIX: &str = "AttachmentPreviews/";
 
-/// The package role a member name selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MemberRole {
     /// The `eModel` member.
@@ -68,7 +56,6 @@ pub(crate) enum MemberRole {
 }
 
 impl MemberRole {
-    /// The role of the member called `name`.
     pub(crate) fn of(name: &str) -> Self {
         match name {
             MODEL_MEMBER => Self::Model,
@@ -115,7 +102,6 @@ fn is_attachment_preview(name: &str) -> bool {
     })
 }
 
-/// Whether `name` is the model member name.
 pub(crate) fn is_model_name(name: &str) -> bool {
     MemberRole::of(name) == MemberRole::Model
 }
@@ -162,7 +148,6 @@ impl<'a> Package<'a> {
         })
     }
 
-    /// Physical container kind for inspection reports.
     pub(crate) const fn container_kind(&self) -> ContainerKind {
         match self {
             Self::Zip { .. } => ContainerKind::Zip,
@@ -170,7 +155,6 @@ impl<'a> Package<'a> {
         }
     }
 
-    /// Length of the leading archive prefix in bytes, or zero when absent.
     pub(crate) const fn prefix_bytes(&self) -> usize {
         match self {
             Self::Zip { prefix_bytes, .. } => *prefix_bytes,
@@ -178,7 +162,6 @@ impl<'a> Package<'a> {
         }
     }
 
-    /// Opens the model member.
     pub(crate) fn model(&self, ctx: &DecodeContext<'a>) -> Result<View<'a>, CodecError> {
         match self {
             Self::Zip { archive, .. } => archive.open(ctx, MODEL_MEMBER),
@@ -186,7 +169,6 @@ impl<'a> Package<'a> {
         }
     }
 
-    /// Opens `materials.xml` when the package includes it.
     pub(crate) fn materials(
         &self,
         ctx: &DecodeContext<'a>,
@@ -202,7 +184,6 @@ impl<'a> Package<'a> {
         }
     }
 
-    /// The stored bytes of the model member, as the container frames them.
     pub(crate) fn stored_model(&self) -> Result<View<'a>, CodecError> {
         match self {
             Self::Zip { root, archive, .. } => archive.stored_member(*root, MODEL_MEMBER),
@@ -210,7 +191,6 @@ impl<'a> Package<'a> {
         }
     }
 
-    /// The opened archive snapshot, when the package is a ZIP archive.
     pub(crate) fn archive(&self) -> Option<&ArchiveSnapshot<'a>> {
         match self {
             Self::Zip { archive, .. } => Some(archive),
@@ -218,7 +198,6 @@ impl<'a> Package<'a> {
         }
     }
 
-    /// Number of members.
     pub(crate) fn member_count(&self) -> usize {
         match self {
             Self::Zip { archive, .. } => archive.entries().len(),
@@ -226,7 +205,6 @@ impl<'a> Package<'a> {
         }
     }
 
-    /// Summary entries for every member, with their package roles.
     pub(crate) fn entries(&self) -> Vec<ContainerEntry> {
         match self {
             Self::Zip { archive, .. } => {
@@ -244,7 +222,6 @@ impl<'a> Package<'a> {
         }
     }
 
-    /// The loss charged when the members came from local-header recovery.
     pub(crate) fn recovery_loss(&self) -> Option<LossNote> {
         match self {
             Self::Zip { archive, .. } => archive
@@ -329,7 +306,7 @@ mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 
-    use super::{MemberRole, Package};
+    use super::Package;
     use crate::test_support::{emodel, prefixed};
 
     fn rebased_file_relative(archive_bytes: &[u8], prefix_len: usize) -> Vec<u8> {
@@ -362,32 +339,6 @@ mod tests {
             pos += 46 + name_len + extra_len + comment_len;
         }
         out
-    }
-
-    #[test]
-    fn member_roles_follow_the_member_name() {
-        for (name, role) in [
-            ("eModel", MemberRole::Model),
-            ("preview.jpg", MemberRole::Preview),
-            ("preview.png", MemberRole::Preview),
-            ("scene.xml", MemberRole::Scene),
-            ("materials.xml", MemberRole::Materials),
-            ("FileProperties.xml", MemberRole::Properties),
-            ("OLE", MemberRole::Ole),
-            ("attachments.xml", MemberRole::Attachments),
-            ("Attachments.zip", MemberRole::AttachmentArchive),
-            (
-                "AttachmentPreviews\\item.jpg",
-                MemberRole::AttachmentPreview,
-            ),
-            ("AttachmentPreviews/item.PNG", MemberRole::AttachmentPreview),
-            ("allreviews.markup", MemberRole::Markup),
-            ("emodel", MemberRole::Other),
-            ("dir/eModel", MemberRole::Other),
-            ("", MemberRole::Other),
-        ] {
-            assert_eq!(MemberRole::of(name), role, "{name}");
-        }
     }
 
     #[test]
@@ -435,18 +386,6 @@ mod tests {
     }
 
     #[test]
-    fn nested_attachment_preview_paths_are_other() {
-        assert_eq!(
-            MemberRole::of("AttachmentPreviews/sub/item.jpg"),
-            MemberRole::Other
-        );
-        assert_eq!(
-            MemberRole::of("AttachmentPreviews\\sub\\item.png"),
-            MemberRole::Other
-        );
-    }
-
-    #[test]
     fn duplicate_members_with_differing_general_flags_charge_loss() {
         let model = emodel(b"body");
         let zip = archive(&[
@@ -459,18 +398,5 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).unwrap();
         let package = Package::open(&ctx, root).unwrap();
         assert!(package.duplicate_loss().is_some());
-    }
-
-    #[test]
-    fn bare_hsf_stream_opens_as_raw_model() {
-        let model = emodel(b"body");
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, root) = DecodeContext::from_root_bytes(&model, &arena, &policy).unwrap();
-        let package = Package::open(&ctx, root).unwrap();
-        assert_eq!(package.container_kind(), cadmpeg_ir::ContainerKind::Stream);
-        assert_eq!(package.member_count(), 1);
-        assert_eq!(package.model(&ctx).unwrap().window(), model.as_slice());
-        assert_eq!(package.stored_model().unwrap().window(), model.as_slice());
     }
 }

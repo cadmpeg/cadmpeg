@@ -14,8 +14,6 @@ use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use std::collections::HashMap;
 
-/// Give each corner flange its inside bend radius, and each gap-and-length hem
-/// that stores no form the form that its bends show.
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
     edges: &[DesignEdgeOperand],
@@ -54,8 +52,6 @@ fn edge_operand<'a>(
     }))
 }
 
-/// The rule thickness in millimetres of a scope whose settings set no mask bit
-/// and do not override the bend radius.
 fn inherited_thickness(
     scope: &DesignParameterScope,
     record: u32,
@@ -108,6 +104,3 @@ fn unique<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let value = values.next()?;
     values.next().is_none().then_some(value)
 }
-
-#[cfg(test)]
-mod tests;

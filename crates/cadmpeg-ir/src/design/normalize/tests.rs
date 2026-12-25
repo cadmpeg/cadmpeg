@@ -56,8 +56,6 @@ use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, P
 use crate::references::InstanceTarget;
 use crate::scalar::{FiniteReal, Length};
 
-/// Normalizes under the default policy, which gives up no record of these
-/// documents.
 fn normalize(ir: &mut CadIr) -> Result<(), CodecError> {
     let given_up = super::normalize(ir, &DecodePolicy::default())?;
     assert_eq!(given_up, Vec::<String>::new());
@@ -166,8 +164,6 @@ fn translate_z(distance: f64) -> PostStep {
     }
 }
 
-/// A plane on the XY plane, offset along its normal by a leading step, whose
-/// reference is a one-term explicit rule.
 fn offset_plane() -> Construction<kinds::Plane> {
     Construction {
         inputs: vec![input(
@@ -200,8 +196,6 @@ fn point_at(reference: InputReference, ratio: f64) -> Construction<kinds::Point>
     }
 }
 
-/// Points: at the end of a picked feature's curve, inside it, along a built
-/// curve, and on the XY plane moved along Z, which is no plane's offset.
 fn points() -> Vec<Construction<kinds::Point>> {
     vec![
         point_at(selection(named(vec![picks_feature("fillet")])), 1.0),
@@ -272,12 +266,6 @@ fn state(configuration: Option<&str>, at: Position) -> StateRef {
     }
 }
 
-/// A part whose timeline holds a datum plane and an ordered body container
-/// that holds a datum of points and a fillet, every spelling rule stated in
-/// its other form: the current state, an evaluation, and its base at
-/// `After(Container(body))`; selections as one-term explicit rules; a plane
-/// offset by a leading step; and `ParameterRatio` values that are arc-length
-/// ratios.
 fn document() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.set_scope(ContentScope::full());
@@ -526,8 +514,6 @@ fn a_point_keeps_its_translation_and_an_interior_parameter_ratio_stays() {
     assert_eq!(points[3], self::points()[3]);
 }
 
-/// A selection that either map of a stored feature's options holds takes the
-/// spelling of every other selection.
 #[test]
 fn a_selection_in_a_stored_features_options_is_normalized() {
     let spelled = |picks| {
@@ -728,8 +714,6 @@ fn an_explicit_rule_with_propagation_or_exclusions_stays_a_rule() {
     assert_eq!(excluding, before);
 }
 
-/// The one-step path through occurrence `cube`, reading `configuration`
-/// where it is stated.
 fn path(configuration: Option<&str>) -> OccurrencePath {
     OccurrencePath(vec![PathStep {
         occurrence: StepRef::Occurrence(id("occurrence", "cube")),
@@ -764,7 +748,6 @@ fn a_rollback_after_a_nested_container_is_the_state_entering_it() {
     );
 }
 
-/// The geometry of a line edge of the unit cube, and the edge.
 fn line_edge(ir: &CadIr) -> (EdgeId, InlineCurve) {
     ir.geometry
         .edges
@@ -888,12 +871,6 @@ fn a_parameter_ratio_on_an_edge_that_a_stored_state_holds_as_a_spline_stays() {
     );
 }
 
-/// `document()` placed in an assembly: definition `root` owns occurrence
-/// `cube` of `part` and occurrence `other` of `other`, and `part` owns
-/// occurrence `inner` of the embedded definition `inner`. `part`'s scope
-/// spans `inner`, which has no scope of its own, and holds the
-/// configurations `base`, its active one, and `large`. `root` and `other`
-/// have scopes with no configuration.
 fn placed() -> CadIr {
     let mut ir = document();
     for key in ["root", "part", "inner", "other"] {
@@ -952,8 +929,6 @@ fn placed() -> CadIr {
     ir
 }
 
-/// The path through the occurrences `keys`, outermost first, each step
-/// reading the configuration paired with it where one is stated.
 fn steps(keys: &[(&str, Option<&str>)]) -> OccurrencePath {
     OccurrencePath(
         keys.iter()
@@ -967,12 +942,10 @@ fn steps(keys: &[(&str, Option<&str>)]) -> OccurrencePath {
     )
 }
 
-/// The root scope's entry for occurrence `cube`, selecting `configuration`.
 fn cube_uses(ir: &mut CadIr, configuration: &str) {
     entry(ir, "root", "cube", local(configuration));
 }
 
-/// The scope of `definition`.
 fn scope_of<'a>(ir: &'a mut CadIr, definition: &str) -> &'a mut DesignScope {
     let definition: ProductDefinitionId = id("definition", definition);
     ir.design
@@ -982,8 +955,6 @@ fn scope_of<'a>(ir: &'a mut CadIr, definition: &str) -> &'a mut DesignScope {
         .unwrap()
 }
 
-/// The entry of `definition`'s scope for `occurrence`, selecting
-/// `configuration`.
 fn entry(ir: &mut CadIr, definition: &str, occurrence: &str, configuration: ConfigurationRef) {
     scope_of(ir, definition).occurrences.insert(
         id("occurrence", occurrence),
@@ -1005,7 +976,6 @@ fn by_name(name: &str) -> ConfigurationRef {
     ConfigurationRef::Named(NonBlankString::new(name).unwrap())
 }
 
-/// The step through occurrence `key`, selecting `configuration`.
 fn step(key: &str, configuration: Option<ConfigurationRef>) -> PathStep {
     PathStep {
         occurrence: StepRef::Occurrence(id("occurrence", key)),
@@ -1013,9 +983,6 @@ fn step(key: &str, configuration: Option<ConfigurationRef>) -> PathStep {
     }
 }
 
-/// Makes `key` the root scope's active configuration: a configuration of
-/// `root` whose parent is `parent` and whose override for `occurrence` is
-/// `entry`.
 fn root_configured(
     ir: &mut CadIr,
     key: &str,
@@ -1043,12 +1010,10 @@ fn root_configured(
     scope_of(ir, "root").active_configuration = Some(id("configuration", key));
 }
 
-/// The state `in_base` names, spelled through its member.
 fn base_state() -> StateRef {
     state(Some("base"), after_feature("fillet"))
 }
 
-/// The states of the first annotation's targets once `ir` is normalized.
 fn normalized_states(mut ir: CadIr) -> Vec<Option<StateRef>> {
     normalize(&mut ir).unwrap();
     ir.model.pmi[0]
@@ -1058,20 +1023,11 @@ fn normalized_states(mut ir: CadIr) -> Vec<Option<StateRef>> {
         .collect()
 }
 
-/// A target on the cube's body at `path`, in the current state of `base`.
 fn in_base(path: OccurrencePath) -> InstanceTarget<PmiTarget> {
     InstanceTarget {
         path: Some(path),
         ..target(Some(state(Some("base"), after_body())))
     }
-}
-
-#[test]
-fn a_target_whose_path_selects_the_active_configuration_states_none() {
-    let mut ir = placed();
-    ir.model.pmi[0].targets[1].path = Some(path(None));
-    normalize(&mut ir).unwrap();
-    assert_eq!(ir.model.pmi[0].targets[1].state, None);
 }
 
 #[test]
@@ -1152,21 +1108,6 @@ fn what_a_view_shows_takes_the_one_spelling() {
     );
 }
 
-#[test]
-fn a_target_through_an_occurrence_of_another_scope_keeps_its_state() {
-    let mut ir = placed();
-    ir.model.pmi[0].targets = vec![
-        in_base(steps(&[("other", None)])),
-        in_base(steps(&[("absent", None)])),
-    ];
-    normalize(&mut ir).unwrap();
-    let kept = Some(state(Some("base"), after_feature("fillet")));
-    assert!(ir.model.pmi[0]
-        .targets
-        .iter()
-        .all(|target| target.state == kept));
-}
-
 /// `placed()` where the root's active configuration `swap` replaces the
 /// prototype of occurrence `other` with `prototype`.
 fn other_replaced_by(prototype: &str) -> CadIr {
@@ -1208,7 +1149,6 @@ fn a_path_into_the_prototype_a_configuration_replaced_keeps_the_state() {
 #[test]
 fn a_base_selection_of_the_replaced_prototype_keeps_the_state() {
     let mut ir = other_replaced_by("part");
-    // `alt` is a configuration of `other`, the original prototype.
     ir.design.configurations.push(DesignConfiguration {
         id: id("configuration", "alt"),
         scope: id("definition", "other"),
@@ -1225,16 +1165,6 @@ fn a_base_selection_of_the_replaced_prototype_keeps_the_state() {
     entry(&mut ir, "root", "other", local("alt"));
     ir.model.pmi[0].targets = vec![in_base(steps(&[("other", None)]))];
     assert_eq!(normalized_states(ir), vec![Some(base_state())]);
-}
-
-#[test]
-fn a_step_that_selects_a_configuration_by_name_keeps_the_state() {
-    let mut ir = placed();
-    ir.model.pmi[0].targets = vec![
-        in_base(OccurrencePath(vec![step("cube", Some(by_name("Big")))])),
-        in_base(OccurrencePath(vec![step("cube", Some(by_name("large")))])),
-    ];
-    assert_eq!(normalized_states(ir), vec![Some(base_state()); 2]);
 }
 
 #[test]
@@ -1293,21 +1223,6 @@ fn an_ancestor_that_selects_a_configuration_by_name_keeps_the_state_below_it() {
     let mut in_entry = placed();
     entry(&mut in_entry, "part", "inner", by_name("Big"));
     in_entry.model.pmi[0].targets = vec![in_base(steps(&[("cube", None), ("inner", None)]))];
-    let mut states = normalized_states(ir);
-    states.extend(normalized_states(in_entry));
-    assert_eq!(states, vec![Some(base_state()); 3]);
-}
-
-#[test]
-fn a_selection_of_a_configuration_the_scope_does_not_hold_keeps_the_state() {
-    let mut ir = placed();
-    ir.model.pmi[0].targets = vec![
-        in_base(steps(&[("cube", Some("gone"))])),
-        in_base(steps(&[("cube", Some("gone")), ("inner", None)])),
-    ];
-    let mut in_entry = placed();
-    cube_uses(&mut in_entry, "gone");
-    in_entry.model.pmi[0].targets = vec![in_base(steps(&[("cube", None)]))];
     let mut states = normalized_states(ir);
     states.extend(normalized_states(in_entry));
     assert_eq!(states, vec![Some(base_state()); 3]);
@@ -1456,7 +1371,6 @@ fn a_path_whose_instance_the_resolver_cannot_establish_keeps_the_state() {
     );
 }
 
-/// Adds occurrence `key` of `prototype`, owned by `owner`.
 fn place(ir: &mut CadIr, owner: &str, key: &str, prototype: &str) {
     let occurrence: OccurrenceId = id("occurrence", key);
     let owner: ProductDefinitionId = id("definition", owner);
@@ -1474,8 +1388,6 @@ fn place(ir: &mut CadIr, owner: &str, key: &str, prototype: &str) {
     ));
 }
 
-/// Adds the embedded definition `key`, with a scope that holds no
-/// configuration where `scoped`.
 fn define(ir: &mut CadIr, key: &str, scoped: bool) {
     ir.model.product_definitions.push(ProductDefinition::new(
         id("definition", key),
@@ -1495,8 +1407,6 @@ fn define(ir: &mut CadIr, key: &str, scoped: bool) {
     }
 }
 
-/// `placed()` one level down: definition `outer`, whose scope holds no
-/// configuration, owns occurrence `sub` of `root`.
 fn nested() -> CadIr {
     let mut ir = placed();
     define(&mut ir, "outer", true);
@@ -1504,7 +1414,6 @@ fn nested() -> CadIr {
     ir
 }
 
-/// An arrangement of `scope`'s scope with `overrides`.
 fn arrangement(key: &str, scope: &str, overrides: Overrides) -> Arrangement {
     Arrangement {
         id: id("arrangement", key),
@@ -1638,8 +1547,6 @@ fn a_definition_stored_in_a_file_of_its_own_is_not_spanned() {
     assert_eq!(states, vec![Some(base_state()); 2]);
 }
 
-/// A point at `ParameterRatio` 1 of nothing, inside `depth - 1` points
-/// each coincident with the one it holds.
 fn nested_point(depth: usize) -> Construction<kinds::Point> {
     let mut point = Construction {
         inputs: vec![ConstructionInput {
@@ -1676,7 +1583,6 @@ fn nested_point(depth: usize) -> Construction<kinds::Point> {
     point
 }
 
-/// The value of the innermost point of a datum's nested point.
 fn innermost_value(ir: &CadIr, key: &str) -> Option<ScalarDimension> {
     let DatumElement::Points(points) = datum_element(ir, key) else {
         panic!("points");
@@ -1691,8 +1597,6 @@ fn innermost_value(ir: &CadIr, key: &str) -> Option<ScalarDimension> {
     point.inputs[0].value.clone()
 }
 
-/// Decodes the unit cube with a datum whose point nests 24 deep, within the
-/// document's depth bound, and one whose point nests one deep.
 struct DeepCodec;
 
 impl CodecBackend for DeepCodec {

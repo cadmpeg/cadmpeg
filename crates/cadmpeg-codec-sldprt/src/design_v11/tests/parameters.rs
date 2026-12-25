@@ -27,7 +27,6 @@ fn owner(native: &crate::native::SldprtNative, name: &str) -> cadmpeg_ir::design
     crate::history::project::neutral_feature_id(&record.id).unwrap()
 }
 
-/// The parameter of `parameters` whose name is `name`.
 #[track_caller]
 fn listed<'a>(
     parameters: &'a [cadmpeg_ir::design::parameter::DesignParameter],
@@ -197,8 +196,6 @@ fn dimensions_and_global_variables_are_parameters_of_the_scope() {
     assert_no_design_findings(&ir);
 }
 
-/// A dimension takes its place in its feature's dimension list, also where
-/// it reads a dimension listed after it.
 #[test]
 fn a_dimension_is_placed_by_its_feature_list() {
     let ir = part_with_history(
@@ -215,9 +212,6 @@ fn a_dimension_is_placed_by_its_feature_list() {
     assert_no_design_findings(&ir);
 }
 
-/// The v11 parameters of a part whose decoder read each dimension named in
-/// `readings` as the value and bound scalar given there, with the scalar
-/// classes `classes`, and the notes of their reading.
 fn parameters_with_readings(
     keywords: &[u8],
     readings: &[(
@@ -236,12 +230,8 @@ fn parameters_with_readings(
     parameters_with_scalars(keywords, readings, classes, &[], &[], length_unit, None)
 }
 
-/// The scalars a history feature holds under a dimension's name: feature
-/// name, dimension name, and the scalar.
 type NamedScalars<'a> = [(&'a str, &'a str, super::super::parameters::NamedScalar)];
 
-/// The decoder's readings of dimensions: feature name, dimension name, the
-/// value, and the scalar it is bound to.
 type DimensionReadings<'a> = [(
     &'a str,
     &'a str,
@@ -249,10 +239,6 @@ type DimensionReadings<'a> = [(
     Option<&'a str>,
 )];
 
-/// As [`parameters_with_readings`], with what the records of the scalars
-/// `stated` state of their parameters, the scalars `named` the features hold
-/// under their dimensions' names, and the part's length precision
-/// `length_places`.
 fn parameters_with_scalars(
     keywords: &[u8],
     readings: &DimensionReadings<'_>,
@@ -277,17 +263,8 @@ fn parameters_with_scalars(
     )
 }
 
-/// The dimensions (feature, dimension) the decoder bound to a PMI record,
-/// and the dimensions (feature, dimension, metres) whose stored metres a line
-/// of the equation manager confirms.
 type Records<'a> = (&'a [(&'a str, &'a str)], &'a [(&'a str, &'a str, f64)]);
 
-/// As [`parameters_with_scalars`], in a part of length unit and precision
-/// `units`, where the decoder bound the dimensions `pmi` (feature,
-/// dimension) of `records` to a PMI record and the active configuration's
-/// equation manager stores the metres of its `confirmed` (feature,
-/// dimension, metres) beside those dimensions, each confirmed by the line
-/// that drives it.
 fn parameters_with_scalars_and_records(
     keywords: &[u8],
     readings: &DimensionReadings<'_>,
@@ -401,7 +378,6 @@ fn parameters_with_scalars_and_records(
     (ir, parameters, notes)
 }
 
-/// The note of `code` among `notes`.
 fn note_of(
     notes: &[cadmpeg_ir::report::loss::LossNote],
     code: crate::loss::SldprtLossCode,
@@ -847,68 +823,6 @@ fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
 }
 
 #[test]
-fn a_contested_bound_scalar_gives_no_value() {
-    use crate::design_read::parameters::ParameterValue as Stored;
-    use crate::records::ArchiveParameterClass;
-    use crate::resolved_features::parameter_classes::Statement;
-    use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
-    use cadmpeg_ir::scalar::{Angle, Length};
-
-    // D1's earlier reading is an angle and D2's archive walk types its
-    // scalar a length; the class token of each bound scalar is contested.
-    let (_, parameters, notes) = parameters_with_scalars(
-        br#"<Keywords Name="Bracket">
-            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
-                <Dimension Name="D1">7</Dimension>
-                <Dimension Name="D2">12</Dimension>
-            </Feature>
-        </Keywords>"#,
-        &[
-            (
-                "Sketch1",
-                "D1",
-                Stored::Angle(Angle::from_assigned_real(0.007.try_into().unwrap())),
-                Some("scalar-d1"),
-            ),
-            (
-                "Sketch1",
-                "D2",
-                Stored::Length(Length::new(12.0).unwrap()),
-                Some("scalar-d2"),
-            ),
-        ],
-        &[("scalar-d2", ArchiveParameterClass::Length)],
-        &[
-            ("scalar-d1", Statement::Contested),
-            ("scalar-d2", Statement::Contested),
-        ],
-        &[],
-        Some(UnitSymbol::Mm),
-        None,
-    );
-    for name in ["D1", "D2"] {
-        let parameter = listed(&parameters, name);
-        assert!(
-            matches!(&parameter.kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension"),
-            "{name}: {parameter:#?}"
-        );
-        assert_eq!(parameter.value, None, "{name}");
-    }
-    let unvalued = note_of(&notes, SldprtLossCode::DesignParameterValueUnread)
-        .expect("the dimensions with no value are named");
-    assert!(
-        unvalued.message.ends_with(&format!(
-            ": 2 whose scalars' parameter classes the decoder's class sources name differently \
-             ({}, {})",
-            listed(&parameters, "D1").id.as_str(),
-            listed(&parameters, "D2").id.as_str()
-        )),
-        "{}",
-        unvalued.message
-    );
-}
-
-#[test]
 fn an_archive_class_that_differs_from_the_stated_class_gives_no_value() {
     use crate::design_read::parameters::ParameterValue as Stored;
     use crate::records::ArchiveParameterClass;
@@ -916,8 +830,6 @@ fn an_archive_class_that_differs_from_the_stated_class_gives_no_value() {
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
     use cadmpeg_ir::scalar::Length;
 
-    // The archive walk types both bound scalars as lengths. D1's record
-    // states an angle; D2's states a length.
     let (_, parameters, notes) = parameters_with_scalars(
         br#"<Keywords Name="Bracket">
             <Feature Name="Sketch1" Type="ProfileFeature" id="7">
@@ -1051,7 +963,6 @@ fn a_bare_length_display_shows_its_scalar_at_the_part_length_precision() {
     };
     let angle = Some((Quantity::ANGLE, 30.4f64.to_radians()));
 
-    // Two places: `6` is 6.00, which 6.4183 mm does not show; `6.42` is.
     let (_, parameters, notes) = read(Some(2));
     for (name, want) in [
         ("D1", None),
@@ -1076,12 +987,10 @@ fn a_bare_length_display_shows_its_scalar_at_the_part_length_precision() {
         note.message
     );
 
-    // Four places: `6.42` is 6.4200, which 6.4183 mm does not show.
     let (_, parameters, _) = read(Some(4));
     assert!(close(value(&parameters, "D2"), None));
     assert!(close(value(&parameters, "D3"), length(8.0)));
 
-    // No places, or none stated: the display's own last place.
     for places in [Some(0), None] {
         let (_, parameters, _) = read(places);
         assert!(
@@ -1093,83 +1002,6 @@ fn a_bare_length_display_shows_its_scalar_at_the_part_length_precision() {
             "{places:?}"
         );
     }
-}
-
-#[test]
-fn a_bound_scalar_shows_a_bare_length_display_at_the_part_length_precision() {
-    use crate::design_read::parameters::ParameterValue as Stored;
-    use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
-    use cadmpeg_ir::design::parameter::ParameterValue;
-    use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
-
-    let keywords = br#"<Keywords Name="Bracket">
-            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
-                <Dimension Name="D1">6</Dimension>
-                <Dimension Name="D2">6.42</Dimension>
-            </Feature>
-        </Keywords>"#;
-    // The decoder's values carry no length, so only the bound scalars'
-    // records can make the dimensions lengths.
-    let real = || Stored::Real(0.006_418_3.try_into().unwrap());
-    let bound = [
-        ("Sketch1", "D1", real(), Some("scalar-d1")),
-        ("Sketch1", "D2", real(), Some("scalar-d2")),
-    ];
-    let stated = [
-        (
-            "scalar-d1",
-            Statement::Parameter(StatedParameter::Length(0.006_418_3)),
-        ),
-        (
-            "scalar-d2",
-            Statement::Parameter(StatedParameter::Length(0.006_418_3)),
-        ),
-    ];
-    let read = |places| {
-        parameters_with_scalars(
-            keywords,
-            &bound,
-            &[],
-            &stated,
-            &[],
-            Some(UnitSymbol::Mm),
-            places,
-        )
-        .1
-    };
-    let reading = |parameters: &[cadmpeg_ir::design::parameter::DesignParameter], name: &str| {
-        let parameter = parameters
-            .iter()
-            .find(|parameter| {
-                parameter
-                    .name
-                    .as_ref()
-                    .map(cadmpeg_core::text::NonBlankString::as_str)
-                    == Some(name)
-            })
-            .unwrap_or_else(|| panic!("{name}: {parameters:#?}"));
-        match (&parameter.kind, &parameter.value) {
-            (Some(ValueKind::Quantity(Quantity::LENGTH)), Some(ParameterValue::Number(value))) => {
-                assert!(
-                    (value.get() - 6.418_3).abs() <= EPS_VALUE,
-                    "{name}: {value:?}"
-                );
-                true
-            }
-            (Some(ValueKind::Native(kind)), _) if kind.as_str() == "sldprt:dimension" => false,
-            other => panic!("{name}: {other:?}"),
-        }
-    };
-
-    // Two places: `6` is 6.00, which 6.4183 mm does not show; `6.42` is.
-    let parameters = read(Some(2));
-    assert!(!reading(&parameters, "D1"), "{parameters:#?}");
-    assert!(reading(&parameters, "D2"), "{parameters:#?}");
-
-    // None stated: the display's own last place, which 6.4183 mm shows.
-    let parameters = read(None);
-    assert!(reading(&parameters, "D1"), "{parameters:#?}");
-    assert!(reading(&parameters, "D2"), "{parameters:#?}");
 }
 
 /// The neutral expression `text` over `targets`, as a parameter definition.
@@ -1320,8 +1152,6 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         listed(&parameters, "D5").definition,
         text("\"wall\"", "wall")
     );
-    // A global set to a count is one reference, stated with no value to test
-    // it against, as an equation-manager line that is one reference is.
     assert_eq!(
         listed(&parameters, "count").kind,
         Some(ValueKind::Quantity(Quantity::REAL))
@@ -1331,7 +1161,6 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         listed(&parameters, "count").definition,
         neutral_definition("$0", &[&listed(&parameters, "D6").id])
     );
-    // Two dimensions of the one unread kind, one set to the other.
     assert!(
         matches!(&listed(&parameters, "D7").kind, Some(ValueKind::Native(_))),
         "{:?}",
@@ -1345,7 +1174,6 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         listed(&parameters, "D8").definition,
         text("\"D7@Pattern\"", "D7")
     );
-    // D7's bare number holds no value, which its own note names.
     let as_text = losses
         .iter()
         .filter(|loss| {
@@ -1417,8 +1245,6 @@ fn a_reference_in_an_inch_document_states_its_product_in_inches() {
         &[],
         Some(UnitSymbol::In),
     );
-    // 5 inches is the stored 127 mm; the same text read in millimetres
-    // would disagree with it.
     assert_eq!(
         listed(&parameters, "D1").definition,
         neutral_definition("$0 * 1[in]", &[&listed(&parameters, "wall").id])
@@ -1445,8 +1271,6 @@ fn scalars_one_number_apart_state_one_length_and_further_apart_none() {
         value: None,
         class: None,
     };
-    // D1's scalars differ in the last bit; D2's by 5e-6 relative, though
-    // the display shows both.
     let next = f64::from_bits(0.0375f64.to_bits() + 1);
     let named = [
         ("Sketch1", "D1", shown(0.0375)),

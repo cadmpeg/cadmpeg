@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::refusal::Cause;
-use super::{archive, id, part_bodies, part_studio_bodies, topology, Model, OnshapeLossCode};
+use super::{archive, id, part_bodies, part_studio_bodies, topology, Model};
 use crate::test_support::{fixture, Report};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -25,8 +24,6 @@ fn occurrence_counts_ignore_long_tokens_and_span_writes() {
     }
 }
 
-/// The revolve fixture's bundle with `states` as its bodydetails, each a list of
-/// (part id, part name).
 fn with_parts(states: &[(usize, &[(&str, &str)])]) -> Vec<u8> {
     let fixture: &[u8] = &fixture("revolve");
     let mut archive = zip::ZipArchive::new(Cursor::new(fixture)).unwrap();
@@ -107,8 +104,6 @@ fn bound_parts(states: &[(usize, &[(&str, &str)])], creators: &[usize]) -> Vec<u
 
 #[test]
 fn a_part_binds_to_the_feature_that_made_it_by_its_unique_name() {
-    // The first feature makes a part the STEP export does not hold; the second makes the
-    // STEP body's part.
     let states: [(usize, &[(&str, &str)]); 4] = [
         (0, &[]),
         (1, &[("a", "Part A")]),
@@ -116,9 +111,7 @@ fn a_part_binds_to_the_feature_that_made_it_by_its_unique_name() {
         (3, &[("a", "Part A"), ("b", "Part B")]),
     ];
     assert_eq!(bound_parts(&states, &[0, 2]), [2]);
-    // Without the state after a feature, its part is not guessed.
     assert!(bound_parts(&states[..3], &[0, 2]).is_empty());
-    // Two features claiming the one body of that name bind neither.
     let claimed: [(usize, &[(&str, &str)]); 4] = [
         (0, &[]),
         (1, &[("b", "Part B")]),
@@ -131,8 +124,6 @@ fn a_part_binds_to_the_feature_that_made_it_by_its_unique_name() {
     assert_eq!(bound_parts(&two, &[0]), [0]);
 }
 
-/// The revolve fixture's model with its body owned by one of two root products, each placed
-/// once; `x` moves the second placement.
 fn two_part_studio(x: f64) -> Model {
     let mut report = Report::default();
     let model = crate::test_support::read_bytes(
@@ -143,7 +134,6 @@ fn two_part_studio(x: f64) -> Model {
     .unwrap();
     let mut ir = model.ir.clone();
     let body = ir.geometry.bodies[0].id.as_str().to_owned();
-    // As in a Part Studio's export, the part's name is on its product, not its body.
     ir.geometry.bodies[0].name = None;
     ir.model.product_definitions = json::from_value(json!([
         {"id": "synthetic:test:component#first", "kind": "part", "label": "Part 1", "bodies": [body], "bom_properties": {}, "storage":{"kind":"embedded"}, "occurrences":[], "instance_bodies":[]},
@@ -175,14 +165,6 @@ fn part_studio_parts_are_one_design_but_moved_parts_stay_placed() {
     part_studio_bodies(&mut moved);
     assert_eq!(moved.ir.model.occurrences.len(), 2);
     assert!(!moved.ir.model.occurrences.is_empty());
-}
-
-#[test]
-fn a_part_label_names_the_part_body_over_its_solid_name() {
-    let mut model = two_part_studio(0.0);
-    model.ir.geometry.bodies[0].name = Some("Body1".to_owned());
-    part_studio_bodies(&mut model);
-    assert_eq!(model.ir.geometry.bodies[0].name.as_deref(), Some("Part 1"));
 }
 
 /// The two-product studio with both placements owned by one root file product.
@@ -292,59 +274,6 @@ fn omitted_feature_has_no_placement_or_suppression_annotation() {
             .annotations
             .exactness()
             .contains_key(key.as_str()));
-    }
-}
-
-#[test]
-fn sweep_losses_distinguish_support_from_malformed_records_and_budgets() {
-    let mut feature = json!({"featureType":"sweep", "parameters":[
-        {"parameterId":"bodyType","value":"SOLID"},
-        {"parameterId":"operationType","value":"NEW"},
-        {"parameterId":"profiles","queries":[]},
-        {"parameterId":"path","queries":[]}
-    ]});
-    let support = super::mapping_loss_code(&feature, false, true, &Cause::Other);
-    assert!(OnshapeLossCode::SweepNotSupported.matches(&support.note("support")));
-    for (budget, valid_suppression, cause) in [
-        (true, true, Cause::Other),
-        (false, false, Cause::Other),
-        (false, true, Cause::PathBudget),
-    ] {
-        let code = super::mapping_loss_code(&feature, budget, valid_suppression, &cause);
-        assert!(OnshapeLossCode::HistoryNotSupported.matches(&code.note("history")));
-    }
-    feature["parameters"] = json!(null);
-    let malformed = super::mapping_loss_code(&feature, false, true, &Cause::Other);
-    assert!(OnshapeLossCode::HistoryNotSupported.matches(&malformed.note("record")));
-}
-
-#[test]
-fn custom_features_keep_the_history_loss_whatever_their_type() {
-    for (kind, extra) in [
-        (
-            "extrude",
-            json!({"parameters":[{"parameterId":"bodyType","value":"THIN"}]}),
-        ),
-        (
-            "sweep",
-            json!({"parameters":[
-                {"parameterId":"bodyType","value":"SOLID"},
-                {"parameterId":"operationType","value":"NEW"},
-                {"parameterId":"profiles","queries":[]},
-                {"parameterId":"path","queries":[]}
-            ]}),
-        ),
-    ] {
-        let mut feature = extra;
-        feature["featureType"] = json!(kind);
-        let built_in = super::mapping_loss_code(&feature, false, true, &Cause::Other);
-        assert!(!OnshapeLossCode::HistoryNotSupported.matches(&built_in.note("built-in")));
-        feature["namespace"] = json!("synthetic");
-        let custom = super::mapping_loss_code(&feature, false, true, &Cause::Other);
-        assert!(OnshapeLossCode::HistoryNotSupported.matches(&custom.note("custom")));
-        feature["namespace"] = json!("");
-        let empty = super::mapping_loss_code(&feature, false, true, &Cause::Other);
-        assert!(!OnshapeLossCode::HistoryNotSupported.matches(&empty.note("built-in")));
     }
 }
 

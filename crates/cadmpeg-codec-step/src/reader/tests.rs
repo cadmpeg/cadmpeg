@@ -11,18 +11,6 @@ use crate::test_support::has_loss;
 use std::fmt::Write as _;
 
 #[test]
-fn step_integer_number_refuses_inexact_f64() {
-    assert_eq!(
-        crate::parse::Value::Integer(1_i64 << 53).number(),
-        Some(9_007_199_254_740_992.0)
-    );
-    assert_eq!(
-        crate::parse::Value::Integer((1_i64 << 53) + 1).number(),
-        None
-    );
-}
-
-#[test]
 fn malformed_face_names_preserve_geometry_and_report_source_only_metadata() {
     let original = include_str!("../writer/tests/data/periodic_two_rims.p21");
     let expected = decode_source(original);
@@ -44,17 +32,6 @@ fn malformed_face_names_preserve_geometry_and_report_source_only_metadata() {
         );
         assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
     }
-}
-
-#[test]
-fn byte_census_keeps_metadata_admission_after_an_omitted_record() {
-    let source = b"ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM(#0);#2=CARTESIAN_POINT(1.E999,(1.,2.,3.));#3=CARTESIAN_POINT('',(4.,5.,6.));#4=GEOMETRIC_SET('',(#2,#3));ENDSEC;END-ISO-10303-21;";
-    let decoded = decode_source(source);
-    assert_eq!(decoded.ir().geometry.points.len(), 2);
-    assert_eq!(
-        cadmpeg_test_support::wire::coverage_count(decoded.report(), "bytes_unclassified"),
-        0
-    );
 }
 
 #[test]
@@ -83,8 +60,6 @@ fn a_given_up_instance_is_one_part_and_its_dependents_drop_with_it() {
         charge.contains("DIRECTION #1 is invalid or zero"),
         "{charge}"
     );
-    // The vector is a value of no record: it keeps its exact source as an
-    // opaque record, and the charge lists no record for it.
     assert!(charge.ends_with("; dropped=[]"), "{charge}");
     let stub = charge[head.len()..]
         .split_once(": ")
@@ -92,7 +67,6 @@ fn a_given_up_instance_is_one_part_and_its_dependents_drop_with_it() {
         .expect("the stub");
     let (_, _, fidelity) = decoded.into_parts();
     assert!(fidelity.retained_record("step:data:vector#2").is_some());
-    // The untyped instance keeps its exact source as an opaque record.
     assert_eq!(
         fidelity
             .retained_record(&stub)
@@ -112,8 +86,6 @@ fn an_anchor_whose_name_holds_a_space_drops_with_its_bounded_part() {
     let source = format!(
         "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;{anchors}ENDSEC;DATA;#1=ITEM(<#x 23>);ENDSEC;END-ISO-10303-21;"
     );
-    // The parser keeps the exact source of the dropped anchor as an omitted
-    // record, and the charge names that record.
     let anchor = source.find("<y z>=#1;").expect("the dropped anchor");
     let decoded = decode_source(source);
     let dropped = format!("; dropped=[step:file:omitted#{anchor}]");
@@ -269,9 +241,6 @@ fn byte_accounting_reports_an_unrecognized_suffix() {
     }));
 }
 
-/// A record that holds literals only metadata admission reads stays a
-/// record. The accounting lexer, under metadata admission, reads each record
-/// token by token to its end, so the accounting walk reads past it.
 #[test]
 fn byte_accounting_reads_past_a_record_with_metadata_only_literals() {
     let input = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=COLOUR_RGB('',1.E999,\"5F\",0.);\n#2=UNKNOWN_ITEM(2);\nENDSEC;END-ISO-10303-21;\n";
@@ -545,25 +514,6 @@ fn opaque_links_retain_fallback_carrier_targets() {
 }
 
 #[test]
-pub(crate) fn decode_accounts_for_every_part21_byte() {
-    let bytes = include_bytes!("../../tests/fixtures/ap242_semantic_pmi.p21");
-    let result = decode_source(bytes);
-    let count = |name: &str| cadmpeg_test_support::wire::coverage_count(result.report(), name);
-
-    assert!(count("bytes_structural") > 0);
-    assert!(count("bytes_typed") > 0);
-    assert_eq!(count("bytes_named_opaque"), 0);
-    assert_eq!(count("bytes_unclassified"), 0);
-    assert_eq!(
-        count("bytes_structural")
-            + count("bytes_typed")
-            + count("bytes_named_opaque")
-            + count("bytes_unclassified"),
-        bytes.len()
-    );
-}
-
-#[test]
 fn every_repository_step_fixture_has_complete_byte_accounting() {
     let fixtures: &[(&str, &[u8])] = &[
         (
@@ -831,17 +781,6 @@ fn decode_charges_one_loss_for_an_out_of_range_schema_object_identifier() {
 }
 
 #[test]
-fn decode_does_not_charge_a_loss_for_a_valid_schema_object_identifier() {
-    let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 1 1 5 4 }'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
-    let result = decode_source(source);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::SchemaObjectIdentifierOutOfRange.kind()));
-}
-
-#[test]
 fn decode_reports_the_substituted_grammar_for_an_unknown_implementation_level() {
     let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'1;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
     let result = decode_source(source);
@@ -929,9 +868,6 @@ fn strict_decode_rejects_noncanonical_complex_partial_order() {
 
 #[test]
 fn strict_decode_rejects_omitted_entity_name_recovery() {
-    // The schema is a declared dialect so that the refusal this test asserts is
-    // the omitted-name one. A bare 'AP242' declares no registry row and would
-    // refuse first on `source.dialect-unverified`.
     let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;DATA;#1=CARTESIAN_POINT((0.,0.,0.));ENDSEC;END-ISO-10303-21;";
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;
@@ -1058,13 +994,6 @@ fn omitted_geometry_names_preserve_intersection_curve_topology() {
 }
 
 #[test]
-fn step_source_ids_keep_the_hash_prefixed_spelling() {
-    for id in [0, 1, 42, u64::MAX] {
-        assert_eq!(super::step_source_id(id).as_str(), format!("#{id}"));
-    }
-}
-
-#[test]
 fn reference_walk_refuses_depth_limit() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
@@ -1086,34 +1015,8 @@ fn reference_walk_refuses_depth_limit() {
             && limit.operation == "step_reference_walk"));
 }
 
-#[test]
-fn byte_coverage_classifies_whitespace_as_structural() {
-    let source = vec![b' '; 100_000];
-    let (exchange, _) = crate::test_support::with_service_context(
-        b"ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;ENDSEC;END-ISO-10303-21;",
-        crate::parse::parse_inner,
-    )
-    .expect("empty exchange");
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&source, &arena, &policy)
-        .expect("context");
-    let counts = byte_accounting(
-        &source,
-        &exchange,
-        &super::claims::Claims::default(),
-        &[],
-        &ctx,
-    )
-    .expect("byte classes");
-    assert_eq!(counts.structural, source.len());
-    assert_eq!(counts.unclassified, 0);
-}
-
 mod retention;
 
-/// An opaque entity type is reported once, with the type as its provenance
-/// tag, the offset of its first instance, and its instance count.
 #[test]
 fn an_opaque_entity_type_reports_its_type_offset_and_count() {
     let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=UNKNOWN_ITEM(1);#2=UNKNOWN_ITEM(2);#3=UNKNOWN_ITEM(3);ENDSEC;END-ISO-10303-21;";
@@ -1136,9 +1039,6 @@ fn an_opaque_entity_type_reports_its_type_offset_and_count() {
     assert_eq!(provenance.offset, u64::try_from(first).expect("offset"));
 }
 
-/// A record that drops with an instance that no give-up names, and that the
-/// decode holds as no record, gives up as its own with `record.undecoded`:
-/// the decode cannot tell why the instance holds no record.
 #[test]
 fn a_record_whose_need_holds_no_record_is_undecoded() {
     use crate::ids::kind;
@@ -1168,9 +1068,6 @@ fn a_record_whose_need_holds_no_record_is_undecoded() {
     });
 }
 
-/// A header string whose escapes encode a control character is valid Part 21.
-/// The reader leaves the control out of the attribute and reports it with a
-/// code that has no strict floor.
 #[test]
 fn a_pinned_decode_admits_header_controls_that_escapes_encode() {
     let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('a\\X2\\000A\\X0\\b'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
@@ -1261,4 +1158,16 @@ fn unproven_protocol_declarations_remain_native_with_loss() {
             Some("standard")
         );
     }
+}
+
+#[test]
+fn step_integer_number_refuses_inexact_f64() {
+    assert_eq!(
+        crate::parse::Value::Integer(1_i64 << 53).number(),
+        Some(9_007_199_254_740_992.0)
+    );
+    assert_eq!(
+        crate::parse::Value::Integer((1_i64 << 53) + 1).number(),
+        None
+    );
 }

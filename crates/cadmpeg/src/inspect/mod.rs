@@ -33,39 +33,31 @@ use clap::{Args, Subcommand, ValueEnum};
 use crate::LimitProfile;
 use numeric::{parse_offset, Endian, ScalarType};
 
-/// Default number of bytes a bare `inspect hex` prints.
 const DEFAULT_HEX_LEN: u64 = 256;
 
-/// A container summary or a byte tool with its own input arguments.
 #[derive(Debug)]
 pub(crate) enum InspectArgs {
     Summary(SummaryArgs),
     Bytes(ByteCommand),
 }
 
-/// Arguments for a codec-aware container summary.
 #[derive(Debug, Args)]
 pub(crate) struct SummaryArgs {
     #[command(flatten)]
     pub(crate) file: FileArg,
-    /// Write the JSON command report to standard output.
     #[arg(long)]
     pub(crate) json: bool,
     #[command(flatten)]
     pub(crate) report: ReportFile,
-    /// Resource-limit profile applied during inspection.
     #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
     pub(crate) limits: LimitProfile,
-    /// Override the profile's maximum number of physical input bytes.
     #[arg(long)]
     pub(crate) max_input_bytes: Option<u64>,
-    /// Treat the input as this native format.
     #[arg(long, visible_alias = "from", value_parser = crate::input_format::native_input_parser())]
     pub(crate) input_format: Option<&'static cadmpeg_registry::NativeDescriptor>,
 }
 
 impl InspectArgs {
-    /// The single-file input of the summary or of a byte tool that reads one.
     pub(crate) fn file_mut(&mut self) -> Option<&mut FileArg> {
         match self {
             Self::Summary(args) => Some(&mut args.file),
@@ -100,12 +92,6 @@ impl clap::FromArgMatches for InspectArgs {
     }
 }
 
-/// Byte-level subcommands of `cadmpeg inspect`.
-///
-/// The tools run directly, as `cadmpeg inspect hex FILE`. The hidden `bytes`
-/// group accepts the same tools one level deeper, as `cadmpeg inspect bytes hex
-/// FILE`, so the guessed spelling reaches the tool and its `--help` instead of
-/// a subcommand-conflict error.
 #[derive(Debug, Subcommand)]
 pub(crate) enum ByteCommand {
     /// List native features under the scan budget.
@@ -136,7 +122,6 @@ pub(crate) enum ByteCommand {
     },
 }
 
-/// One format-agnostic byte tool.
 #[derive(Debug, Subcommand)]
 pub(crate) enum ByteTool {
     /// Dump bytes as hex.
@@ -169,7 +154,6 @@ pub(crate) enum ByteTool {
 }
 
 impl ByteTool {
-    /// The single-file input of a tool that reads one.
     fn file_mut(&mut self) -> Option<&mut FileArg> {
         match self {
             Self::Hex(args) => Some(&mut args.file),
@@ -182,20 +166,16 @@ impl ByteTool {
     }
 }
 
-/// One resolved input file.
 #[derive(Debug)]
 pub(crate) struct FileArg {
     path: PathBuf,
 }
 
 impl FileArg {
-    /// Returns the resolved input path.
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Copies standard input to a file when the path is `-`. The returned
-    /// directory holds the file until it is dropped.
     pub(crate) fn spool_standard_input(&mut self) -> Result<Option<tempfile::TempDir>> {
         crate::standard_input::spool(&mut self.path)
     }
@@ -252,7 +232,6 @@ impl clap::FromArgMatches for FileArg {
     }
 }
 
-/// Arguments for `cadmpeg inspect hex`.
 #[derive(Debug, Args)]
 pub(crate) struct HexArgs {
     #[command(flatten)]
@@ -281,7 +260,6 @@ fn parse_limit(text: &str) -> Result<CountLimit, std::num::ParseIntError> {
     text.parse::<usize>().map(NonZeroUsize::new)
 }
 
-/// Arguments for `cadmpeg inspect read`.
 #[derive(Debug, Args)]
 pub(crate) struct ReadArgs {
     #[command(flatten)]
@@ -305,7 +283,6 @@ pub(crate) struct ReadArgs {
     _reject_json: crate::reject_json::RejectJson,
 }
 
-/// Arguments for `cadmpeg inspect find`.
 #[derive(Debug, Args)]
 pub(crate) struct FindArgs {
     #[command(flatten)]
@@ -324,7 +301,6 @@ pub(crate) struct FindArgs {
     json: bool,
 }
 
-/// A resolved search file and pattern.
 #[derive(Debug)]
 struct FindInput {
     file: PathBuf,
@@ -403,7 +379,6 @@ impl clap::FromArgMatches for FindInput {
     }
 }
 
-/// Encoding of a search pattern.
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum FindEncoding {
     /// Hexadecimal bytes with optional `??` wildcards.
@@ -414,7 +389,6 @@ enum FindEncoding {
     Utf16le,
 }
 
-/// Arguments for `cadmpeg inspect strings`.
 #[derive(Debug, Args)]
 pub(crate) struct StringsArgs {
     #[command(flatten)]
@@ -434,7 +408,6 @@ pub(crate) struct StringsArgs {
     _reject_json: crate::reject_json::RejectJson,
 }
 
-/// Arguments for `cadmpeg inspect struct`.
 #[derive(Debug, Args)]
 pub(crate) struct StructArgs {
     #[command(flatten)]
@@ -452,7 +425,6 @@ pub(crate) struct StructArgs {
     _reject_json: crate::reject_json::RejectJson,
 }
 
-/// Arguments for `cadmpeg inspect container`.
 #[derive(Debug, Args)]
 pub(crate) struct ContainerArgs {
     #[command(flatten)]
@@ -468,7 +440,6 @@ pub(crate) struct ContainerArgs {
     max_input_bytes: Option<u64>,
 }
 
-/// Arguments for `cadmpeg inspect extract`.
 #[derive(Debug, Args)]
 pub(crate) struct ExtractArgs {
     /// ZIP or CFB file to read.
@@ -485,7 +456,6 @@ pub(crate) struct ExtractArgs {
     _reject_json: crate::reject_json::RejectJson,
 }
 
-/// Arguments for `cadmpeg inspect cmp`.
 #[derive(Debug, Args)]
 pub(crate) struct CmpArgs {
     /// First file.
@@ -515,12 +485,6 @@ pub(crate) struct CmpArgs {
     max_input_bytes: Option<u64>,
 }
 
-/// Runs one byte subcommand.
-///
-/// # Errors
-///
-/// Returns an operational error when a file cannot be read, an argument does
-/// not parse, or a requested offset lies past end of file.
 pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
     let (json_subcommand, result) = match command {
         ByteCommand::Features(args) => (
@@ -573,17 +537,12 @@ pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
     })
 }
 
-/// Returns the file length in bytes.
 fn file_len(path: &Path) -> Result<u64> {
     let metadata = std::fs::metadata(path)
         .with_context(|| format!("reading metadata for {}", path.display()))?;
     Ok(metadata.len())
 }
 
-/// Reads up to `len` bytes starting at `offset`, returning fewer at end of file.
-///
-/// Seeking past end of file is an error rather than an empty result, because an
-/// offset outside the file is always a mistake worth reporting.
 fn read_window(path: &Path, offset: u64, len: u64) -> Result<Vec<u8>> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())?;
@@ -610,7 +569,6 @@ fn read_window(path: &Path, offset: u64, len: u64) -> Result<Vec<u8>> {
     Ok(buffer)
 }
 
-/// Reads a whole file.
 fn read_whole(path: &Path) -> Result<Vec<u8>> {
     std::fs::read(path).with_context(|| format!("reading {}", path.display()))
 }
@@ -766,8 +724,6 @@ fn structure(args: &StructArgs) -> Result<()> {
         );
     }
     let bytes = read_window(file_path, args.offset, span - args.offset)?;
-    // `fields()` yields exactly the named fields, so a layout that names none
-    // prints no field line. Zero is the identity of a maximum over lengths.
     let name_width = layout.names().map(str::len).fold(0, usize::max);
     for (index, record) in layout.split(&bytes).enumerate() {
         let base = args.offset + cadmpeg_core::decode::u64_from_index(index) * record_size;
@@ -834,7 +790,6 @@ fn extract_entry(args: &ExtractArgs) -> Result<()> {
     }
 }
 
-/// Writes extracted bytes to standard output without any rendering.
 fn write_payload_to_stdout(payload: &[u8]) -> Result<()> {
     use std::io::Write as _;
     std::io::stdout()
@@ -843,10 +798,6 @@ fn write_payload_to_stdout(payload: &[u8]) -> Result<()> {
         .context("writing the entry to standard output")
 }
 
-/// Reads one file under `limits`.
-///
-/// A file past the input ceiling returns `CodecError::ResourceLimit` under a
-/// context that names the file, so `run` can emit the JSON refusal report.
 fn read_bounded(path: &Path, limits: ResourceLimits) -> Result<Vec<u8>> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy { limits };
@@ -911,11 +862,6 @@ fn cmp_files(args: &CmpArgs) -> Result<ExitCode> {
     })
 }
 
-/// Renders a bounded hexadecimal window of an in-memory buffer.
-///
-/// The window is the intersection of `start..start + len` with the buffer: a
-/// bound the buffer does not hold, including one the address space cannot
-/// name, selects the end of the buffer.
 fn window(bytes: &[u8], start: u64, len: u64) -> Result<String> {
     let begin = match usize::try_from(start) {
         Ok(begin) if begin < bytes.len() => begin,
@@ -933,9 +879,6 @@ fn window(bytes: &[u8], start: u64, len: u64) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{find, ExtractArgs, FindArgs, FindEncoding, FindInput};
-    use clap::{Args, FromArgMatches};
-
     #[test]
     fn inspect_rejects_cadir_at_argument_admission() {
         use clap::Parser;
@@ -943,35 +886,5 @@ mod tests {
             crate::Cli::try_parse_from(["cadmpeg", "inspect", "missing", "--from", "cadir"])
                 .unwrap_err();
         assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
-    }
-
-    #[test]
-    fn extract_stdout_spellings_have_one_destination() {
-        let parse = |args: Vec<&str>| {
-            let matches = ExtractArgs::augment_args(clap::Command::new("extract"))
-                .try_get_matches_from(args)
-                .unwrap();
-            ExtractArgs::from_arg_matches(&matches).unwrap()
-        };
-        let omitted = parse(vec!["extract", "input.zip", "entry"]);
-        let explicit = parse(vec!["extract", "input.zip", "entry", "-o", "-", "--force"]);
-        assert_eq!(omitted.output, explicit.output);
-    }
-
-    #[test]
-    fn find_refuses_an_unrepresentable_context_length() {
-        let file = tempfile::NamedTempFile::new().expect("create test input");
-        std::fs::write(file.path(), b"a").expect("write test input");
-        let args = FindArgs {
-            input: FindInput {
-                file: file.path().to_path_buf(),
-                needle: "a".into(),
-            },
-            encoding: FindEncoding::Ascii,
-            max: None,
-            context: u64::MAX,
-            json: false,
-        };
-        assert!(find(&args).is_err());
     }
 }

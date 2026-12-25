@@ -244,7 +244,6 @@ fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution()
         (scopes.remove(1), losses)
     };
 
-    // The three recipes select one vertex, so they do not define the plane.
     for (histories, reason) in [
         (
             std::slice::from_ref(&history),

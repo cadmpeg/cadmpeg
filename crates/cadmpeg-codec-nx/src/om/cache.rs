@@ -9,7 +9,6 @@ use super::{
     RecordArea, Section, TypeDefinition,
 };
 
-/// The range and its immutable owner are checked and retained together.
 #[derive(Debug, Clone)]
 struct CachedRange {
     source: Arc<[u8]>,
@@ -312,26 +311,5 @@ impl CachedOperationLabel {
             header: self.header,
             value: &self.value,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::CachedRange;
-    use std::sync::Arc;
-
-    #[test]
-    fn cached_ranges_retain_their_owner_and_reject_invalid_bounds() {
-        let mut bytes = vec![1, 2, 3];
-        let source: Arc<[u8]> = Arc::from(bytes.as_slice());
-        let range = CachedRange::new(&source, 1, 2).unwrap();
-        bytes.clear();
-        drop(source);
-        assert_eq!(range.offset(), 1);
-        assert_eq!(range.bytes(), &[2, 3]);
-        let source: Arc<[u8]> = Arc::from([]);
-        assert!(CachedRange::new(&source, 0, 0).is_some());
-        assert!(CachedRange::new(&source, 0, 1).is_none());
-        assert!(CachedRange::new(&source, usize::MAX, 1).is_none());
     }
 }

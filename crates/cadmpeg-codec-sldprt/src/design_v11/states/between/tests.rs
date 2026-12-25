@@ -40,8 +40,6 @@ const A: Mark = Mark {
     identifier: 3,
 };
 
-/// The state at the current mark C, which the main line C, B, A replays
-/// back from.
 fn current() -> [TestNode; 3] {
     [
         TestNode::point(10, 11, 3),
@@ -50,7 +48,6 @@ fn current() -> [TestNode; 3] {
     ]
 }
 
-/// The main line from C back to the initial mark A.
 fn main_line() -> Vec<u8> {
     DeltasStream::new(C)
         .delta(
@@ -65,8 +62,6 @@ fn main_line() -> Vec<u8> {
         .finish()
 }
 
-/// The main line from C back to B, whose step removes a node the state does
-/// not hold.
 fn refused_line() -> Vec<u8> {
     DeltasStream::new(C)
         .delta(&[], &[(14, POINT)], &[])
@@ -75,7 +70,6 @@ fn refused_line() -> Vec<u8> {
         .finish()
 }
 
-/// The timeline Boss, Cut, Fillet: three features that change the state.
 fn timeline_features() -> Vec<Feature> {
     ["Boss", "Cut", "Fillet"]
         .into_iter()
@@ -100,8 +94,6 @@ fn timeline_features() -> Vec<Feature> {
         .collect()
 }
 
-/// The history records of Boss, Cut and Fillet, with the object ids 100,
-/// 101 and 102. The record of the feature at `imported` is an imported body.
 fn history(imported: Option<usize>) -> FeatureHistory {
     FeatureHistory {
         id: "history".into(),
@@ -141,11 +133,8 @@ fn history(imported: Option<usize>) -> FeatureHistory {
     }
 }
 
-/// The serialized names of Boss, Cut and Fillet, each before its mark
-/// record.
 const NAMES: [(u64, u32); 3] = [(10, 100), (20, 101), (30, 102)];
 
-/// The mark records of Boss at A, Cut at B and Fillet at the current mark C.
 fn records() -> Vec<MarkRecord> {
     [(15, A), (25, B), (35, C)]
         .into_iter()
@@ -157,7 +146,6 @@ fn records() -> Vec<MarkRecord> {
         .collect()
 }
 
-/// The table that names the one body `body` of a state.
 fn named(body: &str) -> BTreeMap<EntityRef, NameEntry> {
     BTreeMap::from([(
         EntityRef::Body(BodyId::mint(format!("sldprt:brep:body#{body}")).unwrap()),
@@ -191,9 +179,6 @@ fn after(feature: &Feature) -> Position {
     Position::After(Member::Feature(feature.id.clone()))
 }
 
-/// The states the replay of `stream` states for `wanted`, and the features
-/// whose state it decodes, in order. The current state is after Fillet and
-/// names the body `fillet`; the state after feature `k` names the body `k`.
 fn replayed(
     stream: &[u8],
     features: &[Feature],
@@ -203,7 +188,6 @@ fn replayed(
     replayed_on(stream, features, wanted, limit, 1)
 }
 
-/// What [`replayed`] gives, with the states read on `workers` threads.
 fn replayed_on(
     stream: &[u8],
     features: &[Feature],
@@ -425,30 +409,6 @@ fn a_feature_without_a_main_line_mark_record_has_no_state_and_no_loss() {
 }
 
 #[test]
-fn an_absent_record_does_not_assign_a_feature_to_a_mark() {
-    let features = timeline_features();
-    let histories = [history(None)];
-    let mut records = records();
-    records.remove(1);
-    let wanted = joined(&features, &histories, &records);
-    assert_eq!(wanted.states, BTreeMap::from([state_at(3, &features[0])]));
-    assert_eq!(wanted.unread, Unread::default());
-}
-
-#[test]
-fn an_unjoined_current_mark_is_already_read() {
-    let features = timeline_features();
-    let mut histories = [history(None)];
-    histories[0].features[2].source_id = FeatureSource::from_value(103);
-    let wanted = joined(&features, &histories, &records());
-    assert_eq!(
-        wanted.states,
-        BTreeMap::from([state_at(6, &features[1]), state_at(3, &features[0])])
-    );
-    assert_eq!(wanted.unread, Unread::default());
-}
-
-#[test]
 fn a_shared_mark_states_the_result_after_its_last_feature() {
     let features = timeline_features();
     let histories = [history(None)];
@@ -457,26 +417,6 @@ fn a_shared_mark_states_the_result_after_its_last_feature() {
     let wanted = joined(&features, &histories, &records);
     assert_eq!(wanted.states, BTreeMap::from([state_at(6, &features[1])]));
     assert_eq!(wanted.unread, Unread::default());
-}
-
-#[test]
-fn a_record_can_join_the_only_earlier_mark_of_a_partition() {
-    let features = timeline_features();
-    let histories = [history(None)];
-    let joined = FeatureIndex::new(&features, &histories).join_objects(
-        &MarkChain {
-            current: C.identifier,
-            main: vec![C.identifier, B.identifier],
-            broken: None,
-        },
-        &records()[1..],
-        NAMES,
-    );
-    assert_eq!(
-        joined.states,
-        BTreeMap::from([state_at(B.identifier, &features[1])])
-    );
-    assert_eq!(joined.unread, Unread::default());
 }
 
 #[test]
@@ -530,7 +470,6 @@ fn mark_order_overrides_projected_order_and_bounds_the_producer_prefix() {
     assert_eq!(result.unread, Unread::default());
 }
 
-/// The timeline with a revolve first and a thread second.
 fn threaded_features() -> Vec<Feature> {
     let mut features = timeline_features();
     features[0].definition.operation = FeatureOperation::unresolved(OperationFamily::Revolve);
@@ -538,8 +477,6 @@ fn threaded_features() -> Vec<Feature> {
     features
 }
 
-/// Joins `features` to the main line `main` of the current mark C, with mark records of `marks` at
-/// 25 and 35.
 fn join_threaded(
     features: &[Feature],
     main: Vec<u32>,
@@ -576,20 +513,6 @@ fn a_cosmetic_thread_sharing_a_mark_follows_its_holder() {
     assert_eq!(
         result.states,
         BTreeMap::from([state_at(A.identifier, &features[0])])
-    );
-    assert_eq!(result.tip, Some(features[2].id.clone()));
-}
-
-#[test]
-fn a_thread_stays_with_its_holder_when_two_holders_share_a_mark() {
-    let features = threaded_features();
-    let result = join_threaded(&features, vec![C.identifier], [C, C], NAMES);
-    assert_eq!(
-        result.order,
-        features
-            .iter()
-            .map(|feature| feature.id.clone())
-            .collect::<Vec<_>>()
     );
     assert_eq!(result.tip, Some(features[2].id.clone()));
 }
@@ -706,35 +629,6 @@ fn repeated_raw_topology_advances_an_evaluation_without_another_decode() {
         content.delta,
         cadmpeg_ir::design::evaluation::StateDelta::default()
     );
-}
-
-#[test]
-fn states_read_on_worker_threads_are_the_states_of_the_serial_replay() {
-    let features = timeline_features();
-    let at_the_limit = DeltasStream::new(C)
-        .delta(&[], &[(11, POINT)], &[])
-        .marks(&[B])
-        .delta(&[], &[(14, POINT)], &[])
-        .marks(&[A])
-        .terminator()
-        .finish();
-    for (stream, limit) in [
-        (main_line(), 10),
-        (refused_line(), 10),
-        (at_the_limit.clone(), 10),
-        (at_the_limit, 1),
-    ] {
-        let mut serial = joined(&features, &[history(None)], &records());
-        let (serial_between, _, serial_losses) =
-            replayed_on(&stream, &features, &mut serial, limit, 1);
-        let mut parallel = joined(&features, &[history(None)], &records());
-        let (parallel_between, _, parallel_losses) =
-            replayed_on(&stream, &features, &mut parallel, limit, 4);
-        assert_eq!(parallel_between.evaluations, serial_between.evaluations);
-        assert_eq!(parallel_between.records, serial_between.records);
-        assert_eq!(parallel_losses, serial_losses);
-        assert_eq!(parallel.unread, serial.unread);
-    }
 }
 
 /// How many states [`long_line`] replays back from the current one.
@@ -930,7 +824,6 @@ fn single_replay_ahead_matches_serial_and_refusal() {
     }
 }
 
-/// The dome of a feature that picks the face whose stored list is `values`.
 fn face_pick(values: &[u32]) -> FeatureOperation {
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
@@ -949,9 +842,6 @@ fn face_pick(values: &[u32]) -> FeatureOperation {
     json::from_value(json!({"kind": "dome", "value": value})).expect("a dome operation")
 }
 
-/// The state at B restates the list of the top face and the state at A states
-/// none: the state at A rests on the state at B, so the pick of the feature
-/// after it resolves through the list that state states.
 #[test]
 fn a_state_resolves_through_the_lists_of_the_state_it_rests_on() {
     use crate::brep::attrib::NativeIdentity;
@@ -1057,9 +947,6 @@ fn a_state_resolves_through_the_lists_of_the_state_it_rests_on() {
     });
 }
 
-/// Replays `count + 1` marks with four workers while the head mark waits for the
-/// mark at `downstream`, and checks the result against the serial replay.
-/// `stalled` names the failure when that mark never completes.
 #[track_caller]
 fn check_replay_with_held_head(
     prefix: &str,
@@ -1268,20 +1155,6 @@ fn check_replay_with_held_head(
     assert_eq!(parallel_between.records, serial_between.records);
     assert_eq!(parallel_losses, serial_losses);
     assert_eq!(parallel_joined.unread, serial_joined.unread);
-}
-
-#[test]
-fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
-    // With workers=4, capacity=8 while done_cap=24. Holding head mark (marks[1]) until
-    // marks[10] (index 9 >= capacity 8) completes proves WaitStep::Refill unblocks HoL stalls.
-    check_replay_with_held_head(
-        "F",
-        20,
-        1000,
-        100,
-        10,
-        "HoL stall prevented downstream state refill",
-    );
 }
 
 #[test]

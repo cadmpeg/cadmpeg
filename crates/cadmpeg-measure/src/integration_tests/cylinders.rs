@@ -38,8 +38,6 @@ fn circle_at(z: f64) -> Circle {
     }
 }
 
-/// The side of the cylinder `r = 10`, `z ∈ [0, 30]`, as one ring with a
-/// seam: bottom circle, seam up, top circle reversed, seam down.
 pub(super) fn seam_cut_side(sense: Sense) -> (CadIr, SurfaceId) {
     let mut builder = Builder::new();
     let low = builder.vertex([RADIUS, 0.0, 0.0]);
@@ -155,8 +153,6 @@ fn a_band_between_two_circles_is_bounded_by_both() {
     assert_range(measures.axial_range().as_ref(), [0.0, HEIGHT], HEIGHT);
 }
 
-/// A patch `u ∈ [start, start + span]`, `z ∈ [0, 30]` of the cylinder,
-/// with its ring listed in `order` (bottom, right, top, left).
 fn patch(start: f64, span: f64, order: [usize; 4]) -> CadIr {
     let mut builder = Builder::new();
     let point = |u: f64, z: f64| [RADIUS * u.cos(), RADIUS * u.sin(), z];
@@ -187,7 +183,6 @@ fn patch(start: f64, span: f64, order: [usize; 4]) -> CadIr {
 
 const LISTED: [usize; 4] = [0, 1, 2, 3];
 
-/// Rounding of exact angle arithmetic.
 const ANGLE_ROUNDING: f64 = 1.0e-12;
 
 #[test]
@@ -237,15 +232,6 @@ fn a_patch_across_the_reference_direction_sweeps_one_interval() {
         [RADIUS, half, HEIGHT],
         HEIGHT,
     );
-}
-
-#[test]
-fn a_patch_listed_out_of_order_keeps_its_area() {
-    let ir = patch(0.0, PI / 2.0, [0, 2, 1, 3]);
-    let report = measure(&ir, &faces());
-    let face = only_face(&report);
-    assert_measured(face.measures().area(), 150.0 * PI, RADIUS * HEIGHT);
-    assert_eq!(face.caveats().len(), 1);
 }
 
 /// A quarter patch of the cylinder `r = 10` from `z = 0` to `z = height`

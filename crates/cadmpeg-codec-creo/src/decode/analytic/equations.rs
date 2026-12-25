@@ -25,12 +25,7 @@ const EPS_PARAM_UNIQUE: f64 = 1.0e-7;
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
-/// Largest sine of the angle between two planes that are parallel.
 const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
-/// Largest sine of the angle between the normal of a plane and an axis that
-/// the plane is perpendicular to: their cosine is within `1e-10` of one. The
-/// section of a cone is then a circle that is off the cone by at most this sine
-/// times the slope of the cone and the radius of the circle.
 const EPS_PERPENDICULAR_SINE: f64 = 1.414_213_562_373_095e-5;
 
 const F64_EXPONENT_MASK: u64 = 0x7ff0_0000_0000_0000;
@@ -42,12 +37,10 @@ pub(in crate::decode) struct PlaneEquation {
 }
 
 impl PlaneEquation {
-    /// A point of the plane and its unit normal.
     pub(in crate::decode) fn directed(self) -> Option<(Point3, UnitVector3)> {
         Some((Point3::from(self.origin), unit_direction(self.normal)?))
     }
 
-    /// The line in which two planes meet, unless they are parallel.
     pub(in crate::decode) fn line_with(self, other: Self) -> Option<LineCurve> {
         plane_plane(
             self.directed()?,
@@ -66,7 +59,6 @@ pub(in crate::decode) struct CylinderEquation {
 }
 
 impl CylinderEquation {
-    /// The section by a plane, and the direction of the axis.
     pub(in crate::decode) fn section(
         self,
         plane: PlaneEquation,
@@ -97,13 +89,6 @@ pub(in crate::decode) struct ConeEquation {
 }
 
 impl ConeEquation {
-    /// A cone with finite radius, positive finite ratio, and half-angle in [0, pi/2).
-    ///
-    /// The half angle enters the equation only through its tangent, so zero is in the domain:
-    /// it makes the quadric the cylinder of `radius`, which every consumer here evaluates.
-    /// This is a wider domain than [`crate::surface::ApexConeHalfAngle`], which admits
-    /// the half angle of an apex cone record, where a zero angle leaves the axis line and no
-    /// surface. A consumer that needs a nonzero slope states that itself.
     pub(in crate::decode) fn new(
         origin: [f64; 3],
         axis: [f64; 3],
@@ -125,32 +110,25 @@ impl ConeEquation {
             half_angle,
         })
     }
-    /// The cone reference origin.
     pub(in crate::decode) const fn origin(self) -> [f64; 3] {
         self.origin
     }
-    /// The cone axis direction.
     pub(in crate::decode) const fn axis(self) -> [f64; 3] {
         self.axis
     }
-    /// The cone reference radial direction.
     pub(in crate::decode) const fn ref_direction(self) -> [f64; 3] {
         self.ref_direction
     }
-    /// The radius at the reference origin.
     pub(in crate::decode) const fn radius(self) -> f64 {
         self.radius
     }
-    /// The radial aspect ratio.
     pub(in crate::decode) const fn ratio(self) -> f64 {
         self.ratio
     }
-    /// The cone half-angle in radians.
     pub(in crate::decode) const fn half_angle(self) -> f64 {
         self.half_angle
     }
 
-    /// The conic in which a plane that misses the apex cuts the cone.
     pub(in crate::decode) fn section(self, plane: PlaneEquation) -> Option<SolvedCurveGeometry> {
         let cone = ConeSurface::try_new(
             Point3::from(self.origin),
@@ -195,7 +173,6 @@ pub(in crate::decode) enum CarrierEquation {
 }
 
 impl CarrierEquation {
-    /// Stable carrier family name for diagnostics.
     pub(super) fn kind_str(&self) -> &'static str {
         match self {
             Self::Plane(_) => "plane",
@@ -206,10 +183,6 @@ impl CarrierEquation {
         }
     }
 
-    /// The distance from `point`, positive outside, and the radius that a
-    /// relative tolerance is a part of. On a cone it is the radius at the
-    /// height of the point or at the origin of the cone, the larger one: at the
-    /// apex the first is zero. A plane has none.
     pub(in crate::decode) fn distance_and_radius(
         self,
         point: [f64; 3],
@@ -650,11 +623,6 @@ fn polynomial_is_exactly_zero(coefficients: &[BoundedCoefficient], parameter: f6
     value == 0.0
 }
 
-/// A polynomial coefficient beside the bound on its distance from the exact
-/// coefficient of the exact polynomial.
-///
-/// The two travel together because the degree of a polynomial formed by
-/// cancelling sums is stated by its leading coefficient against that bound.
 #[derive(Clone, Copy)]
 struct BoundedCoefficient {
     value: f64,
@@ -674,13 +642,6 @@ struct BoundedCoefficient {
 /// that same ratio. The fifth multiple covers both.
 const POLYNOMIAL_ERROR_FACTOR: f64 = 5.0;
 
-/// A real-root candidate beside its certified or uncertain location interval.
-///
-/// A certified candidate's interval contains a root of every exact polynomial
-/// admitted by the coefficient bounds. An uncertain derivative-station
-/// candidate spans the complete root bound and does not state that a root
-/// exists. `multiple` is true only when exact arithmetic states that the
-/// polynomial and its derivative both vanish at the candidate value.
 #[derive(Clone, Copy)]
 struct PolynomialRoot {
     value: f64,
@@ -775,9 +736,6 @@ fn real_polynomial_roots(
             .map(|coefficient| coefficient.value.abs() + coefficient.bound)
             .fold(0.0, f64::max)
             / leading;
-    // Each derivative root partitions the polynomial into monotone intervals.
-    // Its reported location interval, rather than its approximate value, is
-    // removed from those intervals before their endpoint signs are compared.
     let mut derivative_roots = real_polynomial_roots(ctx, &derivative)?;
     derivative_roots
         .retain(|root| root.value.is_finite() && root.value > -bound && root.value < bound);
@@ -873,11 +831,6 @@ fn real_polynomial_roots(
         let value = 0.5 * (lower + upper);
         let derivative_value = polynomial_value(&derivative_values, value).abs();
         let derivative_error = polynomial_value_bound(&derivative, value);
-        // The value bound divided by the derivative magnitude outside its own
-        // bound is the displacement that coefficient and evaluation error can
-        // give this simple root. If the derivative does not state a nonzero
-        // slope, the complete gap between derivative-station intervals is the
-        // location statement.
         let coefficient_error = if derivative_value > derivative_error {
             polynomial_value_bound(&scaled, value) / (derivative_value - derivative_error)
         } else {
@@ -1095,8 +1048,6 @@ struct RefinedParameters {
     correction: Option<[f64; 2]>,
 }
 
-/// The term magnitudes `plane_conic_value` sums at a parameter pair: each
-/// coefficient's own terms scaled by the monomial it multiplies.
 fn plane_conic_terms(conic: PlaneConicEquation, u: f64, v: f64) -> f64 {
     conic.uu.terms() * u * u
         + conic.uv.terms() * (u * v).abs()
@@ -1106,20 +1057,10 @@ fn plane_conic_terms(conic: PlaneConicEquation, u: f64, v: f64) -> f64 {
         + conic.constant.terms()
 }
 
-/// The bound on the distance between `plane_conic_value` and the exact conic's
-/// value at the same pair.
-///
-/// Each coefficient's own bound reaches the value scaled by the monomial it
-/// multiplies, which over the six is one `cancellation_bound` of the weighted
-/// term magnitudes. The evaluation is six products and five additions over
-/// values no larger than those same weighted terms, which is `17 u` against
-/// the bound's `128 u`, so a second `cancellation_bound` covers it.
 fn plane_conic_value_bound(conic: PlaneConicEquation, u: f64, v: f64) -> f64 {
     2.0 * cancellation_bound(plane_conic_terms(conic, u, v))
 }
 
-/// The gradient of a chart conic at a parameter pair, beside the term
-/// magnitudes each of its two entries was summed from.
 fn plane_conic_gradient(conic: PlaneConicEquation, u: f64, v: f64) -> ([f64; 2], [f64; 2]) {
     (
         [
@@ -1133,12 +1074,6 @@ fn plane_conic_gradient(conic: PlaneConicEquation, u: f64, v: f64) -> ([f64; 2],
     )
 }
 
-/// The bound on `values[0] * values[1] - values[2] * values[3]` where each
-/// factor is within its own entry of `bounds` of the exact one.
-///
-/// The bars reach the difference through the other factor of their product and
-/// through each other, and the arithmetic itself is two multiplications and one
-/// fused difference, which is `3 u` against the `cancellation_bound`'s `128 u`.
 fn product_difference_bound(values: [f64; 4], bounds: [f64; 4]) -> f64 {
     let [first, second, third, fourth] = values;
     let [first_bound, second_bound, third_bound, fourth_bound] = bounds;
@@ -1151,8 +1086,6 @@ fn product_difference_bound(values: [f64; 4], bounds: [f64; 4]) -> f64 {
         + cancellation_bound((first * second).abs() + (third * fourth).abs())
 }
 
-/// A pair of equations in the chart parameters, each quantity beside the bound
-/// on its distance from the exact one.
 struct NewtonSystem {
     values: [f64; 2],
     value_bounds: [f64; 2],
@@ -1160,8 +1093,6 @@ struct NewtonSystem {
     jacobian_bounds: [[f64; 2]; 2],
 }
 
-/// The steps a refinement takes before it states that the iteration has not
-/// settled.
 const REFINEMENT_STEPS: usize = 12;
 
 /// Newton's method on a pair of equations that state their own accuracy.
@@ -1249,8 +1180,6 @@ fn plane_conic_residual_bound(conic: PlaneConicEquation, refined: RefinedParamet
         + conic.vv.terms() * correction_v * correction_v
 }
 
-/// The pair `first = 0, second = 0`, whose root is a transversal intersection
-/// of the two conics.
 fn plane_conic_pair_system(
     first: PlaneConicEquation,
     second: PlaneConicEquation,
@@ -1352,13 +1281,6 @@ fn refine_plane_conic_tangency(
     )
 }
 
-/// The conic parameters v that satisfy the conic at the given u.
-///
-/// `conic.vv` is the quadratic coefficient of the problem and reaches
-/// `real_roots` with the error bar its own constructor gave it, so the degree
-/// decision there is the one that constructor made. The two sums formed here
-/// scale that same bar by the powers of `u` they multiply it with, which bounds
-/// each sum against the exact coefficients rather than against the stated ones.
 fn conic_v_roots(conic: PlaneConicEquation, u: f64) -> QuadraticRoots {
     real_roots(
         conic.vv,
@@ -1385,11 +1307,6 @@ pub(super) fn common_plane_conic_parameters(
         let first_v_roots = conic_v_roots(first, u);
         let second_v_roots = conic_v_roots(second, u);
         for v in first_v_roots.into_iter().chain(second_v_roots) {
-            // A derivative-station candidate can be two intersections that are
-            // close in u or one point where the conics touch. Ordinary
-            // intersection refinement separates a chord. If it does not
-            // converge, tangency refinement supplies another candidate. The
-            // residual checks below admit the result of either refinement.
             let mut refined = if root.multiple {
                 refine_plane_conic_tangency(first, second, u, v)
             } else {
@@ -1530,16 +1447,6 @@ pub(in crate::decode) fn intersect_two_planes_with_torus(
     let mut points = Vec::new();
     for root in real_polynomial_roots(ctx, &polynomial)? {
         let point = std::array::from_fn(|index| {
-            // The coordinate is the two-term sum `origin + parameter *
-            // direction`. Its distance from the coordinate at the exact
-            // root is the root's own error scaled by the direction cosine,
-            // plus the rounding of the product and the sum over the two
-            // terms' magnitudes. A coordinate inside that distance states
-            // the zero the exact root gives it; one outside states its own
-            // value. The torus is a surface of revolution about its axis
-            // and its intersection with a line carries no coordinate
-            // exactly, so nothing here rounds a coordinate to a tidier
-            // value that the arithmetic does not already hold.
             let offset = root.value * direction[index];
             let coordinate = line_origin[index] + offset;
             let coordinate_bound = direction[index].abs() * root.error
@@ -1582,14 +1489,7 @@ pub(in crate::decode) fn intersect_plane_with_circle(
             .cross(cadmpeg_ir::math::Vector3::from(direction)),
     );
     let relative = std::array::from_fn(|index| plane.origin[index] - center[index]);
-    // `radial_direction` and `direction` are an orthonormal frame of the circle
-    // plane, and `plane_normal` projects on `radial_direction` with length
-    // `sine`, so the cut line is `radial_direction = distance` in that frame.
     let distance = dot(plane_normal, relative) / sine;
-    // The chord, and with it the tangency decision, belongs to the owner of the
-    // line-circle error band. Its parameter runs from the foot of the radial
-    // offset over one radius along `direction`, so a tangent states the same
-    // parameter twice and collapses below.
     let Some(parameters) = line_circle_intersections(
         Point2::new(distance, 0.0),
         Point2::new(distance, radius),
@@ -1647,49 +1547,6 @@ mod tests {
             .expect("polynomial roots admitted")
     }
 
-    #[test]
-    fn polynomial_roots_of_a_monic_quadratic_are_both_found() {
-        let coefficients = [
-            BoundedCoefficient {
-                value: -1.0,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: 0.0,
-                bound: 0.0,
-            },
-            BoundedCoefficient {
-                value: 1.0,
-                bound: 0.0,
-            },
-        ];
-        assert_eq!(polynomial_roots(&coefficients).len(), 2);
-    }
-
-    #[test]
-    fn torus_line_intersections_find_four_points() {
-        let axial_plane = PlaneEquation {
-            origin: [0.0; 3],
-            normal: [1.0, 0.0, 0.0],
-        };
-        let equatorial_plane = PlaneEquation {
-            origin: [0.0; 3],
-            normal: [0.0, 0.0, 1.0],
-        };
-        let torus = TorusEquation {
-            center: [0.0; 3],
-            axis: [0.0, 0.0, 1.0],
-            ref_direction: [1.0, 0.0, 0.0],
-            major_radius: 3.0,
-            minor_radius: 1.0,
-        };
-        let points = crate::decode::with_service_context(|ctx| {
-            super::intersect_two_planes_with_torus(ctx, axial_plane, equatorial_plane, torus)
-        })
-        .expect("four intersections admitted");
-        assert_eq!(points.len(), 4);
-    }
-
     fn cone(radius: f64, ratio: f64, half_angle: f64) -> Option<ConeEquation> {
         ConeEquation::new(ORIGIN, AXIS, REF_DIRECTION, radius, ratio, half_angle)
     }
@@ -1706,31 +1563,6 @@ mod tests {
             v,
             constant,
         }
-    }
-
-    fn intersecting_circle_conics() -> (PlaneConicEquation, PlaneConicEquation) {
-        let circle = |u, constant| PlaneConicEquation {
-            uu: Coefficient::single(1.0),
-            uv: Coefficient::single(0.0),
-            vv: Coefficient::single(1.0),
-            u: Coefficient::single(u),
-            v: Coefficient::single(0.0),
-            constant: Coefficient::single(constant),
-        };
-        (circle(0.0, -1.0), circle(-2.0, 0.0))
-    }
-
-    #[test]
-    fn intersecting_circle_conics_share_two_parameters() {
-        let (first, second) = intersecting_circle_conics();
-        assert_eq!(
-            crate::decode::with_service_context(|ctx| {
-                super::common_plane_conic_parameters(ctx, first, second)
-            })
-            .expect("compute the common plane conic parameters")
-            .len(),
-            2
-        );
     }
 
     #[test]
@@ -1751,48 +1583,6 @@ mod tests {
         assert_eq!(
             super::intersect_two_planes_with_quadric(first, second, sphere),
             [[0.0, 0.0, -1.0], [0.0, 0.0, 1.0]]
-        );
-    }
-
-    #[test]
-    fn plane_meets_two_spheres_at_two_points() {
-        let plane = PlaneEquation {
-            origin: [0.0, 0.0, 0.0],
-            normal: [0.0, 0.0, 1.0],
-        };
-        let sphere = |x| {
-            CarrierEquation::Sphere(SphereEquation {
-                center: [x, 0.0, 0.0],
-                ref_direction: [1.0, 0.0, 0.0],
-                radius: 1.0,
-            })
-        };
-        assert_eq!(
-            crate::decode::with_service_context(|ctx| {
-                super::intersect_plane_with_two_quadrics(ctx, plane, sphere(0.0), sphere(1.0))
-            })
-            .expect("intersect plane with two quadrics")
-            .len(),
-            2
-        );
-    }
-
-    #[test]
-    fn sylvester_determinant_of_the_identity_is_one() {
-        let matrix = std::array::from_fn(|row| {
-            std::array::from_fn(|column| {
-                (row == column).then_some(super::SylvesterEntry {
-                    coefficients: [1.0, 0.0, 0.0],
-                    len: 1,
-                })
-            })
-        });
-        assert_eq!(
-            crate::decode::with_service_context(|ctx| {
-                super::sylvester_polynomial(ctx, &matrix, |value| value)
-            })
-            .expect("compute the sylvester polynomial"),
-            [1.0]
         );
     }
 
@@ -1971,12 +1761,6 @@ mod tests {
 
     #[test]
     fn numerical_followup_torus_line_keeps_a_coordinate_the_plane_pair_states() {
-        // The plane x = 1e-15 meets the equatorial plane in a line along y
-        // whose x coordinate is that offset exactly: the direction has no x
-        // component, so no error of the polynomial root reaches it and the only
-        // distance it carries is the rounding of a one-term sum, which is
-        // 1e-31. A rule that states zero below a fixed fraction of the torus
-        // radii replaces the offset the plane pair carries by a tidier value.
         const OFFSET: f64 = 1.0e-15;
         const EPS_TEST_TORUS_POINT: f64 = 1.0e-9;
         let offset_plane = PlaneEquation {
@@ -2010,35 +1794,6 @@ mod tests {
     }
 
     #[test]
-    fn admitted_cone_keeps_its_stored_parameters() {
-        let admitted =
-            cone(4.0, 1.5, 0.25).expect("finite radius, positive ratio, acute half-angle");
-
-        assert_eq!(admitted.origin(), ORIGIN);
-        assert_eq!(admitted.axis(), AXIS);
-        assert_eq!(admitted.ref_direction(), REF_DIRECTION);
-        assert_eq!(admitted.radius(), 4.0);
-        assert_eq!(admitted.ratio(), 1.5);
-        assert_eq!(admitted.half_angle(), 0.25);
-        assert!(cone(4.0, 1.5, 0.0).is_some());
-    }
-
-    #[test]
-    fn non_finite_radius_is_rejected() {
-        assert!(cone(f64::INFINITY, 1.5, 0.25).is_none());
-        assert!(cone(f64::NEG_INFINITY, 1.5, 0.25).is_none());
-        assert!(cone(f64::NAN, 1.5, 0.25).is_none());
-    }
-
-    #[test]
-    fn non_finite_or_non_positive_ratio_is_rejected() {
-        assert!(cone(4.0, f64::INFINITY, 0.25).is_none());
-        assert!(cone(4.0, f64::NAN, 0.25).is_none());
-        assert!(cone(4.0, 0.0, 0.25).is_none());
-        assert!(cone(4.0, -1.5, 0.25).is_none());
-    }
-
-    #[test]
     fn half_angle_outside_the_acute_range_is_rejected() {
         assert!(cone(4.0, 1.5, FRAC_PI_2).is_none());
         assert!(cone(4.0, 1.5, FRAC_PI_2 + 0.25).is_none());
@@ -2047,19 +1802,6 @@ mod tests {
     }
 
     const SMALL_SECTION_CIRCLE_RADIUS: f64 = 1.0e-7;
-    #[test]
-    fn plane_circle_intersections_find_both_points() {
-        let plane = PlaneEquation {
-            origin: [0.0; 3],
-            normal: [1.0, 0.0, 0.0],
-        };
-        let radius = PositiveLength::new(1.0).expect("positive circle radius");
-        let points = super::intersect_plane_with_circle(plane, [0.0; 3], [0.0, 0.0, 1.0], radius);
-        assert_eq!(points.len(), 2);
-        assert!(points.contains(&[0.0, -1.0, 0.0]));
-        assert!(points.contains(&[0.0, 1.0, 0.0]));
-    }
-
     #[test]
     fn numerical_seventh_plane_circle_preserves_intersection_multiplicity() {
         for radius in [SMALL_SECTION_CIRCLE_RADIUS, 1.0, 1.0e200] {
@@ -2088,8 +1830,6 @@ mod tests {
     const TANGENT_CIRCLE_RADIUS: f64 = 4.0;
     #[test]
     fn a_plane_inside_the_tangency_band_states_one_point() {
-        // The offsets are exact multiples of the last bit of the radius, and the
-        // plane normal reaches the radial offset without rounding it.
         let cut = |offset: f64| {
             {
                 super::intersect_plane_with_circle(

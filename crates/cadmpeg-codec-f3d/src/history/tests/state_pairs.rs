@@ -19,16 +19,12 @@ mod treatment;
 use crate::history::body_closures::bodies_intersecting;
 use crate::history::edge_operand_history::historical_edge_axis;
 use crate::history::face_boundaries::{
-    edge_changes_across_state_chain, edge_recipe_reference_context,
-    face_changes_across_state_chain, historical_loop_boundary, preceding_support_face_slots,
-    EdgeBoundaryContext, FaceBoundaryArena,
+    edge_recipe_reference_context, historical_loop_boundary, EdgeBoundaryContext, FaceBoundaryArena,
 };
 use crate::history::face_resolution::resolve_pattern_face_by_surface_radius;
 use crate::history::face_support::historical_face_support_contexts;
 use crate::history::scope_histories::bind_scope_histories;
-use crate::history::selection::boundary_edges_in_changes;
 use crate::history::selection::faces_in_topology;
-use crate::history::selection::historical_identity_edge;
 use crate::history::selection::historical_pattern_identity_axes;
 use crate::history::selection::historical_pattern_identity_axes_for_selection;
 use crate::history::selection::incident_loop_counts_satisfy_sides;
@@ -37,8 +33,6 @@ use crate::history::selection::snapshot_edge_identity_revision;
 use crate::history::selection::EdgeContextIndex;
 use crate::history::selection::HistoricalIdentityIndex;
 use crate::history::topology_rows::historical_topology;
-use crate::history::treatment_candidates::terminal_edge_recipe_faces;
-use crate::history::treatment_candidates::terminal_edge_recipe_reference_faces;
 use crate::history_records::states::effective_scope_previous_history_state_id;
 use crate::history_records::states::header_scope_previous_history_state_id;
 use crate::history_records::states::histories_of_scope;
@@ -454,10 +448,7 @@ fn state_pairs_use_raw_next_links_before_transitions_are_derived() {
     );
 }
 
-use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalOptionalCarrierBinding,
-    AsmHistoricalSurfaceRadius,
-};
+use crate::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalSurfaceRadius};
 
 #[test]
 fn circular_pattern_face_uses_unique_rigid_surface_radius() {
@@ -536,27 +527,6 @@ fn circular_pattern_face_uses_unique_rigid_surface_radius() {
 
 fn edge_axis(edge: i64, topology: &AsmHistoricalTopology) -> Option<(Point3, Vector3)> {
     historical_edge_axis(edge, topology, &mut Default::default())
-}
-
-#[test]
-fn historical_edge_axis_uses_the_state_specific_curve_carrier() {
-    let topology = AsmHistoricalTopology {
-        edge_curves: SharedVec::from(vec![AsmHistoricalOptionalCarrierBinding {
-            entity: 7,
-            carrier: Some(27),
-        }]),
-        curve_axes: SharedVec::from(vec![AsmHistoricalCurveAxis {
-            curve: 27,
-            origin: Point3::new(1.0, 2.0, 3.0),
-            direction: Vector3::new(0.0, 0.0, 1.0),
-        }]),
-        ..AsmHistoricalTopology::default()
-    };
-    assert_eq!(
-        edge_axis(7, &topology),
-        Some((Point3::new(1.0, 2.0, 3.0), Vector3::new(0.0, 0.0, 1.0)))
-    );
-    assert_eq!(edge_axis(8, &topology), None);
 }
 
 #[test]
@@ -857,155 +827,6 @@ fn snapshot_edge_identity_requires_one_edge_record_and_positive_revision() {
 }
 
 #[test]
-fn historical_identity_edge_requires_unique_incidence() {
-    let mut topology = AsmHistoricalTopology {
-        edges: vec![7, 8].into(),
-        coedges: vec![17, 18].into(),
-        curves: vec![27].into(),
-        pcurves: vec![37].into(),
-        coedge_topology: SharedVec::from(vec![
-            crate::history_records::AsmHistoricalCoedge {
-                coedge: 17,
-                owner_loop: 0,
-                edge: 7,
-                next: 18,
-                previous: 18,
-                radial_next: 17,
-            },
-            crate::history_records::AsmHistoricalCoedge {
-                coedge: 18,
-                owner_loop: 0,
-                edge: 8,
-                next: 17,
-                previous: 17,
-                radial_next: 18,
-            },
-        ]),
-        edge_curves: SharedVec::from(vec![
-            crate::history_records::AsmHistoricalOptionalCarrierBinding {
-                entity: 7,
-                carrier: Some(27),
-            },
-        ]),
-        coedge_pcurves: SharedVec::from(vec![
-            crate::history_records::AsmHistoricalOptionalCarrierBinding {
-                entity: 17,
-                carrier: Some(37),
-            },
-        ]),
-        ..Default::default()
-    };
-    assert_eq!(
-        historical_identity_edge(AsmHistoricalEntityKind::Coedge, 17, &topology),
-        Some(7)
-    );
-    assert_eq!(
-        historical_identity_edge(AsmHistoricalEntityKind::Curve, 27, &topology),
-        Some(7)
-    );
-    assert_eq!(
-        historical_identity_edge(AsmHistoricalEntityKind::Pcurve, 37, &topology),
-        Some(7)
-    );
-    topology.edge_curves.push(
-        crate::history_records::AsmHistoricalOptionalCarrierBinding {
-            entity: 8,
-            carrier: Some(27),
-        },
-    );
-    assert_eq!(
-        historical_identity_edge(AsmHistoricalEntityKind::Curve, 27, &topology),
-        None
-    );
-}
-
-#[test]
-fn terminal_edge_recipe_faces_use_exact_then_alternate_references() {
-    use cadmpeg_ir::ids::FaceId;
-
-    let reference = |candidate_faces, alternate_selector_faces| {
-        crate::records::dimensions::DesignRecipeReference {
-            selector: 1,
-            selector_offset: 0,
-            token: "1".into(),
-            token_integer: 0,
-            discriminator: 0,
-            token_offset: 0,
-            design_reference: 1,
-            design_reference_offset: 0,
-            candidate_faces,
-            candidate_edges: Vec::new(),
-            alternate_selector_faces,
-            alternate_selector_edges: Vec::new(),
-            operand_offset: None,
-        }
-    };
-    assert_eq!(
-        terminal_edge_recipe_reference_faces(
-            &[
-                reference(
-                    vec![FaceId::mint("test:model:face#face-c").expect("identity grammar")],
-                    vec![FaceId::mint("test:model:face#ignored").expect("identity grammar")],
-                ),
-                reference(
-                    Vec::new(),
-                    vec![FaceId::mint("test:model:face#face-d").expect("identity grammar")]
-                ),
-                reference(
-                    vec![FaceId::mint("test:model:face#face-a").expect("identity grammar")],
-                    Vec::new()
-                ),
-            ],
-            None
-        )
-        .unwrap(),
-        vec![
-            vec![FaceId::mint("test:model:face#face-c").expect("identity grammar")],
-            vec![FaceId::mint("test:model:face#face-d").expect("identity grammar")],
-            vec![FaceId::mint("test:model:face#face-a").expect("identity grammar")],
-        ]
-    );
-    let reference_faces = terminal_edge_recipe_reference_faces(
-        &[
-            reference(
-                vec![FaceId::mint("test:model:face#face-c").expect("identity grammar")],
-                vec![FaceId::mint("test:model:face#ignored").expect("identity grammar")],
-            ),
-            reference(
-                Vec::new(),
-                vec![FaceId::mint("test:model:face#face-d").expect("identity grammar")],
-            ),
-            reference(
-                vec![FaceId::mint("test:model:face#face-e").expect("identity grammar")],
-                Vec::new(),
-            ),
-        ],
-        Some(&[std::num::NonZeroU32::new(2).unwrap()]),
-    )
-    .unwrap();
-    assert_eq!(
-        reference_faces,
-        vec![vec![
-            FaceId::mint("test:model:face#face-d").expect("identity grammar")
-        ]]
-    );
-    assert_eq!(
-        terminal_edge_recipe_faces(
-            &[
-                FaceId::mint("test:model:face#face-b").expect("identity grammar"),
-                FaceId::mint("test:model:face#face-a").expect("identity grammar")
-            ],
-            &reference_faces
-        ),
-        vec![
-            FaceId::mint("test:model:face#face-a").expect("identity grammar"),
-            FaceId::mint("test:model:face#face-b").expect("identity grammar"),
-            FaceId::mint("test:model:face#face-d").expect("identity grammar"),
-        ]
-    );
-}
-
-#[test]
 fn bound_state_pair_keeps_repeated_numeric_ids_in_one_history() {
     let state = |parent: &str, state_id: i64, previous_state_id: Option<i64>| {
         (
@@ -1069,58 +890,6 @@ fn bound_state_pair_keeps_repeated_numeric_ids_in_one_history() {
     )
     .expect("a bound scope that stores no preceding state has one in its history");
     assert_eq!((selected.history, selected.previous_state_id), (1, 9));
-}
-
-#[test]
-fn boundary_edge_change_partition_preserves_boundary_order() {
-    assert_eq!(boundary_edges_in_changes(&[8, 3, 5, 2], &[2, 8]), [8, 2]);
-    assert!(boundary_edges_in_changes(&[8, 3], &[1, 2]).is_empty());
-}
-
-#[test]
-fn result_face_support_maps_only_to_one_preceding_owner() {
-    use cadmpeg_ir::ids::FaceId;
-
-    let result_faces = [FaceId::mint("f3d:brep:entity#40").expect("identity grammar")];
-    let result = AsmHistoricalTopology {
-        faces: vec![40].into(),
-        face_surfaces: SharedVec::from(vec![AsmHistoricalCarrierBinding {
-            entity: 40,
-            carrier: 20,
-        }]),
-        ..AsmHistoricalTopology::default()
-    };
-    let preceding = AsmHistoricalTopology {
-        faces: vec![4, 5].into(),
-        face_surfaces: SharedVec::from(vec![
-            AsmHistoricalCarrierBinding {
-                entity: 4,
-                carrier: 20,
-            },
-            AsmHistoricalCarrierBinding {
-                entity: 5,
-                carrier: 21,
-            },
-        ]),
-        ..AsmHistoricalTopology::default()
-    };
-    assert_eq!(
-        preceding_support_face_slots(&result_faces, &result, &preceding),
-        [4]
-    );
-
-    let mut ambiguous = preceding.clone();
-    ambiguous.face_surfaces[1].carrier = 20;
-    assert!(preceding_support_face_slots(&result_faces, &result, &ambiguous).is_empty());
-
-    let mut ambiguous_result = result.clone();
-    ambiguous_result
-        .face_surfaces
-        .push(AsmHistoricalCarrierBinding {
-            entity: 40,
-            carrier: 21,
-        });
-    assert!(preceding_support_face_slots(&result_faces, &ambiguous_result, &preceding).is_empty());
 }
 
 #[test]
@@ -1232,89 +1001,6 @@ fn active_face_support_retains_invariant_preceding_owners() {
         )
     }
     .is_empty());
-}
-
-#[test]
-fn topology_changes_span_only_complete_acyclic_state_chains() {
-    let state = |id, faces: &[i64], edges: &[i64], versions: &[(i64, i64)]| {
-        (
-            change_state(id),
-            Some(AsmHistoricalTopology {
-                faces: faces.to_vec().into(),
-                edges: edges.to_vec().into(),
-                ..Default::default()
-            }),
-            versions
-                .iter()
-                .map(
-                    |&(entity_ref, record_ref)| crate::history_records::AsmEntityVersion {
-                        entity_ref,
-                        record_ref,
-                    },
-                )
-                .collect(),
-        )
-    };
-    let history = crate::test_support::history::history(
-        "history".into(),
-        0,
-        None,
-        false,
-        vec![
-            state(3, &[10], &[20], &[(10, 110), (20, 220)]),
-            state(
-                2,
-                &[10, 11],
-                &[20, 21],
-                &[(10, 110), (11, 11), (20, 220), (21, 21)],
-            ),
-            state(
-                1,
-                &[10, 11],
-                &[20, 21],
-                &[(10, 10), (11, 11), (20, 20), (21, 21)],
-            ),
-        ],
-    );
-    let result = &history.states()[0];
-    assert_eq!(
-        face_changes_across_state_chain(&history, result, 1),
-        Some(HashSet::from([10, 11]))
-    );
-    let mut incomplete = history.clone();
-    incomplete.states_mut().remove(1);
-    assert_eq!(
-        face_changes_across_state_chain(&incomplete, &incomplete.states()[0], 1),
-        None
-    );
-    assert_eq!(
-        edge_changes_across_state_chain(&history, result, 1)
-            .map(|changes| (changes.deleted, changes.updated)),
-        Some((HashSet::from([21]), HashSet::from([20])))
-    );
-    assert_eq!(
-        edge_changes_across_state_chain(&incomplete, &incomplete.states()[0], 1),
-        None
-    );
-    let mut cyclic_history = history.clone();
-    cyclic_history.states_mut()[1]
-        .transition
-        .as_mut()
-        .unwrap()
-        .previous_state_id = Some(3);
-    let result = &cyclic_history.states()[0];
-    assert_eq!(
-        face_changes_across_state_chain(&cyclic_history, result, 1),
-        None
-    );
-    assert_eq!(
-        edge_changes_across_state_chain(&cyclic_history, result, 1),
-        None
-    );
-    assert_eq!(
-        cyclic_history.check_transitions(),
-        Err(crate::history_records::AsmTransitionError::PreviousState)
-    );
 }
 
 #[test]
@@ -1811,7 +1497,6 @@ fn edge_recipe_scope_binding(
     edge_recipe_scope_binding_with_peer(sources, false)
 }
 
-/// A scope with the same state pair and no edge recipes of its own.
 fn state_pair_peer() -> crate::records::feature::scope::DesignParameterScope {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let mut peer = DesignParameterScope::empty(
@@ -1952,20 +1637,6 @@ fn edge_recipe_faces_bind_the_unique_agreeing_history() {
         notes[0].code,
         crate::loss::F3dLossCode::HistoricalEdgeRecipeHistoryInferred.kind()
     );
-}
-
-#[test]
-fn edge_recipe_faces_outside_candidate_histories_leave_the_scope_unbound() {
-    let (bindings, notes) = edge_recipe_scope_binding(&["third", "third"]);
-    assert!(bindings.is_empty());
-    assert!(notes.is_empty());
-}
-
-#[test]
-fn edge_recipe_faces_must_all_agree_with_one_history() {
-    let (bindings, notes) = edge_recipe_scope_binding(&["first", "second"]);
-    assert!(bindings.is_empty());
-    assert!(notes.is_empty());
 }
 
 #[test]

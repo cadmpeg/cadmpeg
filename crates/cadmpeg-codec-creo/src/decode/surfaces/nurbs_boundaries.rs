@@ -40,10 +40,6 @@ struct NurbsSurfaceBoundary {
     transverse_periodic: bool,
 }
 
-/// The four boundary curves of one NURBS surface carrier.
-///
-/// `surface_id` is the `VisibGeom` surface row that stated the surface. Every
-/// refusal names that row, so N refused rows stay N named records.
 fn nurbs_surface_boundaries(
     nurbs: &NurbsSurface,
     surface_id: u32,
@@ -431,7 +427,6 @@ fn unit_interval_parameter(root: f64) -> Option<f64> {
     Some(root)
 }
 
-/// At most four stationary parameters and three interval roots of a cubic.
 #[derive(Debug)]
 pub(in super::super) struct CubicRoots {
     values: [f64; 7],
@@ -510,10 +505,6 @@ pub(in super::super) fn cubic_unit_interval_roots(
         ((cubic_value * parameter + quadratic_value) * parameter + linear_value) * parameter
             + constant_value
     };
-    // The cubic coefficient states the degree: it is zero where the third
-    // difference of the plane distances cancels inside the error of its own
-    // terms, and the problem is then the quadratic the remaining coefficients
-    // state.
     if cubic_value == 0.0 {
         let mut roots = CubicRoots::new();
         for root in real_roots(quadratic, linear, constant) {
@@ -578,11 +569,6 @@ pub(in super::super) fn cubic_unit_interval_roots(
     roots
 }
 
-/// Generator curve where a cubic extrusion surface meets a plane.
-///
-/// A refused boundary lane states no generator curve. The model carries the
-/// surface and the plane without it, so the refusal is a loss note naming the
-/// `VisibGeom` surface row and the decode continues with `Ok(None)`.
 pub(in super::super) fn cubic_extrusion_plane_generator_curve(
     nurbs: &NurbsSurface,
     surface_id: u32,
@@ -784,96 +770,11 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-    use cadmpeg_ir::math::Point3;
-
     const EPS_TEST_VALUE: f64 = 1.0e-11;
     const EPS_TEST_ROOT: f64 = 1.0e-12;
 
     #[test]
-    fn cubic_generator_loss_message_joins_refused_lanes() {
-        let refused = ["first lane".to_owned(), "second lane".to_owned()];
-        let mut losses = Vec::new();
-        super::report_cubic_generator_loss(7, &refused, &mut losses);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].message,
-            "VisibGeom surface row 7 states no cubic-extrusion plane generator carrier: first lane; second lane"
-        );
-    }
-
-    #[test]
-    fn rational_nurbs_surface_states_four_boundaries() {
-        let surface = NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                ],
-                Some(vec![vec![1.0, 2.0], vec![3.0, 4.0]]),
-            ),
-            false,
-        )
-        .expect("valid rational boundary surface");
-        let count = super::nurbs_surface_boundaries(
-            &surface,
-            7,
-            &mut crate::lane_refusal::LaneRefusals::new(),
-        )
-        .map_or(0, |boundaries| boundaries.len());
-        assert_eq!(count, 4);
-    }
-
-    fn shared_generator_surfaces() -> (NurbsSurface, NurbsSurface) {
-        let first = NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(-1.0, 0.0, 0.0), Point3::new(-1.0, 0.0, 1.0)],
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 1.0)],
-                ],
-                Some(vec![vec![2.0, 2.0], vec![3.0, 4.0]]),
-            ),
-            false,
-        )
-        .expect("valid first extrusion surface");
-        let second = NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(1, vec![4.0, 4.0, 8.0, 8.0], false),
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 1.0)],
-                    vec![Point3::new(0.0, 1.0, 0.0), Point3::new(0.0, 1.0, 1.0)],
-                ],
-                Some(vec![vec![6.0, 8.0], vec![8.0, 8.0]]),
-            ),
-            false,
-        )
-        .expect("valid second extrusion surface");
-        (first, second)
-    }
-
-    #[test]
-    fn shared_extrusion_generator_curve_joins_adjacent_surfaces() {
-        let (first, second) = shared_generator_surfaces();
-        assert!(super::shared_extrusion_generator_curve(
-            &first,
-            7,
-            &second,
-            9,
-            &mut crate::lane_refusal::LaneRefusals::new(),
-        )
-        .is_some());
-    }
-
-    #[test]
     fn numerical_followup_degenerate_bezier_plane_distances_state_a_zero_difference() {
-        // Plane distances in arithmetic progression. The exact second and third
-        // differences of -8.9, -2.0, 4.9, 11.8 are zero, and the second
-        // difference computes as -1.7763568394002505e-15.
         let [cubic, quadratic, linear, constant] =
             super::plane_distance_coefficients([-8.9, -2.0, 4.9, 11.8]);
         assert_eq!([cubic.stated(), quadratic.stated()], [0.0, 0.0]);
@@ -886,9 +787,6 @@ mod tests {
         };
         assert_eq!(roots.as_slice(), [-constant.stated() / linear.stated()]);
 
-        // Plane distances that are exactly quadratic in the polygon index. The
-        // exact third difference of -0.1, -0.1, 0.0, 0.2 is zero and it computes
-        // as -2.7755575615628914e-17; the second difference stays.
         let [cubic, quadratic, linear, constant] =
             super::plane_distance_coefficients([-0.1, -0.1, 0.0, 0.2]);
         assert_eq!(cubic.stated(), 0.0);

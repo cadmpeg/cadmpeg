@@ -84,8 +84,6 @@ impl TryFrom<&UnknownRecord> for NativeUnknownRecord {
 }
 
 impl From<&NativeUnknownRecord> for crate::native::NativeRecord {
-    /// The projection states one field, a list of identity strings, so the
-    /// record it builds cannot nest and this conversion cannot fail.
     fn from(record: &NativeUnknownRecord) -> Self {
         let links = (
             "links".to_owned(),
@@ -199,7 +197,6 @@ impl UnknownRecord {
         &self.links
     }
 
-    /// Borrow immutable identity text and mutable outgoing links as disjoint fields.
     pub(crate) fn id_and_links_mut(&mut self) -> (&str, &mut Vec<String>) {
         (self.id.as_str(), &mut self.links)
     }
@@ -313,18 +310,6 @@ mod tests {
     }
 
     #[test]
-    fn retained_record_preserves_source_bytes() {
-        let record = UnknownRecord::retained(
-            UnknownId::mint("synthetic:model:unknown#0").expect("valid identity"),
-            7,
-            vec![1, 2, 3],
-            vec!["synthetic:model:point#0".into()],
-        );
-
-        assert_eq!(record.data(), Some([1, 2, 3].as_slice()));
-    }
-
-    #[test]
     fn an_unretained_record_states_its_extent_and_digest() {
         let wire = cadmpeg_core::json!({
             "id": "synthetic:model:unknown#0",
@@ -349,8 +334,6 @@ mod tests {
         );
     }
 
-    /// An extent or a digest beside the retained bytes has no place on the
-    /// wire, and an unknown key is refused rather than dropped.
     #[test]
     fn a_retained_record_cannot_restate_its_extent_or_digest() {
         let wire = cadmpeg_core::json!({

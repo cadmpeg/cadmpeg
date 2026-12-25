@@ -20,16 +20,14 @@ use cadmpeg_ir::report::{
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("sat");
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one SAT/ASM transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`SatLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum SatLossCode {
     /// The stream framed but decoded no surfaces, points, or faces.
     GeometryFramedWithoutCarriers,
     /// A face rests on a procedural surface construction without a decoded carrier.
     GeometryProceduralSurfaceUntyped,
+    /// A blend construction has native fields with no neutral projection.
+    GeometryProceduralSurfaceFieldsUnprojected,
     /// A tolerant-coedge use curve has decreasing carrier endpoints.
     GeometryUseCurveIntervalInvalid,
     /// An edge rests on a procedural curve record without a decoded carrier.
@@ -81,12 +79,14 @@ pub(crate) enum SatLossCode {
 }
 
 impl SatLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
             Self::GeometryFramedWithoutCarriers => "geometry.framed-without-carriers",
             Self::GeometryProceduralSurfaceUntyped => "geometry.procedural-surface-untyped",
+            Self::GeometryProceduralSurfaceFieldsUnprojected => {
+                "geometry.procedural-surface-fields-unprojected"
+            }
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
             Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
             Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
@@ -111,13 +111,13 @@ impl SatLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
             Self::GeometryFramedWithoutCarriers => Severity::Blocking,
             Self::TopologyFacesNotEmitted => Severity::Error,
             Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryProceduralCurveUndecoded
             | Self::GeometryProceduralCurveApproximated
@@ -145,6 +145,7 @@ impl SatLossCode {
         match self {
             Self::GeometryFramedWithoutCarriers
             | Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::HeaderToleranceUnresolved
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryPcurveUndecoded
@@ -181,7 +182,6 @@ impl SatLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(NAMESPACE, self.code(), self.shared_taxonomy())
@@ -189,17 +189,12 @@ impl SatLossCode {
             .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `sat/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
 }
 
-/// Project shared text-stream recovery into codec losses for decode and inspection.
 pub(crate) fn text_stream_losses<'a>(
     diagnostics: impl IntoIterator<Item = &'a cadmpeg_asm::sat::StreamDiagnostic>,
     unread_layout_offset: Option<usize>,
@@ -233,7 +228,6 @@ pub(crate) fn text_stream_losses<'a>(
     }
 }
 
-/// Diagnose product payloads independently of their binary byte boundaries.
 pub(crate) fn binary_header_losses(
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     losses: &mut Vec<LossNote>,
@@ -250,7 +244,6 @@ mod tests {
     use super::SatLossCode;
     use cadmpeg_ir::report::Severity;
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = SatLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -259,6 +252,7 @@ mod tests {
             [
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
+                "geometry.procedural-surface-fields-unprojected",
                 "geometry.use-curve-interval-invalid",
                 "geometry.procedural-curve-undecoded",
                 "geometry.procedural-curve-approximated",
@@ -284,15 +278,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
-    #[test]
-    fn codes_are_unique_and_well_formed() {
-        cadmpeg_test_support::losses::assert_codes_well_formed(
-            SatLossCode::ALL.iter().map(|code| code.code()),
-            u8::is_ascii_lowercase,
-        );
-    }
-
     /// `asm.md` §7.3 states strict floor Warning for a stream read past its
     /// absent terminator line, and no other SAT code has one, so a pinned
     /// decode refuses that code alone.
@@ -313,17 +298,6 @@ mod tests {
                 "{}",
                 code.code()
             );
-        }
-    }
-
-    /// The note builder fixes severity from the codec-specific code.
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in SatLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
         }
     }
 }

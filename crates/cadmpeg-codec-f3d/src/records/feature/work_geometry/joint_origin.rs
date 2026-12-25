@@ -15,18 +15,11 @@ use crate::records::feature::scope::{
     DesignFeatureKind, DesignJointOriginTransform, DesignParameterScope,
 };
 
-/// The registered type of a `JointOrigin` scope and its version.
 const JOINT_ORIGIN_TYPE: (&str, u32) = ("02E8AA49-08B8-439C-A8C7-221BE20143D8", 2);
-/// The registered type of a `CoordinateSystem` scope and its version.
 const COORDINATE_SYSTEM_TYPE: (&str, u32) = ("4AE62DA3-1846-4C99-8B7F-41F09A397353", 0);
 const PLACEMENT_TYPE_GUID: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
-/// One marked input reference is as wide as the marked scope backlink that
-/// ends the carrier.
 const INPUT_REFERENCE_LEN: usize = counted::LEN - counted::SCOPE_BACKLINK;
-/// The input counts of a version-16 carrier whose frame the decoder reads.
 const INPUT_COUNTS: std::ops::RangeInclusive<u32> = 1..=4;
-/// The input counts of the 399- and 421-byte carriers, whose length and
-/// registered type select the frame without a check of the input run.
 const LENGTH_SELECTED_COUNTS: [u32; 2] = [2, 4];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -37,8 +30,6 @@ pub(crate) struct DesignJointOriginCarrierEvidence {
 }
 
 impl DesignJointOriginCarrierEvidence {
-    /// Whether the stored prefix holds the identity marker of a carrier
-    /// without a matrix.
     pub(crate) fn stores_identity_marker(&self) -> bool {
         self.prefix
             .get(identity::IDENTITY_MARKER - short::ZERO_PREFIX)
@@ -50,8 +41,6 @@ pub(crate) struct DirectJointOriginCarrier {
     pub(crate) record_index: u32,
     pub(crate) start: u64,
     pub(crate) length: usize,
-    /// The offset of the solved frame: of its matrix, or of the identity
-    /// marker of a form without one.
     pub(crate) matrix: usize,
     pub(crate) scope_backlink: usize,
     pub(crate) construction_reference: usize,
@@ -59,7 +48,6 @@ pub(crate) struct DirectJointOriginCarrier {
     /// Whether the flip byte and the identity marker follow the suffix. The
     /// solved frame is the flipped frame.
     stores_flip: bool,
-    /// Whether the identity marker stands in place of the matrix.
     pub(crate) is_identity: bool,
     prefix_marker: Option<usize>,
     /// The input count that `admits_inputs` checks; `None` for a form whose
@@ -72,8 +60,6 @@ pub(crate) struct DirectJointOriginCarrier {
 }
 
 impl DirectJointOriginCarrier {
-    /// The carrier forms of `length` bytes that the first reference of
-    /// `scope` can name.
     pub(crate) fn for_scope(scope: &DesignParameterScope, length: usize) -> Vec<Self> {
         if scope.kind() == DesignFeatureKind::CoordinateSystem {
             return Self::coordinate_system(scope, length)
@@ -93,8 +79,6 @@ impl DirectJointOriginCarrier {
             .unwrap_or_default()
     }
 
-    /// The index and start of the carrier that the first reference of `scope`
-    /// names.
     pub(crate) fn location(scope: &DesignParameterScope) -> Option<(u32, u64)> {
         if !matches!(
             scope.kind(),
@@ -155,8 +139,6 @@ impl DirectJointOriginCarrier {
         Some([short, long, extended])
     }
 
-    /// The version-16 carrier of `length` bytes, whose input run holds one
-    /// reference per 11 bytes beyond the one-input form, for each count in `INPUT_COUNTS`.
     fn counted(scope: &DesignParameterScope, length: usize) -> Option<Self> {
         let (record_index, start) = Self::location(scope)?;
         let extra = length.checked_sub(counted::LEN)?;
@@ -185,8 +167,6 @@ impl DirectJointOriginCarrier {
         })
     }
 
-    /// The version-16 carrier of `length` bytes that stores the identity
-    /// marker and no matrix.
     fn identity(scope: &DesignParameterScope, length: usize) -> Option<Self> {
         let omitted = counted::INPUT_COUNT - identity::INPUT_COUNT;
         let carrier = Self::counted(scope, length.checked_add(omitted)?)?;
@@ -202,14 +182,10 @@ impl DirectJointOriginCarrier {
         })
     }
 
-    /// The offset after the prefix, which holds the identity marker of a form
-    /// that stores one.
     pub(crate) fn prefix_end(&self) -> usize {
         self.matrix + usize::from(self.is_identity)
     }
 
-    /// The version-16 carrier of a `CoordinateSystem` scope: the counted form
-    /// with six scalar-owner references before the input count.
     fn coordinate_system(scope: &DesignParameterScope, length: usize) -> Option<Self> {
         let shift = coordinate_system::INPUT_COUNT - counted::INPUT_COUNT;
         let carrier = Self::counted(scope, length.checked_sub(shift)?)?;
@@ -226,8 +202,6 @@ impl DirectJointOriginCarrier {
         })
     }
 
-    /// The `CoordinateSystem` carrier of `length` bytes that stores the
-    /// identity marker and no matrix.
     fn coordinate_system_identity(scope: &DesignParameterScope, length: usize) -> Option<Self> {
         let omitted = counted::INPUT_COUNT - identity::INPUT_COUNT;
         let carrier = Self::coordinate_system(scope, length.checked_add(omitted)?)?;
@@ -241,16 +215,11 @@ impl DirectJointOriginCarrier {
         })
     }
 
-    /// The input count of a `CoordinateSystem` carrier with more than two
-    /// inputs.
     pub(crate) fn assumed_inputs(&self) -> Option<u32> {
         self.inputs
             .filter(|inputs| self.scope_type == COORDINATE_SYSTEM_TYPE && *inputs > 2)
     }
 
-    /// Whether `frame` stores the input count that the length of this form
-    /// implies, followed by that many marked references to records, for a
-    /// form whose input run is checked.
     pub(crate) fn admits_inputs(&self, frame: &[u8]) -> bool {
         self.inputs.is_none_or(|inputs| {
             cadmpeg_core::decode::View::u32_le_at(frame, self.input_count) == Some(inputs)
@@ -265,9 +234,6 @@ impl DirectJointOriginCarrier {
         })
     }
 
-    /// The records that the input run of the version-16 carrier of `scope`
-    /// names, where the run holds a count in `INPUT_COUNTS` and that many
-    /// marked references to records.
     pub(crate) fn input_records(scope: &DesignParameterScope, bytes: &[u8]) -> Option<Vec<u32>> {
         let evidence = scope.joint_origin_frame()?.carrier.as_ref()?;
         let length = usize::try_from(evidence.frame_length).ok()?;
@@ -300,10 +266,6 @@ impl DirectJointOriginCarrier {
             && matches(self.record_index, PLACEMENT_TYPE_GUID, self.version)
     }
 
-    /// Whether `suffix`, the bytes between the construction reference and the
-    /// end of the prefix, is the stored suffix. In a form that stores the flip
-    /// byte, that byte and the identity marker follow it. In the other forms,
-    /// the identity marker is the last byte of the suffix.
     fn admits_suffix(&self, suffix: &[u8]) -> bool {
         if self.stores_flip {
             matches!(

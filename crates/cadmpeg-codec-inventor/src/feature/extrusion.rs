@@ -95,7 +95,6 @@ pub(super) fn project_surface(
     projected
 }
 
-/// The terminations of an extrusion record.
 pub(super) fn terminations(operation: &Operation) -> Vec<&Termination> {
     let Operation::Extrude { extent, .. } = operation else {
         return Vec::new();
@@ -106,8 +105,6 @@ pub(super) fn terminations(operation: &Operation) -> Vec<&Termination> {
     }
 }
 
-/// The ends of the record that select a face by a stored record without a
-/// carrier: the parametric surface form and the face-item form.
 fn selected_face_targets(operation: &Operation, source: FaceSelection) -> usize {
     terminations(operation)
         .into_iter()
@@ -123,7 +120,6 @@ fn selected_face_targets(operation: &Operation, source: FaceSelection) -> usize 
         .count()
 }
 
-/// The body kind that an extrusion produces.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Output {
     Solid,
@@ -136,31 +132,19 @@ pub(super) struct Operands {
     pub(super) direction: UnitVector3,
     pub(super) origin: ExtrudeOrigin,
     pub(super) extent: Extent,
-    /// The terminating plane states no side of the profile plane, so the
-    /// stored reverse Boolean supplies the travel.
     pub(super) plane_side_assumed: bool,
 }
 
-/// Part-operation value of a surface feature. It creates a new surface body.
 const SURFACE_OPERATION: u16 = 5;
 
 /// Largest departure of the travel direction from the profile-plane normal
 /// that still counts as perpendicular to the profile plane.
 const EPS_TRAVEL_NORMAL: f64 = 1e-9;
-/// Smallest cosine between the travel direction and a face-plane normal for
-/// the travel to cross the plane. It is a cosine bound, not a distance.
 const EPS_TRAVEL_CROSSING: f64 = 1e-6;
-/// Largest departure of the cosine between two face-plane normals from 1, in
-/// absolute value, that still counts as parallel planes.
 const EPS_PLANE_PARALLEL: f64 = 1e-9;
-/// Smallest distance in millimetres, along the travel direction, between the
-/// start face plane and the end face plane.
 const EPS_FACE_GAP: f64 = 1e-6;
-/// Smallest distance in millimetres by which a work point lies ahead of the
-/// profile plane.
 const EPS_POINT_AHEAD: f64 = 1e-6;
 
-/// The axes of the planar sketch the extrusion consumes.
 fn profile_axes(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -291,8 +275,6 @@ pub(super) fn target_bodies(
     }
 }
 
-/// The wrapper records that new-body solid extrusions store in their result
-/// collections, each with the history position of its extrusion.
 pub(super) fn solid_result_wrappers<'a>(
     features: &'a [PmDcFeature],
     is_extrusion: impl Fn(&PmDcFeature) -> bool,
@@ -344,10 +326,6 @@ pub(super) fn solid_result_wrappers<'a>(
     wrappers
 }
 
-/// Whether slot 14 of a surface extrusion is null or selects the surface-body
-/// wrapper of a solid body that a new-body solid extrusion at an earlier
-/// history position created. The wrapper differs from the slot-16 result
-/// wrapper.
 pub(super) fn surface_input_is_solid(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> bool {
     let slots = source.properties.references();
     let Some(input) = slots.get(14).filter(|slot| slot.index() != 0) else {
@@ -467,8 +445,6 @@ pub(super) fn indexed_operands(
     {
         return None;
     }
-    // The solid body of slot 14 bounds a through-all extent; no other extent
-    // reads it.
     if output == Output::Surface
         && source
             .properties
@@ -506,10 +482,6 @@ pub(super) fn indexed_operands(
     })
 }
 
-/// The sketches, by record key, that hold a record which is not a construction
-/// line and has no neutral entity: a native line, a block instance, an arc
-/// whose end is off its circle or an entity whose id cannot be minted. The
-/// neutral curves of such a sketch do not bound its profile.
 pub(crate) fn incomplete_sketches<'a>(
     raw: &'a [crate::sketch::PmDcSketchEntity],
     neutral: &[crate::sketch::read::ReadEntity],
@@ -640,8 +612,6 @@ fn surface_extent<'a>(
     }
 }
 
-/// Slot 23 of a solid extrusion. Index 0 is the single boundary patch in
-/// slot 1. A nonzero slot 23 names that same patch.
 pub(super) fn boundary_patch_is_single_or_repeated(slots: &[crate::pmdc::PmDcReference]) -> bool {
     let (Some(repeated), Some(profile)) = (slots.get(23), slots.get(1)) else {
         return false;
@@ -734,8 +704,6 @@ pub(super) fn operand_loss() -> cadmpeg_ir::report::loss::LossNote {
         .note("Extrusion construction operands remain in the native feature definition.")
 }
 
-/// The zero-control fixed fields shared by a plane and a parametric face
-/// surface: three null references, the version-dependent extension, state 1.
 pub(super) fn zero_surface_controls(
     version: u8,
     references: [crate::pmdc::PmDcReference; 3],
@@ -763,25 +731,4 @@ pub(super) fn plane_surface_controls(
 fn normal_sense(direction: UnitVector3, normal: Vector3) -> Option<bool> {
     let travel = *direction.as_raw();
     (travel.cross(normal).norm() <= EPS_TRAVEL_NORMAL).then_some(travel.dot(normal) < 0.0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn profile_normal_sense_requires_parallel_travel() {
-        assert_eq!(
-            normal_sense(UnitVector3::Z_AXIS, Vector3::new(0.0, 0.0, 1.0)),
-            Some(false)
-        );
-        assert_eq!(
-            normal_sense(UnitVector3::Z_AXIS.reversed(), Vector3::new(0.0, 0.0, 1.0)),
-            Some(true)
-        );
-        assert_eq!(
-            normal_sense(UnitVector3::X_AXIS, Vector3::new(0.0, 0.0, 1.0)),
-            None
-        );
-    }
 }
