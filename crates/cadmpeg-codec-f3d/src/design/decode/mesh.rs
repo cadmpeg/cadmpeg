@@ -640,10 +640,9 @@ fn nested_record_identity(
     let class_tag = indexed_class_tag(record, at)?;
     (View::u32_le_at(record, at.checked_add(indexed_header::RECORD_INDEX)?) == Some(record_index))
         .then_some(())?;
-    let tag = class_tag.as_str().parse::<u32>().ok()?;
-    let ordinal = usize::try_from(tag.checked_sub(256)?).ok()?;
+    let (_, design_type) = meta.tagged_type(class_tag.as_str())?;
     validate_design_type(
-        meta.types.get(ordinal)?,
+        design_type,
         expected_type_guid,
         expected_base_type_guid,
         expected_version,

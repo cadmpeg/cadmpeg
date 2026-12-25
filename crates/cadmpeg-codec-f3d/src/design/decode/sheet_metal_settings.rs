@@ -6,7 +6,7 @@ use crate::bytes::{lp_ascii_filtered_view, take_reference, Reference};
 use crate::container::ContainerScan;
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
 use crate::loss::F3dLossCode;
-use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
+use crate::metastream::{primary_record_frames, tagged_row, PrimaryRecordFrame};
 use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::{
     slot_roles_hold, DesignRuleReliefs, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
@@ -406,8 +406,7 @@ fn parse_order(
 ) -> Option<SettingsFields> {
     let mut view = View::over_retained(bytes.get(frame.start..frame.end)?);
     let primary_class = header(&mut view, frame.entity_id)?;
-    let ordinal = primary_class.parse::<usize>().ok()?.checked_sub(256)?;
-    let registration = registrations.get(ordinal)?;
+    let registration = registrations.get(tagged_row(primary_class)?)?;
     if !registration
         .type_guid
         .as_str()
@@ -510,9 +509,8 @@ fn parse_order(
         *held = inline_types;
     }
     let paired_class = header(&mut view, frame.entity_id)?;
-    let ordinal = paired_class.parse::<usize>().ok()?.checked_sub(256)?;
     if !registrations
-        .get(ordinal)?
+        .get(tagged_row(paired_class)?)?
         .type_guid
         .as_str()
         .eq_ignore_ascii_case(PAIRED_GUID)

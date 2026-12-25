@@ -8,6 +8,7 @@ use cadmpeg_core::CodecError;
 
 use crate::bytes::{lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
 use crate::records::entity_header::SegmentTypeData;
+use crate::records::references::DesignClassTag;
 use cadmpeg_core::text::is_guid_hyphenated;
 
 /// Serializer magic that selects the modern `MetaStream` header group.
@@ -60,9 +61,18 @@ pub(crate) fn indexed_header_tag(
     .then_some(tag)
 }
 
+/// The class tag that selects the first type-table row.
+const FIRST_ROW_TAG: usize = 256;
+
 /// The type-table row that a three-digit class tag selects.
-fn tagged_row(tag: &str) -> Option<usize> {
-    tag.parse::<usize>().ok()?.checked_sub(256)
+pub(crate) fn tagged_row(tag: &str) -> Option<usize> {
+    tag.parse::<usize>().ok()?.checked_sub(FIRST_ROW_TAG)
+}
+
+/// The class tag that selects the type-table row `row`, where three digits
+/// hold it.
+pub(crate) fn row_tag(row: usize) -> Option<DesignClassTag> {
+    DesignClassTag::try_from(row.checked_add(FIRST_ROW_TAG)?.to_string()).ok()
 }
 
 impl MetaStream {

@@ -81,6 +81,24 @@ fn settings_native_links_require_the_retained_v3_tail_width() {
     );
 }
 
+/// The class tag selects the row of a record that a second row also
+/// registers.
+#[test]
+fn settings_native_links_accept_a_second_registration() {
+    let mut native = native();
+    native.design_types[1].set_entities(crate::records::identity::ReferenceRun::unlocated(vec![
+        50, 51,
+    ]));
+    crate::test_support::with_decode_context(|decode| {
+        let ir = cadmpeg_ir::CadIr::empty();
+        let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
+        let ctx = crate::validate::Ctx::new(&ir, &native, decode, token);
+        let mut findings = Vec::new();
+        super::validate(&ctx, &mut findings);
+        assert_eq!(findings.len(), 0);
+    });
+}
+
 #[test]
 fn settings_native_links_size_each_inline_type_of_version_one() {
     use crate::records::sheet_metal_settings::DesignSheetMetalSettingsInputs;
