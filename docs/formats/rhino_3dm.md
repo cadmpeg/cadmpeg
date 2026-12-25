@@ -2500,7 +2500,9 @@ presence; a six-`f64` bounding box; three `u16` quantized coordinates per
 vertex; four `u16` indices per face when the point count is below 65535 and
 four `i32` indices otherwise; optional three signed bytes per normal; and
 optional two `u16` texture coordinates per vertex. Quantized coordinate 0 is
-the box minimum and 65535 is the box maximum.
+the box minimum and 65535 is the box maximum. A texture coordinate is the
+stored value divided by 65535; CADIR keeps the pair in the `rhino:uv` channel
+as two `f32`, as for a later mesh.
 
 V1 legacy wrapper/stuff pairs share the wrapper's trailing CRC16. The final
 stuff child ends at the wrapper end and does not add a second CRC16.

@@ -2383,6 +2383,7 @@ fn legacy_point(
 }
 
 fn legacy_mesh(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     range: std::ops::Range<usize>,
     id: String,
@@ -2488,27 +2489,32 @@ fn legacy_mesh(
             ));
         }
     }
+    let mut channels = Vec::new();
     if has_uv {
-        reader
-            .skip(
-                point_count
-                    .checked_mul(4)
-                    .ok_or_else(|| CodecError::Malformed("V1 mesh UV size overflow".to_string()))?,
-            )
-            .map_err(|error| malformed(&error))?;
+        let mut uv = Vec::<u8>::new();
+        for _ in 0..point_count {
+            for _ in 0..2 {
+                let quantized = reader.u16().map_err(|error| malformed(&error))?;
+                let coordinate =
+                    cadmpeg_core::convert::f32_from_f64(f64::from(quantized) / 65535.0)
+                        .ok_or_else(|| CodecError::malformed("V1 mesh UV is not finite"))?;
+                uv.extend(coordinate.to_le_bytes());
+            }
+        }
+        ctx.retain_bytes(
+            cadmpeg_core::decode::u64_from_index(uv.len()),
+            "Rhino mesh raw channel",
+        )?;
+        channels
+            .push(crate::mesh::channel(crate::mesh::CHANNEL_UV, 8, uv).map_err(geometry_error)?);
     }
     let triangles =
-        crate::mesh::triangulate_faces(&faces, &vertices, |point| point).map_err(|error| {
-            match error {
-                crate::curves::GeometryError::Codec(error) => error,
-                other => CodecError::Malformed(other.to_string()),
-            }
-        })?;
+        crate::mesh::triangulate_faces(&faces, &vertices, |point| point).map_err(geometry_error)?;
     Tessellation::new(
         cadmpeg_ir::tessellation::TessellationId::mint(id)
             .map_err(|error| CodecError::Malformed(error.to_string()))?,
         cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(vertices, triangles, normals)?,
-        Vec::new(),
+        channels,
     )
     .map_err(|err| CodecError::Malformed(err.to_string()))
 }
@@ -2846,6 +2852,7 @@ pub(crate) fn decode_v1(
             }
         } else if chunk.typecode == TCODE_MESH_OBJECT && !chunk.short() {
             match legacy_mesh(
+                ctx,
                 data,
                 chunk.body().clone(),
                 format!("rhino:object:tessellation#legacy-{decoded_meshes:06}"),
@@ -2997,12 +3004,13 @@ fn v1_nurbs_object<T>(
 #[cfg(test)]
 mod tests {
     use super::{
-        TCODE_ANGULAR_DIMENSION, TCODE_ANNOTATION_LEADER, TCODE_COMMENT, TCODE_ENDOFFILE,
-        TCODE_ENDOFTABLE, TCODE_LEGACY_BND, TCODE_LEGACY_BNDSTUFF, TCODE_LEGACY_CRV,
-        TCODE_LEGACY_CRVSTUFF, TCODE_LEGACY_FAC, TCODE_LEGACY_FACSTUFF, TCODE_LEGACY_SHL,
-        TCODE_LEGACY_SHLSTUFF, TCODE_LEGACY_SPL, TCODE_LEGACY_SPLSTUFF, TCODE_LEGACY_SRF,
-        TCODE_LEGACY_SRFSTUFF, TCODE_LEGACY_TRM, TCODE_LEGACY_TRMSTUFF, TCODE_LINEAR_DIMENSION,
-        TCODE_NAMED_CPLANE, TCODE_NAMED_VIEW, TCODE_RADIAL_DIMENSION, TCODE_RHINOIO_OBJECT_BREP,
+        TCODE_ANGULAR_DIMENSION, TCODE_ANNOTATION_LEADER, TCODE_COMMENT,
+        TCODE_COMPRESSED_MESH_GEOMETRY, TCODE_ENDOFFILE, TCODE_ENDOFTABLE, TCODE_LEGACY_BND,
+        TCODE_LEGACY_BNDSTUFF, TCODE_LEGACY_CRV, TCODE_LEGACY_CRVSTUFF, TCODE_LEGACY_FAC,
+        TCODE_LEGACY_FACSTUFF, TCODE_LEGACY_SHL, TCODE_LEGACY_SHLSTUFF, TCODE_LEGACY_SPL,
+        TCODE_LEGACY_SPLSTUFF, TCODE_LEGACY_SRF, TCODE_LEGACY_SRFSTUFF, TCODE_LEGACY_TRM,
+        TCODE_LEGACY_TRMSTUFF, TCODE_LINEAR_DIMENSION, TCODE_MESH_OBJECT, TCODE_NAMED_CPLANE,
+        TCODE_NAMED_VIEW, TCODE_RADIAL_DIMENSION, TCODE_RHINOIO_OBJECT_BREP,
         TCODE_RHINOIO_OBJECT_DATA, TCODE_RHINOIO_OBJECT_NURBS_CURVE,
         TCODE_RHINOIO_OBJECT_NURBS_SURFACE, TCODE_RH_POINT, TCODE_TEXT_BLOCK,
         TCODE_UNIT_AND_TOLERANCES, TCODE_VIEWPORT,
@@ -3795,6 +3803,43 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn v1_mesh_keeps_its_texture_coordinates() {
+        let mut geometry = 3_i32.to_le_bytes().to_vec();
+        for value in [1_i32, 0, 1] {
+            geometry.extend(value.to_le_bytes());
+        }
+        for value in [0.0_f64, 0.0, 0.0, 1.0, 1.0, 0.0] {
+            geometry.extend(value.to_le_bytes());
+        }
+        for point in [[0_u16, 0, 0], [65535, 0, 0], [0, 65535, 0]] {
+            geometry.extend(point.into_iter().flat_map(u16::to_le_bytes));
+        }
+        geometry.extend([0_u16, 1, 2, 2].into_iter().flat_map(u16::to_le_bytes));
+        for uv in [[0_u16, 0], [65535, 0], [13107, 65535]] {
+            geometry.extend(uv.into_iter().flat_map(u16::to_le_bytes));
+        }
+        let mut data = archive(&[]);
+        data.extend(chunk(
+            TCODE_MESH_OBJECT,
+            &chunk(TCODE_COMPRESSED_MESH_GEOMETRY, &geometry),
+        ));
+
+        let decoded = decode_v1(&data).expect("decode the version 1 archive");
+        let [mesh] = decoded.ir.model.tessellations.as_slice() else {
+            panic!("one mesh: {:?}", decoded.body.losses);
+        };
+        let [channel] = mesh.channels() else {
+            panic!("one channel");
+        };
+        assert_eq!(channel.kind(), crate::mesh::CHANNEL_UV);
+        let expected = [0.0_f32, 0.0, 1.0, 0.0, 0.2, 1.0]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect::<Vec<_>>();
+        assert_eq!(channel.data(), expected);
     }
 
     #[test]
