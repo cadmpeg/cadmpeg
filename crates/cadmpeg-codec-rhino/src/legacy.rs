@@ -3575,7 +3575,7 @@ mod tests {
             matches!(
                 decode_v1(&missing),
                 Err(cadmpeg_core::CodecError::Malformed(ref message))
-                    if message.contains("truncated")
+                    if message.contains("range 32..36 exceeds bound 35")
             ),
             "unbounded chunk is still refused"
         );
