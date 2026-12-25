@@ -12,7 +12,10 @@ use cadmpeg_ir::geometry::helix::{
 };
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve, ProceduralSurface, SurfaceGeometry};
+use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+use cadmpeg_ir::geometry::{
+    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SurfaceGeometry,
+};
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
@@ -307,6 +310,65 @@ fn state_uncached_helix_surface(ir: &mut CadIr, owner: &SurfaceId) {
         .expect("the construction defines the surface");
 }
 
+/// Adds a helix curve with no solved cache and returns its id.
+fn add_uncached_helix_curve(ir: &mut CadIr) -> CurveId {
+    let id = CurveId::mint("test:model:curve#reference").expect("valid identity");
+    let construction =
+        ProceduralCurveId::mint("test:model:construction#reference").expect("valid identity");
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: id.clone(),
+        geometry: CurveGeometry::Procedural {
+            construction: construction.clone(),
+            cache: None,
+        },
+        source_object: None,
+    });
+    let helix =
+        HelixCurveConstruction::try_new(TURN, wire_frame(), 0.0, None).expect("a helix curve");
+    ir.geometry
+        .add_procedural_curve(
+            &id,
+            ProceduralCurve::new(construction, ProceduralCurveDefinition::Helix(helix)),
+        )
+        .expect("the construction defines the curve");
+    id
+}
+
+/// States the surface `owner` as the extrusion of `directrix` along x, which
+/// the writer restates as a Type 122.
+fn state_extrusion(ir: &mut CadIr, owner: &SurfaceId, directrix: &CurveId) {
+    let construction =
+        ProceduralSurfaceId::mint("test:model:procedural_surface#swept").expect("valid identity");
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == *owner)
+        .expect("the surface")
+        .geometry = SurfaceGeometry::Procedural {
+        construction: construction.clone(),
+        cache: None,
+    };
+    let extrusion = ExtrusionSurfaceConstruction::try_new(
+        directrix.clone(),
+        Some(TURN),
+        Vector3::new(1.0, 0.0, 0.0),
+        None,
+        None,
+    )
+    .expect("an extrusion");
+    ir.geometry
+        .add_procedural_surface(
+            owner,
+            ProceduralSurface::new(
+                construction,
+                ProceduralSurfaceDefinition::Extrusion(extrusion),
+                None,
+            ),
+        )
+        .expect("the construction defines the surface");
+}
+
 fn dropping(ir: &CadIr) -> super::Synthesis {
     desktop(|ctx| {
         synthesize_dropping(
@@ -328,24 +390,7 @@ fn uncached_carriers_that_no_face_uses_are_dropped_alone() {
     ir.geometry.surfaces.push(surface);
     state_uncached_helix_surface(&mut ir, &support);
 
-    let mut curve = ir.geometry.curves[0].clone();
-    curve.id = CurveId::mint("test:model:curve#reference").expect("valid identity");
-    let reference = curve.id.clone();
-    let construction =
-        ProceduralCurveId::mint("test:model:construction#reference").expect("valid identity");
-    curve.geometry = CurveGeometry::Procedural {
-        construction: construction.clone(),
-        cache: None,
-    };
-    ir.geometry.curves.push(curve);
-    let helix =
-        HelixCurveConstruction::try_new(TURN, wire_frame(), 0.0, None).expect("a helix curve");
-    ir.geometry
-        .add_procedural_curve(
-            &reference,
-            ProceduralCurve::new(construction, ProceduralCurveDefinition::Helix(helix)),
-        )
-        .expect("the construction defines the curve");
+    let reference = add_uncached_helix_curve(&mut ir);
 
     let synthesis = dropping(&ir);
     for code in [
@@ -357,8 +402,11 @@ fn uncached_carriers_that_no_face_uses_are_dropped_alone() {
     }
     let free = charged(&synthesis.losses, "iges/writer.free-geometry-omitted");
     for id in [support.as_str(), reference.as_str()] {
+        let record = format!("free record {id} was not written");
         assert_eq!(
-            free.iter().filter(|message| message.contains(id)).count(),
+            free.iter()
+                .filter(|message| message.starts_with(&record))
+                .count(),
             1,
             "{free:?}"
         );
@@ -381,9 +429,58 @@ fn an_uncached_helix_surface_drops_only_the_face_on_it() {
     let omitted = charged(&synthesis.losses, "iges/writer.face-omitted");
     assert_eq!(omitted.len(), 1, "{omitted:?}");
     assert!(omitted[0].contains(&face), "{omitted:?}");
+    assert!(omitted[0].contains(owner.as_str()), "{omitted:?}");
     assert!(charged(&synthesis.losses, "export/output.empty").is_empty());
     let read = IgesCodec
         .decode(&mut Cursor::new(synthesis.bytes), &DecodeOptions::default())
         .expect("the written file decodes");
     assert_eq!(read.ir().geometry.faces.len(), 5);
+}
+
+#[test]
+fn an_uncached_directrix_drops_the_face_on_its_extrusion_and_names_the_directrix() {
+    let mut ir = cube();
+    let face = ir.geometry.faces[0].id.as_str().to_owned();
+    let owner = ir.geometry.faces[0].surface.clone();
+    let directrix = add_uncached_helix_curve(&mut ir);
+    state_extrusion(&mut ir, &owner, &directrix);
+
+    let synthesis = dropping(&ir);
+    let omitted = charged(&synthesis.losses, "iges/writer.face-omitted");
+    assert_eq!(omitted.len(), 1, "{omitted:?}");
+    assert!(omitted[0].contains(&face), "{omitted:?}");
+    assert!(omitted[0].contains(directrix.as_str()), "{omitted:?}");
+    assert!(charged(&synthesis.losses, "export/output.empty").is_empty());
+}
+
+#[test]
+fn a_free_extrusion_of_an_uncached_directrix_leaves_the_other_free_curves() {
+    let mut ir = cube();
+    let mut surface = ir.geometry.surfaces[0].clone();
+    surface.id = SurfaceId::mint("test:model:surface#swept").expect("valid identity");
+    let swept = surface.id.clone();
+    let line = ir.geometry.curves[0].clone();
+    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry.surfaces.push(surface);
+    ir.geometry.curves.push(line);
+    let directrix = add_uncached_helix_curve(&mut ir);
+    state_extrusion(&mut ir, &swept, &directrix);
+
+    let synthesis = dropping(&ir);
+    assert!(charged(&synthesis.losses, "export/output.empty").is_empty());
+    let free = charged(&synthesis.losses, "iges/writer.free-geometry-omitted");
+    for id in [swept.as_str(), directrix.as_str()] {
+        let record = format!("free record {id} was not written");
+        assert_eq!(
+            free.iter()
+                .filter(|message| message.starts_with(&record))
+                .count(),
+            1,
+            "{free:?}"
+        );
+    }
+    let read = IgesCodec
+        .decode(&mut Cursor::new(synthesis.bytes), &DecodeOptions::default())
+        .expect("the written file decodes");
+    assert_eq!(read.ir().geometry.curves.len(), 1);
 }
