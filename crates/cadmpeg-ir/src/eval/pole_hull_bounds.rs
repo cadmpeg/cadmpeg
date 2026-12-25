@@ -10,27 +10,14 @@ use crate::scalar::FiniteReal;
 use crate::units::FinitePoint3;
 use cadmpeg_core::decode::WorkBudget;
 
-/// Grid subdivisions per axis for the unseeded coarse start grid.
 pub(super) const COARSE_GRID: usize = 8;
-/// Nodes per axis on the coarse start grid.
 pub(super) const COARSE_AXIS: usize = COARSE_GRID + 1;
-/// Total nodes on the coarse start grid (`9 * 9 = 81`).
 pub(super) const COARSE_NODES: usize = COARSE_AXIS * COARSE_AXIS;
 
-/// Relative rounding allowance of an evaluated surface point against the
-/// hull of the poles that state it.
 const EPS_HULL_ROUNDING: f64 = 1.0e-9;
 
-/// The lowest and the highest coordinates of a box.
 type Aabb = ([f64; 3], [f64; 3]);
 
-/// The first poles, as `[u, v]`, of the knot spans on which `surface` can come
-/// within `reach` of `point`. Over one knot span a surface with positive
-/// weights lies in the box of the poles that act on it. `None` where a weight
-/// is not positive.
-///
-/// Each span along `u` costs one unit of work, and one unit for each span along
-/// `v` where its poles come near the point.
 pub(super) fn spans_near(
     surface: &NurbsSurface,
     point: Point3,
@@ -84,8 +71,6 @@ pub(super) fn spans_near(
     Some(spans)
 }
 
-/// The first of the `degree + 1` poles that act on each knot span of an axis
-/// with `count` poles, without the empty spans.
 fn first_poles(knots: &[f64], degree: usize, count: usize) -> Option<Vec<usize>> {
     let active = knots.get(degree..=count)?;
     let mut poles = Vec::new();
@@ -97,17 +82,13 @@ fn first_poles(knots: &[f64], degree: usize, count: usize) -> Option<Vec<usize>>
     Some(poles)
 }
 
-/// The coarse-grid hull of one surface.
 pub(super) enum CoarseHullState {
     Unbuilt,
-    /// The surface states no bounds.
     NoBounds,
     Built(CoarseHull),
 }
 
 impl CoarseHullState {
-    /// The hull of `surface` at the coarse start nodes, built at the first
-    /// call, or `None` when the surface states no bounds.
     pub(super) fn get_or_build<'ctx, 'arena: 'ctx>(
         &mut self,
         admission: EvaluationAdmission<'ctx, 'arena>,
@@ -126,12 +107,8 @@ impl CoarseHullState {
     }
 }
 
-/// The bounding boxes of the poles that state each coarse start node.
 pub(super) struct CoarseHull {
-    /// Unique `(u_span, v_span)` support pole AABBs (`None` if out of bounds or
-    /// any pole has weight `<= 0`). Length is in `1..=COARSE_NODES`.
     boxes: Vec<Option<Aabb>>,
-    /// Maps each coarse node index `0..COARSE_NODES` into `boxes`.
     node_box: [u8; COARSE_NODES],
 }
 
@@ -226,13 +203,10 @@ impl CoarseHull {
         Some(Self { boxes, node_box })
     }
 
-    /// The boxes one [`Self::eval_bounds`] measures.
     pub(super) fn box_count(&self) -> usize {
         self.boxes.len()
     }
 
-    /// Write a lower bound of the distance from `point` to the surface point
-    /// at each coarse start node.
     pub(super) fn eval_bounds(&self, point: Point3, bounds: &mut [f64; COARSE_NODES]) {
         let mut box_dists = [0.0_f64; COARSE_NODES];
         for (dist, aabb) in box_dists.iter_mut().zip(&self.boxes) {
@@ -247,7 +221,6 @@ impl CoarseHull {
     }
 }
 
-/// The knot span of each of `values`, or `None` when one of them has none.
 fn axis_spans<'ctx, 'arena: 'ctx>(
     admission: EvaluationAdmission<'ctx, 'arena>,
     knots: &[f64],
@@ -283,8 +256,6 @@ fn deduplicate_spans(
     Some((unique, count, map))
 }
 
-/// The box of the finite points `point` gives the poles of the block; `None`
-/// where the block leaves `rows` or a pole has no point.
 fn support_aabb<P>(
     rows: &[Vec<P>],
     u_range: [usize; 2],
@@ -305,13 +276,10 @@ fn support_aabb<P>(
     Some((low, high))
 }
 
-/// A pole of negative weight leaves the hull of its block unstated.
 fn positive_weight_point(pole: &WeightedPole3<FinitePoint3>) -> Option<FinitePoint3> {
     (pole.weight.get() > 0.0).then_some(pole.point)
 }
 
-/// The distance from `point` to the box, less the rounding allowance, or zero
-/// when no bound holds.
 #[inline]
 fn box_distance(low: [f64; 3], high: [f64; 3], point: Point3) -> f64 {
     let coordinates = [point.x, point.y, point.z];

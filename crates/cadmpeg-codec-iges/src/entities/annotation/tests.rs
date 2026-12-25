@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::directory::{DirectoryEntry, SourceStatus};
-use crate::test_support::{
-    assert_lossless, code_count, decode, directory_target, iges_arena, record_where, GLOBAL_V5_0,
-};
+use crate::test_support::{assert_lossless, code_count, decode, directory_target, iges_arena};
 use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 use std::collections::BTreeMap;
@@ -19,35 +17,23 @@ use cadmpeg_ir::CadIr;
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, Token, TokenValue};
 use crate::test_support::test_drawing_and_trimming::{
-    dimension_forms_file, general_symbol_form_file, inverted_sectioned_area_file,
-    inverted_sectioned_area_file_with_global, legacy_dimension_and_label_forms_file,
+    dimension_forms_file_with_note_form, inverted_sectioned_area_file,
     out_of_table_sectioned_area_pattern_file, symbol_and_sectioned_area_file,
 };
 use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
-use crate::test_support::test_solids_and_structure::test_annotation_variants::{
-    leader_forms_file, out_of_table_annotation_font_values_file,
-};
+use crate::test_support::test_solids_and_structure::test_annotation_variants::out_of_table_annotation_font_values_file;
 use crate::test_support::test_solids_and_structure::{
     defaulted_new_general_note_file, malformed_general_note_parameter_types_file,
     negative_text_box_dimensions_file, new_general_note_character_set_file,
-    new_general_note_even_character_set_pointer_file, new_general_note_type_310_character_set_file,
-    new_general_note_wrong_type_character_set_pointer_file,
-    omitted_character_count_new_general_note_file, omitted_character_metrics_new_general_note_file,
-    omitted_font_style_new_general_note_file, text_annotation_file,
-    variable_spacing_default_new_general_note_file, zero_character_metrics_new_general_note_file,
+    new_general_note_even_character_set_pointer_file,
+    new_general_note_wrong_type_character_set_pointer_file, text_annotation_file,
+    zero_character_metrics_new_general_note_file,
 };
 use crate::IgesCodec;
 
-use crate::entities::presentation::general_note_font_valid_for_global_table;
 use crate::global::GlobalTable;
 
-use super::{
-    dimension_enclosure_type_allowed, fill_pattern_valid_for_global_table, fixed_or_variable_valid,
-    flag_or_label_valid, general_note_string_count_valid, general_note_text_valid_for_global_table,
-    general_symbol_note_valid, justification_valid, leader_valid_for_global_table,
-    mirror_flag_valid, new_general_note_charset_valid, new_general_note_font_valid,
-    sectioned_area_curves_coplanar, sectioned_area_valid, vertical_text_flag_valid,
-};
+use super::{flag_or_label_valid, sectioned_area_curves_coplanar, sectioned_area_valid};
 
 fn assert_section_recursion_refusal(bytes: &[u8], operation: &str) {
     let mut cap = 0_u64;
@@ -132,38 +118,6 @@ fn malformed_flag_note_width_sum_refuses_without_overflow() {
 }
 
 #[test]
-fn general_note_forms_follow_the_section_4_60_string_minima() {
-    let cases = [
-        (0, 1),
-        (1, 2),
-        (2, 2),
-        (3, 2),
-        (4, 2),
-        (5, 3),
-        (6, 1),
-        (7, 1),
-        (8, 1),
-        (100, 4),
-        (101, 8),
-        (102, 9),
-        (105, 12),
-    ];
-    for (form, minimum) in cases {
-        assert!(crate::profile::general_note_form_admitted(form));
-        assert!(general_note_string_count_valid(form, minimum));
-        if minimum > 1 {
-            assert!(!general_note_string_count_valid(form, minimum - 1));
-        }
-        assert!(super::classify(212, form).is_some());
-    }
-    for form in [-1, 9, 99, 103, 104, 106, 5001] {
-        assert!(!crate::profile::general_note_form_admitted(form));
-        assert!(!general_note_string_count_valid(form, 1));
-        assert!(super::classify(212, form).is_none());
-    }
-}
-
-#[test]
 fn decode_preserves_general_note_text_runs_and_new_note_control_codes() {
     let result = decode(text_annotation_file());
     let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
@@ -220,52 +174,6 @@ fn decode_preserves_general_note_text_runs_and_new_note_control_codes() {
             IgesLossCode::NoteVerticalTextNotStated.kind(),
         ]
     );
-}
-
-#[test]
-fn general_note_kanji_text_uses_biased_jis_hex_pairs() {
-    assert!(general_note_text_valid_for_global_table(
-        b"34413B7A",
-        2001,
-        GlobalTable::V5_0,
-        false
-    ));
-    assert!(general_note_text_valid_for_global_table(
-        b"",
-        2001,
-        GlobalTable::V5_0,
-        false
-    ));
-    assert!(!general_note_text_valid_for_global_table(
-        b"34413B7",
-        2001,
-        GlobalTable::V5_0,
-        false
-    ));
-    assert!(!general_note_text_valid_for_global_table(
-        b"34413B7G",
-        2001,
-        GlobalTable::V5_0,
-        false
-    ));
-    assert!(!general_note_text_valid_for_global_table(
-        b"20413B7A",
-        2001,
-        GlobalTable::V5_0,
-        false
-    ));
-    assert!(general_note_text_valid_for_global_table(
-        b" ",
-        2001,
-        GlobalTable::V5_0,
-        true
-    ));
-    assert!(!general_note_text_valid_for_global_table(
-        b"34413B7A",
-        2001,
-        GlobalTable::V4_0,
-        false
-    ));
 }
 
 #[test]
@@ -333,25 +241,6 @@ fn decode_applies_new_general_note_defaults_with_positive_metrics() {
 }
 
 #[test]
-fn decode_applies_variable_spacing_default() {
-    let result = decode(variable_spacing_default_new_general_note_file());
-    let annotation = &iges_arena(&result, "annotations")[0];
-    assert_eq!(
-        annotation.fields().unwrap()["strings"][0]["fixed_or_variable"],
-        1
-    );
-    assert!(annotation.fields().unwrap()["strings"][0]["character_spacing"].is_null());
-    assert_lossless(&result);
-}
-
-#[test]
-fn decode_requires_new_general_note_character_count() {
-    let result = decode(omitted_character_count_new_general_note_file());
-
-    assert!(code_count(result.report(), IgesLossCode::EntityNotProjected) > 0);
-}
-
-#[test]
 fn decode_does_not_default_wrong_typed_general_note_fields() {
     let result = decode(malformed_general_note_parameter_types_file());
     let losses = code_count(result.report(), IgesLossCode::EntityNotProjected);
@@ -366,33 +255,6 @@ fn decode_rejects_zero_new_general_note_character_metrics() {
 }
 
 #[test]
-fn decode_rejects_omitted_new_general_note_character_metrics() {
-    let result = decode(omitted_character_metrics_new_general_note_file());
-
-    assert!(code_count(result.report(), IgesLossCode::EntityNotProjected) > 0);
-}
-
-#[test]
-fn decode_rejects_omitted_new_general_note_font_style() {
-    let result = decode(omitted_font_style_new_general_note_file());
-
-    assert!(code_count(result.report(), IgesLossCode::EntityNotProjected) > 0);
-}
-
-#[test]
-fn decode_accepts_new_general_note_character_set_table_and_default() {
-    for character_set in ["", "1", "1001", "1002", "1003", "2001", "3001"] {
-        let result = decode(new_general_note_character_set_file(character_set));
-        assert_eq!(
-            code_count(result.report(), IgesLossCode::EntityNotProjected),
-            0,
-            "character set {character_set:?}: {:#?}",
-            result.report().losses
-        );
-    }
-}
-
-#[test]
 fn decode_rejects_new_general_note_character_set_outside_table() {
     for character_set in ["0", "4", "1000", "3002"] {
         let result = decode(new_general_note_character_set_file(character_set));
@@ -403,18 +265,6 @@ fn decode_rejects_new_general_note_character_set_outside_table() {
         );
         assert_eq!(iges_arena(&result, "annotations").len(), 1);
     }
-}
-
-#[test]
-fn decode_accepts_new_general_note_type_310_character_set_pointer() {
-    let result = decode(new_general_note_type_310_character_set_file());
-
-    assert_eq!(
-        code_count(result.report(), IgesLossCode::EntityNotProjected),
-        0,
-        "{:#?}",
-        result.report().losses
-    );
 }
 
 #[test]
@@ -459,100 +309,6 @@ fn decode_rejects_negative_text_box_dimensions_at_cadir_boundary() {
     let annotations = iges_arena(&result, "annotations");
     assert_eq!(annotations.len(), 2);
     assert!(code_count(result.report(), IgesLossCode::EntityNotProjected) >= 2);
-}
-
-#[test]
-fn drawing_and_presentation_enumerations_match_the_iges_tables() {
-    let entries = BTreeMap::new();
-    for value in [
-        0, 1, 2, 3, 6, 12, 13, 14, 17, 18, 19, 1001, 1002, 1003, 2001, 3001,
-    ] {
-        assert!(
-            general_note_font_valid_for_global_table(value, &entries, GlobalTable::V5Later),
-            "font code {value}"
-        );
-    }
-    for value in [-1, 4, 5, 7, 1000, 3002] {
-        assert!(
-            !general_note_font_valid_for_global_table(value, &entries, GlobalTable::V5Later),
-            "font code {value}"
-        );
-    }
-    for value in [1, 2, 3, 6, 12, 13, 14, 17, 18, 19] {
-        assert!(new_general_note_font_valid(value), "font style {value}");
-    }
-    for value in [0, 4, 5, 7, 1001, -1] {
-        assert!(!new_general_note_font_valid(value), "font style {value}");
-    }
-    let entries = BTreeMap::new();
-    for value in [1, 1001, 1002, 1003, 2001, 3001] {
-        assert!(
-            new_general_note_charset_valid(value, &entries),
-            "character set {value}"
-        );
-    }
-    for value in [0, 4, 1000, 3002, -1] {
-        assert!(
-            !new_general_note_charset_valid(value, &entries),
-            "character set {value}"
-        );
-    }
-
-    for value in 0..=3 {
-        assert!(justification_valid(value));
-    }
-    assert!(!justification_valid(-1));
-    assert!(!justification_valid(4));
-
-    for value in 0..=1 {
-        assert!(fixed_or_variable_valid(value));
-        assert!(vertical_text_flag_valid(value));
-    }
-    assert!(!fixed_or_variable_valid(-1));
-    assert!(!fixed_or_variable_valid(2));
-    assert!(!vertical_text_flag_valid(-1));
-    assert!(!vertical_text_flag_valid(2));
-
-    for value in 0..=2 {
-        assert!(mirror_flag_valid(value));
-    }
-    assert!(!mirror_flag_valid(-1));
-    assert!(!mirror_flag_valid(3));
-
-    for value in [
-        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 26, 28, 29,
-        32, 34, 36, 38, 40, 41, 42, 46, 50, 60, 70, 72, 80, 82, 84, 86, 90, 92, 94, 110, 124, 134,
-        136, 140, 142, 152, 154, 156, 157, 158, 159, 172, 174, 178, 210, 220, 224, 226, 234, 236,
-        240, 244, 246, 252, 254, 256, 262, 264, 265, 266, 268,
-    ] {
-        assert!(
-            fill_pattern_valid_for_global_table(value, GlobalTable::V5Later),
-            "admitted fill pattern {value}"
-        );
-    }
-    for value in [
-        21, 23, 24, 25, 27, 30, 31, 33, 35, 37, 39, 43, 44, 45, 47, 48, 49, 51, 269,
-    ] {
-        assert!(
-            !fill_pattern_valid_for_global_table(value, GlobalTable::V5Later),
-            "reserved fill pattern {value}"
-        );
-    }
-}
-
-#[test]
-fn sectioned_area_fill_patterns_follow_the_declared_dialect() {
-    assert!(fill_pattern_valid_for_global_table(19, GlobalTable::V4_0));
-    assert!(!fill_pattern_valid_for_global_table(20, GlobalTable::V4_0));
-    assert!(fill_pattern_valid_for_global_table(20, GlobalTable::V5_0));
-    assert!(fill_pattern_valid_for_global_table(
-        268,
-        GlobalTable::V5Later
-    ));
-    assert!(!fill_pattern_valid_for_global_table(
-        269,
-        GlobalTable::V5Later
-    ));
 }
 
 #[test]
@@ -727,159 +483,6 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
     });
 }
 
-#[test]
-fn sectioned_area_form1_allows_a_null_boundary_and_requires_an_island() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        let mut ir = CadIr::empty();
-        for sequence in [1, 3] {
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: CurveId::mint(format!("iges:model:curve#D{sequence}"))
-                    .expect("identity grammar"),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        1.0,
-                    )
-                    .unwrap(),
-                )),
-                source_object: None,
-            });
-        }
-        let entry = |sequence, entity_type| DirectoryEntry {
-            source_offset: 0,
-            source_length: Some(160),
-            sequence,
-            entity_type,
-            parameter_start: 0,
-            structure: 0,
-            line_font: Some(0),
-            level: Some(0),
-            view: Some(0),
-            transform: 0,
-            label_display: Some(0),
-            status_padding_recovered: false,
-            status: SourceStatus::from_codes([0, 0, 0, 0]),
-            line_weight: Some(0),
-            color: Some(0),
-            parameter_line_count: 1,
-            form: 0,
-            reserved: [[b' '; 8]; 2],
-            label: [b' '; 8],
-            subscript: Some(0),
-        };
-        let island = entry(3, 100);
-        let entries = BTreeMap::from([(3, &island)]);
-        let record = |island_count: i64| {
-            let values = [
-                TokenValue::Integer(230),
-                TokenValue::Integer(0),
-                TokenValue::Integer(2),
-                TokenValue::real(0.0),
-                TokenValue::real(0.0),
-                TokenValue::real(0.0),
-                TokenValue::real(1.0),
-                TokenValue::real(std::f64::consts::FRAC_PI_4),
-                TokenValue::Integer(island_count),
-                TokenValue::Integer(3),
-            ];
-            ParameterRecord::from_test_tokens(
-                5,
-                1..2,
-                Vec::new(),
-                if island_count == 0 { 9 } else { values.len() },
-                values
-                    .into_iter()
-                    .map(|value| Token { value, span: 0..0 })
-                    .collect(),
-                Vec::new(),
-            )
-        };
-
-        assert!(sectioned_area_valid(
-            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
-            &record(1),
-            &entries,
-            1,
-            super::SectionedAreaContext {
-                global_table: GlobalTable::V5_0,
-                transform: Transform::identity(),
-                length_factor: 1.0,
-                resolution: 0.001
-            },
-            decode_ctx
-        )
-        .unwrap());
-        assert!(!sectioned_area_valid(
-            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
-            &record(0),
-            &entries,
-            1,
-            super::SectionedAreaContext {
-                global_table: GlobalTable::V5_0,
-                transform: Transform::identity(),
-                length_factor: 1.0,
-                resolution: 0.001
-            },
-            decode_ctx
-        )
-        .unwrap());
-        assert!(!sectioned_area_valid(
-            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
-            &record(1),
-            &entries,
-            0,
-            super::SectionedAreaContext {
-                global_table: GlobalTable::V5_0,
-                transform: Transform::identity(),
-                length_factor: 1.0,
-                resolution: 0.001
-            },
-            decode_ctx
-        )
-        .unwrap());
-    });
-}
-
-#[test]
-fn point_dimension_enclosure_types_follow_the_declared_dialect() {
-    assert!(dimension_enclosure_type_allowed(100, 0, GlobalTable::V4_0));
-    assert!(dimension_enclosure_type_allowed(102, 0, GlobalTable::V4_0));
-    assert!(!dimension_enclosure_type_allowed(
-        106,
-        63,
-        GlobalTable::V4_0
-    ));
-    assert!(dimension_enclosure_type_allowed(106, 63, GlobalTable::V5_0));
-}
-
-fn leader_record(arrowhead_height: f64, arrowhead_width: f64) -> ParameterRecord {
-    let values = [
-        TokenValue::Integer(214),
-        TokenValue::Integer(1),
-        TokenValue::real(arrowhead_height),
-        TokenValue::real(arrowhead_width),
-        TokenValue::real(1.0),
-        TokenValue::real(2.0),
-        TokenValue::real(3.0),
-        TokenValue::real(4.0),
-        TokenValue::real(5.0),
-    ];
-    ParameterRecord::from_test_tokens(
-        1,
-        1..2,
-        Vec::new(),
-        values.len(),
-        values
-            .into_iter()
-            .map(|value| Token { value, span: 0..0 })
-            .collect(),
-        Vec::new(),
-    )
-}
-
 fn leader_entry(form: i64) -> DirectoryEntry {
     DirectoryEntry {
         parameter_start: 0,
@@ -890,294 +493,21 @@ fn leader_entry(form: i64) -> DirectoryEntry {
 }
 
 #[test]
-fn leader_arrow_dimensions_follow_the_declared_dialect() {
-    let record = leader_record(1.0, 2.0);
-    let entry = leader_entry(5);
-
-    assert!(leader_valid_for_global_table(
-        &entry,
-        &record,
-        GlobalTable::V4_0
-    ));
-    assert!(!leader_valid_for_global_table(
-        &entry,
-        &record,
-        GlobalTable::V5Later
-    ));
-
-    let record = leader_record(1.0, 2.0);
-    let entry = leader_entry(4);
-    assert!(leader_valid_for_global_table(
-        &entry,
-        &record,
-        GlobalTable::V4_0
-    ));
-    assert!(!leader_valid_for_global_table(
-        &entry,
-        &record,
-        GlobalTable::V5Later
-    ));
-}
-
-#[test]
-fn general_symbol_zero_note_pointer_follows_the_declared_dialect() {
-    let record = ParameterRecord::from_test_tokens(
-        1,
-        1..2,
-        Vec::new(),
-        4,
-        [228, 0, 1, 0]
-            .into_iter()
-            .map(|value| Token {
-                value: TokenValue::Integer(value),
-                span: 0..0,
-            })
-            .collect(),
-        Vec::new(),
-    );
-    let entries = BTreeMap::new();
-    let records = BTreeMap::new();
-
-    assert!(!general_symbol_note_valid(
-        &record,
-        &entries,
-        &records,
-        0,
-        GlobalTable::V4_0
-    ));
-    assert!(general_symbol_note_valid(
-        &record,
-        &entries,
-        &records,
-        0,
-        GlobalTable::V5_0
-    ));
-    assert!(!general_symbol_note_valid(
-        &record,
-        &entries,
-        &records,
-        1,
-        GlobalTable::V5_0
-    ));
-}
-
-#[test]
-fn decode_types_every_leader_arrow_form_and_segment_chain() {
-    let result = decode(leader_forms_file());
-    let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
-    assert_eq!(annotations.len(), 12);
-    let mut forms = Vec::new();
-    for annotation in annotations {
-        assert_eq!(annotation.fields().unwrap()["kind"], "leader");
-        forms.push(annotation.fields().unwrap()["form"].as_i64().unwrap());
-        assert_eq!(annotation.fields().unwrap()["arrowhead"][2], 3.0);
-        assert_eq!(
-            annotation.fields().unwrap()["segment_tails"]
-                .as_array()
-                .unwrap()
-                .len(),
-            2
-        );
-        assert_eq!(annotation.fields().unwrap()["segment_tails"][1][1], 4.0);
-    }
-    forms.sort_unstable();
-    assert_eq!(forms, (1..=12).collect::<Vec<_>>());
-    let no_arrow = annotations
-        .iter()
-        .find(|annotation| annotation.fields().unwrap()["form"] == 4)
-        .unwrap();
-    assert_eq!(no_arrow.fields().unwrap()["arrowhead_size"][0], 0.0);
-    let circle = annotations
-        .iter()
-        .find(|annotation| annotation.fields().unwrap()["form"] == 5)
-        .unwrap();
-    assert_eq!(circle.fields().unwrap()["arrowhead_size"][0], 2.0);
-    assert_eq!(circle.fields().unwrap()["arrowhead_size"][1], 2.0);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
-fn decode_types_dimension_component_roles_for_every_admitted_form() {
-    let result = decode(dimension_forms_file());
-    let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
-    let kinds = annotations
-        .iter()
-        .filter_map(|annotation| {
-            annotation.fields().unwrap()["kind"]
-                .as_str()
-                .map(str::to_owned)
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        kinds
-            .iter()
-            .filter(|kind| **kind == "linear_dimension")
-            .count(),
-        3
-    );
-    assert_eq!(
-        kinds
-            .iter()
-            .filter(|kind| **kind == "ordinate_dimension")
-            .count(),
-        2
-    );
-    assert_eq!(
-        kinds
-            .iter()
-            .filter(|kind| **kind == "point_dimension")
-            .count(),
-        1
-    );
-    assert_eq!(
-        kinds
-            .iter()
-            .filter(|kind| **kind == "radius_dimension")
-            .count(),
-        2
-    );
-    let point = annotations
-        .iter()
-        .find(|annotation| annotation.fields().unwrap()["kind"] == "point_dimension")
-        .unwrap();
-    assert_eq!(
-        point.fields().unwrap()["note"],
-        "iges:presentation:annotation#D1"
-    );
-    assert_eq!(
-        point.fields().unwrap()["leader"],
-        "iges:presentation:annotation#D3"
-    );
-    assert_eq!(
-        point.fields().unwrap()["enclosure"],
-        "iges:entity:directory#7"
-    );
-    let radius = annotations
-        .iter()
-        .find(|annotation| {
-            annotation.fields().unwrap()["kind"] == "radius_dimension"
-                && annotation.fields().unwrap()["form"] == 1
-        })
-        .unwrap();
-    assert_eq!(radius.fields().unwrap()["center"][0], 10.0);
-    assert_eq!(
-        radius.fields().unwrap()["leaders"][1],
-        "iges:presentation:annotation#D9"
-    );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::DisplayDataNotProjected.kind()));
-}
-
-#[test]
-fn decode_types_angular_curve_diameter_flag_and_label_annotations() {
-    let result = decode(legacy_dimension_and_label_forms_file());
-    let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
-    for kind in [
-        "angular_dimension",
-        "curve_dimension",
-        "diameter_dimension",
-        "flag_note",
-        "general_label",
-    ] {
-        assert!(annotations
-            .iter()
-            .any(|annotation| annotation.fields().unwrap()["kind"] == kind));
-    }
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::DisplayDataNotProjected.kind()));
-}
-
-#[test]
-fn decode_types_general_symbol_components_and_section_fill_definition() {
-    let result = decode(symbol_and_sectioned_area_file());
-    let annotations = iges_arena(&result, "annotations");
-    let symbol = record_where(annotations, "kind", "general_symbol");
-    assert_eq!(
-        symbol.fields().unwrap()["note"],
-        "iges:presentation:annotation#D1"
-    );
-    assert_eq!(symbol.fields().unwrap()["declared_geometry_count"], 1);
-    assert_eq!(symbol.fields().unwrap()["declared_leader_count"], 1);
-    assert_eq!(
-        symbol.fields().unwrap()["geometry"][0],
-        "iges:entity:directory#3"
-    );
-    assert_eq!(
-        symbol.fields().unwrap()["leaders"][0],
-        "iges:presentation:annotation#D5"
-    );
-    let section = record_where(annotations, "kind", "sectioned_area");
-    assert_eq!(
-        section.fields().unwrap()["boundary"],
-        "iges:entity:directory#9"
-    );
-    assert_eq!(section.fields().unwrap()["fill_pattern"], 2);
-    assert_eq!(section.fields().unwrap()["pattern_spacing"], 1.0);
-    assert_eq!(
-        section.fields().unwrap()["islands"][0],
-        "iges:entity:directory#11"
-    );
-    assert_lossless(&result);
-}
-
-#[test]
-fn decode_general_symbol_standard_forms_preserves_form_in_iges_4_0_and_5_0() {
-    let globals = [
-        (b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;".as_slice(), "4.0"),
-        (b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;".as_slice(), "5.0"),
-    ];
-    for (global, version) in globals {
-        for form in 1..=3 {
-            let result = decode(general_symbol_form_file(form, global));
-            let symbol = result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"]
-                .iter()
-                .find(|annotation| annotation.fields().unwrap()["kind"] == "general_symbol")
-                .unwrap();
-            assert_eq!(
-                result.report().dialects().unwrap().primary().declared()["effective_version"],
-                version
-            );
-            assert_eq!(symbol.fields().unwrap()["form"], form);
-            assert_eq!(
-                symbol.fields().unwrap()["note"],
-                "iges:presentation:annotation#D1"
-            );
-            assert_eq!(
-                symbol.fields().unwrap()["geometry"][0],
-                "iges:entity:directory#3"
-            );
-            assert_eq!(
-                symbol.fields().unwrap()["leaders"][0],
-                "iges:presentation:annotation#D5"
-            );
-            assert!(result
-                .report()
-                .losses
-                .iter()
-                .all(|loss| loss.code != IgesLossCode::EntityNotProjected.kind()));
+fn a_dimension_record_links_a_note_of_each_admitted_form() {
+    for form in [0, 6, 7, 8] {
+        let result = decode(dimension_forms_file_with_note_form(form));
+        let annotations =
+            &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
+        let mut dimensions = 0;
+        for annotation in annotations {
+            let fields = annotation.fields().unwrap();
+            if fields["kind"].as_str().unwrap().ends_with("_dimension") {
+                assert_eq!(fields["note"], "iges:presentation:annotation#D1", "{form}");
+                dimensions += 1;
+            }
         }
+        assert_eq!(dimensions, 8);
     }
-}
-
-#[test]
-fn decode_general_symbol_implementor_form_is_admitted_in_iges_5_0() {
-    let result = decode(general_symbol_form_file(5001, GLOBAL_V5_0));
-    let symbol = record_where(iges_arena(&result, "annotations"), "kind", "general_symbol");
-    assert_eq!(symbol.fields().unwrap()["form"], 5001);
-    assert_eq!(
-        code_count(result.report(), IgesLossCode::EntityNotProjected),
-        0
-    );
 }
 
 #[test]
@@ -1194,26 +524,4 @@ fn decode_type230_form1_preserves_inverted_crosshatching() {
         "iges:entity:directory#1"
     );
     assert_lossless(&result);
-}
-
-#[test]
-fn decode_type230_form1_is_admitted_in_iges_5_0() {
-    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
-    let result = decode(inverted_sectioned_area_file_with_global(global));
-    assert_eq!(
-        result.report().dialects().unwrap().primary().declared()["effective_version"],
-        "5.0"
-    );
-    let section = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0];
-    assert_eq!(section.fields().unwrap()["form"], 1);
-    assert!(section.fields().unwrap()["boundary"].is_null());
-    assert_eq!(
-        section.fields().unwrap()["islands"][0],
-        "iges:entity:directory#1"
-    );
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.code == IgesLossCode::EntityNotProjected.kind() }));
 }

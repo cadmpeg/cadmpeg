@@ -19,7 +19,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::profile;
@@ -33,7 +33,6 @@ use crate::loss::SldprtLossCode;
 use crate::records;
 use crate::resolved_features::lofts::MIN_SECTIONS;
 
-/// A Boolean explicitly named by the feature's history record.
 pub(super) enum SourceBoolean {
     NewBody,
     Apply(BooleanOp),
@@ -55,7 +54,6 @@ pub(super) fn source_boolean(record: &crate::records::Feature) -> Option<SourceB
 }
 
 impl Reader<'_> {
-    /// The sketch or the curve of the history record `record`.
     fn chain<O: MemberOrder>(&self, record: &str) -> Option<Selection<O>> {
         let context = self.context;
         self.sketch(record).or_else(|| {
@@ -66,7 +64,6 @@ impl Reader<'_> {
         })
     }
 
-    /// Whether the feature sweeps a wall about its profile.
     pub(super) fn thin(&self) -> bool {
         let class = self.record.input_class.as_deref().unwrap_or_default();
         class.contains("Thin_c")
@@ -74,15 +71,10 @@ impl Reader<'_> {
             || self.thin_sweep().is_some()
     }
 
-    /// The wall type of a sweep whose options state a wall.
     fn thin_sweep(&self) -> Option<u32> {
         self.context.read.walked_sweep(self.record)?.options?.thin
     }
 
-    /// The wall of a thin feature, by the wall type of its object and its
-    /// thickness dimension. A wall on one side lies outside a closed profile
-    /// (type `0`) or inside it (type `1`); the side of an open profile is that
-    /// of the source.
     fn wall(&mut self) -> Option<ThinWall> {
         let sweep = self.thin_sweep();
         let kind = sweep.or_else(|| self.context.read.thin_wall(self.record))?;
@@ -119,6 +111,7 @@ impl Reader<'_> {
                 let value = self.named_size(name, &LENGTH, PositiveLength::new)?;
                 return Some(ThinWall::new(Thickness::Symmetric(value)));
             }
+            (3, false) if name == "D5" => return self.wall_of_two_sides(),
             _ => return None,
         };
         let value = self.named_size(name, &LENGTH, PositiveLength::new)?;
@@ -128,7 +121,19 @@ impl Reader<'_> {
         }))
     }
 
-    /// The form of a result that is a `sheet` or a solid.
+    fn wall_of_two_sides(&mut self) -> Option<ThinWall> {
+        let mut names = ["D5", "D6"];
+        let [first, second] = names.map(|name| self.value(name, &LENGTH, PositiveLength::new));
+        let thicknesses = [first?.0?.get(), second?.0?.get()];
+        let sketch = self.profile_sketch()?;
+        if !super::wall_witness::first_on_left(self, &sketch, thicknesses)? {
+            names.reverse();
+        }
+        let [outside, inside] = names.map(|name| self.named_size(name, &LENGTH, Length::new));
+        self.inferred("definition.operation.value.output.body.thickness");
+        Some(ThinWall::new(Thickness::Offsets { outside, inside }))
+    }
+
     pub(super) fn form(&mut self, sheet: bool) -> Option<BodyForm> {
         if self.thin() {
             let wall = self.wall();
@@ -144,8 +149,6 @@ impl Reader<'_> {
         })
     }
 
-    /// The result of the feature, whose record states `op`. A `sheet` is a
-    /// body of its own.
     pub(super) fn output(
         &mut self,
         sheet: bool,
@@ -162,8 +165,6 @@ impl Reader<'_> {
         }
     }
 
-    /// The result of a class that cuts, makes a sheet or adds material, the
-    /// last where the record states that it `joins`.
     fn swept(&mut self, joins: bool) -> SolidOutput {
         let class = self.record.input_class.as_deref().unwrap_or_default();
         let sheet = class.contains("RefSurface")
@@ -177,9 +178,16 @@ impl Reader<'_> {
         self.output(sheet, op.as_ref(), true)
     }
 
-    /// How the result of the feature, whose record states `op`, combines with
-    /// the bodies. A join into a part that holds no body is a new body, as is
-    /// the result of a class that `adds` material and states no operation.
+    fn lofted(&mut self) -> SolidOutput {
+        match self.context.read.loft_merge(self.record) {
+            Some(0) => SolidOutput {
+                body: self.form(false),
+                boolean: Some(Boolean::NewBody),
+            },
+            word => self.swept(matches!(word, Some(1 | 2))),
+        }
+    }
+
     fn boolean(&mut self, op: Option<&BooleanOp>, adds: bool) -> Option<Boolean> {
         match op {
             Some(BooleanOp::Join) if !self.body => Some(self.first_body()),
@@ -200,8 +208,6 @@ impl Reader<'_> {
         Boolean::NewBody
     }
 
-    /// The pick of the profile `sketch`, whose regions are checked against
-    /// the stored profile, with what the check finds in `profiles`.
     pub(super) fn profile(
         &mut self,
         sketch: &SketchId,
@@ -223,29 +229,18 @@ impl Reader<'_> {
     }
 }
 
-/// The Boolean operation of a feature, from the feature.
 pub(in crate::design_v11) const BOOLEAN_FIELD: &str = "definition.operation.value.output.boolean";
 
-/// The operand that the output of a result of unread Boolean operation lacks.
 pub(in crate::design_v11) const UNREAD_BOOLEAN: &str = "how the result combines with the bodies";
 
-/// What the check of the profile sketches of a family finds.
 #[derive(Default)]
 pub(super) struct Profiles {
-    /// The features whose sketch's closed regions differ from the profile
-    /// loops of the stored records, with their name and how they differ.
     pub(super) differs: Vec<(FeatureId, Option<String>, Vec<Difference>)>,
-    /// The features whose sketch's closed regions the check did not compare
-    /// with the stored profile, with their name and why.
     pub(super) unchecked: Vec<(FeatureId, Option<String>, Unchecked)>,
-    /// The features that pick a sketch, with their name and the sketch.
     pub(super) picked: Vec<(FeatureId, Option<String>, SketchId)>,
 }
 
 impl Reader<'_> {
-    /// The curves of the sketch `record`, planar or spatial, that the path of
-    /// the sweep names, in the order of the path. An alias `<base><n>` of a sketch names the
-    /// curves of its base.
     fn stated_chain(&mut self, record: &records::Feature) -> Option<OrderedSelection> {
         let context = self.context;
         let record = context.read.repeated(record).unwrap_or(record);
@@ -279,8 +274,6 @@ impl Reader<'_> {
         Some(self.selection(picks))
     }
 
-    /// The curves of the sketch `record` that are no construction, where they
-    /// make one chain, in the order of the chain.
     fn sketch_path(&mut self, record: &str) -> Option<OrderedSelection> {
         let sketch = self.sketch_of(record)?;
         let (entities, curves): (Vec<_>, Vec<_>) = self
@@ -308,8 +301,6 @@ impl Reader<'_> {
 }
 
 impl Reader<'_> {
-    /// The diameter `diameter_mm` of a generated section: the dimension `D3`
-    /// where that holds the value.
     fn section_diameter(&mut self, diameter_mm: f64) -> Option<Dimension<PositiveLength>> {
         let holds = self
             .value("D3", &LENGTH, PositiveLength::new)
@@ -323,8 +314,6 @@ impl Reader<'_> {
     }
 }
 
-/// How far the stored diameter of a generated section can lie from the
-/// dimension that holds it, in millimetres.
 const EPS_SECTION_DIAMETER_MM: f64 = 1.0e-6;
 
 pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
@@ -438,8 +427,6 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             None => reader.chain(path).map(Some),
         }
     });
-    // The path that the walk read: a curve feature, or the one chain that the curves of a sketch
-    // make. Another sketch can hold more than the path.
     let unsettled = walked_path.filter(|_| !matches!(path, Some(Some(_))));
     let curve = unsettled
         .filter(|record| makes_curve(record))
@@ -473,14 +460,12 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let helix = walked_path
         .or_else(|| context.read.record_of_id(path_record?))
         .filter(|record| classify(record) == Some(FeatureClass::Helix));
-    // A generated circle stands about the path and normal to it.
     let follows = if matches!(section, SweepSection::Generated { .. }) {
         Some(true)
     } else {
         helix.and_then(|record| super::sweep_witness::follows_helix(&reader, record))
     };
     let shown = follows == Some(true);
-    // The curve of the options is that of the path where the path is a curve feature.
     let plain = walked.is_some_and(|sweep| {
         sweep.options.is_some()
             && match &sweep.curve {
@@ -546,7 +531,6 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// A structural member (`moWeldMemberFeat_c`): a library profile swept along path segments.
 pub(super) fn member(mut reader: Reader<'_>) -> FeatureOperation {
     let section = SweepSection::Profile(reader.unread_picks("the profile of a structural member"));
     let path = reader.unread_picks("the path segments of a structural member");
@@ -574,19 +558,12 @@ pub(super) fn member(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// What the loft readers state besides the lofts.
 #[derive(Default)]
 pub(super) struct LoftLosses {
-    /// The lofts that keep sections unread, and which and why.
     sections: Vec<(FeatureId, String)>,
-    /// The lofts of three or more sections, with their count.
     order: Vec<(FeatureId, usize)>,
-    /// The lofts that keep no guide curves, and why.
     guides: Vec<(FeatureId, String)>,
-    /// The lofts whose sections or guides read through an unconfirmed
-    /// component-source form.
     short_forms: Vec<FeatureId>,
-    /// The lofts that name a guide sketch from a component-profile source.
     guide_profiles: Vec<FeatureId>,
 }
 
@@ -634,7 +611,6 @@ fn section(profile: ProfileRef) -> Section {
     }
 }
 
-/// Whether `path` names a sketch. A feature result is not a guide curve.
 fn names_a_sketch<O: MemberOrder>(path: &Selection<O>) -> bool {
     let Picks::Named(picks) = &path.picks else {
         return false;
@@ -645,8 +621,6 @@ fn names_a_sketch<O: MemberOrder>(path: &Selection<O>) -> bool {
         .any(|pick| matches!(pick.target, PickTarget::Sketch(_)))
 }
 
-/// The sections and guides that the lanes of the loft store. A section that
-/// names no sketch of the design stays unread.
 fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     let context = reader.context;
     let stored = context.read.objects.lofts.get(&reader.record.id)?;
@@ -760,7 +734,7 @@ pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
             smoothing: None,
             section_law: None,
         },
-        output: reader.swept(false),
+        output: reader.lofted(),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))

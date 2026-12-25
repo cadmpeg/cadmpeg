@@ -6,20 +6,10 @@ use crate::records::feature::scope::DesignParameterScope;
 
 use crate::records::topology::face::DesignFaceOperand;
 
-/// Tap type of a simple Hole.
 pub(crate) const HOLE_TAP_SIMPLE: u32 = 0;
 
-/// Tap type of a clearance Hole.
 pub(crate) const HOLE_TAP_CLEARANCE: u32 = 1;
 
-/// Whether the face operands of a Hole scope name at most its start face: no
-/// operand (a sketch-point Hole); a direct `face` or `bounded_face` recipe
-/// followed by a `bounded_face` recipe; or, on a face-point carrier, a `face`
-/// or `bounded_face` recipe followed by three `bounded_face` recipes at
-/// consecutive ordinals. Each operand is bound to its scope reference entry.
-/// A further face operand, or a direct persistent face selection on a carrier
-/// that sketch points do not place, can name an extent face, so it refuses the
-/// form. The test leaves out the face operand at the record `skipped`.
 pub(crate) fn hole_start_faces_only(
     scope: &DesignParameterScope,
     face_operands: &[DesignFaceOperand],

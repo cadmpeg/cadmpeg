@@ -49,16 +49,6 @@ pub(crate) struct DesignScaleOperation {
     pub(crate) matrix_offset: Option<u64>,
 }
 
-impl DesignScaleOperation {
-    #[cfg(test)]
-    pub(crate) fn uniform(&self) -> Option<(PositiveReal, u64)> {
-        match self.factors {
-            DesignScaleFactors::Uniform { factor, offset } => Some((factor, offset)),
-            DesignScaleFactors::PerAxis { .. } => None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DesignScaleFactors {
     Uniform {
@@ -576,5 +566,3 @@ mod tests {
         );
     }
 }
-
-mod identity_rewrite;

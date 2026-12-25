@@ -23,27 +23,16 @@ use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Deref;
 
-/// The curves of one stored loop, each with its traversal and its piece
-/// ordinal and piece count.
 pub(super) type Ring = Vec<(SketchEntityUse, [u32; 2])>;
 
-/// Whether the curves of a stored region may run along one another on its
-/// boundary.
 #[derive(Clone, Copy)]
 pub(super) enum Coincident {
-    /// Such a region has no reading.
     Refused,
-    /// The region is read, and the assumption on the traversal flags of these
-    /// curves is noted.
     Assumed,
-    /// As `Assumed`, for a profile with a ring of which a line was lengthened
-    /// after the pick. A circle with a coincident twin can also have the
-    /// assumed node at angle pi, which is noted. A profile without such a line
-    /// has no reading.
     AssumedWithLengthenedLines,
+    AssumedWithLinesAgainstFlags,
 }
 
-/// Read the rings of the one profile that `scope` stores.
 pub(super) fn of_extrude(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,
@@ -89,8 +78,6 @@ pub(super) fn of_extrude(
     resolve_group(group, &selection.path_resolution(), resolution, coincident)
 }
 
-/// Whether `operand` states the whole profile of `scope`: no profile group
-/// holds another member.
 pub(super) fn operand_is_whole(
     scope: &DesignParameterScope,
     operand: &DesignSketchProfileOperand,
@@ -107,7 +94,6 @@ pub(super) fn operand_is_whole(
         .all(|group| matches!(group.members(), [member] if member.value == operand.record_index))
 }
 
-/// Read the rings of a sketch-profile operand's nested region selection.
 fn resolve_operand(
     stream: &str,
     operand: &DesignSketchProfileOperand,
@@ -139,8 +125,6 @@ fn resolve_operand(
     resolve(&regions, sketch, resolution, coincident)
 }
 
-/// The exterior ring and then the hole rings of one region of an operand.
-/// `None` when a member names no single curve of the Sketch.
 pub(super) fn operand_region(
     stream: &str,
     owner: u32,
@@ -174,7 +158,6 @@ pub(super) fn operand_region(
     Some(rings)
 }
 
-/// Read the rings of the profile curve selections of `group`.
 pub(super) fn resolve_group(
     group: &DesignConstructionOperandGroup,
     path: &EntitySelectionPathResolution<'_>,
@@ -233,7 +216,6 @@ pub(super) fn resolve_group(
                         return Ok(None);
                     }
                 }
-                // The further regions compose the first one.
                 if position == 0 && !stored.further.is_empty() {
                     composed = exterior
                         .iter()
@@ -263,9 +245,6 @@ pub(super) fn resolve_group(
     resolve(&regions, sketch, resolution, coincident)
 }
 
-/// The areas that `stored` encloses, one exterior ring and its hole rings per
-/// region. `None` when the curves of a region do not close its rings with the
-/// stored pieces.
 fn resolve(
     stored: &[Vec<Ring>],
     sketch: &Sketch,
@@ -301,8 +280,6 @@ fn resolve(
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
 }
 
-/// `rings` with their entries restated for the lines that were lengthened after
-/// the pick. `None` when no ring has such a line.
 fn with_lengthened_lines(
     rings: &[Ring],
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -322,11 +299,6 @@ fn with_lengthened_lines(
     lengthened.then_some(current)
 }
 
-/// The area that `rings` enclose, the exterior ring first. `None` when their
-/// curves do not close them with the stored pieces.
-///
-/// With [`Coincident::Refused`] the area is one face of the curves of the
-/// rings. Else it can also hold pieces of these curves that no entry names.
 pub(super) fn region(
     rings: &[Ring],
     sketch: &Sketch,
@@ -337,14 +309,19 @@ pub(super) fn region(
     if face.is_some() || matches!(coincident, Coincident::Refused) {
         return Ok(face);
     }
-    region_of_named_pieces(rings, sketch, resolution)
+    let flags = if matches!(coincident, Coincident::AssumedWithLinesAgainstFlags) {
+        named_pieces::Flags::FewLinesAgainst
+    } else {
+        named_pieces::Flags::WithLoop
+    };
+    region_of_named_pieces(rings, sketch, resolution, flags)
 }
 
-/// The area inside the loops that the named pieces of `rings` make.
 fn region_of_named_pieces(
     rings: &[Ring],
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    flags: named_pieces::Flags,
 ) -> Result<Option<SketchProfileRegion>, CodecError> {
     let ScopedExtrudeProfileResolution {
         entities,
@@ -353,7 +330,8 @@ fn region_of_named_pieces(
         ctx,
         ..
     } = resolution;
-    let Some(traced) = named_pieces::loops_of_rings(rings, sketch, entities, tolerance, work, ctx)?
+    let Some(traced) =
+        named_pieces::loops_of_rings(rings, sketch, entities, (tolerance, flags), work, ctx)?
     else {
         return Ok(None);
     };
@@ -373,7 +351,6 @@ fn region_of_named_pieces(
     Ok(Some(region))
 }
 
-/// The area that the curves of `rings` bound as one face of their arrangement.
 fn region_of_one_face(
     rings: &[Ring],
     sketch: &Sketch,
@@ -428,7 +405,6 @@ fn region_of_one_face(
     Ok(region)
 }
 
-/// The one region of `regions`, as [`trimmed_region`] states it.
 pub(super) fn sole_region(
     regions: &[SketchProfileRegion],
     sketch: &Sketch,
@@ -447,10 +423,6 @@ pub(super) fn sole_region(
     trimmed_region(outer_boundary, holes, sketch, entities, tolerance, work)
 }
 
-/// The region of an exterior loop and its hole loops, where a loop that one
-/// closed curve makes is one use of the whole curve. The arrangement divides
-/// such a curve at points that no curve cuts. `None` when a piece ends between
-/// two cuts of the complete Sketch: it has no neutral fragment.
 fn trimmed_region<'a>(
     outer: &[SketchProfileBoundaryUse],
     holes: impl Iterator<Item = &'a [SketchProfileBoundaryUse]>,
@@ -481,14 +453,11 @@ fn whole_curve(ring: &[SketchProfileBoundaryUse]) -> Option<Vec<SketchProfileBou
     }])
 }
 
-/// The curves of an exterior loop and of each hole loop.
 type RegionCurves<'a> = (
     BTreeSet<&'a SketchEntityId>,
     BTreeSet<BTreeSet<&'a SketchEntityId>>,
 );
 
-/// Whether the regions `own` of the stored rings have the loops of the
-/// whole-loop regions `whole`.
 pub(super) fn states_loops(
     own: &PlanarProfileRef,
     whole: &PlanarProfileRef,

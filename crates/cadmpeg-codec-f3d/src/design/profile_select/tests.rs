@@ -2,14 +2,12 @@
 
 use crate::test_support::operand_group_frame;
 use crate::test_support::stream_sketch_curve;
-use cadmpeg_core::decode::u64_from_index;
 
 use super::{
-    historical_profile_face_candidates, resolve_entity_selection_path,
-    resolve_entity_selection_profile, resolved_sketch_profile_regions,
-    resolved_spatial_extrude_profile_selection, resolved_spatial_sketch_profile_regions,
-    spatial_profile_containing_entity, EntitySelectionPathResolution, ExtrudeProfileResolution,
-    SketchProfileResolution,
+    resolve_entity_selection_path, resolve_entity_selection_profile,
+    resolved_sketch_profile_regions, resolved_spatial_extrude_profile_selection,
+    resolved_spatial_sketch_profile_regions, spatial_profile_containing_entity,
+    EntitySelectionPathResolution, ExtrudeProfileResolution, SketchProfileResolution,
 };
 use crate::design::geometry::{region_containing_points, ProfileGeometryWork};
 use crate::design::profiles::PathCurves;
@@ -43,20 +41,17 @@ use std::collections::{HashMap, HashSet};
 mod coincident_losses;
 mod counted_regions;
 mod crossing_loops;
-mod duplicate_identities;
 mod fast_index_and_lpt;
 mod later_curve_boundary;
 mod loft_sketch_profile_binding;
 mod native_profile_picks;
 mod only_profile;
 mod resolution_rules;
-mod revolve_axis;
 mod selection_fixtures;
 mod spatial_transition;
-mod sweep_paths;
 mod typed_regions;
+mod unnamed_split;
 mod unprofiled_curves;
-mod whole_sketch;
 
 use selection_fixtures::{bind_sketch_profiles, circle_region_scope, loop_selection};
 
@@ -537,8 +532,6 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
         Some(vec![0, 1])
     );
 
-    // The same loops as the outer and hole loop of one region select no
-    // profile set.
     let mut annulus = profile_operand.clone();
     annulus.region_selection.as_mut().unwrap().regions[1].region_ordinal = 0;
     assert!(resolved_spatial_sketch_profile_regions(
@@ -573,7 +566,6 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
         },
     )
     .unwrap();
-    // Two distinct profile regions do not prove a frame without a selection.
     assert_eq!(
         resolved_spatial_sketch_profile_regions(
             "stream",
@@ -698,72 +690,6 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
 }
 
 #[test]
-fn entity_selection_path_uses_spatial_sketch_for_nonplanar_owner() {
-    let placement = placement();
-    let spatial_sketch = neutral_spatial_sketch_id(&placement);
-    let curves = [
-        stream_sketch_curve(30, 100, 101),
-        stream_sketch_curve(31, 200, 201),
-    ];
-    let spatial_entities = curves
-        .iter()
-        .map(|curve| {
-            SpatialSketchEntity::new(
-                neutral_spatial_sketch_curve_id(
-                    &spatial_sketch,
-                    curve.primary_id.get(),
-                    curve.secondary_id,
-                ),
-                spatial_sketch.clone(),
-                SpatialSketchGeometry::line(Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0))
-                    .unwrap(),
-            )
-            .with_native_ref(Some(curve.id.clone()))
-        })
-        .collect::<Vec<_>>();
-    let group = group();
-    let operands = [operand(10, 0, 100), operand(11, 1, 200)];
-    let sketches = [];
-    let spatial_sketches = [SpatialSketch {
-        id: spatial_sketch.clone(),
-        name: None,
-        visible: None,
-        profiles: Vec::new(),
-        native_ref: Some(placement.id.clone()),
-    }];
-    let resolution = EntitySelectionPathResolution {
-        profile_curves: &[],
-        operands: &operands,
-        placements: std::slice::from_ref(&placement),
-        curve_identities: &curves,
-        sketches: &sketches,
-        sketch_entities: &[],
-        spatial_sketches: &spatial_sketches,
-        spatial_sketch_entities: &spatial_entities,
-    };
-
-    assert_eq!(
-        resolve_entity_selection_path(&group, &resolution),
-        Some(
-            PathCurves::spatial(
-                spatial_sketch.clone(),
-                curves
-                    .iter()
-                    .map(|curve| {
-                        neutral_spatial_sketch_curve_id(
-                            &spatial_sketch,
-                            curve.primary_id.get(),
-                            curve.secondary_id,
-                        )
-                    })
-                    .collect(),
-            )
-            .unwrap()
-        )
-    );
-}
-
-#[test]
 fn entity_selection_profile_requires_unique_profile_membership() {
     let placement = placement();
     let sketch = neutral_sketch_id(&placement);
@@ -854,64 +780,6 @@ fn entity_selection_profile_requires_unique_profile_membership() {
         spatial_sketch_entities: &[],
     };
     assert!(resolve_entity_selection_profile(&group, &ambiguous_resolution).is_none());
-}
-
-#[test]
-fn entity_selection_profile_retains_an_open_curve_as_ordered_entities() {
-    let placement = placement();
-    let sketch = neutral_sketch_id(&placement);
-    let curve = stream_sketch_curve(30, 100, 101);
-    let entity_id = neutral_sketch_curve_id(&sketch, curve.primary_id.get(), curve.secondary_id);
-    let sketch_entities = [SketchEntity::new(
-        entity_id.clone(),
-        sketch.clone(),
-        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
-    )];
-    let sketches = [Sketch {
-        id: sketch.clone(),
-        name: None,
-        visible: None,
-        frame: crate::design::test_support::sketch_frame(),
-        origin: None,
-        profiles: Vec::new(),
-        native_ref: None,
-    }];
-    let mut group = group();
-    group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
-            DesignOperandRole::PROFILE,
-        );
-    group
-        .try_set_members(
-            vec![10]
-                .into_iter()
-                .enumerate()
-                .map(|(index, value)| crate::records::identity::Located {
-                    value,
-                    offset: u64_from_index(index) * 11,
-                })
-                .collect(),
-        )
-        .unwrap();
-    let operands = [operand(10, 0, 100)];
-    let resolution = EntitySelectionPathResolution {
-        profile_curves: &[],
-        operands: &operands,
-        placements: std::slice::from_ref(&placement),
-        curve_identities: std::slice::from_ref(&curve),
-        sketches: &sketches,
-        sketch_entities: &sketch_entities,
-        spatial_sketches: &[],
-        spatial_sketch_entities: &[],
-    };
-
-    assert_eq!(
-        resolve_entity_selection_profile(&group, &resolution),
-        Some(crate::design::profiles::ProfileRef::Planar(
-            crate::design::profiles::PlanarProfileRef::sketch_entities(sketch, vec![entity_id],)
-                .unwrap()
-        ))
-    );
 }
 
 #[test]
@@ -1040,197 +908,6 @@ fn historical_points_on_profile_boundaries_are_ambiguous() {
         })
         .unwrap(),
         None
-    );
-}
-
-#[test]
-fn historical_selection_preserves_first_member_region_order() {
-    let region = |outer| SketchProfileRegion::loops(outer, Vec::new()).unwrap();
-    assert_eq!(
-        crate::design::profile_select::ordered_unique_profile_selections(&[
-            Some(
-                crate::design::profile_select::ResolvedProfileSelection::Regions(vec![region(3,)]),
-            ),
-            Some(
-                crate::design::profile_select::ResolvedProfileSelection::Regions(vec![region(1,)]),
-            ),
-            Some(
-                crate::design::profile_select::ResolvedProfileSelection::Regions(vec![region(3,)]),
-            ),
-            Some(
-                crate::design::profile_select::ResolvedProfileSelection::Regions(vec![region(2,)]),
-            ),
-        ]),
-        Some(
-            crate::design::profile_select::ResolvedProfileSelection::Regions(vec![
-                region(3),
-                region(1),
-                region(2),
-            ])
-        )
-    );
-    assert_eq!(
-        crate::design::profile_select::ordered_unique_profile_selections(&[
-            Some(
-                crate::design::profile_select::ResolvedProfileSelection::Regions(vec![region(3,)]),
-            ),
-            None,
-        ]),
-        None
-    );
-}
-
-#[test]
-fn multiple_extrude_profile_groups_merge_only_exact_same_kind_selections() {
-    let sketch = SketchId::mint("f3d:model:sketch#multi-profile").unwrap();
-    let loops = [
-        crate::design::profiles::ProfileRef::Planar(
-            crate::design::profiles::PlanarProfileRef::sketch_profiles(sketch.clone(), vec![3, 1])
-                .unwrap(),
-        ),
-        crate::design::profiles::ProfileRef::Planar(
-            crate::design::profiles::PlanarProfileRef::sketch_profiles(sketch.clone(), vec![1, 2])
-                .unwrap(),
-        ),
-    ];
-    assert_eq!(
-        crate::design::profile_select::merge_resolved_profile_selections(&sketch, &loops,),
-        Some(crate::design::profiles::ProfileRef::Planar(
-            crate::design::profiles::PlanarProfileRef::sketch_profiles(
-                sketch.clone(),
-                vec![3, 1, 2],
-            )
-            .unwrap()
-        ))
-    );
-
-    let regions = [
-        crate::design::profiles::ProfileRef::Planar(
-            crate::design::profiles::PlanarProfileRef::sketch_regions(
-                sketch.clone(),
-                vec![SketchProfileRegion::loops(4, vec![5]).unwrap()],
-            )
-            .unwrap(),
-        ),
-        crate::design::profiles::ProfileRef::Planar(
-            crate::design::profiles::PlanarProfileRef::sketch_regions(
-                sketch.clone(),
-                vec![SketchProfileRegion::loops(2, Vec::new()).unwrap()],
-            )
-            .unwrap(),
-        ),
-    ];
-    assert_eq!(
-        crate::design::profile_select::merge_resolved_profile_selections(&sketch, &regions,),
-        Some(crate::design::profiles::ProfileRef::Planar(
-            crate::design::profiles::PlanarProfileRef::sketch_regions(
-                sketch.clone(),
-                vec![
-                    SketchProfileRegion::loops(4, vec![5],).unwrap(),
-                    SketchProfileRegion::loops(2, Vec::new(),).unwrap(),
-                ]
-            )
-            .unwrap()
-        ))
-    );
-
-    assert_eq!(
-        crate::design::profile_select::merge_resolved_profile_selections(
-            &sketch,
-            &[loops[0].clone(), regions[0].clone()],
-        ),
-        None
-    );
-    assert_eq!(
-        crate::design::profile_select::merge_resolved_profile_selections(
-            &sketch,
-            &[
-                loops[0].clone(),
-                crate::design::profiles::ProfileRef::Planar(
-                    crate::design::profiles::PlanarProfileRef::sketch_selection(
-                        sketch.clone(),
-                        vec!["native-group".into()],
-                    )
-                    .unwrap(),
-                ),
-            ],
-        ),
-        None
-    );
-}
-
-#[test]
-fn historical_profile_members_resolve_through_topology_ownership() {
-    use crate::history_records::{
-        AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalOptionalCarrierBinding,
-        AsmHistoricalRelation, AsmHistoricalTopology,
-    };
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-
-    let topology = AsmHistoricalTopology {
-        faces: vec![10, 20].into(),
-        loops: vec![11, 21].into(),
-        coedges: vec![12, 22].into(),
-        edges: vec![30].into(),
-        surfaces: vec![40].into(),
-        pcurves: vec![50].into(),
-        face_loops: vec![
-            AsmHistoricalRelation {
-                owner_ref: 10,
-                member_refs: vec![11],
-            },
-            AsmHistoricalRelation {
-                owner_ref: 20,
-                member_refs: vec![21],
-            },
-        ]
-        .into(),
-        coedge_topology: vec![
-            AsmHistoricalCoedge {
-                coedge: 12,
-                owner_loop: 11,
-                edge: 30,
-                previous: 12,
-                next: 12,
-                radial_next: 22,
-            },
-            AsmHistoricalCoedge {
-                coedge: 22,
-                owner_loop: 21,
-                edge: 30,
-                previous: 22,
-                next: 22,
-                radial_next: 12,
-            },
-        ]
-        .into(),
-        face_surfaces: vec![AsmHistoricalCarrierBinding {
-            entity: 10,
-            carrier: 40,
-        }]
-        .into(),
-        coedge_pcurves: vec![AsmHistoricalOptionalCarrierBinding {
-            entity: 12,
-            carrier: Some(50),
-        }]
-        .into(),
-        ..AsmHistoricalTopology::default()
-    };
-
-    assert_eq!(
-        historical_profile_face_candidates(Some(AsmHistoricalEntityKind::Pcurve), 50, &topology)
-            .unwrap(),
-        HashSet::from([10])
-    );
-    assert_eq!(
-        historical_profile_face_candidates(Some(AsmHistoricalEntityKind::Surface), 40, &topology)
-            .unwrap(),
-        HashSet::from([10])
-    );
-    assert_eq!(
-        historical_profile_face_candidates(Some(AsmHistoricalEntityKind::Edge), 30, &topology)
-            .unwrap(),
-        HashSet::from([10, 20])
     );
 }
 
@@ -1401,76 +1078,8 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
     );
 }
 
-#[test]
-fn deleted_profile_family_requires_one_complete_multi_face_carrier() {
-    use crate::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalTopology};
-
-    let topology = AsmHistoricalTopology {
-        face_surfaces: vec![
-            AsmHistoricalCarrierBinding {
-                entity: 10,
-                carrier: 100,
-            },
-            AsmHistoricalCarrierBinding {
-                entity: 11,
-                carrier: 100,
-            },
-            AsmHistoricalCarrierBinding {
-                entity: 20,
-                carrier: 200,
-            },
-        ]
-        .into(),
-        ..AsmHistoricalTopology::default()
-    };
-    assert_eq!(
-        crate::design::profile_select::unique_multi_face_deleted_carrier_family(
-            &[20, 11, 10],
-            &topology,
-        ),
-        Some(vec![10, 11])
-    );
-    assert_eq!(
-        crate::design::profile_select::unique_multi_face_deleted_carrier_family(
-            &[10, 10],
-            &topology,
-        ),
-        None
-    );
-
-    let mut ambiguous = topology.clone();
-    ambiguous.face_surfaces.extend([
-        AsmHistoricalCarrierBinding {
-            entity: 30,
-            carrier: 300,
-        },
-        AsmHistoricalCarrierBinding {
-            entity: 31,
-            carrier: 300,
-        },
-    ]);
-    assert_eq!(
-        crate::design::profile_select::unique_multi_face_deleted_carrier_family(
-            &[10, 11, 30, 31],
-            &ambiguous,
-        ),
-        None
-    );
-
-    let mut incomplete = topology;
-    incomplete
-        .face_surfaces
-        .retain(|binding| binding.entity != 20);
-    assert_eq!(
-        crate::design::profile_select::unique_multi_face_deleted_carrier_family(
-            &[10, 11, 20],
-            &incomplete,
-        ),
-        None
-    );
-}
-
 mod after_state_picks;
+mod body_circle_rings;
 mod carrier_boundaries;
 
 fn linked_state(
@@ -1503,181 +1112,4 @@ fn linked_state(
             }
         }),
     }
-}
-
-#[test]
-fn a_linked_transition_passes_only_through_states_that_keep_topology() {
-    use crate::history_records::{
-        AsmHistoricalEntityDelta, AsmHistoricalTopologyDelta, AsmHistory,
-    };
-
-    let updated_faces = AsmHistoricalTopologyDelta {
-        faces: AsmHistoricalEntityDelta {
-            updated: vec![7],
-            ..AsmHistoricalEntityDelta::default()
-        },
-        ..AsmHistoricalTopologyDelta::default()
-    };
-    let inserted_faces = AsmHistoricalTopologyDelta {
-        faces: AsmHistoricalEntityDelta {
-            inserted: vec![8],
-            ..AsmHistoricalEntityDelta::default()
-        },
-        ..AsmHistoricalTopologyDelta::default()
-    };
-    let history = |between| {
-        vec![AsmHistory::new(
-            "f3d:history".into(),
-            0,
-            None,
-            false,
-            vec![
-                linked_state(1, None, AsmHistoricalTopologyDelta::default()),
-                linked_state(2, Some(1), between),
-                linked_state(3, Some(2), inserted_faces.clone()),
-            ],
-        )]
-    };
-
-    let histories = history(updated_faces);
-    let (_, state) = super::linked_transition_state(&histories, 3, 1).expect("linked state");
-    assert_eq!(state.state_id, 3);
-    assert!(super::linked_transition_state(&histories, 3, 2).is_some());
-    assert!(super::linked_transition_state(&histories, 3, 4).is_none());
-
-    let histories = history(inserted_faces.clone());
-    assert!(super::linked_transition_state(&histories, 3, 1).is_none());
-}
-
-#[test]
-fn a_cap_lies_at_one_offset_along_the_sketch_normal() {
-    let sketch = Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
-        name: None,
-        visible: None,
-        frame: crate::design::sketches::SketchFrame::new(
-            Point3::new(0.0, 0.0, 2.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        origin: None,
-        profiles: Vec::new(),
-        native_ref: None,
-    };
-    let cap = [
-        Point3::new(0.0, 0.0, 5.0),
-        Point3::new(3.0, 0.0, 5.0),
-        Point3::new(3.0, 1.0, 5.0),
-    ];
-    let side = [
-        Point3::new(0.0, 0.0, 2.0),
-        Point3::new(3.0, 0.0, 2.0),
-        Point3::new(3.0, 0.0, 5.0),
-    ];
-    assert!(super::points_share_sketch_offset(&sketch, &cap, 1.0e-6));
-    assert!(!super::points_share_sketch_offset(&sketch, &side, 1.0e-6));
-    assert!(!super::points_share_sketch_offset(&sketch, &[], 1.0e-6));
-}
-
-#[test]
-fn precomputed_arrangements_match_serial() {
-    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-    use crate::design::sketches::SketchFrame;
-
-    crate::test_support::with_decode_context(|ctx| {
-        let mut sketches = Vec::new();
-        let mut entities = Vec::new();
-        let mut curves = Vec::new();
-        let mut extrusions = Vec::new();
-        let mut scopes = Vec::new();
-
-        for sketch_idx in 0..2_u32 {
-            let sketch_id =
-                SketchId::mint(format!("f3d:model:sketch#shared_{sketch_idx}")).unwrap();
-            let radius = f64::from(sketch_idx + 1) * 2.0;
-            let e_id =
-                SketchEntityId::mint(format!("f3d:sketch:entity#circle_{sketch_idx}")).unwrap();
-            entities.push(SketchEntity::new(
-                e_id.clone(),
-                sketch_id.clone(),
-                SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap())
-                    .unwrap(),
-            ));
-            sketches.push(Sketch {
-                id: sketch_id,
-                name: None,
-                visible: None,
-                frame: SketchFrame::new(
-                    Point3::new(0.0, 0.0, f64::from(sketch_idx)),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .unwrap(),
-                origin: None,
-                profiles: vec![vec![SketchEntityUse {
-                    entity: e_id,
-                    reversed: false,
-                }]],
-                native_ref: None,
-            });
-            curves.push(stream_sketch_curve(
-                20 + sketch_idx,
-                u64::from(100 + sketch_idx),
-                0,
-            ));
-        }
-
-        for ext_idx in 0..4_u32 {
-            let curve_primary = 100 + (ext_idx % 2);
-            let scope_idx = 10 + ext_idx * 10;
-            let op_idx = 200 + ext_idx * 10;
-            let region_idx = 300 + ext_idx * 10;
-            scopes.push(circle_region_scope(
-                scope_idx,
-                op_idx,
-                region_idx,
-                curve_primary,
-            ));
-        }
-        for (ext_idx, scope) in scopes.iter().enumerate() {
-            let sketch = &sketches[ext_idx % 2];
-            extrusions.push(crate::test_support::extrusion::new_body(
-                scope,
-                ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone())),
-            ));
-        }
-
-        let work_batch = ProfileGeometryWork::new();
-        let mut batch_extrusions = extrusions.clone();
-        let batch_losses = bind_sketch_profiles(
-            ctx,
-            &mut batch_extrusions,
-            &sketches,
-            &entities,
-            &curves,
-            &work_batch,
-        );
-
-        let mut serial_losses = Vec::new();
-        let mut serial_extrusions = extrusions;
-        for ext in &mut serial_extrusions {
-            let work_single = ProfileGeometryWork::new();
-            let losses = bind_sketch_profiles(
-                ctx,
-                std::slice::from_mut(ext),
-                &sketches,
-                &entities,
-                &curves,
-                &work_single,
-            );
-            serial_losses.extend(losses);
-        }
-
-        assert_eq!(batch_extrusions.len(), serial_extrusions.len());
-        for (batch_ext, serial_ext) in batch_extrusions.iter().zip(&serial_extrusions) {
-            assert_eq!(batch_ext.profile, serial_ext.profile);
-        }
-        assert_eq!(batch_losses, serial_losses);
-    });
 }

@@ -18,7 +18,6 @@ use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RAD
 
 use crate::FcstdCodec;
 
-/// The topology that `ir` reads back with.
 fn read_back(ir: &CadIr) -> Topology {
     let mut bytes = Vec::new();
     FcstdCodec
@@ -34,8 +33,6 @@ fn read_back(ir: &CadIr) -> Topology {
     topology
 }
 
-/// A percentage is a whole number, so the other colours and flags of the
-/// document read back with it.
 #[test]
 fn a_transparency_is_written_as_a_whole_percentage() {
     let mut ir = solid_cylinder();
@@ -48,8 +45,6 @@ fn a_transparency_is_written_as_a_whole_percentage() {
     }
 }
 
-/// A component that is out of the product is not placed, and its body is not
-/// an object of the document.
 #[test]
 fn a_suppressed_component_is_omitted() {
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
@@ -97,7 +92,6 @@ fn a_suppressed_component_is_omitted() {
         .any(|loss| loss.message.contains("it is suppressed")));
 }
 
-/// The cylinder solid with its side bulged onto `surface` through both circles.
 fn barrel(surface: SolvedSurfaceGeometry, sense: Sense) -> CadIr {
     let mut ir = solid_cylinder();
     let side = ir
@@ -187,7 +181,6 @@ fn an_edge_on_a_constructed_curve_is_written_on_its_solved_curve() {
 #[test]
 fn a_parabola_edge_keeps_its_extent() {
     let focal_distance = 2.0;
-    // The parabola passes the ends of the seam where `2ft` is half the height.
     let reach = CYLINDER_HEIGHT / (4.0 * focal_distance);
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
         ParabolaCurve::try_new(

@@ -55,32 +55,20 @@ use crate::records::topology::{
     face::DesignFaceOperand,
 };
 
-/// Grid lines per axis searched for a point well inside a face.
 const FACE_SAMPLE_GRID: u32 = 24;
-/// How many linear tolerances a face's sample point keeps from its boundary.
 const FACE_CLEARANCE: f64 = 10.0;
 
-/// The scope offsets of the operation field in the prologues of a Join or Cut
-/// that state the side of a profile face.
 const STATED_SIDE_JOIN_CUT_OFFSETS: std::ops::RangeInclusive<u64> = 26..=28;
 
-/// The scope offset of the operation field in the prologue of a New Body that
-/// states the side of a profile face.
 const STATED_SIDE_NEW_BODY_OFFSET: u64 = 28;
 
-/// Why a selection that can be the profile states none.
 const FAILED_SELECTION: &str = "a selection that can be the profile fails the member count, resolved face, area or outline check";
 
-/// Local work caps of one cap search.
 #[derive(Clone, Copy)]
 struct SearchLimits {
-    /// Most preceding faces on one candidate plane.
     pool_faces: usize,
-    /// Most polyline points in the faces one candidate plane selects.
     outline_points: usize,
-    /// Most loop edges of one cap or preceding face.
     face_edges: usize,
-    /// Most inserted cap faces on one candidate plane.
     cap_faces: usize,
 }
 
@@ -91,7 +79,6 @@ const SEARCH_LIMITS: SearchLimits = SearchLimits {
     cap_faces: 256,
 };
 
-/// The arenas that infer Extrude face profiles.
 pub(crate) struct FaceProfileSetResolution<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) operands: &'a [DesignFaceOperand],
@@ -101,7 +88,6 @@ pub(crate) struct FaceProfileSetResolution<'a> {
     pub(crate) ctx: &'a DecodeContext<'a>,
 }
 
-/// The topologies and counts one end-cap search reads.
 struct CapSearch<'a> {
     preceding: &'a AsmHistoricalTopology,
     topology: &'a AsmHistoricalTopology,
@@ -109,53 +95,30 @@ struct CapSearch<'a> {
     length: f64,
     members: usize,
     resolved: &'a [i64],
-    /// The faces the transition deletes or updates.
     changed: &'a HashSet<i64>,
-    /// Whether every preceding face could be the profile.
     new_body: bool,
-    /// Whether the travel runs against the profile normal.
     reversed: bool,
     tolerance: f64,
     limits: SearchLimits,
 }
 
-/// What the inserted caps state about the profile faces.
 #[derive(Debug, PartialEq)]
 enum CapReading {
-    /// One face set, sorted by slot, and the candidates it passes over.
     Selected(Vec<i64>, PassedOver),
-    /// Why no face set holds: a face carrier cannot be read, an inserted
-    /// planar face has no unit normal, a selection that could be the profile
-    /// fails its checks, or a cap over such faces or such a face that reaches
-    /// into a cap is unreadable.
     Disputed(&'static str),
-    /// Two face sets, each of which could be the profile.
     Different,
-    /// No cap selects a preceding face set that could be the profile, and
-    /// the candidates the search passes over.
     Absent(PassedOver),
-    /// The search passed a local work cap.
     Capped,
 }
 
-/// The candidates that a cap search passes over.
 #[derive(Debug, Default, PartialEq)]
 struct PassedOver {
-    /// Readable faces at the blind length from a cap plane whose interior
-    /// lies outside the caps.
     outside: Vec<i64>,
-    /// Faces at the blind length from a cap plane that cannot be read and
-    /// stay clear of the caps.
     clear: Vec<i64>,
-    /// Faces inside the caps whose outward normal is not the profile normal.
     turned: Vec<i64>,
-    /// Planes and sides at the blind length whose faces or selection no
-    /// member resolves and the transition neither deletes nor updates.
     skipped: usize,
 }
 
-/// The faces that a transition deletes on the plane of the resolved faces,
-/// with the coplanar preceding faces that it updates and keeps.
 #[derive(Debug, PartialEq)]
 struct DeletedFaces {
     faces: Vec<i64>,
@@ -163,7 +126,6 @@ struct DeletedFaces {
     kept: Vec<i64>,
 }
 
-/// The rule that infers a face set.
 #[derive(Clone, Copy)]
 enum SetRule {
     EndCaps,
@@ -194,9 +156,6 @@ fn disputed(group: &str, reason: &str) -> LossNote {
     ))
 }
 
-/// Replace each native single-group Extrude face profile whose set its own
-/// transition infers with the inferred historical faces. `contradicted` takes
-/// each group that stays native although its transition states a face set.
 pub(crate) fn bind_extrude_face_profile_sets(
     extrusions: &mut [Extrusion<'_>],
     resolution: &FaceProfileSetResolution<'_>,
@@ -461,8 +420,6 @@ fn bind_one(
     Ok(losses)
 }
 
-/// Whether the prologue of the scope at `scope` states that the profile normal
-/// of a face profile is the outward normal of the face.
 pub(crate) fn side_is_stated(prologue: Option<DesignExtrudePrologue>, scope: u64) -> bool {
     prologue.is_some_and(|prologue| {
         !prologue.direction_reversed()
@@ -480,8 +437,6 @@ pub(crate) fn side_is_stated(prologue: Option<DesignExtrudePrologue>, scope: u64
     })
 }
 
-/// Resolved members' faces at their positions, then the other `faces` in
-/// slot order at the remaining positions. `None` when the counts disagree.
 fn member_order(members: &[Option<i64>], faces: &[i64]) -> Option<Vec<i64>> {
     let mut rest: Vec<i64> = faces
         .iter()
@@ -497,23 +452,15 @@ fn member_order(members: &[Option<i64>], faces: &[i64]) -> Option<Vec<i64>> {
     rest.next().is_none().then_some(ordered)
 }
 
-/// What one face's surface binding states about its plane.
 enum Carrier<'a> {
-    /// One binding to a surface with one plane row.
     Plane(&'a AsmHistoricalPlane),
-    /// One binding to a surface with a cylinder, axis or radius row and no
-    /// plane row.
     Curved,
-    /// One binding to a surface without any geometry row.
     Unknown,
-    /// Several bindings, no binding, or several plane rows.
     Unreadable,
 }
 
-/// The surface carrier of each face of one topology.
 pub(super) struct FacePlanes<'a> {
     index: HistoricalTopologyIndex<'a>,
-    /// The surfaces with a cylinder, axis or radius row.
     curved: FastSet<i64>,
 }
 
@@ -543,8 +490,6 @@ impl<'a> FacePlanes<'a> {
         }
     }
 
-    /// Whether the face's one surface binding has a cylinder, axis or radius
-    /// row and no plane row.
     pub(super) fn is_curved(&self, face: i64) -> bool {
         matches!(self.carrier(face), Carrier::Curved)
     }
@@ -556,8 +501,6 @@ impl<'a> FacePlanes<'a> {
         }
     }
 
-    /// Whether `face` lies at `height` from `frame`: its plane row does, or
-    /// its surface has no geometry row and every vertex it has does.
     fn at_height(&self, face: i64, frame: &PlaneFrame, height: f64, tolerance: f64) -> bool {
         match self.carrier(face) {
             Carrier::Plane(plane) => {
@@ -581,8 +524,6 @@ fn parallel(normal: Vector3, frame: &PlaneFrame) -> bool {
         .is_some_and(|normal| (normal.dot(frame.normal()).abs() - 1.0).abs() <= PARALLEL_CAP)
 }
 
-/// What the inserted caps at the search length from a plane state about a
-/// set of preceding faces, one per member, that holds every resolved face.
 fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
     let &CapSearch {
         preceding,
@@ -755,8 +696,6 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
                     && face_outlines_cover_caps(&caps, outlines, tolerance)
             };
             if !repeats_caps(&selected, &outlines) {
-                // The caps lie on the other side of their plane from the
-                // height of the faces.
                 let along = if reversed { height } else { -height };
                 let Some(facing) = selected
                     .iter()
@@ -804,10 +743,6 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
     }
 }
 
-/// The deleted faces, sorted by slot, when they are as many as the members,
-/// are preceding faces, hold every resolved face, and all lie on the
-/// resolved faces' plane, with the other preceding faces on that plane that
-/// the transition updates and keeps.
 fn deleted_profile_faces(
     preceding: &AsmHistoricalTopology,
     (deleted, updated): (&[i64], &[i64]),
@@ -849,7 +784,6 @@ fn deleted_profile_faces(
     })
 }
 
-/// The vertex positions of each loop of `face` in `frame`, in loop order.
 fn face_vertex_rings(
     frame: &PlaneFrame,
     index: &HistoricalTopologyIndex<'_>,
@@ -868,7 +802,6 @@ fn face_vertex_rings(
     )
 }
 
-/// The loop edges of `face`, when its loops are readable.
 fn edge_count(index: &HistoricalTopologyIndex<'_>, face: i64) -> Option<usize> {
     index
         .face_loops(face)
@@ -879,11 +812,6 @@ fn edge_count(index: &HistoricalTopologyIndex<'_>, face: i64) -> Option<usize> {
         })
 }
 
-/// Whether a face drawn by its rings reaches into a cap: a ring point is not
-/// finite, no ring has three points, a ring point lies inside a cap away from its boundary, a cap
-/// vertex lies inside the rings away from them, or the mean of the largest
-/// ring's points or a point of a grid over the rings' bounds lies inside
-/// both, away from their boundaries.
 fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
     if rings
         .iter()
@@ -945,7 +873,6 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
             .any(|corner| inside_the_face(*corner))
 }
 
-/// The lower and upper corners of the bounds of `points`.
 fn bounds<'a>(points: impl Iterator<Item = &'a Point2>) -> (Point2, Point2) {
     points.fold(
         (
@@ -961,8 +888,6 @@ fn bounds<'a>(points: impl Iterator<Item = &'a Point2>) -> (Point2, Point2) {
     )
 }
 
-/// A point inside `face`, outside its holes, farthest from its boundary on a
-/// grid over its loops' bounds.
 fn interior_point(face: &Cap, tolerance: f64) -> Option<Point2> {
     let (low, high) = bounds(face.loops.iter().flatten());
     let mut best: Option<(Point2, f64)> = None;

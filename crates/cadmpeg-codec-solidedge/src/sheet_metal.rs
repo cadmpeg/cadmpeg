@@ -40,7 +40,6 @@ use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, 
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::topology::Unstated;
 
-/// The stream that lists the document variables.
 pub(crate) const STREAM: &str = "CustomPropertyVariableInfo";
 
 /// The variable indices of §15.1.
@@ -60,28 +59,22 @@ const BEND_METHOD: usize = 13;
 const KEY_GROUP_MASK: u32 = 0x00FF_FFFF;
 const KEY_LOW_GROUP: u32 = 2;
 const KEY_ORDINAL_SHIFT: u32 = 24;
-/// Physical-property key ids stored in group [`KEY_LOW_GROUP`]: density (1),
-/// accuracy (2), and weld-bead density (3).
 const PHYS_DENSITY: usize = 1;
 const PHYS_KEY_FIRST: usize = 1;
 const PHYS_KEY_LAST: usize = 3;
 /// The largest variable identifier stored in bits 24..31.
 const KEY_ORDINAL_MAX: usize = 0xFF;
-/// The number of index slots the reader keeps.
 const SLOTS: usize = BEND_METHOD + 1;
 
 /// The unit types of §15.1: length, density and unitless.
 const UNIT_TYPES: [u16; 3] = [1, 16, 58];
-/// The unit type of the density.
 const UNIT_DENSITY: u16 = 16;
-/// The integral bend-method codes the reader states as an integer.
 const METHOD_CODE_MAX: i32 = 255;
 /// The bend-method codes of §15.1.
 const METHOD_NEUTRAL_FACTOR: f64 = 0.0;
 const METHOD_BEND_DEDUCTION: f64 = 1.0;
 const METHOD_BEND_ALLOWANCE: f64 = 2.0;
 
-/// The stored value of each variable index.
 type Variables = [Option<f64>; SLOTS];
 
 fn rule_id() -> SheetMetalRuleId {
@@ -94,15 +87,11 @@ fn rule_id() -> SheetMetalRuleId {
 /// The variable identified by a record's `key` field (§15.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TableKey {
-    /// Physical-property record in group 2 (ids 1..=3).
     Physical(usize),
-    /// Sheet-metal rule record in group 0 (ids 4..=13).
     SheetMetal(usize),
-    /// Unrelated variable record in group 0 (id 1 or ids 14..=255).
     Other,
 }
 
-/// Decodes a record `key` independently of its row `index`.
 fn decode_key(key: u32) -> Option<TableKey> {
     let group = key & KEY_GROUP_MASK;
     let id = usize::try_from(key >> KEY_ORDINAL_SHIFT).ok()?;
@@ -117,14 +106,11 @@ fn decode_key(key: u32) -> Option<TableKey> {
     }
 }
 
-/// The decoded physical density and sheet-metal rule variables of the table.
 struct Table {
     sheet_metal: Variables,
     density: Option<(f64, u16)>,
 }
 
-/// The values of the variable table `bytes`, keyed by variable key rather than
-/// row index.
 fn read_table(bytes: &[u8]) -> Result<Table, String> {
     let count = View::u32_le_at(bytes, header::COUNT)
         .ok_or_else(|| "the table has no record count".to_owned())?;
@@ -195,13 +181,10 @@ fn read_table(bytes: &[u8]) -> Result<Table, String> {
     })
 }
 
-/// The values of the variable table `bytes`, by sheet-metal variable id.
 fn variables(bytes: &[u8]) -> Result<Variables, String> {
     read_table(bytes).map(|table| table.sheet_metal)
 }
 
-/// The density that the variable table `bytes` lists, in kilograms per cubic
-/// metre.
 pub(crate) fn density(bytes: &[u8]) -> Result<Option<f64>, String> {
     match read_table(bytes)?.density {
         None => Ok(None),
@@ -222,8 +205,6 @@ fn option_key(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name)
 }
 
-/// The rule the variables state, with a loss for a bend method it does not
-/// read. `Err` where the thickness is not a positive length.
 fn rule(
     values: &Variables,
     scope: &ProductDefinitionId,
@@ -345,9 +326,6 @@ fn rule(
     }))
 }
 
-/// State the sheet-metal rule of the variable table, when it lists the
-/// material thickness. A table that does not read adds
-/// `sheet-metal.rule-unread`.
 pub(crate) fn project_rule<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &DocStreams<'_, 'a>,
@@ -438,8 +416,6 @@ fn wall(
     })))
 }
 
-/// State each base tab as a wall. A feature that does not read keeps its
-/// unresolved operation and adds `sheet-metal.base-tab-unread`.
 pub(crate) fn project_base_tabs(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -469,7 +445,6 @@ pub(crate) fn project_base_tabs(
     }
 }
 
-/// State each `JMTabFunction` as a wall with `sheet-metal.tab-assumed`.
 pub(crate) fn project_tabs(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -639,8 +614,6 @@ fn insert_bend(
     ))
 }
 
-/// State each `JMInsertBendFunction` as a bend with
-/// `sheet-metal.insert-bend-assumed`.
 pub(crate) fn project_insert_bends(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -680,7 +653,6 @@ pub(crate) fn project_insert_bends(
     }
 }
 
-/// A whole-number code stored as an `f64`.
 fn code_of(value: f64) -> Option<i64> {
     const CODE_MAX: i32 = 1023;
     (0..=CODE_MAX)

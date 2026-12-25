@@ -12,12 +12,8 @@ use crate::units::FinitePoint2;
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-/// Angle in radians below a full turn at which an arc still bounds as its
-/// whole circle.
 const EPS_FULL_TURN: f64 = 1.0e-9;
 
-/// Relative distance from the segment and from the circle within which a
-/// computed crossing of a line and an arc lies on both.
 const EPS_CROSSING: f64 = 128.0 * f64::EPSILON;
 
 /// A bounded line, or a circular arc from one angle to another. An arc whose
@@ -131,8 +127,6 @@ impl PlanarSegment {
         else {
             return chord_distance(chord, self.ends());
         };
-        // A chord wholly outside or wholly inside the circle cannot meet the
-        // arc; only a chord across it needs the exact intersection test.
         let farthest = gap(center, chord.0).max(gap(center, chord.1));
         if point_chord_distance(center, chord) <= radius.get()
             && radius.get() <= farthest
@@ -193,7 +187,6 @@ impl PlanarSegment {
         let Some(crossings) = line_circle_intersections(start, end, *center, radius) else {
             return Some(points);
         };
-        // A chord end that is not finite has no distance to measure.
         let chord = FinitePoint2::new(start).zip(FinitePoint2::new(end));
         for (_, crossing) in crossings {
             let point = crossing.get();
@@ -237,12 +230,6 @@ impl PlanarSegment {
         }
     }
 
-    /// The signed crossings of the ray from `point` along `u` with the
-    /// segment. An arc has those of its chord, and a turn about a point in the
-    /// cap between the chord and the arc. A point level with the chord has the
-    /// same sum on both sides of it. The rule needs no angle of the point, so
-    /// that the arc and its neighbours take a ray through their common end
-    /// alike.
     fn ray_winding(&self, point: Point2) -> i32 {
         let (start, end) = self.ends();
         let Self::Arc {
@@ -268,7 +255,6 @@ impl PlanarSegment {
         if end.v <= point.v && point.v < start.v {
             return turn.min(0);
         }
-        // A point level with a horizontal chord counts as above it.
         let left_of_chord = match orientation(start, end, point) {
             Some(Ordering::Greater) => true,
             Some(Ordering::Less) => false,
@@ -304,8 +290,6 @@ pub fn loop_winding(point: Point2, segments: impl IntoIterator<Item = PlanarSegm
     winding
 }
 
-/// The signed crossings of the ray from `point` along `u` with the line from
-/// `start` to `end`.
 fn chord_ray_winding(point: Point2, start: Point2, end: Point2) -> i32 {
     if !ray_crosses(point, start, end) {
         0
@@ -320,7 +304,6 @@ fn gap(a: Point2, b: Point2) -> f64 {
     (a.u - b.u).portable_hypot(a.v - b.v)
 }
 
-/// The point of a circle at an angle.
 pub(crate) fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
     let (sin, cos) = angle.portable_sin_cos();
     Point2::new(center.u + radius * cos, center.v + radius * sin)
@@ -345,7 +328,6 @@ fn is_full_turn(sweep: f64) -> bool {
     sweep.abs() >= TAU - EPS_FULL_TURN
 }
 
-/// Whether the arc from `start` to `end` passes `angle`.
 fn passes_angle(angle: f64, start: f64, end: f64) -> bool {
     is_full_turn(end - start) || directed_angle_parameter(angle, start, end).is_some()
 }

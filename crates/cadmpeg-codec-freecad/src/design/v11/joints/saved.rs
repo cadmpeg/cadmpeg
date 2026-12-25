@@ -14,22 +14,15 @@ use super::distance::{
 };
 use super::CONFUSION;
 
-/// The miss, in millimetres or as the sine of an angle, that rules a form
-/// out. A miss between it and [`CONFUSION`] leaves the form possible and
-/// proves nothing.
 const RULED_OUT: f64 = 1e-5;
 
-/// Why the saved frames settle no form.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Refusal {
-    /// No form that the element types allow holds.
     Contradicted,
-    /// The frames do not tell the forms that the element types allow apart.
     Open,
 }
 
 impl Refusal {
-    /// The reason, as a clause of a loss message.
     pub(super) fn text(self) -> &'static str {
         match self {
             Self::Contradicted => {
@@ -40,14 +33,9 @@ impl Refusal {
     }
 }
 
-/// The saved connector frames of a joint in the assembly.
 pub(super) struct Frames {
-    /// The frames in the stored order of the references.
     pub(super) stored: [Transform; 2],
-    /// The frames after `FreeCAD` exchanges the references.
     pub(super) exchanged: [Transform; 2],
-    /// The two slots have one detach flag, and one offset where attached, so
-    /// that a relation that reads the same in both orders is one relation.
     pub(super) symmetric: bool,
 }
 
@@ -61,15 +49,6 @@ impl Frames {
     }
 }
 
-/// The form of the joint between `sides` with stored distance `distance`, and
-/// whether `FreeCAD` exchanges the references first.
-///
-/// A form that adds an unread radius fits any frames far enough apart, so
-/// that it leaves the joint open, except where the axes alone rule out each
-/// other pair of element types. The joint is then a cylinder on a plane, and
-/// the radius is the one the frames give. An exchange that only the unread
-/// type implies leaves the joint open too: `FreeCAD` stores the order it
-/// solves.
 pub(super) fn settle(
     sides: [&Side; 2],
     frames: &Frames,
@@ -128,7 +107,6 @@ pub(super) fn settle(
     Ok((exchanged, form))
 }
 
-/// The elements that `side` can be, with `radius` for each unread radius.
 fn readings(side: &Side, radius: f64) -> Vec<Side> {
     let face = |surface, radius| Element::Face { surface, radius };
     let edge = |curve, radius| Element::Edge { curve, radius };
@@ -165,13 +143,8 @@ fn readings(side: &Side, radius: f64) -> Vec<Side> {
         .collect()
 }
 
-/// How far two frames are from a form.
 struct Miss {
-    /// The sine of the angle between the axes and the direction the form
-    /// gives them; zero where it gives none.
     turn: f64,
-    /// The length to add to the form's distance so that it holds. A form that
-    /// squares its separation has two.
     lengths: [f64; 2],
 }
 
@@ -204,18 +177,15 @@ impl Miss {
         Self { turn, lengths }
     }
 
-    /// Whether the form holds within `tolerance`.
     fn within(&self, tolerance: f64) -> bool {
         self.turn <= tolerance && self.lengths.iter().any(|length| length.abs() <= tolerance)
     }
 
-    /// Whether a positive unread radius can make the form hold.
     fn leaves_radius(&self) -> bool {
         self.turn <= RULED_OUT && self.lengths.iter().any(|length| *length > CONFUSION)
     }
 }
 
-/// The origin and z axis of `frame`.
 fn origin_and_axis(frame: Transform) -> (Point3, Vector3) {
     let [x, y, z] = frame.affine_rows();
     (

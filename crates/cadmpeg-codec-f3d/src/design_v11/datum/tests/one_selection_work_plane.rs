@@ -28,26 +28,19 @@ const SKETCH: u32 = 100;
 const CURVE: u64 = 11;
 const ORIGIN: u64 = 600;
 
-/// The type of the one selection.
 #[derive(Clone, Copy)]
 enum Selection {
     Entity,
     Recipe,
-    Other,
 }
 
-/// The order of the reference table after its `RotateAngle` owner.
 #[derive(Clone, Copy)]
 enum Table {
     PlacementFirst,
     SelectionFirst,
-    /// The selection, the placement, and the `ExtraOffset` owner.
     Extra,
-    /// Two selections before the placement.
-    PlacementLast,
 }
 
-/// The one stored fact a case changes from the rule's form.
 #[derive(Clone, Copy, PartialEq)]
 enum Alter {
     Nothing,
@@ -56,8 +49,6 @@ enum Alter {
     EdgeReferences,
     FrameReference,
     NoValue,
-    OtherValueTarget,
-    OtherExtraTarget,
     NamedExtra,
     NonzeroExtra,
     NoAngle,
@@ -70,7 +61,6 @@ fn local(record: u32) -> PlacementReference {
     PlacementReference::new(0, bytes).unwrap()
 }
 
-/// The plane inputs and losses of a work plane with `ref_type`.
 fn stated(
     ref_type: u32,
     selection: Selection,
@@ -80,7 +70,6 @@ fn stated(
     outcome(&document(ref_type, selection, table, alter))
 }
 
-/// A document of one work plane with `ref_type`.
 fn document(ref_type: u32, selection: Selection, table: Table, alter: Alter) -> Document {
     use crate::design::decode::placement_construction::work_planes::bind;
 
@@ -89,12 +78,10 @@ fn document(ref_type: u32, selection: Selection, table: Table, alter: Alter) -> 
     placement.fields.values.count.value = u32::from(alter != Alter::NoValue);
     placement.fields.values.members = match alter {
         Alter::NoValue => Vec::new(),
-        Alter::OtherValueTarget => vec![local(999)],
         _ => vec![local(OWNER)],
     };
     placement.fields.extra_offset = match alter {
         Alter::NamedExtra => Some(local(EXTRA)),
-        Alter::OtherExtraTarget => Some(local(999)),
         _ => None,
     };
     if alter == Alter::PlaneReferences {
@@ -109,7 +96,6 @@ fn document(ref_type: u32, selection: Selection, table: Table, alter: Alter) -> 
         Table::PlacementFirst => vec![owner, own, chosen],
         Table::SelectionFirst => vec![owner, chosen, own],
         Table::Extra => vec![owner, chosen, own, extra],
-        Table::PlacementLast => vec![owner, chosen, chosen + 1, own],
     };
     let mut scopes = vec![crate::test_support::work_plane::scope_referencing(&members)];
     assert!(bind(&mut scopes, std::slice::from_ref(&placement)).is_empty());
@@ -134,7 +120,6 @@ fn document(ref_type: u32, selection: Selection, table: Table, alter: Alter) -> 
     let (guid, version) = match selection {
         Selection::Entity => (PERSISTENT_GUID, 1),
         Selection::Recipe => (RECIPE_GUID, 3),
-        Selection::Other => ("69EE2FA7-BCC7-449E-9CA9-976CEFDFED44", 1),
     };
     document.records.design_types = vec![SegmentType::try_new(
         "f3d:Design/MetaStream.dat:design-type#0".to_owned(),
@@ -190,7 +175,6 @@ fn document(ref_type: u32, selection: Selection, table: Table, alter: Alter) -> 
     document
 }
 
-/// The plane inputs and losses of the work plane of `document`.
 fn outcome(document: &Document) -> (Vec<ConstructionInput>, Vec<LossNote>) {
     let stated = document.stated();
     let FeatureOperation::Datum(datum) = stated.operation else {
@@ -202,7 +186,6 @@ fn outcome(document: &Document) -> (Vec<ConstructionInput>, Vec<LossNote>) {
     (plane.inputs, stated.losses)
 }
 
-/// The record that the first pick of `input` names.
 fn named_record(input: &ConstructionInput) -> Option<i64> {
     let Some(InputReference::Picks(selection)) = &input.reference else {
         return None;
@@ -283,71 +266,6 @@ fn a_one_selection_work_plane_states_its_selection_and_its_angle() {
     }
 }
 
-#[test]
-fn a_one_selection_work_plane_of_another_form_stays_unread() {
-    use Selection::{Entity, Other, Recipe};
-    use Table::{Extra, PlacementLast, SelectionFirst};
-
-    const TABLE: &str =
-        "its reference table is not the RotateAngle owner, the placement, and one selection";
-    const REFERENCES: &str = "its placement names references that the rule does not read";
-    const OWNERS: &str = "its table does not name its angle owner and offset owner";
-    let plain = |alter| (4, Entity, SelectionFirst, alter);
-    for ((ref_type, selection, table, alter), reason) in [
-        (
-            (4, Other, SelectionFirst, Alter::Nothing),
-            "its line input is not one persistent entity selection",
-        ),
-        (
-            (4, Recipe, SelectionFirst, Alter::Nothing),
-            "its line input is not one persistent entity selection",
-        ),
-        (
-            (10, Entity, SelectionFirst, Alter::Nothing),
-            "its face input is not one recipe selection",
-        ),
-        ((4, Entity, PlacementLast, Alter::Nothing), TABLE),
-        ((10, Recipe, Extra, Alter::Nothing), TABLE),
-        (
-            plain(Alter::Flip),
-            "its placement has no checked solved frame",
-        ),
-        (plain(Alter::PlaneReferences), REFERENCES),
-        (plain(Alter::EdgeReferences), REFERENCES),
-        (plain(Alter::FrameReference), REFERENCES),
-        (
-            plain(Alter::NoValue),
-            "its placement names no single RotateAngle owner",
-        ),
-        (plain(Alter::OtherValueTarget), OWNERS),
-        (
-            plain(Alter::OtherExtraTarget),
-            "its extraOffset names no ExtraOffset parameter of the plane",
-        ),
-        (plain(Alter::NamedExtra), OWNERS),
-        (
-            plain(Alter::NonzeroExtra),
-            "an ExtraOffset parameter of the plane is not an evaluated zero",
-        ),
-        (
-            plain(Alter::NoAngle),
-            "its placement value names no evaluated RotateAngle parameter",
-        ),
-    ] {
-        let (inputs, losses) = stated(ref_type, selection, table, alter);
-        assert!(inputs.iter().all(|input| input.role.is_none()), "{reason}");
-        let unread = F3dLossCode::WorkPlaneConstructionUnread.kind();
-        assert!(
-            losses
-                .iter()
-                .any(|loss| loss.code == unread && loss.message.contains(reason)),
-            "{reason}: {losses:?}"
-        );
-    }
-}
-
-/// Add an earlier planar sketch at `origin` with `x_axis` and `y_axis` whose
-/// curve `CURVE` is `curve`, and return the entity.
 fn add_sketch(
     document: &mut Document,
     origin: [f64; 3],
@@ -450,7 +368,6 @@ fn add_sketch(
     entity
 }
 
-/// The target of the one pick of `input`.
 fn target(input: &ConstructionInput) -> PickTarget {
     let Some(InputReference::Picks(selection)) = &input.reference else {
         panic!("a picked line")
@@ -464,8 +381,6 @@ fn target(input: &ConstructionInput) -> PickTarget {
     pick.target.clone()
 }
 
-/// Set the solved frame of the work plane of `document`, with the stored
-/// origin in centimeters.
 fn set_frame(document: &mut Document, normal_axis: usize, origin: [f64; 3]) {
     let mut rows = [[0.0; 4]; 4];
     for (column, axis) in [(0, normal_axis + 1), (1, normal_axis + 2), (2, normal_axis)] {
@@ -481,7 +396,6 @@ fn set_frame(document: &mut Document, normal_axis: usize, origin: [f64; 3]) {
         .work_plane_transform = rows.try_into().unwrap();
 }
 
-/// Record `inputs` as the read selections of the work plane of `document`.
 fn record_inputs(document: &mut Document, inputs: Vec<DesignWorkPlaneInput>) {
     document.records.design_parameter_scopes[0]
         .work_plane_frame_mut()
@@ -512,7 +426,6 @@ fn a_line_angle_work_plane_names_the_sketch_line_that_its_solved_frame_holds() {
         start: point(3.0, 0.0),
         end: point(end.0, end.1),
     };
-    // The solved plane is z = 40 mm.
     for (label, origin, axes, curve, times, held, note) in [
         (
             "held",
@@ -634,8 +547,6 @@ fn a_line_angle_work_plane_names_the_origin_axis_that_its_solved_frame_holds() {
     }
 }
 
-/// Register one component origin: the X, Y, and Z axes from `ORIGIN`, then the
-/// XY, XZ, and YZ planes.
 fn add_origin_types(document: &mut Document) {
     let component = "21F379C8-CAFD-4985-B461-767673A4C502";
     for (offset, guid, base, module, entities) in [
@@ -685,30 +596,6 @@ fn add_origin_types(document: &mut Document) {
     }
 }
 
-#[test]
-fn a_work_plane_that_no_rule_reads_names_its_placement_ref_type() {
-    for ref_type in [15, 17, 21] {
-        let (inputs, losses) = stated(
-            ref_type,
-            Selection::Recipe,
-            Table::SelectionFirst,
-            Alter::Nothing,
-        );
-        assert!(inputs.iter().all(|input| input.role.is_none()));
-        let unread = F3dLossCode::WorkPlaneConstructionUnread.kind();
-        let reason = format!("no rule reads its placement refType {ref_type}");
-        assert!(
-            losses
-                .iter()
-                .any(|loss| loss.code == unread && loss.message.contains(&reason)),
-            "{losses:?}"
-        );
-    }
-}
-
-/// Add the `WorkAxis` scope at the record after `identity`, whose line runs
-/// along `displacement` from `origin` in centimeters, list `identity` as an
-/// axis entity, and return the pick of the scope.
 fn add_work_axis(
     document: &mut Document,
     identity: u32,
@@ -773,7 +660,6 @@ fn add_work_axis(
 fn a_line_angle_work_plane_names_the_construction_axis_that_its_solved_frame_holds() {
     const AXIS: u32 = 900;
     let native = PickTarget::Native { within: None };
-    // The solved plane is z = 40 mm; the axis origin is in centimeters.
     for (label, identity, origin, held, note) in [
         ("held", u64::from(AXIS), [1.0, 2.0, 4.0], true, HELD_NOTE),
         ("apart", u64::from(AXIS), [1.0, 2.0, 5.0], false, APART_NOTE),

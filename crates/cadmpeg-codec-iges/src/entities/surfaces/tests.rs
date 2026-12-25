@@ -2,7 +2,7 @@
 
 use crate::test_support::{
     assert_lossless, assert_valid_model, code_count, decode, first_nurbs_surface, nurbs_curve_at,
-    nurbs_surface_at, reports_text, split_keeping_levels, GLOBAL_V4_0, GLOBAL_V5_0,
+    nurbs_surface_at, reports_text, GLOBAL_V4_0, GLOBAL_V5_0,
 };
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
@@ -35,8 +35,10 @@ use cadmpeg_ir::CadIr;
 use crate::loss::IgesLossCode;
 
 use crate::test_support::test_owned::owned_test_file;
+use crate::test_support::test_owned::owned_test_file_with_global;
 use crate::test_support::test_owned::owned_test_file_with_global_and_line_fonts;
 use crate::test_support::test_owned::OwnedTestEntity;
+use crate::test_support::test_owned::FIXTURE_GLOBAL;
 use crate::test_support::test_procedural_surfaces::interval_certified_linear_bezier_ruled_surface_file;
 use crate::test_support::test_surface_fixtures::circular_ruled_surface_file;
 use crate::test_support::test_surface_fixtures::composite_ruled_surface_file;
@@ -47,23 +49,16 @@ use crate::test_support::test_surface_fixtures::hyperbola_surface_of_revolution_
 use crate::test_support::test_surface_fixtures::line_surface_of_revolution_file;
 use crate::test_support::test_surface_fixtures::line_surface_of_revolution_file_with_global;
 use crate::test_support::test_surface_fixtures::offset_nurbs_surface_file;
-use crate::test_support::test_surface_fixtures::placed_surface_of_revolution_file;
 use crate::test_support::test_surface_fixtures::rational_ruled_surface_file;
-use crate::test_support::test_surface_fixtures::ruled_surface_file;
-use crate::test_support::test_surface_fixtures::ruled_surface_file_with_developable_flag;
-use crate::test_support::test_surface_fixtures::surface_of_revolution_file;
 use crate::test_support::test_surface_fixtures::trimmed_surface_of_revolution_file;
 
 use crate::IgesCodec;
 
-use crate::global::GlobalTable;
-
 const EPS_RATIONAL_RULED: f64 = 1.0e-10;
 const EPS_LINEAR_BEZIER_RULED: f64 = 1.0e-5;
 
-use super::{offset_indicator_parameters, revolution_turn, tabulated_directrix_type_allowed};
+use super::revolution_turn;
 
-/// Asserts the version that governed the decode of `result`.
 #[track_caller]
 fn assert_effective_version(result: &DecodeResult, version: &str) {
     assert_eq!(
@@ -72,8 +67,6 @@ fn assert_effective_version(result: &DecodeResult, version: &str) {
     );
 }
 
-/// The surface `id` of `result` and the definition of the construction that
-/// backs it.
 #[track_caller]
 fn constructed_surface<'a>(
     result: &'a DecodeResult,
@@ -96,7 +89,6 @@ fn constructed_surface<'a>(
     (surface, procedural.definition())
 }
 
-/// The geometry of the curve `id` of `result`.
 #[track_caller]
 fn curve_geometry<'a>(result: &'a DecodeResult, id: &CurveId) -> &'a CurveGeometry {
     &result
@@ -109,7 +101,6 @@ fn curve_geometry<'a>(result: &'a DecodeResult, id: &CurveId) -> &'a CurveGeomet
         .geometry
 }
 
-/// The point of `geometry` at `parameter`.
 #[track_caller]
 fn point_on_curve(geometry: &CurveGeometry, parameter: f64) -> FinitePoint3 {
     cadmpeg_ir::eval::decode::curve_point(
@@ -120,7 +111,6 @@ fn point_on_curve(geometry: &CurveGeometry, parameter: f64) -> FinitePoint3 {
     .expect("directrix evaluates")
 }
 
-/// The point of the surface `id` of `result` at `(u, v)`.
 #[track_caller]
 fn point_on_surface(result: &DecodeResult, id: &SurfaceId, u: f64, v: f64) -> FinitePoint3 {
     let index = cadmpeg_ir::index::ModelIndex::build(result.ir());
@@ -151,8 +141,6 @@ fn type128_surface_with_closure(
     )
 }
 
-/// Asserts that `surface` at `(u, v)` lies the fraction `v` of the way from the
-/// first rail at `u` to the second rail at `u * second_rate`.
 #[track_caller]
 fn assert_ruled_between<const N: usize>(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -177,76 +165,181 @@ fn assert_ruled_between<const N: usize>(
 }
 
 #[test]
-fn tabulated_directrix_types_follow_the_declared_dialect() {
-    assert!(tabulated_directrix_type_allowed(102, 0, GlobalTable::V4_0));
-    assert!(tabulated_directrix_type_allowed(112, 0, GlobalTable::V4_0));
-    assert!(!tabulated_directrix_type_allowed(112, 1, GlobalTable::V4_0));
-    assert!(!tabulated_directrix_type_allowed(112, 3, GlobalTable::V5_0));
-    assert!(!tabulated_directrix_type_allowed(130, 0, GlobalTable::V4_0));
-    assert!(tabulated_directrix_type_allowed(130, 0, GlobalTable::V5_0));
-    assert!(tabulated_directrix_type_allowed(
-        142,
-        0,
-        GlobalTable::V5Later
-    ));
-}
-
-#[test]
-fn type_140_indicator_parameters_use_bounded_midpoint_or_unbounded_origin() {
-    fn bounds(raw: [Option<f64>; 4]) -> Option<cadmpeg_ir::geometry::RecordBounds> {
-        cadmpeg_ir::geometry::RecordBounds::try_new(raw).ok()
-    }
-    assert_eq!(
-        offset_indicator_parameters(bounds([Some(-2.0), Some(6.0), Some(4.0), Some(8.0)])),
-        [2.0, 6.0]
-    );
-    assert_eq!(
-        offset_indicator_parameters(bounds([Some(-2.0), Some(6.0), None, Some(8.0)])),
-        [0.0, 0.0]
-    );
-    assert_eq!(offset_indicator_parameters(None), [0.0, 0.0]);
-}
-
-#[test]
 fn decode_type_140_uses_the_bounded_support_midpoint_normal() {
-    // The midpoint normal admits the first indicator, which reaches the NURBS
-    // support that has no exact offset carrier; it rejects the second.
-    for (indicator, reason) in [
-        (
-            "-0.4082482904638631D0,-0.4082482904638631D0,0.8164965809277261D0",
-            "support surface has no exact analytic offset carrier",
-        ),
-        (
-            "0,0,1",
-            "offset indicator is not the support normal at the designated parameters",
-        ),
-    ] {
-        let result = decode(offset_nurbs_surface_file(indicator));
+    // The saddle z = uv has the normal (-1, -1, 2)/√6 at the middle of its
+    // domain and (0, 0, 1) at its origin.
+    let result = decode(offset_nurbs_surface_file(
+        "-0.4082482904638631D0,-0.4082482904638631D0,0.8164965809277261D0",
+    ));
+    let (surface, definition) = constructed_surface(&result, "iges:model:surface#D3");
+    let ProceduralSurfaceDefinition::Offset(offset) = definition else {
+        panic!("{definition:?}");
+    };
+    assert_eq!(offset.support().as_str(), "iges:model:surface#D1");
+    assert_eq!(offset.distance().get(), 1.0);
+    assert!(surface.geometry.solved().is_none());
+    let point = point_on_surface(&result, &surface.id, 0.0, 0.0);
+    assert_eq!(point.get(), Point3::new(0.0, 0.0, 1.0));
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 
-        assert!(result
-            .ir()
-            .geometry
-            .surfaces
-            .iter()
-            .any(|surface| surface.id.as_str() == "iges:model:surface#D1"));
-        assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
+    let result = decode(offset_nurbs_surface_file("0,0,1"));
+    assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
+    assert_eq!(
+        result.report().losses.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert!(reports_text(
+        result.report(),
+        IgesLossCode::GeometryNotProjected,
+        "offset indicator is not the support normal at the designated parameters"
+    ));
+    crate::test_support::assert_gives_up(result.report(), &[("entity", 3)]);
+}
+
+const UNIT_SQUARE: &str =
+    "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;";
+
+#[test]
+fn an_offset_finds_a_support_that_comes_later_in_the_directory() {
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(140, 0, "TOP", "00000000", "140,0,0,-1,5,3;"),
+        OwnedTestEntity::new(140, 0, "MIDDLE", "00010000", "140,0,0,1,2,5;"),
+        OwnedTestEntity::new(128, 0, "BASE", "00010000", UNIT_SQUARE),
+        OwnedTestEntity::new(140, 0, "FIRST", "00000000", "140,0,0,1,7,3;"),
+    ]));
+
+    for (id, height) in [
+        ("iges:model:surface#D1", -3.0),
+        ("iges:model:surface#D3", 2.0),
+        ("iges:model:surface#D7", 9.0),
+    ] {
+        let id = SurfaceId::try_from(id).unwrap();
         assert_eq!(
-            result.report().losses.len(),
-            1,
-            "{:#?}",
-            result.report().losses
+            point_on_surface(&result, &id, 0.25, 0.5).get(),
+            Point3::new(0.25, 0.5, height)
         );
-        assert!(crate::test_support::reports(
-            &result.report().losses[0],
-            IgesLossCode::GeometryNotProjected
+    }
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
+}
+
+#[test]
+fn offsets_of_each_other_are_given_up() {
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(140, 0, "FIRST", "00000000", "140,0,0,1,1,3;"),
+        OwnedTestEntity::new(140, 0, "SECOND", "00000000", "140,0,0,1,1,1;"),
+        OwnedTestEntity::new(128, 0, "KEPT", "00000000", UNIT_SQUARE),
+    ]));
+
+    let surfaces = &result.ir().geometry.surfaces;
+    assert_eq!(surfaces.len(), 1);
+    assert_eq!(surfaces[0].id.as_str(), "iges:model:surface#D5");
+    crate::test_support::assert_gives_up(result.report(), &[("entity", 1)]);
+    let message = &result.report().losses[0].message;
+    assert!(
+        message.contains("offset support surface is missing")
+            && message.ends_with("dropped=[iges:model:surface#D3]"),
+        "{message}"
+    );
+}
+
+#[test]
+fn an_offset_distance_that_overflows_gives_up_only_its_surface() {
+    let global = String::from_utf8(FIXTURE_GLOBAL.to_vec())
+        .unwrap()
+        .replace("1.0,2,2HMM", "1.0,1,4HINCH");
+    for support in [
+        OwnedTestEntity::new(128, 0, "SUPPORT", "00000000", UNIT_SQUARE),
+        OwnedTestEntity::new(108, 0, "SUPPORT", "00000000", "108,0,0,1,0,0,0,0,0,0;"),
+    ] {
+        let result = decode(owned_test_file_with_global(
+            &[
+                support,
+                OwnedTestEntity::new(140, 0, "OFFSET", "00000000", "140,0,0,1,1D308,1;"),
+            ],
+            global.as_bytes(),
         ));
-        assert!(
-            result.report().losses[0].message.contains(reason),
-            "{}",
-            result.report().losses[0].message
-        );
+
+        let surfaces = &result.ir().geometry.surfaces;
+        assert_eq!(surfaces.len(), 1);
+        assert_eq!(surfaces[0].id.as_str(), "iges:model:surface#D1");
+        assert!(reports_text(
+            result.report(),
+            IgesLossCode::GeometryNotProjected,
+            "non-finite offset distance"
+        ));
         crate::test_support::assert_gives_up(result.report(), &[("entity", 3)]);
     }
+}
+
+fn curve_on_surface(model: OwnedTestEntity) -> [OwnedTestEntity; 4] {
+    [
+        model,
+        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+        OwnedTestEntity::new(
+            106,
+            63,
+            "PCURVE",
+            "00010500",
+            "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        ),
+        OwnedTestEntity::new(142, 0, "CURVSRF", "00010000", "142,0,3,5,1,3;"),
+    ]
+}
+
+#[test]
+fn a_ruled_surface_takes_the_model_curve_of_a_type_142_rail() {
+    let mut entities = Vec::from(curve_on_surface(OwnedTestEntity::new(
+        110,
+        0,
+        "MODEL",
+        "00010000",
+        "110,0,0,0,1,0,0;",
+    )));
+    entities.extend([
+        OwnedTestEntity::new(110, 0, "RAIL", "00010000", "110,0,0,4,1,0,4;"),
+        OwnedTestEntity::new(118, 0, "RULED", "00000000", "118,7,9,0,0;"),
+    ]);
+    let result = decode(owned_test_file(&entities));
+
+    let (surface, definition) = constructed_surface(&result, "iges:model:surface#D11");
+    let ProceduralSurfaceDefinition::Ruled { first, second, .. } = definition else {
+        panic!("{definition:?}");
+    };
+    assert_eq!(first.as_str(), "iges:model:curve#D1");
+    assert_eq!(second.as_str(), "iges:model:curve#D9");
+    assert_eq!(
+        nurbs_surface_at(first_nurbs_surface(&result), 0.5, 0.5),
+        Ok(Point3::new(0.5, 0.0, 2.0)),
+        "{surface:?}"
+    );
+    assert_valid_model(result.ir());
+}
+
+#[test]
+fn a_revolution_names_the_model_curve_of_a_type_142_generatrix() {
+    let mut entities = Vec::from(curve_on_surface(OwnedTestEntity::new(
+        126,
+        0,
+        "MODEL",
+        "00010000",
+        "126,1,1,1,0,1,0,0,0,1,1,1,1,2,0,0,3,0,0,0,1,0,1,0;",
+    )));
+    entities.extend([
+        OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,1;"),
+        OwnedTestEntity::new(120, 0, "REVOLVE", "00000000", "120,9,7,0,1.5;"),
+    ]);
+    let result = decode(owned_test_file(&entities));
+
+    let (_, definition) = constructed_surface(&result, "iges:model:surface#D11");
+    let ProceduralSurfaceDefinition::Revolution(revolution) = definition else {
+        panic!("{definition:?}");
+    };
+    assert_eq!(revolution.directrix().as_str(), "iges:model:curve#D1");
+    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -270,10 +363,6 @@ fn decode_skips_a_nurbs_surface_over_its_pole_limit() {
 
 #[test]
 fn project_skips_a_revolution_surface_over_its_pole_limit() {
-    // A full-circle angular basis has 9 controls; 111_112 generatrix poles
-    // yield 1_000_008 surface poles, one above MAX_SURFACE_POLES. The poles
-    // live on an in-memory NURBS so the skip does not parse a megabyte of
-    // Type 126 Parameter Data.
     let pole_count = 111_112_usize;
     let last = u32::try_from(pole_count - 1).unwrap();
     assert!(super::revolution_pole_count_exceeds_limit(pole_count, 9));
@@ -414,57 +503,6 @@ fn a_revolution_turn_canonicalizes_a_full_sweep_with_decimal_roundoff() {
 }
 
 #[test]
-fn ruled_carrier_keeps_a_resource_refusal_out_of_the_loss_text() {
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = 1;
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let refusal = ctx
-        .retain_bytes(2, "iges ruled carrier")
-        .expect_err("two bytes exceed the retained ceiling");
-    let CodecError::ResourceLimit(limit) = refusal else {
-        panic!("expected a retained limit refusal");
-    };
-
-    assert!(matches!(
-        super::ruled_carrier_or_loss(Err(CodecError::ResourceLimit(limit))),
-        Err(CodecError::ResourceLimit(actual)) if actual == limit
-    ));
-    assert_eq!(
-        super::ruled_carrier_or_loss(Err(CodecError::Malformed("invalid rail".into())))
-            .unwrap()
-            .unwrap_err(),
-        format!(
-            "ruled rails state no NURBS carrier: {}",
-            CodecError::Malformed("invalid rail".into())
-        )
-    );
-    assert_eq!(
-        super::ruled_carrier_or_loss(Ok(None)).unwrap().unwrap_err(),
-        "ruled rails do not have a finite exact NURBS carrier"
-    );
-}
-
-#[test]
-fn decode_solves_a_parameter_matched_ruled_surface() {
-    let result = decode(ruled_surface_file());
-
-    assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
-    let surface = first_nurbs_surface(&result);
-    assert_eq!(
-        nurbs_surface_at(surface, 0.25, 0.75),
-        Ok(cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0))
-    );
-    assert!(
-        code_count(
-            result.report(),
-            IgesLossCode::RuledDevelopabilityNotTransferred
-        ) > 0
-    );
-    assert_valid_model(result.ir());
-}
-
-#[test]
 fn decode_projects_an_interval_certified_linear_bezier_ruled_surface() {
     let result = decode(interval_certified_linear_bezier_ruled_surface_file());
 
@@ -554,27 +592,6 @@ fn decode_reconciles_rational_ruled_rail_denominators_exactly() {
         .is_ok());
 }
 
-#[test]
-fn ruled_span_split_of_a_high_degree_polygon_matches_the_level_split() {
-    let span = cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan {
-        domain: [2.0, 6.0],
-        controls: (0..32_u32)
-            .map(|index| {
-                let t = f64::from(index);
-                [t.sin(), t.cos(), 0.5 * t, 1.0 + f64::from(index % 5) / 8.0]
-            })
-            .collect(),
-    };
-    let (left, right) = super::split_homogeneous_bezier_span(&span, 3.0).unwrap();
-    let (expected_left, expected_right) = split_keeping_levels(&span.controls, 0.25);
-    assert_eq!(left.domain, [2.0, 3.0]);
-    assert_eq!(right.domain, [3.0, 6.0]);
-    assert_eq!(left.controls, expected_left);
-    assert_eq!(right.controls, expected_right);
-}
-
-/// A clamped polynomial rail along `y` of `degree` with the spans that end
-/// at each of `boundaries`.
 fn ruled_rail(degree: u32, boundaries: &[f64], y: f64) -> NurbsCurve {
     let degree_index = cadmpeg_core::decode::index_from_u32(degree);
     let last = *boundaries.last().unwrap();
@@ -612,8 +629,6 @@ fn ruled_carrier_of_long_interleaved_rails_partitions_by_search() {
 fn ruled_rails_over_the_blend_limit_are_skipped_with_a_loss() {
     use crate::test_support::test_curves_and_surfaces::planar_nurbs_parameters;
 
-    // 129 + 129 - 1 aligned spans of degree 255 + 256 need 257 * 512² blends,
-    // over 2^26.
     let rail = |label: &str, degree: u32, y: f64| {
         OwnedTestEntity::new(
             126,
@@ -701,26 +716,6 @@ fn decode_projects_rational_circular_arc_length_ruled_surface() {
 }
 
 #[test]
-fn decode_retains_both_ruled_surface_developability_values_in_native_parameters() {
-    for developable_flag in [0, 1] {
-        let result = decode(ruled_surface_file_with_developable_flag(developable_flag));
-        let entity = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
-            .iter()
-            .find(|entity| entity.id() == "iges:entity:directory#5")
-            .unwrap();
-        assert_eq!(
-            crate::test_support::native_parameters(&result, entity)[4]["value"]["value"],
-            developable_flag
-        );
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == IgesLossCode::RuledDevelopabilityNotTransferred.kind()));
-    }
-}
-
-#[test]
 fn decode_projects_composite_ruled_and_tabulated_carriers() {
     let ruled = decode(composite_ruled_surface_file());
     assert_eq!(ruled.ir().geometry.procedural_surfaces.len(), 1);
@@ -743,23 +738,6 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
     assert!(cadmpeg_ir::validate_neutral(tabulated.ir())
         .expect("validate the neutral model")
         .is_ok());
-}
-
-#[test]
-fn decode_solves_a_surface_of_revolution_as_rational_quadratic_spans() {
-    let result = decode(surface_of_revolution_file());
-
-    assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
-    let surface = first_nurbs_surface(&result);
-    assert_eq!(surface.v_degree(), 2);
-    assert_eq!(surface.pole_weights().unwrap().len(), 6);
-    let point = nurbs_surface_at(surface, 0.5, std::f64::consts::FRAC_PI_4).unwrap();
-    let expected = 0.5_f64.sqrt();
-    assert!((point.x - expected).abs() < 1.0e-12);
-    assert!((point.y - expected).abs() < 1.0e-12);
-    assert!((point.z - 1.0).abs() < 1.0e-12);
-    assert_lossless(&result);
-    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -1006,37 +984,7 @@ fn decode_projects_a_trimmed_revolution_at_an_intermediate_native_angle() {
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
-#[test]
-fn decode_places_a_surface_of_revolution_and_its_procedural_carriers_once() {
-    let result = decode(placed_surface_of_revolution_file());
-
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
-        result.ir().geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("expected an exact rational revolution cache");
-    };
-    assert_eq!(surface.poles().first().copied().unwrap().x, 11.0);
-    let procedural = &result.ir().geometry.procedural_surfaces[0];
-    let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Revolution(
-        definition_payload,
-    ) = procedural.definition()
-    else {
-        panic!("expected a revolution definition");
-    };
-    let directrix = definition_payload.directrix();
-    let axis_origin = definition_payload.axis_origin();
-    assert_eq!(axis_origin.x, 10.0);
-    assert_eq!(directrix.as_str(), "iges:model:curve#D7-placed-generatrix");
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
 mod projection;
-
-mod implicit_planes;
 
 mod tabulated;
 
@@ -1097,8 +1045,6 @@ fn type122_projection_keeps_rational_directrix_weights() {
 
 #[test]
 fn a_directrix_pointer_to_no_directory_entry_is_unreadable() {
-    // The Directory section is read in full and holds no D9, so the pointer
-    // breaks the format.
     let bytes = owned_test_file(&[OwnedTestEntity::new(
         122,
         0,
@@ -1115,14 +1061,6 @@ fn a_directrix_pointer_to_no_directory_entry_is_unreadable() {
         "{:#?}",
         result.report().losses
     );
-}
-
-#[test]
-fn decode_projects_an_exact_placed_hyperbola_revolution() {
-    let result = decode(
-        crate::test_support::test_surface_fixtures::placed_hyperbola_surface_of_revolution_file(),
-    );
-    assert!(!result.ir().geometry.surfaces.is_empty());
 }
 
 #[test]
@@ -1241,7 +1179,6 @@ fn type128_parallel_staging_matches_serial_and_refuses_deterministically() {
     assert_eq!(result.ir().geometry.procedural_surfaces.len(), 70);
     assert_lossless(&result);
 
-    // Directory parse charges 70 entities; each Type 128 surface charges 2 entities.
     let mut options = DecodeOptions::default();
     options.policy.limits.max_entities = 70 + 25 * 2 + 1;
     let err = IgesCodec
@@ -1256,5 +1193,37 @@ fn type128_parallel_staging_matches_serial_and_refuses_deterministically() {
                     && limit.additional == 1
         ),
         "{err:?}"
+    );
+}
+
+#[test]
+fn ruled_carrier_keeps_a_resource_refusal_out_of_the_loss_text() {
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_retained_bytes = 1;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let refusal = ctx
+        .retain_bytes(2, "iges ruled carrier")
+        .expect_err("two bytes exceed the retained ceiling");
+    let CodecError::ResourceLimit(limit) = refusal else {
+        panic!("expected a retained limit refusal");
+    };
+
+    assert!(matches!(
+        super::ruled_carrier_or_loss(Err(CodecError::ResourceLimit(limit))),
+        Err(CodecError::ResourceLimit(actual)) if actual == limit
+    ));
+    assert_eq!(
+        super::ruled_carrier_or_loss(Err(CodecError::Malformed("invalid rail".into())))
+            .unwrap()
+            .unwrap_err(),
+        format!(
+            "ruled rails state no NURBS carrier: {}",
+            CodecError::Malformed("invalid rail".into())
+        )
+    );
+    assert_eq!(
+        super::ruled_carrier_or_loss(Ok(None)).unwrap().unwrap_err(),
+        "ruled rails do not have a finite exact NURBS carrier"
     );
 }

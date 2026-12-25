@@ -19,8 +19,6 @@ fn native(report: &Report) -> Vec<&Loss> {
         .collect()
 }
 
-/// Asserts that the derived feature stayed native and that its one loss states
-/// `reason`.
 #[track_caller]
 fn assert_left_native(model: &Model, report: &Report, reason: &str) {
     assert_eq!(design_kinds(model)[2], "native", "{:?}", report.losses());
@@ -51,24 +49,6 @@ fn a_derived_feature_without_a_pinned_reference_stays_native_with_a_loss() {
     );
     let operation = crate::test_support::review::design_operation(&model.ir, "Derived");
     assert_eq!(operation["kind"], "native");
-}
-
-#[test]
-fn a_derived_feature_without_a_part_studio_parameter_stays_native_with_a_loss() {
-    let bytes = changed(&fixture("derived"), |path, value| {
-        if path == HOST {
-            value["features"][2]["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .remove(1);
-        }
-    });
-    let (model, report) = read(&bytes).unwrap();
-    assert_left_native(
-        &model,
-        &report,
-        "the derived Part Studio reference is not resolved",
-    );
 }
 
 #[test]

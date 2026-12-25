@@ -35,40 +35,30 @@ use crate::dialect::FORMAT;
 use crate::loss::SolidcraftLossCode;
 use crate::package::{Package, DOCUMENT_MEMBER, MARKER_MEMBER};
 
-/// The member prefix of the model cache.
 const CACHE_PREFIX: &str = "cache/";
-/// The arena of the parameters.
 const PARAMETERS: &str = "parameters";
 
 fn refuse(reason: impl Into<String>) -> CodecError {
     CodecError::NotImplemented(reason.into())
 }
 
-/// One edited parameter: its name and the expression to write.
 struct Edit {
     name: String,
     expression: String,
 }
 
-/// The retained document with the edits that it takes.
 pub(super) struct Patch {
-    /// The patched file; `None` where the document holds no edit to write, so
-    /// that the file is the source itself.
     pub(super) written: Option<Written>,
-    /// What the patched file leaves out of the source.
     pub(super) losses: Vec<LossNote>,
-    /// One loss for each kind of record whose edits the file does not hold.
     pub(super) dropped: Vec<LossNote>,
 }
 
 pub(super) struct Written {
     pub(super) bytes: Vec<u8>,
-    /// How many parameter expressions the file states anew.
     pub(super) expressions: usize,
 }
 
 impl Patch {
-    /// Why the patch does not write the document as it is.
     pub(super) fn declined(&self) -> String {
         self.dropped
             .iter()
@@ -78,9 +68,6 @@ impl Patch {
     }
 }
 
-/// The parameters whose expression differs from the baseline `before` and is
-/// a field of the retained document, whose parameters are `records`, and the
-/// other design edits.
 fn edits(
     ir: &CadIr,
     before: &CadIr,
@@ -141,9 +128,6 @@ fn edits(
     Ok((edits.into_values().collect(), dropped))
 }
 
-/// The losses of the edits that `ir` holds outside its design since `before`.
-/// `SolidCraft` computes the geometry from the history, and the patch writes
-/// no other record of the document.
 fn edited_elsewhere(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -180,7 +164,6 @@ fn edited_elsewhere(
     })
 }
 
-/// Set each edit in the `params` records of `document`.
 fn patch_params(document: &mut Value, edits: &[Edit]) -> Result<(), CodecError> {
     let params = document
         .get_mut("params")
@@ -206,7 +189,6 @@ fn json_error(error: &serde_json::Error) -> CodecError {
     CodecError::malformed(format_args!("SolidCraft document: {error}"))
 }
 
-/// The retained document `image` with the edits of `ir` that it takes.
 pub(super) fn patch(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -249,11 +231,9 @@ pub(super) fn patch(
 
 const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
-/// A retained source file and its document.
 struct Source<'a> {
     document: Value,
     image: &'a [u8],
-    /// The container that holds the document; `None` for a bare document.
     package: Option<Package<'a>>,
 }
 
@@ -263,8 +243,7 @@ impl<'a> Source<'a> {
         let parse = |bytes: &[u8]| {
             cadmpeg_core::serde_erase::json::from_slice(bytes).map_err(|error| json_error(&error))
         };
-        let package = image
-            .starts_with(b"PK")
+        let package = crate::detect::is_container(image)
             .then(|| Package::open(ctx, root))
             .transpose()?;
         let document = match &package {
@@ -278,7 +257,6 @@ impl<'a> Source<'a> {
         })
     }
 
-    /// The file with `edits` in its document.
     fn write(
         self,
         ctx: &DecodeContext<'a>,

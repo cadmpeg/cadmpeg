@@ -27,8 +27,6 @@ pub(crate) struct MeshCombineScope<'a> {
 }
 
 impl MeshCombineScope<'_> {
-    /// The target group, then the tool groups in source order, and the
-    /// operation of a scope whose fields all parse.
     pub(crate) fn operation(&self) -> Option<(Vec<Option<u32>>, DesignMeshOperation)> {
         if self.framing.is_some() || self.prefix.iter().any(|byte| *byte != 0) {
             return None;

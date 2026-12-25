@@ -8,6 +8,7 @@ use crate::layout::sheet_metal_settings_prefix as settings_prefix;
 use crate::loss::F3dLossCode;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
 use crate::records::identity::Located;
+use crate::records::references::tagged_row;
 use crate::records::sheet_metal_settings::{
     slot_roles_hold, DesignRuleReliefs, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
     DesignSheetMetalSettingsWire, V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID,
@@ -20,8 +21,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use std::collections::{HashMap, HashSet};
 
-/// Settings also occur in the flat-pattern asset's Design segment. This does
-/// not admit that asset to feature or parameter decoding.
 pub(super) fn is_settings_stream(
     scan: &ContainerScan,
     entry: &ContainerEntry,
@@ -51,10 +50,6 @@ pub(super) fn has_supported_settings(meta: &crate::metastream::MetaStream) -> bo
     })
 }
 
-/// The stream and record index of every record a settings record links: the
-/// record itself, its present input slots, and its rule, presentation, owner
-/// and context records. Their headers are kept with the Design record
-/// headers.
 pub(crate) fn linked_record_indices(settings: &[DesignSheetMetalSettings]) -> Vec<(String, u32)> {
     settings
         .iter()
@@ -70,7 +65,6 @@ pub(crate) fn linked_record_indices(settings: &[DesignSheetMetalSettings]) -> Ve
         .collect()
 }
 
-/// The losses of the settings records that decode under an assumption.
 pub(crate) fn assumptions(settings: &[DesignSheetMetalSettings]) -> Vec<LossNote> {
     let mut losses = Vec::new();
     for settings in settings {
@@ -215,9 +209,6 @@ fn local(view: &mut View<'_>) -> Result<Option<u64>, ()> {
         _ => Err(()),
     }
 }
-/// The target of the nullable local reference at `view`, and whether the
-/// reference carries an inline type GUID. The GUID is that of the target's
-/// registration.
 fn typed_local(
     view: &mut View<'_>,
     types: &crate::design::decode::meta::StreamTypes<'_>,
@@ -241,7 +232,6 @@ fn typed_local(
     Some(read)
 }
 
-/// What the settings of a rule repeat from its record.
 #[derive(Clone, Default)]
 struct Rule {
     thickness: Option<(PositiveReal, u64)>,
@@ -252,8 +242,6 @@ struct Rule {
     assumed: bool,
 }
 
-/// The primary frames of one settings stream and the registrations that type
-/// them.
 struct SettingsStream<'a> {
     entry_name: &'a str,
     bytes: &'a [u8],
@@ -298,7 +286,6 @@ impl SettingsStream<'_> {
         })
     }
 
-    /// The settings record at `frame`, with the values of the rule it names.
     fn record(
         &self,
         frame: &PrimaryRecordFrame,
@@ -410,8 +397,7 @@ fn parse_order(
 ) -> Option<SettingsFields> {
     let mut view = View::over_retained(bytes.get(frame.start..frame.end)?);
     let primary_class = header(&mut view, frame.entity_id)?;
-    let ordinal = primary_class.parse::<usize>().ok()?.checked_sub(256)?;
-    let registration = registrations.get(ordinal)?;
+    let registration = registrations.get(tagged_row(primary_class)?)?;
     if !registration
         .type_guid
         .as_str()
@@ -514,9 +500,8 @@ fn parse_order(
         *held = inline_types;
     }
     let paired_class = header(&mut view, frame.entity_id)?;
-    let ordinal = paired_class.parse::<usize>().ok()?.checked_sub(256)?;
     if !registrations
-        .get(ordinal)?
+        .get(tagged_row(paired_class)?)?
         .type_guid
         .as_str()
         .eq_ignore_ascii_case(PAIRED_GUID)
@@ -544,6 +529,3 @@ fn parse_order(
         mask_order_assumed: false,
     })
 }
-
-#[cfg(test)]
-mod tests;

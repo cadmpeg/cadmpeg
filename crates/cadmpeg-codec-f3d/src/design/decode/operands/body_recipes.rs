@@ -37,7 +37,6 @@ pub(crate) fn body_recipe_serialization_form_losses(
     })).collect()
 }
 
-/// Decode whole-body construction operands that contain one persistent body recipe.
 pub(crate) fn decode_body_recipe_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -224,8 +223,6 @@ pub(crate) fn decode_body_recipe_operands(
     let mut owner_counts = HashMap::<String, u32>::new();
     for operand in &out {
         if let Some(count) = owner_counts.get_mut(&operand.id) {
-            // Only a count of exactly one is kept, so a count that cannot
-            // grow further already means more than one.
             if let Some(next) = count.checked_add(1) {
                 *count = next;
             }
@@ -310,11 +307,6 @@ impl BodyRecipeFrame {
     }
 }
 
-/// Select the sole body recipe in the structural interval after the `N+3`
-/// header and before the enclosing `N+4` header. The bounded Design stream,
-/// rather than an arbitrary byte distance, limits the interval. A stream with
-/// no `N+4` header after the prologue admits the first body recipe that
-/// `body_recipe_operand_end_with_index` closes.
 #[cfg(test)]
 pub(super) fn unique_body_recipe<'a>(
     bytes: &[u8],
@@ -369,12 +361,6 @@ pub(super) fn unique_body_recipe_with_index<'a>(
     Some(recipe)
 }
 
-/// Offset past the four consecutively indexed records that open a body-recipe
-/// operand, or `None` when the records after `start` do not carry
-/// `record_index` through `record_index + 3` in order.
-///
-/// The prologue depends only on the operand header, so a caller weighing many
-/// candidate recipes against one header resolves it once.
 #[cfg(test)]
 pub(super) fn body_recipe_prologue_end(
     bytes: &[u8],
@@ -403,14 +389,6 @@ pub(super) fn body_recipe_prologue_end_with_index(
     Some(search)
 }
 
-/// Record index and offset of the indexed header that closes a body-recipe
-/// operand whose recipe sits at `recipe_at`. The recipe must follow the
-/// prologue that ends at `prologue_end`.
-///
-/// The header is record `record_index + 4` when the stream stores that record
-/// after the prologue. Otherwise the header at the recipe's fixed end closes
-/// the operand: the recipe is the entry table of the last prologue record, or
-/// the only indexed record after the prologue.
 #[cfg(test)]
 pub(super) fn body_recipe_operand_end(
     bytes: &[u8],
@@ -453,9 +431,6 @@ pub(super) fn body_recipe_operand_end_with_index(
     ))
 }
 
-/// Offset of the family name that follows the entry table of the body-recipe
-/// record whose indexed header ends at `prologue_end`. A record with further
-/// items has no name there.
 fn family_name_after_entries(bytes: &[u8], prologue_end: usize) -> Option<usize> {
     let record = prologue_end.checked_sub(indexed_header::LEN)?;
     let entry_count = View::u32_le_at(bytes, record.checked_add(recipe_record::ENTRY_COUNT)?)?;
@@ -565,8 +540,6 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
         return None;
     }
     let mut cursor = start.checked_add(25)?;
-    // Each reference consumes 12 bytes; a count the remaining bytes cannot
-    // supply is corrupt and must not reach the allocator.
     if reference_count > bytes.len().checked_sub(cursor)? / 12 {
         return None;
     }
@@ -637,7 +610,6 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
     .ok()
 }
 
-/// Join body-recipe Design references to solved persistent face tags.
 pub(crate) fn bind_body_recipe_operand_candidates(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
@@ -671,8 +643,6 @@ pub(crate) fn bind_body_recipe_operand_candidates(
             .and_then(|recipe| recipe.design.as_ref()?.selector)
             .map(|selector| i64::from(selector.value));
         let operand_id = operand.id.clone();
-        // The tags of the bodies outside the current model answer an operand
-        // that no tag of a current body answers.
         for tags in tags.current_then_past() {
             let mut answered = false;
             for reference in operand.reference_bindings_mut() {

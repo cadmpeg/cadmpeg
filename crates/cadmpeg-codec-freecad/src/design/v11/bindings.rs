@@ -24,11 +24,8 @@ use crate::design::stored::{StoredParameter, StoredValue};
 use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
 
-/// The property that selects the hand of a helix: left where it is true.
 pub(super) const LEFT_HANDED: &str = "LeftHanded";
 
-/// The parameter that states the hand which the `LeftHanded` parameter `flag`
-/// selects.
 pub(super) fn hand(flag: &ParameterId) -> Option<ParameterId> {
     ParameterId::mint(format!("{}:hand", flag.as_str())).ok()
 }
@@ -76,8 +73,6 @@ pub(super) fn append_hands(
     parameters.sort_by(|a, b| a.id.cmp(&b.id));
 }
 
-/// Binds the suppression of each feature whose `Suppressed` property has a
-/// Boolean parameter of the same value.
 pub(super) fn bind_suppression(features: &mut [Feature], parameters: &[DesignParameter]) {
     let flags = parameters
         .iter()
@@ -101,9 +96,6 @@ pub(super) fn bind_suppression(features: &mut [Feature], parameters: &[DesignPar
     }
 }
 
-/// Charges each Boolean parameter that neither its feature nor the feature's
-/// sketch reads: an edit of the parameter does not change the feature. The
-/// feature of a pattern stage is the one that lists it.
 pub(super) fn charge_unread_flags(
     stored: &[StoredParameter],
     parameters: &[DesignParameter],
@@ -160,11 +152,6 @@ pub(super) fn charge_unread_flags(
     }
 }
 
-/// The loss of each object with a binding that no parameter of `parameters`
-/// holds, by the object, naming each such path and its expression. A joint's
-/// entries and a sketch's `AttachmentOffset` entries are charged where those
-/// are projected, and a Body's enumeration entries as its configuration
-/// tables. The bindings of a manufacturing object are not known here.
 pub(super) fn unheld(
     parameters: [&[StoredParameter]; 2],
     objects: &[ObjectRecord],
@@ -228,8 +215,6 @@ pub(super) fn unheld(
     losses
 }
 
-/// Whether `parameter` is the target that `path` binds: the property or
-/// component it is named by, or its sketch constraint by name or by index.
 fn holds(parameter: &StoredParameter, path: &str) -> bool {
     let plain = path.strip_prefix('.').unwrap_or(path);
     parameter.name == plain

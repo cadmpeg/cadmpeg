@@ -75,9 +75,6 @@ pub(crate) struct Operands {
     op: BodyBoolean,
 }
 
-/// The type value of the orientation enumeration at a segment major: type 1
-/// at majors 19 and 23, type 2 at majors 25 and 29 through 31. No other major
-/// has an evidenced form.
 fn orientation_type(major: u8) -> Option<i16> {
     match major {
         19 | 23 => Some(1),
@@ -115,7 +112,6 @@ pub(crate) fn operands<'a>(
                 == type_id_string(crate::feature::PART_OPERATION_TYPE)
         })
         .ok_or(NativeReason::Slot(2))?;
-    // The face proof has no intersect case.
     let op = match BodyBoolean::from_code(code) {
         Some(op @ (BodyBoolean::NewBody | BodyBoolean::Cut | BodyBoolean::Join)) => op,
         Some(BodyBoolean::Intersect) | None => return Err(NativeReason::Operation),
@@ -216,14 +212,6 @@ fn selection_link(property: &PmDcFeatureProperty) -> Option<PmDcReference> {
     }
 }
 
-/// Check the generator-owned faces of the result against the section and the
-/// path.
-///
-/// A new body of one whole circle section keeps its own form: the path can
-/// stay a native reference, and the faces are checked against the circle
-/// radius and the path curves that the keyed wire joins. The line and arc
-/// partition needs the model-space span of every path edge and tangent
-/// continuity between them.
 fn prove(
     result: &cadmpeg_ir::CadIr,
     generator: u32,
@@ -309,8 +297,6 @@ pub(super) fn project(
         )
         .ok_or(NativeReason::Path)?;
     let result = index.result_model.ok_or(NativeReason::ResultTopology)?;
-    // A section of one whole circle keeps its form for a new body or a join,
-    // whatever the path.
     let mut circles = sketches.iter().filter_map(|(ordinal, sketch)| {
         index.profiles.circle(token, *ordinal, sketch, section_link)
     });

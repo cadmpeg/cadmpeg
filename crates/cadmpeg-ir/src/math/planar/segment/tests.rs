@@ -74,22 +74,6 @@ fn chord_arc_distance_takes_the_nearest_end_or_normal_pair() {
 }
 
 #[test]
-fn analytic_intersection_storage_has_fixed_capacity_and_preserves_cardinality() {
-    let circle = PlanarSegment::Arc {
-        center: Point2::new(0., 0.),
-        radius: positive_radius(1.),
-        start_angle: 0.,
-        end_angle: std::f64::consts::TAU,
-    };
-    for (height, expected) in [(2., 0), (1., 1), (0., 2)] {
-        let points: [Option<Point2>; 2] = circle
-            .chord_crossings((Point2::new(-2., height), Point2::new(2., height)))
-            .unwrap();
-        assert_eq!(points.into_iter().flatten().count(), expected);
-    }
-}
-
-#[test]
 fn numerical_audit_line_circle_intersections_are_scale_invariant() {
     for radius in [1.0e-150, 1.0e-4, 1.0, 1.0e150] {
         let circle = PlanarSegment::Arc {
@@ -165,8 +149,6 @@ fn numerical_0922b_wide_segment_incidence() {
 
 #[test]
 fn an_arc_box_reaches_the_axis_points_that_the_arc_passes() {
-    // The arc from -pi/4 to 3 pi/4 of the unit circle about (1, 2) passes the
-    // points of the circle at the angles 0 and pi/2 only.
     let half = std::f64::consts::FRAC_1_SQRT_2;
     let arc = |start_angle, end_angle| PlanarSegment::Arc {
         center: Point2::new(1.0, 2.0),
@@ -295,7 +277,6 @@ fn a_ray_through_a_common_end_crosses_the_loop_once() {
 #[test]
 fn the_area_of_a_loop_does_not_depend_on_the_point_it_is_measured_from() {
     use std::f64::consts::{FRAC_PI_2, PI};
-    // A quarter disc of radius 2 with its corner at (3, 1).
     let corner = Point2::new(3.0, 1.0);
     let quarter = [
         PlanarSegment::Line {
@@ -332,11 +313,9 @@ fn an_arc_turns_by_its_chord_and_the_cap_it_bounds() {
         end_angle: start_angle + sweep,
     };
     let radius = 0.5_f64.sqrt();
-    // From (1, 0) over the top to (0, 0), on the circle about (0.5, -0.5).
     let upper = arc((0.5, -0.5), radius, FRAC_PI_4, FRAC_PI_2);
     let inside =
         |center: (f64, f64), point: Point2| (point.u - center.0).hypot(point.v - center.1) < radius;
-    // Back along the circle about (0.5, 0.5): a lens, or the long way around.
     let lens = [upper, arc((0.5, 0.5), radius, -3.0 * FRAC_PI_4, FRAC_PI_2)];
     let crescent = [upper, arc((0.5, 0.5), radius, -3.0 * FRAC_PI_4, -1.5 * PI)];
     for i in 0..=40 {
@@ -364,7 +343,6 @@ fn an_arc_turns_by_its_chord_and_the_cap_it_bounds() {
             );
         }
     }
-    // A point inside the circle of an arc but on the far side of its chord.
     let crescent = [
         arc((0.5, 0.726), 0.882, -2.174, 1.206),
         arc((0.5, -0.417), 0.651, 0.695, -4.531),

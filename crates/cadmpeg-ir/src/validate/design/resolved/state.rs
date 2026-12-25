@@ -31,7 +31,6 @@ mod graph;
 pub(super) use graph::RefGraph;
 use graph::Slots;
 
-/// Reusable sparse bitset scratch storage reset in `O(|touched|)`.
 #[derive(Default)]
 struct ScratchMarks {
     words: Vec<u64>,
@@ -92,15 +91,12 @@ impl Clone for StateScratch {
     }
 }
 
-/// One change to a state, holding the value it replaced: the slot of the
-/// record of an id, or none.
 #[derive(Clone)]
 enum Change<'a> {
     Record(u32, Option<u32>),
     Entry(Entry<'a>),
 }
 
-/// A change to a state's tables other than its records.
 #[derive(Clone)]
 enum Entry<'a> {
     Name(&'a EntityRef, Option<&'a NameEntry>),
@@ -112,24 +108,16 @@ enum Entry<'a> {
     Unheld(&'a EntityRef, bool),
 }
 
-/// What applying one delta changed, read before the delta was applied.
 pub(super) struct Applied {
-    /// The ids whose record the delta replaces or removes, in id order, with
-    /// the slot of the base's record of each.
     base: Vec<(u32, Option<u32>)>,
-    /// The ids that the base's records of `base` reference and the records of
-    /// the base that reference them; empty in a walk without checks.
     seeds: Vec<u32>,
 }
 
 impl Applied {
-    /// Whether the delta replaces or removes no record.
     pub(super) fn is_empty(&self) -> bool {
         self.base.is_empty()
     }
 
-    /// The slot of the base's record of `id`: `now` where the delta neither
-    /// replaces nor removes it.
     fn base_slot(&self, id: u32, now: Option<u32>) -> Option<u32> {
         match self.base.binary_search_by_key(&id, |&(changed, _)| changed) {
             Ok(at) => self.base[at].1,
@@ -150,17 +138,13 @@ pub(super) struct State<'a> {
     pub(super) members: BTreeMap<&'a str, &'a ProductDefinitionId>,
     pub(super) instance_bodies: BTreeMap<&'a OccurrencePath, &'a [BodyId]>,
     pub(super) poses: BTreeMap<&'a OccurrencePath, &'a Transform>,
-    /// Each record that references an id the state does not hold, with the
-    /// first such id; empty in a walk without checks.
     pub(super) open: BTreeMap<&'a str, String>,
-    /// The name entries that name no record of the state in their arena.
     pub(super) unheld: BTreeSet<&'a EntityRef>,
     undo: Vec<Change<'a>>,
     scratch: StateScratch,
 }
 
 impl<'a> State<'a> {
-    /// The state that holds nothing.
     pub(super) fn empty(graph: &'a RefGraph<'a>) -> Self {
         Self {
             graph,
@@ -180,15 +164,10 @@ impl<'a> State<'a> {
         }
     }
 
-    /// The state that holds nothing, with the reference graph of this one.
     pub(super) fn emptied(&self) -> Self {
         Self::empty(self.graph)
     }
 
-    /// The state of `slots` (dense `RefGraph` slots), their name entries
-    /// `names`, and `poses`. With `checks`, the state keeps what the checks of
-    /// resolved states read: each record's outside reference
-    /// ([`State::open`]).
     pub(super) fn bottom_slots(
         checks: bool,
         graph: &'a RefGraph<'a>,
@@ -222,22 +201,18 @@ impl<'a> State<'a> {
         state
     }
 
-    /// Whether the state holds no record.
     pub(super) const fn is_empty(&self) -> bool {
         self.count == 0
     }
 
-    /// The number of records the state holds.
     pub(super) const fn len(&self) -> usize {
         self.count
     }
 
-    /// The slot of the record of `id` that the state holds.
     fn slot(&self, id: u32) -> Option<u32> {
         self.held.get(id)
     }
 
-    /// The record of `id` that the state holds.
     pub(super) fn get(&self, id: &str) -> Option<Located<'a>> {
         let slot = self.slot(self.graph.id(id)?)?;
         Some(self.graph.located(slot))
@@ -252,8 +227,6 @@ impl<'a> State<'a> {
         self.holds(arena, id)
     }
 
-    /// The records of the state that reference `id`, by id, once per
-    /// reference.
     fn referrers(&self, id: u32) -> impl Iterator<Item = u32> + '_ {
         self.graph.referrers(id).iter().filter_map(|&slot| {
             let own = self.graph.own(slot);
@@ -261,9 +234,6 @@ impl<'a> State<'a> {
         })
     }
 
-    /// The first id that the record in `slot` references and that the state
-    /// does not hold, where the id is a topology record of the document or
-    /// no record of it.
     fn outside(&self, slot: u32) -> Option<String> {
         let graph = self.graph;
         graph
@@ -273,16 +243,10 @@ impl<'a> State<'a> {
             .map(|&target| graph.name(target).to_owned())
     }
 
-    /// The length of the undo log, which [`Self::undo`] returns to.
     pub(super) fn mark(&self) -> usize {
         self.undo.len()
     }
 
-    /// Applies `delta`. With `report`, a record of the delta whose identity
-    /// another record of the delta holds, or a base record of another arena
-    /// holds, is reported against the named record. Without `checks`, the
-    /// state keeps only its records: no record's outside reference
-    /// ([`State::open`]) and no seeds of the region of the delta.
     pub(super) fn apply(
         &mut self,
         checks: bool,
@@ -399,8 +363,6 @@ impl<'a> State<'a> {
         Ok(Applied { base, seeds })
     }
 
-    /// Recomputes the first outside reference of each record in `changed`
-    /// and of each record that references one of them.
     fn reopen(&mut self, changed: impl Iterator<Item = u32>) {
         let graph = self.graph;
         let mut affected = Vec::new();
@@ -432,7 +394,6 @@ impl<'a> State<'a> {
         }
     }
 
-    /// Undoes every change made since `mark`.
     pub(super) fn undo(&mut self, mark: usize) {
         while self.undo.len() > mark {
             let Some(change) = self.undo.pop() else {
@@ -447,15 +408,12 @@ impl<'a> State<'a> {
         }
     }
 
-    /// Makes `slot` the record of `id`, logs the slot it replaces, and
-    /// returns that slot.
     fn set_record(&mut self, id: u32, slot: Option<u32>) -> Option<u32> {
         let previous = self.put(id, slot);
         self.undo.push(Change::Record(id, previous));
         previous
     }
 
-    /// Makes `slot` the record of `id` and returns the slot it replaces.
     fn put(&mut self, id: u32, slot: Option<u32>) -> Option<u32> {
         let previous = self.held.set(id, slot);
         let is_vertex = |slot: Option<u32>| {
@@ -467,7 +425,6 @@ impl<'a> State<'a> {
         previous
     }
 
-    /// Makes `entry` and logs the value it replaces.
     fn change(&mut self, entry: Entry<'a>) {
         let previous = match &entry {
             Entry::Name(entity, _) => Entry::Name(entity, self.names.get(entity).copied()),
@@ -525,11 +482,6 @@ impl<'a> State<'a> {
         }
     }
 
-    /// The ids of the component of the changed records in the union of the
-    /// base's and this state's reference graphs, in id order: the records of
-    /// the state it holds, and the base's records that the state removes.
-    /// Every other record has the same record and the same neighbours in
-    /// both states.
     fn region(&mut self, applied: &Applied) -> Vec<u32> {
         let graph = self.graph;
         let StateScratch { primary, secondary } = &mut self.scratch;
@@ -565,8 +517,6 @@ impl<'a> State<'a> {
         out
     }
 
-    /// The records of the region of the changed records in the base and in
-    /// this state, each in id order.
     pub(super) fn region_records(&mut self, applied: &Applied) -> RegionRecords<'a> {
         let graph = self.graph;
         let region = self.region(applied);
@@ -583,8 +533,6 @@ impl<'a> State<'a> {
         RegionRecords { base, state }
     }
 
-    /// The base and this state, each as a `Topology` with its records in id
-    /// order.
     pub(super) fn whole_topologies(&self, applied: &Applied) -> (Topology, Topology) {
         let graph = self.graph;
         let mut base = self.held.clone();
@@ -597,42 +545,35 @@ impl<'a> State<'a> {
         )
     }
 
-    /// The state as a `Topology` with its records in id order.
     pub(super) fn topology(&self) -> Topology {
         topology(self.records())
     }
 
-    /// The records of the state, in id order.
     fn records(&self) -> impl Iterator<Item = Located<'a>> + '_ {
         self.held.iter().map(|(_, slot)| self.graph.located(slot))
     }
 }
 
-/// The records of a region of a state and of its base, each in id order.
 pub(super) struct RegionRecords<'a> {
     base: Vec<Located<'a>>,
     state: Vec<Located<'a>>,
 }
 
 impl RegionRecords<'_> {
-    /// The state's records as a `Topology` of their own.
     pub(super) fn state_topology(&self) -> Topology {
         topology_slice(&self.state)
     }
 
-    /// The base's records as a `Topology` of their own.
     pub(super) fn base_topology(&self) -> Topology {
         topology_slice(&self.base)
     }
 
-    /// The base's and the state's records, each as a `Topology` of its own.
     #[cfg(test)]
     pub(super) fn topologies(self) -> (Topology, Topology) {
         (self.base_topology(), self.state_topology())
     }
 }
 
-/// `records`, in their order, as a `Topology` with exact arena reservations.
 fn topology_slice(records: &[Located<'_>]) -> Topology {
     let mut topology = Topology::default();
     reserve_arenas(&mut topology, records);
@@ -643,7 +584,6 @@ fn topology_slice(records: &[Located<'_>]) -> Topology {
     topology
 }
 
-/// `records`, in their order, as a `Topology` of their own.
 fn topology<'a>(records: impl Iterator<Item = Located<'a>>) -> Topology {
     let mut topology = Topology::default();
     for located in records {

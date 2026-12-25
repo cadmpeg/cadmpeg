@@ -32,7 +32,6 @@ pub(super) const SUPPRESSION_TYPE: [u8; 16] = [
 const SELECTION_CONTROL_TYPE: [u8; 16] = [
     0x5a, 0x4a, 0x68, 0x99, 0xd2, 0x11, 0x7f, 0xec, 0x60, 0x00, 0xb0, 0xab, 0xc8, 0x43, 0x3c, 0xb0,
 ];
-/// The record that binds a count integer variable to a parameter.
 pub(super) const COUNT_BINDING_TYPE: [u8; 16] = [
     0x14, 0xe8, 0xb3, 0x17, 0xd2, 0x11, 0x4d, 0x68, 0x60, 0x00, 0x34, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
 ];
@@ -54,8 +53,6 @@ pub(crate) struct Operands {
     records: HashMap<(String, u32), Option<Operand>>,
     raw: HashMap<(String, u32), Option<[u8; 16]>>,
     lengths: HashMap<(String, u32), u64>,
-    /// The parameter each count integer variable is bound to, by segment token
-    /// and the ordinal of the count record.
     pub(super) count_bindings: HashMap<(String, u32), Option<crate::pmdc::PmDcReference>>,
 }
 
@@ -87,14 +84,11 @@ fn single_segment() -> u32 {
     1
 }
 
-/// serde's `skip_serializing_if` passes the field by reference.
 fn is_single_segment<T: PartialEq<u32>>(segments: &T) -> bool {
     *segments == 1
 }
 
-/// Largest gap, in internal centimetres, between the end of a cached line entry and the start of the next one.
 const EPS_CHAIN_JOIN: f64 = 1e-9;
-/// Largest sine of the angle between the spans of two entries of one straight chain.
 const EPS_CHAIN_PARALLEL: f64 = 1e-9;
 
 pub(super) fn is_operand(type_id: [u8; 16]) -> bool {
@@ -192,9 +186,6 @@ impl Operands {
         })
     }
 
-    /// Reads a count binding: its marker, the parameter, and the count integer
-    /// variable that parameter drives. The count record keys the binding, and a
-    /// record that does not parse leaves its count a literal.
     pub(super) fn read_count_binding(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -228,7 +219,6 @@ impl Operands {
         Ok(())
     }
 
-    /// The record of the parameter that drives the count record at `ordinal`.
     fn count_parameter(&self, token: &str, ordinal: u32) -> Option<crate::pmdc::PmDcReference> {
         self.count_bindings
             .get(&(token.to_owned(), ordinal))?
@@ -451,7 +441,6 @@ fn parse(
     Ok(operand)
 }
 
-/// Entry count of a cached line chain whose body has `body_len` bytes, when the length fits `selection_form` entries.
 fn chain_segments(selection_form: u32, body_len: usize) -> Option<u32> {
     let extra = usize::try_from(selection_form.checked_sub(1)?)
         .ok()?
@@ -729,9 +718,6 @@ fn axis(
     })
 }
 
-/// The parameter that drives the count in the integer variable at `ordinal`,
-/// when a record binds it to a dimensionless parameter whose value is that
-/// count.
 pub(super) fn count_parameter(
     source: &PmDcPatternFeature,
     ordinal: u32,
@@ -772,14 +758,10 @@ fn fixed_header(source: &PmDcPatternFeature) -> bool {
                 .all(|number| slot(source, number).is_some_and(|reference| reference.index() == 0)))
 }
 
-/// Largest slot-2 computation-mode value that the projection reads.
 const COMPUTATION_MODE_MAX: u32 = 2;
 
-/// Slot of the computation-mode integer variable.
 const COMPUTATION_MODE_SLOT: usize = 2;
 
-/// The computation-mode value of a slot-2 integer variable whose nominal and
-/// model words agree.
 fn computation_mode(record: &PmDcFeatureProperty) -> Option<u32> {
     match record.kind {
         PmDcFeaturePropertyKind::RdxVariable {
@@ -791,7 +773,6 @@ fn computation_mode(record: &PmDcFeatureProperty) -> Option<u32> {
     }
 }
 
-/// First direction slot of the count, spacing, direction, and control groups.
 fn direction_base(version: u8) -> usize {
     if version >= 21 {
         18
@@ -800,17 +781,14 @@ fn direction_base(version: u8) -> usize {
     }
 }
 
-/// Spacing-parameter slot of direction `axis`.
 fn spacing_slot(source: &PmDcPatternFeature, axis: usize) -> usize {
     direction_base(source.save_version_major) + 2 + axis
 }
 
-/// Spacing-parameter slots of the first and second directions.
 pub(crate) fn spacing_slots(source: &PmDcPatternFeature) -> [usize; 2] {
     [spacing_slot(source, 0), spacing_slot(source, 1)]
 }
 
-/// The one property record that slot `number` of `source` references.
 fn unique_property<'a>(
     source: &PmDcPatternFeature,
     number: usize,
@@ -961,9 +939,6 @@ fn fixed_extensions(source: &PmDcPatternFeature, count: u32) -> bool {
             .all(|(index, value)| *value == if index == 5 { count } else { 0 })
 }
 
-/// The seeds of a pattern placed at `placement`: its participants, when there
-/// is one and they are distinct features of the model history that stand
-/// before the pattern.
 pub(super) fn feature_seeds(
     source: &PmDcPatternFeature,
     history: &history::History,
@@ -986,8 +961,6 @@ pub(super) fn feature_seeds(
     (!seeds.is_empty()).then_some(Ok(seeds))
 }
 
-/// Whether the record that `reference` names is a feature record of a kind
-/// that a pattern can repeat.
 fn is_seed_record(
     source: &PmDcPatternFeature,
     reference: crate::pmdc::PmDcReference,
@@ -1082,8 +1055,6 @@ pub(super) fn project(
     Some(Ok(result))
 }
 
-/// The slot-2 computation-mode value of a pattern, when its slot resolves to
-/// one integer variable with equal nominal and model words.
 fn stated_computation_mode(
     source: &PmDcPatternFeature,
     properties: &[PmDcFeatureProperty],
@@ -1130,9 +1101,6 @@ pub(crate) fn native_losses<'a>(
         .collect()
 }
 
-/// The assumption note for the Adjust or Optimized option of a stated
-/// rectangular pattern. The neutral linear pattern is the Identical
-/// construction.
 pub(crate) fn computation_assumed_loss(
     source: &PmDcPatternFeature,
     properties: &[PmDcFeatureProperty],
@@ -1154,8 +1122,6 @@ pub(crate) fn computation_assumed_loss(
     )
 }
 
-/// The assumption note for a direction whose stored spacing is the distance
-/// from its first instance to its last.
 pub(crate) fn whole_length_assumed_loss(
     source: &PmDcPatternFeature,
     properties: &[PmDcFeatureProperty],

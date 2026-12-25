@@ -23,44 +23,33 @@ use super::build::units::{
     scale_finite_point3, scale_length, scale_nonzero_length, scale_positive_length,
 };
 
-/// The section a sweep consumes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Profile {
-    /// A section with at least one closed profile.
     Sketch(SketchId),
-    /// The record of a section the decoder holds without a closed profile.
     Native(String),
     Unread,
 }
 
-/// The boundary of a fill.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FillBoundary {
     Sketch(SketchId),
     Unread,
 }
 
-/// Entities an operation names. The geometry ids are the file's own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Operand<I> {
-    /// Entities of the current geometry.
     Current {
         entities: Vec<I>,
         native: String,
     },
-    /// Geometry ids of entities in the results of the features that generate
-    /// them.
     Generated {
         entities: Vec<(FeatureId, u32)>,
         native: NonBlankString,
     },
-    /// Geometry ids in source order, of which the file names the entity of some
-    /// and no producer's result names every one.
     Partial {
         ids: Vec<u32>,
         native: NonBlankString,
     },
-    /// The source's record of a selection whose entities are in no one state.
     Native(String),
     Unread,
 }
@@ -69,8 +58,6 @@ pub(super) type Faces = Operand<FaceId>;
 pub(super) type Edges = Operand<EdgeId>;
 
 impl<I> Operand<I> {
-    /// Entities in their producers' results, or the native record alone where
-    /// it names no entity or one entity twice.
     pub(super) fn generated(entities: Vec<(FeatureId, u32)>, native: String) -> Self {
         let distinct = entities.iter().collect::<BTreeSet<_>>().len() == entities.len();
         match NonBlankString::new(native.clone()) {
@@ -81,12 +68,10 @@ impl<I> Operand<I> {
         }
     }
 
-    /// Whether the operand names an entity by the source's record alone.
     pub(super) fn is_native(&self) -> bool {
         matches!(self, Self::Partial { .. } | Self::Native(_))
     }
 
-    /// The features in whose results the operand names entities.
     pub(super) fn producers(&self) -> impl Iterator<Item = &FeatureId> {
         match self {
             Self::Generated { entities, .. } => entities.as_slice(),
@@ -97,7 +82,6 @@ impl<I> Operand<I> {
     }
 }
 
-/// How a sweep changes the bodies of the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Effect {
     NewBody,
@@ -107,19 +91,14 @@ pub(super) enum Effect {
 }
 
 impl Effect {
-    /// Whether the decoder infers the effect. The file stores that a sweep
-    /// adds material. That it starts a body or joins one follows from the
-    /// features before it.
     pub(super) const fn is_inferred(self) -> bool {
         matches!(self, Self::NewBody | Self::Join)
     }
 }
 
-/// The depth of an extrusion about its section plane.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ExtrudeExtent {
     OneSided(NonZeroLength),
-    /// The total depth of two equal sides.
     Symmetric(NonZeroLength),
     TwoSided {
         first: NonZeroLength,
@@ -127,16 +106,12 @@ pub(super) enum ExtrudeExtent {
     },
 }
 
-/// A resolved travel vector and an extent when its limits are established.
 pub(super) type SweepTravel = (Option<ExtrudeExtent>, [f64; 3]);
 
-/// The travel of an extrusion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Travel {
     Vector(NonzeroVector3),
-    /// A travel whose vector has no finite direction.
     Indefinite,
-    /// The decoder reads no travel.
     Unread,
 }
 
@@ -153,11 +128,9 @@ pub(super) struct Extrude {
     pub(super) extent: Option<ExtrudeExtent>,
     pub(super) measured_from_section: bool,
     pub(super) effect: Effect,
-    /// Whether the result is a solid or a sheet.
     pub(super) solid: Option<bool>,
 }
 
-/// The axis of a revolution.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct RevolutionAxis {
     pub(super) origin: FinitePoint3,
@@ -170,11 +143,9 @@ pub(super) struct Revolve {
     pub(super) axis: Option<RevolutionAxis>,
     pub(super) angle: Option<PositiveAngle>,
     pub(super) effect: Effect,
-    /// Whether the result is a solid or a sheet.
     pub(super) solid: Option<bool>,
 }
 
-/// The head and bottom of a hole.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum HoleForm {
     Simple,
@@ -188,15 +159,12 @@ pub(super) enum HoleForm {
     Unread,
 }
 
-/// Where a hole lies.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum HolePlacement {
-    /// A position and the sense of drilling.
     Directed {
         position: FinitePoint3,
         direction: NonzeroVector3,
     },
-    /// The axis of the bore, whose sense is not established.
     Axis {
         origin: FinitePoint3,
         axis: NonzeroVector3,
@@ -205,11 +173,8 @@ pub(super) enum HolePlacement {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Hole {
-    /// The face the hole enters.
     pub(super) entry: Option<Faces>,
     pub(super) placements: Vec<HolePlacement>,
-    /// The direction is the stored sign of the bore's axis. No record ties
-    /// that sign to the drilling sense.
     pub(super) direction_from_axis: bool,
     pub(super) form: HoleForm,
     pub(super) diameter: Option<PositiveLength>,
@@ -227,8 +192,6 @@ pub(super) struct Round {
 pub(super) struct Chamfer {
     pub(super) edges: Edges,
     pub(super) distance: Option<PositiveLength>,
-    /// The distance is the feature's only dimension row, not a generated
-    /// surface measurement.
     pub(super) distance_from_dimension: bool,
 }
 
@@ -244,7 +207,6 @@ pub(super) struct Thicken {
     pub(super) offset: Option<(PositiveLength, ThickenSide)>,
 }
 
-/// The frame of a datum plane.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct PlaneFrame {
     pub(super) origin: FinitePoint3,
@@ -253,8 +215,6 @@ pub(super) struct PlaneFrame {
 }
 
 impl PlaneFrame {
-    /// A frame whose two directions are perpendicular within the tolerances
-    /// the design layer checks.
     pub(super) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
         let frame = Self {
             origin: FinitePoint3::new(origin)?,
@@ -267,7 +227,6 @@ impl PlaneFrame {
             .then_some(frame)
     }
 
-    /// The plane, its directions normalized.
     pub(super) fn value(&self) -> Option<PlaneValue> {
         Some(PlaneValue {
             origin: self.origin,
@@ -317,7 +276,6 @@ impl CoordinateFrame {
     }
 }
 
-/// A helix a curve relation states.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Helix {
     pub(super) axis: HelixAxis,
@@ -331,19 +289,16 @@ pub(super) enum HelixAxis {
     Placed {
         origin: FinitePoint3,
         direction: NonzeroVector3,
-        /// The direction from which the start angle is measured.
         reference: NonzeroVector3,
         radius: PositiveLength,
         pitch: NonZeroLength,
     },
-    /// A helix in a frame the decoder does not read.
     Native {
         radius: PositiveLength,
         rise: Length,
     },
 }
 
-/// A node of the model tree that builds nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TreeNode {
     Annotations,
@@ -352,33 +307,27 @@ pub(super) enum TreeNode {
     SurfaceBodies,
 }
 
-/// The operation of a feature.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Operation {
     Sketch(Option<SketchId>),
     DatumPlane(Option<PlaneFrame>),
     CoordinateSystem(Option<CoordinateFrame>),
-    /// A feature that geometry names and no row lists.
     StoredGeometry,
     Extrude(Extrude),
     Revolve(Revolve),
     Hole(Hole),
     Round(Round),
     Chamfer(Chamfer),
-    /// A draft about the plane of one face.
     Draft {
         neutral: Faces,
     },
     Thicken(Thicken),
     Shell {
         removed: Faces,
-        /// Whether `removed` is the face that the shell's entity table
-        /// references, not the affected-geometry roster (DE-45).
         removed_from_reference: bool,
         thickness: Option<PositiveLength>,
         side: Option<cadmpeg_ir::design::options::WallSide>,
     },
-    /// A surface merge of quilts.
     Merge {
         faces: Faces,
     },
@@ -391,24 +340,19 @@ pub(super) enum Operation {
         angle: Option<Angle>,
     },
     BoundaryBlend,
-    /// The curves where two sets of surfaces meet.
     Intersect,
     Mirror,
     TreeNode(TreeNode),
     Helix(Helix),
-    /// A curve relation that states no curve of a known kind.
     CurveEquation {
-        /// The frame the relation's coordinates are in.
         frame: Option<CoordinateFrame>,
     },
-    /// An operation whose meaning is not established.
     Native {
         kind: String,
     },
 }
 
 impl Operation {
-    /// The operation with its lengths in millimetres.
     pub(super) fn read(
         mut stored: Self,
         length_scale_mm: Option<PositiveReal>,
@@ -516,7 +460,6 @@ impl Operation {
         Ok(stored)
     }
 
-    /// The features in whose results the operands name entities.
     pub(super) fn producers(&self) -> Vec<&FeatureId> {
         let mut producers = Vec::new();
         let named: Box<dyn Iterator<Item = &FeatureId>> = match self {

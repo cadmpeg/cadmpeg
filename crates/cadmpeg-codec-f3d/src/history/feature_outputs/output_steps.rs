@@ -12,10 +12,8 @@ use crate::history_records::{
 };
 use cadmpeg_core::parallelism::Schedule;
 
-/// A state number and the bodies that its transition changes.
 type StateOutput = (i64, Vec<i64>);
 
-/// The states of one history that a walk visits, oldest first.
 #[derive(Clone, Copy)]
 struct OutputOrder<'a> {
     order: &'a [usize],
@@ -31,8 +29,6 @@ impl OutputOrder<'_> {
         })
     }
 
-    /// The predecessor of a state and the transition from it, when the node
-    /// link and the transition name the same predecessor.
     fn link<'h>(
         &self,
         history: &'h AsmHistory,
@@ -49,11 +45,9 @@ impl OutputOrder<'_> {
     }
 }
 
-/// The bodies that each step of a walk changes.
 struct OutputWalk<'a> {
     states: OutputOrder<'a>,
     closures: WalkedClosures,
-    /// The bodies that lose an entity in the step after the given state.
     losing: Option<(usize, Option<Vec<i64>>)>,
 }
 
@@ -66,9 +60,6 @@ impl<'a> OutputWalk<'a> {
         }
     }
 
-    /// The bodies of the predecessor from which the step to the output state
-    /// at `position` deletes an entity. `held` is a topology that the caller
-    /// holds, with its state.
     fn losing_bodies(
         &mut self,
         history: &AsmHistory,
@@ -101,8 +92,6 @@ impl<'a> OutputWalk<'a> {
             .and_then(|touched| touched.into_iter().next())
     }
 
-    /// Moves the walk to a state that needs no output, or forgets the
-    /// closures when they are not those of its predecessor.
     fn pass(
         &mut self,
         previous: Option<usize>,
@@ -114,9 +103,6 @@ impl<'a> OutputWalk<'a> {
         self.closures.pass(previous, index, transition, topology);
     }
 
-    /// Moves the walk to the state at `position` and gives the bodies that
-    /// the step changes when that state is an output state. `losing` is the
-    /// result of [`Self::losing_bodies`] for the same position.
     fn step(
         &mut self,
         history: &AsmHistory,
@@ -164,8 +150,6 @@ impl<'a> OutputWalk<'a> {
     }
 }
 
-/// The bodies that each state of `output_states` changes, oldest first.
-/// `workers` is the number of threads that the history can use.
 pub(super) fn output_bodies(
     history: &mut AsmHistory,
     output_states: &FastSet<i64>,
@@ -195,7 +179,6 @@ pub(super) fn output_bodies(
     }
 }
 
-/// Walks the history on this thread with the topologies that it holds.
 fn serial_outputs(history: &mut AsmHistory, states: OutputOrder<'_>) -> Vec<StateOutput> {
     let keep_materialized = history.states().len() <= KEEP_MATERIALIZED_MAX_STATES;
     let mut walk = OutputWalk::new(states);
@@ -215,8 +198,6 @@ fn serial_outputs(history: &mut AsmHistory, states: OutputOrder<'_>) -> Vec<Stat
     outputs
 }
 
-/// Walks chunks of the history on several threads. Each chunk starts from a
-/// checkpoint and moves its own topology.
 fn chunked_outputs(
     history: &AsmHistory,
     states: OutputOrder<'_>,

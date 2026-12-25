@@ -26,76 +26,44 @@ use cadmpeg_ir::math::{Point2, Point3};
 use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPoles, SpineExtent};
 use crate::xt::emitted::evaluate;
 
-/// Patches a cache may hold along its spine.
 // resource-cap: MAX_PATCHES = 4
 const MAX_PATCHES: usize = 512;
-/// Patches the first fit uses along its spine.
 const SEED_PATCHES: usize = 4;
-/// Spine samples that bracket the projection of a boundary point.
 const SPINE_SAMPLES: usize = 256;
-/// Golden-section steps that refine a projection onto the spine.
 const PROJECTION_STEPS: usize = 80;
-/// Points sampled on each boundary edge.
 const EDGE_SAMPLES: usize = 32;
-/// Largest contact-distance error of a section, as a share of the radius.
 const CONTACT_RELATIVE_TOLERANCE: f64 = 1.0e-3;
-/// Contact-distance error, as a share of the radius, at which a centre is solved.
 const CENTER_RELATIVE_TOLERANCE: f64 = 1.0e-10;
-/// Newton steps that move a stored spine point to the ball centre.
 const CENTER_STEPS: usize = 16;
-/// Section angle, in radians, short of a half turn at which an arc is refused.
 const MIN_SECTION_ANGLE: f64 = 1.0e-6;
-/// Central-difference step of the spine tangent, as a share of the extent.
 const TANGENT_STEP: f64 = 1.0e-6;
-/// Share of the stretch within which a spine knot merges with a patch break
-/// beside it, so that no patch spans a stretch whose end sections coincide.
 const BREAK_MERGE_SHARE: f64 = 1.0e-6;
-/// Spine-parameter fractions at which a patch interpolates its sections.
 const NODE_FRACTIONS: [f64; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
-/// Spine-parameter fractions at which a patch is measured between its nodes.
 const PROBE_U: [f64; 3] = [1.0 / 6.0, 0.5, 5.0 / 6.0];
-/// Section-parameter fractions at which a patch is measured.
 const PROBE_V: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
-/// Distance in millimetres, beyond the cache's fit tolerance, at which a
-/// face vertex is off the cache: the linear resolution, `1e-8` m.
 const VERTEX_ALLOWANCE: f64 = 1.0e-5;
-/// Section-parameter seeds of the search for a vertex's foot on the cache.
 const VERTEX_SEEDS_V: [f64; 3] = [0.0, 0.5, 1.0];
 
 type Vec3 = [f64; 3];
 type Homogeneous = [f64; 4];
 
-/// What a blend states about its surface, in model millimetres.
 pub(crate) struct BlendInputs<'a> {
-    /// Locus of the ball centre.
     pub(crate) spine: &'a CurveGeometry,
-    /// The two support surfaces, in stored order.
     pub(crate) supports: [&'a SolvedSurfaceGeometry; 2],
-    /// Ball radius.
     pub(crate) radius: f64,
-    /// Points on the boundary of the face the blend carries.
     pub(crate) boundary: &'a [Point3],
-    /// The face's vertices, which lie on the blend.
     pub(crate) vertices: &'a [Point3],
-    /// Largest distance the cache may add to the blend's own data.
     pub(crate) tolerance: f64,
 }
 
-/// The share of a blend's radius a fitted cache may miss a face vertex by.
 pub(crate) const BLEND_VERTEX_MISS_RADIUS_FRACTION: f64 = 0.25;
 
-/// A solved cache and its largest distance from the blend.
 #[derive(Clone)]
 pub(crate) struct BlendCache {
-    /// The solved cache surface.
     pub(crate) surface: NurbsSurface,
-    /// The cache's fit tolerance, at least its section bound.
     pub(crate) fit_tolerance: f64,
 }
 
-/// Sample each boundary edge once. Only points on an edge with its own
-/// span take part in the coverage check. A line bounded by its vertices
-/// alone still contributes to the stretch of spine to fit.
 pub(crate) fn sample_edge(
     ctx: &DecodeContext<'_>,
     curve: &CurveGeometry,
@@ -136,31 +104,14 @@ pub(crate) fn sample_edge(
     Ok(())
 }
 
-/// A cache solved from the blend's own data.
 #[derive(Clone)]
 pub(crate) struct SolvedBlend {
-    /// The solved cache surface.
     pub(crate) cache: BlendCache,
-    /// Whether every face vertex lies on the cache within its fit tolerance
-    /// and the linear resolution.
     pub(crate) holds: bool,
 }
 
-/// The cache fitted over one stretch of spine, or `None` when no fit
-/// reaches the tolerance there.
 pub(crate) type StretchFit = Result<Option<BlendCache>, CodecError>;
 
-/// Solve the cache of one blend over the stretch of spine its face covers.
-/// `None` when the blend's data does not define a section along that
-/// stretch, or when no fit within `MAX_PATCHES` reaches the tolerance.
-///
-/// `fit_stretch` receives each stretch the solve tries and the fit over it,
-/// and gives that fit's result. The fit reads the spine, the supports, the
-/// radius, the tolerance and the stretch alone.
-///
-/// # Errors
-///
-/// Propagates an evaluator's resource refusal.
 pub(crate) fn solve(
     ctx: &DecodeContext<'_>,
     inputs: &BlendInputs<'_>,
@@ -182,10 +133,6 @@ pub(crate) fn solve(
     let Some(extent) = SpineExtent::spanned(&parameters, spine.period()) else {
         return Ok(None);
     };
-    // Boundary points are projected onto the stored spine, which can stop
-    // short of where a narrowing face ends on the exact centre locus. The
-    // widened stretch covers that end; it falls back to the projected
-    // stretch where the ball does not reach both supports beyond it.
     let widened = spine.widen(extent);
     for stretch in [widened, extent] {
         if let Some(cache) = fit_stretch(stretch, &|| solve_over(ctx, inputs, &spine, stretch))? {
@@ -199,10 +146,7 @@ pub(crate) fn solve(
     Ok(None)
 }
 
-/// One side a section's ball touches.
 enum Side {
-    /// A support surface, or its offset by `distance` along its natural
-    /// normal.
     Surface {
         surface: SurfaceGeometry,
         distance: f64,
@@ -210,8 +154,6 @@ enum Side {
 }
 
 impl Side {
-    /// The point of this side nearest the ball centre `center`, and the seed
-    /// of the next search.
     fn foot(
         &self,
         ctx: &DecodeContext<'_>,
@@ -227,12 +169,6 @@ impl Side {
     }
 }
 
-/// The largest distance of a vertex from `cache` over the stretch of
-/// `spine` the vertices project to, or `None` when one does not project.
-///
-/// # Errors
-///
-/// Propagates an evaluator's resource refusal.
 pub(crate) fn vertex_miss(
     ctx: &DecodeContext<'_>,
     cache: &BlendCache,
@@ -248,12 +184,6 @@ pub(crate) fn vertex_miss(
     largest_miss(ctx, cache, &spine, extent, vertices, Some(&parameters)).map(Some)
 }
 
-/// Whether every point lies within `allowed` of `cache`, or `None` when one
-/// does not project onto `spine`.
-///
-/// # Errors
-///
-/// Propagates an evaluator's resource refusal.
 pub(crate) fn covers(
     ctx: &DecodeContext<'_>,
     cache: &BlendCache,
@@ -277,11 +207,8 @@ pub(crate) fn covers(
     Ok(Some(true))
 }
 
-/// The spine parameter of each point, and the stretch of spine they span.
 type Projections = (Vec<f64>, [f64; 2]);
 
-/// The projections of `points` onto `spine`, or `None` when one does not
-/// project.
 fn projections(
     ctx: &DecodeContext<'_>,
     spine: &Spine<'_>,
@@ -297,10 +224,6 @@ fn projections(
     Ok(SpineExtent::spanned(&parameters, spine.period()).map(|extent| (parameters, extent.range)))
 }
 
-/// Whether every vertex lies on the cache within its fit tolerance and the
-/// linear resolution. Sections can agree with one another and still miss
-/// the face, as when a support search settles on another branch; the
-/// vertices are exact points of the blend and catch that.
 fn passes_through(
     ctx: &DecodeContext<'_>,
     cache: &BlendCache,
@@ -313,7 +236,6 @@ fn passes_through(
     Ok(miss <= threshold)
 }
 
-/// The largest distance of a vertex from `cache`.
 fn largest_miss(
     ctx: &DecodeContext<'_>,
     cache: &BlendCache,
@@ -354,8 +276,6 @@ fn largest_miss_within(
     Ok(largest)
 }
 
-/// The distance of `vertex` from `cache`, searched from the spine parameter
-/// `along`; the search ends once a foot lies within `enough`.
 fn point_miss_hinted(
     ctx: &DecodeContext<'_>,
     cache: &BlendCache,
@@ -421,7 +341,6 @@ fn point_miss_hinted(
     Ok(nearest)
 }
 
-/// Fit the cache over one stretch of spine.
 fn solve_over(
     ctx: &DecodeContext<'_>,
     inputs: &BlendInputs<'_>,
@@ -477,14 +396,10 @@ fn solve_over(
     )
 }
 
-/// The parameter domain a spine is projected over.
 #[derive(Clone, Copy)]
 enum SpineDomain {
-    /// An unbounded line, projected in closed form.
     Line,
-    /// A bounded open curve.
     Bounded([f64; 2]),
-    /// A closed curve over one period.
     Periodic([f64; 2]),
 }
 
@@ -493,8 +408,6 @@ struct Spine<'a> {
     domain: SpineDomain,
     /// Interior knots of a NURBS spine, where its derivatives can jump.
     knots: Vec<f64>,
-    /// The points at the `SPINE_SAMPLES` fractions of a bounded or periodic
-    /// domain, which every projection compares, evaluated once.
     samples: OnceCell<Vec<Option<Vec3>>>,
 }
 
@@ -526,7 +439,7 @@ impl<'a> Spine<'a> {
                     .copied()
                     .filter(|knot| *knot > first && *knot < last)
                     .collect::<Vec<_>>();
-                let domain = match spline_closes(ctx, curve, nurbs, [first, last])? {
+                let domain = match spline_closes(ctx, solved, nurbs, [first, last])? {
                     Some(true) => SpineDomain::Periodic([first, last]),
                     Some(false) => SpineDomain::Bounded([first, last]),
                     None => return Ok(None),
@@ -553,7 +466,6 @@ impl<'a> Spine<'a> {
         Ok(evaluate::curve_point(ctx, self.curve, parameter)?.map(|point| to3(point.get())))
     }
 
-    /// The spine parameter closest to `point`.
     fn project(&self, ctx: &DecodeContext<'_>, point: Vec3) -> Result<Option<f64>, CodecError> {
         let [first, last] = match self.domain {
             SpineDomain::Line => {
@@ -602,8 +514,6 @@ impl<'a> Spine<'a> {
             high = high.min(last);
         }
         let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
-        // One probe survives each golden-section step. Recompute both
-        // parameters as before, since rounding can move the surviving one.
         let mut kept = None;
         for _ in 0..PROJECTION_STEPS {
             let left = high - ratio * (high - low);
@@ -639,8 +549,6 @@ impl<'a> Spine<'a> {
         }))
     }
 
-    /// A spine parameter moved into `extent`: by whole periods on a closed
-    /// spine, then held to the extent's ends.
     fn within(&self, parameter: f64, extent: [f64; 2]) -> f64 {
         let parameter = match self.domain {
             SpineDomain::Periodic([first, last]) => {
@@ -651,7 +559,6 @@ impl<'a> Spine<'a> {
         parameter.clamp(extent[0], extent[1])
     }
 
-    /// The period of a closed spine.
     fn period(&self) -> Option<f64> {
         match self.domain {
             SpineDomain::Periodic([first, last]) => Some(last - first),
@@ -659,7 +566,6 @@ impl<'a> Spine<'a> {
         }
     }
 
-    /// The stretch widened at each end, inside a bounded spine's domain.
     fn widen(&self, extent: SpineExtent) -> SpineExtent {
         let widened = extent.widened(self.period());
         match self.domain {
@@ -669,16 +575,11 @@ impl<'a> Spine<'a> {
     }
 }
 
-/// One circular section: the ball centre and its two contact points.
 struct Section {
     center: Vec3,
-    /// The contacts by support.
     contacts: [Vec3; 2],
-    /// Support parameters by support, which seed the next section.
     seeds: [Option<Point2>; 2],
-    /// Span hints by support for local NURBS foot projection.
     span_hints: [Option<[usize; 2]>; 2],
-    /// Largest difference between a contact distance and the radius.
     deviation: f64,
 }
 
@@ -689,8 +590,6 @@ struct Solver<'a, 'c> {
     spine: &'a Spine<'a>,
     extent: [f64; 2],
     full_period: bool,
-    /// Solved sections by the bits of their spine parameter. The ordered map
-    /// makes the nearest-section seed, and so the decode, deterministic.
     sections: BTreeMap<u64, Section>,
 }
 
@@ -711,12 +610,7 @@ impl Solver<'_, '_> {
         Ok(self.sections.get(&key))
     }
 
-    /// The section at a spine parameter. The stored spine can be a chart of
-    /// the centre locus, so the centre moves from the stored point, in the
-    /// plane normal to the spine, to the point at the radius from both
-    /// supports (Newton steps on the two support distances).
     fn solve_section(&self, parameter: f64) -> Result<Option<Section>, CodecError> {
-        // Bits are monotone within each sign; include the opposite sign nearest zero.
         let key = parameter.to_bits();
         let sign = 1_u64 << 63;
         let opposite = if key < sign {
@@ -745,8 +639,6 @@ impl Solver<'_, '_> {
         self.solve_section_from(parameter, seeds, span_hints)
     }
 
-    /// The section at a spine parameter, its support searches seeded by
-    /// `seeds`.
     fn solve_section_from(
         &self,
         parameter: f64,
@@ -816,7 +708,6 @@ impl Solver<'_, '_> {
         }))
     }
 
-    /// The unit spine tangent by a central difference inside the extent.
     fn tangent(&self, parameter: f64) -> Result<Option<Vec3>, CodecError> {
         let step = (self.extent[1] - self.extent[0]) * TANGENT_STEP;
         let (Some(before), Some(after)) = (
@@ -830,8 +721,6 @@ impl Solver<'_, '_> {
         Ok(unit(sub(after, before)))
     }
 
-    /// Initial patch ranges: the extent cut at every interior spine knot
-    /// and into at least `SEED_PATCHES` pieces.
     fn seed_ranges(&self, extent: [f64; 2]) -> Vec<[f64; 2]> {
         let mut breaks = vec![extent[0], extent[1]];
         let period = self.spine.period();
@@ -874,8 +763,6 @@ impl Solver<'_, '_> {
         ranges
     }
 
-    /// The patch over `range`, with its largest distance from the sections
-    /// between its nodes.
     fn fit(&mut self, range: [f64; 2]) -> Result<Option<(BlendPatch, f64)>, CodecError> {
         let mut nodes = [[[0.0; 4]; 3]; 4];
         for (node, fraction) in nodes.iter_mut().zip(NODE_FRACTIONS) {
@@ -920,10 +807,6 @@ impl Solver<'_, '_> {
     }
 }
 
-/// The closest point to the ball centre of the offset of a support by
-/// `distance` along its natural normal, and the support parameters that seed
-/// the next search on a NURBS support. The closest point of the offset lies
-/// along the normal from the closest point of the support.
 fn foot(
     ctx: &DecodeContext<'_>,
     support: &SurfaceGeometry,
@@ -969,8 +852,6 @@ fn foot(
     )))
 }
 
-/// The parameters of the closest point of a support to the ball centre, and
-/// the parameters that seed the next search on a NURBS support.
 fn foot_parameters(
     ctx: &DecodeContext<'_>,
     support: &SurfaceGeometry,
@@ -1023,8 +904,6 @@ fn foot_parameters(
     Ok(parameters.map(|parameters| (parameters, None)))
 }
 
-/// The rational quadratic poles of a section's arc, from its first contact
-/// to its second.
 fn section_poles(section: &Section) -> Option<SectionPoles> {
     let [start, end] = section.contacts;
     let first = sub(start, section.center);
@@ -1048,7 +927,6 @@ fn section_poles(section: &Section) -> Option<SectionPoles> {
     ])
 }
 
-/// Distance from `point` to a section's arc.
 fn arc_distance(point: Vec3, section: &Section) -> f64 {
     let [start, end] = section.contacts;
     let first = sub(start, section.center);

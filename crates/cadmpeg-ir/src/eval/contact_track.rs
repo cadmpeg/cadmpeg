@@ -12,10 +12,6 @@ use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::FiniteReal;
 use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 
-/// The contact track of a blend side at a parameter: the support's point
-/// with its first partials, the side pcurve's tangent, and the derivative of
-/// the support's unit normal along the track, each derivative with its own
-/// outcome.
 #[derive(Clone, Copy)]
 pub(super) struct ContactTrack {
     pub(super) support: SurfaceFirstOrder,
@@ -24,12 +20,10 @@ pub(super) struct ContactTrack {
 }
 
 impl ContactTrack {
-    /// The support point.
     pub(super) fn point(&self) -> Point3 {
         self.support.point.get()
     }
 
-    /// The support's unit normal: a degenerate normal has no direction.
     pub(super) fn normal(&self) -> Result<Vector3, EvaluationFailure<()>> {
         let [du, dv] = self.support.first?;
         let cross = du.get().cross(dv.get());
@@ -40,8 +34,6 @@ impl ContactTrack {
         }
     }
 
-    /// The track tangent: the pcurve tangent carried by the support's first
-    /// partials.
     pub(super) fn tangent(&self) -> Result<Vector3, EvaluationFailure<()>> {
         let uv_tangent = self.uv_tangent?;
         let [du, dv] = self.support.first?;
@@ -52,8 +44,6 @@ impl ContactTrack {
     }
 }
 
-/// The highest derivative of a contact track that a caller reads. A
-/// derivative past it is not evaluated and has no value.
 #[derive(Clone, Copy)]
 pub(super) enum TrackOrder {
     Point,
@@ -61,10 +51,6 @@ pub(super) enum TrackOrder {
     NormalDerivative,
 }
 
-/// The contact track of a blend side at `parameter`, or why its support
-/// point has none. A side without a support or pcurve, and a pcurve without
-/// a point there, have no value. The track's derivatives state their own
-/// outcomes.
 pub(super) fn variable_blend_contact_track(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
@@ -92,8 +78,6 @@ pub(super) fn variable_blend_contact_track(
             (evaluated.point, tangent)
         }
     };
-    // A non-finite offset-pcurve point is evaluated on its support as a
-    // finite one is.
     let uv = match uv {
         Ok(uv) => uv.get(),
         Err(EvaluationFailure::NonFinite(uv)) => uv,
@@ -132,10 +116,6 @@ pub(super) fn variable_blend_contact_track(
     })
 }
 
-/// The derivative of the unit normal of `support` along `direction` of its
-/// parameters. `base` is the surface that `support` is an offset of, whose
-/// normal turns with that of `support`. Past the center of its curvature an
-/// offset has the opposite normal.
 fn unit_normal_derivative(
     support: SurfaceFirstOrder,
     base: SurfaceJet,

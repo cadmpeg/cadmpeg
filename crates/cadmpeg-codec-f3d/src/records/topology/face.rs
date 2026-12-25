@@ -436,73 +436,36 @@ impl DesignFaceOperand {
     }
 }
 
-/// Unadmitted `DesignFaceOperand` fields.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignFaceOperandDraft {
-    /// Globally unique deterministic identifier for this native operand.
     pub(crate) id: String,
-    /// Owning parameter-scope record.
     pub(crate) scope_record_index: u32,
-    /// Zero-based position in the scope's ordered reference table.
     pub(crate) scope_reference_ordinal: u32,
-    /// Owning construction-operand group, absent for a direct scope operand.
     pub(crate) group: Option<DesignOperandGroup>,
-    /// Primary indexed-record identity named by a face operand group.
     pub(crate) record_index: u32,
-    /// Byte offset of the primary indexed-record header.
     pub(crate) byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII primary class tag.
     pub(crate) class_tag: DesignClassTag,
-    /// Byte offset of the same-index paired header.
     pub(crate) paired_byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII paired class tag.
     pub(crate) paired_class_tag: DesignClassTag,
-    /// Indexed record containing the face regeneration recipe.
     pub(crate) recipe_record_index: u32,
-    /// Byte offset of the recipe record's indexed header.
     pub(crate) recipe_record_byte_offset: u64,
-    /// Native construction-recipe arena id.
     pub(crate) recipe_id: String,
-    /// Byte offset of the recipe-specific prefix after the indexed header.
     pub(crate) recipe_prefix_offset: u64,
-    /// Complete recipe-specific prefix before the length-prefixed family name.
     pub(crate) recipe_prefix_bytes: Vec<u8>,
-    /// Persistent Design selector/reference entries decoded from the prefix.
     pub(crate) recipe_references: Vec<DesignRecipeReference>,
-    /// Exact face-recipe family.
     pub(crate) recipe_kind: ConstructionRecipeKind,
-    /// Byte offset of the first i32 after the framed recipe-family name.
     pub(crate) recipe_program_offset: u64,
-    /// Complete post-name i32 program ending at the next indexed record.
     pub(crate) recipe_program: Vec<i32>,
-    /// Ordered nodes partitioning the program after its three-word header.
     pub(crate) recipe_nodes: Vec<DesignFaceRecipeNode>,
-    /// Active solved faces carrying the recipe's persistent Design reference.
     pub(crate) candidate_faces: Vec<FaceId>,
-    /// Candidate faces not explicitly named as topology context by a prefix
-    /// selector carrying the recipe's own Design reference.
     pub(crate) unreferenced_candidate_faces: Vec<FaceId>,
-    /// Faces named by a prefix operand carrying the recipe's own token and
-    /// Design reference under a different native selector.
     pub(crate) alternate_selector_candidate_faces: Vec<FaceId>,
-    /// Candidate faces present in the ASM topology immediately preceding the
-    /// owning feature.
     pub(crate) preceding_candidate_faces: Vec<FaceId>,
-    /// Preceding candidate faces deleted or updated by the owning feature's
-    /// exact ASM state transition.
     pub(crate) changed_candidate_faces: Vec<FaceId>,
-    /// Active candidates mapped through an invariant surface carrier to face
-    /// owners in the immediately preceding historical topology.
     pub(crate) historical_support_contexts: Vec<DesignHistoricalFaceSupportContext>,
-    /// Ordered stable historical face slots proven by the preceding topology
-    /// or exact feature transition.
     pub(crate) resolved_face_slots: Vec<i64>,
-    /// Current active-BREP face identity proven by a legacy Extrude recipe
-    /// when no preceding historical slot exists.
     pub(crate) resolved_active_face: Option<FaceId>,
-    /// Identity of the indexed record following the operand frame.
     pub(crate) next_record_index: u32,
-    /// Byte offset of the indexed record following the operand frame.
     pub(crate) next_byte_offset: u64,
 }
 
@@ -1019,13 +982,8 @@ pub(crate) struct DesignFaceRecipeStructure {
     pub(crate) postlude_value: Option<i32>,
 }
 
-/// The zero-based prefix-operand ordinal of each recipe reference, or `None`
-/// when a packed-token reference has no preceding operand to extend.
 pub(crate) fn prefix_operand_ordinals(references: &[DesignRecipeReference]) -> Option<Vec<usize>> {
-    #[cfg(test)]
-    PREFIX_NUMBERING_COUNT.set(PREFIX_NUMBERING_COUNT.get() + 1);
     field_ordinals(references.iter().map(|reference| {
-        // The names of one counted operand share its ordinal.
         let field = reference.operand_offset.map_or(
             (reference.selector_offset, reference.token_offset),
             |offset| (offset, offset),
@@ -1034,8 +992,6 @@ pub(crate) fn prefix_operand_ordinals(references: &[DesignRecipeReference]) -> O
     }))
 }
 
-/// Number `(field, packed)` pairs: a repeated field keeps its ordinal, a new
-/// packed field takes the preceding ordinal, and any other field the next one.
 fn field_ordinals<K: Eq + Hash>(fields: impl Iterator<Item = (K, bool)>) -> Option<Vec<usize>> {
     let mut known = HashMap::new();
     let mut ordinals = Vec::new();
@@ -1055,22 +1011,8 @@ fn field_ordinals<K: Eq + Hash>(fields: impl Iterator<Item = (K, bool)>) -> Opti
     Some(ordinals)
 }
 
-/// The number of prefix operands that `ordinals` numbers.
 pub(crate) fn prefix_operand_count(ordinals: &[usize]) -> usize {
     ordinals.iter().max().map_or(0, |ordinal| ordinal + 1)
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static PREFIX_NUMBERING_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// How often `work` numbers the prefix operands of a recipe on this thread.
-#[cfg(test)]
-pub(crate) fn count_prefix_numberings(work: impl FnOnce()) -> usize {
-    let before = PREFIX_NUMBERING_COUNT.get();
-    work();
-    PREFIX_NUMBERING_COUNT.get() - before
 }
 
 impl DesignFaceRecipeNode {
@@ -1082,14 +1024,10 @@ impl DesignFaceRecipeNode {
 }
 
 impl DesignFaceRecipeStructure {
-    /// Whether the node has two endpoint clauses and valid operand ordinals.
     pub(crate) fn has_valid_operand_ordinals(&self, references: &[DesignRecipeReference]) -> bool {
         self.sides.len() == 2 && self.has_valid_boundary_edge_ordinals(references)
     }
 
-    /// Whether the node has one or two endpoint clauses, as its second
-    /// prelude value states, and every ordinal names a prefix operand. A
-    /// one-clause node names a closed boundary edge.
     pub(crate) fn has_valid_boundary_edge_ordinals(
         &self,
         references: &[DesignRecipeReference],
@@ -1099,14 +1037,10 @@ impl DesignFaceRecipeStructure {
         })
     }
 
-    /// `has_valid_operand_ordinals` for a recipe of `operand_count` prefix
-    /// operands.
     pub(crate) fn has_operand_ordinals_below(&self, operand_count: usize) -> bool {
         self.sides.len() == 2 && self.has_boundary_edge_ordinals_below(operand_count)
     }
 
-    /// `has_valid_boundary_edge_ordinals` for a recipe of `operand_count`
-    /// prefix operands.
     pub(crate) fn has_boundary_edge_ordinals_below(&self, operand_count: usize) -> bool {
         let in_range =
             |value: i32| usize::try_from(value).is_ok_and(|ordinal| ordinal < operand_count);
@@ -1168,5 +1102,3 @@ cadmpeg_core::named_optional_field!(
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

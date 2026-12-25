@@ -30,9 +30,6 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-/// The wrapper, carrier, and following records of every decoded tracking
-/// path. A tracking path can follow identity wrappers whose record indices are
-/// unrelated to its own, so its headers are named by the path itself.
 pub(crate) fn tracking_path_record_indices(
     identities: &[DesignConstructionOperandIdentity],
 ) -> impl Iterator<Item = (&str, u32)> {
@@ -51,7 +48,6 @@ pub(crate) fn tracking_path_record_indices(
     })
 }
 
-/// Decode nested persistent-entity frames named by construction groups.
 pub(crate) fn decode_entity_selection_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -128,8 +124,6 @@ pub(in crate::design::decode) fn parse_entity_selection_operand(
     parse_entity_selection_operand_with(bytes, group, group_member_ordinal, header, false)
 }
 
-/// `parse_entity_selection_operand`; `sketch_point` also admits the compact
-/// sketch-point identity of a Loft point member.
 pub(super) fn parse_entity_selection_operand_with(
     bytes: &[u8],
     group: &DesignConstructionOperandGroup,
@@ -181,8 +175,6 @@ pub(super) fn parse_entity_selection_operand_with(
     .ok()
 }
 
-/// Persistent identity payload shared by entity-selection consumers that do
-/// not belong to a construction-operand group.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::design::decode) struct EntitySelectionFrame {
     pub(in crate::design::decode) record_index: u32,
@@ -322,16 +314,12 @@ fn typed_nested_selection_asset_start(
     after_type_guid.checked_add(6)
 }
 
-/// The identity record that ends a selection envelope, and the record after it.
 struct NestedIdentity {
     identity_at: usize,
     next_at: usize,
     next_record_index: u32,
 }
 
-/// Walk the records after the prefix of selection `record_index`: its paired
-/// header, then `NESTED` records numbered in sequence, the last of which holds
-/// the identity. The record that follows has any number.
 fn nested_identity<const NESTED: u32>(
     bytes: &[u8],
     after_context_id: usize,
@@ -357,7 +345,6 @@ fn nested_identity<const NESTED: u32>(
     })
 }
 
-/// Direct sketch-point identity carried by a `WorkPoint` input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct WorkPointSketchPointFrame {
     pub(super) asset_id: String,
@@ -470,7 +457,6 @@ pub(super) fn parse_work_point_sketch_point_frame(
     })
 }
 
-/// Parse the nested persistent-entity frame without assigning group ownership.
 pub(in crate::design::decode) fn parse_entity_selection_frame(
     bytes: &[u8],
     record_index: u32,
@@ -480,8 +466,6 @@ pub(in crate::design::decode) fn parse_entity_selection_frame(
     parse_entity_selection_frame_with(bytes, record_index, byte_offset, class_tag, false)
 }
 
-/// The entity selection at `record_index`, whose primary header is at `start`,
-/// when it stores one persistent identity alone.
 pub(in crate::design::decode) fn sole_identity_selection(
     bytes: &[u8],
     record_index: u32,
@@ -505,8 +489,6 @@ pub(in crate::design::decode) fn sole_identity_selection(
         })
 }
 
-/// `parse_entity_selection_frame`; `sketch_point` also admits the compact
-/// sketch-point identity of a Loft point member.
 pub(in crate::design::decode) fn parse_entity_selection_frame_with(
     bytes: &[u8],
     record_index: u32,

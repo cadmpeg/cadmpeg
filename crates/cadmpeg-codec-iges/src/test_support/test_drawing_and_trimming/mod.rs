@@ -12,10 +12,14 @@ pub(crate) mod test_mixed_sense;
 pub(crate) mod test_surface_domains;
 
 pub(crate) fn dimension_forms_file() -> Vec<u8> {
+    dimension_forms_file_with_note_form(0)
+}
+
+pub(crate) fn dimension_forms_file_with_note_form(form: i64) -> Vec<u8> {
     owned_test_file(&[
         OwnedTestEntity::new(
             212,
-            0,
+            form,
             "DIMNOTE",
             "00010100",
             "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
@@ -79,25 +83,6 @@ pub(crate) fn symbol_and_sectioned_area_file() -> Vec<u8> {
             "230,9,2,0,0,0,1,0.7853981633974483,1,11;",
         ),
     ])
-}
-
-pub(crate) fn general_symbol_form_file(form: i64, global: &[u8]) -> Vec<u8> {
-    owned_test_file_with_global_and_line_fonts(
-        &[
-            OwnedTestEntity::new(
-                212,
-                0,
-                "SYMNOTE",
-                "00010100",
-                "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HS;",
-            ),
-            OwnedTestEntity::new(100, 0, "SYMGEOM", "00010100", "100,0,0,0,1,0,1,0;"),
-            OwnedTestEntity::new(214, 2, "SYMLEAD", "00010100", "214,1,2,1,0,0,0,2,0;"),
-            OwnedTestEntity::new(228, form, "SYMBOL", "00000100", "228,1,1,3,1,5;"),
-        ],
-        global,
-        &[(3, 1)],
-    )
 }
 
 pub(crate) fn inverted_sectioned_area_file() -> Vec<u8> {
@@ -205,8 +190,6 @@ pub(crate) fn legacy_perforated_plane_file(global: &[u8]) -> Vec<u8> {
     )
 }
 
-/// [`legacy_perforated_plane_file`] with a second Form 9 child, a Type 116
-/// point at DE 11, beside its Type 108 hole.
 pub(crate) fn legacy_mixed_single_parent_file(global: &[u8]) -> Vec<u8> {
     let mut entities = legacy_perforated_plane_entities();
     entities[4].parameters = "402,1,2,1,3,11;".into();
@@ -218,16 +201,6 @@ pub(crate) fn legacy_mixed_single_parent_file(global: &[u8]) -> Vec<u8> {
         "116,1,2,3,0,1,9,0;",
     ));
     owned_test_file_with_global_and_line_fonts(&entities, global, &[(1, 1), (3, 1), (5, 1), (7, 1)])
-}
-
-/// [`legacy_perforated_plane_file`] with a second Type 108 hole at DE 11,
-/// bounded by the curve at DE 13, whose plane is not the parent's.
-pub(crate) fn legacy_two_hole_single_parent_file(global: &[u8]) -> Vec<u8> {
-    owned_test_file_with_global_and_line_fonts(
-        &legacy_two_hole_entities(),
-        global,
-        &[(1, 1), (3, 1), (5, 1), (7, 1), (11, 1), (13, 1)],
-    )
 }
 
 fn legacy_two_hole_entities() -> Vec<OwnedTestEntity> {
@@ -308,13 +281,6 @@ pub(crate) fn view_list_associativity_file(back_pointers: bool) -> Vec<u8> {
     owned_test_file(&view_list_associativity_entities(back_pointers))
 }
 
-pub(crate) fn view_list_associativity_file_with_global(
-    back_pointers: bool,
-    global: &[u8],
-) -> Vec<u8> {
-    owned_test_file_with_global(&view_list_associativity_entities(back_pointers), global)
-}
-
 fn legacy_associativity_entities() -> Vec<OwnedTestEntity> {
     vec![
         OwnedTestEntity::new(116, 0, "NODEPT", "00000000", "116,0,0,0,0,1,3,0;"),
@@ -334,10 +300,6 @@ fn legacy_associativity_entities() -> Vec<OwnedTestEntity> {
 
 pub(crate) fn legacy_associativity_forms_file() -> Vec<u8> {
     owned_test_file_with_display(&legacy_associativity_entities(), &[], &[(11, 1)])
-}
-
-pub(crate) fn legacy_associativity_forms_file_with_global(global: &[u8]) -> Vec<u8> {
-    owned_test_file_with_global_and_line_fonts(&legacy_associativity_entities(), global, &[(11, 1)])
 }
 
 pub(crate) fn legacy_text_node_font_pointer_file() -> Vec<u8> {
@@ -457,16 +419,6 @@ pub(crate) fn text_display_template_forms_file() -> Vec<u8> {
             "312,3,1,18,1.5707963267948966,0.25,1,1,2,-1,0;",
         ),
     ])
-}
-
-pub(crate) fn out_of_table_text_template_font_file() -> Vec<u8> {
-    owned_test_file(&[OwnedTestEntity::new(
-        312,
-        0,
-        "BADFONT",
-        "00000200",
-        "312,4,2,4,1.5707963267948966,0,0,0,0,0,0;",
-    )])
 }
 
 pub(crate) fn text_font_definition_file() -> Vec<u8> {
@@ -653,19 +605,6 @@ pub(crate) fn malformed_occurrence_definition_file() -> Vec<u8> {
     ])
 }
 
-pub(crate) fn malformed_network_occurrence_definition_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(
-            320,
-            0,
-            "BROKEN",
-            "00000200",
-            "320,0,9HBROKENNET,1,3.,0,2HR1,0,0;",
-        ),
-        OwnedTestEntity::new(420, 0, "NETINST", "00000000", "420,1,0,0,0,1,,,,2HU1,0,0;"),
-    ])
-}
-
 pub(crate) fn invalid_subfigure_depth_file() -> Vec<u8> {
     owned_test_file(&[
         OwnedTestEntity::new(308, 0, "CHILD", "00000200", "308,0,5HCHILD,0;"),
@@ -713,41 +652,6 @@ pub(crate) fn admitted_containing_subfigure_file() -> Vec<u8> {
     containing_subfigure_file("00000200")
 }
 
-fn containing_network_file(containing_status: &'static str) -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(320, 0, "CHILD", "00000200", "320,0,5HCHILD,0,0,3HREF,0,0;"),
-        OwnedTestEntity::new(
-            420,
-            0,
-            "CHILDINS",
-            "00000000",
-            "420,1,10,20,30,2,,,,5HCHILD,0,0;",
-        ),
-        OwnedTestEntity::new(
-            320,
-            0,
-            "CONTNR",
-            containing_status,
-            "320,1,9HCONTAINER,1,3,0,3HREF,0,0;",
-        ),
-        OwnedTestEntity::new(
-            420,
-            0,
-            "CONTINS",
-            "00000000",
-            "420,5,0,0,0,1,,,,6HCONTNR,0,0;",
-        ),
-    ])
-}
-
-pub(crate) fn rejected_containing_network_file() -> Vec<u8> {
-    containing_network_file("00000100")
-}
-
-pub(crate) fn admitted_containing_network_file() -> Vec<u8> {
-    containing_network_file("00000200")
-}
-
 pub(crate) fn network_subfigure_file() -> Vec<u8> {
     owned_test_file(&[
         OwnedTestEntity::new(
@@ -777,13 +681,6 @@ pub(crate) fn wrong_typed_network_instance_file() -> Vec<u8> {
             "00000000",
             "420,1,1,2,3,2,,,1HX,2HU1,0,0;",
         ),
-    ])
-}
-
-pub(crate) fn wrong_typed_network_definition_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(320, 0, "NETWORK", "00000200", "320,0,3HNET,0,1HX,2HR1,0,0;"),
-        OwnedTestEntity::new(420, 0, "NETINST", "00000000", "420,1,1,2,3,2,,,,2HU1,0,0;"),
     ])
 }
 
@@ -832,7 +729,6 @@ pub(crate) fn explicit_multi_pcurve_loop_file_with_first_edge(first_edge: &str) 
     )
 }
 
-/// The multi-pcurve loop face used through a false Type 514 `OF` logical.
 pub(crate) fn reversed_face_use_multi_pcurve_loop_file() -> Vec<u8> {
     explicit_multi_pcurve_loop_file_with_carriers(
         "126,1,1,1,0,1,0,0,0,1,1,1,1,0,0,0,0.5,0,0,0,1,0,0,1;",

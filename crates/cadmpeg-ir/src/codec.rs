@@ -286,8 +286,6 @@ impl DecodeBody {
     }
 }
 
-/// The loss for records of `class` that the source holds and a decode at
-/// `depth` leaves out.
 fn held_beyond_depth(depth: DecodeDepth, class: ArenaClass) -> DecodeLoss {
     DecodeLossCode::DepthNotDelivered { class }.note(format!(
         "the source holds {class} records that a {depth}-depth decode does not deliver, so they \
@@ -384,7 +382,6 @@ impl DecodeResult {
         Ok(result)
     }
 
-    /// Charges what the session's XML parses left unread from DOCTYPEs.
     fn charge_unread_xml(&mut self, ctx: &DecodeContext<'_>) {
         for XmlNote {
             operation,
@@ -1169,18 +1166,14 @@ impl<C: CodecBackend + ?Sized> Codec for C {
 mod dropped;
 pub(crate) mod loss;
 pub mod member;
+#[doc(hidden)]
+pub mod taken_names;
 mod vertex_tolerance;
 pub mod write;
 
 #[cfg(test)]
 mod tests;
 
-/// The scope a decode records.
-///
-/// `process` is not a requested class. A decode that holds design holds it
-/// too, and the fold then drops it where the request excludes it and the
-/// process arenas are empty. A geometry-depth scope cannot hold it: process
-/// requires design.
 fn recorded_scope(ir: &CadIr, delivered: ContentScope, requested: ContentScope) -> ContentScope {
     let with_process = delivered.with(ArenaClass::Process, true);
     let delivered = if with_process.unmet_requirement().is_none() {

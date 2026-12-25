@@ -3,6 +3,7 @@
 //! stays of a page with a missing or unreadable part.
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::assets::{AssetContent, AssetId};
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::drawings::Drawing;
 use cadmpeg_ir::topology::Unstated;
@@ -22,8 +23,6 @@ const COSMETIC: &[u8] =
 const DISTANCES: &[u8] =
     include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw-distances.FCStd");
 
-/// The archive with `from` replaced by `to` in each named property, given as
-/// object and property name.
 #[track_caller]
 fn edited(archive: &[u8], edits: &[(&str, &str, &str, &str)]) -> Vec<u8> {
     rewrite_entry(archive, "Document.xml", |bytes| {
@@ -46,7 +45,6 @@ fn edited(archive: &[u8], edits: &[(&str, &str, &str, &str)]) -> Vec<u8> {
     })
 }
 
-/// Decodes the views fixture with `edits` applied.
 #[track_caller]
 fn decode_edited(edits: &[(&str, &str, &str, &str)]) -> DecodeResult {
     let result = decode(edited(VIEWS, edits));
@@ -65,7 +63,6 @@ fn definition(result: &DecodeResult, name: &str) -> serde_json::Value {
     json::to_value(&drawing(result, name).definition).expect("definition")
 }
 
-/// The option or the setting that states the stored property `property`.
 fn stated(result: &DecodeResult, name: &str, property: &str) -> serde_json::Value {
     let drawing = drawing(result, name);
     let key = format!("fcstd:{property}");
@@ -284,33 +281,83 @@ fn a_view_with_a_value_that_is_not_finite_keeps_the_rest_and_names_the_property(
     }
 }
 
+fn pictures(result: &DecodeResult, name: &str) -> Vec<(Option<String>, Vec<u8>)> {
+    let (_, shown) = crate::test_support::presentation(result.ir(), name);
+    let picture = |id: &AssetId| {
+        let mut assets = result.ir().model.assets.iter();
+        let asset = assets.find(|asset| asset.id == *id).expect("the asset");
+        let AssetContent::Embedded { data } = &asset.content else {
+            panic!("the picture is {:?}", asset.content);
+        };
+        let media_type = asset.media_type.as_ref();
+        (
+            media_type.map(|media_type| media_type.as_str().to_owned()),
+            data.as_bytes().to_vec(),
+        )
+    };
+    shown.assets.iter().map(picture).collect()
+}
+
 #[test]
-fn a_symbol_text_without_markup_is_an_option_and_a_picture_stays_a_loss() {
+fn a_symbol_text_is_a_picture_an_option_or_a_loss() {
     let fixture =
         include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw_annotations.FCStd");
-    let markup = edited(
-        fixture,
-        &[("Symbol", "Symbol", "cc0_template.svg", "&lt;svg/&gt;")],
-    );
-    for (bytes, option) in [
-        (fixture.to_vec(), Some(literal("text", "cc0_template.svg"))),
-        (markup, None),
+    let stored = |text| {
+        edited(
+            fixture,
+            &[("Symbol", "Symbol", "\"cc0_template.svg\"", text)],
+        )
+    };
+    let picture = br#"<svg id="a"/>"#.to_vec();
+    for (bytes, option, picture, unstated) in [
+        (
+            fixture.to_vec(),
+            Some(literal("text", "cc0_template.svg")),
+            None,
+            false,
+        ),
+        (
+            stored("\"&lt;svg id=&quot;a&quot;/&gt;\""),
+            None,
+            Some(picture),
+            false,
+        ),
+        (stored("\"&lt;svg&gt;\""), None, None, true),
+        (stored("\"&lt;html/&gt;\""), None, None, true),
     ] {
         let result = decode(bytes);
         assert_valid_document(result.ir());
         let (annotation, _) = crate::test_support::presentation(result.ir(), "Symbol");
         let options = json::to_value(&annotation.native_options).expect("options");
         assert_eq!(options.get("fcstd:Symbol"), option.as_ref());
+        let shown = picture.map(|picture| (Some("image/svg+xml".to_owned()), picture));
+        assert_eq!(pictures(&result, "Symbol"), Vec::from_iter(shown));
         let named = result
             .report()
             .losses
             .iter()
             .any(|loss| loss.message.ends_with("does not state Symbol"));
-        assert_eq!(named, option.is_none());
+        assert_eq!(named, unstated);
     }
 }
 
-/// The curves of the cosmetic page's view, as JSON.
+#[test]
+fn each_symbol_of_a_page_has_its_own_picture() {
+    let result = decode(DISTANCES.to_vec());
+    for name in ["MarkPage", "MarkUpright", "MarkTurned"] {
+        let shown = pictures(&result, name);
+        let [(Some(media_type), picture)] = shown.as_slice() else {
+            panic!("{name}: {shown:?}");
+        };
+        assert_eq!(media_type, "image/svg+xml");
+        let text = std::str::from_utf8(picture).expect("SVG text");
+        assert!(
+            text.starts_with("<svg ") && text.ends_with("</svg>"),
+            "{text}"
+        );
+    }
+}
+
 fn cosmetic_curves(result: &DecodeResult) -> Vec<serde_json::Value> {
     definition(result, "View")["curves"]
         .as_array()
@@ -329,9 +376,6 @@ fn assert_point(value: &serde_json::Value, expected: [f64; 2], label: &str) {
     }
 }
 
-/// The lines the view shows at scale 2. The leg of the plate has its middle
-/// line from (-20, 20) to (-20, -15), and the two vertices are at (5, -45) and
-/// (-5, 15).
 #[test]
 fn center_lines_have_their_adjustment_and_y_up() {
     let result = decode(COSMETIC.to_vec());
@@ -341,7 +385,6 @@ fn center_lines_have_their_adjustment_and_y_up() {
         .iter()
         .filter(|curve| curve["source"] == "center_line")
         .collect::<Vec<_>>();
-    // The middle of each line, half its length, and its direction in degrees.
     let leg = -90.0;
     let corners = 60.0_f64.atan2(-10.0).to_degrees();
     let half_corners = 925.0_f64.sqrt();
@@ -423,7 +466,6 @@ fn cosmetic_lines_circles_and_arcs_have_y_up() {
 
 #[test]
 fn a_center_line_that_its_extension_leaves_no_length_stays_native() {
-    // The flipped line through two vertices becomes shorter by its extension.
     let inverted = edited(
         COSMETIC,
         &[(
@@ -443,7 +485,6 @@ fn a_center_line_that_its_extension_leaves_no_length_stays_native() {
     );
 }
 
-/// The definition of annotation `role` of object `name`.
 fn annotation(result: &DecodeResult, name: &str, role: &str) -> serde_json::Value {
     let mut annotations = result.ir().model.pmi.iter();
     let annotation = annotations
@@ -452,17 +493,12 @@ fn annotation(result: &DecodeResult, name: &str, role: &str) -> serde_json::Valu
     json::to_value(&annotation.definition).expect("definition")
 }
 
-/// A pair of references: the name of its dimensions, the distance, its parts
-/// along the sheet in the upright and the turned view, and the anchors.
 type Pair<'a> = (&'a str, f64, [f64; 2], [f64; 2], &'a [[f64; 2]]);
 
 #[test]
 fn a_distance_with_two_references_has_the_value_and_the_points_that_freecad_measures() {
     let result = decode(DISTANCES.to_vec());
     assert_valid_document(result.ir());
-    // The values that FreeCAD computes for the whole distance and for its
-    // parts along the axes of the sheet, upright and turned by 30 degrees,
-    // and the points in the frame of the view.
     let slanted = [[-22.5, -20.0], [-34.956_747, 3.356_401]];
     let foot = [[-15.233_564, 13.875_433], [-2.5, -10.0]];
     let vertices = [[-22.5, -20.0], [-2.5, -10.0]];
@@ -543,8 +579,6 @@ fn a_distance_with_two_references_has_the_value_and_the_points_that_freecad_meas
 
 #[test]
 fn a_distance_without_a_value_and_without_points_is_a_loss() {
-    // Without the rotation of its view, a distance along an axis of the sheet
-    // has no value. Between parallel edges it has no points either.
     let turned = [("Turned", "Rotation", "name=\"Rotation\"", "name=\"Unread\"")];
     let result = decode(edited(DISTANCES, &turned));
     let code = FreecadLossCode::DrawingDimensionGeometryNotTransferred

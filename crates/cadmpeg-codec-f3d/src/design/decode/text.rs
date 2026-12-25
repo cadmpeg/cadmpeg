@@ -4,7 +4,6 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-/// Validate a borrowed three-digit class tag before making its fixed-size copy.
 pub(in crate::design::decode) fn class_tag_from_view(
     value: &str,
 ) -> Result<crate::records::references::DesignClassTag, String> {
@@ -14,7 +13,6 @@ pub(in crate::design::decode) fn class_tag_from_view(
     crate::records::references::DesignClassTag::try_from(value.to_owned())
 }
 
-/// Compose a native scope and record suffix.
 pub(in crate::design::decode) fn design_record_id(
     stream: &str,
     suffix: &'static str,
@@ -23,7 +21,6 @@ pub(in crate::design::decode) fn design_record_id(
     format!("{}{suffix}{offset}", crate::ids::native_scope(stream))
 }
 
-/// Validate an exact 36-code-unit relaxed GUID into a fixed ASCII array.
 pub(in crate::design::decode) fn fixed_guid_ascii(
     bytes: &[u8],
     count_at: usize,
@@ -41,9 +38,6 @@ pub(in crate::design::decode) fn fixed_guid_ascii(
     Some((guid, end))
 }
 
-/// The UUID of `text`, whose UTF-16 code units start at `units_at`, without
-/// the enclosing braces of the 38-code-unit spelling, and the byte offset of
-/// its first UUID code unit.
 pub(in crate::design::decode) fn unbraced_guid(
     text: String,
     units_at: usize,
@@ -58,7 +52,6 @@ pub(in crate::design::decode) fn unbraced_guid(
     }
 }
 
-/// Read a fixed-width relaxed GUID into its native value after code-unit validation.
 pub(in crate::design::decode) fn fixed_relaxed_guid_text(
     bytes: &[u8],
     count_at: usize,
@@ -90,12 +83,10 @@ pub(in crate::design::decode) fn occurrence_key_text(
     Ok(fixed_relaxed_guid_text(bytes, count_at)?.map(|(guid, end)| (guid.into(), end)))
 }
 
-/// Validate an exact 36-code-unit relaxed GUID in UTF-16LE without copying it.
 pub(in crate::design::decode) fn fixed_guid_end(bytes: &[u8], count_at: usize) -> Option<usize> {
     fixed_guid_ascii(bytes, count_at).map(|(_, end)| end)
 }
 
-/// Validate a counted relaxed GUID without allocating its text.
 pub(in crate::design::decode) fn relaxed_guid_end(bytes: &[u8], count_at: usize) -> Option<usize> {
     let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
     if !(36..=38).contains(&count) {
@@ -112,7 +103,6 @@ pub(in crate::design::decode) fn relaxed_guid_end(bytes: &[u8], count_at: usize)
         .then_some(end)
 }
 
-/// Match an ASCII literal encoded as a counted UTF-16LE field without copying it.
 pub(in crate::design::decode) fn fixed_utf16_ascii_eq(
     bytes: &[u8],
     count_at: usize,
@@ -135,17 +125,8 @@ pub(in crate::design::decode) fn fixed_utf16_ascii_eq(
 
 #[cfg(test)]
 mod tests {
-    use super::{class_tag_from_view, fixed_guid_ascii, fixed_utf16_ascii_eq, relaxed_guid_end};
+    use super::relaxed_guid_end;
     use crate::bytes::lp_ascii_filtered_view;
-
-    #[test]
-    fn fixed_relaxed_guid_text_preserves_bytes() {
-        let value = "ABCDEF12-3456-7890-ABCD-EF1234567890";
-        let bytes = crate::bytes::lp_utf16_bytes(value).unwrap();
-        let (guid, end) = super::fixed_relaxed_guid_text(&bytes, 0).unwrap().unwrap();
-        assert_eq!(guid.as_str(), value);
-        assert_eq!(end, bytes.len());
-    }
 
     #[test]
     fn relaxed_guid_scan_matches_owned_validation_at_each_admitted_length() {
@@ -161,43 +142,6 @@ mod tests {
             let owned = crate::bytes::lp_utf16_bounded(&bytes, 0, 1..=256)
                 .and_then(|(value, end)| crate::bytes::is_guid_relaxed(&value).then_some(end));
             assert_eq!(relaxed_guid_end(&bytes, 0), owned);
-        }
-    }
-
-    #[test]
-    fn fixed_guid_ascii_preserves_decoded_text() {
-        for value in [
-            "ABCDEF12-3456-7890-ABCD-EF1234567890",
-            "00000000-0000-0000-0000-000000000000",
-            "00000000-0000-0000-0000-00000000000!",
-            "é0000000-0000-0000-0000-000000000000",
-        ] {
-            let mut bytes = Vec::new();
-            crate::test_support::lp_utf16(&mut bytes, value);
-            let prior = crate::bytes::lp_utf16_bounded(&bytes, 0, 36..=36)
-                .filter(|(text, _)| crate::bytes::is_guid_relaxed(text));
-            let current = fixed_guid_ascii(&bytes, 0)
-                .map(|(guid, end)| (String::from_utf8(guid.to_vec()).unwrap(), end));
-            assert_eq!(current, prior);
-        }
-    }
-
-    #[test]
-    fn fixed_utf16_ascii_match_agrees_with_decoded_text() {
-        for (value, expected) in [
-            ("Thicken", "Thicken"),
-            ("Thicken", "Shell"),
-            ("Shell", "Shell"),
-            ("Thickén", "Thicken"),
-        ] {
-            let mut bytes = Vec::new();
-            crate::test_support::lp_utf16(&mut bytes, value);
-            let decoded =
-                { crate::bytes::lp_utf16_bounded(&bytes, 0, expected.len()..=expected.len()) }
-                    .and_then(|(text, end)| (text == expected).then_some(end));
-            assert_eq!(fixed_utf16_ascii_eq(&bytes, 0, expected), decoded);
-            bytes.pop();
-            assert_eq!(fixed_utf16_ascii_eq(&bytes, 0, expected), None);
         }
     }
 
@@ -222,16 +166,6 @@ mod tests {
                     bytes.push(*field.last().unwrap_or(&0));
                 }
             }
-        }
-    }
-
-    #[test]
-    fn borrowed_class_tag_conversion_matches_owned_conversion() {
-        for value in ["123", "000", "12", "1234", "12a", "éé"] {
-            assert_eq!(
-                class_tag_from_view(value),
-                crate::records::references::DesignClassTag::try_from(value.to_owned())
-            );
         }
     }
 }

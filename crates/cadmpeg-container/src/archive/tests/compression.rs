@@ -37,19 +37,6 @@ fn the_raw_builder_and_zip_writer_produce_the_same_records() {
         ),
     ]);
 
-    // Every LOCAL header must agree with its central record, and the end-of-central-directory
-    // record must agree with what was actually written. `zip::ZipArchive` validates neither:
-    // measured, it refuses a central-directory OFFSET that is off by one and accepts both a
-    // wrong `central_size` and a wrong total entry count, and it never reads a local header
-    // at all through this path. So the builder could emit an archive whose local headers say
-    // "stored, crc 0, sizes transposed" while the central directory says "zstd, crc X" -- an
-    // archive no streaming reader would agree with -- and the comparison below, which is
-    // built entirely from central-directory fields, would stay green.
-    //
-    // A byte-for-byte comparison against `ZipWriter` is NOT the fix and was measured: both
-    // producers emit 242 bytes for this pair but share only a 4-byte prefix, because
-    // `ZipWriter` writes a different version-needed and a real modification time. Agreement
-    // between the two headers is the property; identity with another writer is not.
     assert_local_headers_agree(&built);
     assert_local_headers_agree(&written);
 
@@ -122,8 +109,6 @@ fn a_payload_larger_than_one_read_is_reassembled_for_every_method() {
     for entry in &entries {
         let record = snapshot.entry(&entry.name).expect("record");
         let view = snapshot.open(&ctx, &record.name).expect("entry opens");
-        // The whole payload, not merely a successful call: a truncating decoder returns Ok
-        // for as long as the guards downstream let it.
         assert_eq!(
             view.window(),
             plain.as_slice(),
@@ -162,7 +147,6 @@ fn a_wrong_crc32_is_refused_on_every_method() {
             ),
         ),
     ] {
-        // Control first: the untouched entry opens and returns the payload.
         let bytes = zip_fixture::archive(std::slice::from_ref(&entry));
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
@@ -192,20 +176,8 @@ fn a_wrong_crc32_is_refused_on_every_method() {
     }
 }
 
-/// The Zstandard window cap is the decode policy's per-expansion allowance, checked on
-/// BOTH sides, and its refusal leaves the session open.
-///
-/// `cadmpeg_core`'s `open_zstd` admits a frame whose buffered output -- its window, or its
-/// declared content size when that is smaller -- fits the per-expansion allowance. For an
-/// archive this small the allowance is its 16 MiB base, so windowLog 24 decodes and one
-/// mantissa step past it is refused as `NotImplemented`, with no session refusal.
-///
-/// The frames are built here rather than committed, and are deliberately minimal: a header
-/// declaring a window and one raw block. That makes this a boundary test of the ceiling and
-/// NOT an interop test -- the frames come from this file, not from a producer.
 #[test]
 fn the_zstandard_window_cap_is_the_policys_and_bites_on_both_sides() {
-    /// A frame declaring `window_log` and `mantissa`, carrying one raw block of `payload`.
     fn frame_declaring(window_log: u8, mantissa: u8, payload: &[u8]) -> Vec<u8> {
         let mut out = vec![0x28, 0xb5, 0x2f, 0xfd];
         out.push(0x00); // no Frame_Content_Size, not single-segment, no checksum
@@ -277,9 +249,6 @@ fn a_frame_without_a_content_checksum_decodes_and_is_still_guarded() {
         plain
     );
 
-    // With the checksum gone, the CRC-32 and the decoder's framing of the whole entry are
-    // what is left. Both are asserted here rather than assumed, because the argument that a
-    // decoder disagreement cannot become wrong output rests on exactly them.
     let mut frame = zip_fixture::ZSTD_GOLDEN_NOCHECK_FRAME.to_vec();
     frame.extend_from_slice(b"tail");
     assert!(
@@ -341,7 +310,6 @@ fn a_declared_encrypted_entry_is_refused() {
             ZipCompression::Unsupported(99),
         ),
     ] {
-        // Beside an ordinary member, which must stay readable.
         let bytes = zip_fixture::archive(&[entry, RawEntry::stored("plain.bin", plain)]);
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
@@ -368,8 +336,6 @@ fn a_declared_encrypted_entry_is_refused() {
         );
     }
 
-    // The control: the same entry without either marking is opened, so the refusals above
-    // are about the marking and not about the fixture.
     let bytes = zip_fixture::archive(&[RawEntry::stored("payload.bin", plain)]);
     let arena = DecodeArena::new();
     let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
@@ -424,15 +390,10 @@ fn a_reference_written_zstandard_entry_decodes() {
 /// what the frame regenerated.
 const ZSTD_GOLDEN_ACCEPTING_BYTES: &[usize] = &[4, 18, 19, 285, 290, 294, 301, 302, 334];
 
-/// Check that accepted corruptions preserve the output and that checksum mutations fail.
-/// The default sweep covers every bit and every header and trailer byte value; the
-/// environment variable enables every byte value at every position.
 #[test]
 fn no_corruption_of_the_zstandard_frame_yields_wrong_output() {
     let plain = zip_fixture::zstd_golden_plaintext();
     let len = zip_fixture::ZSTD_GOLDEN_FRAME.len();
-    // `is_some()` on the OsString would make `ZSTD_FULL_SWEEP=0` and `=` both run the 76 s
-    // sweep, which is how a run gets labelled "default" and silently isn't.
     let full = matches!(
         std::env::var("ZSTD_FULL_SWEEP").as_deref(),
         Ok("1" | "true" | "yes")
@@ -480,23 +441,13 @@ fn no_corruption_of_the_zstandard_frame_yields_wrong_output() {
                     "byte {index} ^ {delta:#04x} produced {} bytes of WRONG output",
                     bytes.len()
                 ),
-                // `Truncated` is the bounded reader's own refusal: a corrupted block size
-                // can end the frame early and leave fewer than four bytes where the next
-                // frame's magic would be.
                 Err(CodecError::Malformed(_) | CodecError::Truncated { .. }) => {}
-                // Flipping the frame descriptor can turn the next byte into a window
-                // descriptor, and a window above the per-expansion allowance is refused as
-                // unsupported rather than as malformed input.
                 Err(CodecError::NotImplemented(message))
                     if message.starts_with("Zstandard window") => {}
                 Err(other) => panic!("byte {index} ^ {delta:#04x} gave {other:?}"),
             }
         }
     }
-    // The floor is the byte SET, not the total.  A total-only floor is satisfied by a sweep
-    // that skips a hundred contiguous bytes -- measured: giving bytes 100..200 no mutations
-    // at all drops the count 9 168 -> 8 368, over any threshold loose enough not to be
-    // tuned, and the docstring's "no byte is unswept" was held by nothing.
     assert_eq!(
         swept_bytes.len(),
         len,
@@ -505,7 +456,6 @@ fn no_corruption_of_the_zstandard_frame_yields_wrong_output() {
     );
     assert!(swept >= 9_000, "the sweep collapsed to {swept} mutations");
 
-    // The measured set is a CEILING: a stricter decoder accepts fewer and stays green.
     let ceiling: std::collections::BTreeSet<usize> =
         ZSTD_GOLDEN_ACCEPTING_BYTES.iter().copied().collect();
     let surprises: Vec<_> = accepting.difference(&ceiling).copied().collect();
@@ -514,13 +464,11 @@ fn no_corruption_of_the_zstandard_frame_yields_wrong_output() {
         "these bytes now accept a corruption and did not before: {surprises:?}"
     );
 
-    // The row this crate's own checksum comparison holds.  Its region is always exhaustive.
     assert!(
         checksum_bytes_accepted.is_empty(),
         "the content-checksum trailer accepted {checksum_bytes_accepted:?}"
     );
 
-    // Truncation, which no single-byte mutation reaches.
     for keep in [0_usize, 3, 4, 8, 200, 404] {
         assert!(
             open_one_zstd_entry(&zip_fixture::ZSTD_GOLDEN_FRAME[..keep], &plain).is_err(),
@@ -528,11 +476,6 @@ fn no_corruption_of_the_zstandard_frame_yields_wrong_output() {
         );
     }
 
-    // Trailing bytes after a complete frame.  `ruzstd` stops at the end of the first frame
-    // and ignores what follows, so this is held by the decoder's own framing of the whole
-    // entry: bytes that are not a frame are refused before anything is decoded.  A second
-    // complete frame IS a frame, is decoded (every frame of an entry is decoded, as libzstd does), and
-    // is refused here by `ExpandSpec::Exact`, because the entry declares one plaintext.
     for tail in [
         b"".as_slice(),
         b"\x00",
@@ -557,8 +500,6 @@ fn no_corruption_of_the_zstandard_frame_yields_wrong_output() {
         }
     }
 
-    // The control, last: the unmutated frame through the same code is still accepted.
-    // Without it a decoder that refused everything would pass every assertion above.
     assert_eq!(
         open_one_zstd_entry(zip_fixture::ZSTD_GOLDEN_FRAME, &plain)
             .expect("the unmutated frame opens"),
@@ -632,7 +573,6 @@ fn assert_local_headers_agree(bytes: &[u8]) {
     );
 }
 
-/// Wraps `frame` as the sole Zstandard entry of a ZIP declaring `plain`, and opens it.
 fn open_one_zstd_entry(frame: &[u8], plain: &[u8]) -> Result<Vec<u8>, CodecError> {
     open_one_zstd_entry_with(frame, plain, &DecodePolicy::default())
 }
@@ -687,8 +627,6 @@ fn a_multi_frame_zstandard_entry_decodes() {
         expected
     );
 
-    // The second frame's own checksum still counts: one frame's verdict does not cover
-    // another's.
     let mut corrupt = [
         zip_fixture::ZSTD_GOLDEN_NOCHECK_FRAME,
         zip_fixture::ZSTD_GOLDEN_FRAME,
@@ -708,12 +646,6 @@ fn a_multi_frame_zstandard_entry_decodes() {
     );
 }
 
-/// A payload whose declared uncompressed size disagrees with the frame is refused.
-///
-/// `ExpandSpec::Exact` is the guard that does not depend on the decoder at all: whatever a
-/// Zstandard decoder makes of the entry, the bytes it yields must be exactly as many as the
-/// central directory declares.  The two directions are separate failures and both are
-/// asserted.
 #[test]
 fn a_zstandard_entry_whose_declared_size_disagrees_is_refused() {
     let plain = zip_fixture::zstd_golden_plaintext();
@@ -751,8 +683,6 @@ fn a_zstandard_entry_whose_declared_size_disagrees_is_refused() {
 #[test]
 fn an_unimplemented_compression_method_is_refused_by_number() {
     for method in [1_u16, 12, 14, 94, 95, 98] {
-        // Distinct compressed and uncompressed sizes: with `b"whatever"` for both, this
-        // fixture was the one archive test blind to a builder that transposes them.
         let bytes = zip_fixture::archive(&[
             RawEntry::compressed(
                 "payload.bin",

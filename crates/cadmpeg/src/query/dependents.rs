@@ -25,16 +25,12 @@ use crate::design_projection::{select_feature, select_parameter, select_scope, D
 
 const HEADER: &[&str] = &["scope", "kind", "id", "name", "via"];
 
-/// Arguments for `query dependents`.
 #[derive(Debug, Args)]
 pub(crate) struct DependentsArgs {
-    /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.
     #[arg(value_name = "FILE")]
     file: PathBuf,
-    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
-    /// Parameter seed: exact id, name, `owner.name`, or unique id suffix.
     #[arg(
         long,
         value_name = "ID",
@@ -42,22 +38,16 @@ pub(crate) struct DependentsArgs {
         required_unless_present = "feature"
     )]
     parameter: Option<String>,
-    /// Feature seed: exact id, name, or unique id suffix.
     #[arg(long, value_name = "ID")]
     feature: Option<String>,
-    /// Product definition: exact id, label, source name, or unique id suffix.
-    /// The seed and every row come from this scope.
     #[arg(long, value_name = "ID")]
     scope: Option<String>,
-    /// List what the seed reads. The default lists what reads the seed.
     #[arg(long)]
     upstream: bool,
-    /// Native decode selection.
     #[command(flatten)]
     decode: super::load::QueryDecodeArgs,
 }
 
-/// Runs `query dependents`.
 pub(super) fn run(inputs: &InputCatalog, args: &DependentsArgs) -> Result<(), ApplicationError> {
     let ir = semantic::load_design(inputs, &args.file, &args.decode, "dependents")?;
     render(&ir, args).map_err(ApplicationError::from)
@@ -116,9 +106,6 @@ impl Query<'_> {
         self.scope.is_none_or(|wanted| scope == Some(wanted))
     }
 
-    /// Whether an evaluation of `of` belongs in the result. Downstream, the
-    /// evaluation's state reads a reached feature. Upstream, the state is
-    /// not the seed's own output.
     fn keeps(&self, impact: &DependencyImpact, of: &Evaluated) -> bool {
         if !self.upstream {
             return self.dependencies.invalidates(&impact.features, of);

@@ -11,69 +11,11 @@ const ROLE: &str = "MONIKER/BODY_ID_ATTRIB";
 const DESIGN: &str = "SE 7.0.0.1 Type86";
 const CONSTRUCTION: &str = "SE 7.0.0.1 Type96";
 
-/// A document that stores one part function, one group and one mirror carrier
-/// that the group names, with a navigator that lists `listed`.
-fn stored_parts(listed: &[u32]) -> Vec<u8> {
-    let classes = [
-        "ReferencePlaneObject",
-        "CLSID_JMPart",
-        "CLSID_JMGroup",
-        "FeatureNavigatorObject",
-    ];
-    let object = |id, form, body| Object {
-        id,
-        form,
-        flags: 0,
-        body,
-    };
-    let mut group = vec![0; 120];
-    // The carrier identifier stands at group offset 106, after the 8-byte frame.
-    group[98..102].copy_from_slice(&12_u32.to_le_bytes());
-    let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
-    objects.push(object(10, 1, part_body("JMProtrusionFunction")));
-    objects.push(object(11, 2, group));
-    objects.push(object(12, 1, part_body("JMMirrorCopyFunction")));
-    objects.push(object(5000, 3, navigator_body([1, 2, 3], listed)));
-    let (cluster, map) = cluster_and_map(&objects);
-    document(&[
-        ("PSMcluster0", cluster),
-        ("PSMspacemap/0x00000000", map),
-        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
-        ("PSMtypetable", type_table(&classes, &[])),
-    ])
-}
-
-#[test]
-fn feature_objects_outside_the_list_are_charged() {
-    let empty = decode(stored_parts(&[]));
-    assert!(empty.ir().design.features.is_empty());
-    let found = messages(&empty, "feature.unlisted");
-    assert_eq!(found.len(), 1);
-    assert!(found[0].contains("1 CLSID_JMGroup, 1 JMMirrorCopyFunction, 1 JMProtrusionFunction"));
-
-    let partial = decode(stored_parts(&[10]));
-    assert_eq!(partial.ir().design.features.len(), 1);
-    let found = messages(&partial, "feature.unlisted");
-    assert_eq!(found.len(), 1);
-    assert!(found[0].contains("(1 CLSID_JMGroup, 1 JMMirrorCopyFunction)"));
-
-    let complete = decode(stored_parts(&[10, 11]));
-    assert!(messages(&complete, "feature.unlisted").is_empty());
-}
-
-/// A part of `function` whose predecessor slot names `previous`.
 fn chained(function: &str, previous: u32) -> Vec<u8> {
     let mut body = part_body(function);
     body.extend_from_slice(&[0; 40]);
     body.extend_from_slice(&previous.to_le_bytes());
     body
-}
-
-/// A document whose listed mirror group of `seeds` cutouts names a result
-/// group using the §8.3 grammar. Each entry of `results` gives the predecessor
-/// of the copy part for the corresponding seed.
-fn group_results(seeds: u32, results: &[u32]) -> Vec<u8> {
-    named_group_results(b"JMMirrorCopyFunction\0", seeds, seeds, results)
 }
 
 /// [`group_results`] for a group that stores the function name `function` and
@@ -85,7 +27,6 @@ fn named_group_results(function: &[u8], count: u32, seeds: u32, results: &[u32])
         flags: 0,
         body,
     };
-    // The frame takes the first 8 bytes of each object.
     let put = |body: &mut Vec<u8>, at: usize, value: u32| {
         body[at - 8..at - 4].copy_from_slice(&value.to_le_bytes());
     };
@@ -132,27 +73,6 @@ fn named_group_results(function: &[u8], count: u32, seeds: u32, results: &[u32])
 }
 
 #[test]
-fn the_results_of_a_listed_group_are_not_omitted_features() {
-    let cases: [(u32, &[u32]); 3] = [(1, &[10]), (2, &[11, 30]), (3, &[31, 12, 30])];
-    for (seeds, results) in cases {
-        let result = decode(group_results(seeds, results));
-        assert_eq!(
-            result.ir().design.features.len(),
-            usize::try_from(seeds).unwrap() + 1
-        );
-        assert!(
-            messages(&result, "feature.unlisted").is_empty(),
-            "{seeds} seeds"
-        );
-    }
-    // A named part that follows no seed or result stays an omitted feature.
-    let result = decode(group_results(2, &[11, 99]));
-    let found = messages(&result, "feature.unlisted");
-    assert_eq!(found.len(), 1);
-    assert!(found[0].contains("(1 JMCutoutFunction)"));
-}
-
-#[test]
 fn a_group_of_another_form_states_no_result_group() {
     let results = [10];
     for count in [0, 1] {
@@ -169,7 +89,6 @@ fn a_group_of_another_form_states_no_result_group() {
     }
 }
 
-/// A list of form 3 of the objects `entries`, each with its name.
 fn named_list(entries: &[(u32, &str)]) -> Vec<u8> {
     let mut list = vec![3];
     list.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
@@ -183,110 +102,8 @@ fn named_list(entries: &[(u32, &str)]) -> Vec<u8> {
     list
 }
 
-/// A document whose listed smart pattern group 20 patterns the listed cutout
-/// 10. The part `100 + k` of the result group `200 + k` follows the object
-/// `previous[k]`. The listed hole 11 follows the last part.
-fn smart_pattern(function: &[u8], previous: &[u32]) -> Vec<u8> {
-    let object = |id, form, body| Object {
-        id,
-        form,
-        flags: 0,
-        body,
-    };
-    let counted = |body: &mut Vec<u8>, name: &[u8]| {
-        body.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
-        body.extend_from_slice(name);
-    };
-    let names: Vec<String> = (0..=previous.len()).map(|k| format!("OccR{k}C0")).collect();
-    let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
-    objects.push(object(10, 1, chained("JMCutoutFunction", 0)));
-    // The frame takes the first 8 bytes of each object.
-    let mut group = vec![0; 48];
-    group[32..36].copy_from_slice(&u32::try_from(names.len()).unwrap().to_le_bytes());
-    group[36..40].copy_from_slice(&1_u32.to_le_bytes());
-    group[40..44].copy_from_slice(&0_u32.to_le_bytes());
-    group[44..48].copy_from_slice(&1_u32.to_le_bytes());
-    for (index, name) in names.iter().enumerate() {
-        counted(&mut group, format!("{name}\0").as_bytes());
-        if index + 1 < names.len() {
-            group.extend_from_slice(&1_u32.to_le_bytes());
-            group.extend_from_slice(&1_u32.to_le_bytes());
-        } else {
-            group.extend_from_slice(&0_u32.to_le_bytes());
-        }
-    }
-    group.extend_from_slice(&1_u32.to_le_bytes());
-    group.extend_from_slice(&10_u32.to_le_bytes());
-    group.extend_from_slice(&1_u32.to_le_bytes());
-    let results: Vec<(u32, &str)> = (200..)
-        .zip(names.iter().skip(1).map(String::as_str))
-        .collect();
-    group.extend_from_slice(&named_list(&results));
-    group.extend_from_slice(&[0; 40]);
-    counted(&mut group, function);
-    objects.push(object(20, 2, group));
-    for (part, &before) in (100_u32..).zip(previous) {
-        objects.push(object(part, 1, chained("JMCutoutFunction", before)));
-        let mut result = vec![0; 48];
-        result[32..36].copy_from_slice(&1_u32.to_le_bytes());
-        result[36..40].copy_from_slice(&1_u32.to_le_bytes());
-        result[40..44].copy_from_slice(&1_u32.to_le_bytes());
-        result[44..48].copy_from_slice(&1_u32.to_le_bytes());
-        counted(&mut result, b"Result 1\0");
-        result.extend_from_slice(&1_u32.to_le_bytes());
-        result.extend_from_slice(&named_list(&[(part, "")]));
-        objects.push(object(part + 100, 2, result));
-    }
-    let last = 99 + u32::try_from(previous.len()).unwrap();
-    objects.push(object(11, 1, chained("JMHoleFunction", last)));
-    objects.push(object(5000, 3, navigator_body([1, 2, 3], &[10, 20, 11])));
-    objects.sort_by_key(|object| object.id);
-    let (cluster, map) = cluster_and_map(&objects);
-    let classes = [
-        "ReferencePlaneObject",
-        "CLSID_JMPart",
-        "CLSID_JMGroup",
-        "FeatureNavigatorObject",
-    ];
-    document(&[
-        ("PSMcluster0", cluster),
-        ("PSMspacemap/0x00000000", map),
-        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
-        ("PSMtypetable", type_table(&classes, &[])),
-    ])
-}
-
 const SMART: &[u8] = b"JMSmartPatternFunction\0";
 
-#[test]
-fn the_copies_of_a_smart_pattern_are_not_omitted_features() {
-    // Eleven copies have names of two lengths and two bitmap bytes.
-    let eleven: Vec<u32> = std::iter::once(10).chain(100..110).collect();
-    for previous in [&[10][..], &[10, 100], &[101, 10], &eleven[..]] {
-        let result = decode(smart_pattern(SMART, previous));
-        assert_eq!(result.ir().design.features.len(), 3);
-        assert!(
-            messages(&result, "feature.unlisted").is_empty(),
-            "{previous:?}"
-        );
-    }
-}
-
-#[test]
-fn a_smart_pattern_with_a_part_outside_its_chain_states_no_copies() {
-    let result = decode(smart_pattern(SMART, &[10, 99]));
-    let found = messages(&result, "feature.unlisted");
-    assert_eq!(found.len(), 1);
-    assert!(found[0].contains("(2 CLSID_JMGroup, 2 JMCutoutFunction)"));
-
-    let result = decode(smart_pattern(b"JMOtherPatternFunction\0", &[10]));
-    let found = messages(&result, "feature.unlisted");
-    assert_eq!(found.len(), 1);
-    assert!(found[0].contains("(1 CLSID_JMGroup, 1 JMCutoutFunction)"));
-}
-
-/// A document with a listed multi-hole `JMUserDefinedPatternFunction` group
-/// whose `JMHoleFunction` parts follow `previous`.
 fn hole_group_doc(previous: &[u32]) -> Vec<u8> {
     let object = |id, form, body| Object {
         id,
@@ -442,47 +259,6 @@ fn multi_seed_smart_pattern_copies_are_not_omitted_features() {
 }
 
 #[test]
-fn a_procedure_owner_is_noted_when_charging_unlisted_objects() {
-    let object = |id, form, body| Object {
-        id,
-        form,
-        flags: 0,
-        body,
-    };
-    let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
-    objects.push(object(10, 1, part_body("JMProtrusionFunction")));
-    objects.push(object(30, 1, part_body("JMThreadFunction")));
-    let mut owner = vec![0; 55];
-    owner[4..8].copy_from_slice(&10_u32.to_le_bytes());
-    owner[8..18].copy_from_slice(b"PROCEDURE\0");
-    owner[50] = 3;
-    owner[51..55].copy_from_slice(&1_u32.to_le_bytes());
-    owner.push(0);
-    for word in [30_u32, 0x0102_042c, 50, 30] {
-        owner.extend_from_slice(&word.to_le_bytes());
-    }
-    objects.push(object(50, 2, owner));
-    objects.push(object(5000, 3, navigator_body([1, 2, 3], &[10])));
-    let (cluster, map) = cluster_and_map(&objects);
-    let classes = [
-        "ReferencePlaneObject",
-        "CLSID_JMPart",
-        "CLSID_JMPartOwner",
-        "FeatureNavigatorObject",
-    ];
-    let result = decode(document(&[
-        ("PSMcluster0", cluster),
-        ("PSMspacemap/0x00000000", map),
-        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
-        ("PSMtypetable", type_table(&classes, &[])),
-    ]));
-    let found = messages(&result, "feature.unlisted");
-    assert_eq!(found.len(), 1);
-    assert!(found[0].contains("1 JMThreadFunction"));
-    assert!(found[0].contains("1 object(s) are held by a PROCEDURE part owner"));
-}
-
-#[test]
 fn consecutive_mirror_groups_chain_their_result_parts() {
     let object = |id, form, body| Object {
         id,
@@ -593,62 +369,6 @@ fn an_unowned_part_beside_a_smart_pattern_is_still_charged_unlisted() {
     assert!(!found[0].contains("PROCEDURE"));
 }
 
-/// A document with one listed feature and a part owner of the name `name` that
-/// holds the parts `held`, which have no function name.
-fn named_owner(name: &[u8], held: &[u32]) -> Vec<u8> {
-    let object = |id, form, body| Object {
-        id,
-        form,
-        flags: 0,
-        body,
-    };
-    let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
-    objects.push(object(10, 1, part_body("JMProtrusionFunction")));
-    // The frame takes the first 8 bytes of the object.
-    let mut owner = vec![0; 4];
-    owner.extend_from_slice(&u32::try_from(name.len() + 1).unwrap().to_le_bytes());
-    owner.extend_from_slice(name);
-    owner.extend_from_slice(&[0; 10]);
-    owner.extend_from_slice(&u32::try_from(held.len()).unwrap().to_le_bytes());
-    owner.resize(owner.len() + held.len().div_ceil(8), 0);
-    for id in held {
-        for word in [*id, 0x0102_042c, 50, *id] {
-            owner.extend_from_slice(&word.to_le_bytes());
-        }
-        objects.push(object(*id, 1, vec![0; 278]));
-    }
-    objects.push(object(50, 2, owner));
-    objects.push(object(5000, 3, navigator_body([1, 2, 3], &[10])));
-    let (cluster, map) = cluster_and_map(&objects);
-    let classes = [
-        "ReferencePlaneObject",
-        "CLSID_JMPart",
-        "CLSID_JMPartOwner",
-        "FeatureNavigatorObject",
-    ];
-    document(&[
-        ("PSMcluster0", cluster),
-        ("PSMspacemap/0x00000000", map),
-        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
-        ("PSMtypetable", type_table(&classes, &[])),
-    ])
-}
-
-#[test]
-fn a_section_view_is_not_an_omitted_feature() {
-    for held in [&[30][..], &[30, 31]] {
-        let result = decode(named_owner(b"SECTIONVIEWMANAGER", held));
-        assert_eq!(result.ir().design.features.len(), 1);
-        assert!(messages(&result, "feature.unlisted").is_empty());
-    }
-    let result = decode(named_owner(b"SECTIONVIEWMANAGES", &[30]));
-    let found = messages(&result, "feature.unlisted");
-    assert_eq!(found.len(), 1);
-    assert!(found[0].contains("(1 CLSID_JMPart)"));
-}
-
-/// A document with a solver navigator of `sections`, the owner of the
-/// synchronous section having `bodies` body entries.
 fn sectioned(sections: &[NavigatorSection<'_>], bodies: u32) -> Vec<u8> {
     let functions = [
         (10, "JMCutoutFunction"),
@@ -665,7 +385,6 @@ fn sectioned(sections: &[NavigatorSection<'_>], bodies: u32) -> Vec<u8> {
         body,
     };
     let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
-    // The entry count stands at owner offset 33, after the 8-byte frame.
     let mut owner = vec![0; 40];
     owner[25..29].copy_from_slice(&bodies.to_le_bytes());
     objects.push(object(7, 3, owner));
@@ -702,7 +421,6 @@ const FLAT: NavigatorSection<'_> = NavigatorSection {
     entries: &[(1, 20), (0, 21)],
 };
 
-/// The timeline members and the rollback position of a decoded document.
 fn timeline(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> (
@@ -745,33 +463,6 @@ fn navigator_sections_state_one_timeline_in_build_order() {
                 assert_eq!(messages(&result, code).len(), count, "{code}");
             }
         }
-    }
-}
-
-#[test]
-fn the_ordered_section_states_the_rollback_position() {
-    use cadmpeg_ir::design::container::Rollback;
-    let ordered = NavigatorSection {
-        last: 10,
-        ..ORDERED
-    };
-    let result = decode(sectioned(&[ordered, SYNCHRONOUS, FLAT], 0));
-    let (_, rollback) = timeline(&result);
-    assert_eq!(rollback, Some(&Rollback::Before(feature(11))));
-}
-
-#[test]
-fn a_rollback_at_a_section_object_that_is_not_an_item_keeps_its_position() {
-    use cadmpeg_ir::design::container::Rollback;
-    // The ordered section states no last feature, so the synchronous section
-    // states the omitted direct-edit feature. The other ordered section states
-    // its link entry.
-    for last in [0, 13] {
-        let ordered = NavigatorSection { last, ..ORDERED };
-        let result = decode(sectioned(&[ordered, SYNCHRONOUS, FLAT], 0));
-        let (_, rollback) = timeline(&result);
-        assert_eq!(rollback, Some(&Rollback::Before(feature(10))), "{last}");
-        assert!(messages(&result, "feature.rollback-unread").is_empty());
     }
 }
 

@@ -15,6 +15,7 @@ use cadmpeg_ir::native::NativeToken;
 use crate::decode;
 use crate::loss::F3dLossCode;
 use crate::writer::primitives::f3d_native;
+use crate::writer::read_written_document;
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
 use cadmpeg_ir::codec::write::edits::DesignEdit;
 use cadmpeg_ir::report::loss::LossNote;
@@ -25,9 +26,9 @@ pub(super) mod parameters;
 pub(crate) mod records;
 mod user_knots;
 use edits::{
-    assumed_body_display_loss, edited_bodies, edited_faces, validate_act_appearance_bindings,
-    validate_act_entity_edits, validate_act_guid_edits, validate_act_link_edits,
-    validate_act_registry_channel_edits, validate_body_member_edits,
+    assumed_body_display_loss, edited_bodies, edited_faces, edited_points,
+    validate_act_appearance_bindings, validate_act_entity_edits, validate_act_guid_edits,
+    validate_act_link_edits, validate_act_registry_channel_edits, validate_body_member_edits,
     validate_body_native_key_edits, validate_body_transform_edits, validate_body_visibility_edits,
     validate_coedge_sense_edits, validate_color_edits, validate_configuration_edits,
     validate_construction_recipe_edits, validate_creation_timestamp_edits, validate_curve_edits,
@@ -52,22 +53,6 @@ use records::{
     patch_tolerant_coedge_parameters, patch_transform_hints, patch_wire_topologies,
 };
 
-/// Apply supported semantic edits to a retained F3D archive.
-///
-/// `source` must be the F3D source represented by `target`. The function
-/// validates changed topology, geometry, design, sketch, history, and
-/// appearance fields before patching records. Unsupported edits return
-/// [`CodecError::NotImplemented`], except those of the design, which the
-/// patch leaves as the archive stores them and returns. The configuration
-/// tables are written as the configurations state them, and `losses` takes
-/// what they state otherwise.
-///
-/// Completeness of the patch outside the design is checked by rebuilding the
-/// document from the baseline plus the supported edits and comparing its
-/// machine-local content digest to the target's. Both sides are computed here,
-/// in this process, from this binary, which is the only setting in which
-/// [`decode::document_local_sha256`] means anything; the comparison is bitwise
-/// because the question is whether an unsupported field moved at all.
 pub(crate) fn write_semantic<'c: 'a, 'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'c>,
     token: NativeToken,
@@ -170,95 +155,58 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         baseline: baseline_native.as_ref(),
         target: target_native.as_ref(),
     };
-    let baseline_point_ids = baseline
-        .ir()
-        .geometry
-        .points
-        .iter()
-        .map(|point| point.id.as_str())
-        .collect::<std::collections::BTreeSet<_>>();
-    let target_point_ids = target
-        .geometry
-        .points
-        .iter()
-        .map(|point| point.id.as_str())
-        .collect::<std::collections::BTreeSet<_>>();
-    if baseline_point_ids != target_point_ids {
-        return Err(CodecError::NotImplemented(
-            "F3D point regeneration requires the unchanged point-id set and finite coordinates"
-                .into(),
-        ));
-    }
+    let moved_points = edited_points(&baseline.ir().geometry.points, &target.geometry.points)?;
     let edited_curves =
         validate_curve_edits(&baseline.ir().geometry.curves, &target.geometry.curves)?;
-    let mut before_curves = BTreeMap::new();
-    for item in &baseline.ir().geometry.curves {
-        if edited_curves.contains(item.id.as_str()) {
-            before_curves.entry(item.id.as_str()).or_insert(item);
-        }
-    }
-    let nurbs_curve_edits = target
-        .geometry
-        .curves
-        .iter()
-        .filter_map(|curve| match curve.geometry.solved() {
-            Some(SolvedCurveGeometry::Nurbs(nurbs))
-                if edited_curves.contains(curve.id.as_str()) =>
-            {
-                let before = before_curves.get(curve.id.as_str())?;
-                let Some(SolvedCurveGeometry::Nurbs(before)) = before.geometry.solved() else {
+    let nurbs_curve_edits =
+        edited_curves
+            .iter()
+            .filter_map(|(id, before, after)| {
+                let (
+                    Some(SolvedCurveGeometry::Nurbs(before)),
+                    Some(SolvedCurveGeometry::Nurbs(nurbs)),
+                ) = (before.geometry.solved(), after.geometry.solved())
+                else {
                     return None;
                 };
                 let mut nurbs = nurbs.clone();
-                if let Some(shift) = native_subset_shift(target, &curve.id) {
+                if let Some(shift) = native_subset_shift(target, &after.id) {
                     nurbs
                         .edit_knots(|knots| knots.iter_mut().for_each(|knot| *knot += shift))
                         .ok()?;
                 }
                 Some((
-                    curve.id.as_str().to_owned(),
+                    (*id).to_owned(),
                     NurbsCurveEdit {
                         periodic: (before.periodic() != nurbs.periodic())
                             .then_some(nurbs.periodic()),
                         curve: nurbs,
                     },
                 ))
-            }
-            _ => None,
-        })
-        .collect::<BTreeMap<_, _>>();
+            })
+            .collect::<BTreeMap<_, _>>();
     let pcurve_edits = validate_pcurve_edits(&baseline.ir().geometry, &target.geometry)?;
     let edited_surfaces =
         validate_surface_edits(&baseline.ir().geometry.surfaces, &target.geometry.surfaces)?;
-    let mut before_surfaces = BTreeMap::new();
-    for item in &baseline.ir().geometry.surfaces {
-        if edited_surfaces.contains(item.id.as_str()) {
-            before_surfaces.entry(item.id.as_str()).or_insert(item);
-        }
-    }
-    let nurbs_surface_edits = target
-        .geometry
-        .surfaces
+    let nurbs_surface_edits = edited_surfaces
         .iter()
-        .filter_map(|surface| match surface.geometry.solved() {
-            Some(SolvedSurfaceGeometry::Nurbs(nurbs))
-                if edited_surfaces.contains(surface.id.as_str()) =>
-            {
-                let before = before_surfaces.get(surface.id.as_str())?;
-                let Some(SolvedSurfaceGeometry::Nurbs(before)) = before.geometry.solved() else {
-                    return None;
-                };
-                Some((
-                    surface.id.as_str().to_owned(),
-                    NurbsSurfaceEdit {
-                        surface: nurbs.clone(),
-                        periodic: (before.u_periodic() != nurbs.u_periodic()
-                            || before.v_periodic() != nurbs.v_periodic())
-                        .then_some([nurbs.u_periodic(), nurbs.v_periodic()]),
-                    },
-                ))
-            }
-            _ => None,
+        .filter_map(|(id, before, after)| {
+            let (
+                Some(SolvedSurfaceGeometry::Nurbs(before)),
+                Some(SolvedSurfaceGeometry::Nurbs(nurbs)),
+            ) = (before.geometry.solved(), after.geometry.solved())
+            else {
+                return None;
+            };
+            Some((
+                (*id).to_owned(),
+                NurbsSurfaceEdit {
+                    surface: nurbs.clone(),
+                    periodic: (before.u_periodic() != nurbs.u_periodic()
+                        || before.v_periodic() != nurbs.v_periodic())
+                    .then_some([nurbs.u_periodic(), nurbs.v_periodic()]),
+                },
+            ))
         })
         .collect::<BTreeMap<_, _>>();
     let extrusion_direction_edits = validate_procedural_surface_edits(baseline.ir(), target)?;
@@ -320,8 +268,6 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
     let entity_color_edits = validate_color_edits(&bodies, &faces)?;
     let mut edge_range_edits =
         validate_edge_range_edits(&baseline.ir().geometry.edges, &target.geometry.edges)?;
-    // IR line-edge parameters are millimeter arc lengths; the native stream
-    // stores centimeters. Conic parameters are angles in both.
     let mut edge_curves = BTreeMap::new();
     let mut lines = std::collections::BTreeSet::new();
     if !edge_range_edits.is_empty() {
@@ -578,165 +524,125 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
             ));
         }
     }
-    let positions = target
-        .geometry
-        .points
+    let positions = moved_points
         .iter()
-        .map(|point| (point.id.as_str().to_owned(), point.position().get()))
+        .map(|(id, _, point)| ((*id).to_owned(), point.position().get()))
         .collect::<BTreeMap<_, _>>();
-    let lines = target
-        .geometry
-        .curves
-        .iter()
-        .filter_map(|curve| match curve.geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-                let origin = line_curve.origin().get();
-                let direction = *line_curve.direction().as_raw();
-                edited_curves
-                    .contains(curve.id.as_str())
-                    .then(|| (curve.id.as_str().to_owned(), (origin, direction)))
+    let mut lines = BTreeMap::new();
+    let mut conics = BTreeMap::new();
+    let mut degenerate_curves = BTreeMap::new();
+    for (id, _, curve) in &edited_curves {
+        let CurveGeometry::Solved(geometry) = &curve.geometry else {
+            continue;
+        };
+        let id = (*id).to_owned();
+        match geometry {
+            SolvedCurveGeometry::Line(line) => {
+                lines.insert(id, (line.origin().get(), *line.direction().as_raw()));
             }
-            _ => None,
-        })
-        .collect::<BTreeMap<_, _>>();
-    let conics = target
-        .geometry
-        .curves
-        .iter()
-        .filter_map(|curve| match curve.geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-                let center = circle_curve.center().get();
-                let axis = *circle_curve.frame().axis().as_raw();
-                let ref_direction = *circle_curve.frame().reference().as_raw();
-                let radius = circle_curve.radius().get();
-                edited_curves.contains(curve.id.as_str()).then(|| {
+            SolvedCurveGeometry::Circle(circle) => {
+                let (frame, radius) = (circle.frame(), circle.radius().get());
+                conics.insert(
+                    id,
                     (
-                        curve.id.as_str().to_owned(),
-                        (center, axis, ref_direction, radius, radius),
-                    )
-                })
+                        circle.center().get(),
+                        *frame.axis().as_raw(),
+                        *frame.reference().as_raw(),
+                        radius,
+                        radius,
+                    ),
+                );
             }
-            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
-                let center = ellipse_curve.center().get();
-                let axis = *ellipse_curve.frame().axis().as_raw();
-                let major_direction = *ellipse_curve.frame().reference().as_raw();
-                let major_radius = ellipse_curve.major_radius().get();
-                let minor_radius = ellipse_curve.minor_radius().get();
-                edited_curves.contains(curve.id.as_str()).then(|| {
+            SolvedCurveGeometry::Ellipse(ellipse) => {
+                conics.insert(
+                    id,
                     (
-                        curve.id.as_str().to_owned(),
-                        (center, axis, major_direction, major_radius, minor_radius),
-                    )
-                })
+                        ellipse.center().get(),
+                        *ellipse.frame().axis().as_raw(),
+                        *ellipse.frame().reference().as_raw(),
+                        ellipse.major_radius().get(),
+                        ellipse.minor_radius().get(),
+                    ),
+                );
             }
-            _ => None,
-        })
-        .collect::<BTreeMap<_, _>>();
-    let degenerate_curves = target
-        .geometry
-        .curves
-        .iter()
-        .filter_map(|curve| match curve.geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(degenerate_curve)) => {
-                let point = degenerate_curve.point().get();
-                edited_curves
-                    .contains(curve.id.as_str())
-                    .then(|| (curve.id.as_str().to_owned(), point))
+            SolvedCurveGeometry::Degenerate(degenerate) => {
+                degenerate_curves.insert(id, degenerate.point().get());
             }
-            _ => None,
-        })
-        .collect::<BTreeMap<_, _>>();
-    let planes = target
-        .geometry
-        .surfaces
-        .iter()
-        .filter_map(|surface| match surface.geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-                let origin = plane_surface.origin().get();
-                let normal = *plane_surface.frame().axis().as_raw();
-                let u_axis = *plane_surface.frame().reference().as_raw();
-                edited_surfaces
-                    .contains(surface.id.as_str())
-                    .then(|| (surface.id.as_str().to_owned(), (origin, normal, u_axis)))
-            }
-            _ => None,
-        })
-        .collect::<BTreeMap<_, _>>();
-    let spheres = target
-        .geometry
-        .surfaces
-        .iter()
-        .filter_map(|surface| match surface.geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)) => {
-                let center = sphere_surface.center().get();
-                let axis = *sphere_surface.frame().axis().as_raw();
-                let ref_direction = *sphere_surface.frame().reference().as_raw();
-                let radius = sphere_surface.radius().get();
-                edited_surfaces.contains(surface.id.as_str()).then(|| {
+            _ => {}
+        }
+    }
+    let mut planes = BTreeMap::new();
+    let mut spheres = BTreeMap::new();
+    let mut tori = BTreeMap::new();
+    let mut cones = BTreeMap::new();
+    for (id, _, surface) in &edited_surfaces {
+        let SurfaceGeometry::Solved(geometry) = &surface.geometry else {
+            continue;
+        };
+        let id = (*id).to_owned();
+        match geometry {
+            SolvedSurfaceGeometry::Plane(plane) => {
+                planes.insert(
+                    id,
                     (
-                        surface.id.as_str().to_owned(),
-                        (center, axis, ref_direction, radius),
-                    )
-                })
+                        plane.origin().get(),
+                        *plane.frame().axis().as_raw(),
+                        *plane.frame().reference().as_raw(),
+                    ),
+                );
             }
-            _ => None,
-        })
-        .collect::<BTreeMap<_, _>>();
-    let tori = target
-        .geometry
-        .surfaces
-        .iter()
-        .filter_map(|surface| match surface.geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-                let center = torus_surface.center().get();
-                let axis = *torus_surface.frame().axis().as_raw();
-                let ref_direction = *torus_surface.frame().reference().as_raw();
-                let major_radius = torus_surface.major_radius().get();
-                let minor_radius = torus_surface.minor_radius().get();
-                edited_surfaces.contains(surface.id.as_str()).then(|| {
+            SolvedSurfaceGeometry::Sphere(sphere) => {
+                spheres.insert(
+                    id,
                     (
-                        surface.id.as_str().to_owned(),
-                        (center, axis, ref_direction, major_radius, minor_radius),
-                    )
-                })
+                        sphere.center().get(),
+                        *sphere.frame().axis().as_raw(),
+                        *sphere.frame().reference().as_raw(),
+                        sphere.radius().get(),
+                    ),
+                );
             }
-            _ => None,
-        })
-        .collect::<BTreeMap<_, _>>();
-    let cones = target
-        .geometry
-        .surfaces
-        .iter()
-        .filter_map(|surface| match surface.geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-                let origin = cylinder_surface.origin().get();
-                let axis = *cylinder_surface.frame().axis().as_raw();
-                let ref_direction = *cylinder_surface.frame().reference().as_raw();
-                let radius = cylinder_surface.radius().get();
-                edited_surfaces.contains(surface.id.as_str()).then(|| {
+            SolvedSurfaceGeometry::Torus(torus) => {
+                tori.insert(
+                    id,
                     (
-                        surface.id.as_str().to_owned(),
-                        (origin, axis, ref_direction, radius, 1.0, 0.0),
-                    )
-                })
+                        torus.center().get(),
+                        *torus.frame().axis().as_raw(),
+                        *torus.frame().reference().as_raw(),
+                        torus.major_radius().get(),
+                        torus.minor_radius().get(),
+                    ),
+                );
             }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-                let origin = cone_surface.origin().get();
-                let axis = *cone_surface.frame().axis().as_raw();
-                let ref_direction = *cone_surface.frame().reference().as_raw();
-                let radius = cone_surface.radius().get();
-                let ratio = cone_surface.ratio().get();
-                let half_angle = cone_surface.half_angle().get();
-                edited_surfaces.contains(surface.id.as_str()).then(|| {
+            SolvedSurfaceGeometry::Cylinder(cylinder) => {
+                cones.insert(
+                    id,
                     (
-                        surface.id.as_str().to_owned(),
-                        (origin, axis, ref_direction, radius, ratio, half_angle),
-                    )
-                })
+                        cylinder.origin().get(),
+                        *cylinder.frame().axis().as_raw(),
+                        *cylinder.frame().reference().as_raw(),
+                        cylinder.radius().get(),
+                        1.0,
+                        0.0,
+                    ),
+                );
             }
-            _ => None,
-        })
-        .collect::<BTreeMap<_, _>>();
+            SolvedSurfaceGeometry::Cone(cone) => {
+                cones.insert(
+                    id,
+                    (
+                        cone.origin().get(),
+                        *cone.frame().axis().as_raw(),
+                        *cone.frame().reference().as_raw(),
+                        cone.radius().get(),
+                        cone.ratio().get(),
+                        cone.half_angle().get(),
+                    ),
+                );
+            }
+            _ => {}
+        }
+    }
 
     let mut patched_protein_appearances = BTreeSet::new();
     let patch_member =
@@ -865,25 +771,41 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
             "one or more edited F3D appearances have no writable Protein carrier".into(),
         ));
     }
-    parameter_edits.verify(ctx, token, &output, table_target, &mut table_losses)?;
+    let destination = tables.as_ref().map(|tables| &tables.destination);
+    let read_losses = if parameter_edits.is_empty() {
+        destination.map_or_else(Vec::new, |tables| {
+            tables.read_back(token, ctx.policy(), &output, table_target)
+        })
+    } else {
+        read_written_document(&output, ctx.policy(), token, |read, native| {
+            let tables = destination.map_or_else(Vec::new, |tables| {
+                tables.differences(table_target, read, native)
+            });
+            parameter_edits
+                .differences(table_target, read, native)
+                .into_iter()
+                .chain(tables)
+                .collect()
+        })
+        .unwrap_or_else(|error| {
+            let tables = destination.map(|tables| tables.unread(&error));
+            parameter_edits
+                .unread(&error)
+                .into_iter()
+                .chain(tables)
+                .collect()
+        })
+    };
+    table_losses.extend(read_losses);
     parameter_edits.stale_losses(target, &mut table_losses);
     if let Some(tables) = tables {
         table_losses.extend(tables.losses);
-        tables.destination.read_back(
-            token,
-            ctx.policy(),
-            &output,
-            table_target,
-            &mut table_losses,
-        );
     }
     writer.write_all(&output)?;
     losses.extend(table_losses);
     Ok(dropped)
 }
 
-/// The shift from a subset curve's local parameter onto its ACIS parameter,
-/// which is the parameter of the curve it trims, negated on a reversed carrier.
 fn native_subset_shift(ir: &CadIr, curve: &cadmpeg_ir::ids::CurveId) -> Option<f64> {
     ir.geometry.procedural_curves.iter().find_map(|procedural| {
         let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(subset) =

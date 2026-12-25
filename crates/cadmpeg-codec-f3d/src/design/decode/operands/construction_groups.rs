@@ -46,11 +46,6 @@ use cadmpeg_ir::unknown::part::Cause;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
-/// The group parse of a scope reference. A record that the stream's type table
-/// registers with the point-data type is a point-data record and not a group.
-/// A record of the placement-construction type starts with its placement, whose
-/// zero words can pass for the fields of an empty group, so it is no unclosed
-/// group. Any other record, registered or not, is parsed.
 pub(super) fn reference_group_parse(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record_index: u32,
@@ -76,11 +71,6 @@ pub(super) fn reference_group_parse(
     }
 }
 
-/// Decode counted construction-operand groups named by feature scopes.
-///
-/// A scope reference member whose record opens the group grammar but does not
-/// close it is recorded on the owning scope, so a group the grammar cannot read
-/// is distinguishable from a reference member that is not a group at all.
 pub(crate) fn decode_construction_operand_groups(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -148,6 +138,7 @@ pub(crate) fn decode_construction_operand_groups(
                     | crate::records::feature::scope::DesignFeatureKind::ConvertToSheetMetal
                     | crate::records::feature::scope::DesignFeatureKind::Rip
                     | crate::records::feature::scope::DesignFeatureKind::CornerClosure
+                    | crate::records::feature::scope::DesignFeatureKind::Unfold
                     | crate::records::feature::scope::DesignFeatureKind::EdgeFlange
                     | crate::records::feature::scope::DesignFeatureKind::Hem
             )
@@ -250,18 +241,13 @@ pub(super) fn push_construction_operand_group(
     out.push(*group);
 }
 
-/// Outcome of reading a scope reference member as a construction-operand group.
 pub(crate) enum ConstructionOperandGroupParse {
-    /// The record does not open a construction-operand group.
     NotAGroup,
-    /// The record opens a group the grammar does not close.
     Unclosed,
-    /// A complete group.
     Complete(Box<DesignConstructionOperandGroup>),
 }
 
 impl ConstructionOperandGroupParse {
-    /// The group, where the record carried a complete one.
     #[cfg(test)]
     pub(super) fn complete(self) -> Option<DesignConstructionOperandGroup> {
         match self {
@@ -271,8 +257,6 @@ impl ConstructionOperandGroupParse {
     }
 }
 
-/// Extrude operand role before the ordered face groups are separated into
-/// start and termination uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PendingExtrudeRole {
     BodiesA,
@@ -351,7 +335,6 @@ pub(super) fn extrude_operand_role(
     }
 }
 
-/// Indexed frame identity and stream position.
 #[derive(Clone, Debug)]
 pub(crate) struct RecordFrame {
     pub(crate) record_index: u32,
@@ -418,8 +401,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
     if bytes.get(start + 11..start + 19) != Some(&[0; 8]) {
         return NotAGroup;
     }
-    // The record ends at its paired header: the next indexed header with its
-    // own index, or the end of the stream.
     let end = next_indexed_record_offset_with_index(bytes, start + 1, header.record_index)
         .unwrap_or(bytes.len());
     let Some(record_bytes) = bytes.get(..end) else {
@@ -433,8 +414,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
         return NotAGroup;
     };
     cursor += 4;
-    // A reference is at least one byte, so a count the rest of the record
-    // cannot supply is corrupt and must not reach the allocator.
     if end
         .checked_sub(cursor)
         .is_none_or(|remaining| index_from_u32(member_count) > remaining)
@@ -497,7 +476,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
         }
         cursor += 1;
     }
-    // The role occupies the high word of a u64 whose low word is zero.
     let role_at = cursor;
     let (Some(0), Some(role)) = (
         View::u32_le_at(record_bytes, role_at),
@@ -526,8 +504,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
     };
     cursor += 12;
 
-    // Past this point the record has opened the group grammar, so a tail that
-    // does not close is a group this reader cannot name.
     let Some(nested_index) = header.record_index.checked_add(1) else {
         return Unclosed;
     };
@@ -637,9 +613,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
         return Unclosed;
     };
 
-    // Face groups take their start/termination use from their ordered position
-    // in the scope, which `assign_extrude_face_roles` resolves once every group
-    // of the scope is decoded.
     let operand_role = match extrude_operand_role(scope, role) {
         Some(PendingExtrudeRole::BodiesA) => DesignConstructionOperandRole::ExtrudeBodiesA,
         Some(PendingExtrudeRole::BodiesB) => DesignConstructionOperandRole::ExtrudeBodiesB,
@@ -662,8 +635,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
     let Ok(opaque_scalar) = cadmpeg_ir::scalar::NonNegativeReal::try_from(opaque_scalar) else {
         return Unclosed;
     };
-    // Candidate records share this prologue. Allocate the counted references
-    // only after the role and paired frame establish the complete group grammar.
     if trailing_count > 1 {
         return Unclosed;
     }
@@ -752,7 +723,6 @@ pub(super) fn construction_tracking_registry<'cache>(
     Ok(registry.as_ref())
 }
 
-/// Bind exact typed records selected by construction-group trailing runs.
 pub(crate) fn bind_construction_operand_trailing_records(
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
@@ -865,7 +835,6 @@ pub(super) fn parse_construction_operand_flag(
     )
 }
 
-/// Bind exact persistent-entity path records selected by construction groups.
 pub(crate) fn bind_construction_operand_paths(
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
@@ -1083,9 +1052,6 @@ pub(super) fn parse_construction_operand_dual_transform(
     )
 }
 
-/// Take one reference naming a record of the same segment, advancing `at` past
-/// every byte it owns. Returns the record index and the byte offset of the low
-/// word of the target entity id.
 pub(super) fn take_record_reference(bytes: &[u8], at: &mut usize) -> Option<(u32, u64)> {
     let target_at = at.checked_add(1)?;
     let reference = take_reference(bytes, at)?;
@@ -1093,7 +1059,6 @@ pub(super) fn take_record_reference(bytes: &[u8], at: &mut usize) -> Option<(u32
     Some((u32::try_from(target).ok()?, u64::try_from(target_at).ok()?))
 }
 
-/// Decode the persistent identity frame named by each construction-operand group.
 pub(crate) fn decode_construction_operand_identities(
     scan: &ContainerScan,
     groups: &[DesignConstructionOperandGroup],
@@ -1148,13 +1113,6 @@ pub(crate) fn decode_construction_operand_identities(
     Ok((out, untyped))
 }
 
-/// Bind a contiguous unresolved-edge run to the construction group whose
-/// first identity wrapper terminates that run.
-///
-/// A group binds only when it has one identity chain, one terminating run,
-/// and a run cardinality equal to its operand count. Any other group keeps no
-/// lost-edge references; its unresolved records stay unrepaired and are
-/// reported as lost edge references.
 pub(crate) fn bind_lost_edge_groups(
     groups: &mut [DesignConstructionOperandGroup],
     identities: &[DesignConstructionOperandIdentity],

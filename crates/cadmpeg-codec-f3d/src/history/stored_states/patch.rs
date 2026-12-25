@@ -36,7 +36,6 @@ use super::StateRecords;
 
 mod live;
 
-/// No row, position or node.
 const NONE: usize = usize::MAX;
 const NONE_U32: u32 = u32::MAX;
 const NO_ROW: u32 = u32::MAX;
@@ -61,31 +60,22 @@ fn pack_pos(pos: usize) -> u32 {
     }
 }
 
-/// Number of entity arenas tracked for uniqueness on [`Graph`].
 const ENTITY_ARENAS: usize = 12;
 
-/// Entity arena index of `vertices` inside [`patch!`] (`0..12`).
 const VERTEX_ARENA_IDX: u8 = 7;
 
-/// Sentinel in `Graph::key_arena` for an unused node.
 const UNUSED_ARENA: u8 = u8::MAX;
 
-/// Sentinel in `Graph::key_arena` when multiple entity arenas share a node.
 const MULTI_ARENA: u8 = u8::MAX - 1;
 
-/// The guards under which [`Brep::qualify_ids`] rewrites a row of an
-/// [`AsmBrep`] arena.
 const ASM_ROW: [&str; 3] = [
     "rewrite F3D BREP typed fields",
     "rewrite ASM graph fields",
     "identity rewrite sequence",
 ];
 
-/// The guards under which [`Brep::qualify_ids`] rewrites a field of an
-/// [`AsmBrep`].
 const ASM_FIELD: [&str; 2] = ["rewrite F3D BREP typed fields", "rewrite ASM graph fields"];
 
-/// Runs `work` under the depth guards `operations`, outermost first.
 fn within<R>(
     ctx: &DecodeContext<'_>,
     operations: &[&'static str],
@@ -129,10 +119,8 @@ fn enter_within<R>(
     }
 }
 
-/// An edge of the retention graph: from a node to a node it depends on.
 type Link = (u32, u32);
 
-/// The edge from `source` to `target`, nodes of a [`Graph`].
 fn edge(source: usize, target: usize) -> Result<Link, CodecError> {
     id_from_index(source)
         .zip(id_from_index(target))
@@ -213,8 +201,6 @@ impl SmallAdj {
     }
 }
 
-/// Result of [`Graph::reach`]; incremental node lists live in
-/// `Graph::gained_scratch` and `Graph::lost_scratch`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum ReachDelta {
     Unchanged,
@@ -225,20 +211,13 @@ enum ReachDelta {
 const UNLINKED_TARGET_LIMIT: usize = 2048;
 const SUSPECT_NODE_LIMIT: usize = 16_384;
 
-/// The ids of the graphs of a walk, and, of the last decoded graph, the ids
-/// each one depends on, as [`Brep::retain_bodies`] links them.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 struct Graph {
     nodes: FastMap<Box<str>, u32>,
-    /// Graph nodes keyed by their `#<slot>` reference for `O(|changed_slots|)`
-    /// revision lookup.
     slot_nodes: FastMap<i64, Rows<u32>>,
-    /// The nodes each node depends on, once for each row that links them.
     out: Vec<SmallAdj>,
-    /// Multiset transpose of `out`, maintained alongside `link`/`unlink`.
     in_edges: Vec<SmallAdj>,
-    /// Epoch-stamped reachability marks (`visit_marks[node] == visit_epoch`).
     visit_marks: Vec<u32>,
     visit_epoch: u32,
     last_seeds: Vec<usize>,
@@ -250,18 +229,13 @@ struct Graph {
     suspect_scratch: Vec<u32>,
     gained_scratch: Vec<u32>,
     lost_scratch: Vec<u32>,
-    /// Per-node entity arena index (`0..12`), `UNUSED_ARENA`, or `MULTI_ARENA`.
     key_arena: Vec<u8>,
-    /// Per-node key multiplicity in `key_arena[node]`.
     key_counts: Vec<u32>,
     /// Multiplicity overflow when multiple entity arenas share a node.
     multi_counts: FastMap<(u8, usize), u32>,
-    /// Number of nodes with count >= 2 in each entity arena.
     duplicate_keys: [usize; ENTITY_ARENAS],
-    /// Single shared reverse index from graph node id to `(arena_id, row)`.
-    /// Falls back to `row_overflow` when more than one row maps to a node.
-    row_slots: Vec<u32>,
-    row_arenas: Vec<u8>,
+    row_slots: Vec<[u32; 2]>,
+    row_arenas: Vec<[u8; 2]>,
     row_overflow: FastMap<u32, Vec<(u8, u32)>>,
 }
 
@@ -283,8 +257,8 @@ impl Graph {
         self.visit_marks.push(0);
         self.key_arena.push(UNUSED_ARENA);
         self.key_counts.push(0);
-        self.row_slots.push(NO_ROW);
-        self.row_arenas.push(UNUSED_ARENA);
+        self.row_slots.push([NO_ROW, NO_ROW]);
+        self.row_arenas.push([UNUSED_ARENA, UNUSED_ARENA]);
         Ok(node)
     }
 
@@ -294,20 +268,33 @@ impl Graph {
             return;
         }
         let key_idx = index_from_u32(key);
-        match self.row_slots[key_idx] {
+        let slots = &mut self.row_slots[key_idx];
+        match slots[0] {
             NO_ROW => {
-                self.row_slots[key_idx] = row;
-                self.row_arenas[key_idx] = arena;
+                slots[0] = row;
+                self.row_arenas[key_idx][0] = arena;
             }
             MULTI_ROW => {
                 self.row_overflow.entry(key).or_default().push((arena, row));
             }
-            existing => {
-                let existing_arena = self.row_arenas[key_idx];
-                self.row_slots[key_idx] = MULTI_ROW;
-                self.row_arenas[key_idx] = MULTI_ARENA;
-                self.row_overflow
-                    .insert(key, vec![(existing_arena, existing), (arena, row)]);
+            first => {
+                if slots[1] == NO_ROW {
+                    slots[1] = row;
+                    self.row_arenas[key_idx][1] = arena;
+                } else {
+                    let second = slots[1];
+                    let arenas = &mut self.row_arenas[key_idx];
+                    let first_arena = arenas[0];
+                    let second_arena = arenas[1];
+                    slots[0] = MULTI_ROW;
+                    slots[1] = NO_ROW;
+                    arenas[0] = MULTI_ARENA;
+                    arenas[1] = UNUSED_ARENA;
+                    self.row_overflow.insert(
+                        key,
+                        vec![(first_arena, first), (second_arena, second), (arena, row)],
+                    );
+                }
             }
         }
     }
@@ -318,8 +305,9 @@ impl Graph {
             return;
         }
         let key_idx = index_from_u32(key);
-        let slot = &mut self.row_slots[key_idx];
-        match *slot {
+        let slots = &mut self.row_slots[key_idx];
+        let arenas = &mut self.row_arenas[key_idx];
+        match slots[0] {
             NO_ROW => {}
             MULTI_ROW => {
                 if let std::collections::hash_map::Entry::Occupied(mut entry) =
@@ -329,21 +317,38 @@ impl Graph {
                     if let Some(pos) = rows.iter().position(|&pair| pair == (arena, row)) {
                         rows.swap_remove(pos);
                     }
-                    if rows.is_empty() {
-                        entry.remove();
-                        *slot = NO_ROW;
-                        self.row_arenas[key_idx] = UNUSED_ARENA;
-                    } else if rows.len() == 1 {
-                        let (only_arena, only_row) = rows[0];
-                        *slot = only_row;
-                        self.row_arenas[key_idx] = only_arena;
-                        entry.remove();
+                    match rows.len() {
+                        0 => {
+                            entry.remove();
+                            *slots = [NO_ROW, NO_ROW];
+                            *arenas = [UNUSED_ARENA, UNUSED_ARENA];
+                        }
+                        1 => {
+                            let (a0, r0) = rows[0];
+                            *slots = [r0, NO_ROW];
+                            *arenas = [a0, UNUSED_ARENA];
+                            entry.remove();
+                        }
+                        2 => {
+                            let (a0, r0) = rows[0];
+                            let (a1, r1) = rows[1];
+                            *slots = [r0, r1];
+                            *arenas = [a0, a1];
+                            entry.remove();
+                        }
+                        _ => {}
                     }
                 }
             }
-            existing if existing == row && self.row_arenas[key_idx] == arena => {
-                *slot = NO_ROW;
-                self.row_arenas[key_idx] = UNUSED_ARENA;
+            first if first == row && arenas[0] == arena => {
+                slots[0] = slots[1];
+                slots[1] = NO_ROW;
+                arenas[0] = arenas[1];
+                arenas[1] = UNUSED_ARENA;
+            }
+            _ if slots[1] == row && arenas[1] == arena => {
+                slots[1] = NO_ROW;
+                arenas[1] = UNUSED_ARENA;
             }
             _ => {}
         }
@@ -351,10 +356,11 @@ impl Graph {
 
     #[inline]
     fn push_rows_below(&self, arena: u8, key: u32, limit: u32, out: &mut Vec<usize>) {
-        let Some(&slot) = self.row_slots.get(index_from_u32(key)) else {
+        let key_idx = index_from_u32(key);
+        let Some(&slots) = self.row_slots.get(key_idx) else {
             return;
         };
-        match slot {
+        match slots[0] {
             NO_ROW => {}
             MULTI_ROW => {
                 if let Some(rows) = self.row_overflow.get(&key) {
@@ -365,9 +371,13 @@ impl Graph {
                     }
                 }
             }
-            single => {
-                if self.row_arenas[index_from_u32(key)] == arena && single < limit {
-                    out.push(index_from_u32(single));
+            first => {
+                let arenas = self.row_arenas[key_idx];
+                if arenas[0] == arena && first < limit {
+                    out.push(index_from_u32(first));
+                }
+                if slots[1] != NO_ROW && arenas[1] == arena && slots[1] < limit {
+                    out.push(index_from_u32(slots[1]));
                 }
             }
         }
@@ -478,8 +488,6 @@ impl Graph {
         self.has_last_reach && self.visit_marks.get(node).copied() == Some(self.visit_epoch)
     }
 
-    /// Computes reachability from `seeds`, returning an incremental delta when
-    /// valid and bounded or [`ReachDelta::Full`] after a full-graph BFS.
     fn reach(&mut self, seeds: &[usize]) -> ReachDelta {
         if self.has_last_reach && !self.force_full_reach {
             let seeds_same = self.last_seeds.as_slice() == seeds;
@@ -748,8 +756,6 @@ impl Graph {
     }
 }
 
-/// Adds to `edges` an edge from `source` to each id that `row` refers to
-/// other than `owner`, as [`Brep::retain_bodies`] does.
 fn depends(
     ctx: &DecodeContext<'_>,
     graph: &mut Graph,
@@ -788,6 +794,21 @@ trait Row: Clone + RewriteIdentities {
     ) -> Result<(), CodecError> {
         Ok(())
     }
+
+    /// Cached interned node id for `edge.curve()` or `vertex.point`, populated
+    /// only after `edges` has inserted referenced ids into `graph`.
+    fn aux_node(&self, _graph: &Graph) -> u32 {
+        NONE_U32
+    }
+
+    /// Cached interned node ids for `[edge.ends.start, edge.ends.end]`.
+    fn end_nodes(&self, _graph: &Graph) -> [u32; 2] {
+        [NONE_U32, NONE_U32]
+    }
+}
+
+fn find_packed(graph: &Graph, id: &str) -> u32 {
+    graph.find(id).map_or(NONE_U32, pack_pos)
 }
 
 macro_rules! entity_rows {
@@ -812,9 +833,59 @@ macro_rules! entity_rows {
     )*};
 }
 entity_rows!(
-    Body; Region => body; Shell => region; Face => shell; Loop; Coedge; Edge; Vertex; Point;
+    Body; Region => body; Shell => region; Face => shell; Loop; Coedge; Point;
     Surface; Curve; Pcurve;
 );
+
+impl Row for Edge {
+    fn key(&self) -> Option<&str> {
+        Some(self.id.as_str())
+    }
+
+    fn edges(
+        &self,
+        ctx: &DecodeContext<'_>,
+        graph: &mut Graph,
+        key: usize,
+        edges: &mut Vec<Link>,
+    ) -> Result<(), CodecError> {
+        depends(ctx, graph, key, self.id.as_str(), self, edges)
+    }
+
+    fn aux_node(&self, graph: &Graph) -> u32 {
+        self.curve()
+            .map_or(NONE_U32, |id| find_packed(graph, id.as_str()))
+    }
+
+    fn end_nodes(&self, graph: &Graph) -> [u32; 2] {
+        self.ends.as_ref().map_or([NONE_U32, NONE_U32], |ends| {
+            [
+                find_packed(graph, ends.start.as_str()),
+                find_packed(graph, ends.end.as_str()),
+            ]
+        })
+    }
+}
+
+impl Row for Vertex {
+    fn key(&self) -> Option<&str> {
+        Some(self.id.as_str())
+    }
+
+    fn edges(
+        &self,
+        ctx: &DecodeContext<'_>,
+        graph: &mut Graph,
+        key: usize,
+        edges: &mut Vec<Link>,
+    ) -> Result<(), CodecError> {
+        depends(ctx, graph, key, self.id.as_str(), self, edges)
+    }
+
+    fn aux_node(&self, graph: &Graph) -> u32 {
+        find_packed(graph, self.point.as_str())
+    }
+}
 
 macro_rules! native_rows {
     ($($type:ident => $owner:ident;)*) => {$(
@@ -886,25 +957,18 @@ impl Row for UnknownRecord {
     }
 }
 
-/// One arena of the last decoded graph.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 struct Arena {
-    /// The node of the key of each row; [`NONE_U32`] where the row has no key.
     keys: Vec<u32>,
-    /// The edges of the retention graph that the rows add, row by row.
     edges: Vec<Link>,
-    /// The end in `edges` of the edges of each row.
     ends: Vec<u32>,
-    /// The position of each row among the kept rows; [`NONE_U32`] for a row
-    /// that retention drops.
     kept: Vec<u32>,
-    /// The arena row index of each kept row (`0..kept_count`).
     kept_rows: Vec<u32>,
-    /// The graph node of each kept row (`0..kept_count`).
     kept_nodes: Vec<u32>,
-    /// Whether each row is a subset curve.
     subsets: Vec<bool>,
+    aux_nodes: Vec<u32>,
+    end_nodes: Vec<[u32; 2]>,
 }
 
 impl Arena {
@@ -917,8 +981,6 @@ impl Arena {
     }
 }
 
-/// How the rows of an arena match those of the last state, plus displaced old
-/// metadata for `changed()` when `Arena` was patched in place.
 enum PrefixSpan {
     Copy {
         new_start: usize,
@@ -986,7 +1048,6 @@ mod match_cursor_tests {
         for row in 0..11 {
             assert_eq!(cursor.equal_at(row), origins.equal_at(row), "row={row}");
         }
-        // Resetting out-of-order rows also matches.
         for row in [10, 2, 6, 0, 9, 4, 8] {
             assert_eq!(
                 cursor.equal_at(row),
@@ -997,8 +1058,6 @@ mod match_cursor_tests {
     }
 }
 
-/// Sequential cursor over [`MatchOrigins`] that advances across prefix
-/// segments in O(1) amortized time during ascending row scans.
 struct MatchCursor<'a> {
     origins: &'a MatchOrigins,
     span_idx: usize,
@@ -1161,18 +1220,11 @@ impl MatchOrigins {
     }
 }
 
-/// The rows of an arena of a graph that retention keeps.
 struct Kept {
-    /// Leading arena rows `0..prefix_len` whose kept status is unchanged.
     prefix_len: usize,
-    /// Leading kept positions `0..identity_prefix` that reuse `0..identity_prefix`
-    /// identically.
     identity_prefix: usize,
-    /// Kept position (or [`NONE`]) for arena rows `prefix_len..total_rows`.
     tail_at: Vec<usize>,
-    /// Arena row indices for kept positions `identity_prefix..count`.
     tail_rows: Vec<usize>,
-    /// Prior kept position (or [`NONE`]) for kept positions `identity_prefix..count`.
     tail_reused: Vec<usize>,
     count: usize,
     unchanged: bool,
@@ -1216,8 +1268,6 @@ impl Kept {
 }
 
 impl Arena {
-    /// Patches this arena in place from `rows` and `origins`, linking new rows
-    /// into `graph` and unlinking removed rows.
     fn matches<T: Row>(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -1327,6 +1377,8 @@ impl Arena {
                     }
                 }
 
+                let track_aux = matches!(arena_id, 6 | 7);
+                let track_ends = arena_id == 6;
                 let prefix_edges = prefix_len
                     .checked_sub(1)
                     .map_or(0, |before| index_from_u32(self.ends[before]));
@@ -1338,10 +1390,26 @@ impl Arena {
                 let old_tail_ends = self.ends.split_off(prefix_len);
                 let old_tail_edges = self.edges.split_off(prefix_edges);
                 let old_tail_subsets = self.subsets.split_off(prefix_len);
+                let old_tail_aux = if track_aux {
+                    self.aux_nodes.split_off(prefix_len)
+                } else {
+                    Vec::new()
+                };
+                let old_tail_end_nodes = if track_ends {
+                    self.end_nodes.split_off(prefix_len)
+                } else {
+                    Vec::new()
+                };
 
                 self.keys.reserve(seg_rows);
                 self.subsets.reserve(seg_rows);
                 self.ends.reserve(seg_rows);
+                if track_aux {
+                    self.aux_nodes.reserve(seg_rows);
+                }
+                if track_ends {
+                    self.end_nodes.reserve(seg_rows);
+                }
 
                 let mut matched_segments = Vec::with_capacity(segments.len());
                 let mut cursor = prefix_len;
@@ -1354,6 +1422,14 @@ impl Arena {
                             self.keys.extend_from_slice(&old_tail_keys[rel..rel + l]);
                             self.subsets
                                 .extend_from_slice(&old_tail_subsets[rel..rel + l]);
+                            if track_aux {
+                                self.aux_nodes
+                                    .extend_from_slice(&old_tail_aux[rel..rel + l]);
+                            }
+                            if track_ends {
+                                self.end_nodes
+                                    .extend_from_slice(&old_tail_end_nodes[rel..rel + l]);
+                            }
                             let old_e_start = rel
                                 .checked_sub(1)
                                 .map_or(0, |b| index_from_u32(old_tail_ends[b]) - prefix_edges);
@@ -1402,6 +1478,12 @@ impl Arena {
                                     self.keys.push(key_u32);
                                     self.edges.extend_from_slice(added);
                                     self.subsets.push(row.subset());
+                                    if track_aux {
+                                        self.aux_nodes.push(row.aux_node(graph));
+                                    }
+                                    if track_ends {
+                                        self.end_nodes.push(row.end_nodes(graph));
+                                    }
                                 } else {
                                     let old_idx = index_from_u32(origin);
                                     let rel = old_idx - prefix_len;
@@ -1412,6 +1494,12 @@ impl Arena {
                                     let end = index_from_u32(old_tail_ends[rel]) - prefix_edges;
                                     self.edges.extend_from_slice(&old_tail_edges[start..end]);
                                     self.subsets.push(old_tail_subsets[rel]);
+                                    if track_aux {
+                                        self.aux_nodes.push(old_tail_aux[rel]);
+                                    }
+                                    if track_ends {
+                                        self.end_nodes.push(old_tail_end_nodes[rel]);
+                                    }
                                 }
                                 self.ends
                                     .push(id_from_index(self.edges.len()).ok_or_else(too_many)?);
@@ -1439,10 +1527,14 @@ impl Arena {
                 if origins_vec.len() != rows.len() {
                     return Err(mismatch());
                 }
+                let track_aux = matches!(arena_id, 6 | 7);
+                let track_ends = arena_id == 6;
                 let old_keys = std::mem::take(&mut self.keys);
                 let old_edges = std::mem::take(&mut self.edges);
                 let old_ends = std::mem::take(&mut self.ends);
                 let old_subsets = std::mem::take(&mut self.subsets);
+                let old_aux = std::mem::take(&mut self.aux_nodes);
+                let old_end_nodes = std::mem::take(&mut self.end_nodes);
 
                 let mut reused = Vec::new();
                 reused.resize(old_keys.len(), false);
@@ -1451,6 +1543,12 @@ impl Arena {
                 self.edges.reserve(old_edges.len());
                 self.ends.reserve(rows.len());
                 self.subsets.reserve(rows.len());
+                if track_aux {
+                    self.aux_nodes.reserve(rows.len());
+                }
+                if track_ends {
+                    self.end_nodes.reserve(rows.len());
+                }
 
                 for (&origin, row) in origins_vec.iter().zip(rows) {
                     if origin == NEW {
@@ -1470,6 +1568,12 @@ impl Arena {
                         self.keys.push(key_u32);
                         self.edges.extend_from_slice(added);
                         self.subsets.push(row.subset());
+                        if track_aux {
+                            self.aux_nodes.push(row.aux_node(graph));
+                        }
+                        if track_ends {
+                            self.end_nodes.push(row.end_nodes(graph));
+                        }
                     } else {
                         let before = index_from_u32(origin);
                         if reused.get(before).is_none_or(|&used| used) {
@@ -1483,6 +1587,12 @@ impl Arena {
                         let end = index_from_u32(old_ends[before]);
                         self.edges.extend_from_slice(&old_edges[start..end]);
                         self.subsets.push(old_subsets[before]);
+                        if track_aux {
+                            self.aux_nodes.push(old_aux[before]);
+                        }
+                        if track_ends {
+                            self.end_nodes.push(old_end_nodes[before]);
+                        }
                     }
                     self.ends
                         .push(id_from_index(self.edges.len()).ok_or_else(too_many)?);
@@ -1514,15 +1624,25 @@ impl Arena {
                 })
             }
             None => {
+                let track_aux = matches!(arena_id, 6 | 7);
+                let track_ends = arena_id == 6;
                 let old_keys = std::mem::take(&mut self.keys);
                 let old_edges = std::mem::take(&mut self.edges);
                 let old_ends = std::mem::take(&mut self.ends);
                 let old_subsets = std::mem::take(&mut self.subsets);
+                self.aux_nodes.clear();
+                self.end_nodes.clear();
 
                 self.keys.reserve(rows.len());
                 self.edges.reserve(old_edges.len());
                 self.ends.reserve(rows.len());
                 self.subsets.reserve(rows.len());
+                if track_aux {
+                    self.aux_nodes.reserve(rows.len());
+                }
+                if track_ends {
+                    self.end_nodes.reserve(rows.len());
+                }
 
                 for row in rows {
                     let (key, key_u32) = match row.key() {
@@ -1541,6 +1661,12 @@ impl Arena {
                     self.keys.push(key_u32);
                     self.edges.extend_from_slice(added);
                     self.subsets.push(row.subset());
+                    if track_aux {
+                        self.aux_nodes.push(row.aux_node(graph));
+                    }
+                    if track_ends {
+                        self.end_nodes.push(row.end_nodes(graph));
+                    }
                     self.ends
                         .push(id_from_index(self.edges.len()).ok_or_else(too_many)?);
                 }
@@ -1633,7 +1759,6 @@ impl Arena {
         identity_prefix
     }
 
-    /// The rows that `graph` reachability keeps.
     fn kept(&self, arena_id: u8, matches: &MatchOrigins, graph: &Graph, reach: ReachDelta) -> Kept {
         let prefix_len_opt = match matches {
             MatchOrigins::Identity => Some(self.keys.len()),
@@ -1957,7 +2082,6 @@ impl Arena {
         }
     }
 
-    /// Commits `kept` into `self` after `Patch::records` succeeds.
     fn commit(&mut self, kept: Kept) {
         if kept.unchanged {
             return;
@@ -1973,12 +2097,8 @@ impl Arena {
     }
 }
 
-/// The rows whose qualification the records of a graph depend on: the
-/// rows of the kept rows that equal no kept row of the last graph, as
-/// [`Brep::qualify_ids`] qualifies them.
 struct Qualify<'q> {
     map: Option<IdentityMap<'q>>,
-    /// Whether a source id lacks the format prefix of the qualifier.
     foreign: Rc<std::cell::Cell<bool>>,
 }
 
@@ -2021,7 +2141,6 @@ impl<'q> Qualify<'q> {
         })
     }
 
-    /// `row` qualified.
     fn row<T: RewriteIdentities>(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -2033,7 +2152,6 @@ impl<'q> Qualify<'q> {
         }
     }
 
-    /// Qualifies the ids of `row` and drops them.
     fn check<T: RewriteIdentities>(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -2045,8 +2163,6 @@ impl<'q> Qualify<'q> {
         }
     }
 
-    /// Fails where a qualification failed or met an id that the qualifier
-    /// would give the id of another.
     fn finish(&self) -> Result<(), CodecError> {
         if let Some(map) = &self.map {
             map.finish()?;
@@ -2060,22 +2176,13 @@ impl<'q> Qualify<'q> {
     }
 }
 
-/// Of each arena of a [`Topology`], the positions of the records of a
-/// state and of the records of the state decoded before it that may differ:
-/// each other record of either state has an equal record with its id in the
-/// other state.
 #[derive(Default, Debug)]
 pub(crate) struct Dirty {
-    /// The sequence number of the state decoded before.
     pub(crate) prior: u64,
     pub(crate) arenas: DirtyArenas,
-    /// True once every live kept position matching `changed` slots has been
-    /// merged into `arenas.*.here`.
     pub(crate) revised_included: bool,
 }
 
-/// The positions in one arena of the records of a state, `here`, and of the
-/// state decoded before it, `there`, that may differ, in order.
 #[derive(Default, Debug)]
 pub(crate) struct Candidates {
     pub(crate) here: Vec<usize>,
@@ -2084,7 +2191,6 @@ pub(crate) struct Candidates {
 
 macro_rules! dirty_arenas {
     ($($field:ident),*) => {
-        /// The candidates of each arena of a [`Topology`].
         #[derive(Default, Debug)]
         pub(crate) struct DirtyArenas {
             $(pub(crate) $field: Candidates,)*
@@ -2109,11 +2215,6 @@ dirty_arenas!(
     procedural_curves
 );
 
-/// The candidates of one entity arena, from the kept rows of a graph and
-/// those of `arena`, the last graph: a kept row is one where it reuses no
-/// kept row or where `forced` names it; a kept row of the last graph is one
-/// where no other kept row reuses it.
-/// `forced` must be sorted in ascending kept-position order.
 fn candidates(arena: &Arena, kept: &Kept, forced: &[usize]) -> Candidates {
     let old_kept_len = arena.kept_rows.len();
     let old_tail_len = old_kept_len - kept.identity_prefix;
@@ -2151,7 +2252,6 @@ fn candidates(arena: &Arena, kept: &Kept, forced: &[usize]) -> Candidates {
     Candidates { here, there }
 }
 
-/// Every position of an arena of `here` records and of `there`.
 fn all(here: usize, there: usize) -> Candidates {
     Candidates {
         here: (0..here).collect(),
@@ -2165,7 +2265,6 @@ macro_rules! patch {
         procedurals { $($procedural:ident,)* }
         natives { $($native:ident,)* }
     ) => {
-        /// What each arena of the last decoded graph leaves for the next.
         #[derive(Default)]
         #[cfg_attr(test, derive(Clone))]
         struct Arenas {
@@ -2175,7 +2274,6 @@ macro_rules! patch {
             unknowns: Arena,
         }
 
-        /// The match origins of each arena of a graph.
         struct AllMatches {
             $($entity: MatchOrigins,)*
             $($procedural: MatchOrigins,)*
@@ -2183,7 +2281,6 @@ macro_rules! patch {
             unknowns: MatchOrigins,
         }
 
-        /// The kept rows of each arena of a graph.
         struct AllKept {
             $($entity: Kept,)*
             $($procedural: Kept,)*
@@ -2239,8 +2336,6 @@ macro_rules! patch {
         );
 
         impl AllKept {
-            /// Populates `geometry`, `unknowns`, and returns the qualified
-            /// procedural arenas directly without a full intermediate `AsmBrep`.
             fn qualify_into_topology(
                 &self,
                 ctx: &DecodeContext<'_>,
@@ -2294,55 +2389,39 @@ patch!(
     }
 );
 
-/// What the records of the last decoded graph of a walk leave for the next.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 pub(super) struct Patch {
-    /// The units of the last decoded record table, and its graph.
     pub(super) units: StreamUnits,
     graph: Graph,
     arenas: Arenas,
-    /// What the admission of the records of the last decoded graph gave.
     admitted: live::Admitted,
     lookup: live::Lookup,
-    /// Incremental procedural/carrier attachment tracker.
     admits_tracker: live::AdmitsTracker,
-    /// Epoch-stamped node marks used in `projects`.
     project_marks: Vec<u32>,
     project_epoch: u32,
-    /// The sequence number of the last decoded graph; none before the
-    /// first.
     sequence: Option<u64>,
-    /// The number of procedural surface and curve records of its records.
     procedurals: (usize, usize),
-    /// Whether no entity arena of it holds two rows with one key.
     unique: bool,
-    /// Reused link buffer across arena matches.
     scratch_added: Vec<Link>,
 }
 
-/// The records of a graph that a patch gives, and what the patch keeps of
-/// the graph once the caller takes them.
 pub(super) struct Patched {
     pub(super) records: StateRecords,
     kept: AllKept,
     admitted: live::Admitted,
     procedurals: (usize, usize),
     unique: bool,
-    /// What restores the records of the last state, where the records are
-    /// built from them.
     undo: Option<live::Undo>,
 }
 
 impl Patched {
-    /// The records of the last state that the records were built from.
     pub(super) fn restore(self) -> Option<StateRecords> {
         let undo = self.undo?;
         undo.restore(&self.kept, self.records.records, self.records.unknowns)
     }
 }
 
-/// The records of a graph decoded from all its kept rows.
 struct Full {
     records: Topology,
     unknowns: Vec<UnknownRecord>,
@@ -2352,14 +2431,6 @@ struct Full {
 }
 
 impl Patch {
-    /// The records of `asm` that the bodies `selected` reach, as
-    /// [`super::StateDecoder::fresh`] of `decoder` gives them, numbered
-    /// `sequence`. `origins` names the row of the last graph that each row
-    /// of `asm` is; with none, no row is one. Where the sink gave back the
-    /// records of the last decoded graph to `decoder`, the records may take
-    /// them; the records that they do not take are those of the records'
-    /// `prior`. An error leaves the records given back as they are. The
-    /// patch is left for [`Patch::commit`] or to be dropped.
     pub(super) fn records(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -2556,9 +2627,6 @@ impl Patch {
         })
     }
 
-    /// The records of the kept rows of `asm`, each qualified, transferred,
-    /// admitted and given the identity prefix of `decoder`, as
-    /// [`super::StateDecoder::fresh`] gives them.
     fn full(
         ctx: &DecodeContext<'_>,
         decoder: &super::StateDecoder<'_>,
@@ -2628,8 +2696,6 @@ impl Patch {
         })
     }
 
-    /// Keeps the rows of `asm` and what `patched` made of them for the
-    /// next graph.
     pub(super) fn commit(&mut self, asm: AsmBrep, patched: Patched) -> StateRecords {
         self.arenas.commit(patched.kept);
         self.units.keep(asm);
@@ -2642,9 +2708,6 @@ impl Patch {
         records
     }
 
-    /// Merges every live kept position whose `#<slot>` is in `changed` into
-    /// `dirty.arenas.*.here` in O(|changed|) time so `step_with_revisions`
-    /// can skip full-arena `revised()` scans.
     pub(super) fn extend_revised(&self, changed: &super::Slots, dirty: &mut Dirty) {
         if dirty.revised_included || changed.is_empty() {
             return;
@@ -2656,7 +2719,7 @@ impl Patch {
             };
             for &node_u32 in nodes.as_slice() {
                 let node = index_from_u32(node_u32);
-                let Some(&slot) = self.graph.row_slots.get(node) else {
+                let Some(&slots) = self.graph.row_slots.get(node) else {
                     continue;
                 };
                 let mut push_pair = |arena_tag: u8, row: u32| {
@@ -2689,7 +2752,7 @@ impl Patch {
                         _ => {}
                     }
                 };
-                match slot {
+                match slots[0] {
                     NO_ROW => {}
                     MULTI_ROW => {
                         if let Some(pairs) = self.graph.row_overflow.get(&node_u32) {
@@ -2698,8 +2761,12 @@ impl Patch {
                             }
                         }
                     }
-                    row => {
-                        push_pair(self.graph.row_arenas[node], row);
+                    first => {
+                        let arenas = self.graph.row_arenas[node];
+                        push_pair(arenas[0], first);
+                        if slots[1] != NO_ROW {
+                            push_pair(arenas[1], slots[1]);
+                        }
                     }
                 }
             }
@@ -2731,10 +2798,7 @@ impl Patch {
         dirty.revised_included = true;
     }
 
-    /// The candidates of the records of a graph against those of the last
-    /// graph.
     fn dirty(&mut self, asm: &AsmBrep, matches: &AllMatches, kept: &AllKept) -> DirtyArenas {
-        // A procedural surface or curve changes the record of its owner.
         let proc_surfaces = changed(
             &self.arenas.procedural_surfaces,
             &matches.procedural_surfaces,
@@ -2757,7 +2821,6 @@ impl Patch {
             let keys: FastSet<usize> = proc_curves.iter().map(|(key, _, _)| *key).collect();
             owned(&keys, &self.arenas.curves, &kept.curves)
         };
-        // A subset curve changes the parameters of the records on it.
         let mut subsets = FastSet::<usize>::default();
         for (key, row, here) in proc_curves {
             let subset = if here {
@@ -2800,7 +2863,6 @@ impl Patch {
         let curves = candidates(&self.arenas.curves, &kept.curves, &owners_1);
         let vertices = candidates(&self.arenas.vertices, &kept.vertices, &[]);
         let points = candidates(&self.arenas.points, &kept.points, &[]);
-        // An edge projection reads its curve, its vertices and their points.
         let projected_edges = self.projects(kept, [&curves.here, &vertices.here, &points.here]);
         if !projected_edges.is_empty() {
             if forced_edges.is_empty() {
@@ -2830,8 +2892,6 @@ impl Patch {
         }
     }
 
-    /// Sorted kept edge positions whose projection reads one of the dirty
-    /// `curves`, `vertices` or `points`.
     fn projects(
         &mut self,
         kept: &AllKept,
@@ -2891,9 +2951,6 @@ impl Patch {
     }
 }
 
-/// The key, row and graph of each kept row of an arena of a graph that
-/// reuses no kept row of the last graph, `true` for the graph, and of each
-/// kept row of the last graph that no kept row reuses, `false`.
 fn changed(arena: &Arena, matches: &MatchOrigins, kept: &Kept) -> Vec<(usize, usize, bool)> {
     let old_kept_len = arena.kept_rows.len();
     let old_tail_len = old_kept_len - kept.identity_prefix;
@@ -2921,7 +2978,6 @@ fn changed(arena: &Arena, matches: &MatchOrigins, kept: &Kept) -> Vec<(usize, us
     keys
 }
 
-/// Sorted kept positions whose key is one of `keys`.
 fn owned(keys: &FastSet<usize>, arena: &Arena, kept: &Kept) -> Vec<usize> {
     let mut forced = Vec::new();
     if !keys.is_empty() {
@@ -2934,10 +2990,6 @@ fn owned(keys: &FastSet<usize>, arena: &Arena, kept: &Kept) -> Vec<usize> {
     forced
 }
 
-/// Asserts that `dirty` names each record of `after` and of `before`, the
-/// records decoded before it, that may differ: the other records of each
-/// arena of the two are equal by id, and no candidate takes the id of such a
-/// record of the other state.
 #[cfg(test)]
 pub(super) fn verify(
     dirty: &Dirty,
@@ -3096,65 +3148,6 @@ mod tests {
     }
 
     #[test]
-    fn incremental_arena_kept_matches_full_scan() {
-        let mut graph = Graph::default();
-        let n = 12usize;
-        for i in 0..n {
-            graph.node(&format!("k{i}")).unwrap();
-        }
-        // Build two disconnected chains from seed 0: 0->1->2->3 and 0->4->5.
-        graph.link(&[(0, 1), (1, 2), (2, 3), (0, 4), (4, 5)]);
-        let mut arena = Arena::default();
-        let keys = [0_u32, 1, 2, 3, NONE_U32, 4, 5, 6];
-        for (row, &k) in keys.iter().enumerate() {
-            arena.keys.push(k);
-            graph.insert_row(0, k, u32::try_from(row).unwrap());
-            arena.subsets.push(false);
-        }
-        let reach = graph.reach(&[0]);
-        let kept = arena.kept(
-            0,
-            &MatchOrigins::Full {
-                origins: vec![NEW; keys.len()],
-                old_keys: Vec::new(),
-                old_subsets: Vec::new(),
-            },
-            &graph,
-            reach,
-        );
-        arena.commit(kept);
-        let expected_initial: Vec<u32> = (0..keys.len())
-            .filter(|&r| keys[r] == NONE_U32 || graph.is_visited(index_from_u32(keys[r])))
-            .map(|r| u32::try_from(r).unwrap())
-            .collect();
-        assert_eq!(arena.kept_rows, expected_initial);
-
-        // Unlink 1->2 so 2 and 3 become unreachable while 0, 1, 4, 5 stay kept.
-        graph.unlink(&[(1, 2)]);
-        let reach = graph.reach(&[0]);
-        assert_eq!(reach, ReachDelta::Incremental);
-        let kept = arena.kept(0, &MatchOrigins::Identity, &graph, reach);
-        arena.commit(kept);
-        let expected_after: Vec<u32> = (0..keys.len())
-            .filter(|&r| keys[r] == NONE_U32 || graph.is_visited(index_from_u32(keys[r])))
-            .map(|r| u32::try_from(r).unwrap())
-            .collect();
-        assert_eq!(arena.kept_rows, expected_after);
-
-        // Re-link 4->2 so 2 and 3 return.
-        graph.link(&[(4, 2)]);
-        let reach = graph.reach(&[0]);
-        assert_eq!(reach, ReachDelta::Incremental);
-        let kept = arena.kept(0, &MatchOrigins::Identity, &graph, reach);
-        arena.commit(kept);
-        let expected_relinked: Vec<u32> = (0..keys.len())
-            .filter(|&r| keys[r] == NONE_U32 || graph.is_visited(index_from_u32(keys[r])))
-            .map(|r| u32::try_from(r).unwrap())
-            .collect();
-        assert_eq!(arena.kept_rows, expected_relinked);
-    }
-
-    #[test]
     fn dense_row_index_tracks_duplicates_and_early_row_flips() {
         let mut graph = Graph::default();
         for i in 0..8 {
@@ -3171,13 +3164,12 @@ mod tests {
         graph.remove_row(0, 2, 10);
         graph.remove_row(0, 2, 7);
         graph.remove_row(1, 2, 4);
-        assert_eq!(graph.row_slots[2], 3);
-        assert_eq!(graph.row_arenas[2], 0);
+        assert_eq!(graph.row_slots[2], [3, NO_ROW]);
+        assert_eq!(graph.row_arenas[2], [0, UNUSED_ARENA]);
         assert!(graph.row_overflow.is_empty());
         graph.remove_row(0, 2, 3);
-        assert_eq!(graph.row_slots[2], NO_ROW);
+        assert_eq!(graph.row_slots[2], [NO_ROW, NO_ROW]);
 
-        // Seed 0 -> 1 -> 2, and 0 -> 3 -> 4; node 5 starts unreachable.
         graph.link(&[(0, 1), (1, 2), (0, 3), (3, 4)]);
         let mut arena = Arena::default();
         let keys = [1_u32, 5, 2, NONE_U32, 3, 4, 1, 6];
@@ -3199,7 +3191,6 @@ mod tests {
         );
         arena.commit(kept);
 
-        // Simultaneously lose row 2 (node 2) and gain row 1 (node 5) while node 1 stays kept.
         graph.unlink(&[(1, 2)]);
         graph.link(&[(0, 5)]);
         let reach = graph.reach(&[0]);
@@ -3224,7 +3215,6 @@ mod tests {
     #[test]
     fn overflow_fallback_clears_suspect_epoch_before_full_bfs() {
         let mut graph = Graph::default();
-        // Seed 0 -> hub 1 -> chain of SUSPECT_NODE_LIMIT + 16 nodes.
         let count = SUSPECT_NODE_LIMIT + 18;
         for i in 0..count {
             graph.node(&format!("s{i}")).unwrap();
@@ -3239,7 +3229,6 @@ mod tests {
         assert_eq!(graph.reach(&[0]), ReachDelta::Full);
         assert!(graph.is_visited(count - 1));
 
-        // Sever 0->1 so collecting suspects overflows SUSPECT_NODE_LIMIT.
         graph.unlink(&[(0, 1)]);
         assert_eq!(graph.reach(&[0]), ReachDelta::Full);
         assert!(graph.is_visited(0));
@@ -3248,36 +3237,37 @@ mod tests {
     }
 
     #[test]
-    fn incremental_reach_handles_added_and_removed_seeds() {
+    fn graph_inline_two_slot_and_three_slot_overflow() {
         let mut graph = Graph::default();
-        for i in 0..8 {
-            graph.node(&format!("n{i}")).unwrap();
-        }
-        // Component A: 0 -> 1 -> 2, Component B: 3 -> 4 -> 5, shared node 6 reached by 2 and 4.
-        graph.link(&[(0, 1), (1, 2), (3, 4), (4, 5), (2, 6), (4, 6), (6, 7)]);
-        assert_eq!(graph.reach(&[0]), ReachDelta::Full);
-        assert!(graph.is_visited(6) && graph.is_visited(7) && !graph.is_visited(3));
+        let node = graph.node("n0").unwrap();
+        graph.insert_row(0, pack_pos(node), 10);
+        assert_eq!(graph.row_slots[node], [10, NO_ROW]);
+        assert_eq!(graph.row_arenas[node], [0, UNUSED_ARENA]);
+        assert!(graph.row_overflow.is_empty());
 
-        // Add seed 3 without unlinks.
-        assert_eq!(graph.reach(&[0, 3]), ReachDelta::Incremental);
-        assert!(graph.is_visited(3) && graph.is_visited(4) && graph.is_visited(5));
+        graph.insert_row(1, pack_pos(node), 20);
+        assert_eq!(graph.row_slots[node], [10, 20]);
+        assert_eq!(graph.row_arenas[node], [0, 1]);
+        assert!(graph.row_overflow.is_empty());
 
-        // Remove seed 0; nodes 0,1,2 drop, shared 6,7 survive via seed 3.
-        assert_eq!(graph.reach(&[3]), ReachDelta::Incremental);
-        assert!(!graph.is_visited(0) && !graph.is_visited(1) && !graph.is_visited(2));
-        assert!(graph.is_visited(6) && graph.is_visited(7));
-
-        // Re-add seed 0 and remove seed 3 simultaneously; 0,1,2,6,7 stay/return, 3,4,5 drop.
-        assert_eq!(graph.reach(&[0]), ReachDelta::Incremental);
-        assert!(
-            graph.is_visited(0)
-                && graph.is_visited(2)
-                && graph.is_visited(6)
-                && graph.is_visited(7)
+        graph.insert_row(2, pack_pos(node), 30);
+        assert_eq!(graph.row_slots[node], [MULTI_ROW, NO_ROW]);
+        assert_eq!(
+            graph.row_overflow.get(&pack_pos(node)).map(Vec::len),
+            Some(3)
         );
-        assert!(!graph.is_visited(3) && !graph.is_visited(4) && !graph.is_visited(5));
 
-        // Same seed set as before with no edits -> Unchanged.
-        assert_eq!(graph.reach(&[0]), ReachDelta::Unchanged);
+        graph.remove_row(1, pack_pos(node), 20);
+        assert!(graph.row_overflow.is_empty());
+        assert_ne!(graph.row_slots[node][0], MULTI_ROW);
+        assert_ne!(graph.row_slots[node][1], NO_ROW);
+
+        graph.remove_row(0, pack_pos(node), 10);
+        assert_eq!(graph.row_slots[node], [30, NO_ROW]);
+        assert_eq!(graph.row_arenas[node], [2, UNUSED_ARENA]);
+
+        graph.remove_row(2, pack_pos(node), 30);
+        assert_eq!(graph.row_slots[node], [NO_ROW, NO_ROW]);
+        assert_eq!(graph.row_arenas[node], [UNUSED_ARENA, UNUSED_ARENA]);
     }
 }

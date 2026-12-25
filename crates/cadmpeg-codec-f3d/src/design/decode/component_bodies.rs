@@ -55,8 +55,6 @@ pub(crate) fn ownership_type(data: &SegmentTypeData) -> bool {
     .any(|guid| data.type_guid.as_str().eq_ignore_ascii_case(guid))
 }
 
-/// Whether `data` registers a record between a Body container and its
-/// component definition.
 pub(crate) fn roster_type(data: &SegmentTypeData) -> bool {
     [OWNER_GUID, ROSTER_GUID]
         .iter()
@@ -122,9 +120,6 @@ pub(crate) fn valid_owner<'a>(
         })
 }
 
-/// The roster proof of each owner record that exactly one roster lists, where
-/// the roster and its component definition name each other and no other roster
-/// names that component definition. Empty when a registered roster is unread.
 fn owner_rosters(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -184,9 +179,6 @@ fn owner_rosters(
     owners
 }
 
-/// Give each body without a direct owner the component definition that the
-/// roster of its container's owner record names. `named` holds the memberships
-/// without an admitted direct owner.
 fn join_rosters(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -263,8 +255,6 @@ fn join_rosters(
     }
 }
 
-/// Leave the roster owner of each binding unresolved whose solved body another
-/// binding gives to no component definition or to a different one.
 pub(crate) fn release_contested_roster_owners(
     bindings: &mut [crate::records::bodies::DesignBodyBinding],
 ) {
@@ -315,24 +305,12 @@ pub(crate) fn release_contested_roster_owners(
     }
 }
 
-/// Body-container memberships of one Design stream.
 pub(crate) struct BodyMemberships {
-    /// Owner resolution of each Body entity listed in a container's forward
-    /// membership run.
     pub(crate) owners: BTreeMap<u64, OwnerResolution>,
-    /// Owner resolution of each Body presentation whose terminal container
-    /// reference points to an admitted Body container owned by a component.
-    /// Kept separate from `owners` so forward-list absence continues to gate
-    /// `history_only` detection.
     pub(crate) back_owners: BTreeMap<u64, OwnerResolution>,
-    /// Whether the stream registers a Body container and every registered
-    /// container has a primary frame with an admitted membership, so an entity
-    /// absent from `owners` is absent from every list.
     pub(crate) complete: bool,
 }
 
-/// Resolve proven Body-container component record indices for `history_only`
-/// body bindings via their `BodyPresentation` terminal back-references.
 pub(crate) fn history_back_reference_owners(
     ctx: &DecodeContext<'_>,
     scan: &crate::container::ContainerScan<'_>,

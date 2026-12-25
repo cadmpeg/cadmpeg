@@ -93,7 +93,6 @@ fn an_extrude_ends_at_a_face_in_the_frame_of_the_component_that_holds_it() {
             .any(|loss| loss.code == code.kind())
     };
     assert!(!charged(F3dLossCode::FeatureExtrudeLimitFaceUnresolved));
-    // The end cap of the Extrude lies in the plane of the face.
     assert!(!charged(F3dLossCode::FeatureFaceRecipeOwnNameAssumed));
 
     let native = f3d_native(ir);
@@ -110,8 +109,6 @@ fn an_extrude_ends_at_a_face_in_the_frame_of_the_component_that_holds_it() {
     assert!((placement - 0.7).abs() < 1e-12, "{placement}");
 }
 
-/// The Extrude starts at z 0 with the profile normal +Z. The face lies at z 0
-/// in its component and at z 7 in the component of the Extrude.
 #[test]
 fn an_extrude_runs_toward_the_placed_face_of_another_component() {
     let bytes = include_bytes!("../../../../corpus/f3d/extrude_to_moved_component.f3d");

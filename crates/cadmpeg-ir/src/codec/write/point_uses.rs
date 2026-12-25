@@ -10,13 +10,12 @@ use super::use_intervals::finite_domain;
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::{finite_or_refusal, model_surface_point};
 use crate::geometry::pcurve::{Pcurve, PcurveGeometry};
-use crate::geometry::procedural_curves::DirectedParameterRange;
 use crate::geometry::SurfaceGeometry;
 use crate::ids::PcurveId;
 use crate::index::ModelIndex;
 use crate::math::{interpolate, Point2, Point3};
 use crate::topology::PcurveUse;
-use crate::units::{FinitePoint3, FiniteVector};
+use crate::units::FinitePoint3;
 
 /// How a parameter-space curve fails to stay at a point.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -85,14 +84,10 @@ pub fn uses_stay_at_point<'a>(
         let Some(pcurve) = pcurve_of(&use_.pcurve) else {
             return Ok(false);
         };
-        let interval = use_
-            .parameter_range
-            .map(DirectedParameterRange::endpoints)
-            .or_else(|| pcurve.parameter_range().map(FiniteVector::get));
         let departure = departure_from_point(
             admission,
             &pcurve.geometry,
-            interval,
+            pcurve.stated_range_of(use_),
             point,
             pcurve
                 .fit_tolerance()
@@ -109,7 +104,6 @@ pub fn uses_stay_at_point<'a>(
     Ok(!uses.is_empty())
 }
 
-/// The equal steps at which each span between two knots is sampled.
 const SAMPLES_PER_SPAN: u32 = 16;
 
 /// Parameters that split the ascending `domain` at `knots` into spans, each
@@ -145,7 +139,6 @@ mod tests {
     use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
     use crate::math::{Point2, Point3};
 
-    /// The unit sphere at longitude `u` and latitude `v`.
     fn on_sphere(uv: Point2) -> Point3 {
         Point3::new(uv.v.cos() * uv.u.cos(), uv.v.cos() * uv.u.sin(), uv.v.sin())
     }

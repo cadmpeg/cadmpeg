@@ -24,7 +24,6 @@ use super::sketch_projection::is_profile_stream_sketch;
 use crate::loss::SldprtLossCode;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
-/// The sketch entities of the sketches a comparison reads, by id.
 pub(super) struct EntityIndex<'a>(HashMap<&'a SketchEntityId, &'a SketchEntity>);
 
 impl<'a> EntityIndex<'a> {
@@ -38,28 +37,17 @@ impl<'a> EntityIndex<'a> {
     }
 }
 
-/// How a feature's marker sketch stands beside the profile-stream sketch of
-/// one circle that is bound to the feature.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum MarkerReading {
-    /// The marker sketch binds the feature, with this placement.
     Binds(SketchPlacement),
-    /// The stream sketch stays bound, and the marker sketch joins the model
-    /// unbound for this reason.
     Unbound(UnboundReason),
-    /// The profile comparison keeps the stream sketch bound.
     Stays,
 }
 
-/// The geometry a feature's marker sketch draws that the profile-stream
-/// sketch bound to the feature does not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Addition {
-    /// Closed loops other than the stream sketch's.
     loops: bool,
-    /// Curves that close no loop.
     open_curves: bool,
-    /// Points that are no end and no centre of a curve.
     free_points: bool,
 }
 
@@ -82,13 +70,6 @@ impl Addition {
     }
 }
 
-/// What `marker`, the sketch a feature's marker records give, adds to
-/// `stream`, the profile-stream sketch bound to the feature: loops when its
-/// loops do not have the geometry of the stream sketch's loops, open curves
-/// when one of `drawn`, its entities with held curves among them, is a curve
-/// in no loop, and free points when one of `drawn` is a point that no curve
-/// of `drawn` names as an end or centre and that lies at no end or centre of
-/// one, within the linear resolution. `None` when it adds none of these.
 pub(super) fn addition<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     marker: &Sketch,
@@ -142,7 +123,6 @@ pub(super) fn addition<'a>(
     Ok((addition.loops || addition.open_curves || addition.free_points).then_some(addition))
 }
 
-/// The ends and the centre of a curve, in sketch coordinates.
 fn curve_marks(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &SketchGeometry,
@@ -157,20 +137,12 @@ fn curve_marks(
     Ok(marks)
 }
 
-/// Why a feature's marker sketch stays unbound beside its profile stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnboundReason {
-    /// The profile comparison keeps the stream binding, and the marker
-    /// sketch adds this geometry.
     StreamBinding(Addition),
-    /// The profile-stream sketch bound to the feature is not read.
     StreamUnread,
-    /// Its normal is not parallel to the stream sketch's.
     OtherPlane,
-    /// Its placement or the stream sketch's is unresolved.
     PlacementUnresolved,
-    /// On the stream sketch's plane its loops do not all lie on edges of the
-    /// solid, and the stream circle does.
     OffSolid,
 }
 
@@ -195,8 +167,6 @@ impl UnboundReason {
     }
 }
 
-/// A feature's marker sketch that stays unbound beside the profile stream
-/// bound to the feature.
 #[derive(Debug, Clone)]
 pub(crate) struct UnboundMarkerReading {
     pub(super) marker: SketchId,
@@ -205,18 +175,8 @@ pub(crate) struct UnboundMarkerReading {
     pub(super) reason: UnboundReason,
 }
 
-/// The largest sine of the angle between two normals that are parallel.
 const PARALLEL_SINE: f64 = 1.0e-6;
 
-/// How `marker`, the sketch a feature's own marker records give, stands
-/// beside `stream`, the profile-stream sketch bound to the feature. Only a
-/// stream sketch of one circle gives way, and only to a marker sketch whose
-/// every entity is `planar` and that does not repeat the circle's loop. A
-/// marker sketch that a revolve takes as its profile binds on its own
-/// placement. Any other binds only when its normal is parallel to the
-/// stream sketch's, and then on the stream sketch's plane, unless the
-/// `solid` carries the stream circle on its edges and misses the marker
-/// sketch's loops on that plane.
 pub(super) fn marker_reading(
     marker: &Sketch,
     stream: &Sketch,
@@ -240,10 +200,6 @@ pub(super) fn marker_reading(
     }
 }
 
-/// The placement of `marker` moved along the normal onto the plane of
-/// `stream`, through the marker sketch's origin projected onto that plane.
-/// Where the normals have the same sense it keeps its own normal and u axis;
-/// where they are opposed it takes the stream sketch's.
 fn stream_plane_placement(
     marker: &Sketch,
     stream: &Sketch,
@@ -273,29 +229,17 @@ fn stream_plane_placement(
         .map_err(|_| UnboundReason::PlacementUnresolved)
 }
 
-/// The work one witness decision may spend: one unit per edge a curve is
-/// compared with.
 // resource-cap: MAX_WITNESS_WORK = 4
 const MAX_WITNESS_WORK: usize = 2_000_000;
 
-/// The vertices and the line and circular edges of the decoded solid, in
-/// model coordinates: the witness of which reading of a feature's profile,
-/// or of a relation point's place, the solid carries.
 #[derive(Debug, Default)]
 pub(crate) struct SolidEdges {
-    /// Each vertex's position.
     vertices: Vec<Point3>,
-    /// Each line edge's two ends.
     lines: Vec<(Point3, Point3)>,
-    /// Each circular edge's centre, unit axis and radius.
     circles: Vec<(Point3, Vector3, f64)>,
 }
 
 impl SolidEdges {
-    /// The vertices among `vertices`, and the line and circular edges among
-    /// `edges`. An edge whose curve is
-    /// unsolved or of another kind, or a line edge whose ends do not
-    /// resolve to points, gives no witness.
     pub(crate) fn new(
         edges: &[Edge],
         vertices: &[Vertex],
@@ -341,9 +285,6 @@ impl SolidEdges {
         solid
     }
 
-    /// Whether the solid carries `stream`'s circle on its edges and misses
-    /// the loops of `marker` placed at `placement`. Without a verdict for
-    /// either, it prefers neither.
     fn prefers_stream(
         &self,
         marker: &Sketch,
@@ -356,14 +297,6 @@ impl SolidEdges {
             && self.carries(marker, placement, entities, &work) == Some(false)
     }
 
-    /// Whether every curve of `sketch`'s loops, placed at `placement`, lies
-    /// on an edge of the solid: a line on a line edge whose line holds both
-    /// its ends and whose extent holds its midpoint, a circle or an arc on a
-    /// circular edge of its centre, radius and axis, each within the linear
-    /// resolution. `false` when a curve lies on no edge. Otherwise `None`
-    /// when a curve has no test (a curve of another kind, or an entity not
-    /// in `entities`); also `None` when the placement is unresolved or the
-    /// work runs out.
     fn carries(
         &self,
         sketch: &Sketch,
@@ -415,8 +348,6 @@ impl SolidEdges {
         every_curve_tested.then_some(true)
     }
 
-    /// Whether a vertex of the solid, or the centre of one of its circular
-    /// edges, lies at `point` within the linear resolution.
     pub(crate) fn marks(&self, point: Point3) -> bool {
         self.vertices
             .iter()
@@ -424,8 +355,6 @@ impl SolidEdges {
             .any(|mark| mark.distance(point) <= LINEAR_RESOLUTION_MM)
     }
 
-    /// Whether the solid holds no vertex and no circular edge that
-    /// [`Self::marks`] compares.
     pub(crate) fn is_empty(&self) -> bool {
         self.vertices.is_empty() && self.circles.is_empty()
     }
@@ -459,8 +388,6 @@ impl SolidEdges {
     }
 }
 
-/// Whether a revolve takes sketch feature `feature`, bound to `stream`, as
-/// its profile.
 pub(super) fn is_revolve_profile(nodes: &[Node], node: &Node, stream: &SketchId) -> bool {
     nodes.iter().any(|candidate| match &candidate.role {
         Role::Revolve(Profile::Record(record)) => *record == node.native_ref,
@@ -469,11 +396,6 @@ pub(super) fn is_revolve_profile(nodes: &[Node], node: &Node, stream: &SketchId)
     })
 }
 
-/// Charges `sketch.marker-reading-dropped` for `marker`, the sketch the
-/// marker records of `feature` give, which stays unbound beside the
-/// profile-stream sketch `stream` bound to the feature for `reason` and is
-/// not read because one of its entities has no planar geometry. The charge
-/// names the lane whose reading is dropped.
 pub(super) fn note_dropped_reading(
     marker: &SketchId,
     stream: &SketchId,
@@ -497,12 +419,6 @@ pub(super) fn note_dropped_reading(
     }
 }
 
-/// Charges `sketch.marker-reading-unbound` for each of the `unbound` marker
-/// readings that no feature or configuration state binds, and
-/// `sketch.second-reading` for each profile-stream sketch that no feature or
-/// configuration state binds and whose loops repeat those of exactly one
-/// sketch of its lane that a sketch feature binds and that no profile stream
-/// gives.
 pub(crate) fn note_stream_readings(
     stated: &DesignRead,
     unbound: &[UnboundMarkerReading],
@@ -567,8 +483,6 @@ pub(crate) fn note_stream_readings(
     }
 }
 
-/// A curve of a loop, lifted into model coordinates, or kept in sketch
-/// coordinates where a placement is unresolved.
 #[derive(Debug, Clone, Copy)]
 enum Trace {
     Line([Point3; 2]),
@@ -584,9 +498,6 @@ enum Trace {
 }
 
 impl Trace {
-    /// Whether the two curves coincide within the linear resolution: lines
-    /// with the same ends, circles with the same centre and radius, arcs with
-    /// the same ends, midpoint and radius. Ends match in either order.
     fn coincides(&self, other: &Self) -> bool {
         let near = |left: Point3, right: Point3| left.distance(right) <= LINEAR_RESOLUTION_MM;
         let same_ends = |[a, b]: [Point3; 2], [c, d]: [Point3; 2]| {
@@ -624,13 +535,6 @@ impl Trace {
     }
 }
 
-/// Whether every loop of `marker` repeats a loop of `stream`,
-/// curve for curve (`Trace::coincides`). Where both
-/// placements are resolved, the curves are compared in model coordinates,
-/// and the two planes must be one: normals parallel and origins apart by no
-/// more than the linear resolution along the normal. Where a placement is
-/// unresolved on both sides, the curves are compared in their sketch coordinates. A loop
-/// with a curve other than a line, an arc or a circle matches no loop.
 fn same_loop_geometry(marker: &Sketch, stream: &Sketch, entities: &EntityIndex<'_>) -> bool {
     let frames = match (marker.resolved_placement(), stream.resolved_placement()) {
         (Some(left), Some(right)) => {
@@ -664,8 +568,6 @@ fn same_loop_geometry(marker: &Sketch, stream: &Sketch, entities: &EntityIndex<'
         })
 }
 
-/// Whether each of `left` matches a distinct one of `right` under `same`,
-/// and the two have the same length.
 fn matched_one_for_one<T>(left: &[T], right: &[T], same: impl Fn(&T, &T) -> bool) -> bool {
     let mut unmatched = right.iter().collect::<Vec<_>>();
     left.len() == right.len()
@@ -678,8 +580,6 @@ fn matched_one_for_one<T>(left: &[T], right: &[T], same: impl Fn(&T, &T) -> bool
         })
 }
 
-/// The curves of each loop of `sketch`, lifted through `frame` where it is
-/// given, when every curve is a line, an arc or a circle.
 fn loop_traces(
     sketch: &Sketch,
     frame: Option<(FinitePoint3, FiniteVector3, FiniteVector3)>,
@@ -753,9 +653,6 @@ fn is_one_circle(sketch: &Sketch, entities: &EntityIndex<'_>) -> bool {
     })
 }
 
-/// Whether the two sketches close the same number of loops and their loops,
-/// ordered by length, have equal lengths within the linear resolution per
-/// curve.
 fn same_loops(left: &Sketch, right: &Sketch, entities: &EntityIndex<'_>) -> bool {
     let (Some(left), Some(right)) = (loop_lengths(left, entities), loop_lengths(right, entities))
     else {
@@ -771,8 +668,6 @@ fn same_loops(left: &Sketch, right: &Sketch, entities: &EntityIndex<'_>) -> bool
             })
 }
 
-/// The length of each closed loop of `sketch` and its tolerance, ordered by
-/// length, when every curve of every loop is a line, an arc or a circle.
 fn loop_lengths(sketch: &Sketch, entities: &EntityIndex<'_>) -> Option<Vec<(f64, f64)>> {
     let mut loops = Vec::new();
     for profile in sketch.profiles.as_slice() {

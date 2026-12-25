@@ -15,12 +15,9 @@ use std::collections::BTreeMap;
 
 use crate::dialect::{RecordStreamStart, StreamEvidence, TextEvidence};
 
-/// The stream encoding a byte prefix selects.
 #[derive(Debug)]
 pub(crate) enum StreamKind {
-    /// An `ASM BinaryFile4`, `ASM BinaryFile8` or `ACIS BinaryFile` SAB.
     Binary(BinaryHeader),
-    /// Text header lines.
     Text,
 }
 
@@ -34,9 +31,6 @@ pub(crate) fn classify(prefix: &[u8]) -> Option<StreamKind> {
     None
 }
 
-/// Whether the prefix opens like a text stream: a first line of four ASCII
-/// words, with integers in the save-format, reference-index and flags slots.
-/// The unused record-count word is descriptive metadata.
 fn looks_like_text_stream(prefix: &[u8]) -> bool {
     let prefix = &prefix[sat::text_header_start(prefix)..];
     if !sat::has_text_magic(prefix) {
@@ -60,8 +54,6 @@ fn looks_like_text_stream(prefix: &[u8]) -> bool {
     if fields.next().is_some() {
         return false;
     }
-    // The first header line is the discriminant. Product metadata does not
-    // control admission; its own newline is checked by the text parser.
     prefix.get(line_end + 1).is_some()
 }
 
@@ -117,8 +109,6 @@ pub(crate) fn inspect(
             "not an ASM stream: no binary magic and no text header lines".to_string(),
         ));
     };
-    // Inspect classifies from the same evidence decode would read, so the two
-    // report the same `sat:` row and the same admission for the same bytes.
     let (matched, kernel) = match &kind {
         StreamKind::Binary(header) => {
             crate::loss::binary_header_losses(&header.metadata, &mut losses);
@@ -136,8 +126,6 @@ pub(crate) fn inspect(
             })
         }
         StreamKind::Text => {
-            // The kernel header is bound here so the evidence can borrow it
-            // past the arm that built it.
             let parsed = match sat::parse(ctx, bytes) {
                 Ok(stream) => Ok((stream.header.as_kernel_header(), stream)),
                 Err(cadmpeg_asm::stream_error::StreamFailure::Resource(error)) => {

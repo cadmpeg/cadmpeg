@@ -12,43 +12,32 @@ use crate::layout::naming_report_result_body as result_body;
 use crate::layout::naming_report_row as row;
 use crate::layout::token;
 
-/// The versions whose rows the reader knows.
 const VERSIONS: std::ops::RangeInclusive<u16> = 7..=16;
 const RESULT_ROW: u16 = 2;
 const MEMBER_ROW: u16 = 3;
-/// The kind of the entity of a result, and of a tag entry with a tag.
 const ONE_WORD: u16 = 4;
 
-/// One naming report.
 #[derive(Debug, PartialEq)]
 pub(crate) struct NamingReport {
-    /// The results in stored order.
     pub(crate) results: Vec<ReportResult>,
     pub(crate) members: HashMap<u32, ReportMember>,
 }
 
-/// The cells of one feature result.
 #[derive(Debug, PartialEq)]
 pub(crate) struct ReportResult {
     pub(crate) id: u32,
-    /// The entity of the record that has the result.
     pub(crate) entity: u32,
     pub(crate) members: Vec<u32>,
-    /// The results that the feature reads.
     pub(crate) sources: Vec<u32>,
     /// The names of the kernel body groups of the result (§7.7).
     pub(crate) tags: Vec<u32>,
 }
 
-/// One named cell.
 #[derive(Debug, PartialEq)]
 pub(crate) struct ReportMember {
-    /// The result that names the cell.
     pub(crate) result: u32,
     pub(crate) key: ReportKey,
-    /// The members that the cell derives from.
     pub(crate) sources: Vec<u32>,
-    /// The tags of the cell's kernel objects.
     pub(crate) tags: Vec<u32>,
 }
 
@@ -57,13 +46,10 @@ pub(crate) enum ReportKey {
     None,
     Text(String),
     Integer(u32),
-    /// A list of integers.
     Numbers,
 }
 
 impl ReportKey {
-    /// The key whose value has the octets `stored`: none, one integer, a
-    /// counted text, or counted integers.
     pub(crate) fn read(stored: &[u8]) -> Option<Self> {
         if stored.is_empty() {
             return Some(Self::None);
@@ -81,8 +67,6 @@ impl ReportKey {
         (Some(value.remaining()) == count.checked_mul(4)).then_some(Self::Numbers)
     }
 
-    /// The key as a label has it. `None` for a list of integers, which no
-    /// label has.
     pub(crate) fn text(&self) -> Option<Cow<'_, str>> {
         Some(match self {
             Self::None => Cow::Borrowed(""),
@@ -93,16 +77,12 @@ impl ReportKey {
     }
 }
 
-/// The reports that the segments of a file store.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct NamingReports {
     pub(crate) read: Vec<NamingReport>,
-    /// The number of segments that open like a report and have no reading.
     pub(crate) unread: usize,
 }
 
-/// The reports of `segments`. A report follows the property table that opens
-/// its segment.
 pub(crate) fn read(data: &[u8], segments: &[FinjplSegment]) -> NamingReports {
     let mut reports = NamingReports::default();
     for segment in segments {
@@ -118,7 +98,6 @@ pub(crate) fn read(data: &[u8], segments: &[FinjplSegment]) -> NamingReports {
     reports
 }
 
-/// The bytes of `segment` after its property table.
 fn after_table<'a>(data: &'a [u8], segment: &FinjplSegment) -> Option<&'a [u8]> {
     let table = usize::try_from(segment.type_word).ok()?;
     let start = segment
@@ -129,7 +108,6 @@ fn after_table<'a>(data: &'a [u8], segment: &FinjplSegment) -> Option<&'a [u8]> 
     data.get(start..segment.range.end)
 }
 
-/// The version and the result count that open `view`.
 fn opening(view: &mut View<'_>) -> Option<(u16, u32)> {
     let version = view.u16_le()?;
     (view.u8()? == 1).then_some(())?;
@@ -140,8 +118,6 @@ fn opening(view: &mut View<'_>) -> Option<(u16, u32)> {
     Some((version, view.u32_le()?))
 }
 
-/// Whether `view` opens like a report of any version: a first result row
-/// follows the count.
 fn opens(mut view: View<'_>) -> bool {
     opening(&mut view).is_some_and(|(_, count)| count != 0)
         && view
@@ -149,8 +125,6 @@ fn opens(mut view: View<'_>) -> bool {
             .is_some_and(|head| View::u16_le_at(head, row::KIND) == Some(RESULT_ROW))
 }
 
-/// The report that opens `view`. `None` where a row does not close at its
-/// stored length.
 fn report(mut view: View<'_>) -> Option<NamingReport> {
     let (version, count) = opening(&mut view)?;
     VERSIONS.contains(&version).then_some(())?;
@@ -169,7 +143,6 @@ fn report(mut view: View<'_>) -> Option<NamingReport> {
     Some(NamingReport { results, members })
 }
 
-/// The identity and the body of the next row of kind `kind`.
 fn next_row<'a>(view: &mut View<'a>, kind: u16) -> Option<(u32, View<'a>)> {
     let head = view.take(row::LEN)?;
     (View::u16_le_at(head, row::KIND)? == kind).then_some(())?;
@@ -243,13 +216,11 @@ fn words(view: &mut View<'_>, count: u32) -> Option<Vec<u32>> {
     (0..count).map(|_| view.u32_le()).collect()
 }
 
-/// A list with a two-byte count.
 fn short_list(view: &mut View<'_>) -> Option<Vec<u32>> {
     let count = view.u16_le()?;
     words(view, u32::from(count))
 }
 
-/// The extra words of a row. A version before 10 has none.
 fn extras(view: &mut View<'_>, version: u16) -> Option<()> {
     if version >= 10 {
         short_list(view)?;
@@ -257,7 +228,6 @@ fn extras(view: &mut View<'_>, version: u16) -> Option<()> {
     Some(())
 }
 
-/// The value of a two-byte length, which is zero where there is none.
 fn key(view: &mut View<'_>) -> Option<ReportKey> {
     let length = view.u16_le()?;
     ReportKey::read(view.take(usize::from(length))?)

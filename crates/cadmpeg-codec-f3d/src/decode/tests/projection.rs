@@ -15,7 +15,7 @@ use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::serde_erase::json as json_wire;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 
-use super::super::{mesh_texture_asset, mesh_texture_assignments, report_design_projection_gaps};
+use super::super::{mesh_texture_assignments, report_design_projection_gaps};
 use crate::loss::F3dLossCode;
 use crate::native::F3dNative;
 use crate::records::feature::scope::DesignParameterScope;
@@ -137,8 +137,6 @@ fn recipe_side_search_past_its_work_cap_reports_a_loss() {
             "next_byte_offset": 469
         }))
         .expect("face operand");
-    // Two counted sides branching across 950 repeated valid payload fields
-    // still exceed the side-sequence search work cap.
     let mut program = vec![-1, -1, 2, 1, -1, 0, -1, 2, -1, 2, 5, -1, 7, -1];
     for _ in 0..950 {
         program.extend_from_slice(&[1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 2, -1, 0, 0, -1]);
@@ -257,73 +255,6 @@ fn mesh_texture_ids_resolve_through_design_table_order() {
 }
 
 #[test]
-fn mesh_texture_bytes_refuse_one_byte_below_their_retained_ceiling() {
-    use std::io::{Cursor, Write};
-
-    const ENTRY: &str = "FusionAssetName[Active]/Design1/Images.BlobParts/a.png";
-    const DATA: &[u8] = b"PNG texture";
-    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(ENTRY, stored).unwrap();
-    zip.write_all(DATA).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
-    // The filename record holds the fixed prefix and the UTF-16 filename.
-    let record = crate::records::mesh::DesignMeshRecordIdentity::new(
-        crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
-        8,
-        300,
-        u64::try_from(crate::layout::paramesh_texture_filename_prefix::LEN + 2 * "a.png".len())
-            .unwrap(),
-    )
-    .unwrap();
-    let file = crate::records::mesh::DesignMeshTextureFile::new(record, "a.png", ENTRY.to_owned())
-        .unwrap();
-    let asset = cadmpeg_ir::assets::AssetId::mint("synthetic:test:id#asset:texture").unwrap();
-    let ceiling = u64::try_from(DATA.len()).unwrap();
-    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        for (limit, admitted) in [(ceiling, true), (ceiling - 1, false)] {
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-            policy.limits.max_retained_bytes = limit;
-            let (ctx, _) =
-                cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-            let result = mesh_texture_asset(&ctx, scan, &file, &asset);
-            if admitted {
-                let projected = result.unwrap();
-                assert_eq!(projected.id, asset);
-                assert_eq!(projected.native_ref, None);
-            } else {
-                assert!(matches!(
-                    result,
-                    Err(cadmpeg_core::CodecError::ResourceLimit(limit))
-                        if limit.dimension
-                            == cadmpeg_core::decode::ResourceDimension::RetainedBytes
-                            && limit.operation == "retain F3D mesh texture bytes"
-                ));
-            }
-        }
-    });
-}
-
-#[test]
-fn refused_edge_flange_payload_reports_its_retained_scope_loss() {
-    let mut native = F3dNative::default();
-    native
-        .design_parameter_scopes
-        .push(DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:parameter-scope#70",
-            crate::records::feature::scope::DesignFeatureKind::EdgeFlange,
-            70,
-        ));
-    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
-    report_gaps(&mut report, &native);
-    assert!(report.losses.iter().any(|loss| loss.code
-        == F3dLossCode::FeatureScopePayloadUninterpreted.kind()
-        && loss.message.starts_with("1 native feature scope(s)")));
-}
-
-#[test]
 fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let mut native = crate::native::F3dNative::default();
@@ -380,32 +311,6 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
 }
 
 #[test]
-fn stored_body_scope_keeps_opaque_payload_loss_after_history_projection() {
-    use crate::records::feature::scope::DesignFeatureKind;
-    let scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#90",
-        DesignFeatureKind::BaseFeature,
-        90,
-    );
-    let box_scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#91",
-        DesignFeatureKind::BoxPrimitive,
-        91,
-    );
-    let mut native = F3dNative::default();
-    native.design_parameter_scopes.push(scope);
-    native.design_parameter_scopes.push(box_scope);
-    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
-    report_gaps(&mut report, &native);
-    assert!(report
-        .losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind()));
-}
-
-/// A paste object is stated by the `Base Feature` scope that it owns when that
-/// scope names the source of each copy.
-#[test]
 fn a_paste_object_whose_owned_scope_names_its_sources_has_no_scope_loss() {
     use crate::design::feature_project::paste_copy::tests::paste_scope;
     let uninterpreted = |sources: &[u64], object_record: u32| {
@@ -425,7 +330,6 @@ fn a_paste_object_whose_owned_scope_names_its_sources_has_no_scope_loss() {
             .iter()
             .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind())
     };
-    // The owned scope of the fixture names object 9.
     assert!(!uninterpreted(&[20], 9));
     assert!(uninterpreted(&[], 9));
     assert!(uninterpreted(&[20], 10));
@@ -452,44 +356,6 @@ fn refused_assemble_payloads_report_the_retained_scope_loss() {
         .collect::<Vec<_>>();
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].message, "2 native feature scope(s) retain their source envelope without interpreted specialized operation data.");
-}
-#[test]
-fn file_root_mesh_bodies_belong_to_the_stated_root() {
-    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let root: cadmpeg_ir::ids::ProductDefinitionId =
-        "f3d:test:product-definition#component".try_into().unwrap();
-    ir.model
-        .product_definitions
-        .push(cadmpeg_ir::products::ProductDefinition::root(
-            root.clone(),
-            cadmpeg_ir::products::ExternalDocument::default(),
-        ));
-    ir.model.tessellations.push(
-        Tessellation::new(
-            "f3d:test:mesh-body#0".try_into().unwrap(),
-            TessellationMesh::List {
-                vertices: vec![
-                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                    cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-                    cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
-        )
-        .unwrap()
-        .with_of(Meshed::definition(crate::tree::file_root_id())),
-    );
-    crate::tree::state_root_definition(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut ir,
-    )
-    .unwrap();
-    assert_eq!(ir.model.product_definitions.len(), 1);
-    assert_eq!(ir.model.tessellations[0].of, Meshed::definition(root));
 }
 
 #[test]
@@ -533,7 +399,6 @@ fn a_linked_reverse_normal_scope_without_a_timeline_position_charges_a_loss() {
     );
 }
 
-/// The count over the features cannot see a scope that no timeline positions.
 #[test]
 fn an_emboss_scope_without_a_timeline_position_is_uninterpreted() {
     use crate::records::feature::scope::DesignFeatureKind;

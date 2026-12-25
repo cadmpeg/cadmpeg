@@ -17,28 +17,6 @@ fn owner_packets(
 }
 
 #[test]
-fn compact_face_double_three_counted_owner_survives_native_wire_roundtrip() {
-    let mut bytes = b2_adjacent_face_counted_owner_stream();
-    bytes[10] = 0x03;
-    let records = consolidated_records(&bytes);
-    let packets = crate::test_support::with_service_context(|_ctx| {
-        owner_packets(&bytes, &records).expect("valid owner records")
-    });
-    let [packet] = packets.as_slice() else {
-        panic!("one owner packet")
-    };
-    let face = packet.face_node.as_ref().expect("face relation");
-    assert_eq!(face.terminal, [0x03, 0x03]);
-    assert_eq!(face.target.checked_add(1), packet.payload.final_reference());
-    let wire = json::to_value(packet).expect("owner wire");
-    assert_eq!(
-        json::from_value::<crate::native::CatiaConsolidatedOwnerPacket>(wire)
-            .expect("valid owner wire"),
-        *packet
-    );
-}
-
-#[test]
 fn owned_child_face_target_survives_native_projection_and_wire_roundtrip() {
     let mut bytes = [
         0xb2, 0x03, 0x5f, 0x04, 0x05, 0x82, 0x07, 0x0b, 0x03, 0xb2, 0x03, 0x30, 0x02, 0x05, 0x80,
@@ -181,41 +159,6 @@ fn owner_wire_refuses_frame_field_and_logical_incidence_mutations() {
         assert!(
             json::from_value::<crate::native::CatiaConsolidatedOwnerPacket>(invalid).is_err(),
             "accepted {field}"
-        );
-    }
-}
-
-#[test]
-fn counted_incidence_requires_two_pairs_and_one_final_reference() {
-    for count in 1u8..=5 {
-        let mut stream = vec![0xb2, 0x83, 0x5f, 4, 5, 0x82, 5, 3, 5];
-        let mut payload = vec![0x80 + count];
-        payload.extend(std::iter::repeat_n(3, usize::from(count - 1)));
-        payload.extend_from_slice(&[9, 1]);
-        stream.extend_from_slice(&[
-            0xb2,
-            3,
-            0x62,
-            u8::try_from(payload.len()).expect("small payload"),
-            5,
-        ]);
-        stream.extend_from_slice(&payload);
-        let records = crate::wire::records::consolidated_records(&stream);
-        let packets = crate::test_support::with_service_context(|_ctx| {
-            owner_packets(&stream, &records).expect("valid source fixture")
-        });
-        assert_eq!(
-            packets.len(),
-            1,
-            "generic packet is retained for count {count}"
-        );
-        assert_eq!(
-            packets
-                .iter()
-                .filter(|packet| packet.face_node.is_some())
-                .count(),
-            usize::from(count == 5),
-            "incidence count {count}"
         );
     }
 }

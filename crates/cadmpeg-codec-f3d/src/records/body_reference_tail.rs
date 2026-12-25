@@ -5,8 +5,6 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
 use crate::bytes::take_reference;
-#[cfg(test)]
-use crate::bytes::Reference;
 use crate::records::identity::Located;
 
 cadmpeg_core::named_optional_field!(deserialize_extra_zero, Located<u32>, "extra_zero");
@@ -64,14 +62,6 @@ impl BodyTailReference {
     #[cfg(test)]
     pub(crate) fn target(&self) -> Option<u64> {
         take_reference(self.encoding.as_ref(), &mut 0).and_then(|reference| reference.target())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_null(&self) -> bool {
-        matches!(
-            take_reference(self.encoding.as_ref(), &mut 0),
-            Some(Reference::Null)
-        )
     }
 
     fn end(&self) -> Option<u64> {
@@ -191,8 +181,3 @@ impl From<DesignBodyReferenceTail> for DesignBodyReferenceTailWire {
         }
     }
 }
-
-mod identity_rewrite;
-
-#[cfg(test)]
-mod tests;

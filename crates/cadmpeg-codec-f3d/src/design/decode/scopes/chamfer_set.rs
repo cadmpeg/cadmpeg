@@ -24,39 +24,28 @@ use std::collections::HashMap;
 
 const ENTRY_LEN: usize = 10;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
-/// The set class.
 const SET_TYPE_GUID: &str = "0D383DB2-A6E5-48C7-82D5-ED3DD0C275C5";
 
-/// Source kinds of an equal-distance or distance-angle distance.
 pub(crate) const DISTANCE_KINDS: &[&str] = &["Distance", "leftDistance"];
-/// Source kinds of a two-distance first distance.
 pub(crate) const FIRST_DISTANCE_KINDS: &[&str] = &["Distance 1", "leftDistance"];
-/// Source kinds of a two-distance second distance.
 pub(crate) const SECOND_DISTANCE_KINDS: &[&str] = &["Distance 2", "rightDistance"];
 
-/// Whether a two-distance pair of source kinds belongs to one namespace.
 pub(crate) fn two_distance_kinds_pair(first: &str, second: &str) -> bool {
     matches!(
         (first, second),
         ("Distance 1", "Distance 2") | ("leftDistance", "rightDistance")
     )
 }
-/// Source kinds of a distance-angle angle.
 pub(crate) const ANGLE_KINDS: &[&str] = &["Angle", "Rotate Angle", "rotateAngle"];
 
-/// The type-table versions that select the layouts of a chamfer set list.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct ChamferVersions {
-    /// Version of the scope class.
     pub(super) scope: Option<u32>,
-    /// Version of the set class.
     pub(super) set: Option<u32>,
-    /// Version of the item base type.
     pub(super) item: Option<u32>,
 }
 
 impl ChamferVersions {
-    /// The versions in the type rows of one segment, without the scope class.
     pub(super) fn from_rows(rows: &HashMap<u32, &SegmentType>) -> Self {
         let version = |guid: &str| {
             let rows = rows.values();
@@ -69,7 +58,6 @@ impl ChamferVersions {
         }
     }
 
-    /// These versions with the version of the class of `scope`.
     pub(super) fn of_scope(
         self,
         scope: &DesignParameterScope,
@@ -81,7 +69,6 @@ impl ChamferVersions {
         }
     }
 
-    /// The layout of a list of these versions, where it is known.
     fn layout(self) -> Option<ListLayout> {
         let (zero_bytes, reversal_byte) = match (self.scope?, self.set?) {
             (3, 2) => (1, true),
@@ -99,17 +86,12 @@ impl ChamferVersions {
     }
 }
 
-/// The layout of a set list.
 #[derive(Clone, Copy)]
 struct ListLayout {
-    /// The number of zero bytes before the flag byte of the prefix.
     zero_bytes: usize,
     set: ChamferSetLayout,
 }
 
-/// The set list that the prefix of `scope` names, when the prefix and every set
-/// record have the layout of their versions, or when one other layout fits them.
-/// A reading by an assumed layout adds a loss.
 pub(super) fn chamfer_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -155,7 +137,6 @@ fn is_equal_distance(set: &DesignChamferSet) -> bool {
     matches!(set.spec, DesignChamferSetSpec::EqualDistance { .. })
 }
 
-/// The loss for the parts of `list` that are read by an assumed layout.
 fn layout_assumptions(
     scope: &DesignParameterScope,
     fits_versions: bool,
@@ -188,8 +169,6 @@ fn layout_assumptions(
     })
 }
 
-/// The set list of a prefix that stores `zero_bytes` zero bytes before its flag
-/// byte.
 fn set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -301,8 +280,6 @@ fn set_list(
     })
 }
 
-/// Entries per set, in set-number order, when every entry names a set from
-/// one to `set_count` and every set has at least one entry.
 pub(super) fn set_entry_counts(entry_sets: &[u32], set_count: u32) -> Option<Vec<u32>> {
     let count = usize::try_from(set_count).ok()?;
     if count > entry_sets.len() {
@@ -318,9 +295,6 @@ pub(super) fn set_entry_counts(entry_sets: &[u32], set_count: u32) -> Option<Vec
     counts.iter().all(|count| *count > 0).then_some(counts)
 }
 
-/// The chamfer set record `record_index` with 1-based `set_number` and
-/// `entry_count` prefix entries, when its frame has `layout`. A set of an empty
-/// entry run stores its number or zero.
 fn chamfer_set(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -389,8 +363,6 @@ fn chamfer_set(
     })
 }
 
-/// Owners of one set's specification in slot order: the distance or first
-/// distance, then the second distance or angle.
 pub(crate) fn spec_owners(spec: DesignChamferSetSpec) -> [Option<u32>; 2] {
     match spec {
         DesignChamferSetSpec::EqualDistance {
@@ -413,9 +385,6 @@ pub(crate) fn spec_owners(spec: DesignChamferSetSpec) -> [Option<u32>; 2] {
     }
 }
 
-/// Whether the sets of `list`, taken in the reference-table order of their
-/// edge groups, name owners in increasing owner-local order in each slot, so
-/// that they assign the same specification to each group as owner order does.
 pub(crate) fn agrees_with_owner_order(
     scope: &DesignParameterScope,
     list: &DesignChamferSetList,

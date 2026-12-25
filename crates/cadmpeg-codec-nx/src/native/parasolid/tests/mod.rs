@@ -4,8 +4,13 @@ use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
 use crate::test_support::test_prt::prt_with_partition;
 use cadmpeg_core::bytes::find;
+use cadmpeg_parasolid::test_support::emitted_records::field_descriptor;
+use cadmpeg_parasolid::test_support::encoded_xmt;
 use cadmpeg_parasolid::test_support::fixed_record::put_ref;
 use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
+use cadmpeg_parasolid::test_support::transmit::{counted_node, declared_node, transmit_header_of};
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 use crate::parasolid::Stream;
 
@@ -29,11 +34,7 @@ fn stream(subtype: cadmpeg_parasolid::xt::XtKind, schema: &str, inflated: Vec<u8
 #[test]
 fn raw_value_scanners_cannot_admit_unowned_deltas_payload() {
     let mut outer = vec![0x00, 0x52];
-    outer.extend_from_slice(&4u32.to_be_bytes());
-    outer.extend_from_slice(&10u16.to_be_bytes());
-    outer.extend_from_slice(&[0x00, 0x53]);
-    outer.extend_from_slice(&1u32.to_be_bytes());
-    outer.extend_from_slice(&20u16.to_be_bytes());
+    push_fields(&mut outer, "u32be:4 u16be:10 00 53 u32be:1 u16be:20");
     outer.extend_from_slice(&0.25f64.to_be_bytes());
 
     let streams = [stream(
@@ -88,22 +89,19 @@ fn membership_record(
 use super::structured_value_kind::StructuredValueKind;
 use super::topology_attribute_kind::TopologyAttributeKind;
 use super::{
-    parasolid_attribute_field_names, parasolid_attribute_field_uses,
-    parasolid_entity_51_structured_uses, ParasolidAttributeClassUse, ParasolidAttributeDefinition,
-    ParasolidAttributeFieldValueKind, ParasolidEntity51NumericKind, ParasolidEntity51NumericUse,
-    ParasolidEntity51Record, ParasolidEntity51StringUse, ParasolidEntity51StructuredUse,
-    ParasolidEntity54StringRecord, ParasolidEntity58TagRecord, ParasolidEntity62UnicodeRecord,
+    parasolid_attribute_field_uses, parasolid_entity_51_structured_uses,
+    ParasolidAttributeClassUse, ParasolidAttributeDefinition, ParasolidAttributeFieldValueKind,
+    ParasolidEntity51NumericKind, ParasolidEntity51NumericUse, ParasolidEntity51Record,
+    ParasolidEntity51StringUse, ParasolidEntity58TagRecord, ParasolidEntity62UnicodeRecord,
     ParasolidEntityVectorRecord, ParasolidFieldNamesRecord,
     ParasolidTopologyAttributeListReference, ParasolidVectorValueKind,
 };
 use cadmpeg_core::printable::PrintableString;
 use cadmpeg_parasolid::records::group::GroupSelector;
 use cadmpeg_parasolid::xmt::NonNullXmt;
-use cadmpeg_parasolid::xmt::XmtTarget;
 use cadmpeg_parasolid::xt::attribute::AttributeAction;
 use cadmpeg_parasolid::xt::attribute::AttributeField;
 use cadmpeg_parasolid::xt::attribute::EntityReferences;
-use cadmpeg_parasolid::xt::attribute::NameReferences;
 use std::num::NonZeroU32;
 
 #[test]
@@ -120,9 +118,7 @@ fn attribute_value_uses_are_assigned_to_compatible_declared_fields() {
             type_id: std::num::NonZeroU32::new(8000).unwrap(),
             action_codes: [AttributeAction::Code0; 8],
             field_names_xmt: None,
-            legal_owner_flags: cadmpeg_parasolid::xt::attribute::LegalOwnerFlags::Sixteen(
-                [false; 16],
-            ),
+            legal_owner_flags: vec![false; 16],
 
             field_codes: vec![
                 AttributeField::Integer,
@@ -323,208 +319,119 @@ fn structured_value_uses_require_one_same_stream_family() {
     );
 }
 
-#[test]
-fn structured_value_families_match_only_their_declared_field_codes() {
-    {
-        let kinds = [
-            StructuredValueKind::Points,
-            StructuredValueKind::Vectors,
-            StructuredValueKind::Directions,
-            StructuredValueKind::Axes,
-            StructuredValueKind::Tags,
-            StructuredValueKind::Unicode,
-        ];
-        let definition = ParasolidAttributeDefinition {
-            id: "definition".into(),
-            stream_ordinal: 2,
-            xmt: cadmpeg_parasolid::xmt::NonNullXmt::try_from(9).unwrap(),
-            next_definition_xmt: None,
-            identifier_xmt: cadmpeg_parasolid::xmt::NonNullXmt::try_from(10).unwrap(),
-            identifier_inflated_offset: 32,
-            name: cadmpeg_core::printable::PrintableString::new("CLASS".to_string()).unwrap(),
-            type_id: std::num::NonZeroU32::new(8000).unwrap(),
-            action_codes: [AttributeAction::Code0; 8],
-            field_names_xmt: None,
-            legal_owner_flags: cadmpeg_parasolid::xt::attribute::LegalOwnerFlags::Sixteen(
-                [false; 16],
-            ),
-
-            field_codes: vec![
-                AttributeField::Point,
-                AttributeField::Vector,
-                AttributeField::Direction,
-                AttributeField::Axis,
-                AttributeField::Tag,
-                AttributeField::Unicode,
-            ],
-            inflated_offset: 40,
-        };
-        let class_use = ParasolidAttributeClassUse {
-            inflated_offset: 30,
-            id: "nx:s2:attribute-class-use#class-use".into(),
-            stream_ordinal: 2,
-            entity_51_record: "entity".into(),
-            definition_xmt: NonNullXmt::try_from(9).unwrap(),
-            attribute_definition: definition.id.clone(),
-        };
-        let structured = kinds
+fn cut_partition_with_field_names(names: &[u32]) -> Vec<u8> {
+    let mut definition = encoded_xmt(1);
+    definition.extend(encoded_xmt(10));
+    definition.extend(8000_u32.to_be_bytes());
+    definition.extend([0; 8]);
+    definition.extend(encoded_xmt(25));
+    definition.extend([1; 14]);
+    definition.extend([2, 1, 1]);
+    let mut bytes = b"PS\0\0 (partition) SCH_TEST_1_9999".to_vec();
+    bytes.extend(counted_node(79, 5, 10, b"CLASS"));
+    bytes.extend(counted_node(80, 3, 20, &definition));
+    bytes.extend([0, 12, 0, 24, 0, 1]);
+    bytes.extend(counted_node(
+        99,
+        u32::try_from(names.len()).unwrap(),
+        25,
+        &names
             .iter()
-            .enumerate()
-            .map(|(ordinal, kind)| ParasolidEntity51StructuredUse {
-                id: format!("use-{ordinal}"),
-                stream_ordinal: 2,
-                entity_51_record: "entity".into(),
-                position: cadmpeg_parasolid::xt::attribute::FieldPosition::try_from(
-                    u32::try_from(ordinal).expect("test ordinal fits u32") + 5,
-                )
-                .unwrap(),
-                referenced_xmt: NonNullXmt::try_from(
-                    u32::try_from(ordinal).expect("test ordinal fits u32") + 20,
-                )
-                .unwrap(),
-                kind: *kind,
-                value_record: format!("value-{ordinal}"),
-                inflated_offset: 48,
-            })
-            .collect::<Vec<_>>();
-        let uses = parasolid_attribute_field_uses(
-            std::slice::from_ref(&class_use),
-            std::slice::from_ref(&definition),
-            &[],
-            &[],
-            &structured,
-        );
-        assert_eq!(
-            uses.iter().map(|use_| use_.value_kind).collect::<Vec<_>>(),
-            kinds.map(ParasolidAttributeFieldValueKind::from)
-        );
-
-        let mut mismatched = structured;
-        mismatched[0].kind = StructuredValueKind::Vectors;
-        let uses =
-            parasolid_attribute_field_uses(&[class_use], &[definition], &[], &[], &mismatched);
-        assert_eq!(uses.len(), 5);
-        assert!(uses.iter().all(|use_| use_.position.field_ordinal() != 0));
-    };
+            .copied()
+            .flat_map(encoded_xmt)
+            .collect::<Vec<_>>(),
+    ));
+    bytes.extend(counted_node(84, 1, 28, b"1"));
+    bytes.extend(counted_node(84, 1, 30, b"3"));
+    bytes.extend(counted_node(98, 1, 29, &0x03bc_u16.to_be_bytes()));
+    bytes
 }
 
 #[test]
-fn attribute_field_names_require_complete_unambiguous_same_stream_relations() {
-    {
-        let definition = ParasolidAttributeDefinition {
-            id: "definition".into(),
-            stream_ordinal: 3,
-            xmt: cadmpeg_parasolid::xmt::NonNullXmt::try_from(20).unwrap(),
-            next_definition_xmt: None,
-            identifier_xmt: cadmpeg_parasolid::xmt::NonNullXmt::try_from(21).unwrap(),
-            identifier_inflated_offset: 10,
-            name: cadmpeg_core::printable::PrintableString::new("CLASS".to_string()).unwrap(),
-            type_id: std::num::NonZeroU32::new(8000).unwrap(),
-            action_codes: [AttributeAction::Code0; 8],
-            field_names_xmt: XmtTarget::from_wire(25),
-            legal_owner_flags: cadmpeg_parasolid::xt::attribute::LegalOwnerFlags::Sixteen(
-                [false; 16],
-            ),
-
-            field_codes: vec![
-                AttributeField::Real,
-                AttributeField::Integer,
-                AttributeField::Integer,
-            ],
-            inflated_offset: 20,
-        };
-        let list = ParasolidFieldNamesRecord {
-            id: "field-names".into(),
-            stream_ordinal: 3,
-            xmt: NonNullXmt::try_from(25).unwrap(),
-            name_xmts: NameReferences::try_from(
-                [28, 29, 30]
-                    .map(|xmt| NonNullXmt::try_from(xmt).unwrap())
-                    .to_vec(),
-            )
-            .unwrap(),
-            byte_len: 15,
-            inflated_offset: 30,
-        };
-        let strings = [28, 30].map(|xmt| ParasolidEntity54StringRecord {
-            id: format!("string-{xmt}"),
-            stream_ordinal: 3,
-            xmt: cadmpeg_parasolid::xmt::NonNullXmt::try_from(xmt).unwrap(),
-            value: PrintableString::new((xmt - 27).to_string()).unwrap(),
-            byte_len: 10,
-            inflated_offset: u64::from(xmt),
-        });
-        let unicode = ParasolidEntity62UnicodeRecord {
-            id: "unicode-29".into(),
-            stream_ordinal: 3,
-            xmt: cadmpeg_parasolid::xmt::NonNullXmt::try_from(29).unwrap(),
-            value: cadmpeg_parasolid::xt::attribute::UnicodeValue::new("μ".into()).unwrap(),
-            byte_len: 12,
-            inflated_offset: 29,
-        };
-
-        let relations = parasolid_attribute_field_names(
-            std::slice::from_ref(&definition),
-            std::slice::from_ref(&list),
-            &strings,
-            std::slice::from_ref(&unicode),
-        )
-        .unwrap();
-        assert_eq!(relations.len(), 1);
-        assert_eq!(
-            relations[0]
-                .fields
-                .iter()
-                .map(|field| field.name.as_str())
-                .collect::<Vec<_>>(),
-            ["1", "μ", "3"]
-        );
-
-        let mut incomplete = list.clone();
-        incomplete.name_xmts =
-            NameReferences::try_from(incomplete.name_xmts.as_slice()[..2].to_vec()).unwrap();
-        assert!(parasolid_attribute_field_names(
-            std::slice::from_ref(&definition),
-            &[incomplete],
-            &strings,
-            std::slice::from_ref(&unicode),
-        )
-        .unwrap()
-        .is_empty());
-        assert!(parasolid_attribute_field_names(
-            &[definition.clone(), definition.clone()],
-            std::slice::from_ref(&list),
-            &strings,
-            std::slice::from_ref(&unicode),
-        )
-        .unwrap()
-        .is_empty());
-
-        let ambiguous = ParasolidEntity62UnicodeRecord {
-            xmt: NonNullXmt::try_from(28).unwrap(),
-            ..unicode.clone()
-        };
-        assert!(parasolid_attribute_field_names(
-            std::slice::from_ref(&definition),
-            &[ParasolidFieldNamesRecord {
-                id: "field-names".into(),
-                stream_ordinal: 3,
-                xmt: NonNullXmt::try_from(25).unwrap(),
-                name_xmts: NameReferences::try_from(
-                    [28, 29, 30]
-                        .map(|xmt| NonNullXmt::try_from(xmt).unwrap())
-                        .to_vec()
-                )
-                .unwrap(),
-                byte_len: 15,
-                inflated_offset: 30,
-            }],
-            &strings,
-            &[unicode, ambiguous],
-        )
-        .unwrap()
-        .is_empty());
+fn a_definition_before_a_node_that_is_no_attribute_keeps_its_row_and_its_field_names() {
+    let result = decode_prt(prt_with_partition(&cut_partition_with_field_names(&[
+        28, 29, 30,
+    ])));
+    let definitions =
+        nx_arena::<ParasolidAttributeDefinition>(result.ir(), "parasolid_attribute_definitions");
+    let [definition] = definitions.as_slice() else {
+        panic!("one definition row");
     };
+    assert_eq!(definition.legal_owner_flags.as_slice(), [true; 14]);
+    assert_eq!(
+        definition.field_codes,
+        [
+            AttributeField::Real,
+            AttributeField::Integer,
+            AttributeField::Integer,
+        ]
+    );
+    let relations = nx_arena::<super::ParasolidAttributeFieldNames>(
+        result.ir(),
+        "parasolid_attribute_field_names",
+    );
+    let [relation] = relations.as_slice() else {
+        panic!("one field-name relation");
+    };
+    assert_eq!(relation.attribute_definition, definition.id);
+    let lists = nx_arena::<ParasolidFieldNamesRecord>(result.ir(), "parasolid_field_names_records");
+    assert_eq!(relation.field_names_record, lists[0].id);
+    assert_eq!(
+        relation
+            .fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["1", "μ", "3"]
+    );
+    let unicode = nx_arena::<ParasolidEntity62UnicodeRecord>(
+        result.ir(),
+        "parasolid_entity_62_unicode_records",
+    );
+    assert_eq!(relation.fields[1].value_record, unicode[0].id);
+}
+
+#[test]
+fn a_definition_with_seventeen_owner_flags_has_a_row() {
+    let mut program = vec![7, b'C', b'C', b'C', b'C', b'C', b'D', b'I'];
+    program.extend(field_descriptor("legal_owners", 17, b'l'));
+    program.extend(*b"CZ");
+    let mut fixed = encoded_xmt(1);
+    fixed.extend(encoded_xmt(60));
+    fixed.extend(8000_u32.to_be_bytes());
+    fixed.extend([0; 8]);
+    fixed.extend(encoded_xmt(1));
+    fixed.extend([1; 17]);
+    fixed.extend([3, 10]);
+    let mut bytes = transmit_header_of(
+        b": TRANSMIT FILE (partition) attributes",
+        b"SCH_999_999_13006",
+        Some(250),
+    );
+    bytes.extend(declared_node(79, &[255], 5, 60, b"CLASS"));
+    bytes.extend(declared_node(80, &program, 2, 50, &fixed));
+    bytes.extend([0, 1, 0, 1]);
+
+    let result = decode_prt(prt_with_partition(&bytes));
+    let definitions =
+        nx_arena::<ParasolidAttributeDefinition>(result.ir(), "parasolid_attribute_definitions");
+    let [definition] = definitions.as_slice() else {
+        panic!("one definition row");
+    };
+    assert_eq!(definition.name.as_str(), "CLASS");
+    assert_eq!(definition.legal_owner_flags, [true; 17]);
+}
+
+#[test]
+fn a_field_name_list_with_another_length_or_a_missing_value_gives_no_relation() {
+    for names in [&[28, 29][..], &[28, 29, 31]] {
+        let result = decode_prt(prt_with_partition(&cut_partition_with_field_names(names)));
+        assert!(nx_arena::<super::ParasolidAttributeFieldNames>(
+            result.ir(),
+            "parasolid_attribute_field_names",
+        )
+        .is_empty());
+    }
 }
 
 #[test]
@@ -540,17 +447,11 @@ fn topology_retains_entity_attribute_list_references() {
         let at = find(&stream, &[0, kind, 0, identity]).expect("topology record");
         put_ref(&mut stream, at + if kind == 17 { 4 } else { 8 }, attribute);
     }
-    stream.extend_from_slice(&[0, 0x51]);
-    stream.extend_from_slice(&1u32.to_be_bytes());
-    stream.extend_from_slice(&41u16.to_be_bytes());
-    stream.extend_from_slice(&1u32.to_be_bytes());
-    stream.extend_from_slice(&0x21u16.to_be_bytes());
+    push_fields(&mut stream, "00 51 u32be:1 u16be:41 u32be:1 u16be:0x21");
     for reference in [4u16, 1, 1, 1, 1, 42] {
         stream.extend_from_slice(&reference.to_be_bytes());
     }
-    stream.extend_from_slice(&[0, 0x54]);
-    stream.extend_from_slice(&8u32.to_be_bytes());
-    stream.extend_from_slice(&42u16.to_be_bytes());
+    push_fields(&mut stream, "00 54 u32be:8 u16be:42");
     stream.extend_from_slice(b"deadbeef\0");
 
     let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
@@ -626,9 +527,9 @@ fn topology_retains_entity_attribute_list_references() {
     assert_eq!(result.ir().model.attributes.len(), 1);
     assert_eq!(
         result.ir().model.attributes[0].target,
-        cadmpeg_ir::attributes::AttributeTarget::Face(
-            cadmpeg_ir::ids::FaceId::mint("nx:s0:face#4").expect("identity grammar")
-        )
+        cadmpeg_ir::attributes::AttributeTarget::Face(mint::<cadmpeg_ir::ids::FaceId>(
+            "nx:s0:face#4"
+        ))
         .into()
     );
     assert_eq!(
@@ -662,7 +563,7 @@ fn topology_attribute_class_uses_resolve_type_80_definitions_by_xmt() {
         type_id: std::num::NonZeroU32::new(9000).unwrap(),
         action_codes: [AttributeAction::Code0; 8],
         field_names_xmt: None,
-        legal_owner_flags: cadmpeg_parasolid::xt::attribute::LegalOwnerFlags::Sixteen([false; 16]),
+        legal_owner_flags: vec![false; 16],
 
         field_codes: vec![AttributeField::Integer],
         inflated_offset: 100,
@@ -746,7 +647,7 @@ fn topology_attribute_class_uses_follow_type_81_owner_references() {
         type_id: std::num::NonZeroU32::new(8000).unwrap(),
         action_codes: [AttributeAction::Code0; 8],
         field_names_xmt: None,
-        legal_owner_flags: cadmpeg_parasolid::xt::attribute::LegalOwnerFlags::Sixteen([false; 16]),
+        legal_owner_flags: vec![false; 16],
 
         field_codes: vec![AttributeField::Integer],
         inflated_offset: 20,

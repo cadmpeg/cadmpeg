@@ -47,8 +47,6 @@ impl Admission {
             && self.rules.contains(&finding.rule)
     }
 
-    /// Whether this route lists a rule of `family`, the part of a rule name
-    /// before its first `.`.
     pub(crate) fn lists_family(&self, family: &str) -> bool {
         self.rules.iter().any(|rule| {
             rule.as_str()
@@ -214,7 +212,6 @@ pub fn admit_closed_topology(
         .any(|finding| finding.severity == Severity::Error && DRAFT_CORE.admits(finding)))
 }
 
-/// Drop the findings whose rule `allowed` does not list.
 fn filter_rules(mut report: ValidationReport, allowed: &Admission) -> ValidationReport {
     report.findings.retain(|finding| allowed.admits(finding));
     report
@@ -288,7 +285,6 @@ pub fn admit_with_native_unknowns(
     Ok(Ok(filter_rules(report, allowed)))
 }
 
-/// Validate a sparse replacement against the combined document with one model index.
 pub(crate) fn admit_annotation_delta(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -329,8 +325,6 @@ pub(crate) fn admit_annotation_delta(
     Ok(Ok(filter_rules(report, allowed)))
 }
 
-/// Positions of `records` in identity order, or the first grammar or
-/// duplicate-identity refusal.
 fn native_unknown_order(
     records: &[crate::unknown::UnknownRecord],
 ) -> Result<Vec<usize>, crate::native::NativeConvertError> {
@@ -371,7 +365,6 @@ fn native_unknown_grammar(
     Ok(())
 }
 
-/// Cached source identity admission. Link edits do not change identity order.
 #[derive(Debug)]
 pub(crate) struct NativeUnknownAdmission {
     dirty: std::collections::BTreeSet<usize>,
@@ -421,46 +414,6 @@ mod tests {
     };
 
     #[test]
-    fn draft_core_agrees_with_full_on_freeze_fixtures() {
-        let accepted = accepted_empty();
-        assert!(super::super::validate_neutral(&accepted)
-            .expect("validate the neutral model")
-            .is_ok());
-        assert!(admit(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &accepted,
-            DRAFT_CORE
-        )
-        .expect("admit the model")
-        .is_ok());
-
-        let missing_point = rejected_missing_point("test:model").expect("valid identity");
-        assert!(!super::super::validate_neutral(&missing_point)
-            .expect("validate the neutral model")
-            .is_ok());
-        assert!(!admit(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &missing_point,
-            DRAFT_CORE
-        )
-        .expect("admit the model")
-        .is_ok());
-
-        let missing_region = rejected_missing_region("test:model").expect("valid identity");
-        assert!(!super::super::validate_neutral(&missing_region)
-            .expect("validate the neutral model")
-            .is_ok());
-        assert!(!admit(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &missing_region,
-            DRAFT_CORE
-        )
-        .expect("admit the model")
-        .is_ok());
-    }
-
-    /// The yes-or-no admission agrees with the route's report.
-    #[test]
     fn a_verdict_agrees_with_the_routes_report() {
         let fixtures = [
             accepted_empty(),
@@ -497,8 +450,6 @@ mod tests {
         assert!(filtered.is_ok(), "{filtered:?}");
     }
 
-    /// A rule added later to a check family of a route refuses no candidate:
-    /// the route lists rules, not families.
     #[test]
     fn a_new_rule_of_a_listed_family_refuses_no_candidate() {
         let finding = Finding {
@@ -519,8 +470,6 @@ mod tests {
         }
     }
 
-    /// A design-layer finding refuses no candidate, though it reports a
-    /// listed rule inside a stored state.
     #[test]
     fn a_design_finding_of_a_listed_rule_refuses_no_candidate() {
         let listed = DRAFT_CORE

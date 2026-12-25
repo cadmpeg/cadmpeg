@@ -63,7 +63,6 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
         Shape::Torus { position, .. } => torus_position(position),
         _ => [NativeOptions::new(), NativeOptions::new()],
     };
-    // Both parameters of the torus give this diameter.
     if !source_settings.is_empty()
         && matches!(
             shape,
@@ -78,6 +77,9 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let resolved = stored
         .frame
         .and_then(|frame| Frame::from(frame).coordinate_system(&source.read.tolerances));
+    if stored.placement.is_some() && stored.frame.is_some() && resolved.is_none() {
+        source.unstated("the placement frame");
+    }
     let reference = match (stored.placement, &resolved) {
         (Some(record), _) => Some(source.records([record], "the placement")),
         (None, Some(_)) => None,
@@ -101,8 +103,6 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
     })))
 }
 
-/// The options that state the circle that the major diameter of a torus
-/// measures in the source: one with no known effect, and a setting.
 fn torus_position(position: DesignTorusPosition) -> [NativeOptions; 2] {
     let name = cadmpeg_ir::codec_name!("f3d:torus_position");
     let text = |circle| {

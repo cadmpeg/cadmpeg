@@ -15,6 +15,7 @@ use super::{
 };
 use crate::design::decode::scopes::extrude::{
     frame_layouts,
+    pick_normal::opposed_normal_admitted,
     place_words::extrude_target_words_admitted,
     side_controls::{extrude_side_controls_admitted, shape_target_ordinal_admitted},
     through_all,
@@ -22,6 +23,7 @@ use crate::design::decode::scopes::extrude::{
 use crate::layout::{
     assembly_operand_path_wrapper as path_wrapper, surface_ruled_controls as ruled_controls,
 };
+use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
 use crate::records::feature::scope::{DesignJointOriginTransform, DesignParameterScope};
 use crate::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
 use crate::records::topology::construction::{DesignConstructionOperandGroup, DesignGroupEntity};
@@ -34,9 +36,6 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{HashMap, HashSet};
 
-/// Whether each limit face of another component names one termination group of
-/// `scope`, by its sole member and its two locators, and the two components
-/// differ in their occurrences.
 pub(super) fn extrude_limit_faces_hold<'a>(
     scope: &DesignParameterScope,
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
@@ -58,14 +57,30 @@ pub(super) fn extrude_limit_faces_hold<'a>(
     })
 }
 
-/// Whether each pair of profile components names one profile group of `scope`
-/// with two locators, and the two components differ in their occurrences.
 pub(super) fn extrude_profile_places_hold<'a>(
     scope: &DesignParameterScope,
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
 ) -> bool {
+    let selects = design::decode::operands::limit_places::selects_profile;
+    places_hold(scope.extrude_profile_places(), groups, selects)
+}
+
+pub(super) fn operand_places_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    use crate::design::decode::operands::limit_places::{places_operands, selects_operand};
+    (scope.operand_places.is_empty() || places_operands(scope))
+        && places_hold(&scope.operand_places, groups, selects_operand)
+}
+
+fn places_hold<'a>(
+    stored: &[DesignProfilePlaces],
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+    selects: fn(&DesignConstructionOperandGroup) -> bool,
+) -> bool {
     let mut held = HashSet::new();
-    scope.extrude_profile_places().iter().all(|places| {
+    stored.iter().all(|places| {
         let mut named = groups
             .clone()
             .filter(|group| group.record_index == places.group_record_index);
@@ -73,14 +88,12 @@ pub(super) fn extrude_profile_places_hold<'a>(
             return false;
         };
         held.insert(places.group_record_index)
-            && design::decode::operands::limit_places::selects_profile(group)
+            && selects(group)
             && group.frame.auxiliary_records.len() == 2
             && places.own.keys != places.source.keys
     })
 }
 
-/// Whether the controls of a ruled surface stand after the header that its
-/// property block gives, and its references stand in the scope reference table.
 pub(super) fn ruled_surface_operation_valid(
     scope: &DesignParameterScope,
     operation: &records::feature::surface_ops::DesignRuledSurfaceOperation,
@@ -108,8 +121,6 @@ pub(super) fn ruled_surface_operation_valid(
         })
 }
 
-/// Whether the boundary groups and the selection inputs of a ruled surface have
-/// the form that the decoder reads without an assumption.
 pub(super) fn ruled_surface_inputs_hold(
     scope: &DesignParameterScope,
     operation: &records::feature::surface_ops::DesignRuledSurfaceOperation,
@@ -163,9 +174,6 @@ pub(super) fn shape_target_ordinal_valid<'a>(
         && groups.next().is_none()
 }
 
-/// Validate feature parameter scopes and their paired feature-operation frames.
-/// The links resolve into design-intent records, so a document without them
-/// has nothing to check.
 pub(super) fn validate_parameter_scopes(
     ctx: &Ctx,
     findings: &mut Vec<Finding>,
@@ -358,9 +366,6 @@ pub(super) fn validate_parameter_scopes(
                 .edge_flange_construction()
                 .is_none_or(|construction| construction.valid_for_scope(scope)),
             Some(operation) => {
-                // The ordered reference table is in record-index order, so the
-                // check is that every role names a distinct table entry and that
-                // the entries no role claims are exactly the width owners.
                 let edge_count = operation.selection.shape().edges().count();
                 let claimed = operation
                     .selection
@@ -1100,7 +1105,6 @@ pub(super) fn validate_parameter_scopes(
                                 .eq(limit_reference_indices.iter())
                     })
                 } else if wide_frames || compact_wide_frames {
-                    // The wide scope lists its four owners first.
                     scope
                         .reference_members()
                         .values()
@@ -2019,7 +2023,13 @@ pub(super) fn validate_parameter_scopes(
                     .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
             })
             && extrude_limit_faces_hold(scope, &scope_groups)
+            && scope.extrude_opposed_normal().is_none_or(|opposed| {
+                scope
+                    .extrude_prologue()
+                    .is_some_and(|prologue| opposed_normal_admitted(opposed, prologue))
+            })
             && extrude_profile_places_hold(scope, &scope_groups)
+            && operand_places_hold(scope, &scope_groups)
             && unique_index;
         if !valid {
             push_constant_finding(
@@ -2072,10 +2082,6 @@ pub(super) fn validate_parameter_scopes(
     Ok(())
 }
 
-/// Whether a scope's deleted-member evidence names a held record-timestamp
-/// table owned by the scope whose stored bytes state its header, entries and
-/// owner, and every listed member is a scope reference whose record index has
-/// no indexed header.
 pub(super) fn deleted_members_hold(
     scope: &records::feature::scope::DesignParameterScope,
     records_by_index: &HashMap<(&str, u32), &records::decal::DesignRecordHeader>,
@@ -2109,15 +2115,9 @@ pub(super) fn deleted_members_hold(
     })
 }
 
-/// Entity of the document-root component in a Design that numbers it 3.
 pub(super) const STANDARD_ROOT_COMPONENT_ENTITY: u32 = 3;
-/// Type GUID of the Design component entities.
 pub(super) const COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 
-/// Whether an ACT component link tracks the document-root component. The
-/// root is entity 3 of the component type. A Design whose component type has
-/// no entity 3 (a component saved as its own document) has its root link name
-/// another entity of that type.
 pub(super) fn act_link_is_document_root(
     native: &crate::native::F3dNative,
     stream: &str,
@@ -2143,9 +2143,6 @@ pub(super) fn act_link_is_document_root(
     !component_entities(STANDARD_ROOT_COMPONENT_ENTITY) && component_entities(tracked)
 }
 
-/// Whether a typed-reference Extrude scope with a prologue reference stores the
-/// reference and its operation fields at admitted offsets: with and without a
-/// property count before the reference.
 pub(super) fn typed_extrude_anchor_valid(
     scope_offset: u64,
     record_index_offset: u64,
@@ -2164,8 +2161,6 @@ pub(super) fn typed_extrude_anchor_valid(
     })
 }
 
-/// Whether a reference-aware Extrude scope without a prologue reference
-/// starts its operation fields at an admitted offset.
 pub(super) fn direct_extrude_operation_valid(
     scope_offset: u64,
     typed_references: bool,
@@ -2198,10 +2193,6 @@ pub(super) fn direct_extrude_operation_valid(
         .any(|delta| scope_offset.checked_add(u64_from_index(*delta)) == Some(operation_offset))
 }
 
-/// Whether the span between the empty-slot end of the operation fields and
-/// the first side extent holds whole present extent slots. A present slot
-/// replaces its one-byte absent marker with a reference, which widens the
-/// span by 10 bytes (plain) or 50 bytes (typed) for each of the seven slots.
 pub(super) fn extent_slot_expansion_valid(typed_references: bool, slot_expansion: u64) -> bool {
     let unit = if typed_references { 50 } else { 10 };
     slot_expansion <= 7 * unit && slot_expansion.is_multiple_of(unit)

@@ -30,7 +30,6 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 
-/// Native records a Pipe binding joins.
 pub(crate) struct PipeSources<'a> {
     pub(crate) types: &'a [SegmentType],
     pub(crate) headers: &'a [DesignRecordHeader],
@@ -38,22 +37,15 @@ pub(crate) struct PipeSources<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
 }
 
-/// What reads of one Pipe scope.
 #[derive(Debug)]
 struct PipeReading {
     prefix: Option<PipePrefix>,
-    /// Marked references between the prefix and the reference table, with the
-    /// offsets of their targets.
     prefix_references: Vec<(u32, u64)>,
     points: Vec<DesignWorkPointConstruction>,
     section: Option<DesignPipeSection>,
-    /// The construction of a scope that holds every rule of the source framing
-    /// and of the native relation.
     construction: Option<DesignPipeConstruction>,
 }
 
-/// Walk one Pipe scope and its records. A record that fails a rule leaves the
-/// scope without a construction and the other parts in the reading.
 fn read_scope(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -177,14 +169,11 @@ fn read_scope(
     Some(reading)
 }
 
-/// The construction that a reading with every record in place states.
 fn construction(reading: &PipeReading, record_indexes: [u32; 4]) -> Option<DesignPipeConstruction> {
     let mut construction = reading.prefix.as_ref()?.construction()?;
     construction.record_indexes = record_indexes;
     construction.section = reading.section;
     if let Some(point_data) = reading.points.first() {
-        // Exactly one marked reference between the prefix and the reference
-        // table names the point-data record.
         let mut named = reading
             .prefix_references
             .iter()
@@ -201,8 +190,6 @@ fn construction(reading: &PipeReading, record_indexes: [u32; 4]) -> Option<Desig
     Some(construction)
 }
 
-/// The ordinal of scalar record `id` and the parameter owner that states the
-/// same value in the same frame.
 fn scalar_owner<'a>(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -226,7 +213,6 @@ fn scalar_owner<'a>(
         .then_some((scalar.ordinal, owner))
 }
 
-/// The point data that record `id` stores in its primary frame.
 fn point_data(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -248,8 +234,6 @@ fn point_data(
     })
 }
 
-/// Bind every Pipe scope whose source framing and complete native relation
-/// are exact. Other Pipe scopes keep no construction.
 pub(crate) fn bind_constructions(
     scan: &ContainerScan,
     sources: &PipeSources<'_>,
@@ -282,7 +266,6 @@ pub(crate) fn bind_constructions(
         let Ok(frames) = scan_design_primary_frames(scan, &entry.name, &meta) else {
             continue;
         };
-        // A record repeated in the primary index has no unique frame.
         let mut indexed = HashMap::new();
         for frame in &frames {
             indexed
@@ -387,8 +370,6 @@ pub(crate) fn pipe_prefix(bytes: &[u8], start: usize) -> Option<PipePrefix> {
 }
 
 impl PipePrefix {
-    /// The construction of a prefix whose controls all have a known value,
-    /// without the records that the scope references.
     fn construction(&self) -> Option<DesignPipeConstruction> {
         let is_hollow = match self.is_hollow_value? {
             0 => false,
@@ -409,8 +390,6 @@ impl PipePrefix {
     }
 }
 
-/// Read the section shape when the section frame after the prefix names
-/// exactly the scalar owners and settings record, then the path group.
 fn section_frame_shape(
     bytes: &[u8],
     table: usize,

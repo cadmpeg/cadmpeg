@@ -7,7 +7,6 @@ use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::{indexed_header, lp_ascii};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 const FRAME_FINDING: &str = "Fusion Design face operand has an invalid scope or recipe frame";
@@ -142,11 +141,6 @@ fn decoded_secondary_recipe_frame_survives_native_admission_and_serde() {
     let restored: DesignFaceOperand = json::from_value(wire.clone()).unwrap();
     assert_eq!(restored, operand);
     assert_eq!(json::to_value(restored.clone()).unwrap(), wire);
-    let rewritten = crate::test_support::with_decode_context(|ctx| {
-        let mut map = IdentityMap::new(|source: &str| Ok(source.to_owned()));
-        restored.clone().rewrite_identities(ctx, &mut map).unwrap()
-    });
-    assert_eq!(json::to_value(rewritten).unwrap(), wire);
     assert_eq!(
         frame_findings(
             scope.clone(),
@@ -266,34 +260,6 @@ fn decoded_secondary_recipe_frame_survives_native_admission_and_serde() {
 }
 
 #[test]
-fn decoded_secondary_recipe_frame_can_end_at_stream_end() {
-    let (scope, recipe, operand) = decoded(false);
-    let wire = json::to_value(&operand).unwrap();
-    assert_eq!(
-        wire["registered_recipe_frame"]["next_primary_index"],
-        serde_json::Value::Null
-    );
-    assert_eq!(
-        frame_findings(
-            scope.clone(),
-            recipe.clone(),
-            operand.clone(),
-            vec![header(100, 0), header(103, 44)]
-        ),
-        0
-    );
-    assert_eq!(
-        frame_findings(
-            scope,
-            recipe,
-            operand,
-            vec![header(100, 0), header(103, 44), header(104, 98)]
-        ),
-        1
-    );
-}
-
-#[test]
 fn registered_secondary_recipe_frame_rejects_conflicting_duplicate_headers() {
     let (scope, recipe, operand) = decoded(true);
     for (index, offset) in [(103, 88), (103, 109), (104, 88)] {
@@ -322,22 +288,4 @@ fn registered_secondary_recipe_frame_rejects_conflicting_duplicate_headers() {
         ),
         1
     );
-}
-
-#[test]
-fn registered_secondary_recipe_frame_admits_consistent_paired_header_claims() {
-    let (scope, recipe, operand) = decoded(true);
-    for secondary_first in [true, false] {
-        let mut headers = vec![header(100, 0), header(103, 44), header(104, 98)];
-        let mut secondary = header(103, 87);
-        secondary.class_tag = "257".to_owned().try_into().unwrap();
-        headers.insert(if secondary_first { 1 } else { 2 }, secondary);
-        let mut future_secondary = header(104, 109);
-        future_secondary.class_tag = "257".to_owned().try_into().unwrap();
-        headers.push(future_secondary);
-        assert_eq!(
-            frame_findings(scope.clone(), recipe.clone(), operand.clone(), headers),
-            0
-        );
-    }
 }

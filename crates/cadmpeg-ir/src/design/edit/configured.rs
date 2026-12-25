@@ -85,24 +85,17 @@ pub struct ConfiguredOccurrence {
     pub nested: Vec<NestedOverride>,
 }
 
-/// The levels a configuration of a scope resolves through.
 struct Levels<'a> {
-    /// The arrangements in force.
     arrangements: Vec<&'a Arrangement>,
-    /// The configuration and its ancestors, nearest first.
     chain: Vec<&'a DesignConfiguration>,
 }
 
-/// The records of a scope that an override can state.
 struct Held<'a> {
-    /// The features of the scope's containers.
     features: BTreeMap<&'a FeatureId, &'a Feature>,
-    /// The occurrences that the definitions the scope spans list.
     occurrences: BTreeSet<&'a OccurrenceId>,
 }
 
 impl<'a> Levels<'a> {
-    /// The overrides of each level, nearest first.
     fn overrides(&self) -> impl Iterator<Item = &'a Overrides> + '_ {
         let arranged = self.arrangements.iter().map(|level| &level.overrides);
         arranged.chain(self.chain.iter().map(|level| &level.overrides))
@@ -310,10 +303,6 @@ impl CadIr {
         Ok(states)
     }
 
-    /// The levels `configuration` of `scope` resolves through, after the
-    /// checks the three resolvers share. With no configuration, the levels
-    /// are the arrangements in force in the base, and what the scope holds is
-    /// not read.
     fn configured_levels<'c>(
         &self,
         scope: &ProductDefinitionId,
@@ -402,7 +391,6 @@ impl CadIr {
         Ok((levels, Some(held)))
     }
 
-    /// The features of a scope's containers.
     fn scope_features(&self, scope: &ProductDefinitionId) -> BTreeMap<&FeatureId, &Feature> {
         let history = History::new(&self.design);
         let mut features = BTreeMap::new();
@@ -414,7 +402,6 @@ impl CadIr {
         features
     }
 
-    /// The occurrences that the definitions a scope spans list.
     fn spanned_occurrences<'a>(
         &'a self,
         scope: &ProductDefinitionId,
@@ -428,9 +415,6 @@ impl CadIr {
     }
 }
 
-/// One entry for each path of the nested overrides that the levels state,
-/// nearest first, then the occurrence's own list: per field, the first entry
-/// that states it.
 fn resolve_nested<'a>(
     levels: impl Iterator<Item = &'a NestedOverride>,
     record: &'a Occurrence,

@@ -35,7 +35,6 @@ pub(crate) enum DesignThreadEnd {
 }
 
 impl DesignThreadEnd {
-    /// The end that the second byte of the construction marker states.
     pub(crate) const fn of_marker(byte: u8) -> Option<Self> {
         match byte {
             1 => Some(Self::High),
@@ -66,29 +65,19 @@ pub(crate) struct DesignThreadExtended {
     )]
     pub(crate) end: Option<DesignThreadEnd>,
 }
-/// Bytes of a one-unit LP-UTF16 thread class and an empty LP-UTF16 designation
-/// copy between the extended prefix and the designation.
 const SHORTEST_EXTENDED_CLASS_AND_COPY: usize = 10;
 
-/// Thread construction form selected by the scope prefix and payload marker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignThreadForm {
-    /// Standard prefix, construction marker, and trailer layout.
     Standard,
-    /// Compact construction with an optional reference to its owning Hole scope.
     Compact(Option<Located<NonZeroU32>>),
-    /// Standard prefix with the legacy construction marker and a counted face-group trailer.
     StandardLegacy,
-    /// Compact prefix with the legacy construction marker and a counted face-group trailer.
     CompactLegacy,
-    /// Standard prefix with the compact construction marker and a counted face-group trailer.
     StandardCompact,
-    /// Extended standard prefix with offset and length owner references.
     StandardExtended,
     StandardOwnersLeading,
     CompactOwnersLeading,
     CompactOwnersTrailing,
-    /// Compact Hole companion with two owners before its face-selection pairs.
     CompactExtended(Located<NonZeroU32>),
 }
 
@@ -100,11 +89,6 @@ impl DesignThreadForm {
         }
     }
 
-    /// Whether the designation of a thread of `class` starts where this
-    /// form's prefix ends.
-    ///
-    /// A non-extended prefix stores the class units at a fixed offset, and the
-    /// designation follows them.
     pub(crate) fn designation_offset_holds(
         self,
         designation: u64,
@@ -150,11 +134,6 @@ impl DesignThreadForm {
             }
     }
 
-    /// Ordinals of the offset owner and the length owner in the scope
-    /// reference table.
-    ///
-    /// The extended standard table is in record order, so its owners are the
-    /// two references whose owner records hold local ordinals 0 and 1.
     pub(crate) fn owner_ordinals(
         self,
         scope: &super::scope::DesignParameterScope,
@@ -193,9 +172,6 @@ impl DesignThreadForm {
         }
     }
 
-    /// Whether the offset and length owners of `scope` hold the values that
-    /// this form admits. A thread along the full face length can store length
-    /// zero.
     pub(crate) fn owners_hold(
         self,
         scope: &super::scope::DesignParameterScope,
@@ -240,8 +216,6 @@ impl DesignThreadForm {
         }
     }
 
-    /// The face-selection groups of an extended standard scope: the first of
-    /// each reference pair that remains without the two owner references.
     pub(crate) fn extended_standard_face_groups(
         references: &[u32],
         owner_ordinals: (usize, usize),
@@ -289,9 +263,6 @@ impl DesignThreadForm {
         }
     }
 
-    /// Whether the scope carries the standard one-group reference table.
-    ///
-    /// The other forms carry ordered `(face-selection group, sole member)` pairs.
     pub(crate) const fn has_standard_reference_table(&self) -> bool {
         match self {
             Self::Standard | Self::StandardLegacy | Self::StandardCompact => true,
@@ -305,7 +276,6 @@ impl DesignThreadForm {
         }
     }
 
-    /// The face-selection group of each face in the ordered scope references.
     pub(crate) fn face_groups(self, references: &[u32]) -> Vec<u32> {
         match self {
             Self::StandardExtended | Self::CompactOwnersTrailing => references
@@ -330,7 +300,6 @@ impl DesignThreadForm {
     }
 }
 
-/// The one owner record of `scope` that its reference at `ordinal` names.
 fn thread_owner_at<'a>(
     scope: &super::scope::DesignParameterScope,
     owners: &'a [crate::records::parameters::DesignParameterOwner],
@@ -383,8 +352,6 @@ impl DesignThreadConstruction {
         self.extended.as_ref().map(|value| value.external)
     }
 
-    /// The end that the thread is measured from. A form without the extended
-    /// prefix fixes the second byte of its construction marker.
     pub(crate) fn end(&self) -> Option<DesignThreadEnd> {
         if let Some(extended) = &self.extended {
             return extended.end;
@@ -404,7 +371,6 @@ impl DesignThreadConstruction {
     }
 }
 
-/// Positive finite thread diameters ordered from minor through pitch to major.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DesignThreadDiameters {
     major: PositiveReal,
@@ -413,7 +379,6 @@ pub(crate) struct DesignThreadDiameters {
 }
 
 impl DesignThreadDiameters {
-    /// Admit strictly ordered positive finite thread diameters.
     pub(crate) fn new(major: f64, minor: f64, pitch: f64) -> Option<Self> {
         let major = PositiveReal::new(major)?;
         let minor = PositiveReal::new(minor)?;
@@ -424,21 +389,17 @@ impl DesignThreadDiameters {
             pitch,
         })
     }
-    /// Physical major diameter in Design length units.
     pub(crate) fn major(self) -> f64 {
         self.major.get()
     }
-    /// Physical minor diameter in Design length units.
     pub(crate) fn minor(self) -> f64 {
         self.minor.get()
     }
-    /// Physical pitch diameter in Design length units.
     pub(crate) fn pitch(self) -> f64 {
         self.pitch.get()
     }
 }
 
-/// Original spelling of a finite positive nominal thread size.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignThreadNominalSize(String);
 
@@ -455,8 +416,6 @@ impl TryFrom<String> for DesignThreadNominalSize {
     }
 }
 
-/// The value of a positive finite decimal, or of a fraction `N/D` of two
-/// positive integers.
 fn nominal_size_value(text: &str) -> Option<f64> {
     let text = numbered_size_decimal(text).unwrap_or(text);
     let value = match text.split_once('/') {
@@ -470,7 +429,6 @@ fn nominal_size_value(text: &str) -> Option<f64> {
     (value.is_finite() && value > 0.0).then_some(value)
 }
 
-/// The decimal of a numbered inch size `D(#N)`.
 fn numbered_size_decimal(text: &str) -> Option<&str> {
     let (decimal, number) = text.strip_suffix(')')?.split_once("(#")?;
     if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -499,20 +457,16 @@ impl DesignThreadNominalSize {
     }
 }
 
-/// Thread profile angle between the flanks, in degrees.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DesignThreadAngle(f64);
 
 impl DesignThreadAngle {
-    /// The 60-degree profile angle.
     pub(crate) const SIXTY: Self = Self(60.0);
 
-    /// Admit a finite angle strictly between zero and 180 degrees.
     pub(crate) fn new(degrees: f64) -> Option<Self> {
         (degrees.is_finite() && degrees > 0.0 && degrees < 180.0).then_some(Self(degrees))
     }
 
-    /// The angle in degrees.
     pub(crate) fn degrees(self) -> f64 {
         self.0
     }
@@ -736,5 +690,3 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

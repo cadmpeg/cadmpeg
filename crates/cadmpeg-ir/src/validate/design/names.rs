@@ -36,7 +36,6 @@ use super::states::States;
 use super::walk::with_limits;
 use super::Held;
 
-/// Every name nested in `name`, `name` first.
 pub(super) fn nested(name: &TopoName) -> Vec<&TopoName> {
     let mut found = Vec::new();
     let mut stack = vec![name];
@@ -65,7 +64,6 @@ pub(super) fn nested(name: &TopoName) -> Vec<&TopoName> {
     found
 }
 
-/// Every feature `name` and the names nested in it mention.
 pub(super) fn mentioned_features(name: &TopoName) -> Vec<&FeatureId> {
     nested(name)
         .into_iter()
@@ -111,7 +109,6 @@ pub(super) fn derived_kinds(name: &TopoName) -> BTreeSet<NameKind> {
     kinds
 }
 
-/// Checks the name tables and every name the design states.
 pub(super) fn check<'a>(
     ctx: &DecodeContext<'_>,
     index: &DesignIndex<'a>,
@@ -195,8 +192,6 @@ pub(super) fn check<'a>(
     Ok(())
 }
 
-/// Every name of the name tables and of the design's picks, with the record
-/// a finding about it names.
 fn every_name<'a>(
     ir: &'a crate::document::CadIr,
     held: &'a [Held<'a>],
@@ -234,9 +229,6 @@ fn every_name<'a>(
     found
 }
 
-/// The features a stored evaluation's state depends on, with the features of
-/// the prototypes its instance paths place. `None` where its position is in
-/// no container.
 fn evaluation_features<'a>(
     index: &DesignIndex<'a>,
     states: &States<'a>,
@@ -406,22 +398,16 @@ fn valid_pattern_index(
     )
 }
 
-/// The coordinates an instance index of a layout has.
 pub(super) struct LayoutCoordinates<'a> {
-    /// One per run, in index order.
     coordinates: Vec<Coordinate<'a>>,
-    /// The position of the first coordinate of each two-run `Linear` with a
-    /// literal `seed_only: true`.
     seed_only: Vec<usize>,
 }
 
 impl LayoutCoordinates<'_> {
-    /// Whether `instance` has one coordinate per run.
     pub(super) fn counts(&self, instance: &InstanceIndex) -> bool {
         instance.0.len() == self.coordinates.len()
     }
 
-    /// Whether each coordinate of `instance` lies in its run's range.
     pub(super) fn in_range(&self, instance: &InstanceIndex) -> bool {
         instance
             .0
@@ -430,8 +416,6 @@ impl LayoutCoordinates<'_> {
             .all(|(value, coordinate)| coordinate.admits(i64::from(*value)))
     }
 
-    /// Whether `instance` has a zero coordinate under each literal
-    /// `seed_only: true`.
     pub(super) fn seed_only(&self, instance: &InstanceIndex) -> bool {
         self.seed_only.iter().all(|&first| {
             instance
@@ -444,12 +428,8 @@ impl LayoutCoordinates<'_> {
     }
 }
 
-/// The values one coordinate of an instance index takes.
 enum Coordinate<'a> {
-    /// Every value from the first to the second, both included; `None`
-    /// bounds nothing on its side.
     Range(Option<i64>, Option<i64>),
-    /// A row's `instance` of a table.
     Row(&'a DimensionTable),
 }
 
@@ -513,10 +493,6 @@ impl LayoutCoordinates<'_> {
     }
 }
 
-/// The coordinates of an instance index of `layout`, in declaration order:
-/// under `Follow`, those of the followed pattern. `None` where the layout does
-/// not state its runs. No pattern follows a follower, so one step reaches the
-/// pattern that states them.
 pub(super) fn layout_coordinates<'l, 'a: 'l>(
     records: &DesignRecords<'a>,
     layout: &'l PatternLayout,
@@ -570,8 +546,6 @@ pub(super) fn layout_coordinates<'l, 'a: 'l>(
     Some(found)
 }
 
-/// The layout of the pattern a `Follow` picks, where it picks one feature
-/// of this definition that states a pattern operation.
 fn followed_layout<'a>(
     records: &DesignRecords<'a>,
     followed: &OrderedSelection,
@@ -618,8 +592,6 @@ pub(super) fn seed_first_run_admits<Q>(
     sided_coordinate(spacing, sides, Some(0), false).admits(value)
 }
 
-/// The coordinate range of a run of `spacing` and `sides`, with the seed at
-/// step `seed` where it is literal.
 fn sided_coordinate<'a, Q>(
     spacing: &Spacing<Q>,
     sides: Option<&RunSides<Q>>,
@@ -653,7 +625,6 @@ fn sided_coordinate<'a, Q>(
     }
 }
 
-/// The count that a spacing states as a dimension, the seed included.
 pub(super) fn stated_count<Q>(spacing: &Spacing<Q>) -> Option<&Dimension<u32>> {
     match spacing {
         Spacing::Pitch { count, .. } | Spacing::Span { count, .. } | Spacing::Fit { count } => {
@@ -673,8 +644,6 @@ pub(super) fn stated_count<Q>(spacing: &Spacing<Q>) -> Option<&Dimension<u32>> {
     }
 }
 
-/// A spacing's count, the seed included, where it is literal or a `List`
-/// gives it.
 pub(super) fn literal_count<Q>(spacing: &Spacing<Q>) -> Option<u32> {
     match spacing {
         Spacing::List(spacings) => u32::try_from(spacings.len()).ok()?.checked_add(1),
@@ -682,9 +651,6 @@ pub(super) fn literal_count<Q>(spacing: &Spacing<Q>) -> Option<u32> {
     }
 }
 
-/// `GenerationRole::Hole` occurs only in a `Generated` face name of a hole.
-/// As for `Instance` names, a name of a feature the document does not hold
-/// is not checked.
 fn check_hole_role(
     index: &DesignIndex<'_>,
     name: &TopoName,

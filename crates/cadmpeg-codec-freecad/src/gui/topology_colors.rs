@@ -4,10 +4,9 @@
 use std::collections::HashSet;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AppearanceId, IdentityKey};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::SourceProvenance;
 
@@ -16,50 +15,16 @@ use super::lists::parse_color_list;
 use super::plan::{
     binding_id, edge_appearance_id, vertex_appearance_id, AppearancePlan, PlanStart,
 };
-use super::shape_index::{displayed_shape_topology, GuiLookups};
+use super::shape_index::GuiLookups;
+use super::subelements::{Spread, Subelement, Subelements};
 use super::{push_gui_appearance_loss, GuiSources};
 use crate::loss::FreecadLossCode;
 
-fn topology_appearance_id(
-    kind: TopologyColorKind,
-    provider: &IdentityKey,
-    index: usize,
-) -> Result<AppearanceId, CodecError> {
-    let kind = topology_binding_kind(kind);
-    AppearanceId::mint(format!("fcstd:appearance:{kind}#{provider}:{}", index + 1))
-        .map_err(CodecError::malformed)
-}
-
-fn topology_binding_kind(kind: TopologyColorKind) -> IdentityKey {
+fn identity(kind: Subelement) -> (&'static str, &'static str) {
     match kind {
-        TopologyColorKind::Face => cadmpeg_ir::identity_key!("face"),
-        TopologyColorKind::Edge => cadmpeg_ir::identity_key!("edge"),
-        TopologyColorKind::Vertex => cadmpeg_ir::identity_key!("vertex"),
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum TopologyColorKind {
-    Face,
-    Edge,
-    Vertex,
-}
-
-impl TopologyColorKind {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Face => "Face",
-            Self::Edge => "Edge",
-            Self::Vertex => "Vertex",
-        }
-    }
-
-    fn schema(self) -> &'static str {
-        match self {
-            Self::Face => "FCStd DiffuseColor",
-            Self::Edge => "FCStd LineColorArray",
-            Self::Vertex => "FCStd PointColorArray",
-        }
+        Subelement::Face => ("face", "FCStd DiffuseColor"),
+        Subelement::Edge => ("edge", "FCStd LineColorArray"),
+        Subelement::Vertex => ("vertex", "FCStd PointColorArray"),
     }
 }
 
@@ -69,7 +34,7 @@ pub(super) struct TopologyColorRequest<'a> {
     pub(super) provider_start: PlanStart,
     pub(super) object_id: &'a str,
     pub(super) entry_name: &'a str,
-    pub(super) kind: TopologyColorKind,
+    pub(super) kind: Subelement,
     pub(super) provenance: SourceProvenance,
 }
 
@@ -102,28 +67,28 @@ pub(super) fn transfer_topology_colors(
     if count == 0 {
         return Ok(());
     }
-    let group = displayed_shape_topology(object_id, &lookups.shapes, kind.name())?;
-    let unbound = lookups.unbound_count(object_id, kind.name());
-    let mapped_count = group.len().max(unbound);
-    if mapped_count == 0 && (count == 1 || !lookups.shapes.holds_payload(object_id)?) {
-        return Ok(());
-    }
-    if count != 1 && mapped_count != count {
-        push_gui_appearance_loss(
-            losses,
-            FreecadLossCode::AppearanceTopologyColorCountMismatch,
-            format_args!(
-                "FCStd provider {provider_name} {} color count {count} does not match {mapped_count} mapped subelements; native color list retained and neutral override withheld",
-                kind.name()
-            ),
-            provenance,
-        );
-        return Ok(());
+    let subelements = Subelements::of(object_id, kind, lookups)?;
+    let spread = subelements.spread(count);
+    match spread {
+        Spread::Whole | Spread::Each => {}
+        Spread::NoShape => return Ok(()),
+        Spread::Mismatch { mapped } => {
+            push_gui_appearance_loss(
+                losses,
+                FreecadLossCode::AppearanceTopologyColorCountMismatch,
+                format_args!(
+                    "FCStd provider {provider_name} {} color count {count} does not match {mapped} mapped subelements; native color list retained and neutral override withheld",
+                    kind.name()
+                ),
+                provenance,
+            );
+            return Ok(());
+        }
     }
     let default_appearance = match kind {
-        TopologyColorKind::Face => None,
-        TopologyColorKind::Edge => Some(edge_appearance_id(provider_key)?),
-        TopologyColorKind::Vertex => Some(vertex_appearance_id(provider_key)?),
+        Subelement::Face => None,
+        Subelement::Edge => Some(edge_appearance_id(provider_key)?),
+        Subelement::Vertex => Some(vertex_appearance_id(provider_key)?),
     };
     let inherited_properties = default_appearance
         .as_ref()
@@ -135,7 +100,7 @@ pub(super) fn transfer_topology_colors(
         .map(|appearance| appearance.properties.clone())
         .unwrap_or_default();
     if let Some(default_appearance) = default_appearance {
-        let overridden = group.iter().flatten().copied().collect::<HashSet<_>>();
+        let overridden = subelements.at(Spread::Whole, 0).collect::<HashSet<_>>();
         let provider_bindings = plan.bindings.split_off(provider_start.bindings);
         plan.bindings
             .extend(provider_bindings.into_iter().filter(|binding| {
@@ -150,67 +115,33 @@ pub(super) fn transfer_topology_colors(
                 !overridden.contains(topology_id)
             }));
     }
+    let (word, schema) = identity(kind);
     for (index, packed) in colors.into_iter().enumerate() {
-        let appearance_id = topology_appearance_id(kind, provider_key, index)?;
-        let uniform_names = (count == 1)
-            .then_some(&group)
-            .into_iter()
-            .flat_map(|groups| groups.iter().flatten());
-        let indexed_names = group
-            .get(index)
-            .filter(|_| count != 1)
-            .into_iter()
-            .flatten();
-        let mut emit_appearance = unbound > 0;
-        let mut bound_topology = HashSet::<_, FastBuildHasher>::default();
-        for &topology_id in uniform_names.chain(indexed_names) {
-            if !bound_topology.insert(topology_id) {
-                continue;
-            }
-            let target = match kind {
-                TopologyColorKind::Face => lookups
-                    .topology
-                    .faces
-                    .position(topology_id)
-                    .map(|index| AppearanceTarget::Face(ir.geometry.faces[index].id.clone())),
-                TopologyColorKind::Edge => lookups
-                    .topology
-                    .edges
-                    .position(topology_id)
-                    .map(|index| AppearanceTarget::Edge(ir.geometry.edges[index].id.clone())),
-                TopologyColorKind::Vertex => lookups
-                    .topology
-                    .vertices
-                    .position(topology_id)
-                    .map(|index| AppearanceTarget::Vertex(ir.geometry.vertices[index].id.clone())),
-            };
-            let Some(target) = target else {
-                continue;
-            };
-            emit_appearance = true;
-            let topology_key = crate::native::id_key(topology_id);
-            let kind_key = topology_binding_kind(kind);
-            plan.bindings.push(AppearanceBinding {
-                source_entity_id: Some(object_id.to_owned()),
-                ..AppearanceBinding::new(
-                    binding_id(format_args!(
-                        "fcstd:appearance:binding#{kind_key}:{provider_key}:{}:{topology_key}",
-                        index + 1,
-                    ))?,
-                    target,
-                    appearance_id.clone(),
-                )
-            });
-        }
-        if emit_appearance {
+        let number = index + 1;
+        let appearance_id =
+            AppearanceId::mint(format!("fcstd:appearance:{word}#{provider_key}:{number}"))
+                .map_err(CodecError::malformed)?;
+        let bound = subelements.bind(
+            ir,
+            plan,
+            subelements.at(spread, index),
+            &appearance_id,
+            object_id,
+            |_, topology_id| {
+                let topology_key = crate::native::id_key(topology_id);
+                binding_id(format_args!(
+                    "fcstd:appearance:binding#{word}:{provider_key}:{number}:{topology_key}"
+                ))
+            },
+        )?;
+        if bound > 0 || subelements.unbound > 0 {
             plan.appearances.push(Appearance {
                 name: Some(format!(
-                    "{provider_name} {}{} appearance",
-                    kind.name(),
-                    index + 1
+                    "{provider_name} {}{number} appearance",
+                    kind.name()
                 )),
                 properties: inherited_properties.clone(),
-                ..Appearance::of_color(appearance_id, kind.schema(), decode_color(packed, None)?)
+                ..Appearance::of_color(appearance_id, schema, decode_color(packed, None)?)
             });
         }
     }

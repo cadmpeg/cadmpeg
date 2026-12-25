@@ -19,19 +19,15 @@ use crate::math::{Point3, Vector3};
 use crate::scalar::PositiveLength;
 use crate::units::{FinitePoint3, FiniteVector3};
 
-/// Largest angle one cubic segment spans.
 // resource-cap: MAX_SEGMENT_ANGLE = N
 const MAX_SEGMENT_ANGLE: f64 = std::f64::consts::FRAC_PI_2;
 
-/// Largest power of two of the segment count.
 // resource-cap: MAX_REFINEMENTS = 4
 const MAX_REFINEMENTS: u32 = 16;
 
 /// Divisor of the cubic Hermite interpolation error: `h⁴·max|f⁗|/384`.
 const HERMITE_ERROR_DIVISOR: f64 = 384.0;
 
-/// Segment fractions at which a cubic segment of a surface track is compared
-/// with the track.
 const DEVIATION_SAMPLES: [f64; 7] = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
 
 /// Why a helix has no fitted B-spline.
@@ -45,14 +41,12 @@ pub enum HelixNurbsError {
     Refused(ResourceLimit),
 }
 
-/// A point of a fitted track and its first derivative by the path angle.
 #[derive(Debug, Clone, Copy)]
 struct TrackSample {
     point: Point3,
     tangent: Vector3,
 }
 
-/// A curve over the path angle that the fit follows.
 type Track<'a> = dyn Fn(f64) -> Result<TrackSample, HelixNurbsError> + 'a;
 
 /// A B-spline that replaces a helix, with its proved error.
@@ -116,13 +110,6 @@ pub fn helix_nurbs(
     Ok(HelixFit { curve, error })
 }
 
-/// The largest length of the fourth derivative of `helix` by its path angle.
-///
-/// The path is `center + s·ρ + q·pitch`, with the turn count `q = t/2π`, the
-/// scale `s = 1 + apex·q` and `ρ = major·cos t + minor·sin t`. Its fourth
-/// derivative is `s·ρ + 4s′·ρ‴`. `ρ` and `ρ‴` are images of unit vectors under
-/// `[major minor]`. The largest singular value of that matrix bounds both. For
-/// two axes of the length `r` at the angle `φ` it is `r·√(1 + |cos φ|)`.
 fn fourth_derivative_bound(helix: &HelixCurveConstruction) -> f64 {
     let (major, minor) = (helix.major().get(), helix.minor().get());
     let radius = major.norm().max(minor.norm());
@@ -324,8 +311,6 @@ fn fit_tracks(
     Err(HelixNurbsError::ToleranceNotMet)
 }
 
-/// `segments + 1` parameters from `start` to `end` in equal steps, with both
-/// ends exact.
 fn segment_breaks(start: f64, end: f64, segments: usize) -> Result<Vec<f64>, HelixNurbsError> {
     let count = f64_from_index(segments).ok_or(HelixNurbsError::ToleranceNotMet)?;
     let capacity = segments
@@ -340,7 +325,6 @@ fn segment_breaks(start: f64, end: f64, segments: usize) -> Result<Vec<f64>, Hel
     Ok(breaks)
 }
 
-/// The Bézier poles of every segment, with each shared segment end once.
 fn hermite_poles(breaks: &[f64], ends: &[TrackSample]) -> Result<Vec<Point3>, HelixNurbsError> {
     let capacity = ends
         .len()
@@ -381,8 +365,6 @@ fn within_tolerance(
     Ok(true)
 }
 
-/// The clamped cubic knot vector whose interior breaks carry multiplicity
-/// three.
 fn hermite_knots(breaks: &[f64]) -> Result<Vec<f64>, HelixNurbsError> {
     let (Some(&first), Some(&last)) = (breaks.first(), breaks.last()) else {
         return Err(HelixNurbsError::NotFinite);

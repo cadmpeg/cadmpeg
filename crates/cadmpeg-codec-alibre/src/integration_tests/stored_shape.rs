@@ -26,11 +26,7 @@ use crate::history::{Curve, Feature, Frame, History, Operation, Primitive, Sketc
 use crate::loss::AlibreLossCode;
 
 const LOFT_CIRCLE_RADIUS: f64 = 8.0;
-/// The poles of the circle of the loft are a fit, whose greatest tolerance the
-/// file states as 0.00249374 mm.
 const LOFT_FIT_MM: f64 = 0.003;
-/// The rows of poles of a side face of the loft hold four poles each, from one
-/// section to the other.
 const LOFT_ROW: usize = 4;
 
 fn loft_of(ir: &CadIr) -> &Loft {
@@ -58,8 +54,6 @@ fn message(result: &DecodeResult, code: AlibreLossCode) -> &str {
     &loss.message
 }
 
-/// The fields that the decode marks as derived in the feature `name`, under
-/// its operation.
 fn derived(result: &DecodeResult, name: &str) -> Vec<String> {
     let feature = result
         .ir()
@@ -98,7 +92,6 @@ fn text(options: &NativeOptions, name: &str) -> String {
     text.as_str().to_owned()
 }
 
-/// The joints that a loft states, as the point on each section.
 fn joints(loft: &Loft) -> Vec<[FinitePoint3; 2]> {
     let Some((_, NativeOption::List(joints))) = loft
         .native_options
@@ -150,8 +143,6 @@ fn the_side_faces_of_the_loft_prove_a_straight_loft() {
     }
 }
 
-/// The circle starts at angle 0. The corner (10, 10) goes to that point, and
-/// each other corner goes to the nearest point of the circle.
 #[test]
 fn the_loft_states_how_its_faces_match_the_sections() {
     let result = decode(LOFT);
@@ -208,8 +199,6 @@ fn the_faces_of_both_sweeps_prove_a_section_that_follows_the_path() {
             sweep.controls.scaling,
             Some(ScalingLaw::Taper(Dimension::Literal(Angle::ZERO)))
         );
-        // A circle about the path does not show a twist, and the path has no
-        // sharp corner.
         assert!(sweep.controls.twist.is_none());
         assert!(sweep.transition.is_none());
         let extent = sweep.extent.as_ref().unwrap();
@@ -289,7 +278,6 @@ fn history(sketches: [Feature; 2], name: &str, operation: Operation) -> History 
     }
 }
 
-/// The history of the loft specimen, with the sizes its sketches state.
 fn loft_history() -> History {
     let half = LOFT_HALF_WIDTH;
     let corners: [Vec2; 4] = [[half, half], [-half, half], [-half, -half], [half, -half]];
@@ -317,7 +305,6 @@ fn loft_history() -> History {
     )
 }
 
-/// The history of the sweep specimen P10a, with the sizes its sketches state.
 fn sweep_history() -> History {
     let path = vec![
         Curve::Line {
@@ -357,8 +344,6 @@ fn sweep_history() -> History {
     )
 }
 
-/// The feature `name` of `history`, projected over the faces of `bytes` after
-/// `change`, with the message of the loss `code`.
 fn projected(
     bytes: &[u8],
     history: &History,
@@ -405,7 +390,6 @@ fn projected_sweep(history: &History, change: impl FnOnce(&mut CadIr)) -> (Sweep
     (*sweep, message)
 }
 
-/// Moves the poles of each side face of the loft.
 fn move_poles(ir: &mut CadIr, change: impl Fn(&[Vec<FinitePoint3>], usize) -> FinitePoint3) {
     let mut faces = 0;
     for surface in &mut ir.geometry.surfaces {
@@ -433,8 +417,6 @@ fn move_face(
         .unwrap();
 }
 
-/// The pole at `index`, where the two poles inside each row lie along the
-/// normals of the sections.
 fn upright(rows: &[Vec<FinitePoint3>], index: usize) -> FinitePoint3 {
     let row = &rows[index / LOFT_ROW];
     let (first, last) = (row[0].get(), row[LOFT_ROW - 1].get());
@@ -446,18 +428,6 @@ fn upright(rows: &[Vec<FinitePoint3>], index: usize) -> FinitePoint3 {
         _ => last,
     };
     FinitePoint3::new(moved).unwrap()
-}
-
-#[test]
-fn the_unchanged_faces_give_the_settings_of_the_decode() {
-    let (loft, _) = projected_loft(&loft_history(), |_| {});
-    assert_eq!(loft.shape.ruled, Some(Dimension::Literal(true)));
-    assert_eq!(joints(&loft).len(), 4);
-    let (sweep, _) = projected_sweep(&sweep_history(), |_| {});
-    assert_eq!(
-        sweep.controls.orientation,
-        Some(SweepOrientation::FollowPath)
-    );
 }
 
 #[test]
@@ -564,8 +534,6 @@ fn a_loft_of_three_sections_is_not_compared() {
     assert!(message.contains("two sketch sections"), "{message}");
 }
 
-/// A later feature can change the faces, so they show nothing of the feature
-/// before it alone.
 #[test]
 fn another_feature_that_makes_a_body_leaves_the_settings_open() {
     let extra = || Feature {

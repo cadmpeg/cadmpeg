@@ -84,122 +84,68 @@ mod simplify;
 mod tests;
 mod weld;
 
-/// Default vertex weld distance in millimetres.
 pub(crate) const WELD_TOLERANCE_MM: f64 = 0.001;
 
-/// Weld distance of the second build of a body that is not watertight, in
-/// millimetres. The weld raises it to a few single-precision steps of the
-/// largest coordinate.
 pub(crate) const FINE_WELD_TOLERANCE_MM: f64 = 1.0e-6;
 
-/// Largest accepted triangle count.
 // resource-cap: MAX_TRIANGLES = 2
 pub(crate) const MAX_TRIANGLES: usize = 5_000_000;
 
-/// Largest accepted absolute coordinate in millimetres.
 // resource-cap: MAX_COORDINATE_MM = 2
 const MAX_COORDINATE_MM: f64 = 1.0e9;
 
-/// Largest accepted point count.
 // resource-cap: MAX_POSITIONS = 2
 pub(crate) const MAX_POSITIONS: usize = 15_000_000;
 
-/// A vertex may lie this far from its region plane.
 const PLANE_DISTANCE_TOLERANCE_MM: f64 = 0.001;
 
-/// A triangle normal may deviate this far from its region normal.
 const PLANE_ANGLE_TOLERANCE_RAD: f64 = 2.0e-3;
 
-/// Upper bound of the loosened angular tolerance granted to thin triangles.
 const SLIVER_ANGLE_LIMIT_RAD: f64 = 0.35;
 
-/// Triangles smaller than this area are degenerate.
 const MIN_TRIANGLE_AREA_MM2: f64 = 1.0e-10;
 
-/// A dropped boundary vertex may lie this far from the merged edge.
 const COLLINEAR_TOLERANCE_MM: f64 = 0.001;
 
-/// An unpaired-edge vertex splits another unpaired edge when it lies this far
-/// from it.
 const T_JUNCTION_TOLERANCE_MM: f64 = 0.01;
 
-/// The weld tolerance is at least this many single-precision steps of the
-/// largest coordinate.
 const WELD_ULP_FACTOR: f64 = 8.0;
 
-/// Repair rounds per body; a round splits one edge of each triangle.
 // resource-cap: MAX_REPAIR_ROUNDS = 4
 const MAX_REPAIR_ROUNDS: usize = 8;
 
-/// Grid cells one repair round may probe per triangle.
 const REPAIR_PROBES_PER_TRIANGLE: usize = 64;
 
-/// Grid cells one repair round may probe at least, whatever the triangle count.
 // resource-cap: MAX_REPAIR_PROBES = 4
 const MAX_REPAIR_PROBES: usize = 1 << 16;
 
-/// Repair grid cells are at least this many tolerances wide.
 const REPAIR_SAMPLE_CELL_FACTOR: f64 = 4.0;
 
-/// A closed component is reversed when its volume has the wrong sign for its
-/// nesting depth and exceeds this value in magnitude. A closed component with
-/// a smaller volume is not reversed; exact opposite-winding pairs reduce to a
-/// single-sided sheet.
 const MIN_REVERSAL_VOLUME_MM3: f64 = 1.0e-9;
 
-/// A void is not reversed when its volume is below this many plane tolerances
-/// times its area; its geometry is kept.
 const THIN_COMPONENT_FACTOR: f64 = 2.0;
 
-/// A component lies within another when its box exceeds the other's box by at
-/// most this distance.
 const NESTING_BBOX_SLACK_MM: f64 = 0.001;
 
-/// Triangle-ray tests one body may spend on containment. Past the allowance a
-/// component lies within another when its box does and its volume is smaller.
 // resource-cap: MAX_NESTING_RAY_TESTS = 4
 const MAX_NESTING_RAY_TESTS: usize = 1 << 27;
 
-/// Unpaired end points closer than this merge, closing a crack the weld left.
 const CRACK_TOLERANCE_MM: f64 = 0.025;
 
-/// Two triangles around a non-manifold edge pair up only when their angles
-/// about it differ by more than this.
 const MIN_WEDGE_ANGLE_RAD: f64 = 1.0e-6;
 
-/// Failure to build a B-rep from a mesh.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub(crate) enum MeshBrepError {
-    /// The mesh has no triangles.
     Empty,
-    /// Every triangle is degenerate at its stored positions: it repeats an
-    /// index or its corners are collinear.
     AllDegenerate,
-    /// The weld and the repairs leave no triangle of a mesh that has a
-    /// triangle with three distinct, non-collinear corners.
     Collapsed,
-    /// The mesh exceeds [`MAX_TRIANGLES`] or [`MAX_POSITIONS`].
     TooLarge,
-    /// The weld tolerance is not a positive finite number.
     InvalidTolerance,
-    /// A triangle references a point that does not exist.
-    IndexOutOfRange {
-        /// Triangle position in the input.
-        triangle: usize,
-        /// The offending index.
-        index: u32,
-    },
-    /// A referenced point has a NaN or infinite coordinate.
-    NonFinitePosition {
-        /// Point position in the input.
-        index: usize,
-    },
-    /// A coordinate is too large for the weld grid.
+    IndexOutOfRange { triangle: usize, index: u32 },
+    NonFinitePosition { index: usize },
     CoordinateTooLarge,
-    /// A CADIR constructor refused an entity.
     Model(String),
-    /// An internal invariant failed; the input is not at fault by itself.
     Internal(&'static str),
 }
 
@@ -232,7 +178,6 @@ impl std::fmt::Display for MeshBrepError {
 impl std::error::Error for MeshBrepError {}
 
 impl MeshBrepError {
-    /// How the body is charged when it cannot be built.
     pub(crate) const fn cause(&self) -> Cause {
         match self {
             Self::AllDegenerate | Self::IndexOutOfRange { .. } | Self::NonFinitePosition { .. } => {
@@ -255,30 +200,19 @@ impl From<MeshBrepError> for CodecError {
     }
 }
 
-/// One mesh body to convert.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MeshInput<'a> {
-    /// Id scope of the body; encoded into every id. Distinct bodies of one
-    /// model need distinct scopes.
     pub(crate) scope: &'a str,
-    /// Body name.
     pub(crate) name: Option<&'a str>,
-    /// Body and face colour.
     pub(crate) color: Option<Color>,
-    /// Point positions in millimetres, already in the final frame.
     pub(crate) positions: &'a [[f64; 3]],
     /// Triangles, counter-clockwise seen from outside.
     pub(crate) triangles: &'a [[u32; 3]],
-    /// Optional group number per triangle. When present, planar regions never
-    /// grow across a group border, splits and rewrites keep the group, and
-    /// [`MeshBrepSummary::face_groups`] returns the group of each emitted face.
     pub(crate) groups: Option<&'a [u32]>,
 }
 
-/// Conversion settings.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MeshBrepOptions {
-    /// Points closer than this weld into one vertex.
     pub(crate) weld_tolerance_mm: f64,
 }
 
@@ -290,60 +224,30 @@ impl Default for MeshBrepOptions {
     }
 }
 
-/// What the conversion produced, for loss notes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MeshBrepSummary {
-    /// The new body.
     pub(crate) body: BodyId,
-    /// Faces emitted.
     pub(crate) faces: usize,
-    /// Edges emitted.
     pub(crate) edges: usize,
-    /// Vertices emitted.
     pub(crate) vertices: usize,
-    /// Shells (and regions) emitted.
     pub(crate) shells: usize,
-    /// Undirected edges used by one triangle only.
     pub(crate) open_edges: usize,
-    /// Undirected edges used by more than two triangles or by two triangles of
-    /// equal direction.
     pub(crate) non_manifold_edges: usize,
-    /// Triangles dropped as degenerate.
     pub(crate) dropped_degenerate_triangles: usize,
-    /// Duplicate back-side triangles removed from double-sided zero-volume
-    /// closed components so each surface is emitted once as a sheet.
     pub(crate) deduped_double_sided_triangles: usize,
-    /// Faces with a two-coedge loop (no area) removed; their neighbours share
-    /// the edge instead.
     pub(crate) collapsed_faces: usize,
-    /// Edge splits that closed T-junctions.
     pub(crate) t_junction_splits: usize,
-    /// Boundary points merged into another one to close a crack.
     pub(crate) crack_merged_points: usize,
-    /// Whether any closed component had the wrong orientation and was reversed.
     pub(crate) reversed: bool,
-    /// Closed components that were reversed.
     pub(crate) reversed_components: usize,
-    /// Input points absorbed into another point by welding.
     pub(crate) welded_points: usize,
-    /// Triangles kept.
     pub(crate) triangles: usize,
-    /// Whether every edge is shared by exactly two oppositely oriented
-    /// triangles with usable volume and at least four faces per closed shell;
-    /// the body is then a solid, otherwise a sheet.
     pub(crate) closed: bool,
-    /// Signed volume of the kept triangles; negative for an inside-out mesh.
     pub(crate) signed_volume_mm3: f64,
-    /// Whether the body was built at the fine weld tolerance because the
-    /// requested one left it open.
     pub(crate) fine_weld: bool,
-    /// Group number of each emitted face when [`MeshInput::groups`] was set,
-    /// in emission order. Empty when no groups were supplied.
     pub(crate) face_groups: Vec<u32>,
 }
 
-/// Validates input bounds and returns the largest referenced coordinate
-/// magnitude for computing the effective weld tolerance.
 fn check_input(input: &MeshInput<'_>, options: MeshBrepOptions) -> Result<f64, MeshBrepError> {
     if !(options.weld_tolerance_mm.is_finite() && options.weld_tolerance_mm > 0.0) {
         return Err(MeshBrepError::InvalidTolerance);
@@ -386,15 +290,10 @@ fn check_input(input: &MeshInput<'_>, options: MeshBrepOptions) -> Result<f64, M
     Ok(extent)
 }
 
-/// The requested weld tolerance, raised to [`WELD_ULP_FACTOR`] single-precision
-/// steps of `extent`: the source stores single-precision coordinates, so copies
-/// of one point differ by about that much.
 fn effective_weld_tolerance(requested: f64, extent: f64) -> f64 {
     requested.max(WELD_ULP_FACTOR * f64::from(f32::EPSILON) * extent)
 }
 
-/// Whether `triangle` repeats an index or has corners whose stored
-/// positions are exactly collinear. [`check_input`] has admitted its indices.
 fn degenerate_as_stored(positions: &[[f64; 3]], [a, b, c]: [u32; 3]) -> bool {
     let corner = |i: u32| {
         usize::try_from(i)
@@ -412,16 +311,6 @@ fn degenerate_as_stored(positions: &[[f64; 3]], [a, b, c]: [u32; 3]) -> bool {
     }
 }
 
-/// Convert `input` into one body and append its entities to `ir.geometry`.
-///
-/// A body that is not watertight at the requested weld tolerance (and had at
-/// least one welded point) is built a second time at
-/// [`FINE_WELD_TOLERANCE_MM`]: a feature as thin as the weld tolerance (a plate
-/// a micrometre thick) welds flat at the first try. The second build replaces
-/// the first only when it is watertight.
-///
-/// On error nothing is added. The caller should run [`CadIr::finalize`] after
-/// the last body.
 pub(crate) fn add_mesh_body(
     ir: &mut CadIr,
     input: &MeshInput<'_>,
@@ -449,7 +338,6 @@ pub(crate) fn add_mesh_body(
     finish_mesh(ir, coarse, input)
 }
 
-/// Result of welding, degeneracy filtering, repair, and non-manifold pairing.
 struct PreparedMesh {
     mesh: mesh::Mesh,
     adjacency: adjacency::Adjacency,
@@ -459,8 +347,6 @@ struct PreparedMesh {
     closed: bool,
 }
 
-/// Steps 1 to 5 at `tolerance`: weld, drop degenerates, repair T-junctions
-/// and cracks, and pair edges shared by more than two triangles.
 fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, MeshBrepError> {
     let welded = weld::weld(input.positions, input.triangles, tolerance)?;
     let welded_points = {
@@ -545,9 +431,6 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
     })
 }
 
-/// Pairs non-manifold edges strictly first; retries allowing coincident
-/// opposite-direction pairs only when doing so creates no new zero-volume
-/// closed component.
 fn pair_non_manifold(
     mesh: &mesh::Mesh,
     adjacency: &mut adjacency::Adjacency,
@@ -584,8 +467,6 @@ fn pair_non_manifold(
     Ok(())
 }
 
-/// Steps 6 to 11 on a prepared mesh: component nesting, coplanar region
-/// growing, loop tracing, collinear simplification, and direct CADIR emission.
 fn finish_mesh(
     ir: &mut CadIr,
     prepared: PreparedMesh,

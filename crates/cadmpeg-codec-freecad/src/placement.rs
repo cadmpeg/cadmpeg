@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Placement property admission and quaternion frames.
 use crate::native::frame::FiniteFrame;
-use crate::native::PropertyRecord;
+use crate::native::{parse_finite, PropertyRecord};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -55,8 +55,6 @@ fn placement_matrix_value(property: &PropertyRecord) -> Result<FiniteFrame, Plac
     placement_components_admitted(values).ok_or(PlacementIssue::Rotation)
 }
 
-/// The components `px, py, pz, qx, qy, qz, qw` a placement property stores,
-/// with an axis and angle as its quaternion.
 pub(crate) fn placement_values(property: &PropertyRecord) -> Option<[FiniteReal; 7]> {
     placement_value_components(property).ok()
 }
@@ -128,29 +126,16 @@ fn placement_components_admitted(values: FiniteVector<7>) -> Option<FiniteFrame>
     Some(rotation.with_translation(position).into())
 }
 
-/// The tolerance `FreeCAD`'s `Rotation::getYawPitchRoll` uses to detect the
-/// poles of the pitch angle of a rotation.
 const EPS_PITCH_POLE: f64 = 16.0 * f64::EPSILON;
 
-/// The axis and the angle in radians that a placement property stores for
-/// its rotation (`Ox`, `Oy`, `Oz`, and `A`), where it stores them.
 pub(crate) fn placement_axis_angle(property: &PropertyRecord) -> Option<([f64; 3], f64)> {
     let [value] = property.values() else {
         return None;
     };
-    let number = |name: &str| {
-        value
-            .attributes
-            .get(name)?
-            .parse::<f64>()
-            .ok()
-            .filter(|number| number.is_finite())
-    };
+    let number = |name: &str| parse_finite(value.attributes.get(name)?);
     Some(([number("Ox")?, number("Oy")?, number("Oz")?], number("A")?))
 }
 
-/// The intrinsic Z, Y, X angles of the rotation in `rows`, as `FreeCAD`'s
-/// `Rotation::getYawPitchRoll` gives them: at a pole of the pitch the yaw is zero.
 pub(crate) fn yaw_pitch_roll(rows: [[f64; 4]; 4]) -> (f64, f64, f64) {
     let sine = -rows[2][0];
     if (sine - 1.0).abs() <= EPS_PITCH_POLE {
@@ -174,21 +159,12 @@ pub(crate) fn yaw_pitch_roll(rows: [[f64; 4]; 4]) -> (f64, f64, f64) {
     }
 }
 
-/// The axis of the turn that a placement property stores.
 #[derive(Debug, Clone)]
 pub(crate) enum TurnAxis {
-    /// The X, Y, or Z axis, by its place in that order.
-    Frame {
-        axis: usize,
-        /// The turn is about the opposite direction of the axis.
-        reversed: bool,
-    },
-    /// Another axis: the rotation that turns Z onto it, and the inverse.
+    Frame { axis: usize, reversed: bool },
     Other(Box<[Transform; 2]>),
 }
 
-/// The axis of the turn that `property` stores. `None` where it stores no axis
-/// and angle, or an axis without a direction.
 pub(crate) fn turn_axis(property: &PropertyRecord) -> Option<TurnAxis> {
     let (axis, _) = placement_axis_angle(property)?;
     let axis = UnitVector3::normalized(Vector3::new(axis[0], axis[1], axis[2]))?;
@@ -205,8 +181,6 @@ pub(crate) fn turn_axis(property: &PropertyRecord) -> Option<TurnAxis> {
     })
 }
 
-/// The shortest rotation that turns Z onto the unit direction `x`, `y`, `z`,
-/// and its inverse. `None` for -Z.
 fn turns_onto([x, y, z]: [f64; 3]) -> Option<[Transform; 2]> {
     // The scalar part is 1 + z, which loses its digits near -Z.
     let scalar = if z < 0.0 {
@@ -220,8 +194,6 @@ fn turns_onto([x, y, z]: [f64; 3]) -> Option<[Transform; 2]> {
     ])
 }
 
-/// The rotation of the quaternion with vector part `x`, `y`, `z` and scalar
-/// part `w`, of any length but zero.
 fn rotation([x, y, z, w]: [f64; 4]) -> Option<FiniteFrame> {
     placement_components(&[0.0, 0.0, 0.0, x, y, z, w])
 }

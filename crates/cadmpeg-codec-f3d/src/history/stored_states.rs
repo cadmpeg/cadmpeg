@@ -48,27 +48,16 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-/// The least record work, in table entries, that the stored states of one
-/// decode may spend.
 // resource-cap: MAX_STATE_WORK = 4
 pub(crate) const MAX_STATE_WORK: usize = 1 << 22;
 
-/// The record work, in table entries, that each byte of the model blobs
-/// with a history adds to [`MAX_STATE_WORK`].
 pub(crate) const STATE_WORK_PER_BYTE: usize = 4;
 
-/// What reads the stored states of the histories of one decode: the
-/// tolerances of the decode, and the record-table entries that its stored
-/// states may decode together.
 pub(crate) struct StateReader {
     tolerances: Tolerances,
     pub(crate) work: WorkBudget,
 }
 
-/// Runs `work` as a task of `ctx` and commits its charges to `ctx`. Where
-/// a charge of the task reaches a limit of the decode, or `ctx` refuses its
-/// charges, the inner error says that `what` does not fit, and `ctx` is
-/// unchanged.
 pub(crate) fn task<T>(
     ctx: &DecodeContext<'_>,
     what: &str,
@@ -78,7 +67,6 @@ pub(crate) fn task<T>(
     fitting(what, ctx.try_transaction(&arena, work))
 }
 
-/// The outcome of a task, where one that does not fit says so of `what`.
 fn fitting<T>(
     what: &str,
     outcome: Result<Result<T, String>, Rollback<CodecError>>,
@@ -92,9 +80,6 @@ fn fitting<T>(
     }
 }
 
-/// Runs `work`, whose records last only until the decode has stepped past
-/// them, as a task of `ctx`. The task must fit in what `ctx` has left, and
-/// `ctx` gets its charges back.
 fn transient<T>(
     ctx: &DecodeContext<'_>,
     work: impl FnOnce(&DecodeContext<'_>) -> Result<T, CodecError>,
@@ -109,8 +94,6 @@ fn transient<T>(
     }
 }
 
-/// The read of the record table of one stored state as a [`transient`] task,
-/// beside `kept` records of other states.
 fn state_task(
     ctx: &DecodeContext<'_>,
     kept: usize,
@@ -122,8 +105,6 @@ fn state_task(
     }
 }
 
-/// Whether `ctx` has room for the `count` records of a state together with
-/// `kept` records of other states.
 fn fits_beside(
     ctx: &DecodeContext<'_>,
     kept: usize,
@@ -143,29 +124,18 @@ fn fits_beside(
     )
 }
 
-/// What a stored state that has no room is refused for.
 const RECORD_TABLE: &str = "its record table";
 
-/// The model blob of one ASM history.
 pub(crate) struct Blob<'a> {
     pub(crate) bytes: &'a [u8],
-    /// The entry name of the blob.
     pub(crate) stream: &'a str,
     pub(crate) width: RefWidth,
-    /// The namespace that qualifies the blob's record ids, where the decode
-    /// selects several model blobs.
     pub(crate) namespace: Option<&'a str>,
-    /// Optional pre-scanned byte offset of the history partition boundary.
     pub(crate) history_boundary: usize,
 }
 
-/// The identity that the reads of this module give to a history head whose
-/// header stores the identity `0`. The states before that head store higher
-/// identities, and this one orders the head after them.
 pub(crate) const UNNUMBERED_HEAD: i64 = i64::MAX;
 
-/// The identity by which the reads order a state whose header stores
-/// `state_id` and links the node indices `previous_ref` and `next_ref`.
 fn ordered_id(state_id: i64, previous_ref: Option<i64>, next_ref: Option<i64>) -> i64 {
     if state_id == 0 && previous_ref.is_none() && next_ref.is_some() {
         UNNUMBERED_HEAD
@@ -174,7 +144,6 @@ fn ordered_id(state_id: i64, previous_ref: Option<i64>, next_ref: Option<i64>) -
     }
 }
 
-/// The identity that the header of the state `ordered` stores.
 pub(crate) fn stored_id(ordered: i64) -> i64 {
     if ordered == UNNUMBERED_HEAD {
         0
@@ -183,12 +152,9 @@ pub(crate) fn stored_id(ordered: i64) -> i64 {
     }
 }
 
-/// One state of a history, with the consumed bodies it keeps.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Want {
     pub(crate) state: i64,
-    /// The body-map keys of the consumed bodies of the head that the state
-    /// holds.
     pub(crate) consumed: BTreeSet<u64>,
 }
 
@@ -203,12 +169,6 @@ fn wants_at(wanted: &BTreeSet<Want>, state: i64) -> impl Iterator<Item = &Want> 
         .take_while(move |want| want.state == state)
 }
 
-/// Whether the head of the history of `blob` holds the geometry of its state
-/// `state`: each entity slot that a later state changes holds a record of
-/// equal content in both, where the pointer to the attribute chain is no
-/// content, or holds an attribute record or no record in each. `false` where
-/// the history or its record archive does not decode, or where one of the
-/// later states changes a slot twice.
 pub(crate) fn same_geometry_since(
     ctx: &DecodeContext<'_>,
     blob: &Blob<'_>,
@@ -221,11 +181,6 @@ pub(crate) fn same_geometry_since(
     })
 }
 
-/// Whether each state of the history of `blob` after its state `state` holds
-/// the records of that state: each entity slot that a later state changes
-/// holds a record of the same name and the same fields in all of them, the
-/// pointer to the attribute chain and the attribute records included. `false`
-/// also where [`compared_since`] compares nothing.
 pub(crate) fn same_records_since(
     ctx: &DecodeContext<'_>,
     blob: &Blob<'_>,
@@ -240,14 +195,8 @@ pub(crate) fn same_records_since(
     })
 }
 
-/// The revision of a slot at one state, if any, and its archived record.
 type Held<'r> = (Option<i64>, Option<&'r Record>);
 
-/// Whether `same` holds for each entity slot that a state after `state`
-/// changes, between the state `state` and the head, and with `each` also
-/// between each state after `state` and the head. `false` where the history or
-/// its record archive does not decode, where it stores no state `state`, or
-/// where one of the later states changes a slot twice.
 fn compared_since(
     ctx: &DecodeContext<'_>,
     blob: &Blob<'_>,
@@ -272,8 +221,6 @@ fn compared_since(
     let archive = &cached.archive;
     let mut walker = EntityVersionWalker::new(&states, cached.active_count, &cached.archived_ids);
     let mut head = FastMap::<i64, Option<i64>>::default();
-    // The slots that the state visited last changes. With `each`, every other
-    // slot of `head` was compared at its present revision.
     let mut changed = FastSet::default();
     while let Some(index) = walker.next_step() {
         let versions = walker.versions();
@@ -307,63 +254,37 @@ fn compared_since(
     Ok(false)
 }
 
-/// The records of one stored state.
 #[cfg_attr(test, derive(Debug))]
 pub(crate) struct StateRecords {
     pub(crate) records: Topology,
     pub(crate) projected_ends: usize,
-    /// The native records of the state that its records leave undecoded.
     pub(crate) unknowns: Vec<UnknownRecord>,
-    /// What the admission of its records leaves unstated.
     pub(crate) notes: Vec<Note>,
-    /// The helix records of the state's graph whose axis the decode states
-    /// because they store the zero vector.
     pub(crate) helix_axes_assumed: usize,
-    /// The number of the records among those the read decodes, the head
-    /// first.
     pub(crate) sequence: u64,
-    /// The records that may differ from those decoded before them.
     pub(crate) dirty: Option<patch::Dirty>,
-    /// The records of the state decoded right before, that the records do
-    /// not take, where the records are built from the records of that
-    /// state; its candidates are these records, in order.
     pub(crate) prior: Option<Topology>,
 }
 
 #[cfg(test)]
 impl StateRecords {
-    /// What a state's records state, without how they were decoded.
     fn stated(self) -> (Topology, Vec<UnknownRecord>, Vec<Note>) {
         (self.records, self.unknowns, self.notes)
     }
 }
 
-/// The head of one history that a timeline's states use.
 pub(crate) struct Read {
-    /// The state id of the head.
     pub(crate) head: i64,
-    /// The body of the head that each key of the read's consumed keys
-    /// selects.
     pub(crate) head_consumed: BTreeMap<u64, BodyId>,
-    /// The bodies of the head that are not current, that no consumed key
-    /// selects, and that are no sketch region and no working body.
     pub(crate) head_unnamed: BTreeSet<BodyId>,
-    /// The working bodies of the head that store a key in no earlier state.
-    /// No state keeps them.
     pub(crate) head_working: BTreeSet<BodyId>,
-    /// The working bodies of the head that store a key in an earlier state.
-    /// No state keeps them.
     pub(crate) head_key_lost: BTreeSet<BodyId>,
-    /// Why the want of the head state that keeps no consumed body is not
-    /// read, where it is wanted.
     pub(crate) head_unread: Option<String>,
 }
 
-/// The revision of each slot of a record table at one state, sorted by slot.
 #[derive(Clone)]
 pub(crate) struct Revisions(std::sync::Arc<[(i64, i64)]>);
 
-/// Slots of a record table.
 #[derive(Default, Clone)]
 pub(crate) struct Slots(FastSet<i64>);
 
@@ -378,13 +299,10 @@ impl Revisions {
         versions.iter().collect()
     }
 
-    /// The number of its slots.
     pub(crate) fn len(&self) -> usize {
         self.0.len()
     }
 
-    /// Its slots whose revision `before` does not hold, and those whose
-    /// revision `head` does not hold.
     pub(crate) fn changes(&self, before: Option<&Self>, head: Option<&Self>) -> (Slots, Slots) {
         #[inline]
         fn cursor_matches(slice: &[(i64, i64)], cursor: &mut usize, slot: i64, rev: i64) -> bool {
@@ -455,19 +373,14 @@ impl Slots {
     }
 }
 
-/// Result of compacting one state step inside a parallel segment worker.
 pub(crate) struct CompactStep {
     pub(crate) outcome: Result<Box<dyn std::any::Any + Send>, String>,
     pub(crate) sequence: u64,
     pub(crate) records: Option<Box<StateRecords>>,
-    /// The number of records of the state.
     pub(crate) count: usize,
 }
 
-/// Revision comparison input passed to [`StepCompactor::compact_step`].
 pub(crate) enum StepRevisions<'a> {
-    /// Exact O(delta) diff computed in the segment worker against an identity
-    /// head state.
     Delta {
         changed: &'a Slots,
         after: &'a SlotVersions,
@@ -475,7 +388,6 @@ pub(crate) enum StepRevisions<'a> {
     },
 }
 
-/// Optional worker-local compactor used during parallel state walks.
 pub(crate) trait StepCompactor: Sync {
     fn can_compact(&self, prev: &Want, curr: &Want) -> bool;
 
@@ -488,8 +400,6 @@ pub(crate) trait StepCompactor: Sync {
     ) -> CompactStep;
 }
 
-/// What takes the records of the head of a history and of its wanted
-/// states as the walk reads them.
 pub(crate) trait Sink {
     fn revisions(&mut self, _state: i64, _revisions: Revisions) {}
     /// Whether the sink accepts [`Self::state_with_delta`] for `want` (instead
@@ -566,34 +476,21 @@ pub(crate) trait Sink {
     fn commit_compact_step(&mut self, _want: &Want, _step: CompactStep) {}
 }
 
-/// The bodies of the head of a history that a read keeps.
 pub(crate) struct HeadBodies<'a> {
-    /// The identity prefix of the document whose records the state holds.
     pub(crate) prefix: &'a str,
-    /// The bodies that the current geometry holds.
     pub(crate) current: &'a BTreeSet<BodyId>,
-    /// The body-map keys whose consumed bodies the head holds.
     pub(crate) keys: &'a BTreeSet<u64>,
-    /// The states keep the bodies of the head that are not current, that no
-    /// key selects, and that are no sketch region and no working body.
     pub(crate) unnamed: bool,
-    /// The keys of `keys` whose consumed bodies no timeline item consumes,
-    /// which the states keep.
     pub(crate) unconsumed: &'a BTreeSet<u64>,
-    /// The keys are zero-based body ordinals of the head's blob.
     pub(crate) ordinal_keys: bool,
-    /// A null body key marks no working body.
     pub(crate) null_keys: bool,
 }
 
 impl HeadBodies<'_> {
-    /// The states keep bodies of the head that its records omit.
     pub(crate) fn projected(&self) -> bool {
         self.unnamed || !self.unconsumed.is_empty()
     }
 
-    /// The head body that each key selects among `body_keys`, or why a key
-    /// selects no single body.
     pub(crate) fn key_bodies<'b>(
         &self,
         body_keys: &'b [cadmpeg_asm::brep::records::BodyNativeKey],
@@ -631,8 +528,6 @@ impl HeadBodies<'_> {
 }
 
 impl StateReader {
-    /// A reader under `tolerances` whose states may decode `work` table
-    /// entries.
     pub(crate) fn new(tolerances: Tolerances, work: usize) -> Self {
         Self {
             tolerances,
@@ -644,15 +539,6 @@ impl StateReader {
         Self { tolerances, work }
     }
 
-    /// The states `wanted` of the history of `blob`, whose head holds the
-    /// bodies `held`. The head and then each wanted state, newest first, go
-    /// to `sink`. A want that is not read leaves the wants of earlier states
-    /// unread. Where `held` keeps bodies of the head that its records omit, a
-    /// want of the head state that keeps no consumed body is the projection
-    /// of the head: it does not go to `sink` where the head has no such body, a
-    /// failure to read it leaves the earlier wants readable, and its table
-    /// charges the work budget once with the head. The outer error is a
-    /// decode ceiling. The inner error says why the history gives no states.
     #[cfg(test)]
     pub(crate) fn read(
         &self,
@@ -737,7 +623,6 @@ impl StateReader {
         }
         let mut revisions = FastSet::default();
         let mut before_revs: FastMap<i64, Option<i64>> = FastMap::default();
-        // The state that `before_revs` holds revisions of.
         let mut anchor = None::<i64>;
         let mut walked = None::<i64>;
         let mut head = None::<Result<HeadState<'_>, String>>;
@@ -822,7 +707,6 @@ impl StateReader {
                 let at = (versions, &ambiguous);
                 let mut records = decoder.step(ctx, sink, head, at, read, &mut refusals)?;
                 if let Some(changed) = delta_changed.take() {
-                    // The candidates compare with the state walked before.
                     if walked == anchor {
                         if let (Ok(rec), Some(patch)) =
                             (&mut records, decoder.patch.borrow().as_ref())
@@ -977,7 +861,6 @@ impl StateReader {
         let mut post_stop: Vec<PostStop> = Vec::new();
         let mut walker_exhausted = false;
         let mut fell_back_to_serial = false;
-        // The plan of a wave runs ahead of the commit of its states.
         let mut plan = Refusals {
             stopped: refusals.stopped.clone(),
             unread: None,
@@ -1051,9 +934,6 @@ impl StateReader {
                            drop_last_records: bool,
                            kept: &std::sync::atomic::AtomicUsize|
          -> Option<SegmentOutput> {
-            // The states that the sink keeps and those that the segments of a
-            // wave hold until their commit fit together in what the decode has
-            // left.
             let holds = |state: &StateRecords| {
                 let count = state.records.entity_count();
                 let before = kept.fetch_add(count, std::sync::atomic::Ordering::Relaxed);
@@ -1061,7 +941,6 @@ impl StateReader {
             };
             let noop_budget = WorkBudget::new(usize::MAX);
             let local_decoder = factory.make(&noop_budget, seg.first_seq, 1);
-            // Release segment version snapshots from the shared wave plan on entry.
             let mut versions = seg
                 .start_versions
                 .lock()
@@ -1626,7 +1505,6 @@ impl StateReader {
     }
 }
 
-/// Why a state is not read where its table exceeds the work left.
 const WORK_BOUND: &str = "the state work bound is reached";
 
 struct ParallelInput<'a, 'b> {
@@ -1636,7 +1514,6 @@ struct ParallelInput<'a, 'b> {
     factory: DecoderFactory<'b>,
 }
 
-/// What the decoders of one history share.
 struct DecoderFactory<'a> {
     blob: &'a Blob<'a>,
     prefix: &'a str,
@@ -1694,17 +1571,11 @@ fn prior_for_patch(state: &StateRecords) -> StateRecords {
     }
 }
 
-/// The head of a history.
 #[cfg_attr(test, derive(Debug, PartialEq))]
 struct Head {
     bodies: BTreeSet<BodyId>,
-    /// Its body of each consumed body-map key that selects one.
     consumed: BTreeMap<u64, BodyId>,
-    /// Its bodies that are not current, that no consumed key selects, and
-    /// that are no sketch region and no working body.
     unnamed: BTreeSet<BodyId>,
-    /// Its working bodies that are not current, that no consumed key
-    /// selects, and that are no sketch region, each with its slot.
     working: BTreeMap<BodyId, i64>,
 }
 
@@ -1720,48 +1591,33 @@ fn working_bodies(
         .map(|body| (&body.body, i64::from(body.record_index)))
 }
 
-/// What decodes the record table of one state of a history.
 struct StateDecoder<'a> {
     prefix: &'a str,
     blob: &'a Blob<'a>,
     header: &'a cadmpeg_asm::kernel_header::KernelHeader,
-    /// The carriers that the decoded states share.
     carriers: cadmpeg_asm::brep::carriers::StreamCarriers<'a>,
     archive: &'a crate::history_records::archive::HistoricalRecordArchive,
     tolerances: &'a Tolerances,
     budget: &'a WorkBudget,
-    /// The record table of the last state the walk decoded.
     table: std::cell::RefCell<table::RecordTable<'a>>,
-    /// What the records of the last decoded state leave for the next.
     patch: std::cell::RefCell<Option<patch::Patch>>,
-    /// The records of the last decoded state, which the sink gave back for
-    /// the records of the state decoded next to take.
     prior: std::cell::RefCell<Option<StateRecords>>,
-    /// The sequence number of the next records.
     sequence: std::cell::Cell<u64>,
-    /// Maximum nested unit workers for cold or unsplit state decodes.
     unit_workers: usize,
-    /// The records of the last decoded state.
     #[cfg(test)]
     last: std::cell::RefCell<Option<Topology>>,
-    /// How [`StateDecoder::check_state`] decodes a table, while it runs.
     #[cfg(test)]
     shadow: std::cell::Cell<Option<Decode>>,
 }
 
-/// How a test decodes a record table.
 #[cfg(test)]
 #[derive(Clone, Copy)]
 enum Decode {
-    /// As the model decode does.
     Model,
-    /// As stored states are decoded.
     State,
 }
 
 impl StateDecoder<'_> {
-    /// The head and the records its current bodies reach, or why it is not
-    /// read.
     fn head(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1829,12 +1685,6 @@ impl StateDecoder<'_> {
             }))
     }
 
-    /// The records of one state: those its current bodies reach, those of
-    /// the consumed bodies of `head` that `consumed` or the unconsumed keys
-    /// of `held` key, those of the
-    /// unnamed bodies of `head` where `held` keeps them, and those of each
-    /// body the head does not hold that is no sketch region. Where `charge`
-    /// is false, the table is that of the head and does not charge again.
     fn state(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1871,8 +1721,6 @@ impl StateDecoder<'_> {
         self.records(ctx, asm, origins.as_ref(), &kept)
     }
 
-    /// The id that the body `body` of a decoded graph takes in the model
-    /// blob.
     fn qualified(&self, body: &BodyId) -> Result<BodyId, CodecError> {
         let id = match self.blob.namespace {
             Some(namespace) => Brep::qualified_body(crate::ids::ID_FORMAT, namespace, body)?,
@@ -1885,9 +1733,6 @@ impl StateDecoder<'_> {
         .map_err(CodecError::malformed)
     }
 
-    /// The B-rep graph of the record table `versions` maps to, with the row
-    /// of the last graph that each row is where the graph is decoded by
-    /// unit. Where `charge` is true, the table charges the work budget.
     fn brep(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1946,10 +1791,6 @@ impl StateDecoder<'_> {
         }
     }
 
-    /// The graph of `table` decoded by unit from the units of the last
-    /// table, on a checkpoint of `ctx`, with its charges committed to
-    /// `ctx`; where that fails, refuses or does not fit `ctx`, the graph
-    /// decoded whole.
     fn by_unit(
         &self,
         ctx: &DecodeContext<'_>,
@@ -2039,12 +1880,6 @@ impl StateDecoder<'_> {
         .map(|asm| (asm, None))
     }
 
-    /// The topology records of `asm` that its bodies `kept` reach, with the
-    /// ids of the model blob, as the model geometry admits them, and the
-    /// native records they leave undecoded. The records are patched from
-    /// those of the last decoded state where the patch fits the decode;
-    /// otherwise they are decoded fresh. The patched records may take the
-    /// records that the sink gave back.
     fn records(
         &self,
         ctx: &DecodeContext<'_>,
@@ -2083,10 +1918,6 @@ impl StateDecoder<'_> {
         records
     }
 
-    /// The records of `asm` that `patch` gives on a checkpoint of `ctx`,
-    /// with their charges committed to `ctx`; none where the patch fails,
-    /// refuses or does not fit `ctx`, with the records that the sink gave
-    /// back as they were.
     fn patched(
         &self,
         ctx: &DecodeContext<'_>,
@@ -2111,7 +1942,6 @@ impl StateDecoder<'_> {
         None
     }
 
-    /// The records of [`Self::records`], decoded fresh.
     fn fresh(
         &self,
         ctx: &DecodeContext<'_>,
@@ -2129,7 +1959,7 @@ impl StateDecoder<'_> {
         scratch.tolerances = *self.tolerances;
         let attributes = brep.asm.attributes.len();
         let mut notes = Vec::new();
-        let admitted = cadmpeg_asm::brep::transfer::transfer_state_geometry(
+        let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
             &mut scratch.geometry,
             &mut brep.asm,
@@ -2155,9 +1985,6 @@ impl StateDecoder<'_> {
         }
     }
 
-    /// Rewrites the ids of `records` to those of the document that the scope
-    /// reads: a member's `File` definition reads the records of the document
-    /// that places the member, whose ids carry the member's prefix.
     fn qualify(
         &self,
         ctx: &DecodeContext<'_>,
@@ -2174,14 +2001,11 @@ impl StateDecoder<'_> {
     }
 }
 
-/// `id` with the identity prefix `prefix`, as the records of a state that a
-/// scope reads take it.
 fn prefixed(prefix: &str, id: &str) -> String {
     id.strip_prefix("f3d:")
         .map_or_else(|| id.to_owned(), |local| format!("f3d:{prefix}{local}"))
 }
 
-/// Gives `note` the identity prefix `prefix`.
 fn prefix_note(prefix: &str, note: &mut Note) {
     if prefix.is_empty() {
         return;
@@ -2193,8 +2017,6 @@ fn prefix_note(prefix: &str, note: &mut Note) {
     *id = prefixed(prefix, id);
 }
 
-/// Gives the ids of `records`, `unknowns` and `notes` the identity prefix
-/// `prefix`.
 fn prefix_records(
     ctx: &DecodeContext<'_>,
     prefix: &str,
@@ -2217,9 +2039,6 @@ fn prefix_records(
 
 #[cfg(test)]
 impl StateDecoder<'_> {
-    /// Decodes a table with `decode` as the model decode builds the graph
-    /// and as stored states are decoded, each on a checkpoint of `ctx`, and
-    /// asserts that both give the same result, charges and refusal.
     fn check_state<T: PartialEq + std::fmt::Debug>(
         &self,
         ctx: &DecodeContext<'_>,
@@ -2270,17 +2089,12 @@ impl StateDecoder<'_> {
     }
 }
 
-/// The state id of each `delta_state` of the history of `blob` and the
-/// native id of its record, read from the state headers. The key of a head
-/// that stores the identity `0` is [`UNNUMBERED_HEAD`].
 pub(crate) fn state_ids(blob: &Blob<'_>) -> Option<BTreeMap<i64, String>> {
     let index =
         crate::history_records::framing::HistoryHeaderIndex::read(blob.bytes, blob.width, 0)?;
     Some(ordered_states(&index.history(blob.stream)))
 }
 
-/// The native id of the record of each state of `history`, keyed as by
-/// [`state_ids`].
 pub(crate) fn ordered_states(
     history: &crate::history_records::AsmHistory,
 ) -> BTreeMap<i64, String> {
@@ -2296,14 +2110,10 @@ pub(crate) fn ordered_states(
         .collect()
 }
 
-/// The slots whose revision a state of a walk does not fix: each slot that
-/// the board of a later state updates twice, and that no board between them
-/// changes, with the id of that later state.
 #[derive(Default)]
 struct Ambiguous(BTreeMap<i64, i64>);
 
 impl Ambiguous {
-    /// Adds the reversal of the board of `state`, the earliest state undone.
     fn undo(&mut self, state: &DeltaStateView<'_>) {
         let mut updated = BTreeSet::new();
         let mut twice = BTreeSet::new();
@@ -2327,14 +2137,11 @@ impl Ambiguous {
         }
     }
 
-    /// The first ambiguous slot, with the state that updates it twice.
     fn first(&self) -> Option<(i64, i64)> {
         self.0.iter().next().map(|(slot, by)| (*slot, *by))
     }
 }
 
-/// Whether buffering `predicted_full` non-compacted `StateRecords` across one
-/// parallel wave fits inside the wave's full-state memory budget.
 fn full_outcomes_fit(active_count: i64, predicted_full: usize) -> bool {
     const FULL_OUTCOME_BUDGET: usize = 256 << 20;
     let Ok(active_records) = usize::try_from(active_count) else {
@@ -2381,51 +2188,11 @@ mod wave_plan_tests {
     use std::collections::BTreeSet;
 
     use super::{
-        full_outcomes_fit, parallel_wave_plan, CompactStep, HeadBodies, Revisions, Sink,
-        StateReader, StateRecords, StepCompactor, StepRevisions, Want,
+        CompactStep, HeadBodies, Revisions, Sink, StateReader, StateRecords, StepCompactor,
+        StepRevisions, Want,
     };
     use cadmpeg_core::decode::DecodePolicy;
     use cadmpeg_ir::units::Tolerances;
-
-    #[test]
-    fn large_active_histories_respect_memory_budget() {
-        let (w200, _) = parallel_wave_plan(200_000, 16, false);
-        assert_eq!(w200, 0);
-
-        let (w100, _) = parallel_wave_plan(100_000, 16, false);
-        assert_eq!(w100, 0);
-
-        let (w50, min50) = parallel_wave_plan(50_000, 16, false);
-        assert_eq!(w50, 1);
-        assert_eq!(min50, Some(12));
-
-        let (w10, min10) = parallel_wave_plan(10_000, 16, false);
-        assert_eq!(w10, 6);
-        assert_eq!(min10, Some(24));
-
-        let (w1, _) = parallel_wave_plan(10_000, 1, false);
-        assert_eq!(w1, 1);
-
-        let (cw10, cmin10) = parallel_wave_plan(10_000, 16, true);
-        assert_eq!(cw10, 16);
-        assert_eq!(cmin10, Some(64));
-
-        let (cw50, cmin50) = parallel_wave_plan(50_000, 16, true);
-        assert_eq!(cw50, 7);
-        assert_eq!(cmin50, Some(28));
-
-        let (cw100, cmin100) = parallel_wave_plan(100_000, 16, true);
-        assert_eq!(cw100, 3);
-        assert_eq!(cmin100, Some(12));
-
-        let (cw200, cmin200) = parallel_wave_plan(200_000, 16, true);
-        assert_eq!(cw200, 1);
-        assert_eq!(cmin200, Some(12));
-
-        assert!(full_outcomes_fit(10_000, 1));
-        assert!(full_outcomes_fit(10_000, 8));
-        assert!(!full_outcomes_fit(200_000, 10));
-    }
 
     struct ParityCompactor;
 

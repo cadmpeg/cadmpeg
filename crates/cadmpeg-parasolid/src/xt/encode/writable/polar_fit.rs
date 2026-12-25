@@ -30,34 +30,19 @@ use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
-/// The degree of each Bézier segment of a fitted polar pcurve.
 const FIT_DEGREE: usize = 7;
 
-/// [`FIT_DEGREE`] as the stored degree of a B-curve.
 const FIT_DEGREE_STORED: u32 = 7;
 
-/// The residual of a fitted lane, relative to the larger of one and the lane
-/// value, within which the fit matches the polar curve.
 const EPS_POLAR_FIT_RELATIVE: f64 = 1.0e-11;
 
-/// The test points of each span, at the middles of equal sub-spans.
 const FIT_TEST_POINTS: u8 = 16;
 
-/// The most spans a fitted polar pcurve has.
 // resource-cap: MAX_POLAR_FIT_SPANS = N
 const MAX_POLAR_FIT_SPANS: u16 = 4096;
 
-/// The longest initial span of a polar harmonic, a quarter of its period.
 const HARMONIC_INITIAL_SPAN: f64 = FRAC_PI_2;
 
-/// The fitted B-curve of a polar-harmonic or polar-NURBS `geometry` over the
-/// ascending `interval`, on the same parameter. `None` for another curve, a
-/// periodic polar NURBS, an empty interval, a parameter where the curve has
-/// no value, or a curve that needs more than [`MAX_POLAR_FIT_SPANS`] spans.
-///
-/// # Errors
-///
-/// Returns [`ResourceLimit`] when an evaluation refuses to continue.
 pub(super) fn fitted_polar_pcurve(
     geometry: &PcurveGeometry,
     interval: [f64; 2],
@@ -122,9 +107,6 @@ pub(super) fn fitted_polar_pcurve(
     .map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
 }
 
-/// The ascending span ends that start the fit: the interval ends, every
-/// distinct knot of a polar NURBS inside the interval, and, for a polar
-/// harmonic, equal steps of at most [`HARMONIC_INITIAL_SPAN`].
 fn initial_breaks(geometry: &PcurveGeometry, [low, high]: [f64; 2]) -> Option<Vec<f64>> {
     let mut breaks = vec![low];
     match geometry {
@@ -151,23 +133,14 @@ fn initial_breaks(geometry: &PcurveGeometry, [low, high]: [f64; 2]) -> Option<Ve
     Some(breaks)
 }
 
-/// The fit of one span.
 #[derive(Debug, PartialEq)]
 enum SpanFit {
-    /// The Bézier poles of a segment within the fit tolerance.
     Fitted([[f64; 2]; FIT_DEGREE + 1]),
-    /// The segment misses the curve beyond the fit tolerance.
     Missed,
     /// The curve has no value or derivative in the span.
     NoValue,
 }
 
-/// The fit of the span `[start, end]`, whose angle lane continues
-/// `previous_angle`.
-///
-/// # Errors
-///
-/// Returns [`ResourceLimit`] when an evaluation refuses to continue.
 fn fit_span(
     geometry: &PcurveGeometry,
     [start, end]: [f64; 2],
@@ -260,7 +233,6 @@ fn fit_span(
     })
 }
 
-/// The interior Chebyshev–Lobatto nodes of one span, as span fractions.
 fn interior_nodes() -> [f64; FIT_DEGREE - 3] {
     let count = f64::from(FIT_DEGREE_STORED - 2);
     let mut nodes = [0.0; FIT_DEGREE - 3];
@@ -270,9 +242,6 @@ fn interior_nodes() -> [f64; FIT_DEGREE - 3] {
     nodes
 }
 
-/// The poles `2 ..= FIT_DEGREE - 2` that make the segment with the four end
-/// poles of `poles` pass through each target `(fraction, value)`. `None` for a
-/// singular system.
 fn interior_poles(
     poles: &[[f64; 2]; FIT_DEGREE + 1],
     targets: &[(f64, [f64; 2])],
@@ -332,7 +301,6 @@ fn interior_poles(
         .then_some(solution)
 }
 
-/// The Bernstein basis of degree [`FIT_DEGREE`] at `fraction`.
 fn bernstein(fraction: f64) -> [f64; FIT_DEGREE + 1] {
     let mut basis = [0.0; FIT_DEGREE + 1];
     basis[0] = 1.0;
@@ -348,7 +316,6 @@ fn bernstein(fraction: f64) -> [f64; FIT_DEGREE + 1] {
     basis
 }
 
-/// The point of the Bézier segment with `poles` at `fraction`.
 fn bezier_point(poles: &[[f64; 2]; FIT_DEGREE + 1], fraction: f64) -> [f64; 2] {
     let mut points = *poles;
     for level in 1..=FIT_DEGREE {

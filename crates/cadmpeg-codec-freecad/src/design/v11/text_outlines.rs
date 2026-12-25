@@ -38,6 +38,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
 use super::{History, Source};
+use crate::design::draft;
 use crate::design::feature::ReadFeature;
 use crate::design::operand::ReadProfile;
 use crate::design::operation::ReadOperation;
@@ -45,50 +46,37 @@ use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::id_key;
 
-/// The faces of one text that a sketch states.
 // resource-cap: MAX_TEXT_FACES = 4
 const MAX_TEXT_FACES: usize = 4096;
-/// The curves of one text that a sketch states.
 // resource-cap: MAX_TEXT_CURVES = 4
 const MAX_TEXT_CURVES: usize = 65_536;
 
-/// How far the parameter range of a whole circle can be from a full turn.
 const ROUND: f64 = 1e-9;
 
-/// Why a text outline is not stated.
 type Reason = &'static str;
 
-/// One text outline as the sketch it states.
 #[derive(Debug)]
 pub(super) struct Outline {
     pub(super) sketch: SketchId,
-    /// The text object's id.
     pub(super) object: String,
-    /// The frame the text's placement stores.
     pub(super) frame: FrameValue,
     pub(super) status: EvaluationStatus,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) loops: Vec<SketchLoop>,
-    /// One loop region per face, in stored order.
     regions: Vec<PickTarget>,
 }
 
-/// The text outlines a document states, and the features that use them.
 #[derive(Debug, Default)]
 pub(super) struct TextOutlines {
-    /// Each outline, by the feature of its text.
     pub(super) outlines: BTreeMap<FeatureId, Outline>,
-    /// The text whose outline is the whole profile of each feature.
     profiles: BTreeMap<FeatureId, FeatureId>,
 }
 
 impl TextOutlines {
-    /// The sketch of the text `feature`.
     pub(super) fn sketch(&self, feature: &FeatureId) -> Option<&SketchId> {
         self.outlines.get(feature).map(|outline| &outline.sketch)
     }
 
-    /// The regions that are the profile of `feature`.
     pub(super) fn profile(&self, feature: &FeatureId) -> Option<&[PickTarget]> {
         let text = self.profiles.get(feature)?;
         self.outlines
@@ -97,14 +85,6 @@ impl TextOutlines {
     }
 }
 
-/// Read the outline of each Draft object of `history` that an extrusion or a
-/// revolution takes whole as its profile. An object whose stored faces do not
-/// make such an outline has a loss that names the reason, and keeps its native
-/// kind.
-///
-/// # Errors
-///
-/// A resource refusal, or an identity that is not admitted.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -144,8 +124,6 @@ pub(super) fn read(
         let Some((text, drawn)) = texts.get(object).copied() else {
             continue;
         };
-        // The profile of curves with no face is the result of their object. The
-        // whole of a text in a Body is always read as an outline.
         let in_body = consumer.kind.starts_with("PartDesign::");
         let taken = filled || (in_body && drawn == Drawn::Text);
         if !taken {
@@ -209,12 +187,9 @@ pub(super) fn read(
     Ok(out)
 }
 
-/// What a Draft object draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Drawn {
-    /// A `ShapeString`.
     Text,
-    /// An object of another class, such as a rectangle.
     Curves,
 }
 
@@ -229,8 +204,6 @@ fn unstated(text: &ReadFeature, drawn: Drawn, reason: Reason) -> LossNote {
     ))
 }
 
-/// What the Draft object of `feature` draws in its plane, as its stored Proxy
-/// names it. `None` where it is no such object.
 fn drawn(feature: &ReadFeature, source: &Source<'_>) -> Option<Drawn> {
     if !matches!(
         feature.kind.as_str(),
@@ -239,24 +212,13 @@ fn drawn(feature: &ReadFeature, source: &Source<'_>) -> Option<Drawn> {
     {
         return None;
     }
-    source
-        .property(&feature.object, "Proxy")
-        .filter(|proxy| proxy.type_name == "App::PropertyPythonObject")?
-        .values()
-        .iter()
-        .find_map(|value| {
-            let attribute = |name| value.attributes.get(name).map(String::as_str);
-            let module = attribute("module")?.strip_prefix("draftobjects.")?;
-            Some(match (module, attribute("class")) {
-                ("shapestring", Some("ShapeString")) => Drawn::Text,
-                _ => Drawn::Curves,
-            })
-        })
+    let class = draft::class(source.property(&feature.object, "Proxy")?)?;
+    Some(match class {
+        ("shapestring", Some("ShapeString")) => Drawn::Text,
+        _ => Drawn::Curves,
+    })
 }
 
-/// The one object that an extrusion or a revolution takes whole as its
-/// profile, where no sketch is read from the link, and whether the link has no
-/// typed profile at all.
 fn profile_object<'a>(feature: &ReadFeature, source: &Source<'a>) -> Option<(&'a str, bool)> {
     let carrier = match feature.kind.as_str() {
         "Part::Extrusion" => "Base",
@@ -283,10 +245,8 @@ fn profile_object<'a>(feature: &ReadFeature, source: &Source<'a>) -> Option<(&'a
         .map(|object| (object, filled))
 }
 
-/// The records of the current geometry that the texts' shapes consist of.
 struct Records<'a> {
     linear: PositiveLength,
-    /// The bodies whose placement their occurrences hold.
     localized: HashSet<&'a BodyId>,
     bodies: HashMap<&'a BodyId, &'a Body>,
     regions: HashMap<&'a BodyId, Vec<&'a Region>>,
@@ -413,8 +373,6 @@ impl<'a> Records<'a> {
         }
     }
 
-    /// The largest of `tolerances`, where one that is absent is the
-    /// document's own.
     fn tolerance<const N: usize>(&self, tolerances: [Option<PositiveLength>; N]) -> f64 {
         tolerances
             .into_iter()
@@ -422,7 +380,6 @@ impl<'a> Records<'a> {
             .fold(self.linear.get(), f64::max)
     }
 
-    /// The position of the vertex `id`, and its tolerance.
     fn vertex(&self, id: &VertexId) -> Result<(FinitePoint3, Option<PositiveLength>), Reason> {
         let vertex = self.vertices.get(id).ok_or(MISSING)?;
         let point = self.points.get(&vertex.point).ok_or(MISSING)?;
@@ -435,32 +392,25 @@ const NOT_FACES: Reason = "its stored shape is not only filled faces";
 const OUT_OF_PLANE: Reason = "its stored shape is not in the plane of its placement";
 const OPEN: Reason = "a loop of its stored shape is not closed";
 
-/// The faces of one text.
 struct Shape {
     frame: FrameValue,
     faces: Vec<Vec<Ring>>,
     curves: usize,
 }
 
-/// One closed loop of a face.
 struct Ring {
     uses: Vec<Use>,
-    /// Points on the loop.
     corners: Vec<Point2>,
-    /// A box that holds the loop.
     low: Point2,
     high: Point2,
 }
 
-/// One curve of a loop, in its own direction.
 struct Use {
     curve: PlanarCurve,
     reversed: bool,
 }
 
 impl Ring {
-    /// Whether a point on `other` is outside the box that holds this loop, so
-    /// that this loop does not go round `other`.
     fn leaves_out(&self, other: &Self) -> bool {
         other.corners.iter().any(|corner| {
             corner.u < self.low.u
@@ -522,9 +472,6 @@ fn shape(records: &Records<'_>, text: &ReadFeature, source: &Source<'_>) -> Resu
     })
 }
 
-/// Whether the stored location of `body` puts `faces` where the text's
-/// `placement` does. Where an occurrence places the body, the body holds no
-/// location.
 fn placed_alike(
     records: &Records<'_>,
     body: &Body,
@@ -549,8 +496,6 @@ fn placed_alike(
     Ok(())
 }
 
-/// The loops of `face`, the outer loop first. `used` holds the edges that the
-/// text's loops use.
 fn rings<'a>(
     records: &Records<'a>,
     face: &Face,
@@ -577,9 +522,6 @@ fn rings<'a>(
     Ok(rings)
 }
 
-/// The index of the outer loop of a face whose source does not name it. The
-/// outer loop goes round every other loop of the face, so it is the only loop
-/// that no other loop reaches out of.
 fn outer(rings: &[Ring]) -> Result<usize, Reason> {
     let mut candidates = rings.iter().enumerate().filter(|(index, ring)| {
         !rings
@@ -610,7 +552,6 @@ fn ring<'a>(
         low: Point2::new(f64::INFINITY, f64::INFINITY),
         high: Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
     };
-    // The end of the use before, and the start of the first use.
     let mut joint = None;
     let mut start = None;
     for coedge in boundary.coedges() {
@@ -670,17 +611,12 @@ fn joined(records: &Records<'_>, a: End, b: End) -> bool {
     a.0.distance(b.0.get()) <= records.tolerance([a.1, b.1])
 }
 
-/// A curve of the sketch.
 struct Drawing {
     curve: PlanarCurve,
-    /// Points whose box holds the curve.
     hull: Vec<FinitePoint2>,
-    /// Whether the curve is against the direction of its edge.
     against: bool,
 }
 
-/// The planar curve of `edge` between its vertices `ends`, which are `corners`
-/// in the sketch.
 fn curve(
     records: &Records<'_>,
     edge: &Edge,
@@ -694,7 +630,6 @@ fn curve(
     let carrier = edge.curve().ok_or(UNBOUNDED)?;
     let carrier = records.curves.get(carrier).ok_or(MISSING)?;
     let range = edge.param_range().ok_or(UNBOUNDED)?.get();
-    // A distance that is not a number is not within the tolerance.
     let meets = |points: [Point3; 2]| {
         points
             .into_iter()
@@ -733,7 +668,6 @@ fn curve(
             let radius = circle.radius();
             let x = *circle.frame().reference().as_raw();
             let y = *circle.frame().binormal().as_raw();
-            // The deviation of the far side of the circle from the plane.
             if (x.z.abs() + y.z.abs()) * radius.get() > tolerance {
                 return Err(OUT_OF_PLANE);
             }
@@ -796,8 +730,6 @@ fn curve(
     }
 }
 
-/// Whether `range` is the whole of `spline`, and the spline starts at its
-/// first pole and ends at its last.
 fn is_whole(spline: &NurbsCurve, range: [f64; 2]) -> bool {
     let knots = spline.knots().as_slice();
     let Some(order) = usize::try_from(spline.degree())
@@ -819,7 +751,6 @@ fn is_whole(spline: &NurbsCurve, range: [f64; 2]) -> bool {
             .is_some_and(|knots| knots.iter().all(|knot| *knot == last))
 }
 
-/// `spline` in the sketch, with its poles as the hull.
 fn planar_spline(
     spline: &NurbsCurve,
     flat: impl Fn(FinitePoint3) -> Result<FinitePoint2, Reason>,
@@ -839,8 +770,6 @@ fn planar_spline(
                 .iter()
                 .zip(&hull)
                 .map(|(pole, point)| {
-                    // The box of the poles holds the curve only where each
-                    // weight is positive.
                     (pole.weight.get() > 0.0)
                         .then_some(WeightedPole2 {
                             point: *point,
@@ -860,7 +789,6 @@ fn planar_spline(
     })
 }
 
-/// The sketch of `text` that `shape` states.
 fn outline(text: &ReadFeature, shape: Shape, source: &Source<'_>) -> Result<Outline, CodecError> {
     let key = id_key(&text.object);
     let sketch =

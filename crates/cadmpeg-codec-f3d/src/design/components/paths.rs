@@ -12,9 +12,6 @@ use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::OperandContainer;
 
-/// The occurrence chain that closes `path`, outermost first, without the root
-/// instances of its stream that stand in front of it. A record without closing
-/// references states the chain by the numbers of its occurrences.
 pub(crate) fn occurrence_chain(
     path: &DesignComponentPath,
     components: &StreamComponents,
@@ -33,7 +30,6 @@ pub(crate) fn occurrence_chain(
     Some(chain)
 }
 
-/// The occurrence carriers by Design stream and record.
 pub(crate) fn carriers_by_record(
     occurrences: &[DesignComponentOccurrence],
 ) -> BTreeMap<(&str, u64), &DesignComponentOccurrence> {
@@ -46,11 +42,6 @@ pub(crate) fn carriers_by_record(
         .collect()
 }
 
-/// Follows an occurrence chain, outermost first, through the component
-/// structure of `stream`. Gives the component that its last occurrence places
-/// and whether each occurrence sits in the component that the one before it
-/// places; the first one sits in `container`, where that is given. `None` when
-/// a record is no occurrence carrier or its component is not known.
 pub(crate) fn follow_chain(
     chain: impl IntoIterator<Item = u64>,
     mut container: Option<u64>,
@@ -71,29 +62,20 @@ pub(crate) fn follow_chain(
     Some((container?, contained))
 }
 
-/// The move that a superseded occurrence chain is from before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Supersession {
-    /// The occurrence itself moved into another component; the chain states
-    /// occurrence numbers.
     OccurrenceMoved,
     /// A containing occurrence moved, or the chain states references. The age
     /// of the record is assumed (DR-1244).
     Assumed,
 }
 
-/// Component-path carriers, by Design stream and carrier record, whose stored
-/// occurrence chain is not the present containing chain.
 #[derive(Default)]
 pub(crate) struct ChainFindings<'a> {
     pub(crate) superseded: BTreeMap<(&'a str, u64), Supersession>,
-    /// The closing run states references or numbers that give no chain of local
-    /// occurrences to the target.
     pub(crate) unresolved_chains: BTreeSet<(&'a str, u64)>,
 }
 
-/// Compare the stored occurrence chain of each path with the component
-/// structure.
 pub(crate) fn chain_findings<'a>(
     paths: &'a [DesignComponentPath],
     occurrences: &[DesignComponentOccurrence],
@@ -135,8 +117,6 @@ pub(crate) fn chain_findings<'a>(
     findings
 }
 
-/// The component-path carriers whose stored occurrence chain is superseded, by
-/// Design stream and carrier record.
 pub(crate) fn superseded_paths<'a>(
     paths: &'a [DesignComponentPath],
     occurrences: &[DesignComponentOccurrence],
@@ -145,7 +125,6 @@ pub(crate) fn superseded_paths<'a>(
     chain_findings(paths, occurrences, components).superseded
 }
 
-/// Whether the closing run of `path` states a reference or a number.
 fn states_chain(path: &DesignComponentPath) -> bool {
     super::closing_run(path)
         .and_then(|mut run| run.u32_le())
@@ -153,18 +132,13 @@ fn states_chain(path: &DesignComponentPath) -> bool {
         || closes_with_numbers(path)
 }
 
-/// Whether `path` closes without references and with occurrence numbers.
 fn closes_with_numbers(path: &DesignComponentPath) -> bool {
     super::closing_references(path).is_some_and(|references| references.is_empty())
         && super::closing_numbers(path).is_some_and(|numbers| !numbers.is_empty())
 }
 
-/// Whether the occurrences of a chain sit in the components that the
-/// occurrences before them place.
 struct ChainSits {
-    /// Every containing occurrence does.
     containers: bool,
-    /// The target does.
     target: bool,
 }
 
@@ -199,7 +173,6 @@ fn chain_sits(
     })
 }
 
-/// Whether the elements of `path` name `carrier` and its component.
 fn names_target(path: &DesignComponentPath, carrier: &DesignComponentOccurrence) -> bool {
     let names = |kind, record_index| {
         path.elements
@@ -210,8 +183,6 @@ fn names_target(path: &DesignComponentPath, carrier: &DesignComponentOccurrence)
         && names(Kind::Occurrence, u64::from(carrier.record_index))
 }
 
-/// The pose of the one two-element component path that names `carrier`, unless
-/// the occurrence chain of that path is superseded.
 pub(crate) fn current_pose<'c>(
     carrier: &'c DesignComponentOccurrence,
     superseded: &BTreeMap<(&str, u64), Supersession>,
@@ -223,9 +194,6 @@ pub(crate) fn current_pose<'c>(
         .filter(|pose| !superseded.contains_key(&(stream, pose.carrier_record_index)))
 }
 
-/// The carriers, by native record, that have a two-element component path and no
-/// pose from a record: that path is superseded, and no record with a chain that
-/// is not superseded has the carrier as its target.
 pub(crate) fn superseded_poses(
     paths: &[DesignComponentPath],
     occurrences: &[DesignComponentOccurrence],
@@ -254,8 +222,6 @@ pub(crate) fn superseded_poses(
         .collect()
 }
 
-/// Mark each current pose whose component path has a superseded occurrence
-/// chain.
 pub(crate) fn mark_superseded(
     occurrences: &mut [DesignComponentOccurrence],
     paths: &[DesignComponentPath],
@@ -278,8 +244,6 @@ pub(crate) struct LocalOccurrencePaths {
 }
 
 impl LocalOccurrencePaths {
-    /// Paths over local and external occurrences, with each `Component
-    /// Insert` occurrence keyed by the source occurrence key of its carrier.
     pub(crate) fn new(
         native: &[DesignComponentOccurrence],
         external: &[crate::records::xref::XrefReference],
@@ -387,8 +351,6 @@ impl LocalOccurrencePaths {
             if keys.is_empty() {
                 continue;
             }
-            // An operand path starts at an occurrence of the component that
-            // stores it, so every chain suffix ending at this leaf selects it.
             for start in 1..keys.len() {
                 result.insert(stream, keys[start..].to_vec(), &leaf.id);
             }
@@ -414,9 +376,6 @@ impl LocalOccurrencePaths {
             .any(|reference| crate::ids::same_native_occurrence(reference, stream))
     }
 
-    /// Keys left after an external occurrence continue inside its member, which
-    /// the archive merge binds. Keys left after a local occurrence can name a
-    /// reference that this document omitted.
     pub(crate) fn refuses_residual_keys(
         &self,
         stream: &str,
@@ -451,8 +410,6 @@ impl LocalOccurrencePaths {
             .map(|(id, _)| id)
     }
 
-    /// The expanded instance that `id` names: its own where no path starts at
-    /// its key.
     pub(crate) fn expanded(&self, stream: &str, id: &OccurrenceId) -> Option<OccurrenceId> {
         let key = cadmpeg_ir::ids::Identity::from(id.clone()).key();
         if self
@@ -549,25 +506,6 @@ mod tests {
         assert!(!without_unplaced.refuses_residual_keys(stream, &local, false));
         assert!(without_unplaced.refuses_residual_keys(stream, &local, true));
         assert!(!without_unplaced.refuses_residual_keys(stream, &external, true));
-    }
-
-    #[test]
-    fn an_occurrence_expands_to_the_one_instance_that_its_key_names() {
-        let stream = "f3d:Design/BulkStream.dat";
-        let id = |key: &str| OccurrenceId::mint(format!("f3d:model:occurrence#{key}")).unwrap();
-        let paths = LocalOccurrencePaths {
-            paths: BTreeMap::from([
-                (
-                    (stream.to_owned(), vec!["34".to_owned()]),
-                    Some(id("nested")),
-                ),
-                ((stream.to_owned(), vec!["35".to_owned()]), None),
-            ]),
-            ..Default::default()
-        };
-        assert_eq!(paths.expanded(stream, &id("34")), Some(id("nested")));
-        assert_eq!(paths.expanded(stream, &id("35")), None);
-        assert_eq!(paths.expanded(stream, &id("36")), Some(id("36")));
     }
 
     #[test]

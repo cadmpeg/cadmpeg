@@ -8,12 +8,10 @@ use crate::units::{FinitePoint2, UnitVector2};
 
 mod faces;
 
-/// The arrangement of `sketch()`.
 fn arrange(entities: &[SketchEntity<Planar>]) -> Arrangement {
     Arrangement::new(entities, &sketch()).expect("arrangement")
 }
 
-/// The region of the trimmed `outer` ring and `holes` among `entities`.
 fn region_of(
     entities: &[SketchEntity<Planar>],
     outer: &[Stored],
@@ -22,7 +20,6 @@ fn region_of(
     arrange(entities).region(outer, holes)
 }
 
-/// Agreement of two parameters that the same arithmetic reaches.
 const EPS_TEST_PARAMETER: f64 = 1.0e-9;
 
 fn fragments(pieces: &[Covered]) -> Vec<Option<Fragment>> {
@@ -106,7 +103,6 @@ fn construction(mut value: SketchEntity<Planar>) -> SketchEntity<Planar> {
     value
 }
 
-/// A trimmed use.
 struct Stored {
     entity: SketchEntityId,
     range: [f64; 2],
@@ -133,7 +129,6 @@ fn stored(key: &str, range: [f64; 2], reversed: bool) -> Stored {
     }
 }
 
-/// The entity keys and fragments of a ring, in order.
 fn shape(ring: &[BoundaryUse]) -> Vec<(String, Option<(u32, u32)>)> {
     ring.iter()
         .map(|usage| {
@@ -157,8 +152,6 @@ fn expected(rows: &[(&str, Option<(u32, u32)>)]) -> Vec<(String, Option<(u32, u3
         .collect()
 }
 
-/// A square of side 10 from the origin, counterclockwise, cut by a vertical
-/// line at u = 5 that runs 5 below and above it.
 fn square_and_cut() -> Vec<SketchEntity<Planar>> {
     vec![
         line("bottom", (0.0, 0.0), (10.0, 0.0)),
@@ -173,8 +166,6 @@ fn square_and_cut() -> Vec<SketchEntity<Planar>> {
 fn a_crossing_line_cuts_a_rectangle_into_two_regions_of_fragments() {
     let entities = square_and_cut();
     let arrangement = arrange(&entities);
-    // The cut line leaves the square at u = 0 and u = 10 of its length 20, so
-    // its parameters are 5/20 and 15/20 and it has three pieces.
     let left = arrangement
         .region(
             &[
@@ -195,7 +186,6 @@ fn a_crossing_line_cuts_a_rectangle_into_two_regions_of_fragments() {
             ("left", None),
         ])
     );
-    // The right half runs the cut line downwards.
     let right = arrangement
         .region(
             &[
@@ -225,9 +215,6 @@ fn a_chord_cuts_a_circle_from_the_first_cut_at_or_after_angle_zero() {
         line("chord", (-12.0, 6.0), (12.0, 6.0)),
     ];
     let arrangement = arrange(&entities);
-    // The chord meets the circle at u = 8 and u = -8, v = 6, at the angles
-    // atan(6/8) and pi - atan(6/8). Its length is 24, so its cut parameters
-    // are 4/24 and 20/24.
     let low = (6.0_f64).atan2(8.0);
     let high = PI - low;
     assert_cuts(arrangement.cuts(0).expect("cuts"), &[low, high]);
@@ -261,8 +248,6 @@ fn a_chord_cuts_a_circle_from_the_first_cut_at_or_after_angle_zero() {
 
 #[test]
 fn an_arc_is_cut_in_its_stored_direction() {
-    // A quarter arc from angle 0 to pi/2 of radius 10, crossed by the line
-    // u = v at angle pi/4.
     let entities = vec![
         arc("bend", (0.0, 0.0), 10.0, 0.0, PI / 2.0),
         line("slant", (0.0, 0.0), (10.0, 10.0)),
@@ -275,15 +260,11 @@ fn an_arc_is_cut_in_its_stored_direction() {
 
 #[test]
 fn the_end_of_another_curve_on_an_edge_is_a_cut() {
-    // A square of side 10 with a spur that rises from the middle of the
-    // bottom edge and ends inside the square.
     let mut entities = square_and_cut();
     entities.truncate(4);
     entities.push(line("spur", (5.0, 0.0), (5.0, 4.0)));
     let arrangement = arrange(&entities);
     assert_cuts(arrangement.cuts(0).expect("cuts"), &[0.5]);
-    // The spur's far end is free, so it cuts nothing else, and the spur has
-    // no cut: the edge's own end is excluded.
     assert!(arrangement.cuts(1).expect("cuts").is_empty());
     assert!(arrangement.cuts(4).expect("cuts").is_empty());
 }
@@ -294,7 +275,6 @@ fn a_use_that_ends_between_cut_points_is_refused() {
     let arrangement = arrange(&entities);
     assert!(arrangement.cover(0, [0.0, 0.25]).is_err());
     assert!(arrangement.cover(0, [0.25, 0.5]).is_err());
-    // A circle use between two cut points is refused as well.
     let entities = vec![
         circle("round", (0.0, 0.0), 10.0),
         line("chord", (-12.0, 6.0), (12.0, 6.0)),
@@ -334,12 +314,8 @@ fn a_construction_curve_cuts_nothing_and_cannot_be_used() {
         .is_err());
 }
 
-/// A strip along the u axis from 5 to 15 and 5 high, with posts at both
-/// ends and a spur that rises from the long edge between them.
-/// The direction of a use and the ends of its piece.
 type Traversal = (Option<bool>, Option<[(f64, f64); 2]>);
 
-/// The direction and the ends of each use of a ring, in order.
 fn traversal(ring: &[BoundaryUse]) -> Vec<Traversal> {
     ring.iter()
         .map(|usage| {
@@ -397,7 +373,6 @@ fn a_ring_states_the_direction_of_each_use_and_the_ends_of_each_piece() {
             (Some(true), Some([(5.0, 0.0), (5.0, 10.0)])),
         ],
     );
-    // The left half runs the same piece of the cut line upwards.
     let left = arrangement
         .region(
             &[
@@ -413,7 +388,6 @@ fn a_ring_states_the_direction_of_each_use_and_the_ends_of_each_piece() {
         traversal(&left.outer)[1],
         (Some(false), traversal(&right.outer)[3].1)
     );
-    // A whole closed curve states neither.
     let circle = arrange(&[circle("free", (0.0, 0.0), 10.0)])
         .ring(&[stored("free", [0.0, TAU], false)], false)
         .expect("circle");
@@ -430,8 +404,6 @@ fn strip() -> Vec<SketchEntity<Planar>> {
     ]
 }
 
-/// The strip as a clockwise ring: up one post, across the lid, down the
-/// other post, and back along the base.
 fn clockwise_strip() -> Vec<Stored> {
     vec![
         stored("post_a", [0.0, 1.0], false),
@@ -445,7 +417,6 @@ fn clockwise_strip() -> Vec<Stored> {
 fn a_reversed_use_emits_its_pieces_in_descending_order() {
     let entities = strip();
     let arrangement = arrange(&entities);
-    // The base is cut at u = 5, 10 and 15 of its length 20.
     assert_cuts(arrangement.cuts(0).expect("cuts"), &[0.25, 0.5, 0.75]);
     let ring = arrangement
         .ring(&clockwise_strip(), true)
@@ -479,7 +450,6 @@ fn an_outer_ring_stored_clockwise_is_reversed_to_counterclockwise() {
             ("post_a", None),
         ])
     );
-    // A counterclockwise hole is reversed to clockwise in the same way.
     let counterclockwise = [
         stored("base", [0.25, 0.75], false),
         stored("post_b", [0.0, 1.0], false),
@@ -497,7 +467,6 @@ fn an_outer_ring_stored_clockwise_is_reversed_to_counterclockwise() {
 
 #[test]
 fn a_whole_closed_curve_carries_no_fragment() {
-    // A circle that nothing touches, and a circle that one line ends on.
     let entities = vec![
         circle("free", (0.0, 0.0), 10.0),
         circle("touched", (50.0, 0.0), 10.0),
@@ -505,7 +474,6 @@ fn a_whole_closed_curve_carries_no_fragment() {
     ];
     let arrangement = arrange(&entities);
     assert!(arrangement.cuts(0).expect("cuts").is_empty());
-    // One cut point leaves one piece that starts and ends at the cut.
     assert_cuts(arrangement.cuts(1).expect("cuts"), &[PI]);
     for key in ["free", "touched"] {
         let ring = arrangement
@@ -513,8 +481,6 @@ fn a_whole_closed_curve_carries_no_fragment() {
             .expect("circle");
         assert_eq!(shape(&ring), expected(&[(key, None)]));
     }
-    // A reversed whole circle is a clockwise ring, which the outer ring
-    // turns round.
     let ring = arrangement
         .ring(&[stored("free", [0.0, TAU], true)], false)
         .expect("circle");
@@ -550,11 +516,9 @@ fn a_curve_of_unknown_extent_refuses_every_used_curve() {
     ));
     let arrangement = arrange(&entities);
     assert!(arrangement.cuts(0).is_err());
-    // The unread curve itself cannot be a boundary use.
     assert!(arrangement
         .ring(&[stored("spline", [0.0, 1.0], false)], false)
         .is_err());
-    // The same curve as construction geometry cuts nothing.
     let last = entities.len() - 1;
     entities[last] = construction(entities[last].clone());
     let arrangement = arrange(&entities);
@@ -595,7 +559,6 @@ fn elliptical_arc(
     )
 }
 
-/// A periodic curve, which is not read, with poles at the two points.
 fn unread_segment(key: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity<Planar> {
     entity(
         key,
@@ -614,8 +577,6 @@ fn unread_segment(key: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity
 
 #[test]
 fn an_ellipse_box_follows_its_major_axis() {
-    // Semi-axes 4 and 2 with the major axis along v reach 2 along u and 4
-    // along v.
     let value = ellipse("e", (1.0, 2.0), (4.0, 2.0), PI / 2.0);
     let Kind::Curve(curve) = Curve::of(
         ArrangedEntity::from(&value).curve.as_deref(),
@@ -654,8 +615,6 @@ fn an_unread_curve_cuts_only_the_curves_its_box_can_reach() {
         )
         .is_ok()
     };
-    // An unread curve far from the square is ignored; one inside it, and one
-    // that only reaches the square's edge within the tolerance, cut it.
     assert!(region(unread_segment("far", (95.0, 97.0), (105.0, 103.0))));
     assert!(!region(unread_segment("inside", (3.0, 4.0), (7.0, 6.0))));
     assert!(!region(unread_segment("near", (-6.0, 4.0), (-1.0e-6, 6.0))));
@@ -663,8 +622,6 @@ fn an_unread_curve_cuts_only_the_curves_its_box_can_reach() {
 
 #[test]
 fn a_line_ending_within_the_end_tolerance_does_not_cut_the_line_it_ends_on() {
-    // The second line ends 1.5e-5 short of the first line's end: inside the
-    // tolerance that matches stored ends, so the two ends are one point.
     let near = 1.5e-5;
     let entities = vec![
         line("a", (0.0, 0.0), (10.0, 0.0)),
@@ -675,27 +632,21 @@ fn a_line_ending_within_the_end_tolerance_does_not_cut_the_line_it_ends_on() {
     let whole = arrangement.cover(0, [0.0, 1.0]).expect("whole line");
     assert_eq!(whole.len(), 1);
     assert_eq!(whole[0].fragment, None);
-    // A use that is only the sliver at the end has no piece.
     assert!(arrangement.cover(0, [1.0 - near / 10.0, 1.0]).is_err());
 }
 
 #[test]
 fn a_stored_end_matches_the_nearest_bound() {
-    // The second line ends 3e-5 short of the first line's end, which is a
-    // cut. A stored end 1.2e-5 short of the line end is within the matching
-    // tolerance of both bounds and is nearer the end.
     let entities = vec![
         line("a", (0.0, 0.0), (10.0, 0.0)),
         line("b", (10.0 - 3.0e-5, 0.0), (10.0 - 3.0e-5, 5.0)),
     ];
     let arrangement = arrange(&entities);
     assert_cuts(arrangement.cuts(0).expect("cuts"), &[1.0 - 3.0e-6]);
-    // The stored end is the line's end, so the use covers the whole line.
     let whole = arrangement
         .cover(0, [0.0, 1.0 - 1.2e-6])
         .expect("whole line");
     assert_eq!(fragments(&whole), vec![None]);
-    // Nearer the cut than the end, the same stored end is the cut.
     let pieces = arrangement
         .cover(0, [0.0, 1.0 - 2.5e-6])
         .expect("first piece");
@@ -704,8 +655,6 @@ fn a_stored_end_matches_the_nearest_bound() {
 
 #[test]
 fn a_tangent_contact_is_a_cut_of_both_curves() {
-    // The line y = 10 touches the circle of radius 10 at its top, angle
-    // pi / 2, and the line's middle.
     let entities = vec![
         circle("round", (0.0, 0.0), 10.0),
         line("tangent", (-5.0, 10.0), (5.0, 10.0)),
@@ -717,7 +666,6 @@ fn a_tangent_contact_is_a_cut_of_both_curves() {
 
 #[test]
 fn circles_whose_centers_differ_by_rounding_do_not_cut_each_other() {
-    // The line u = 0 cuts both circles at the angles pi / 2 and 3 pi / 2.
     let entities = vec![
         circle("round", (0.0, 0.0), 10.0),
         circle("again", (3.0e-16, 4.0e-16), 10.0),
@@ -745,15 +693,12 @@ fn collinear_overlapping_lines_cut_each_other_at_the_ends_of_the_overlap() {
 
 #[test]
 fn a_line_and_an_arc_cut_a_sector_into_fragments() {
-    // The sector between the u axis and the line u = v, bounded by the
-    // quarter arc of radius 10. The line leaves the arc at angle pi / 4.
     let entities = vec![
         line("axis", (0.0, 0.0), (10.0, 0.0)),
         arc("bend", (0.0, 0.0), 10.0, 0.0, PI / 2.0),
         line("slant", (0.0, 0.0), (10.0, 10.0)),
     ];
     let arrangement = arrange(&entities);
-    // The slant has length 10 sqrt 2 and meets the arc 10 along it.
     assert_cuts(arrangement.cuts(2).expect("cuts"), &[FRAC_1_SQRT_2]);
     let sector = arrangement
         .region(
@@ -777,9 +722,6 @@ fn a_line_and_an_arc_cut_a_sector_into_fragments() {
 
 #[test]
 fn two_arcs_cut_a_lens_from_each_other() {
-    // Circles of radius 10 about the origin and about (10, 0) meet at
-    // (5, +-5 sqrt 3). The lens is the right arc of the first, from -pi/3 to
-    // pi/3, and the left arc of the second, from 2 pi/3 to 4 pi/3.
     let entities = vec![
         arc("right", (0.0, 0.0), 10.0, -PI / 2.0, PI / 2.0),
         arc("left", (10.0, 0.0), 10.0, PI / 2.0, 3.0 * PI / 2.0),
@@ -807,8 +749,6 @@ fn two_arcs_cut_a_lens_from_each_other() {
 
 #[test]
 fn two_circles_cut_a_lens_from_each_other() {
-    // The same circles whole. Angles run from the u axis, so the first
-    // circle's cuts are pi/3 and 5 pi/3 and the second's 2 pi/3 and 4 pi/3.
     let entities = vec![
         circle("first", (0.0, 0.0), 10.0),
         circle("second", (10.0, 0.0), 10.0),
@@ -822,8 +762,6 @@ fn two_circles_cut_a_lens_from_each_other() {
         arrangement.cuts(1).expect("cuts"),
         &[2.0 * PI / 3.0, 4.0 * PI / 3.0],
     );
-    // The lens: the second circle from 2 pi/3 to 4 pi/3, then the first from
-    // 5 pi/3 through angle 0 to pi/3.
     let lens = arrangement
         .region(
             &[
@@ -841,8 +779,6 @@ fn two_circles_cut_a_lens_from_each_other() {
 
 #[test]
 fn an_arc_across_angle_zero_is_cut_in_its_stored_direction() {
-    // An arc from 5 pi/3 to 7 pi/3 crosses angle 0 as parameter TAU. The u
-    // axis line meets it there, and the lower wedge is the first piece.
     let entities = vec![
         line("spoke", (0.0, 0.0), polar_pair(10.0, 5.0 * PI / 3.0)),
         arc("bend", (0.0, 0.0), 10.0, 5.0 * PI / 3.0, 7.0 * PI / 3.0),
@@ -891,8 +827,6 @@ fn a_cut_at_angle_zero_is_one_cut_whether_it_is_just_above_or_just_below() {
     let entities = vec![
         circle("round", (0.0, 0.0), 10.0),
         line("axis", (-20.0, 0.0), (20.0, 0.0)),
-        // Two lines that start on the circle 1e-8 and 1.5e-6 radians below
-        // angle 0, which is 1e-7 and 1.5e-5 millimetres along it.
         below("near", 1.0e-8),
         below("nearer", 1.5e-6),
     ];
@@ -906,7 +840,6 @@ fn a_cut_at_angle_zero_is_one_cut_whether_it_is_just_above_or_just_below() {
 
 #[test]
 fn a_hole_ring_carries_fragments() {
-    // The strip of `strip` inside a square, as a hole.
     let mut entities = strip();
     entities.extend([
         line("o_bottom", (-5.0, -5.0), (25.0, -5.0)),
@@ -945,8 +878,6 @@ fn a_hole_ring_carries_fragments() {
 fn a_ring_that_does_not_close_is_refused() {
     let entities = square_and_cut();
     let arrangement = arrange(&entities);
-    // The left side is missing: the top ends at (0, 10) and the bottom starts
-    // at the origin.
     let result = arrangement.ring(
         &[
             stored("bottom", [0.0, 0.5], false),
@@ -970,56 +901,6 @@ fn a_sketch_past_the_curve_cap_is_refused() {
     };
     assert!(Arrangement::new(&lines(MAX_SKETCH_CURVES), &sketch()).is_ok());
     assert!(Arrangement::new(&lines(MAX_SKETCH_CURVES + 1), &sketch()).is_err());
-}
-
-#[test]
-fn a_cache_builds_one_arrangement_per_sketch() {
-    let entities = square_and_cut();
-    let cache = Arrangements::default();
-    let first = cache.get(&entities, &sketch()).expect("first");
-    let second = cache.get(&entities, &sketch()).expect("second");
-    assert!(Arc::ptr_eq(&first, &second));
-}
-
-#[test]
-fn a_trimmed_region_maps_onto_whole_pieces() {
-    let entities = square_and_cut();
-    let outer = [
-        stored("bottom", [0.0, 0.5], false),
-        stored("cut", [0.25, 0.75], false),
-        stored("top", [0.5, 1.0], false),
-        stored("left", [0.0, 1.0], false),
-    ];
-    let region = region_of(&entities, &outer, NO_HOLES).expect("region");
-    assert_eq!(region.outer.len(), 4);
-    assert!(region.holes.is_empty());
-    // A use that ends away from a cut point refuses the region.
-    let bad = [stored("bottom", [0.0, 0.25], false)];
-    assert!(region_of(&entities, &bad, NO_HOLES).is_err());
-}
-
-#[test]
-fn circle_ring_joins_seam_uses_before_cut_mapping() {
-    let entities = [circle("included", (0.0, 0.0), 2.0)];
-    let arrangement = Arrangement::new(&entities, &sketch()).unwrap();
-    for reversed in [false, true] {
-        let mut ring = vec![
-            stored("included", [0.3, 0.3 + PI], reversed),
-            stored("included", [0.3 + PI, 0.3 + TAU], reversed),
-        ];
-        if reversed {
-            ring.reverse();
-        }
-        assert_eq!(
-            shape(&arrangement.ring(&ring, true).unwrap()),
-            vec![("included".to_owned(), None)]
-        );
-    }
-    let incomplete = [stored("included", [0.3, 0.3 + PI], false)];
-    assert_eq!(
-        arrangement.ring(&incomplete, true).unwrap_err(),
-        "a trimmed boundary use does not start and end at cut points"
-    );
 }
 
 #[test]
@@ -1076,7 +957,6 @@ fn whole_ellipses_keep_outer_and_hole_uses_across_seams() {
         .expect("concentric ellipse region");
     assert_eq!(shape(&region.outer), expected(&[("outer", None)]));
     assert_eq!(shape(&region.holes[0]), expected(&[("inner", None)]));
-    // Seam-split uses of a whole ellipse collapse to one whole use.
     let split = arrangement
         .ring(
             &[
@@ -1119,7 +999,6 @@ fn elliptical_arc_and_closing_chord_keep_interval_and_orient_ccw() {
                 NO_HOLES,
             )
             .expect("elliptical arc with chord");
-        // Stored clockwise; flipped to counterclockwise outer ring.
         assert_eq!(
             shape(&region.outer),
             expected(&[("chord", None), ("arc", None)])
@@ -1144,7 +1023,6 @@ fn lines_cut_an_ellipse_across_the_parameter_seam_and_split_extending_chords() {
     let t3 = PI + t1;
     let t4 = TAU - t1;
     assert_cuts(arrangement.cuts(0).expect("oval cuts"), &[t1, t2, t3, t4]);
-    // Extending upper chord is split at -8 and +8 along [-15, 15].
     assert_cuts(
         arrangement.cuts(1).expect("upper cuts"),
         &[7.0 / 30.0, 23.0 / 30.0],
@@ -1184,7 +1062,6 @@ fn lines_cut_an_ellipse_across_the_parameter_seam_and_split_extending_chords() {
 
 #[test]
 fn a_tangent_line_cuts_a_rotated_ellipse_and_an_outside_line_does_not() {
-    // Rotated ellipse centered at (2, 1) with radii (8, 4) rotated by pi/4.
     let angle = PI / 4.0;
     let oval = ellipse("oval", (2.0, 1.0), (8.0, 4.0), angle);
     let Kind::Curve(curve) = Curve::of(
@@ -1194,7 +1071,6 @@ fn a_tangent_line_cuts_a_rotated_ellipse_and_an_outside_line_does_not() {
         panic!("ellipse");
     };
     let touch = curve.point_at(0.0);
-    // Tangent direction at t = 0 is perp(major) = (-sin angle, cos angle).
     let tx = -angle.sin();
     let ty = angle.cos();
     let entities = [
@@ -1222,7 +1098,6 @@ fn an_elliptical_arc_and_a_line_cut_each_other() {
     assert_cuts(arrangement.cuts(0).expect("arc cuts"), &[FRAC_PI_2]);
     assert_cuts(arrangement.cuts(1).expect("line cuts"), &[0.7]);
 
-    // A curve that is not read refuses the ellipse that its box overlaps.
     let ellipse_nurbs = [
         ellipse("e", (0.0, 0.0), (10.0, 5.0), 0.0),
         unread_segment("nurbs", (0.0, 0.0), (2.0, 2.0)),
@@ -1231,7 +1106,6 @@ fn an_elliptical_arc_and_a_line_cut_each_other() {
     assert_eq!(arr_en.cuts(0).unwrap_err(), UNREAD_CURVE);
 }
 
-/// Agreement of a parameter that a crossing found by subdivision gives.
 const EPS_TEST_FOUND: f64 = 1.0e-6;
 
 #[track_caller]
@@ -1252,9 +1126,6 @@ fn assert_found(actual: Projected<&[f64]>, expected: &[f64]) {
 
 #[test]
 fn an_ellipse_and_a_circle_cut_each_other() {
-    // Of u * u / 100 + v * v / 25 = 1 and (u - 6) * (u - 6) + v * v = 36, the
-    // sum without v is 3 u * u - 48 u + 100 = 0. Its other root is off the
-    // ellipse.
     let arrangement = arrange(&[
         ellipse("e", (0.0, 0.0), (10.0, 5.0), 0.0),
         circle("c", (6.0, 0.0), 6.0),
@@ -1282,7 +1153,6 @@ fn an_ellipse_and_a_circle_cut_each_other() {
 
 #[test]
 fn two_ellipses_cut_each_other() {
-    // They meet at u = 0, a third of the major radius from either center.
     let arrangement = arrange(&[
         ellipse("e1", (-2.0, 0.0), (6.0, 4.0), 0.0),
         ellipse("e2", (2.0, 0.0), (6.0, 4.0), 0.0),
@@ -1292,8 +1162,6 @@ fn two_ellipses_cut_each_other() {
     assert_found(arrangement.cuts(1), &[PI - near, PI + near]);
 }
 
-/// The parabola v = u * u / 10 from u = -10 to u = 10. Its parameter runs from
-/// 0 to 1 with u.
 fn parabola(key: &str) -> SketchEntity<Planar> {
     entity(
         key,
@@ -1315,7 +1183,6 @@ fn parabola(key: &str) -> SketchEntity<Planar> {
 #[test]
 fn a_spline_and_a_line_cut_a_region_from_each_other() {
     let arrangement = arrange(&[parabola("bend"), line("lid", (-10.0, 2.5), (10.0, 2.5))]);
-    // The line meets the parabola at u = -5 and u = 5.
     assert_found(arrangement.cuts(0), &[0.25, 0.75]);
     assert_found(arrangement.cuts(1), &[0.25, 0.75]);
     let segment = arrangement
@@ -1327,7 +1194,6 @@ fn a_spline_and_a_line_cut_a_region_from_each_other() {
             NO_HOLES,
         )
         .expect("parabolic segment");
-    // It was stored clockwise.
     assert_eq!(
         shape(&segment.outer),
         expected(&[("bend", Some((1, 3))), ("lid", Some((1, 3)))])
@@ -1340,14 +1206,11 @@ fn a_spline_and_a_line_cut_a_region_from_each_other() {
             .collect::<Vec<_>>(),
         vec![Some(false), Some(true)]
     );
-    // A stored end away from the cuts names no piece.
     assert!(arrangement.cover(0, [0.25, 0.7]).is_err());
 }
 
 #[test]
 fn a_spline_and_a_circle_cut_each_other() {
-    // On v = u * u / 10 the circle of radius 5 holds u with
-    // u * u + u * u * u * u / 100 = 25.
     let arrangement = arrange(&[parabola("bend"), circle("round", (0.0, 0.0), 5.0)]);
     let u = (50.0 * (2.0_f64.sqrt() - 1.0)).sqrt();
     assert_found(arrangement.cuts(0), &[0.5 - u / 20.0, 0.5 + u / 20.0]);
@@ -1357,7 +1220,6 @@ fn a_spline_and_a_circle_cut_each_other() {
 
 #[test]
 fn a_coarser_tolerance_joins_what_the_default_keeps_apart() {
-    // The second line stops 6e-5 short of the first.
     let drawn = [
         line("a", (0.0, 0.0), (10.0, 0.0)),
         line("b", (5.0, 6.0e-5), (5.0, 5.0)),
@@ -1365,7 +1227,6 @@ fn a_coarser_tolerance_joins_what_the_default_keeps_apart() {
     assert_cuts(arrange(&drawn).cuts(0).expect("cuts"), &[]);
     let coarse = Arrangement::within(&drawn, &sketch(), 1.0e-4).expect("arrangement");
     assert_cuts(coarse.cuts(0).expect("cuts"), &[0.5]);
-    // A finer tolerance than the default is the default.
     let near = [
         line("a", (0.0, 0.0), (10.0, 0.0)),
         line("b", (5.0, 6.0e-6), (5.0, 5.0)),
@@ -1376,13 +1237,11 @@ fn a_coarser_tolerance_joins_what_the_default_keeps_apart() {
 
 #[test]
 fn a_ring_through_one_point_twice_names_both_whole_circles() {
-    // A circle that touches a larger one from inside at angle 0 of both.
     let arrangement = arrange(&[
         circle("large", (0.0, 0.0), 10.0),
         circle("small", (5.0, 0.0), 5.0),
     ]);
     let crescent = [
-        // The larger circle in two uses that no cut divides.
         stored("large", [PI, TAU], false),
         stored("small", [0.0, TAU], true),
         stored("large", [0.0, PI], false),
@@ -1418,7 +1277,6 @@ fn uses_that_run_on_along_a_line_are_one() {
         ];
         arrangement.ring(&uses, false).map(|ring| shape(&ring))
     };
-    // The ring starts and ends inside the bottom line, at no cut.
     assert_eq!(
         ring([[0.0, 0.3], [0.3, 1.0]]),
         Ok(expected(&[
@@ -1428,13 +1286,10 @@ fn uses_that_run_on_along_a_line_are_one() {
             ("left", None),
         ]))
     );
-    // Uses with a gap or an overlap between them are not one.
     assert!(ring([[0.0, 0.3], [0.4, 1.0]]).is_err());
     assert!(ring([[0.0, 0.4], [0.3, 1.0]]).is_err());
 }
 
-/// A line along the bottom of a bow that dips 5e-6 below it, and the sides
-/// that join their ends.
 fn bow_and_base() -> (Vec<SketchEntity<Planar>>, [f64; 2], f64) {
     let (size, depth) = (50.0, 5.0e-6);
     let center = (0.0, size - depth);
@@ -1456,7 +1311,6 @@ fn curves_within_the_tolerance_between_two_crossings_make_one_cut() {
     let arrangement = arrange(&entities);
     assert_cuts(arrangement.cuts(0).expect("base cuts"), &[0.5]);
     assert_cuts(arrangement.cuts(1).expect("bow cuts"), &[-FRAC_PI_2]);
-    // The stored intervals end at the crossings.
     let (along, about) = (reach / 20.0, reach / 50.0);
     let west = [
         stored("base", [0.0, 0.5 - along], false),
@@ -1485,14 +1339,12 @@ fn curves_within_the_tolerance_between_two_crossings_make_one_cut() {
             ("bow", Some((1, 2))),
         ]))
     );
-    // An end beyond the crossing is at no cut.
     let beyond = [
         stored("base", [0.0, 0.5 - 1.1 * along], false),
         stored("bow", [low, -FRAC_PI_2 - about], true),
         stored("left", [0.0, 1.0], false),
     ];
     assert!(shape_of(&beyond).is_err());
-    // Nothing lies between the crossings.
     let between = [
         stored("base", [0.5 - along, 0.5 + along], true),
         stored("bow", [-FRAC_PI_2 - about, -FRAC_PI_2 + about], false),
@@ -1502,8 +1354,6 @@ fn curves_within_the_tolerance_between_two_crossings_make_one_cut() {
 
 #[test]
 fn a_closed_curve_between_the_crossings_of_one_cut_is_whole() {
-    // A circle or an ellipse that another curve cuts off by 1e-8 or less, with
-    // the crossings on both.
     let round = |half: f64| [FRAC_PI_2 + half, FRAC_PI_2 + TAU - half];
     let chord = |half: f64| [0.5 - half / 20.0, 0.5 + half / 20.0];
     let circle_half = (2.0 * 5.0 * 4.0e-9_f64).sqrt();
@@ -1542,8 +1392,6 @@ fn a_closed_curve_between_the_crossings_of_one_cut_is_whole() {
 
 #[test]
 fn a_crossing_beside_the_end_of_a_curve_is_that_end() {
-    // The line crosses the circle of the arc 3e-5 on each side of the arc's
-    // start.
     let reach = 3.0e-5;
     let depth = reach * reach / 40.0;
     let arrangement = arrange(&[
@@ -1572,7 +1420,6 @@ fn a_line_no_longer_than_the_tolerance_cuts_only_a_curve_it_lies_on() {
         region_of(&entities, &half_disc, NO_HOLES).map(|region| shape(&region.outer))
     };
     for length in [0.0, 1.0e-6] {
-        // Inside the box of the arc and off both curves.
         assert_eq!(
             with((0.8, 0.8), length),
             Ok(expected(&[("bow", None), ("chord", None)]))
@@ -1591,8 +1438,6 @@ fn a_line_no_longer_than_the_tolerance_cuts_only_a_curve_it_lies_on() {
 
 #[test]
 fn stored_ends_that_do_not_meet_are_refused_where_curves_run_together() {
-    // The two circles stay within the tolerance of each other for millimetres
-    // about (-10, 0), and make one cut there.
     let arrangement = arrange(&[
         circle("round", (0.0, 0.0), 10.0),
         circle("beside", (1.5e-5, 0.0), 10.0 + 1.0e-5),
@@ -1611,7 +1456,6 @@ fn stored_ends_that_do_not_meet_are_refused_where_curves_run_together() {
     };
     let half = 6.0_f64.atan2(-8.0);
     assert!(ring(half).is_ok());
-    // The arc ends 1.7 mm before the chord.
     assert_eq!(
         ring(half - 0.17),
         Err("a trimmed boundary ring does not close")

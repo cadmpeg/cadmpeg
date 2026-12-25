@@ -15,7 +15,7 @@ use crate::records::sketch_geometry::{
     SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
 };
 use crate::test_support::zip_fixture::manifest_archive;
-use crate::test_support::{indexed_header, lp_ascii, lp_utf16, typed_local_reference};
+use crate::test_support::{indexed_header, lp_utf16, typed_local_reference};
 use cadmpeg_ir::math::Point2;
 
 pub(crate) const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -29,7 +29,6 @@ pub(crate) const PAIRED: &str = "855F0A64-6286-4FFC-B918-BC394F600107";
 pub(crate) const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
 pub(crate) const OWNER_TYPE: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
 pub(crate) const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
-/// Class tags in type-table order: `256 + ordinal`.
 pub(crate) const LINEAR_CLASS: [u8; 3] = *b"257";
 pub(crate) const ANGULAR_CLASS: [u8; 3] = *b"258";
 pub(crate) const PAIRED_CLASS: [u8; 3] = *b"259";
@@ -40,21 +39,16 @@ pub(crate) const TYPED_MAGIC: u32 = 134_222_000;
 pub(crate) const ASSET_SETTINGS_RECORD: u32 = 4;
 pub(crate) const FRAME: u32 = 233;
 pub(crate) const OWNER: u32 = 70;
-/// A record of the parameter owner type that no decoded parameter owner carries.
 pub(crate) const UNGOVERNED_OWNER: u32 = 71;
 pub(crate) const COMPANION: u32 = 72;
 pub(crate) const SKETCH: u32 = 201;
-/// A record of the sketch container type with no design entity header.
 pub(crate) const HEADERLESS_SKETCH: u32 = 203;
 pub(crate) const FIRST: u32 = 192;
 pub(crate) const SECOND: u32 = 194;
-/// A record of the point type that no decoded sketch point carries.
 pub(crate) const UNDECODED_POINT: u32 = 196;
 /// The payload offset of a companion whose timestamp is at offset 0.
 pub(crate) const PAYLOAD: usize = 16;
-pub(crate) const GENESIS: u64 = 0x0123_4567;
 
-/// The dimension kind of the frame and of its parameter.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     Linear,
@@ -74,26 +68,15 @@ impl Kind {
     }
 }
 
-/// The property block after the operands.
 #[derive(Clone, Copy)]
 pub(crate) enum Properties {
-    /// The byte `0` alone.
     Absent,
-    /// `u8 1` and the count `0`.
-    Empty,
-    /// `u8 1`, the count `1`, and the `EntityGenesis` entry.
-    Genesis,
 }
 
-/// One typed-reference Linear Dimension frame between the two points, and the
-/// stored values each test changes.
 #[derive(Clone)]
 pub(crate) struct Frame {
     pub(crate) kind: Kind,
-    /// Every reference in the eleven-byte form in place of the typed form.
     pub(crate) plain_references: bool,
-    /// The companion interval ends this many bytes after the paired header,
-    /// in place of after the paired part.
     pub(crate) end_after_paired: Option<u64>,
     pub(crate) primary_class: [u8; 3],
     pub(crate) head_fill: u8,
@@ -106,12 +89,8 @@ pub(crate) struct Frame {
     pub(crate) properties: Properties,
     pub(crate) owner: u32,
     pub(crate) owner_type: &'static str,
-    /// The type under which the metastream registers `OWNER`.
     pub(crate) owner_registration: &'static str,
-    /// The record index of the companion that holds the frame.
     pub(crate) holding_companion: u32,
-    /// Bytes that the owned payload of the holding companion stops short
-    /// of the parameter owner.
     pub(crate) payload_shortfall: u64,
     pub(crate) stored_member_count: Option<u32>,
     pub(crate) returns: Vec<u32>,
@@ -168,7 +147,6 @@ impl Default for Frame {
 }
 
 impl Frame {
-    /// A frame of `kind` with the measured members of its frame type.
     pub(crate) fn of_kind(kind: Kind) -> Self {
         let (primary_class, members, returns) = match kind {
             Kind::Linear => (LINEAR_CLASS, vec![FIRST, SECOND], vec![SECOND, FIRST]),
@@ -185,8 +163,6 @@ impl Frame {
         }
     }
 
-    /// Write a reference to `target` of type `type_guid` in the frame's
-    /// spelling.
     pub(crate) fn reference(&self, bytes: &mut Vec<u8>, target: u32, type_guid: &str) {
         if self.plain_references {
             bytes.push(1);
@@ -197,9 +173,6 @@ impl Frame {
         }
     }
 
-    /// The stream bytes: the companion prefix, the frame, and the owner record
-    /// that ends the companion's interval. Returns the bytes and the owner
-    /// offset.
     pub(crate) fn stream(&self) -> (Vec<u8>, u64) {
         let mut bytes = vec![0; PAYLOAD];
         indexed_header(&mut bytes, self.primary_class, FRAME);
@@ -215,17 +188,6 @@ impl Frame {
         }
         match self.properties {
             Properties::Absent => bytes.push(0),
-            Properties::Empty => {
-                bytes.push(1);
-                bytes.extend_from_slice(&0u32.to_le_bytes());
-            }
-            Properties::Genesis => {
-                bytes.push(1);
-                bytes.extend_from_slice(&1u32.to_le_bytes());
-                lp_ascii(&mut bytes, "EntityGenesis");
-                lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
-                bytes.extend_from_slice(&GENESIS.to_le_bytes());
-            }
         }
         bytes.extend_from_slice(&annotation(self.kind));
         self.reference(&mut bytes, self.owner, self.owner_type);
@@ -308,7 +270,6 @@ impl Frame {
         manifest_archive(&[(STREAM, bulk), (META, &self.metastream())])
     }
 
-    /// The frames that `reader` decodes from the stream.
     pub(crate) fn decode_with(
         &self,
         reader: fn(
@@ -354,7 +315,6 @@ impl Frame {
         })
     }
 
-    /// The codes of the losses that decoding the stream charges.
     pub(crate) fn losses(&self) -> Vec<cadmpeg_ir::report::loss::LossKind> {
         let (bytes, owner_offset) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
@@ -386,7 +346,6 @@ impl Frame {
         })
     }
 
-    /// The companion that holds the frame, with its owned payload.
     fn holder(&self) -> DesignParameterCompanion {
         let (_, owner_offset) = self.stream();
         companion(
@@ -395,8 +354,6 @@ impl Frame {
         )
     }
 
-    /// The native records of the fixture document with the frames that the
-    /// reader admits.
     pub(crate) fn native(&self) -> crate::native::F3dNative {
         let (_, owner_offset) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
@@ -414,10 +371,6 @@ impl Frame {
             design_dimension_annotation_frames: self.decode(),
             ..Default::default()
         }
-    }
-
-    pub(crate) fn is_refused(&self) -> bool {
-        self.decode().is_empty()
     }
 }
 
@@ -460,7 +413,6 @@ pub(crate) fn owner(
     .unwrap()
 }
 
-/// A parameter owner in the 68-byte form, which stores no parameter scope.
 pub(crate) fn unscoped_owner(
     record_index: u32,
     owner_offset: u64,
@@ -485,8 +437,6 @@ pub(crate) fn unscoped_owner(
     .unwrap()
 }
 
-/// The annotation frame at `byte_offset`, with one null operand, that names
-/// `owner` as its governing owner and `sketch` as its sketch.
 pub(crate) fn annotation_of(
     byte_offset: u64,
     owner: u32,
@@ -528,8 +478,6 @@ pub(crate) fn annotation_of(
     .unwrap()
 }
 
-/// Companion `record_index`, whose owned payload runs from the end of the
-/// stream prefix to the parameter owner at `owner_offset`.
 pub(crate) fn companion(record_index: u32, owner_offset: u64) -> DesignParameterCompanion {
     let start = u64::try_from(PAYLOAD).unwrap();
     DesignParameterCompanion::unbound(
@@ -657,7 +605,6 @@ pub(crate) fn point(record_index: u32) -> SketchPoint {
     .unwrap()
 }
 
-/// The design entity header of a Sketch-module record.
 pub(crate) fn sketch(record_index: u32) -> DesignEntityHeader {
     DesignEntityHeader {
         id: format!("{}:entity#{record_index}", crate::ids::native_scope(STREAM)),

@@ -30,16 +30,12 @@ use crate::report::check::Finding;
 use super::super::names::{layout_coordinates, literal_count, stated_count};
 use super::super::records::{DesignRecords, MemberKey};
 
-/// Which spacings a run admits: `Fit` in a circular angular run, a path
-/// run, and a circular sketch pattern; `UpTo` in a linear run.
 #[derive(Clone, Copy)]
 pub(super) struct RunKind {
     pub(super) fit: bool,
     pub(super) up_to: bool,
 }
 
-/// A spacing's counts are at least 1, a `List` is nonempty, and
-/// `Fit` and `UpTo` occur only where the run admits them.
 pub(super) fn check_spacing<Q>(
     site: Site<'_, '_>,
     field: &str,
@@ -73,12 +69,8 @@ pub(super) fn check_spacing<Q>(
     }
 }
 
-/// Whether a dimension of a seed feature's definition binds a parameter.
 type Binds<'a> = &'a dyn Fn(&str) -> bool;
 
-/// The parameters a seed feature's definition binds by a dimension: the ids
-/// its definition holds, and the ids the records of the sketches it owns or
-/// names hold.
 fn seed_bindings<'a>(index: &DesignRecords<'a>, seeds: &[&'a Feature]) -> BTreeSet<String> {
     let mut held = BTreeSet::new();
     for seed in seeds {
@@ -106,7 +98,6 @@ fn seed_bindings<'a>(index: &DesignRecords<'a>, seeds: &[&'a Feature]) -> BTreeS
     held
 }
 
-/// The seed features a `Features` seed selection picks by their results.
 fn seed_features<'a>(index: &DesignRecords<'a>, seeds: &PatternSeeds) -> Option<Vec<&'a Feature>> {
     let PatternSeeds::Features { features, .. } = seeds else {
         return None;
@@ -258,8 +249,6 @@ pub(super) fn check_pattern(
     }
 }
 
-/// A pattern's member features belong to the pattern's container. Where that
-/// container is ordered, the members' contiguity after the pattern decides it.
 fn check_member_containers(
     index: &DesignRecords<'_>,
     site: Site<'_, '_>,
@@ -291,8 +280,6 @@ fn check_member_containers(
     }
 }
 
-/// Each feature that a pattern's `Members` or a template instance's `members`
-/// lists belongs to one generator.
 pub(super) fn check_generators(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let mut generators: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for (_, generator, definition) in index.ir.design.feature_definitions() {
@@ -330,8 +317,6 @@ pub(super) fn check_generators(index: &DesignRecords<'_>, findings: &mut Vec<Fin
     }
 }
 
-/// Generated members exist, are not driven, and follow the generating
-/// feature contiguously in its container.
 fn check_generated_members(
     index: &DesignRecords<'_>,
     site: Site<'_, '_>,
@@ -705,7 +690,6 @@ fn check_scale(site: Site<'_, '_>, layout: &ScaleLayout, findings: &mut Vec<Find
     });
 }
 
-/// The instances a stage makes, where its counts are literal.
 fn instances(stage: &CompositeStage) -> Option<u64> {
     let run = |spacing: &Spacing<_>| literal_count(spacing).map(u64::from);
     match stage {
@@ -824,8 +808,6 @@ fn check_orientation(
     }
 }
 
-/// `Follow` holds one pick of a pattern, which is neither the pattern
-/// itself nor one that follows it.
 fn check_follow(
     index: &DesignRecords<'_>,
     site: Site<'_, '_>,
@@ -1176,16 +1158,13 @@ pub(super) fn check_split(site: Site<'_, '_>, split: &Split, findings: &mut Vec<
     }
 }
 
-/// The entity that a piece pick divides, by one of the statements that name it.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum DividedEntity<'a> {
-    /// The target, with the source's name where the target is `Native`.
     Target {
         target: &'a PickTarget,
         context: Option<&'a PickContext>,
         native: Option<&'a NativeName>,
     },
-    /// The entities that the pick resolves to.
     Resolved {
         entities: &'a [EntityRef],
         context: Option<&'a PickContext>,

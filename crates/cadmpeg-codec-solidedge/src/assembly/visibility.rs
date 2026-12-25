@@ -15,25 +15,16 @@ use crate::layout::{
     visibility_header, visibility_placement, visibility_property, visibility_record,
 };
 
-/// The form whose nodes store no property table and whose records store no
-/// reserved word.
 const FORM_SHORT: u32 = 1;
-/// The form whose nodes store a property table.
 const FORM_PROPERTIES: u32 = 2;
-/// The flag of a node; a record without it is an entry.
 const NODE_FLAG: u32 = 0x8000_0000;
-/// The flags of an entry that each add one word after its head.
 const WORD_FLAGS: u32 = 0x0008_0001;
-/// The flag of an entry with a placement block after its head and words.
 const PLACEMENT_FLAG: u32 = 0x8000;
-/// The two words that open a placement block of one placement.
 const PLACEMENT_HEAD: [u32; 2] = [1, 1];
 
-/// What the stream states about the occurrences of the document.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Visibility {
     pub(super) hidden: BTreeSet<u32>,
-    /// The form word, where it is not [`FORM_PROPERTIES`].
     pub(super) assumed_form: Option<u32>,
 }
 
@@ -50,7 +41,6 @@ impl Reader<'_> {
         Some(word)
     }
 
-    /// The flags and the object of the record at the cursor.
     fn head(&mut self) -> Option<(u32, u32)> {
         let flags = self.word()?;
         if !self.short {
@@ -61,7 +51,6 @@ impl Reader<'_> {
         Some((flags, self.word()?))
     }
 
-    /// Step over the data that `flags` adds after the head of an entry.
     fn entry_data(&mut self, flags: u32) -> Option<()> {
         for _ in 0..(flags & WORD_FLAGS).count_ones() {
             self.word()?;
@@ -77,8 +66,6 @@ impl Reader<'_> {
         Some(())
     }
 
-    /// The member count of the node whose head ends at the cursor. The
-    /// property table before it states no visibility.
     fn members(&mut self) -> Option<u32> {
         if !self.short {
             let properties = usize::try_from(self.word()?).ok()?;
@@ -90,9 +77,6 @@ impl Reader<'_> {
     }
 }
 
-/// Read the members of the node whose head ends at the cursor. `hidden`
-/// collects the hidden members of the root node. `None` where the node does
-/// not fit in the stream.
 fn node(
     ctx: &DecodeContext<'_>,
     reader: &mut Reader<'_>,
@@ -122,8 +106,6 @@ fn node(
     Ok(Some(()))
 }
 
-/// The visibility that `bytes` states, or `None` where the root node does not
-/// fit in the stream. Bytes after the root node are not read.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],

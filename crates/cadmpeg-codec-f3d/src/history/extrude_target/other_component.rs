@@ -13,6 +13,7 @@ use super::{changed_faces, crosses_travel, equal_target, exact_plane, profile_fr
 use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::extrusions::Extrusion;
+use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::design::sketches::Sketch;
 use crate::history::body_closures::stable_ref;
 use crate::history::brep_source::historical_brep_source;
@@ -22,13 +23,14 @@ use crate::history::face_recipe::own_name::named_faces;
 use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::history::face_resolution::effective_faces;
 use crate::history::face_selections::extrude_selection_state;
-use crate::history::feature_states::{last_state_in, FeatureStates};
 use crate::history::recipe_index::RecipeTopologyCache;
+use crate::history_records::states::unique_history_state;
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
 };
 use crate::ids::{document_prefix, native_stream};
 use crate::records::entity_header::DesignFeatureTimeline;
+use crate::records::feature::component_item::can_change_bodies;
 use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 use crate::records::recipes::DesignComponentNamingSpace;
@@ -38,9 +40,7 @@ use crate::records::topology::face::DesignFaceOperand;
 pub(crate) struct Inputs<'a> {
     pub(crate) sketches: &'a [Sketch],
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
-    /// The two components of each group that selects in another component.
     pub(crate) places: &'a HashMap<String, LimitPlaces>,
-    /// The faces that [`withdraw`] took from operands.
     pub(crate) withdrawn: &'a Withdrawn,
     pub(crate) naming_spaces: &'a [DesignComponentNamingSpace],
     pub(crate) scopes: &'a [DesignParameterScope],
@@ -51,24 +51,14 @@ pub(crate) struct Inputs<'a> {
     pub(crate) angular_tolerance: f64,
 }
 
-/// The limit faces that lie in other components, each with the id of its
-/// Extrude scope.
 pub(crate) type LimitFaces = Vec<(String, DesignExtrudeLimitFace)>;
 
-/// By operand, the one face of the state before the Extrude that the operand
-/// selected in the occurrence of the Extrude.
 pub(crate) type Withdrawn = HashMap<String, i64>;
 
-/// Whether `group` selects in another occurrence of the component that the
-/// Extrude works in. A face that its recipe names in the history of the Extrude
-/// then has another place than in the occurrence of the Extrude.
 pub(crate) fn is_elsewhere(group: &str, places: &HashMap<String, LimitPlaces>) -> bool {
     places.get(group).is_some_and(LimitPlaces::same_component)
 }
 
-/// Clear the faces that operands select in the occurrence of the Extrude for a
-/// group that selects elsewhere, before a rule charges or uses them. The body
-/// holds the same faces in each occurrence, so [`bind`] can place them.
 pub(crate) fn withdraw(
     operands: &mut [DesignFaceOperand],
     groups: &[DesignConstructionOperandGroup],
@@ -100,24 +90,17 @@ pub(crate) fn withdraw(
     withdrawn
 }
 
-/// Clear the face that `operand` selects.
 fn clear(operand: &mut DesignFaceOperand) {
     operand.resolved_face_slots.clear();
     operand.resolved_active_face = None;
 }
 
-/// Whether `operand` is a member of `group`.
 fn selects_for(operand: &DesignFaceOperand, group: &DesignConstructionOperandGroup) -> bool {
     operand.scope_record_index == group.scope_record_index
         && operand.group_record_index() == Some(group.record_index)
         && native_stream(&operand.id) == native_stream(&group.id)
 }
 
-/// The face in another occurrence that each termination group of `extrusions`
-/// selects. A face of another component is read where no reference of its recipe
-/// names a face of the history of the Extrude. The operand of such a face keeps
-/// no face of that history, and neither does one that selects in another
-/// occurrence of the component of the Extrude.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     operands: &mut [DesignFaceOperand],
@@ -127,13 +110,7 @@ pub(crate) fn bind(
     if inputs.places.is_empty() {
         return Ok(found);
     }
-    let order = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
-    let features = FeatureStates::new(
-        inputs.scopes,
-        &order.positions,
-        inputs.histories,
-        inputs.scope_histories,
-    );
+    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
     for extrusion in extrusions {
         let ends = match &extrusion.travel.sides {
             TravelSides::One(end) => [Some(end), None],
@@ -156,7 +133,7 @@ pub(crate) fn bind(
             let Some(operand) = sole(members) else {
                 continue;
             };
-            let face = inputs.face(extrusion, (group, places, *offset), operand, &features)?;
+            let face = inputs.face(extrusion, (group, places, *offset), operand, &ordinals)?;
             if face.is_some() || places.same_component() {
                 clear(operand);
             }
@@ -168,7 +145,6 @@ pub(crate) fn bind(
     Ok(found)
 }
 
-/// State `faces` on their scopes.
 pub(crate) fn state(scopes: &mut [DesignParameterScope], faces: LimitFaces) {
     for (id, face) in faces {
         let Some(scope) = scopes.iter_mut().find(|scope| scope.id == id) else {
@@ -186,7 +162,7 @@ impl Inputs<'_> {
         extrusion: &Extrusion<'_>,
         (group, places, offset): (&DesignConstructionOperandGroup, &LimitPlaces, Option<f64>),
         operand: &DesignFaceOperand,
-        features: &FeatureStates<'_>,
+        ordinals: &ScopeOrder<'_>,
     ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
         let names_own_face = operand
             .recipe_references
@@ -216,9 +192,11 @@ impl Inputs<'_> {
         )
         .and_then(|component| component.history(document_prefix(&group.id), self.histories))
         .and_then(|position| {
-            let (_, state) = last_state_in(features.before(extrusion.scope), position)?;
             let history = &self.histories[position];
-            Some((history, history.states().get(state)?))
+            Some((
+                history,
+                self.entered_state(extrusion.scope, history, ordinals)?,
+            ))
         });
         match entered {
             Some(entered) => {
@@ -228,9 +206,6 @@ impl Inputs<'_> {
         }
     }
 
-    /// The face that `operand` selects in `state` of `history`. `withdrawn` is
-    /// the face of this state that the operand selected in the occurrence of
-    /// the Extrude.
     fn face_in(
         &self,
         (history, state): (&AsmHistory, &AsmDeltaState),
@@ -256,8 +231,6 @@ impl Inputs<'_> {
         } else {
             named.clone()
         };
-        // No cap confirms a face at an offset that is unread, or at one from a
-        // face whose outward normal is unread.
         let agrees = |slot| {
             let (placement, offset) = (placement?, offset?);
             let plane = exact_plane(&topology, slot)?;
@@ -317,11 +290,106 @@ impl Inputs<'_> {
         }))
     }
 
-    /// The planes of the end caps of `extrusion`, in the frame of its component:
-    /// the faces that it makes or changes across its travel and away from its
-    /// start. A plane in which it changes or removes a face of the state before
-    /// it is none, because that face can lie there without an end cap. There is
-    /// none where the start is no plane of a sketch.
+    fn entered_state<'h>(
+        &self,
+        scope: &DesignParameterScope,
+        history: &'h AsmHistory,
+        ordinals: &ScopeOrder<'_>,
+    ) -> Option<&'h AsmDeltaState> {
+        let stream = native_stream(&scope.id)?;
+        let position = ordinals.item_position(stream, scope.record_index)?;
+        let mut last: Option<(u64, Option<i64>)> = None;
+        for other in self.in_stream(stream) {
+            let bound = self.history_of(stream, other);
+            if bound.is_some_and(|bound| bound != history.id) {
+                continue;
+            }
+            let Some(at) = self.position(stream, other, ordinals) else {
+                if other.component_unread && bound.is_some() {
+                    return None;
+                }
+                continue;
+            };
+            if at >= position || last.is_some_and(|(held, _)| held > at) {
+                continue;
+            }
+            let is_item = ordinals.is_item(stream, other.record_index);
+            let state = match other.history_state_id() {
+                Some(id) if history.states().iter().any(|state| state.state_id == id) => {
+                    let commits =
+                        bound.is_some() || unique_history_state(self.histories, id).is_some();
+                    let holds = other
+                        .tail_flags
+                        .is_none_or(|flags| !flags.no_result && !flags.rolled_back);
+                    (commits && (is_item || holds)).then_some(id)
+                }
+                _ if !is_item && bound.is_some() => None,
+                _ => continue,
+            };
+            last = Some(match last {
+                Some((held, highest)) if held == at => (
+                    at,
+                    highest
+                        .zip(state)
+                        .map(|(highest, state)| highest.max(state)),
+                ),
+                _ => (at, state),
+            });
+        }
+        let state_id = last?.1?;
+        sole(
+            history
+                .states()
+                .iter()
+                .filter(|state| state.state_id == state_id),
+        )
+    }
+
+    fn in_stream<'s>(&'s self, stream: &'s str) -> impl Iterator<Item = &'s DesignParameterScope> {
+        self.scopes
+            .iter()
+            .filter(move |scope| native_stream(&scope.id) == Some(stream))
+    }
+
+    fn history_of(&self, stream: &str, scope: &DesignParameterScope) -> Option<&str> {
+        let bound =
+            |scope: &DesignParameterScope| self.scope_histories.get(&scope.id).map(String::as_str);
+        bound(scope).or_else(|| {
+            let collection = scope.component_item?.collection.value;
+            let mut histories = self
+                .in_stream(stream)
+                .filter(|other| {
+                    other
+                        .component_item
+                        .is_some_and(|created| created.collection.value == collection)
+                })
+                .filter_map(bound);
+            let first = histories.next()?;
+            histories.all(|other| other == first).then_some(first)
+        })
+    }
+
+    fn position(
+        &self,
+        stream: &str,
+        scope: &DesignParameterScope,
+        ordinals: &ScopeOrder<'_>,
+    ) -> Option<u64> {
+        let listed = |record| ordinals.item_position(stream, record);
+        listed(scope.record_index).or_else(|| {
+            if !can_change_bodies(scope) {
+                return None;
+            }
+            self.in_stream(stream)
+                .filter(|other| other.linked_scopes.contains(&scope.record_index))
+                .find_map(|other| listed(other.record_index))
+                .or_else(|| {
+                    let item = u64::from(scope.component_item?.item.value);
+                    ordinals.items.get(&(stream, item)).copied()
+                })
+        })
+    }
+
     fn caps(&self, extrusion: &Extrusion<'_>) -> Vec<AsmHistoricalPlane> {
         let read = || -> Option<Vec<AsmHistoricalPlane>> {
             let frame = profile_frame(&extrusion.profile, self.sketches)?;
@@ -363,8 +431,6 @@ impl Inputs<'_> {
         read().unwrap_or_default()
     }
 
-    /// Whether one of `caps` lies at `offset` from the plane `target`, along its
-    /// normal.
     fn ends_at(
         &self,
         caps: &[AsmHistoricalPlane],
@@ -379,7 +445,6 @@ impl Inputs<'_> {
     }
 }
 
-/// A point and the outward normal of the plane face `slot` of `topology`.
 fn outward_plane(topology: &AsmHistoricalTopology, slot: i64) -> Option<(Point3, Vector3)> {
     let sample = topology
         .face_samples
@@ -393,7 +458,6 @@ fn outward_plane(topology: &AsmHistoricalTopology, slot: i64) -> Option<(Point3,
     Some((plane.origin().get(), normal))
 }
 
-/// `point` and `normal`, moved by `placement`.
 fn moved((point, normal): (Point3, Vector3), placement: Transform) -> Option<(Point3, Vector3)> {
     let point = placement.apply_point(point)?;
     let normal = placement.apply_normal(normal)?;

@@ -23,7 +23,6 @@ mod two_sided;
 
 const PERPENDICULAR_SIDE: f64 = 1.0e-9;
 const TRANSVERSE_CYLINDER: f64 = 1.0e-9;
-/// The sine of the angle whose cosine is `1 - 1e-9`.
 const SAME_SIDE_SINE: f64 = 4.472_135_953_881_546e-5;
 
 pub(in crate::design::profile_select) fn selection_agrees(
@@ -176,9 +175,6 @@ pub(in crate::design::profile_select) fn selection_agrees(
     ))
 }
 
-/// The pieces of the outline between the part of `plane` that the transition
-/// changed and the part it left, when they cover the boundaries of the
-/// `covered` regions exactly. `None` when they do not.
 fn changed_outline(
     plane: &PlaneSides,
     sampled: &[super::Sampled<'_>],
@@ -228,8 +224,6 @@ fn changed_outline(
     Ok(Some(cap.pieces))
 }
 
-/// A lateral face that a transition deletes: its carrier and the heights of
-/// its vertices above the sketch plane.
 struct DeletedSide<'a> {
     carrier: Carrier<'a>,
     low: f64,
@@ -241,8 +235,6 @@ fn unit(vector: Vector3) -> Option<Vector3> {
     (norm > 0.0).then(|| vector.scale(1.0 / norm))
 }
 
-/// The lateral faces among `faces` in `before`: faces on a plane or
-/// cylinder carrier that is not parallel to the sketch.
 fn deleted_sides<'a>(
     before: &'a AsmHistoricalTopology,
     faces: &[i64],
@@ -276,10 +268,6 @@ fn deleted_sides<'a>(
     sides
 }
 
-/// Whether every inserted face lies on the sweep: a parallel face within the
-/// travel, and a lateral face on the outline. The height range of a lateral
-/// face is covered by the travel and by the height ranges of deleted lateral
-/// faces on the same carrier, which the inserted face continues.
 fn inserted_sides_agree(
     after: &AsmHistoricalTopology,
     faces: &[i64],
@@ -532,13 +520,6 @@ pub(in crate::design::profile_select) fn removed_candidate(
     }
 }
 
-/// The regions of a blind Cut that its floor covers, when no changed plane
-/// held material before the transition. A Cut that starts in air above a
-/// curved face deletes and changes no face parallel to the sketch at the
-/// sketch plane. The face it inserts on the plane at the signed length is
-/// the section of the tool in the material, so the regions that face covers
-/// are the regions the Cut removed. `selection_agrees` checks the result
-/// against every changed face.
 fn floor_regions(
     sampled: &[super::Sampled<'_>],
     planes: &[PlaneSides],
@@ -641,9 +622,6 @@ fn signed_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
     blind_interval(travel)
 }
 
-/// The signed heights along the profile normal where a blind one-sided travel
-/// starts and ends: `(0, signed length)` from the profile plane, and
-/// `(offset, offset + signed length)` from an offset plane.
 pub(super) fn blind_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
     let [near, far] = travel.heights()?;
     matches!(travel.sides, TravelSides::One(_)).then_some((near, far))
@@ -685,7 +663,6 @@ fn lateral_carrier_agrees(
     false
 }
 
-/// The carriers of the faces that use `edge`.
 fn edge_surfaces(topology: &AsmHistoricalTopology, edge: i64) -> HashSet<i64> {
     let mut surfaces = HashSet::new();
     for row in topology
@@ -710,15 +687,6 @@ fn edge_surfaces(topology: &AsmHistoricalTopology, edge: i64) -> HashSet<i64> {
     surfaces
 }
 
-/// Whether the edge of a lateral cylinder face that a transverse cylinder
-/// cuts off stays within `travel`. The lateral cylinder `surface` has its
-/// axis along the sketch normal. A second cylinder that uses `edge` has an
-/// axis perpendicular to the normal. Each point of the edge has a height
-/// `h` and a position `w` along the direction perpendicular to both axes
-/// with `(h - axis_height)^2 + w^2 = radius^2`. The edge lies on the branch
-/// of the vertex `start`, and `w` ranges over the lateral circle's diameter
-/// about the second axis. The edge stays on that branch when the circle
-/// does not reach the second cylinder's silhouette.
 fn bounded_lateral_cylinder_cap(
     topology: &AsmHistoricalTopology,
     surface: i64,
@@ -879,20 +847,11 @@ fn edge_height_is_bounded(
     })
 }
 
-/// The lowest and the highest height above the sketch plane that the tool of a
-/// blind Extrude spans.
 fn extent_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
     let [first, second] = travel.heights()?;
     Some((first.min(second), first.max(second)))
 }
 
-/// Whether the planes parallel to the sketch within the extent agree with the
-/// result of an Intersect: no plane holds material over a removed region after
-/// the transition, and no plane that held material before it gains material
-/// over a kept region. A plane that held no material before the transition is
-/// the end face of the tool. The body also extends beyond the regions of the
-/// sketch, so the outline of the changed material is not compared with the
-/// region boundaries.
 fn intersect_agrees(
     planes: &[PlaneSides],
     sampled: &[super::Sampled<'_>],
@@ -913,9 +872,6 @@ fn intersect_agrees(
     !removed_material && !kept_gain
 }
 
-/// Every cap that `topology` holds on the plane parallel to the sketch at
-/// `offset`, whether or not a transition changed its face. `None` when a face
-/// on the plane has no proven cap or a face has an unreadable plane.
 fn plane_material(
     frame: &PlaneFrame,
     topology: &AsmHistoricalTopology,
@@ -937,8 +893,6 @@ fn plane_material(
     Some(caps)
 }
 
-/// The curve and the ordered parameter interval of one boundary piece, which
-/// the two faces on either side of the piece share.
 fn fragment(
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
 ) -> (&cadmpeg_ir::design::ids::SketchEntityId, [u64; 2]) {
@@ -949,13 +903,6 @@ fn fragment(
     )
 }
 
-/// The unique largest set of atomic faces, none of them in `removed`, whose
-/// union has exactly the curves `named` as its boundary. A face that touches a
-/// named curve is a candidate. A candidate with a boundary piece on an unnamed
-/// curve needs the face across that piece in the set, so a face that leaves
-/// such a piece on the outside is dropped, and the set shrinks until every
-/// remaining unnamed piece lies inside it. Empty when a named curve is not a
-/// boundary curve of the remaining faces.
 fn profile_faces(
     sampled: &[super::Sampled<'_>],
     removed: &FastSet<usize>,
@@ -1020,20 +967,6 @@ fn profile_faces(
     }
 }
 
-/// The regions of an Intersect that its transition kept, when the transition
-/// removed at least one other region. An Intersect keeps the body inside the
-/// profile. Among the planes parallel to the sketch within the extent of the
-/// Intersect, a region is removed when the material of a plane held its
-/// interior before the transition and not after it. The material of a plane
-/// is every face on it, changed or not, and a plane that no changed face lies
-/// on counts when every face on it has a proven cap. The kept regions are the
-/// faces that `profile_faces` returns for the removed regions and the named
-/// curves: their union has exactly the named curves as its boundary. A region
-/// whose material a plane holds on both sides must be among them. `None` when
-/// a plane within the extent has a changed face with no proven cap, when a
-/// region is both removed and held, when no removed region or no kept face
-/// remains, when a kept face encloses an island, or when the removed regions
-/// disagree with the planes.
 pub(in crate::design::profile_select) fn intersect_candidate(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::super::ScopedExtrudeProfileResolution<'_>,
@@ -1079,8 +1012,6 @@ pub(in crate::design::profile_select) fn intersect_candidate(
         plane.before = held_before;
         plane.after = held_after;
     }
-    // A plane that no face of the transition changed still shows material
-    // that the transition retained.
     let mut offsets: Vec<f64> = Vec::new();
     for topology in [before, after] {
         let index = HistoricalTopologyIndex::new(topology);

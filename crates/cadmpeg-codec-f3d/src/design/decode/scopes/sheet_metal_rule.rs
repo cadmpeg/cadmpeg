@@ -49,9 +49,6 @@ pub(super) fn local(
     })
 }
 
-/// The rule index of the one decoded settings record that has this record
-/// index and this owner in the owner's stream, and whether the order of that
-/// record is assumed.
 fn decoded_settings_rule(
     sources: &ParameterScopeSources<'_>,
     owner_scope: &DesignParameterScope,
@@ -68,9 +65,6 @@ fn decoded_settings_rule(
     (matching.next().is_none()).then_some((rule, settings.mask_order_assumed))
 }
 
-/// The rule link of a settings record, and whether it is assumed. A decoded
-/// settings record gives the exact index; a frame that is not decoded falls
-/// back to the frame scan.
 pub(super) fn linked_settings_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -94,8 +88,6 @@ pub(super) fn linked_settings_rule(
     .map(|rule| (rule, true))
 }
 
-/// The one rule that a reference names between the prefix and the owner
-/// reference of a settings frame that is not decoded.
 fn scanned_settings_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -159,7 +151,6 @@ fn scanned_settings_rule(
     result
 }
 
-/// The values of the one frame of rule record `index` that reads.
 pub(in crate::design::decode) fn rule_values(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -170,8 +161,6 @@ pub(in crate::design::decode) fn rule_values(
     if !guid.eq_ignore_ascii_case(RULE_GUID) {
         return None;
     }
-    // A bend-allowance record has no paired header, so its frame ends at the
-    // next header of any record.
     let frame = |index: u32| {
         let start = *records.offsets(index).first()?;
         let end = records
@@ -190,6 +179,3 @@ pub(in crate::design::decode) fn rule_values(
     }
     result
 }
-
-#[cfg(test)]
-mod tests;

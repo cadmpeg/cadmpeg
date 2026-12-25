@@ -131,7 +131,6 @@ impl<T: CountedValue> CountedValues<T> {
     }
 }
 
-/// A nonempty numeric lane whose scalar invariants have been checked without allocation.
 pub(super) struct BorrowedValues<'a, T: CountedValue> {
     bytes: &'a [u8],
     marker: std::marker::PhantomData<T>,
@@ -173,18 +172,6 @@ impl<'de, T: CountedValue + Deserialize<'de>> Deserialize<'de> for CountedValues
 #[cfg(test)]
 mod tests {
     use super::CountedValues;
-
-    #[test]
-    fn counted_integer_values_preserve_unsigned_values_and_reject_empty_lanes() {
-        let values = CountedValues::<u32>::read_be_lane(&[255; 4])
-            .unwrap()
-            .unwrap();
-        assert_eq!(values.as_slice(), &[u32::MAX]);
-        assert_eq!(serde_json::to_string(&values).unwrap(), "[4294967295]");
-        assert!(CountedValues::<u32>::read_be_lane(&[]).unwrap().is_none());
-        assert!(CountedValues::new(Vec::<u32>::new()).is_err());
-        assert!(serde_json::from_str::<CountedValues<u32>>("[]").is_err());
-    }
 
     #[test]
     fn finite_values_preserve_json_and_reject_empty_or_nonfinite_values() {

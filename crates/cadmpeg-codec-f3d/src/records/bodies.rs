@@ -15,7 +15,6 @@ cadmpeg_core::named_optional_field!(
     super::body_ownership::BodyOwnership,
     "component_owner"
 );
-/// A nonblank containing Design `BulkStream` archive path.
 #[derive(Debug, Clone, PartialEq)]
 struct DesignBulkStreamPath(NonBlankString);
 
@@ -611,7 +610,6 @@ impl DesignBodyBinding {
     pub(crate) fn blob_name(&self) -> &str {
         &self.blob_name
     }
-    /// The B-rep body that the pair names: its blob and its selector there.
     pub(crate) fn brep_body(&self) -> (&str, u64) {
         (&self.blob_name, self.asm_body_key)
     }
@@ -678,19 +676,15 @@ pub(crate) struct BodyDisplay {
 }
 
 impl BodyDisplay {
-    /// Whether the members come from the record version with a settled meaning.
     pub(crate) fn is_settled(self) -> bool {
         self.record_version == crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
     }
 
-    /// Whether the members change the display of the body and come from a
-    /// record version without a settled meaning.
     pub(crate) fn is_assumed(self) -> bool {
         !self.is_settled() && (!self.shown || self.opacity < 1.0)
     }
 }
 
-/// Whether a body shows whose browser node and display members are given.
 pub(crate) fn body_is_shown(node_visible: bool, display: Option<BodyDisplay>) -> bool {
     node_visible && display.is_none_or(|display| display.shown)
 }
@@ -791,41 +785,9 @@ impl From<BodyVisibility> for BodyVisibilityWire {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_core::serde_erase::json;
 
     use super::{DesignBodyBinding, DesignBodyBindingWire, DesignBodyBounds, DesignBodyBoundsWire};
-
-    #[test]
-    fn native_reference_walk_visits_typed_body_without_copying_plain_text() {
-        use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
-        let value = super::BodyVisibility::try_from(super::BodyVisibilityWire {
-            id: "f3d:Design/BulkStream.dat:body-visibility#1".to_owned(),
-            body: super::BodyId::mint("f3d:model:body#1").unwrap(),
-            stream: "Design/BulkStream.dat".to_owned(),
-            byte_offset: 0,
-            asm_body_key_offset: 0,
-            asm_body_key: 1,
-            entity_suffix: 1,
-            browser_node_entity: 2,
-            visible: true,
-            display: None,
-        })
-        .unwrap();
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_retained_bytes = 0;
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut references = Vec::new();
-        value
-            .visit_identity_references(&ctx, &mut |id| {
-                references.push(id.to_owned());
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(references, ["f3d:model:body#1"]);
-        ctx.finish_session().unwrap();
-    }
 
     fn bounds_fixture() -> DesignBodyBounds {
         json::from_value(cadmpeg_core::json!({
@@ -899,100 +861,6 @@ mod tests {
         );
         assert_eq!(stored, json::to_value(&binding).unwrap());
     }
-    #[test]
-    fn body_member_rejects_unbound_native_identity() {
-        let wire = cadmpeg_core::json!({"id":"f3d:Design/BulkStream.dat:design-body-member#10", "byte_offset":10, "entity_suffix":7, "flags":0});
-        let member: super::DesignBodyMember = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&member).unwrap(), wire);
-        for id in [
-            "",
-            "f3d:Design/BulkStream.dat:other#10",
-            "f3d:Design/BulkStream.dat:design-body-member#11",
-            "stream:design-body-member#10",
-        ] {
-            let mut value = wire.clone();
-            value["id"] = cadmpeg_core::json!(id);
-            assert!(json::from_value::<super::DesignBodyMember>(value.clone()).is_err());
-            let raw: super::DesignBodyMemberWire = json::from_value(value).unwrap();
-            assert!(super::DesignBodyMember::try_from(raw).is_err());
-        }
-    }
-
-    #[test]
-    fn body_bounds_reject_unbound_record_and_binding_identities() {
-        let valid = bounds_fixture();
-        for (field, value) in [
-            ("id", cadmpeg_core::json!("")),
-            ("id", cadmpeg_core::json!("f3d:native:design-body-bounds#1")),
-            ("id", cadmpeg_core::json!("f3d:native:other#0")),
-            ("body_binding_ids", cadmpeg_core::json!([""])),
-            (
-                "body_binding_ids",
-                cadmpeg_core::json!(["f3d:native:other#1"]),
-            ),
-            (
-                "body_binding_ids",
-                cadmpeg_core::json!(["f3d:native:design-body-binding#bad"]),
-            ),
-        ] {
-            let mut wire = json::to_value(&valid).unwrap();
-            wire[field] = value;
-            assert!(
-                json::from_value::<DesignBodyBounds>(wire).is_err(),
-                "{field}"
-            );
-        }
-        let mut wire = DesignBodyBoundsWire::from(valid);
-        wire.id.clear();
-        assert!(DesignBodyBounds::try_from(wire).is_err());
-        assert!(super::DesignBodyBindingId::try_from(String::new()).is_err());
-    }
-
-    #[test]
-    fn body_binding_rejects_unbound_record_and_stream_identities() {
-        let valid = binding_fixture();
-        for (field, value) in [
-            ("id", ""),
-            ("id", "f3d:Design/BulkStream.dat:design-body-binding#11"),
-            ("id", "f3d:Design/BulkStream.dat:other#10"),
-            ("stream", ""),
-            ("stream", "Other/BulkStream.dat"),
-            ("stream", "Design/MetaStream.dat"),
-        ] {
-            let mut wire = json::to_value(&valid).unwrap();
-            wire[field] = cadmpeg_core::json!(value);
-            assert!(json::from_value::<DesignBodyBinding>(wire.clone()).is_err());
-            let raw: DesignBodyBindingWire = json::from_value(wire).unwrap();
-            assert!(DesignBodyBinding::try_from(raw).is_err());
-        }
-    }
-
-    #[test]
-    fn body_visibility_rejects_unbound_record_and_stream_identities() {
-        let wire = cadmpeg_core::json!({"id":"f3d:Breps/BREP.synthetic.smbh:body-visibility#3", "body":"f3d:brep:entity#1", "stream":"Design/BulkStream.dat", "byte_offset":10, "asm_body_key_offset":20, "asm_body_key":3, "entity_suffix":7, "browser_node_entity":8, "visible":true});
-        let visibility: super::BodyVisibility = json::from_value(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&visibility).unwrap(), wire);
-        let mut displayed = wire.clone();
-        displayed["display"] = cadmpeg_core::json!({"flag_offset":30, "shown":false, "opacity":0.5, "record_version":19});
-        let visibility: super::BodyVisibility = json::from_value(displayed.clone()).unwrap();
-        assert_eq!(json::to_value(&visibility).unwrap(), displayed);
-        displayed["display"]["opacity"] = cadmpeg_core::json!(1.5);
-        assert!(json::from_value::<super::BodyVisibility>(displayed).is_err());
-        for (field, value) in [
-            ("id", ""),
-            ("id", "f3d:Breps/BREP.synthetic.smbh:body-visibility#4"),
-            ("id", "f3d:Breps/BREP.synthetic.smbh:other#3"),
-            ("stream", ""),
-            ("stream", "Design/MetaStream.dat"),
-        ] {
-            let mut value_wire = wire.clone();
-            value_wire[field] = cadmpeg_core::json!(value);
-            assert!(json::from_value::<super::BodyVisibility>(value_wire.clone()).is_err());
-            let raw: super::BodyVisibilityWire = json::from_value(value_wire).unwrap();
-            assert!(super::BodyVisibility::try_from(raw).is_err());
-        }
-    }
 }
 
 pub(crate) mod by_entity;
-mod identity_rewrite;

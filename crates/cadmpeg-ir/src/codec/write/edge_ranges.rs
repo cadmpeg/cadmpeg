@@ -5,8 +5,10 @@
 //! writes an edge with no stated range over the range its vertices fix on its
 //! curve. [`unstated_edge_ranges`] finds that range and
 //! [`EdgeRangePlan::apply`] states it; the writer charges the plan's report
-//! entries in its own loss vocabulary.
+//! entries in its own loss vocabulary. [`state_edge_ranges`] does all of it for
+//! a writer that changes nothing else in the plan.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -16,8 +18,7 @@ use super::record_invalid;
 use crate::document::{CadIr, Topology};
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::edge_range::{
-    forward_arc, forward_range, is_full_turn, model_curve_period, seam_allowance, seed_domain,
-    whole_range,
+    directed_range, forward_arc, is_full_turn, model_curve_period, seed_domain, whole_range,
 };
 use crate::eval::EvaluationFailure;
 use crate::geometry::legacy_cache::FitTolerance;
@@ -28,7 +29,7 @@ use crate::math::Point3;
 use crate::report::loss::LossNote;
 use crate::scalar::PositiveLength;
 use crate::schema::EntityKind;
-use crate::topology::{Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval};
+use crate::topology::{Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval, Sense};
 use crate::units::binding_allowance;
 
 /// The ranges [`unstated_edge_ranges`] states, and what a writer reports for them.
@@ -150,6 +151,48 @@ impl EdgeRangePlan {
     }
 }
 
+/// How a writer reports what stating the edge ranges changed.
+pub struct EdgeRangeNotes {
+    /// The entry of a vertex whose tolerance was raised.
+    pub widened: fn(String) -> LossNote,
+    /// The entry of an edge whose arc was chosen.
+    pub assumed: fn(String) -> LossNote,
+}
+
+/// `ir` with a range stated for each edge whose curve and vertices fix one
+/// (CADIR §3.4), for a writer that stores the range each edge's curve runs
+/// over. `losses` receives the report entries of the plan, which `notes` makes.
+/// `unit` follows each distance, with its leading space.
+///
+/// # Errors
+///
+/// As [`unstated_edge_ranges`].
+pub fn state_edge_ranges<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    names_edge_uses: impl Fn(&Edge) -> bool,
+    unit: &str,
+    notes: &EdgeRangeNotes,
+    losses: &mut Vec<LossNote>,
+) -> Result<Cow<'ir, CadIr>, CodecError> {
+    let index = ModelIndex::new_model_only(ir);
+    let Some(plan) = unstated_edge_ranges(ctx, &index, &ir.geometry, names_edge_uses)? else {
+        return Ok(Cow::Borrowed(ir));
+    };
+    losses.extend(
+        plan.widened_texts(unit)
+            .map(|(vertex, text)| (notes.widened)(format!("vertex {vertex}: {text}"))),
+    );
+    losses.extend(
+        plan.assumed_arc_texts()
+            .map(|(edge, text)| (notes.assumed)(format!("edge {edge}: {text}"))),
+    );
+    losses.extend(plan.off_curve_loss(unit));
+    let mut ranged = ir.clone();
+    plan.apply(&mut ranged);
+    Ok(Cow::Owned(ranged))
+}
+
 /// The edges whose direction a coedge fixes: it states a use curve, or the
 /// edge in a parameter plane.
 #[must_use]
@@ -244,8 +287,6 @@ pub fn unstated_edge_ranges(
     }
     let mut vertices = vertex_positions(geometry);
     let mut tolerant = HashMap::<&VertexId, f64>::new();
-    // Raising a vertex tolerance can change an edge's allowance, but never
-    // its carrier or endpoint positions. Bound each cache to four probes.
     let mut inversions = vec![Vec::new(); unstated.len()];
     let (stated, exchanged, off_curve, assumed_arcs) = loop {
         let mut stated = Vec::new();
@@ -276,10 +317,6 @@ pub fn unstated_edge_ranges(
                 linear,
                 &[edge_tolerance, start_tolerance, end_tolerance, fit],
             );
-            // On a bounded curve the start inverts from the domain's start
-            // and the end from its end, the ends validation checks an
-            // unranged edge at: on a curve shorter than the allowance, or
-            // closed, the end would otherwise invert to the start's parameter.
             let domain = seed_domain(index, carrier);
             let mut invert =
                 |point: Point3, seed: f64, tolerance: f64| -> Result<Option<f64>, CodecError> {
@@ -335,7 +372,6 @@ pub fn unstated_edge_ranges(
             };
             let solved = carrier.geometry.solved().map(SolvedCurveGeometry::unplaced);
             let period = model_curve_period(index, curve);
-            // A curve with neither a solved form nor a domain can repeat unseen.
             let one_way = period.is_none() && (solved.is_some() || domain.is_some());
             let conic = matches!(
                 solved,
@@ -393,7 +429,6 @@ pub fn unstated_edge_ranges(
                 },
                 None => continue,
             };
-            // Whether the curve ends where it starts over an interval.
             let closes = |[low, high]: [f64; 2]| -> Result<bool, CodecError> {
                 match point_at(low)? {
                     Some(closure) => near(closure, high),
@@ -402,11 +437,6 @@ pub fn unstated_edge_ranges(
             };
             let mut assumed = None;
             if !analytic && !single_point {
-                // A freeform curve can pass a point on two arcs, and the
-                // seed picks the witness: each end inverts from the other
-                // end's seed as well. On a closed curve, periodic or not,
-                // the witnesses split the loop into two arcs, and the
-                // closure's two witnesses bound a short one across it.
                 let bounds = period
                     .map(IncreasingParameterInterval::endpoints)
                     .or(domain);
@@ -468,28 +498,20 @@ pub fn unstated_edge_ranges(
                 (&ends.start, start, start_tolerance, first),
                 (&ends.end, end, end_tolerance, last),
             ];
-            let mut range = [first, last];
-            if let Some(period) = period.filter(|_| conic || last < first) {
-                let Some(arc) = forward_range(range, period, seam_allowance(period)) else {
-                    continue;
-                };
-                range = arc;
-            }
-            let exchange = one_way && last < first;
+            let period = period.filter(|_| conic || last < first);
+            let Some((range, sense)) = directed_range([first, last], period) else {
+                continue;
+            };
+            let exchange = sense == Sense::Reversed;
             if exchange {
-                if names_edge_uses(edge) {
+                if !one_way || names_edge_uses(edge) {
                     continue;
                 }
-                range = [last, first];
-                // Across the closure the curve runs from the start to the end.
                 if let (None, Some(whole)) = (&assumed, whole_range(index, carrier)) {
                     if closes(whole)? {
                         assumed = Some((edge.id.clone(), [first, last]));
                     }
                 }
-            }
-            if range[1] <= range[0] {
-                continue;
             }
             let Ok(carrier) = EdgeCarrier::new(Some(curve.clone()), Some(range)) else {
                 continue;

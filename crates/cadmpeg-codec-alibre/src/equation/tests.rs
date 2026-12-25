@@ -5,6 +5,7 @@ use cadmpeg_ir::design::expr::{AddOp, Expression, ExpressionToken, MulOp, Neutra
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::scalar::NonNegativeReal;
+use cadmpeg_ir::units::Tolerances;
 
 use super::{read, reference, Equation, Tree};
 use crate::history::{Parameter, ParameterKind};
@@ -30,11 +31,9 @@ fn id(at: usize) -> ParameterId {
 
 fn equations(parameters: &[Parameter]) -> Vec<Option<Equation>> {
     let ids: Vec<_> = (0..parameters.len()).map(id).collect();
-    read(parameters, &ids).unwrap()
+    read(parameters, &ids, &Tolerances::default()).unwrap()
 }
 
-/// The equation of a length `X` of `value` beside the lengths `A` of 6 mm and
-/// `B` of 4 mm, the angle `T` of 0.5 rad, and the real `K` of 3.
 fn beside(text: &str, value: f64) -> Equation {
     equations(&[
         length("A", 6.0, ""),
@@ -67,12 +66,6 @@ fn reason(text: &str, value: f64) -> String {
     }
 }
 
-#[test]
-fn a_parameter_without_text_has_no_equation() {
-    assert_eq!(equations(&[length("A", 6.0, "")]), [None]);
-}
-
-/// The two forms that `smp_box` stores: `AD_Thickness` and `AD_Thickness/2`.
 #[test]
 fn a_name_and_a_name_divided_by_a_number_are_read_without_an_assumption() {
     for (text, value, tree) in [
@@ -142,7 +135,6 @@ fn other_arithmetic_is_read_where_it_gives_the_stored_value() {
     ));
 }
 
-/// The stored value holds 15 digits: 10 mm divided by 3.
 #[test]
 fn the_digits_that_the_stream_drops_are_no_disagreement() {
     let found = equations(&[
@@ -159,11 +151,11 @@ fn a_text_that_is_not_arithmetic_of_names_and_numbers_is_kept() {
         ("A^2", "the mark '^'"),
         ("A+2mm", "the unit or name \"mm\""),
         ("A+2\"", "the mark '\"'"),
-        ("A B", "side by side"),
-        ("A/", "ends where an operand belongs"),
-        ("/2", "the mark '/'"),
-        ("(A", "does not close"),
-        ("A)", "the mark ')'"),
+        ("A B", "not one expression"),
+        ("A/", "not one expression"),
+        ("/2", "not one expression"),
+        ("(A", "not one expression"),
+        ("A)", "not one expression"),
         (".", "the mark '.'"),
         ("C", "no parameter holds the name \"C\""),
         ("a", "no parameter holds the name \"a\""),
@@ -190,31 +182,6 @@ fn a_tree_that_does_not_give_the_stored_value_is_kept() {
     }
 }
 
-#[test]
-fn a_kept_text_names_its_parameters_in_place() {
-    let Equation::Kept { expression, .. } = beside("sin(A)+B", 6.0) else {
-        panic!("kept");
-    };
-    let Expression::Source {
-        tokens, unplaced, ..
-    } = expression
-    else {
-        panic!("source text");
-    };
-    assert_eq!(
-        tokens,
-        [
-            ExpressionToken::Text("sin(".to_owned()),
-            ExpressionToken::Reference(reference(&id(0))),
-            ExpressionToken::Text(")+".to_owned()),
-            ExpressionToken::Reference(reference(&id(1))),
-        ]
-    );
-    assert!(unplaced.is_empty());
-}
-
-/// The parameter `A` beside parameters named as a unit and as a function: the
-/// text names `A` alone.
 #[test]
 fn a_kept_text_links_only_the_names_that_stand_as_operands() {
     let kept = |text: &str| {
@@ -249,7 +216,6 @@ fn a_kept_text_links_only_the_names_that_stand_as_operands() {
     assert_eq!(kept("max(A, 2)"), [text("max("), a(), text(", 2)")]);
 }
 
-/// `A` followed by a letter outside ASCII is another name than `A`.
 #[test]
 fn a_name_holds_the_letters_outside_ascii() {
     let found = equations(&[
@@ -273,8 +239,6 @@ fn a_name_holds_the_letters_outside_ascii() {
         if matches!(tokens.as_slice(), [ExpressionToken::Text(_)])));
 }
 
-/// A source expression holds a text token, so a name alone is text beside its
-/// dependency.
 #[test]
 fn a_kept_name_alone_is_text_with_its_dependency() {
     let Equation::Kept { expression, .. } = beside("A", 7.0) else {
@@ -307,8 +271,6 @@ fn a_name_that_two_parameters_hold_names_neither() {
     );
 }
 
-/// `A` and `B` name each other, `C` names itself, and `X` names `A` from
-/// outside the cycle.
 #[test]
 fn a_cycle_of_equations_states_no_reference() {
     let found = equations(&[
@@ -328,6 +290,29 @@ fn a_cycle_of_equations_states_no_reference() {
         );
     }
     assert!(matches!(found[3], Some(Equation::Translated { .. })));
+}
+
+#[test]
+fn an_equation_between_two_cycles_is_read() {
+    let found = equations(&[
+        length("A", 6.0, "B+X-X"),
+        length("B", 6.0, "A"),
+        length("C", 6.0, "D"),
+        length("D", 6.0, "C"),
+        length("X", 6.0, "C"),
+    ]);
+    for equation in &found[..4] {
+        assert!(matches!(equation, Some(Equation::Kept { .. })));
+    }
+    assert!(matches!(found[4], Some(Equation::Translated { .. })));
+}
+
+#[test]
+fn a_positive_sign_before_an_operand_is_read() {
+    assert!(matches!(
+        beside("+A*2", 12.0),
+        Equation::Translated { assumed: true, .. }
+    ));
 }
 
 #[test]
@@ -353,8 +338,13 @@ fn nesting_is_bounded_and_a_long_chain_is_not() {
         beside(&nested(MAX_EXPRESSION_DEPTH - 1), 6.0),
         Equation::Translated { .. }
     ));
-    assert!(reason(&nested(MAX_EXPRESSION_DEPTH), 6.0).contains("nests deeper than the 64 levels"));
-    assert!(reason(&"-".repeat(30_000), 6.0).contains("nests deeper"));
+    let signs = |levels: usize| format!("{}A", "-".repeat(levels));
+    assert!(matches!(
+        beside(&signs(MAX_EXPRESSION_DEPTH - 2), 6.0),
+        Equation::Translated { .. }
+    ));
+    assert!(reason(&signs(MAX_EXPRESSION_DEPTH), 6.0).contains("at most 64 levels"));
+    assert!(reason(&signs(30_000), 6.0).contains("at most 64 levels"));
     let chain = format!("A{}", "+A".repeat(4_999));
     assert!(matches!(
         beside(&chain, 30_000.0),

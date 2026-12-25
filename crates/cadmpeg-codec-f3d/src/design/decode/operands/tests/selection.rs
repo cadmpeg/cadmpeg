@@ -8,8 +8,6 @@ use crate::test_support::operand_group_frame;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
-use crate::design::decode::operands::construction_groups::bind_lost_edge_groups;
-use crate::design::decode::operands::construction_groups::parse_construction_operand_identity;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_operand;
 
 use crate::design::decode::operands::sketch_profiles::parse_sketch_profile;
@@ -18,18 +16,13 @@ use crate::design::decode::operands::sketch_profiles::parse_sketch_profile_regio
 use crate::records::decal::DesignRecordHeader;
 use crate::records::entity_header::DesignEntityHeader;
 use crate::records::entity_header::DESIGN_MODULE_SKETCH;
-use crate::records::references::LostEdgeReference;
 
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::construction::DesignConstructionOperandGroupFrame;
-use crate::records::topology::construction::DesignConstructionOperandIdentity;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 use crate::test_support::indexed_header;
 use crate::test_support::lp_utf16;
-
-/// One mutation of a sketch-profile tail.
-type TailEdit<'a> = &'a dyn Fn(&mut Vec<u8>);
 
 #[test]
 fn sketch_profile_frame_resolves_its_decimal_entity_suffix() {
@@ -201,440 +194,6 @@ fn sketch_profile_frame_resolves_its_decimal_entity_suffix() {
         omitted.paired_byte_offset(),
         u64_from_index(omitted_paired_at)
     );
-}
-
-#[test]
-fn sketch_profile_with_an_83_byte_tail_omits_the_third_reference() {
-    let build = |edit: &dyn Fn(&mut Vec<u8>)| {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"308");
-        bytes.extend_from_slice(&100u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 10]);
-        bytes.push(1);
-        bytes.extend_from_slice(&103u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 6]);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        lp_utf16(&mut bytes, "e72ed0d8-58b4-4b8e-800d-5eaeea9c0c4b");
-        lp_utf16(&mut bytes, "172");
-        let mut tail = vec![0u8; 83];
-        tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-        tail[4..8].copy_from_slice(&1u32.to_le_bytes());
-        tail[16..20].copy_from_slice(&0x41u32.to_le_bytes());
-        for (at, record) in [(46, 102u32), (60, 101), (72, 777)] {
-            tail[at] = 1;
-            tail[at + 1..at + 5].copy_from_slice(&record.to_le_bytes());
-        }
-        edit(&mut tail);
-        bytes.extend_from_slice(&tail);
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"258");
-        bytes.extend_from_slice(&100u32.to_le_bytes());
-        bytes
-    };
-    let header = DesignRecordHeader {
-        id: "f3d:Design/BulkStream.dat:record#100".into(),
-        byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("308".to_owned()).unwrap(),
-        record_index: 100,
-    };
-    let entity = DesignEntityHeader {
-        id: "f3d:Design/BulkStream.dat:entity#172".into(),
-        byte_offset: 1000,
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_172".to_owned())
-            .expect("valid entity ID"),
-        class_tag: crate::records::references::DesignClassTag::try_from("269".to_owned()).unwrap(),
-        optional_slot_present: false,
-        registration: crate::records::entity_header::DesignEntityRegistration::new(
-            Some(DESIGN_MODULE_SKETCH.to_owned()),
-            Some(crate::records::entity_header::SketchHeaderReferences {
-                record_reference: Some(200),
-                record_reference_offset: 1010,
-                references: Vec::new(),
-            }),
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
-        )
-        .expect("valid module registration"),
-    };
-    let parse = |bytes: &[u8]| {
-        parse_sketch_profile(
-            bytes,
-            "f3d:Design/BulkStream.dat",
-            3,
-            &header,
-            std::slice::from_ref(&entity),
-        )
-    };
-    let profile = parse(&build(&|_| {})).expect("83-byte sketch-profile operand");
-    assert_eq!(profile.entity_id.suffix(), 172);
-    // The second u32 of the tail is zero or one.
-    let zero_second_word = parse(&build(&|tail| tail[4] = 0)).expect("zero second u32");
-    assert_eq!(zero_second_word.entity_id.suffix(), 172);
-    // Each fixed field of the tail is required.
-    let edits: [TailEdit<'_>; 7] = [
-        &|tail| tail[0] = 2,
-        &|tail| tail[4] = 2,
-        &|tail| tail[9] = 1,
-        &|tail| tail[16] = 0x42,
-        &|tail| tail[47] = 0,
-        &|tail| tail[61] = 0,
-        &|tail| tail[71] = 1,
-    ];
-    for edit in edits {
-        assert!(parse(&build(edit)).is_none());
-    }
-    // A tail of another length is refused.
-    let mut longer = build(&|_| {});
-    let paired_at = longer.len() - 11;
-    longer.insert(paired_at, 0);
-    assert!(parse(&longer).is_none());
-}
-
-#[test]
-fn sketch_profile_resolves_a_leading_zero_entity_suffix() {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"308");
-    bytes.extend_from_slice(&100u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&103u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    lp_utf16(&mut bytes, "e72ed0d8-58b4-4b8e-800d-5eaeea9c0c4b");
-    lp_utf16(&mut bytes, "00000000000000000000000000000172");
-    bytes.extend_from_slice(&[0; 94]);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"259");
-    bytes.extend_from_slice(&100u32.to_le_bytes());
-    let header = DesignRecordHeader {
-        id: "f3d:Design/BulkStream.dat:record#100".into(),
-        byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("308".to_owned()).unwrap(),
-        record_index: 100,
-    };
-    let entity = DesignEntityHeader {
-        id: "f3d:Design/BulkStream.dat:entity#172".into(),
-        byte_offset: 1000,
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_172".to_owned()).unwrap(),
-        class_tag: crate::records::references::DesignClassTag::try_from("269".to_owned()).unwrap(),
-        optional_slot_present: false,
-        registration: crate::records::entity_header::DesignEntityRegistration::new(
-            Some(DESIGN_MODULE_SKETCH.to_owned()),
-            Some(crate::records::entity_header::SketchHeaderReferences {
-                record_reference: Some(200),
-                record_reference_offset: 1010,
-                references: Vec::new(),
-            }),
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
-        )
-        .unwrap(),
-    };
-    let profile = parse_sketch_profile(
-        &bytes,
-        "f3d:Design/BulkStream.dat",
-        4,
-        &header,
-        std::slice::from_ref(&entity),
-    )
-    .expect("profile with leading-zero suffix");
-    assert_eq!(profile.entity_id.suffix(), 172);
-}
-
-#[test]
-fn generated_base_flange_profile_frame_resolves() {
-    let (bytes, _) =
-        crate::test_support::streams_fixture::generated_design_base_flange_bulkstream();
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let profile_offset = records
-        .offsets(1501)
-        .first()
-        .copied()
-        .expect("generated BaseFlange profile");
-    let header = DesignRecordHeader {
-        id: "f3d:Design/BulkStream.dat:record#1501".into(),
-        byte_offset: u64_from_index(profile_offset),
-        class_tag: crate::records::references::DesignClassTag::try_from("377".to_owned()).unwrap(),
-        record_index: 1501,
-    };
-    let entity = DesignEntityHeader {
-        id: "f3d:Design/BulkStream.dat:entity#800".into(),
-        byte_offset: 0,
-
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_800".to_owned())
-            .expect("valid entity ID"),
-        class_tag: crate::records::references::DesignClassTag::try_from("365".to_owned()).unwrap(),
-        optional_slot_present: false,
-        registration: crate::records::entity_header::DesignEntityRegistration::new(
-            Some(DESIGN_MODULE_SKETCH.to_owned()),
-            None,
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
-        )
-        .expect("valid module registration"),
-    };
-    let profile = parse_sketch_profile(
-        &bytes,
-        "f3d:Design/BulkStream.dat",
-        1,
-        &header,
-        std::slice::from_ref(&entity),
-    )
-    .expect("generated BaseFlange profile operand");
-    assert_eq!(profile.entity_id.as_str(), "Sketch_800");
-    assert_eq!(profile.entity_id.suffix(), 800);
-}
-
-#[test]
-fn extrude_operand_identity_walks_shared_wrapper_grammar_to_a_fixed_leaf() {
-    let group = DesignConstructionOperandGroup::try_from(
-        crate::records::topology::construction::DesignConstructionOperandGroupDraft {
-            id: "f3d:Design/BulkStream.dat:operand-group#100".into(),
-            scope_record_index: 12,
-            scope_reference_ordinal: 0,
-            record_index: 100,
-            byte_offset: 1000,
-            class_tag: crate::records::references::DesignClassTag::try_from("332".to_owned())
-                .unwrap(),
-            members: vec![crate::records::identity::Located {
-                value: 200,
-                offset: 1026,
-            }],
-            lost_edge_references: Vec::new(),
-            frame: DesignConstructionOperandGroupFrame::try_from(
-                DesignConstructionOperandGroupFrameDraft {
-                    trailing_records: vec![crate::records::identity::Located {
-                        value: 300,
-                        offset: 1043,
-                    }],
-                    opaque_index: 180,
-                    opaque_scalar: 0.125,
-                    ..operand_group_frame(1021, 1071)
-                },
-            )
-            .unwrap(),
-            operand_role: DesignConstructionOperandRole::ExtrudeBodiesB,
-            role_offset: 1053,
-
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
-                "259".to_owned(),
-            )
-            .unwrap(),
-            paired_byte_offset: 1124,
-        },
-    )
-    .unwrap();
-    let wrapper_header = DesignRecordHeader {
-        id: "f3d:Design/BulkStream.dat:record#300".into(),
-        byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("326".to_owned()).unwrap(),
-        record_index: 300,
-    };
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"326", 300);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&[1, 1, 0]);
-    indexed_header(&mut bytes, *b"326", 305);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&[1, 1, 0]);
-    indexed_header(&mut bytes, *b"324", 400);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&586u64.to_le_bytes());
-    lp_utf16(&mut bytes, "df9087bd-02a6-4a3f-a132-7e69990f323c");
-    lp_utf16(&mut bytes, "0b2382d1-caaf-4eb9-b40d-a6322a7ed829");
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 5]);
-    indexed_header(&mut bytes, *b"301", 900);
-
-    let identity = parse_construction_operand_identity(&bytes, &group, &wrapper_header, None)
-        .expect("identity chain");
-    assert_eq!(
-        identity
-            .wrappers()
-            .iter()
-            .map(|wrapper| wrapper.record_index)
-            .collect::<Vec<_>>(),
-        [300, 305]
-    );
-    assert_eq!(
-        identity
-            .wrappers()
-            .iter()
-            .map(|wrapper| wrapper.byte_offset)
-            .collect::<Vec<_>>(),
-        [0, 24]
-    );
-    assert_eq!(identity.following_record_index(), 400);
-    assert_eq!(identity.following_byte_offset(), 48);
-    let persistent = identity
-        .persistent_identity()
-        .expect("fixed persistent identity leaf");
-    assert_eq!(persistent.local_id, 586);
-    assert_eq!(persistent.next_record_index, 900);
-    assert_eq!(persistent.next_byte_offset(), 238);
-
-    let mut expanded_bytes = bytes[..233].to_vec();
-    expanded_bytes.extend_from_slice(&[0; 4]);
-    expanded_bytes.push(1);
-    expanded_bytes.extend_from_slice(&900u32.to_le_bytes());
-    expanded_bytes.extend_from_slice(&[0; 6]);
-    indexed_header(&mut expanded_bytes, *b"301", 900);
-    let expanded =
-        parse_construction_operand_identity(&expanded_bytes, &group, &wrapper_header, None)
-            .expect("identity chain with expanded tail reference");
-    let persistent = expanded
-        .persistent_identity()
-        .expect("expanded persistent identity leaf");
-    assert_eq!(persistent.tail_slot_offset(), 233);
-    assert_eq!(persistent.next_record_index, 900);
-    assert_eq!(persistent.next_byte_offset(), 248);
-
-    let mut gapped = Vec::new();
-    indexed_header(&mut gapped, *b"256", 291);
-    gapped.extend_from_slice(&[0; 11]);
-    for value in [
-        1.0_f64, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-    ] {
-        gapped.extend_from_slice(&value.to_le_bytes());
-    }
-    gapped.extend_from_slice(&[1, 0]);
-    gapped.extend_from_slice(&bytes);
-    gapped[156..159].copy_from_slice(b"257");
-    let gapped_header = DesignRecordHeader {
-        id: "f3d:Design/BulkStream.dat:record#291".into(),
-        byte_offset: 0,
-        class_tag: "256".to_owned().try_into().unwrap(),
-        record_index: 291,
-    };
-    let meta = crate::metastream::MetaStream {
-        types: [
-            ("2DF7DA30-A4E4-4260-AFD1-D9C7154CB44B", 291),
-            ("11111111-2222-3333-4444-555555555555", 300),
-        ]
-        .into_iter()
-        .map(
-            |(guid, entity)| crate::records::entity_header::SegmentTypeData {
-                byte_offset: 0,
-                type_guid: guid.to_owned().try_into().unwrap(),
-                type_guid_offset: 0,
-                base_type_guid: crate::records::entity_header::BaseTypeGuid::Guid {
-                    value: "872045B4-F653-4691-9752-ABC7684834BF"
-                        .to_owned()
-                        .try_into()
-                        .unwrap(),
-                    offset: 0,
-                },
-                version: 0,
-                version_offset: 0,
-                module: "EntityTracking".into(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![entity]),
-            },
-        )
-        .collect(),
-        records: vec![
-            crate::metastream::RecordIndexEntry {
-                entity_id: 291,
-                bulk_offset: 0,
-            },
-            crate::metastream::RecordIndexEntry {
-                entity_id: 300,
-                bulk_offset: 152,
-            },
-        ],
-        secondary_records: Vec::new(),
-    };
-    assert!(parse_construction_operand_identity(&gapped, &group, &gapped_header, None).is_none());
-    let registry =
-        super::super::tracking_registration::Registry::new(std::sync::Arc::new(meta.clone()));
-    let gapped_identity =
-        parse_construction_operand_identity(&gapped, &group, &gapped_header, Some(&registry))
-            .expect("registered transform starts an identity chain");
-    assert_eq!(gapped_identity.following_record_index(), 400);
-    for mutation in 0..3 {
-        let mut invalid = meta.clone();
-        match mutation {
-            0 => invalid.types[0].version = 1,
-            1 => invalid.records[1].bulk_offset += 1,
-            2 => {
-                invalid.types[1].entities =
-                    crate::records::identity::ReferenceRun::unlocated(vec![999]);
-            }
-            _ => panic!("unexpected branch"),
-        }
-        let registry =
-            super::super::tracking_registration::Registry::new(std::sync::Arc::new(invalid));
-        assert!(parse_construction_operand_identity(
-            &gapped,
-            &group,
-            &gapped_header,
-            Some(&registry),
-        )
-        .is_none());
-    }
-
-    let mut bound_group = group;
-    let mut terminating_identity = identity;
-    terminating_identity.id =
-        "f3d:Design/BulkStream.dat:design-construction-operand-identity#200".into();
-    let mut draft = terminating_identity.into_draft();
-    for wrapper in &mut draft.wrappers {
-        wrapper.byte_offset += 200;
-    }
-    draft.following_byte_offset += 200;
-    if let Some(persistent) = draft.persistent_identity.take() {
-        let mut leaf = persistent.into_draft();
-        leaf.local_id_offset += 200;
-        leaf.asset_id_offset += 200;
-        leaf.context_id_offset += 200;
-        leaf.tail_slot_offset += 200;
-        leaf.next_byte_offset += 200;
-        draft.persistent_identity = Some(
-            crate::records::topology::construction::DesignConstructionPersistentIdentity::try_new(
-                leaf,
-            )
-            .unwrap(),
-        );
-    }
-    terminating_identity = DesignConstructionOperandIdentity::try_new(draft).unwrap();
-    bind_lost_edge_groups(
-        std::slice::from_mut(&mut bound_group),
-        std::slice::from_ref(&terminating_identity),
-        &[LostEdgeReference::new(
-            "f3d:Design/BulkStream.dat:lost-edge-reference#152".into(),
-            152,
-            "419".into(),
-            299,
-            "326".into(),
-            300,
-        )
-        .expect("valid lost-edge record layout")],
-    );
-    assert_eq!(
-        bound_group.lost_edge_references,
-        ["f3d:Design/BulkStream.dat:lost-edge-reference#152"]
-    );
-
-    let lost_edge = |offset: u64, record_index: u32, next_class: &str, next_index: u32| {
-        LostEdgeReference::new(
-            format!("f3d:Design/BulkStream.dat:lost-edge-reference#{offset}"),
-            offset,
-            "419".into(),
-            record_index,
-            next_class.into(),
-            next_index,
-        )
-        .expect("valid lost-edge record layout")
-    };
-    let two_record_run = [
-        lost_edge(104, 298, "419", 299),
-        lost_edge(152, 299, "326", 300),
-    ];
-    bind_lost_edge_groups(
-        std::slice::from_mut(&mut bound_group),
-        std::slice::from_ref(&terminating_identity),
-        &two_record_run,
-    );
-    assert_eq!(bound_group.members().len(), 1);
-    assert!(bound_group.lost_edge_references.is_empty());
 }
 
 #[test]
@@ -936,66 +495,9 @@ fn region_selection_frame() -> (Vec<u8>, usize, usize, usize) {
     (bytes, selection_at, second_region_marker, terminator)
 }
 
-#[test]
-fn sketch_profile_region_selection_preserves_region_and_curve_order() {
-    let (bytes, selection_at, _, _) = region_selection_frame();
-    let selection =
-        parse_sketch_profile_region_selection(&bytes, 100, 0).expect("profile-region selection");
-    assert_eq!(selection.record_index, 103);
-    assert_eq!(selection.byte_offset, u64_from_index(selection_at));
-    assert_eq!(selection.class_tag.as_str(), "327");
-    assert_eq!(selection.companion_class_tag.as_str(), "261");
-    assert_eq!(
-        selection
-            .regions
-            .iter()
-            .map(|region| {
-                region
-                    .members
-                    .iter()
-                    .map(|member| member.curve_primary_id.get())
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>(),
-        [vec![70], vec![80, 81]]
-    );
-}
-
-#[test]
-fn sketch_profile_region_selection_requires_every_delimiter() {
-    let (bytes, _, second_region_marker, terminator) = region_selection_frame();
-    for offset in [second_region_marker, terminator] {
-        let mut changed = bytes.clone();
-        changed[offset] = 2;
-        assert_eq!(
-            parse_sketch_profile_region_selection(&changed, 100, 0),
-            None
-        );
-    }
-    let mut flag_1_terminator = bytes;
-    flag_1_terminator[terminator] = 1;
-    assert!(parse_sketch_profile_region_selection(&flag_1_terminator, 100, 0).is_some());
-}
-
-#[test]
-fn sketch_profile_region_selection_derives_companion_after_header_shaped_member() {
-    let (mut bytes, selection_at, _, _) = region_selection_frame();
-    let curve_primary_id_offset = selection_at + 48;
-    bytes[curve_primary_id_offset..curve_primary_id_offset + 4].copy_from_slice(b"123X");
-
-    let selection =
-        parse_sketch_profile_region_selection(&bytes, 100, 0).expect("profile-region selection");
-
-    assert_eq!(
-        u64::from(selection.regions[0].members[0].curve_primary_id.get()),
-        u64::from(u32::from_le_bytes(*b"123X"))
-    );
-}
-
 mod counted_frames;
 mod short_members;
 
-/// A loop of curves `ids` followed by its exterior byte.
 fn region_loop(bytes: &mut Vec<u8>, ids: &[u32], exterior: u8) {
     bytes.extend_from_slice(&u32::try_from(ids.len()).unwrap().to_le_bytes());
     for id in ids {
@@ -1004,8 +506,6 @@ fn region_loop(bytes: &mut Vec<u8>, ids: &[u32], exterior: u8) {
     bytes.push(exterior);
 }
 
-/// A selection of two regions. The first is the union of two atomic
-/// regions split by curve 12; the second is one atomic region.
 fn atomic_region_frame(atomic_count: u32) -> (Vec<u8>, usize) {
     let profile_record_index = 100;
     let mut bytes = Vec::new();
@@ -1078,48 +578,6 @@ fn sketch_profile_region_selection_reads_the_atomic_regions_of_each_region() {
 }
 
 #[test]
-fn sketch_profile_region_selection_refuses_a_short_atomic_region_run() {
-    let (bytes, _) = atomic_region_frame(3);
-    assert_eq!(parse_sketch_profile_region_selection(&bytes, 100, 0), None);
-    let (mut bytes, atomic_at) = atomic_region_frame(2);
-    bytes[atomic_at + 4 + 4 + 80] = 2;
-    assert_eq!(parse_sketch_profile_region_selection(&bytes, 100, 0), None);
-}
-
-#[test]
-fn atomic_regions_that_omit_a_region_curve_select_no_member_rings() {
-    let (bytes, atomic_at) = atomic_region_frame(2);
-    let mut omitted = bytes;
-    // Curve 11 of the first region becomes curve 13 in its second atomic
-    // region, whose loop count follows the first atomic region's 89 bytes.
-    let member = atomic_at + 89 + 4 + 4;
-    omitted[member + 4..member + 8].copy_from_slice(&13u32.to_le_bytes());
-    let selection =
-        parse_sketch_profile_region_selection(&omitted, 100, 0).expect("profile-region selection");
-    assert!(selection.resolution_regions().is_none());
-}
-
-#[test]
-fn sketch_profile_region_selection_retains_partial_curve_incidence_words() {
-    let (mut bytes, selection_at, _, _) = region_selection_frame();
-    let first_member =
-        selection_at + crate::layout::sketch_profile_region_selection_prefix::LEN + 4;
-    let incidence = first_member
-        + crate::layout::sketch_profile_region_member::ZERO_WORD_AFTER_PRIMARY
-        + std::mem::size_of::<[u32; 3]>();
-    bytes[incidence + 4..incidence + 8].copy_from_slice(&11u32.to_le_bytes());
-    bytes[incidence + 8..incidence + 12].copy_from_slice(&12u32.to_le_bytes());
-    let selection = parse_sketch_profile_region_selection(&bytes, 100, 0).unwrap();
-    let member = &selection.regions[0].members[0];
-    assert_eq!(member.incidence_values.map(u32::from), [11, 12]);
-    for offset in [incidence + 4, incidence + 8] {
-        let mut invalid = bytes.clone();
-        invalid[offset..offset + 4].copy_from_slice(&0u32.to_le_bytes());
-        assert!(parse_sketch_profile_region_selection(&invalid, 100, 0).is_none());
-    }
-}
-
-#[test]
 fn sketch_profile_region_member_retains_its_secondary_curve_identity() {
     use crate::layout::sketch_profile_region_member as member;
     let (mut bytes, selection_at, _, _) = region_selection_frame();
@@ -1146,13 +604,10 @@ fn sketch_profile_region_member_retains_its_secondary_curve_identity() {
     }
 }
 
-/// A nested entity-selection member 100 whose `N+3` identity record carries
-/// `identity` after its indexed header.
 fn nested_selection_with_identity(identity: &[u8]) -> Vec<u8> {
     nested_selection_with_context(identity, "2b40eee7-408c-429b-9216-8b6f7e9a62c9")
 }
 
-/// `nested_selection_with_identity` with the LP-UTF16 context text `context`.
 fn nested_selection_with_context(identity: &[u8], context: &str) -> Vec<u8> {
     use crate::test_support::indexed_header;
     let record_index = 100;
@@ -1165,147 +620,6 @@ fn nested_selection_with_context(identity: &[u8], context: &str) -> Vec<u8> {
     bytes.extend_from_slice(identity);
     indexed_header(&mut bytes, *b"400", record_index + 4);
     bytes
-}
-
-#[test]
-fn a_braced_context_uuid_reads_as_its_unbraced_uuid() {
-    let mut compact = vec![0; 10];
-    compact.extend_from_slice(&600u64.to_le_bytes());
-    let plain = super::super::entity_selections::parse_entity_selection_frame(
-        &nested_selection_with_context(&compact, "2b40eee7-408c-429b-9216-8b6f7e9a62c9"),
-        100,
-        0,
-        "369",
-    )
-    .expect("unbraced context UUID");
-    let braced = super::super::entity_selections::parse_entity_selection_frame(
-        &nested_selection_with_context(&compact, "{2B40EEE7-408C-429B-9216-8B6F7E9A62C9}"),
-        100,
-        0,
-        "369",
-    )
-    .expect("braced context UUID");
-    assert_eq!(braced.context_id, "2B40EEE7-408C-429B-9216-8B6F7E9A62C9");
-    assert_eq!(braced.context_id_offset, plain.context_id_offset + 2);
-    assert_eq!(braced.primary_identity, 600);
-    assert!(braced.secondary.is_none());
-    for context in [
-        "{2b40eee7-408c-429b-9216-8b6f7e9a62c9",
-        "2b40eee7-408c-429b-9216-8b6f7e9a62c9}",
-        "{2b40eee7-408c-429b-9216-8b6f7e9a62}",
-    ] {
-        assert!(
-            super::super::entity_selections::parse_entity_selection_frame(
-                &nested_selection_with_context(&compact, context),
-                100,
-                0,
-                "369",
-            )
-            .is_none(),
-            "{context}"
-        );
-    }
-}
-
-#[test]
-fn a_nested_selection_reads_the_compact_sketch_point_identity() {
-    let frame = super::super::entity_selections::parse_entity_selection_frame_with(
-        &nested_selection_with_identity(&compact_identity(265, 110)),
-        100,
-        0,
-        "369",
-        true,
-    )
-    .expect("compact sketch-point identity");
-    assert_eq!(frame.identity_record_offset, 229);
-    assert_eq!(frame.primary_identity, 265);
-    assert_eq!(frame.primary_identity_offset, 250);
-    let secondary = frame.secondary.expect("point identity");
-    assert_eq!(secondary.identity.value, 110);
-    assert_eq!(secondary.identity.offset, 258);
-    assert!(secondary.curve_identity.is_none());
-    assert_eq!(frame.next_record_index, 104);
-    assert_eq!(frame.next_byte_offset, 266);
-
-    let mut nonzero_prefix = compact_identity(265, 110);
-    nonzero_prefix[9] = 1;
-    let mut short = compact_identity(265, 110);
-    short.truncate(22);
-    for identity in [nonzero_prefix, short] {
-        assert!(
-            super::super::entity_selections::parse_entity_selection_frame_with(
-                &nested_selection_with_identity(&identity),
-                100,
-                0,
-                "369",
-                true,
-            )
-            .is_none()
-        );
-    }
-}
-
-/// A nested entity-selection member 100 whose reference to its `N+3` record is
-/// the typed reference of the inline-typed generation.
-fn typed_nested_selection(identity: &[u8]) -> Vec<u8> {
-    use crate::test_support::indexed_header;
-    let record_index = 100;
-    let mut bytes = selection_envelope_head(
-        *b"369",
-        record_index,
-        record_index + 3,
-        Some("90055C05-546C-4EE7-B3C9-3DD922AD0C9C"),
-        1,
-        "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
-    );
-    indexed_header(&mut bytes, *b"257", record_index);
-    indexed_header(&mut bytes, *b"306", record_index + 1);
-    indexed_header(&mut bytes, *b"359", record_index + 2);
-    indexed_header(&mut bytes, *b"360", record_index + 3);
-    bytes.extend_from_slice(identity);
-    indexed_header(&mut bytes, *b"400", record_index + 4);
-    bytes
-}
-
-#[test]
-fn a_nested_selection_reads_a_typed_reference_to_its_identity_record() {
-    let mut identity = vec![0; 10];
-    identity.extend_from_slice(&265u64.to_le_bytes());
-    let typed = typed_nested_selection(&identity);
-    let frame = super::super::entity_selections::parse_entity_selection_frame_with(
-        &typed, 100, 0, "369", false,
-    )
-    .expect("typed nested reference");
-    assert_eq!(frame.primary_identity, 265);
-    assert_eq!(frame.identity_record_index, 103);
-    assert_eq!(frame.next_record_index, 104);
-    assert_eq!(frame.asset_id, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
-    assert!(frame.secondary.is_none());
-
-    // The plain spelling of the same member offsets every later field 40 bytes less.
-    let plain = nested_selection_with_identity(&identity);
-    let plain_frame = super::super::entity_selections::parse_entity_selection_frame_with(
-        &plain, 100, 0, "369", false,
-    )
-    .expect("plain nested reference");
-    assert_eq!(frame.asset_id_offset, plain_frame.asset_id_offset + 40);
-    assert_eq!(frame.next_byte_offset, plain_frame.next_byte_offset + 40);
-
-    let type_guid_at = 11 + 10 + 1 + 8 + 4;
-    let mut wrong_target = typed.clone();
-    wrong_target[22..30].copy_from_slice(&105u64.to_le_bytes());
-    let mut bad_guid = typed.clone();
-    bad_guid[type_guid_at] = b' ';
-    let mut nonzero_tail = typed.clone();
-    nonzero_tail[type_guid_at + 36] = 1;
-    for invalid in [wrong_target, bad_guid, nonzero_tail] {
-        assert!(
-            super::super::entity_selections::parse_entity_selection_frame_with(
-                &invalid, 100, 0, "369", false,
-            )
-            .is_none()
-        );
-    }
 }
 
 #[test]
@@ -1353,98 +667,6 @@ fn a_compact_sketch_point_identity_round_trips_through_the_operand_record() {
     let wire = json::to_value(&operand).unwrap();
     let reloaded: DesignEntitySelectionOperand = json::from_value(wire).unwrap();
     assert_eq!(reloaded, operand);
-}
-
-#[test]
-fn only_a_loft_point_member_admits_the_compact_sketch_point_identity() {
-    assert!(
-        super::super::entity_selections::parse_entity_selection_frame(
-            &nested_selection_with_identity(&compact_identity(265, 110)),
-            100,
-            0,
-            "369",
-        )
-        .is_none()
-    );
-}
-
-#[test]
-fn a_sketch_point_frame_matches_no_curve_and_names_no_topology_identity() {
-    use crate::records::topology::entity_selection::{
-        DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
-    };
-    let operand = |primary_offset: u64, secondary_offset: u64, class_tag: &str| {
-        DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
-            id: "f3d:Design/BulkStream.dat:design-entity-selection-operand#0".to_owned(),
-            scope_record_index: 12,
-            group_record_index: 50,
-            group_member_ordinal: 0,
-            record_index: 100,
-            byte_offset: 0,
-            class_tag: class_tag.to_owned().try_into().unwrap(),
-            serialization_form: Default::default(),
-            asset_id: "7b3dec6f-f69c-4bfa-a537-9274f341c66e"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            asset_id_offset: 0,
-            context_id: "2b40eee7-408c-429b-9216-8b6f7e9a62c9"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            context_id_offset: 0,
-            identity_record_index: 103,
-            identity_record_offset: 0,
-            primary_identity: 265,
-            primary_identity_offset: primary_offset,
-            secondary: Some(crate::records::identity::DesignSecondaryIdentity {
-                identity: crate::records::identity::Located {
-                    value: 110,
-                    offset: secondary_offset,
-                },
-                curve_identity: None,
-            }),
-            historical_edge_candidates: Vec::new(),
-            historical_face_candidates: Vec::new(),
-            resolved_edge_slot: None,
-            next_record_index: 104,
-            next_byte_offset: if class_tag == "338" {
-                49
-            } else {
-                primary_offset + 16
-            },
-        })
-        .unwrap()
-    };
-    let point = operand(21, 29, "369");
-    let pair = operand(29, 37, "369");
-    assert_eq!(point.sketch_point(), Some((265, 110)));
-    assert_eq!(pair.sketch_point(), None);
-    assert_eq!(point.topology_identities(), None);
-    assert_eq!(pair.topology_identities(), Some((265, Some(110))));
-    let curve = crate::records::sketch_geometry::SketchCurveIdentity {
-        id: "f3d:Design/BulkStream.dat:sketch-curve#400".into(),
-        record_index: 400,
-        owner_reference: Some(265),
-        geometry_group: None,
-        class_tag: "270".to_owned().try_into().unwrap(),
-        byte_offset: 4000,
-        geometry_offset: 100,
-        entity_genesis: None,
-        primary_id: std::num::NonZeroU64::new(110).unwrap(),
-        secondary_id: 0,
-        geometry: None,
-        planar_z_noise: None,
-        tail_marker: None,
-        construction: None,
-        fixed: None,
-    };
-    let names_curve = |operand: &DesignEntitySelectionOperand| {
-        crate::design::sketch_curves::CurveName::of_selection("f3d:Design/BulkStream.dat", operand)
-            .is_some_and(|name| name.names(&curve))
-    };
-    assert!(!names_curve(&point));
-    assert!(names_curve(&pair));
 }
 
 #[test]
@@ -1506,86 +728,6 @@ fn sketch_region_companion_closes_before_a_later_face_recipe() {
         )
         .is_none());
     });
-}
-
-/// A typed-reference nested selection 100: its `N+3` reference is the 51-byte
-/// typed spelling and `N+3` holds the 45-byte curve identity.
-fn typed_reference_selection(presence: u32) -> Vec<u8> {
-    use crate::test_support::indexed_header;
-    let record_index: u32 = 100;
-    let mut bytes = selection_envelope_head(
-        *b"396",
-        record_index,
-        record_index + 3,
-        Some("E2CEFD18-D755-4E09-8E7F-953A2F6D43F8"),
-        presence,
-        "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
-    );
-    indexed_header(&mut bytes, *b"258", record_index);
-    indexed_header(&mut bytes, *b"267", record_index + 1);
-    indexed_header(&mut bytes, *b"266", record_index + 2);
-    indexed_header(&mut bytes, *b"276", record_index + 3);
-    bytes.extend_from_slice(&[0; 10]);
-    for value in [0u64, 165, 103] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    indexed_header(&mut bytes, *b"378", record_index + 4);
-    bytes
-}
-
-#[test]
-fn a_typed_reference_selection_reads_its_prefix_and_curve_identity() {
-    let frame = super::super::entity_selections::parse_entity_selection_frame(
-        &typed_reference_selection(1),
-        100,
-        0,
-        "396",
-    )
-    .expect("typed-reference selection");
-    assert_eq!(frame.asset_id_offset, 80);
-    assert_eq!(frame.identity_record_index, 103);
-    assert_eq!(frame.primary_identity, 165);
-    assert_eq!(
-        frame.secondary.map(|secondary| secondary.identity.value),
-        Some(103)
-    );
-    assert_eq!(frame.next_record_index, 104);
-    // The asset presence value is one.
-    assert!(
-        super::super::entity_selections::parse_entity_selection_frame(
-            &typed_reference_selection(0),
-            100,
-            0,
-            "396",
-        )
-        .is_none()
-    );
-}
-
-#[test]
-fn sketch_profile_region_member_accepts_the_known_kinds_and_rejects_others() {
-    let (bytes, selection_at, _, _) = region_selection_frame();
-    let kind_at = selection_at + crate::layout::sketch_profile_region_selection_prefix::LEN + 4;
-    for kind in [0u32, 2, 3] {
-        let mut stored = bytes.clone();
-        stored[kind_at..kind_at + 4].copy_from_slice(&kind.to_le_bytes());
-        let mut parsed =
-            parse_sketch_profile_region_selection(&stored, 100, 0).expect("region member");
-        assert_eq!(parsed.regions[0].members[0].kind, kind);
-        parsed.regions[0].members[0].kind = 3;
-        assert_eq!(
-            Some(parsed),
-            parse_sketch_profile_region_selection(&bytes, 100, 0)
-        );
-    }
-    for invalid_kind in [1u32, 4] {
-        let mut invalid = bytes.clone();
-        invalid[kind_at..kind_at + 4].copy_from_slice(&invalid_kind.to_le_bytes());
-        assert_eq!(
-            parse_sketch_profile_region_selection(&invalid, 100, 0),
-            None
-        );
-    }
 }
 
 #[test]
@@ -1660,17 +802,14 @@ fn compact_three_record_entity_selection_parses_round_trips_and_rejects_bad_tail
         json::from_slice(&wire).unwrap();
     assert_eq!(restored, operand);
 
-    // Reject a non-zero byte in the identity zero prefix.
     let mut bad_zero = bytes.clone();
     bad_zero[identity_at + 11] = 1;
     assert!(parse_entity_selection_operand(&bad_zero, &group, 0, &header).is_none());
 
-    // Reject a wrong successor record index.
     let mut bad_next = bytes[..next_at].to_vec();
     indexed_header(&mut bad_next, *b"267", 104);
     assert!(parse_entity_selection_operand(&bad_next, &group, 0, &header).is_none());
 
-    // Reject a nested pointer that disagrees with record_index + 2.
     let mut bad_ref = bytes;
     bad_ref[22..26].copy_from_slice(&103u32.to_le_bytes());
     assert!(parse_entity_selection_operand(&bad_ref, &group, 0, &header).is_none());

@@ -90,7 +90,6 @@ cadmpeg_core::named_optional_field!(
 );
 
 impl DesignSurfaceExtendOperation {
-    /// The extension law that `method_code` names.
     pub(crate) fn extension(&self) -> SurfaceExtension {
         match self.method_code {
             Some(0) => SurfaceExtension::Perpendicular,
@@ -555,22 +554,15 @@ pub(crate) struct DesignRuledSurfaceOperation {
 }
 
 impl DesignRuledSurfaceOperation {
-    /// Offset of the controls from the primary indexed header: the end of the
-    /// scope header.
     pub(crate) fn controls_offset(&self) -> usize {
         let property_block = if self.property_block { 4 } else { 0 };
         crate::layout::surface_ruled_scope_header::LEN + property_block
     }
 
-    /// Whether the scope header is one that the decoder reads: only presence
-    /// byte `0` can omit the property block.
     pub(crate) fn header_holds(&self) -> bool {
         self.property_block || self.property_flag == 0
     }
 
-    /// Whether the scope reference table `members` starts with the distance
-    /// owner and the angle owner and holds every edge group and selection
-    /// input, of which there is at least one edge group.
     pub(crate) fn references_hold(&self, members: &[u32]) -> bool {
         members.first() == Some(&self.distance_owner_record_index)
             && members.get(1) == Some(&self.angle_owner_record_index)
@@ -582,7 +574,6 @@ impl DesignRuledSurfaceOperation {
                 .all(|record_index| members.contains(record_index))
     }
 
-    /// Whether every boundary group is an edge group.
     pub(crate) fn boundary_groups_hold<'a>(
         &self,
         group: impl Fn(u32) -> Option<&'a DesignConstructionOperandGroup>,
@@ -593,9 +584,6 @@ impl DesignRuledSurfaceOperation {
             .all(|record| group(*record).is_some_and(|group| is_edge_group(group, &edge)))
     }
 
-    /// What the selection inputs store in place of their form: an edge group
-    /// whose one member repeats the edge recipe of the first ruled edge, then
-    /// the carrier of the solved direction, once and last.
     pub(crate) fn input_deviation<'a>(
         &self,
         group: impl Fn(u32) -> Option<&'a DesignConstructionOperandGroup>,
@@ -641,8 +629,6 @@ impl DesignRuledSurfaceOperation {
     }
 }
 
-/// Whether `group` has the role of an edge group and only members that `edge`
-/// gives an edge recipe.
 fn is_edge_group<'a>(
     group: &DesignConstructionOperandGroup,
     edge: impl Fn(u32) -> Option<&'a DesignEdgeOperand>,
@@ -655,12 +641,9 @@ fn is_edge_group<'a>(
             .all(|member| edge(member.value).is_some())
 }
 
-/// A selection-input run of a `SurfaceRuled` operation without its usual form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuledInputDeviation {
-    /// No input stands in the place of the repeated first ruled edge.
     NoRepeatedEdge,
-    /// The number of inputs that are neither that edge nor the direction.
     Unexplained(usize),
 }
 
@@ -706,8 +689,6 @@ pub(crate) struct DesignRuledSurfaceDirection {
 }
 
 impl DesignRuledSurfaceDirection {
-    /// Whether a registered type is that of a direction carrier: a version-4
-    /// point-direction record.
     pub(crate) fn carrier_type_holds(type_guid: &str, version: u32) -> bool {
         type_guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) && version == 4
     }
@@ -729,7 +710,6 @@ pub(crate) enum DesignPatchContinuity {
 }
 
 impl DesignPatchContinuity {
-    /// Decode the serialized continuity ordinal without discarding unknown values.
     #[must_use]
     pub(crate) fn from_code(code: u32) -> Self {
         match code {
@@ -751,7 +731,6 @@ pub(crate) enum DesignSurfacePatchNormalState {
     Unsupported,
 }
 
-/// Boundary settings and whole-surface normal state of one `SurfacePatch`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct DesignSurfacePatchScope {
     pub(crate) boundaries: Vec<DesignSurfacePatchBoundary>,
@@ -787,15 +766,11 @@ pub(crate) struct DesignSurfacePatchBoundary {
     pub(crate) model_reference: u32,
 }
 
-/// Geometric law used to extend a surface boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SurfaceExtension {
     Unresolved,
-    /// Continue the source surface parameterization.
     Natural,
-    /// Extend boundary tangents as ruled linear strips.
     Linear,
-    /// Extend boundary faces perpendicular to the source faces.
     Perpendicular,
 }
 
@@ -862,5 +837,3 @@ mod tests {
         );
     }
 }
-
-mod identity_rewrite;

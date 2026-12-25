@@ -1,13 +1,10 @@
 use crate::carchive::reader::{WalkedEntity, WalkedExtension};
 use crate::test_support::carchive::{inline_declaration, read_with};
 
-/// The extension that data with no edges and the bytes `own` before the next object gives.
 fn walked(own: &[u8]) -> WalkedExtension {
     walked_with(&[], own)
 }
 
-/// The extension that data with the edge objects `edges` and the bytes `own` before the next
-/// object gives.
 fn walked_with(edges: &[Vec<u8>], own: &[u8]) -> WalkedExtension {
     let mut bytes = u16::try_from(edges.len()).unwrap().to_le_bytes().to_vec();
     bytes.extend(edges.concat());
@@ -43,7 +40,6 @@ fn the_end_type_of_a_surface_extension_stands_after_the_count_of_its_distances()
     }
 }
 
-/// An edge can name the face of an earlier extension. That face is none of this one.
 #[test]
 fn a_face_that_an_edge_names_is_no_face_of_the_extension() {
     let words = [61_u32, 11, 3, 4, 5].map(u32::to_le_bytes).concat();

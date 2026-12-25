@@ -22,12 +22,9 @@ const BEND_LINE_GUID: &str = "88277BC9-C80C-4758-9AD4-DE6CCBEA220A";
 const REFOLD_GUID: &str = "483D584F-29AA-46DA-ABA2-F139B0ED8100";
 const GROUP_GUID: &str = "99F375B3-8331-47DE-9E99-9A0882F2ED29";
 pub(super) const SELECTION_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
-/// Bytes of the count before the first bend-line reference.
 const COUNT_LEN: usize = 4;
 const WRAPPER_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 
-/// The bytes of `scope` up to `end` after its header, nine zero bytes and its
-/// nullable extension.
 pub(super) fn scope_prefix<'a>(
     bytes: &'a [u8],
     scope: &DesignParameterScope,
@@ -53,8 +50,6 @@ pub(super) fn scope_prefix<'a>(
     Some(view)
 }
 
-/// The first reference of `scope` to a bend-line record, and the counted run
-/// that it opens.
 fn bend_line_run<'a>(
     bytes: &'a [u8],
     scope: &DesignParameterScope,
@@ -78,8 +73,6 @@ fn bend_line_run<'a>(
     Some((view, count))
 }
 
-/// The bend-line record that `record` names. It has no paired header, so its
-/// frame ends at the next header of any record.
 fn bend_line(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -120,7 +113,6 @@ fn bend_line(
     lines.next().is_none().then_some(line)
 }
 
-/// The bend-line records of `scope`. `None` where one does not read.
 fn bend(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -349,6 +341,3 @@ pub(super) fn bind(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

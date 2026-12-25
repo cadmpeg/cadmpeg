@@ -56,7 +56,6 @@ pub(super) fn sketch(
     })
 }
 
-/// A constraint the decoder reads.
 pub(super) fn constraint(record: &ConstraintRecord) -> SketchConstraint<Planar> {
     SketchConstraint {
         id: record.id.clone(),

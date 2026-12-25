@@ -231,9 +231,9 @@ the record grammar does not identify one construction.
 
 **Known.** `asm.md` §6.3 `rot_spl_sur` gives the profile curve, axis, and solved surface. In an `int_int_cur` whose support is such a surface, the support pcurve stores the conic angle of the profile `ellipse` as U and the right-handed revolution angle about the stored axis direction as V. The solved surface uses rational quadratic arcs whose knots are the same angles; between knots its parameter is not the angle. With an oblate profile `ellipse`, the support pcurve evaluated on the solved surface misses the intcurve end points by distances such as 0.065 mm and 0.104 mm, and by less than `1e-8` mm when the same parameters are evaluated on the exact revolution or mapped through the half-angle relation of each rational arc.
 
-**Need.** The support contract and the pcurve evaluation require the exact construction. The decoder can state the exact revolution with a conic directrix, but a direct procedural carrier cannot keep the solved surface and its fit tolerance, and a procedural carrier with a solved cache evaluates on the cache.
+**Need.** The decoder states the exact revolution, with the circle or ellipse in its stored angle as the directrix, beside the solved surface. A support pcurve keeps the parameters of the construction, but a procedural carrier with a solved cache evaluates on the cache. A writer that states only the solved surface maps the pcurves of a revolution into the cache parameters. A `sum_spl_sur` with an `ellipse` operand has the same difference, and no writer maps its pcurves.
 
-**Conflict.** `cad-ir.md` reads `cache_fit_tolerance` as the deviation between the construction and its solved carrier at the same parameters. These solved surfaces agree with the construction in position, not in parameters. The model needs a decision: retain such a cache without evaluation precedence, map pcurves into the cache parameters, or keep the support pcurve out of the contract.
+**Conflict.** `cad-ir.md` reads `cache_fit_tolerance` as the deviation between the construction and its solved carrier at the same parameters. These solved surfaces agree with the construction in position, not in parameters, so the stored tolerance does not bound the deviation that this text defines. The model needs a decision: retain such a cache without evaluation precedence, or define the tolerance as a distance in position.
 
 ### GC-41. Origin of the `helix_int_cur` apex term
 
@@ -310,6 +310,14 @@ the record grammar does not identify one construction.
 **Known.** `asm.md` §6.3 `helix_int_cur` gives the payload and the curve `C(t)`. A current-form record stores the interval `[0, t1]` with `t1` below `π/2`, a major and a minor vector of equal magnitude, a pitch vector whose magnitude is between `1e-9` and `1e-8` of that magnitude, apex factor `0`, and the zero vector as the axis. Two `null_surface` tokens and two `nullbs` tokens follow the axis, and the record stores no cache. The pitch vector is antiparallel to `major × minor`. The record is the curve of an edge between a circular cylinder face and a plane face of a sheet-metal bend, and `C(t)` at the two ends of the interval lies on the two vertices of that edge. The decoder states the axis of each `helix_int_cur` that stores the zero vector as its axis, in both forms and with or without a cache, as the unit vector of the stored `major × minor`. It keeps the stored center, major, minor, and pitch vectors, apex factor, and interval, and F3D, SAT, Inventor, Alibre, and IronCAD report `geometry.helix-axis-assumed` with the count of these records. F3D also reports it for each stored state whose evaluation states such a curve, and Inventor for each history state whose decode states one. A patch whose helix axis is the stated vector for the sense of the record keeps the stored zero vector. For a record whose major and minor vectors are parallel, the decoder keeps the edge with its vertices and parameter range. F3D, SAT, Inventor, Alibre, and IronCAD report that edge as `geometry.procedural-curve-undecoded`.
 
 **Need.** Save a sheet-metal body with one bend, and a solid of the same shape whose arc edges between the cylinder faces and the plane faces are `ellipse` records. Compare the normal of each `ellipse` record with `major × minor` and with the pitch vector of the `helix_int_cur` record of the same edge. A save of a helical edge with a pitch of visible magnitude and a zero axis vector gives the sign of the axis against the pitch vector.
+
+### GC-4066. Offset of an uncached helix surface outside the forward linear form
+
+**Question.** How does a revision-gated `off_spl_sur` orient its displacement over a `helix_spl_circ` support, and over a `helix_spl_line` support with a reversed support sense or a true first boolean?
+
+**Known.** `asm.md` `off_spl_sur` gives the displacement over a `helix_spl_line` support with a forward sense and a false first boolean.
+
+**Need.** A record of each other form with a solved cache. The side of the support on which the cache lies gives the orientation.
 
 ### GC-3858. Fields and other shapes of the revision-`0` variable blend
 
@@ -554,7 +562,7 @@ projection.
 
 **Question.** What do the extension integer of the extended entity prefix and the `body` integer before the first lump encode (`asm.md` §2.4 "A record whose fields 1 and 2")?
 
-**Known.** The extension integer is `-1` in each record that carries the extended prefix. A `transform` record stores the attribute reference and the entity-id integer, then its matrix. The `body` integer is `0`. The decoder removes both integers before it reads the §5.2 fields, retains the kernel record, and charges `ironcad.body.extensions-retained`.
+**Known.** The extension integer is `-1` in each record that carries the extended prefix. A `transform` record stores the attribute reference and the entity-id integer, then its matrix. The `body` integer is `0`. The decoder removes both integers before it reads the §5.2 fields. An integer with another value charges one loss for the stream (`ironcad.body.extensions-retained`, `source.record-extensions-unprojected` of the `sat` and `alibre` codecs); IronCAD then retains the kernel record, and a bare ACIS file its complete stream.
 
 **Need.** Save a body with a pattern, a body with several lumps, and a body after a boolean operation. Compare the extension integers and the `body` integer.
 

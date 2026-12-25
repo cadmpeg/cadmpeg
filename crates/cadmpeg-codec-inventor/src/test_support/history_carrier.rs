@@ -5,6 +5,7 @@ use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::test_support::carrier::{
     put_fields, put_header, put_int, put_name, put_plain, put_sphere_solid, put_state, INT, REF,
 };
+use cadmpeg_test_support::bytes::push_fields;
 
 pub(crate) const SPHERE_BODY_KEY: i64 = 9;
 pub(crate) const CURRENT_BODY_KEY: i64 = 7;
@@ -27,9 +28,6 @@ pub(crate) fn state_evidence(
     })
 }
 
-/// A carrier whose current body has key 7 and whose older state holds the same
-/// sphere solid under key 9. `dangling` makes the archived body refer to a slot
-/// that no state holds.
 pub(crate) fn carrier_bytes(width: RefWidth, dangling: bool) -> Vec<u8> {
     carrier_bytes_with_name(width, dangling, None)
 }
@@ -87,15 +85,9 @@ fn put_body_name(out: &mut Vec<u8>, width: RefWidth, name: &str) {
     out.push(0x11);
 }
 
-/// Source index of the loft that the naming tags of [`lofted_carrier_bytes`]
-/// name.
 pub(crate) const LOFT_GENERATOR: i64 = 17;
-/// Source index of a feature that only the head state of
-/// [`lofted_carrier_bytes`] lists.
 pub(crate) const LATER_GENERATOR: i64 = 31;
-/// Source indices of the two section sketches of the loft.
 pub(crate) const LOFT_SECTIONS: [u32; 2] = [19, 23];
-/// Associative curve names of the section boundaries.
 pub(crate) const LOFT_CURVES: [i64; 2] = [8, 3];
 
 const LEGACY_CAP_CLASS: &str =
@@ -103,7 +95,6 @@ const LEGACY_CAP_CLASS: &str =
 const LEGACY_SIDE_CLASS: &str =
     "NMx_Loft_Surface_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib";
 
-/// A legacy naming attribute of `owner` that lists `source` and carries `tail`.
 fn put_legacy_tag(
     out: &mut Vec<u8>,
     width: RefWidth,
@@ -127,15 +118,6 @@ fn put_legacy_tag(
     put_plain(out, width, class, &fields);
 }
 
-/// A carrier whose current body is a solid of three planar faces with legacy
-/// loft naming tags: two caps and one side face of the loft `LOFT_GENERATOR`
-/// over `LOFT_SECTIONS`. The older state holds the faces and the tags under
-/// body key 9, so it is the oldest state that lists the loft. The head state
-/// replaces the body with key 7 and adds one more tag, which lists
-/// `LATER_GENERATOR`.
-///
-/// Slots: 0 asmheader, 1 body, 2 lump, 3 shell, 4 to 6 faces, 7 plane, 8 to
-/// 10 tags of the faces, 11 the tag of the head state and 12 the body name.
 pub(crate) fn lofted_carrier_bytes(width: RefWidth, name: &str) -> Vec<u8> {
     let mut out = Vec::new();
     put_header(&mut out, width);
@@ -271,8 +253,6 @@ pub(crate) fn lofted_carrier_bytes(width: RefWidth, name: &str) -> Vec<u8> {
     out
 }
 
-/// Naming tag that lists one source index, in the class chain of the
-/// schema-38, -40 and -42 tags with the stored schema `schema`.
 pub(crate) fn put_naming_tag(out: &mut Vec<u8>, width: RefWidth, schema: i64, source: i64) {
     put_plain(
         out,
@@ -293,19 +273,12 @@ pub(crate) fn put_naming_tag(out: &mut Vec<u8>, width: RefWidth, schema: i64, so
     );
 }
 
-/// A carrier whose current model holds no body: the head state holds the
-/// header and a naming tag that lists `source`; the state before it also
-/// holds a sphere solid with body key `key`; the oldest state holds the
-/// header only. The state that first lists `source` therefore introduces the
-/// body `key`. `schema` is the stored schema of the tag.
 pub(crate) fn introducing_carrier_bytes(
     width: RefWidth,
     schema: i64,
     source: i64,
     key: i64,
 ) -> Vec<u8> {
-    // Active slots are the header and the tag; the archived solid takes
-    // slots 2 to 6.
     let solid = 2;
     let mut out = Vec::new();
     put_header(&mut out, width);
@@ -325,10 +298,7 @@ pub(crate) fn introducing_carrier_bytes(
 
 pub(crate) fn framed_carrier(bytes: &[u8]) -> Vec<u8> {
     let mut payload = Vec::new();
-    payload.extend_from_slice(&1_u32.to_le_bytes());
-    payload.extend_from_slice(&2_u16.to_le_bytes());
-    payload.extend_from_slice(&3_u32.to_le_bytes());
-    payload.extend_from_slice(&4_u32.to_le_bytes());
+    push_fields(&mut payload, "u32:1 u16:2 u32:3 u32:4");
     payload.extend_from_slice(bytes);
     payload.extend_from_slice(&5_u32.to_le_bytes());
     payload.push(1);

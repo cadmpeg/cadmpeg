@@ -9,8 +9,11 @@
 //! parent is recovered when the resolved frame is that offset of one principal
 //! plane and the offset's number agrees. A mirror plane that the source names
 //! only by a native record, or that belongs to another component, keeps its
-//! resolved frame, and a loss reports the link. Anything else is refused. A
-//! parameterized plane is never frozen into a custom frame.
+//! resolved frame, and a loss reports the link. An offset plane whose parent
+//! belongs to another component stays live where the parent, read in the
+//! component of the plane, gives the resolved frame, and a loss reports the
+//! component. Anything else is refused. A parameterized plane is never frozen
+//! into a custom frame.
 
 use std::collections::BTreeMap;
 
@@ -83,8 +86,6 @@ pub(super) fn mirror_plane_ref(
     Ok(plane_ref(ir, plane, lineage, None)?.plane)
 }
 
-/// The resolved value of a plane whose only statement is that it coincides
-/// with one native record or with one entity of another component.
 fn unlinked_plane(plane: &Construction<kinds::Plane>) -> Option<&PlaneValue> {
     let [input] = plane.inputs.as_slice() else {
         return None;
@@ -251,8 +252,16 @@ fn base_plane(
     let [pick] = picks.as_slice() else {
         return Err(refuse("reference is not one pick"));
     };
-    if pick.context.is_some() || pick.domain.is_some() {
+    let compared = offset.is_some() && plane.resolved.is_some();
+    if pick.domain.is_some() || (pick.context.is_some() && !compared) {
         return Err(refuse("reference pick has unsupported fields"));
+    }
+    if pick.context.is_some() {
+        lineage.losses.borrow_mut().push(
+            crate::loss::SolidcraftLossCode::WriterPlaneComponentOmitted.note(
+                "an offset plane keeps its place; the component that holds its parent plane is not written",
+            ),
+        );
     }
     match &pick.target {
         PickTarget::Principal {
@@ -467,61 +476,11 @@ fn refuse(message: &str) -> CodecError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::design::configuration::{
-        Arrangement, ArrangementKind, Overrides, ParameterOverride,
-    };
     use cadmpeg_ir::design::construction::{InputRole, SourceMode};
     use cadmpeg_ir::design::names::NativeNameValue;
     use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::selection::{DefinitionRef, Members, PickContext, Picked, Selection};
-    use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_test_support::design;
-
-    #[test]
-    fn plane_offset_uses_the_active_arrangement_even_without_a_configuration() {
-        let mut ir = design::cube();
-        let distance = design::push_length::<Length>(&mut ir, "Plane", "height", 10.0);
-        let Dimension::Parameter(id) = &distance else {
-            panic!()
-        };
-        let mut overrides = Overrides::default();
-        overrides.parameters.insert(
-            id.clone(),
-            ParameterOverride {
-                expression: None,
-                value: Some(ParameterValue::Number(FiniteReal::new(25.0).unwrap())),
-            },
-        );
-        let arrangement = Arrangement {
-            id: "test:plane:arrangement#raised".try_into().unwrap(),
-            scope: ir.design.scopes[0].definition.clone(),
-            kind: Some(ArrangementKind::Positional),
-            configuration: None,
-            overrides,
-            name: None,
-            appearances: vec![],
-            moves: vec![],
-            nested: vec![],
-            unstated: None,
-            native_ref: None,
-        };
-        ir.design.scopes[0]
-            .active_arrangements
-            .insert(arrangement.id.clone());
-        ir.design.arrangements.push(arrangement);
-        assert_eq!(evaluated_length(&ir, &distance), Some(25.0));
-        assert_eq!(
-            evaluated_length(&ir, &Dimension::Negated(id.clone())),
-            Some(-25.0)
-        );
-        ir.design.arrangements[0]
-            .overrides
-            .parameters
-            .get_mut(id)
-            .unwrap()
-            .value = None;
-        assert_eq!(evaluated_length(&ir, &distance), None);
-    }
 
     #[test]
     fn mirror_keeps_the_named_plane_and_refuses_unsupported_inputs_even_with_a_frame() {
@@ -644,5 +603,63 @@ mod tests {
             losses[0].code.to_string(),
             "solidcraft/writer.mirror-plane-baked"
         );
+    }
+
+    #[test]
+    fn an_offset_plane_with_a_parent_of_another_component_stays_live_at_its_place() {
+        let ir = design::cube();
+        let offset_plane = |height: f64, resolved: bool| {
+            let pick = Picked {
+                context: Some(PickContext::Definition(DefinitionRef {
+                    definition: ir.design.scopes[0].definition.clone(),
+                    configuration: None,
+                })),
+                ..Picked::new(PickTarget::Principal {
+                    entity: PrincipalEntity::XyPlane,
+                    container: None,
+                })
+            };
+            let input = ConstructionInput {
+                reference: Some(InputReference::Picks(Selection {
+                    picks: Picks::Named(Members::new(vec![pick]).unwrap()),
+                    ..design::picked(PickTarget::Native { within: None })
+                })),
+                role: Some(InputRole {
+                    subject: Subject::Whole,
+                    relation: Relation::Offset,
+                }),
+                reversed: None,
+                value: Some(ScalarDimension::Length(Dimension::Literal(
+                    Length::new(7.0).unwrap(),
+                ))),
+            };
+            let value = PlaneValue {
+                origin: FinitePoint3::new(Point3::new(0.0, 0.0, height)).unwrap(),
+                normal: UnitVector3::Z_AXIS,
+                x_axis: UnitVector3::X_AXIS,
+            };
+            Construction::new(vec![input], resolved.then_some(value))
+        };
+        let lower = |plane: &Construction<kinds::Plane>, lineage: &Lineage| {
+            let ownership = PlaneOwnership {
+                non_root_component: true,
+                body_components: &BTreeMap::new(),
+            };
+            construction_plane_ref(&ir, plane, lineage, ownership).map(|lowered| lowered.plane)
+        };
+        let lineage = Lineage::default();
+        let written = lower(&offset_plane(7.0, true), &lineage).unwrap();
+        assert_eq!(written["type"], "offset");
+        assert_eq!(written["base"], json!({"type": "origin", "name": "XY"}));
+        let codes = lineage
+            .losses
+            .borrow()
+            .iter()
+            .map(|loss| loss.code.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(codes, ["solidcraft/writer.plane-component-omitted"]);
+        for refused in [offset_plane(9.0, true), offset_plane(7.0, false)] {
+            assert!(lower(&refused, &Lineage::default()).is_err());
+        }
     }
 }

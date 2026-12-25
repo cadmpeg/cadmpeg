@@ -16,44 +16,27 @@ use super::model::{CurveGeometry, ExactModel, Face, SurfaceGeometry, Vec2, Vec3}
 /// Agreement band of PVZ-42 for the equalities of §8.13, §8.17, and §8.20,
 /// in metres. The stream states no tolerance (§8.21).
 pub(crate) const ENDPOINT_TOLERANCE: f64 = 2.0e-5;
-/// Interior fraction of a closed edge sampled to decide its sense.
 const CLOSED_EDGE_PROBE: f64 = 0.25;
-/// Pcurve samples per coedge in a loop polygon.
 const POLYGON_SAMPLES: usize = 16;
-/// Junction gap in the pcurve domain below which two pcurve ends meet.
 const DOMAIN_JOIN_TOLERANCE: f64 = 1.0e-9;
 
-/// Parameter domain a coedge pcurve lies in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PcurveSlot {
-    /// Native pcurve in the native domain of the face surface.
     Native,
-    /// Secondary pcurve in the domain of the embedded B-spline.
     Secondary,
 }
 
-/// Geometry of one coedge, resolved against its face.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CoedgeGeometry {
-    /// Pcurve used for the coedge and its domain.
     pub(crate) pcurve: Option<(usize, PcurveSlot)>,
-    /// Pcurve parameter interval, start to end.
     pub(crate) interval: Option<Vec2>,
-    /// Native or embedded uv of the pcurve start and end.
     pub(crate) uv_ends: Option<[Vec2; 2]>,
-    /// Model-space start and end of the coedge in pcurve direction.
     pub(crate) ends: Option<[Vec3; 2]>,
-    /// Model-space start and end of the edge curve.
     pub(crate) edge_ends: Option<[Vec3; 2]>,
-    /// Sense against the edge curve, when both curves evaluate.
     pub(crate) sense: Option<Sense>,
-    /// Larger endpoint distance of the chosen sense, in metres.
     pub(crate) residual: Option<f64>,
 }
 
-/// Pcurve domain used for every coedge of a face: the native domain when
-/// each coedge has a native pcurve, otherwise the embedded B-spline domain
-/// when each coedge has a secondary pcurve.
 pub(crate) fn face_slot(model: &ExactModel, face: usize) -> Option<PcurveSlot> {
     let record = model.faces.get(face)?;
     let coedges = || {
@@ -76,7 +59,6 @@ pub(crate) fn face_slot(model: &ExactModel, face: usize) -> Option<PcurveSlot> {
     }
 }
 
-/// Point of the domain surface of `slot` on `face`.
 pub(crate) fn domain_point(face: &Face, slot: PcurveSlot, uv: Vec2) -> Option<Vec3> {
     match slot {
         PcurveSlot::Native => super::eval::surface_point(&face.surface.geometry, uv),
@@ -88,8 +70,6 @@ pub(crate) fn domain_point(face: &Face, slot: PcurveSlot, uv: Vec2) -> Option<Ve
     }
 }
 
-/// Resolves the pcurve, ends, and sense of every coedge of `loop_index` in
-/// the pcurve domain `slot`.
 pub(crate) fn coedge_geometry(
     model: &ExactModel,
     loop_index: usize,
@@ -170,10 +150,6 @@ fn sense_from_ends(
     }
 }
 
-/// Cost of one choice of pcurve directions: the model-space junction gaps
-/// above the endpoint tolerance, the domain junction gaps above
-/// [`DOMAIN_JOIN_TOLERANCE`], and the coedges whose direction disagrees with
-/// their `orientation` byte, compared in that order.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 struct DirectionCost(f64, f64, usize);
 
@@ -287,8 +263,6 @@ pub(crate) fn pcurve_directions(orientations: &[u8], coedges: &[CoedgeGeometry])
     best.map_or(by_byte, |(_, directions)| directions)
 }
 
-/// Largest distance between consecutive coedge ends along the stored order,
-/// with each pcurve taken in its direction from [`pcurve_directions`].
 pub(crate) fn closure_gap(coedges: &[CoedgeGeometry], directions: &[bool]) -> Option<f64> {
     let count = coedges.len();
     let oriented = |position: usize| -> Option<[Vec3; 2]> {
@@ -308,26 +282,18 @@ pub(crate) fn closure_gap(coedges: &[CoedgeGeometry], directions: &[bool]) -> Op
     Some(worst)
 }
 
-/// A loop sampled in its pcurve domain, in stored order.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoopPolygon {
-    /// Samples; each pcurve after the first is shifted by whole periods so
-    /// that it starts at the previous end.
     pub(crate) points: Vec<Vec2>,
-    /// Offset from the first sample to the end of the last pcurve: zero for
-    /// a loop that closes in the domain, a whole period for a loop that wraps
-    /// around a periodic direction.
     pub(crate) wrap: Vec2,
 }
 
 impl LoopPolygon {
-    /// Whether the loop closes in the domain without wrapping.
     pub(crate) fn closes(&self, periods: [Option<f64>; 2]) -> bool {
         (0..2).all(|axis| periods[axis].is_none_or(|period| self.wrap[axis].abs() < period / 2.0))
     }
 }
 
-/// Samples a loop in stored order from its pcurves.
 pub(crate) fn loop_polygon(
     model: &ExactModel,
     coedges: &[CoedgeGeometry],
@@ -386,9 +352,6 @@ pub(crate) fn domain_periods(surface: &SurfaceGeometry, slot: PcurveSlot) -> [Op
     }
 }
 
-/// Whether the edge curve of each coedge runs along the stored order: the
-/// pcurve direction composed with the coedge sense, or the `orientation`
-/// byte when the sense is not derived.
 pub(crate) fn edges_along(
     orientations: &[u8],
     coedges: &[CoedgeGeometry],
@@ -408,9 +371,7 @@ pub(crate) fn edges_along(
 /// Loops of one face region (§8.19), as positions in the face's loop list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RegionLoops {
-    /// Member loops; the first is the outer loop when `classified`.
     pub(crate) loops: Vec<usize>,
-    /// Whether the first loop is the outer loop and the others its holes.
     pub(crate) classified: bool,
 }
 
@@ -492,8 +453,6 @@ pub(crate) fn face_regions(
     Some(regions)
 }
 
-/// Even-odd point-in-polygon test, with `point` moved by whole periods next
-/// to the polygon.
 pub(crate) fn encloses(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2]) -> bool {
     let Some(first) = polygon.first() else {
         return false;

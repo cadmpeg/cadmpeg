@@ -41,48 +41,33 @@ pub(in crate::writer) const TABLE_ID: TextCapacity = TextCapacity::new(
     ID_WIDTH,
 );
 
-/// The row id of the record, of the width of [`TABLE_ID`].
 pub(in crate::writer) const ROW_ID: TextCapacity = TextCapacity::new(
     "DesignConfigurationRoot row id",
     TextUnit::Utf16CodeUnit,
     ID_WIDTH,
 );
 
-/// The root record to write, the source's root record it replaces, and the
-/// losses of what the write states otherwise than the configurations.
 pub(super) struct Plan {
     root: Option<ConfigurationRoot>,
-    /// The configuration whose row `root` names.
     active: Option<String>,
-    /// The record index of the source's root record.
     source: Option<u32>,
     losses: Vec<LossNote>,
 }
 
-/// The row the written root record names.
 struct ConfigurationRoot {
-    /// The active configuration whose row the record names, or the
-    /// configuration table document whose stated row it names.
     subject: String,
     table_id: String,
     row_id: String,
-    /// The table whose ids the record writes renamed in its document.
     renamed: Option<RenamedTable>,
 }
 
-/// A table whose ids the root record writes renamed.
 struct RenamedTable {
-    /// The position of the table's document.
     document: usize,
-    /// The position of the table in the document's `tables` array.
     table: usize,
-    /// The table id as the document states it.
     table_id: String,
-    /// The row id as the document states it.
     row_id: String,
 }
 
-/// A candidate row of the root record.
 struct Candidate<'a> {
     configuration: String,
     document: usize,
@@ -385,7 +370,6 @@ fn root(
     })
 }
 
-/// The longest suffix [`unique`] appends, of the largest `usize`.
 const LONGEST_SUFFIX: &str = "-18446744073709551615";
 const _: () = assert!(ID_WIDTH > LONGEST_SUFFIX.len());
 
@@ -415,12 +399,10 @@ impl Plan {
         self
     }
 
-    /// The configuration whose row the root record names.
     pub(super) fn active(&self) -> Option<&str> {
         self.active.as_deref()
     }
 
-    /// Table and row identifiers carried by the written root record.
     pub(super) fn active_ids(&self) -> Option<(&str, &str)> {
         let root = self.root.as_ref()?;
         Some((&root.table_id, &root.row_id))
@@ -437,9 +419,6 @@ impl Plan {
             .unwrap_or(row)
     }
 
-    /// The payload of `configuration`, the written document at `index`, with
-    /// the ids the root record cuts or renames written as the record writes
-    /// them.
     pub(super) fn payload<'a>(
         &self,
         index: usize,
@@ -462,9 +441,6 @@ impl Plan {
         payload
     }
 
-    /// Append the root record to `bulk` under the source's type of the
-    /// record, else under [`ROOT_TYPE`]; return the plan's losses and the
-    /// loss of a type the source does not state.
     pub(super) fn write(
         self,
         registry: &mut GeneratedDesignRegistry,

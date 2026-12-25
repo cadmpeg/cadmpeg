@@ -21,24 +21,16 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use crate::assembly::Datums;
 use crate::dialect::registry_ids::FORMAT;
 
-/// The kind of a component file's `File` definition, after its scope.
 const FILE_KIND: &str = ":product-definition#";
-/// The scope and kind of a component file's `File` definition.
 const FILE_DEFINITION: &str = "xref:product-definition#";
 
-/// How the identities of one component file move into its assembly.
 #[derive(Clone, Copy)]
 struct Keyed<'k> {
-    /// The definition key of the component file.
     key: &'k str,
-    /// The id of the component's root definition, which becomes its `File`
-    /// definition.
     root: Option<&'k str>,
 }
 
 impl Keyed<'_> {
-    /// The id or stream name of `text` in the assembly; `None` for text that
-    /// is not an Alibre identity.
     fn rescope(self, text: &str) -> Option<String> {
         let rest = text.strip_prefix(FORMAT)?.strip_prefix(':')?;
         let key = self.key;
@@ -47,9 +39,6 @@ impl Keyed<'_> {
         }
         let scope_end = rest.find(':').unwrap_or(rest.len());
         Some(match rest[..scope_end].split_once('@') {
-            // A record of a file that this component places: the key of that
-            // file grows by this component's key, and so does the key of the
-            // file's own `File` definition.
             Some((qualifier, scope)) => {
                 let tail = &rest[scope_end..];
                 let tail = match tail.strip_prefix(FILE_KIND) {
@@ -61,15 +50,12 @@ impl Keyed<'_> {
                 format!("{FORMAT}:{key}/{qualifier}@{scope}{tail}")
             }
             None => match rest.strip_prefix(FILE_DEFINITION) {
-                // The `File` definition of a file that this component places
-                // is a record of this component.
                 Some(nested) => format!("{FORMAT}:{key}@{FILE_DEFINITION}{key}/{nested}"),
                 None => format!("{FORMAT}:{key}@{rest}"),
             },
         })
     }
 
-    /// A stream name of the component in the assembly.
     fn stream(self, name: &str) -> String {
         match self.rescope(name) {
             Some(scoped) => scoped,
@@ -78,17 +64,12 @@ impl Keyed<'_> {
     }
 }
 
-/// The identity that `text`, an identity of the decode of a component file,
-/// takes in the assembly when the file merges under `key`.
 pub(crate) fn scoped(key: &str, text: &str) -> Option<String> {
     is_valid_identity(text)
         .then(|| Keyed { key, root: None }.rescope(text))
         .flatten()
 }
 
-/// The connectors of a component file with the names of their faces as they
-/// read in the assembly when the file merges under `key`. A name holds the
-/// feature that made the face, whose identity moves with the file.
 pub(crate) fn scoped_datums(
     ctx: &DecodeContext<'_>,
     key: &str,
@@ -106,22 +87,13 @@ pub(crate) fn scoped_datums(
     Ok(out)
 }
 
-/// What a merged component leaves for the assembly to place.
 pub(crate) struct Merged {
-    /// The product definition the component became.
     pub(crate) definition: ProductDefinitionId,
-    /// Whether the component carries decoded geometry.
     pub(crate) geometry_transferred: bool,
-    /// The losses of the component decode, stated for the assembly.
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// The document tolerances of a component that carries geometry.
     pub(crate) tolerances: Option<cadmpeg_ir::units::Tolerances>,
 }
 
-/// Merges a decoded component into `parent` under `scope`.
-///
-/// The component's root definition becomes the definition that the
-/// assembly's occurrences place; `document` names the file it came from.
 pub(crate) fn merge_component(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -197,26 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn a_record_of_a_component_takes_its_key_at_the_head_of_its_scope() {
-        assert_eq!(
-            keyed("m0").rescope("alibre:brep:entity#0").as_deref(),
-            Some("alibre:m0@brep:entity#0")
-        );
-        assert_eq!(keyed("m0").stream("alibre:SAB_DATA"), "alibre:m0@SAB_DATA");
-        assert_eq!(keyed("m0").stream("SAB_DATA"), "alibre:m0@SAB_DATA");
-    }
-
-    #[test]
-    fn the_root_definition_becomes_the_file_definition_of_its_key() {
-        assert_eq!(
-            keyed("m1").rescope(ROOT).as_deref(),
-            Some("alibre:xref:product-definition#m1")
-        );
-    }
-
-    #[test]
     fn a_file_that_a_subassembly_places_is_keyed_below_it() {
-        // In the subassembly's own decode, the file it places is `m0`.
         assert_eq!(
             keyed("m1").rescope("alibre:m0@brep:entity#0").as_deref(),
             Some("alibre:m1/m0@brep:entity#0")

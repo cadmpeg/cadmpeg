@@ -31,6 +31,7 @@ use crate::geometry::{
 use crate::ids::{CurveId, EdgeId, ProceduralCurveId, SurfaceId};
 use crate::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3, Vector3};
+use crate::report::loss::LossNote;
 use crate::scalar::FiniteReal;
 use crate::topology::{Coedge, Edge, EdgeCarrier, PcurveUse, Sense};
 
@@ -72,18 +73,64 @@ struct PcurveCandidate<'a> {
     range: [f64; 2],
 }
 
-/// A working export document and its sampled coedge comparisons.
+/// The recovered edges that rest on samples.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SampledRecovery {
+    /// Edges whose different coedge curves agreed only at sampled parameters.
+    pub agreements: Vec<EdgeId>,
+    /// Edges recovered as sampled B-splines.
+    pub fits: Vec<EdgeId>,
+    /// Maximum sampled fit residual in the document's length unit.
+    pub residual_limit: f64,
+}
+
+impl SampledRecovery {
+    fn none(residual_limit: f64) -> Self {
+        Self {
+            agreements: Vec::new(),
+            fits: Vec::new(),
+            residual_limit,
+        }
+    }
+
+    /// Drops each edge that `keeps` refuses.
+    pub fn retain(&mut self, keeps: impl Fn(&EdgeId) -> bool) {
+        self.agreements.retain(&keeps);
+        self.fits.retain(&keeps);
+    }
+
+    /// The losses of the sampled edges. `agreed` and `fitted` give the codec's codes.
+    pub fn losses(
+        &self,
+        agreed: impl FnOnce(String) -> LossNote,
+        fitted: impl FnOnce(String) -> LossNote,
+    ) -> Vec<LossNote> {
+        let mut losses = Vec::new();
+        if !self.agreements.is_empty() {
+            losses.push(agreed(format!(
+                "{} recovered edge(s) have coedge curves compared at five parameters; agreement between samples is not established",
+                self.agreements.len()
+            )));
+        }
+        if !self.fits.is_empty() {
+            losses.push(fitted(format!(
+                "{} recovered edge(s) were fitted as B-splines with sampled residual at most {} model length units",
+                self.fits.len(),
+                self.residual_limit
+            )));
+        }
+        losses
+    }
+}
+
+/// A working export document and its recovered edges.
 pub struct EdgeRecovery<'a> {
     /// The original document or a recovered working copy.
     pub document: Cow<'a, CadIr>,
     /// Edges whose missing curves were recovered.
     pub recovered_edges: HashSet<EdgeId>,
-    /// Edges whose different coedge curves agreed only at sampled parameters.
-    pub sampled_agreements: Vec<EdgeId>,
-    /// Edges recovered as sampled B-splines.
-    pub sampled_fits: Vec<EdgeId>,
-    /// Maximum sampled fit residual in the document's length unit.
-    pub residual_limit: f64,
+    /// The edges among them that rest on samples.
+    pub sampled: SampledRecovery,
 }
 
 enum Recovery {
@@ -129,9 +176,7 @@ fn recover_with_workers<'a>(
         return Ok(EdgeRecovery {
             document: Cow::Borrowed(ir),
             recovered_edges: HashSet::new(),
-            sampled_agreements: Vec::new(),
-            sampled_fits: Vec::new(),
-            residual_limit,
+            sampled: SampledRecovery::none(residual_limit),
         });
     }
     let index = ModelIndex::build(ir);
@@ -227,9 +272,7 @@ fn recover_with_workers<'a>(
         return Ok(EdgeRecovery {
             document: Cow::Borrowed(ir),
             recovered_edges: HashSet::new(),
-            sampled_agreements: Vec::new(),
-            sampled_fits: Vec::new(),
-            residual_limit,
+            sampled: SampledRecovery::none(residual_limit),
         });
     }
     let mut document = ir.clone();
@@ -428,9 +471,11 @@ fn recover_with_workers<'a>(
     Ok(EdgeRecovery {
         document: Cow::Owned(document),
         recovered_edges,
-        sampled_agreements,
-        sampled_fits,
-        residual_limit,
+        sampled: SampledRecovery {
+            agreements: sampled_agreements,
+            fits: sampled_fits,
+            residual_limit,
+        },
     })
 }
 
@@ -521,8 +566,6 @@ fn existing_curve(
     }
 }
 
-/// The direction in which a range runs along the edge, where exactly one order
-/// of its ends meets the vertices.
 fn edge_direction(images: [Point3; 2], ends: [Point3; 2], tolerance: f64) -> Option<Sense> {
     EndMisses::new(images, ends).within(tolerance)?.sense()
 }
@@ -653,22 +696,8 @@ fn pcurve_range(
     end: Point3,
     index: &ModelIndex<'_>,
 ) -> Option<[f64; 2]> {
-    use_.parameter_range
-        .map(DirectedParameterRange::endpoints)
-        .or_else(|| {
-            pcurve
-                .parameter_range()
-                .map(crate::units::FiniteVector::get)
-        })
-        .or_else(|| match &pcurve.geometry {
-            PcurveGeometry::Nurbs { nurbs } => nurbs_pcurve_parameter_domain(
-                nurbs.degree(),
-                nurbs.knots(),
-                nurbs.pole_rows().count(),
-            )
-            .map(crate::topology::IncreasingParameterInterval::endpoints),
-            _ => None,
-        })
+    pcurve
+        .range_of(use_)
         .or_else(|| planar_line_range(&pcurve.geometry, surface, start, end, index))
 }
 
@@ -706,13 +735,9 @@ fn planar_line_range(
 // resource-cap: MAX_CERTIFIED_SPANS = N
 const MAX_CERTIFIED_SPANS: usize = 4096;
 
-/// A pcurve lifted onto its surface as an edge carrier.
 enum Composition {
-    /// A carrier that is exact or within the fit limit everywhere.
     Solved(SolvedCurveGeometry, [f64; 2]),
-    /// No spline within the fit limit fits the span or work caps.
     Refused,
-    /// No continuous bound exists for this composition.
     Unbounded,
 }
 
@@ -728,7 +753,6 @@ fn certified_composition(
     else {
         return Composition::Unbounded;
     };
-    // A straight segment on a NURBS surface has a tighter residual hull bound.
     let segment = match (candidate.geometry, surface) {
         (PcurveGeometry::Line(line), SolvedSurfaceGeometry::Nurbs(nurbs)) => Some((line, nurbs)),
         _ => None,
@@ -834,7 +858,6 @@ fn certified_composition(
     }
 }
 
-/// The straight edge between the ends of a candidate.
 fn chord(
     candidate: &PcurveCandidate<'_>,
     index: &ModelIndex<'_>,
@@ -854,8 +877,6 @@ fn chord(
     Some((SolvedCurveGeometry::Nurbs(curve), [0.0, 1.0]))
 }
 
-/// The curve of a straight pcurve along which one parameter of `surface` is
-/// constant.
 fn exact_isocurve(
     candidate: &PcurveCandidate<'_>,
     line: &LinePcurve,

@@ -91,20 +91,40 @@ mod xref;
 const EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E10: f64 = 1.0e-10;
 const EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E8: f64 = 1.0e-8;
 
-/// Resolve the native design stream that owns a record `id`, defaulting to the
-/// primary design stream when the id carries no stream qualifier.
 fn design_stream(id: &str) -> &str {
     ids::native_stream(id).unwrap_or(ids::DEFAULT_STREAM)
 }
 
-/// Report whether a native `stream` scope contains the design `entry`, either
-/// directly or below the definition key of an archive member.
+fn type_table<'a>(
+    native: &'a native::F3dNative,
+    stream: &str,
+) -> Vec<&'a records::entity_header::SegmentType> {
+    let segment = stream.strip_suffix("BulkStream.dat");
+    let mut rows = native
+        .design_types
+        .iter()
+        .filter(|row| design_stream(row.id()).strip_suffix("MetaStream.dat") == segment)
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|row| row.byte_offset);
+    rows
+}
+
+fn registered_row<'a>(
+    rows: &[&'a records::entity_header::SegmentType],
+    class_tag: &records::references::DesignClassTag,
+    entity: u64,
+) -> Option<&'a records::entity_header::SegmentType> {
+    let row = *rows.get(class_tag.dynamic_ordinal()?)?;
+    row.entities
+        .values()
+        .any(|registered| *registered == entity)
+        .then_some(row)
+}
+
 fn design_stream_contains_entry(stream: &str, entry: &str) -> bool {
     ids::native_scope_matches(stream, entry)
 }
 
-/// The edge-recipe evidence that scope history binding reads from the
-/// native namespace.
 fn native_edge_recipe_faces(native: &native::F3dNative) -> history::edge_recipe_scope::Sources<'_> {
     history::edge_recipe_scope::Sources {
         operands: &native.design_edge_operands,
@@ -142,9 +162,6 @@ fn reload_native_arena<T: serde::de::DeserializeOwned>(
     Ok(records)
 }
 
-/// Read-only indexes over the loaded `f3d` native namespace, shared by the
-/// per-family validators. Every map is derived purely from the namespace and
-/// borrows it for the duration of a [`validate_native`] call.
 struct Ctx<'a, 'd> {
     decode: &'a DecodeContext<'d>,
     token: NativeToken,
@@ -159,48 +176,32 @@ impl<'a> std::ops::Deref for Ctx<'a, '_> {
 }
 
 struct Indexes<'a> {
-    /// The ASM histories of each document.
     documents: documents::DocumentHistories<'a>,
     recipe_tags: crate::design::decode::dimension_frames::RecipeTags<'a>,
-    /// The decoded document, for model-side body, face, and edge identity.
     ir: &'a CadIr,
-    /// The loaded native namespace.
     native: &'a native::F3dNative,
-    /// Design record headers keyed by `(stream, record_index)`.
     records_by_index: HashMap<(&'a str, u32), &'a records::decal::DesignRecordHeader>,
-    /// Construction recipes keyed by recipe id.
     recipes_by_id: FastMap<&'a str, &'a records::recipes::ConstructionRecipe>,
-    /// Parameters keyed by `(stream, record_index)`.
     parameters_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameter>,
-    /// Parameter owners keyed by `(stream, record_index)`.
     owners_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameterOwner>,
-    /// Parameter companions keyed by `(stream, record_index)`.
     companions_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameterCompanion>,
-    /// Parameter scopes keyed by `(stream, record_index)`.
     scopes_by_index: FastMap<(&'a str, u32), &'a records::feature::scope::DesignParameterScope>,
-    /// Entity headers keyed by `(stream, entity_suffix)`.
     entities_by_suffix: FastMap<(&'a str, u64), &'a records::entity_header::DesignEntityHeader>,
-    /// Sketch geometry record indices keyed by `(stream, record_index)`.
     sketch_geometry_indices: FastSet<(&'a str, u32)>,
-    /// Sketch placements keyed by `(stream, scope_record_index)`.
     placements_by_scope:
         FastMap<(&'a str, u32), &'a records::sketch_placement::DesignSketchPlacement>,
-    /// Extrude selection groups keyed by `(stream, record_index)`.
     groups_by_index: FastMap<
         (&'a str, u32),
         &'a records::topology::extrude_selection::DesignExtrudeSelectionGroup,
     >,
-    /// Construction operand groups keyed by `(stream, record_index)`.
     operand_groups_by_index: FastMap<
         (&'a str, u32),
         &'a records::topology::construction::DesignConstructionOperandGroup,
     >,
-    /// Extrude selection members keyed by `(stream, group_record_index, ordinal)`.
     members_by_slot: FastMap<
         (&'a str, u32, u32),
         &'a records::topology::extrude_selection::DesignExtrudeSelectionMember,
     >,
-    /// Sketch owner entity ids keyed by `(stream, suffix)`.
     sketch_owner_ids: FastMap<(&'a str, u32), &'a str>,
 }
 
@@ -220,10 +221,6 @@ fn push_constant_finding(
     });
 }
 
-/// Report an unread selection operand: an operand whose stored frame conforms
-/// to its format but whose members the decoder does not type, or a
-/// construction operand group whose frame does not close. The finding does
-/// not refuse the document.
 fn push_unread_operand_finding(
     findings: &mut Vec<Finding>,
     check: Check,
@@ -241,9 +238,6 @@ fn push_unread_operand_finding(
 }
 
 impl<'a, 'd> Ctx<'a, 'd> {
-    /// Build every shared index over `native` up front. All builds are pure and
-    /// emit no findings, so their eager construction does not affect the
-    /// observable finding order.
     #[cfg(test)]
     fn new(
         ir: &'a CadIr,
@@ -431,10 +425,6 @@ impl<'a, 'd> Ctx<'a, 'd> {
         }
     }
 
-    /// Whether the document holds the design-intent records and the record
-    /// headers they read. A decode whose scope excludes design stops before
-    /// them, and a contained design-intent failure drops them, so in either
-    /// case the stored scopes and owners carry no design-intent bindings.
     fn holds_design_intent(&self) -> bool {
         self.ir.scope().design && self.native.design_intent_failures.is_empty()
     }
@@ -478,7 +468,6 @@ fn has_compacted_member(namespace: &cadmpeg_ir::NativeNamespace) -> bool {
     full_members.len() < all_members.len()
 }
 
-/// Validate the `f3d` native namespace of `ir` without a retained source image.
 #[cfg(test)]
 pub(crate) fn validate_native(
     decode: &DecodeContext<'_>,
@@ -492,9 +481,6 @@ pub(crate) fn validate_native(
     )
 }
 
-/// Validate the `f3d` native namespace of `ir` against its decoded IR.
-/// Cross-arena checks that require omitted source-backed arenas are skipped
-/// only when `source` actually retains inline source-image bytes.
 pub(crate) fn validate_native_with_source(
     decode: &DecodeContext<'_>,
     token: NativeToken,
@@ -760,8 +746,6 @@ fn validate_loaded(
                     .collect::<BTreeSet<_>>();
             let face_operand_records =
                 validate_face_operands(ctx, findings, &expected_face_operands)?;
-            // A one-member termination group whose member is not a face operand is
-            // resolved by the construction operand identity that the group owns.
             let identity_group_members = native
                 .design_construction_operand_groups
                 .iter()

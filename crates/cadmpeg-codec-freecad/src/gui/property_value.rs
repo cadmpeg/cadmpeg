@@ -10,7 +10,6 @@ use super::techdraw::{
 };
 use crate::native::parse_bool;
 
-/// Whether the shared application-property registry knows this GUI property.
 pub(crate) fn has_registered_property_grammar(property_name: &str, type_name: &str) -> bool {
     gui_value_tag(type_name).is_some()
         || is_gui_link_type(type_name)
@@ -80,22 +79,32 @@ pub(super) fn validate_gui_property(
             return validate_gui_expression_engine(property, property_name);
         }
         "Materials::PropertyMaterial" => {
-            return validate_gui_material_reference(property, property_name);
+            return validate_gui_attribute_value(
+                property,
+                property_name,
+                "PropertyMaterial",
+                "uuid",
+            );
         }
         "Part::PropertyPartShape" => {
             return validate_gui_part_shape(property, property_name);
         }
         "Part::PropertyGeometryList" => {
-            return validate_gui_geometry_list(property, property_name);
+            return validate_gui_tagged_list(property, property_name, "GeometryList", "Geometry");
         }
         "Part::PropertyFilletEdges" => {
-            return validate_gui_filletedges(property, property_name);
+            return validate_gui_attribute_value(property, property_name, "FilletEdges", "file");
         }
         "Part::PropertyTopoShapeList" => {
             return validate_gui_shape_list(property, property_name);
         }
         "Sketcher::PropertyConstraintList" => {
-            return validate_gui_constraint_list(property, property_name);
+            return validate_gui_tagged_list(
+                property,
+                property_name,
+                "ConstraintList",
+                "Constrain",
+            );
         }
         "Part::PropertyShapeHistory" | "Part::PropertyShapeCache" => return Ok(()),
         _ => {}
@@ -309,17 +318,10 @@ fn validate_gui_string_list(
     root: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    validate_gui_records(root, property_name, "StringList", "value", |value| {
+    flat_gui_records(root, property_name, "StringList", "value", |value| {
         !value.has_tag_name("String") || value.attribute("value").is_none()
-    })?;
-    if root
-        .children()
-        .filter(roxmltree::Node::is_element)
-        .any(has_nested_gui_elements)
-    {
-        return Err(gui_nested_value_error(property_name, "StringList value"));
-    }
-    Ok(())
+    })
+    .map(drop)
 }
 
 fn validate_gui_integer_list(
@@ -332,18 +334,11 @@ fn validate_gui_integer_list(
     } else {
         "IntegerList"
     };
-    validate_gui_records(root, property_name, tag, "value", |value| {
+    let values = flat_gui_records(root, property_name, tag, "value", |value| {
         !value.has_tag_name("I")
     })?;
-    if root
-        .children()
-        .filter(roxmltree::Node::is_element)
-        .any(has_nested_gui_elements)
-    {
-        return Err(gui_nested_value_error(property_name, tag));
-    }
     let mut previous = None;
-    for value in root.children().filter(roxmltree::Node::is_element) {
+    for value in values {
         let number = value
             .attribute("v")
             .ok_or_else(|| {
@@ -368,18 +363,11 @@ fn validate_gui_integer_list(
 }
 
 fn validate_gui_map(root: roxmltree::Node<'_, '_>, property_name: &str) -> Result<(), CodecError> {
-    validate_gui_records(root, property_name, "Map", "item tag", |value| {
+    let items = flat_gui_records(root, property_name, "Map", "item tag", |value| {
         !value.has_tag_name("Item")
     })?;
-    if root
-        .children()
-        .filter(roxmltree::Node::is_element)
-        .any(has_nested_gui_elements)
-    {
-        return Err(gui_nested_value_error(property_name, "Map item"));
-    }
     let mut previous_key = None;
-    for value in root.children().filter(roxmltree::Node::is_element) {
+    for value in items {
         let key = value.attribute("key").ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "GUI property {property_name} Map item has no key"
@@ -400,8 +388,21 @@ fn validate_gui_map(root: roxmltree::Node<'_, '_>, property_name: &str) -> Resul
     Ok(())
 }
 
-/// Refuses a list whose `count` does not match its records, or that holds a
-/// record `invalid` rejects.
+fn flat_gui_records<'a, 'input>(
+    root: roxmltree::Node<'a, 'input>,
+    property_name: &str,
+    tag: &str,
+    noun: &str,
+    invalid: impl Fn(roxmltree::Node<'_, '_>) -> bool,
+) -> Result<impl Iterator<Item = roxmltree::Node<'a, 'input>>, CodecError> {
+    validate_gui_records(root, property_name, tag, noun, invalid)?;
+    let records = root.children().filter(roxmltree::Node::is_element);
+    if records.clone().any(has_nested_gui_elements) {
+        return Err(gui_nested_value_error(property_name, tag));
+    }
+    Ok(records)
+}
+
 fn validate_gui_records(
     root: roxmltree::Node<'_, '_>,
     property_name: &str,
@@ -423,24 +424,18 @@ fn validate_gui_records(
     Ok(())
 }
 
-/// The one value element of `property`, which `tag` names in the refusal.
 fn sole_gui_value<'a, 'input>(
     property: roxmltree::Node<'a, 'input>,
     property_name: &str,
     tag: &str,
 ) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
-    let mut roots = property.children().filter(roxmltree::Node::is_element);
-    roots
-        .next()
-        .filter(|_| roots.next().is_none())
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "GUI property {property_name} requires one {tag} value"
-            ))
-        })
+    crate::persistence::sole_element(property).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "GUI property {property_name} requires one {tag} value"
+        ))
+    })
 }
 
-/// The one value element of `property`, required to be a `tag` list.
 fn sole_gui_list<'a, 'input>(
     property: roxmltree::Node<'a, 'input>,
     property_name: &str,
@@ -519,7 +514,6 @@ fn gui_constraint_error(property_name: &str, detail: &str, attribute: &str) -> C
     ))
 }
 
-/// Refuses a `record` value whose `attribute` is not a finite scalar.
 fn require_finite_attribute(
     node: roxmltree::Node<'_, '_>,
     property_name: &str,
@@ -1014,19 +1008,6 @@ fn validate_gui_expression_engine(
     Ok(())
 }
 
-fn validate_gui_material_reference(
-    property: roxmltree::Node<'_, '_>,
-    property_name: &str,
-) -> Result<(), CodecError> {
-    let root = sole_gui_value(property, property_name, "PropertyMaterial")?;
-    if !root.has_tag_name("PropertyMaterial") || root.attribute("uuid").is_none() {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} material reference is invalid"
-        )));
-    }
-    Ok(())
-}
-
 fn validate_gui_part_shape(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
@@ -1043,33 +1024,6 @@ fn validate_gui_part_shape(
     )))
 }
 
-fn validate_gui_geometry_list(
-    property: roxmltree::Node<'_, '_>,
-    property_name: &str,
-) -> Result<(), CodecError> {
-    let root = sole_gui_list(property, property_name, "GeometryList")?;
-    validate_gui_records(
-        root,
-        property_name,
-        "GeometryList",
-        "record tag",
-        |geometry| !geometry.has_tag_name("Geometry"),
-    )
-}
-
-fn validate_gui_filletedges(
-    property: roxmltree::Node<'_, '_>,
-    property_name: &str,
-) -> Result<(), CodecError> {
-    let root = sole_gui_value(property, property_name, "FilletEdges")?;
-    if !root.has_tag_name("FilletEdges") || root.attribute("file").is_none() {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} FilletEdges value is invalid"
-        )));
-    }
-    Ok(())
-}
-
 fn validate_gui_shape_list(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
@@ -1083,16 +1037,29 @@ fn validate_gui_shape_list(
     })
 }
 
-fn validate_gui_constraint_list(
+fn validate_gui_attribute_value(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
+    tag: &str,
+    attribute: &str,
 ) -> Result<(), CodecError> {
-    let root = sole_gui_list(property, property_name, "ConstraintList")?;
-    validate_gui_records(
-        root,
-        property_name,
-        "ConstraintList",
-        "record tag",
-        |constraint| !constraint.has_tag_name("Constrain"),
-    )
+    let root = sole_gui_value(property, property_name, tag)?;
+    if !root.has_tag_name(tag) || root.attribute(attribute).is_none() {
+        return Err(CodecError::malformed(format_args!(
+            "GUI property {property_name} {tag} value is invalid"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_gui_tagged_list(
+    property: roxmltree::Node<'_, '_>,
+    property_name: &str,
+    tag: &str,
+    record: &str,
+) -> Result<(), CodecError> {
+    let root = sole_gui_list(property, property_name, tag)?;
+    validate_gui_records(root, property_name, tag, "record tag", |node| {
+        !node.has_tag_name(record)
+    })
 }

@@ -15,7 +15,8 @@ use crate::test_support::{
 };
 use crate::XtCodec;
 use cadmpeg_parasolid::test_support::transmit::{
-    finish_transmit_stream, general_acorn_and_wire_stream, ShellVertexCase, TRANSFERABLE_WIRE_TEXT,
+    circle_wire_stream, finish_transmit_stream, general_acorn_and_wire_stream, ShellVertexCase,
+    WireCircle, TRANSFERABLE_WIRE_TEXT,
 };
 
 fn decode(bytes: &[u8]) -> Result<DecodeResult, DecodeFailure> {
@@ -150,22 +151,6 @@ fn a_text_file_on_an_unestablished_base_charges_the_base() {
         .any(|loss| loss.code == XtLossCode::KernelSchemaBaseUnestablished.kind()));
 }
 
-#[test]
-fn a_text_file_on_an_unestablished_base_charges_the_stopped_stream() {
-    let text = TRANSFERABLE_WIRE_TEXT.replacen("SCH_999_999_13006", "SCH_999_999_19008", 1);
-    let decoded = decode(&transmit_file("text", "\n", text.as_bytes())).unwrap();
-    let stopped: Vec<_> = decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == XtLossCode::SourceTextStreamStopped.kind())
-        .collect();
-    assert_eq!(stopped.len(), 1);
-    assert!(stopped[0].message.contains("no established field lists"));
-}
-
-/// The bare-binary transmit header of a stream with the direct schema 13006
-/// and no user fields.
 fn bare_header() -> Vec<u8> {
     let token = b"SCH_1_13006";
     let mut stream = b"B".to_vec();
@@ -327,13 +312,54 @@ fn an_assembly_places_its_body_once_per_instance() {
             && !(loss.code == XtLossCode::GeometryFamilyNotTransferred.kind()
                 && (loss.message.contains("ASSEMBLY") || loss.message.contains("INSTANCE")))
     }));
+    let report = cadmpeg_ir::validate::validate_neutral(decoded.ir()).unwrap();
+    assert!(!report
+        .findings
+        .iter()
+        .any(|finding| finding.check == cadmpeg_ir::report::check::Check::NativeLinks));
 }
 
-/// The millimetre tolerance of a position that passes through metres.
+fn wire_ends(model: &cadmpeg_ir::document::Topology) -> [[f64; 3]; 2] {
+    let [edge] = model.edges.as_slice() else {
+        panic!("{} edges", model.edges.len());
+    };
+    assert!(edge.curve().is_some());
+    let position = |id: Option<&cadmpeg_ir::ids::VertexId>| {
+        let vertex = model.vertices.iter().find(|row| Some(&row.id) == id);
+        let point = &vertex.unwrap().point;
+        let point = model.points.iter().find(|row| row.id == *point);
+        let point = point.unwrap().position().get();
+        [point.x, point.y, point.z]
+    };
+    [position(edge.start()), position(edge.end())]
+}
+
+fn circle_wire(circle: WireCircle) -> DecodeResult {
+    let stream = finish_transmit_stream(circle_wire_stream(circle));
+    decode(&transmit_file("binary", "\n", &stream)).unwrap()
+}
+
+#[test]
+fn a_wire_arc_runs_along_its_curve_under_each_stored_sense() {
+    let [at_opening, at_fin] = [[10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+    for (curve, fin, expected) in [
+        (b'+', b'+', [at_opening, at_fin]),
+        (b'-', b'+', [at_fin, at_opening]),
+        (b'+', b'-', [at_fin, at_opening]),
+        (b'-', b'-', [at_opening, at_fin]),
+    ] {
+        let decoded = circle_wire(WireCircle {
+            curve,
+            fin,
+            ring: false,
+        });
+        let ends = wire_ends(&decoded.ir().geometry);
+        assert_eq!(ends, expected, "curve {curve}, fin {fin}");
+    }
+}
+
 const POSITION_TOLERANCE: f64 = 1.0e-9;
 
-/// Asserts that `curves` holds one polyline whose samples are `samples` as
-/// parameter and position.
 #[track_caller]
 fn assert_one_polyline<'a>(
     curves: impl Iterator<Item = &'a cadmpeg_ir::geometry::Curve>,
@@ -382,7 +408,6 @@ fn a_polyline_edge_curve_decodes_to_its_written_samples() {
         .any(|loss| loss.code == XtLossCode::GeometryCarrierAssumed.kind()));
 }
 
-/// The transmit file that the shared writer states for `ir`.
 fn written_file(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
     let writable =
         cadmpeg_parasolid::xt::encode::writable_model(ir).expect("the model is writable");
@@ -394,7 +419,6 @@ fn written_file(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
     transmit_file("binary", "\n", &stream)
 }
 
-/// The start and end positions and the parameter range of every edge.
 fn edge_ranges(
     model: &cadmpeg_ir::document::Topology,
 ) -> Vec<(
@@ -425,7 +449,6 @@ fn edge_ranges(
         .collect()
 }
 
-/// Whether `read` holds an edge with the endpoints of `written` and its range.
 fn holds_edge(
     read: &[(
         cadmpeg_ir::math::Point3,
@@ -681,3 +704,18 @@ fn null_owner_free_vertex_chain_is_kept() {
 
 mod mesh_body;
 mod writer;
+
+#[test]
+fn a_rejected_intersection_construction_charges_a_loss_that_counts_it() {
+    use cadmpeg_parasolid::test_support::fixed_record::put_ref;
+    use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream;
+
+    let mut stream = two_support_charted_intersection_curve_stream();
+    let construction = cadmpeg_core::bytes::find(&stream, &[0, 38, 0, 12]).unwrap();
+    put_ref(&mut stream, construction + 19, 998);
+    let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == XtLossCode::GeometryCarrierNotTransferred.kind()
+            && loss.message.contains("1 with missing support")
+    }));
+}

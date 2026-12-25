@@ -6,8 +6,6 @@ use super::tokens_fixture::{
 };
 use crate::test_support::smbh_records::solved_records;
 
-/// The construction of the variable blend that is the first procedural surface
-/// of `ir`.
 #[track_caller]
 pub(crate) fn variable_blend_construction(
     ir: &cadmpeg_ir::CadIr,
@@ -43,15 +41,10 @@ pub(crate) fn revolution_intersection(
     intersection(&definition, [7.0, 11.0], referenced, side, has_pcurve, None)
 }
 
-/// The intersection of [`revolution_intersection`] on a cacheless helix
-/// surface. The path turns about the Z axis with radius 13 and pitch 12, and
-/// the profile line runs along the axis, so `S(u, t) = C(t) + u Z`. The curve
-/// is that surface at `t = pi / 6` for `u` from 6 to 10.
 pub(crate) fn helix_intersection(circular: bool, referenced: bool, side: usize) -> Vec<u8> {
     helix_intersection_over(circular, referenced, side, None)
 }
 
-/// [`helix_intersection`] with the stored parameter `interval`.
 pub(crate) fn helix_intersection_over(
     circular: bool,
     referenced: bool,
@@ -97,9 +90,6 @@ pub(crate) fn helix_intersection_over(
     intersection(&definition, [6.0, 10.0], referenced, side, true, interval)
 }
 
-/// An intersection whose support `side` is the spline subtype `definition`,
-/// with a linear pcurve from `u[0]` to `u[1]` at `v = pi / 6` and the stored
-/// parameter `interval`, or none.
 fn intersection(
     definition: &[u8],
     pcurve_u: [f64; 2],

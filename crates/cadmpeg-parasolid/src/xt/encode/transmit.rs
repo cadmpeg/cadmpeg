@@ -52,17 +52,12 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{BodyKind, Color, Face, LoopBoundary, PcurveUse, Sense};
 use cadmpeg_ir::units::FinitePoint3;
 
-/// The transmit description of a partition body.
 const TRANSMIT_DESCRIPTION: &str = ": TRANSMIT FILE (partition)";
 
-/// The direct schema token that names the base-13006 field lists.
 const TRANSMIT_SCHEMA: &str = "SCH_999_13006";
 
-/// The embedded schema token over base 13006 that a stream with mesh records
-/// states.
 const EMBEDDED_SCHEMA: &str = "SCH_999_13006_13006";
 
-/// The XMT indices of one written model.
 #[derive(Default)]
 struct Indices {
     bodies: BTreeMap<BodyId, u32>,
@@ -83,15 +78,12 @@ struct Indices {
     next: u32,
 }
 
-/// The fin identities one edge states: the fin that ends the edge and the fin
-/// that starts it, in that order.
 #[derive(Clone, Copy)]
 struct EdgeFins {
     ends: u32,
     starts: u32,
 }
 
-/// The fin identity of every coedge and the two fins of every edge.
 #[derive(Default)]
 struct Fins {
     coedges: BTreeMap<CoedgeId, u32>,
@@ -99,7 +91,6 @@ struct Fins {
     vertex_loops: BTreeMap<LoopId, u32>,
 }
 
-/// The supporting record identities of one B-spline carrier.
 #[derive(Clone, Copy)]
 struct NurbsIds {
     descriptor: u32,
@@ -108,28 +99,23 @@ struct NurbsIds {
     arrays: [u32; 4],
 }
 
-/// One written surface carrier family and its supporting records.
 #[derive(Clone)]
 enum SurfacePlan {
-    /// One fixed analytic carrier of the stated node type.
-    Analytic { kind: u16 },
-    /// One B-spline surface and its descriptor, data, and value records.
+    Analytic {
+        kind: u16,
+    },
     Nurbs(NurbsIds),
-    /// One constant-radius circular rolling-ball blend.
     Blend(BlendPlan),
-    /// One polygonal surface as a MESH record and its PSM mesh records.
     Mesh(mesh::MeshPlan),
-    /// One `SWEPT_SURF`: a section curve translated along a unit direction.
-    Swept { section: CurveId, sweep: [f64; 3] },
-    /// One full-revolution `SPUN_SURF`: a profile curve revolved about the
-    /// axis through `base`, in document length units.
+    Swept {
+        section: CurveId,
+        sweep: [f64; 3],
+    },
     Spun {
         profile: CurveId,
         base: cadmpeg_ir::math::Point3,
         axis: cadmpeg_ir::units::UnitVector3,
     },
-    /// One `OFFSET_SURF`: a support surface offset by a signed distance in
-    /// document length units, with the header sense of its recursive support.
     Offset {
         support: SurfaceId,
         distance: f64,
@@ -137,15 +123,10 @@ enum SurfacePlan {
     },
 }
 
-/// The null real of an absent `SWEPT_SURF`, `SPUN_SURF`, or `OFFSET_SURF`
-/// value.
 const NULL_REAL: f64 = crate::xt::driver::MISSING_TOLERANCE;
 
-/// The `OFFSET_SURF` check status of a surface the writer has not checked.
 const UNCHECKED_OFFSET: u8 = b'U';
 
-/// The fields of one rolling-ball `BLEND_SURF` record: its support surfaces, its
-/// spine, and the signed support offsets in document length units.
 #[derive(Clone)]
 struct BlendPlan {
     supports: [SurfaceId; 2],
@@ -153,36 +134,25 @@ struct BlendPlan {
     range: [f64; 2],
 }
 
-/// The `BLEND_SURF` subtype byte of a rolling-ball blend.
 const ROLLING_BALL_SUBTYPE: u8 = b'R';
 
-/// The thumb weight of each side of a circular rolling-ball cross-section.
 const CIRCULAR_THUMB_WEIGHT: f64 = 1.0;
 
-/// One written curve carrier family and its supporting records.
 #[derive(Clone)]
 enum CurvePlan {
-    /// One fixed analytic carrier of the stated node type.
-    Analytic { kind: u16 },
-    /// One B-spline curve and its descriptor, data, and value records.
+    Analytic {
+        kind: u16,
+    },
     Nurbs(NurbsIds),
-    /// One polyline and its data and position records.
     Polyline(polyline::PolylinePlan),
-    /// One surface-intersection construction and its chart and limit
-    /// records.
     Intersection(intersection::IntersectionPlan),
-    /// One surface-curve record over a parameter-space B-spline on its
-    /// support surface.
     SurfaceCurve {
         surface: SurfaceId,
         basis: PcurveCarrier,
-        /// The `SP_CURVE` identity and the ends of a `TRIMMED_CURVE` that
-        /// states a construction range inside the B-spline domain.
         trim: Option<(u32, TrimEnds)>,
     },
 }
 
-/// One written parameter-space curve and its supporting records.
 #[derive(Clone)]
 struct PcurveCarrier {
     main: u32,
@@ -197,18 +167,13 @@ struct PcurveCarrier {
     parameters: PcurveParameters,
 }
 
-/// The map from a neutral parameter-space curve parameter to the parameter of
-/// its written B-spline.
 #[derive(Clone, Copy)]
 enum PcurveParameters {
-    /// The B-spline keeps the neutral parameter.
     Same,
-    /// The B-spline is this arc.
     Arc(RationalArc),
 }
 
 impl PcurveParameters {
-    /// The B-spline parameter of the neutral parameter `value`.
     fn written(self, value: f64) -> f64 {
         match self {
             Self::Same => value,
@@ -220,17 +185,10 @@ impl PcurveParameters {
     }
 }
 
-/// The quarter arcs of one turn of a written harmonic curve.
 const HARMONIC_TURN_ARCS: u32 = 4;
 
-/// The most arcs of a written conic. For a harmonic curve they are two turns,
-/// so a closed use that starts between two quarter angles fits after the
-/// quarter below it.
 const CONIC_MAXIMUM_ARCS: u32 = 8;
 
-/// The range from the quarter angle at or below the start of `extent` that
-/// holds `extent`: one turn, or up to two turns in quarter arcs. `None` where
-/// two turns do not hold it.
 fn quarter_range([low, high]: [f64; 2]) -> Option<[f64; 2]> {
     let quarter = std::f64::consts::FRAC_PI_2;
     let start = (low / quarter).floor() * quarter;
@@ -251,27 +209,21 @@ impl PcurveCarrier {
     }
 }
 
-/// One surface-curve record that binds a parameter-space curve to a surface.
 #[derive(Clone)]
 struct SurfaceCurvePlan {
     xmt: u32,
     surface: SurfaceId,
     basis: u32,
-    /// The sense in which the FIN runs along the parameter-space curve.
     sense: Sense,
     tolerance: f64,
 }
 
-/// One trimmed-curve record that states an edge or coedge interval on a basis
-/// curve.
 struct TrimmedCurvePlan {
     xmt: u32,
     basis: u32,
     ends: TrimEnds,
 }
 
-/// The ends of a `TRIMMED_CURVE`: the basis parameters in native units and the
-/// points of the basis there in metres.
 #[derive(Clone, Copy)]
 struct TrimEnds {
     parameters: [f64; 2],
@@ -279,8 +231,6 @@ struct TrimEnds {
 }
 
 impl TrimEnds {
-    /// The ends at `parameters`, whose basis has the points `points`. An end
-    /// where the basis has no point takes the vertex that it reaches.
     fn new(
         parameters: [f64; 2],
         points: [Option<Point3>; 2],
@@ -297,7 +247,6 @@ impl TrimEnds {
     }
 }
 
-/// The points of the solved form of `curve` at `parameters`.
 fn curve_points(
     curve: Option<&cadmpeg_ir::geometry::Curve>,
     parameters: [f64; 2],
@@ -316,7 +265,6 @@ fn curve_points(
     Ok(points)
 }
 
-/// The points of `surface` under `pcurve` at `parameters`.
 fn pcurve_points(
     index: &ModelIndex<'_>,
     surface: &SurfaceGeometry,
@@ -339,7 +287,6 @@ fn pcurve_points(
     Ok(points)
 }
 
-/// The positions of the start and end vertices of `edge`.
 fn edge_positions(
     index: &ModelIndex<'_>,
     edge: &cadmpeg_ir::topology::Edge,
@@ -349,7 +296,6 @@ fn edge_positions(
     Some([position(&ends.start)?, position(&ends.end)?])
 }
 
-/// The positions of the vertices at the start and end of the FIN of `coedge`.
 fn fin_positions(
     index: &ModelIndex<'_>,
     coedge: &cadmpeg_ir::topology::Coedge,
@@ -362,7 +308,6 @@ fn fin_positions(
     })
 }
 
-/// The lists one record needs from the written model.
 struct Sources<'a> {
     ir: &'a CadIr,
     indices: Indices,
@@ -372,23 +317,16 @@ struct Sources<'a> {
     pcurve_carriers: BTreeMap<PcurveId, PcurveCarrier>,
     surface_curves: Vec<SurfaceCurvePlan>,
     trimmed_curves: Vec<TrimmedCurvePlan>,
-    /// The trimmed record that states the interval of a bounded edge.
     edge_trims: BTreeMap<EdgeId, TrimmedCurvePlan>,
-    /// The curve record that the FIN of a coedge names.
     fin_curves: BTreeMap<CoedgeId, u32>,
     profile: &'a EmitterProfile<'a>,
     parts: &'a PartStructure,
     parts_indices: assembly::PartIndices,
     owners: Owners<'a>,
-    /// The offsets whose `OFFSET_SURF` header states the `-` sense of their
-    /// recursive `B_SURFACE` support.
     reversed_nurbs_offsets: BTreeSet<SurfaceId>,
-    /// The per-vertex normals of each polygonal surface a tessellation shades.
     mesh_normals: BTreeMap<SurfaceId, Vec<[f64; 3]>>,
 }
 
-/// The first owner of each point, surface, and curve carrier in model order,
-/// and the edges by identity.
 struct Owners<'a> {
     points: BTreeMap<&'a PointId, &'a VertexId>,
     surfaces: BTreeMap<&'a SurfaceId, &'a FaceId>,
@@ -474,7 +412,6 @@ impl Sources<'_> {
     }
 }
 
-/// Allocate one identity in a map and return its XMT index.
 fn allocate<T: Ord>(map: &mut BTreeMap<T, u32>, id: T, next: &mut u32) -> Result<u32, CodecError> {
     let value = *next;
     *next = next
@@ -484,26 +421,22 @@ fn allocate<T: Ord>(map: &mut BTreeMap<T, u32>, id: T, next: &mut u32) -> Result
     Ok(value)
 }
 
-/// Return the two fin XMT indices of a written edge.
 fn need_fins(map: &BTreeMap<EdgeId, EdgeFins>, id: &EdgeId) -> Result<EdgeFins, CodecError> {
     map.get(id)
         .copied()
         .ok_or_else(|| CodecError::malformed("XT transmit stream has no edge fin records"))
 }
 
-/// Return the XMT index of a written identity.
 fn need<T: Ord>(map: &BTreeMap<T, u32>, id: &T, what: &str) -> Result<u32, CodecError> {
     map.get(id)
         .copied()
         .ok_or_else(|| CodecError::malformed(format!("XT transmit stream has no {what} record")))
 }
 
-/// Return the millimeter coordinate scaled to the model metre unit.
 fn metres(value: f64, profile: &EmitterProfile<'_>) -> f64 {
     super::length::metres(value, profile.length_scale)
 }
 
-/// One writable node field sequence.
 struct Fields<'a> {
     bytes: &'a mut Vec<u8>,
 }
@@ -543,11 +476,6 @@ impl Fields<'_> {
     }
 }
 
-/// The node bytes of one transmit stream.
-///
-/// An embedded-schema stream states first-use schema information after the
-/// type of the first node of each type: `ff` for a base type, and the complete
-/// declaration for a mesh type. A direct-schema stream states none.
 struct Sink {
     bytes: Vec<u8>,
     declared: Option<std::collections::BTreeSet<u16>>,
@@ -567,7 +495,6 @@ impl std::ops::DerefMut for Sink {
     }
 }
 
-/// Write one schema node with its kind, XMT identity, and base field sequence.
 fn node(
     out: &mut Sink,
     kind: u16,
@@ -577,8 +504,6 @@ fn node(
     node_with_count(out, kind, None, xmt, fields)
 }
 
-/// Write one schema node whose definition states a variable-length field, so a
-/// `u32` count precedes its identity.
 fn node_with_count(
     out: &mut Sink,
     kind: u16,
@@ -607,7 +532,6 @@ fn node_with_count(
     fields(&mut Fields { bytes: out })
 }
 
-/// The first-use byte that declares the base field list of a node type.
 const BASE_FIELD_LIST: u8 = 0xff;
 
 /// Write the neutral-binary transmit stream of the model's B-Rep shapes. A
@@ -770,7 +694,6 @@ pub fn write_transmit_header(
     Ok(out)
 }
 
-/// Assign the XMT indices of every node this writer states.
 fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
     for body in &sources.ir.geometry.bodies {
         allocate(
@@ -1030,7 +953,6 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// Assign one fin to every coedge and two fins to every edge.
 fn allocate_fins(sources: &mut Sources<'_>) -> Result<(), CodecError> {
     let mut by_edge: BTreeMap<EdgeId, Vec<CoedgeId>> = BTreeMap::new();
     for coedge in &sources.ir.geometry.coedges {
@@ -1091,8 +1013,6 @@ fn allocate_fins(sources: &mut Sources<'_>) -> Result<(), CodecError> {
 /// domain end: the rounding of an accumulated chart parameter.
 const EPS_PCURVE_RANGE_DOMAIN_RELATIVE: f64 = 1.0e-12;
 
-/// The interval on which a FIN evaluates its pcurve: the use range, else the
-/// pcurve range when that range is narrower than the pcurve domain.
 fn use_interval(use_: &PcurveUse, pcurve: Option<&Pcurve>) -> Option<[f64; 2]> {
     if let Some(range) = use_.parameter_range {
         return Some(range.endpoints());
@@ -1115,21 +1035,15 @@ fn use_interval(use_: &PcurveUse, pcurve: Option<&Pcurve>) -> Option<[f64; 2]> {
     (!whole).then_some(range)
 }
 
-/// The interval on which a FIN evaluates its pcurve use.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum FinInterval {
-    /// The use range, or the pcurve range narrower than the pcurve domain.
     Stated([f64; 2]),
-    /// The interval over which a pcurve with no range reaches the edge ends.
     Derived([f64; 2]),
-    /// A pcurve with no range whose ends reach the edge ends over no interval.
     Unreached,
-    /// A pcurve with no range that evaluates over its domain.
     Domain,
 }
 
 impl FinInterval {
-    /// The stated or derived interval.
     pub(super) const fn interval(self) -> Option<[f64; 2]> {
         match self {
             Self::Stated(interval) | Self::Derived(interval) => Some(interval),
@@ -1138,7 +1052,6 @@ impl FinInterval {
     }
 }
 
-/// The pcurves of a model and the intervals of their FIN uses.
 pub(super) struct FinIntervals<'a> {
     pcurves: BTreeMap<&'a PcurveId, &'a Pcurve>,
     uses: UseIntervals<'a, 'static, 'static>,
@@ -1153,22 +1066,14 @@ impl<'a> FinIntervals<'a> {
                 .iter()
                 .map(|pcurve| (&pcurve.id, pcurve))
                 .collect(),
-            // The reader attaches a pcurve whose ends evaluate to the vertices
-            // within the resolution of the modeller.
             uses: UseIntervals::new(ir, EvaluationAdmission::Standard, LINEAR_RESOLUTION_MM),
         }
     }
 
-    /// The pcurve that `use_` names.
     pub(super) fn pcurve(&self, use_: &PcurveUse) -> Option<&'a Pcurve> {
         self.pcurves.get(&use_.pcurve).copied()
     }
 
-    /// The interval on which the FIN of `coedge` evaluates `use_`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ResourceLimit`] when an evaluation refuses to continue.
     pub(super) fn of(
         &self,
         coedge: &cadmpeg_ir::topology::Coedge,
@@ -1190,13 +1095,6 @@ impl<'a> FinIntervals<'a> {
             .map_or(FinInterval::Unreached, FinInterval::Derived))
     }
 
-    /// `interval` of `use_` from the start of the FIN of `coedge` to its end.
-    /// The range of the use runs that way. Another interval takes the direction
-    /// that its points on the face decide, and its own where they decide none.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ResourceLimit`] when an evaluation refuses to continue.
     fn along_fin(
         &self,
         coedge: &cadmpeg_ir::topology::Coedge,
@@ -1217,7 +1115,6 @@ impl<'a> FinIntervals<'a> {
     }
 }
 
-/// Allocate the parameter-space curve records and their surface-curve bindings.
 fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result<(), CodecError> {
     let fin_intervals = FinIntervals::new(sources.ir);
     let surfaces: BTreeMap<&SurfaceId, &cadmpeg_ir::geometry::Surface> = sources
@@ -1350,7 +1247,6 @@ fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result
             })
             .ok_or_else(|| CodecError::malformed("XT transmit pcurve has no carrier"))?;
         let derived = derived.get(&coedge.id).copied();
-        // A FIN that runs forward along the whole carrier domain states no trim.
         let whole = stated.is_none()
             && derived.is_none_or(|interval| {
                 interval.map(|value| Some(parameters.written(value))) == domain
@@ -1399,12 +1295,6 @@ fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result
     Ok(())
 }
 
-/// Allocate one `TRIMMED_CURVE` for each edge that bounds a B-spline,
-/// intersection, line, circle, or ellipse carrier. The decoder reads an
-/// untrimmed edge on these carriers with no interval, or with the full
-/// B-spline or chart domain. The parameters are in the native unit of the
-/// basis: knot and chart parameters unscaled, a line distance in metres, and
-/// a circle or ellipse angle in radians.
 fn allocate_edge_trims(
     sources: &mut Sources<'_>,
     index: &ModelIndex<'_>,
@@ -1444,10 +1334,6 @@ fn allocate_edge_trims(
     Ok(())
 }
 
-/// The surface-curve plan of a procedural parametric surface curve: one
-/// `SP_CURVE` record over the B-spline parameter-space curve of its support.
-/// The reader takes the `TRIMMED_CURVE` interval as stated, also where it leaves
-/// the B-curve domain, so the interval is written as decoded.
 fn surface_curve_plan(
     sources: &mut Sources<'_>,
     index: &ModelIndex<'_>,
@@ -1506,8 +1392,6 @@ fn surface_curve_plan(
     }))
 }
 
-/// The B-spline that states `geometry` over `extent`, and the map to its
-/// parameter.
 fn reference_spline<'a>(
     geometry: &'a PcurveGeometry,
     id: &dyn std::fmt::Display,
@@ -1549,7 +1433,6 @@ fn reference_spline<'a>(
     Ok((Cow::Owned(nurbs), parameters))
 }
 
-/// Build one serialized parameter-space curve record set.
 fn build_pcurve_carrier(
     geometry: &PcurveGeometry,
     id: &dyn std::fmt::Display,
@@ -1607,20 +1490,13 @@ fn build_pcurve_carrier(
     })
 }
 
-/// The serialized parameter units of one parameter-space curve.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PcurveUnits {
-    /// The unit class: the lane order and the lanes stated in metres.
     class: u8,
-    /// The factor from the neutral `v` parameter to the written `v`
-    /// parameter. A linear sweep with a sweep vector of length `L` is written
-    /// with the unit direction, so its written `v` is `L` times the neutral
-    /// `v`; every other surface keeps its `v`.
     v_scale: f64,
 }
 
 impl PcurveUnits {
-    /// The units of `class` with the neutral `v` parameter.
     const fn of(class: u8) -> Self {
         Self {
             class,
@@ -1629,10 +1505,6 @@ impl PcurveUnits {
     }
 }
 
-/// The pcurve units of `surface`, with a linear sweep of `ir` stated in
-/// the units of its sweep and section parameters, an axis revolution of `ir`
-/// stated as the profile parameter and then the angle, and an offset stated
-/// in the units of its recursive support in `surfaces`.
 fn support_pcurve_unit_class(
     owners: &Owners<'_>,
     surfaces: &BTreeMap<&SurfaceId, &cadmpeg_ir::geometry::Surface>,
@@ -1671,9 +1543,6 @@ fn pcurve_unit_class(surface: &SurfaceGeometry) -> PcurveUnits {
     })
 }
 
-/// The `INTERSECTION_DATA` values of the complete support lanes of `chart`, each
-/// in the pcurve parameter order and units of its support surface.
-/// The edge curve and face surface of each coedge without a pcurve.
 fn unattached_coedge_supports(ir: &CadIr) -> BTreeSet<(&CurveId, &SurfaceId)> {
     let model = &ir.geometry;
     let face_surfaces: BTreeMap<_, _> = model
@@ -1729,9 +1598,6 @@ fn support_lane_values(
     intersection::support_values(lanes)
 }
 
-/// Convert one neutral parameter pair into the serialized parameter units of
-/// `unit_class`. Classes 3 and 4 state the profile parameter first and the
-/// angle second; class 3 states the profile parameter in metres.
 fn serialized_pcurve_uv(
     unit_class: PcurveUnits,
     profile: &EmitterProfile<'_>,
@@ -1747,8 +1613,6 @@ fn serialized_pcurve_uv(
     })
 }
 
-/// The homogeneous serialized lanes of the neutral parameter pair `uv` with
-/// `weight`, in the units of `unit_class`.
 fn serialized_pcurve_pole(
     unit_class: PcurveUnits,
     profile: &EmitterProfile<'_>,
@@ -1765,8 +1629,6 @@ fn serialized_pcurve_pole(
     })
 }
 
-/// The neutral lane that each serialized lane of `unit_class` states, and
-/// whether it states that lane in metres.
 fn pcurve_lanes(unit_class: u8) -> [(usize, bool); 2] {
     match unit_class {
         0 => [(0, true), (1, true)],
@@ -1777,8 +1639,6 @@ fn pcurve_lanes(unit_class: u8) -> [(usize, bool); 2] {
     }
 }
 
-/// Write one parameter-space B-spline with its descriptor, data, and value
-/// records.
 fn write_pcurve_carrier(out: &mut Sink, carrier: &PcurveCarrier) -> Result<(), CodecError> {
     let stride = if carrier.rational { 3 } else { 2 };
     let count = u32::try_from(carrier.poles.len() / stride)
@@ -1831,7 +1691,6 @@ fn write_pcurve_carrier(out: &mut Sink, carrier: &PcurveCarrier) -> Result<(), C
     Ok(())
 }
 
-/// Write one `TRIMMED_CURVE` record of `owner` on `basis`.
 fn write_trimmed_curve(
     out: &mut Sink,
     xmt: u32,
@@ -1858,7 +1717,6 @@ fn write_trimmed_curve(
     })
 }
 
-/// Write the parameter-space curve, trimmed-curve, and surface-curve records.
 fn write_pcurve_families(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     for carrier in sources.pcurve_carriers.values() {
         write_pcurve_carrier(out, carrier)?;
@@ -1890,7 +1748,6 @@ fn write_pcurve_families(out: &mut Sink, sources: &mut Sources<'_>) -> Result<()
     Ok(())
 }
 
-/// Write the POINT records.
 fn write_points(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     for point in &sources.ir.geometry.points {
         let xmt = need(&sources.indices.points, &point.id, "point")?;
@@ -1919,7 +1776,6 @@ fn write_points(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
     Ok(())
 }
 
-/// Write the VERTEX records.
 fn write_vertices(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     let mut free_next: BTreeMap<&VertexId, &VertexId> = BTreeMap::new();
     let mut free_previous: BTreeMap<&VertexId, &VertexId> = BTreeMap::new();
@@ -1977,7 +1833,6 @@ fn write_vertices(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
     Ok(())
 }
 
-/// Write the FIN records.
 fn write_fins(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     let mut rings: BTreeMap<LoopId, Vec<u32>> = BTreeMap::new();
     for loop_ in &sources.ir.geometry.loops {
@@ -2087,8 +1942,6 @@ fn write_fins(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErro
             })?;
         }
         if !has_coedge_starts {
-            // The partner of a single coedge runs the other way and ends where
-            // the coedge begins, so the reader starts the coedge there.
             let ends = edge_ends(edge)?;
             let (vertex, sense) = match use_senses.get(&edge.id).map(Vec::as_slice) {
                 Some([Sense::Reversed]) => (&ends.end, Sense::Forward),
@@ -2114,7 +1967,6 @@ fn write_fins(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErro
     Ok(())
 }
 
-/// The vertices of one edge; the transmit form states a vertex at each end.
 fn edge_ends(
     edge: &cadmpeg_ir::topology::Edge,
 ) -> Result<&cadmpeg_ir::topology::EdgeEnds, CodecError> {
@@ -2123,7 +1975,6 @@ fn edge_ends(
     })
 }
 
-/// Write the EDGE records.
 fn write_edges(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     let mut wire_next: BTreeMap<EdgeId, EdgeId> = BTreeMap::new();
     let mut wire_previous: BTreeMap<EdgeId, EdgeId> = BTreeMap::new();
@@ -2178,7 +2029,6 @@ fn write_edges(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErr
     Ok(())
 }
 
-/// Write the LOOP records.
 fn write_loops(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     let mut next_loop: BTreeMap<LoopId, LoopId> = BTreeMap::new();
     for face in &sources.ir.geometry.faces {
@@ -2220,10 +2070,6 @@ fn write_loops(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErr
     Ok(())
 }
 
-/// The FACE sense against the sense-oriented normal of its written surface
-/// record. The record normal is opposite the model normal `∂u × ∂v` over a
-/// `SPUN_SURF` and its offsets, whose headers state the forward sense, and
-/// over an offset whose header repeats the `-` sense of its `B_SURFACE`.
 fn serialized_face_sense(face: &Face, reversed_normals: &BTreeSet<SurfaceId>) -> Sense {
     match (face.sense, reversed_normals.contains(&face.surface)) {
         (Sense::Forward, true) => Sense::Reversed,
@@ -2232,7 +2078,6 @@ fn serialized_face_sense(face: &Face, reversed_normals: &BTreeSet<SurfaceId>) ->
     }
 }
 
-/// Write the FACE records.
 fn write_faces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     let mut next_face: BTreeMap<FaceId, FaceId> = BTreeMap::new();
     let child_lists = sources.ir.geometry.child_lists();
@@ -2295,11 +2140,6 @@ fn write_faces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErr
     Ok(())
 }
 
-/// Write the SHELL records.
-///
-/// A body-shape shell states a null shell chain: the reference reader admits a
-/// shell as a body boundary only when `next_shell` is null. A wire shell states
-/// its wireframe-edge chain through `edge` and keeps `next_shell` null too.
 fn write_shells(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     let mut by_body = BTreeMap::new();
     for region in &sources.ir.geometry.regions {
@@ -2358,7 +2198,6 @@ fn write_shells(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
     Ok(())
 }
 
-/// Write the REGION records.
 fn write_regions(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     for region in &sources.ir.geometry.regions {
         let xmt = need(&sources.indices.regions, &region.id, "region")?;
@@ -2383,7 +2222,6 @@ fn write_regions(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecE
     Ok(())
 }
 
-/// Write the BODY records.
 fn write_bodies(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     let highest = sources
         .indices
@@ -2445,7 +2283,6 @@ fn write_bodies(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
     Ok(())
 }
 
-/// Write the surface carrier records.
 fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     for surface in &sources.ir.geometry.surfaces {
         let xmt = need(&sources.indices.surfaces, &surface.id, "surface")?;
@@ -2514,9 +2351,6 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                 let centre = sphere.center().get();
                 let axis = sphere.frame().axis().as_raw();
                 let x_axis = sphere.frame().reference().as_raw();
-                // A sphere of negative radius has its natural normal toward
-                // its centre: the record states the magnitude and the
-                // reversed sense.
                 let signed = sphere.radius().get();
                 let radius = metres(signed.abs(), sources.profile);
                 let sense = if signed < 0.0 {
@@ -2545,9 +2379,6 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                 } else {
                     major
                 };
-                // The tube of a negative minor radius is the same tube, its
-                // normal pointing out of it, so the record states the
-                // magnitude.
                 let minor = metres(torus.minor_radius().get().abs(), sources.profile);
                 analytic_record(out, kind::TORUS, xmt, owner, |f| {
                     f.vector(metres_vec(centre, sources.profile));
@@ -2654,14 +2485,6 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
     Ok(())
 }
 
-/// The `BLEND_SURF` fields of a rolling ball of `signed_radius` on `supports`
-/// about `spine`.
-///
-/// The signed range at each support is the radius magnitude with the sign of
-/// that support's offset side, and the first range is the signed radius, so a
-/// radius whose sign disagrees with the first side is stated with that side's
-/// sign. A zero radius states the zero-radius canal of an edge, and each range
-/// is a signed zero.
 fn blend_plan(supports: [&BlendSupport; 2], spine: &CurveId, signed_radius: f64) -> BlendPlan {
     BlendPlan {
         supports: supports.map(|support| support.surface.clone()),
@@ -2676,8 +2499,6 @@ fn blend_plan(supports: [&BlendSupport; 2], spine: &CurveId, signed_radius: f64)
     }
 }
 
-/// The written family of the cacheless procedural `surface` over
-/// `construction`.
 fn procedural_surface_plan(
     sources: &Sources<'_>,
     surface: &cadmpeg_ir::geometry::Surface,
@@ -2714,7 +2535,6 @@ fn procedural_surface_plan(
     }
 }
 
-/// The refusal of a derived surface whose construction `record` cannot state.
 fn derived_refusal(
     sources: &Sources<'_>,
     surface: &SurfaceId,
@@ -2727,24 +2547,16 @@ fn derived_refusal(
     ))
 }
 
-/// Whether the model states the curve carrier `id`.
 fn states_curve(sources: &Sources<'_>, id: &CurveId) -> bool {
     sources.owners.lines.contains_key(id)
 }
 
-/// The length of the sweep vector of `sweep`, when it is not a unit vector.
-///
-/// A `SWEPT_SURF` states a unit sweep direction. The sweep `C(u) + v·D` with
-/// `|D| = L` is the sweep `C(u) + (L·v)·D/L`, so the writer states `D/L` and
-/// writes `L·v` for every `v` parameter on the surface.
 pub(super) fn restated_sweep_length(sweep: &LinearSweepSurfaceConstruction) -> Option<f64> {
     cadmpeg_ir::units::SumSquaresUnitVector3::new(sweep.direction().get())
         .is_none()
         .then(|| sweep.direction().norm())
 }
 
-/// The `SWEPT_SURF` fields of a linear sweep, with the unit direction of its
-/// sweep vector.
 fn swept_plan(
     sources: &Sources<'_>,
     surface: &SurfaceId,
@@ -2770,7 +2582,6 @@ fn swept_plan(
     })
 }
 
-/// The `SPUN_SURF` fields of a full axis revolution.
 fn spun_plan(
     sources: &Sources<'_>,
     surface: &SurfaceId,
@@ -2791,11 +2602,6 @@ fn spun_plan(
     })
 }
 
-/// The `OFFSET_SURF` fields of an offset. The record continues a B-spline
-/// support linearly outside its knot rectangle. A construction that ends its
-/// support at the support domain has the same points inside that domain, and
-/// on every support other than a B-spline, so the record states it with the
-/// linear continuation.
 fn offset_plan(
     sources: &Sources<'_>,
     surface: &SurfaceId,
@@ -2826,7 +2632,6 @@ fn offset_plan(
     })
 }
 
-/// Write one fixed analytic curve or surface record with its common header.
 fn analytic_record(
     out: &mut Sink,
     kind: u16,
@@ -2837,7 +2642,6 @@ fn analytic_record(
     sensed_record(out, kind, xmt, owner, Sense::Forward, values)
 }
 
-/// Write one curve or surface record whose common header states `sense`.
 fn sensed_record(
     out: &mut Sink,
     kind: u16,
@@ -2858,7 +2662,6 @@ fn sensed_record(
     })
 }
 
-/// Write the curve carrier records.
 fn write_curves(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     for curve in &sources.ir.geometry.curves {
         let xmt = need(&sources.indices.curves, &curve.id, "curve")?;
@@ -2977,7 +2780,6 @@ fn write_curves(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
     Ok(())
 }
 
-/// Write one B-spline surface with its descriptor, data, and value records.
 fn write_nurbs_surface(
     out: &mut Sink,
     sources: &mut Sources<'_>,
@@ -3070,7 +2872,6 @@ fn write_nurbs_surface(
     Ok(())
 }
 
-/// Write one B-spline curve with its descriptor, data, and value records.
 fn write_nurbs_curve(
     out: &mut Sink,
     sources: &mut Sources<'_>,
@@ -3137,7 +2938,6 @@ fn write_nurbs_curve(
     Ok(())
 }
 
-/// The owning face of one surface carrier.
 fn surface_owner(sources: &Sources<'_>, id: &SurfaceId) -> Result<u32, CodecError> {
     sources
         .owners
@@ -3148,7 +2948,6 @@ fn surface_owner(sources: &Sources<'_>, id: &SurfaceId) -> Result<u32, CodecErro
         .map(|owner| owner.unwrap_or(1))
 }
 
-/// The owning edge of one curve carrier.
 fn curve_owner(sources: &Sources<'_>, id: &CurveId) -> Result<u32, CodecError> {
     sources
         .owners
@@ -3159,7 +2958,6 @@ fn curve_owner(sources: &Sources<'_>, id: &CurveId) -> Result<u32, CodecError> {
         .map(|owner| owner.unwrap_or(1))
 }
 
-/// Scale one finite point to the model metre unit.
 fn metres_vec(value: cadmpeg_ir::math::Point3, profile: &EmitterProfile<'_>) -> [f64; 3] {
     [
         metres(value.x, profile),
@@ -3168,7 +2966,6 @@ fn metres_vec(value: cadmpeg_ir::math::Point3, profile: &EmitterProfile<'_>) -> 
     ]
 }
 
-/// The homogeneous metre coordinates of `value` with `weight`.
 fn weighted_metres_vec(
     value: cadmpeg_ir::math::Point3,
     weight: f64,
@@ -3178,7 +2975,6 @@ fn weighted_metres_vec(
         .map(|coordinate| super::length::weighted_metres(coordinate, weight, profile.length_scale))
 }
 
-/// Collapse a knot vector into its distinct values and multiplicities.
 fn unique_knots(knots: &[f64]) -> Result<Vec<(f64, u16)>, CodecError> {
     let mut unique: Vec<(f64, u16)> = Vec::new();
     for &knot in knots {
@@ -3195,7 +2991,6 @@ fn unique_knots(knots: &[f64]) -> Result<Vec<(f64, u16)>, CodecError> {
     Ok(unique)
 }
 
-/// Expand a curve's poles into the homogeneous layout its descriptor states.
 fn homogeneous_curve_poles(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     profile: &EmitterProfile<'_>,
@@ -3221,7 +3016,6 @@ fn homogeneous_curve_poles(
     out
 }
 
-/// Expand a surface's poles into the homogeneous layout its descriptor states.
 fn homogeneous_surface_poles(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     profile: &EmitterProfile<'_>,
@@ -3247,10 +3041,15 @@ fn homogeneous_surface_poles(
     out
 }
 
-/// Write one variable-length real array record.
 fn write_real_array(out: &mut Sink, xmt: u32, values: &[f64]) -> Result<(), CodecError> {
     let count = u32::try_from(values.len())
         .map_err(|_| CodecError::malformed("XT real array length does not fit u32"))?;
+    if !values.iter().all(|value| value.is_finite()) {
+        return Err(CodecError::NotImplemented(
+            "XT transmit cannot store a pole that has no finite value in metres times its weight"
+                .into(),
+        ));
+    }
     node_with_count(out, kind::BSPLINE_VERTICES, Some(count), xmt, |f| {
         for value in values {
             f.real(*value);
@@ -3259,7 +3058,6 @@ fn write_real_array(out: &mut Sink, xmt: u32, values: &[f64]) -> Result<(), Code
     })
 }
 
-/// Write one variable-length knot-multiplicity array record.
 fn write_mult_array(out: &mut Sink, xmt: u32, values: &[(f64, u16)]) -> Result<(), CodecError> {
     let count = u32::try_from(values.len())
         .map_err(|_| CodecError::malformed("XT multiplicity array length does not fit u32"))?;
@@ -3277,7 +3075,6 @@ fn write_mult_array(out: &mut Sink, xmt: u32, values: &[(f64, u16)]) -> Result<(
     })
 }
 
-/// Write one variable-length distinct-knot array record.
 fn write_knot_array(out: &mut Sink, xmt: u32, values: &[(f64, u16)]) -> Result<(), CodecError> {
     let count = u32::try_from(values.len())
         .map_err(|_| CodecError::malformed("XT knot array length does not fit u32"))?;

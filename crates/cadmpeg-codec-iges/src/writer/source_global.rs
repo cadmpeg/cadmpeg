@@ -31,30 +31,21 @@ const RESTATED_FIELDS: &[(usize, &str)] = &[
     (26, "application protocol"),
 ];
 
-/// The columns of a Global card that hold section text.
 const GLOBAL_TEXT_COLUMNS: usize = 72;
 
-/// What the writer states in each restated Global field.
 #[derive(Default)]
 pub(super) struct GlobalRestatement {
-    /// The text of each field the writer takes from the source, by field
-    /// number. An empty text is an omitted field.
     fields: BTreeMap<usize, String>,
-    /// The source fields the writer states with its own value.
     unrestated: Vec<Unrestated>,
 }
 
-/// A source Global field the writer states with its own value.
 struct Unrestated {
     number: usize,
     name: &'static str,
-    /// The source value, as Global text.
     source: String,
 }
 
 impl GlobalRestatement {
-    /// Reads the source Global cards of `ir` for a write of `version`. A
-    /// document with no source Global cards restates nothing.
     pub(super) fn of(token: NativeToken, ir: &CadIr, version: crate::IgesVersion) -> Self {
         let Some(bytes) = source_global_bytes(token, ir) else {
             return Self::default();
@@ -163,16 +154,12 @@ impl GlobalRestatement {
         restatement
     }
 
-    /// Each Global field number the writer restates from the source, with
-    /// the text it states.
     pub(super) fn fields(&self) -> impl Iterator<Item = (usize, &str)> {
         self.fields
             .iter()
             .map(|(number, text)| (*number, text.as_str()))
     }
 
-    /// A loss for each source field the written Global `fields` states with
-    /// the writer's value, naming both values.
     pub(super) fn losses<'a>(
         &'a self,
         fields: &'a [String],
@@ -190,13 +177,9 @@ impl GlobalRestatement {
     }
 }
 
-/// What the writer states in one Global field of a source.
 enum Statement {
-    /// The source value, as Global text.
     Source(String),
-    /// The writer's own value, which states the source value.
     WriterValue,
-    /// The writer's own value, which does not state the source value.
     Unrestated,
 }
 
@@ -250,7 +233,6 @@ fn hollerith(text: &[u8]) -> Option<String> {
         .then(|| format!("{}H{}", text.len(), String::from_utf8_lossy(text)))
 }
 
-/// `value` as Global text, or a word for a value the source does not state.
 fn source_text(value: &SourceField) -> String {
     match value {
         SourceField::Omitted => "an omitted value".to_owned(),

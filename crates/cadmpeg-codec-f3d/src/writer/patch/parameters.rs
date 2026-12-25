@@ -6,7 +6,6 @@ use std::ops::Range;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeArena, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::kept_source::read_back;
 use cadmpeg_ir::codec::write::{evaluation_stale, value_unwritable};
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
@@ -14,7 +13,6 @@ use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::{CadIr, Design};
-use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
@@ -32,11 +30,9 @@ use crate::writer::generate::design::parameters::{
     database_value, printed_expression, reference_ids,
 };
 use crate::writer::generate::design::position;
-use crate::writer::primitives::f3d_native;
 
 use super::design::Edit;
 
-/// The parameter edits of a patch, and the byte patches that write them.
 pub(super) struct Parameters {
     changes: BTreeMap<ParameterId, Change>,
     bulk: BTreeMap<String, Vec<Replacement>>,
@@ -44,8 +40,6 @@ pub(super) struct Parameters {
     pub(super) written: BTreeMap<ParameterId, Written>,
 }
 
-/// The expression text and the cached value that a byte patch stores in a
-/// parameter record.
 pub(in crate::writer) struct Written {
     pub(in crate::writer) expression: Option<String>,
     pub(in crate::writer) value: Option<CellValue>,
@@ -235,39 +229,28 @@ impl Parameters {
         Ok(())
     }
 
-    pub(super) fn verify(
+    pub(super) fn is_empty(&self) -> bool {
+        self.changes.is_empty()
+    }
+
+    pub(super) fn differences(
         &self,
-        ctx: &DecodeContext<'_>,
-        token: NativeToken,
-        archive: &[u8],
         target: &CadIr,
-        losses: &mut Vec<LossNote>,
-    ) -> Result<(), CodecError> {
-        if self.changes.is_empty() {
-            return Ok(());
-        }
-        let read = read_back(archive, ctx.policy().limits, |ctx, root| {
-            let scan = crate::container::scan_for_write(ctx, root)?;
-            let decoded = crate::writer::decoded(ctx, token, &scan)?;
-            let native = f3d_native(ctx, token, decoded.ir())?.unwrap_or_default();
-            Ok((decoded, native))
-        });
-        let (decoded, native) = match read {
-            Ok((decoded, native)) => (Some(decoded), native),
-            Err(error) if is_fatal(&error) => return Err(error),
-            Err(_) => (None, F3dNative::default()),
-        };
+        read: &CadIr,
+        native: &F3dNative,
+    ) -> Option<LossNote> {
         let records = native
             .design_parameters
             .iter()
             .map(|record| (neutral_parameter_id(record), record))
             .collect::<BTreeMap<_, _>>();
-        let design = decoded
+        let design = read
+            .design
+            .parameters
             .iter()
-            .flat_map(|decoded| &decoded.ir().design.parameters)
             .map(|parameter| (&parameter.id, parameter))
             .collect::<BTreeMap<_, _>>();
-        losses.extend(value_unwritable(
+        value_unwritable(
             "F3D",
             "reads these edited Design parameters with a missing or different expression or value",
             self.changes
@@ -276,8 +259,15 @@ impl Parameters {
                     !change.reads_back(design.get(*id).copied(), &records, &target.tolerances)
                 })
                 .map(|(id, _)| id.to_string()),
-        ));
-        Ok(())
+        )
+    }
+
+    pub(super) fn unread(&self, error: &CodecError) -> Option<LossNote> {
+        value_unwritable(
+            "F3D",
+            &format!("cannot read these edited Design parameters back ({error})"),
+            self.changes.keys().map(ToString::to_string),
+        )
     }
 
     pub(super) fn stale_losses(&self, target: &CadIr, losses: &mut Vec<LossNote>) {
@@ -339,8 +329,6 @@ impl Replacement {
 }
 
 impl Change {
-    /// Whether `read`, the parameter as the written archive states it, holds
-    /// the edit. `records` are the stored records of that archive.
     fn reads_back(
         &self,
         read: Option<&DesignParameter>,

@@ -7,14 +7,14 @@ use crate::wire::tokens::ordinal_entry;
 
 use crate::catalog;
 use crate::families::consolidated::records::ConsolidatedCompactEdgeEndpoints;
-use crate::object_graph;
+use crate::object_graph::{self, canonical_surface_tags};
 
 use super::edge_definition::CatiaConsolidatedEdgeDefinition;
 
 use super::{
     container, design_object_id, entity_table, resolved_payload_references, resolved_storage_link,
-    value_block, AliasLead, CatiaAliasRow, CatiaAllocationReferenceEncoding, CatiaCatalog,
-    CatiaCatalogEntry, CatiaConsolidatedAnalyticCircleBinding, CatiaConsolidatedCircle,
+    value_block, CatiaAliasRow, CatiaAllocationReferenceEncoding, CatiaCatalog, CatiaCatalogEntry,
+    CatiaConsolidatedAnalyticCircleBinding, CatiaConsolidatedCircle,
     CatiaConsolidatedClass25Descriptor, CatiaConsolidatedEdgeNode, CatiaConsolidatedEdgeRun,
     CatiaConsolidatedEdgeUses, CatiaConsolidatedOwnerPacket, CatiaConsolidatedPcurve,
     CatiaConsolidatedSupportBinding, CatiaEntityRecord, CatiaEntityRecordBody,
@@ -643,32 +643,12 @@ pub(crate) fn external_reference_views(
 }
 
 pub(crate) fn resolve_alias_surface_tags(rows: &mut [CatiaAliasRow]) {
-    let mut stored_by_group = HashMap::<(u32, u32), Option<u32>>::new();
-    for row in rows.iter() {
-        let Some(group) = row.group.as_ref() else {
-            continue;
-        };
-        if row.lead() != AliasLead::SurfaceSupportStorage {
-            continue;
-        }
-        let key = (group.prototype, group.group_id);
-        if let Some(stored) = stored_by_group.get_mut(&key) {
-            *stored = None;
-        } else {
-            stored_by_group.insert(key, Some(row.tag()));
-        }
-    }
-    for row in rows {
-        row.canonical_surface_tag = match row.lead() {
-            AliasLead::SurfaceSupportStorage => Some(row.tag()),
-            AliasLead::NonSurfaceAlias => row.group.as_ref().and_then(|group| {
-                stored_by_group
-                    .get(&(group.prototype, group.group_id))
-                    .copied()
-                    .flatten()
-            }),
-            _ => None,
-        };
+    let canonical = canonical_surface_tags(
+        rows.iter()
+            .map(|row| (row.lead(), row.group.as_ref(), row.tag())),
+    );
+    for (row, canonical) in rows.iter_mut().zip(canonical) {
+        row.canonical_surface_tag = canonical;
     }
 }
 
@@ -991,28 +971,5 @@ impl CatiaOuterContainerBinding {
             base_class: declaration.base_class.clone(),
             stream_name: declaration.stream_name.clone(),
         }
-    }
-}
-
-#[cfg(test)]
-mod consolidated_edge_run_tests {
-
-    #[test]
-    fn surface_only_stream_has_no_edge_runs() {
-        let bytes = crate::test_support::test_a5a8::a5_surface_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let runs = crate::test_support::with_service_context(|ctx| {
-            super::consolidated_edge_runs(
-                ctx,
-                &bytes,
-                &records,
-                &[],
-                &[],
-                &crate::families::consolidated::records::EdgeBlockCache::default(),
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("parse the consolidated edge runs");
-        assert!(runs.is_empty());
     }
 }

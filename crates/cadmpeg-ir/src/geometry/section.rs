@@ -14,13 +14,8 @@ use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::units::{FinitePoint3, UnitVector3};
 
-/// A coefficient of a plane section of a cone counts as zero up to this part
-/// of the largest one.
 const EPS_CONIC_COEFFICIENT: f64 = 1.0e-12;
-/// Largest radius, in millimetres, at which a perpendicular section of a cone
-/// counts as its apex.
 const EPS_APEX_RADIUS: f64 = 1.0e-12;
-/// Largest difference from one of the ratio of the radii of a circular cone.
 const EPS_CIRCULAR_RATIO: f64 = 1.0e-12;
 
 /// The line in which two planes meet, along `first × second` from its point
@@ -129,7 +124,6 @@ pub fn plane_cylinder(
         if depth.is_nan() || depth < -limits.contact * radius {
             return None;
         }
-        // The two factors are ratios, so that no size of a model overflows.
         let share = depth.max(0.0) / radius * (1.0 + height.abs() / radius);
         let half_width = radius * share.sqrt();
         return Some(CylinderSection::Rulings {
@@ -145,6 +139,94 @@ pub fn plane_cylinder(
         center,
         major_direction: plane.1.perpendicular_direction(axis)?,
         major_radius: radius / cosine.abs(),
+    })
+}
+
+/// The crossing of the axes of two circular cylinders that have one radius.
+/// The cylinders then meet in two ellipses.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CylinderCrossing {
+    /// The middle between the nearest points of the two axes.
+    pub center: Point3,
+    /// The distance between those points. The ellipses are exact where it is
+    /// zero.
+    pub gap: f64,
+    /// `first × second`, the minor direction of both ellipses. Their minor
+    /// radius is the radius of the cylinders.
+    pub minor_direction: UnitVector3,
+    /// The ellipse along `first + second`, then the one along
+    /// `first − second`.
+    pub ellipses: [CrossingEllipse; 2],
+}
+
+/// One ellipse of a [`CylinderCrossing`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CrossingEllipse {
+    /// The normal of its plane, which is the major direction of the other
+    /// ellipse.
+    pub normal: UnitVector3,
+    /// The major direction.
+    pub major_direction: UnitVector3,
+    /// The major radius as a multiple of the radius of the cylinders.
+    pub stretch: f64,
+}
+
+impl CylinderCrossing {
+    /// The angle of `point` on `ellipse` of cylinders of `radius`, from the
+    /// major to the minor direction. `None` where the point is farther than
+    /// `tolerance` from the plane of the ellipse or from a cylinder.
+    #[must_use]
+    pub fn angle(
+        &self,
+        ellipse: &CrossingEllipse,
+        point: Point3,
+        radius: f64,
+        tolerance: f64,
+    ) -> Option<f64> {
+        let offset = point.vector_from(self.center);
+        let major = offset.dot(*ellipse.major_direction.as_raw()) / ellipse.stretch;
+        let minor = offset.dot(*self.minor_direction.as_raw());
+        (offset.dot(*ellipse.normal.as_raw()).abs() <= tolerance
+            && (major.portable_hypot(minor) - radius).abs() <= tolerance)
+            .then(|| minor.portable_atan2(major))
+    }
+}
+
+/// The crossing of two axes of cylinders of one radius. `None` where the sine
+/// of the angle between the axes is at most `sine`.
+#[must_use]
+pub fn equal_cylinders(
+    first: (Point3, UnitVector3),
+    second: (Point3, UnitVector3),
+    sine: f64,
+) -> Option<CylinderCrossing> {
+    let [first_axis, second_axis] = [first.1, second.1].map(|axis| *axis.as_raw());
+    let cross = first_axis.cross(second_axis);
+    let length = cross.norm();
+    if length.is_nan() || length <= sine {
+        return None;
+    }
+    let minor_direction = UnitVector3::normalized(cross)?;
+    let offset = second.0.vector_from(first.0);
+    let along = (offset.dot(first_axis) - first_axis.dot(second_axis) * offset.dot(second_axis))
+        / (length * length);
+    let gap = offset.dot(*minor_direction.as_raw());
+    let center = first
+        .0
+        .translated(first_axis, along)
+        .translated(*minor_direction.as_raw(), 0.5 * gap);
+    let sum = UnitVector3::normalized(first_axis + second_axis)?;
+    let difference = UnitVector3::normalized(first_axis - second_axis)?;
+    let ellipse = |major_direction: UnitVector3, normal: UnitVector3| CrossingEllipse {
+        normal,
+        major_direction,
+        stretch: normal.as_raw().dot(first_axis).abs().recip(),
+    };
+    Some(CylinderCrossing {
+        center: FinitePoint3::new(center)?.get(),
+        gap: gap.abs(),
+        minor_direction,
+        ellipses: [ellipse(sum, difference), ellipse(difference, sum)],
     })
 }
 
@@ -228,8 +310,6 @@ pub fn plane_cone(
             plane_u.scale(along_u) + plane_v.scale(along_v),
         )
     });
-    // The first principal direction is the one that opens a parabola or a
-    // hyperbola.
     let opposite_signs = principal[0].0.is_sign_negative() != principal[1].0.is_sign_negative();
     let keep = if opposite_signs {
         principal[0].0.is_sign_negative()
@@ -304,8 +384,6 @@ pub fn plane_cone(
         .map(SolvedCurveGeometry::Hyperbola)
 }
 
-/// The ellipse with the radius `radii[0]` along `direction` and `radii[1]`
-/// across it.
 fn ellipse(
     center: Point3,
     normal: Vector3,
@@ -319,7 +397,7 @@ fn ellipse(
 #[cfg(test)]
 mod tests {
     use super::{
-        plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection,
+        equal_cylinders, plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection,
         CylinderSectionLimits,
     };
     use crate::geometry::analytic::{ConeSurface, CylinderSurface};
@@ -344,7 +422,6 @@ mod tests {
         );
     }
 
-    /// Points of a curve from its own frame.
     fn points(curve: &SolvedCurveGeometry) -> Vec<Point3> {
         let place = |origin: Point3, frame: &OrthonormalFrame3, x: f64, y: f64| {
             let reference = *frame.reference().as_raw();
@@ -525,9 +602,6 @@ mod tests {
                 std::f64::consts::FRAC_PI_2,
             ] {
                 for turn in [0.0, 0.9, 2.5] {
-                    // A plane parallel to a ruling cuts a parabola. The rulings of
-                    // an elliptic cone are at the half angle from the axis only in
-                    // the plane of the reference direction, at the first turn.
                     let tilt = if tilt == 0.6 {
                         std::f64::consts::FRAC_PI_2 - half_angle
                     } else {
@@ -586,5 +660,61 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn the_ellipses_of_equal_cylinders_lie_on_both() {
+        let center = Point3::new(3.0, -2.0, 7.0);
+        for (x, z, radius) in [(1.0, 0.0, 2.0), (2.0, 1.0, 50.0), (0.3, -4.0, 0.25)] {
+            let axes = [unit(0.0, 0.0, 1.0), unit(x, 0.4, z)];
+            let origins = [
+                center.translated(*axes[0].as_raw(), -11.0),
+                center.translated(*axes[1].as_raw(), 5.0),
+            ];
+            let crossing = equal_cylinders((origins[0], axes[0]), (origins[1], axes[1]), 1.0e-9)
+                .expect("crossing");
+            assert_near(crossing.center, center);
+            assert!(crossing.gap <= 1.0e-14);
+            for ellipse in crossing.ellipses {
+                for step in 0..8 {
+                    let angle = f64::from(step) * 0.75 - 3.0;
+                    let point = crossing
+                        .center
+                        .translated(
+                            *ellipse.major_direction.as_raw(),
+                            radius * ellipse.stretch * angle.cos(),
+                        )
+                        .translated(*crossing.minor_direction.as_raw(), radius * angle.sin());
+                    for (origin, axis) in origins.into_iter().zip(axes) {
+                        let offset = point.vector_from(origin);
+                        let distance = axis.perpendicular_part(offset).norm();
+                        assert!((distance - radius).abs() <= 1.0e-12 * radius.max(1.0));
+                    }
+                    let found = crossing
+                        .angle(&ellipse, point, radius, 1.0e-10)
+                        .expect("a point of the ellipse");
+                    assert!((found - angle).abs() <= 1.0e-10);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn axes_that_pass_each_other_have_a_gap_and_parallel_axes_no_crossing() {
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let along_x = (Point3::new(0.0, 0.0, 0.5), unit(1.0, 0.0, 0.0));
+        let crossing =
+            equal_cylinders((origin, unit(0.0, 1.0, 0.0)), along_x, 1.0e-9).expect("crossing");
+        assert_near(crossing.center, Point3::new(0.0, 0.0, 0.25));
+        assert_eq!(crossing.gap, 0.5);
+        let off_plane = Point3::new(1.0, 0.0, 0.25);
+        assert_eq!(
+            crossing.angle(&crossing.ellipses[0], off_plane, 1.0, 1.0e-3),
+            None
+        );
+        assert_eq!(
+            equal_cylinders((origin, unit(1.0, 1.0e-10, 0.0)), along_x, 1.0e-9),
+            None
+        );
     }
 }

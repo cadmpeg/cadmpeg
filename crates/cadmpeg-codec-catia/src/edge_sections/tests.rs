@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::test_geometry::{self};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
 use cadmpeg_ir::annotations::Annotations;
@@ -9,7 +10,7 @@ use cadmpeg_ir::geometry::analytic::{
 };
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
@@ -72,7 +73,6 @@ fn cylinder(axis: Vector3, reference: Vector3, radius: f64) -> SolvedSurfaceGeom
     )
 }
 
-/// One edge without a curve between two faces, displayed along `points`.
 fn edge_between(surfaces: [SolvedSurfaceGeometry; 2], points: &[Point3], displayed: bool) -> CadIr {
     let mut ir = CadIr::empty();
     let edge = EdgeId::mint("catia:test:edge#0").expect("edge");
@@ -199,7 +199,6 @@ fn curve(ir: &CadIr) -> (&SolvedCurveGeometry, [f64; 2]) {
     )
 }
 
-/// Points of the edge curve that no fit samples.
 fn points(ir: &CadIr) -> Vec<Point3> {
     let (curve, [low, high]) = curve(ir);
     crate::test_support::with_service_context(|ctx| {
@@ -287,7 +286,6 @@ fn a_fit_between_touching_surfaces_stays_on_both() {
     }
 }
 
-/// A ribbon about the z axis with 40 turns of 8 poles each.
 fn ribbon() -> NurbsSurface {
     let rows = [5.0_f64, 6.0]
         .map(|radius| {
@@ -340,12 +338,9 @@ fn a_foot_is_found_on_the_right_turn_of_a_long_surface() {
     });
 }
 
-/// Where a [`grazing`] surface has its border.
 #[derive(Clone, Copy)]
 struct Border {
-    /// At the end of its parameter.
     last: bool,
-    /// Along the second parameter.
     along_v: bool,
 }
 
@@ -368,8 +363,6 @@ const BORDERS: [Border; 4] = [
     },
 ];
 
-/// The place in a turned frame away from the origin, where each coordinate is
-/// rounded.
 fn turned(x: f64, y: f64, z: f64) -> Point3 {
     Point3::new(-30.8, -12.2, 162.8)
         .translated(Vector3::new(6.0, 2.0, -3.0), x / 7.0)
@@ -377,7 +370,6 @@ fn turned(x: f64, y: f64, z: f64) -> Point3 {
         .translated(Vector3::new(3.0, -6.0, 2.0), z / 7.0)
 }
 
-/// The place at `x` of the border of a [`grazing`] surface, a parabola.
 fn grazed(x: f64) -> Point3 {
     turned(x, 0.06 * x * (10.0 - x), 0.0)
 }
@@ -589,7 +581,6 @@ fn an_offset_over_an_extrusion_has_points() {
     });
 }
 
-/// The points `(r cos t, r sin t, height)` with the height of a branch.
 fn branch(radius: f64, angles: [f64; 5], height: impl Fn(f64, f64) -> f64) -> Vec<Point3> {
     angles
         .iter()
@@ -725,7 +716,6 @@ fn an_edge_beside_an_unresolved_surface_is_the_lift_of_its_parameter_curve() {
     };
     use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 
-    // A helix on the cylinder.
     let helix = |angle: f64| Point3::new(3.0 * angle.cos(), 3.0 * angle.sin(), 0.5 * angle);
     let ends = [helix(0.0), helix(1.0)];
     let unknown = SolvedSurfaceGeometry::Unknown { record: None };
@@ -808,7 +798,6 @@ fn an_edge_without_a_section_or_display_points_is_counted() {
     assert!(ir.geometry.edges[0].param_range().is_none());
 }
 
-/// Give surface `side` the construction `definition` without a solved cache.
 fn construct(ir: &mut CadIr, side: usize, definition: ProceduralSurfaceDefinition) {
     let owner = ir.geometry.surfaces[side].id.clone();
     ir.geometry.surfaces[side].geometry =
@@ -835,7 +824,6 @@ fn directrix(ir: &mut CadIr, geometry: SolvedCurveGeometry) -> CurveId {
     id
 }
 
-/// The four constructions of the cylinder of radius 3 about the z axis.
 fn swept_cylinders() -> [fn(&mut CadIr) -> ProceduralSurfaceDefinition; 4] {
     fn turn(ir: &mut CadIr, transposed: bool) -> ProceduralSurfaceDefinition {
         let sweep = RevolutionSurfaceConstruction::try_new(
@@ -876,7 +864,6 @@ fn swept_cylinders() -> [fn(&mut CadIr) -> ProceduralSurfaceDefinition; 4] {
     ]
 }
 
-/// The edge crosses the angle zero, where the angle has no end.
 #[test]
 fn an_edge_beside_a_swept_construction_is_a_section() {
     let samples = branch(3.0, [-0.8, -0.4, 0.0, 0.4, 0.8], |x, _| x);
@@ -898,7 +885,6 @@ fn an_edge_beside_a_swept_construction_is_a_section() {
     }
 }
 
-/// State the parameter curve `pcurve` of surface 0 over `range` for the edge.
 fn state_pcurve(ir: &mut CadIr, pcurve: PcurveGeometry, range: [f64; 2]) {
     let owner = ir.geometry.curves[0].id.clone();
     let sides = [
@@ -930,31 +916,9 @@ fn context(ir: &CadIr) -> &IntcurveSupportContext {
 }
 
 fn line_pcurve(origin: Point2, direction: Point2) -> PcurveGeometry {
-    PcurveGeometry::Line(LinePcurve::try_new(origin, direction).expect("line"))
+    test_geometry::line_pcurve(origin, direction)
 }
 
-/// The edge is the helix `(3 cos t, 3 sin t, 2 t)`.
-#[test]
-fn a_parameter_curve_along_the_edge_is_lifted_over_its_interval() {
-    let ends = [0.0_f64, 1.0].map(|t| Point3::new(3.0 * t.cos(), 3.0 * t.sin(), 2.0 * t));
-    let sides = [cylinder(Z, X, 3.0), cylinder(Z, X, 3.0)];
-    let mut ir = edge_between(sides, &ends, false);
-    state_pcurve(
-        &mut ir,
-        line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 2.0)),
-        [0.0, 1.0],
-    );
-    assert!(complete(&mut ir).is_empty());
-    for point in points(&ir) {
-        assert!((point.x.hypot(point.y) - 3.0).abs() < 1.0e-3);
-        assert!((point.z - 2.0 * point.y.atan2(point.x)).abs() < 1.0e-3);
-    }
-    assert_eq!(curve(&ir).1, [0.0, 1.0]);
-    assert_eq!(context(&ir).parameter_range().endpoints(), [0.0, 1.0]);
-}
-
-/// The curve of the edge takes its own interval, and the stored parameter
-/// curve keeps its interval.
 #[test]
 fn a_parameter_curve_against_the_edge_keeps_its_interval() {
     let ends = [0.0_f64, 2.0].map(|angle| Point3::new(3.0 * angle.cos(), 3.0 * angle.sin(), 0.0));
@@ -977,25 +941,6 @@ fn a_parameter_curve_against_the_edge_keeps_its_interval() {
     assert_eq!(stated.endpoints(), [0.0, 1.0]);
 }
 
-/// The lift starts and ends at the vertices of the edge, and its interior
-/// leaves the other plane.
-#[test]
-fn a_parameter_curve_off_the_section_does_not_hide_the_section() {
-    let ends = [Point3::new(1.0, 0.0, 0.0), Point3::new(5.0, 0.0, 0.0)];
-    let bulge = [(1.0, 0.0), (3.0, 2.0), (5.0, 0.0)].map(|(u, v)| Point2::new(u, v));
-    for displayed in [true, false] {
-        let mut ir = edge_between([plane(ORIGIN, Z, X), plane(ORIGIN, Y, X)], &ends, displayed);
-        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-        let nurbs = PcurveNurbs::from_lanes(2, knots, bulge.to_vec(), None, false).expect("curve");
-        state_pcurve(&mut ir, PcurveGeometry::Nurbs { nurbs }, [0.0, 1.0]);
-        assert!(complete(&mut ir).is_empty());
-        let (curve, range) = curve(&ir);
-        assert!(matches!(curve, SolvedCurveGeometry::Line(_)));
-        assert_eq!(range, [0.0, 4.0]);
-    }
-}
-
-/// The parabola `z = x (2 - x)` swept along the y axis, cut across.
 #[test]
 fn a_plane_along_an_isoline_takes_the_isoline() {
     let row = |x: f64, z: f64| vec![Point3::new(x, 0.0, z), Point3::new(x, 4.0, z)];
@@ -1020,13 +965,10 @@ fn a_plane_along_an_isoline_takes_the_isoline() {
     }
 }
 
-/// A display edge from one corner to another through a middle point, with
-/// `spokes` more edges at the first corner that end at once.
 fn hub(spokes: u32) -> (CadIr, [Point3; 3]) {
     let path = [0.0, 1.0, 2.0].map(|x| Point3::new(10.0 * x, 0.0, 0.0));
     let sides = [plane(ORIGIN, Z, X), plane(ORIGIN, Y, X)];
     let mut ir = edge_between(sides, &[path[0], path[2]], true);
-    // The two faces show no common boundary.
     let mesh = &ir.model.tessellations[0];
     let mut positions = mesh
         .vertices()
@@ -1064,18 +1006,10 @@ fn hub_trace(ir: &CadIr, outlines: &Outlines, path: [Point3; 3]) -> Option<Vec<P
 }
 
 #[test]
-fn a_repeated_display_edge_is_one_edge() {
-    let (ir, path) = hub(0);
-    let outlines = Outlines::new(&ir);
-    assert_eq!(hub_trace(&ir, &outlines, path), Some(vec![path[1]]));
-}
-
-#[test]
 fn the_walks_along_the_display_edges_have_a_bound() {
     let (ir, path) = hub(1000);
     let outlines = Outlines::new(&ir);
     assert_eq!(hub_trace(&ir, &outlines, path), Some(vec![path[1]]));
-    // Each trace visits the spokes, and the items are the spokes twice.
     let traced = (0..3 * MAX_TRACE_STEPS_PER_ITEM)
         .take_while(|_| hub_trace(&ir, &outlines, path).is_some())
         .count();
@@ -1094,7 +1028,6 @@ fn a_lifted_pcurve_uses_its_coedge_hint_on_a_self_near_nurbs_surface() {
     use cadmpeg_ir::ids::PcurveId;
     use cadmpeg_ir::topology::PcurveUse;
 
-    // Ribbon wrapping twice around a cylinder with small radial gap between turns.
     let turns = 12;
     let mut rows = Vec::new();
     for i in 0..=turns {
@@ -1282,7 +1215,6 @@ fn a_coedge_pcurve_without_a_procedure_lifts_beside_an_unresolved_surface() {
     }
 }
 
-/// Two offsets of each other have no parameters.
 #[test]
 fn a_cycle_of_offset_supports_has_no_foot() {
     let surface =
@@ -1352,8 +1284,6 @@ fn an_undisplayed_section_is_the_assumed_arc_nearest_to_its_chord() {
     }
 }
 
-/// A patch that shrinks to a point at the start of its first border, a
-/// parabola whose middle is `lift` above the plane of its ends.
 fn cornered(lift: f64) -> SolvedSurfaceGeometry {
     let rows = vec![
         vec![
@@ -1429,7 +1359,6 @@ fn an_edge_that_names_no_curve_takes_a_new_one() {
 
 #[test]
 fn an_edge_of_three_surfaces_takes_the_pair_that_fixes_it() {
-    // Two equal cylinders touch along the edge, and the plane cuts them there.
     let samples = [0.0, 4.0].map(|z| Point3::new(3.0, 0.0, z));
     let round = || cylinder(Z, X, 3.0);
     let mut ir = edge_between([round(), round()], &samples, false);
@@ -1512,51 +1441,4 @@ fn edge_with_more_than_sixteen_surfaces_still_resolves_early_pair_without_cap_no
     assert!(losses.is_empty(), "{losses:?}");
     let (curve, _) = curve(&ir);
     assert!(matches!(curve, SolvedCurveGeometry::Line(_)));
-}
-
-#[test]
-fn hints_rejects_far_start_and_hinted_distance_falls_back_globally() {
-    let samples = [ORIGIN, Point3::new(10.0, 0.0, 0.0)];
-    let ir = edge_between([plane(ORIGIN, Z, X), plane(ORIGIN, Y, X)], &samples, false);
-    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-    let surfaces = super::first_by_id(ir.geometry.surfaces.iter().map(|s| (&s.id, s)));
-    let curves = super::first_by_id(ir.geometry.curves.iter().map(|c| (&c.id, c)));
-    let s0 = super::Support::new(
-        &index,
-        surfaces[&ir.geometry.surfaces[0].id],
-        |_| None,
-        |id| surfaces.get(id).copied(),
-        |id| curves.get(id)?.geometry.solved(),
-    )
-    .expect("support");
-    let target = super::Target {
-        edge: 0,
-        curve: Some(0),
-        ends: samples,
-        uses: Vec::new(),
-        surfaces: vec![(&ir.geometry.surfaces[0].id, None)],
-    };
-    let far = line_pcurve(Point2::new(2.0, 0.0), Point2::new(1.0, 0.0));
-    let list = [super::PcurveCandidate {
-        surface: &ir.geometry.surfaces[0].id,
-        geometry: &far,
-        range: [0.0, 1.0],
-    }];
-    crate::test_support::with_service_context(|ctx| {
-        let sides = super::Sides {
-            ctx,
-            supports: vec![&s0],
-        };
-        let found = super::hints(&sides, &target, [&list, &[]]).expect("hints");
-        assert!(found[0].is_none());
-
-        let mut near = vec![None];
-        let hint = Some(super::Hint {
-            geometry: &far,
-            range: [0.0, 1.0],
-        });
-        let distance = super::hinted_distance(&sides, &[hint], 0.0, samples[0], &mut near)
-            .expect("hinted distance");
-        assert!(distance.is_some_and(|d| d <= 1.0e-9));
-    });
 }

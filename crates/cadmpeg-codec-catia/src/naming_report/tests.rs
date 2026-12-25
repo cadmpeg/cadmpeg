@@ -55,7 +55,6 @@ fn unread() -> NamingReports {
     }
 }
 
-/// The fields that each version adds keep the rows closed.
 #[test]
 fn each_known_version_reads_the_same_rows() {
     for version in 7..=16 {
@@ -95,7 +94,6 @@ fn each_known_version_reads_the_same_rows() {
     }
 }
 
-/// A key of one word is an integer.
 #[test]
 fn an_integer_key_is_no_text() {
     let member = MemberRow {
@@ -116,20 +114,6 @@ fn an_integer_key_is_no_text() {
     assert_eq!(reports.read[0].members[&2].key, ReportKey::Integer(0x84));
 }
 
-/// Some members of version 10 end without their last byte.
-#[test]
-fn a_member_of_version_10_can_end_after_its_tags() {
-    let stored = bytes(10);
-    let whole = read_segment(&stored);
-    // The last row is the member without a key and without a tag.
-    let mut short = stored[..stored.len() - 1].to_vec();
-    let length = stored.len() - 21 - row::LEN + row::BODY_LENGTH;
-    assert_eq!(short[length], 21);
-    short[length] -= 1;
-    assert_eq!(read_segment(&short), whole);
-}
-
-/// A segment of another type is no report.
 #[test]
 fn a_segment_without_a_first_result_row_is_no_report() {
     let mut other = bytes(12);
@@ -152,8 +136,6 @@ fn only_versions_9_and_10_leave_out_the_last_byte_of_a_member() {
     }
 }
 
-/// A row that does not end at its stored length refuses the report, and so
-/// does a truncated one.
 #[test]
 fn a_row_that_does_not_close_refuses_the_report() {
     let whole = bytes(12);

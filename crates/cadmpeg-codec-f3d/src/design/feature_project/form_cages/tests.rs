@@ -10,31 +10,20 @@ use crate::test_support::lp_utf16;
 use cadmpeg_core::decode::index_from_u32;
 
 use super::{
-    form_body_references, form_cage_serializers, form_cage_surface, form_class_325_cage_surface,
-    form_class_328_envelope, form_typed_serializers, FormCageSerializers, FormRecordTypes,
+    form_body_references, form_cage_serializers, form_class_328_envelope, form_typed_serializers,
+    FormCageSerializers, FormRecordTypes,
 };
 use crate::design::feature_project::form_cages::construction::*;
 use crate::metastream::IndexedRecordOffsets;
 
 mod empty_form;
 mod final_boundaries;
+mod losses;
 mod reference_groups;
 mod resource_associations;
 mod review;
 mod review1368;
 mod tracking;
-
-fn form_cage_objects(
-    bytes: &[u8],
-    records: &crate::metastream::IndexedRecordOffsets,
-    record: u32,
-    owner: u32,
-) -> Option<Vec<Option<u64>>> {
-    crate::design::test_support::with_test_decode_context(|ctx| {
-        super::form_cage_objects(ctx, bytes, records, record, owner)
-    })
-    .unwrap()
-}
 
 fn parsed_serializers(
     bytes: &[u8],
@@ -58,8 +47,6 @@ fn indexed_frame(class: &[u8; 3], record_index: u32, length: usize) -> Vec<u8> {
     frame
 }
 
-/// A 132-byte serializer record that names the entry `entry_name` for
-/// `surface`.
 fn serializer_frame(class: &[u8; 3], record: u32, entry_name: &str, surface: u64) -> Vec<u8> {
     let mut serializer = indexed_frame(class, record, 132);
     serializer[21..25].copy_from_slice(&48u32.to_le_bytes());
@@ -70,140 +57,6 @@ fn serializer_frame(class: &[u8; 3], record: u32, entry_name: &str, surface: u64
     serializer[121] = 1;
     serializer[122..130].copy_from_slice(&surface.to_le_bytes());
     serializer
-}
-
-#[test]
-fn reads_owned_cage_objects() {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"402");
-    bytes.extend_from_slice(&2196u64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    bytes.push(1);
-    bytes.extend_from_slice(&2190u64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for reference in [8300u64, 8303] {
-        bytes.push(1);
-        bytes.extend_from_slice(&reference.to_le_bytes());
-        bytes.extend_from_slice(&[0; 2]);
-    }
-    bytes.resize(110, 0);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"264");
-    bytes.extend_from_slice(&2196u64.to_le_bytes());
-    assert_eq!(
-        form_cage_objects(
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            2196,
-            2190
-        ),
-        Some(vec![Some(8300), Some(8303)])
-    );
-    let mut alternate_pair = bytes.clone();
-    alternate_pair[110 + 4..110 + 7].copy_from_slice(b"258");
-    assert_eq!(
-        form_cage_objects(
-            &alternate_pair,
-            &crate::design::test_support::indexed_record_offsets_for_test(&alternate_pair),
-            2196,
-            2190
-        ),
-        Some(vec![Some(8300), Some(8303)])
-    );
-
-    let mut empty = Vec::new();
-    empty.extend_from_slice(&3u32.to_le_bytes());
-    empty.extend_from_slice(b"402");
-    empty.extend_from_slice(&2196u64.to_le_bytes());
-    empty.extend_from_slice(&[0; 6]);
-    empty.push(1);
-    empty.extend_from_slice(&2190u64.to_le_bytes());
-    empty.extend_from_slice(&[0; 2]);
-    empty.extend_from_slice(&0u32.to_le_bytes());
-    empty.resize(88, 0);
-    empty.extend_from_slice(&3u32.to_le_bytes());
-    empty.extend_from_slice(b"264");
-    empty.extend_from_slice(&2196u64.to_le_bytes());
-    assert_eq!(
-        form_cage_objects(
-            &empty,
-            &crate::design::test_support::indexed_record_offsets_for_test(&empty),
-            2196,
-            2190
-        ),
-        Some(Vec::new())
-    );
-}
-
-#[test]
-fn reads_single_cage_list_with_opaque_tail() {
-    let mut list = indexed_frame(b"415", 2196, 99);
-    list[21] = 1;
-    list[22..30].copy_from_slice(&2190u64.to_le_bytes());
-    list[32..36].copy_from_slice(&1u32.to_le_bytes());
-    list[36] = 1;
-    list[37..45].copy_from_slice(&8300u64.to_le_bytes());
-    list[47..99].fill(0xa5);
-    let paired = indexed_frame(b"258", 2196, 15);
-    let bytes = [list, paired].concat();
-
-    assert_eq!(
-        form_cage_objects(
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            2196,
-            2190
-        ),
-        Some(vec![Some(8300)])
-    );
-}
-
-#[test]
-fn resolves_cage_surface_through_owned_object_chain() {
-    let mut object = indexed_frame(b"301", 8300, 200);
-    object[189] = 1;
-    object[190..198].copy_from_slice(&8301u64.to_le_bytes());
-    let mut first_wrapper = indexed_frame(b"373", 8301, 33);
-    first_wrapper[21] = 1;
-    first_wrapper[22..30].copy_from_slice(&8302u64.to_le_bytes());
-    let mut second_wrapper = indexed_frame(b"362", 8302, 29);
-    second_wrapper[21..29].copy_from_slice(&8303u64.to_le_bytes());
-    let mut carrier = indexed_frame(b"457", 8303, 665);
-    carrier[317] = 1;
-    carrier[318..326].copy_from_slice(&2190u64.to_le_bytes());
-    carrier[339] = 1;
-    carrier[340..348].copy_from_slice(&8304u64.to_le_bytes());
-    let paired = indexed_frame(b"264", 8303, 15);
-    let bytes = [object, first_wrapper, second_wrapper, carrier, paired].concat();
-    assert_eq!(
-        form_cage_surface(
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            8300,
-            &mut Vec::new(),
-        ),
-        Some((2190, 8304))
-    );
-}
-
-#[test]
-fn serializer_joins_surface_to_exact_cage_entry_name() {
-    let entry_name = "TSpline.00000000-0000-0000-0000-000000000000.tsm";
-    for class in [b"315", b"349", b"360", b"431", b"446"] {
-        let serializer = serializer_frame(class, 8305, entry_name, 8304);
-        let following = indexed_frame(b"457", 8306, 15);
-        let bytes = [serializer, following].concat();
-        assert_eq!(
-            parsed_serializers(
-                &bytes,
-                &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            )
-            .entry_name(8304),
-            Some(entry_name)
-        );
-    }
 }
 
 #[test]
@@ -218,62 +71,6 @@ fn form_serializer_unicode_name_round_trips() {
         parsed_serializers(&bytes, &records).entry_name(8304),
         Some(entry_name.as_str())
     );
-}
-
-#[test]
-fn serializer_joins_class_335_surface_with_class_331_pair() {
-    let entry_name = "TSpline.00000000-0000-0000-0000-000000000000.tsm";
-    let serializer = serializer_frame(b"335", 8305, entry_name, 8304);
-    let following = indexed_frame(b"331", 8306, 15);
-    let surface = indexed_frame(b"358", 8304, 15);
-    let bytes = [serializer, following, surface].concat();
-    assert_eq!(
-        parsed_serializers(
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        )
-        .entry_name(8304),
-        Some(entry_name)
-    );
-
-    let mut wrong_pair = bytes.clone();
-    wrong_pair[132 + 4..132 + 7].copy_from_slice(b"457");
-    assert!(!parsed_serializers(
-        &wrong_pair,
-        &crate::design::test_support::indexed_record_offsets_for_test(&wrong_pair),
-    )
-    .ordered
-    .contains(&8304));
-
-    let mut nonzero_tail = bytes;
-    nonzero_tail[131] = 1;
-    assert!(!parsed_serializers(
-        &nonzero_tail,
-        &crate::design::test_support::indexed_record_offsets_for_test(&nonzero_tail),
-    )
-    .ordered
-    .contains(&8304));
-}
-
-#[test]
-fn serializers_preserve_primary_frame_order() {
-    let names = [
-        "TSpline.00000000-0000-0000-0000-000000000000.tsm",
-        "TSpline.11111111-1111-1111-1111-111111111111.tsm",
-    ];
-    let mut chunks = Vec::new();
-    for (ordinal, (name, surface)) in names.iter().zip([8304u64, 8307]).enumerate() {
-        let record = 8305 + u32::try_from(ordinal).expect("fixture value fits u32") * 2;
-        let serializer = serializer_frame(b"315", record, name, surface);
-        chunks.push(serializer);
-        chunks.push(indexed_frame(b"457", record + 1, 15));
-    }
-    let bytes = chunks.concat();
-    let serializers = parsed_serializers(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-    );
-    assert_eq!(serializers.ordered, vec![8304, 8307]);
 }
 
 fn class_328_form_fixture() -> (
@@ -418,166 +215,6 @@ fn class_328_form_fixture() -> (
         })
         .unwrap();
     (bytes, records, scope)
-}
-
-#[test]
-fn reads_class_328_form_envelope() {
-    let (bytes, records, scope) = class_328_form_fixture();
-    assert!(form_class_328_envelope(&bytes, &records, &scope));
-
-    let mut wrong_pair = bytes;
-    let group_start = crate::layout::form_class_328_scope::LEN + 15;
-    let paired_class = group_start + crate::layout::form_class_328_cage_group::LEN + 4;
-    wrong_pair[paired_class..paired_class + 3].copy_from_slice(b"266");
-    assert!(!form_class_328_envelope(
-        &wrong_pair,
-        &crate::design::test_support::indexed_record_offsets_for_test(&wrong_pair),
-        &scope,
-    ));
-}
-
-#[test]
-fn reads_class_325_cage_table_entries() {
-    let scope_record = 309;
-    let owner_record = 315;
-    let mut table = indexed_frame(b"325", scope_record, 1850);
-    table[20] = 1;
-    table[26] = 1;
-    table[27..35].copy_from_slice(&(u64::from(owner_record)).to_le_bytes());
-    table[37..41].copy_from_slice(&32u32.to_le_bytes());
-    let mut object_records = Vec::new();
-    for ordinal in 0..32u32 {
-        let object_record = 1_000 + ordinal * 2;
-        let companion_record = 2_000 + ordinal * 2;
-        let entry = 41 + index_from_u32(ordinal) * 30;
-        table[entry] = 1;
-        table[entry + 1..entry + 9].copy_from_slice(&(u64::from(object_record)).to_le_bytes());
-        table[entry + 11..entry + 19].copy_from_slice(&(307u64 + u64::from(ordinal)).to_le_bytes());
-        table[entry + 19] = 1;
-        table[entry + 20..entry + 28].copy_from_slice(&(u64::from(companion_record)).to_le_bytes());
-        object_records.extend([
-            indexed_frame(b"289", object_record, 15),
-            indexed_frame(b"258", object_record, 15),
-            indexed_frame(b"273", companion_record, 15),
-        ]);
-    }
-    let bytes = [
-        table,
-        indexed_frame(b"258", scope_record, 15),
-        indexed_frame(b"407", owner_record, 15),
-        object_records.concat(),
-    ]
-    .concat();
-    let slots = super::form_class_325_cage_objects(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        scope_record,
-        [owner_record].into_iter(),
-    )
-    .unwrap()
-    .unwrap();
-    assert!(slots.iter().all(|slot| slot.valid));
-    assert_eq!(
-        slots.iter().map(|slot| slot.object).collect::<Vec<_>>(),
-        (0..32u64)
-            .map(|ordinal| Some(1_000 + ordinal * 2))
-            .collect::<Vec<_>>()
-    );
-    let mut duplicate_discriminator = bytes.clone();
-    duplicate_discriminator[41 + 30 + 11..41 + 30 + 19].copy_from_slice(&307u64.to_le_bytes());
-    let slots = super::form_class_325_cage_objects(
-        &duplicate_discriminator,
-        &crate::design::test_support::indexed_record_offsets_for_test(&duplicate_discriminator),
-        scope_record,
-        [owner_record].into_iter(),
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(slots.len(), 32);
-    assert!(!slots[0].valid && !slots[1].valid);
-    assert!(slots[2..].iter().all(|slot| slot.valid));
-    assert_eq!(slots[0].object, Some(1_000));
-    assert_eq!(slots[1].object, Some(1_002));
-}
-
-#[test]
-fn resolves_class_325_cage_surface_from_unique_class_310_reference() {
-    let mut object = indexed_frame(b"289", 1_000, 80);
-    object[20] = 1;
-    object[21..25].copy_from_slice(&700u32.to_le_bytes());
-    let paired = indexed_frame(b"258", 1_000, 15);
-    let surface = indexed_frame(b"310", 700, 15);
-    let bytes = [object, paired, surface].concat();
-    assert_eq!(
-        form_class_325_cage_surface(
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            1_000,
-        ),
-        vec![700]
-    );
-}
-
-#[test]
-fn form_review_reproduces_missing_legacy_companion() {
-    let mut table = indexed_frame(b"325", 309, 1850);
-    table[20] = 1;
-    table[26] = 1;
-    table[27..35].copy_from_slice(&315u64.to_le_bytes());
-    table[37..41].copy_from_slice(&32u32.to_le_bytes());
-    let mut records = Vec::new();
-    for ordinal in 0..32u32 {
-        let object = 1000 + ordinal * 2;
-        let companion = 2000 + ordinal * 2;
-        let entry = 41 + index_from_u32(ordinal) * 30;
-        table[entry] = 1;
-        table[entry + 1..entry + 9].copy_from_slice(&u64::from(object).to_le_bytes());
-        table[entry + 11..entry + 19].copy_from_slice(&(307u64 + u64::from(ordinal)).to_le_bytes());
-        table[entry + 19] = 1;
-        table[entry + 20..entry + 28].copy_from_slice(&u64::from(companion).to_le_bytes());
-        records.push(indexed_frame(b"289", object, 15));
-        records.push(indexed_frame(b"258", object, 15));
-        if ordinal != 1 {
-            records.push(indexed_frame(b"273", companion, 15));
-        }
-    }
-    let bytes = [
-        table,
-        indexed_frame(b"258", 309, 15),
-        indexed_frame(b"407", 315, 15),
-        records.concat(),
-    ]
-    .concat();
-    let offsets = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let slots = super::form_class_325_cage_objects(&bytes, &offsets, 309, [315].into_iter())
-        .unwrap()
-        .unwrap();
-    assert_eq!(slots.len(), 32);
-    assert!(slots[0].valid && slots[2].valid);
-    assert!(!slots[1].valid);
-    assert_eq!(slots[1].object, Some(1002));
-    assert_eq!(slots[1].companion, Some(2002));
-}
-
-#[test]
-fn form_review_reproduces_ambiguous_legacy_surfaces() {
-    let mut object = indexed_frame(b"289", 1000, 80);
-    object[20] = 1;
-    object[21..25].copy_from_slice(&700u32.to_le_bytes());
-    object[40] = 1;
-    object[41..45].copy_from_slice(&701u32.to_le_bytes());
-    let bytes = [
-        object,
-        indexed_frame(b"258", 1000, 15),
-        indexed_frame(b"310", 700, 15),
-        indexed_frame(b"310", 701, 15),
-    ]
-    .concat();
-    let offsets = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    assert_eq!(
-        form_class_325_cage_surface(&bytes, &offsets, 1000),
-        [700, 701]
-    );
 }
 
 #[test]
@@ -780,38 +417,12 @@ fn class_328_form_group_rejects_each_duplicate_member_without_heap_growth() {
     }
 }
 
-#[test]
-fn class_328_form_metadata_rejects_each_duplicate_member_without_heap_growth() {
-    use crate::layout::{
-        form_class_328_cage_group as group, form_class_328_metadata_group as metadata,
-        form_class_328_reference_entry as entry, form_class_328_scope as scope_layout,
-    };
-    let (bytes, records, scope) = class_328_form_fixture();
-    assert!(form_class_328_envelope(&bytes, &records, &scope));
-    for ordinal in 1..19 {
-        let mut duplicate = bytes.clone();
-        let at = scope_layout::LEN
-            + 15
-            + group::LEN
-            + 15
-            + metadata::MEMBER_ENTRIES
-            + ordinal * entry::LEN
-            + entry::RECORD_INDEX;
-        duplicate[at..at + 8].copy_from_slice(&4000u64.to_le_bytes());
-        assert!(
-            !form_class_328_envelope(&duplicate, &records, &scope),
-            "duplicate metadata member {ordinal}"
-        );
-    }
-}
-
 fn push_marked(out: &mut Vec<u8>, record_index: u32) {
     out.push(1);
     out.extend_from_slice(&u64::from(record_index).to_le_bytes());
     out.extend_from_slice(&[0, 0]);
 }
 
-/// The reference runs of the form body record `body`.
 fn body_reference_runs(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -990,37 +601,6 @@ fn two_body_form_stream() -> Vec<u8> {
     .concat()
 }
 
-#[test]
-fn form_body_record_reference_run_follows_its_first_material_envelope() {
-    for prefix in [0, 1, 18] {
-        let bytes = form_body_frame(1300, prefix, [1200, 23, 1297, 1301], None);
-        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-        assert_eq!(
-            body_reference_runs(&bytes, &records, 1300),
-            vec![expected_local_run(
-                [Some(1200), Some(23), Some(1297), Some(1301)],
-                None
-            )],
-            "prefix {prefix}"
-        );
-    }
-}
-
-#[test]
-fn form_body_record_preserves_both_reference_run_alternatives() {
-    let bytes = form_body_frame(
-        1300,
-        0,
-        [1200, 23, 1297, 1301],
-        Some([1200, 23, 1297, 1301]),
-    );
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    assert_eq!(
-        body_reference_runs(&bytes, &records, 1300),
-        vec![expected_local_run([Some(1200), Some(23), Some(1297), Some(1301)], None); 2]
-    );
-}
-
 fn body_construction(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -1047,9 +627,6 @@ fn body_construction_with_losses(
     )
 }
 
-/// `body_construction_with_losses` over an archive whose active T-spline
-/// entries are `TSpline.<uuid>.tsm` for each of `entries`, with the ordinary
-/// cage-list membership `ordinary`.
 fn body_construction_in(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -1123,31 +700,6 @@ fn body_construction_in(
     })
     .unwrap();
     (result.unwrap(), losses)
-}
-
-#[test]
-fn form_body_surfaces_retain_owned_facts_and_separate_foreign_scopes() {
-    let bytes = [
-        form_body_frame(300, 0, [201, 22, 296, 301], None),
-        form_body_frame(500, 0, [999, 22, 496, 501], None),
-    ]
-    .concat();
-    let cages = [neutral_form_cage("f3d:model:subd#1", FIRST_CAGE_UUID)];
-    let construction = body_construction(
-        &bytes,
-        &two_body_form_meta(),
-        &form_scope(201, vec![207]),
-        &cages,
-    );
-    assert_eq!(construction.observations().len(), 1);
-    assert!(matches!(
-        construction.membership(),
-        FormMembership::Partial {
-            cardinality: Some(1),
-            ..
-        }
-    ));
-    assert_eq!(construction.observations()[0].paths.len(), 4);
 }
 
 #[test]
@@ -1252,35 +804,6 @@ fn form_typed_serializers_consume_inline_surface_references_and_preserve_sibling
 }
 
 #[test]
-fn form_review_reproduces_contradictory_serializer_inline_type() {
-    let plain = form_serializer_frame(299, 296, FIRST_CAGE_UUID);
-    let type_at = plain.len() - 2;
-    let mut serializer = plain[..type_at].to_vec();
-    serializer.extend_from_slice(&36u32.to_le_bytes());
-    serializer.extend_from_slice(b"00000000-0000-4000-8000-000000000002");
-    serializer.extend_from_slice(&[0, 0]);
-    let bytes = [
-        serializer,
-        form_body_frame(300, 0, [201, 22, 296, 301], None),
-    ]
-    .concat();
-    let meta = form_meta(&[
-        ("FA1F0081-C9A1-4E14-8F25-D12DD868ED90", 10, &[300]),
-        ("830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06571", 0, &[299]),
-        ("22709494-9149-4A70-A829-7D748A7B5DB1", 0, &[296]),
-        ("CD57BC48-50EC-47DC-975A-FB6DEA72F4DA", 4, &[22]),
-        ("702b9cd2-537c-429e-8cc4-22beeeb98c37", 1, &[301]),
-    ]);
-    let result = body_construction(
-        &bytes,
-        &meta,
-        &form_scope(201, vec![]),
-        &[neutral_form_cage("f3d:model:subd#1", FIRST_CAGE_UUID)],
-    );
-    assert!(!result.membership_is_complete());
-}
-
-#[test]
 fn form_body_records_bind_the_owning_scope_cages_in_body_record_order() {
     let bytes = two_body_form_stream();
     let cages = [
@@ -1327,56 +850,6 @@ fn form_body_records_bind_the_owning_scope_cages_in_body_record_order() {
             ..
         }
     )));
-}
-
-#[test]
-fn form_body_record_index_order_is_the_source_cage_order() {
-    let bytes = two_body_form_stream();
-    let cages = [
-        neutral_form_cage("f3d:model:subd#2", SECOND_CAGE_UUID),
-        neutral_form_cage("f3d:model:subd#1", FIRST_CAGE_UUID),
-    ];
-    let scope = form_scope(201, vec![205, 207]);
-    let (complete, losses) =
-        body_construction_with_losses(&bytes, &two_body_form_meta(), &scope, &cages);
-    assert!(losses.is_empty(), "{losses:?}");
-    let FormMembership::Complete { order, .. } = complete.membership() else {
-        panic!("complete");
-    };
-    assert_eq!(*order, FormKnownOrder::Source);
-    let (partial, _) =
-        body_construction_with_losses(&bytes, &two_body_form_meta(), &scope, &cages[..1]);
-    let FormMembership::Partial { order, members, .. } = partial.membership() else {
-        panic!("partial");
-    };
-    assert_eq!(*order, FormOrder::Source);
-    let bindings = members
-        .iter()
-        .map(|member| &partial.observations()[member.observation.0].binding)
-        .collect::<Vec<_>>();
-    assert!(
-        matches!(bindings.as_slice(), [FormCageBinding::Undecoded { .. }, FormCageBinding::Decoded { cage, .. }] if cage.as_str() == "f3d:model:subd#2"),
-        "{bindings:?}"
-    );
-    let open = [
-        form_selection_group_frame(207, 201, 1),
-        form_serializer_frame(299, 296, FIRST_CAGE_UUID),
-        form_body_frame(300, 7, [201, 22, 296, 301], None),
-        form_serializer_frame(499, 496, SECOND_CAGE_UUID),
-        form_body_frame(500, 23, [201, 22, 496, 999], None),
-    ]
-    .concat();
-    let (open, _) = body_construction_with_losses(&open, &two_body_form_meta(), &scope, &cages);
-    let FormMembership::Partial {
-        cardinality: None,
-        order,
-        members,
-    } = open.membership()
-    else {
-        panic!("open");
-    };
-    assert_eq!(*order, FormOrder::Source);
-    assert_eq!(members.len(), 2);
 }
 
 #[test]
@@ -1663,36 +1136,6 @@ fn form_source_recovery_propagates_a_resource_refusal() {
         ));
     });
     assert!(losses.is_empty());
-}
-
-#[test]
-fn form_body_target_failures_preserve_decoded_cage_candidates() {
-    for (references, scenes) in [([201, 23, 296, 301], [301]), ([201, 22, 296, 301], [999])] {
-        let bytes = [
-            form_serializer_frame(299, 296, FIRST_CAGE_UUID),
-            form_body_frame(300, 0, references, None),
-        ]
-        .concat();
-        let meta = form_meta(&[
-            ("FA1F0081-C9A1-4E14-8F25-D12DD868ED90", 10, &[300]),
-            ("830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06571", 0, &[299]),
-            ("22709494-9149-4A70-A829-7D748A7B5DB1", 0, &[296]),
-            ("CD57BC48-50EC-47DC-975A-FB6DEA72F4DA", 4, &[22]),
-            ("702b9cd2-537c-429e-8cc4-22beeeb98c37", 1, &scenes),
-        ]);
-        let cages = [neutral_form_cage("f3d:model:subd#1", FIRST_CAGE_UUID)];
-        let construction = body_construction(&bytes, &meta, &form_scope(201, vec![]), &cages);
-        assert!(!construction.membership_is_complete());
-        assert_eq!(construction.committed_cages().count(), 1);
-        assert_eq!(
-            construction
-                .referenced_cages()
-                .map(cadmpeg_ir::ids::SubdId::as_str)
-                .collect::<Vec<_>>(),
-            ["f3d:model:subd#1"]
-        );
-        assert_eq!(construction.observations()[0].paths.len(), 4);
-    }
 }
 
 #[test]

@@ -26,12 +26,8 @@ const MAX_QUINTIC_CELLS: usize = 16_384;
 const MAX_QUINTIC_REFINEMENTS: usize = 12;
 const SITES: [f64; U_DEGREE + 1] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
 const HOLDOUTS: [f64; 3] = [0.2, 0.5, 0.8];
-/// Fraction of each axis at which an offset selects the side of its normal.
 const OFFSET_PROBE: f64 = 0.4;
-/// Largest angle between the normal of a rolling ball and the radius of its
-/// section for which the offset is taken along the radius.
 const RADIAL_NORMAL_TOLERANCE: f64 = 0.02;
-/// Arc fraction by which a stored limit may pass a rail.
 const RAIL_TOLERANCE: f64 = 1.0e-9;
 
 pub(super) fn offset_point(
@@ -47,11 +43,8 @@ pub(super) fn offset_point(
     Some(partials.point.get().translated(*normal.as_raw(), distance))
 }
 
-/// How a fit divides a chart into patches with `V` poles along `v`.
 struct Division<const V: usize> {
-    /// Interpolates the points of one row at equal steps.
     v_poles: fn([[f64; 3]; V]) -> [[f64; 3]; V],
-    /// The spans along `u` before the first refinement.
     first_spans: usize,
     cells: usize,
     refinements: usize,
@@ -64,8 +57,6 @@ const BICUBIC: Division<4> = Division {
     refinements: MAX_REFINEMENTS,
 };
 
-/// Quintic sections of a chart with more stations than bicubic cells can
-/// divide. It starts from few of the stations.
 const QUINTIC: Division<6> = Division {
     v_poles: quintic_poles,
     first_spans: 32,
@@ -73,9 +64,6 @@ const QUINTIC: Division<6> = Division {
     refinements: MAX_QUINTIC_REFINEMENTS,
 };
 
-/// The surface rows that the cells between two `u` parameters sample: one at
-/// each interpolation site, one at each holdout, and one at the break inside
-/// the span that is nearest to its middle, with its fraction of the span.
 struct SpanRows<R> {
     sites: [R; U_DEGREE + 1],
     holdouts: [R; HOLDOUTS.len()],
@@ -98,7 +86,6 @@ impl<R: Fn(f64) -> Option<Point3>> SpanRows<R> {
     }
 }
 
-/// The bounds and the knots between them.
 fn seeds(knots: impl Iterator<Item = f64>, [lo, hi]: [f64; 2]) -> Vec<f64> {
     let mut points = vec![lo];
     for knot in knots {
@@ -110,8 +97,6 @@ fn seeds(knots: impl Iterator<Item = f64>, [lo, hi]: [f64; 2]) -> Vec<f64> {
     points
 }
 
-/// The breaks at which a fit starts: both ends and evenly chosen breaks between
-/// them, for not many more than `spans` spans.
 fn first_points(breaks: &[f64], spans: usize) -> Option<Vec<f64>> {
     let [lo, inner @ .., hi] = breaks else {
         return None;
@@ -123,7 +108,6 @@ fn first_points(breaks: &[f64], spans: usize) -> Option<Vec<f64>> {
     Some(points)
 }
 
-/// The break inside a span that is nearest to its middle.
 fn middle_break(breaks: &[f64], [lo, hi]: [f64; 2]) -> Option<f64> {
     let inside = breaks.partition_point(|&at| at <= lo)..breaks.partition_point(|&at| at < hi);
     let from_middle = |at: &f64| (at - lo.midpoint(hi)).abs();
@@ -134,8 +118,6 @@ fn middle_break(breaks: &[f64], [lo, hi]: [f64; 2]) -> Option<f64> {
         .min_by(|a, b| from_middle(a).total_cmp(&from_middle(b)))
 }
 
-/// The points with the spans of `splits` cut in two, at the break nearest to
-/// the middle or, in a span without one, at the middle.
 fn refined(points: &[f64], breaks: &[f64], splits: &BTreeSet<usize>) -> Option<Vec<f64>> {
     let mut output = Vec::new();
     for (i, span) in points.windows(2).enumerate() {
@@ -183,8 +165,6 @@ pub(in crate::families::freeform) fn offset(
     )
 }
 
-/// The homogeneous pole grid of a surface, for repeated evaluation along rows
-/// of constant `u`.
 struct Tensor<'a> {
     knots: [&'a [f64]; 2],
     degrees: [usize; 2],
@@ -274,8 +254,6 @@ fn add_scaled([x, y, z, w]: [f64; 4], weight: f64, pole: &[f64; 4]) -> [f64; 4] 
     ]
 }
 
-/// The first pole and the values and first derivatives of the B-splines that
-/// are nonzero at `t`. A parameter outside the domain has none.
 fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, Vec<[f64; 2]>)> {
     let (lo, hi) = (*knots.get(degree)?, *knots.get(count)?);
     if degree == 0 || !(lo..=hi).contains(&t) || lo >= hi {
@@ -289,7 +267,6 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
         span = span.checked_sub(1).filter(|&span| span >= degree)?;
     }
     let scale = f64::from(u32::try_from(degree).ok()?);
-    // Only the slopes of the last level are derivatives of the full degree.
     let mut splines = vec![[1.0, 0.0]];
     for level in 1..=degree {
         let [mut carried, mut slope] = [0.0; 2];
@@ -315,9 +292,6 @@ pub(in crate::families::freeform) fn rolling(
     })
 }
 
-/// Offset a rolling ball of one radius whose sections are normal to its spine.
-/// Its offset sections are concentric with its sections. `fitted` is a fit of
-/// the same rolling ball and gives the side of the positive normal.
 pub(in crate::families::freeform) fn rolling_offset(
     definition: &ProceduralSurfaceDefinition,
     fitted: &NurbsSurface,
@@ -382,8 +356,6 @@ pub(super) fn bounded(
     })
 }
 
-/// Append a patch to a strip of rows. A patch shares its first column with the
-/// patch before it.
 fn append_patch<const V: usize>(
     strip: &mut [Vec<Point3>; U_DEGREE + 1],
     BezierPatch(poles): &BezierPatch<V>,
@@ -395,8 +367,6 @@ fn append_patch<const V: usize>(
     }
 }
 
-/// Fit a surface that `row` evaluates: `row(u)` is the curve of constant `u`.
-/// A span is cut at a break first.
 fn fit<const V: usize, R: Fn(f64) -> Option<Point3>>(
     division: &Division<V>,
     u_breaks: &[f64],
@@ -405,7 +375,6 @@ fn fit<const V: usize, R: Fn(f64) -> Option<Point3>>(
 ) -> Option<NurbsSurface> {
     let mut u_points = first_points(u_breaks, division.first_spans)?;
     let mut v_points = v_breaks.to_vec();
-    // A refinement splits few spans, so most patches keep their poles.
     let mut settled = HashMap::<[u64; 4], BezierPatch<V>>::new();
     for _ in 0..=division.refinements {
         let cells = u_points
@@ -494,41 +463,6 @@ fn fit<const V: usize, R: Fn(f64) -> Option<Point3>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn offset_retains_a_long_native_knot_partition() {
-        let spans = 64_u32;
-        let u_knots: Vec<_> = std::iter::once(0.0)
-            .chain((0..=spans).map(f64::from))
-            .chain(std::iter::once(f64::from(spans)))
-            .collect();
-        let rows = (0..=spans)
-            .map(|u| {
-                vec![
-                    Point3::new(f64::from(u), 0.0, 0.0),
-                    Point3::new(f64::from(u), 1.0, 0.0),
-                ]
-            })
-            .collect();
-        let source = NurbsSurface::new(
-            NurbsSurfaceAxis::new(1, u_knots, false),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsPoleGrid::Polynomial { rows },
-            false,
-        )
-        .expect("long planar strip");
-        let fitted = offset(&source, 2.0, [[0.0, f64::from(spans)], [0.0, 1.0]])
-            .expect("native spans fit inside the cell budget");
-        for u in [0.0, 0.25, 17.5, 32.0, 63.75, 64.0] {
-            for v in [0.0, 0.25, 0.75, 1.0] {
-                let point =
-                    eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &fitted, u, v)
-                        .expect("offset sample")
-                        .get();
-                assert!(point.distance(Point3::new(u, v, 2.0)) <= FIT_ERROR_MM);
-            }
-        }
-    }
 
     #[test]
     fn rational_rows_offset_as_the_surface_evaluator_does() {

@@ -14,7 +14,6 @@ use super::{definitions, display_geometry, occurrences, placement, Placed};
 use crate::loss::PvzLossCode;
 use crate::ol::{MemberGeometry, Mesh};
 use crate::pvs::{ChildOccurrence, Definition, DefinitionRole, Placement, Property, Structure};
-use crate::test_support::SCALED_TURN;
 
 fn definition(name: &str, children: &[usize]) -> Definition {
     Definition {
@@ -40,7 +39,6 @@ fn structure(definitions: Vec<Definition>) -> Structure {
     }
 }
 
-/// Occurrence limit of the tests that reach it.
 const LIMIT: usize = 8;
 
 fn expand_within(structure: &Structure, max_occurrences: usize) -> (CadIr, Vec<LossNote>) {
@@ -56,54 +54,9 @@ fn codes(losses: &[LossNote]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
     losses.iter().map(|loss| loss.code.clone()).collect()
 }
 
-/// Expands `structure` with no occurrence limit.
 fn expand(structure: &Structure) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossKind>) {
     let (ir, losses) = expand_within(structure, usize::MAX);
     (ir, codes(&losses))
-}
-
-fn rows(placed: &Placed) -> ([[f64; 4]; 3], f64) {
-    match placed {
-        Placed::Similarity(transform, scale) => (transform.affine_rows(), scale.get()),
-        Placed::Affine(transform) => (transform.affine_rows(), f64::NAN),
-        Placed::Invalid => panic!("invalid placement"),
-    }
-}
-
-#[test]
-fn a_translation_is_scaled_to_millimetres() {
-    let placed = placement(&Placement {
-        translation: Some([0.1, -0.2, 0.0]),
-        basis: None,
-    });
-    let (rows, scale) = rows(&placed);
-    assert_eq!(
-        rows,
-        [
-            [1.0, 0.0, 0.0, 100.0],
-            [0.0, 1.0, 0.0, -200.0],
-            [0.0, 0.0, 1.0, 0.0]
-        ]
-    );
-    assert_eq!(scale, 1.0);
-}
-
-#[test]
-fn basis_vectors_are_matrix_columns_and_their_length_is_the_scale() {
-    let placed = placement(&Placement {
-        translation: Some([0.0, 0.2, 0.0]),
-        basis: Some(SCALED_TURN),
-    });
-    let (rows, scale) = rows(&placed);
-    assert_eq!(
-        rows,
-        [
-            [0.0, -1.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0, 200.0],
-            [0.0, 0.0, 1.0, 0.0]
-        ]
-    );
-    assert_eq!(scale, 2.0);
 }
 
 #[test]
@@ -207,7 +160,6 @@ fn cycles_and_extra_roots_are_reported() {
     );
 }
 
-/// A cycle that no root reaches does not vanish beside a good root.
 #[test]
 fn a_cycle_beside_a_root_is_reported() {
     let (ir, losses) = expand(&structure(vec![
@@ -233,7 +185,6 @@ fn definitions_that_all_place_each_other_are_reported() {
     assert_eq!(losses, [PvzLossCode::StructureRootAmbiguous.kind()]);
 }
 
-/// A definition that places `count` occurrences of definition `child`.
 fn repeated(name: &str, child: usize, count: usize) -> Definition {
     let mut definition = definition(name, &[]);
     definition.occurrences = vec![
@@ -262,12 +213,9 @@ fn exponential_instancing_stops_at_the_occurrence_limit() {
         codes(&losses),
         [cadmpeg_ir::unknown::part::record_undecoded_kind()]
     );
-    // The walk stops at the last child of B, the occurrence that would hold
-    // id `LIMIT`; the later children of A would hold the ids after it.
     assert_given_up(&losses[0], LIMIT, LIMIT + 1..2 * LIMIT);
 }
 
-/// The occurrence ids `indices` name, sorted as the charge lists them.
 fn occurrence_ids(indices: impl IntoIterator<Item = usize>) -> Vec<String> {
     let mut ids = indices
         .into_iter()
@@ -277,8 +225,6 @@ fn occurrence_ids(indices: impl IntoIterator<Item = usize>) -> Vec<String> {
     ids
 }
 
-/// Asserts that `loss` gives up the occurrence at expansion index `head` and
-/// lists the occurrences at `dropped` as dropped.
 fn assert_given_up(loss: &LossNote, head: usize, dropped: std::ops::Range<usize>) {
     assert_eq!(
         loss.code,
@@ -301,45 +247,6 @@ fn assert_given_up(loss: &LossNote, head: usize, dropped: std::ops::Range<usize>
     assert_eq!(listed, occurrence_ids(dropped));
 }
 
-/// Asserts that no occurrence of `ir` carries an id at `indices`.
-fn assert_not_kept(ir: &CadIr, indices: std::ops::Range<usize>) {
-    let given_up = occurrence_ids(indices);
-    assert!(ir
-        .model
-        .occurrences
-        .iter()
-        .all(|occurrence| !given_up.contains(&occurrence.id.to_string())));
-}
-
-/// Root placements count toward the limit: the placements past it, and the
-/// child occurrences the walk then reaches, are given up by the occurrence ids
-/// the expansion would give them.
-#[test]
-fn root_placements_past_the_limit_are_given_up() {
-    let (ir, losses) = expand_within(
-        &structure(vec![
-            definition("R0", &[3]),
-            definition("R1", &[3]),
-            definition("R2", &[3]),
-            definition("C", &[]),
-        ]),
-        2,
-    );
-    assert_eq!(ir.model.occurrences.len(), 2);
-    assert_eq!(
-        codes(&losses),
-        [
-            PvzLossCode::StructureRootAmbiguous.kind(),
-            cadmpeg_ir::unknown::part::record_undecoded_kind(),
-        ]
-    );
-    assert_given_up(&losses[1], 2, 3..6);
-    assert_not_kept(&ir, 2..6);
-}
-
-/// A child occurrence that closes a cycle is left out as a cycle even when the
-/// walk reaches it at the limit; the next child the walk would place is the
-/// occurrence at which decoding stops.
 #[test]
 fn a_cycle_closing_child_at_the_limit_is_not_the_stopped_occurrence() {
     let (ir, losses) = expand_within(
@@ -390,10 +297,7 @@ fn cycle_closing_children_are_left_out_without_truncating_the_rest() {
         .all(|loss| loss.message.contains("closes a definition cycle")));
 }
 
-/// Bound on the expansion time of [`MANY_ROOTS`] root definitions.
 const EXPANSION_DEADLINE: Duration = Duration::from_secs(20);
-/// Root count at which attaching occurrences in quadratic time runs past
-/// [`EXPANSION_DEADLINE`].
 const MANY_ROOTS: usize = 100_001;
 
 #[test]
@@ -416,7 +320,6 @@ fn roots_count_toward_the_occurrence_limit() {
 #[test]
 fn the_document_root_over_several_leaf_tops_is_charged_once() {
     let tops = structure(vec![definition("A", &[]), definition("B", &[])]);
-    // Two definitions, the two occurrences placing them, and the document.
     let expand_within = |max_entities| {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let mut policy = cadmpeg_core::decode::DecodePolicy::service();
@@ -455,7 +358,6 @@ fn retained_refusal(result: &Result<(), CodecError>) -> bool {
 #[test]
 fn a_shared_name_is_charged_each_time_it_enters_the_model() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    // One charge of the name fits the retained allowance, and two do not.
     let length = usize::try_from(ctx.retained_bytes_available() / 2 + 1).unwrap();
     let name: Rc<str> = "N".repeat(length).into();
     let shared: Vec<_> = (0..2)

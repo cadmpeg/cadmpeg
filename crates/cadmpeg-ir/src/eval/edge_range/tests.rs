@@ -3,19 +3,18 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{
     arc_runs_forward, bounded_domain, canonical_conic_range, canonical_periodic_range, conic_angle,
-    conic_angle_within, forward_arc, forward_range, seam_allowance, snap_to_domain,
-    vertex_parameters,
+    conic_angle_within, directed_range, forward_arc, forward_range, sampled_arc_runs_forward,
+    seam_allowance, snap_to_domain, vertex_parameters,
 };
 use crate::geometry::analytic::{CircleCurve, EllipseCurve};
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::{Curve, CurveGeometry, PlacedCurve, SolvedCurveGeometry};
 use crate::math::{Point3, Vector3};
-use crate::topology::IncreasingParameterInterval;
+use crate::topology::{IncreasingParameterInterval, Sense};
 use crate::transform::Transform;
 
 const TURN: IncreasingParameterInterval = IncreasingParameterInterval::TURN;
 
-/// Distance within which a computed parameter equals the expected one.
 const EPS_PARAMETER: f64 = 1.0e-12;
 
 fn unit_circle() -> SolvedCurveGeometry {
@@ -30,7 +29,6 @@ fn unit_circle() -> SolvedCurveGeometry {
     )
 }
 
-/// The ellipse with the radii 2 along `+x` and 1 along `+y`.
 fn ellipse() -> SolvedCurveGeometry {
     SolvedCurveGeometry::Ellipse(
         EllipseCurve::try_new(
@@ -131,10 +129,26 @@ fn a_parameter_snaps_only_to_the_domain_end_it_passes_within_the_allowance() {
 }
 
 #[test]
+fn a_decreasing_pair_runs_against_a_curve_that_does_not_repeat() {
+    assert_eq!(
+        directed_range([1.0, 3.0], None),
+        Some(([1.0, 3.0], Sense::Forward))
+    );
+    assert_eq!(
+        directed_range([3.0, 1.0], None),
+        Some(([1.0, 3.0], Sense::Reversed))
+    );
+    assert_eq!(directed_range([1.0; 2], None), None);
+    assert_eq!(
+        directed_range([3.0, 1.0], Some(TURN)),
+        Some(([3.0, 1.0 + TAU], Sense::Forward))
+    );
+}
+
+#[test]
 fn a_witness_selects_the_arc_that_passes_it() {
     assert_eq!(arc_runs_forward(0.0, FRAC_PI_2, 1.0, 1.0e-9), Some(true));
     assert_eq!(arc_runs_forward(0.0, FRAC_PI_2, PI, 1.0e-9), Some(false));
-    // The arc from 3π/2 to π/2 through 0 crosses the seam.
     assert_eq!(
         arc_runs_forward(-FRAC_PI_2, FRAC_PI_2, TAU, 0.0),
         Some(true)
@@ -145,18 +159,72 @@ fn a_witness_selects_the_arc_that_passes_it() {
 }
 
 #[test]
+fn ordered_samples_select_the_arc_that_they_follow() {
+    const SLACK: f64 = 1.0e-9;
+    let runs_forward = |ends, samples: &[f64]| sampled_arc_runs_forward(ends, samples, TAU, SLACK);
+    let three_quarters = 3.0 * FRAC_PI_2;
+    assert_eq!(
+        runs_forward([0.0, three_quarters], &[FRAC_PI_2, PI]),
+        Some(true)
+    );
+    assert_eq!(runs_forward([three_quarters, 0.0], &[PI, 1.0]), Some(false));
+    assert_eq!(
+        runs_forward([-FRAC_PI_2, FRAC_PI_2], &[-0.5, 0.5]),
+        Some(true)
+    );
+    assert_eq!(
+        runs_forward([0.0, PI], &[-0.5 * SLACK, 1.0, 1.0, PI]),
+        Some(true)
+    );
+    assert_eq!(runs_forward([0.0, three_quarters], &[PI, FRAC_PI_2]), None);
+    assert_eq!(runs_forward([0.0, PI], &[]), None);
+}
+
+#[test]
+fn ordered_samples_of_equal_ends_go_around_once() {
+    let runs_forward = |samples: &[f64]| sampled_arc_runs_forward([1.0; 2], samples, TAU, 1.0e-9);
+    assert_eq!(runs_forward(&[1.0, 2.0, 4.0, 1.0]), Some(true));
+    assert_eq!(runs_forward(&[4.0, 2.0]), Some(false));
+    assert_eq!(runs_forward(&[2.0]), None);
+    assert_eq!(runs_forward(&[2.0, 4.0, 1.0, 2.0]), None);
+}
+
+#[test]
+fn a_small_step_back_beside_the_start_stays_on_the_arc() {
+    const SLACK: f64 = 1.0e-3;
+    let near_start = [1.5 * SLACK, 0.8 * SLACK];
+    let open = [near_start[0], near_start[1], 1.0, 2.0];
+    assert_eq!(
+        sampled_arc_runs_forward([0.0, PI], &open, FRAC_PI_2, SLACK),
+        Some(true)
+    );
+    let turn = [near_start[0], near_start[1], 2.0, 4.0];
+    assert_eq!(
+        sampled_arc_runs_forward([0.0; 2], &turn, TAU, SLACK),
+        Some(true)
+    );
+}
+
+#[test]
+fn a_step_beyond_the_largest_one_leaves_the_arc_open() {
+    let runs_forward =
+        |end, samples: &[f64]| sampled_arc_runs_forward([0.0, end], samples, FRAC_PI_2, 1.0e-9);
+    assert_eq!(runs_forward(FRAC_PI_2, &[]), Some(true));
+    assert_eq!(runs_forward(-FRAC_PI_2, &[]), Some(false));
+    assert_eq!(runs_forward(PI, &[]), None);
+    assert_eq!(runs_forward(PI, &[FRAC_PI_2]), Some(true));
+}
+
+#[test]
 fn a_carrier_angle_is_the_parametric_angle_in_a_whole_turn() {
     use std::f64::consts::FRAC_PI_4;
 
-    // (2 cos t, sin t) at t = π/4; its polar angle is atan(1/2).
     let point = Point3::new(2.0_f64.sqrt(), 0.5_f64.sqrt(), 0.0);
     let angle = conic_angle_within(&ellipse(), point, 1e-12).expect("on the ellipse");
     assert!((angle - FRAC_PI_4).abs() < 1e-12);
-    // Below the reference direction the angle is in [π, 2π).
     let below = Point3::new(0.0, -1.0, 0.0);
     let angle = conic_angle_within(&unit_circle(), below, 1e-12).expect("on the circle");
     assert!((angle - 3.0 * FRAC_PI_2).abs() < 1e-12);
-    // The centre has no angle.
     let center = Point3::new(0.0, 0.0, 0.0);
     assert_eq!(
         conic_angle_within(&unit_circle(), center, f64::INFINITY),
@@ -249,9 +317,6 @@ fn nonperiodic_nurbs_endpoint_seed_selects_the_terminal_branch() {
     assert!((end - 1.0).abs() < EPS_PARAMETER);
 }
 
-/// The first place of a spline within the allowance of a vertex is not the end
-/// of the edge. The end is the place nearest to the vertex, also where a knot
-/// lies within the allowance of both vertices. A vertex on the knot keeps the knot.
 #[test]
 fn an_edge_on_a_spline_ends_at_the_feet_of_its_vertices() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};

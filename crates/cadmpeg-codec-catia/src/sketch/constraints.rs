@@ -5,16 +5,19 @@
 //! payload fields `ftype`, `elts`, and `values` carry the type, the ordered
 //! operands, and the value record (`catia.md` §7.3).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::curve_points::CurvePoints;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure, SketchRelation,
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::geometry::projection_mode;
@@ -43,7 +46,6 @@ const HORIZONTAL: u32 = 49;
 const VERTICAL: u32 = 50;
 const MIDPOINT: u32 = 51;
 
-/// Transfer compact sketch constraints whose type and operands close.
 pub(super) fn transfer(
     ctx: &DecodeContext<'_>,
     records: &SketchRecords<'_, '_>,
@@ -63,14 +65,19 @@ pub(super) fn transfer(
         *owners.entry(member.entity.id.as_str()).or_default() += 1;
     }
     let mut transferred = Vec::new();
-    let mut unstated = Vec::with_capacity(sketches.len());
-    for owned in &sketches {
+    let mut results = Vec::with_capacity(sketches.len());
+    for owned in sketches {
+        let Some(mut owned) = owned else {
+            results.push((false, Vec::new()));
+            continue;
+        };
         let mut leftover = false;
-        for member in owned.iter().flat_map(|owned| &owned.members) {
-            let record = owned
-                .as_ref()
-                .filter(|_| owners.get(member.entity.id.as_str()) == Some(&1))
-                .and_then(|owned| owned.record(member));
+        for member in std::mem::take(&mut owned.members) {
+            let record = if owners.get(member.entity.id.as_str()) == Some(&1) {
+                owned.record(ctx, member)?
+            } else {
+                None
+            };
             match record {
                 Some(record) => {
                     ctx.charge_entities(1, "admit CATIA sketch constraint")?;
@@ -79,23 +86,22 @@ pub(super) fn transfer(
                 None => leftover = true,
             }
         }
-        unstated.push(leftover);
+        results.push((leftover, owned.points.minted(&owned.sketch).collect()));
     }
     feature_transfer.constraints.extend(transferred);
-    for (sketch, leftover) in feature_transfer.sketches_mut().zip(unstated) {
+    for (sketch, (leftover, line_ends)) in feature_transfer.sketches_mut().zip(results) {
         sketch.unstated_constraints = leftover;
+        sketch.line_ends = line_ends;
     }
     Ok(())
 }
 
-/// One compact sketch, its `ConstraintDYS` records, and the operands its
-/// constraints can name.
 struct SketchConstraints<'n, 'a> {
     named: &'n NamedRecords<'a>,
-    sketch: cadmpeg_ir::design::ids::SketchId,
+    sketch: SketchId,
+    points: CurvePoints<'n>,
     members: Vec<&'n NamedRecord<'a>>,
-    /// The operand of each member entity identity.
-    operands: HashMap<u32, Member>,
+    operands: HashMap<u32, Member<'n>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -106,12 +112,12 @@ enum Shape {
 }
 
 #[derive(Clone)]
-enum Member {
-    Curve(SketchEntityId, Shape),
+enum Member<'n> {
+    Curve(&'n SketchEntityId, Shape),
     Frame(PrincipalEntity),
 }
 
-impl Member {
+impl<'n> Member<'n> {
     fn shape(&self) -> Shape {
         match self {
             Self::Curve(_, shape) => *shape,
@@ -122,12 +128,12 @@ impl Member {
 
     fn operand(&self) -> Operand<Planar> {
         match self {
-            Self::Curve(id, _) => Operand::Entity(id.clone()),
+            Self::Curve(id, _) => Operand::Entity((*id).clone()),
             Self::Frame(principal) => Operand::Frame(*principal),
         }
     }
 
-    fn curve(&self) -> Option<&SketchEntityId> {
+    fn curve(&self) -> Option<&'n SketchEntityId> {
         match self {
             Self::Curve(id, _) => Some(id),
             Self::Frame(_) => None,
@@ -139,7 +145,7 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
     fn new(
         ctx: &DecodeContext<'_>,
         record: &NamedRecord<'_>,
-        sketch: &SketchRecord,
+        sketch: &'n SketchRecord,
         named: &'n NamedRecords<'a>,
     ) -> Result<Self, CodecError> {
         let curves = sketch
@@ -180,45 +186,59 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
         for member in drawn {
             let entity = member.entity;
             if let Some((id, shape)) = curves.get(entity.id.as_str()) {
-                operands.insert(entity.entity_id, Member::Curve((*id).clone(), *shape));
+                operands.insert(entity.entity_id, Member::Curve(id, *shape));
             }
         }
         Ok(Self {
             named,
             sketch: sketch.id.clone(),
+            points: CurvePoints::new(
+                sketch
+                    .drawn()
+                    .map(|(id, _, curve)| (id, Some(Cow::Borrowed(curve)))),
+            ),
             members,
             operands,
         })
     }
 
-    fn record(&self, constraint: &NamedRecord<'_>) -> Option<ConstraintRecord> {
+    fn record(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        constraint: &NamedRecord<'_>,
+    ) -> Result<Option<ConstraintRecord>, CodecError> {
         let entity = constraint.entity;
-        let stored = StoredConstraint::read(constraint.fields())?;
-        let operands = stored
-            .operands
-            .iter()
-            .map(|id| self.operands.get(id))
-            .collect::<Option<Vec<_>>>()?;
+        let Some(stored) = StoredConstraint::read(constraint.fields()) else {
+            return Ok(None);
+        };
+        let operands = stored.operands.iter().map(|id| self.operands.get(id));
+        let Some(operands) = operands.collect::<Option<Vec<_>>>() else {
+            return Ok(None);
+        };
         let value = stored
             .value
             .and_then(|id| self.named.record(&entity.object_graph, id)?.value()?.real());
-        let relation = relation(stored.kind, &operands, value)?;
+        let relation = match (stored.kind, operands.as_slice(), value) {
+            (LENGTH, [Member::Curve(line, Shape::Line)], Some(value)) => {
+                line_length(ctx, &mut self.points, line, value)?
+            }
+            _ => relation(stored.kind, &operands, value),
+        };
         let id = neutral_history_id(
             &entity.id,
             &cadmpeg_ir::identity_component!("sketch-constraint"),
-        )
-        .map(SketchConstraintId::from)
-        .ok()?;
-        Some(ConstraintRecord {
-            id,
-            sketch: self.sketch.clone(),
-            relation,
-            native_ref: Some(entity.id.clone()),
-        })
+        );
+        Ok(relation
+            .zip(id.ok())
+            .map(|(relation, id)| ConstraintRecord {
+                id: SketchConstraintId::from(id),
+                sketch: self.sketch.clone(),
+                relation,
+                native_ref: Some(entity.id.clone()),
+            }))
     }
 }
 
-/// The axis records that the support of a sketch lists, as the axes of the sketch.
 fn frame_members(
     ctx: &DecodeContext<'_>,
     support: &NamedRecord<'_>,
@@ -240,7 +260,6 @@ fn frame_members(
         .collect())
 }
 
-/// The stored type, operand identities, and value identity of a constraint.
 #[derive(Debug, PartialEq, Eq)]
 struct StoredConstraint {
     kind: u32,
@@ -249,8 +268,6 @@ struct StoredConstraint {
 }
 
 impl StoredConstraint {
-    /// `None` where a byte of the payload belongs to no field, or a field
-    /// repeats.
     fn read(fields: &NamedFields<'_>) -> Option<Self> {
         fields.is_complete().then_some(())?;
         let value = if fields.contains("values") {
@@ -269,7 +286,30 @@ impl StoredConstraint {
     }
 }
 
-/// The relation of one constraint type over its operands. A dimension without
+fn line_length<'n>(
+    ctx: &DecodeContext<'_>,
+    points: &mut CurvePoints<'n>,
+    line: &'n SketchEntityId,
+    value: f64,
+) -> Result<Option<SketchRelation<Planar>>, CodecError> {
+    let ends = [CurvePoint::Start, CurvePoint::End];
+    points.locate(ctx, ends.map(|end| (line, Some(end))))?;
+    let end = |end| Some(Operand::Entity(points.at(line, end)?.0.clone()));
+    let [start, end] = ends.map(end);
+    Ok(start
+        .zip(end)
+        .zip(Length::new(value))
+        .map(|((a, b), value)| SketchRelation::Distance {
+            a,
+            b,
+            along: Some(DistanceAxis::Aligned),
+            doubled: None,
+            value: Dimension::Literal(value),
+        }))
+}
+
+/// The relation of one constraint type other than a line length over its
+/// operands. A dimension without
 /// a stored value, and an operand list that `catia.md` §7.3 does not state
 /// for the type, have none.
 fn relation(kind: u32, operands: &[&Member], value: Option<f64>) -> Option<SketchRelation<Planar>> {
@@ -282,10 +322,6 @@ fn relation(kind: u32, operands: &[&Member], value: Option<f64>) -> Option<Sketc
     if let [only] = operands {
         let of = only.curve()?.clone();
         return match (kind, shapes.as_slice()) {
-            (LENGTH, [Line]) => Some(SketchRelation::Length {
-                of: vec![of],
-                value: length()?,
-            }),
             (RADIUS, [Circle]) => Some(SketchRelation::Radial {
                 of,
                 measure: RadialMeasure::Radius,
@@ -325,7 +361,7 @@ fn relation(kind: u32, operands: &[&Member], value: Option<f64>) -> Option<Sketc
         (DISTANCE, [Point | Line, Point | Line]) => SketchRelation::Distance {
             a,
             b,
-            along: None,
+            along: Some(DistanceAxis::Aligned),
             doubled: None,
             value: length()?,
         },
@@ -354,7 +390,6 @@ fn relation(kind: u32, operands: &[&Member], value: Option<f64>) -> Option<Sketc
     })
 }
 
-/// The curve of an operand pair whose other operand is `axis`.
 fn beside(operands: &[&Member], axis: PrincipalEntity) -> Option<Operand<Planar>> {
     match operands {
         [curve @ Member::Curve(..), Member::Frame(frame)]

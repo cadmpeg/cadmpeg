@@ -29,7 +29,6 @@ use self::flat::FlatState;
 
 pub(super) mod flat;
 
-/// The scalar properties that a wall states as dimensions.
 pub(super) const DIMENSIONS: [&str; 9] = [
     "length",
     "angle",
@@ -42,57 +41,42 @@ pub(super) const DIMENSIONS: [&str; 9] = [
     "maxExtendDist",
 ];
 
-/// The distance, in millimetres, below which a stored vertex is a predicted
-/// one. A stored coordinate is a decimal of 15 significant digits.
 pub(super) const EPS_VERTEX_MM: f64 = 1.0e-6;
-/// The sine or cosine below which two directions are perpendicular.
 pub(super) const EPS_PERPENDICULAR: f64 = 1.0e-9;
 
-/// A wall, or why it stays native.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadBendWall {
-    /// The scalar properties of the object, by name.
     pub(super) parameters: BTreeMap<NonBlankString, String>,
     pub(super) wall: Result<ReadWall, &'static str>,
-    /// The sketch that shapes the wall.
     contour: Option<Contour>,
 }
 
-/// A sketch that shapes a wall, and the edges the wall is on.
 #[derive(Debug, Clone, PartialEq)]
 struct Contour {
-    /// The sketch object.
     sketch: String,
     edges: ReadSelection,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadWall {
-    /// The `baseObject` property.
     pub(super) edges: ReadSelection,
     pub(super) length: PositiveLength,
     pub(super) datum: HeightDatum,
     pub(super) angle: Angle,
-    /// The inside bend radius.
     pub(super) radius: PositiveLength,
     pub(super) position: BendPosition,
     pub(super) gaps: Gaps,
     pub(super) relief: Option<ReadRelief>,
     pub(super) k_factor: Option<FiniteReal>,
-    /// How walls on edges with a common vertex meet.
     pub(super) corner: Option<ReadCorner>,
-    /// The object stores its unfolded shape.
     unfold: bool,
-    /// The flat state that the unfolded shape shows.
     pub(super) flat: Option<FlatState>,
 }
 
-/// The setbacks of a wall from the ends of its edge.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Gaps {
     pub(super) gap1: NonNegativeLength,
     pub(super) gap2: NonNegativeLength,
-    /// Whether `gap1` is at the end of the edge, not at its start.
     pub(super) swapped: bool,
 }
 
@@ -101,7 +85,6 @@ impl Gaps {
         self.gap1.get() <= 0.0 && self.gap2.get() <= 0.0
     }
 
-    /// The setbacks at the start and at the end of the edge.
     fn at_ends(self) -> [f64; 2] {
         let [first, second] = [self.gap1.get(), self.gap2.get()];
         if self.swapped {
@@ -129,18 +112,13 @@ pub(super) enum ReliefLabel {
 pub(super) struct ReadCorner {
     pub(super) min_gap: FiniteReal,
     pub(super) max_extend: FiniteReal,
-    /// `min_gap`, where at each common corner the stored walls end square to
-    /// their edges, each that far short of the other wall's inner face.
     pub(super) open: Option<NonNegativeLength>,
 }
 
-/// Whether `object` is a wall of the `SheetMetal` add-on.
 pub(super) fn is_bend_wall(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     is_command(object, properties, "SheetMetalCmd", "SMBendWall")
 }
 
-/// Whether `object` is a Python feature of class `class` of the `SheetMetal`
-/// module `module`.
 pub(super) fn is_command(
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
@@ -150,13 +128,7 @@ pub(super) fn is_command(
     matches!(
         object.type_name.as_str(),
         "PartDesign::FeaturePython" | "Part::FeaturePython"
-    ) && property(properties, "Proxy").is_some_and(|proxy| {
-        proxy.type_name == "App::PropertyPythonObject"
-            && proxy.values().iter().any(|value| {
-                value.attributes.get("class").map(String::as_str) == Some(class)
-                    && value.attributes.get("module").map(String::as_str) == Some(module)
-            })
-    })
+    ) && property(properties, "Proxy").is_some_and(|proxy| proxy.is_python_class(module, class))
 }
 
 pub(super) fn read(
@@ -335,7 +307,6 @@ fn read_wall(
     }))
 }
 
-/// The value of scalar property `name`, and zero where the object has none.
 pub(super) fn absent_zero(
     ctx: &DecodeContext<'_>,
     owned: &[&PropertyRecord],
@@ -365,13 +336,10 @@ fn read_relief(
     }))
 }
 
-/// The object whose edges `selection` names, and their numbers.
 fn edge_numbers(selection: &ReadSelection) -> Option<(&str, Vec<usize>)> {
     element_numbers(selection, "Edge")
 }
 
-/// The object whose elements of kind `kind` `selection` names, and their
-/// numbers.
 pub(super) fn element_numbers<'a>(
     selection: &'a ReadSelection,
     kind: &str,
@@ -394,10 +362,6 @@ pub(super) fn element_numbers<'a>(
     (distinct && !numbers.is_empty()).then_some((link.object.as_str(), numbers))
 }
 
-/// Compares each sheet-metal object with the shape it stores. An object whose
-/// shape does not have the vertices its properties give stays native. A wall
-/// that a sketch shapes stays native too, and the direction of its edge tells
-/// why.
 pub(super) fn settle(
     ir: &CadIr,
     properties: &[PropertyRecord],
@@ -484,8 +448,6 @@ pub(super) fn settle(
     super::refold::settle(&stored, &bodies, &entering, sketches, features);
 }
 
-/// The object whose result each member of a Body starts from: the last member
-/// before it that can change the state of the Body.
 fn entering(bodies: &[ReadBody], features: &[ReadFeature]) -> HashMap<FeatureId, String> {
     let by_id = features
         .iter()
@@ -501,7 +463,6 @@ fn entering(bodies: &[ReadBody], features: &[ReadFeature]) -> HashMap<FeatureId,
             let Some(feature) = by_id.get(child) else {
                 continue;
             };
-            // A flat pattern is a result beside the history of its Body.
             if !matches!(
                 feature.operation,
                 ReadOperation::Sketch(_)
@@ -517,9 +478,7 @@ fn entering(bodies: &[ReadBody], features: &[ReadFeature]) -> HashMap<FeatureId,
     entering
 }
 
-/// A sketch shapes the wall.
 const CONTOUR: &str = "a sketch shapes it, and that sketch is not known to be its outline";
-/// The sketch that shapes the wall lies in a plane that its edge is normal to.
 const CONTOUR_ACROSS: &str =
     "its sketch is a section across the edge, and the outline of a flange lies in the plane of the wall";
 const NO_SHAPE: &str = "its shape or that of its plate is not decoded";
@@ -527,26 +486,20 @@ const NO_PLATE_EDGE: &str =
     "its edge is not a straight edge between two perpendicular planar faces";
 const NO_MATCH: &str = "its stored shape does not agree with its properties";
 
-/// The decoded shapes of the document, by the property that stores each.
 pub(super) struct StoredShapes<'a> {
     shapes: HashMap<&'a str, &'a str>,
     occurrences: HashMap<(&'a str, &'a str, usize), Option<&'a str>>,
     vertices: HashMap<&'a str, Vec<Point3>>,
-    /// The faces of the shape a property stores.
     pub(super) shape_faces: HashMap<&'a str, Vec<&'a str>>,
     points: HashMap<&'a str, Point3>,
     edges: HashMap<&'a str, &'a cadmpeg_ir::topology::Edge>,
     faces: HashMap<&'a str, &'a cadmpeg_ir::topology::Face>,
     surfaces: HashMap<&'a str, &'a cadmpeg_ir::geometry::Surface>,
     curves: HashMap<&'a str, &'a cadmpeg_ir::geometry::Curve>,
-    /// The edges that bound a face.
     pub(super) face_edges: HashMap<&'a str, Vec<&'a str>>,
-    /// The faces that an edge bounds.
     pub(super) edge_faces: HashMap<&'a str, Vec<&'a str>>,
 }
 
-/// One picked edge. An offset from its start is a distance along the edge, one
-/// out of the plate, and one towards the side of the edge.
 #[derive(Clone, Copy)]
 struct PlateEdge {
     start: Point3,
@@ -570,18 +523,12 @@ impl PlateEdge {
     }
 }
 
-/// The corners of the section of a wall, out of the plate and towards the side
-/// of the edge.
 struct Section {
-    /// The distance from the edge back to the line the bend starts at.
     setback: f64,
-    /// The length of the wall beyond the bend.
     wall: f64,
     corners: [[f64; 2]; 6],
 }
 
-/// The section of `wall` on a plate of `thickness`. `None` where the bend
-/// takes the whole length.
 fn section(wall: &ReadWall, thickness: f64) -> Option<Section> {
     let (radius, length) = (wall.radius.get(), wall.length.get());
     let outer = radius + thickness;
@@ -594,8 +541,6 @@ fn section(wall: &ReadWall, thickness: f64) -> Option<Section> {
     };
     let (sin, cos) = wall.angle.get().sin_cos();
     let run = (0.5 * wall.angle.get()).tan();
-    // `across` points from the outer face of the wall to its inner face, and
-    // `up` from the bend to the free end.
     let (across, up) = ([-sin, cos], [cos, sin]);
     let add = |[x, y]: [f64; 2], [u, v]: [f64; 2], scale: f64| [x + u * scale, y + v * scale];
     let inner_start = [-setback, 0.0];
@@ -632,10 +577,6 @@ pub(super) fn holds(vertices: &[Point3], point: Point3) -> bool {
         .any(|vertex| vertex.distance(point) <= EPS_VERTEX_MM)
 }
 
-/// The corners that a rectangular relief of `relief` leaves at an end `at` of a
-/// wall, where `out` is 1 at the end of the edge and -1 at its
-/// start: the corners it cuts, then those it leaves on the start line of the
-/// bend and on the edge.
 fn relief_corners(
     edge: &PlateEdge,
     section: &Section,
@@ -654,9 +595,6 @@ fn relief_corners(
     )
 }
 
-/// Whether the vertices of the wall's shape are those that `wall` gives on
-/// `edge`. `shared` states which ends of the edge another picked edge has too:
-/// the wall is mitred there, so only the lines of its corners are compared.
 fn agrees(
     wall: &ReadWall,
     edge: &PlateEdge,
@@ -707,7 +645,7 @@ fn agrees(
 }
 
 impl<'a> StoredShapes<'a> {
-    fn new(
+    pub(super) fn new(
         ir: &'a CadIr,
         properties: &'a [PropertyRecord],
         occurrences: &'a [TopologyOccurrence],
@@ -791,14 +729,11 @@ impl<'a> StoredShapes<'a> {
         }
     }
 
-    /// The property that stores the shape of object `owner`, and the shape's
-    /// vertices.
     pub(super) fn shape(&self, owner: &str) -> Option<(&'a str, &[Point3])> {
         let property = *self.shapes.get(owner)?;
         Some((property, self.vertices.get(property)?.as_slice()))
     }
 
-    /// The element `kind` number `number` of the shape that `property` stores.
     pub(super) fn element(&self, property: &str, kind: &str, number: usize) -> Option<&'a str> {
         self.occurrences
             .get(&(property, kind, number))
@@ -806,7 +741,6 @@ impl<'a> StoredShapes<'a> {
             .flatten()
     }
 
-    /// The start and the end of edge `id`.
     pub(super) fn ends(&self, id: &str) -> Option<[Point3; 2]> {
         let ends = self.edges.get(id)?.ends.as_ref()?;
         Some([
@@ -815,27 +749,22 @@ impl<'a> StoredShapes<'a> {
         ])
     }
 
-    /// The curve of edge `id`, in model coordinates.
     pub(super) fn curve(&self, id: &str) -> Option<Cow<'a, SolvedCurveGeometry>> {
         let edge = self.edges.get(id)?;
         let curve = self.curves.get(edge.curve()?.as_str())?;
         curve.geometry.solved()?.flattened()
     }
 
-    /// The parameters of the curve at the start and the end of edge `id`.
     pub(super) fn range(&self, id: &str) -> Option<[f64; 2]> {
         Some(self.edges.get(id)?.param_range()?.get())
     }
 
-    /// The surface of face `id`, in model coordinates.
     pub(super) fn surface(&self, id: &str) -> Option<Cow<'a, SolvedSurfaceGeometry>> {
         let face = self.faces.get(id)?;
         let surface = self.surfaces.get(face.surface.as_str())?;
         surface.geometry.solved()?.flattened()
     }
 
-    /// Compares `wall` with the shape of `object`, and states which end of its
-    /// edges `gap1` is at.
     fn settle(&self, object: &str, wall: &mut ReadWall) -> Result<(), &'static str> {
         let (plate, numbers) = edge_numbers(&wall.edges).ok_or(NO_PLATE_EDGE)?;
         let (plate_shape, plate_vertices) = self.shape(plate).ok_or(NO_SHAPE)?;
@@ -867,8 +796,6 @@ impl<'a> StoredShapes<'a> {
             wall.corner = None;
         }
 
-        // The wall turns towards the face the edge lies on that is not the side
-        // of the plate. The shape tells which of the two that is.
         let matches = |wall: &ReadWall| {
             let mut explained = plate_vertices.to_vec();
             let each = edges.iter().zip(&shared).all(|(sides, shared)| {
@@ -915,10 +842,6 @@ impl<'a> StoredShapes<'a> {
         Ok(())
     }
 
-    /// The gap that `wall` sets at its common corners, where the planes of
-    /// `shape` show it: the end face of each of the two walls at a corner is
-    /// square to the edge of its wall, parallel to the inner face of the other
-    /// wall, and the gap short of it. `sides` holds the edges of the wall.
     fn open_gap(
         &self,
         shape: &str,
@@ -951,9 +874,6 @@ impl<'a> StoredShapes<'a> {
         Some(gap)
     }
 
-    /// How far along `side` the plane of the end face of its wall is, at the
-    /// end of the edge where `out` is 1 and at its start where `out` is -1.
-    /// `None` where the wall does not end in one face square to the edge.
     fn end_face(&self, shape: &str, side: &PlateEdge, section: &Section, out: f64) -> Option<f64> {
         let [_, _, _, _, inner_tip, outer_tip] = section.corners;
         let mut found = None;
@@ -984,9 +904,6 @@ impl<'a> StoredShapes<'a> {
         found
     }
 
-    /// The normal and a point of the inner face of the wall on `side`: the
-    /// planar face along the edge that runs from the end of the bend to the
-    /// free end of the wall.
     fn inner_face(
         &self,
         shape: &str,
@@ -1010,8 +927,6 @@ impl<'a> StoredShapes<'a> {
         })
     }
 
-    /// Whether each edge of `contour` is a plate edge normal to the plane of its
-    /// sketch.
     fn is_across(&self, contour: &Contour, sketches: &[StoredSketch]) -> bool {
         let normal = sketches
             .iter()
@@ -1038,8 +953,6 @@ impl<'a> StoredShapes<'a> {
         })
     }
 
-    /// The edge `id` of a plate with `vertices`, with each of its two faces as
-    /// the side of the plate.
     fn plate_edge(&self, id: &str, vertices: &[Point3]) -> Option<[PlateEdge; 2]> {
         let [start, end] = self.ends(id)?;
         let along = end.vector_from(start).unit()?;
@@ -1050,8 +963,6 @@ impl<'a> StoredShapes<'a> {
         let [first, second] = normals.as_slice() else {
             return None;
         };
-        // Two planes that meet at an angle meet in a line, so the edge is
-        // straight.
         if [first.dot(*second), first.dot(along), second.dot(along)]
             .iter()
             .any(|cosine| cosine.abs() > EPS_PERPENDICULAR)
@@ -1080,7 +991,6 @@ impl<'a> StoredShapes<'a> {
         Some([sided(*first, *second)?, sided(*second, *first)?])
     }
 
-    /// The normal of planar face `id`, out of its body.
     fn outward_normal(&self, id: &str) -> Option<Vector3> {
         let face = self.faces.get(id)?;
         let shown = self.surface(id)?;

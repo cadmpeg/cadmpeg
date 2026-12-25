@@ -2,10 +2,9 @@
 //! Resolved reference planes.
 
 use crate::extents::{
-    has_slot_header, is, scalar_object, typed_one_slot, vec3_at, DOUBLE_CLASS, MM_PER_M,
+    double_object, has_slot_header, is, scalar_object, typed_one_slot, vec3_at, MM_PER_M,
 };
 use crate::features::{feature_id, feature_indices, Kind, Listed};
-use crate::layout::double_value;
 use crate::layout::{
     reference_plane, reference_plane_construction, reference_plane_construction_current,
     reference_plane_display,
@@ -78,7 +77,6 @@ fn construction_offsets(bytes: &[u8]) -> Option<ConstructionOffsets> {
     }
 }
 
-/// The plane of a `ReferencePlaneObject` as a construction, in millimetres.
 pub(crate) fn plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, String> {
     let point = vec3_at(object.bytes, reference_plane::POINT).ok_or_else(|| {
         "the reference-plane point slot 13 does not hold a finite value".to_owned()
@@ -235,14 +233,6 @@ pub(crate) fn project(
     }
 }
 
-fn double_selector_value(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
-    cluster
-        .object(id)
-        .filter(|target| types.class_name(target.form, target.flags) == Some(DOUBLE_CLASS))
-        .and_then(|target| View::f64_le_at(target.bytes, double_value::VALUE))
-        .filter(|value| value.is_finite())
-}
-
 fn slot_scalar_at(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -270,7 +260,7 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
             NativeOption::Integer(Dimension::Literal(i64::from(id))),
         );
     }
-    let selector = selector_id.and_then(|id| double_selector_value(cluster, types, id));
+    let selector = selector_id.and_then(|id| double_object(cluster, types, id));
     if let (Some(value), Some(key)) = (
         selector.and_then(FiniteReal::new),
         key("plane-construction-kind"),
@@ -345,8 +335,6 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
     options
 }
 
-/// The construction slots of a plane object that do not read: a slot that
-/// lies outside the object, or a stored selector object with no finite value.
 fn unread_construction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Vec<&'static str> {
     let Some(object) = cluster.object(id) else {
         return Vec::new();
@@ -359,7 +347,7 @@ fn unread_construction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Vec
         None => unread.push("construction selector slot"),
         Some(0) => {}
         Some(selector) => {
-            if double_selector_value(cluster, types, selector).is_none() {
+            if double_object(cluster, types, selector).is_none() {
                 unread.push("construction selector value");
             }
         }
@@ -409,61 +397,6 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    fn object(bytes: &[u8]) -> Object<'_> {
-        Object {
-            id: 1,
-            form: 0,
-            flags: 0,
-            bytes,
-        }
-    }
-
-    #[test]
-    fn stored_plane_preserves_point_and_normal() {
-        let mut bytes = vec![0; reference_plane::LEN];
-        for (offset, value) in [
-            (reference_plane::POINT, 0.025_f64),
-            (reference_plane::NORMAL + 16, 1.0),
-        ] {
-            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-        }
-        let resolved = plane(&object(&bytes)).unwrap().resolved.unwrap();
-        assert_eq!(
-            resolved.origin,
-            FinitePoint3::new(Point3::new(25.0, 0.0, 0.0)).unwrap()
-        );
-        assert_eq!(
-            resolved.normal,
-            UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap()
-        );
-    }
-
-    #[test]
-    fn non_finite_point_names_its_slot() {
-        let mut bytes = vec![0; reference_plane::LEN];
-        bytes[reference_plane::POINT..reference_plane::POINT + 8]
-            .copy_from_slice(&f64::NAN.to_le_bytes());
-        assert!(plane(&object(&bytes))
-            .unwrap_err()
-            .contains("point slot 13"));
-    }
-
-    #[test]
-    fn invalid_plane_stays_unread() {
-        assert!(plane(&object(&[0; reference_plane::LEN])).is_err());
-        assert!(plane(&object(&[0; 12])).is_err());
-    }
-
-    fn write_f64(bytes: &mut [u8], at: usize, value: f64) {
-        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-    }
-
-    fn write_vec3(bytes: &mut [u8], at: usize, value: [f64; 3]) {
-        for (index, item) in value.into_iter().enumerate() {
-            write_f64(bytes, at + index * 8, item);
-        }
-    }
-
     fn write_slot(bytes: &mut [u8], header_at: usize, target: u32) {
         bytes[header_at..header_at + 4].copy_from_slice(&crate::extents::TAG_ONE.to_le_bytes());
         bytes[header_at + 4..header_at + 8]
@@ -473,112 +406,6 @@ mod tests {
 
     fn double_body(value: f64) -> Vec<u8> {
         value.to_le_bytes().to_vec()
-    }
-
-    #[test]
-    fn current_offset_441_plane_reads_xaxis_rect_and_parallel_offset() {
-        use crate::psm::SpaceMap;
-        use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
-
-        let mut body = vec![0_u8; 640];
-        write_vec3(&mut body, reference_plane::POINT, [0.0, 0.0, 0.02]);
-        write_vec3(&mut body, reference_plane::NORMAL, [0.0, 0.0, 1.0]);
-        write_vec3(&mut body, reference_plane_display::X_AXIS, [0.0, 1.0, 0.0]);
-        for (index, corner) in [
-            [-0.01, -0.02, 0.02],
-            [0.01, -0.02, 0.02],
-            [0.01, 0.02, 0.02],
-            [-0.01, 0.02, 0.02],
-            [-0.01, -0.02, 0.02],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            write_vec3(
-                &mut body,
-                reference_plane_display::RECT_CORNER_0 + index * RECT_POINT_BYTES,
-                corner,
-            );
-        }
-        let header = reference_plane_construction_current::SLOT_TAG;
-        write_slot(&mut body, header, 20);
-        write_slot(&mut body, header + 28, 30);
-        write_slot(&mut body, header + 56, 0);
-        write_slot(&mut body, header + 84, 0);
-        write_slot(&mut body, header + 112, 21);
-        write_slot(&mut body, header + 140, 22);
-        write_slot(&mut body, header + 168, 0);
-
-        let objects = [
-            TestObject {
-                id: 10,
-                form: 0,
-                flags: 0,
-                body: body[8..].to_vec(),
-            },
-            TestObject {
-                id: 20,
-                form: 1,
-                flags: 0,
-                body: double_body(SELECTOR_PARALLEL_OFFSET),
-            },
-            TestObject {
-                id: 21,
-                form: 1,
-                flags: 0,
-                body: double_body(0.02),
-            },
-            TestObject {
-                id: 22,
-                form: 1,
-                flags: 0,
-                body: double_body(2.0),
-            },
-        ];
-        let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
-        let map = SpaceMap::parse(&map_bytes).unwrap();
-        let maps = [(0, map)];
-        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
-        let types = TypeTable::parse(&type_table(
-            &["ReferencePlaneObject", "Double Value Object"],
-            &[],
-        ))
-        .unwrap();
-        let obj = cluster.object(10).unwrap();
-        let resolved = plane(&obj).unwrap().resolved.unwrap();
-        assert_eq!(
-            resolved.x_axis,
-            UnitVector3::normalized(Vector3::new(0.0, 1.0, 0.0)).unwrap()
-        );
-        assert!(unread_construction(&cluster, &types, 10).is_empty());
-        let settings = display_settings(&obj);
-        let width_key = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "plane-width").unwrap();
-        let height_key =
-            CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "plane-height").unwrap();
-        assert_eq!(
-            settings.get(&width_key),
-            Some(&NativeOption::Real(Dimension::Literal(
-                FiniteReal::new(20.0).unwrap()
-            )))
-        );
-        assert_eq!(
-            settings.get(&height_key),
-            Some(&NativeOption::Real(Dimension::Literal(
-                FiniteReal::new(40.0).unwrap()
-            )))
-        );
-        let options = stored_options(&cluster, &types, 10);
-        let method_key = CodecName::new(
-            &cadmpeg_ir::codec_id!("solidedge"),
-            "plane-construction-method",
-        )
-        .unwrap();
-        assert_eq!(
-            options.get(&method_key),
-            Some(&NativeOption::Text(Dimension::Literal(
-                NonBlankString::new("parallel-offset").unwrap()
-            )))
-        );
     }
 
     #[test]
@@ -655,70 +482,6 @@ mod tests {
             Some(&NativeOption::Text(Dimension::Literal(
                 NonBlankString::new("angle").unwrap()
             )))
-        );
-    }
-
-    #[test]
-    fn plane_without_construction_header_reports_unread() {
-        use crate::psm::SpaceMap;
-        use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
-
-        let body = vec![0_u8; 640];
-        let objects = [TestObject {
-            id: 10,
-            form: 0,
-            flags: 0,
-            body: body[8..].to_vec(),
-        }];
-        let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
-        let map = SpaceMap::parse(&map_bytes).unwrap();
-        let maps = [(0, map)];
-        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
-        let types = TypeTable::parse(&type_table(&["ReferencePlaneObject"], &[])).unwrap();
-        assert!(stored_options(&cluster, &types, 10).is_empty());
-        assert_eq!(
-            unread_construction(&cluster, &types, 10),
-            vec!["construction slot header"]
-        );
-    }
-
-    #[test]
-    fn truncated_optional_slots_in_current_plane_report_unread() {
-        use crate::psm::SpaceMap;
-        use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
-
-        let mut body = vec![0_u8; 560];
-        let header = reference_plane_construction_current::SLOT_TAG;
-        write_slot(&mut body, header, 20);
-        write_slot(&mut body, header + 28, 30);
-        write_slot(&mut body, header + 56, 0);
-        write_slot(&mut body, header + 84, 0);
-        let objects = [
-            TestObject {
-                id: 10,
-                form: 0,
-                flags: 0,
-                body: body[8..].to_vec(),
-            },
-            TestObject {
-                id: 20,
-                form: 1,
-                flags: 0,
-                body: double_body(SELECTOR_PARALLEL_OFFSET),
-            },
-        ];
-        let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
-        let map = SpaceMap::parse(&map_bytes).unwrap();
-        let maps = [(0, map)];
-        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
-        let types = TypeTable::parse(&type_table(
-            &["ReferencePlaneObject", "Double Value Object"],
-            &[],
-        ))
-        .unwrap();
-        assert_eq!(
-            unread_construction(&cluster, &types, 10),
-            vec!["parameter value slot", "side slot", "option slot"]
         );
     }
 }

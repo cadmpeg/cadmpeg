@@ -20,7 +20,6 @@ use crate::schema::EntitySchema;
 use crate::topology::body_reach::{composite_segments, stated_support, ReachedIds};
 use crate::unknown::UnknownRecord;
 
-/// One use of a carrier, by the identity of the carrier.
 #[derive(Clone, Copy)]
 pub(crate) enum CarrierUse<'a> {
     Surface(&'a str),
@@ -29,9 +28,6 @@ pub(crate) enum CarrierUse<'a> {
     Point(&'a str),
 }
 
-/// Visits each use of a carrier of `geometry` by a face, an edge, a coedge, a
-/// loop, or a vertex of it, and by an appearance binding or a presentation
-/// layer of `ir`.
 pub(crate) fn visit_uses<'a>(
     ir: &'a CadIr,
     geometry: &'a Topology,
@@ -106,9 +102,6 @@ impl<'a> Carrier<'a> {
         }
     }
 
-    /// Visits each identity that the geometry or the definition names. A
-    /// placement names none, so the depth of the walk does not grow with the
-    /// placements of a carrier.
     pub(crate) fn visit_references(
         self,
         ctx: &DecodeContext<'_>,
@@ -207,13 +200,6 @@ pub fn reach_named_carriers<'a>(
     Ok(())
 }
 
-/// Visits the identity of each carrier of `geometry` that another carrier is
-/// built from: what a construction or a parameter-space curve names, and the
-/// segments of a composite curve.
-///
-/// # Errors
-///
-/// Propagates the refusal of `visit` and of the reference walk.
 pub(crate) fn visit_supports(
     ctx: &DecodeContext<'_>,
     geometry: &Topology,
@@ -287,7 +273,6 @@ pub fn drop_unused_carriers(
     let mut keep = ctx.alloc_filled(total, true, "carriers in use")?;
     let mut dropped = Vec::new();
     {
-        // A slot is the position of a carrier in this list.
         let carriers = || {
             (geometry.surfaces.iter().map(Carrier::Surface))
                 .chain(geometry.curves.iter().map(Carrier::Curve))
@@ -309,7 +294,6 @@ pub fn drop_unused_carriers(
             .enumerate()
             .map(|(slot, carrier)| (carrier.id().as_str(), slot))
             .collect();
-        // Slot `n` references `targets[ends[n - 1]..ends[n]]`.
         let mut targets: Vec<usize> = Vec::new();
         let mut ends: Vec<usize> = Vec::with_capacity(total);
         for carrier in carriers() {

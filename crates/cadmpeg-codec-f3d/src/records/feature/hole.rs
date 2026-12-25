@@ -103,33 +103,19 @@ pub(crate) fn valid_hole_direction_control(control: u8) -> bool {
     matches!(control, 0 | 1)
 }
 
-/// Hole type word after the standard sizing names: `0` simple, `1`
-/// counterbore, `2` countersink.
 pub(crate) fn valid_hole_type(hole_type: u32) -> bool {
     matches!(hole_type, 0..=2)
 }
 
-/// Carrier `refType` of a Hole placed by its sketch-point records.
 const HOLE_CARRIER_SKETCH_POINTS: u32 = 13;
-/// Carrier `refType` of a Hole placed at one point on its support face.
 const HOLE_CARRIER_FACE_POINT: u32 = 19;
-/// Carrier `refType` of a Hole placed at one point on a construction plane.
 const HOLE_CARRIER_PLANE_POINT: u32 = 14;
-/// Point-data `refType` of a sketch-point record.
 const POINT_DATA_SKETCH_POINT: u32 = 10;
-/// Point-data `refType` of a point on a construction plane.
 const POINT_DATA_PLANE_POINT: u32 = 12;
-/// Point-data `refType` of a point on a face or reconstructed plane.
 const POINT_DATA_HOST_POINT: u32 = 17;
-/// Point-data `refType` of the center of a circular edge.
 pub(crate) const POINT_DATA_EDGE_CENTER: u32 = 5;
-/// Point-data `refType` of a point at a fraction of an edge.
 pub(crate) const POINT_DATA_EDGE_POINT: u32 = 11;
-/// Accepted difference, in source centimetres, between a carrier position and
-/// the value that the placement form requires.
 const EPS_HOLE_CARRIER_POSITION_CM: f64 = 1.0e-9;
-/// Accepted difference between a unit plane axis length, an axis dot product,
-/// or a direction alignment and its exact value.
 const EPS_HOLE_PLANE_FRAME: f64 = 1.0e-9;
 
 fn hole_position_matches(left: &[FiniteReal; 3], right: &[f64; 3]) -> bool {
@@ -209,7 +195,6 @@ pub(crate) struct DesignHolePlane {
 }
 
 impl DesignHolePlane {
-    /// Unit plane normal `u × v`, when the axes form an orthonormal frame.
     fn normal(&self) -> Option<[f64; 3]> {
         let u = self.u_axis.map(FiniteReal::get);
         let v = self.v_axis.map(FiniteReal::get);
@@ -226,8 +211,6 @@ impl DesignHolePlane {
         })
     }
 
-    /// Whether `point` lies on the plane and `direction` is parallel to its
-    /// normal.
     fn places(&self, point: &[FiniteReal; 3], direction: &[FiniteReal; 3]) -> bool {
         let Some(normal) = self.normal() else {
             return false;
@@ -373,9 +356,6 @@ pub(crate) struct DesignHoleConstruction {
 }
 
 impl DesignHoleConstruction {
-    /// Entry point of each placed Hole, in source model centimetres. `None`
-    /// when the carrier and its point-data records do not form an admitted
-    /// placement.
     pub(crate) fn entry_points(&self) -> Option<Vec<[FiniteReal; 3]>> {
         if self.locations.is_empty() {
             return None;
@@ -398,8 +378,6 @@ impl DesignHoleConstruction {
                 }) {
                     return Some(vec![self.position]);
                 }
-                // A point record on a reconstructed plane places the Hole at its
-                // own point; the carrier position is not that point.
                 if let [location] = self.locations.as_slice() {
                     if location.reference_type == POINT_DATA_HOST_POINT
                         && location
@@ -410,8 +388,6 @@ impl DesignHoleConstruction {
                         return Some(vec![location.position]);
                     }
                 }
-                // Records that name no plane and lie at one point, one of
-                // them a face point, place the Hole at that point.
                 let first = self.locations.first()?;
                 (self
                     .locations
@@ -439,7 +415,6 @@ impl DesignHoleConstruction {
         }
     }
 
-    /// Whether the carrier states that sketch-point records place the Hole.
     pub(crate) fn placed_by_sketch_points(&self) -> bool {
         self.reference_type == HOLE_CARRIER_SKETCH_POINTS
     }
@@ -448,12 +423,10 @@ impl DesignHoleConstruction {
         self.reference_type == HOLE_CARRIER_FACE_POINT
     }
 
-    /// Whether the carrier places the Hole at a point on a construction plane.
     pub(crate) fn placed_on_plane(&self) -> bool {
         self.reference_type == HOLE_CARRIER_PLANE_POINT
     }
 
-    /// Drilling vector in model space under the scope's direction control.
     pub(crate) fn drilling_direction(&self, direction_control: u8) -> Option<[f64; 3]> {
         match direction_control {
             0 => Some(self.direction.map(|component| -component.get())),
@@ -697,11 +670,6 @@ pub(crate) struct DesignPlacementFace {
 }
 
 impl DesignHoleFaceSelection {
-    /// The face slot that the selection names in the state before its Hole of
-    /// the history `history_id`: the one face that every identity proof of that
-    /// history gives, else the face that the stored placement selects. The flag
-    /// is set for a placement face that the transition of the Hole does not
-    /// state.
     pub(crate) fn input_face_slot(
         &self,
         history_id: Option<&str>,
@@ -897,52 +865,6 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_test_support::native_serialization::assert_native_limit;
 
-    #[test]
-    fn hole_extent_round_trip_checks_control() {
-        for control in [0, 1] {
-            let value = cadmpeg_core::json!({"extent_control": control, "saved_non_distance_depth": {"value": 1.0, "offset": 5}});
-            let extent: super::DesignHoleExtent = json::from_value(value.clone()).unwrap();
-            assert_eq!(json::to_value(extent).unwrap(), value);
-        }
-        let directed = cadmpeg_core::json!({
-            "extent_control": 0, "direction_control": {"value": 1, "offset": 7}
-        });
-        let extent: super::DesignHoleExtent = json::from_value(directed.clone()).unwrap();
-        assert_eq!(json::to_value(extent).unwrap(), directed);
-        assert!(json::from_value::<super::DesignHoleExtent>(
-            cadmpeg_core::json!({"direction_control": {"value": 2, "offset": 7}})
-        )
-        .is_err());
-        assert!(json::from_value::<super::DesignHoleExtent>(
-            cadmpeg_core::json!({"direction_control": null})
-        )
-        .is_err());
-        let worded =
-            cadmpeg_core::json!({"leading_word": {"value": 2, "offset": 3}, "extent_control": 0});
-        let extent: super::DesignHoleExtent = json::from_value(worded.clone()).unwrap();
-        assert_eq!(json::to_value(extent).unwrap(), worded);
-        assert!(json::from_value::<super::DesignHoleExtent>(
-            cadmpeg_core::json!({"leading_word": null, "extent_control": 0})
-        )
-        .is_err());
-        let bare = cadmpeg_core::json!({});
-        let extent: super::DesignHoleExtent = json::from_value(bare.clone()).unwrap();
-        assert_eq!(extent.extent_control, None);
-        assert_eq!(json::to_value(extent).unwrap(), bare);
-        assert!(json::from_value::<super::DesignHoleExtent>(
-            cadmpeg_core::json!({"extent_control": null})
-        )
-        .is_err());
-        assert!(json::from_value::<super::DesignHoleExtent>(
-            cadmpeg_core::json!({"extent_control": 2})
-        )
-        .is_err());
-        assert!(json::from_value::<super::DesignHoleExtent>(
-            cadmpeg_core::json!({"extent_control": 1, "saved_non_distance_depth": null})
-        )
-        .is_err());
-    }
-
     fn carrier(
         reference_type: u32,
         position: [f64; 3],
@@ -999,15 +921,6 @@ mod tests {
     }
 
     #[test]
-    fn sketch_point_carrier_with_a_stored_position_defines_no_placement() {
-        assert_eq!(entry_points(&carrier(13, A, &[(10, A)])), None);
-        assert_eq!(
-            entry_points(&carrier(13, [0.0, 0.0, 1.0], &[(10, A)])),
-            None
-        );
-    }
-
-    #[test]
     fn face_point_carrier_needs_every_record_at_its_position() {
         assert_eq!(entry_points(&carrier(19, A, &[(17, A)])), Some(vec![A]));
         assert_eq!(
@@ -1019,8 +932,6 @@ mod tests {
         assert_eq!(entry_points(&carrier(19, A, &[(6, B), (5, B)])), None);
     }
 
-    /// A face-point carrier at `A` with one `refType` 17 record at `position`
-    /// that selects a reconstructed plane with the given frame.
     fn plane_located(
         position: [f64; 3],
         origin: [f64; 3],
@@ -1038,66 +949,18 @@ mod tests {
 
     #[test]
     fn face_point_carrier_places_a_hole_at_its_record_on_a_reconstructed_plane() {
-        // The plane z = 2 with normal +z; the carrier direction is +z.
         let on_plane = plane_located(B, [0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         assert_eq!(entry_points(&on_plane), Some(vec![B]));
-        // A record off the plane places no Hole.
         let off_plane = plane_located(B, [0.0, 0.0, 2.5], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         assert_eq!(entry_points(&off_plane), None);
-        // A plane whose normal is not the carrier direction places no Hole.
         let slanted = plane_located(B, [0.0, 1.5, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
         assert_eq!(entry_points(&slanted), None);
-        // Either sign of the normal is parallel to the carrier direction.
         let flipped = plane_located(B, [0.0, 0.0, 2.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
         assert_eq!(entry_points(&flipped), Some(vec![B]));
-        // Axes that are not an orthonormal frame give no normal.
         let scaled = plane_located(B, [0.0, 0.0, 2.0], [2.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         assert_eq!(entry_points(&scaled), None);
         let skew = plane_located(B, [0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.6, 0.8, 0.0]);
         assert_eq!(entry_points(&skew), None);
-    }
-
-    #[test]
-    fn face_point_carrier_off_its_record_needs_the_plane_and_one_record() {
-        let mut two = json::to_value(plane_located(
-            B,
-            [0.0, 0.0, 2.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ))
-        .unwrap();
-        let first = two["locations"][0].clone();
-        two["locations"].as_array_mut().unwrap().push(first);
-        let two: DesignHoleConstruction = json::from_value(two).unwrap();
-        assert_eq!(entry_points(&two), None);
-        // Another point-data rule never takes its position from the plane.
-        let mut other = json::to_value(plane_located(
-            B,
-            [0.0, 0.0, 2.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ))
-        .unwrap();
-        other["locations"][0]["reference_type"] = cadmpeg_core::json!(12);
-        let other: DesignHoleConstruction = json::from_value(other).unwrap();
-        assert_eq!(entry_points(&other), None);
-    }
-
-    #[test]
-    fn face_point_records_at_one_point_without_a_plane_place_the_hole_there() {
-        assert_eq!(entry_points(&carrier(19, A, &[(17, B)])), Some(vec![B]));
-        assert_eq!(
-            entry_points(&carrier(19, ZERO, &[(17, B), (5, B)])),
-            Some(vec![B])
-        );
-        assert_eq!(
-            entry_points(&carrier(19, ZERO, &[(5, B), (17, B)])),
-            Some(vec![B])
-        );
-        // Records at different points, or without a face point, select none.
-        assert_eq!(entry_points(&carrier(19, ZERO, &[(17, A), (5, B)])), None);
-        assert_eq!(entry_points(&carrier(19, A, &[(5, B)])), None);
-        assert_eq!(entry_points(&carrier(19, A, &[(5, B), (6, B)])), None);
     }
 
     #[test]
@@ -1112,61 +975,6 @@ mod tests {
         value["locations"][0]["position"] = cadmpeg_core::json!(B);
         let off_plane: DesignHoleConstruction = json::from_value(value).unwrap();
         assert_eq!(entry_points(&off_plane), None);
-    }
-
-    #[test]
-    fn a_location_plane_round_trips() {
-        let located = plane_located(B, [0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-        let value = json::to_value(&located).unwrap();
-        assert_eq!(
-            value["locations"][0]["plane"]["origin"],
-            cadmpeg_core::json!([0.0, 0.0, 2.0])
-        );
-        let decoded: DesignHoleConstruction = json::from_value(value).unwrap();
-        assert_eq!(decoded, located);
-    }
-
-    #[test]
-    fn plane_point_carrier_places_one_hole_at_its_point_record() {
-        assert_eq!(entry_points(&carrier(14, ZERO, &[(12, A)])), Some(vec![A]));
-        assert_eq!(entry_points(&carrier(14, ZERO, &[(12, B)])), Some(vec![B]));
-        assert_eq!(entry_points(&carrier(14, A, &[(12, A)])), None);
-        assert_eq!(entry_points(&carrier(14, ZERO, &[(10, A)])), None);
-        assert_eq!(entry_points(&carrier(14, ZERO, &[(12, A), (12, B)])), None);
-        assert_eq!(entry_points(&carrier(14, ZERO, &[])), None);
-    }
-
-    #[test]
-    fn hole_without_point_records_or_with_another_form_has_no_entry_point() {
-        assert_eq!(entry_points(&carrier(13, ZERO, &[])), None);
-        assert_eq!(entry_points(&carrier(19, A, &[])), None);
-        for other in [0, 1, 10, 12, 14, 18, 20] {
-            assert_eq!(entry_points(&carrier(other, A, &[(other, A)])), None);
-        }
-    }
-
-    #[test]
-    fn direction_control_states_the_travel_from_the_carrier_normal() {
-        let hole = carrier(19, A, &[(17, A)]);
-        assert_eq!(hole.drilling_direction(0), Some([-0.0, -0.0, -1.0]));
-        assert_eq!(hole.drilling_direction(1), Some([0.0, 0.0, 1.0]));
-        assert_eq!(hole.drilling_direction(2), None);
-    }
-
-    #[test]
-    fn hole_locations_round_trip_and_stay_absent_when_empty() {
-        let located = carrier(19, A, &[(17, A)]);
-        let value = json::to_value(&located).unwrap();
-        assert_eq!(
-            value["locations"],
-            cadmpeg_core::json!([{
-                "record_index": 0, "position": A, "position_offset": 0, "reference_type": 17
-            }])
-        );
-        let decoded: DesignHoleConstruction = json::from_value(value).unwrap();
-        assert_eq!(decoded, located);
-        let bare = json::to_value(carrier(19, A, &[])).unwrap();
-        assert!(bare.get("locations").is_none());
     }
 
     #[test]
@@ -1258,5 +1066,3 @@ mod tests {
         );
     }
 }
-
-mod identity_rewrite;

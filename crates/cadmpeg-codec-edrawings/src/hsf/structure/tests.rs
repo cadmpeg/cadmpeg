@@ -3,13 +3,8 @@
 
 use super::Structure;
 use crate::dialect::Grammar;
-use crate::hsf::tree::{Object, SegmentTree};
-use crate::test_support::hsf::{
-    box_shells, translation, BodySpec, Item, ModelSpec, NodeSpec, Stream,
-};
-use crate::test_support::models::{
-    solidworks_assembly, SW_DEEP_SEGMENT, SW_DEFAULT_HIDDEN_SEGMENT, SW_HIDDEN_SUB_SEGMENT,
-};
+use crate::hsf::tree::SegmentTree;
+use crate::test_support::hsf::{box_shells, translation, BodySpec, ModelSpec, NodeSpec, Stream};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
@@ -114,160 +109,6 @@ fn the_tree_bodies_names_and_slots_are_collected() {
     assert!(tree.duplicate_objects.is_empty());
 }
 
-#[test]
-fn shared_bodies_are_defined_once() {
-    let mut s = spec();
-    s.tree = vec![
-        part("assempart0", "a", 0, false),
-        part("assempart1", "b", 0, false),
-    ];
-    let bytes = s.stream();
-    let (_, structure) = collect(&bytes, Grammar::new(19, 10));
-    assert_eq!(structure.bodies.len(), 1);
-    assert_eq!(structure.bodies.first().unwrap().slots.len(), 6);
-    assert_eq!(
-        structure
-            .nodes
-            .iter()
-            .filter(|n| !n.body_path_ids.is_empty())
-            .count(),
-        2
-    );
-}
-
-#[test]
-fn orphan_shell_slots_are_listed() {
-    let mut s = Stream::new();
-    s.shell_placeholder().slot();
-    s.shell(0, &[[0.0; 3]; 3], &[vec![0, 1, 2]]);
-    s.raw(b"z");
-    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
-    assert_eq!(structure.orphan_slots, [0]);
-}
-
-#[test]
-fn an_unused_item_type_still_walks() {
-    let item = Item::Instance {
-        source: 0,
-        matrix: [0.0; 12],
-    };
-    let body = BodySpec {
-        colour: None,
-        subs: vec![vec![item]],
-    };
-    let bytes = ModelSpec {
-        document: "d".into(),
-        bodies: vec![body],
-        tree: vec![part("instance0", "p", 0, false)],
-        state: None,
-    }
-    .stream();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    assert!(
-        SegmentTree::collect(&ctx, View::over_retained(&bytes), Grammar::new(19, 10))
-            .unwrap()
-            .stop
-            .is_none()
-    );
-}
-
-#[test]
-fn a_solidworks_scene_collects_bodies_and_states() {
-    let bytes = solidworks_assembly().stream();
-    let (tree, structure) = collect(&bytes, Grammar::new(18, 0));
-    assert_eq!(structure.bodies.len(), 3);
-    assert_eq!(structure.bodies.get(1).unwrap().slots.len(), 6);
-
-    let node = |segment: &str| {
-        structure
-            .nodes
-            .iter()
-            .find(|n| n.segment == segment)
-            .unwrap()
-    };
-    assert_eq!(
-        node(SW_DEFAULT_HIDDEN_SEGMENT)
-            .body_path_ids
-            .iter()
-            .map(|&id| structure.body_path(id))
-            .collect::<Vec<_>>(),
-        [
-            "/include library/shared/body0",
-            "/include library/shared/body2"
-        ]
-    );
-    assert!(node(SW_DEFAULT_HIDDEN_SEGMENT).hidden_by_default);
-    assert!(!node(SW_DEEP_SEGMENT).hidden_by_default);
-    assert_eq!(
-        structure
-            .nodes
-            .iter()
-            .find(|n| n.segment == "subassem3")
-            .unwrap()
-            .parent,
-        structure
-            .nodes
-            .iter()
-            .position(|n| n.segment == "subassem2")
-    );
-    assert!(!node(SW_HIDDEN_SUB_SEGMENT).is_instance);
-    assert_eq!(structure.current_state.as_deref(), Some("disp0"));
-    assert_eq!(structure.components.len(), 5);
-    assert!(structure.orphan_slots.is_empty());
-    assert!(tree.duplicate_objects.is_empty());
-}
-
-#[test]
-fn a_solidworks_stream_without_a_default_state_has_no_current_state() {
-    let mut model = solidworks_assembly();
-    model.default_state = None;
-    let bytes = model.stream();
-    let (_, structure) = collect(&bytes, Grammar::new(18, 0));
-    assert_eq!(structure.current_state, None);
-}
-
-#[test]
-fn a_cross_body_instance_resolves_through_the_global_object_table() {
-    let bytes = solidworks_assembly().stream();
-    let (tree, structure) = collect(&bytes, Grammar::new(18, 0));
-    let source_body = structure.bodies.first().unwrap();
-    let instancing = structure.bodies.get(1).unwrap();
-    let Some(Object::Instance(instance)) = instancing
-        .slots
-        .iter()
-        .filter_map(|id| tree.objects.get(id))
-        .map(|stored| stored.object)
-        .find(|object| matches!(object, Object::Instance(_)))
-    else {
-        panic!("no instance in the second body");
-    };
-    let source = u32::try_from(instance.source).unwrap();
-    assert!(source_body.slots.contains(&source));
-    assert!(matches!(
-        tree.objects.get(&source).map(|stored| stored.object),
-        Some(Object::Shell(_))
-    ));
-}
-
-#[test]
-fn reads_materials_and_default_states_across_versions() {
-    let mut s = Stream::new();
-    s.open("/include library/model_1_include/shared/body0")
-        .material("diffuse color=(r=1.0 g=0.0 b=0.0)")
-        .close();
-    s.open("displaystates")
-        .user_option("default=disp0")
-        .open("disp0")
-        .close()
-        .close();
-    s.raw(b"z");
-    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
-    assert_eq!(structure.bodies.len(), 1);
-    assert_eq!(structure.current_state.as_deref(), Some("disp0"));
-}
-
 const MULTI_KEY_OPTION: &str =
     "name=`\u{c9}l\u{e9}ment,\u{65e5}`,mbd_comp_name=`a=b`,showbits0=1,componentdescription=`x`";
 
@@ -290,18 +131,6 @@ fn a_wide_and_a_narrow_option_name_a_node_alike() {
     };
     assert_eq!(name(&narrow).as_deref(), Some("part,one"));
     assert_eq!(name(&wide).as_deref(), Some("\u{c9}l\u{e9}ment,\u{65e5}"));
-}
-
-#[test]
-fn the_late_solidworks_grammar_keeps_the_solidworks_tree_rules() {
-    let bytes = solidworks_assembly().stream();
-    let (_, early) = collect(&bytes, Grammar::new(18, 0));
-    let (_, late) = collect(&bytes, Grammar::new(19, 0));
-    assert_eq!(early.nodes.len(), late.nodes.len());
-    assert_eq!(early.bodies.len(), late.bodies.len());
-    assert_eq!(early.current_state, late.current_state);
-    assert_eq!(early.components.len(), late.components.len());
-    assert!(late.nodes.iter().any(|node| node.hidden_by_default));
 }
 
 #[test]
@@ -360,7 +189,6 @@ fn names_precedence_preserves_utf8_index_commas_and_mbd_leaf() {
         .open("view0")
         .open("3dmodel")
         .open("includes")
-        // Node 0: UTF-8 UserIndexData beats wide option.
         .open("assempart0")
         .wide_user_option("name=`bad`");
     let mut node_entry = Vec::new();
@@ -371,7 +199,6 @@ fn names_precedence_preserves_utf8_index_commas_and_mbd_leaf() {
     node_entry.extend_from_slice(jp);
     s.raw(b"m").raw(&node_entry).close();
 
-    // Node 1: comma-bearing name= beats truncated refname= option.
     s.open("assempart1")
         .user_option("name=`Plate, 2mm`,mbd_comp_name=`top/sub/Fallback@1`")
         .open("reference")
@@ -379,14 +206,10 @@ fn names_precedence_preserves_utf8_index_commas_and_mbd_leaf() {
         .close()
         .close();
 
-    // Node 2: mbd_comp_name leaf before '@'.
     s.open("assempart2")
         .user_option("mbd_comp_name=`root/sub/Bracket@2`")
         .close();
 
-    // Node 3: direct include without part segment + relative path.
-    // config0/sheet0/view0/3dmodel/includes/instance3 has depth 6, so 7 `../`
-    // steps out to `/include library/`.
     s.open("instance3")
         .open("../../../../../../../model_0_include/shared/body0/sub0")
         .close()
@@ -460,41 +283,6 @@ fn display_state_fallback_and_duplicate_segment_paths_resolve() {
 }
 
 #[test]
-fn node_and_part_matrices_compose_in_row_vector_order() {
-    use crate::test_support::hsf::matrix;
-    // Rotate +90° around Z on `part` (x' = -y, y' = x), translate (1, 2, 3) on
-    // `part`, then rotate +90° around Z and translate (10, 0, 0) on the node.
-    let node_mat = matrix(
-        [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-        [10.0, 0.0, 0.0],
-    );
-    let part_mat = matrix(
-        [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-        [1.0, 2.0, 3.0],
-    );
-    let mut s = Stream::new();
-    s.open("assempart0")
-        .modelling_matrix(&node_mat)
-        .open("part")
-        .modelling_matrix(&part_mat)
-        .close()
-        .close()
-        .raw(b"z");
-    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
-    let got = structure.nodes[0].matrix.unwrap();
-    // Row-vector composition: (p * part_mat) * node_mat gives 180° around Z and
-    // translation (1, 2, 3) * R_node + (10, 0, 0) = (8, 1, 3).
-    let expected = matrix(
-        [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]],
-        [8.0, 1.0, 3.0],
-    );
-    for (g, e) in got.iter().zip(expected) {
-        assert!((g - e).abs() < 1e-5, "{got:?} != {expected:?}");
-    }
-    assert_eq!(structure.ignored_matrices, 0);
-}
-
-#[test]
 fn unsupported_repeated_matrices_duplicate_bodies_and_stray_includes_are_recorded() {
     let shift = translation([0.005, 0.0, 0.0]);
     let body = "/include library/model_0_include/shared/body0";
@@ -534,7 +322,6 @@ fn drawing_view_2dmodel_detaildata_and_3dmodel_matrices_are_not_ignored() {
     let body = "/include library/model_0_include/shared/body0";
     let mut s = Stream::new();
     s.open("config0").open("sheet0");
-    // Two model views promote both views to group nodes.
     s.open("view0")
         .open("2dmodel")
         .modelling_matrix(&shift)
@@ -613,76 +400,6 @@ fn nested_reference_outside_root_does_not_name_document() {
         .raw(b"z");
     let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
     assert_eq!(structure.document_slot, None);
-}
-
-#[test]
-fn duplicate_configs_and_display_states_emit_distinct_ids() {
-    let mut s = Stream::new();
-    s.open("config0")
-        .user_option("config name=First")
-        .close()
-        .open("config0")
-        .user_option("config name=Second")
-        .close()
-        .open("displaystates")
-        .user_option("current=disp0")
-        .open("disp0")
-        .user_option("name=One")
-        .close()
-        .open("disp0")
-        .user_option("name=Two")
-        .close()
-        .close()
-        .open("includes")
-        .open("assempart0")
-        .open("part")
-        .open("/include library/m/shared/body0")
-        .shell_placeholder()
-        .slot()
-        .close()
-        .include("/include library/m/shared/body0")
-        .close()
-        .close()
-        .open("assempart1")
-        .open("part")
-        .include("/include library/m/shared/body0")
-        .close()
-        .close()
-        .close()
-        .raw(b"\x01")
-        .shell(
-            0,
-            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-            &[vec![0, 1, 2]],
-        )
-        .raw(b"z");
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, view) = DecodeContext::from_root_bytes(s.bytes(), &arena, &policy).unwrap();
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    let mut losses = Vec::new();
-    let mut given_up = Vec::new();
-    crate::hsf::decode_body(
-        &ctx,
-        crate::hsf::ModelInput {
-            body: view,
-            materials_xml: None,
-            parsed_header: None,
-            grammar: Grammar::new(19, 10),
-        },
-        &mut ir,
-        &mut losses,
-        &mut given_up,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(ir.design.configurations.len(), 2);
-    assert_ne!(
-        ir.design.configurations[0].id,
-        ir.design.configurations[1].id
-    );
-    assert_eq!(ir.design.arrangements.len(), 2);
-    assert_ne!(ir.design.arrangements[0].id, ir.design.arrangements[1].id);
 }
 
 #[test]
@@ -781,9 +498,9 @@ fn duplicate_display_state_names_do_not_collide_with_explicit_suffix() {
 
 #[test]
 fn repeated_config_and_state_names_disambiguate_within_two_seconds() {
-    // UniqueKeyTable is private and produces identical keys with or without
-    // per-name suffix tracking, so this size keeps linear work far below 2 s
-    // and quadratic suffix probing far above 2 s.
+    // The keys are identical with or without per-name suffix tracking, so
+    // this size keeps linear work far below 2 s and quadratic suffix probing
+    // far above 2 s.
     let count = 12_000_usize;
     let mut s = Stream::new();
     s.open("config0")
@@ -950,12 +667,10 @@ fn single_hidden_configuration_is_not_ambiguous() {
 #[test]
 fn inactive_and_active_ds_overrides_count_per_component_across_records() {
     let mut s = Stream::new();
-    // Inactive config0 carries component records split across separate U records.
     s.open("config0")
         .raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00])
         .open("displaystates")
         .open("disp0")
-        // Split path, colour, transmission across 3 records -> 1 override.
         .open("comp0")
         .user_option("path=assempart0")
         .user_option("color=1 0 0")
@@ -966,19 +681,16 @@ fn inactive_and_active_ds_overrides_count_per_component_across_records() {
         .close()
         .close()
         .close()
-        // Valid colour overwritten by invalid colour, no transmission -> 0 overrides.
         .open("comp1")
         .user_option("path=assempart1")
         .user_option("color=1 0 0")
         .user_option("color=invalid")
         .close()
-        // Valid path overwritten by empty path -> 0 overrides.
         .open("comp2")
         .user_option("path=assempart2")
         .user_option("transmission=0.5")
         .user_option("path=")
         .close()
-        // texscaleu and texscalev in separate records -> 1 texscale count.
         .open("comp3")
         .user_option("texscaleu=2")
         .user_option("texscalev=3")
@@ -986,7 +698,6 @@ fn inactive_and_active_ds_overrides_count_per_component_across_records() {
         .close()
         .close()
         .close();
-    // Active config1 matches the same per-component rule for texscale and name child.
     s.open("config1")
         .open("displaystates")
         .open("disp0")

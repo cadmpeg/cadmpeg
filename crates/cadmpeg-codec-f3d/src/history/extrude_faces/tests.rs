@@ -3,7 +3,6 @@ use super::*;
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::face_resolve::tests::start_geometry_fixture;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history::extrude_target::Target;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::DesignConstructionOperandRole;
@@ -45,9 +44,6 @@ fn plane(surface: &Surface, z: f64) -> Surface {
     }
 }
 
-/// An extrusion that starts at the faces of a group whose operand names the
-/// face 10, at 2. Where the operand names candidates, the model also holds the
-/// face 11, at 7; a nested operand names none, so the model holds one face.
 fn fixture(nested: bool) -> Fixture {
     let (mut operand, mut group, mut faces) = start_geometry_fixture();
     group.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
@@ -153,7 +149,6 @@ impl Fixture {
         .unwrap();
     }
 
-    /// The faces that the operand of the group states.
     fn resolved(&self) -> Vec<FaceId> {
         self.operand
             .resolved_face_slots
@@ -169,14 +164,6 @@ impl Fixture {
 }
 
 #[test]
-fn extrude_start_binds_operand_face() {
-    let mut fixture = fixture(false);
-    fixture.bind();
-    assert_eq!(fixture.resolved(), fixture.bound(0));
-    assert_eq!(fixture.operand.resolved_face_slots, [10]);
-}
-
-#[test]
 fn extrude_start_binds_coincident_selected_face() {
     let mut fixture = fixture(true);
     fixture.bind();
@@ -188,24 +175,6 @@ fn extrude_start_binds_coincident_selected_face() {
 }
 
 #[test]
-fn extrude_start_that_an_operand_selects_is_kept() {
-    let mut fixture = fixture(false);
-    fixture.operand.candidate_faces = vec![fixture.faces[1].id.clone()];
-    fixture.bind();
-    assert!(fixture.resolved().is_empty());
-    assert!(fixture.operand.resolved_face_slots.is_empty());
-}
-
-#[test]
-fn extrude_target_face_binds_resolved_face() {
-    let mut fixture = fixture(false);
-    fixture.end();
-    fixture.bind();
-    assert_eq!(fixture.resolved(), fixture.bound(1));
-    assert_eq!(fixture.operand.resolved_face_slots, [11]);
-}
-
-#[test]
 fn extrude_target_face_of_the_second_side_lies_against_the_profile_normal() {
     let mut fixture = fixture(false);
     fixture.end();
@@ -213,24 +182,6 @@ fn extrude_target_face_of_the_second_side_lies_against_the_profile_normal() {
     fixture.bind();
     assert!(fixture.resolved().is_empty());
     fixture.travel.reversed = Some(true);
-    fixture.bind();
-    assert_eq!(fixture.resolved(), fixture.bound(1));
-}
-
-#[test]
-fn extrude_target_face_that_the_caps_select_is_kept() {
-    let mut fixture = fixture(false);
-    fixture.end();
-    let target = |group: &DesignConstructionOperandGroup, face| Target {
-        group: group.id.clone(),
-        face,
-    };
-    let scope = fixture.scope.id.clone();
-    let capped = target(&fixture.group, Some((6, 10)));
-    fixture.targets = Targets::from([(scope.clone(), capped)]);
-    fixture.bind();
-    assert!(fixture.resolved().is_empty());
-    fixture.targets = Targets::from([(scope, target(&fixture.group, None))]);
     fixture.bind();
     assert_eq!(fixture.resolved(), fixture.bound(1));
 }

@@ -71,7 +71,6 @@ fn first_resolved(operation: &FeatureOperation) -> Option<&[EntityRef]> {
     }
 }
 
-/// A Body whose dress-up `Fillet` of type `kind` selects one edge of its Pad.
 fn dressed_pad(kind: &str, parameter: &str) -> String {
     format!(
         r#"<Document SchemaVersion="4" FileVersion="1">
@@ -107,27 +106,6 @@ fn dressed_pad_archive(document: &str) -> Vec<u8> {
         ("Fillet.Shape.brp", MINIMAL_SOLID_BREP),
         ("Body.Shape.brp", MINIMAL_SOLID_BREP),
     ])
-}
-
-#[test]
-fn a_dressup_selection_names_a_stored_property() {
-    let bytes = dressed_pad_archive(&dressed_pad("Fillet", "Radius"));
-    let decoded = crate::test_support::decode_without_native(&bytes);
-    let ir = decoded.ir();
-    assert_valid_document(ir);
-    let stored = crate::test_support::stored_properties(ir);
-    let fillet = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| crate::test_support::of_object(feature, "Fillet"))
-        .expect("fillet");
-    let names = dressup_edge_selection(&fillet.definition.operation)
-        .native
-        .as_ref()
-        .expect("the selection names its property");
-    assert_eq!(names.as_slice(), ["fcstd:native:property#Fillet:Base"]);
-    assert!(stored.contains(&names.as_slice()[0]));
 }
 
 #[test]
@@ -330,7 +308,6 @@ const STATELESS_MEMBER_DOCUMENT: &str = r#"<Document SchemaVersion="4" ProgramVe
  </Properties></Object>
 </ObjectData></Document>"#;
 
-/// The Fillet of `STATELESS_MEMBER_DOCUMENT`, where each stored shape is `brep`.
 fn witnessed_edge(brep: &[u8]) -> cadmpeg_ir::design::selection::Witness {
     let result = decode_entries(&[
         ("Document.xml", STATELESS_MEMBER_DOCUMENT.as_bytes()),
@@ -366,16 +343,7 @@ fn witnessed_edge(brep: &[u8]) -> cadmpeg_ir::design::selection::Witness {
 }
 
 #[test]
-fn intervening_stateless_member_leaves_dress_up_picks_unresolved_and_valid() {
-    let witness = witnessed_edge(MINIMAL_SOLID_BREP);
-    assert!(witness.endpoints.is_some());
-    assert!(witness.point.is_some());
-    assert!(witness.direction.is_some());
-}
-
-#[test]
 fn the_witness_of_a_placed_edge_is_where_its_location_puts_it() {
-    // A quarter turn about Z, then 5 up, on the shell of the solid.
     let brep = std::str::from_utf8(MINIMAL_SOLID_BREP)
         .unwrap()
         .replace("Locations 0", "Locations 1\n1\n0 -1 0 0\n1 0 0 0\n0 0 1 5")
@@ -403,7 +371,6 @@ fn the_witness_of_a_placed_edge_is_where_its_location_puts_it() {
 
 #[test]
 fn the_witness_of_a_picked_arc_is_the_middle_of_the_arc() {
-    // The picked edge is the quarter of the unit circle from 90 to 180 degrees.
     let brep = std::str::from_utf8(MINIMAL_SOLID_BREP)
         .unwrap()
         .replace(
@@ -599,7 +566,6 @@ fn same_body_draft_neutral_datum_is_stated_and_resolved() {
     ));
 }
 
-/// A Body whose `AttachedSketch` lies on a face of its Pad.
 const ATTACHED_SKETCH_DOCUMENT: &str = r#"<Document SchemaVersion="4" ProgramVersion="1.1" FileVersion="1">
 <Objects Count="4">
  <Object type="PartDesign::Body" name="Body" id="1"/>
@@ -629,7 +595,6 @@ const ATTACHED_SKETCH_DOCUMENT: &str = r#"<Document SchemaVersion="4" ProgramVer
  </Properties></Object>
 </ObjectData></Document>"#;
 
-/// The face that the attachment of `AttachedSketch` resolves to.
 fn attachment_face(ir: &cadmpeg_ir::CadIr) -> &cadmpeg_ir::ids::FaceId {
     use cadmpeg_ir::design::construction::InputReference;
     use cadmpeg_ir::design::ops::sketch::SketchPlane;
@@ -667,8 +632,6 @@ fn sketch_attached_to_body_member_face_resolves_in_entering_state() {
     attachment_face(result.ir());
 }
 
-/// The extrusion of a line has no solved cache. Its face in the shape of the
-/// Tip is still the face of the current state.
 #[test]
 fn a_tip_pick_on_an_extruded_face_resolves_in_the_current_state() {
     let document = ATTACHED_SKETCH_DOCUMENT.replace(

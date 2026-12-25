@@ -10,41 +10,31 @@ use crate::stage::Prim;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::units::ProperRigidTransform;
 
-/// An affine map as three rows `[a, b, c, t]` acting on column vectors.
 pub(crate) type Affine = [[f64; 4]; 3];
 
-/// The identity map.
 pub(crate) const IDENTITY: Affine = [
     [1.0, 0.0, 0.0, 0.0],
     [0.0, 1.0, 0.0, 0.0],
     [0.0, 0.0, 1.0, 0.0],
 ];
 
-/// Prefix of an inverted op in `xformOpOrder`.
 const INVERT_PREFIX: &str = "!invert!";
-/// The `xformOpOrder` entry that drops the parent transform.
 const RESET_XFORM_STACK: &str = "!resetXformStack!";
-/// Namespace of transform-op attributes.
 const OP_NAMESPACE: &str = "xformOp:";
 
-/// The local transform of a prim.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LocalTransform {
     pub(crate) matrix: Affine,
-    /// The prim drops its parent's transform.
     pub(crate) resets_stack: bool,
 }
 
-/// Why an op stack does not resolve, with the reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum XformError {
     /// The stack breaks the op rules of §11.4.
     Malformed(String),
-    /// The stack has no affine map that the decoder transfers.
     Unread(String),
 }
 
-/// `left · right`.
 pub(crate) fn compose(left: &Affine, right: &Affine) -> Affine {
     let mut out = [[0.0; 4]; 3];
     for (row, out_row) in out.iter_mut().enumerate() {
@@ -62,7 +52,6 @@ pub(crate) fn compose(left: &Affine, right: &Affine) -> Affine {
     out
 }
 
-/// The inverse of `matrix`, or `None` when its linear part is singular.
 pub(crate) fn invert(matrix: &Affine) -> Option<Affine> {
     let [[m00, m01, m02, tx], [m10, m11, m12, ty], [m20, m21, m22, tz]] = *matrix;
     let co = [
@@ -107,7 +96,6 @@ fn scaling([x, y, z]: [f64; 3]) -> Affine {
     [[x, 0.0, 0.0, 0.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0]]
 }
 
-/// Rotation by `degrees` about axis `axis` (0, 1, 2 for X, Y, Z).
 fn rotation(axis: usize, degrees: f64) -> Affine {
     let (sin, cos) = degrees.to_radians().portable_sin_cos();
     match axis {
@@ -134,7 +122,6 @@ pub(crate) fn quaternion(components: [f64; 4]) -> Option<Affine> {
     ProperRigidTransform::from_quaternion(components).map(|rotation| rotation.affine_rows())
 }
 
-/// The axis index of an axis letter.
 fn axis(letter: u8) -> Option<usize> {
     match letter {
         b'X' => Some(0),
@@ -144,7 +131,6 @@ fn axis(letter: u8) -> Option<usize> {
     }
 }
 
-/// The axis that the last letter of a single-axis op type names.
 fn axis_of(op_type: &str) -> Result<usize, String> {
     op_type
         .as_bytes()
@@ -154,7 +140,6 @@ fn axis_of(op_type: &str) -> Result<usize, String> {
         .ok_or_else(|| format!("unknown op `{op_type}`"))
 }
 
-/// The matrix of one op from its type token and value components.
 fn op_matrix(op_type: &str, components: &[f64]) -> Result<Affine, XformError> {
     let vector3 = || match components {
         [x, y, z] => Ok([*x, *y, *z]),
@@ -224,8 +209,6 @@ fn op_matrix(op_type: &str, components: &[f64]) -> Result<Affine, XformError> {
     }
 }
 
-/// The local transform of `prim`, in scene units. A prim with no
-/// `xformOpOrder` has the identity transform.
 pub(crate) fn local_transform(
     prim: &Prim<'_>,
     issues: &mut Issues,

@@ -10,25 +10,19 @@ use super::formula::{
     numeric, power, scaled, unit_kind, Argument, Comparison, Kind, Node, Operator, Path, Scope,
 };
 
-/// The longest neutral text, in bytes. An identity repeats its operand, so
-/// nested calls can multiply the length of the formula.
 // resource-cap: MAX_NEUTRAL_TEXT = 2
 const MAX_NEUTRAL_TEXT: usize = 65_536;
 
 const REAL: Kind = Kind::Quantity(Quantity::REAL);
 const ANGLE: Kind = Kind::Quantity(Quantity::ANGLE);
 
-/// How tight the outermost operator of a text binds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Level {
-    /// A run of `+` and `-`.
     Sum,
-    /// A run of `*` and `/`.
     Product,
     Atom,
 }
 
-/// A subexpression as neutral text, with the kind of its value.
 struct Stated {
     text: String,
     kind: Kind,
@@ -36,17 +30,14 @@ struct Stated {
 }
 
 impl Stated {
-    /// `text` with a level, where it is within the length limit.
     fn new(text: String, kind: Kind, level: Level) -> Option<Self> {
         (text.len() <= MAX_NEUTRAL_TEXT).then_some(Self { text, kind, level })
     }
 
-    /// A literal, a reference, a call, or a text in parentheses.
     fn atom(text: String, kind: Kind) -> Option<Self> {
         Self::new(text, kind, Level::Atom)
     }
 
-    /// The text as an operand of an operator that binds at `level`.
     fn at(&self, level: Level) -> String {
         if self.level >= level {
             self.text.clone()
@@ -55,7 +46,6 @@ impl Stated {
         }
     }
 
-    /// The value as a number, with its quantity: a Boolean is 1 or 0.
     fn number(self) -> Option<(Self, Quantity)> {
         let quantity = numeric(self.kind)?;
         if self.kind == Kind::Boolean {
@@ -65,14 +55,11 @@ impl Stated {
         Some((self, quantity))
     }
 
-    /// The value as a dimensionless number.
     fn real(self) -> Option<Self> {
         self.number()
             .and_then(|(number, quantity)| (quantity == Quantity::REAL).then_some(number))
     }
 
-    /// The value as a condition: a Boolean, or a dimensionless number that is
-    /// not 0.
     fn condition(self) -> Option<String> {
         if self.kind == Kind::Boolean {
             return Some(self.text);
@@ -81,10 +68,6 @@ impl Stated {
     }
 }
 
-/// The neutral text of `node`, each path as `reference` spells it. `None`
-/// where a construct has no neutral form, or none whose value the file
-/// decides: `%` and `mod`, ranges, `count`, `stddev`, `str`, vectors, and an
-/// operator of two different quantities.
 pub(crate) fn text(
     node: &Node<'_>,
     scope: &mut dyn Scope,
@@ -93,13 +76,16 @@ pub(crate) fn text(
     Some(Writer { scope, reference }.node(node)?.text)
 }
 
-/// 1 in `FreeCAD`'s internal unit of a quantity other than a dimensionless
-/// one: a product of millimetres, kilograms, degrees, and seconds.
 fn internal(quantity: Quantity) -> Option<String> {
-    let factors = [
+    let factors = unit_factors(quantity, "deg");
+    (!factors.is_empty()).then(|| format!("1[{}]", factors.join("*")))
+}
+
+pub(crate) fn unit_factors(quantity: Quantity, angle: &str) -> Vec<String> {
+    [
         ("mm", quantity.length),
         ("kg", quantity.mass),
-        ("deg", quantity.angle),
+        (angle, quantity.angle),
         ("s", quantity.time),
     ]
     .into_iter()
@@ -108,11 +94,9 @@ fn internal(quantity: Quantity) -> Option<String> {
         1 => symbol.to_owned(),
         _ => format!("{symbol}^{power}"),
     })
-    .collect::<Vec<_>>();
-    (!factors.is_empty()).then(|| format!("1[{}]", factors.join("*")))
+    .collect()
 }
 
-/// What joins an operand to the operands on its left.
 enum Join {
     Operator(Operator),
     Comparison(Comparison),
@@ -202,8 +186,6 @@ impl Writer<'_> {
         }
     }
 
-    /// The operators of the left spine of `node`, from its first operand. A
-    /// long sum is as deep on the left as it has terms.
     fn chain(&mut self, node: &Node<'_>) -> Option<Stated> {
         let mut first = node;
         let mut joins = Vec::new();
@@ -249,8 +231,6 @@ impl Writer<'_> {
         Stated::new(text, Kind::Quantity(quantity), level)
     }
 
-    /// `base ^ exponent`. A base with a unit takes the constant value of its
-    /// exponent as a literal.
     fn power(&mut self, base: Stated, exponent: &Node<'_>) -> Option<Stated> {
         let constant = exponent.constant();
         let (base, quantity) = base.number()?;
@@ -278,8 +258,6 @@ impl Writer<'_> {
         Stated::atom(format!("({} ^ {exponent})", base.at(Level::Atom)), kind)
     }
 
-    /// A comparison of two texts by `==` or `!=`, or of two numbers of one
-    /// quantity.
     fn compare(
         &mut self,
         comparison: Comparison,
@@ -308,7 +286,6 @@ impl Writer<'_> {
         Stated::atom(text, Kind::Boolean)
     }
 
-    /// The arguments, each a value. `None` where one is a range.
     fn values(&mut self, args: &[Argument<'_>]) -> Option<Vec<Stated>> {
         args.iter()
             .map(|arg| match arg {
@@ -318,7 +295,6 @@ impl Writer<'_> {
             .collect()
     }
 
-    /// The arguments as numbers of one quantity.
     fn numbers(&mut self, args: &[Argument<'_>]) -> Option<(Vec<Stated>, Quantity)> {
         let mut found = None;
         let numbers = self
@@ -387,7 +363,6 @@ impl Writer<'_> {
     }
 }
 
-/// `min`, `max`, `sum`, or `average` of `numbers`, whose kind is `kind`.
 fn aggregate(name: &str, numbers: Vec<Stated>, kind: Kind) -> Option<Stated> {
     if numbers.len() == 1 {
         return numbers.into_iter().next();
@@ -411,9 +386,6 @@ fn aggregate(name: &str, numbers: Vec<Stated>, kind: Kind) -> Option<Stated> {
     }
 }
 
-/// A function of one number of quantity `quantity`. A bare number is an
-/// angle in degrees to `sin`, `cos`, and `tan`. A rounding and a cube root of
-/// a quantity take its number in the internal unit.
 fn unary(name: &str, operand: &Stated, quantity: Quantity) -> Option<Stated> {
     let kind = Kind::Quantity(quantity);
     let real = quantity == Quantity::REAL;

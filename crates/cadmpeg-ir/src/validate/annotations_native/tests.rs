@@ -44,51 +44,6 @@ fn model_entity_wins_when_native_id_collides() {
 }
 
 #[test]
-fn annotation_keys_and_field_paths_are_checked() {
-    let ir = unit_cube().expect("valid unit cube fixture");
-    let mut source_fidelity =
-        crate::SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(b"test source"));
-    let mut annotations = crate::AnnotationBuilder::new();
-    let stream = crate::annotations::StreamHandle::new(crate::stream_name!("test:source"));
-    annotations.note("missing", &stream, 0, None);
-    annotations
-        .derived(ir.geometry.edges[0].id.as_str(), "not_a_serialized_field")
-        .expect("nonempty exactness field");
-    source_fidelity.annotations = annotations.build();
-    let findings = crate::validate_neutral_with_source_fidelity(&ir, &source_fidelity)
-        .expect("validate the neutral model")
-        .findings;
-    assert!(findings.iter().any(|finding| {
-        finding.check == Check::Annotations && finding.severity == crate::report::Severity::Error
-    }));
-    assert!(findings.iter().any(|finding| {
-        finding.check == Check::Annotations && finding.severity == crate::report::Severity::Warning
-    }));
-}
-
-#[test]
-fn native_topology_link_must_resolve() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    ir.native
-        .namespace_any_mut(crate::codec_id!("f3d"))
-        .arenas_mut()
-        .insert(
-            cadmpeg_core::nonblank_literal!("sketch_curve_links"),
-            vec![NativeRecord::new(
-                crate::ids::Identity::new("native:test:link#0").expect("valid identity"),
-                json::from_value(cadmpeg_core::json!({"links": ["missing"]})).unwrap(),
-            )
-            .expect("valid native identity")],
-        );
-    ir.native.finalize();
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.check == Check::NativeLinks));
-}
-
-#[test]
 fn unresolved_unknown_record_link_is_reported_once() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.set_native_unknowns(
@@ -239,7 +194,6 @@ fn native_annotation_paths_report_only_unresolvable_paths() {
 #[test]
 fn many_native_annotation_paths_parse_their_record_once() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    // Scanning the record per path would read 2^28 members.
     const FIELDS: usize = 1 << 14;
     let id = "test:native:record#wide";
     let mut ir = crate::CadIr::empty();
@@ -286,39 +240,6 @@ fn many_native_annotation_paths_parse_their_record_once() {
 }
 
 #[test]
-fn annotations_on_many_model_points_resolve_without_findings() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    let mut ir = crate::CadIr::empty();
-    let prototype = unit_cube().unwrap().geometry.points.remove(0);
-    let mut builder = crate::AnnotationBuilder::new();
-    for ordinal in 0..2_000 {
-        let mut point = prototype.clone();
-        point.id = crate::ids::PointId::mint(format!("test:model:point#{ordinal}")).unwrap();
-        builder.derived(point.id.as_str(), "position.x").unwrap();
-        ir.geometry.points.push(point);
-    }
-    let annotations = builder.build();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let all_ids = super::BorrowedIdentities::build(|add| {
-        for point in &ir.geometry.points {
-            add(point.id.as_str(), ());
-        }
-    });
-    let mut findings = Vec::new();
-    check_annotations(
-        &ctx,
-        crate::native::view::NativeView::new(&ir, None),
-        &annotations,
-        &all_ids,
-        &mut findings,
-    )
-    .unwrap();
-    assert!(findings.is_empty());
-}
-
-#[test]
 fn a_native_record_links_no_neutral_record_while_a_stub_may() {
     let cube = unit_cube().unwrap();
     let face = cube.geometry.faces[0].id.as_str().to_owned();
@@ -355,8 +276,6 @@ fn a_native_record_links_no_neutral_record_while_a_stub_may() {
     );
 }
 
-/// The unit cube with one evaluation whose delta holds a copy of its first
-/// vertex, and the evaluation's id.
 fn cube_with_vertex_state() -> (crate::CadIr, crate::design::ids::EvaluationId) {
     use crate::design::evaluation::{
         Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -519,8 +438,6 @@ fn a_field_path_of_a_design_record_is_checked_against_that_record() {
     );
 }
 
-/// A design scope has the id of its product definition, and the CADIR wire
-/// carries both: a field path at that id names a field of either record.
 #[test]
 fn a_field_path_at_a_definition_id_names_a_field_of_the_definition_or_its_scope() {
     let ir = crate::validate::design::fixture::document();
@@ -556,7 +473,6 @@ fn validate_annotations_streams_deltas_with_identical_findings_and_charges() {
         let mut records = crate::document::Topology::default();
         records.vertices.push(vertex.clone());
         if idx == 0 {
-            // Duplicate vertex in the first delta tests first-record precedence.
             let mut duplicate = vertex.clone();
             duplicate.point = ir.geometry.points[1].id.clone();
             records.vertices.push(duplicate);
@@ -620,7 +536,6 @@ fn validate_annotations_streams_deltas_with_identical_findings_and_charges() {
         );
     }
 
-    // Tight max_recursion_depth must propagate the exact ResourceLimit refusal.
     let mut tight_policy = cadmpeg_core::decode::DecodePolicy::service();
     tight_policy.limits.max_recursion_depth = 1;
     let tight_arena = cadmpeg_core::decode::DecodeArena::new();

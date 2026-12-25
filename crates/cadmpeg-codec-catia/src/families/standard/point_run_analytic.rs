@@ -20,16 +20,20 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
-    LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, Loop, LoopBoundary,
+    LoopRing, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
+use super::mesh::circle_form;
 use super::{
-    centroid, component_bounds, cross, distance, endpoint_box_matches, fit_plane, parse_count,
-    parse_point_row, parse_vertices, point_run_id, polygon_normal, sub, unit, vertex_index,
-    DisplaySpine, MIN_ROW_BYTES,
+    centroid, cross, distance, endpoint_box_matches, fit_plane, parse_count, parse_point_row,
+    parse_vertices, point_bounds, point_run_id, polygon_normal, sub, unit, vertex_index,
+    DisplaySpine, PointRunModel, MIN_ROW_BYTES,
+};
+use crate::boundary_roles::{
+    classify_surface_boundaries, outer_boundary, project_source_point, OuterBoundary,
 };
 use crate::face_family::FaceFamilies;
 use crate::families::standard::fbb::{self, FbbFaceRun, EDGE_DELIMITER};
@@ -37,12 +41,10 @@ use crate::families::standard::records::{
     decode_curved, face_sense, standard_face_bounds, unique_surface_chain, StandardFaceBounds,
     StandardSurfaceRecord,
 };
+use crate::nurbs::LaneRefusals;
 
-/// Membership and circle-fit residual in millimetres.
 pub(super) const CARRIER_TOL: f64 = 2.0e-3;
-const ANGLE_SLACK: f64 = 1.0e-9;
 const NEWELL_PARALLEL: f64 = 1.0e-6;
-const TAU: f64 = std::f64::consts::TAU;
 
 pub(super) type CoedgeUse = (usize, bool);
 pub(super) type FaceRing = Vec<CoedgeUse>;
@@ -74,21 +76,35 @@ pub(super) enum CurveForm {
         curve: CircleCurve,
         range: [f64; 2],
     },
-    /// Points on the edge, whose chords leave the curve by at most `sag`.
     Samples {
         points: Vec<[f64; 3]>,
         sag: f64,
     },
 }
 
+pub(super) struct SolidFace {
+    pub(super) geometry: SurfaceGeometry,
+    pub(super) forward: bool,
+    pub(super) loops: FaceCycles,
+}
+
+impl SolidFace {
+    pub(super) fn new(carrier: FaceCarrier, loops: FaceCycles) -> Self {
+        Self {
+            geometry: carrier.geometry,
+            forward: carrier.forward,
+            loops,
+        }
+    }
+}
+
 pub(super) struct ClosedSolid {
-    /// Start of the face rows whose display triangles bound this solid.
     pub(super) mesh_face_start: Option<usize>,
     pub(super) vertices: Vec<[f64; 3]>,
     pub(super) ends: Vec<(usize, usize)>,
+    pub(super) rows: Vec<Vec<[f64; 3]>>,
     pub(super) curves: Vec<CurveForm>,
-    pub(super) faces: Vec<FaceCarrier>,
-    pub(super) loops: ShellCycles,
+    pub(super) faces: Vec<SolidFace>,
 }
 
 pub(super) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
@@ -100,17 +116,6 @@ pub(super) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
     })
 }
 
-pub(super) fn decode(
-    main: &[u8],
-    surfaces: &[u8],
-) -> Result<Option<(CadIr, FaceFamilies)>, CodecError> {
-    let Some(solid) = assemble(main, surfaces) else {
-        return Ok(None);
-    };
-    emit(std::slice::from_ref(&solid))
-}
-
-/// The point-run tables and the vertex table that follow `run`.
 pub(super) fn parse_tables(main: &[u8], run: &FbbFaceRun) -> Option<Tables> {
     let face_count = run.face_count();
     if face_count == 0 {
@@ -180,7 +185,7 @@ pub(super) fn parse_tables(main: &[u8], run: &FbbFaceRun) -> Option<Tables> {
     })
 }
 
-fn assemble(main: &[u8], surfaces: &[u8]) -> Option<ClosedSolid> {
+pub(super) fn assemble(main: &[u8], surfaces: &[u8]) -> Option<ClosedSolid> {
     let tables = parse_tables(main, &fbb::largest_fbb_run(main)?)?;
     let roster = unique_surface_chain(surfaces, tables.face_count)?;
     if roster
@@ -216,13 +221,16 @@ fn assemble(main: &[u8], surfaces: &[u8]) -> Option<ClosedSolid> {
         mesh_face_start: None,
         vertices: tables.vertices,
         ends,
+        rows: tables.rows,
         curves,
-        faces,
-        loops,
+        faces: faces
+            .into_iter()
+            .zip(loops)
+            .map(|(face, loops)| SolidFace::new(face, loops))
+            .collect(),
     })
 }
 
-/// Center and half extents of the box of one face.
 pub(super) fn aabb_of(bounds: &StandardFaceBounds) -> ([f64; 3], [f64; 3]) {
     (
         bounds.aabb_center.map(FiniteReal::get),
@@ -371,7 +379,6 @@ fn curve_form(row: &[[f64; 3]]) -> Option<CurveForm> {
     fit_circle_curve(row)
 }
 
-/// The line through both ends of `row`.
 pub(super) fn line_form(row: &[[f64; 3]]) -> Option<CurveForm> {
     let start = *row.first()?;
     let direction = sub(*row.last()?, start);
@@ -428,73 +435,7 @@ fn fit_circle_curve(row: &[[f64; 3]]) -> Option<CurveForm> {
     if radius <= CARRIER_TOL {
         return None;
     }
-    let axis = unit(normal)?;
-    for point in row {
-        if (distance(*point, center) - radius).abs() > CARRIER_TOL {
-            return None;
-        }
-        if plane_gap(*point, a, axis) > CARRIER_TOL {
-            return None;
-        }
-    }
-    let reference = unit(sub(a, center))?;
-    let mut axis = axis;
-    let start_angle = 0.0;
-    let end_angle = angle_of(c, center, reference, axis)?;
-    let mid_angle = angle_of(b, center, reference, axis)?;
-    let (axis, end_angle) = if angle_on_arc(mid_angle, start_angle, end_angle) {
-        (axis, end_angle)
-    } else {
-        axis = [-axis[0], -axis[1], -axis[2]];
-        let end_angle = angle_of(c, center, reference, axis)?;
-        let mid_angle = angle_of(b, center, reference, axis)?;
-        if !angle_on_arc(mid_angle, start_angle, end_angle) {
-            return None;
-        }
-        (axis, end_angle)
-    };
-    for point in row {
-        let angle = angle_of(*point, center, reference, axis)?;
-        if !angle_on_arc(angle, start_angle, end_angle) {
-            return None;
-        }
-    }
-    let axis_v = Vector3::new(axis[0], axis[1], axis[2]);
-    let ref_v = Vector3::new(reference[0], reference[1], reference[2]);
-    let curve = CircleCurve::try_new(
-        Point3::new(center[0], center[1], center[2]),
-        axis_v,
-        ref_v,
-        radius,
-    )
-    .ok()?;
-    Some(CurveForm::Circle {
-        curve,
-        range: [start_angle, end_angle],
-    })
-}
-
-fn angle_of(point: [f64; 3], center: [f64; 3], reference: [f64; 3], axis: [f64; 3]) -> Option<f64> {
-    let radial = sub(point, center);
-    let cosine = radial[0] * reference[0] + radial[1] * reference[1] + radial[2] * reference[2];
-    let binormal = cross(axis, reference);
-    let sine = radial[0] * binormal[0] + radial[1] * binormal[1] + radial[2] * binormal[2];
-    let mut angle = sine.atan2(cosine);
-    if angle < 0.0 {
-        angle += TAU;
-    }
-    if TAU - angle <= ANGLE_SLACK {
-        angle = 0.0;
-    }
-    angle.is_finite().then_some(angle)
-}
-
-fn angle_on_arc(angle: f64, start: f64, end: f64) -> bool {
-    if end >= start {
-        angle + ANGLE_SLACK >= start && angle <= end + ANGLE_SLACK
-    } else {
-        angle + ANGLE_SLACK >= start || angle <= end + ANGLE_SLACK
-    }
+    circle_form(row, center, radius)
 }
 
 fn face_loops(
@@ -556,7 +497,12 @@ fn face_loops(
         if loops.is_empty() {
             return None;
         }
-        reverse_inner_loops(&mut loops, rows);
+        let outer = directing_ring(&face.geometry, &loops, rows)?;
+        for (index, ring) in loops.iter_mut().enumerate() {
+            if index != outer {
+                reverse_ring(ring);
+            }
+        }
         all.push(loops);
     }
     orient_shell(&mut all, ends)?;
@@ -589,37 +535,58 @@ fn loop_samples(ring: &[CoedgeUse], rows: &[Vec<[f64; 3]>]) -> Option<Vec<[f64; 
     for &(edge, forward) in ring {
         append_samples(&mut samples, rows.get(edge)?, forward);
     }
+    samples.pop();
     (samples.len() >= 3).then_some(samples)
 }
 
-fn loop_span(ring: &[CoedgeUse], rows: &[Vec<[f64; 3]>]) -> f64 {
-    let Some(samples) = loop_samples(ring, rows) else {
-        return 0.0;
+fn ring_polygons(
+    geometry: &SurfaceGeometry,
+    loops: &[FaceRing],
+    rows: &[Vec<[f64; 3]>],
+) -> Vec<Vec<Point3>> {
+    let plane = match geometry.solved() {
+        Some(SolvedSurfaceGeometry::Plane(plane)) => Some(plane),
+        _ => None,
     };
-    match component_bounds(&samples) {
-        Some((min, max)) => distance(min, max),
-        None => 0.0,
-    }
+    loops
+        .iter()
+        .map(|ring| {
+            loop_samples(ring, rows)
+                .into_iter()
+                .flatten()
+                .map(Point3::from)
+                .map(|point| match plane {
+                    Some(plane) => project_source_point(point, plane),
+                    None => Some(point),
+                })
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default()
+        })
+        .collect()
 }
 
-fn reverse_inner_loops(loops: &mut [FaceRing], rows: &[Vec<[f64; 3]>]) {
-    if loops.len() < 2 {
-        return;
+fn directing_ring(
+    geometry: &SurfaceGeometry,
+    loops: &[FaceRing],
+    rows: &[Vec<[f64; 3]>],
+) -> Option<usize> {
+    if let OuterBoundary::At(outer) =
+        outer_boundary(geometry, &ring_polygons(geometry, loops, rows))
+    {
+        return Some(outer);
     }
-    let mut outer = 0usize;
-    let mut best = -1.0;
-    for (index, ring) in loops.iter().enumerate() {
-        let span = loop_span(ring, rows);
-        if span > best {
-            best = span;
-            outer = index;
-        }
-    }
-    for (index, ring) in loops.iter_mut().enumerate() {
-        if index != outer {
-            reverse_ring(ring);
-        }
-    }
+    let span = |ring: &FaceRing| {
+        loop_samples(ring, rows)
+            .and_then(|samples| point_bounds(&samples))
+            .map_or(0.0, |[x, y, z, u, v, w]| distance([x, y, z], [u, v, w]))
+    };
+    loops
+        .iter()
+        .map(span)
+        .enumerate()
+        .rev()
+        .max_by(|left, right| left.1.total_cmp(&right.1))
+        .map(|(index, _)| index)
 }
 
 fn assign_face_senses(
@@ -628,15 +595,7 @@ fn assign_face_senses(
     rows: &[Vec<[f64; 3]>],
 ) -> Option<()> {
     for (face, face_loops) in faces.iter_mut().zip(loops) {
-        let mut outer = face_loops.first()?;
-        let mut best = -1.0;
-        for ring in face_loops {
-            let span = loop_span(ring, rows);
-            if span > best {
-                best = span;
-                outer = ring;
-            }
-        }
+        let outer = &face_loops[directing_ring(&face.geometry, face_loops, rows)?];
         let samples = loop_samples(outer, rows)?;
         let newell = polygon_normal(&samples)?;
         let normal = sense_normal(face, newell)?;
@@ -681,7 +640,6 @@ fn orient_shell(faces: &mut [FaceCycles], ends: &[(usize, usize)]) -> Option<()>
             }
         }
     }
-    // Two uses of an edge in one direction ask for a flip of one of the faces.
     let pairs = uses
         .iter()
         .map(|uses| match uses[..] {
@@ -739,84 +697,11 @@ fn orient_loop(ring: &mut [CoedgeUse], samples: &[[f64; 3]], face: &FaceCarrier)
     }
 }
 
-/// The unit normal of an analytic carrier at `point`.
 pub(super) fn normal_of(point: [f64; 3], geometry: &SurfaceGeometry) -> Option<[f64; 3]> {
-    match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => {
-            let normal = plane.frame().axis().as_raw();
-            Some([normal.x, normal.y, normal.z])
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
-            let origin = cylinder.origin().get();
-            let axis = cylinder.frame().axis().as_raw();
-            let delta = [
-                point[0] - origin.x,
-                point[1] - origin.y,
-                point[2] - origin.z,
-            ];
-            let axial = delta[0] * axis.x + delta[1] * axis.y + delta[2] * axis.z;
-            unit([
-                delta[0] - axis.x * axial,
-                delta[1] - axis.y * axial,
-                delta[2] - axis.z * axial,
-            ])
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
-            let origin = cone.origin().get();
-            let axis = cone.frame().axis().as_raw();
-            let delta = [
-                point[0] - origin.x,
-                point[1] - origin.y,
-                point[2] - origin.z,
-            ];
-            let axial = delta[0] * axis.x + delta[1] * axis.y + delta[2] * axis.z;
-            let radial = unit([
-                delta[0] - axis.x * axial,
-                delta[1] - axis.y * axial,
-                delta[2] - axis.z * axial,
-            ])?;
-            let slope = cone.half_angle().get().tan();
-            unit([
-                radial[0] - axis.x * slope,
-                radial[1] - axis.y * slope,
-                radial[2] - axis.z * slope,
-            ])
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) => {
-            let center = sphere.center().get();
-            unit([
-                point[0] - center.x,
-                point[1] - center.y,
-                point[2] - center.z,
-            ])
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
-            let center = torus.center().get();
-            let axis = torus.frame().axis().as_raw();
-            let delta = [
-                point[0] - center.x,
-                point[1] - center.y,
-                point[2] - center.z,
-            ];
-            let axial = delta[0] * axis.x + delta[1] * axis.y + delta[2] * axis.z;
-            let radial = [
-                delta[0] - axis.x * axial,
-                delta[1] - axis.y * axial,
-                delta[2] - axis.z * axial,
-            ];
-            let radial_u = unit(radial)?;
-            let major = torus.major_radius().get();
-            unit([
-                point[0] - (center.x + radial_u[0] * major),
-                point[1] - (center.y + radial_u[1] * major),
-                point[2] - (center.z + radial_u[2] * major),
-            ])
-        }
-        _ => None,
-    }
+    let normal = geometry.solved()?.normal_at(point.into())?;
+    Some((*normal.as_raw()).into())
 }
 
-/// The number of points, edges, and faces of the solids before one solid.
 #[derive(Default)]
 struct Emitted {
     vertices: usize,
@@ -824,14 +709,22 @@ struct Emitted {
     faces: usize,
 }
 
-/// One body per solid. Entity ordinals run through all solids.
-pub(super) fn emit(solids: &[ClosedSolid]) -> Result<Option<(CadIr, FaceFamilies)>, CodecError> {
+pub(super) fn emit(solids: &[ClosedSolid]) -> Result<Option<PointRunModel>, CodecError> {
     let mut ir = CadIr::empty();
+    let mut refusal = LaneRefusals::new();
     let mut face_families = FaceFamilies::default();
     let mut emitted = Emitted::default();
     for (body, solid) in solids.iter().enumerate() {
         if emit_boundary(&mut ir, solid, &emitted)?.is_none()
-            || emit_faces(&mut ir, &mut face_families, solid, body, &emitted)?.is_none()
+            || emit_faces(
+                &mut ir,
+                &mut face_families,
+                &mut refusal,
+                solid,
+                body,
+                &emitted,
+            )?
+            .is_none()
         {
             return Ok(None);
         }
@@ -858,7 +751,15 @@ pub(super) fn emit(solids: &[ClosedSolid]) -> Result<Option<(CadIr, FaceFamilies
         });
     }
     ir.finalize();
-    Ok(Some((ir, face_families)))
+    Ok(Some(PointRunModel {
+        ir,
+        face_families,
+        freeform: Vec::new(),
+        assumed_freeform_core: false,
+        sampled_edges: 0,
+        fitted_cones: Vec::new(),
+        losses: refusal.take_notes(),
+    }))
 }
 
 fn emit_boundary(
@@ -909,7 +810,6 @@ fn emit_boundary(
     Ok(Some(()))
 }
 
-/// The neutral curve of one edge, and the parameters of its ends.
 fn curve_geometry(curve: &CurveForm) -> Option<(SolvedCurveGeometry, [f64; 2])> {
     match curve {
         CurveForm::Line {
@@ -943,13 +843,14 @@ fn curve_geometry(curve: &CurveForm) -> Option<(SolvedCurveGeometry, [f64; 2])> 
 fn emit_faces(
     ir: &mut CadIr,
     face_families: &mut FaceFamilies,
+    refusal: &mut LaneRefusals,
     solid: &ClosedSolid,
     body: usize,
     before: &Emitted,
 ) -> Result<Option<()>, CodecError> {
     let shell_id = point_run_id::<ShellId>("shell", body)?;
     let first_coedge = ir.geometry.coedges.len();
-    for (ordinal, (face, loops)) in solid.faces.iter().zip(&solid.loops).enumerate() {
+    for (ordinal, face) in solid.faces.iter().enumerate() {
         let face_index = before.faces + ordinal;
         let surface_id = point_run_id::<SurfaceId>("surface", face_index)?;
         ir.geometry.surfaces.push(Surface {
@@ -958,8 +859,9 @@ fn emit_faces(
             source_object: None,
         });
         let face_id = point_run_id::<FaceId>("face", face_index)?;
-        let mut loop_ids = Vec::with_capacity(loops.len());
-        for (loop_index, ring) in loops.iter().enumerate() {
+        let mut boundaries = Vec::with_capacity(face.loops.len());
+        let polygons = ring_polygons(&face.geometry, &face.loops, &solid.rows);
+        for (loop_index, (ring, polygon)) in face.loops.iter().zip(polygons).enumerate() {
             let loop_id = point_run_id::<LoopId>("loop", format!("{face_index}:{loop_index}"))?;
             let mut coedge_ids = Vec::with_capacity(ring.len());
             for ordinal in 0..ring.len() {
@@ -991,9 +893,9 @@ fn emit_faces(
                 face: face_id.clone(),
                 boundary: LoopBoundary::Ring(boundary),
             });
-            loop_ids.push(loop_id);
+            boundaries.push((loop_id, polygon));
         }
-        let loops = classify_loops(&loop_ids, loops, &solid.vertices, &solid.ends);
+        let loops = classify_surface_boundaries(&face.geometry, &boundaries, refusal);
         match solid.mesh_face_start {
             Some(start) => face_families.record_mesh_bound(face_id.clone(), start, ordinal)?,
             None => face_families.record_point_run(face_id.clone(), face_index)?,
@@ -1017,52 +919,135 @@ fn emit_faces(
     Ok(Some(()))
 }
 
-fn classify_loops(
-    ids: &[LoopId],
-    rings: &[Vec<(usize, bool)>],
-    vertices: &[[f64; 3]],
-    ends: &[(usize, usize)],
-) -> FaceLoops {
-    if ids.len() == 1 {
-        return FaceLoops::classified(ids[0].clone(), Vec::new());
-    }
-    let mut best = 0usize;
-    let mut best_span = -1.0;
-    for (index, ring) in rings.iter().enumerate() {
-        let mut points = Vec::new();
-        for (edge, _) in ring {
-            if let Some((start, end)) = ends.get(*edge) {
-                if let Some(point) = vertices.get(*start) {
-                    points.push(*point);
-                }
-                if let Some(point) = vertices.get(*end) {
-                    points.push(*point);
-                }
-            }
-        }
-        let span = match component_bounds(&points) {
-            Some((min, max)) => distance(min, max),
-            None => 0.0,
-        };
-        if span > best_span {
-            best_span = span;
-            best = index;
-        }
-    }
-    let outer = ids[best].clone();
-    let inner = ids
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| *index != best)
-        .map(|(_, id)| id.clone())
-        .collect();
-    FaceLoops::classified(outer, inner)
-}
-
-/// Whether `point` lies on `geometry` within [`CARRIER_TOL`].
 pub(crate) fn on_surface(point: [f64; 3], geometry: &SurfaceGeometry) -> bool {
     geometry
         .solved()
         .and_then(|solved| solved.signed_distance(Point3::from(point)))
         .is_some_and(|gap| gap.abs() <= CARRIER_TOL)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{emit, ClosedSolid, CurveForm, SolidFace};
+    use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, TorusSurface};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::topology::FaceLoops;
+
+    const ORIGIN: Point3 = Point3 {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+    };
+
+    fn axes() -> [Vector3; 2] {
+        [Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0)]
+    }
+
+    fn arc(radius: f64, z: f64, from: f64, to: f64) -> Vec<[f64; 3]> {
+        (0..=16)
+            .map(|step| {
+                let angle = from + (to - from) * f64::from(step) / 16.0;
+                [radius * angle.cos(), radius * angle.sin(), z]
+            })
+            .collect()
+    }
+
+    fn full_circle(radius: f64, z: f64) -> Vec<Vec<[f64; 3]>> {
+        let half = std::f64::consts::PI;
+        vec![arc(radius, z, 0.0, half), arc(radius, z, half, 2.0 * half)]
+    }
+
+    fn roles(
+        geometry: SolvedSurfaceGeometry,
+        rings: &[Vec<Vec<[f64; 3]>>],
+    ) -> Option<(usize, Vec<usize>)> {
+        let mut solid = ClosedSolid {
+            mesh_face_start: None,
+            vertices: Vec::new(),
+            ends: Vec::new(),
+            rows: Vec::new(),
+            curves: Vec::new(),
+            faces: Vec::new(),
+        };
+        let mut loops = Vec::new();
+        for ring in rings {
+            let first = solid.vertices.len();
+            loops.push((0..ring.len()).map(|edge| (first + edge, true)).collect());
+            for (edge, row) in ring.iter().enumerate() {
+                solid.vertices.push(row[0]);
+                solid
+                    .ends
+                    .push((first + edge, first + (edge + 1) % ring.len()));
+                solid.curves.push(CurveForm::Samples {
+                    points: row.clone(),
+                    sag: 0.1,
+                });
+                solid.rows.push(row.clone());
+            }
+        }
+        solid.faces.push(SolidFace {
+            geometry: SurfaceGeometry::Solved(geometry),
+            forward: true,
+            loops,
+        });
+        let model = emit(&[solid]).expect("identities").expect("solid");
+        let geometry = &model.ir.geometry;
+        let place = |id: &cadmpeg_ir::ids::LoopId| {
+            geometry
+                .loops
+                .iter()
+                .position(|item| item.id == *id)
+                .expect("loop")
+        };
+        match &geometry.faces[0].loops {
+            FaceLoops::Classified { outer, inner } => {
+                Some((place(outer), inner.iter().map(place).collect()))
+            }
+            loops => {
+                assert_eq!(loops.stated().count(), rings.len());
+                None
+            }
+        }
+    }
+
+    #[test]
+    fn a_hole_with_a_wider_box_of_vertices_than_the_outer_loop_is_a_hole() {
+        let [axis, reference] = axes();
+        let plane = PlaneSurface::try_new(ORIGIN, axis, reference).expect("plane");
+        let flat = 0.1_f64.asin();
+        let round = arc(10.0, 0.0, flat, std::f64::consts::TAU - flat);
+        let chord = vec![round[16], round[0]];
+        let corners = [
+            [-2.5, -2.5, 0.0],
+            [2.5, -2.5, 0.0],
+            [2.5, 2.5, 0.0],
+            [-2.5, 2.5, 0.0],
+        ];
+        let hole = (0..4)
+            .map(|side| vec![corners[side], corners[(side + 1) % 4]])
+            .collect();
+        assert_eq!(
+            roles(
+                SolvedSurfaceGeometry::Plane(plane),
+                &[hole, vec![round, chord]]
+            ),
+            Some((1, vec![0]))
+        );
+    }
+
+    #[test]
+    fn a_band_between_two_rims_states_no_outer_loop() {
+        let [axis, reference] = axes();
+        let cylinder = CylinderSurface::try_new(ORIGIN, axis, reference, 1.0).expect("cylinder");
+        let rims = [full_circle(1.0, 0.0), full_circle(1.0, 3.0)];
+        assert_eq!(
+            roles(SolvedSurfaceGeometry::Cylinder(cylinder), &rims),
+            None
+        );
+
+        let torus = TorusSurface::try_new(ORIGIN, axis, reference, 5.0, 1.0).expect("torus");
+        let rims = [full_circle(5.0, -1.0), full_circle(5.0, 1.0)];
+        assert_eq!(roles(SolvedSurfaceGeometry::Torus(torus), &rims), None);
+    }
 }

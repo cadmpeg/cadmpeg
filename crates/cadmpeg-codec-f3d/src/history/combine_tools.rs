@@ -23,8 +23,6 @@ use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeSet;
 
-/// Bind each body operand to a body of the state before its feature, then the
-/// tools of each `Combine`. Each loss comes with the position of its operand.
 pub(crate) fn bind_body_operands(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
@@ -50,17 +48,6 @@ pub(crate) fn bind_body_operands(
     Ok(losses)
 }
 
-/// Take from each `Combine` tool the body slot that the tool cannot select.
-///
-/// The context of a body operand names the component that holds its body. A
-/// tool of another component than the target selects no slot of the history of
-/// the `Combine`; it selects the body of the one history of its component
-/// whose last design link the recipe of the tool stores. No tool selects the
-/// slot of the target. The records can hold several documents of an archive;
-/// a tool selects bodies of its own document.
-///
-/// `losses` holds the losses of the earlier binding, each with the position of
-/// its operand. Those of a tool that loses its slot here are removed.
 pub(crate) fn bind_combine_tools(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
@@ -179,9 +166,6 @@ pub(crate) fn bind_combine_tools(
     }
 }
 
-/// The loss of each tool whose bound body belongs to a component that the
-/// design places several times. The context of the tool names the component,
-/// and the pick states the body without the occurrence.
 pub(crate) fn tool_occurrence_losses(
     operands: &[DesignBodyRecipeOperand],
     naming_spaces: &[DesignComponentNamingSpace],
@@ -202,8 +186,6 @@ pub(crate) fn tool_occurrence_losses(
                     })
                     .map(|carrier| carrier.id.as_str())
                     .collect::<BTreeSet<_>>();
-                // An occurrence below a component that is placed several times
-                // has one carrier and several expanded instances.
                 let instances = occurrences
                     .iter()
                     .filter_map(|occurrence| occurrence.native_ref.as_ref())
@@ -221,15 +203,12 @@ pub(crate) fn tool_occurrence_losses(
         .collect()
 }
 
-/// The component that a context GUID names.
 pub(super) struct OperandComponent<'a> {
     record_index: u64,
     blob_names: &'a [String],
 }
 
 impl OperandComponent<'_> {
-    /// The position of the history of the component in the document with the
-    /// prefix `document`, when it has exactly one.
     pub(super) fn history(&self, document: &str, histories: &[AsmHistory]) -> Option<usize> {
         let [blob] = self.blob_names else {
             return None;
@@ -252,8 +231,6 @@ fn component<'a>(
     )
 }
 
-/// The one component of the Design stream `stream` with the body context
-/// `context`.
 pub(super) fn component_of_context<'a>(
     stream: Option<&str>,
     context: &str,

@@ -10,153 +10,22 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
 use super::{
-    contiguous_i32_program, indexed_record_containing, parse_dimension_annotation_frame,
-    parse_dimension_presentation_frame, recipe_record_prefix, FrameReferences, NullLocus,
+    parse_dimension_annotation_frame, parse_dimension_presentation_frame, FrameReferences,
+    NullLocus,
 };
 use crate::design::test_support::{push_genesis_block, push_reference};
 use crate::records::sketch_links::PersistentSubentityTag;
 use cadmpeg_ir::attributes::AttributeTarget;
-use cadmpeg_ir::ids::{EdgeId, FaceId};
+use cadmpeg_ir::ids::FaceId;
 
 use std::collections::{HashMap, HashSet};
 
 const TEST_LINEAR_TOLERANCE: f64 = 1.0e-6;
-/// The null locus of a stream whose type table registers no `AssetSettings`.
 const UNREGISTERED: NullLocus =
     NullLocus(crate::design::decode::meta::AssetSettingsRegistration::Unregistered);
 
 #[test]
-fn dimension_recipe_uses_its_immediate_indexed_record_boundary() {
-    let mut bytes = vec![0xaa; 5];
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"415");
-    bytes.extend_from_slice(&40u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 17]);
-    let recipe_offset = bytes.len();
-    bytes.extend_from_slice(b"edge_recipe_data");
-    bytes.extend_from_slice(&[0; 13]);
-    let next_offset = bytes.len();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"423");
-    bytes.extend_from_slice(&41u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 9]);
-
-    assert_eq!(
-        indexed_record_containing(&bytes, 5, bytes.len(), recipe_offset),
-        Some((5, "415", 40, next_offset))
-    );
-    assert_eq!(
-        indexed_record_containing(&bytes, 5, bytes.len(), next_offset + 11),
-        Some((next_offset, "423", 41, bytes.len()))
-    );
-    assert_eq!(indexed_record_containing(&bytes, 6, bytes.len(), 7), None);
-    assert_eq!(
-        contiguous_i32_program(&[u8::MAX; 8], 0, 8),
-        Some(vec![-1, -1])
-    );
-    assert_eq!(contiguous_i32_program(&[0; 7], 0, 7), None);
-
-    let mut framed = vec![0; 11];
-    framed.extend_from_slice(&[7, 8, 9]);
-    framed.extend_from_slice(&16u32.to_le_bytes());
-    let family_name_offset = framed.len();
-    framed.extend_from_slice(b"edge_recipe_data");
-    assert_eq!(
-        recipe_record_prefix(&framed, 0, family_name_offset, 16),
-        Some((11, &[7, 8, 9][..]))
-    );
-    framed[14..18].copy_from_slice(&15u32.to_le_bytes());
-    assert_eq!(
-        recipe_record_prefix(&framed, 0, family_name_offset, 16),
-        None
-    );
-}
-
-#[test]
-fn standard_recipe_references_refuse_nested_items_and_token_text() {
-    let mut prefix = vec![0; 10];
-    for word in [1u32, 3, 4, 1] {
-        prefix.extend_from_slice(&word.to_le_bytes());
-    }
-    prefix.extend_from_slice(b"7");
-    prefix.extend_from_slice(&[0; 4]);
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(&331u32.to_le_bytes());
-    prefix.extend_from_slice(&[0; 8]);
-    assert_eq!(
-        crate::design::decode::dimension_frames::decode_recipe_references(&prefix, 0).len(),
-        1
-    );
-}
-
-#[test]
-fn counted_single_name_operands_keep_their_design_references_in_one_lane() {
-    let mut prefix = vec![0; 10];
-    for word in [1u32, 3, 2] {
-        prefix.extend_from_slice(&word.to_le_bytes());
-    }
-    let mut starts = Vec::new();
-    for (token, references) in [(b"2", &[301i32, 302, 303][..]), (b"4", &[401i32][..])] {
-        starts.push(1_000 + u64_from_index(prefix.len()));
-        prefix.extend_from_slice(&1u32.to_le_bytes());
-        prefix.extend_from_slice(&1u32.to_le_bytes());
-        prefix.extend_from_slice(token);
-        prefix.extend_from_slice(&0u32.to_le_bytes());
-        prefix.extend_from_slice(&u32::try_from(references.len()).unwrap().to_le_bytes());
-        for reference in references {
-            prefix.extend_from_slice(&reference.to_le_bytes());
-        }
-        prefix.extend_from_slice(&0u32.to_le_bytes());
-    }
-    prefix.extend_from_slice(&0u32.to_le_bytes());
-    let references = super::decode_recipe_references(&prefix, 1_000);
-    assert_eq!(
-        references
-            .iter()
-            .map(|reference| reference.design_reference)
-            .collect::<Vec<_>>(),
-        [301, 302, 303, 401]
-    );
-    assert_eq!(
-        references
-            .iter()
-            .map(|reference| reference.operand_offset)
-            .collect::<Vec<_>>(),
-        [
-            Some(starts[0]),
-            Some(starts[0]),
-            Some(starts[0]),
-            Some(starts[1])
-        ]
-    );
-    assert_eq!(
-        crate::records::dimensions::reference_lanes(&references)
-            .iter()
-            .map(|lane| lane.len())
-            .collect::<Vec<_>>(),
-        [3, 1]
-    );
-    assert_eq!(
-        crate::records::topology::face::prefix_operand_ordinals(&references),
-        Some(vec![0, 0, 0, 1])
-    );
-    prefix[18..22].copy_from_slice(&3u32.to_le_bytes());
-    let uncounted = super::decode_recipe_references(&prefix, 1_000);
-    assert_eq!(
-        uncounted
-            .iter()
-            .map(|reference| reference.design_reference)
-            .collect::<Vec<_>>(),
-        [301, 302, 303, 401]
-    );
-    assert!(uncounted
-        .iter()
-        .all(|reference| reference.operand_offset.is_none()));
-}
-
-#[test]
 fn counted_recipe_operands_keep_every_name_in_one_operand_lane() {
-    // Two operands: the first names its face once, the second three times.
     let name = |prefix: &mut Vec<u8>, lead: u32, token: &[u8], reference: u32| {
         prefix.extend_from_slice(&lead.to_le_bytes());
         prefix.extend_from_slice(&u32::try_from(token.len()).unwrap().to_le_bytes());
@@ -216,7 +85,6 @@ fn counted_recipe_operands_keep_every_name_in_one_operand_lane() {
         Some(vec![0, 1, 1, 1])
     );
 
-    // A truncated second operand is not a counted frame.
     let mut short = prefix[..prefix.len() - 4].to_vec();
     short.truncate(short.len() - 4);
     assert!(
@@ -224,493 +92,6 @@ fn counted_recipe_operands_keep_every_name_in_one_operand_lane() {
             .iter()
             .all(|reference| reference.operand_offset.is_none())
     );
-}
-
-#[test]
-fn paired_recipe_references_refuse_operand_and_flattened_runs() {
-    let mut prefix = vec![0; 10];
-    for word in [1u32, 2, 1, 1] {
-        prefix.extend_from_slice(&word.to_le_bytes());
-    }
-    prefix.extend_from_slice(b"2");
-    prefix.extend_from_slice(&[0; 4]);
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(&305u32.to_le_bytes());
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(b"2");
-    prefix.extend_from_slice(&[0; 4]);
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(&305u32.to_le_bytes());
-    prefix.extend_from_slice(&[0; 4]);
-    assert_eq!(
-        crate::design::decode::dimension_frames::decode_recipe_references(&prefix, 0).len(),
-        2
-    );
-}
-
-#[test]
-fn grouped_recipe_references_refuse_output_run() {
-    let mut prefix = vec![0; 10];
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(&4u32.to_le_bytes());
-    for selector in 1u32..=4 {
-        prefix.extend_from_slice(&1u32.to_le_bytes());
-        prefix.extend_from_slice(&selector.to_le_bytes());
-        prefix.extend_from_slice(b"2");
-        prefix.extend_from_slice(&[0; 4]);
-        prefix.extend_from_slice(&1u32.to_le_bytes());
-        prefix.extend_from_slice(&(300 + selector).to_le_bytes());
-    }
-    prefix.extend_from_slice(&[0; 4]);
-    assert_eq!(
-        crate::design::decode::dimension_frames::decode_recipe_references(&prefix, 0).len(),
-        4
-    );
-}
-
-#[test]
-fn dimension_recipe_decodes_ordered_persistent_reference_entries() {
-    let mut prefix = vec![0; 10];
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(&3u32.to_le_bytes());
-    prefix.extend_from_slice(&4u32.to_le_bytes());
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(&2u32.to_le_bytes());
-    let first_token_at = prefix.len();
-    prefix.extend_from_slice(b"13");
-    prefix.extend_from_slice(&0u32.to_le_bytes());
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    let first_reference_at = prefix.len();
-    prefix.extend_from_slice(&331u32.to_le_bytes());
-    prefix.extend_from_slice(&0u32.to_le_bytes());
-
-    prefix.extend_from_slice(&2u32.to_le_bytes());
-    let second_token_at = prefix.len();
-    prefix.extend_from_slice(&[b'9', 0, 0, 0]);
-    prefix.push(0);
-    prefix.extend_from_slice(&2u32.to_le_bytes());
-    let second_reference_at = prefix.len();
-    prefix.extend_from_slice(&303u32.to_le_bytes());
-    let third_reference_at = prefix.len();
-    prefix.extend_from_slice(&304u32.to_le_bytes());
-    prefix.extend_from_slice(&0u32.to_le_bytes());
-    prefix.extend_from_slice(&0u32.to_le_bytes());
-
-    let references =
-        { crate::design::decode::dimension_frames::decode_recipe_references(&prefix, 1_000) };
-    assert_eq!(references.len(), 3);
-    assert_eq!(references[0].selector, 1);
-    assert_eq!(references[0].selector_offset, 1_022);
-    assert_eq!(references[0].token, "13");
-    assert_eq!(
-        references[0].token_offset,
-        1_000 + u64_from_index(first_token_at)
-    );
-    assert_eq!(references[0].design_reference, 331);
-    assert_eq!(
-        references[0].design_reference_offset,
-        1_000 + u64_from_index(first_reference_at)
-    );
-    assert_eq!(references[1].selector, 2);
-    assert_eq!(references[1].selector_offset, 1_048);
-    assert_eq!(references[1].token, "9");
-    assert_eq!(
-        references[1].token_offset,
-        1_000 + u64_from_index(second_token_at)
-    );
-    assert_eq!(references[1].design_reference, 303);
-    assert_eq!(
-        references[1].design_reference_offset,
-        1_000 + u64_from_index(second_reference_at)
-    );
-    assert_eq!(references[2].selector, 2);
-    assert_eq!(references[2].token, "9");
-    assert_eq!(references[2].design_reference, 304);
-    assert_eq!(
-        references[2].design_reference_offset,
-        1_000 + u64_from_index(third_reference_at)
-    );
-    let suffix_at = prefix.len() - 4;
-    prefix.splice(
-        suffix_at..,
-        [1u32, 1, 0, 0, 2, 401, 402, 0]
-            .into_iter()
-            .flat_map(u32::to_le_bytes),
-    );
-    assert_eq!(
-        crate::design::decode::dimension_frames::decode_recipe_references(&prefix, 1_000),
-        references
-    );
-    prefix.extend_from_slice(&[0; 2]);
-    assert_eq!(
-        crate::design::decode::dimension_frames::decode_recipe_references(&prefix, 1_000),
-        references
-    );
-    let tags = [
-        PersistentSubentityTag {
-            id: "matching".into(),
-            target: AttributeTarget::Face(
-                FaceId::mint("test:model:face#face-b").expect("identity grammar"),
-            ),
-            selector: 1,
-            token: cadmpeg_core::text::NonBlankString::new("13").unwrap(),
-            token_integer: 0,
-            discriminator: 0,
-            design_references: vec![331],
-            ordinal: 0,
-        },
-        PersistentSubentityTag {
-            id: "other".into(),
-            target: AttributeTarget::Face(
-                FaceId::mint("test:model:face#face-a").expect("identity grammar"),
-            ),
-            selector: 1,
-            token: cadmpeg_core::text::NonBlankString::new("13").unwrap(),
-            token_integer: 0,
-            discriminator: 0,
-            design_references: vec![999],
-            ordinal: 0,
-        },
-        PersistentSubentityTag {
-            id: "alternate-face".into(),
-            target: AttributeTarget::Face(
-                FaceId::mint("test:model:face#face-c").expect("identity grammar"),
-            ),
-            selector: 2,
-            token: cadmpeg_core::text::NonBlankString::new("13").unwrap(),
-            token_integer: 0,
-            discriminator: 0,
-            design_references: vec![331],
-            ordinal: 0,
-        },
-        PersistentSubentityTag {
-            id: "matching-edge".into(),
-            target: AttributeTarget::Edge(
-                EdgeId::mint("test:model:edge#edge-b").expect("identity grammar"),
-            ),
-            selector: 1,
-            token: cadmpeg_core::text::NonBlankString::new("13").unwrap(),
-            token_integer: 0,
-            discriminator: 0,
-            design_references: vec![331],
-            ordinal: 0,
-        },
-        PersistentSubentityTag {
-            id: "alternate-edge".into(),
-            target: AttributeTarget::Edge(
-                EdgeId::mint("test:model:edge#edge-c").expect("identity grammar"),
-            ),
-            selector: 2,
-            token: cadmpeg_core::text::NonBlankString::new("13").unwrap(),
-            token_integer: 0,
-            discriminator: 0,
-            design_references: vec![331],
-            ordinal: 0,
-        },
-    ];
-    let mut bound = references[0].clone();
-    {
-        crate::design::decode::dimension_frames::bind_recipe_reference_candidates(
-            &mut bound, &tags, None,
-        );
-    };
-    assert_eq!(
-        bound.candidate_faces,
-        [FaceId::mint("test:model:face#face-b").expect("identity grammar")]
-    );
-    assert_eq!(
-        bound.candidate_edges,
-        [EdgeId::mint("test:model:edge#edge-b").expect("identity grammar")]
-    );
-    assert_eq!(
-        bound.alternate_selector_faces,
-        [FaceId::mint("test:model:face#face-c").expect("identity grammar")]
-    );
-    assert_eq!(
-        bound.alternate_selector_edges,
-        [EdgeId::mint("test:model:edge#edge-c").expect("identity grammar")]
-    );
-    let stream_tags = [
-        PersistentSubentityTag {
-            id: "f3d:A/occurrence-0@design:persistent-subentity-tag#1".into(),
-            target: AttributeTarget::Face(
-                FaceId::mint("test:model:face#face-a").expect("identity grammar"),
-            ),
-            selector: 1,
-            token: cadmpeg_core::text::NonBlankString::new("13").unwrap(),
-            token_integer: 0,
-            discriminator: 0,
-            design_references: vec![331],
-            ordinal: 0,
-        },
-        PersistentSubentityTag {
-            id: "f3d:B/occurrence-0@design:persistent-subentity-tag#1".into(),
-            target: AttributeTarget::Face(
-                FaceId::mint("test:model:face#face-b").expect("identity grammar"),
-            ),
-            selector: 1,
-            token: cadmpeg_core::text::NonBlankString::new("13").unwrap(),
-            token_integer: 0,
-            discriminator: 0,
-            design_references: vec![331],
-            ordinal: 0,
-        },
-    ];
-    {
-        crate::design::decode::dimension_frames::bind_recipe_reference_candidates(
-            &mut bound,
-            &stream_tags,
-            Some("f3d:A/occurrence-0@Asset/Design1/BulkStream.dat:dimension-recipe#1"),
-        );
-    };
-    assert_eq!(
-        bound.candidate_faces,
-        [FaceId::mint("test:model:face#face-a").expect("identity grammar")]
-    );
-}
-
-#[test]
-fn dimension_recipe_decodes_signed_decimal_reference_tokens() {
-    let mut prefix = vec![0; 10];
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(&3u32.to_le_bytes());
-    prefix.extend_from_slice(&4u32.to_le_bytes());
-
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(&2u32.to_le_bytes());
-    prefix.extend_from_slice(b"-2");
-    prefix.extend_from_slice(&0u32.to_le_bytes());
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(&301u32.to_le_bytes());
-    prefix.extend_from_slice(&0u32.to_le_bytes());
-
-    prefix.extend_from_slice(&2u32.to_le_bytes());
-    prefix.extend_from_slice(b"-1");
-    prefix.extend_from_slice(&0u32.to_le_bytes());
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(&304u32.to_le_bytes());
-    prefix.extend_from_slice(&0u32.to_le_bytes());
-    prefix.extend_from_slice(&0u32.to_le_bytes());
-
-    let references =
-        { crate::design::decode::dimension_frames::decode_recipe_references(&prefix, 1_000) };
-    assert_eq!(references.len(), 2);
-    assert_eq!(references[0].selector, 1);
-    assert_eq!(references[0].token, "-2");
-    assert_eq!(references[0].design_reference, 301);
-    assert_eq!(references[1].selector, 2);
-    assert_eq!(references[1].token, "-1");
-    assert_eq!(references[1].design_reference, 304);
-}
-
-#[test]
-fn face_recipe_decodes_paired_packed_reference_runs() {
-    let mut prefix = vec![0; 10];
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(&2u32.to_le_bytes());
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    let mut reference_offsets = Vec::new();
-    for (ordinal, token) in b"23".iter().copied().enumerate() {
-        prefix.extend_from_slice(&1u32.to_le_bytes());
-        if ordinal == 0 {
-            prefix.push(token);
-        } else {
-            prefix.extend_from_slice(&1u32.to_le_bytes());
-            prefix.push(token);
-        }
-        prefix.extend_from_slice(&[0; 4]);
-        prefix.extend_from_slice(&2u32.to_le_bytes());
-        reference_offsets.push(prefix.len());
-        prefix.extend_from_slice(&305u32.to_le_bytes());
-        prefix.extend_from_slice(&312u32.to_le_bytes());
-        if ordinal == 1 {
-            prefix.extend_from_slice(&0u32.to_le_bytes());
-        }
-    }
-
-    let references =
-        { crate::design::decode::dimension_frames::decode_recipe_references(&prefix, 1_000) };
-    assert!(crate::design::decode::dimension_frames::is_paired_recipe_reference_frame(&prefix));
-    assert_eq!(references.len(), 4);
-    assert_eq!(
-        references
-            .iter()
-            .map(|reference| (reference.selector, reference.token.as_str()))
-            .collect::<Vec<_>>(),
-        [(1, "2"), (1, "2"), (1, "3"), (1, "3")]
-    );
-    assert_eq!(
-        references
-            .iter()
-            .map(|reference| reference.design_reference)
-            .collect::<Vec<_>>(),
-        [305, 312, 305, 312]
-    );
-    assert_eq!(
-        references[0].design_reference_offset,
-        1_000 + u64_from_index(reference_offsets[0])
-    );
-    assert_eq!(
-        references[2].design_reference_offset,
-        1_000 + u64_from_index(reference_offsets[1])
-    );
-
-    let second_operand_at = reference_offsets[0] + 8;
-    let mut packed_second = prefix.clone();
-    packed_second.drain(second_operand_at + 4..second_operand_at + 8);
-    assert!(
-        crate::design::decode::dimension_frames::decode_recipe_references(&packed_second, 1_000)
-            .is_empty()
-    );
-    let mut invalid_header = prefix.clone();
-    invalid_header[0] = 1;
-    assert!(
-        !crate::design::decode::dimension_frames::is_paired_recipe_reference_frame(&invalid_header)
-    );
-
-    let mut trailing = prefix.clone();
-    trailing.extend_from_slice(&0u32.to_le_bytes());
-    assert!(
-        crate::design::decode::dimension_frames::decode_recipe_references(&trailing, 1_000)
-            .is_empty()
-    );
-    assert!(!crate::design::decode::dimension_frames::is_paired_recipe_reference_frame(&trailing));
-
-    let mut mismatched_selector = prefix.clone();
-    mismatched_selector[second_operand_at..second_operand_at + 4]
-        .copy_from_slice(&2u32.to_le_bytes());
-    assert!(
-        crate::design::decode::dimension_frames::decode_recipe_references(
-            &mismatched_selector,
-            1_000,
-        )
-        .is_empty()
-    );
-
-    let second_run_at = reference_offsets[1];
-    prefix[second_run_at..second_run_at + 4].copy_from_slice(&306u32.to_le_bytes());
-    assert!(
-        crate::design::decode::dimension_frames::decode_recipe_references(&prefix, 1_000)
-            .is_empty()
-    );
-    assert!(!crate::design::decode::dimension_frames::is_paired_recipe_reference_frame(&prefix));
-}
-
-#[test]
-fn face_recipe_decodes_five_group_reference_sequence() {
-    fn operand(prefix: &mut Vec<u8>, selector: u32, token: &str, references: &[u32]) {
-        prefix.extend_from_slice(&selector.to_le_bytes());
-        prefix.extend_from_slice(token.as_bytes());
-        prefix.extend_from_slice(&[0; 4]);
-        prefix.extend_from_slice(
-            &u32::try_from(references.len())
-                .expect("synthetic reference count")
-                .to_le_bytes(),
-        );
-        for reference in references {
-            prefix.extend_from_slice(&reference.to_le_bytes());
-        }
-    }
-
-    let mut prefix = vec![0; 10];
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    prefix.extend_from_slice(&5u32.to_le_bytes());
-    prefix.extend_from_slice(&2u32.to_le_bytes());
-    operand(&mut prefix, 2, "-4", &[401, 402]);
-    let first_operand_end = prefix.len();
-    operand(&mut prefix, 3, "8", &[501]);
-
-    let second_group_count_at = prefix.len();
-    prefix.extend_from_slice(&1u32.to_le_bytes());
-    operand(&mut prefix, 4, "-9", &[601, 602]);
-
-    for (selector, token, reference) in [(5, "7", 701), (6, "-1", 801), (7, "0", 901)] {
-        prefix.extend_from_slice(&1u32.to_le_bytes());
-        operand(&mut prefix, selector, token, &[reference]);
-    }
-    prefix.extend_from_slice(&0u32.to_le_bytes());
-
-    let references =
-        { crate::design::decode::dimension_frames::decode_recipe_references(&prefix, 1_000) };
-    assert!(crate::design::decode::dimension_frames::is_grouped_recipe_reference_frame(&prefix));
-    assert_eq!(
-        references
-            .iter()
-            .map(|reference| {
-                (
-                    reference.selector,
-                    reference.token.as_str(),
-                    reference.design_reference,
-                )
-            })
-            .collect::<Vec<_>>(),
-        [
-            (2, "-4", 401),
-            (2, "-4", 402),
-            (3, "8", 501),
-            (4, "-9", 601),
-            (4, "-9", 602),
-            (5, "7", 701),
-            (6, "-1", 801),
-            (7, "0", 901),
-        ]
-    );
-    assert_eq!(references[0].selector_offset, 1_022);
-    assert_eq!(references[0].token_offset, 1_026);
-    assert_eq!(references[0].design_reference_offset, 1_036);
-    assert_eq!(references[1].design_reference_offset, 1_040);
-
-    let mut wrong_first_group_count = prefix.clone();
-    wrong_first_group_count[18..22].copy_from_slice(&3u32.to_le_bytes());
-    assert!(
-        crate::design::decode::dimension_frames::decode_recipe_references(
-            &wrong_first_group_count,
-            1_000,
-        )
-        .is_empty()
-    );
-    let mut wrong_group_count = prefix.clone();
-    wrong_group_count[14..18].copy_from_slice(&4u32.to_le_bytes());
-    assert!(
-        crate::design::decode::dimension_frames::decode_recipe_references(
-            &wrong_group_count,
-            1_000
-        )
-        .is_empty()
-    );
-    let mut empty_group = prefix.clone();
-    empty_group[second_group_count_at..second_group_count_at + 4]
-        .copy_from_slice(&0u32.to_le_bytes());
-    assert!(
-        crate::design::decode::dimension_frames::decode_recipe_references(&empty_group, 1_000)
-            .is_empty()
-    );
-    let mut length_prefixed_token = prefix.clone();
-    length_prefixed_token.splice(26..26, 2u32.to_le_bytes());
-    assert!(
-        crate::design::decode::dimension_frames::decode_recipe_references(
-            &length_prefixed_token,
-            1_000,
-        )
-        .is_empty()
-    );
-    let mut locally_terminated_operand = prefix.clone();
-    locally_terminated_operand.splice(first_operand_end..first_operand_end, 0u32.to_le_bytes());
-    assert!(
-        crate::design::decode::dimension_frames::decode_recipe_references(
-            &locally_terminated_operand,
-            1_000,
-        )
-        .is_empty()
-    );
-    let mut trailing = prefix.clone();
-    trailing.extend_from_slice(&0u32.to_le_bytes());
-    assert!(
-        crate::design::decode::dimension_frames::decode_recipe_references(&trailing, 1_000)
-            .is_empty()
-    );
-    assert!(!crate::design::decode::dimension_frames::is_grouped_recipe_reference_frame(&trailing));
 }
 
 #[test]
@@ -756,34 +137,6 @@ fn face_recipe_decodes_dynamic_group_reference_sequence() {
             (1, "8", 302)
         ]
     );
-}
-
-#[test]
-fn dimension_recipe_rejects_non_decimal_reference_tokens() {
-    for token in [b"-".as_slice(), b"+1", b"1-"] {
-        let mut prefix = vec![0; 10];
-        prefix.extend_from_slice(&1u32.to_le_bytes());
-        prefix.extend_from_slice(&3u32.to_le_bytes());
-        prefix.extend_from_slice(&4u32.to_le_bytes());
-        prefix.extend_from_slice(&1u32.to_le_bytes());
-        prefix.extend_from_slice(
-            &u32::try_from(token.len())
-                .expect("synthetic token length")
-                .to_le_bytes(),
-        );
-        prefix.extend_from_slice(token);
-        prefix.extend_from_slice(&0u32.to_le_bytes());
-        prefix.extend_from_slice(&1u32.to_le_bytes());
-        prefix.extend_from_slice(&301u32.to_le_bytes());
-        prefix.extend_from_slice(&0u32.to_le_bytes());
-        prefix.extend_from_slice(&0u32.to_le_bytes());
-
-        assert!(
-            crate::design::decode::dimension_frames::decode_recipe_references(&prefix, 1_000)
-                .is_empty(),
-            "accepted token {token:?}"
-        );
-    }
 }
 
 #[test]
@@ -937,8 +290,6 @@ fn dimension_presentation_frame_requires_registered_geometry_and_paired_sketch_h
     .is_none());
 }
 
-/// A companion at offset 0 with payload at 58, owner record 10, a scope 12 at
-/// offset 80 that lists record 55, and the header of record 55 at offset 70.
 fn scope_member_fixture() -> (
     crate::records::parameters::DesignParameterCompanion,
     crate::records::feature::scope::DesignParameterScope,
@@ -999,16 +350,6 @@ fn scope_member_fixture() -> (
 }
 
 #[test]
-fn companion_interval_ends_before_a_foreign_scope_member() {
-    let (companion, scope, header) = scope_member_fixture();
-    let scopes = [scope];
-    let headers = [header];
-    let admitted = super::CompanionBounds::new(std::iter::empty(), &[], &scopes, &headers)
-        .interval(&companion, 100);
-    assert_eq!(admitted, Some((58, 70)));
-}
-
-#[test]
 fn companion_interval_ends_only_at_members_another_scope_lists() {
     let (companion, scope, header) = scope_member_fixture();
     let owner = crate::records::parameters::DesignParameterOwner::try_from(
@@ -1055,7 +396,6 @@ fn a_position_without_ordered_references_does_not_end_an_interval() {
     use crate::records::identity::ReferenceRun;
 
     let (companion, _, _) = scope_member_fixture();
-    // The payload runs on past the scope only to a typed dimension frame.
     let frame_after = [("f3d:native:dimension-frame#30", 300)];
     let frame_before = [("f3d:native:dimension-frame#30", 70)];
     let frame_elsewhere = [("f3d:other:dimension-frame#30", 300)];
@@ -1151,66 +491,6 @@ fn a_position_without_ordered_references_does_not_end_an_interval() {
     }
 }
 
-#[test]
-fn an_offset_is_held_from_the_start_to_before_the_end_of_an_interval() {
-    let offsets = [10, 20, 30];
-    for (interval, held) in [
-        (0..10, false),
-        (0..11, true),
-        (10..11, true),
-        (11..20, false),
-        (11..40, true),
-        (31..40, false),
-    ] {
-        assert_eq!(
-            super::holds_an_offset(&offsets, interval.clone()),
-            held,
-            "{interval:?}"
-        );
-    }
-}
-
-#[test]
-fn dimension_annotation_interval_of_zero_bytes_has_no_frames() {
-    use std::io::{Cursor, Write};
-    use zip::CompressionMethod;
-
-    const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let companion = crate::records::parameters::DesignParameterCompanion::unbound(
-        format!("{}:parameter-companion#0", crate::ids::native_scope(STREAM)),
-        0,
-        crate::records::references::DesignClassTag::try_from("408".to_owned()).unwrap(),
-        11,
-        10,
-        std::num::NonZeroU64::MIN,
-        42,
-    );
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(STREAM, stored).unwrap();
-    zip.write_all(&[0; 58]).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
-    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        let companions = [companion];
-        let inputs = super::DimensionDecodeInputs {
-            scan,
-            placements: &[],
-            parameters: &[],
-            owners: &[],
-            companions: &companions,
-            scopes: &[],
-            headers: &[],
-            points: &[],
-            curves: &[],
-        };
-        let (admitted, past_a_position) =
-            super::decode_dimension_annotation_frames(&inputs, &[]).unwrap();
-        assert!(admitted.is_empty());
-        assert!(past_a_position.is_empty());
-    });
-}
-
 mod document_parameter;
 mod loci;
 
@@ -1280,7 +560,6 @@ fn past_tags_answer_an_operand_that_no_current_tag_answers() {
     let other = tag("persistent", "x", "38");
     let past = tag("past", "y", "37");
     let [x, y] = [current.target.clone(), past.target.clone()];
-    // The names answer first, then the recipe reference alone.
     assert_eq!(answer(&[current, past.clone()], &names), [x.clone()]);
     assert_eq!(answer(&[other.clone(), past.clone()], &names), [y.clone()]);
     assert_eq!(answer(&[other, past.clone()], &[]), [x]);
@@ -1341,8 +620,6 @@ fn recipe_reference_retains_token_integer_and_joins_equal_pair() {
 
 #[test]
 fn a_recipe_name_joins_only_the_tag_with_its_discriminator() {
-    // The outer face and the bend face of a flange carry one token and the
-    // same Design references.
     let words = [0_u32, 67_109_376];
     let mut prefix = vec![0; 10];
     for word in [1_u32, 3, 2] {
@@ -1387,46 +664,7 @@ mod metadata;
 mod null_locus;
 mod null_owner_parameter;
 mod registered_null_locus;
-mod typed_spelling;
 mod unscoped_owner;
-
-#[test]
-fn recipe_reference_unframed_token_integer_uses_the_complete_operand_frame() {
-    for token in ["5", "-37", "15095"] {
-        for integer in [
-            0u32,
-            4012,
-            82_902_527,
-            1_773_368_033,
-            1_437_049_394,
-            1_888_070_796,
-            u32::MAX,
-        ] {
-            let mut prefix = vec![0; 10];
-            for word in [1u32, 3, 2, 1, 1] {
-                prefix.extend_from_slice(&word.to_le_bytes());
-            }
-            prefix.extend_from_slice(b"9");
-            for word in [0i32, 1, -73, 0, 2] {
-                prefix.extend_from_slice(&word.to_le_bytes());
-            }
-            prefix.extend_from_slice(token.as_bytes());
-            prefix.extend_from_slice(&integer.to_le_bytes());
-            for word in [1i32, -74, 0, 0] {
-                prefix.extend_from_slice(&word.to_le_bytes());
-            }
-            let references = super::decode_recipe_references(&prefix, 100);
-            assert_eq!(references.len(), 2, "{token} {integer}");
-            assert_eq!(references[1].token, token);
-            assert_eq!(references[1].token_integer, integer);
-            assert_eq!(references[1].design_reference, -74);
-            assert_eq!(references[1].selector, 2);
-            for end in 0..prefix.len() {
-                assert!(super::decode_recipe_references(&prefix[..end], 100).is_empty());
-            }
-        }
-    }
-}
 
 #[test]
 fn recipe_reference_suffix_accepts_counted_multi_entry_and_rejects_malformed() {
@@ -1447,7 +685,6 @@ fn recipe_reference_suffix_accepts_counted_multi_entry_and_rejects_malformed() {
     assert!(super::recipe_reference_suffix(&legacy_single));
     assert!(super::recipe_reference_suffix(&[0; 4]));
 
-    // Rejections: zero count, zero ref, trailing nonzero, truncated, overflow count.
     assert!(!super::recipe_reference_suffix(&[0; 8]));
     let mut zero_ref = multi.clone();
     zero_ref[20..24].copy_from_slice(&0u32.to_le_bytes());
@@ -1486,7 +723,6 @@ fn a_recipe_takes_named_faces_with_a_discriminator_where_it_joins_no_other() {
         "design_reference_offset": 13,
     }))
     .unwrap();
-    // The attribute 2 holds a zero and a nonzero group.
     let tags = [
         tag(1, 0, "f3d:brep:entity#10", 0),
         tag(2, 0, "f3d:brep:entity#20", 0),

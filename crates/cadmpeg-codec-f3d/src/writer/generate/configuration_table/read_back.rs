@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::kept_source::read_back;
 use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::design::configuration::PartNumber;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
@@ -22,8 +21,10 @@ use crate::design_v11::configurations::{agree, chain};
 use crate::design_v11::parameters::formula::Vocabulary;
 use crate::ids::{neutral_configuration_id, neutral_parameter_id_parts};
 use crate::loss::F3dLossCode;
+use crate::native::F3dNative;
 use crate::records::configuration::table::{test_row_differences, TestRowTarget};
 use crate::records::configuration::{DesignConfiguration, DesignConfigurationActiveRow};
+use crate::writer::{read_written, read_written_document};
 
 struct ParameterPlacement {
     id: ParameterId,
@@ -37,11 +38,8 @@ struct NativeComparison {
     matches_plan: bool,
 }
 
-/// Final placement and the configuration facts requested at that placement.
 pub(in crate::writer) struct Destination<'a> {
     pub(in crate::writer) documents: Cow<'a, [DesignConfiguration]>,
-    /// The configuration of each written row, with the values that the row's
-    /// cells state, keyed by the configuration id the row reads back as.
     rows: BTreeMap<String, Configuration>,
     test_rows: Option<(usize, BTreeMap<String, TestRowTarget>)>,
     parameters: BTreeMap<ParameterId, ParameterPlacement>,
@@ -217,59 +215,55 @@ impl<'a> Destination<'a> {
         policy: &DecodePolicy,
         archive: &[u8],
         target: &CadIr,
-        losses: &mut Vec<LossNote>,
-    ) {
+    ) -> Vec<LossNote> {
         if self.documents.is_empty() {
-            return;
+            return Vec::new();
         }
-        #[cfg(test)]
-        let corrupted = crate::integration_tests::configuration_wire::read_back::corrupted(archive);
-        #[cfg(test)]
-        let archive = corrupted.as_deref().unwrap_or(archive);
-        let read = read_back(archive, policy.limits, |ctx, root| {
-            if self.rows.is_empty() {
+        if self.rows.is_empty() {
+            read_written(archive, policy, |ctx, root| {
                 let scan = crate::container::scan_configurations(ctx, root)?;
                 let decoded = crate::design::configurations::decode_configurations(
                     ctx,
                     &scan,
                     &mut Vec::new(),
                 )?;
-                return Ok(self.compare_wire(&decoded.documents).losses);
-            }
-            let scan = crate::container::scan_for_write(ctx, root)?;
-            let read = crate::f3z::decode_scanned(ctx, token, &scan)?.ir;
-            let documents = read
-                .native
-                .own(token)
-                .map(|namespace| namespace.arena_as_for_decode(ctx, "design_configurations"))
-                .transpose()?
-                .unwrap_or_default();
-            let NativeComparison {
-                mut losses,
-                matches_plan,
-            } = self.compare_wire(&documents);
-            if matches_plan {
-                self.compare_parameters(target, &read, &mut losses);
-                self.compare_v11(target, &read, &mut losses);
-            }
-            Ok(losses)
-        });
-        match read {
-            Ok(notes) => losses.extend(notes),
-            Err(error) => {
-                let mut ids: Vec<_> = self.documents.iter().map(DesignConfiguration::id).collect();
-                ids.sort_unstable();
-                ids.dedup();
-                losses.push(F3dLossCode::WriterConfigurationReadBackUnread.note(format!(
-                    "the F3D write cannot read the written configuration records ({error}): {}",
-                    ids.join(", ")
-                )));
-            }
+                Ok(self.compare_wire(&decoded.documents).losses)
+            })
+        } else {
+            read_written_document(archive, policy, token, |read, native| {
+                self.differences(target, read, native)
+            })
         }
+        .unwrap_or_else(|error| vec![self.unread(&error)])
     }
 
-    /// Compare the Design record of each configured parameter the write
-    /// places with what the write states for it.
+    pub(in crate::writer) fn differences(
+        &self,
+        target: &CadIr,
+        read: &CadIr,
+        native: &F3dNative,
+    ) -> Vec<LossNote> {
+        let NativeComparison {
+            mut losses,
+            matches_plan,
+        } = self.compare_wire(&native.design_configurations);
+        if matches_plan && !self.rows.is_empty() {
+            self.compare_parameters(target, read, &mut losses);
+            self.compare_v11(target, read, &mut losses);
+        }
+        losses
+    }
+
+    pub(in crate::writer) fn unread(&self, error: &CodecError) -> LossNote {
+        let mut ids: Vec<_> = self.documents.iter().map(DesignConfiguration::id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        F3dLossCode::WriterConfigurationReadBackUnread.note(format!(
+            "the F3D write cannot read the written configuration records ({error}): {}",
+            ids.join(", ")
+        ))
+    }
+
     fn compare_parameters(&self, target: &CadIr, read: &CadIr, losses: &mut Vec<LossNote>) {
         if read.design.scopes.is_empty() {
             return;

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::edit::state_view::CurrentResult;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{Member, Position};
@@ -132,12 +133,16 @@ fn source_topology(
     });
     if let Some(scope_record) = scope_record {
         if !scope_record.current.is_empty() {
-            let matches_current = scope_record.current.iter().any(|current| {
-                current.at == position
-                    && current.status == EvaluationStatus::Current
-                    && current.poses.is_empty()
-                    && bodies.iter().all(|id| current.bodies.contains(id))
-            });
+            let matches_current = ir
+                .current_results_at(scope_record, std::slice::from_ref(&position))
+                .any(|result| match result {
+                    CurrentResult::Stated(current) => {
+                        current.status == EvaluationStatus::Current
+                            && current.poses.is_empty()
+                            && bodies.iter().all(|id| current.bodies.contains(id))
+                    }
+                    CurrentResult::RollbackUnstated(_) => false,
+                });
             if matches_current {
                 return Ok(ir.geometry.clone());
             }
@@ -158,9 +163,6 @@ pub(super) fn selected_bodies_for_test(
     crate::test_support::with_context(|ctx| selected_bodies(ctx, topology, ids))
 }
 
-/// The bodies `ids` of `topology`, in the order of `ids`, with each record
-/// that they use and each carrier that a construction of theirs names. STEP
-/// treats a carrier that no written face uses as a geometry loss.
 fn selected_bodies(
     ctx: &DecodeContext<'_>,
     topology: &Topology,

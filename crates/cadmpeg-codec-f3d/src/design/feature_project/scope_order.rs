@@ -18,20 +18,30 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub(crate) struct ScopeOrder<'a> {
     pub(crate) positions: HashMap<(&'a str, u32), u64>,
     pub(crate) datum_envelopes: HashMap<(&'a str, u32), u32>,
-    /// The timeline item of each linked scope that repeats the operation of
-    /// the item in another component.
+    pub(crate) items: HashMap<(&'a str, u64), u64>,
     pub(crate) leaders: HashMap<(&'a str, u32), u32>,
 }
 
-/// The authored positions of the records of a timeline run.
+impl ScopeOrder<'_> {
+    pub(crate) fn item_position(&self, stream: &str, record: u32) -> Option<u64> {
+        let own = *self.positions.get(&(stream, record))?;
+        let item = self.items.get(&(stream, u64::from(record))).copied();
+        Some(item.unwrap_or(own))
+    }
+
+    pub(crate) fn is_item(&self, stream: &str, record: u32) -> bool {
+        let own = self.positions.get(&(stream, record)).copied();
+        own.is_some() && own == self.item_position(stream, record)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct TimelineRun {
     pub(crate) ordinals: HashMap<u64, u64>,
-    /// The item of each linked scope that repeats its operation.
+    pub(crate) items: HashMap<u64, u64>,
     pub(crate) leaders: HashMap<u32, u32>,
 }
 
-/// Authored scope ordinals evaluated independently for every Design stream.
 pub(crate) fn authored_scope_ordinals_per_stream<'a>(
     scopes: &'a [DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
@@ -85,8 +95,6 @@ pub(crate) fn unplaced_positions(
     counts
 }
 
-/// The scopes that state an order in a stream without a timeline. A Position
-/// without ordered references does not disturb the order of the other scopes.
 fn without_unlisted_positions<'a>(
     scopes: &[&'a DesignParameterScope],
 ) -> Vec<&'a DesignParameterScope> {
@@ -199,6 +207,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             positions: out,
             datum_envelopes,
             leaders: HashMap::new(),
+            items: HashMap::new(),
         });
     }
 
@@ -227,6 +236,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     }
     let TimelineRun {
         ordinals: item_ordinals,
+        items: mut item_positions,
         leaders,
     } = timeline_item_ordinals(scopes, &scopes_by_record, &items)?;
     for scope in scopes {
@@ -279,7 +289,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             ));
         }
     }
-    thread_companions::insert_positions(stream, &scopes_by_record, &mut out)?;
+    thread_companions::insert_positions(stream, &scopes_by_record, &mut out, &mut item_positions)?;
     Ok(ScopeOrder {
         positions: out,
         datum_envelopes,
@@ -287,13 +297,13 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             .into_iter()
             .map(|(record, item)| ((stream, record), item))
             .collect(),
+        items: item_positions
+            .into_iter()
+            .map(|(record, position)| ((stream, record), position))
+            .collect(),
     })
 }
 
-/// The authored position of every record of a Design stream's timeline run:
-/// each item in run order, and directly after it the linked scopes that are
-/// features of their own and no items. `items` are the item records of the
-/// stream's timelines in order.
 pub(crate) fn timeline_item_ordinals(
     scopes: &[&DesignParameterScope],
     scopes_by_record: &HashMap<u32, &DesignParameterScope>,
@@ -304,6 +314,7 @@ pub(crate) fn timeline_item_ordinals(
     let listed = items.iter().copied().collect::<HashSet<_>>();
     let mut leaders = HashMap::<u32, u32>::new();
     let mut item_ordinals = HashMap::<u64, u64>::new();
+    let mut item_positions = HashMap::<u64, u64>::new();
     let mut next_ordinal = 0_u64;
     for &item in items {
         let scope = u32::try_from(item)
@@ -323,12 +334,15 @@ pub(crate) fn timeline_item_ordinals(
                 }
             }
         }
+        let position = next_ordinal;
         for record in std::iter::once(item).chain(followers) {
             if item_ordinals.insert(record, next_ordinal).is_some() {
                 return Err(CodecError::Malformed(
                     "Design timeline item identity is not unique".into(),
                 ));
             }
+            // discarded-value: the guard above admits each record once.
+            let _ = item_positions.insert(record, position);
             next_ordinal = next_ordinal.checked_add(1).ok_or_else(|| {
                 CodecError::Malformed("Design feature ordinal exceeds u64".into())
             })?;
@@ -336,6 +350,7 @@ pub(crate) fn timeline_item_ordinals(
     }
     Ok(TimelineRun {
         ordinals: item_ordinals,
+        items: item_positions,
         leaders,
     })
 }

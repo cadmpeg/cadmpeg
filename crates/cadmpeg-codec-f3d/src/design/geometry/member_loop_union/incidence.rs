@@ -17,18 +17,12 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 
 use std::collections::HashSet;
 
-/// How the member pieces were read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PieceReading {
-    /// Every piece count equals the pieces of the member-list partition.
     Stored,
-    /// A circle with a coincident twin took an assumed node at angle pi.
     CoincidentCircleAssumed,
 }
 
-/// The reading of the member pieces when each lies on one edge of
-/// `boundary`. With `assume_twin_circles`, a circle with a coincident twin
-/// can take [`twin_circle_piece`].
 pub(super) fn validate(
     entities: &[SketchEntity],
     members: &[(SketchEntityUse, [u32; 2])],
@@ -68,9 +62,6 @@ pub(super) fn validate(
     Ok(lie_on_edges.then_some(reading))
 }
 
-/// Whether `piece` is an arc with the extent of one arc edge on its circle,
-/// in either traversal direction. A full-turn piece is an edge when the arc
-/// edges on its circle together make one turn.
 fn is_arc_edge(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bool {
     use std::f64::consts::TAU;
     let PlanarSegment::Arc {
@@ -115,8 +106,6 @@ fn is_arc_edge(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -
     })
 }
 
-/// Whether the piece that each member names lies on the boundary: the
-/// boundary edges on the piece's carrier cover its whole extent.
 pub(super) fn lie_on_boundary(
     entities: &[SketchEntity],
     members: &[(SketchEntityUse, [u32; 2])],
@@ -145,7 +134,6 @@ pub(super) fn lie_on_boundary(
         .all(|piece| piece_is_covered(piece, &edges, tolerance)))
 }
 
-/// Whether the edges on the carrier of `piece` cover its extent.
 fn piece_is_covered(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bool {
     let (length, spans) = match piece {
         PlanarSegment::Line { start: a, end: b } => {
@@ -217,8 +205,6 @@ fn piece_is_covered(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f
     spans_cover(length, spans, tolerance)
 }
 
-/// Whether the spans, clipped to `[0, length]`, cover it without a gap above
-/// `tolerance`.
 fn spans_cover(length: f64, spans: Vec<[f64; 2]>, tolerance: f64) -> bool {
     let mut spans: Vec<[f64; 2]> = spans
         .into_iter()
@@ -272,8 +258,6 @@ fn boundary_edges(
     Ok(Some(edges))
 }
 
-/// The piece of a circle with a coincident twin when its `count` exceeds the
-/// nodes at `angles` by one, after inserting a node at angle pi.
 fn twin_circle_piece_at_pi(
     angles: &[f64],
     ordinal: u32,
@@ -298,16 +282,11 @@ fn angle_at_pi(angle: f64, tolerance: f64) -> bool {
     offset.min(TAU - offset) <= tolerance
 }
 
-/// The piece of a circle with a coincident twin when its `count` exceeds the
-/// nodes at `angles` by one: the piece of the partition that also has a
-/// node at angle pi, when that node bounds neither end of the piece.
 fn twin_circle_piece(angles: &[f64], ordinal: u32, count: u32, tolerance: f64) -> Option<[f64; 2]> {
     let piece = twin_circle_piece_at_pi(angles, ordinal, count, tolerance)?;
     (!piece.iter().any(|end| angle_at_pi(*end, tolerance))).then_some(piece)
 }
 
-/// Merge two consecutive circle pieces of one twin circle whose shared end is
-/// the assumed node at angle pi so that neither outer end lies at pi.
 fn merge_pi_adjacent_circle_pieces(
     first: [f64; 2],
     second: [f64; 2],
@@ -462,8 +441,6 @@ pub(super) fn validate_twin_circle_coincident(
     Ok(covered.then_some(PieceReading::CoincidentCircleAssumed))
 }
 
-/// The ends of the open curves of `entities` and the points at which two
-/// curves meet. `None` when the crossings of a curve are not read.
 fn arrangement_nodes(
     entities: &[SketchEntity],
     tolerance: f64,
@@ -494,8 +471,6 @@ fn arrangement_nodes(
     Ok(Some(nodes))
 }
 
-/// Whether another member names a circle with the center and radius of the
-/// circle `entity` and the words `fields`.
 fn has_coincident_twin(
     entity: &SketchEntity,
     fields: [u32; 2],
@@ -523,14 +498,6 @@ fn has_coincident_twin(
     })
 }
 
-/// The piece each member names: piece `ordinal` (counted from 1 along the
-/// curve's stored direction) of the `count` pieces into which the other
-/// curves of `entities` divide the member's line or arc. A circle that no
-/// other curve touches is one piece. A circle whose coincident twin has a
-/// member with the same words and whose count exceeds its nodes by one
-/// takes [`twin_circle_piece`] when `assume_twin_circles` is set. `None` when
-/// an entity is another kind of curve, a member repeats a piece, or an ordinal
-/// or count disagrees with the division.
 fn member_pieces(
     entities: &[SketchEntity],
     members: &[(SketchEntityUse, [u32; 2])],

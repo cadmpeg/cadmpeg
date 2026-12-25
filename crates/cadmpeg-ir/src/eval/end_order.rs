@@ -105,6 +105,25 @@ impl EndMisses {
     }
 }
 
+/// The direction of a range along an edge whose vertices have their own
+/// allowances, `None` where neither direction fits. `meets` tells whether an
+/// image lies at the end of the edge with that index. The nearer direction
+/// holds where both fit, and the range as it runs where both are as near.
+#[must_use]
+pub fn sense_at_vertices(
+    images: [Point3; 2],
+    ends: [Point3; 2],
+    meets: impl Fn(Point3, usize) -> bool,
+) -> Option<Sense> {
+    let [first, second] = images;
+    let order = EndOrder::of(
+        meets(first, 0) && meets(second, 1),
+        meets(first, 1) && meets(second, 0),
+    )?;
+    let nearer = || EndMisses::new(images, ends).nearer();
+    Some(order.sense().or_else(nearer).unwrap_or(Sense::Forward))
+}
+
 /// The direction of a range along a closed edge, where the ends do not tell it.
 /// `probe` is the image of the range a fraction of its length from its first
 /// end; `early` and `late` are the edge points the same fraction from the start
@@ -126,7 +145,7 @@ fn nearer(along: f64, against: f64) -> Option<Sense> {
 
 #[cfg(test)]
 mod tests {
-    use super::{sense_from_inside, EndMisses, EndOrder};
+    use super::{sense_at_vertices, sense_from_inside, EndMisses, EndOrder};
     use crate::math::Point3;
     use crate::topology::Sense;
 
@@ -177,6 +196,22 @@ mod tests {
             EndMisses::of_known_images([unknown; 2], [START, END]).within(f64::MAX),
             None
         );
+    }
+
+    #[test]
+    fn each_vertex_applies_its_own_allowance() {
+        let ends = [START, END];
+        let sense = |images, allowances: [f64; 2]| {
+            sense_at_vertices(images, ends, |image, end| {
+                image.distance(ends[end]) <= allowances[end]
+            })
+        };
+        let near_end = [START, point(9.0, 0.0)];
+        assert_eq!(sense(near_end, [0.1, 2.0]), Some(Sense::Forward));
+        assert_eq!(sense(near_end, [2.0, 0.1]), None);
+        assert_eq!(sense([END, START], [0.1, 0.1]), Some(Sense::Reversed));
+        assert_eq!(sense([END, START], [20.0, 20.0]), Some(Sense::Reversed));
+        assert_eq!(sense([START, START], [20.0, 20.0]), Some(Sense::Forward));
     }
 
     #[test]

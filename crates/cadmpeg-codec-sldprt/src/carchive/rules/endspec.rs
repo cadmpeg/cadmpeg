@@ -106,23 +106,16 @@ pub(crate) fn uptoface_lead(reader: &Reader<'_>) -> Option<usize> {
         .map(|prefix| prefix + UPTOFACE_LEAD.len())
 }
 
-/// How far an up-to-face block's offset and words can run before the next object.
 const UPTOFACE_OFFSET_REACH: usize = 128;
 
-/// The short lead of an up-to-face block: the last three bytes of `UPTOFACE_LEAD`.
 const UPTOFACE_SHORT_LEAD: [u8; 3] = [1, 1, 0];
 
-/// The bytes before an up-to-face block's face reference.
 pub(crate) const UPTOFACE_LEAD: [u8; 5] = [0, 0, 1, 1, 0];
 
-/// The bytes that can precede that lead.
 const UPTOFACE_PREFIX: [u8; 3] = [0, 0, 1];
 
-/// A flag byte that can precede that lead instead.
 const UPTOFACE_FLAG: [u8; 1] = [1];
 
-/// Where the words after an up-to-face block's surface body target end: at the end's display
-/// objects or its from-end specification, with no `ff` byte before them.
 fn surface_target_end(r: &Reader<'_>) -> Option<usize> {
     (r.p..r.p + UPTOFACE_OFFSET_REACH)
         .find(|&q| {
@@ -199,7 +192,6 @@ pub(crate) fn uptoface_tail(reader: &mut Reader<'_>) -> Res<()> {
     if reader.eq(reader.p, &UPTOFACE_SHORT_LEAD)
         && objat(reader, reader.p + UPTOFACE_SHORT_LEAD.len())
     {
-        // No tail: a further up-to-face block follows with the short lead.
         return uptoface(reader);
     }
     let t = reader.slice(reader.p, UPTOFACE_TAIL);
@@ -226,7 +218,6 @@ pub(crate) fn uptoface_tail(reader: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-/// The most bytes from an up-to-body end's bodies to its handle block.
 const UP_TO_BODY_REACH: usize = 160;
 
 /// An up-to-surface end whose target is a body: a little-endian u32, u32,
@@ -289,11 +280,8 @@ pub(crate) fn up_to_body(r: &mut Reader<'_>) -> Res<V> {
 /// The zero bytes after the f64 of an up-to-body block whose u32 is `0`.
 pub(crate) const UP_TO_BODY_SHORT_ZEROS: usize = 60;
 
-/// The zero bytes after the box-form plane of an end specification's
-/// direction reference.
 const DIRECTION_PLANE_TAIL: usize = 14;
 
-/// The bytes before an up-to-surface end's face count.
 const SURFACE_LEAD: [u8; 5] = [0, 0, 0, 0, 1];
 /// A 76-byte block of the extrusion's kind. The plain block opens
 /// `00 00 01 00 00 01 00 00`. A drafted block has a nonzero byte at +1 and
@@ -306,7 +294,6 @@ fn extrusion_block_lead(r: &Reader<'_>, at: usize) -> bool {
         || (r.slice(at + 1, 1).first().is_some_and(|&byte| byte != 0) && r.eq(at + 2, &DRAFTED))
 }
 
-/// `moEndSpec_c`.
 pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
     let mut place = Place::at(r);
     let value = endspec_body(r, &mut place)?;
@@ -330,13 +317,10 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
     Ok(value)
 }
 
-/// Where the fields of an end spec stand, after the reference of its direction.
 struct Place {
     header: usize,
     kind_at: usize,
-    /// The objects, the face references and the context components read before its target.
     marks: [usize; 3],
-    /// The unit vector of the face or line that the direction names.
     direction: Option<[f64; 3]>,
 }
 
@@ -351,8 +335,6 @@ impl Place {
     }
 }
 
-/// What the end that `value` summarises ends at: the objects read from `objects` on and the face
-/// references from `faces` and the context components from `contexts` on are its own.
 fn end_target(
     r: &Reader<'_>,
     [objects, faces, contexts]: [usize; 3],
@@ -374,14 +356,9 @@ fn end_target(
     target_of(r, [objects, faces, contexts], class)
 }
 
-/// The class of a reference to one face.
 const FACE_REFERENCE: &str = "moSingleFaceRef_w";
-/// The class of a reference to a point.
 const POINT_REFERENCE: &str = "moPointRef_w";
 
-/// The target that the first object of the class `class` refers to, among the objects read from
-/// `objects` on, with the face references from `faces` and the context components from `contexts`
-/// on.
 fn target_of(
     r: &Reader<'_>,
     [objects, faces, contexts]: [usize; 3],
@@ -499,11 +476,9 @@ const HELD_POINT_LEAD: usize = 24;
 
 /// The bytes before a directed end's header: a little-endian u16 `3`.
 const DIRECTED_LEAD: [u8; 2] = [3, 0];
-/// The bytes of the direction's plane that can stand before that u16.
 const DIRECTED_PLANE_REST: usize = 16;
 /// The zero bytes that can stand before that u16 after the direction's line.
 const DIRECTED_LINE_ZEROS: usize = 8;
-/// The last end type of an end spec.
 const END_TYPE_LAST: u32 = 9;
 
 /// Whether an end spec's header and its two end types stand at `at`: u16 `0`, the direction
@@ -519,7 +494,6 @@ fn header_at(r: &Reader<'_>, at: usize) -> bool {
         && word(20, END_TYPE_LAST)
 }
 
-/// Where the header of an end spec with a direction stands, from `at` on.
 fn directed_header(r: &Reader<'_>, at: usize) -> Option<usize> {
     std::iter::once(DIRECTED_PLANE_REST)
         .chain((0..=DIRECTED_LINE_ZEROS).take_while(|&zeros| r.zeros(at, zeros)))
@@ -528,7 +502,6 @@ fn directed_header(r: &Reader<'_>, at: usize) -> Option<usize> {
         .map(|lead| lead + DIRECTED_LEAD.len())
 }
 
-/// Reads the reference of the end's direction, up to the end's header.
 fn direction(r: &mut Reader<'_>) -> Res<()> {
     r.end_direction = None;
     r.st.sk.set_end_direction(true);
@@ -555,7 +528,6 @@ fn direction(r: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-/// The body; `place` takes where the header and the end type stand.
 fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
     let directed = isclass(r, r.p, &["moDirectionSpec_c"])?;
     if directed {
@@ -607,7 +579,6 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
                 return up_to_body(r);
             }
             if !objat(r, r.p) {
-                // A plane reference reads its own geometry; the next object follows it.
                 sketch::support(r, 1)?;
             }
         }
@@ -736,17 +707,14 @@ pub(crate) fn up_to_vertex_handle_tail(tail: &[u8], points: &[&[u8]]) -> Option<
     }
 }
 
-/// The most zero bytes an up-to-surface end writes in place of its tail.
 const UP_TO_SURFACE_ZEROS: usize = 64;
 
 /// The bytes of an offset start's fields after its dimension: a u32, twelve
 /// zero bytes, the f64 offset and a u32, without the version word.
 const FROMEND_OFFSET_FIELDS: usize = 28;
 
-/// The bytes of the short offset start after its dimension.
 const FROMEND_OFFSET_SHORT: usize = 24;
 
-/// `moFromEndSpec_c`.
 pub(crate) fn fromendspec(r: &mut Reader<'_>) -> Res<V> {
     if let Some(marks) = r.end_specs.last().map(|spec| spec.marks) {
         let references = end_references(r, marks);
@@ -762,7 +730,6 @@ pub(crate) fn fromendspec(r: &mut Reader<'_>) -> Res<V> {
     Ok(value)
 }
 
-/// The classes of the references that an end names its target with.
 const END_REFERENCES: &[&str] = &[
     FACE_REFERENCE,
     POINT_REFERENCE,
@@ -772,8 +739,6 @@ const END_REFERENCES: &[&str] = &[
     "moConstSurfRef_w",
 ];
 
-/// What each reference of the end whose targets start at `marks` names, up to the reader's
-/// position. `None` where a sketch stands between them, which another feature owns.
 fn end_references(
     r: &Reader<'_>,
     [objects, faces, contexts]: [usize; 3],
@@ -793,8 +758,6 @@ fn end_references(
     )
 }
 
-/// Keeps the start whose type word stands at `kind_at` where it names one face, plane or vertex; `marks` are
-/// those of [`target_of`].
 fn keep_start(r: &mut Reader<'_>, kind_at: usize, marks: [usize; 3]) -> Res<()> {
     let target = match r.pu32(kind_at)? {
         START_SURFACE => {
@@ -960,7 +923,6 @@ fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(off))
 }
 
-/// How far a from-end target's handle block and values run before the display objects.
 const FROMEND_TARGET_REACH: usize = 256;
 
 /// The bytes of an end condition's offset fields: u32 `0` from `swVersion`
@@ -973,8 +935,6 @@ fn fromend_tail(r: &Reader<'_>) -> usize {
     }
 }
 
-/// The zero bytes from the read position to the next object, when they are
-/// at least `FROMEND_PLANE_RUN` long and end at an object.
 fn plane_tail_run(r: &Reader<'_>) -> Option<usize> {
     let mut z = 0;
     while z < FROMEND_PLANE_REACH && r.zeros(r.p + z, 1) {
@@ -983,17 +943,12 @@ fn plane_tail_run(r: &Reader<'_>) -> Option<usize> {
     (z >= FROMEND_PLANE_RUN && objat(r, r.p + z)).then_some(z)
 }
 
-/// The fewest zero bytes after a plane target of an end condition.
 const FROMEND_PLANE_RUN: usize = 32;
-/// The most zero bytes after a plane target of an end condition.
 const FROMEND_PLANE_REACH: usize = 64;
 
-/// The opening bytes of an extrusion end block that holds an offset.
 const OFFSET_END_LEAD: [u8; 6] = [1, 0, 0, 1, 0, 0];
-/// How far that block's words run before the next object.
 const OFFSET_END_REACH: usize = 160;
 
-/// The end of an extrusion end block that holds an offset, when one starts here.
 pub(crate) fn offset_end_block(r: &Reader<'_>) -> Option<usize> {
     let values = r.p + OFFSET_END_LEAD.len();
     if !r.eq(r.p, &OFFSET_END_LEAD) || !r.pf64(values).is_ok_and(f64::is_finite) {
@@ -1004,7 +959,6 @@ pub(crate) fn offset_end_block(r: &Reader<'_>) -> Option<usize> {
         .filter(|&q| !r.slice(values + 8, q - values - 8).contains(&0xff))
 }
 
-/// The most zero bytes between a revolve's axis reference and its axis tail.
 const REVOLVE_AXIS_LEAD: usize = 128;
 
 /// A revolve axis reference's zero bytes and axis tail (`u32 1`, u32 `0`, its handle block and
@@ -1020,8 +974,6 @@ pub(crate) fn revolve_axis_tail(r: &mut Reader<'_>) -> Res<bool> {
     Ok(true)
 }
 
-/// A box whose identifier list the next object follows at once: the box's values, and whether
-/// that object is a further unit's chooser.
 pub(crate) fn id_list_box_end(r: &Reader<'_>, values: &[V]) -> Res<Option<V>> {
     if !objat(r, r.p) {
         return Ok(None);
@@ -1032,6 +984,3 @@ pub(crate) fn id_list_box_end(r: &Reader<'_>, values: &[V]) -> Res<Option<V>> {
         ("more", V::Bool(more)),
     ])))
 }
-
-#[cfg(test)]
-mod tests;

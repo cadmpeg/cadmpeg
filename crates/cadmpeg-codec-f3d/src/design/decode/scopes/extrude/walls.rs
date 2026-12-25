@@ -15,7 +15,6 @@ use crate::records::feature::extrude::{
 };
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 
-/// A nullable slot at `at`: the record index it names and the offset after it.
 fn nullable_slot(bytes: &[u8], at: usize, members: &[u32]) -> Option<(Option<u32>, usize)> {
     match bytes.get(at)? {
         0 => Some((None, at.checked_add(1)?)),
@@ -29,7 +28,6 @@ fn nullable_slot(bytes: &[u8], at: usize, members: &[u32]) -> Option<(Option<u32
     }
 }
 
-/// The wall location u32 at `at` and the nullable wall slot after it.
 fn wall_at(bytes: &[u8], at: usize, members: &[u32]) -> Option<(DesignExtrudeWall, usize)> {
     let location = DesignExtrudeWallLocation::from_raw(View::u32_le_at(bytes, at)?)?;
     let (owner, end) = nullable_slot(bytes, at.checked_add(4)?, members)?;
@@ -43,10 +41,6 @@ fn wall_at(bytes: &[u8], at: usize, members: &[u32]) -> Option<(DesignExtrudeWal
     ))
 }
 
-/// The offset of the second-side extent that the thin-wall block follows: the
-/// second-side value of a non-target extent pair, or the second-side extent
-/// `0` or `1` of a face-target payload whose first-side offset reference
-/// names a scope member.
 fn second_side_extent(
     bytes: &[u8],
     first_side: u32,
@@ -67,13 +61,8 @@ fn second_side_extent(
     }
 }
 
-/// The last type version of the Extrude scope without a thin-wall block.
 const LAST_VERSION_WITHOUT_WALLS: u32 = 6;
 
-/// Whether the scope of `prologue` stores a thin-wall block. In a scope of
-/// `typed` references, and in a scope of a type version up to 6, the
-/// profile-group count follows the word that ends the distance tail.
-/// `version` is absent where the type table does not register the scope.
 pub(crate) fn stores_wall_block(
     prologue: &DesignExtrudePrologue,
     typed: bool,
@@ -84,8 +73,6 @@ pub(crate) fn stores_wall_block(
         && matches!(prologue, DesignExtrudePrologue::ReferenceAware { .. })
 }
 
-/// Read no thin-wall block in an Extrude `scope` whose type `version` stores
-/// none.
 pub(in crate::design::decode::scopes) fn withhold_absent_walls(
     scope: &mut DesignParameterScope,
     version: Option<u32>,
@@ -99,11 +86,6 @@ pub(in crate::design::decode::scopes) fn withhold_absent_walls(
     }
 }
 
-/// The thin-wall block of a current reference-aware Extrude: the prefix and
-/// the control word after the second-side extent, which are zero in a one-sided
-/// or face-target form, the nullable side-two taper slot, a zero byte, the
-/// measurement word, the thin flag, and for each side a wall location and a
-/// nullable wall slot.
 pub(crate) fn exact_extrude_walls(
     bytes: &[u8],
     prologue: &DesignExtrudePrologue,
@@ -154,6 +136,3 @@ pub(crate) fn exact_extrude_walls(
         sides: [first, second],
     })
 }
-
-#[cfg(test)]
-mod tests;

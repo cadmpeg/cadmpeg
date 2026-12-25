@@ -19,12 +19,9 @@ use crate::records::xref::XrefReference;
 use super::meta::stream_types_by_entity;
 use crate::metastream::IndexedRecordOffsets;
 
-/// Bytes between the indexed header and the marker of the reference count.
 const ZERO_RUN: usize = 8;
-/// Bytes of a marked reference that follow its marker and u32 index.
 const REFERENCE_ZEROS: usize = 4;
 
-/// Decode every hidden-occurrence record of every Design `BulkStream`.
 pub(crate) fn decode_hidden_occurrences(
     scan: &ContainerScan<'_>,
     types: &[SegmentType],
@@ -82,9 +79,6 @@ pub(crate) fn decode_hidden_occurrences(
     Ok(out)
 }
 
-/// The hidden-occurrence records of one stream. `entities` holds the record
-/// indexes of the type's entities; `occurrences` the record indexes of the
-/// stream's occurrence carriers.
 #[cfg(test)]
 pub(super) fn decode_stream(
     bytes: &[u8],
@@ -112,8 +106,6 @@ fn decode_stream_with_records(
         let Some(body) = bytes.get(start + 11..end) else {
             continue;
         };
-        // A path that reaches into the design an external occurrence places
-        // hides an occurrence there, not the external occurrence.
         if let Some(path) = crate::xref::contained_component_path(&bytes[start..end]) {
             let (Ok(target), Ok(ancestors)) = (
                 u32::try_from(path.placement_record_index),
@@ -185,10 +177,6 @@ fn occurrence_path(body: &[u8], occurrences: &BTreeSet<u32>) -> Option<Vec<u32>>
     (!path.is_empty()).then_some(path)
 }
 
-/// Record on each external occurrence the placement records of its design
-/// whose occurrences a hidden-occurrence record hides inside it. A record
-/// that also names local owners of the external occurrence is left out: it
-/// hides the occurrence only inside some instances of those owners.
 pub(crate) fn record_contained(
     references: &mut [XrefReference],
     hidden: &[DesignHiddenOccurrence],
@@ -213,8 +201,6 @@ pub(crate) fn record_contained(
     }
 }
 
-/// The stream and the record index of each occurrence carrier, by native
-/// identity: a local occurrence, or the placement of an external reference.
 pub(crate) fn carrier_records<'a>(
     carriers: &'a [DesignComponentOccurrence],
     references: &'a [XrefReference],
@@ -243,14 +229,6 @@ pub(crate) fn carrier_records<'a>(
         .collect()
 }
 
-/// Mark each occurrence that a hidden-occurrence record names. An occurrence
-/// is hidden when it instantiates the record's target carrier, a local
-/// occurrence carrier or the placement carrier of an external reference, and,
-/// for each ancestor the record names, one of its containing occurrences
-/// instantiates that ancestor carrier. A record with an ancestor that has no
-/// admitted occurrence applies to nothing.
-/// `parents` names the occurrence each nested occurrence sits in.
-/// Return the number of paths that retain unbound carriers.
 pub(crate) fn apply_hidden_occurrences(
     occurrences: &mut [cadmpeg_ir::products::Occurrence],
     parents_of: &std::collections::BTreeMap<

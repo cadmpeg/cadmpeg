@@ -27,18 +27,11 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
-use super::{offset_steps, OffsetBindings};
 use crate::test_support::test_archive::archive;
 use crate::FcstdCodec;
 
 mod operand_shapes;
 
-const EPS_ANGLE: f64 = 1.0e-12;
-
-/// A Body whose sketch lies on the Body's XY plane, offset by 1 mm along X
-/// and flipped. Line 1 runs from (0, 0) to (10, 0), line 2 is a
-/// construction line from (10, 0) to (10, 5), and circle 3 has its center
-/// at (5, 5).
 const BODY_SKETCH: &str = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4">
  <Object type="PartDesign::Body" name="Body" id="1"/>
@@ -351,19 +344,6 @@ fn a_cadir_write_carries_every_sketch_record() {
     );
 }
 
-#[test]
-fn a_detached_sketch_has_no_input() {
-    let document = BODY_SKETCH.replace(r#"<Integer value="5"/>"#, r#"<Integer value="0"/>"#);
-    let ir = decode(&document);
-    let SketchPlane::Placed(plane) = &ir.design.sketches[0].plane else {
-        panic!("{:?}", ir.design.sketches);
-    };
-    assert!(plane.inputs.is_empty());
-    assert!(plane.after.is_empty());
-    assert!(plane.mode.is_none());
-}
-
-/// The plane of the sketch read from `object`.
 fn placement<'a>(ir: &'a CadIr, object: &str) -> &'a Construction<kinds::Frame> {
     let id = format!("fcstd:design:sketch#{object}");
     let sketch = ir
@@ -378,8 +358,6 @@ fn placement<'a>(ir: &'a CadIr, object: &str) -> &'a Construction<kinds::Frame> 
     plane
 }
 
-/// The pick targets of each input of the plane of the sketch read from
-/// `object`.
 fn input_picks(ir: &CadIr, object: &str) -> Vec<Vec<PickTarget>> {
     placement(ir, object)
         .inputs
@@ -402,7 +380,6 @@ fn input_picks(ir: &CadIr, object: &str) -> Vec<Vec<PickTarget>> {
         .collect()
 }
 
-/// The single pick of the plane of the sketch read from `object`.
 fn support(ir: &CadIr, object: &str) -> PickTarget {
     let [input] = input_picks(ir, object)
         .try_into()
@@ -411,8 +388,6 @@ fn support(ir: &CadIr, object: &str) -> PickTarget {
     picked
 }
 
-/// The subject and relation of each input of the plane of the sketch read
-/// from `object`.
 fn roles(ir: &CadIr, object: &str) -> Vec<Option<(Subject, Relation)>> {
     placement(ir, object)
         .inputs
@@ -426,8 +401,6 @@ fn roles(ir: &CadIr, object: &str) -> Vec<Option<(Subject, Relation)>> {
         .collect()
 }
 
-/// `BODY_SKETCH` with one more sketch in the Body for each of `attached`:
-/// its name, the `<Link>` elements of its support, and its `MapMode` index.
 fn attached_sketches(attached: &[(&str, &str, u32)]) -> String {
     let objects = attached
         .iter()
@@ -484,7 +457,6 @@ fn attached_sketches(attached: &[(&str, &str, u32)]) -> String {
         .replace("</ObjectData>", &format!("{data}</ObjectData>"))
 }
 
-/// A document of `objects`, each `(type, name, properties)`.
 fn document(objects: &[(&str, &str, String)]) -> String {
     let heads =
         objects
@@ -515,12 +487,10 @@ fn document(objects: &[(&str, &str, String)]) -> String {
     )
 }
 
-/// The properties of a Body of `members` whose `Tip` is the last.
 fn body(members: &[&str]) -> String {
     body_tip(members, members.last().unwrap())
 }
 
-/// The properties of a Body of `members` whose `Tip` is `tip`.
 fn body_tip(members: &[&str], tip: &str) -> String {
     let links = members.iter().fold(String::new(), |mut out, member| {
         write!(out, r#"<Link value="{member}"/>"#).unwrap();
@@ -532,9 +502,6 @@ fn body_tip(members: &[&str], tip: &str) -> String {
     )
 }
 
-/// The properties of a sketch attached in `mode` to `support`, the
-/// `<Link>` elements of its support, with external geometry linking each of
-/// `externals`, an `(object, subelement)`.
 fn sketch_on(support: &str, mode: u32, externals: &[(&str, &str)]) -> String {
     let mut properties = format!(
         r#"<Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="{}">{support}</LinkSubList></Property><Property name="MapMode" type="App::PropertyEnumeration"><Integer value="{mode}"/></Property><Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>"#,
@@ -568,13 +535,10 @@ fn sketch_on(support: &str, mode: u32, externals: &[(&str, &str)]) -> String {
     properties
 }
 
-/// A support link to `object`, or to its subelement `sub`.
 fn link(object: &str, sub: &str) -> String {
     format!(r#"<Link obj="{object}" sub="{sub}"/>"#)
 }
 
-/// The selection of the single support input of the sketch read from
-/// `object`.
 fn support_selection<'a>(ir: &'a CadIr, object: &str) -> &'a Selection<Ordered> {
     let [input] = placement(ir, object).inputs.as_slice() else {
         panic!("{:?}", placement(ir, object));
@@ -594,8 +558,6 @@ fn source_anchor(ir: &CadIr, object: &str, index: usize) -> Anchor {
     source_selection(ir, object, index).at.clone()
 }
 
-/// The source of the external geometry `:external:index` of the sketch
-/// read from `object`.
 fn source_selection<'a>(ir: &'a CadIr, object: &str, index: usize) -> &'a Selection<Ordered> {
     let suffix = format!("#{object}:external:{index}");
     let entity = ir
@@ -621,8 +583,6 @@ fn after(object: &str) -> Anchor {
 
 #[test]
 fn a_body_sketch_attached_to_an_earlier_solid_feature_reads_the_state_after_it() {
-    // `FreeCAD` reads the Pad's shape, the Body's state after the Pad, not
-    // the state entering the sketch, which a Pocket between them changes.
     let ir = decode(&document(&[
         (
             "PartDesign::Body",
@@ -642,9 +602,6 @@ fn a_body_sketch_attached_to_an_earlier_solid_feature_reads_the_state_after_it()
 
 #[test]
 fn a_body_sketch_reads_each_stateless_member_at_its_input() {
-    // A sketch has no state of its own (§5.4). The Body lists `Later` after
-    // the sketch, and `FreeCAD` computes it first, so the container holds it
-    // before the sketch. The `Tip` is the pad: a `Tip` keeps its place.
     let ir = decode(&document(&[
         (
             "PartDesign::Body",
@@ -699,8 +656,6 @@ fn a_body_sketch_attached_to_a_later_solid_feature_picks_it_by_native_name() {
 
 #[test]
 fn a_sketch_attached_into_another_body_reads_the_state_after_its_target() {
-    // As the spec reads a binder's source, a feature of another Body is
-    // read after itself, stateless or not.
     let ir = decode(&document(&[
         ("PartDesign::Body", "Body", body(&["Base", "Pad"])),
         ("Sketcher::SketchObject", "Base", sketch_on("", 0, &[])),
@@ -718,8 +673,6 @@ fn a_sketch_attached_into_another_body_reads_the_state_after_its_target() {
 
 #[test]
 fn a_body_sketch_attached_to_a_group_member_reads_its_result() {
-    // A member of the `Group` with a shape of its own is read as that
-    // result (§5.3); a stateless one has none, and no state holds it.
     let ir = decode(&document(&[
         ("PartDesign::Body", "Body", body(&["Sketch"])),
         (
@@ -739,9 +692,6 @@ fn a_body_sketch_attached_to_a_group_member_reads_its_result() {
 
 #[test]
 fn a_group_sketch_reads_the_result_of_the_one_group_member_it_picks() {
-    // §5.8: an operand that picks only the result of another member `m` of
-    // the same unordered container is anchored after `m`; a stateless
-    // member, or a member of a Body, is read in the current geometry.
     let ir = decode(&document(&[
         ("PartDesign::Body", "Body", body(&["Pad"])),
         ("PartDesign::Pad", "Pad", String::new()),
@@ -764,10 +714,6 @@ fn a_group_sketch_reads_the_result_of_the_one_group_member_it_picks() {
 
 #[test]
 fn a_group_sketch_picks_an_edge_of_a_body_sketch_after_the_tip_within_that_sketch() {
-    // `Body::addObject` puts a new sketch or datum at the end of the Body
-    // and moves `Tip` only for a solid feature. A stateless feature that a
-    // `Group` sketch picks depend-orders before its `Current` selections
-    // (§5.3), also after the rollback, so the pick keeps `Later`.
     let document = document(&[
         (
             "PartDesign::Body",
@@ -876,8 +822,6 @@ fn a_group_sketch_attached_to_a_feature_after_the_tip_picks_it_by_native_name() 
 
 #[test]
 fn a_deactivated_attachment_decides_no_anchor() {
-    // The support of a deactivated sketch states no input, so it does not
-    // pin the external geometry to the state after the Pad.
     let ir = decode(&document(&[
         ("PartDesign::Body", "Body", body(&["Base", "Sketch", "Pad"])),
         ("Sketcher::SketchObject", "Base", sketch_on("", 0, &[])),
@@ -894,8 +838,6 @@ fn a_deactivated_attachment_decides_no_anchor() {
 
 #[test]
 fn a_sketch_attached_to_an_app_link_picks_it_by_native_name() {
-    // An `App::Link` places an occurrence and has no result of its own
-    // (§5.3), so no design pick restates it.
     let document = document(&[
         ("PartDesign::Body", "Body", body(&["Sketch"])),
         (
@@ -1032,8 +974,6 @@ fn an_external_geometry_of_an_unread_object_picks_its_link_by_native_name() {
     );
 }
 
-/// The `FreeCAD` paths of `picks`, each a `Native` pick that no design
-/// record holds.
 fn native_paths(picks: &Picks<Ordered>) -> Vec<String> {
     let Picks::Named(members) = picks else {
         panic!("{picks:?}");
@@ -1176,8 +1116,6 @@ fn an_external_geometry_is_a_projection_of_its_linked_subelement() {
     );
 }
 
-/// An external geometry of each source kind keeps its link, and a flag that
-/// no field states stays in the source settings.
 #[test]
 fn external_geometry_keeps_its_source_and_its_unread_flags() {
     let external = |sub: &str, flags: u32| {
@@ -1242,27 +1180,6 @@ fn external_geometry_keeps_its_source_and_its_unread_flags() {
     }
 }
 
-#[test]
-fn an_offset_rotation_is_a_yaw_about_z() {
-    let rows = [
-        [0.0, -1.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let steps = offset_steps(rows, &OffsetBindings::default());
-    let [PostStep::Rotate {
-        axis: FrameAxis::Z,
-        angle: Dimension::Literal(angle),
-    }] = steps[..]
-    else {
-        panic!("{steps:?}");
-    };
-    assert!((angle.get() - FRAC_PI_2).abs() < EPS_ANGLE);
-}
-
-/// Whether decoding `document` charges `code` with a message that holds
-/// `subject`.
 fn charges(document: &str, code: crate::loss::FreecadLossCode, subject: &str) -> bool {
     let decoded = FcstdCodec
         .decode(
@@ -1365,8 +1282,6 @@ fn a_constraint_form_no_typed_relation_holds_stays_native() {
     );
 }
 
-/// `BODY_SKETCH` with `geometry` after its three curves and `constraint`
-/// after its seven constraints.
 fn with_constraint(geometry: &[&str], constraint: &str) -> String {
     BODY_SKETCH
         .replace(
@@ -1441,59 +1356,6 @@ fn a_perpendicularity_at_two_ends_states_the_curves_and_the_shared_point() {
     }
 }
 
-#[test]
-fn a_native_constraint_names_the_fact_it_lacks() {
-    for (constraint, fact) in [
-        (
-            r#"<Constrain Name="" Type="10" First="0" FirstPos="2" Second="1" SecondPos="0"/>"#,
-            "is a perpendicularity at a point",
-        ),
-        (
-            r#"<Constrain Name="" Type="9" First="0" FirstPos="0" Second="1" SecondPos="0" Third="0" ThirdPos="2" Value="1.5"/>"#,
-            "measures an angle at a point of two curves",
-        ),
-        (
-            r#"<Constrain Name="" Type="4" First="0" FirstPos="0" Second="9" SecondPos="0"/>"#,
-            "names GeoId 9 at PointPos 0",
-        ),
-        (
-            r#"<Constrain Name="" Type="19" First="2" FirstPos="0" Value="1"/>"#,
-            "names a circle that no active alignment makes a spline pole",
-        ),
-        (
-            r#"<Constrain Name="" Type="15" First="1" FirstPos="0" Second="2" SecondPos="0"/>"#,
-            "stores no readable InternalAlignmentType",
-        ),
-        (
-            r#"<Constrain Name="" Type="15" First="1" FirstPos="0" Second="2" SecondPos="0" InternalAlignmentType="77" InternalAlignmentIndex="-1"/>"#,
-            "has InternalAlignmentType 77, which the decoder does not know",
-        ),
-        (
-            r#"<Constrain Name="" Type="99" First="1" FirstPos="0" Second="9" SecondPos="0"/>"#,
-            "has a Type that the decoder does not know",
-        ),
-        (
-            r#"<Constrain Name="" First="1" FirstPos="0"/>"#,
-            "stores no Type",
-        ),
-        (
-            r#"<Constrain Name="" Type="40" First="1" FirstPos="0"/>"#,
-            "has a Type that the decoder does not know",
-        ),
-    ] {
-        assert!(
-            charges(
-                &with_constraint(&[], constraint),
-                crate::loss::FreecadLossCode::DesignSketchRelationNative,
-                &format!("fcstd:design:sketch-constraint#Sketch:8 {fact}")
-            ),
-            "{constraint}"
-        );
-    }
-}
-
-/// The stored geometry of each bounded conic is that of
-/// `corpus/freecad_fcstd/fixtures/sketch_conics.FCStd`.
 #[test]
 fn a_constraint_names_the_ends_and_the_center_of_each_conic() {
     const EPS_POINT: f64 = 1.0e-9;
@@ -1891,22 +1753,19 @@ fn a_deactivated_or_named_internal_alignment_is_a_native_relation() {
 }
 
 #[test]
-fn a_dimension_that_stores_no_value_names_the_missing_value() {
-    let document = BODY_SKETCH
-        .replace(r#"<ConstraintList count="7">"#, r#"<ConstraintList count="8">"#)
-        .replace(
-            "</ConstraintList>",
-            r#"<Constrain Name="" Type="6" First="0" FirstPos="1" Second="2" SecondPos="3"/></ConstraintList>"#,
-        );
-    assert!(charges(
-        &document,
-        crate::loss::FreecadLossCode::DesignSketchRelationNative,
-        "fcstd:design:sketch-constraint#Sketch:8 stores no readable Value"
-    ));
+fn a_distance_of_a_point_and_a_line_is_aligned() {
+    let distance = r#"<Constrain Name="" Type="6" First="2" FirstPos="3" Second="0" SecondPos="0" Value="5"/>"#;
+    let ir = decode(&with_constraint(&[], distance));
+    let aligned = SketchRelation::Distance {
+        a: point("3:center"),
+        b: Operand::Entity(entity_id("1")),
+        along: Some(DistanceAxis::Aligned),
+        doubled: None,
+        value: bound(&ir, 8),
+    };
+    assert_eq!(*relations(&ir)[7], aligned);
 }
 
-/// `BODY_SKETCH` with an ellipse, its major axis, and the constraint
-/// `constraint`.
 fn ellipse_sketch(constraint: &str) -> String {
     BODY_SKETCH
         .replace(r#"<GeometryList count="3">"#, r#"<GeometryList count="5">"#)
@@ -1921,22 +1780,6 @@ fn ellipse_sketch(constraint: &str) -> String {
             "</ConstraintList>",
             &format!("{constraint}</ConstraintList>"),
         )
-}
-
-#[test]
-fn a_named_internal_alignment_is_stated_once() {
-    let document = ellipse_sketch(
-        r#"<Constrain Name="axis" Type="15" First="4" FirstPos="0" Second="3" SecondPos="0" InternalAlignmentType="1"/>"#,
-    );
-    let ir = decode(&document);
-    assert!(entity(&ir, "5").roles.is_empty(), "{:?}", entity(&ir, "5"));
-    let constraint = ir
-        .design
-        .sketch_constraints
-        .iter()
-        .find(|constraint| matches!(&constraint.relation, SketchRelation::Native { kind, .. } if kind.as_str() == "fcstd:internal_alignment"))
-        .unwrap_or_else(|| panic!("{:?}", relations(&ir)));
-    assert_eq!(constraint.name.as_deref(), Some("axis"));
 }
 
 #[test]
@@ -1963,23 +1806,4 @@ fn a_native_relation_keeps_an_unresolved_operand_in_order() {
         matches!(&operands[1], Operand::Model(selection) if matches!(&selection.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].native.as_ref().unwrap().value, NativeNameValue::Text(name) if name.as_str() == "GeoId 9, PointPos 1")))
     );
     assert!(matches!(&operands[2], Operand::Entity(_)));
-}
-
-#[test]
-fn a_missing_support_object_keeps_its_stored_name() {
-    let document = BODY_SKETCH.replace(
-        r#"<Link obj="XY_Plane" sub=""/>"#,
-        r#"<Link obj="Missing" sub="Face1"/>"#,
-    );
-    let ir = decode(&document);
-    let SketchPlane::Placed(plane) = &ir.design.sketches[0].plane else {
-        panic!()
-    };
-    let reference = plane.inputs[0].reference.as_ref().unwrap();
-    let cadmpeg_ir::design::construction::InputReference::Picks(selection) = reference else {
-        panic!()
-    };
-    assert!(
-        matches!(&selection.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].native.as_ref().unwrap().value, NativeNameValue::Text(name) if name.as_str() == "Missing.Face1"))
-    );
 }

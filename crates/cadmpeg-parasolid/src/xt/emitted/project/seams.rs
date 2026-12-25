@@ -90,17 +90,11 @@ pub type JoinedLoops = HashMap<LoopId, LoopId>;
 /// The in-place model rewrites one seam synthesis returns for the host.
 #[derive(Debug, Default)]
 pub struct SeamRewrites {
-    /// Points the synthesis moves to the seam position.
     pub(crate) points: Vec<(PointId, FinitePoint3)>,
-    /// Edges whose stored curve the synthesis replaces.
     pub(crate) edge_curves: Vec<(EdgeId, CurveId)>,
-    /// Coedges whose owner loop the synthesis rewrites.
     pub(crate) coedge_owners: Vec<(CoedgeId, LoopId)>,
-    /// Loops whose boundary the synthesis rewrites.
     pub(crate) loop_boundaries: Vec<(LoopId, IrLoopBoundary)>,
-    /// Faces whose loop list the synthesis rewrites.
     pub(crate) face_loops: Vec<(FaceId, Vec<LoopId>)>,
-    /// Loops the synthesis joins into another loop, each with that loop.
     pub(crate) joined_loops: JoinedLoops,
 }
 
@@ -527,27 +521,14 @@ pub fn synthesize_band_seams(
     Ok(seams)
 }
 
-/// The rings of a two-ring face that its seam joins.
 struct SeamRings<K> {
-    /// The vertex of each ring.
     vertices: [K; 2],
-    /// The center and radius of each ring circle.
     circles: [(cadmpeg_ir::math::Point3, f64); 2],
-    /// The position of each ring vertex that another edge also bounds.
     stored: [Option<cadmpeg_ir::math::Point3>; 2],
-    /// The surface axis.
     axis: cadmpeg_ir::math::Vector3,
-    /// The surface reference direction.
     reference: cadmpeg_ir::math::Vector3,
 }
 
-/// The seam points of each face of `faces`, in the same order.
-///
-/// Faces that share a ring vertex share the position of that vertex. A face
-/// takes its seam after a face that shares a ring vertex with it, and its
-/// seam runs through the position that this face gave the vertex. A face
-/// with no such vertex starts with a face that has a stored ring vertex, or
-/// else with the first face.
 fn place_ring_seams<K: Eq + std::hash::Hash>(
     faces: &[SeamRings<K>],
 ) -> Vec<Option<[cadmpeg_ir::math::Point3; 2]>> {
@@ -598,12 +579,6 @@ fn place_ring_seams<K: Eq + std::hash::Hash>(
     seams
 }
 
-/// The seam points of a two-ring face, one on each ring circle.
-///
-/// A ring vertex that another edge also bounds keeps its stored position, and
-/// the seam runs along the generator through it. Two such vertices off one
-/// generator admit no seam. Without such a vertex, the seam lies opposite the
-/// surface's reference direction.
 fn ring_seam_points(
     circles: [(cadmpeg_ir::math::Point3, f64); 2],
     pinned: [Option<cadmpeg_ir::math::Point3>; 2],
@@ -657,20 +632,12 @@ fn ring_seam_points(
     Some(seam)
 }
 
-/// Largest distance at which a stored ring vertex lies on the seam line
-/// through the other ring's stored vertex.
 const PINNED_SEAM_ALIGNMENT_MM: f64 = 1.0e-3;
 
-/// Distance in millimetres within which a vertex lies at a sphere pole: the
-/// modeller linear resolution, `1e-8` m.
 const POLE_VERTEX_RESOLUTION_MM: f64 = 1.0e-5;
 
-/// Angle between two meridians, in radians, up to which they are one meridian.
 const POLE_ANGLE_RESOLUTION: f64 = 1.0e-9;
 
-/// Distance in millimetres within which a vertex of an edge that is a point lies
-/// at a sphere pole: the largest of the linear resolution and the tolerances
-/// that the edge and the vertex state.
 pub(crate) fn pole_allowance(stated: [Option<f64>; 2]) -> f64 {
     stated
         .into_iter()
@@ -678,7 +645,6 @@ pub(crate) fn pole_allowance(stated: [Option<f64>; 2]) -> f64 {
         .fold(POLE_VERTEX_RESOLUTION_MM, f64::max)
 }
 
-/// The poles of `sphere`: the one along its axis, then the one against it.
 pub(crate) fn sphere_poles(
     sphere: &cadmpeg_ir::geometry::analytic::SphereSurface,
 ) -> [cadmpeg_ir::math::Point3; 2] {
@@ -694,20 +660,14 @@ pub(crate) fn sphere_poles(
     })
 }
 
-/// The edge at a pole that closes the ring of one sphere face.
 struct PoleSeam {
     face_index: usize,
     loop_id: LoopId,
-    /// The coedges of the ring without the edge.
     ring: Vec<CoedgeId>,
-    /// The place of the edge in the ring.
     after_pole: usize,
     point: cadmpeg_ir::math::Point3,
     vertex: VertexId,
-    /// The parameter line at the pole, from the angle at which the ring
-    /// arrives.
     line: cadmpeg_ir::geometry::pcurve::LinePcurve,
-    /// The angle to the one at which the ring leaves.
     amount: f64,
 }
 
@@ -793,7 +753,6 @@ pub fn synthesize_sphere_seams(
         .map(|curve| (&curve.id, &curve.geometry))
         .collect::<HashMap<_, _>>();
     let mut seams = SphereSeams::default();
-    // Phase one writes from a private copy so phase two sees its effect.
     let mut edges_local = edges.to_vec();
     let mut curves_local = curves.to_vec();
     let positions = points
@@ -967,8 +926,6 @@ pub fn synthesize_sphere_seams(
             continue;
         }
         let axis = *sphere_surface.frame().axis().as_raw();
-        // The seam lies at the pole that is a vertex of the ring; the north
-        // pole takes precedence.
         let pole = [true, false]
             .into_iter()
             .zip(sphere_poles(sphere_surface))
@@ -989,8 +946,6 @@ pub fn synthesize_sphere_seams(
         let Some((seam_point, upper, pole_vertex)) = pole else {
             continue;
         };
-        // The coedge at a position of the ring, as the vertex it starts from,
-        // the vertex it ends at, and its direction of travel at the pole.
         let through = |position: usize| {
             let coedge = coedges.get(&lp.coedges()[position % lp.coedges().len()])?;
             let edge = edges.get(&coedge.edge)?;
@@ -1009,7 +964,6 @@ pub fn synthesize_sphere_seams(
                 Sense::Reversed => (edge.end(), edge.start(), along.scale(-1.0)),
             })
         };
-        // The seam follows the one coedge that arrives at the pole.
         let mut arrivals = (0..lp.coedges().len()).filter_map(|position| {
             let (_, end, along) = through(position)?;
             (end == Some(&pole_vertex)).then_some((position, along))
@@ -1036,8 +990,6 @@ pub fn synthesize_sphere_seams(
             upper,
             face.sense == Sense::Reversed,
         );
-        // Two meridians at one angle are the two sides of a cut from pole to
-        // ring, so the face goes the whole way around the pole.
         let amount = if amount <= POLE_ANGLE_RESOLUTION
             || std::f64::consts::TAU - amount <= POLE_ANGLE_RESOLUTION
         {

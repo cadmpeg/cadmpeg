@@ -2,6 +2,7 @@
 //! Feature dependency graphs, affected ids, and link reconciliation.
 
 use super::super::surfaces::prototypes::unique_surface_prototype_associations;
+use super::super::uniqueness::exactly_one;
 use super::knit::surface_transition_dependencies;
 use crate::container::ContainerScan;
 use crate::decode::build::ir_features::refresh_feature_outputs;
@@ -119,7 +120,6 @@ pub(in super::super) fn feature_entity_dependencies(
             }
             if let Some(owner) = producers.get_mut(&entry.entity_id) {
                 if *owner.get_or_insert(table.feature_id) != table.feature_id {
-                    // Conflicting owners permanently disqualify this entity.
                     producers.remove(&entry.entity_id);
                 }
             }
@@ -132,26 +132,27 @@ pub(in super::super) fn feature_entity_dependencies(
         .collect()
 }
 
-fn unique_preceding_feature_entity_producer(
-    tables: &[crate::feature::entity::FeatureEntityTable],
+pub(super) type EntryPosition = (usize, usize, usize, usize);
+
+pub(super) fn preceding_producers<'a>(
+    tables: &'a [crate::feature::entity::FeatureEntityTable],
     entity_id: u32,
-    consumer_offset: usize,
-) -> Option<u32> {
-    let mut producer = None;
-    for table in tables {
-        for entry in &table.entries {
-            if entry.entity_id == entity_id
-                && entry.offset < consumer_offset
-                && entry.class_id() == 200
-            {
-                if producer.is_some() {
-                    return None;
-                }
-                producer = Some(table.feature_id);
-            }
-        }
-    }
-    producer
+    precedes: impl Fn(EntryPosition) -> bool + 'a,
+) -> impl Iterator<Item = u32> + 'a {
+    let entries = tables.iter().enumerate().flat_map(|(table_index, table)| {
+        table
+            .entries
+            .iter()
+            .enumerate()
+            .map(move |(entry_index, entry)| (table_index, table, entry_index, entry))
+    });
+    entries
+        .filter(move |(table_index, table, entry_index, entry)| {
+            entry.class_id() == 200
+                && entry.entity_id == entity_id
+                && precedes((table.offset, entry.offset, *table_index, *entry_index))
+        })
+        .map(|(_, table, _, _)| table.feature_id)
 }
 
 fn agreed_surface_merge_replay_quilt_ids(
@@ -246,9 +247,11 @@ pub(in super::super) fn surface_merge_entity_dependencies(
     };
     let mut dependencies = Vec::new();
     for &entity_id in ids {
-        let Some(owner) =
-            unique_preceding_feature_entity_producer(tables, entity_id, consumer_offset)
-        else {
+        let Some(owner) = exactly_one(preceding_producers(
+            tables,
+            entity_id,
+            |(_, entry_offset, _, _)| entry_offset < consumer_offset,
+        )) else {
             continue;
         };
         if owner != feature_id && !dependencies.contains(&owner) {

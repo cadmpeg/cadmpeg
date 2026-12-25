@@ -23,19 +23,14 @@ use crate::tessellation::Meshed;
 use crate::topology::{LoopBoundary, ShellMember};
 use crate::validate::design::records::{DesignRecords, MemberKey};
 
-/// What the targets of one annotation name.
 pub(super) enum Agreement<'a> {
-    /// No target, or a target that names no context definition.
     None,
-    /// Every target names this definition.
     One(&'a str),
-    /// Every target names a definition, and they are not the same one.
     Several,
 }
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
-/// Body, occurrence, and feature owners used to derive a context definition.
 pub(super) struct Context<'a> {
     ir: &'a CadIr,
     body_definition: FastMap<&'a str, Option<&'a str>>,
@@ -210,8 +205,6 @@ impl<'a> Context<'a> {
         self.definitions.get(id).copied()
     }
 
-    /// The context definition of a dimension's annotation: its targets and,
-    /// for a curve length, the curve the length follows.
     pub(super) fn of_dimension(
         &self,
         annotation: &PmiAnnotation,
@@ -224,8 +217,6 @@ impl<'a> Context<'a> {
         self.of_targets(annotation.targets.iter().chain(path))
     }
 
-    /// The definition whose coordinates a datum target states: the one that
-    /// its targets name, or the only one of the document where they name none.
     pub(super) fn of_datum_target(&self, annotation: &PmiAnnotation) -> Option<&'a str> {
         match self.of_targets(annotation.targets.iter()) {
             Agreement::One(definition) => Some(definition),
@@ -237,7 +228,6 @@ impl<'a> Context<'a> {
         }
     }
 
-    /// The context definition that `targets` name.
     fn of_targets<'t>(
         &self,
         targets: impl Iterator<Item = &'t InstanceTarget<PmiTarget>>,
@@ -344,8 +334,6 @@ impl<'a> Context<'a> {
         }
     }
 
-    /// Every use names one definition. A use with no body, or two definitions,
-    /// is no context: the specification requires each of them.
     fn agreed(
         &self,
         ids: &[&'a str],
@@ -370,8 +358,6 @@ impl<'a> Context<'a> {
         self.body_definition.get(body).copied().flatten()
     }
 
-    /// The definition whose scope owns the feature. A path on the target is
-    /// the path rule, not this one.
     fn feature_scope(&self, feature: &str) -> Option<&'a str> {
         self.feature_scopes
             .get_or_init(|| {
@@ -427,7 +413,6 @@ fn poison<'a>(map: &mut FastMap<&'a str, Option<&'a str>>, key: &'a str) {
     map.insert(key, None);
 }
 
-/// A vertex inherits an edge's body. An edge whose uses disagree poisons it.
 fn inherit<'a>(
     vertices: &mut FastMap<&'a str, Option<&'a str>>,
     edges: &FastMap<&'a str, Option<&'a str>>,

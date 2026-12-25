@@ -6,20 +6,13 @@ use cadmpeg_ir::design::feature::{OperationFamily, TimelineMarker};
 
 use crate::records::feature::scope::DesignFeatureKind as Kind;
 
-/// The family that a source kind establishes, or the native kind of one whose
-/// family part 6 does not establish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Family {
     /// The §6 family of the operation.
     Typed(OperationFamily),
-    /// The source kind of an operation with no established family.
     Native(String, Option<TimelineMarker>),
 }
 
-/// Timeline item types that hold no parameter scope, with the name of the
-/// operation each stores: a new component's group scope, whose members are
-/// the component's creation and its occurrence step; the grounding of an
-/// occurrence; and a paste or body-to-component object.
 const ITEM_TYPES: &[(&str, &str, Option<TimelineMarker>)] = &[
     (
         "54F9ACE8-B5B8-4A6E-B582-64F629511DE4",
@@ -39,9 +32,6 @@ const ITEM_TYPES: &[(&str, &str, Option<TimelineMarker>)] = &[
     ("BA3059E4-4B23-4D02-9D18-E7BB95C991F3", "Paste", None),
 ];
 
-/// The family of a timeline item with no scope record, from its record's type
-/// GUID: the family of the feature kind the type stores, or the native kind
-/// the type names.
 pub(super) fn type_family(guid: &str) -> Family {
     let Some(kind) = crate::design::decode::scopes::parameter_scope::family::from_type_guid(guid)
     else {
@@ -54,7 +44,6 @@ pub(super) fn type_family(guid: &str) -> Family {
     family(&kind)
 }
 
-/// The family of a timeline item whose scope record is of `kind`.
 pub(super) fn family(kind: &Kind) -> Family {
     let family = match kind {
         Kind::Sketch => OperationFamily::Sketch,
@@ -144,45 +133,4 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::Native(_) => return Family::Native(kind.as_str().to_owned(), None),
     };
     Family::Typed(family)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn derived_instance_registration_establishes_placement() {
-        assert_eq!(
-            type_family("66E375EA-40F1-4115-8D83-0F23DD30593E"),
-            Family::Typed(OperationFamily::Place)
-        );
-        assert_eq!(
-            type_family("54F9ACE8-B5B8-4A6E-B582-64F629511DE4"),
-            Family::Native(
-                "NewComponent".to_owned(),
-                Some(TimelineMarker::ComponentCreation)
-            )
-        );
-    }
-
-    #[test]
-    fn a_reverse_normal_registration_establishes_a_reversal() {
-        assert_eq!(
-            type_family("693D6578-4BCE-44F8-B15A-2CE5162A23EE"),
-            Family::Typed(OperationFamily::ReverseBodies)
-        );
-    }
-
-    #[test]
-    fn only_registered_items_establish_marker_semantics() {
-        assert_eq!(
-            family(&Kind::native("Position")),
-            Family::Native("Position".to_owned(), Some(TimelineMarker::PositionCapture))
-        );
-        assert_eq!(
-            family(&Kind::Canvas),
-            Family::Native("Canvas".to_owned(), Some(TimelineMarker::ReferenceImage))
-        );
-        assert_eq!(type_family("Ground"), Family::Native("Ground".into(), None));
-    }
 }

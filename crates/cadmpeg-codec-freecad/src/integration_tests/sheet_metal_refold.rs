@@ -37,8 +37,6 @@ fn decode(bytes: Vec<u8>) -> DecodeResult {
         .expect("recipe decode")
 }
 
-/// The recipe `file` with each `from` in the stored property `name` of `object`
-/// replaced by `to`, and its shapes as they are.
 fn changed(file: &str, object: &str, name: &str, from: &str, to: &str) -> Vec<u8> {
     rewrite_entry(&recipe(file), "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
@@ -74,7 +72,6 @@ fn messages<'a>(result: &'a DecodeResult, code: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// The feature that `object` is read as. The derived unfold of a wall is not it.
 fn operation<'a>(ir: &'a CadIr, object: &str) -> (&'a FeatureId, &'a FeatureOperation) {
     ir.design
         .features
@@ -189,7 +186,6 @@ fn the_unfold_is_derived_and_has_the_stored_flat_shape() {
         let [message] = messages(&result, DERIVED)[..] else {
             panic!("{file}: {:?}", messages(&result, DERIVED))
         };
-        // 90 degrees about 1 + 0.44 * 2 mm.
         assert!(message.contains("2.95309709437"), "{message}");
 
         let SheetMetalKind::Unfold {
@@ -234,7 +230,6 @@ fn a_refold_keeps_the_values_of_its_fold() {
     assert!(matches!(sheet.allowance, Some(BendAllowance::KFactor(_))));
 }
 
-/// The wall is the `Tip`, so the state after its unfold is the current one.
 #[test]
 fn an_unfolded_wall_at_the_tip_is_unfolded_in_the_current_model() {
     let result = decode(recipe("1.1.4-S11a"));
@@ -314,8 +309,6 @@ fn a_fold_that_differs_from_the_unfolded_wall_stays_native() {
     }
 }
 
-/// The pocket stores the flat sheet without its cut here, and the refolded shape
-/// still has it.
 #[test]
 fn a_fold_whose_shape_is_not_its_sheet_folded_back_stays_native() {
     let bytes = recipe("0.21.2-S12a");
@@ -335,8 +328,6 @@ fn a_fold_whose_shape_is_not_its_sheet_folded_back_stays_native() {
     );
 }
 
-/// The line is 7 mm before the bend of the wall, so it folds back no bend, and
-/// the stored shape has no bend at it.
 #[test]
 fn a_fold_with_its_line_off_the_bend_stays_native() {
     let bytes = changed(

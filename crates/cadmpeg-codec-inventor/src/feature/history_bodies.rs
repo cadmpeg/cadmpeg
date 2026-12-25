@@ -31,91 +31,55 @@ use super::history_states::{
 use super::history_views::{with_state_table, Decoded};
 use crate::kernel::ActiveCarrier;
 
-/// Cap of history bodies of one part. The states of one carrier stream share
-/// the carriers they decode. The cap bounds how many bodies the part keeps.
 // resource-cap: MAX_HISTORY_BODIES = 4
 pub(crate) const MAX_HISTORY_BODIES: usize = 256;
-/// Requests before this index charge [`MAX_HISTORY_BODY_WORK`]. A later
-/// request charges [`MAX_HISTORY_BODY_EXTRA`], so it cannot take the records
-/// of an earlier request.
 const HISTORY_BODY_PRIORITY: usize = 64;
-/// Cap of records materialized for the history bodies of one part that are
-/// within [`HISTORY_BODY_PRIORITY`].
 // resource-cap: MAX_HISTORY_BODY_WORK = 4
 pub(crate) const MAX_HISTORY_BODY_WORK: usize = 1 << 21;
-/// Cap of records materialized for history bodies past [`HISTORY_BODY_PRIORITY`].
 // resource-cap: MAX_HISTORY_BODY_EXTRA = 4
 const MAX_HISTORY_BODY_EXTRA: usize = 1 << 18;
-/// One body that a history state holds for a feature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HeldBody {
     pub(crate) id: Identity,
     pub(crate) feature: FeatureId,
     pub(crate) role: Role,
-    /// The stored result key is absent from the selected state.
     pub(crate) result_key_absent: bool,
-    /// The body's id in its state.
     pub(crate) slot: BodyId,
-    /// Oldest-first ordinal of the state.
     pub(crate) ordinal: u32,
-    /// Identifier that the source assigns to the state.
     pub(crate) identifier: i64,
-    /// The feature's own record names the body as its result.
     pub(crate) stated: bool,
 }
 
-/// Which side of a feature holds the body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
-    /// The body is the result of a Base feature, in the state after it.
     Base,
-    /// The body is consumed by a Split feature, in the state before it.
     Split,
-    /// The sole body of a naming-bound feature state.
     Result,
-    /// The stored result wrapper selects the body key.
     LinkedResult,
 }
 
-/// One body to extract.
 #[derive(Debug, Clone, Copy)]
 struct Want {
-    /// Ordinal of the request among all requests of the part.
     index: usize,
-    /// Index of the feature record.
     record: usize,
-    /// Oldest-first ordinal of the state that holds the body.
     ordinal: u32,
-    /// State identifier of the `delta_state` header.
     state_id: i64,
-    /// Body key.
     key: i64,
     role: Role,
     result_key_absent: bool,
-    /// The feature's own record names the body as its result.
     stated: bool,
 }
 
-/// Counts of the bodies that were asked for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Outcome {
-    /// Bound Base and Split features.
     pub(crate) requested: usize,
-    /// Bodies held.
     pub(crate) built: usize,
-    /// States that did not materialize or decode, or bodies absent from them.
     pub(crate) undecoded: usize,
-    /// Bodies that are not closed manifold solids, by [`Open::slot`].
     pub(crate) open: [usize; 3],
-    /// Bodies skipped under the body or work cap.
     pub(crate) bounded: usize,
-    /// Decoded bodies whose Base or Split feature is not a projected feature.
     pub(crate) unlinked: usize,
 }
 
-/// The decoded geometry of a state, the source records it references, and
-/// the helix records whose axis its decode states because they store the
-/// zero vector.
 #[derive(Debug, Default)]
 pub(crate) struct StateRecords {
     pub(crate) geometry: Topology,
@@ -124,36 +88,22 @@ pub(crate) struct StateRecords {
     pub(crate) helix_axes_assumed: usize,
 }
 
-/// The history bodies of a part.
 #[derive(Debug, Default)]
 pub(crate) struct Built {
-    /// The admitted bodies, sorted by identity.
     pub(crate) held: Vec<HeldBody>,
-    /// The states of the admitted bodies, by oldest-first ordinal.
     pub(crate) states: BTreeMap<u32, StateRecords>,
-    /// The identity that each given-up body would have, and why the body was
-    /// given up.
     pub(crate) unbuilt: Vec<(Identity, Unbuilt, String)>,
-    /// Counts.
     pub(crate) outcome: Outcome,
 }
 
-/// Why a request gives no history body for a body that its state holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unbuilt {
-    /// The carrier or the state did not materialize or decode.
     Undecoded,
-    /// A carrier of the body has no solved form.
     Unsolved,
-    /// The state has more than one body with the key.
     Ambiguous,
-    /// The body is not a closed manifold solid.
     NotClosed(Open),
-    /// The feature of the body is not a projected feature.
     Unlinked,
-    /// The request reached the body cap, a work cap, or a decode resource limit.
     Bounded,
-    /// A decode or admission limit refused this body.
     ResourceBounded(cadmpeg_core::decode::ResourceLimit),
 }
 
@@ -173,26 +123,16 @@ impl Built {
     }
 }
 
-/// What the retention of a body costs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Extent {
-    /// Records that the body reaches, the body included.
     records: usize,
-    /// Bytes of the names of the body and its faces.
     name_bytes: usize,
 }
 
-/// Why a body is not a closed manifold solid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Open {
-    /// A reference names no record of the state, or leads to another body.
     Reference,
-    /// The body is not a solid body with faces.
     Kind,
-    /// An edge with a carrier joins other than two coedges or one
-    /// self-partnered coedge on an edge collapsed to a point. An edge
-    /// collapses to a point when its vertices are the same and its curve is
-    /// null or degenerate.
     Edge,
 }
 
@@ -207,7 +147,6 @@ impl Open {
 }
 
 impl Outcome {
-    /// Bodies that are not closed manifold solids.
     pub(crate) fn not_closed(&self) -> usize {
         self.open.iter().sum()
     }
@@ -288,7 +227,6 @@ fn result_requests(
     }
 }
 
-/// Gives up the requests of `wants` past the body cap.
 fn bound(
     mut wants: Vec<Want>,
     built: &mut Built,
@@ -301,8 +239,6 @@ fn bound(
     Ok(wants)
 }
 
-/// Materialize the states of the bound Base and Split features of `records`
-/// and keep the bodies they name.
 pub(crate) fn build(
     ctx: &DecodeContext<'_>,
     carrier: &ActiveCarrier<'_>,
@@ -518,19 +454,11 @@ fn admit(
     )
 }
 
-/// The identity of the history body of request `ordinal`.
 fn history_body_id(ordinal: usize) -> Result<Identity, CodecError> {
     Identity::new(format!("inventor:history-body:nest#h{ordinal:04}"))
         .map_err(|error| CodecError::malformed(format_args!("{error}")))
 }
 
-/// Whether the body is a solid body with faces whose every carried edge joins
-/// exactly two coedges, or one coedge that is its own radial partner on an
-/// edge collapsed to a point, apart from edges that have no carrier.
-///
-/// An edge collapses to a point when its start and end vertices are the same
-/// and its curve is null or degenerate. A full-circle edge has a circle or
-/// ellipse carrier, so one self-linked coedge on it does not close the body.
 fn closed(
     body: &cadmpeg_ir::topology::Body,
     geometry: &Topology,
@@ -564,7 +492,6 @@ fn closed(
     }
 }
 
-/// Curve identities whose solved geometry is a single point.
 fn degenerate_curves(geometry: &Topology) -> HashSet<&str> {
     geometry
         .curves
@@ -579,7 +506,6 @@ fn degenerate_curves(geometry: &Topology) -> HashSet<&str> {
         .collect()
 }
 
-/// A same-vertex edge whose carrier is absent or degenerate.
 fn collapsed_to_a_point(edge: &cadmpeg_ir::topology::Edge, degenerate: &HashSet<&str>) -> bool {
     let Some(ends) = edge.ends.as_ref() else {
         return false;
@@ -593,7 +519,6 @@ fn collapsed_to_a_point(edge: &cadmpeg_ir::topology::Edge, degenerate: &HashSet<
     }
 }
 
-/// The records of `records` that the body reaches.
 fn in_body<'a, T: EntitySchema>(
     records: &'a [T],
     reached: &'a ReachedIds<'_>,
@@ -603,8 +528,6 @@ fn in_body<'a, T: EntitySchema>(
         .filter(move |record| reached.contains(record.identity()))
 }
 
-/// Whether each carrier that the body reaches has solved geometry of a known
-/// shape, of its own or as the cache of the construction that produces it.
 fn solved(geometry: &Topology, reached: &ReachedIds<'_>) -> bool {
     in_body(&geometry.surfaces, reached).all(|surface| {
         surface
@@ -619,8 +542,6 @@ fn solved(geometry: &Topology, reached: &ReachedIds<'_>) -> bool {
     })
 }
 
-/// The extent of one body of a decoded state. `Ok(None)` where the state
-/// holds no such body.
 #[cfg(test)]
 fn measure(
     ctx: &DecodeContext<'_>,

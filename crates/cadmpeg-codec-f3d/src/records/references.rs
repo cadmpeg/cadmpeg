@@ -43,6 +43,16 @@ pub(crate) struct PersistentReference {
     pub(crate) value: u64,
 }
 
+const FIRST_ROW_TAG: usize = 256;
+
+pub(crate) fn tagged_row(tag: &str) -> Option<usize> {
+    tag.parse::<usize>().ok()?.checked_sub(FIRST_ROW_TAG)
+}
+
+pub(crate) fn row_tag(row: usize) -> Option<DesignClassTag> {
+    DesignClassTag::try_from(row.checked_add(FIRST_ROW_TAG)?.to_string()).ok()
+}
+
 /// A per-file dynamic class tag encoded as three ASCII digits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String")]
@@ -66,7 +76,6 @@ impl From<DesignClassTag> for String {
 }
 
 impl DesignClassTag {
-    /// Numeric value of the three-digit tag.
     pub(crate) fn code(&self) -> u32 {
         self.0
             .bytes()
@@ -75,9 +84,8 @@ impl DesignClassTag {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
-    /// Dynamic type ordinal: the three digits minus the 256 fixed-class base.
     pub(crate) fn dynamic_ordinal(&self) -> Option<usize> {
-        self.0.parse::<usize>().ok()?.checked_sub(256)
+        tagged_row(&self.0)
     }
     pub(crate) fn as_bytes(&self) -> &[u8] {
         self.0.as_bytes()
@@ -317,7 +325,6 @@ impl DesignVisualToken {
         self.0.as_str().eq_ignore_ascii_case(other.0.as_str())
     }
 
-    /// The admitted visual token as an identity key.
     pub(crate) fn identity_key(&self) -> cadmpeg_ir::ids::IdentityKey {
         self.0.clone()
     }
@@ -519,5 +526,3 @@ impl From<DesignMaterialAssignment> for DesignMaterialAssignmentWire {
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

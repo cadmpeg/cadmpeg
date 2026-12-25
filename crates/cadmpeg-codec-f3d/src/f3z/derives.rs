@@ -31,37 +31,25 @@ use crate::xref::message_name;
 
 pub(super) mod single;
 
-/// The derive records of one archive member and the members its Redirections
-/// table lists as derived sources.
 struct Document {
     asset_guid: Option<String>,
     derives: Vec<DesignExternalDerive>,
     sources: Vec<String>,
 }
 
-/// The derive records of the model root and of the members it reaches through
-/// derives, with the archive member each names.
 #[derive(Default)]
 pub(super) struct Followed {
-    /// The model root's member path.
     root: String,
-    /// The derive records of each member that holds one, with the target
-    /// member of each, by member path.
     documents: BTreeMap<String, Vec<(DesignExternalDerive, String)>>,
-    /// The identity of each followed source member.
     identities: BTreeMap<String, ExternalDocument>,
-    /// The definition and placement scope of each source member that the
-    /// merge read.
     merged: BTreeMap<String, (ProductDefinitionId, String)>,
 }
 
 impl Followed {
-    /// The followed source members, in path order.
     pub(super) fn member_paths(&self) -> Vec<String> {
         self.identities.keys().cloned().collect()
     }
 
-    /// Records the definition and scope the merge gave the member `path`.
     pub(super) fn record_merged(
         &mut self,
         path: &str,
@@ -86,9 +74,6 @@ struct ScopeRow {
     label: Option<Located<String>>,
 }
 
-/// The name of the timeline item of `derive`, whose derived base scopes are
-/// `scopes`: the first custom label of a scope, else the name that the derive
-/// record stores.
 fn item_name<'a>(derive: &'a DesignExternalDerive, scopes: &[&'a ScopeRow]) -> Option<&'a str> {
     scopes
         .iter()
@@ -129,7 +114,6 @@ fn read_document(
     }
 }
 
-/// The member among `candidates` whose Design asset GUID is `guid`.
 fn locate(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
@@ -154,8 +138,6 @@ fn locate(
     Ok(None)
 }
 
-/// Resolves each derive record of the model root, and of each member it
-/// reaches, to the archive member that holds its source document.
 pub(super) fn resolve(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
@@ -207,8 +189,6 @@ pub(super) fn resolve(
     Ok(followed)
 }
 
-/// The scope rows of the Design streams by the placement scope of their
-/// member (`None` for the root) and record index.
 fn scope_ids(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -231,11 +211,6 @@ fn scope_ids(
     Ok(scopes)
 }
 
-/// The selection of the source elements of the document `definition`: one
-/// native pick for each body record index in `bodies`, named by its record
-/// index in that document, and one sketch pick for each sketch of `sketches`.
-/// A source element that the derive names twice is picked once. `None` when
-/// the derive names none.
 fn source_selection(
     bodies: &[u64],
     sketches: &[SketchId],
@@ -293,8 +268,6 @@ fn source_selection(
     })
 }
 
-/// The sketches that the merge read from the member scope `scope` and that
-/// the records `targets` of that member name.
 fn merged_sketches(ir: &cadmpeg_ir::CadIr, scope: &str, targets: &[u64]) -> Vec<SketchId> {
     let mut found = Vec::new();
     for target in targets {
@@ -315,8 +288,6 @@ fn merged_sketches(ir: &cadmpeg_ir::CadIr, scope: &str, targets: &[u64]) -> Vec<
     found
 }
 
-/// Gives the native timeline item of the derive record `record_index` the
-/// stored operation of a derive link, and returns whether it did.
 fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetSelection) -> bool {
     let suffix = format!(":{record_index}");
     for feature in features {
@@ -359,9 +330,6 @@ fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetS
     false
 }
 
-/// Gives each stored feature of `features` whose native record is in `wanted`
-/// a link to `definition`, with the body selection `source` where the derive
-/// states one, and returns the native records it linked.
 fn link_features(
     features: &mut [Feature],
     wanted: &[&String],
@@ -402,9 +370,6 @@ fn link_features(
     linked
 }
 
-/// The position in `features` of the native timeline item of the derive record
-/// `record_index` of the document with the placement scope `member` (`None` for
-/// the root).
 fn timeline_item(features: &[Feature], member: Option<&str>, record_index: u32) -> Option<usize> {
     let suffix = format!(":{record_index}");
     features.iter().position(|feature| {
@@ -424,8 +389,6 @@ fn timeline_item(features: &[Feature], member: Option<&str>, record_index: u32) 
     })
 }
 
-/// The position in `features` of the one feature whose native record is in
-/// `scopes`; `None` where none or several are.
 fn scope_feature(features: &[Feature], scopes: &[&str]) -> Option<usize> {
     let mut found = features
         .iter()
@@ -441,8 +404,6 @@ fn scope_feature(features: &[Feature], scopes: &[&str]) -> Option<usize> {
     found.next().is_none().then_some(at)
 }
 
-/// The number of source elements of `derive` that are neither a body nor a
-/// sketch, which its link does not state.
 fn other_elements(derive: &DesignExternalDerive) -> usize {
     derive
         .source_targets
@@ -454,10 +415,6 @@ fn other_elements(derive: &DesignExternalDerive) -> usize {
         .len()
 }
 
-/// Gives each followed source member that the merge did not read an external
-/// definition, and links the stored feature of each derive scope to the
-/// definition of its source member. The timeline item of a derive takes the
-/// custom label of its scope, else the name that the derive record stores.
 pub(super) fn apply(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -537,8 +494,6 @@ pub(super) fn apply(
             ) {
                 feature.name = Some(name.to_owned());
             }
-            // The link names a sketch that the merge did not read by its record
-            // index, as it names a body.
             let source_scope = followed.merged.get(to).map(|(_, scope)| scope.as_str());
             let mut targets = derive.body_targets.clone();
             let mut sketches = Vec::new();

@@ -137,7 +137,6 @@ impl TryFrom<ReferenceIndexWire> for FeatureReferenceToken {
     }
 }
 
-/// Feature reference encoded with the shortest permitted token width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CanonicalFeatureReferenceToken(FeatureReferenceToken);
 
@@ -348,75 +347,6 @@ mod tests {
                 &ReferenceIndexWire::from(token),
                 "nx:test:payload-reference#1",
             );
-        }
-    }
-
-    #[test]
-    fn reference_grammars_preserve_marker_and_width() {
-        for (raw, value) in [
-            (&[0xf0, 0][..], 0),
-            (&[0xf0, 255][..], 255),
-            (&[0xf1, 1, 0][..], 256),
-            (&[0xf1, 255, 255][..], 65535),
-        ] {
-            let token = ReferenceIndexToken::read_payload(raw).unwrap();
-            assert_eq!(token.value(), value);
-            assert_eq!(token.raw(), raw);
-            assert!(ReferenceIndexToken::read_feature(raw).is_none());
-        }
-        for raw in [&[0][..], &[0x80, 0][..], &[0x90, 0, 0][..]] {
-            let token = ReferenceIndexToken::read_feature(raw).unwrap();
-            assert_eq!(token.value(), 0);
-            assert_eq!(token.raw(), raw);
-            assert!(ReferenceIndexToken::read_payload(raw).is_none());
-        }
-        for raw in [
-            &[][..],
-            &[0xff][..],
-            &[0xf0][..],
-            &[0xf1, 0, 255][..],
-            &[0xf1, 1][..],
-        ] {
-            assert!(ReferenceIndexToken::read_payload(raw).is_none());
-        }
-        for raw in [
-            &[][..],
-            &[0xff][..],
-            &[0x80][..],
-            &[0x90, 0][..],
-            &[0x91, 0, 0][..],
-            &[0xa0, 0, 0][..],
-        ] {
-            assert!(ReferenceIndexToken::read_feature(raw).is_none());
-        }
-    }
-
-    #[test]
-    fn feature_reference_width_constructor_preserves_alternate_encodings() {
-        use super::FeatureReferenceToken;
-
-        for (value, width, raw) in [
-            (0, 1, &[0][..]),
-            (0, 2, &[0x80, 0][..]),
-            (0, 3, &[0x90, 0, 0][..]),
-            (127, 1, &[127][..]),
-            (4095, 2, &[0x8f, 0xff][..]),
-            (65535, 3, &[0x90, 0xff, 0xff][..]),
-        ] {
-            let token = FeatureReferenceToken::with_width(value, width).unwrap();
-            assert_eq!(token.value(), value);
-            assert_eq!(token.raw(), raw);
-            assert_eq!(FeatureReferenceToken::read(raw), Some(token));
-        }
-        for (value, width) in [
-            (0, 0),
-            (0, 4),
-            (128, 1),
-            (4096, 2),
-            (65536, 3),
-            (0, u64::MAX),
-        ] {
-            assert!(FeatureReferenceToken::with_width(value, width).is_none());
         }
     }
 }

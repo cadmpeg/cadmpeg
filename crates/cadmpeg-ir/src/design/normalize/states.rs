@@ -37,20 +37,11 @@ use crate::process::state::ProcessBase;
 use crate::references::InstanceTarget;
 use crate::schema::rewrite::typed::RewriteIdentities;
 
-/// What the position and target rules read of the design, gathered before
-/// any record changes.
 #[derive(Debug, Default)]
 pub(crate) struct States {
-    /// The position each ordered container's `After(Container(c))` names,
-    /// by the container's id.
     rollbacks: BTreeMap<String, Position>,
-    /// The scope that holds each member, by its definition's id.
     scopes: BTreeMap<Member, String>,
-    /// The active configuration of each scope and the positions of its
-    /// current states, in their one spelling.
     current: BTreeMap<String, (Option<ConfigurationId>, Vec<Position>)>,
-    /// Whether every arrangement that a scope or a configuration puts in
-    /// force is an arrangement of that scope.
     arrangements_resolve: bool,
 }
 
@@ -124,7 +115,6 @@ macro_rules! instance_targets {
     }};
 }
 
-/// Visits every instance target of `model` (see [`instance_targets`]).
 pub(crate) fn each_target(
     model: &Model,
     visit: impl FnMut(&str, Option<&OccurrencePath>, &Option<StateRef>),
@@ -133,7 +123,6 @@ pub(crate) fn each_target(
     instance_targets!(model, visit, definition_targets, layer_items);
 }
 
-/// Visits every instance target of `model`, its `state` mutably.
 pub(crate) fn each_target_state_mut(
     model: &mut Model,
     visit: impl FnMut(&str, Option<&OccurrencePath>, &mut Option<StateRef>),
@@ -273,9 +262,6 @@ impl CadIr {
     }
 }
 
-/// The instance targets a PMI definition holds: a datum target's basis, the
-/// steps of a curve-length path, and the boundaries and end of each
-/// tolerance-zone projection.
 fn definition_targets(definition: &PmiDefinition) -> Vec<&InstanceTarget<PmiTarget>> {
     match definition {
         PmiDefinition::DatumTarget { basis, .. } => basis.iter().collect(),
@@ -294,7 +280,6 @@ fn definition_targets(definition: &PmiDefinition) -> Vec<&InstanceTarget<PmiTarg
     }
 }
 
-/// [`definition_targets`], borrowed mutably.
 fn definition_targets_mut(definition: &mut PmiDefinition) -> Vec<&mut InstanceTarget<PmiTarget>> {
     match definition {
         PmiDefinition::DatumTarget { basis, .. } => basis.iter_mut().collect(),
@@ -313,7 +298,6 @@ fn definition_targets_mut(definition: &mut PmiDefinition) -> Vec<&mut InstanceTa
     }
 }
 
-/// Visits each item of `layer` with the layer's id.
 fn layer_items(
     layer: &PresentationLayer,
     mut visit: impl FnMut(&str, &InstanceTarget<PresentationItem>),
@@ -323,7 +307,6 @@ fn layer_items(
     }
 }
 
-/// [`layer_items`], borrowed mutably.
 fn layer_items_mut(
     layer: &mut PresentationLayer,
     mut visit: impl FnMut(&str, &mut InstanceTarget<PresentationItem>),
@@ -332,7 +315,6 @@ fn layer_items_mut(
     layer.each_item_mut(|item| visit(owner.as_str(), item));
 }
 
-/// What `state: None` reaches for an instance target of one document.
 pub(crate) struct Reach<'a> {
     states: &'a States,
     ir: &'a CadIr,
@@ -384,12 +366,6 @@ impl<'a> Reach<'a> {
         }
     }
 
-    /// Whether the instance at `path` shows `configuration` of scope
-    /// `holder`, where the document establishes what it shows: every
-    /// arrangement put in force resolves, the path resolves as
-    /// [`PathResolver::selected`] states, and the prototype in force at its
-    /// last occurrence is `holder`'s definition, or a definition that
-    /// `holder`'s scope spans and that has no scope of its own.
     fn shows(
         &self,
         path: &OccurrencePath,
@@ -408,7 +384,6 @@ impl<'a> Reach<'a> {
             && selected.configuration.as_ref() == configuration
     }
 
-    /// Whether the scope of `scope` spans `definition`.
     fn spans(&self, scope: &ProductDefinitionId, definition: &ProductDefinitionId) -> bool {
         self.spans
             .borrow_mut()
@@ -515,7 +490,6 @@ impl States {
         states
     }
 
-    /// Spells a position through its member.
     fn position(&self, position: &mut Position) {
         if let Position::After(Member::Container(container)) = position {
             if let Some(rollback) = self.rollbacks.get(container.as_str()) {
@@ -530,8 +504,6 @@ impl States {
         }
     }
 
-    /// Spells every evaluation's `of`, every state base, and every current
-    /// state's position through its member.
     pub(super) fn normalize_design(&self, design: &mut Design) {
         for evaluation in &mut design.evaluations {
             if let Evaluated::State(position) = &mut evaluation.of {
@@ -550,8 +522,6 @@ impl States {
         }
     }
 
-    /// Spells the design state base of every process state through its
-    /// member.
     pub(super) fn normalize_process(&self, process: &mut Process) {
         for state in &mut process.states {
             if let Some(content) = &mut state.content {
@@ -562,9 +532,6 @@ impl States {
         }
     }
 
-    /// Spells every `StateRef` of the model records through its member, and
-    /// clears each instance target's `state` that `state: None` reaches
-    /// (see [`Reach::reached`]).
     pub(super) fn normalize_model(&self, ir: &mut CadIr) {
         if self.rollbacks.is_empty() && self.current.is_empty() {
             return;

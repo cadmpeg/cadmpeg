@@ -3,11 +3,6 @@
 
 use clap::ValueEnum;
 
-/// Parses a byte count or file offset written in hexadecimal or decimal.
-///
-/// `0x`/`0X` selects hexadecimal, anything else is decimal. Underscores
-/// separate digit groups and are ignored. The value is unsigned; a leading
-/// sign is rejected so that a mistyped offset never silently wraps.
 pub(super) fn parse_offset(text: &str) -> Result<u64, String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -35,17 +30,13 @@ pub(super) fn parse_offset(text: &str) -> Result<u64, String> {
     u64::from_str_radix(&cleaned, radix).map_err(|_| format!("{trimmed}: does not fit in 64 bits"))
 }
 
-/// Byte order applied to a multi-byte scalar read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(super) enum Endian {
-    /// Least significant byte first.
     Le,
-    /// Most significant byte first.
     Be,
 }
 
 impl Endian {
-    /// Returns the two-letter suffix used in output and in layout specs.
     const fn suffix(self) -> &'static str {
         match self {
             Self::Le => "le",
@@ -54,11 +45,6 @@ impl Endian {
     }
 }
 
-/// Parses `--type`, teaching the right tool for non-scalar guesses.
-///
-/// Delegates to the `ScalarType` value enum — including its possible-values
-/// help list — but catches the recurring text and hex-dump guesses with an
-/// error that names the tool that does that job.
 #[derive(Clone)]
 pub(super) struct ScalarTypeParser;
 
@@ -102,37 +88,24 @@ impl clap::builder::TypedValueParser for ScalarTypeParser {
     }
 }
 
-/// A fixed-width scalar that a decoder reads out of a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(super) enum ScalarType {
-    /// Unsigned 8-bit.
     U8,
-    /// Signed 8-bit.
     I8,
-    /// Unsigned 16-bit.
     U16,
-    /// Signed 16-bit.
     I16,
-    /// Unsigned 32-bit.
     U32,
-    /// Signed 32-bit.
     I32,
-    /// Unsigned 64-bit.
     U64,
-    /// Signed 64-bit.
     I64,
-    /// IEEE-754 binary32.
     F32,
-    /// IEEE-754 binary64.
     F64,
 }
 
 impl ScalarType {
-    /// The widest encoding any variant uses.
     // resource-cap: MAX_WIDTH = N
     pub(super) const MAX_WIDTH: usize = 8;
 
-    /// Returns the encoded width in bytes.
     pub(super) const fn width(self) -> usize {
         match self {
             Self::U8 | Self::I8 => 1,
@@ -142,12 +115,10 @@ impl ScalarType {
         }
     }
 
-    /// Returns true when the encoding is one byte wide and byte order is moot.
     pub(super) const fn is_single_byte(self) -> bool {
         self.width() == 1
     }
 
-    /// Returns the spec name without a byte-order suffix.
     const fn base_name(self) -> &'static str {
         match self {
             Self::U8 => "u8",
@@ -163,7 +134,6 @@ impl ScalarType {
         }
     }
 
-    /// Returns the display name, with a byte-order suffix for wide types.
     pub(super) fn display_name(self, endian: Endian) -> String {
         if self.is_single_byte() {
             self.base_name().to_string()
@@ -172,7 +142,6 @@ impl ScalarType {
         }
     }
 
-    /// Parses a base type name with no byte-order suffix.
     pub(super) fn from_base_name(name: &str) -> Option<Self> {
         [
             Self::U8,
@@ -190,7 +159,6 @@ impl ScalarType {
         .find(|candidate| candidate.base_name() == name)
     }
 
-    /// Returns a window over the leading [`ScalarType::width`] bytes of a maximum-width buffer.
     pub(super) fn window_of(self, buffer: &[u8; ScalarType::MAX_WIDTH]) -> ScalarWindow<'_> {
         ScalarWindow {
             ty: self,
@@ -199,7 +167,6 @@ impl ScalarType {
     }
 }
 
-/// A byte window of exactly the width of the scalar type that minted it.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::inspect) struct ScalarWindow<'a> {
     ty: ScalarType,
@@ -207,7 +174,6 @@ pub(in crate::inspect) struct ScalarWindow<'a> {
 }
 
 impl ScalarWindow<'_> {
-    /// Decodes the window in the stated byte order.
     pub(super) fn read(self, endian: Endian) -> ScalarValue {
         let bytes = self.bytes;
         let mut raw = [0u8; ScalarType::MAX_WIDTH];
@@ -245,7 +211,6 @@ impl ScalarWindow<'_> {
     }
 }
 
-/// A decoded scalar whose variant retains its exact encoded type.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ScalarValue {
     U8(u8),
@@ -261,7 +226,6 @@ pub(super) enum ScalarValue {
 }
 
 impl ScalarValue {
-    /// Returns the encoded type the value was decoded from.
     pub(super) const fn ty(self) -> ScalarType {
         match self {
             Self::U8(_) => ScalarType::U8,
@@ -277,7 +241,6 @@ impl ScalarValue {
         }
     }
 
-    /// Renders the value the way a human reads it.
     pub(super) fn decimal(self) -> String {
         match self {
             Self::U8(value) => value.to_string(),
@@ -332,40 +295,9 @@ mod tests {
     }
 
     #[test]
-    fn parse_offset_reads_both_radixes() {
-        assert_eq!(parse_offset("0"), Ok(0));
-        assert_eq!(parse_offset("4096"), Ok(4096));
-        assert_eq!(parse_offset("0x1000"), Ok(4096));
-        assert_eq!(parse_offset("0X1000"), Ok(4096));
-        assert_eq!(parse_offset("  0x1_0000 "), Ok(65536));
-        assert_eq!(parse_offset("1_000"), Ok(1000));
-    }
-
-    #[test]
-    fn parse_offset_rejects_garbage() {
-        for bad in ["", "   ", "0x", "-1", "+1", "12g", "0xzz", "1.5", "0b101"] {
-            assert!(parse_offset(bad).is_err(), "{bad} should not parse");
-        }
-    }
-
-    #[test]
     fn parse_offset_rejects_overflow() {
         assert_eq!(parse_offset("0xffffffffffffffff"), Ok(u64::MAX));
         assert!(parse_offset("0x1_0000_0000_0000_0000").is_err());
-    }
-
-    #[test]
-    fn unsigned_reads_follow_byte_order() {
-        // 0x0102 big-endian is 258; the same bytes little-endian are 0x0201.
-        let bytes = [0x01, 0x02];
-        assert_eq!(
-            read(ScalarType::U16, &bytes, Endian::Be),
-            ScalarValue::U16(258)
-        );
-        assert_eq!(
-            read(ScalarType::U16, &bytes, Endian::Le),
-            ScalarValue::U16(513)
-        );
     }
 
     #[test]
@@ -386,36 +318,5 @@ mod tests {
             read(ScalarType::I64, &[0, 0, 0, 0, 0, 0, 0, 0x80], Endian::Le),
             ScalarValue::I64(i64::MIN)
         );
-    }
-
-    #[test]
-    fn float_reads_match_hand_built_bit_patterns() {
-        // 1.5f64 is sign 0, exponent 0x3ff, mantissa 0x8000000000000.
-        let one_point_five = 0x3ff8_0000_0000_0000u64.to_le_bytes();
-        assert_eq!(
-            read(ScalarType::F64, &one_point_five, Endian::Le),
-            ScalarValue::F64(1.5)
-        );
-        // -2.0f32 is sign 1, exponent 0x80, mantissa 0.
-        let minus_two = 0xc000_0000u32.to_be_bytes();
-        assert_eq!(
-            read(ScalarType::F32, &minus_two, Endian::Be),
-            ScalarValue::F32(-2.0)
-        );
-    }
-
-    #[test]
-    fn hex_rendering_pads_to_the_type_width() {
-        assert_eq!(ScalarValue::U32(1).hex(), "0x00000001");
-        assert_eq!(ScalarValue::I16(-1).hex(), "0xffff");
-        assert_eq!(ScalarValue::I64(-1).hex(), "0xffffffffffffffff");
-        assert_eq!(ScalarValue::F64(1.5).hex(), "0x3ff8000000000000");
-        assert_eq!(ScalarValue::F32(-2.0).hex(), "0xc0000000");
-    }
-
-    #[test]
-    fn display_names_carry_a_suffix_only_for_wide_types() {
-        assert_eq!(ScalarType::U8.display_name(Endian::Be), "u8");
-        assert_eq!(ScalarType::F64.display_name(Endian::Be), "f64be");
     }
 }

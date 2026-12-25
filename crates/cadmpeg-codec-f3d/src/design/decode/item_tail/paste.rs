@@ -18,9 +18,6 @@ use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelinePaste};
 use crate::records::feature::scope::DesignFeatureKind;
 
 impl ItemTails<'_> {
-    /// Each paste object of `timeline` whose tail links one `Base Feature`
-    /// scope that no other of them links and that is no item of the timeline,
-    /// in item order.
     pub(in crate::design::decode) fn pastes(
         &self,
         timeline: &DesignFeatureTimeline,
@@ -47,9 +44,6 @@ impl ItemTails<'_> {
         pastes
     }
 
-    /// The one `Base Feature` scope among the associated references of the
-    /// tail of `item`, whose first one names the item. A record in which two
-    /// tails fit links none.
     fn linked_base_feature(&self, item: u64) -> Option<u64> {
         let (start, end) = *self.frames.get(&item)?;
         let record = self.bytes.get(start..end)?;
@@ -63,10 +57,6 @@ impl ItemTails<'_> {
         (*own == item).then_some(scope)
     }
 
-    /// The associated references of the tail that follows the LP-UTF16 kind
-    /// at `kind_at` in `record`: a counted run before the three state bytes
-    /// and the tracked-results reference. A tail with a nonzero state byte or a
-    /// set no-result flag states no current result, and gives none.
     fn associated(&self, record: &[u8], kind_at: usize) -> Option<Vec<u64>> {
         let (_, kind_end) = lp_utf16_bounded_view_no_control(record, kind_at, 1..=KIND_UNITS)?;
         let label_at = kind_end.checked_add(tail::LABEL_LENGTH)?;
@@ -100,8 +90,6 @@ impl ItemTails<'_> {
         (flags.next() == Some(false) && flags.next().is_none()).then_some(associated)
     }
 
-    /// The no-result flag of a tail of `form` whose tracked-results reference
-    /// ends at `at`, where a one precedes the flag if `one` holds.
     fn no_result(
         &self,
         record: &[u8],
@@ -130,15 +118,11 @@ impl ItemTails<'_> {
         Some(no_result == 1)
     }
 
-    /// Whether the same-segment reference at `at` names a record of type
-    /// `type_guid`.
     fn refers(&self, record: &[u8], at: &mut usize, type_guid: &str) -> Option<()> {
         let target = self.local(record, at)?;
         self.registers(target, type_guid).then_some(())
     }
 
-    /// The target of the same-segment reference at `at`, whose registered
-    /// type an inline type GUID repeats.
     fn local(&self, record: &[u8], at: &mut usize) -> Option<u64> {
         let (target, inline) = take_reference(record, at)?.into_local()?;
         inline

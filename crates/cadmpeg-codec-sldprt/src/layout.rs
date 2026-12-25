@@ -754,55 +754,6 @@ pub(crate) mod extended_profile_terminal_102_indexed_arc {
     pub(crate) const ZERO_TAIL: usize = 94;
 }
 
-/// Byte offsets for the `compact_indexed_curve_continuation120` record.
-///
-/// Spec §2. Record length 122 B.
-///
-/// ```text
-/// A valid class declaration may begin at the record boundary +122.
-/// ```
-pub(crate) mod compact_indexed_curve_continuation120 {
-    /// Record length in bytes. Spec §2.
-    #[cfg(test)]
-    pub(crate) const LEN: usize = 122;
-    /// Offset of `marker` (`bytes[5]`). Spec §2.
-    #[cfg(test)]
-    pub(crate) const MARKER: usize = 0;
-    /// Offset of `native_kind` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const NATIVE_KIND: usize = 17;
-    /// Offset of `locus` (`bytes[4]`). Spec §2.
-    #[cfg(test)]
-    pub(crate) const LOCUS: usize = 23;
-    /// Offset of `role` (`u16`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const ROLE: usize = 27;
-    /// Offset of `state` (`u16`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const STATE: usize = 29;
-    /// Offset of `selector` (`bytes[8]`). Spec §2.
-    #[cfg(test)]
-    pub(crate) const SELECTOR: usize = 31;
-    /// Offset of `state_value` (`f64`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const STATE_VALUE: usize = 48;
-    /// Offset of `endpoint_first` (`u16`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const ENDPOINT_FIRST: usize = 56;
-    /// Offset of `endpoint_second` (`u16`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const ENDPOINT_SECOND: usize = 58;
-    /// Offset of `endpoint_selector` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const ENDPOINT_SELECTOR: usize = 60;
-    /// Offset of `signed_selector` (`f64`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const SIGNED_SELECTOR: usize = 64;
-    /// Offset of `continuation_kind` (`u16`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const CONTINUATION_KIND: usize = 120;
-}
-
 /// Byte offsets for the `compact_legacy_140_relation_display_curve` record.
 ///
 /// Spec §2. Record length 140 B.
@@ -876,58 +827,6 @@ pub(crate) mod compact_legacy_140_relation_display_curve {
     /// Stated value of `continuation_tail` (`bytes[8]`). Spec §2.
     pub(crate) const CONTINUATION_TAIL_VALUE: [u8; 8] =
         [0xff, 0xfe, 0xff, 0x02, 0x44, 0x00, 0x31, 0x00];
-}
-
-/// Byte offsets for the `current_terminal_relation_carrier` record.
-///
-/// Spec §2. Record length 136 B.
-///
-/// ```text
-/// The class declaration begins at the record boundary +136 and is owned by the matching feature relation.
-/// ```
-pub(crate) mod current_terminal_relation_carrier {
-    /// Record length in bytes. Spec §2.
-    #[cfg(test)]
-    pub(crate) const LEN: usize = 136;
-    /// Offset of `marker` (`bytes[5]`). Spec §2.
-    #[cfg(test)]
-    pub(crate) const MARKER: usize = 0;
-    /// Offset of `native_kind` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const NATIVE_KIND: usize = 17;
-    /// Offset of `geometry_locus` (`bytes[4]`). Spec §2.
-    #[cfg(test)]
-    pub(crate) const GEOMETRY_LOCUS: usize = 23;
-    /// Offset of `role` (`u16`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const ROLE: usize = 27;
-    /// Offset of `state` (`u16`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const STATE: usize = 29;
-    /// Offset of `selector` (`bytes[8]`). Spec §2.
-    #[cfg(test)]
-    pub(crate) const SELECTOR: usize = 31;
-    /// Offset of `state_value` (`f64`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const STATE_VALUE: usize = 48;
-    /// Offset of `terminal_header` (`bytes[4]`). Spec §2.
-    #[cfg(test)]
-    pub(crate) const TERMINAL_HEADER: usize = 64;
-    /// Offset of `endpoint_selector` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const ENDPOINT_SELECTOR: usize = 68;
-    /// Offset of `signed_selector` (`f64`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const SIGNED_SELECTOR: usize = 72;
-    /// Offset of `terminal_selector` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const TERMINAL_SELECTOR: usize = 80;
-    /// Offset of `reference_sentinels` (`bytes[16]`). Spec §2.
-    #[cfg(test)]
-    pub(crate) const REFERENCE_SENTINELS: usize = 86;
-    /// Offset of `terminal_tag` (`u16`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const TERMINAL_TAG: usize = 134;
 }
 
 /// Byte offsets for the `extended_selector44_indexed_line_continuation` record.
@@ -1006,9 +905,6 @@ pub(crate) mod legacy_140_single_incidence_profile_point {
     pub(crate) const LINK_TERMINATOR: usize = 90;
     /// Offset of `trailer_prefix` (`bytes[32]`). Spec §2.
     pub(crate) const TRAILER_PREFIX: usize = 96;
-    /// Offset of `identity_second` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const IDENTITY_SECOND: usize = 136;
 }
 
 /// Byte offsets for the `legacy_144_single_incidence_profile_point` record.
@@ -1025,9 +921,6 @@ pub(crate) mod legacy_144_single_incidence_profile_point {
     pub(crate) const HEADER: usize = 5;
     /// Offset of `sentinel` (`f32`, little-endian). Spec §2.
     pub(crate) const SENTINEL: usize = 13;
-    /// Offset of `native_kind` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const NATIVE_KIND: usize = 17;
     /// Stated value of `native_kind` (`u32`). Spec §2.
     pub(crate) const NATIVE_KIND_VALUE: u32 = 0x0000_0001;
     /// Offset of `zero_prefix` (`bytes[2]`). Spec §2.
@@ -1042,16 +935,10 @@ pub(crate) mod legacy_144_single_incidence_profile_point {
     pub(crate) const ZERO_STATE_PREFIX: usize = 39;
     /// Offset of `state_value` (`f64`, little-endian). Spec §2.
     pub(crate) const STATE_VALUE: usize = 48;
-    /// Stated value of `state_value` (`f64`). Spec §2.
-    #[cfg(test)]
-    pub(crate) const STATE_VALUE_VALUE: f64 = 1.0;
     /// Offset of `coordinate_tag` (`bytes[2]`). Spec §2.
     pub(crate) const COORDINATE_TAG: usize = 56;
     /// Offset of `coordinate_first` (`f64`, little-endian). Spec §2.
     pub(crate) const COORDINATE_FIRST: usize = 58;
-    /// Offset of `coordinate_second` (`f64`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const COORDINATE_SECOND: usize = 66;
     /// Offset of `zero_link_prefix` (`u16`, little-endian). Spec §2.
     pub(crate) const ZERO_LINK_PREFIX: usize = 74;
     /// Offset of `link_state` (`u16`, little-endian). Spec §2.
@@ -1126,9 +1013,6 @@ pub(crate) mod compact_legacy_96_profile_roster_curve {
     pub(crate) const ROLE: usize = 27;
     /// Stated value of `role` (`u16`). Spec §2.
     pub(crate) const ROLE_VALUE: u16 = 0x0001;
-    /// Offset of `state_at_29` (`u16`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const STATE_AT_29: usize = 29;
     /// Stated value of `state_at_29` (`u16`). Spec §2.
     pub(crate) const STATE_AT_29_VALUE: u16 = 0x0000;
     /// Offset of `selector` (`bytes[8]`). Spec §2.
@@ -1514,9 +1398,6 @@ pub(crate) mod current_geometry_locus_arc_handle_point {
     pub(crate) const COORDINATE_TAG: usize = 64;
     /// Offset of `coordinate_first` (`f64`, little-endian). Spec §2.
     pub(crate) const COORDINATE_FIRST: usize = 66;
-    /// Offset of `coordinate_second` (`f64`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const COORDINATE_SECOND: usize = 74;
     /// Offset of `handle_prefix` (`bytes[4]`). Spec §2.
     pub(crate) const HANDLE_PREFIX: usize = 82;
     /// Offset of `class_marker` (`bytes[4]`). Spec §2.
@@ -2181,9 +2062,6 @@ pub(crate) mod temporary_axis_reference_nine_scalar {
     pub(crate) const ZERO_BEFORE_VERSION: usize = 231;
     /// Stated value of `zero_before_version` (`bytes[4]`). Spec §2.
     pub(crate) const ZERO_BEFORE_VERSION_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
-    /// Offset of `version` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const VERSION: usize = 235;
     /// Offset of `axis_frame` (`f64[9]`, little-endian). Spec §2.
     pub(crate) const AXIS_FRAME: usize = 239;
 }
@@ -2977,9 +2855,6 @@ pub(crate) mod draft_extended_direction_frame {
 /// The fixed prefix ends at the relation terminator. An ordinary geometry point uses tail words `8`, `1`; a relation point uses `1`, `0`. The following native tail is bounded by a sketch marker at +158 or +162 after a four-byte separator, or by the terminal reference-table prefix.
 /// ```
 pub(crate) mod current_indexed_spatial_xyz_point_prefix {
-    /// Record length in bytes. Spec §2.
-    #[cfg(test)]
-    pub(crate) const LEN: usize = 96;
     /// Offset of `header` (`bytes[8]`). Spec §2.
     pub(crate) const HEADER: usize = 5;
     /// Offset of `sentinel` (`f32`, little-endian). Spec §2.
@@ -3078,24 +2953,6 @@ pub(crate) mod current_indexed_spatial_xyz_terminal_reference_prefix_long {
 pub(crate) mod compact_current_spatial_marker_point {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 82;
-    /// Offset of `marker` (`bytes[5]`). Spec §2.
-    #[cfg(test)]
-    pub(crate) const MARKER: usize = 0;
-    /// Offset of `header` (`bytes[8]`). Spec §2.
-    #[cfg(test)]
-    pub(crate) const HEADER: usize = 5;
-    /// Offset of `sentinel` (`f32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const SENTINEL: usize = 13;
-    /// Offset of `native_kind` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const NATIVE_KIND: usize = 17;
-    /// Offset of `profile_locus` (`bytes[4]`). Spec §2.
-    #[cfg(test)]
-    pub(crate) const PROFILE_LOCUS: usize = 23;
-    /// Offset of `profile_role` (`u16`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const PROFILE_ROLE: usize = 27;
     /// Offset of `selector` (`bytes[8]`). Spec §2.
     pub(crate) const SELECTOR: usize = 31;
     /// Offset of `state_value` (`f64`, little-endian). Spec §2.
@@ -3114,9 +2971,6 @@ pub(crate) mod compact_current_spatial_marker_point {
 /// The fixed coordinate prefix is shared by point and relation-handle markers. The record trailer follows the third coordinate.
 /// ```
 pub(crate) mod wide_spatial_marker_coordinate_prefix {
-    /// Record length in bytes. Spec §2.
-    #[cfg(test)]
-    pub(crate) const LEN: usize = 90;
     /// Offset of `coordinate_tag` (`bytes[2]`). Spec §2.
     pub(crate) const COORDINATE_TAG: usize = 64;
     /// Offset of `coordinates` (`f64[3]`, little-endian). Spec §2.
@@ -3740,34 +3594,6 @@ pub(crate) mod display_lists_extended_metadata {
     pub(crate) const FACE_KEY: usize = 100;
 }
 
-/// Byte offsets for the `parasolid_nurbs_curve_short` record.
-///
-/// Spec §2. Record length 25 B.
-///
-/// ```text
-/// Offsets begin after the type and optional first-of-type schema marker. This layout uses short XMT/pointer fields; extended indices shift subsequent fields.
-/// ```
-pub(crate) mod parasolid_nurbs_curve_short {
-    /// Record length in bytes. Spec §2.
-    pub(crate) const LEN: usize = 25;
-}
-
-/// Byte offsets for the `parasolid_construction_prefix` record.
-///
-/// Spec §2. Record length 8 B.
-///
-/// ```text
-/// Relative to the end of the schema token. Zero user-field width and a first BODY define this supported construction-stream prefix.
-/// ```
-pub(crate) mod parasolid_construction_prefix {
-    /// Record length in bytes. Spec §2.
-    pub(crate) const LEN: usize = 8;
-    /// Stated value of `user_field_width` (`u32`). Spec §2.
-    pub(crate) const USER_FIELD_WIDTH_VALUE: u32 = 0x0000_0000;
-    /// Stated value of `first_node_type` (`u16`). Spec §2.
-    pub(crate) const FIRST_NODE_TYPE_VALUE: u16 = 0x000c;
-}
-
 /// Byte offsets for the `visual_component_body_prefix` record.
 ///
 /// Spec §8. Record length 17 B.
@@ -4115,43 +3941,6 @@ pub(crate) mod compact_principal_plane_component {
     pub(crate) const TRAILER_KIND: usize = 122;
     /// Offset of `trailer_sentinel` (`u32`, little-endian). Spec §2.
     pub(crate) const TRAILER_SENTINEL: usize = 126;
-}
-
-/// Byte offsets for the `compact_principal_plane_component_padded` record.
-///
-/// Spec §2. Record length 142 B.
-///
-/// ```text
-/// The principal-plane component record with its feature number one word earlier. The 138-byte record of compact_principal_plane_component starts at +4: its source word is the time stamp and its time-stamp word is the padding.
-/// ```
-pub(crate) mod compact_principal_plane_component_padded {
-    /// Offset of `feature_number` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const FEATURE_NUMBER: usize = 0;
-    /// Offset of `time_stamp` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const TIME_STAMP: usize = 4;
-    /// Offset of `padding` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const PADDING: usize = 8;
-    /// Stated value of `padding` (`u32`). Spec §2.
-    #[cfg(test)]
-    pub(crate) const PADDING_VALUE: u32 = 0x0000_0000;
-    /// Offset of `selector` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const SELECTOR: usize = 14;
-    /// Offset of `matrix_present` (`u8`). Spec §2.
-    #[cfg(test)]
-    pub(crate) const MATRIX_PRESENT: usize = 18;
-    /// Offset of `basis` (`f64[9]`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const BASIS: usize = 19;
-    /// Offset of `trailer_kind` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const TRAILER_KIND: usize = 126;
-    /// Offset of `trailer_sentinel` (`u32`, little-endian). Spec §2.
-    #[cfg(test)]
-    pub(crate) const TRAILER_SENTINEL: usize = 130;
 }
 
 /// Byte offsets for the `compact_component_plane_frame` record.
@@ -5539,9 +5328,6 @@ pub(crate) mod sketch_pattern_member_relation {
 ///
 /// Spec §Extrusion feature objects. Record length 260 B.
 pub(crate) mod compact_mirror_plane_tail {
-    /// Record length in bytes. Spec §Extrusion feature objects.
-    #[cfg(test)]
-    pub(crate) const LEN: usize = 260;
     /// Offset of `sentinels` (`i32[2]`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const SENTINELS: usize = 30;
     /// Offset of `reserved` (`bytes[16]`). Spec §Extrusion feature objects.

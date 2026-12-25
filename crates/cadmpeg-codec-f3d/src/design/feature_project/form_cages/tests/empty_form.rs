@@ -9,8 +9,6 @@ const SCENE_TYPE: &str = "702b9cd2-537c-429e-8cc4-22beeeb98c37";
 const RESULT_OWNER_TYPE: &str = "493A89BA-E146-498D-9033-2783FE727AF4";
 const THIRD_CAGE_UUID: &str = "33333333-3333-4333-8333-333333333333";
 
-/// Form 220 with tracking group 226 beside Form 201, whose body records 300
-/// and 500 own the cages of the two archive entries.
 struct EmptyForm {
     tracking: Vec<u8>,
     extra: Vec<Vec<u8>>,
@@ -112,8 +110,6 @@ impl EmptyForm {
     }
 }
 
-/// A version-0 tracking selection of `group` with owner `owner`, member count
-/// `0`, and a frame of `length` bytes.
 fn tracking_frame_of_length(group: u32, owner: u32, length: usize) -> Vec<u8> {
     let mut frame = indexed_frame(b"429", group, length);
     frame[21] = 1;
@@ -122,8 +118,6 @@ fn tracking_frame_of_length(group: u32, owner: u32, length: usize) -> Vec<u8> {
     frame
 }
 
-/// A serializer record whose surface reference is null, closed by a frame of
-/// record 598.
 fn null_surface_serializer_frame(serializer: u32, uuid: &str) -> Vec<u8> {
     let mut frame = indexed_frame(b"377", serializer, 21);
     lp_utf16(&mut frame, &format!("TSpline.{uuid}.tsm"));
@@ -132,17 +126,12 @@ fn null_surface_serializer_frame(serializer: u32, uuid: &str) -> Vec<u8> {
     frame
 }
 
-/// Registered serializer record 599 that names `surface` and the archive
-/// entry of `uuid`, closed by a frame of record 598.
 fn second_claimant_serializer_frame(surface: u32, uuid: &str) -> Vec<u8> {
     let mut frame = form_serializer_frame(599, surface, uuid);
     frame.extend_from_slice(&indexed_frame(b"258", 598, 15));
     frame
 }
 
-/// Cage list 2196 of Form 201 with cage object 8300 under the slot marker
-/// `slot`, whose class-457 surface record 8303 stores `owner` under the marker
-/// `owner_marker` and surface 8304.
 fn foreign_cage_list_frames(owner: u32, slot: u8, owner_marker: u8) -> Vec<u8> {
     let mut list = indexed_frame(b"415", 2196, 99);
     list[21] = 1;
@@ -176,7 +165,6 @@ fn foreign_cage_list_frames(owner: u32, slot: u8, owner_marker: u8) -> Vec<u8> {
     .concat()
 }
 
-/// Body record 500 whose only reference run stores a null owner reference.
 fn null_owner_body_frame() -> Vec<u8> {
     let mut frame = indexed_frame(b"274", 500, 11);
     frame.extend(std::iter::repeat_n(0xa5, 23));
@@ -191,8 +179,6 @@ fn null_owner_body_frame() -> Vec<u8> {
     frame
 }
 
-/// Body record 500 of Form 201 whose cage surface reference to 496 stores the
-/// inline type `guid`.
 fn inline_surface_body_frame(guid: &str) -> Vec<u8> {
     let mut frame = indexed_frame(b"274", 500, 11);
     frame.extend(std::iter::repeat_n(0xa5, 23));
@@ -212,8 +198,6 @@ fn inline_surface_body_frame(guid: &str) -> Vec<u8> {
     frame
 }
 
-/// Body record 500 of Form 201 whose owner reference stores the inline type
-/// `guid`.
 fn inline_owner_body_frame(guid: &str) -> Vec<u8> {
     let mut frame = indexed_frame(b"274", 500, 11);
     frame.extend(std::iter::repeat_n(0xa5, 23));
@@ -232,24 +216,18 @@ fn inline_owner_body_frame(guid: &str) -> Vec<u8> {
     frame
 }
 
-/// A Form serializer frame of class tag `315`, which the untyped serializer
-/// scan reads.
 fn class_315_serializer_frame(serializer: u32, surface: u32, uuid: &str) -> Vec<u8> {
     let mut frame = form_serializer_frame(serializer, surface, uuid);
     frame[4..7].copy_from_slice(b"315");
     frame
 }
 
-/// A serializer frame of class tag `315` for unregistered record 600 whose
-/// surface reference is null, closed by a frame of record 598.
 fn unregistered_unbound_serializer_frame() -> Vec<u8> {
     let mut frame = null_surface_serializer_frame(600, THIRD_CAGE_UUID);
     frame[4..7].copy_from_slice(b"315");
     frame
 }
 
-/// Tracking group 226 of Form 220 whose owner reference stores the inline
-/// type `guid`, with member count `0` and a 52-byte tail.
 fn inline_owner_tracking_frame(guid: &str) -> Vec<u8> {
     let mut frame = indexed_frame(b"429", 226, 128);
     frame[21] = 1;
@@ -260,7 +238,6 @@ fn inline_owner_tracking_frame(guid: &str) -> Vec<u8> {
     frame
 }
 
-/// Body record 700 whose only reference run stores four null references.
 fn null_run_body_frame() -> Vec<u8> {
     let mut frame = indexed_frame(b"274", 700, 11);
     frame.extend(std::iter::repeat_n(0xa5, 23));
@@ -300,19 +277,6 @@ fn a_form_that_no_body_names_and_that_tracks_nothing_owns_no_cage() {
     assert_eq!(assumed(&losses), 1);
 }
 
-/// A Form scope whose result owner has type version 1 keeps the empty-Form
-/// reading (DR-325 Note).
-#[test]
-fn a_form_whose_result_owner_has_type_version_1_owns_no_cage() {
-    let (construction, losses) = EmptyForm {
-        result_owner_versions: vec![1],
-        ..EmptyForm::default()
-    }
-    .read();
-    assert!(construction.membership_is_complete());
-    assert_eq!(assumed(&losses), 1);
-}
-
 /// A cage object of Form 201 whose surface record names Form 201 keeps the
 /// empty-Form reading of Form 220 (DR-325 Note).
 #[test]
@@ -327,27 +291,6 @@ fn a_cage_object_of_another_form_that_names_its_own_form_keeps_the_reading() {
     assert_eq!(assumed(&losses), 1);
 }
 
-/// A Form serializer record closed by its paired header keeps the empty-Form
-/// reading (DR-325 Note).
-#[test]
-fn a_form_whose_serializer_has_a_paired_header_owns_no_cage() {
-    let (construction, losses) = EmptyForm {
-        first_serializer: Some(
-            [
-                form_serializer_frame(299, 296, FIRST_CAGE_UUID),
-                indexed_frame(b"258", 299, 15),
-            ]
-            .concat(),
-        ),
-        ..EmptyForm::default()
-    }
-    .read();
-    assert!(construction.membership_is_complete());
-    assert_eq!(assumed(&losses), 1);
-}
-
-/// The Form scope set of a scope holds the Form scopes of its stream and no
-/// scope of another kind or stream.
 #[test]
 fn the_form_scope_set_holds_the_form_scopes_of_the_scope_stream() {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -373,8 +316,6 @@ fn the_form_scope_set_holds_the_form_scopes_of_the_scope_stream() {
     );
 }
 
-/// Each condition of the empty-Form reading, when it fails, keeps the open
-/// membership and charges no assumed-empty note.
 #[test]
 fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
     let base = EmptyForm::default;

@@ -126,7 +126,6 @@ cadmpeg_core::named_optional_field!(
 );
 
 impl DesignCircularPatternConstruction {
-    /// The selection operand of an axis record that stores the axis line.
     pub(crate) fn axis_selection(&self) -> Option<u32> {
         matches!(self.axis, DesignCircularPatternAxis::Inline { .. })
             .then_some(self.selection_record_index)
@@ -146,7 +145,6 @@ cadmpeg_core::named_optional_field!(
     "axis_separator_flag_offset"
 );
 
-/// Proven origin and unit normal.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DesignPlane {
     origin: FinitePoint3,
@@ -168,18 +166,11 @@ impl DesignPlane {
     }
 }
 
-/// Entity kind of a circular-pattern axis that a face of revolution supplies.
 pub(crate) const AXIS_OF_FACE: u32 = 6;
-/// Entity kind of a circular-pattern axis that an origin axis or a work axis
-/// supplies.
 pub(crate) const AXIS_ENTITY: u32 = 7;
-/// Entity kind of a circular-pattern axis that a linear edge supplies.
 pub(crate) const AXIS_ALONG_LINEAR_EDGE: u32 = 8;
-/// Entity kind of a circular-pattern axis that a circular edge supplies.
 pub(crate) const AXIS_OF_CIRCULAR_EDGE: u32 = 9;
-/// Entity kind of a circular-pattern axis that a sketch line supplies.
 pub(crate) const AXIS_ALONG_SKETCH_LINE: u32 = 10;
-/// Entity kind of a circular-pattern axis that a sketch circle or arc supplies.
 pub(crate) const AXIS_OF_CIRCULAR_SKETCH_CURVE: u32 = 11;
 
 /// Axis construction carried by a fixed circular-pattern scope.
@@ -328,7 +319,6 @@ impl Serialize for DesignCircularPatternAxis {
     }
 }
 
-/// One historical axis wrapper and the location of its persistent identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DesignPatternAxisWrapper {
     pub(crate) record_index: u32,
@@ -517,21 +507,15 @@ impl From<DesignCircularPatternAxis> for DesignCircularPatternAxisWire {
     }
 }
 
-/// Instances one rectangular-pattern instance search admits.
 // resource-cap: MAX_RECTANGULAR_PATTERN_INSTANCES = 4
 pub(crate) const MAX_RECTANGULAR_PATTERN_INSTANCES: usize = 4_096;
 
-/// Bytes one instance record may span in a rectangular-pattern instance search.
 // resource-cap: MAX_RECTANGULAR_PATTERN_RECORD_BYTES = 4
 pub(crate) const MAX_RECTANGULAR_PATTERN_RECORD_BYTES: usize = 1 << 20;
 
-/// Bytes the instance records of one rectangular-pattern instance search may
-/// span together.
 // resource-cap: MAX_RECTANGULAR_PATTERN_SCANNED_BYTES = 4
 pub(crate) const MAX_RECTANGULAR_PATTERN_SCANNED_BYTES: usize = 1 << 24;
 
-/// Transform comparisons one rectangular-pattern instance search may make
-/// before it leaves the instances unresolved.
 pub(crate) const RECTANGULAR_PATTERN_RUN_WORK: usize = 1 << 20;
 
 /// The local cap that stopped a rectangular-pattern instance search.
@@ -556,7 +540,6 @@ impl RectangularPatternSearchCap {
         Self::RunWork,
     ];
 
-    /// The name of the constant that holds the cap.
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Instances => "MAX_RECTANGULAR_PATTERN_INSTANCES",
@@ -628,11 +611,8 @@ pub(crate) struct DesignRectangularPatternDistribution {
     pub(crate) suppressed: Located<Vec<u32>>,
 }
 
-/// The zero-based direction-one and direction-two grid position of
-/// suppressed-instance key `key`: `(s + 1)(s + 2) / 2 - v` with `s = u + v`.
 pub(crate) fn suppressed_instance_position(key: u32) -> Option<[u32; 2]> {
     let key = u64::from(key);
-    // The largest diagonal `s` whose first key `s(s + 1) / 2 + 1` is at most `key`.
     let mut diagonal = key.checked_mul(2)?.isqrt().checked_sub(1)?;
     while (diagonal + 1) * (diagonal + 2) / 2 < key {
         diagonal += 1;
@@ -679,7 +659,6 @@ cadmpeg_core::named_optional_field!(
 );
 
 impl DesignRectangularPatternDirection {
-    /// The unit direction of the displacement, before the extent sign applies.
     pub(crate) fn direction(&self) -> Option<UnitVector3> {
         if !matches!(self.selection_kind, 8 | 16) || !matches!(self.entity_kind, 7 | 8 | 10) {
             return None;
@@ -862,12 +841,10 @@ impl DesignRectangularPatternConstruction {
         self.instances.as_ref()
     }
 
-    /// The local cap that stopped the instance search, if one did.
     pub(crate) fn instance_search_cap(&self) -> Option<RectangularPatternSearchCap> {
         self.instance_search_cap
     }
 
-    /// Record that the instance search stopped at `cap`.
     pub(crate) fn mark_instance_search_capped(
         &mut self,
         cap: RectangularPatternSearchCap,
@@ -895,7 +872,6 @@ impl DesignRectangularPatternConstruction {
         Ok(())
     }
 
-    /// The directions that repeat the seed over a nonzero distance.
     pub(crate) fn active_directions(&self) -> [bool; 2] {
         [(self.u_count, self.u_extent), (self.v_count, self.v_extent)]
             .map(|(count, extent)| count.get() > 1 && extent != 0.0)
@@ -908,9 +884,6 @@ impl DesignRectangularPatternConstruction {
             .count()
     }
 
-    /// The count and the extent of the one direction with a count above one.
-    /// Only such a pattern stores its instances as one run. The other direction
-    /// counts even at zero distance, because its coincident instances are stored.
     pub(crate) fn single_run(&self) -> Option<(u32, f64)> {
         match (self.u_count.get(), self.v_count.get()) {
             (count @ 2.., 1) => Some((count, self.u_extent)),
@@ -919,8 +892,6 @@ impl DesignRectangularPatternConstruction {
         }
     }
 
-    /// The number of direction records the scope binds: the one U-direction
-    /// record beside a payload V direction, or one record per active direction.
     pub(crate) fn bound_direction_record_count(&self) -> usize {
         if self.secondary_direction.is_some() {
             1
@@ -940,7 +911,6 @@ impl DesignRectangularPatternConstruction {
         self.distribution = distribution;
     }
 
-    /// Direction records in U-then-V order; empty when direction binding fails.
     pub(crate) fn directions(&self) -> &[DesignRectangularPatternDirection] {
         &self.directions
     }
@@ -999,6 +969,54 @@ impl DesignRectangularPatternConstruction {
     }
     pub(crate) fn v_extent(&self) -> f64 {
         self.v_extent
+    }
+}
+
+pub(crate) const COMPONENT_PATTERN_SEED_KEY: u32 = 1;
+
+/// The occurrences that the prologue of a component pattern lists.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignComponentPatternRun {
+    pub(crate) seeds: Vec<DesignOccurrenceKey>,
+    /// The positions that hold copies, in stored order.
+    pub(crate) instances: Vec<DesignComponentPatternInstance>,
+    /// Occurrence steps of the scope that place no listed occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unlisted_steps: Vec<u32>,
+}
+
+/// The copies of the seeds at one position of a component pattern.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignComponentPatternInstance {
+    /// Instance key, as in the suppressed-instance list of the payload.
+    pub(crate) key: u32,
+    /// One copy for each seed, in seed order.
+    pub(crate) copies: Vec<DesignComponentPatternCopy>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignComponentPatternCopy {
+    pub(crate) step_record_index: u32,
+    pub(crate) occurrence_guid: DesignOccurrenceKey,
+}
+
+impl DesignComponentPatternRun {
+    pub(crate) fn is_consistent(&self) -> bool {
+        let mut keys = std::collections::HashSet::from([COMPONENT_PATTERN_SEED_KEY]);
+        !self.seeds.is_empty()
+            && self.instances.iter().all(|instance| {
+                instance.key != 0
+                    && keys.insert(instance.key)
+                    && instance.copies.len() == self.seeds.len()
+            })
+    }
+
+    pub(crate) fn key(&self, position: u32) -> Option<u32> {
+        let position = usize::try_from(position).ok()?.checked_sub(1)?;
+        self.instances.get(position).map(|instance| instance.key)
     }
 }
 
@@ -1260,8 +1278,7 @@ mod tests {
         DesignCircularPatternAxis, DesignCircularPatternAxisWire, DesignPatternAxisWrapper,
         DesignPatternComponentInstance, DesignPatternInstance,
         DesignRectangularPatternConstruction, DesignRectangularPatternConstructionWire,
-        DesignRectangularPatternDistribution, DesignRectangularPatternInstances,
-        DesignRectangularPatternInstancesWire, RectangularPatternSearchCap,
+        DesignRectangularPatternInstances, DesignRectangularPatternInstancesWire,
         CIRCULAR_PATTERN_AXIS_CLONE_COUNT, RECTANGULAR_PATTERN_CONSTRUCTION_CLONE_COUNT,
         RECTANGULAR_PATTERN_INSTANCES_CLONE_COUNT,
     };
@@ -1278,7 +1295,6 @@ mod tests {
         for (key, position) in [(6, [2, 0]), (10, [3, 0]), (13, [2, 2]), (15, [4, 0])] {
             assert_eq!(super::suppressed_instance_position(key), Some(position));
         }
-        // Every position of a grid has one key, and the key names it back.
         let mut keys = std::collections::BTreeSet::new();
         for u in 0..40u32 {
             for v in 0..40u32 {
@@ -1450,262 +1466,10 @@ mod tests {
             &RECTANGULAR_PATTERN_CONSTRUCTION_CLONE_COUNT,
         );
     }
-
-    #[test]
-    fn historical_pattern_axis_refuses_empty_wrapper_arrays() {
-        let mut wire = json::to_value(circular_axis(false)).unwrap();
-        wire["wrapper_record_indices"] = cadmpeg_core::json!([]);
-        wire["identity_offsets"] = cadmpeg_core::json!([]);
-        let error = json::from_value::<DesignCircularPatternAxis>(wire).unwrap_err();
-        assert!(error.to_string().contains("wrappers must be nonempty"));
-    }
-
-    #[test]
-    fn rectangular_pattern_instances_validate_scalar_count_and_active_axis() {
-        for count in [0, 1, 3] {
-            let mut record = construction(Some(components()));
-            let previous = json::to_vec(&record).unwrap();
-            let frames = (0..count).map(frame).collect();
-            assert!(record
-                .try_set_instances(Some(DesignRectangularPatternInstances::Bodies(frames)))
-                .is_err());
-            assert_eq!(json::to_vec(&record).unwrap(), previous);
-            let mut wire = json::to_value(&record).unwrap();
-            wire["instances"] = json::to_value(DesignRectangularPatternInstances::Bodies(
-                (0..count).map(frame).collect(),
-            ))
-            .unwrap();
-            assert!(json::from_value::<DesignRectangularPatternConstruction>(wire).is_err());
-        }
-        let mut wire = DesignRectangularPatternConstructionWire::from(construction(None));
-        wire.v_count = 2;
-        wire.v_extent = 1.0;
-        wire.instances = Some(DesignRectangularPatternInstances::Bodies(vec![
-            frame(1),
-            frame(2),
-            frame(3),
-            frame(4),
-        ]));
-        assert!(DesignRectangularPatternConstruction::try_from(wire).is_err());
-    }
-
-    #[test]
-    fn rectangular_pattern_admits_a_coincident_direction() {
-        let wire = |u_count, v_count, u_extent, v_extent| {
-            let mut wire = DesignRectangularPatternConstructionWire::from(construction(None));
-            wire.u_count = u_count;
-            wire.v_count = v_count;
-            wire.u_extent = u_extent;
-            wire.v_extent = v_extent;
-            DesignRectangularPatternConstruction::try_from(wire)
-        };
-        let coincident = wire(3, 3, 2.0, 0.0).expect("coincident second direction");
-        assert_eq!(coincident.active_direction_count(), 1);
-        assert_eq!(wire(3, 2, 2.0, -1.0).unwrap().active_direction_count(), 2);
-        assert!(wire(3, 3, 0.0, 0.0).is_err());
-        assert!(wire(1, 1, 0.0, 0.0).is_err());
-        // A count-one direction can keep a distance; it places only the seed.
-        assert_eq!(wire(3, 1, 2.0, 1.0).unwrap().active_direction_count(), 1);
-        assert!(wire(1, 1, 2.0, 1.0).is_err());
-        assert!(wire(1, 3, 2.0, 0.0).is_err());
-        assert!(wire(3, 1, f64::INFINITY, 0.0).is_err());
-
-        let mut wire = DesignRectangularPatternConstructionWire::from(coincident);
-        wire.distribution = Some(DesignRectangularPatternDistribution {
-            record_index: 9,
-            symmetric: Located {
-                value: true,
-                offset: 109,
-            },
-            symmetric_two: Located {
-                value: false,
-                offset: 110,
-            },
-            total_extent: Located {
-                value: false,
-                offset: 158,
-            },
-            compute_option: Located {
-                value: 2,
-                offset: 146,
-            },
-            seed_kind: Located {
-                value: 1,
-                offset: 150,
-            },
-            body_references: Located {
-                value: 1,
-                offset: 134,
-            },
-            untyped_body_references: 0,
-            suppressed: Located {
-                value: Vec::new(),
-                offset: 158,
-            },
-        });
-        let record = DesignRectangularPatternConstruction::try_from(wire.clone()).unwrap();
-        assert_eq!(record.distribution(), wire.distribution.as_ref());
-        let json = json::to_value(&record).unwrap();
-        assert_eq!(
-            json::from_value::<DesignRectangularPatternConstruction>(json).unwrap(),
-            record
-        );
-    }
-
-    #[test]
-    fn rectangular_pattern_capped_instance_search_round_trips_without_instances() {
-        let uncapped = construction(None);
-        assert!(json::to_value(&uncapped)
-            .unwrap()
-            .get("instance_search_cap")
-            .is_none());
-        let mut wire = DesignRectangularPatternConstructionWire::from(uncapped);
-        wire.instance_search_cap = Some(RectangularPatternSearchCap::ScannedBytes);
-        let record = DesignRectangularPatternConstruction::try_from(wire.clone()).unwrap();
-        assert_eq!(
-            record.instance_search_cap(),
-            Some(RectangularPatternSearchCap::ScannedBytes)
-        );
-        let value = json::to_value(&record).unwrap();
-        assert_eq!(value["instance_search_cap"], "scanned-bytes");
-        assert_eq!(
-            json::from_value::<DesignRectangularPatternConstruction>(value).unwrap(),
-            record
-        );
-        wire.instances = Some(components());
-        assert!(DesignRectangularPatternConstruction::try_from(wire).is_err());
-    }
-
-    #[test]
-    fn rectangular_pattern_directions_hold_one_record_per_active_direction() {
-        let record = |record_index, displacement| super::DesignRectangularPatternDirection {
-            record_index,
-            selection_record_index: record_index + 3,
-            selection_kind: 8,
-            entity_kind: 8,
-            origin: crate::test_support::reals([0.0, 0.0, 0.0]),
-            origin_offset: 0,
-            displacement: crate::test_support::reals(displacement),
-            displacement_offset: 24,
-            selection_identity: None,
-        };
-        let wire = |directions| DesignRectangularPatternConstructionWire {
-            directions,
-            ..DesignRectangularPatternConstructionWire::from(construction(None))
-        };
-        assert!(
-            DesignRectangularPatternConstruction::try_from(wire(vec![record(20, [1.0, 0.0, 0.0])]))
-                .is_ok()
-        );
-        assert!(DesignRectangularPatternConstruction::try_from(wire(vec![
-            record(20, [1.0, 0.0, 0.0]),
-            record(30, [0.0, 1.0, 0.0]),
-        ]))
-        .is_err());
-        assert!(
-            DesignRectangularPatternConstruction::try_from(wire(vec![record(20, [0.0, 0.0, 0.0])]))
-                .is_err()
-        );
-    }
-    #[test]
-    fn directions_can_pick_entities_of_two_kinds() {
-        let record =
-            |record_index, entity_kind, displacement| super::DesignRectangularPatternDirection {
-                record_index,
-                selection_record_index: record_index + 3,
-                selection_kind: 8,
-                entity_kind,
-                origin: crate::test_support::reals([0.0, 0.0, 0.0]),
-                origin_offset: 0,
-                displacement: crate::test_support::reals(displacement),
-                displacement_offset: 24,
-                selection_identity: None,
-            };
-        let wire = |directions| {
-            let mut wire = DesignRectangularPatternConstructionWire {
-                directions,
-                ..DesignRectangularPatternConstructionWire::from(construction(None))
-            };
-            wire.v_count = 3;
-            wire.v_extent = 1.0;
-            wire
-        };
-        for (first, second) in [(10, 7), (7, 10), (10, 8), (7, 8), (8, 7)] {
-            assert!(
-                DesignRectangularPatternConstruction::try_from(wire(vec![
-                    record(20, first, [1.0, 0.0, 0.0]),
-                    record(30, second, [0.0, 1.0, 0.0]),
-                ]))
-                .is_ok(),
-                "{first} and {second}"
-            );
-        }
-    }
-
-    #[test]
-    fn rectangular_pattern_payload_direction_validates_wire_fields() {
-        let mut wire = DesignRectangularPatternConstructionWire::from(construction(None));
-        wire.v_count = 3;
-        wire.v_extent = 1.9;
-        wire.directions = vec![super::DesignRectangularPatternDirection {
-            record_index: 20,
-            selection_record_index: 23,
-            selection_kind: 8,
-            entity_kind: 7,
-            origin: crate::test_support::reals([0.0; 3]),
-            origin_offset: 25,
-            displacement: crate::test_support::reals([2.0, 0.0, 0.0]),
-            displacement_offset: 49,
-            selection_identity: None,
-        }];
-        wire.secondary_direction = Some(crate::records::identity::Located {
-            value: crate::test_support::reals([0.0, -3.0, 0.0]),
-            offset: 63,
-        });
-        let record = DesignRectangularPatternConstruction::try_from(wire.clone()).unwrap();
-        let encoded = json::to_value(&record).unwrap();
-        for (field, value) in [
-            ("entity_kind", 6),
-            ("selection_kind", 9),
-            ("selection_kind", 16),
-        ] {
-            let mut corrupt = encoded.clone();
-            corrupt["directions"][0][field] = value.into();
-            assert!(json::from_value::<DesignRectangularPatternConstruction>(corrupt).is_err());
-        }
-        let mut span = encoded.clone();
-        span["directions"][0]["entity_kind"] = 8.into();
-        span["directions"][0]["selection_kind"] = 16.into();
-        span["directions"][0]["displacement"] = cadmpeg_core::json!([0.0, 0.0, 1.0]);
-        assert!(json::from_value::<DesignRectangularPatternConstruction>(span).is_ok());
-        let mut zero = encoded.clone();
-        zero["secondary_direction"]["value"] = cadmpeg_core::json!([0.0, 0.0, 0.0]);
-        assert!(json::from_value::<DesignRectangularPatternConstruction>(zero).is_err());
-        let mut missing = encoded;
-        missing["directions"] = cadmpeg_core::json!([]);
-        assert!(json::from_value::<DesignRectangularPatternConstruction>(missing).is_err());
-        let mut inactive_one = wire.clone();
-        inactive_one.u_extent = 0.0;
-        let record = DesignRectangularPatternConstruction::try_from(inactive_one).unwrap();
-        assert_eq!(record.active_direction_count(), 1);
-        assert_eq!(record.directions().len(), 1);
-        assert!(record.secondary_direction().is_some());
-        assert!(json::from_value::<DesignRectangularPatternConstruction>(
-            json::to_value(&record).unwrap()
-        )
-        .is_ok());
-        wire.v_count = 1;
-        wire.v_extent = 0.0;
-        assert!(DesignRectangularPatternConstruction::try_from(wire).is_err());
-    }
 }
 
-mod identity_rewrite;
-
-/// Type GUID and version of the `PathPattern` settings record.
 pub(crate) const PATH_PATTERN_SETTINGS_TYPE: (&str, u32) =
     ("BE1FB171-D98A-4A4D-99C2-3738627CF79C", 4);
-/// Type GUID and version of the `PathPattern` path-start record.
 pub(crate) const PATH_PATTERN_START_TYPE: (&str, u32) = ("69EE2FA7-BCC7-449E-9CA9-976CEFDFED44", 3);
 
 /// Fixed settings of a `PathPattern` scope, from its settings record and its

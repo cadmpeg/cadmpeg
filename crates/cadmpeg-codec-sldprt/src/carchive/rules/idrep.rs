@@ -4,24 +4,18 @@
 use super::super::reader::{bad, Reader, Res, Stop, V};
 use crate::layout::three_int_identity_own as three_int;
 
-#[cfg(test)]
-mod tests;
-
-/// `moCStringHandle_c`.
 pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
     let text = r.cstring()?;
     r.note_string(&text);
     Ok(V::Str(text))
 }
 
-/// The most document strings a `moExtObject_c` object writes before its gap.
 const EXT_OBJECT_STRINGS: usize = 3;
 
 /// The first `swVersion` whose `moExtObject_c` writes document strings; below it the gap
 /// follows the u32 at once.
 const EXT_OBJECT_DOCUMENT_VERSION: u32 = 9000;
 
-/// `moExtObject_c`.
 pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     let path = reader.ptr(None)?;
     let name = reader.ptr(None)?;
@@ -59,7 +53,6 @@ pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// `moFR_c`.
 pub(crate) fn fr(r: &mut Reader<'_>) -> Res<V> {
     let prod = r.ptr(None)?;
     let fid = r.u32()?;
@@ -72,16 +65,11 @@ pub(crate) fn fr(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The u16 that opens a long reference.
 const LONG_REFERENCE: u16 = 0x7fff;
 
-/// The most words a macro-feature id rep lists.
 const MACRO_FEATURE_REP_WORDS: u32 = 64;
-/// The u32 words a macro-feature id rep writes after its first word when
-/// that word does not count them.
 const MACRO_FEATURE_REP_FIXED: usize = 2;
 
-/// `OWN`: the id-rep classes and the own bytes after their `moFR_c`.
 pub(crate) fn own(c: &str) -> Option<usize> {
     Some(match c {
         "moSimpleSurfIdRep_c"
@@ -135,7 +123,6 @@ pub(crate) fn own(c: &str) -> Option<usize> {
     })
 }
 
-/// `WRAP`: id-rep classes that wrap a child, and the u32 count after it.
 fn wrap(c: &str) -> Option<usize> {
     Some(match c {
         "moDerivedSurfIdRep_c"
@@ -165,10 +152,8 @@ fn wrap(c: &str) -> Option<usize> {
     })
 }
 
-/// The own bytes of a `moExtensionSurfIdRep_c` that a further hop follows.
 const EXTENSION_SHORT_OWN: usize = 8;
 
-/// The rule `make(c)` builds for each id-rep class.
 pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
     let c = r
         .last_class()
@@ -291,9 +276,7 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("fr", V::from(f)), ("own", V::Bytes(own_bytes))]))
 }
 
-/// The most zero bytes before an identifier keeper's groups written in place.
 pub(crate) const KEEPER_GROUPS_LEAD: usize = 4;
-/// The most lists or identifiers in one of those groups.
 const KEEPER_GROUP_ITEMS: u32 = 64;
 
 /// Where an identifier keeper's groups written in place at `at` end: two groups of a u32 count

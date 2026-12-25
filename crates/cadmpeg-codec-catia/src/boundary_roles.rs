@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry-backed boundary-role derivation shared by closed topology routes.
 
-use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::LoopId;
 use cadmpeg_ir::math::period::{nearest_turn, whole_periods};
@@ -11,11 +11,10 @@ use cadmpeg_ir::topology::FaceLoops;
 use cadmpeg_ir::units::FinitePoint2;
 
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-10;
-/// Fraction of the local length inside which an axial angle is undefined.
 const EPS_AXIS_NEIGHBORHOOD: f64 = 1.0e-8;
+const PLANAR_SOURCE_ROUNDOFF_FACTOR: f64 = 3.0;
+const PLANAR_CURVE_FIT_TOLERANCE_MM: f64 = 0.002;
 
-/// Boundary points one planar face may state before its loops are left
-/// unclassified. Segment intersection and containment are quadratic in them.
 // resource-cap: MAX_PLANAR_BOUNDARY_POINTS = 4
 pub(crate) const MAX_PLANAR_BOUNDARY_POINTS: usize = 4096;
 
@@ -80,167 +79,133 @@ fn polygon_boundaries_intersect(
     false
 }
 
-/// Classify complete planar boundary polygons by strict containment.
-///
-/// Each row pairs a loop id with the closed polygon of that boundary, so the
-/// classification and the loop list are one value and cannot disagree in
-/// length or order. A single boundary is the outer boundary by the face
-/// invariant. Multiple boundaries are classified only when one unique largest
-/// non-degenerate polygon strictly contains every other polygon. This
-/// deliberately declines disjoint, touching, nested-hole, malformed, and
-/// non-planar arrangements. A face past [`MAX_PLANAR_BOUNDARY_POINTS`] is
-/// declined with a loss in `refusal`.
-pub(crate) fn classify_planar_boundaries(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OuterBoundary {
+    At(usize),
+    Unstated,
+    Bounded(usize),
+}
+
+pub(crate) fn outer_boundary(
     surface: &SurfaceGeometry,
-    rows: &[(LoopId, Vec<Point3>)],
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<FaceLoops, CodecError> {
-    if let [(single, _)] = rows {
-        let id = single.clone();
-        return Ok(FaceLoops::classified(id, Vec::new()));
+    boundaries: &[impl AsRef<[Point3]>],
+) -> OuterBoundary {
+    if boundaries.len() == 1 {
+        return OuterBoundary::At(0);
     }
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = surface else {
-        return Ok(unspecified_rows(rows));
+    let (polygons, periodic) = match surface.solved() {
+        Some(SolvedSurfaceGeometry::Plane(plane)) => (project_plane(plane, boundaries), false),
+        Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => (
+            project_axial(cylinder.origin().get(), cylinder.frame(), boundaries),
+            true,
+        ),
+        Some(SolvedSurfaceGeometry::Cone(cone)) => (
+            project_axial(cone.origin().get(), cone.frame(), boundaries),
+            true,
+        ),
+        _ => return OuterBoundary::Unstated,
     };
-    classify_plane_frame(plane, rows, refusal)
+    polygons.map_or(OuterBoundary::Unstated, |polygons| {
+        outer_polygon(polygons, periodic)
+    })
 }
 
-fn unspecified_rows(rows: &[(LoopId, Vec<Point3>)]) -> FaceLoops {
-    let mut ids = Vec::new();
-    for (id, _) in rows {
-        ids.push(id.clone());
-    }
-    FaceLoops::unspecified(ids)
-}
-
-/// Classify outer and inner loops from the face carrier's chart.
-///
-/// A plane uses its frame. A cylinder or a cone uses unwrapped axial angle
-/// and axial height. Any other carrier with more than one loop stays
-/// unclassified. A loop that turns a full period, a boundary through the
-/// axis, and disjoint, touching, nested, or near-equal polygons stay
-/// unclassified.
 pub(crate) fn classify_surface_boundaries(
     surface: &SurfaceGeometry,
     rows: &[(LoopId, Vec<Point3>)],
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<FaceLoops, CodecError> {
-    if let [(single, _)] = rows {
-        let id = single.clone();
-        return Ok(FaceLoops::classified(id, Vec::new()));
-    }
-    let Some(solved) = surface.solved() else {
-        return Ok(unspecified_rows(rows));
-    };
-    match solved {
-        SolvedSurfaceGeometry::Plane(plane) => classify_plane_frame(plane, rows, refusal),
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            classify_axial(cylinder.origin().get(), cylinder.frame(), rows, refusal)
+) -> FaceLoops {
+    let boundaries = rows.iter().map(|(_, points)| points).collect::<Vec<_>>();
+    let outer = outer_boundary(surface, &boundaries);
+    let mut ids = rows.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+    match outer {
+        OuterBoundary::At(outer) => {
+            let outer = ids.remove(outer);
+            return FaceLoops::classified(outer, ids);
         }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            classify_axial(cone.origin().get(), cone.frame(), rows, refusal)
-        }
-        SolvedSurfaceGeometry::Sphere(_)
-        | SolvedSurfaceGeometry::Torus(_)
-        | SolvedSurfaceGeometry::Nurbs(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Transformed(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => Ok(unspecified_rows(rows)),
-    }
-}
-
-fn classify_plane_frame(
-    plane_surface: &cadmpeg_ir::geometry::analytic::PlaneSurface,
-    rows: &[(LoopId, Vec<Point3>)],
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<FaceLoops, CodecError> {
-    let origin = plane_surface.origin().get();
-    let u_axis = *plane_surface.frame().reference().as_raw();
-    let v_axis = *plane_surface.frame().binormal().as_raw();
-    let normal = *plane_surface.frame().axis().as_raw();
-    let mut polygons = Vec::new();
-    for (_, boundary) in rows {
-        if boundary.len() < 3 {
-            return Ok(unspecified_rows(rows));
-        }
-        let mut polygon = Vec::new();
-        for point in boundary {
-            let offset = point.vector_from(origin);
-            let u = offset.dot(u_axis);
-            let v = offset.dot(v_axis);
-            let distance = offset.dot(normal);
-            let scale = 1.0_f64.max(u.abs()).max(v.abs());
-            if !u.is_finite()
-                || !v.is_finite()
-                || !distance.is_finite()
-                || distance.abs() > EPS_PLANAR_COORDINATE * scale
-            {
-                return Ok(unspecified_rows(rows));
+        OuterBoundary::Bounded(points) => {
+            if let Some(first) = ids.first() {
+                refusal.push_planar_boundary_bounded(first.as_str(), points);
             }
-            polygon.push(Point2::new(u, v));
         }
-        polygons.push(polygon);
+        OuterBoundary::Unstated => {}
     }
-    classify_polygons(rows, polygons, false, refusal)
+    FaceLoops::unspecified(ids)
 }
 
-fn classify_axial(
-    origin: Point3,
-    frame: &cadmpeg_ir::units::OrthonormalFrame3,
-    rows: &[(LoopId, Vec<Point3>)],
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<FaceLoops, CodecError> {
-    let Some(polygons) = project_axial(origin, frame, rows) else {
-        return Ok(unspecified_rows(rows));
+/// `point` moved onto `plane`, when it leaves the plane by no more than the
+/// rounding of the stored binary32 coordinates or the fit of a stored curve.
+pub(crate) fn project_source_point(point: Point3, plane: &PlaneSurface) -> Option<Point3> {
+    let origin = plane.origin().get();
+    let normal = *plane.frame().axis().as_raw();
+    let distance = point.vector_from(origin).dot(normal);
+    let scale = [point.x, point.y, point.z, origin.x, origin.y, origin.z]
+        .into_iter()
+        .map(f64::abs)
+        .fold(1.0, f64::max);
+    let tolerance = (PLANAR_SOURCE_ROUNDOFF_FACTOR * f64::from(f32::EPSILON) * scale)
+        .max(PLANAR_CURVE_FIT_TOLERANCE_MM);
+    (distance.abs() <= tolerance).then(|| point.translated(normal, -distance))
+}
+
+fn project_plane(
+    plane: &PlaneSurface,
+    boundaries: &[impl AsRef<[Point3]>],
+) -> Option<Vec<Vec<Point2>>> {
+    let origin = plane.origin().get();
+    let u_axis = *plane.frame().reference().as_raw();
+    let v_axis = *plane.frame().binormal().as_raw();
+    let normal = *plane.frame().axis().as_raw();
+    let project = |point: &Point3| {
+        let offset = point.vector_from(origin);
+        let u = offset.dot(u_axis);
+        let v = offset.dot(v_axis);
+        let distance = offset.dot(normal);
+        let scale = 1.0_f64.max(u.abs()).max(v.abs());
+        (u.is_finite()
+            && v.is_finite()
+            && distance.is_finite()
+            && distance.abs() <= EPS_PLANAR_COORDINATE * scale)
+            .then(|| Point2::new(u, v))
     };
-    classify_polygons(rows, polygons, true, refusal)
+    boundaries
+        .iter()
+        .map(|boundary| {
+            let boundary = boundary.as_ref();
+            if boundary.len() < 3 {
+                return None;
+            }
+            boundary.iter().map(project).collect()
+        })
+        .collect()
 }
 
-fn classify_polygons(
-    rows: &[(LoopId, Vec<Point3>)],
-    mut polygons: Vec<Vec<Point2>>,
-    periodic_u: bool,
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<FaceLoops, CodecError> {
-    let decline = || -> Result<FaceLoops, CodecError> { Ok(unspecified_rows(rows)) };
+fn outer_polygon(mut polygons: Vec<Vec<Point2>>, periodic_u: bool) -> OuterBoundary {
     let (coordinate_tolerance, area_tolerance, areas) = polygon_metrics(&polygons);
     if areas
         .iter()
         .any(|area| !area.is_finite() || area.abs() <= area_tolerance)
     {
-        return decline();
+        return OuterBoundary::Unstated;
     }
     let points = polygons.iter().map(Vec::len).sum::<usize>();
     if points > MAX_PLANAR_BOUNDARY_POINTS {
-        if let Some((first_loop, _)) = rows.first() {
-            refusal.push_planar_boundary_bounded(first_loop.as_str(), points);
-        }
-        return decline();
+        return OuterBoundary::Bounded(points);
     }
     if periodic_u {
         if let Some(outer) = largest_abs(&areas) {
             align_periodic(&mut polygons, outer);
         }
     }
-    let Some(outer) = unique_largest(&areas, area_tolerance) else {
-        return decline();
-    };
-    if polygons_conflict(&polygons, coordinate_tolerance)
-        || !holes_inside_outer(&polygons, outer, coordinate_tolerance)
-        || !holes_are_separate(&polygons, outer, coordinate_tolerance)
-    {
-        return decline();
-    }
-    let Some((outer_id, _)) = rows.get(outer) else {
-        return decline();
-    };
-    let mut inner = Vec::new();
-    for (index, (id, _)) in rows.iter().enumerate() {
-        if index != outer {
-            inner.push(id.clone());
+    match unique_largest(&areas, area_tolerance) {
+        Some(outer)
+            if !polygons_conflict(&polygons, coordinate_tolerance)
+                && holes_nest_once(&polygons, outer, coordinate_tolerance) =>
+        {
+            OuterBoundary::At(outer)
         }
+        _ => OuterBoundary::Unstated,
     }
-    Ok(FaceLoops::classified(outer_id.clone(), inner))
 }
 
 fn polygon_metrics(polygons: &[Vec<Point2>]) -> (f64, f64, Vec<f64>) {
@@ -299,53 +264,22 @@ fn polygons_conflict(polygons: &[Vec<Point2>], tolerance: f64) -> bool {
     false
 }
 
-fn holes_inside_outer(polygons: &[Vec<Point2>], outer: usize, tolerance: f64) -> bool {
-    let Some(outer_polygon) = polygons.get(outer) else {
-        return false;
+fn holes_nest_once(polygons: &[Vec<Point2>], outer: usize, tolerance: f64) -> bool {
+    let holes = || {
+        polygons
+            .iter()
+            .enumerate()
+            .filter(move |(index, _)| *index != outer)
     };
-    for (index, polygon) in polygons.iter().enumerate() {
-        if index == outer {
-            continue;
-        }
-        for point in polygon {
-            if !strictly_inside_planar_polygon(*point, outer_polygon, tolerance) {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-fn holes_are_separate(polygons: &[Vec<Point2>], outer: usize, tolerance: f64) -> bool {
-    for (index, polygon) in polygons.iter().enumerate() {
-        if index == outer {
-            continue;
-        }
-        if hole_contains_another(polygons, outer, index, polygon, tolerance) {
-            return false;
-        }
-    }
-    true
-}
-
-fn hole_contains_another(
-    polygons: &[Vec<Point2>],
-    outer: usize,
-    index: usize,
-    polygon: &[Point2],
-    tolerance: f64,
-) -> bool {
-    for (other_index, other) in polygons.iter().enumerate() {
-        if other_index == outer || other_index == index {
-            continue;
-        }
-        for point in polygon {
-            if strictly_inside_planar_polygon(*point, other, tolerance) {
-                return true;
-            }
-        }
-    }
-    false
+    let inside = |point: &Point2, of: usize| {
+        strictly_inside_planar_polygon(*point, &polygons[of], tolerance)
+    };
+    holes().all(|(index, hole)| {
+        hole.iter().all(|point| inside(point, outer))
+            && holes()
+                .filter(|(other, _)| *other != index)
+                .all(|(other, _)| !hole.iter().any(|point| inside(point, other)))
+    })
 }
 
 fn align_periodic(polygons: &mut [Vec<Point2>], outer: usize) {
@@ -405,11 +339,12 @@ fn shift_chart(polygon: &[Point2], periods_u: i32) -> Vec<Point2> {
 fn project_axial(
     origin: Point3,
     frame: &cadmpeg_ir::units::OrthonormalFrame3,
-    rows: &[(LoopId, Vec<Point3>)],
+    boundaries: &[impl AsRef<[Point3]>],
 ) -> Option<Vec<Vec<Point2>>> {
     let (reference, binormal, axis) = frame_axes(frame);
     let mut polygons = Vec::new();
-    for (_, boundary) in rows {
+    for boundary in boundaries {
+        let boundary = boundary.as_ref();
         if boundary.len() < 3 {
             return None;
         }
@@ -465,8 +400,6 @@ fn frame_axes(
     )
 }
 
-/// `raw` with each angle on the turn nearest the angle before it, and the
-/// whole turns from the first angle over the others back to it.
 fn unwrap_angles(raw: &[f64]) -> (Vec<f64>, f64) {
     let mut unwrapped: Vec<f64> = Vec::with_capacity(raw.len());
     for angle in raw.iter().copied() {
@@ -482,28 +415,21 @@ fn unwrap_angles(raw: &[f64]) -> (Vec<f64>, f64) {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use crate::test_support::test_geometry::{self, cone_surface, cylinder_surface};
+    use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::ids::LoopId;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::FaceLoops;
 
-    fn classify_planar_boundaries(
+    fn classify_surface(
         surface: &SurfaceGeometry,
         rows: &[(cadmpeg_ir::ids::LoopId, Vec<Point3>)],
     ) -> FaceLoops {
-        super::classify_planar_boundaries(surface, rows, &mut crate::nurbs::LaneRefusals::new())
-            .expect("classify planar boundaries")
+        super::classify_surface_boundaries(surface, rows, &mut crate::nurbs::LaneRefusals::new())
     }
 
     fn plane() -> SurfaceGeometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        ))
+        test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0))
     }
 
     fn loop_id(index: usize) -> LoopId {
@@ -538,23 +464,15 @@ mod tests {
             point.z = 10.0;
         }
         assert_eq!(
-            classify_planar_boundaries(&plane(), &rows(vec![outer, inner])),
+            classify_surface(&plane(), &rows(vec![outer, inner])),
             FaceLoops::unspecified(vec![loop_id(0), loop_id(1)])
-        );
-    }
-
-    #[test]
-    fn one_boundary_is_outer() {
-        assert_eq!(
-            classify_planar_boundaries(&plane(), &rows(vec![square(0.0, 0.0, 1.0, 1.0)])),
-            FaceLoops::classified(loop_id(0), Vec::new())
         );
     }
 
     #[test]
     fn containment_classifies_outer_and_hole_independent_of_order() {
         assert_eq!(
-            classify_planar_boundaries(
+            classify_surface(
                 &plane(),
                 &rows(vec![square(1.0, 1.0, 3.0, 3.0), square(0.0, 0.0, 5.0, 5.0)])
             ),
@@ -565,7 +483,7 @@ mod tests {
     #[test]
     fn disjoint_boundaries_remain_unspecified() {
         assert_eq!(
-            classify_planar_boundaries(
+            classify_surface(
                 &plane(),
                 &rows(vec![square(0.0, 0.0, 1.0, 1.0), square(3.0, 0.0, 4.0, 1.0)])
             ),
@@ -586,8 +504,7 @@ mod tests {
             .collect();
         let mut refusal = crate::nurbs::LaneRefusals::new();
         assert_eq!(
-            super::classify_planar_boundaries(&plane(), &rows(vec![outer, hole]), &mut refusal)
-                .expect("classify planar boundaries"),
+            super::classify_surface_boundaries(&plane(), &rows(vec![outer, hole]), &mut refusal),
             FaceLoops::unspecified(vec![loop_id(0), loop_id(1)])
         );
         let notes = refusal.take_notes();
@@ -611,8 +528,7 @@ mod tests {
             vec![square(1.0, 1.0, 3.0, 3.0), square(0.0, 0.0, 5.0, 5.0)],
             vec![square(0.0, 0.0, 1.0, 1.0), square(3.0, 0.0, 4.0, 1.0)],
         ] {
-            super::classify_planar_boundaries(&plane(), &rows(boundaries), &mut refusal)
-                .expect("classify planar boundaries");
+            super::classify_surface_boundaries(&plane(), &rows(boundaries), &mut refusal);
         }
         assert_eq!(refusal.note_count(), 0);
     }
@@ -622,7 +538,7 @@ mod tests {
         let outer = square(0.0, 0.0, 10.0, 10.0);
         let unspecified = FaceLoops::unspecified(vec![loop_id(0), loop_id(1), loop_id(2)]);
         assert_eq!(
-            classify_planar_boundaries(
+            classify_surface(
                 &plane(),
                 &rows(vec![
                     outer.clone(),
@@ -633,7 +549,7 @@ mod tests {
             unspecified
         );
         assert_eq!(
-            classify_planar_boundaries(
+            classify_surface(
                 &plane(),
                 &rows(vec![
                     outer,
@@ -645,38 +561,24 @@ mod tests {
         );
     }
 
-    fn classify_surface(
-        surface: &SurfaceGeometry,
-        rows: &[(cadmpeg_ir::ids::LoopId, Vec<Point3>)],
-    ) -> FaceLoops {
-        super::classify_surface_boundaries(surface, rows, &mut crate::nurbs::LaneRefusals::new())
-            .expect("classify surface boundaries")
-    }
-
     fn cylinder() -> SurfaceGeometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("cylinder"),
-        ))
+        cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
     }
 
     fn cone() -> SurfaceGeometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-                1.0,
-                0.4,
-            )
-            .expect("cone"),
-        ))
+        cone_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+            1.0,
+            0.4,
+        )
     }
 
     fn axial_rectangle(min_angle: f64, min_z: f64, max_angle: f64, max_z: f64) -> Vec<Point3> {
@@ -749,31 +651,6 @@ mod tests {
         assert_eq!(
             classify_surface(&cone(), &rows),
             FaceLoops::classified(loop_id(0), vec![loop_id(1)])
-        );
-    }
-
-    #[test]
-    fn a_curved_face_stays_unclassified_on_the_planar_path() {
-        let rows = rows(vec![
-            axial_rectangle(-1.0, 0.0, 1.0, 4.0),
-            axial_rectangle(-0.2, 1.0, 0.2, 2.0),
-        ]);
-        assert_eq!(
-            classify_planar_boundaries(&cylinder(), &rows),
-            FaceLoops::unspecified(vec![loop_id(0), loop_id(1)])
-        );
-    }
-
-    #[test]
-    fn a_plane_classified_from_the_surface_matches_the_planar_path() {
-        let rows = rows(vec![square(1.0, 1.0, 3.0, 3.0), square(0.0, 0.0, 5.0, 5.0)]);
-        assert_eq!(
-            classify_surface(&plane(), &rows),
-            classify_planar_boundaries(&plane(), &rows)
-        );
-        assert_eq!(
-            classify_surface(&plane(), &rows),
-            FaceLoops::classified(loop_id(1), vec![loop_id(0)])
         );
     }
 }

@@ -43,33 +43,20 @@ const HEADER: &[&str] = &[
 
 const AFTER_TIMELINE: i64 = i64::MAX;
 
-/// Arguments for `query history`.
 #[derive(Debug, Args)]
 pub(crate) struct HistoryArgs {
-    /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.
     #[arg(value_name = "FILE")]
     file: PathBuf,
-    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
-    /// Product definition: exact id, label, source name, or unique id suffix.
     #[arg(long, value_name = "ID")]
     scope: Option<String>,
-    /// Configuration: exact id, name, or unique id suffix.
-    ///
-    /// With no `--config`, every evaluation and current state is a row. A
-    /// configuration of this scope keeps evaluations of that configuration,
-    /// and keeps current states only when it is the active configuration.
-    /// A configuration of another scope leaves this scope on its active
-    /// configuration.
     #[arg(long, value_name = "ID")]
     config: Option<String>,
-    /// Native decode selection.
     #[command(flatten)]
     decode: super::load::QueryDecodeArgs,
 }
 
-/// Runs `query history`.
 pub(super) fn run(inputs: &InputCatalog, args: &HistoryArgs) -> Result<(), ApplicationError> {
     let ir = semantic::load_design(inputs, &args.file, &args.decode, "history")?;
     render(&ir, args).map_err(ApplicationError::from)
@@ -156,7 +143,6 @@ fn keep_current(choice: &ScopeChoice, config_selected: bool) -> bool {
     !config_selected || !choice.requested || choice.configuration == choice.active
 }
 
-/// What the base chain of an evaluation states.
 struct StoredCounts {
     bodies: Option<usize>,
     depth: Option<u64>,

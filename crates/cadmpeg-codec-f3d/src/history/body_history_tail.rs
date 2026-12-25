@@ -20,14 +20,11 @@ use crate::history_records::{
 };
 use crate::loss::F3dLossCode;
 
-/// Reserve work for state chains and cached body lookups.
 // resource-cap: MAX_HISTORY_TAIL_WORK = 4
 const MAX_HISTORY_TAIL_WORK: usize = 1 << 21;
-/// Bound total closure construction and interval proofs in one pass.
 // resource-cap: MAX_HISTORY_TAIL_TOTAL_WORK = 4
 const MAX_HISTORY_TAIL_TOTAL_WORK: usize = 1 << 28;
 
-/// Reserve closure walks and record comparisons for both touch modes.
 fn tail_work_limit(slots: usize, ceiling: usize) -> usize {
     slots
         .checked_mul(16)
@@ -43,7 +40,6 @@ fn topology_slots(topology: &AsmHistoricalTopology) -> Option<usize> {
         .try_fold(0usize, |count, family| count.checked_add(family.len()))
 }
 
-/// Charge a walk of every slot of `topology`.
 fn charge_slots(topology: &AsmHistoricalTopology, work: &WorkBudget) -> bool {
     let Some(slots) = topology_slots(topology) else {
         work.exhaust();
@@ -52,7 +48,6 @@ fn charge_slots(topology: &AsmHistoricalTopology, work: &WorkBudget) -> bool {
     work.charge_by(work_units(slots))
 }
 
-/// Size the allowance from deltas without materializing state topologies.
 fn tail_work(histories: &[AsmHistory]) -> WorkBudget {
     let slots = histories.iter().try_fold(0usize, |total, history| {
         let Some(order) = history.states_oldest_first() else {
@@ -112,16 +107,12 @@ enum TailStart {
     Repeated(i64),
 }
 
-/// Bodies that change after their last feature, or of which that is not known.
 #[derive(Debug, Default)]
 pub(crate) struct BodyHistoryTails {
     pub(crate) tails: Vec<BodyHistoryTail>,
-    /// Bodies no decoded history holds, with the last feature that outputs each.
     pub(crate) unread: Vec<(BodyId, FeatureId)>,
 }
 
-/// An unsuppressed feature of a timeline, with the bodies that it makes or
-/// changes.
 pub(crate) struct Change<'a> {
     pub(crate) feature: &'a FeatureId,
     pub(crate) ordinal: u64,
@@ -315,10 +306,6 @@ fn collect_with_work(
     BodyHistoryTails { tails, unread }
 }
 
-/// Evaluate each unique transition required by `group_jobs` once across
-/// state-ordered parallel chunks, stepping one local `(prev, curr)` topology
-/// pair forward per chunk. Returns `None` if work is exhausted so the caller
-/// falls back to the exact serial walk.
 fn precompute_touch_cache<'h>(
     changes: &[Change<'_>],
     history_index: usize,
@@ -419,7 +406,6 @@ fn precompute_touch_cache<'h>(
     let chunk_results = history.with_checkpoints(max_needed_rank, |checkpoints| {
         Schedule::at_once(cadmpeg_core::parallelism()).map(chunks.len(), |chunk_idx| {
             if let Some(&(first_pos, _, _)) = chunks[chunk_idx].first() {
-                // The walk of a chunk starts from the state before its first.
                 checkpoints.wait(
                     first_pos
                         .checked_sub(1)
@@ -710,9 +696,6 @@ fn eval_job<'h>(
         ));
     }
     if current == head.state_id {
-        // A final state that a feature places proves nothing about the
-        // states before it: another body's feature can change this body
-        // between two of its own features.
         if let Some(slot) = super::body_closures::stable_ref(body.as_str()) {
             if let Some((start, end, previous)) = interior_gap(
                 changes,
@@ -759,7 +742,6 @@ fn eval_job<'h>(
     None
 }
 
-/// The cached touch result of each delta state and touch mode.
 type TouchCache = FastMap<(*const AsmDeltaState, bool), CachedStateTouch>;
 
 struct GapContext<'a, 'b, 'h> {
@@ -768,10 +750,6 @@ struct GapContext<'a, 'b, 'h> {
     revisions: &'a mut Option<Revisions<'h>>,
 }
 
-/// The first state of `body`'s history that changes the body, that no
-/// projected feature outputting the body places, and that a state placed by
-/// such a feature follows. Returns the nearest earlier placed state, the
-/// state, and the feature that places the earlier state.
 fn interior_gap<'h>(
     changes: &[Change<'_>],
     (history_index, history): (usize, &'h AsmHistory),
@@ -830,8 +808,6 @@ enum CachedStateTouch {
     Touched(Option<Vec<i64>>),
 }
 
-/// Whether a transition from the state `previous` to `current` changes `body`,
-/// or that is not known.
 fn changed_after_with_store<'h>(
     history: &'h AsmHistory,
     histories: &[AsmHistory],
@@ -855,7 +831,6 @@ fn changed_after_with_store<'h>(
     if !work.charge_by(interval.len()) {
         return true;
     }
-    // Walk oldest first: each state then materializes from the one before.
     let mut before = interval.previous;
     for state in interval.states().rev() {
         let step = (std::mem::replace(&mut before, state), state);
@@ -866,8 +841,6 @@ fn changed_after_with_store<'h>(
     false
 }
 
-/// Whether the step from `before` to `state` changes `body`. `None` where that
-/// is not known.
 fn touches<'h>(
     history: &'h AsmHistory,
     (before, state): (&AsmDeltaState, &AsmDeltaState),
@@ -912,9 +885,6 @@ fn touches<'h>(
     Some(false)
 }
 
-/// The changed bodies that hold a record which the step from `before` to
-/// `after` takes away, or with `deleted` false brings. `None` where a state has
-/// no topology or `work` runs out.
 fn step_touch<'h>(
     history: &'h AsmHistory,
     (before, after, transition): (&AsmDeltaState, &AsmDeltaState, &AsmHistoricalTransition),
@@ -955,10 +925,6 @@ fn step_touch<'h>(
     (!work.exhausted()).then_some(CachedStateTouch::Touched(bodies))
 }
 
-/// Forward closure maps incrementally maintained across transitions so
-/// body-change checks avoid rebuilding two fresh [`BodyClosures`] indexes on
-/// every changed step. Falls back to fresh [`BodyClosures`] whenever an index
-/// misses a required relation or carrier.
 #[derive(Default)]
 struct ClosureUndo {
     body_regions: FastMap<i64, Option<Vec<i64>>>,
@@ -1392,8 +1358,6 @@ fn same_body_cached(
     )
 }
 
-/// The bodies of `bodies` that [`same_body`] does not find unchanged from
-/// `before` to `after`.
 fn changed_bodies(
     history: &AsmHistory,
     (before, after): (&AsmDeltaState, &AsmDeltaState),
@@ -1433,8 +1397,6 @@ fn changed_bodies(
         .collect()
 }
 
-/// Whether two tables sorted by `key` hold equal rows for each of `slots`,
-/// which are sorted. False where `work` runs out.
 fn sorted_rows_equal<T: PartialEq>(
     left: &crate::history_records::SharedVec<T>,
     right: &crate::history_records::SharedVec<T>,
@@ -1507,7 +1469,6 @@ fn sorted_rows_equal<T: PartialEq>(
     true
 }
 
-/// Two states of a history, with the closure indexes of their topologies.
 struct StatePair<'s> {
     before: &'s AsmDeltaState,
     after: &'s AsmDeltaState,
@@ -1753,9 +1714,6 @@ fn attribute_only(
         .all(|record| record.is_some_and(|record| record.attribute))
 }
 
-/// The record revision of each slot after a state of one history, replayed
-/// oldest first. A request for a state older than the last one replays from
-/// the oldest state.
 struct Revisions<'h> {
     history: &'h AsmHistory,
     ranks: FastMap<*const AsmDeltaState, usize>,
@@ -1764,8 +1722,6 @@ struct Revisions<'h> {
     versions: FastMap<i64, i64>,
 }
 
-/// The record revision of each slot after one state: the revisions after an
-/// earlier state, and the transition from that state to this one.
 #[derive(Clone, Copy)]
 struct StateRevisions<'r> {
     versions: &'r FastMap<i64, i64>,
@@ -1806,8 +1762,6 @@ impl<'h> Revisions<'h> {
         }
     }
 
-    /// The revisions after `state`. `None` when `state` is not in the chain,
-    /// a state up to it has no transition, or `work` runs out.
     fn at(&mut self, state: &AsmDeltaState, work: &WorkBudget) -> Option<&FastMap<i64, i64>> {
         let rank = *self.ranks.get(&std::ptr::from_ref(state))?;
         if self.applied > rank + 1 {
@@ -1836,8 +1790,6 @@ impl<'h> Revisions<'h> {
         Some(&self.versions)
     }
 
-    /// The revisions after `before` and after `after`, the next state. `None`
-    /// when `after` does not follow `before`, and where [`Self::at`] gives none.
     fn pair<'r>(
         &'r mut self,
         before: &AsmDeltaState,

@@ -446,13 +446,9 @@ pub(crate) struct DesignDraftParting {
 }
 
 impl DesignDraftParting {
-    /// Anchor kind of a parting line that stays fixed.
     const FIXED_LINE: u32 = 2;
-    /// Anchor kind of a parting line that moves.
     pub(crate) const MOVING_LINE: u32 = 3;
 
-    /// The two-sided mode of a fixed parting line. The mode of a moving
-    /// parting line is not known.
     pub(crate) fn two_sided(&self) -> Option<DesignDraftTwoSided> {
         (self.form == Self::FIXED_LINE)
             .then(|| DesignDraftTwoSided::try_from(self.mode).ok())
@@ -489,8 +485,6 @@ impl From<DesignDraftTwoSided> for u32 {
         }
     }
 }
-
-mod identity_rewrite;
 
 #[cfg(test)]
 mod tests {

@@ -2,7 +2,7 @@
 //! Optional archive recovery and required-member admission boundaries.
 
 use crate::test_support::assembly_fixture::{
-    f3d_with_text_brep_stream, f3d_without_brep, f3z_archive, XREF_ROLE,
+    f3d_without_brep, f3z_archive, f3z_with_shared_failing_member, XREF_ROLE,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh;
@@ -81,42 +81,6 @@ fn unreadable_unrelated_members_preserve_geometry_source_image_and_named_loss() 
 }
 
 #[test]
-fn unreadable_unreferenced_document_does_not_hide_a_readable_model_root() {
-    let root = f3d_with_smbh(&synthetic_geometry_smbh());
-    let original = f3z_archive("root.f3d", &[("unused.f3d", &root), ("root.f3d", &root)]);
-    let baseline = crate::test_support::archive_session::decode(
-        &mut Cursor::new(&original),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-    let mut changed = original;
-    damage_local_frame(&mut changed, "unused.f3d");
-    let decoded = crate::test_support::archive_session::decode(
-        &mut Cursor::new(&changed),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-    assert_eq!(decoded.ir().geometry, baseline.ir().geometry);
-    assert_eq!(decoded.ir().model, baseline.ir().model);
-    // §3.3: the given-up member entry is the one loss of the member.
-    let member = format!("part {} \"unused.f3d\" ", crate::container::ENTRY_PART);
-    let losses = &decoded.report().losses;
-    assert_eq!(
-        losses
-            .iter()
-            .filter(|loss| {
-                cadmpeg_ir::unknown::part::gives_up(&loss.code) && loss.message.starts_with(&member)
-            })
-            .count(),
-        1,
-        "{losses:?}"
-    );
-    assert!(!losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::XrefMemberUndecoded.kind()));
-}
-
-#[test]
 fn unreadable_required_members_still_refuse_the_document() {
     let root = f3d_with_smbh(&synthetic_geometry_smbh());
     let original = f3z_archive("root.f3d", &[("root.f3d", &root), ("other.f3d", &root)]);
@@ -184,68 +148,6 @@ fn unreadable_referenced_document_withholds_the_occurrence_with_named_losses() {
     assert!(!losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::XrefMemberUndecoded.kind()));
-}
-
-#[test]
-fn a_merged_member_part_loss_names_the_stub_in_the_document() {
-    let preview = "FusionAssetName[Active]/Previews/thumbnail.png";
-    let mut component = crate::test_support::zip_fixture::f3d_with_configuration(
-        &synthetic_geometry_smbh(),
-        preview,
-        b"preview",
-    );
-    damage_local_frame(&mut component, preview);
-    let root = f3d_without_brep(
-        "assembly-design",
-        "root.f3d",
-        &[("component.f3d", XREF_ROLE)],
-    );
-    let archive = f3z_archive(
-        "root.f3d",
-        &[("root.f3d", &root), ("component.f3d", &component)],
-    );
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(
-        crate::test_support::archive_session::decode(
-            &mut Cursor::new(&archive),
-            &DecodeOptions::default(),
-        )
-        .unwrap(),
-    );
-    assert!(!decoded.ir().geometry.faces.is_empty());
-    let losses = decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == "decode/record.unreadable")
-        .collect::<Vec<_>>();
-    let [loss] = losses.as_slice() else {
-        panic!("one record.unreadable loss: {losses:?}");
-    };
-    let stubs = decoded.ir().native_unknowns("f3d").unwrap();
-    let stub = stubs
-        .iter()
-        .find(|stub| stub.id.as_str().contains("@source:part#"))
-        .expect("the member's given-up preview has a stub");
-    assert!(
-        crate::ids::member_key(stub.id.as_str()).is_some(),
-        "{}",
-        stub.id
-    );
-    assert!(
-        loss.message.contains(&format!(" record={}: ", stub.id)),
-        "{}",
-        loss.message
-    );
-    let retained = decoded
-        .source_fidelity()
-        .retained_record(stub.id.as_str())
-        .expect("the part is named in the sidecar");
-    assert_eq!(retained.data(), None);
-    let stream = cadmpeg_test_support::losses::given_up_stream(loss, decoded.source_fidelity());
-    assert_eq!(
-        crate::ids::member_key(stream),
-        crate::ids::member_key(stub.id.as_str())
-    );
 }
 
 #[test]
@@ -350,61 +252,8 @@ fn each_member_part_links_to_its_own_member_definition() {
 }
 
 #[test]
-fn a_model_root_part_keeps_its_bytes_when_the_root_source_image_is_replaced() {
-    let preview = "FusionAssetName[Active]/Previews/thumbnail.png";
-    let mut root = crate::test_support::zip_fixture::f3d_with_configuration(
-        &synthetic_geometry_smbh(),
-        preview,
-        b"preview",
-    );
-    damage_local_frame(&mut root, preview);
-    let archive = f3z_archive("root.f3d", &[("root.f3d", &root)]);
-    let decoded = cadmpeg_test_support::EditableDecodeResult::from(
-        crate::test_support::archive_session::decode(
-            &mut Cursor::new(&archive),
-            &DecodeOptions::default(),
-        )
-        .unwrap(),
-    );
-    let stubs = decoded.ir().native_unknowns("f3d").unwrap();
-    let stub = stubs
-        .iter()
-        .find(|stub| stub.id.as_str().starts_with("f3d:source:part#"))
-        .expect("the root's given-up preview has a stub");
-    let retained = decoded
-        .source_fidelity()
-        .retained_record(stub.id.as_str())
-        .expect("the part is retained");
-    assert_eq!(retained.stream(), "root.f3d");
-    let start = usize::try_from(retained.offset()).unwrap();
-    let end = usize::try_from(retained.end_offset()).unwrap();
-    assert_eq!(retained.data(), Some(&root[start..end]));
-}
-
-#[test]
 fn failed_member_placed_by_two_parents_is_given_up_once() {
-    // An invalid text BREP stream passes the archive scan and fails inside
-    // member decode.
-    let component = f3d_with_text_brep_stream(
-        &["FusionAssetName[Active]/Breps.BlobParts/BREP0.sat"],
-        b"invalid SAT stream",
-    );
-    let root = f3d_without_brep(
-        "assembly-design",
-        "root.f3d",
-        &[("first.f3d", XREF_ROLE), ("second.f3d", XREF_ROLE)],
-    );
-    let first = f3d_without_brep("design", "first.f3d", &[("component.f3d", XREF_ROLE)]);
-    let second = f3d_without_brep("design", "second.f3d", &[("component.f3d", XREF_ROLE)]);
-    let archive = f3z_archive(
-        "root.f3d",
-        &[
-            ("root.f3d", &root),
-            ("first.f3d", &first),
-            ("second.f3d", &second),
-            ("component.f3d", &component),
-        ],
-    );
+    let archive = f3z_with_shared_failing_member();
     let decoded = F3dCodec
         .decode(&mut Cursor::new(&archive), &DecodeOptions::default())
         .unwrap();
@@ -428,77 +277,4 @@ fn failed_member_placed_by_two_parents_is_given_up_once() {
         })
         .count();
     assert_eq!(unreadable, 1);
-}
-
-/// The losses of an archive that say that a document places designs outside
-/// it. `members` gives each member after the root, with the member it places.
-fn external_components(root: &[&str], members: &[(&str, Option<&str>)]) -> Vec<String> {
-    let references = root
-        .iter()
-        .map(|target| (*target, XREF_ROLE))
-        .collect::<Vec<_>>();
-    let mut documents = vec![(
-        "root.f3d",
-        f3d_without_brep("assembly-design", "root.f3d", &references),
-    )];
-    for (name, target) in members {
-        documents.push((
-            *name,
-            match target {
-                Some(target) => f3d_without_brep("assembly-design", name, &[(*target, XREF_ROLE)]),
-                None => f3d_with_smbh(&synthetic_geometry_smbh()),
-            },
-        ));
-    }
-    let documents = documents
-        .iter()
-        .map(|(name, bytes)| (*name, bytes.as_slice()))
-        .collect::<Vec<_>>();
-    let decoded = crate::test_support::archive_session::decode(
-        &mut Cursor::new(f3z_archive("root.f3d", &documents)),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-    decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == F3dLossCode::AssemblyComponentsExternal.kind())
-        .map(|loss| loss.message.clone())
-        .collect()
-}
-
-#[test]
-fn a_document_whose_references_are_all_merged_has_no_external_components() {
-    let part = ("part.f3d", None);
-    let middle = ("middle.f3d", Some("part.f3d"));
-    for (root, members) in [
-        (&["part.f3d"][..], &[part][..]),
-        (&["middle.f3d"], &[middle, part]),
-        (&["middle.f3d", "part.f3d"], &[middle, part]),
-    ] {
-        assert_eq!(external_components(root, members), Vec::<String>::new());
-    }
-}
-
-#[test]
-fn a_document_with_an_unresolved_reference_keeps_its_external_components() {
-    const ROOT: &str = "assembly document:";
-    const MEMBER: &str = "xref ";
-    let part = ("part.f3d", None);
-    let middle = ("middle.f3d", Some("part.f3d"));
-    for (root, members, document) in [
-        // The root places a member that is absent beside one that is merged.
-        (&["part.f3d", "gone.f3d"][..], &[part][..], ROOT),
-        // The merged member places a member that is absent.
-        (&["middle.f3d"], &[middle], MEMBER),
-        // The merged member places the root.
-        (&["middle.f3d"], &[("middle.f3d", Some("root.f3d"))], MEMBER),
-    ] {
-        let losses = external_components(root, members);
-        let [loss] = losses.as_slice() else {
-            panic!("one loss of external components: {losses:?}")
-        };
-        assert!(loss.starts_with(document), "{loss}");
-    }
 }

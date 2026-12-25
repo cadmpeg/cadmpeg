@@ -46,8 +46,6 @@ fn line(origin: [f64; 2], direction: [f64; 2]) -> PcurveGeometry {
     PcurveGeometry::Line(LinePcurve::try_new(origin, direction).expect("a line"))
 }
 
-/// A cube of which the first face lies on the swept surface and has `pcurve` on
-/// its first coedge over `range`.
 fn swept_face(
     curve: SolvedCurveGeometry,
     definition: ProceduralSurfaceDefinition,
@@ -86,8 +84,6 @@ fn swept_face(
     with_first_pcurve(ir, pcurve, range)
 }
 
-/// `ir` with `pcurve` as its only parameter-space curve, on the first coedge of
-/// the first face over `range`.
 fn with_first_pcurve(mut ir: CadIr, pcurve: PcurveGeometry, range: [f64; 2]) -> CadIr {
     let model = &mut ir.geometry;
     let owner = model.faces[0].loops.stated().next().expect("a loop");
@@ -110,8 +106,6 @@ fn with_first_pcurve(mut ir: CadIr, pcurve: PcurveGeometry, range: [f64; 2]) -> 
     ir
 }
 
-/// The largest distance between the curve on the construction and its redrawn
-/// image on the solved form, at equal parameters.
 fn largest_gap(ir: &CadIr) -> f64 {
     let redrawn = redrawn_pcurves(Standard, ir, |_, _| true).expect("no resource limit");
     let ([redrawn], []) = (redrawn.curves.as_slice(), redrawn.undrawn.as_slice()) else {
@@ -147,8 +141,6 @@ fn largest_gap(ir: &CadIr) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// A half cylinder that a line of 30 mm sweeps, with the height as `u` from 0 to
-/// 30 on the construction and from 0 to 1 on the solved form.
 fn revolved_line(pcurve: PcurveGeometry, range: [f64; 2]) -> CadIr {
     let start = Point3::new(RADIUS, 0.0, 0.0);
     let profile = NurbsCurve::new(
@@ -250,8 +242,6 @@ fn a_transposed_turn_in_degrees_keeps_its_points() {
     assert!(largest_gap(&ir) < ON_CURVE);
 }
 
-/// A cylinder that an arc about the origin sweeps along its axis, with the angle
-/// as `u`.
 fn extruded_arc(solved_arc: &NurbsCurve, angles: [f64; 2]) -> CadIr {
     let circle = CircleCurve::try_new(
         origin(),
@@ -288,8 +278,6 @@ fn a_curve_along_an_extruded_arc_keeps_its_points() {
     assert!(largest_gap(&extruded_arc(&arc, angles)) < ON_CURVE);
 }
 
-/// `ir` with the surface of its first face as the support of `definition`, which
-/// carries the solved form of that support. The face lies on the result.
 fn over_the_face_surface(
     mut ir: CadIr,
     definition: impl FnOnce(SurfaceId) -> ProceduralSurfaceDefinition,
@@ -365,9 +353,6 @@ fn a_circle_on_a_part_of_a_plane_stays_a_circle() {
     assert_eq!(redrawn.curves[0].geometry, drawn([5.0, 6.0]));
 }
 
-/// A subset that is written as a record of its own over the solved form of its
-/// support states its limits, and the curves on it, in the parameters of that
-/// form.
 #[test]
 fn a_part_that_is_written_over_a_solved_form_keeps_its_place() {
     let ir = over_the_face_surface(
@@ -474,8 +459,6 @@ fn bounds_beside_a_cache_contract_trim_and_keep_the_parameter() {
     assert_eq!(extrusion(None), (origin(), 1));
 }
 
-/// `ir` with the curve on its swept face as the image of a vertex of the loop, as
-/// a pole has it.
 fn at_a_pole(mut ir: CadIr) -> CadIr {
     let model = &mut ir.geometry;
     let coedge = model

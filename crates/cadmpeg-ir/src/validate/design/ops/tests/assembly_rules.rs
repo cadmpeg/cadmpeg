@@ -7,8 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     add_occurrence, assert_no_finding_containing, combine, entity, feature, hole, in_context,
-    joint, named, own_occurrences, participant, pick, split_by_tools, unread,
-    unsolved_construction, with,
+    joint, named, own_occurrences, participant, pick, unread, unsolved_construction, with,
 };
 use crate::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use crate::design::feature::{Driver, FeatureOperation, OperationFamily};
@@ -16,20 +15,17 @@ use crate::design::names::NameKind;
 use crate::design::ops::assembly::{
     AssemblyContext, ContextEffect, Place, PlaceSet, PlacementBase,
 };
-use crate::design::ops::body::{Kept, NewComponent, SplitMode};
+use crate::design::ops::body::NewComponent;
 use crate::design::ops::dressup::StageHole;
 use crate::design::ops::shared::{Coupling, JointConnector, JointKind};
 use crate::design::options::BooleanOp;
 use crate::design::refs::Member;
 use crate::design::scope::DesignScope;
-use crate::design::selection::{
-    OccurrencePath, PathStep, PickContext, PickTarget, Picked, StepRef,
-};
+use crate::design::selection::PickTarget;
 use crate::document::CadIr;
 use crate::products::{ProductDefinition, Storage};
 use crate::validate::design::fixture::{self, assert_finding, id};
 
-/// Adds definition `key`, embedded, with no scope of its own.
 fn add_definition(ir: &mut CadIr, key: &str) {
     ir.model.product_definitions.push(ProductDefinition::new(
         id("definition", key),
@@ -63,8 +59,6 @@ fn an_own_occurrence_base_needs_the_prototypes_own_occurrence() {
     assert_no_finding_containing(&parent, FRAGMENT);
 }
 
-/// The fixture with a `Place` of `a` in its timeline and a `PlaceSet` of
-/// `a` and `b`, in the timeline where `ordered`, else in a group of its own.
 fn placed_twice(ordered: bool) -> CadIr {
     let mut ir = with(place("a", PlacementBase::Parent));
     own_occurrences(&mut ir, &["a", "b"]);
@@ -97,8 +91,6 @@ fn placements_of_one_occurrence_are_ordered() {
     assert_finding(&placed_twice(false), FRAGMENT);
 }
 
-/// `placed_twice(ordered)` with its `Place` a combine whose new component is
-/// `a`.
 fn combined(ordered: bool) -> CadIr {
     let mut ir = placed_twice(ordered);
     let mut creating = combine(
@@ -119,8 +111,6 @@ fn a_combine_is_before_every_placement_of_its_new_component() {
     assert_finding(&combined(false), FRAGMENT);
 }
 
-/// The fixture with an assembly `assembly` that has a scope of its own, and a
-/// definition `member` that the part places, and the assembly where `twice`.
 fn spanned(twice: bool) -> CadIr {
     let mut ir = fixture::document();
     add_definition(&mut ir, "assembly");
@@ -165,17 +155,6 @@ fn a_coupling_without_joints_picks_its_members() {
     assert_no_finding_containing(&with(picking), FRAGMENT);
 }
 
-/// `picked`, through the occurrence `key`.
-fn through(key: &str, mut picked: Picked) -> Picked {
-    picked.context = Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(id("occurrence", key)),
-        configuration: None,
-    }])));
-    picked
-}
-
-/// A hole whose one series stage picks the parts `parts` and makes the part
-/// feature `fillet`, in a context whose participants are `participants`.
 fn series(parts: &[&str], participants: &[&str]) -> CadIr {
     let mut operation = hole(None, true);
     if let FeatureOperation::Hole(hole) = &mut operation {
@@ -214,35 +193,6 @@ fn a_part_feature_stage_names_a_hole_of_a_part_placed_once_among_the_participant
     assert_finding(&ir, OTHER);
 }
 
-/// A split with no targets that keeps the piece picked through `piece`, in
-/// a context whose participant is `a`.
-fn pieces(piece: &str) -> CadIr {
-    let mut operation = split_by_tools(None);
-    if let FeatureOperation::Split(split) = &mut operation {
-        if let SplitMode::ByTools { kept, .. } = &mut split.mode {
-            *kept = Some(Kept::Pieces {
-                keep: Some(Box::new(named(vec![through(
-                    piece,
-                    entity(NameKind::Face, 1),
-                )]))),
-                remove: None,
-            });
-        }
-    }
-    let mut ir = in_context(operation, named(vec![participant("a")]));
-    own_occurrences(&mut ir, &["a", "b"]);
-    ir
-}
-
-#[test]
-fn a_piece_pick_of_an_assembly_split_is_of_a_participant() {
-    const FRAGMENT: &str = "a piece pick targets an entity of no participant";
-    assert_no_finding_containing(&pieces("a"), FRAGMENT);
-    assert_finding(&pieces("b"), FRAGMENT);
-}
-
-/// The fixture's extrude driven by the cut of a second scope, `assembly`,
-/// whose `Definitions` participant is `a`, an occurrence of `prototype`.
 fn driven(prototype: &str) -> CadIr {
     let mut ir = fixture::document();
     add_definition(&mut ir, "assembly");

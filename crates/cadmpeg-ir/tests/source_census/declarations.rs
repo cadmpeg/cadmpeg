@@ -77,16 +77,12 @@ fn identifiers(stream: &TokenStream) -> HashSet<String> {
     names
 }
 
-/// The source roots of the three wire crates.
 const WIRE_ROOTS: [&str; 3] = [
     "crates/cadmpeg-ir/src",
     "crates/cadmpeg-core/src",
     "crates/cadmpeg-asm/src",
 ];
 
-/// Standard and serde traits declare no associated type a field can name. A
-/// bound that resolves to no wire-crate trait and is not one of these may
-/// declare one the census cannot read.
 const TRAITS_WITHOUT_ASSOCIATED_TYPES: &[&str] = &[
     "Clone",
     "Copy",
@@ -108,12 +104,9 @@ const TRAITS_WITHOUT_ASSOCIATED_TYPES: &[&str] = &[
     "JsonSchema",
 ];
 
-/// One struct, enum, alias or trait of the wire crates.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Declaration {
-    /// The repository-relative file that declares it.
     pub(crate) path: String,
-    /// Its module path from the crate root, inline modules included.
     pub(crate) scope: Vec<String>,
     pub(crate) name: String,
 }
@@ -129,7 +122,6 @@ impl fmt::Display for Declaration {
     }
 }
 
-/// The module path of a repository-relative source file from its crate root.
 pub(crate) fn module_scope(relative: &str) -> Vec<String> {
     let Some((_, inner)) = relative.split_once("/src/") else {
         return Vec::new();
@@ -143,32 +135,23 @@ pub(crate) fn module_scope(relative: &str) -> Vec<String> {
     parts
 }
 
-/// What a trait states for one of its associated types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AssociatedDeclaration {
-    /// `type Name;` or `type Name: Bounds;`: every impl states the type.
     Required,
-    /// `type Name = Default;`: an impl may state nothing.
     Defaulted,
-    /// `type Name<..>;`: the type takes arguments the census does not read.
     Generic,
 }
 
-/// One `impl Trait for Type` block of the wire crates.
 struct TraitImpl {
     path: String,
     scope: Vec<String>,
     line: usize,
     trait_path: syn::Path,
     self_type: String,
-    /// The impl's own type parameters.
     parameters: Vec<String>,
-    /// Associated type name -> each type the impl states, or why the census
-    /// cannot read it.
     types: BTreeMap<String, Vec<Result<syn::Type, String>>>,
 }
 
-/// A type alias of the wire crates: its parameters and the type it names.
 struct Alias {
     generics: syn::Generics,
     ty: syn::Type,
@@ -186,42 +169,24 @@ impl TraitImpl {
     }
 }
 
-/// Where a wire declaration writes a type with generic arguments: the fields
-/// and parameter defaults of a struct or enum, the type an alias names, and
-/// the types a trait impl states.
 struct UseSite {
     path: String,
     scope: Vec<String>,
-    /// The struct, enum or alias that writes it; `None` for an impl.
     owner: Option<Declaration>,
     generics: syn::Generics,
-    /// For an impl, its own type parameters and its self type: what fills a
-    /// parameter is what fills the self type's argument that names it.
     impl_parameters: Option<Vec<String>>,
     self_type: Option<syn::Type>,
-    /// Whether a document read can reach it: an alias, an impl, or a struct
-    /// or enum that derives `Deserialize`. One with a hand-written
-    /// `Deserialize` is in [`TraitIndex::hand_read`].
     read: bool,
 }
 
-/// One type written with generic arguments, as `Name<..>` or `Name::<..>`.
 struct GenericUse {
-    /// The index of its [`UseSite`].
     site: usize,
     line: usize,
-    /// The path's last segment.
     name: String,
-    /// The path without its arguments.
     path: syn::Path,
-    /// What fills each type and const parameter, as [`positional_arguments`]
-    /// reads it.
     arguments: Vec<Option<syn::Type>>,
 }
 
-/// The declarations of the wire crates, their traits, and every trait impl.
-///
-/// Each index is read from the source on first use.
 type ParameterFillCache = BTreeMap<(Declaration, usize), Result<(bool, bool), String>>;
 
 pub(crate) struct Declarations {
@@ -229,58 +194,35 @@ pub(crate) struct Declarations {
     resolver: OnceCell<DeclarationResolver>,
     traits: OnceCell<TraitIndex>,
     foreign_sources: OnceCell<Vec<(String, String)>>,
-    /// The `named_optional_field!` shims under `root` and the functions that
-    /// forward to them, per `(file, scope, name)`.
     null_refusing: OnceCell<BTreeMap<crate::HelperSite, String>>,
-    /// Cached token scans of foreign files, keyed by repository-relative path.
     foreign_scanned: RefCell<HashMap<String, std::rc::Rc<Option<FileTokens>>>>,
-    /// Per trait declaration, why an impl of it outside the wire crates is unread.
     foreign: RefCell<BTreeMap<Declaration, Option<String>>>,
-    /// Memoized top-level parameter-fill results keyed by `(owner, position)`.
     parameter_cache: RefCell<ParameterFillCache>,
-    /// Memoized associated-type `Ok(optional)` results keyed by `(trait, associated_name)`.
     associated_cache: RefCell<BTreeMap<(Declaration, String), bool>>,
-    /// Memoized holder mentions of what fills a parameter, keyed by
-    /// `(owner, position, holder)`.
     parameter_holders: RefCell<BTreeMap<(Declaration, usize, Declaration), HolderMention>>,
-    /// Memoized holder mentions of what the impls of a trait state for an
-    /// associated type, keyed by `(trait, associated_name, holder)`.
     associated_holders: RefCell<BTreeMap<(Declaration, String, Declaration), HolderMention>>,
-    /// Each parameter position whose instantiations are being read, so a
-    /// declaration that instantiates itself states no new type.
     enumerating: RefCell<BTreeSet<(Declaration, usize)>>,
 }
 
-/// The traits and trait impls of the wire crates.
 #[derive(Default)]
 struct TraitIndex {
     rename_edges: HashMap<String, Vec<String>>,
     traits: BTreeMap<Declaration, BTreeMap<String, AssociatedDeclaration>>,
     impls: Vec<TraitImpl>,
-    /// Where the `impl` keyword of every impl the item walk reads starts, by
-    /// repository-relative path: trait impls, inherent and negative ones.
     read_impls: BTreeSet<(String, Position)>,
     aliases: BTreeMap<Declaration, Alias>,
-    /// The name of every alias, and every name a `use` renames one to.
     alias_names: BTreeSet<String>,
-    /// The last segment of every type a hand-written `Deserialize` reads.
     hand_read: BTreeSet<String>,
     sites: Vec<UseSite>,
     uses: Vec<GenericUse>,
-    /// Indices into `uses`, keyed by `GenericUse::name`.
     uses_by_name: HashMap<String, Vec<usize>>,
-    /// What each wire source states in tokens, by repository-relative path.
     tokens: Vec<(String, FileTokens)>,
-    /// `(file_index, tree_index)` into `tokens` for each token spelled inside a `MacroTree`.
     trees_by_token: HashMap<String, Vec<(usize, usize)>>,
     definitions_by_name: HashMap<String, Vec<(usize, usize)>>,
     implementing_macros: HashSet<String>,
     unread_headers_by_token: HashMap<String, Vec<(usize, usize)>>,
     initializers_by_token: HashMap<String, Vec<usize>>,
-    /// The tokens of every const and static initializer, with the file and
-    /// module it is written in; the census reads the uses they spell in place.
     initializers: Vec<(String, Vec<String>, TokenStream)>,
-    /// The module and span of each initializer of the file being read.
     pending_initializers: Vec<(Vec<String>, proc_macro2::Span)>,
 }
 
@@ -307,8 +249,6 @@ impl Declarations {
             workspace_sources(&self.root)
                 .into_iter()
                 .map(|file| (relative_path(&self.root, &file), file))
-                // The leading separator makes a test tree at the workspace root
-                // one too.
                 .filter(|(relative, _)| {
                     !is_test_path(&format!("/{relative}"))
                         && !WIRE_ROOTS
@@ -320,7 +260,6 @@ impl Declarations {
         })
     }
 
-    /// [`crate::null_refusing_helpers`] of the tree this index reads.
     pub(crate) fn null_refusing_helpers(&self) -> &BTreeMap<crate::HelperSite, String> {
         self.null_refusing
             .get_or_init(|| crate::null_refusing_helpers(&self.root))
@@ -355,8 +294,6 @@ impl TraitIndex {
                 index.collect(&parsed.items, &relative, &scope);
                 let found = tokens::scan(text, &scope, &test_module_spans(&parsed.items))
                     .expect("every source file in the wire crates parses, so it lexes");
-                // A `macro_rules!` body that spells only items, no fragment,
-                // is read where it is written.
                 for tree in &found.trees {
                     if tree.kind == TreeKind::Definition {
                         if let Some(items) = transcribed_items(&tree.stream) {
@@ -462,8 +399,6 @@ impl TraitIndex {
                         .variants
                         .iter()
                         .flat_map(|variant| variant.fields.iter().map(|field| &field.ty));
-                    // A tagged enum's own reader reads its payloads, so it
-                    // instantiates the types they name as a derived one does.
                     self.record_declaration_uses(
                         declaration(&declared.ident),
                         &declared.generics,
@@ -562,7 +497,6 @@ impl TraitIndex {
         }
     }
 
-    /// Include every same-named definition and its transitive macro calls.
     fn definitions(&self, name: &str) -> Vec<&MacroTree> {
         let mut pending = vec![name];
         let mut seen = HashSet::new();
@@ -580,15 +514,10 @@ impl TraitIndex {
         definitions
     }
 
-    /// `name` and every name a wire-crate `use` renames it to, transitively.
     fn renamed(&self, name: &str) -> Vec<String> {
         renamed(name, &self.rename_edges)
     }
 
-    /// Records the uses a trait's items write: supertraits, method
-    /// signatures, consts and associated types' bounds and defaults. The
-    /// trait's own parameters are filled by its impls, so a use that
-    /// forwards one states nothing.
     fn record_trait_items(
         &mut self,
         declaration: &syn::ItemTrait,
@@ -640,8 +569,6 @@ impl TraitIndex {
             self_type: Some((*implementation.self_ty).clone()),
             read: true,
         });
-        // An impl header instantiates the type it is written for and the
-        // trait it implements; its methods and consts what they spell.
         let implemented = (parameters.as_slice(), implementation.self_ty.as_ref());
         let header =
             self.signature_site(relative, scope, syn::Generics::default(), Some(implemented));
@@ -676,10 +603,8 @@ impl TraitIndex {
             return;
         };
         if implementation.modifiers.polarity.is_some() {
-            // A negative impl states no associated type.
             return;
         }
-        // A `Deserialize` impl reads the type it is written for.
         if trait_path
             .segments
             .last()
@@ -720,7 +645,6 @@ impl TraitIndex {
     }
 }
 
-/// The items a function body declares in statement position.
 fn function_body_items(function: &syn::ItemFn) -> Vec<syn::Item> {
     function
         .block
@@ -733,8 +657,6 @@ fn function_body_items(function: &syn::ItemFn) -> Vec<syn::Item> {
         .collect()
 }
 
-/// The half-open spans of the test modules among `items`, at any depth, from
-/// the first attribute to the closing brace.
 fn test_module_spans(items: &[syn::Item]) -> Vec<(Position, Position)> {
     let mut spans = Vec::new();
     for item in items {
@@ -759,9 +681,6 @@ fn test_module_spans(items: &[syn::Item]) -> Vec<(Position, Position)> {
     spans
 }
 
-/// `name` and every name one of `renames` gives it, transitively. A rename
-/// of another declaration of the same name is included: each use the extra
-/// name finds is still resolved, so it widens what is read and proves nothing.
 fn renamed(name: &str, edges: &HashMap<String, Vec<String>>) -> Vec<String> {
     let mut names = vec![name.to_owned()];
     let mut seen = HashSet::from([name]);
@@ -778,7 +697,6 @@ fn renamed(name: &str, edges: &HashMap<String, Vec<String>>) -> Vec<String> {
 }
 
 impl Declarations {
-    /// The declaration `path` names from module `scope` of `file`.
     pub(crate) fn resolve(
         &self,
         file: &str,
@@ -790,8 +708,6 @@ impl Declarations {
             .map(|(path, scope, name)| Declaration { path, scope, name })
     }
 
-    /// Whether the path `spelled`, read from module `scope` of `file`, names
-    /// the external item `expected`, its root bound to its real crate there.
     pub(crate) fn names_external(
         &self,
         file: &str,
@@ -810,8 +726,6 @@ impl Declarations {
             })
     }
 
-    /// The declaration a serde attribute's type string names from `from`'s
-    /// own module.
     pub(crate) fn resolve_named(
         &self,
         from: &Declaration,
@@ -824,18 +738,6 @@ impl Declarations {
             .ok_or_else(|| format!("{spelled}, named from {from}, resolves to no one declaration"))
     }
 
-    /// Whether a field of type `ty` of `owner`, declared with `generics`,
-    /// holds an `Option`.
-    ///
-    /// A field spelled `Option<..>` does. A field spelled `P::Name` or
-    /// `<P as Trait>::Name` for a type parameter `P` of `generics` holds the
-    /// type each impl of the one bound trait that declares `Name` states, so
-    /// it holds an `Option` when any impl's does. A field spelled by a bare
-    /// type parameter holds an `Option` when its default or any argument a
-    /// wire declaration states for it does. A field spelled by a type alias
-    /// holds what the alias names, read where the alias is declared; an alias
-    /// that names one of its own parameters holds the argument the field
-    /// states for it.
     pub(crate) fn is_optional(
         &self,
         owner: &Declaration,
@@ -912,17 +814,6 @@ impl Declarations {
         self.alias_holds_option(site, typed, depth)
     }
 
-    /// Whether the type parameter `parameter` of `site`'s declaration can be
-    /// filled with an `Option`: by its default, or by an argument a wire
-    /// declaration states for it, read where that declaration writes it.
-    ///
-    /// A `Deserialize` impl's self type is a use too. A use whose path
-    /// resolves to no one declaration, and a macro token tree that can
-    /// declare a use, leave the parameter unread, as does a parameter with
-    /// no default and no use, whether a field names it or a use forwards
-    /// another parameter to it. A use that forwards a parameter back to a
-    /// position being read states no type, so a parameter filled only
-    /// through such a cycle is unread.
     fn parameter_holds_option(
         &self,
         site: &Site<'_>,
@@ -938,10 +829,6 @@ impl Declarations {
         Ok(optional)
     }
 
-    /// Whether what fills the type parameter `parameter` of `site`'s
-    /// declaration holds an `Option`, and whether any of it is a concrete
-    /// type rather than a parameter forwarded back into a position being
-    /// read.
     fn parameter_fills(
         &self,
         site: &Site<'_>,
@@ -978,16 +865,6 @@ impl Declarations {
         read
     }
 
-    /// Whether the default or an argument of `owner`'s type parameter
-    /// `parameter` holds an `Option`, and whether any is concrete.
-    ///
-    /// A use's arguments are read by position over the type and const
-    /// parameters, so a const argument spelled by name, which parses as a
-    /// type, keeps its position. A macro token tree that names `owner` can
-    /// pass its arguments beside the name, as in `host!(Slot, Option<u16>)`.
-    /// A use that forwards a parameter of a struct or enum that reads
-    /// nothing, deriving no `Deserialize` and having no hand-written one,
-    /// states nothing: no document read fills that parameter.
     fn instantiations_hold_option(
         &self,
         site: &Site<'_>,
@@ -1079,9 +956,6 @@ impl Declarations {
                 continue;
             }
             if let Some(forwarded) = impl_parameter(argument, written) {
-                // An impl parameter a header or method signature forwards,
-                // which the self type does not carry, is filled where the
-                // impl is used, as a function's own parameter is.
                 if !read && self.impl_parameter_carrier(written, forwarded).is_none() {
                     continue;
                 }
@@ -1116,16 +990,6 @@ impl Declarations {
         Ok((optional, concrete))
     }
 
-    /// What the uses of `owner` that a const or static initializer and a
-    /// macro call outside a function body spell fill its parameter at
-    /// `slot` with: whether any use states it, whether any holds an
-    /// `Option`, and whether any is concrete.
-    ///
-    /// The tokens are read in place, from the module that writes them. A
-    /// call to a macro that binds no name writes functions and impls whose
-    /// parameters are the names it binds, so a bare argument that names
-    /// nothing in scope is such a parameter and forwards what fills it. A
-    /// call inside a function body writes a type in a function body.
     fn in_place_fills(
         &self,
         owner: &Declaration,
@@ -1228,8 +1092,6 @@ impl Declarations {
         Ok((stated, optional, concrete))
     }
 
-    /// Whether `ty`, a macro call's argument in module `scope` of `file`, is
-    /// a bare name no declaration, import or standard name in scope binds.
     fn bound_by_expansion(&self, file: &str, scope: &[String], ty: &syn::Type) -> bool {
         let syn::Type::Path(typed) = ty else {
             return false;
@@ -1243,11 +1105,6 @@ impl Declarations {
             && !self.resolver().is_external(file, scope, &typed.path)
     }
 
-    /// Whether the impl parameter `parameter` of the impl `written` can be
-    /// filled with an `Option`, and whether by a concrete type: what fills
-    /// the self type's argument it names, as [`Self::parameter_fills`] reads
-    /// it. A parameter the self type does not name bare, and a self type that
-    /// is no wire declaration, are unread.
     fn impl_parameter_fills(
         &self,
         written: &UseSite,
@@ -1271,9 +1128,6 @@ impl Declarations {
         self.parameter_fills(&site, &filled, depth)
     }
 
-    /// The wire declaration whose parameter the self type of the impl
-    /// `written` fills with its parameter `parameter` named bare, with that
-    /// declaration's site and parameter, or `None`.
     fn impl_parameter_carrier(
         &self,
         written: &UseSite,
@@ -1318,12 +1172,6 @@ impl Declarations {
         Some((declared, declaration, filled.ident.clone()))
     }
 
-    /// Whether the alias `typed` names, if it names one, holds an `Option`.
-    ///
-    /// The path is resolved where it is written, through every `use` and its
-    /// renames. A path that resolves to no one declaration and is not a
-    /// standard or external path fails when its name is one an alias has, or
-    /// one a `use` renames an alias to.
     fn alias_holds_option(
         &self,
         site: &Site<'_>,
@@ -1398,8 +1246,6 @@ impl Declarations {
         self.holds_option(&alias_site, &alias.ty, depth + 1)
     }
 
-    /// Whether `parameter::name` holds an `Option`: whether any impl of the
-    /// one bound trait that declares `name` states one there.
     fn associated_holds_option(
         &self,
         site: &Site<'_>,
@@ -1478,7 +1324,6 @@ impl Declarations {
         }
         let mut optional = false;
         let mut found = false;
-        // A type an impl states names no parameter a declaration instantiates.
         let no_generics = syn::Generics::default();
         for implementation in &index.impls {
             if implementation
@@ -1542,24 +1387,16 @@ impl Declarations {
     }
 }
 
-/// The deepest chain of aliases and impl-stated types the census follows.
 const MAX_TYPE_DEPTH: usize = 32;
 
-/// Where a type is written: the module its paths resolve in and the
-/// parameters it can name.
 struct Site<'a> {
     file: &'a str,
     scope: &'a [String],
     generics: &'a syn::Generics,
-    /// For a type an impl states, the impl's own parameters: what fills them
-    /// is not read.
     impl_parameters: Option<&'a [String]>,
-    /// The struct, enum or alias whose `generics` these are, whose uses state
-    /// what fills them.
     owner: Option<&'a Declaration>,
 }
 
-/// The impl parameter of `written` that `ty` names bare.
 fn impl_parameter<'a>(ty: &'a syn::Type, written: &UseSite) -> Option<&'a syn::Ident> {
     let syn::Type::Path(typed) = ty else {
         return None;
@@ -1572,11 +1409,6 @@ fn impl_parameter<'a>(ty: &'a syn::Type, written: &UseSite) -> Option<&'a syn::I
         .then_some(ident)
 }
 
-/// What fills each type and const parameter of a declaration, in order: the
-/// arguments that are no lifetime and bind no associated item. Rust writes
-/// lifetimes first, so the n-th of these fills the n-th type or const
-/// parameter. A const argument spelled by name parses as a type and keeps its
-/// position; one spelled as an expression is `None`.
 fn positional_arguments(arguments: &syn::PathArguments) -> Vec<Option<&syn::Type>> {
     let syn::PathArguments::AngleBracketed(arguments) = arguments else {
         return Vec::new();
@@ -1592,9 +1424,6 @@ fn positional_arguments(arguments: &syn::PathArguments) -> Vec<Option<&syn::Type
         .collect()
 }
 
-/// The position of the type parameter `parameter` among the type and const
-/// parameters of `generics`, which is the position of its argument in
-/// [`positional_arguments`].
 fn parameter_slot(generics: &syn::Generics, parameter: &syn::Ident) -> Option<usize> {
     generics
         .params
@@ -1605,7 +1434,6 @@ fn parameter_slot(generics: &syn::Generics, parameter: &syn::Ident) -> Option<us
         })
 }
 
-/// A path type as written, its qualified self included.
 fn projection_text(typed: &syn::TypePath) -> String {
     let segments: Vec<String> = typed
         .path
@@ -1629,7 +1457,6 @@ fn projection_text(typed: &syn::TypePath) -> String {
     }
 }
 
-/// The type parameter of `generics` that `ty` names bare, through borrows.
 fn bare_parameter<'a>(ty: &syn::Type, generics: &'a syn::Generics) -> Option<&'a syn::Ident> {
     match ty {
         syn::Type::Reference(borrowed) => bare_parameter(&borrowed.elem, generics),
@@ -1646,8 +1473,6 @@ fn bare_parameter<'a>(ty: &syn::Type, generics: &'a syn::Generics) -> Option<&'a
     }
 }
 
-/// Every `*.rs` under the workspace `root`, outside the build output and the
-/// hidden directories at the root.
 fn workspace_sources(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let entries = std::fs::read_dir(root)
@@ -1673,7 +1498,6 @@ fn workspace_sources(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// The last segment of the path `ty` spells, through borrows.
 fn type_head(ty: &syn::Type) -> Option<String> {
     match ty {
         syn::Type::Reference(borrowed) => type_head(&borrowed.elem),
@@ -1686,8 +1510,6 @@ fn type_head(ty: &syn::Type) -> Option<String> {
     }
 }
 
-/// Whether `ty` names any of `names` as a path's first segment, at any
-/// depth. A type shape this walk does not read counts as naming one.
 fn mentions_any(ty: &syn::Type, names: &[&syn::Ident]) -> bool {
     match ty {
         syn::Type::Path(typed) => {
@@ -1721,8 +1543,6 @@ fn mentions_any(ty: &syn::Type, names: &[&syn::Ident]) -> bool {
     }
 }
 
-/// Read `P::Name` or `<P as Trait>::Name`, through a borrow, as
-/// `(P, Trait, Name)` when `P` is a type parameter of `generics`.
 fn associated_type(
     ty: &syn::Type,
     generics: &syn::Generics,
@@ -1775,7 +1595,6 @@ fn associated_type(
     Some((parameter, None, associated.ident.to_string()))
 }
 
-/// The trait bounds a type parameter states in its header and where clause.
 fn parameter_bounds(generics: &syn::Generics, parameter: &str) -> Vec<syn::Path> {
     let mut bounds = Vec::new();
     let mut read = |list: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>| {

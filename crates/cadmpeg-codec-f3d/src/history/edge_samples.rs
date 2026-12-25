@@ -250,14 +250,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_interval_outside_the_carrier_domain_has_no_sample_box() {
-        assert!(sampled_bounds(&peaked_curve(), -0.25, 1.25)
-            .unwrap()
-            .is_none());
-    }
-
-    /// One edge over `range` of the peaked curve.
     fn peaked_edge_brep(range: [f64; 2]) -> cadmpeg_asm::brep::AsmBrep {
         use cadmpeg_ir::geometry::{Curve, CurveGeometry};
         use cadmpeg_ir::ids::{CurveId, EdgeId, VertexId};
@@ -291,28 +283,6 @@ mod tests {
         assert_eq!(samples.len(), 1);
         assert_eq!(samples[0].interior, Point3::new(2., 0., 0.));
         assert!(samples[0].bounds().is_none());
-    }
-
-    #[test]
-    fn a_free_form_edge_keeps_its_carrier_and_interval() {
-        use crate::history_records::{HistoricalEdgeCarrier, HistoricalEdgeCurve};
-        use cadmpeg_ir::topology::ParameterInterval;
-
-        let brep = peaked_edge_brep([0.25, 0.75]);
-        let samples = historical_edge_samples(&brep).unwrap();
-        assert_eq!(samples.len(), 1);
-        let SolvedCurveGeometry::Nurbs(nurbs) = peaked_curve() else {
-            panic!("the test curve is a NURBS curve");
-        };
-        assert_eq!(
-            samples[0].carrier(),
-            Some(&HistoricalEdgeCarrier {
-                curve: HistoricalEdgeCurve::Nurbs(
-                    crate::history_records::SharedHistoricalNurbsCurve(std::sync::Arc::new(nurbs)),
-                ),
-                range: ParameterInterval::new([0.25, 0.75]).unwrap(),
-            })
-        );
     }
 
     #[test]

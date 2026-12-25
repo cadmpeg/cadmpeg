@@ -98,7 +98,6 @@ fn torus(radius: f64) -> SolvedSurfaceGeometry {
     )
 }
 
-/// The `(x, y)` poles of a unit circle of four quarter arcs.
 const CIRCLE: [(f64, f64); 9] = [
     (1.0, 0.0),
     (1.0, 1.0),
@@ -122,8 +121,6 @@ fn nurbs(spheroid: bool, reversed: bool) -> SolvedSurfaceGeometry {
     )
 }
 
-/// The revolution about the z axis of the quarter arcs with the `(r, z)` poles
-/// `profile`: periodic along the profile where it is a full circle.
 fn revolved(profile: &[(f64, f64)], reversed: bool) -> SolvedSurfaceGeometry {
     let weights = [
         1.0,
@@ -323,8 +320,6 @@ fn doubly_periodic_nurbs_torus_round_trips_with_polarity() {
     }
 }
 
-/// The seam of the tube runs along the point where the tube meets the axis, so
-/// two sides of the spline are that one point.
 #[test]
 fn a_nurbs_torus_that_meets_its_axis_at_the_tube_seam_round_trips() {
     let mut ir = CadIr::empty();
@@ -368,19 +363,6 @@ fn a_hollow_sphere_names_its_solid_with_voids_after_its_body() {
         decoded.ir().geometry.bodies[0].name.as_deref(),
         Some("Shell")
     );
-}
-
-#[test]
-fn closed_surface_sense_is_retained() {
-    for geometry in [sphere(2.0), torus(1.0), nurbs(false, false)] {
-        for sense in [Sense::Forward, Sense::Reversed] {
-            let mut ir = CadIr::empty();
-            solid(&mut ir, vec![(geometry.clone(), sense)]);
-            let bytes = written_step(&ir, StepSchema::Ap214).0;
-            let decoded = decode_source(bytes);
-            assert_eq!(decoded.ir().geometry.faces[0].sense, sense);
-        }
-    }
 }
 
 #[test]

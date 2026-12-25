@@ -24,7 +24,7 @@ use cadmpeg_ir::appearance::{
     Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, BumpMap, TextureAssetId,
     TextureMap2d, TextureRef,
 };
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::design::configuration::{ArrangementAppearance, InstanceAppearance};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
@@ -47,54 +47,33 @@ use super::walk::{Image, Material, MaterialValue, Record, RenderingOptions, Text
 use crate::loss::EdrawingsLossCode;
 use materials_xml::{MaterialsXml, XmlMaterial};
 
-/// Operation name for charging emitted appearance records.
 const ADMIT_APPEARANCE: &str = "edrawings_appearance";
-/// Operation name for charging retained texture/mesh bytes.
 const RETAIN_APPEARANCE: &str = "edrawings_appearance_bytes";
-/// Face geometry colour mask bit.
 const FACE_MASK: u32 = 0x1;
-/// Colour-lock selector bit covering faces in `R` attribute locks.
 const FACE_LOCK_BIT: u32 = 0x1;
-/// Tolerance for treating a transmission RGB triple as greyscale.
 const GREY_EPS: f64 = 1.0e-6;
-/// Tolerance for orthogonality and 2D-only texture matrices.
 const MATRIX_EPS: f64 = 1.0e-4;
-/// Maximum parameter width accepted when parsing shell attribute opcodes.
 // resource-cap: MAX_ATTR_WIDTH = 2
 const MAX_ATTR_WIDTH: u8 = 128;
 
-/// One emitted occurrence handed from the emitter.
 pub(super) struct EmittedOccurrence {
     pub(super) node_index: usize,
     pub(super) occurrence_id: OccurrenceId,
     pub(super) parent_node: Option<usize>,
 }
 
-/// Resolved per-body and per-sub-segment appearances prepared before decoding
-/// the body's shells, so one shell pass produces geometry, groups, colours,
-/// normals, and texture UVs together.
 pub(super) struct PreparedBody {
-    /// Resolved body-level appearance (diffuse colour, channels, XML, textures).
     pub(super) body_app: ResolvedAppearance,
-    /// Mapping from shell placeholder slot id to group id (`1..`) for
-    /// sub-segments whose resolved appearance differs from the body.
     pub(super) slot_groups: BTreeMap<u32, u32>,
-    /// Per-group resolved appearance (index `0` is `body_app`).
     pub(super) group_apps: Vec<ResolvedAppearance>,
-    /// Per-group texture asset id (index `0` is the body's first texture).
     pub(super) group_textures: Vec<Option<AssetId>>,
-    /// True when at least one sub-segment group differs in `base_color`.
     pub(super) has_diff_colours: bool,
-    /// True when at least one sub-segment group differs from `body_app`.
     pub(super) has_diff_groups: bool,
-    /// True when the body or any sub-segment carries a texture.
     pub(super) has_textures: bool,
 }
 
 type DisplayOverride = (Option<[f64; 3]>, Option<f64>);
 
-/// Stateful appearance context shared across body emission and post-occurrence
-/// override/display-state emission.
 pub(super) struct AppearanceContext<'a> {
     xml: MaterialsXml,
     index: TreeIndex<'a>,
@@ -106,7 +85,6 @@ pub(super) struct AppearanceContext<'a> {
     dropped_overrides: usize,
 }
 
-/// Channel data gathered from a HSF `"` record.
 #[derive(Debug, Default, Clone)]
 struct ChannelData {
     diffuse_rgb: Option<[f64; 3]>,
@@ -119,7 +97,6 @@ struct ChannelData {
     index: Option<f64>,
 }
 
-/// Appearance records collected directly on one segment.
 #[derive(Debug, Default, Clone)]
 struct SegmentAppearance {
     face_colour: Option<[f64; 3]>,
@@ -154,7 +131,6 @@ impl SegmentAppearance {
     }
 }
 
-/// Candidate layers fed into the single precedence function [`resolve_appearance`].
 #[derive(Debug, Default, Clone, Copy)]
 struct LayerInputs<'a> {
     display_state: Option<(Option<[f64; 3]>, Option<f64>)>,
@@ -164,12 +140,9 @@ struct LayerInputs<'a> {
     sub_xml: Option<&'a XmlMaterial>,
     body: Option<&'a SegmentAppearance>,
     body_xml: Option<&'a XmlMaterial>,
-    /// Diffuse RGB fallback from the resolved body below an occurrence when a
-    /// transparency-only override states no colour of its own.
     fallback_rgb: Option<[f64; 3]>,
 }
 
-/// Resolved appearance produced by [`resolve_appearance`].
 #[derive(Debug, Clone)]
 pub(super) struct ResolvedAppearance {
     name: Option<String>,
@@ -177,9 +150,7 @@ pub(super) struct ResolvedAppearance {
     properties: BTreeMap<NonBlankString, FiniteReal>,
     textures: Vec<TextureRef>,
     locked: bool,
-    /// True when the result came from a layer above `body` / `sub`.
     has_override_colour: bool,
-    /// True when a transmission or transparency value was explicitly provided.
     has_transmission: bool,
 }
 
@@ -213,7 +184,6 @@ impl ParsedImage<'_> {
     }
 }
 
-/// Result of resolving a style segment reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StyleMatch {
     Unique(SegmentId),
@@ -221,7 +191,6 @@ enum StyleMatch {
     None,
 }
 
-/// Indexed segment tree data for appearance resolution.
 struct TreeIndex<'a> {
     tree: &'a SegmentTree<'a>,
     seg_app: HashMap<SegmentId, SegmentAppearance>,
@@ -233,7 +202,6 @@ struct TreeIndex<'a> {
     style_by_child: HashMap<(SegmentId, &'a str), StyleMatch>,
 }
 
-/// Emitted appearance state holding deduplication caches.
 struct Emitter {
     appearance_cache: BTreeMap<String, AppearanceId>,
     asset_cache: BTreeMap<usize, AssetId>,
@@ -243,13 +211,11 @@ struct Emitter {
     next_asset: usize,
 }
 
-/// One texture reference ready to attach to an appearance.
 struct ResolvedTexture {
     asset_id: AssetId,
     texture_ref: TextureRef,
 }
 
-/// Target model references passed to [`AppearanceContext::finish`].
 #[derive(Clone, Copy)]
 pub(super) struct FinishInputs<'a> {
     pub(super) structure: &'a Structure,
@@ -260,7 +226,6 @@ pub(super) struct FinishInputs<'a> {
 }
 
 impl<'a> AppearanceContext<'a> {
-    /// Indexes `tree` and parses optional `materials.xml` once.
     pub(super) fn new(
         ctx: &DecodeContext<'_>,
         tree: &'a SegmentTree<'a>,
@@ -319,12 +284,10 @@ impl<'a> AppearanceContext<'a> {
         })
     }
 
-    /// Records `count` occurrences of a texture note reason.
     pub(super) fn record_texture_note(&mut self, reason: &str, count: usize) {
         self.emitter.record_texture_note(reason, count);
     }
 
-    /// Drops assets appended since `prev_assets` when body building fails.
     pub(super) fn rollback_assets_since(
         &mut self,
         prev_assets: usize,
@@ -346,9 +309,6 @@ impl<'a> AppearanceContext<'a> {
         *admitted = u64_from_index(ir.entity_count());
     }
 
-    /// Resolves body-level and sub-segment appearances and textures for library
-    /// body `library_index`, assigning a group id (`1..`) to each sub-segment
-    /// whose resolved appearance differs from the body.
     pub(super) fn prepare_body(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -537,9 +497,6 @@ impl<'a> AppearanceContext<'a> {
         })
     }
 
-    /// Binds `body_id`'s appearance and sets colours and face bindings on the
-    /// faces emitted at `face_start..face_start + face_groups.len()` directly
-    /// from the triangle group returned by `mesh_brep`.
     pub(super) fn bind_body_and_faces(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -617,8 +574,6 @@ impl<'a> AppearanceContext<'a> {
         Ok(())
     }
 
-    /// Emits occurrence-level overrides, non-current display-state overrides,
-    /// and appearance loss notes.
     pub(super) fn finish(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -727,8 +682,6 @@ impl<'a> AppearanceContext<'a> {
             let app_id = self
                 .emitter
                 .intern_appearance(ctx, ir, &resolved, admitted)?;
-            // An Outer binding with no base_color clears effective_display_color
-            // to None; lock overrides only when a colour is stated.
             let precedence = if resolved.locked && resolved.base_color.is_some() {
                 AppearancePrecedence::Outer
             } else {
@@ -765,13 +718,6 @@ impl<'a> AppearanceContext<'a> {
     }
 }
 
-/// Single precedence rule resolving layers into a neutral appearance.
-///
-/// Geometry-nearest layers (`sub`, then `body`, then `display_state`, then
-/// `node`) win for colour, material channels, and `materials.xml` fields unless
-/// the node sets the face colour lock (`R`), in which case `display_state` and
-/// `node` take precedence over `sub` and `body`. Transparency is inverted to
-/// opacity (`Color.a = 1.0 - transmission`).
 fn resolve_appearance(layers: LayerInputs<'_>, textures: Vec<TextureRef>) -> ResolvedAppearance {
     let locked = layers.node.is_some_and(|n| n.face_colour_locked);
 
@@ -1372,7 +1318,6 @@ fn apply_material_record(mat: &Material<'_>, app: &mut SegmentAppearance) {
     }
 }
 
-/// Parses `diffuse color=(r=.. g=.. b=..)` or backtick form in `0..=1`.
 fn parse_diffuse_text_colour(text: &str) -> Option<[f64; 3]> {
     let (_, rest) = text.split_once("diffuse color=")?;
     let mut channels = [None; 3];
@@ -1392,7 +1337,6 @@ fn parse_diffuse_text_colour(text: &str) -> Option<[f64; 3]> {
     Some([r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)])
 }
 
-/// Parses `diffuse texture=(name)` or `texturename_<name>`.
 fn parse_diffuse_texture_name(text: &str) -> Option<String> {
     if let Some((_, rest)) = text.split_once("diffuse texture=") {
         let rest = rest.trim_start();
@@ -1412,7 +1356,6 @@ fn parse_diffuse_texture_name(text: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Reads the colour-lock bitmask from `RenderingOptions.operands`.
 fn rendering_locks_face_colour(ro: &RenderingOptions<'_>) -> bool {
     let mask = u32::try_from(ro.mask & 0xffff_ffff).unwrap_or(0);
     let value = u32::try_from(ro.value & 0xffff_ffff).unwrap_or(0);
@@ -1509,9 +1452,6 @@ fn build_active_state_map(
     (map, ambiguous)
 }
 
-/// Resolves a style path relative to `owner` through the single parent/child
-/// index, checking a literal slash-containing child name first when present
-/// and accepting only a unique exact-path match.
 fn resolve_style_segment(index: &TreeIndex<'_>, owner: SegmentId, style_path: &str) -> StyleMatch {
     if style_path.is_empty() {
         return StyleMatch::None;
@@ -1806,11 +1746,6 @@ fn build_bump(xml: Option<&XmlMaterial>, notes: &mut BTreeMap<String, usize>) ->
     })
 }
 
-/// Decodes per-vertex `(u, v)` texture coordinates from shell attribute bytes.
-///
-/// Supports opcode `3` (compressed parameters, quantized within `[min, max]`)
-/// and opcodes `27`/`28` (raw `f32` parameters), preferring `3` and `27` over
-/// opaque attribute `28`.
 pub(super) fn parse_shell_uvs(
     attributes: &[u8],
     vertex_count: u32,
@@ -2115,57 +2050,49 @@ impl Emitter {
         if let Some(id) = self.asset_cache.get(&image.offset) {
             return Ok(Some(id.clone()));
         }
-        if image.data.is_empty() {
-            self.record_texture_note("embedded texture images have an empty payload", 1);
-            return Ok(None);
-        }
-        ctx.retain_bytes(u64_from_index(image.data.len()), RETAIN_APPEARANCE)?;
-        let Some(data) = AssetData::new(image.data.to_vec()) else {
+        let media_type = image_media_type(image.data);
+        let id = AssetId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
+            self.next_asset,
+        );
+        let Some(asset) = Asset::embed(
+            ctx,
+            RETAIN_APPEARANCE,
+            id.clone(),
+            Some(image.name.as_str()).filter(|name| !name.trim().is_empty()),
+            Some(media_type.unwrap_or("application/octet-stream")),
+            image.data,
+        )?
+        else {
             self.record_texture_note("embedded texture images have an empty payload", 1);
             return Ok(None);
         };
-        let media_type = match image_media_type(image.data) {
-            Some("image/jpeg") => {
-                match image.alpha {
-                    None | Some((0, &[255])) => {}
-                    Some((0, &[_])) => {
-                        self.record_texture_note(
-                            "JPEG textures carry a separate constant alpha plane",
-                            1,
-                        );
-                    }
-                    Some(_) => {
-                        self.record_texture_note(
-                            "JPEG textures carry a separate RLE alpha plane that is not merged",
-                            1,
-                        );
-                    }
+        self.next_asset += 1;
+        ir.model.assets.push(asset);
+        match media_type {
+            Some("image/jpeg") => match image.alpha {
+                None | Some((0, &[255])) => {}
+                Some((0, &[_])) => {
+                    self.record_texture_note(
+                        "JPEG textures carry a separate constant alpha plane",
+                        1,
+                    );
                 }
-                "image/jpeg"
-            }
-            Some(other) => other,
+                Some(_) => {
+                    self.record_texture_note(
+                        "JPEG textures carry a separate RLE alpha plane that is not merged",
+                        1,
+                    );
+                }
+            },
+            Some(_) => {}
             None => {
                 self.record_texture_note(
                     "uncompressed raw texture pixel buffers are stored without image encoding",
                     1,
                 );
-                "application/octet-stream"
             }
-        };
-        let id = AssetId::compose(
-            &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
-            self.next_asset,
-        );
-        self.next_asset += 1;
-        let asset = Asset::try_new(
-            id.clone(),
-            (!image.name.is_empty()).then(|| image.name.clone()),
-            Some(media_type.to_owned()),
-            AssetContent::Embedded { data },
-            None,
-        )
-        .map_err(CodecError::malformed)?;
-        ir.model.assets.push(asset);
+        }
         ctx.admit_entities(
             u64_from_index(ir.entity_count()),
             admitted,

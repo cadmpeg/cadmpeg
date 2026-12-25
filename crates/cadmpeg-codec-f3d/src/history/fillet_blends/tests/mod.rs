@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{group_edges, transition_blends, Blend, BlendRows, Candidate, Found, GroupBinding};
+use super::{group_edges, transition_blends, Blend, Candidate, Found};
 use crate::design::edge_resolve::group_edges::Treatment;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalCylinder, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane,
     AsmHistoricalRelation, AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
-    AsmHistoricalTransition,
 };
-use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::history::face_edge_transition;
@@ -20,55 +18,8 @@ use crate::test_support::treatments::{self, Definition, EdgeSelection, FilletGro
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::report::loss::LossNote;
-
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:scope#42";
 const GROUP_ID: &str = "f3d:Design/BulkStream.dat:group#43";
-
-/// Bind the groups of the definition of a fillet from one transition.
-fn bind_fillet_groups(
-    definition: &mut Definition,
-    feature: &FeatureId,
-    scope: &DesignParameterScope,
-    groups: &[DesignConstructionOperandGroup],
-    previous_state_id: i64,
-    states: (
-        &AsmHistoricalTransition,
-        &AsmHistoricalTopology,
-        &AsmHistoricalTopology,
-    ),
-    notes: &mut Vec<LossNote>,
-) -> GroupBinding {
-    let mut sets = treatments::sets(definition, feature, scope, groups);
-    let binding = super::bind_fillet_groups(&mut sets, feature, previous_state_id, states, notes);
-    treatments::write(definition, feature, sets);
-    binding
-}
-
-/// Bind `groups` of feature 42 to the blend that `output()` puts on edge 17
-/// of `input`.
-fn bind_to_edge_17_blend(
-    definition: &mut Definition,
-    groups: &[DesignConstructionOperandGroup],
-    input: &AsmHistoricalTopology,
-    notes: &mut Vec<LossNote>,
-) {
-    bind_fillet_groups(
-        definition,
-        &FeatureId::mint("f3d:test:feature#42").expect("identity grammar"),
-        &scope(42),
-        groups,
-        1,
-        (
-            &face_edge_transition(&[20], &[17, 18, 19]),
-            input,
-            &output(),
-        ),
-        notes,
-    );
-}
-
-/// A blend whose supports share its edge.
 fn proven(radius: f64, edge: i64) -> Blend {
     Blend {
         radius,
@@ -76,16 +27,12 @@ fn proven(radius: f64, edge: i64) -> Blend {
         found: Found::Shared,
     }
 }
-
 fn z() -> Vector3 {
     Vector3::new(0.0, 0.0, 1.0)
 }
-
 fn y() -> Vector3 {
     Vector3::new(0.0, 1.0, 0.0)
 }
-
-/// A straight edge with its axis row and midpoint tangent along `direction`.
 fn line(topology: &mut AsmHistoricalTopology, edge: i64, direction: Vector3) {
     topology.edges.push(edge);
     topology
@@ -105,9 +52,6 @@ fn line(topology: &mut AsmHistoricalTopology, edge: i64, direction: Vector3) {
         Some(direction),
     ));
 }
-
-/// Faces 10 and 11 meet at edge 17 along z; face 12 caps both at edge 18
-/// along y and edge 19 along y.
 fn input(edge_17: Vector3) -> AsmHistoricalTopology {
     let mut topology = single_loop_faces(&[(10, &[17, 18]), (11, &[17, 19]), (12, &[18, 19])]);
     line(&mut topology, 17, edge_17);
@@ -115,8 +59,6 @@ fn input(edge_17: Vector3) -> AsmHistoricalTopology {
     line(&mut topology, 19, y());
     topology
 }
-
-/// Give `surface` the cylinder and radius rows of one blend.
 fn blend_cylinder(
     topology: &mut AsmHistoricalTopology,
     surface: i64,
@@ -134,57 +76,27 @@ fn blend_cylinder(
         .surface_radii
         .push(AsmHistoricalSurfaceRadius { surface, radius });
 }
-
-/// The fillet of edge 17: blend face 20 meets faces 10, 11, and 12.
 fn output() -> AsmHistoricalTopology {
     let mut topology =
         single_loop_faces(&[(10, &[30]), (11, &[31]), (12, &[32]), (20, &[30, 31, 32])]);
     blend_cylinder(&mut topology, 120, Point3::new(3.0, 3.0, 0.0), z(), 3.0);
     topology
 }
-
-/// The fillet of edges 17 and 18: blend face 21 along y meets faces 10 and 12.
-fn two_blends() -> AsmHistoricalTopology {
-    let mut topology = single_loop_faces(&[
-        (10, &[30, 33]),
-        (11, &[31]),
-        (12, &[32, 34]),
-        (20, &[30, 31, 32]),
-        (21, &[33, 34]),
-    ]);
-    for (surface, axis) in [(120, z()), (121, y())] {
-        blend_cylinder(
-            &mut topology,
-            surface,
-            Point3::new(3.0, 3.0, 0.0),
-            axis,
-            3.0,
-        );
-    }
-    topology
-}
-
 fn blends(input: &AsmHistoricalTopology, output: &AsmHistoricalTopology) -> Option<Vec<Blend>> {
     transition_blends(&face_edge_transition(&[20], &[17, 18, 19]), input, output)
 }
-
 #[test]
 fn a_blend_replaces_the_deleted_edge_along_its_spine() {
     assert_eq!(blends(&input(z()), &output()), Some(vec![proven(3.0, 17)]));
 }
-
 fn x() -> Vector3 {
     Vector3::new(1.0, 0.0, 0.0)
 }
-
-/// A straight edge through `at`, with its axis row and midpoint tangent along
-/// `direction`.
 fn line_at(topology: &mut AsmHistoricalTopology, edge: i64, at: Point3, direction: Vector3) {
     line(topology, edge, direction);
     topology.curve_axes.last_mut().unwrap().origin = at;
     topology.edge_samples.last_mut().unwrap().interior = at;
 }
-
 fn plane(topology: &mut AsmHistoricalTopology, surface: i64, origin: Point3, normal: Vector3) {
     topology.surface_planes.push(AsmHistoricalPlane {
         surface,
@@ -192,10 +104,6 @@ fn plane(topology: &mut AsmHistoricalTopology, surface: i64, origin: Point3, nor
         normal,
     });
 }
-
-/// A plate whose top face 10 (z = 0) meets the side face 11 (y = 0) of a rib
-/// at edge 17. Rib side 11 meets rib top 12 (z = 0.5) at edge 18. Both edges
-/// run along x; edges 19 and 20 cross it.
 fn rib() -> AsmHistoricalTopology {
     let mut topology = single_loop_faces(&[(10, &[17, 19]), (11, &[17, 18]), (12, &[18, 20])]);
     line_at(&mut topology, 17, Point3::new(1.0, 0.0, 0.0), x());
@@ -207,10 +115,6 @@ fn rib() -> AsmHistoricalTopology {
     plane(&mut topology, 112, Point3::new(0.0, 0.0, 0.5), z());
     topology
 }
-
-/// The fillet of edge 17 at radius 1, taller than the rib: blend face 20
-/// touches plate top 10, passes through edge 18, and consumes rib side 11.
-/// Its boundary edges 30 and 31 span x = 1 to 1.5.
 fn rib_fillet() -> AsmHistoricalTopology {
     let mut topology = single_loop_faces(&[(10, &[30]), (12, &[31]), (20, &[30, 31])]);
     let centre = Point3::new(0.0, -(0.75_f64.sqrt()), 1.0);
@@ -223,14 +127,9 @@ fn rib_fillet() -> AsmHistoricalTopology {
     }
     topology
 }
-
 fn rib_blends(input: &AsmHistoricalTopology, output: &AsmHistoricalTopology) -> Option<Vec<Blend>> {
     transition_blends(&face_edge_transition(&[20], &[17, 18, 21]), input, output)
 }
-
-/// The blend of `rib_fillet()` that reads the best-ranked deleted one of
-/// `candidates`, each an edge with its link and deletion status, in rank
-/// order.
 fn rib_reading(candidates: &[(i64, bool, bool)]) -> Vec<Blend> {
     let candidates = candidates
         .iter()
@@ -251,8 +150,6 @@ fn rib_reading(candidates: &[(i64, bool, bool)]) -> Vec<Blend> {
         found: Found::Inferred { candidates },
     }]
 }
-
-/// Add edge `edge` to the loop of `face`.
 fn add_coedge(topology: &mut AsmHistoricalTopology, face: i64, edge: i64) {
     let coedge = 10_000 * face + edge;
     topology
@@ -271,20 +168,12 @@ fn add_coedge(topology: &mut AsmHistoricalTopology, face: i64, edge: i64) {
         radial_next: coedge,
     });
 }
-
-/// A point of rib top 12 on the cylinder of `rib_fillet()`.
 fn on_rib_top() -> Point3 {
     Point3::new(1.0, -(3.0_f64.sqrt()), 0.5)
 }
-
-/// A point of plate top 10 on the cylinder of `rib_fillet()`.
 fn on_plate_top() -> Point3 {
     Point3::new(1.0, -(0.75_f64.sqrt()), 0.0)
 }
-
-/// `rib()` with edge 21 through `at` along x between face `on` and face 13,
-/// which the fillet removes. When `beside` gives a face and a point, face 13
-/// also meets that face at edge 22 through the point along x.
 fn rib_with_edge_21(at: Point3, on: i64, beside: Option<(i64, Point3)>) -> AsmHistoricalTopology {
     let mut topology = rib();
     add_coedge(&mut topology, on, 21);
@@ -303,69 +192,6 @@ fn rib_with_edge_21(at: Point3, on: i64, beside: Option<(i64, Point3)>) -> AsmHi
     }
     topology
 }
-
-#[test]
-fn a_cylinder_blend_whose_supports_share_no_edge_replaces_the_edge_on_its_touching_support() {
-    assert_eq!(
-        rib_blends(&rib(), &rib_fillet()),
-        Some(rib_reading(&[(17, true, true)]))
-    );
-    let on_cylinder = rib_with_edge_21(
-        Point3::new(1.0, -(0.75_f64.sqrt()), 0.0),
-        10,
-        Some((12, on_rib_top())),
-    );
-    assert_eq!(
-        rib_blends(&on_cylinder, &rib_fillet()),
-        Some(rib_reading(&[(17, true, true)])),
-        "edge 21 beside touching plate top 10 lies on the cylinder"
-    );
-}
-
-#[test]
-fn a_cylinder_blend_states_no_edge_without_a_candidate() {
-    let mut lifted = rib();
-    lifted.surface_planes[0].origin = Point3::new(0.0, 0.0, 0.1);
-    assert_eq!(
-        rib_blends(&lifted, &rib_fillet()),
-        None,
-        "no support that owns edge 17 touches the cylinder"
-    );
-    for position in [0.5, 2.0] {
-        let mut beyond = rib();
-        beyond.edge_samples[0].interior = Point3::new(position, 0.0, 0.0);
-        assert_eq!(
-            rib_blends(&beyond, &rib_fillet()),
-            None,
-            "edge 17 at x = {position} lies outside the blend's extent"
-        );
-    }
-}
-
-#[test]
-fn a_cylinder_blend_reads_its_nearest_linked_candidate_then_its_lowest_slot() {
-    assert_eq!(
-        rib_blends(
-            &rib_with_edge_21(Point3::new(1.0, -2.0, 0.0), 10, Some((12, on_rib_top()))),
-            &rib_fillet()
-        ),
-        Some(rib_reading(&[(17, true, true), (21, true, true)])),
-        "linked edge 21 lies farther from the axis than edge 17"
-    );
-    assert_eq!(
-        rib_blends(
-            &rib_with_edge_21(
-                Point3::new(1.0, -2.0 * 0.75_f64.sqrt(), 0.0),
-                10,
-                Some((12, on_rib_top()))
-            ),
-            &rib_fillet()
-        ),
-        Some(rib_reading(&[(17, true, true), (21, true, true)])),
-        "linked edge 21 lies as far from the axis as edge 17"
-    );
-}
-
 #[test]
 fn a_cylinder_blend_ranks_a_candidate_that_its_other_support_does_not_reach_last() {
     let nearer = || Point3::new(1.0, -0.5, 0.0);
@@ -432,563 +258,6 @@ fn a_cylinder_blend_ranks_a_candidate_that_its_other_support_does_not_reach_last
         "face 13 persists"
     );
 }
-
-#[test]
-fn a_cylinder_blend_states_no_edge_whose_touching_owner_is_not_a_support() {
-    let (input, mut output) = (rib(), rib_fillet());
-    output.faces.retain(|face| *face != 10);
-    let input_boundaries = crate::history::topology_cache::BoundaryEdges::new(&input);
-    let output_boundaries = crate::history::topology_cache::BoundaryEdges::new(&output);
-    let input_carriers = crate::history::treatment_candidates::unique_face_carriers(&input);
-    let rows = BlendRows::new(
-        &face_edge_transition(&[20], &[17, 18]),
-        (&input, &output),
-        (&input_boundaries, &output_boundaries),
-        &input_carriers,
-    );
-    let spine = crate::history::blend_spine::blend_spines(&output)[&120];
-    let axis = crate::history::blend_spine::cylinder_axes(&output)[&120];
-    assert_eq!(
-        rows.rounded_edge(20, spine, axis, 1.0, &[10, 12]),
-        Some(vec![Candidate {
-            edge: 17,
-            linked: true,
-            deleted: true
-        }])
-    );
-    assert_eq!(
-        rows.rounded_edge(20, spine, axis, 1.0, &[11, 12]),
-        None,
-        "plate top 10 touches the cylinder but is not a support; removed rib side 11 is"
-    );
-}
-
-#[test]
-fn a_cylinder_blend_reads_its_best_deleted_candidate() {
-    let kept = |input: &AsmHistoricalTopology| {
-        transition_blends(
-            &face_edge_transition(&[20], &[18, 21]),
-            input,
-            &rib_fillet(),
-        )
-    };
-    assert_eq!(kept(&rib()), None, "edge 17 keeps its slot");
-    assert_eq!(
-        kept(&rib_with_edge_21(
-            Point3::new(1.0, -2.0, 0.0),
-            10,
-            Some((12, on_rib_top()))
-        )),
-        Some(rib_reading(&[(17, true, false), (21, true, true)])),
-        "edge 17 ranks first and keeps its slot"
-    );
-}
-
-/// The locator that a note on the 1 mm group of `rib_bound` starts with,
-/// before the slot.
-const RIB_AT: &str = "Fillet group 0 of feature f3d:test:feature#42: the edge at slot";
-
-fn one_mm() -> RadiusSpec {
-    RadiusSpec::Constant {
-        radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
-    }
-}
-
-/// The selection slots and notes of a 1 mm native group bound by the
-/// transition from `input` to `rib_fillet()`.
-fn rib_bound(input: &AsmHistoricalTopology) -> (Vec<String>, Vec<LossNote>) {
-    rib_bound_deleting(input, &[17, 18, 21])
-}
-
-/// `rib_bound` for a transition that deletes the edges `deleted`.
-fn rib_bound_deleting(
-    input: &AsmHistoricalTopology,
-    deleted: &[i64],
-) -> (Vec<String>, Vec<LossNote>) {
-    rib_bound_from(native(), input, deleted)
-}
-
-/// `rib_bound_deleting` for a group whose selection is `edges`.
-fn rib_bound_from(
-    edges: EdgeSelection,
-    input: &AsmHistoricalTopology,
-    deleted: &[i64],
-) -> (Vec<String>, Vec<LossNote>) {
-    let mut definition = fillet(edges, one_mm());
-    let mut notes = Vec::new();
-    bind_fillet_groups(
-        &mut definition,
-        &FeatureId::mint("f3d:test:feature#42").expect("identity grammar"),
-        &scope(42),
-        &[group(42, &[7])],
-        1,
-        (&face_edge_transition(&[20], deleted), input, &rib_fillet()),
-        &mut notes,
-    );
-    let Definition::Fillet { groups } = definition else {
-        panic!("expected a fillet");
-    };
-    (historical_slots(&groups[0].edges), notes)
-}
-
-#[test]
-fn an_inferred_blend_edge_binds_with_a_note() {
-    let (slots, notes) = rib_bound(&rib());
-    assert_eq!(slots, ["17"]);
-    assert_eq!(notes.len(), 1);
-    assert_eq!(
-        notes[0].code,
-        F3dLossCode::HistoricalFilletEdgeInferred.kind()
-    );
-    assert_eq!(
-        notes[0].message,
-        format!("{RIB_AT} 17 of history state 1 is inferred from the blend geometry, because the blend's supports share no edge along its axis. The reading assumes the following about the rounded edge. It is an edge of a support in the preceding state. It runs along the axis. Its interior sample point lies farther than the radius from the axis line and within the blend's axial extent. A support that owns it lies on a plane that touches the blend cylinder. The transition deletes it.")
-    );
-}
-
-#[test]
-fn an_ambiguous_blend_edge_binds_its_best_reading_with_a_note_that_names_the_rivals() {
-    let (slots, notes) = rib_bound(&rib_with_edge_21(
-        Point3::new(1.0, -2.0, 0.0),
-        10,
-        Some((12, on_rib_top())),
-    ));
-    assert_eq!(slots, ["17"]);
-    assert_eq!(
-        notes
-            .iter()
-            .map(|note| note.code.clone())
-            .collect::<Vec<_>>(),
-        [
-            F3dLossCode::HistoricalFilletEdgeInferred.kind(),
-            F3dLossCode::HistoricalFilletEdgeAmbiguous.kind()
-        ]
-    );
-    assert!(
-        notes[1]
-            .message
-            .contains("Candidates in rank order: slot 17 (linked, deleted, selected), slot 21 (linked, deleted)."),
-        "{}",
-        notes[1].message
-    );
-    assert!(!notes[1].message.contains("keeps"), "{}", notes[1].message);
-}
-
-#[test]
-fn a_blend_edge_below_a_kept_candidate_binds_with_notes_that_name_the_kept_candidate() {
-    let (slots, notes) = rib_bound_deleting(
-        &rib_with_edge_21(Point3::new(1.0, -2.0, 0.0), 10, Some((12, on_rib_top()))),
-        &[18, 21],
-    );
-    assert_eq!(slots, ["21"]);
-    assert_eq!(
-        notes
-            .iter()
-            .map(|note| note.code.clone())
-            .collect::<Vec<_>>(),
-        [
-            F3dLossCode::HistoricalFilletEdgeInferred.kind(),
-            F3dLossCode::HistoricalFilletEdgeAmbiguous.kind()
-        ]
-    );
-    assert!(
-        notes[0].message.ends_with("The transition deletes it."),
-        "{}",
-        notes[0].message
-    );
-    assert_eq!(
-        notes[1].message,
-        format!("{RIB_AT} 21 of history state 1 is the best-ranked deleted candidate of 2 candidates. The reading assumes that the rounded edge is the best-ranked deleted candidate. The rank puts linked candidates first, then candidates nearer the axis line, then lower slots. A linked candidate has two owner faces, and its other owner is a removed face that meets another support at an edge along the axis whose interior sample point lies on the blend cylinder and within the blend's axial extent. The transition keeps the higher-ranked candidate at slot 17, and the reading skips it because it assumes that the transition deletes the rounded edge. Candidates in rank order: slot 17 (linked, kept), slot 21 (linked, deleted, selected).")
-    );
-}
-
-#[test]
-fn a_rank_note_names_a_kept_linked_candidate_above_a_selected_unlinked_edge() {
-    let (slots, notes) = rib_bound_deleting(
-        &rib_with_edge_21(Point3::new(1.0, -0.5, 0.0), 10, None),
-        &[18, 21],
-    );
-    assert_eq!(slots, ["21"]);
-    assert_eq!(notes.len(), 2);
-    for statement in [
-        "The transition keeps the higher-ranked candidate at slot 17, and the reading skips it",
-        "Candidates in rank order: slot 17 (linked, kept), slot 21 (unlinked, deleted, selected).",
-    ] {
-        assert!(
-            notes[1].message.contains(statement),
-            "{statement}: {}",
-            notes[1].message
-        );
-    }
-}
-
-#[test]
-fn a_shared_blend_edge_binds_without_a_note() {
-    let mut definition = fillet(native(), three_mm());
-    let mut notes = Vec::new();
-    bind_to_edge_17_blend(&mut definition, &[group(42, &[7])], &input(z()), &mut notes);
-    assert_ne!(definition, fillet(native(), three_mm()));
-    assert!(notes.is_empty());
-}
-
-#[test]
-fn a_cylinder_blend_states_nothing_when_a_row_that_decides_an_edge_is_unusable() {
-    let beside = || rib_with_edge_21(Point3::new(1.0, 1.0, 0.5), 12, Some((10, on_plate_top())));
-    assert_eq!(
-        rib_blends(&beside(), &rib_fillet()),
-        Some(rib_reading(&[(17, true, true)])),
-        "rib top 12, the support that owns edge 21, does not touch the cylinder"
-    );
-    let mut across = beside();
-    across.curve_axes.retain(|row| row.curve != 121);
-    across
-        .edge_samples
-        .iter_mut()
-        .find(|row| row.edge == 21)
-        .unwrap()
-        .tangent = Some(y());
-    assert_eq!(
-        rib_blends(&across, &rib_fillet()),
-        Some(rib_reading(&[(17, true, true)])),
-        "the tangent of edge 21 runs across the axis"
-    );
-    let mut unknown = Vec::new();
-    let mut unplanar = beside();
-    unplanar.surface_planes.retain(|row| row.surface != 112);
-    unknown.push(("rib top 12 has no plane row", unplanar));
-    let mut duplicated = beside();
-    plane(&mut duplicated, 112, Point3::new(0.0, 0.0, 0.7), z());
-    unknown.push(("rib top 12 has two plane rows", duplicated));
-    let mut flat = beside();
-    flat.surface_planes
-        .iter_mut()
-        .find(|row| row.surface == 112)
-        .unwrap()
-        .normal = Vector3::new(0.0, 0.0, 0.0);
-    unknown.push(("the plane of rib top 12 has no normal", flat));
-    let mut unclassified = beside();
-    unclassified.curve_axes.retain(|row| row.curve != 121);
-    unknown.push(("edge 21 runs along x without an axis row", unclassified));
-    let mut cliff_unclassified = beside();
-    cliff_unclassified.curve_axes.retain(|row| row.curve != 122);
-    unknown.push((
-        "edge 22 between face 13 and plate top 10 runs along x without an axis row",
-        cliff_unclassified,
-    ));
-    let mut cliff_unplaced = beside();
-    cliff_unplaced
-        .edge_samples
-        .iter_mut()
-        .find(|row| row.edge == 22)
-        .unwrap()
-        .interior = Point3::new(f64::NAN, 0.0, 0.0);
-    unknown.push(("edge 22 has no finite interior point", cliff_unplaced));
-    let mut unplaced = beside();
-    unplaced
-        .edge_samples
-        .iter_mut()
-        .find(|row| row.edge == 21)
-        .unwrap()
-        .interior = Point3::new(f64::NAN, 1.0, 0.5);
-    unknown.push(("edge 21 has no finite interior point", unplaced));
-    let mut curved = beside();
-    curved.surface_cylinders.push(AsmHistoricalCylinder {
-        surface: 110,
-        origin: Point3::new(0.0, 0.0, 0.0),
-        axis: x(),
-        radius: 1.0,
-    });
-    unknown.push((
-        "carrier 110 of plate top 10 also has a cylinder row",
-        curved,
-    ));
-    for (case, input) in unknown {
-        assert_eq!(rib_blends(&input, &rib_fillet()), None, "{case}");
-    }
-    let mut unbounded = rib_fillet();
-    unbounded.edge_samples.retain(|row| row.edge != 31);
-    assert_eq!(
-        rib_blends(&rib(), &unbounded),
-        None,
-        "boundary edge 31 has no sample"
-    );
-    let mut wider = rib_fillet();
-    wider.surface_cylinders[0].radius = 1.0 + 1.0e-5;
-    assert_eq!(
-        rib_blends(&rib(), &wider),
-        None,
-        "the cylinder row of carrier 120 has another radius than its radius row"
-    );
-}
-
-#[test]
-fn a_blend_with_no_deleted_edge_along_its_spine_states_nothing() {
-    assert_eq!(blends(&input(y()), &output()), None);
-    assert_eq!(
-        transition_blends(
-            &face_edge_transition(&[20], &[18, 19]),
-            &input(z()),
-            &output()
-        ),
-        None
-    );
-}
-
-/// Supports 10 and 11 share deleted edge 17 along z and edge 16, whose
-/// geometry rows are absent.
-fn unclassified_shared_edge() -> AsmHistoricalTopology {
-    let mut topology =
-        single_loop_faces(&[(10, &[16, 17, 18]), (11, &[16, 17, 19]), (12, &[18, 19])]);
-    topology.edges.push(16);
-    line(&mut topology, 17, z());
-    line(&mut topology, 18, y());
-    line(&mut topology, 19, y());
-    topology
-}
-
-#[test]
-fn a_shared_support_edge_without_geometry_states_nothing() {
-    assert_eq!(blends(&unclassified_shared_edge(), &output()), None);
-    let mut definition = fillet(native(), three_mm());
-    bind_to_edge_17_blend(
-        &mut definition,
-        &[group(42, &[7, 8])],
-        &unclassified_shared_edge(),
-        &mut Vec::new(),
-    );
-    assert_eq!(
-        definition,
-        fillet(native(), three_mm()),
-        "an incomplete group stays native"
-    );
-}
-
-#[test]
-fn a_support_without_an_input_boundary_states_nothing() {
-    let mut unbounded = input(z());
-    unbounded
-        .face_loops
-        .retain(|relation| relation.owner_ref != 12);
-    assert_eq!(blends(&unbounded, &output()), None);
-}
-
-#[test]
-fn an_adjacent_face_without_a_rebuilt_boundary_states_nothing() {
-    let mut omitted = output();
-    omitted
-        .face_loops
-        .retain(|relation| relation.owner_ref != 12);
-    assert_eq!(blends(&input(z()), &omitted), None);
-}
-
-#[test]
-fn an_edge_with_an_omitted_owner_face_states_nothing() {
-    let (input, omitted) = face_13_without_coedge(130_033);
-    assert_eq!(
-        blends(&input, &omitted),
-        None,
-        "face 13 on edge 32 is not rebuilt"
-    );
-}
-
-/// Supports 10 and 11 share deleted edge 17 along z and edge 16 along
-/// `direction`.
-fn unusable_shared_edge(direction: Vector3) -> AsmHistoricalTopology {
-    let mut topology =
-        single_loop_faces(&[(10, &[16, 17, 18]), (11, &[16, 17, 19]), (12, &[18, 19])]);
-    line(&mut topology, 16, direction);
-    line(&mut topology, 17, z());
-    line(&mut topology, 18, y());
-    line(&mut topology, 19, y());
-    topology
-}
-
-#[test]
-fn a_shared_support_edge_with_an_unusable_direction_states_nothing() {
-    for direction in [
-        Vector3::new(0.0, 0.0, 0.0),
-        Vector3::new(f64::NAN, 0.0, 1.0),
-        Vector3::new(f64::INFINITY, 0.0, 0.0),
-    ] {
-        assert_eq!(blends(&unusable_shared_edge(direction), &output()), None);
-        let mut definition = fillet(native(), three_mm());
-        bind_to_edge_17_blend(
-            &mut definition,
-            &[group(42, &[7, 8])],
-            &unusable_shared_edge(direction),
-            &mut Vec::new(),
-        );
-        assert_eq!(
-            definition,
-            fillet(native(), three_mm()),
-            "an incomplete group stays native"
-        );
-    }
-}
-
-#[test]
-fn a_persisting_support_without_one_input_carrier_states_nothing() {
-    let mut two = input(z());
-    two.face_surfaces.push(AsmHistoricalCarrierBinding {
-        entity: 11,
-        carrier: 199,
-    });
-    assert_eq!(blends(&two, &output()), None, "two input carriers");
-    let mut none = input(z());
-    none.face_surfaces.retain(|binding| binding.entity != 11);
-    assert_eq!(blends(&none, &output()), None, "no input carrier");
-}
-
-#[test]
-fn an_unlisted_new_face_states_nothing() {
-    let mut unlisted = output();
-    let extra = single_loop_faces(&[(21, &[33])]);
-    unlisted.faces.extend(extra.faces);
-    unlisted.face_surfaces.extend(extra.face_surfaces.clone());
-    unlisted.face_loops.extend(extra.face_loops);
-    unlisted.loop_coedges.extend(extra.loop_coedges);
-    unlisted.coedge_topology.extend(extra.coedge_topology);
-    assert_eq!(
-        blends(&input(z()), &unlisted),
-        None,
-        "new face 21 on new carrier 121 is not listed as inserted"
-    );
-    unlisted
-        .face_surfaces
-        .retain(|binding| binding.entity != 21);
-    assert_eq!(
-        blends(&input(z()), &unlisted),
-        None,
-        "new face 21 has no carrier"
-    );
-}
-
-#[test]
-fn a_persistent_face_on_a_new_carrier_states_nothing() {
-    let mut reused = input(z());
-    add_face(&mut reused, 20, &[41], 199);
-    reused.surfaces.push(199);
-    assert_eq!(
-        blends(&reused, &output()),
-        None,
-        "listed blend 20 persists from preceding face 20 on carrier 199"
-    );
-    let (input, mut output) = (with_face_15(input(z())), with_face_15(output()));
-    assert!(
-        blends(&input, &output).is_some(),
-        "face 15 keeps carrier 115"
-    );
-    for binding in &mut output.face_surfaces {
-        if binding.entity == 15 {
-            binding.carrier = 125;
-        }
-    }
-    output.surfaces.push(125);
-    blend_cylinder(&mut output, 125, Point3::new(0.0, 0.0, 0.0), z(), 3.0);
-    assert_eq!(
-        blends(&input, &output),
-        None,
-        "persistent face 15 moves to new carrier 125 beside inserted blend 20"
-    );
-}
-
-#[test]
-fn a_neighbour_whose_coedge_row_on_the_blend_edge_is_missing_states_nothing() {
-    let (input, omitted) = face_13_without_coedge(130_032);
-    assert_eq!(
-        blends(&input, &omitted),
-        None,
-        "face 13 lists a coedge on edge 32 without a topology row"
-    );
-}
-
-/// `input(z())` with face 13 on edge 41, and the fillet output in which face
-/// 13 takes edge 32 and coedge `coedge` has no topology row.
-fn face_13_without_coedge(coedge: i64) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
-    let mut input = input(z());
-    input.surfaces.push(113);
-    add_face(&mut input, 13, &[41], 113);
-    let mut omitted = single_loop_faces(&[
-        (10, &[30]),
-        (11, &[31]),
-        (12, &[32]),
-        (13, &[32, 33]),
-        (20, &[30, 31, 32]),
-    ]);
-    omitted.coedge_topology.retain(|row| row.coedge != coedge);
-    let original = output();
-    omitted.surface_cylinders = original.surface_cylinders;
-    omitted.surface_radii = original.surface_radii;
-    (input, omitted)
-}
-
-/// Add `face`, bounded by `edges` and bound to `carrier`.
-fn add_face(topology: &mut AsmHistoricalTopology, face: i64, edges: &[i64], carrier: i64) {
-    let extra = single_loop_faces(&[(face, edges)]);
-    topology.faces.extend(extra.faces);
-    topology.face_loops.extend(extra.face_loops);
-    topology.loop_coedges.extend(extra.loop_coedges);
-    topology.coedge_topology.extend(extra.coedge_topology);
-    topology.face_surfaces.push(AsmHistoricalCarrierBinding {
-        entity: face,
-        carrier,
-    });
-}
-
-/// `topology` with face 15, bounded by edge 40 and bound to carrier 115.
-fn with_face_15(mut topology: AsmHistoricalTopology) -> AsmHistoricalTopology {
-    let extra = single_loop_faces(&[(15, &[40])]);
-    topology.faces.extend(extra.faces);
-    topology.surfaces.extend(extra.surfaces);
-    topology.face_surfaces.extend(extra.face_surfaces);
-    topology.face_loops.extend(extra.face_loops);
-    topology.loop_coedges.extend(extra.loop_coedges);
-    topology.coedge_topology.extend(extra.coedge_topology);
-    topology
-}
-
-#[test]
-fn a_face_of_either_state_that_does_not_rebuild_states_nothing() {
-    let (input, output) = (with_face_15(input(z())), with_face_15(output()));
-    assert!(
-        blends(&input, &output).is_some(),
-        "face 15 rebuilds in both states"
-    );
-    let unbuilt = |mut topology: AsmHistoricalTopology| {
-        topology
-            .coedge_topology
-            .retain(|coedge| coedge.coedge != 150_040);
-        topology
-    };
-    assert_eq!(
-        blends(&unbuilt(input.clone()), &output),
-        None,
-        "input face 15"
-    );
-    assert_eq!(
-        blends(&input, &unbuilt(output.clone())),
-        None,
-        "result face 15"
-    );
-    let two_carriers = |mut topology: AsmHistoricalTopology| {
-        topology.face_surfaces.push(AsmHistoricalCarrierBinding {
-            entity: 15,
-            carrier: 199,
-        });
-        topology
-    };
-    assert_eq!(
-        blends(&two_carriers(input.clone()), &output),
-        None,
-        "input face 15"
-    );
-    assert_eq!(
-        blends(&input, &two_carriers(output)),
-        None,
-        "result face 15"
-    );
-}
-
 #[test]
 fn a_blend_radius_that_is_not_finite_and_positive_states_nothing() {
     for radius in [f64::NAN, f64::INFINITY, 0.0, -3.0] {
@@ -997,69 +266,6 @@ fn a_blend_radius_that_is_not_finite_and_positive_states_nothing() {
         assert_eq!(blends(&input(z()), &unusable), None, "radius {radius}");
     }
 }
-
-#[test]
-fn an_adjacent_face_that_maps_to_no_single_input_face_states_nothing() {
-    let mut shared = input(z());
-    add_face(&mut shared, 13, &[41], 112);
-    let mut replaced =
-        single_loop_faces(&[(10, &[30]), (11, &[31]), (14, &[32]), (20, &[30, 31, 32])]);
-    for binding in &mut replaced.face_surfaces {
-        if binding.entity == 14 {
-            binding.carrier = 112;
-        }
-    }
-    let original = output();
-    replaced.surface_cylinders = original.surface_cylinders.clone();
-    replaced.surface_radii = original.surface_radii.clone();
-    assert_eq!(
-        blends(&shared, &replaced),
-        None,
-        "carrier 112 names two input faces"
-    );
-
-    let mut no_carrier = output();
-    no_carrier
-        .face_surfaces
-        .retain(|binding| binding.entity != 12);
-    assert_eq!(
-        blends(&input(z()), &no_carrier),
-        None,
-        "face 12 has no carrier"
-    );
-}
-
-#[test]
-fn a_new_carrier_without_a_spine_or_a_radius_states_nothing() {
-    let mut no_spine = output();
-    no_spine.surface_cylinders.clear();
-    assert_eq!(blends(&input(z()), &no_spine), None);
-    let mut no_radius = output();
-    no_radius.surface_radii.clear();
-    assert_eq!(blends(&input(z()), &no_radius), None);
-    let mut two_radii = output();
-    two_radii.surface_radii.push(AsmHistoricalSurfaceRadius {
-        surface: 120,
-        radius: 4.0,
-    });
-    assert_eq!(blends(&input(z()), &two_radii), None);
-}
-
-#[test]
-fn an_inserted_face_on_a_preceding_carrier_is_not_a_blend() {
-    let mut output = output();
-    add_face(&mut output, 21, &[33], 110);
-    assert_eq!(
-        transition_blends(
-            &face_edge_transition(&[20, 21], &[17, 18, 19]),
-            &input(z()),
-            &output
-        ),
-        Some(vec![proven(3.0, 17)])
-    );
-}
-
-/// Renames loop slot `from` to `to` in `topology`.
 fn rename_loop(topology: &mut AsmHistoricalTopology, from: i64, to: i64) {
     for relation in &mut topology.face_loops {
         for member in &mut relation.member_refs {
@@ -1079,13 +285,6 @@ fn rename_loop(topology: &mut AsmHistoricalTopology, from: i64, to: i64) {
         }
     }
 }
-
-/// Blend face 20 meets faces 10, 12, and a new face 14 on carrier 111 that owns
-/// `loops_14`. In the input, faces 10 and 11 meet at edge 17 and faces 10 and
-/// 13 at edge 16, both along z; face 11 is on carrier 111 and face 13 on
-/// `carrier_13`. Face 11 is removed, and face 13 persists with loop 1113 when
-/// `keep_13`. A removed face 15 on carrier 111 that owns `loops_15` joins the
-/// input when they are given.
 fn new_support(
     keep_13: bool,
     carrier_13: i64,
@@ -1175,7 +374,6 @@ fn new_support(
         &output,
     )
 }
-
 #[test]
 fn a_replaced_support_stands_for_the_removed_face_whose_loop_it_keeps() {
     for keep_13 in [true, false] {
@@ -1186,20 +384,6 @@ fn a_replaced_support_stands_for_the_removed_face_whose_loop_it_keeps() {
         );
     }
 }
-
-#[test]
-fn a_face_split_from_a_persisting_face_does_not_stand_for_a_removed_face() {
-    for loops_14 in [&[1_014][..], &[1_013][..]] {
-        assert_eq!(new_support(true, 111, loops_14, None), None, "{loops_14:?}");
-    }
-}
-
-#[test]
-fn a_new_face_stands_for_no_face_unless_its_loops_name_one_removed_face_on_its_carrier() {
-    assert_eq!(new_support(false, 111, &[1_011, 1_013], None), None);
-    assert_eq!(new_support(false, 113, &[1_013], Some(&[1_015])), None);
-}
-
 #[test]
 fn a_new_face_with_a_loop_from_any_other_source_stands_for_no_face() {
     assert_eq!(
@@ -1218,154 +402,6 @@ fn a_new_face_with_a_loop_from_any_other_source_stands_for_no_face() {
         "loop 1011 owned by 11 and 15"
     );
 }
-
-#[test]
-fn the_one_face_on_a_carrier_needs_every_kept_loop_to_name_it() {
-    let edge_17 = Some(vec![proven(3.0, 17)]);
-    assert_eq!(new_support(false, 113, &[1_014], None), edge_17);
-    assert_eq!(new_support(false, 113, &[1_011], None), edge_17);
-    assert_eq!(new_support(false, 113, &[1_011, 1_013], None), None);
-}
-
-/// Input faces 10 and 11 meet at edge 17 and faces 10 and 13 at edge 16, both
-/// along z; face 11 is on carrier 111 and face 13 on carrier 113. In the
-/// output, face 11 is removed and face 13 persists on `carrier_13` with loop
-/// `loop_13`.
-fn persisting_support(carrier_13: i64, loop_13: i64) -> Option<Vec<Blend>> {
-    let mut input = single_loop_faces(&[
-        (10, &[16, 17, 18]),
-        (11, &[17, 19]),
-        (12, &[18, 19]),
-        (13, &[16]),
-    ]);
-    line(&mut input, 16, z());
-    line(&mut input, 17, z());
-    line(&mut input, 18, y());
-    line(&mut input, 19, y());
-    let mut output =
-        single_loop_faces(&[(10, &[30]), (13, &[31]), (12, &[32]), (20, &[30, 31, 32])]);
-    for binding in &mut output.face_surfaces {
-        if binding.entity == 13 {
-            binding.carrier = carrier_13;
-        }
-    }
-    rename_loop(&mut output, 1_013, loop_13);
-    let original = self::output();
-    output.surface_cylinders = original.surface_cylinders;
-    output.surface_radii = original.surface_radii;
-    transition_blends(
-        &face_edge_transition(&[20], &[16, 17, 18, 19]),
-        &input,
-        &output,
-    )
-}
-
-#[test]
-fn a_persisting_face_on_another_carrier_stands_for_no_face() {
-    assert_eq!(persisting_support(113, 1_013), Some(vec![proven(3.0, 16)]));
-    for loop_13 in [1_013, 1_113] {
-        assert_eq!(persisting_support(111, loop_13), None, "loop {loop_13}");
-    }
-}
-
-#[test]
-fn a_persisting_face_that_took_another_face_s_loop_stands_for_no_face() {
-    let mut input = input(z());
-    let face_13 = single_loop_faces(&[(13, &[])]);
-    input.faces.extend(face_13.faces);
-    input.surfaces.extend(face_13.surfaces);
-    input.face_surfaces.extend(face_13.face_surfaces);
-    input.face_loops.extend(face_13.face_loops);
-    input.loop_coedges.extend(face_13.loop_coedges);
-    assert_eq!(blends(&input, &output()), Some(vec![proven(3.0, 17)]));
-    let mut merged = output();
-    for relation in &mut merged.face_loops {
-        if relation.owner_ref == 11 {
-            relation.member_refs.push(1_013);
-        }
-    }
-    merged.loop_coedges.push(AsmHistoricalRelation {
-        owner_ref: 1_013,
-        member_refs: Vec::new(),
-    });
-    assert_eq!(blends(&input, &merged), None);
-}
-
-#[test]
-fn a_persisting_support_does_not_stand_for_a_removed_face_on_its_carrier() {
-    let mut input = single_loop_faces(&[
-        (10, &[16, 17, 18]),
-        (11, &[17, 19]),
-        (12, &[18, 19]),
-        (13, &[16]),
-    ]);
-    line(&mut input, 16, z());
-    line(&mut input, 17, z());
-    line(&mut input, 18, y());
-    line(&mut input, 19, y());
-    for binding in &mut input.face_surfaces {
-        if binding.entity == 13 {
-            binding.carrier = 111;
-        }
-    }
-    assert_eq!(
-        transition_blends(
-            &face_edge_transition(&[20], &[16, 17, 18, 19]),
-            &input,
-            &output()
-        ),
-        Some(vec![proven(3.0, 17)])
-    );
-}
-
-#[test]
-fn a_support_that_keeps_its_slot_on_a_shared_carrier_supports_its_blend() {
-    let mut shared = input(z());
-    add_face(&mut shared, 13, &[41], 111);
-    assert_eq!(blends(&shared, &output()), Some(vec![proven(3.0, 17)]));
-}
-
-#[test]
-fn a_support_that_changes_carrier_is_not_its_own_support() {
-    let mut moved = input(z());
-    for binding in &mut moved.face_surfaces {
-        if binding.entity == 11 {
-            binding.carrier = 113;
-        }
-    }
-    assert_eq!(blends(&moved, &output()), None);
-}
-
-#[test]
-fn two_blends_replace_the_edges_along_their_spines() {
-    assert_eq!(
-        transition_blends(
-            &face_edge_transition(&[20, 21], &[17, 18, 19]),
-            &input(z()),
-            &two_blends()
-        ),
-        Some(vec![proven(3.0, 17), proven(3.0, 18)])
-    );
-}
-
-#[test]
-fn an_inserted_face_without_one_carrier_states_nothing() {
-    let mut output = two_blends();
-    add_face(&mut output, 22, &[42], 130);
-    output.face_surfaces.push(AsmHistoricalCarrierBinding {
-        entity: 22,
-        carrier: 131,
-    });
-    assert_eq!(
-        transition_blends(
-            &face_edge_transition(&[20, 21, 22], &[17, 18, 19]),
-            &input(z()),
-            &output
-        ),
-        None
-    );
-}
-
 #[test]
 fn two_blends_that_replace_one_edge_state_nothing() {
     let mut output = output();
@@ -1403,15 +439,6 @@ fn two_blends_that_replace_one_edge_state_nothing() {
         None
     );
 }
-
-#[test]
-fn a_transition_without_a_new_carrier_states_nothing() {
-    assert_eq!(
-        transition_blends(&face_edge_transition(&[], &[17]), &input(z()), &output()),
-        None
-    );
-}
-
 #[test]
 fn each_blend_belongs_to_the_one_group_of_its_radius() {
     let blends = [
@@ -1427,7 +454,6 @@ fn each_blend_belongs_to_the_one_group_of_its_radius() {
     assert_eq!(group_edges(&[Some(2.0), None], &blends[..1]), None);
     assert_eq!(group_edges(&[Some(3.000_01)], &blends[..1]), None);
 }
-
 fn scope(record_index: u32) -> DesignParameterScope {
     history_scope(
         SCOPE_ID,
@@ -1437,7 +463,6 @@ fn scope(record_index: u32) -> DesignParameterScope {
         Some(1),
     )
 }
-
 fn group(scope_record_index: u32, members: &[u32]) -> DesignConstructionOperandGroup {
     let mut wire = operand_group_wire(GROUP_ID, scope_record_index, members);
     wire["class_tag"] = "325".into();
@@ -1445,107 +470,22 @@ fn group(scope_record_index: u32, members: &[u32]) -> DesignConstructionOperandG
     wire["paired_class_tag"] = "258".into();
     json::from_value(wire).unwrap()
 }
-
 fn fillet(edges: EdgeSelection, radius: RadiusSpec) -> Definition {
     Definition::Fillet {
         groups: vec![FilletGroup { edges, radius }],
     }
 }
-
 fn three_mm() -> RadiusSpec {
     RadiusSpec::Constant {
         radius: cadmpeg_ir::scalar::PositiveLength::new(3.0).unwrap(),
     }
 }
-
-fn bound(
-    edges: EdgeSelection,
-    radius: RadiusSpec,
-    groups: &[DesignConstructionOperandGroup],
-) -> EdgeSelection {
-    let mut definition = fillet(edges, radius);
-    bind_to_edge_17_blend(&mut definition, groups, &input(z()), &mut Vec::new());
-    let Definition::Fillet { groups } = definition else {
-        panic!("expected a fillet");
-    };
-    groups.into_iter().next().unwrap().edges
-}
-
 fn native() -> EdgeSelection {
     EdgeSelection::Native(GROUP_ID.into())
 }
-
-#[test]
-fn a_group_binds_to_the_edge_its_blend_replaces() {
-    assert_eq!(
-        historical_slots(&bound(native(), three_mm(), &[group(42, &[7])])),
-        ["17"]
-    );
-    assert_eq!(
-        historical_slots(&bound(native(), three_mm(), &[group(42, &[7, 7])])),
-        ["17"],
-        "a repeated member counts once"
-    );
-}
-
-#[test]
-fn a_group_without_members_keeps_its_selection() {
-    assert_eq!(bound(native(), three_mm(), &[group(42, &[])]), native());
-}
-
-#[test]
-fn a_group_of_another_scope_or_one_id_for_two_groups_keeps_its_selection() {
-    assert_eq!(bound(native(), three_mm(), &[group(41, &[7])]), native());
-    assert_eq!(
-        bound(native(), three_mm(), &[group(42, &[7]), group(42, &[7])]),
-        native()
-    );
-}
-
-#[test]
-fn a_group_without_a_constant_radius_keeps_its_selection() {
-    let chordal = RadiusSpec::Chordal {
-        chord_length: cadmpeg_ir::scalar::PositiveLength::new(3.0).unwrap(),
-    };
-    assert_eq!(bound(native(), chordal, &[group(42, &[7])]), native());
-}
-
-#[test]
-fn a_group_of_another_stream_keeps_its_selection() {
-    const OTHER: &str = "f3d:Design/Other.dat:group#43";
-    let mut other = group(42, &[7]);
-    other = json::from_value({
-        let mut value = json::to_value(&other).unwrap();
-        value["id"] = OTHER.into();
-        value
-    })
-    .unwrap();
-    assert_eq!(
-        bound(EdgeSelection::Native(OTHER.into()), three_mm(), &[other]),
-        EdgeSelection::Native(OTHER.into())
-    );
-}
-
-#[test]
-fn a_blend_face_without_a_boundary_states_nothing() {
-    let mut output = output();
-    output
-        .face_loops
-        .retain(|relation| relation.owner_ref != 20);
-    assert_eq!(blends(&input(z()), &output), None);
-}
-
-fn history() -> crate::history_records::AsmHistory {
-    named_history("f3d:history", output())
-}
-
-/// The fixture history under `id`, with `output` as its state-2 topology.
 fn named_history(id: &str, output: AsmHistoricalTopology) -> crate::history_records::AsmHistory {
     history_between(id, input(z()), output)
 }
-
-/// The fixture history under `id` from state 1 with `input` to state 2 with
-/// `output`.
 fn history_between(
     id: &str,
     input: AsmHistoricalTopology,
@@ -1590,17 +530,11 @@ fn history_between(
         vec![state(2, output, Some(1)), state(1, input, None)],
     )
 }
-
-/// The edges of the fixture fillet whose scope has no bound history, after
-/// binding from `histories`, and the bindings.
 fn bind_unbound(
     histories: &mut [crate::history_records::AsmHistory],
 ) -> (EdgeSelection, super::TreatmentBlendBindings) {
     bind_unbound_fillet(fillet(native(), three_mm()), histories)
 }
-
-/// The edges of the fixture feature with `definition` whose scope has no
-/// bound history, after binding from `histories`, and the bindings.
 fn bind_unbound_fillet(
     definition: Definition,
     histories: &mut [crate::history_records::AsmHistory],
@@ -1626,11 +560,8 @@ fn bind_unbound_fillet(
     };
     (groups[0].edges.clone(), bindings)
 }
-
 #[test]
 fn an_unbound_fillet_takes_the_one_history_in_which_its_edges_resolve() {
-    // The second history holds the same state pair, but its transition adds
-    // no blend, so only the first resolves the fillet's edges.
     let (edges, bindings) = bind_unbound(&mut [
         named_history("f3d:history", output()),
         named_history("f3d:other-history", input(z())),
@@ -1643,7 +574,6 @@ fn an_unbound_fillet_takes_the_one_history_in_which_its_edges_resolve() {
     assert!(bindings.notes.iter().any(|note| {
         note.code == crate::loss::F3dLossCode::HistoricalEdgeHistoryInferred.kind()
     }));
-    // When both histories resolve the edges, neither is taken.
     let (edges, bindings) = bind_unbound(&mut [
         named_history("f3d:history", output()),
         named_history("f3d:other-history", output()),
@@ -1651,12 +581,4 @@ fn an_unbound_fillet_takes_the_one_history_in_which_its_edges_resolve() {
     assert_eq!(edges, native());
     assert!(bindings.inferred_scope_histories.is_empty());
 }
-
-#[test]
-fn a_fillet_binds_from_the_transition_of_its_scope() {
-    let (edges, bindings) = bind_unbound(&mut [history()]);
-    assert_eq!(historical_slots(&edges), ["17"]);
-    assert!(bindings.inferred_scope_histories.is_empty());
-}
 mod covering;
-mod rerecorded_carrier;

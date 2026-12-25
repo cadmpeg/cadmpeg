@@ -29,17 +29,11 @@ use std::collections::{HashMap, HashSet};
 
 const EPS_RESULT_POINT_MM: f64 = 1.0e-5;
 const EPS_SWEEP_RADIUS_MM: f64 = 1.0e-5;
-/// Largest distance between a side-face axis or center and the joined path
-/// curve.
 const EPS_SWEEP_PATH_MM: f64 = 1.0e-5;
-/// Largest sine of the angle between a cylinder axis and its path line.
 const EPS_SWEEP_AXIS: f64 = 1.0e-6;
 
-/// Largest distance between a cone apex and the line through the two ends of a
-/// section line that spans the cone.
 const EPS_SWEEP_APEX_MM: f64 = 1.0e-5;
 
-/// Largest deviation of a unit-axis cone ratio from one.
 const EPS_SWEEP_RATIO: f64 = 1.0e-6;
 
 #[derive(Clone, Copy)]
@@ -74,8 +68,6 @@ struct NamedFace<'a> {
     values: Vec<i64>,
 }
 
-/// A schema-44 generated naming record and the source index of its one source
-/// name.
 fn current_naming(attribute: &SourceAttribute) -> Option<(Naming<'_>, i64)> {
     let naming = NamingAttribute::of_attribute(attribute)?;
     if !matches!(
@@ -90,8 +82,6 @@ fn current_naming(attribute: &SourceAttribute) -> Option<(Naming<'_>, i64)> {
     Some((naming, source))
 }
 
-/// The named faces in model order with their one body, when each name selects
-/// a face and all of the faces are in one solid body.
 fn faces_of_one_solid<'a, T>(
     geometry: &'a Topology,
     mut names: HashMap<&str, T>,
@@ -127,10 +117,6 @@ fn faces_of_one_solid<'a, T>(
     (names.is_empty() && solid).then_some((selected, body))
 }
 
-/// Faces of the carrier with the schema-44 naming attributes of `generator`,
-/// all in one solid body. Without `joined`, they are every face of that body.
-/// A joined result body also holds faces of the body it merged with, so
-/// `joined` admits faces that no attribute of the generator names.
 fn owned_faces_in(
     ir: ResultGeometry<'_>,
     generator: u32,
@@ -142,10 +128,6 @@ fn owned_faces_in(
             continue;
         };
         if attribute.name == LEGACY_SWEEP_CLASS {
-            // A malformed record that does not name this generator first
-            // leaves its face unowned, so one bad record elsewhere does not
-            // stop the check. A record that names the generator first but
-            // lacks the owned form refuses the sweep.
             match legacy_name_tail(attribute, generator) {
                 LegacyOwner::Generator(tail) => {
                     if names
@@ -210,7 +192,6 @@ fn owned_faces_in(
     Some(selected)
 }
 
-/// A generated face of a sweep: its tag and its solved surface.
 struct SweepFace<'a> {
     face: &'a Face,
     section: i64,
@@ -219,8 +200,6 @@ struct SweepFace<'a> {
     surface: &'a SolvedSurfaceGeometry,
 }
 
-/// The faces that `generator` owns as a sweep. `None` when one of them has
-/// another family or tag form, or no solved surface.
 fn sweep_faces(ir: &CadIr, generator: u32, joined: bool) -> Option<Vec<SweepFace<'_>>> {
     owned_faces_in(ir.into(), generator, joined)?
         .into_iter()
@@ -318,7 +297,6 @@ pub(in crate::feature::loft_sweep) fn sweep(
     Some(())
 }
 
-/// `curve` moved by the rigid motion `pose`.
 fn moved(pose: Transform, curve: SweepCurve) -> Option<SweepCurve> {
     let point = |point| pose.apply_point(point).map(FinitePoint3::get);
     Some(match curve {
@@ -338,14 +316,10 @@ fn moved(pose: Transform, curve: SweepCurve) -> Option<SweepCurve> {
     })
 }
 
-/// The signed angle from `from` to `to` about the unit vector `axis`.
 fn signed_angle(axis: Vector3, from: Vector3, to: Vector3) -> f64 {
     axis.dot(from.cross(to)).atan2(from.dot(to))
 }
 
-/// The path spans run from one end of the path, each from its start end, and
-/// the motion that carries the section from the start of each span and from
-/// the end of the path.
 fn section_motion(
     path: &[PathSpan],
     from_last: bool,
@@ -384,24 +358,6 @@ fn section_motion(
     Some((motions, pose))
 }
 
-/// Check every generator-owned face of a solid sweep of a closed line and
-/// arc section along a tangent-continuous line and arc path.
-///
-/// The path starts at an end that lies in the plane of the section, and the
-/// result holds for that start. The section turns with the path, so its
-/// position at the start of each span is its position at the path start moved
-/// by the spans before. Each side
-/// face (role 20) names its section curve and path span, and its surface is
-/// the one that the moved section curve generates along the span. A new body
-/// owns one side face for every pair and both caps, and the caps hold the
-/// section at the two path ends; a cut or join can own any subset of faces,
-/// each of which matches and each cap of which holds the section at a path
-/// end. A cut or join splits and merges faces, so it can own several faces
-/// for one pair or cap role, and its bodies keep their other faces. A cap holds the section when its plane is the plane of the moved
-/// section.
-///
-/// `section` lists every edge of the section wire; an edge cut by other
-/// curves repeats the name of its curve.
 pub(in crate::feature::loft_sweep) fn sweep_partition(
     ir: &CadIr,
     generator: u32,
@@ -419,8 +375,6 @@ pub(in crate::feature::loft_sweep) fn sweep_partition(
     let normal = plane.1.unit()?;
     let in_plane =
         |point: Point3| point.vector_from(plane.0).dot(normal).abs() <= EPS_SWEEP_PATH_MM;
-    // Both ends lie in the plane when the path leaves it and comes back; the
-    // faces then say which end is the start.
     [
         (in_plane(path.first()?.from), false),
         (in_plane(path.last()?.to), true),
@@ -444,9 +398,6 @@ pub(in crate::feature::loft_sweep) fn sweep_partition(
     })
 }
 
-/// The faces of the sweep against the section moved along `motions`, which
-/// end with the motion `end`.
-/// A sweep section: its edges and its plane normal.
 #[derive(Clone, Copy)]
 struct Section<'a> {
     curves: &'a [(i64, SweepCurve)],
@@ -466,14 +417,11 @@ fn partition_from(
     end: Transform,
 ) -> Option<()> {
     let new_body = op == BodyBoolean::NewBody;
-    // The section lists every edge; an edge cut by other curves repeats its
-    // name.
     let names = section
         .iter()
         .map(|(name, _)| name)
         .collect::<HashSet<_>>()
         .len();
-    // A cut or join leaves faces of the bodies it works on in the result.
     let faces = sweep_faces(ir, generator, !new_body)?;
     let mut caps: Vec<(i64, &PlaneSurface)> = Vec::new();
     let mut pairs = HashSet::new();
@@ -508,8 +456,6 @@ fn partition_from(
     if pairs.is_empty() {
         return None;
     }
-    // A cap holds the section when its plane is the plane of the moved
-    // section: parallel to the moved section normal and through every edge.
     let holds = |pose: Transform, plane: &PlaneSurface| {
         let edges = section
             .iter()
@@ -529,8 +475,6 @@ fn partition_from(
     {
         return None;
     }
-    // A cut or join splits and merges faces, so it can own several faces
-    // for one pair or cap role. A new body owns each exactly once.
     if new_body
         && (repeated
             || caps.len() != 2
@@ -560,9 +504,6 @@ fn on_plane(plane: &PlaneSurface, point: Point3) -> bool {
     point.vector_from(plane.origin().get()).dot(normal).abs() <= EPS_SWEEP_PATH_MM
 }
 
-/// Whether the plane holds every edge of the section: both ends of a line,
-/// and an arc whose center the plane holds and whose own plane is the plane
-/// (so its end points lie in it as well).
 fn section_on_plane(section: &[(i64, SweepCurve)], plane: &PlaneSurface) -> bool {
     section.iter().all(|(_, curve)| match *curve {
         SweepCurve::Line { start, end } => on_plane(plane, start) && on_plane(plane, end),
@@ -572,8 +513,6 @@ fn section_on_plane(section: &[(i64, SweepCurve)], plane: &PlaneSurface) -> bool
     })
 }
 
-/// Whether `surface` is the surface that the section curve generates along
-/// the path curve.
 fn surface_of_pair(section: SweepCurve, path: SweepCurve, surface: &SolvedSurfaceGeometry) -> bool {
     match (section, path, surface) {
         (
@@ -650,17 +589,12 @@ fn surface_of_pair(section: SweepCurve, path: SweepCurve, surface: &SolvedSurfac
     }
 }
 
-/// Whether the line through `start` and `end` and the axis through `pivot`
-/// along `axis` lie in one plane.
 fn coplanar_with_axis(start: Point3, end: Point3, pivot: Point3, axis: Vector3) -> bool {
     let along = end.vector_from(start);
     axis.dot(start.vector_from(pivot).cross(along)).abs()
         <= EPS_SWEEP_PATH_MM * axis.norm() * along.norm()
 }
 
-/// Whether the circular cone is coaxial with the axis through `pivot`, holds
-/// both ends of a section line, and has the line through the ends pass through
-/// its apex, which makes the line a generator.
 fn on_cone_about(cone: &ConeSurface, pivot: Point3, axis: Vector3, ends: [Point3; 2]) -> bool {
     let cone_axis = *cone.frame().axis().as_raw();
     if !is_parallel(cone_axis, axis)
@@ -678,7 +612,6 @@ fn on_cone_about(cone: &ConeSurface, pivot: Point3, axis: Vector3, ends: [Point3
         let radial = distance_to_line(*end, pivot, axis);
         (radial - (cone.radius().get() + height * slope)).abs() <= EPS_SWEEP_PATH_MM
     });
-    // The radius is zero at the apex height below the origin.
     let apex = cone.origin().get().translated(
         cone_axis.scale(1.0 / cone_axis.norm()),
         -cone.radius().get() / slope,
@@ -687,8 +620,6 @@ fn on_cone_about(cone: &ConeSurface, pivot: Point3, axis: Vector3, ends: [Point3
     on_cone && along.norm() > 0.0 && distance_to_line(apex, ends[0], along) <= EPS_SWEEP_APEX_MM
 }
 
-/// Whether the torus is the one that a section circle, whose plane holds the
-/// axis, generates about the axis through `pivot`.
 fn torus_about(
     torus: &TorusSurface,
     center: Point3,
@@ -708,7 +639,6 @@ fn torus_about(
             <= EPS_SWEEP_RADIUS_MM
 }
 
-/// Whether the cylinder axis is the line of a line-joined span.
 fn along_line(
     cylinder: &cadmpeg_ir::geometry::analytic::CylinderSurface,
     curve: PathCurve,
@@ -729,7 +659,6 @@ fn along_line(
         && off_axis(end) <= EPS_SWEEP_PATH_MM
 }
 
-/// Whether the torus center and major radius are those of an arc-joined span.
 fn about_arc(torus: &cadmpeg_ir::geometry::analytic::TorusSurface, curve: PathCurve) -> bool {
     let PathCurve::Arc { center, radius } = curve else {
         return false;
@@ -891,8 +820,6 @@ fn loft_in(
     (sections[0] != sections[1] && caps_named && sides_ok).then_some(())
 }
 
-/// Whether a loft side surface is a circular cone carrying both section curves
-/// at distinct axial heights.
 fn side_surface_is_cone(
     surface: &SurfaceGeometry,
     first_points: &[Point3],
@@ -937,8 +864,6 @@ fn side_surface_is_cone(
     ((h0 - h1).abs() > EPS_SWEEP_PATH_MM).then_some(())
 }
 
-/// Whether a side-face surface is an unconstrained procedural loft with a
-/// NURBS solution.
 fn side_surface_is_loft(geometry: &Topology, surface: &SurfaceGeometry) -> Option<()> {
     let construction = surface.procedural_construction()?;
     let procedural = geometry
@@ -952,10 +877,6 @@ fn side_surface_is_loft(geometry: &Topology, surface: &SurfaceGeometry) -> Optio
         .then_some(())
 }
 
-/// The loss of a loft that its history state proves and the final model
-/// contradicts: the final model does not hold the complete result, and a face
-/// that it names for the loft is one that no later feature produces (spec
-/// section 13.2).
 pub(in crate::feature::loft_sweep) fn final_model_loss(
     ir: &CadIr,
     loft: &str,
@@ -974,24 +895,6 @@ pub(in crate::feature::loft_sweep) fn final_model_loss(
     })
 }
 
-/// Whether no generator-owned face of `ir` contradicts the loft. A later
-/// feature removes a cap or a side face, splits it, or copies it with a
-/// pattern or a mirror. Removal leaves gaps in the member indices and a copy
-/// repeats a name, so neither contradicts the loft, and a face that is gone
-/// proves nothing. A named face contradicts the loft when no such operation
-/// produces it: a cap of a section that the loft does not use, a side face
-/// whose first or last section or curve differs from the loft, a side member
-/// index below one, or a name of another family. An empty owned set is
-/// consistent.
-///
-/// The screen reads names and tails only, not surfaces. The projector proves
-/// the surface of each cap and side face on the state after the loft, and the
-/// final model can hold a face with another surface when a later feature
-/// re-surfaced it, which section 13.2 does not forbid. A surface of the final
-/// model therefore does not contradict a loft that the state proved. A legacy
-/// naming attribute that the projector refuses (a form other than the
-/// count-prefixed pairs of integers, or a source count below one) refuses
-/// the screen as well, whichever generator it names.
 fn loft_owned_consistent(
     ir: &CadIr,
     generator: u32,
@@ -1039,8 +942,6 @@ fn loft_owned_consistent(
                 _ => false,
             }
         } else if name == LEGACY_CAP_CLASS || name == LEGACY_SIDE_CLASS {
-            // `legacy_owned_faces` refuses the whole loft for a legacy
-            // attribute of another form, so the screen does too.
             let Some(record) = LegacyRecord::read(attribute) else {
                 return false;
             };
@@ -1069,8 +970,6 @@ fn loft_owned_consistent(
     true
 }
 
-/// Loft result check for either attribute carrier. `section_curves` lists the
-/// associative curve names of a section boundary.
 fn loft_result(
     ir: &CadIr,
     generator: u32,
@@ -1112,26 +1011,15 @@ fn loft_result_in(
     })
 }
 
-/// Why a loft result is not proved.
 #[derive(Debug)]
 pub(in crate::feature::loft_sweep) enum Unproved {
-    /// Neither the final model nor the state after the loft holds a complete
-    /// generator-owned result.
     Result,
-    /// The history state of the loft does not decode.
     StateFailed,
-    /// A limit prevented the history-state result proof.
     Bounded(StateLimit),
-    /// The state after the loft holds a complete generator-owned result, and
-    /// the result body does not merge with a body of the preceding state.
     NotJoined,
-    /// The decode of a state failed.
     Codec(CodecError),
 }
 
-/// Loft result proof. The final model holds the result faces unless a later
-/// feature removed or copied them. The history state that first names the
-/// loft holds them in that case (spec section 13.2).
 pub(in crate::feature::loft_sweep) fn loft_proof(
     ctx: &DecodeContext<'_>,
     final_model: Option<&CadIr>,
@@ -1167,15 +1055,6 @@ pub(in crate::feature::loft_sweep) fn loft_proof(
 const LEGACY_SWEEP_CLASS: &str =
     "NMx_Sweep_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib";
 
-/// Joined loft result proof (spec section 13.2). The state after the loft
-/// names the cap and side faces of the loft in one solid body (the legacy form
-/// can leave merged faces unnamed, see `legacy_loft_in`), and that body
-/// holds at least one face that the loft does not name: the oldest state that
-/// lists the loft holds the features before it and the loft only, so such a
-/// face belongs to a body of the state before the loft, and the loft merged
-/// with that body. The state before the loft holds a solid body with at least
-/// as many faces as the foreign faces of the result body. The final model is
-/// not consulted, because later features can change the merged body.
 pub(in crate::feature::loft_sweep) fn loft_join_proof(
     ctx: &DecodeContext<'_>,
     states: Option<&dyn ResultStates>,
@@ -1211,9 +1090,6 @@ pub(in crate::feature::loft_sweep) fn loft_join_proof(
     }
 }
 
-/// Faces of the solid body of `ir` with the most faces. The state before the
-/// loft holds the joined body as one solid body. The states do not carry a body
-/// identity across the history, so the size of the body stands for it.
 fn largest_solid_faces(geometry: &Topology) -> usize {
     let mut per_body: HashMap<&str, usize> = HashMap::new();
     for face in &geometry.faces {
@@ -1231,8 +1107,6 @@ fn largest_solid_faces(geometry: &Topology) -> usize {
     per_body.into_values().max().unwrap_or(0)
 }
 
-/// Number of faces of the result body that the loft does not name, when the
-/// loft names a complete result in that body.
 fn joined_result(
     ir: ResultGeometry<'_>,
     generator: u32,
@@ -1291,20 +1165,12 @@ fn joined_result(
     in_body.checked_sub(owned.len())
 }
 
-/// The owner of a legacy naming attribute.
 enum LegacyOwner {
-    /// The first source name is the generator with name value -1; the tail
-    /// belongs to it.
     Generator(Vec<i64>),
-    /// Another feature's name comes first, or the record has no readable
-    /// first source name.
     Other,
-    /// The first source name is the generator, but the record lacks the
-    /// owned form.
     Refused,
 }
 
-/// The source index of the first source name of a legacy naming attribute.
 fn first_source(values: &[Option<AttributeValue>]) -> Option<i64> {
     match values.get(5..8)? {
         [Some(AttributeValue::Integer(_)), Some(AttributeValue::Integer(1..)), Some(AttributeValue::Integer(first))] => {
@@ -1314,7 +1180,6 @@ fn first_source(values: &[Option<AttributeValue>]) -> Option<i64> {
     }
 }
 
-/// A legacy naming attribute of integers.
 struct LegacyRecord {
     names: Vec<(i64, i64)>,
     tail: Vec<i64>,
@@ -1336,11 +1201,6 @@ impl LegacyRecord {
     }
 }
 
-/// The owner of a legacy naming attribute with the ten-integer sweep tail. The
-/// tail belongs to the first source name, so a record that lists the generator
-/// after another feature's name is not the sweep's. A record whose first name
-/// is the sweep owns the face only with name value -1 and the tail `section`,
-/// `span`, `role`, and seven zeros.
 fn legacy_name_tail(attribute: &SourceAttribute, generator: u32) -> LegacyOwner {
     if first_source(&attribute.values) != Some(i64::from(generator)) {
         return LegacyOwner::Other;
@@ -1352,18 +1212,14 @@ fn legacy_name_tail(attribute: &SourceAttribute, generator: u32) -> LegacyOwner 
     owned().map_or(LegacyOwner::Refused, LegacyOwner::Generator)
 }
 
-/// Integers of a legacy sweep tail: `section`, `span`, `role`, and seven zeros.
 const LEGACY_SWEEP_TAIL: usize = 10;
 
-/// A face that carries a generator-owned naming attribute of the legacy class chains.
 struct LegacyFace<'a> {
     face: &'a Face,
     cap: bool,
     tail: Vec<i64>,
 }
 
-/// Faces named by `generator` in a legacy carrier, in model order. The faces
-/// belong to one solid body. Other faces of the body can belong to later features.
 fn legacy_owned_faces(ir: ResultGeometry<'_>, generator: u32) -> Option<Vec<LegacyFace<'_>>> {
     let mut names = HashMap::new();
     for attribute in ir.attributes {
@@ -1395,9 +1251,6 @@ fn legacy_owned_faces(ir: ResultGeometry<'_>, generator: u32) -> Option<Vec<Lega
     )
 }
 
-/// Loft result check for a legacy carrier. The generator names both caps and
-/// one planar side face for each curve of both section boundaries. Later
-/// features can add faces to the body.
 #[cfg(test)]
 fn legacy_loft(
     ir: &CadIr,
@@ -1415,9 +1268,6 @@ fn legacy_loft(
     )
 }
 
-/// Most section curves of one section boundary that a joined loft result can
-/// leave without a side face: the side face on the joined end merges into a
-/// face of the body that the loft joins.
 const JOINED_UNNAMED_CURVES_PER_SECTION: usize = 1;
 
 fn curves_complete(found: &HashSet<i64>, expected: &[i64], max_unnamed: usize) -> bool {
@@ -1433,14 +1283,6 @@ enum LegacySideSurface {
     Cone,
 }
 
-/// Legacy loft result check. With `joined`, the result body also holds the
-/// faces of the body that the loft joined, and the join merges faces of the
-/// loft into faces of that body. A cap face can stay unnamed or split into
-/// several named faces of one section, and each planar section boundary can
-/// leave at most [`JOINED_UNNAMED_CURVES_PER_SECTION`] curve without a side
-/// face. Side faces may instead be circular cones spanning both section curves
-/// at distinct heights. At least one cap face is named, and every named face
-/// still names a curve or a section of the loft.
 fn legacy_loft_in(
     ir: ResultGeometry<'_>,
     generator: u32,
@@ -1520,14 +1362,8 @@ fn legacy_loft_in(
     .then_some(())
 }
 
-/// Number of integers in one group of a legacy loft side tail:
-/// `curve, section, 258, 0, 0`.
 const LEGACY_GROUP_LEN: usize = 5;
 
-/// The curve names of a legacy loft side tail, split by section. The tail
-/// holds the group count `n`, then `n` groups `curve, section, 258, 0, 0`. The
-/// count is 2, with one group for each section, or 3, with two groups of the
-/// first section followed by one group of the last section.
 fn legacy_side_groups(tail: &[i64], sections: [u32; 2]) -> Option<(Vec<i64>, Vec<i64>)> {
     let (&count, groups) = tail.split_first()?;
     let count = usize::try_from(count)
@@ -1551,7 +1387,6 @@ fn legacy_side_groups(tail: &[i64], sections: [u32; 2]) -> Option<(Vec<i64>, Vec
     (first_ok && section_of[count - 1] == last_section).then_some((first, vec![last]))
 }
 
-/// The section groups and member index of a loft side-face tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SideTag {
     first_curve: i64,
@@ -1561,10 +1396,6 @@ struct SideTag {
     member: Option<i64>,
 }
 
-/// Reads a loft side-face tag. The tag holds two groups
-/// `curve, section, 258, tail_0, tail_1` in loft-section order. A procedural
-/// side face carries `0, 0` on one group and `4, member` on the other; an
-/// analytic cone side face carries `0, 0` on both groups.
 fn side_tag(values: &[i64]) -> Option<SideTag> {
     let [2, first_curve, first_section, 258, a_0, a_1, last_curve, last_section, 258, b_0, b_1] =
         *values
@@ -1590,9 +1421,6 @@ fn unconstrained_loft(
 ) -> bool {
     use cadmpeg_ir::geometry::surface_payloads::{LoftClosure, LoftLayout};
 
-    // The section members state the constraints of both layouts. Only the
-    // legacy record also holds a mode and a bridge. The closure of a revision
-    // record is that of its sections, so it constrains nothing.
     if let LoftLayout::Legacy {
         closures,
         mode,

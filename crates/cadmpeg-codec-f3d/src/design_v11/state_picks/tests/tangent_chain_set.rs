@@ -9,10 +9,8 @@ use crate::design_v11::body::tests::{scope, state};
 use crate::design_v11::selections::picked;
 use crate::records::feature::input_state::DesignInputEntity;
 
-/// The stored geometry of a pick and the entities that it resolves to.
 type Bound = (Witness, Option<Vec<EntityRef>>);
 
-/// A point at height `z` as the stored geometry of a face.
 fn witness(z: f64) -> Witness {
     json::from_value(cadmpeg_core::json!({
         "point": {"x": 0.0, "y": 0.0, "z": z}, "curves": []
@@ -20,7 +18,6 @@ fn witness(z: f64) -> Witness {
     .unwrap()
 }
 
-/// A shell whose removed faces are a set of picks at `heights` without a seed.
 fn chained_shell(heights: &[f64]) -> FeatureOperation {
     let faces = heights
         .iter()
@@ -49,9 +46,6 @@ fn chained_shell(heights: &[f64]) -> FeatureOperation {
     }))
 }
 
-/// The height and the resolved entities of each removed face of the shell, and
-/// the losses. The input state holds the faces 2 and 3, `held` gives the height
-/// of each slot, and each of `groups` selects both faces together.
 fn removed(held: [(i64, f64); 2], groups: &[(u32, [u32; 2])]) -> (Vec<Bound>, Vec<LossNote>) {
     let box_id = FeatureId::mint("f3d:model:feature#box-extrude").unwrap();
     let extrude = feature(
@@ -136,7 +130,6 @@ fn removed(held: [(i64, f64); 2], groups: &[(u32, [u32; 2])]) -> (Vec<Bound>, Ve
 
 #[test]
 fn a_chain_without_a_seed_resolves_each_face_through_its_stored_geometry() {
-    // The set orders its picks by height, in one case against the slot order.
     for held in [[(2, -1.0), (3, 4.0)], [(2, 4.0), (3, -1.0)]] {
         let (faces, losses) = removed(held, &[(200, [201, 202])]);
         assert_eq!(faces.len(), 2);

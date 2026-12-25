@@ -24,7 +24,6 @@ use crate::document::Design;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::CadIr;
 
-/// The parameter overrides of one configuration, arrangement, or occurrence.
 pub(super) type ParameterOverrides = BTreeMap<ParameterId, ParameterOverride>;
 
 impl Design {
@@ -64,17 +63,6 @@ impl Design {
         }
     }
 
-    /// The arrangements in force in a configuration of a scope, at most one
-    /// of each kind: per kind, the one the configuration names, else its
-    /// parent's resolved one, else the one the scope's base names. `None` in
-    /// `configuration` reads the base.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EditError::UnknownConfiguration`] for a configuration the
-    /// design does not hold, [`EditError::ConfigurationCycle`] where the
-    /// configuration's parents form a cycle, and [`EditError::Unstated`] where
-    /// one of them, the scope, or an arrangement in force is marked.
     pub(super) fn arrangements_in_force(
         &self,
         scope: &ProductDefinitionId,
@@ -115,7 +103,6 @@ impl Design {
     }
 }
 
-/// The first parameter and the first parameter program of each id.
 pub(super) struct ParameterRecords<'a> {
     parameters: HashMap<&'a ParameterId, &'a DesignParameter>,
     programs: HashMap<&'a ParameterProgramId, &'a ParameterProgram>,
@@ -144,8 +131,6 @@ impl<'a> ParameterRecords<'a> {
         self.programs.get(id).copied()
     }
 
-    /// A parameter's cache where `levels` are the parameter overrides that
-    /// apply, nearest first, and `stated` what else they state.
     pub(super) fn cache_over(
         &self,
         record: &'a DesignParameter,
@@ -299,9 +284,6 @@ impl CadIr {
         self.dimension_value_in(dimension, None, true)
     }
 
-    /// Resolves `dimension` in `configuration` when `use_active_fallback` is
-    /// false, or in `scope`'s active configuration when `use_active_fallback`
-    /// is true and `parameter` belongs to `scope`.
     pub(crate) fn dimension_value_in<T: Clone + DeserializeOwned>(
         &self,
         dimension: &Dimension<T>,
@@ -437,9 +419,6 @@ impl CadIr {
     }
 }
 
-/// Reads a cache as a value of `T`, negated where `negated` holds: a number
-/// changes sign and a Boolean is complemented. A text is read as a string
-/// first, then as the unit arm it names, then as the `Native` arm holding it.
 fn cache_as<T: DeserializeOwned>(
     parameter: &ParameterId,
     cache: &ParameterValue,

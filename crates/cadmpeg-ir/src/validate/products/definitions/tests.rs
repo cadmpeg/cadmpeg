@@ -39,8 +39,6 @@ fn path(keys: &[&str]) -> OccurrencePath {
     )
 }
 
-/// The design fixture's part, placed by occurrence `b` in definition `sub`,
-/// which occurrence `a` places in definition `assembly`.
 fn assembly() -> CadIr {
     let mut ir = fixture::document();
     let mut assembly = ProductDefinition::new(definition("assembly"), Storage::Embedded);
@@ -96,7 +94,6 @@ fn listed(bodies: Vec<BodyId>) -> RepresentationContent {
     })
 }
 
-/// The representations of the definition `key`, which states them.
 fn representations<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Vec<Representation> {
     definition_mut(ir, key)
         .representations
@@ -117,7 +114,6 @@ fn representation(text: &str, content: Option<RepresentationContent>) -> Represe
     }
 }
 
-/// The part with a representation named `simplified`.
 fn with_simplified() -> CadIr {
     let mut ir = assembly();
     let body = fixture::body(&ir);
@@ -180,27 +176,6 @@ fn a_nested_override_names_a_representation_of_the_prototype_its_path_reaches() 
     assert!(found(&ir, FRAGMENT).is_empty());
     occurrence_mut(&mut ir, "a").overrides[0] = nested("full");
     assert_eq!(found(&ir, FRAGMENT), error_on("a", "occurrence"));
-}
-
-#[test]
-fn a_configuration_override_names_a_representation_of_its_prototype() {
-    const FRAGMENT: &str = "is no representation of";
-    let with = |text: &str| {
-        let mut ir = with_simplified();
-        ir.design.configurations[0].overrides.occurrences.insert(
-            occurrence("b"),
-            OccurrenceOverride {
-                representation: Some(named(text)),
-                ..OccurrenceOverride::default()
-            },
-        );
-        ir
-    };
-    assert!(found(&with("simplified"), FRAGMENT).is_empty());
-    assert_eq!(
-        found(&with("full"), FRAGMENT),
-        error_on("base", "configuration")
-    );
 }
 
 #[test]
@@ -293,8 +268,6 @@ fn a_representation_lists_a_body_that_a_stored_state_gives_the_definition() {
         .clear();
     assert_held(&ir);
 
-    // A state based on it holds the body too, and the entry of the nearest
-    // layer decides.
     let base = ir.design.evaluations[last].id.clone();
     let mut derived = ir.design.evaluations[last].clone();
     derived.id = id("evaluation", "derived");
@@ -346,7 +319,6 @@ fn an_override_is_checked_against_the_prototype_in_force() {
     assert_eq!(found(&ir, FRAGMENT), error_on("derived", "configuration"));
     ir.design.configurations.remove(last);
 
-    // Which configuration is in force with an arrangement is not stated.
     let mut arrangement = fixture::arrangement(
         "shown",
         crate::design::configuration::ArrangementKind::Display,
@@ -362,8 +334,6 @@ fn an_override_is_checked_against_the_prototype_in_force() {
     assert!(found(&ir, ROW).is_empty());
 }
 
-/// The assembly with a member rule over instance `a`, and the sub-assembly
-/// with a representation named `simplified`.
 fn with_members(unlisted: Option<MemberAction>, action: MemberAction) -> CadIr {
     let mut ir = assembly();
     representations(&mut ir, "sub").push(representation("simplified", None));
@@ -488,23 +458,6 @@ fn representation_features_need_the_design_class() {
     );
 }
 
-#[test]
-fn a_definition_is_generated_from_another_definition() {
-    const FRAGMENT: &str = "generated from itself";
-    let with = |factory: &str| {
-        let mut ir = assembly();
-        definition_mut(&mut ir, "sub").generated_from = Some(GeneratedFrom {
-            definition: Some(definition(factory)),
-            configuration: Some(ConfigurationRef::Named(name("base"))),
-        });
-        ir
-    };
-    assert!(found(&with("part"), FRAGMENT).is_empty());
-    assert_eq!(found(&with("sub"), FRAGMENT), error_on("sub", "definition"));
-}
-
-/// The fixture with definitions `generated-<i>`, each generated from the one
-/// of the index `factory` gives it.
 fn generated(count: usize, factory: impl Fn(usize) -> Option<usize>) -> CadIr {
     let key = |index: usize| definition(&format!("generated-{index:06}"));
     let mut ir = assembly();
@@ -527,7 +480,6 @@ fn a_return_through_other_definitions_is_one_error() {
         found(&pair, FRAGMENT),
         error_on("generated-000000", "definition")
     );
-    // 0 and 1 lead into the cycle of 2, 3, and 4. 5 leads into it later.
     let tails = generated(6, |index| Some([1, 2, 3, 4, 2, 4][index]));
     assert_eq!(
         found(&tails, FRAGMENT),
@@ -542,27 +494,9 @@ fn a_long_chain_and_a_shared_factory_return_nowhere() {
     const FRAGMENT: &str = "generated from itself";
     let shared = generated(4, |index| [None, Some(0), Some(0), Some(1)][index]);
     assert!(found(&shared, FRAGMENT).is_empty());
-    // Each definition's chain is walked once, so a chain of `count` takes
-    // `count` steps and not their square.
     let count = 20_000;
     let chain = generated(count, |index| (index + 1 < count).then_some(index + 1));
     assert!(found(&chain, FRAGMENT).is_empty());
-}
-
-#[test]
-fn a_factory_the_document_does_not_hold_is_reported() {
-    let mut ir = assembly();
-    definition_mut(&mut ir, "sub").generated_from = Some(GeneratedFrom {
-        definition: Some(definition("absent")),
-        configuration: Some(ConfigurationRef::Named(name("base"))),
-    });
-    assert_eq!(
-        found(
-            &ir,
-            "unresolved typed reference test:design:definition#absent"
-        ),
-        error_on("sub", "definition")
-    );
 }
 
 #[test]

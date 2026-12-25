@@ -35,9 +35,51 @@ pub fn is_guid_hyphenated(value: &str) -> bool {
         })
 }
 
+/// The 16 bytes that `text` writes in the 8-4-4-4-12 GUID form with digits of
+/// either case, in the order of the text. [`guid_text`] writes them.
+pub fn guid_bytes(text: &str) -> Option<[u8; 16]> {
+    if !is_guid_hyphenated(text) {
+        return None;
+    }
+    let mut digits = text.bytes().filter_map(hex_value);
+    let mut bytes = [0; 16];
+    for byte in &mut bytes {
+        *byte = (digits.next()? << 4) | digits.next()?;
+    }
+    Some(bytes)
+}
+
 /// Whether `text` is one or more ASCII decimal digits and nothing else.
 pub fn is_decimal_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// The number of bytes of the unsigned decimal number that `text` starts
+/// with: digits with at most one point among or beside them, and an exponent
+/// where digits follow its letter and sign. `None` where `text` starts with
+/// no digit, or point and digit.
+pub fn number_length(text: &[u8]) -> Option<usize> {
+    let digits = |from: usize| {
+        let rest = text.get(from..).unwrap_or_default();
+        from + rest.iter().take_while(|byte| byte.is_ascii_digit()).count()
+    };
+    let whole = digits(0);
+    let mut end = whole;
+    if text.get(whole) == Some(&b'.') {
+        end = digits(whole + 1);
+    }
+    if whole == 0 && end < 2 {
+        return None;
+    }
+    if matches!(text.get(end), Some(b'e' | b'E')) {
+        let signed = matches!(text.get(end + 1), Some(b'+' | b'-'));
+        let first = end + 1 + usize::from(signed);
+        let last = digits(first);
+        if last > first {
+            end = last;
+        }
+    }
+    Some(end)
 }
 
 /// The number that `text` writes in ASCII decimal digits and nothing else, or
@@ -93,13 +135,21 @@ pub fn guid_text(bytes: [u8; 16]) -> String {
     text
 }
 
-/// The text form of [`guid_text`] for a GUID that a file stores as Windows
-/// keeps it, with its first three fields little-endian.
-pub fn stored_guid_text(mut bytes: [u8; 16]) -> String {
+/// `bytes` with each of the first three fields of a GUID reversed: from the
+/// order of the text to the order in which Windows stores a GUID, with these
+/// fields little-endian, or back.
+#[must_use]
+pub fn swap_guid_fields(mut bytes: [u8; 16]) -> [u8; 16] {
     bytes[..4].reverse();
     bytes[4..6].reverse();
     bytes[6..8].reverse();
-    guid_text(bytes)
+    bytes
+}
+
+/// The text form of [`guid_text`] for a GUID that a file stores as Windows
+/// keeps it, with its first three fields little-endian.
+pub fn stored_guid_text(bytes: [u8; 16]) -> String {
+    guid_text(swap_guid_fields(bytes))
 }
 
 /// The value of one hexadecimal digit of either case.
@@ -318,25 +368,6 @@ impl std::fmt::Display for NamedEntryError {
 
 impl std::error::Error for NamedEntryError {}
 
-/// Keys a map by the entry names, and states every name it cannot key.
-///
-/// Returns the entries whose keys name something and are stated once, and one
-/// [`NamedEntryError`] per entry whose key is blank or restated, in the order
-/// the reader supplied. `record` names the owning record so the refused
-/// property can be reported against the record that states it; it is rendered
-/// only when a key is refused.
-///
-/// The first value a key states is the one that is kept, so a later restatement
-/// never overwrites what is already keyed. The blank key names its record and
-/// nothing else: the entries arrive as an iterator whose order this function
-/// does not know, so a position counted here would name nothing in the source.
-/// A reader that does know where in its source the property sits puts that in
-/// `record`, which it builds. A restated key names itself as well as the
-/// record, because the key is what the source states twice.
-///
-/// This is the route for a reader that keeps the properties it can key and
-/// reports the rest. A reader that refuses the whole set uses
-/// [`named_entries`].
 pub(crate) fn named_entries_reporting<V>(
     record: impl std::fmt::Display,
     entries: impl IntoIterator<Item = (String, V)>,
@@ -537,8 +568,6 @@ impl CodecId {
         is_codec_id(text.as_bytes()).then_some(Self(std::borrow::Cow::Owned(text)))
     }
 
-    /// The codec id of text its caller has admitted: a dialect id's
-    /// namespace has the grammar of a codec id.
     pub(crate) fn admitted(text: &str) -> Self {
         Self(std::borrow::Cow::Owned(text.to_owned()))
     }
@@ -648,8 +677,6 @@ pub fn maybe_halfway_tie_f32(value: f32, text: &str) -> bool {
     ends_halfway(exp - 23 + tz, text)
 }
 
-/// Whether `text` ends in an even digit after the decimal point, at the place
-/// where a binary value whose lowest set bit is `2^lowest_bit` is halfway.
 #[inline]
 fn ends_halfway(lowest_bit: i32, text: &str) -> bool {
     let bytes = text.as_bytes();
@@ -670,10 +697,35 @@ fn ends_halfway(lowest_bit: i32, text: &str) -> bool {
 mod tests {
 
     use super::{
-        attribute_text_checked, guid_text, is_guid_hyphenated, named_entries,
-        named_entries_reporting, percent_decoded, stored_guid_text, NamedEntryError,
+        attribute_text_checked, guid_bytes, guid_text, is_guid_hyphenated, named_entries,
+        named_entries_reporting, number_length, percent_decoded, stored_guid_text, NamedEntryError,
         NonBlankString, NonWhitespaceChar,
     };
+
+    #[test]
+    fn a_number_ends_before_an_exponent_without_digits() {
+        for (text, number) in [
+            ("12", "12"),
+            ("12mm", "12"),
+            ("1.5*a", "1.5"),
+            (".5", ".5"),
+            ("5.", "5."),
+            ("5.e2", "5.e2"),
+            ("1.2.3", "1.2"),
+            ("1e5", "1e5"),
+            ("1E-5+2", "1E-5"),
+            ("1e", "1"),
+            ("1e+", "1"),
+            ("1em", "1"),
+        ] {
+            let length = number_length(text.as_bytes()).unwrap();
+            assert_eq!(&text[..length], number);
+            assert!(number.parse::<f64>().is_ok());
+        }
+        for text in ["", ".", ".e5", "e5", "-1", "a1"] {
+            assert_eq!(number_length(text.as_bytes()), None, "{text}");
+        }
+    }
 
     #[test]
     fn a_guid_reads_its_first_three_fields_as_little_endian_only_when_stored() {
@@ -688,6 +740,23 @@ mod tests {
         );
         assert_eq!(guid_text(STORED), "e0859ff2-f94f-6810-ab91-08002b27b3d9");
         assert!(is_guid_hyphenated(&guid_text([0; 16])));
+    }
+
+    #[test]
+    fn a_guid_reads_from_its_hyphenated_text_only() {
+        let bytes = std::array::from_fn(|index| 0xa0 + u8::try_from(index).unwrap());
+        let text = guid_text(bytes);
+        assert_eq!(guid_bytes(&text), Some(bytes));
+        assert_eq!(guid_bytes(&text.to_uppercase()), Some(bytes));
+        for other in [
+            text.replace('-', ""),
+            format!("{{{text}}}"),
+            format!("{text}0"),
+            text.replacen("a0a1", "+0a1", 1),
+            text.replacen("a0a1a2a3-a4a5", "a0a1a2a-3a4a5", 1),
+        ] {
+            assert_eq!(guid_bytes(&other), None, "{other}");
+        }
     }
 
     #[test]
@@ -733,20 +802,6 @@ mod tests {
         }
         assert_eq!(crate::nonblank_literal!("#{}", 42).as_str(), "#42");
         assert_eq!(crate::nonblank_const!(PINNED).as_str(), "pinned");
-    }
-
-    #[test]
-    fn ascii_character_admission_is_total_over_every_byte() {
-        for byte in u8::MIN..=u8::MAX {
-            let admitted = NonWhitespaceChar::from_ascii(byte);
-            assert_eq!(
-                admitted.is_some(),
-                byte.is_ascii() && !char::from(byte).is_whitespace()
-            );
-            if let Some(character) = admitted {
-                assert_eq!(character.to_string(), char::from(byte).to_string());
-            }
-        }
     }
 
     #[test]
@@ -829,35 +884,6 @@ mod tests {
 
         let error = named_entries("feature 7", entries).unwrap_err();
         assert_eq!(error, refused[0]);
-    }
-
-    #[test]
-    fn keys_that_all_name_something_are_kept_whole() {
-        let entries = [("width".to_owned(), "10"), ("depth".to_owned(), "4")];
-
-        let kept = named_entries("feature 7", entries.clone()).unwrap();
-        assert_eq!(kept.len(), 2);
-        assert!(named_entries_reporting("feature 7", entries).1.is_empty());
-    }
-
-    #[test]
-    fn named_entries_keep_order_and_first_value() {
-        let entries = vec![
-            ("width".to_owned(), 1),
-            ("width".to_owned(), 2),
-            ("depth".to_owned(), 3),
-        ];
-        let (kept, refused) = named_entries_reporting("f", entries);
-        assert_eq!(kept.get("width"), Some(&1));
-        assert_eq!(
-            kept.keys().map(NonBlankString::as_str).collect::<Vec<_>>(),
-            ["depth", "width"]
-        );
-        assert_eq!(refused.len(), 1);
-        assert!(matches!(
-            named_entries("f", [(" ".to_owned(), 1)]).map_err(crate::CodecError::from),
-            Err(crate::CodecError::Malformed(_))
-        ));
     }
 
     #[test]

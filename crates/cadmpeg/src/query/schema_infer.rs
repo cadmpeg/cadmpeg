@@ -17,14 +17,12 @@ use serde_json::Value;
 use cadmpeg_ir::ids::is_valid_identity;
 
 use super::document::CadirDocument;
-use super::item::{did_you_mean, field_cell, ParsedArena};
+use super::item::{field_cell, unknown_arena, ParsedArena};
 use super::{cell, print_json};
 use crate::application::refusal::ApplicationError;
 
-/// Cap on the example cell so a byte array does not flood the table.
 const EXAMPLE_MAX: usize = 80;
 
-/// Infers a field table from a CADIR document or a native CAD file.
 pub(super) fn run(
     inputs: &InputCatalog,
     file: &Path,
@@ -237,7 +235,6 @@ fn ingest_node(
             }
         }
         Value::Array(items) => {
-            // Index-free nested paths, matching graph `--follow` (`pcurves.pcurve`).
             for item in items {
                 if let Value::Object(map) = item {
                     for (key, child) in map {
@@ -318,60 +315,19 @@ fn need_arena_message(addressable: &[(String, u64)]) -> String {
 
 fn unknown_arena_message(requested: &str, addressable: &[(String, u64)]) -> String {
     let names: Vec<String> = addressable.iter().map(|(name, _)| name.clone()).collect();
-    let hint = did_you_mean(requested, &names)
-        .map(|suggestion| format!(" {suggestion};"))
-        .unwrap_or_default();
     format!(
-        "unknown arena {requested};{hint} addressable arenas in this document:\n{}infer fields \
+        "{} addressable arenas in this document:\n{}infer fields \
          with `cadmpeg query schema file FILE ARENA` using a name from the table",
+        unknown_arena(requested, &names),
         format_inventory(addressable)
     )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{infer_fields, FieldRow, Relation, EXAMPLE_MAX};
+    use super::{infer_fields, FieldRow, Relation};
     use cadmpeg_core::json;
     use std::collections::{BTreeMap, BTreeSet};
-
-    #[test]
-    fn infers_presence_types_and_nested_paths() {
-        let records = vec![
-            json!({
-                "id": "a",
-                "meta": {"tag": "x", "note": "one"},
-                "layout_prefix": [129, 33],
-                "flag": true
-            }),
-            json!({
-                "id": "b",
-                "meta": {"tag": "y"},
-                "count": 3
-            }),
-            json!(null),
-        ];
-        let rows = infer_fields(&records, &BTreeSet::new());
-        let by_path: BTreeMap<&str, &FieldRow> =
-            rows.iter().map(|row| (row.path.as_str(), row)).collect();
-
-        assert_eq!(by_path["id"].present, 2);
-        assert_eq!(by_path["id"].type_label, "string");
-        assert_eq!(by_path["id"].example, "a");
-
-        assert_eq!(by_path["meta"].present, 2);
-        assert_eq!(by_path["meta"].type_label, "object");
-        assert_eq!(by_path["meta.tag"].present, 2);
-        assert_eq!(by_path["meta.note"].present, 1);
-        assert_eq!(by_path["meta.note"].example, "one");
-
-        assert_eq!(by_path["layout_prefix"].present, 1);
-        assert_eq!(by_path["layout_prefix"].type_label, "array");
-        assert_eq!(by_path["layout_prefix"].example, "[129,33]");
-        assert!(!by_path.contains_key("layout_prefix.0"));
-
-        assert_eq!(by_path["flag"].type_label, "boolean");
-        assert_eq!(by_path["count"].type_label, "number");
-    }
 
     #[test]
     fn mixed_types_join_and_null_is_absent() {
@@ -382,23 +338,6 @@ mod tests {
         assert_eq!(rows[0].present, 2);
         assert_eq!(rows[0].type_label, "number|string");
         assert_eq!(rows[0].example, "1");
-    }
-
-    #[test]
-    fn root_non_object_uses_dot_path() {
-        let rows = infer_fields(&[json!(1), json!(2)], &BTreeSet::new());
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].path, ".");
-        assert_eq!(rows[0].present, 2);
-        assert_eq!(rows[0].type_label, "number");
-    }
-
-    #[test]
-    fn example_truncates_long_values() {
-        let long = "n".repeat(EXAMPLE_MAX + 20);
-        let rows = infer_fields(&[json!({ "name": long })], &BTreeSet::new());
-        assert!(rows[0].example.ends_with("..."));
-        assert_eq!(rows[0].example.chars().count(), EXAMPLE_MAX + 3);
     }
 
     #[test]

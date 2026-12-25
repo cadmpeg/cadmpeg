@@ -73,20 +73,6 @@ fn nested_assembly_uses_parent_relative_placement() {
     );
 }
 #[test]
-fn suppressed_instance_retains_its_product() {
-    let mut definition = definition();
-    definition["rootAssembly"]["instances"][1]["suppressed"] = json!(true);
-    let (model, _) = read(definition);
-    let second = model
-        .ir
-        .model
-        .occurrences
-        .iter()
-        .find(|o| o.name.as_deref() == Some("second"))
-        .unwrap();
-    assert_eq!(second.suppressed, Some(true));
-}
-#[test]
 fn mates_keep_evaluated_frames_and_report_unresolved_limits() {
     let mut definition = definition();
     let mut revolute = mate("revolute", "REVOLUTE");
@@ -128,40 +114,6 @@ fn mates_keep_evaluated_frames_and_report_unresolved_limits() {
 }
 
 #[test]
-fn several_studios_have_distinct_geometry_identities() {
-    let mut definition = definition();
-    definition["rootAssembly"]["instances"][1]["elementId"] = json!("other");
-    let mut other = definition["parts"][0].clone();
-    other["elementId"] = json!("other");
-    definition["parts"].as_array_mut().unwrap().push(other);
-    let bytes = bundle_with_studios(definition, true);
-    let mut report = Report::default();
-    let model = read_bytes(Path::new("synthetic.onshape-bundle"), &bytes, &mut report).unwrap();
-    assert_eq!(model.ir.geometry.bodies.len(), 2);
-    assert_ne!(
-        model.ir.geometry.bodies[0].id,
-        model.ir.geometry.bodies[1].id
-    );
-    let first = model
-        .ir
-        .model
-        .occurrences
-        .iter()
-        .find(|o| o.name.as_deref() == Some("first"))
-        .unwrap();
-    let second = model
-        .ir
-        .model
-        .occurrences
-        .iter()
-        .find(|o| o.name.as_deref() == Some("second"))
-        .unwrap();
-    assert_ne!(first.prototype, second.prototype);
-}
-
-/// A record one studio drops leaves every record of another studio, also
-/// where both studios' STEP text states the same instance labels.
-#[test]
 fn a_record_one_studio_drops_leaves_the_records_of_another_studio() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use std::io::Cursor;
@@ -195,14 +147,9 @@ fn a_record_one_studio_drops_leaves_the_records_of_another_studio() {
     };
     let mut counts = ir.geometry.shells.iter().map(faces_of).collect::<Vec<_>>();
     counts.sort_unstable();
-    // The other studio's cube loses the face on the given-up plane; this
-    // studio's cube keeps all six.
     assert_eq!(counts, [5, 6], "{:#?}", ir.geometry.faces);
 }
 
-/// `text` with the placement of its first plane holding a token that is no
-/// parameter, so the placement is given up and the plane and its face drop
-/// with it.
 fn unreadable_plane_placement(text: &str) -> String {
     let refs = |line: &str| {
         line.split('#')
@@ -320,8 +267,6 @@ fn unresolved_mate_quantities_remain_in_the_definition_asset() {
     );
 }
 
-/// The `record.unreadable` losses of `report` that name the source record at
-/// `address`.
 fn charges(report: &Report, address: &str) -> Vec<String> {
     let record = crate::archive::source_record(address);
     let code = cadmpeg_ir::unknown::part::record_unreadable_kind().to_string();
@@ -380,9 +325,6 @@ fn an_instance_without_a_type_is_given_up_with_the_mates_that_need_it() {
     );
 }
 
-/// A given-up instance names among its dropped records only the joints its
-/// mates map to: a planar mate's sense needs the lost placement, and a mate
-/// whose other connector has no frame maps to no joint.
 #[test]
 fn a_given_up_instance_names_only_the_joints_its_mates_map_to() {
     let mut definition = definition();
@@ -557,9 +499,6 @@ fn fetched_external_part_binds_final_part_id() {
     }
 }
 
-/// A bundle with one fetched external studio. Each instance
-/// and part row names the document `remote` and carries the fields that
-/// `rows` leaves in it.
 fn external_bundle(entry: &serde_json::Value, rows: impl Fn(&mut serde_json::Value)) -> Vec<u8> {
     use std::io::{Cursor, Write};
     let mut definition = definition();

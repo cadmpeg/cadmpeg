@@ -60,7 +60,6 @@ use crate::sketches::{
 /// (§7.2).
 const HOLE_SIDE_KEY: &str = "solidedge:hole-side";
 
-/// The class of the hole parameters.
 const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
 
 /// Bytes from the end of a function name to each hole slot (§7.2).
@@ -73,14 +72,11 @@ const HOLE_DEPTH_AFTER_NAME: usize = hole_slots::DEPTH;
 const ROUND_PROXY_AFTER_NAME: usize = round_slots::PROXY;
 const ROUND_KIND_AFTER_NAME: usize = round_slots::KIND;
 const ROUND_RADIUS_AFTER_NAME: usize = round_slots::RADIUS;
-/// Bytes between the slots of one kind in a round.
 pub(crate) const ROUND_STRIDE: usize = 20;
 /// Bytes from the end of a function name to the vertex proxies of a round with
 /// `n` sets: `ROUND_VERTICES_BASE + ROUND_VERTICES_PER_SET * n` (§7.3).
 const ROUND_VERTICES_BASE: usize = 108;
 const ROUND_VERTICES_PER_SET: usize = 60;
-/// Bytes between the last slot of a section of a variable-radius set and the
-/// first slot of the next section.
 const SECTION_GAP: usize = 12;
 
 /// Bytes from the end of a function name to each chamfer slot (§7.4).
@@ -101,9 +97,7 @@ const THINWALL_INWARD: f64 = 4.0;
 /// Object offset of the first UTF-16 code unit of the thread designation,
 /// after its length word (§7.2).
 const DESIGNATION_AT: usize = hole_thread::LEN;
-/// Bytes of one UTF-16 code unit.
 const UNIT_BYTES: usize = 2;
-/// The printable ASCII code units of a thread designation.
 const DESIGNATION_UNITS: std::ops::RangeInclusive<u16> = 0x20..=0x7e;
 
 /// The hole types of `CLSID_JMHolePropData` (§7.2).
@@ -121,11 +115,7 @@ const HOLE_UPDATE_NAMES: [&[u8]; 2] = [
 const SET_CONSTANT_RADIUS: f64 = 1.0;
 const SET_VARIABLE_RADIUS: f64 = 2.0;
 
-/// The distance in metres within which two `CLSID_JHole2d` bore diameters
-/// agree.
 const EPS_SAME_BORE_M: f64 = 1e-9;
-/// The distance in millimetres within which a vertex coincides with an edge
-/// end.
 const EPS_SAME_VERTEX_MM: f64 = 1e-3;
 
 /// The chamfer types (§7.4).
@@ -135,22 +125,15 @@ const CHAMFER_TWO_DISTANCES: f64 = 43.0;
 
 #[derive(Default)]
 struct ThreadNotes {
-    /// The feature is tapped or threaded and its thread is not stated.
     unread: bool,
-    /// The feature stores a thread designation with no standard name.
     standard_absent: bool,
-    /// The feature states its stored thread depth as a blind length.
     depth_assumed: bool,
 }
 
-/// What one feature reads as.
 struct Read {
     operation: FeatureOperation,
-    /// The operation states an unread selection.
     selection_unread: bool,
     thread: ThreadNotes,
-    /// The sets of the round that state the value of a `Double Value Object` as
-    /// their radius.
     radii_assumed: usize,
 }
 
@@ -162,22 +145,18 @@ fn unread<O: MemberOrder>() -> Selection<O> {
     }
 }
 
-/// A positive stored length in metres, as a literal in millimetres.
 fn length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>, String> {
     PositiveLength::new(metres * MM_PER_M)
         .map(Dimension::Literal)
         .ok_or_else(|| format!("the {what} {metres} is not a positive length"))
 }
 
-/// A stored angle in radians that lies strictly between zero and a half turn.
 fn angle(radians: f64, what: &str) -> Result<Dimension<InteriorAngle>, String> {
     InteriorAngle::new(radians)
         .map(Dimension::Literal)
         .ok_or_else(|| format!("the {what} {radians} is not between 0 and pi"))
 }
 
-/// The value of the `CLSID_JDim` a slot names; `None` where the slot holds
-/// `0`.
 fn optional_dimension_slot(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -193,9 +172,6 @@ fn optional_dimension_slot(
     dimension_slot(cluster, types, object, end, after, what).map(Some)
 }
 
-/// The value of a `CLSID_JDim` or `Double Value Object` slot that may be
-/// empty. `None` where the slot holds `0`; `Err` where it holds an object
-/// that does not read.
 fn optional_measure_slot(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -211,7 +187,6 @@ fn optional_measure_slot(
     measure_slot(cluster, types, object, end, after, what).map(Some)
 }
 
-/// Whether the slot names a topology proxy.
 fn is_proxy(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -226,8 +201,6 @@ fn is_proxy(
     })
 }
 
-/// The selection of the edges the proxy a slot names stores, and whether each
-/// of them reads.
 fn edges_of<O: MemberOrder>(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -283,7 +256,6 @@ fn thread_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
     })
 }
 
-/// The end offset of the last counted hole-update function name in `bytes`.
 fn last_update_name_end(bytes: &[u8]) -> Option<usize> {
     HOLE_UPDATE_NAMES
         .into_iter()
@@ -367,7 +339,6 @@ fn profile_bore_diameter(
     Ok(found)
 }
 
-/// `base + step * count`, checked.
 fn stride(base: usize, count: usize, step: usize) -> Result<usize, String> {
     count
         .checked_mul(step)
@@ -379,7 +350,6 @@ fn distance(a: Vector3, b: Vector3) -> f64 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
 }
 
-/// The topology proxy object a slot names.
 fn proxy_at<'a>(
     cluster: &Cluster<'a>,
     types: &'a TypeTable,
@@ -546,9 +516,6 @@ fn positions(
     })
 }
 
-/// The drilling direction of the side value: along the profile normal for
-/// side 2, and against it for side 1 and for side 3, which drills to both
-/// sides.
 fn direction(frame: &FrameValue, side: f64) -> Result<Construction<kinds::Direction>, String> {
     let normal = Vector3::from(frame.z_axis);
     let sign = if is(side, SIDE_ALONG) {
@@ -570,7 +537,6 @@ fn direction(frame: &FrameValue, side: f64) -> Result<Construction<kinds::Direct
     })
 }
 
-/// The native options of a hole with this side value.
 fn side_options(side: f64) -> NativeOptions {
     if is(side, SIDE_BOTH) {
         BTreeMap::from([(
@@ -991,12 +957,6 @@ fn thinwall(
     })
 }
 
-/// State the operation of each hole, round, chamfer and thin-wall feature
-/// that reads. A
-/// feature that does not read keeps its unresolved operation and adds
-/// `feature.dressup-unread`. Unread selections add one
-/// `feature.selection-unread` note and tapped holes one
-/// `feature.thread-unread` note, each naming the count of features.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,

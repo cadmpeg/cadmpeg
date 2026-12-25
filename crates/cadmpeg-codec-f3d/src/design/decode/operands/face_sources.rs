@@ -28,7 +28,6 @@ use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 
-/// Decode ordered sheet-metal source-region identities.
 pub(crate) fn decode_face_source_groups(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -254,7 +253,6 @@ pub(super) fn face_source_reference_headers<'a, 'r>(
         .collect()
 }
 
-/// Counted source-reference run followed by an opaque scalar lane.
 #[derive(Clone, Copy)]
 pub(crate) struct FaceSourceCarrierLayout {
     pub(crate) source_count: usize,
@@ -326,14 +324,9 @@ pub(crate) fn face_source_record_is_registered(
                 && other.byte_offset < row.byte_offset
         })
         .count();
-    ordinal
-        .checked_add(256)
-        .is_some_and(|value| value.to_string() == class_tag)
+    crate::records::references::tagged_row(class_tag) == Some(ordinal)
 }
 
-/// The sketch-profile operand of the source-pair member `record` at scope
-/// reference `ordinal`, framed at the header that the Face scope's reference
-/// table locates.
 pub(super) fn source_profile(
     bytes: &[u8],
     (stream, scope): (&str, &str),
@@ -354,8 +347,6 @@ pub(super) fn source_profile(
     parse_sketch_profile(bytes, stream, ordinal, &header, entities)
 }
 
-/// The scope-reference ordinal and record of the sketch-profile member of each
-/// source pair, in scope-reference order.
 pub(crate) fn face_source_profile_members<'a>(
     types: &[SegmentType],
     scope: &DesignParameterScope,
@@ -471,7 +462,6 @@ pub(super) fn marked_face_source_reference(bytes: &[u8], offset: usize) -> Optio
         .filter(|record| *record != 0)
 }
 
-/// Index recipes by their final record for each native recipe identity.
 pub(super) fn indexed_operand_recipes(
     recipes: &[ConstructionRecipe],
 ) -> HashMap<&str, &ConstructionRecipe> {

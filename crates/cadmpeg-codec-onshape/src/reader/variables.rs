@@ -31,7 +31,6 @@ pub(super) struct ReferenceError {
 }
 
 struct TableEntry {
-    /// The position of the row in the table.
     row: usize,
     name: String,
     dimension: Dimension,
@@ -48,11 +47,8 @@ struct ParsedTable {
     unread: Vec<UnreadRow>,
 }
 
-/// A table row that states no variable the reader admits.
 struct UnreadRow {
-    /// The position of the row in the table.
     row: usize,
-    /// The name the row states.
     name: Option<String>,
     reason: String,
 }
@@ -65,7 +61,6 @@ pub(super) fn is_reference(feature: &Value) -> bool {
             .is_some_and(|bt| bt.starts_with("BTMVariableStudioReference"))
 }
 
-/// Each name the features bind, with the number of unsuppressed features that bind it.
 pub(super) fn timeline_defined_names(
     bundle: &Bundle<'_>,
     manifest: &Value,
@@ -385,14 +380,12 @@ struct ReferenceSpec {
 }
 
 impl ReferenceSpec {
-    /// Whether the reference takes the variable `name` of its table.
     fn selects(&self, name: &str) -> bool {
         self.variable_names
             .as_ref()
             .is_none_or(|names| names.iter().any(|selected| selected == name))
     }
 
-    /// The name that the variable `name` of the table has in this studio.
     fn bound(&self, name: &str) -> String {
         match &self.namespace {
             Some(namespace) => format!("{namespace}.{name}"),
@@ -589,7 +582,6 @@ fn find_table<'a>(
             table,
         });
     }
-    // Empty document/reference fields or matching root document -> local or same-document.
     let Some(elem) = spec.element_id.as_deref() else {
         let local_path = format!("{prefix}/variables.json");
         let table = bundle.json(&local_path).map_err(|_| ReferenceError {
@@ -648,8 +640,6 @@ fn find_table<'a>(
     })
 }
 
-/// The rows of a captured variable table. A row that does not read costs only
-/// itself.
 fn parse_table(response: &Value) -> Result<ParsedTable, String> {
     let rows_list: Vec<&Value> = if let Some(items) = response.as_array() {
         let mut out = Vec::new();

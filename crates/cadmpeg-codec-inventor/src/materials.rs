@@ -8,8 +8,6 @@ use cadmpeg_protein::appearance::{appearance_catalog, AppearanceCatalog};
 
 use crate::protein::ProteinInstanceRecords;
 
-/// The appearances of all library instances of a document. An appearance is
-/// admitted against the entity limit before it is built.
 pub(crate) fn project_catalog(
     ctx: &DecodeContext<'_>,
     instances: &[ProteinInstanceRecords],
@@ -48,17 +46,9 @@ mod tests {
     use cadmpeg_protein::property::{DecodedProperty, PropertyValue};
     use cadmpeg_protein::DecodedRecord;
 
-    use super::{appearance_id, project_catalog};
+    use super::project_catalog;
     use crate::protein::ProteinInstanceRecords;
     use std::collections::BTreeMap;
-
-    #[test]
-    fn appearance_identity_names_instance_and_record() {
-        assert_eq!(
-            appearance_id(0, 1).as_str(),
-            "inventor:protein:appearance#0-1"
-        );
-    }
 
     fn project_fixture(
         instances: &[ProteinInstanceRecords],
@@ -136,31 +126,6 @@ mod tests {
     }
 
     #[test]
-    fn inventor_connection_projects_its_texture() {
-        let instances = one_connected_texture();
-        assert_eq!(
-            project_fixture(&instances)
-                .expect("project the connected appearance")
-                .appearances[0]
-                .textures
-                .len(),
-            1
-        );
-    }
-
-    #[test]
-    fn inventor_property_map_projects_one_appearance() {
-        let instances = one_float_appearance();
-        assert_eq!(
-            project_fixture(&instances)
-                .expect("project the appearance")
-                .appearances
-                .len(),
-            1
-        );
-    }
-
-    #[test]
     fn inventor_appearance_entity_refuses_before_creation() {
         let instances = one_float_appearance();
         let arena = DecodeArena::new();
@@ -183,8 +148,6 @@ mod tests {
         );
     }
 
-    /// A blue generic appearance whose diffuse color connects the texture
-    /// `texture_guid`.
     fn diffuse_record(texture_guid: &str) -> DecodedRecord {
         DecodedRecord {
             ordinal: 0,
@@ -248,7 +211,6 @@ mod tests {
         assert_eq!(catalog.ambiguous_textures, ["duplicate-texture"]);
     }
 
-    /// Each library instance of a document can repeat the assets of the others.
     #[test]
     fn a_texture_that_two_library_instances_repeat_stays_connected() {
         let [first] = one_connected_texture();

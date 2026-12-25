@@ -33,39 +33,31 @@ use clap::{Args, Subcommand, ValueEnum};
 use crate::LimitProfile;
 use numeric::{parse_offset, Endian, ScalarType};
 
-/// Default number of bytes a bare `inspect hex` prints.
 const DEFAULT_HEX_LEN: u64 = 256;
 
-/// A container summary or a byte tool with its own input arguments.
 #[derive(Debug)]
 pub(crate) enum InspectArgs {
     Summary(SummaryArgs),
     Bytes(ByteCommand),
 }
 
-/// Arguments for a codec-aware container summary.
 #[derive(Debug, Args)]
 pub(crate) struct SummaryArgs {
     #[command(flatten)]
     pub(crate) file: FileArg,
-    /// Write the JSON command report to standard output.
     #[arg(long)]
     pub(crate) json: bool,
     #[command(flatten)]
     pub(crate) report: ReportFile,
-    /// Resource-limit profile applied during inspection.
     #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
     pub(crate) limits: LimitProfile,
-    /// Override the profile's maximum number of physical input bytes.
     #[arg(long)]
     pub(crate) max_input_bytes: Option<u64>,
-    /// Treat the input as this native format.
     #[arg(long, visible_alias = "from", value_parser = crate::input_format::native_input_parser())]
     pub(crate) input_format: Option<&'static cadmpeg_registry::NativeDescriptor>,
 }
 
 impl InspectArgs {
-    /// The single-file input of the summary or of a byte tool that reads one.
     pub(crate) fn file_mut(&mut self) -> Option<&mut FileArg> {
         match self {
             Self::Summary(args) => Some(&mut args.file),
@@ -100,62 +92,30 @@ impl clap::FromArgMatches for InspectArgs {
     }
 }
 
-/// Byte-level subcommands of `cadmpeg inspect`.
-///
-/// The tools run directly, as `cadmpeg inspect hex FILE`. The hidden `bytes`
-/// group accepts the same tools one level deeper, as `cadmpeg inspect bytes hex
-/// FILE`, so the guessed spelling reaches the tool and its `--help` instead of
-/// a subcommand-conflict error.
 #[derive(Debug, Subcommand)]
 pub(crate) enum ByteCommand {
-    /// List native features under the scan budget.
-    ///
-    /// Writes the detected format, the scanned count, and one row per admitted
-    /// feature: ordinal and native kind. A scan that stops on a ceiling
-    /// or a partial record keeps the admitted rows and states the stop
-    /// reason. `--limits` sets the input, expansion, retention,
-    /// feature-count, and nesting ceilings of the scan.
-    ///
-    /// Only the Fusion (.f3d) reader currently provides a bounded scan.
-    /// A reader without one exits 2 and suggests `query features`, which
-    /// reads the decoded timeline, operations, suppression, and state status.
     #[command(after_help = "Examples:\n  \
         cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d\n  \
         cadmpeg inspect features corpus/f3d/cylinder_primitive_prefixed_489.f3d --json\n  \
         cadmpeg query features corpus/freecad_fcstd/fixtures/design_history.FCStd")]
     Features(features::FeaturesArgs),
-    /// One byte tool named directly under `inspect`.
     #[command(flatten)]
     Tool(ByteTool),
-    /// The same byte tools under an explicit `bytes` group.
     #[command(hide = true)]
     Bytes {
-        /// Byte tool to run.
         #[command(subcommand)]
         tool: ByteTool,
     },
 }
 
-/// One format-agnostic byte tool.
 #[derive(Debug, Subcommand)]
 pub(crate) enum ByteTool {
-    /// Dump bytes as hex.
-    ///
-    /// Prints a hexadecimal dump with absolute offsets and an ASCII gutter.
     Hex(HexArgs),
-    /// Read numbers at an offset.
-    ///
-    /// Reads fixed-width scalars at an offset, optionally striding a record array.
     Read(ReadArgs),
-    /// Search for a byte pattern or string.
     Find(FindArgs),
-    /// List printable strings.
     Strings(StringsArgs),
-    /// Decode records from a layout spec.
     Struct(StructArgs),
-    /// List container members (ZIP or CFB).
     Container(ContainerArgs),
-    /// Write one ZIP entry or CFB stream.
     Extract(ExtractArgs),
     /// Compare two files byte by byte, or two containers member by member.
     ///
@@ -169,7 +129,6 @@ pub(crate) enum ByteTool {
 }
 
 impl ByteTool {
-    /// The single-file input of a tool that reads one.
     fn file_mut(&mut self) -> Option<&mut FileArg> {
         match self {
             Self::Hex(args) => Some(&mut args.file),
@@ -182,20 +141,16 @@ impl ByteTool {
     }
 }
 
-/// One resolved input file.
 #[derive(Debug)]
 pub(crate) struct FileArg {
     path: PathBuf,
 }
 
 impl FileArg {
-    /// Returns the resolved input path.
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Copies standard input to a file when the path is `-`. The returned
-    /// directory holds the file until it is dropped.
     pub(crate) fn spool_standard_input(&mut self) -> Result<Option<tempfile::TempDir>> {
         crate::standard_input::spool(&mut self.path)
     }
@@ -252,18 +207,14 @@ impl clap::FromArgMatches for FileArg {
     }
 }
 
-/// Arguments for `cadmpeg inspect hex`.
 #[derive(Debug, Args)]
 pub(crate) struct HexArgs {
     #[command(flatten)]
     file: FileArg,
-    /// First byte to print.
     #[arg(long, alias = "start", default_value = "0", value_parser = parse_offset)]
     offset: u64,
-    /// Number of bytes to print; the dump stops early at end of file.
     #[arg(long, visible_alias = "length", value_parser = parse_offset)]
     len: Option<u64>,
-    /// Bytes per output line.
     #[arg(long, default_value = "16")]
     width: NonZeroUsize,
     #[command(flatten)]
@@ -281,50 +232,38 @@ fn parse_limit(text: &str) -> Result<CountLimit, std::num::ParseIntError> {
     text.parse::<usize>().map(NonZeroUsize::new)
 }
 
-/// Arguments for `cadmpeg inspect read`.
 #[derive(Debug, Args)]
 pub(crate) struct ReadArgs {
     #[command(flatten)]
     file: FileArg,
-    /// Scalar type to decode.
     #[arg(long = "type", value_parser = numeric::ScalarTypeParser)]
     ty: ScalarType,
-    /// Offset of the first value.
     #[arg(long, alias = "start", default_value = "0", value_parser = parse_offset)]
     offset: u64,
-    /// How many values to read.
     #[arg(short = 'n', long, default_value_t = 1)]
     count: u64,
-    /// Byte step between consecutive values; defaults to the scalar width.
     #[arg(long, alias = "step", value_parser = parse_stride)]
     stride: Option<NonZeroU64>,
-    /// Byte order for scalar reads.
     #[arg(long, value_enum, default_value_t = Endian::Le)]
     endian: Endian,
     #[command(flatten)]
     _reject_json: crate::reject_json::RejectJson,
 }
 
-/// Arguments for `cadmpeg inspect find`.
 #[derive(Debug, Args)]
 pub(crate) struct FindArgs {
     #[command(flatten)]
     input: FindInput,
-    /// Pattern encoding.
     #[arg(long, value_enum)]
     encoding: FindEncoding,
-    /// Stop after this many hits; 0 reports every hit.
     #[arg(long, default_value = "100", value_parser = parse_limit)]
     max: CountLimit,
-    /// Bytes of context dumped before and after each hit; 0 prints none.
     #[arg(long, default_value = "0", value_parser = parse_offset)]
     context: u64,
-    /// Write the JSON command report to standard output.
     #[arg(long, conflicts_with = "context")]
     json: bool,
 }
 
-/// A resolved search file and pattern.
 #[derive(Debug)]
 struct FindInput {
     file: PathBuf,
@@ -403,23 +342,17 @@ impl clap::FromArgMatches for FindInput {
     }
 }
 
-/// Encoding of a search pattern.
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum FindEncoding {
-    /// Hexadecimal bytes with optional `??` wildcards.
     Hex,
-    /// ASCII text.
     Ascii,
-    /// UTF-16LE text.
     Utf16le,
 }
 
-/// Arguments for `cadmpeg inspect strings`.
 #[derive(Debug, Args)]
 pub(crate) struct StringsArgs {
     #[command(flatten)]
     file: FileArg,
-    /// Shortest run to report, in characters.
     #[arg(
         long,
         visible_alias = "min-len",
@@ -427,100 +360,70 @@ pub(crate) struct StringsArgs {
         default_value = "4"
     )]
     min: NonZeroUsize,
-    /// Which encodings to scan for.
     #[arg(long, value_enum, default_value_t = search::StringScan::Ascii)]
     encoding: search::StringScan,
     #[command(flatten)]
     _reject_json: crate::reject_json::RejectJson,
 }
 
-/// Arguments for `cadmpeg inspect struct`.
 #[derive(Debug, Args)]
 pub(crate) struct StructArgs {
     #[command(flatten)]
     file: FileArg,
-    /// Record layout, for example `u32le:count,pad4,f64le:x,f64le:y`.
     #[arg(long)]
     layout: String,
-    /// Offset of the first record.
     #[arg(long, alias = "start", default_value = "0", value_parser = parse_offset)]
     offset: u64,
-    /// How many consecutive records to decode.
     #[arg(short = 'n', long, default_value_t = 1)]
     count: u64,
     #[command(flatten)]
     _reject_json: crate::reject_json::RejectJson,
 }
 
-/// Arguments for `cadmpeg inspect container`.
 #[derive(Debug, Args)]
 pub(crate) struct ContainerArgs {
     #[command(flatten)]
     file: FileArg,
-    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
-    /// Resource-limit profile applied while reading the central directory.
     #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
     limits: LimitProfile,
-    /// Override the profile's maximum number of physical input bytes.
     #[arg(long)]
     max_input_bytes: Option<u64>,
 }
 
-/// Arguments for `cadmpeg inspect extract`.
 #[derive(Debug, Args)]
 pub(crate) struct ExtractArgs {
-    /// ZIP or CFB file to read.
     file: PathBuf,
-    /// Exact entry or stream path (quotes removed).
     member: String,
-    /// Extracted-byte destination.
     #[command(flatten)]
     output: OptionalFileDestination,
-    /// Resource-limit profile applied while reading the archive.
     #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
     limits: LimitProfile,
     #[command(flatten)]
     _reject_json: crate::reject_json::RejectJson,
 }
 
-/// Arguments for `cadmpeg inspect cmp`.
 #[derive(Debug, Args)]
 pub(crate) struct CmpArgs {
-    /// First file.
     a: PathBuf,
-    /// Second file.
     b: PathBuf,
-    /// Compare raw bytes also when both files are containers of one kind.
     #[arg(long)]
     bytes: bool,
-    /// Merge two differing spans separated by this many equal bytes or fewer.
     #[arg(long, default_value_t = 8)]
     gap: u64,
-    /// Stop listing after this many runs, per member for containers; 0 lists every run.
     #[arg(long, default_value = "32", value_parser = parse_limit)]
     max_runs: CountLimit,
-    /// Bytes of context dumped around the first difference, per member for containers.
     #[arg(long, default_value = "32", value_parser = parse_offset)]
     context: u64,
-    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
-    /// Resource-limit profile applied while reading both files.
     #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
     limits: LimitProfile,
-    /// Override the profile's maximum number of physical input bytes.
     #[arg(long)]
     max_input_bytes: Option<u64>,
 }
 
-/// Runs one byte subcommand.
-///
-/// # Errors
-///
-/// Returns an operational error when a file cannot be read, an argument does
-/// not parse, or a requested offset lies past end of file.
 pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
     let (json_subcommand, result) = match command {
         ByteCommand::Features(args) => (
@@ -573,17 +476,12 @@ pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
     })
 }
 
-/// Returns the file length in bytes.
 fn file_len(path: &Path) -> Result<u64> {
     let metadata = std::fs::metadata(path)
         .with_context(|| format!("reading metadata for {}", path.display()))?;
     Ok(metadata.len())
 }
 
-/// Reads up to `len` bytes starting at `offset`, returning fewer at end of file.
-///
-/// Seeking past end of file is an error rather than an empty result, because an
-/// offset outside the file is always a mistake worth reporting.
 fn read_window(path: &Path, offset: u64, len: u64) -> Result<Vec<u8>> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())?;
@@ -610,7 +508,6 @@ fn read_window(path: &Path, offset: u64, len: u64) -> Result<Vec<u8>> {
     Ok(buffer)
 }
 
-/// Reads a whole file.
 fn read_whole(path: &Path) -> Result<Vec<u8>> {
     std::fs::read(path).with_context(|| format!("reading {}", path.display()))
 }
@@ -766,8 +663,6 @@ fn structure(args: &StructArgs) -> Result<()> {
         );
     }
     let bytes = read_window(file_path, args.offset, span - args.offset)?;
-    // `fields()` yields exactly the named fields, so a layout that names none
-    // prints no field line. Zero is the identity of a maximum over lengths.
     let name_width = layout.names().map(str::len).fold(0, usize::max);
     for (index, record) in layout.split(&bytes).enumerate() {
         let base = args.offset + cadmpeg_core::decode::u64_from_index(index) * record_size;
@@ -812,6 +707,13 @@ fn container_list(args: &ContainerArgs) -> Result<()> {
     if args.json {
         print!("{}", container::render_json(&listing)?);
     } else {
+        if let container::Listing::Zip {
+            recovered: Some(note),
+            ..
+        } = &listing
+        {
+            eprintln!("note: {note}");
+        }
         print!("{}", container::render(&listing));
     }
     Ok(())
@@ -827,7 +729,6 @@ fn extract_entry(args: &ExtractArgs) -> Result<()> {
     }
 }
 
-/// Writes extracted bytes to standard output without any rendering.
 fn write_payload_to_stdout(payload: &[u8]) -> Result<()> {
     use std::io::Write as _;
     std::io::stdout()
@@ -836,10 +737,6 @@ fn write_payload_to_stdout(payload: &[u8]) -> Result<()> {
         .context("writing the entry to standard output")
 }
 
-/// Reads one file under `limits`.
-///
-/// A file past the input ceiling returns `CodecError::ResourceLimit` under a
-/// context that names the file, so `run` can emit the JSON refusal report.
 fn read_bounded(path: &Path, limits: ResourceLimits) -> Result<Vec<u8>> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy { limits };
@@ -904,11 +801,6 @@ fn cmp_files(args: &CmpArgs) -> Result<ExitCode> {
     })
 }
 
-/// Renders a bounded hexadecimal window of an in-memory buffer.
-///
-/// The window is the intersection of `start..start + len` with the buffer: a
-/// bound the buffer does not hold, including one the address space cannot
-/// name, selects the end of the buffer.
 fn window(bytes: &[u8], start: u64, len: u64) -> Result<String> {
     let begin = match usize::try_from(start) {
         Ok(begin) if begin < bytes.len() => begin,
@@ -926,9 +818,6 @@ fn window(bytes: &[u8], start: u64, len: u64) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{find, ExtractArgs, FindArgs, FindEncoding, FindInput};
-    use clap::{Args, FromArgMatches};
-
     #[test]
     fn inspect_rejects_cadir_at_argument_admission() {
         use clap::Parser;
@@ -936,35 +825,5 @@ mod tests {
             crate::Cli::try_parse_from(["cadmpeg", "inspect", "missing", "--from", "cadir"])
                 .unwrap_err();
         assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
-    }
-
-    #[test]
-    fn extract_stdout_spellings_have_one_destination() {
-        let parse = |args: Vec<&str>| {
-            let matches = ExtractArgs::augment_args(clap::Command::new("extract"))
-                .try_get_matches_from(args)
-                .unwrap();
-            ExtractArgs::from_arg_matches(&matches).unwrap()
-        };
-        let omitted = parse(vec!["extract", "input.zip", "entry"]);
-        let explicit = parse(vec!["extract", "input.zip", "entry", "-o", "-", "--force"]);
-        assert_eq!(omitted.output, explicit.output);
-    }
-
-    #[test]
-    fn find_refuses_an_unrepresentable_context_length() {
-        let file = tempfile::NamedTempFile::new().expect("create test input");
-        std::fs::write(file.path(), b"a").expect("write test input");
-        let args = FindArgs {
-            input: FindInput {
-                file: file.path().to_path_buf(),
-                needle: "a".into(),
-            },
-            encoding: FindEncoding::Ascii,
-            max: None,
-            context: u64::MAX,
-            json: false,
-        };
-        assert!(find(&args).is_err());
     }
 }

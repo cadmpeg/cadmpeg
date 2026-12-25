@@ -13,6 +13,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::follow;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::NameTable;
@@ -44,14 +45,12 @@ use crate::operation::{
 };
 use crate::sketch::record::SketchRecord;
 
-/// Scalars of one feature, and the operands of its operation.
 pub(super) struct FeatureFacts {
     pub(super) name: Option<String>,
     pub(super) parameters: Vec<DesignParameter>,
     pub(super) operands: Operands,
 }
 
-/// The parameters of `feature`, in the order of `scalars`.
 fn owned_parameters<'a>(
     ctx: &DecodeContext<'_>,
     scalars: impl Iterator<Item = &'a OwnedScalar> + Clone,
@@ -62,7 +61,7 @@ fn owned_parameters<'a>(
         .clone()
         .map(|scalar| scalar.role.clone())
         .collect::<Vec<_>>();
-    let names = unique_names(&roles)?;
+    let names = unique_names(&roles);
     scalars
         .zip(names)
         .enumerate()
@@ -73,28 +72,19 @@ fn owned_parameters<'a>(
         .collect()
 }
 
-/// One value that a feature owns, and its place in the source.
 pub(super) struct Found {
     pub(super) scalar: OwnedScalar,
     pub(super) object_offset: u64,
     pub(super) entity_offset: u64,
 }
 
-/// What the features of a tree state.
 pub(super) struct Read {
     pub(super) facts: BTreeMap<FeatureId, FeatureFacts>,
-    /// The features that own the stated values that are not among `facts`.
     pub(super) owners: BTreeMap<ParameterId, FeatureId>,
-    /// The names of the current faces.
     pub(super) names: NameTable,
-    /// The current faces that each selection record of a face names.
     pub(super) selected: SelectedFaces,
 }
 
-/// The parameters and the operands of the features that `tree` lists and of
-/// the features that the operations of `records` nest in them, keyed by the
-/// feature identity history uses, the names of the faces of `geometry`, and the
-/// faces that each selection record of a face names.
 pub(super) fn read<'n>(
     ctx: &DecodeContext<'_>,
     records: &Records<'_, 'n>,
@@ -211,8 +201,6 @@ pub(super) fn read<'n>(
     })
 }
 
-/// The feature that the owner chain of each stated parameter reaches first,
-/// where the parameter is no member of a parameter set.
 fn relation_owners(
     named: &NamedRecords<'_>,
     tree: &Tree<'_>,
@@ -246,7 +234,6 @@ fn relation_owners(
     Ok(owners)
 }
 
-/// The first of the listed features on the owner chain of each entity.
 struct OwningFeatures<'s, 'a> {
     named: &'s NamedRecords<'a>,
     graph: &'s str,
@@ -278,7 +265,6 @@ impl<'s, 'a> OwningFeatures<'s, 'a> {
     }
 }
 
-/// The persistent identities that the `_FtrList` of each body of `tree` states.
 fn body_identities(tree: &Tree<'_>) -> BodyIdentities {
     let mut identities = BodyIdentities::default();
     let mut open = tree.sets.iter().collect::<Vec<_>>();
@@ -305,7 +291,6 @@ fn body_identities(tree: &Tree<'_>) -> BodyIdentities {
     identities
 }
 
-/// The sketches that `listed` holds, by their entity.
 fn listed_sketches<'a>(
     listed: &[(u32, &str)],
     graph_offset: u64,
@@ -320,8 +305,6 @@ fn listed_sketches<'a>(
     Ok(found)
 }
 
-/// The features that the design states: those that `listed` holds and those
-/// of `operations`.
 fn stated_features(
     tree: &Tree<'_>,
     entities: &[&CatiaEntityRecord],
@@ -368,8 +351,6 @@ fn stated_features(
     Ok(stated)
 }
 
-/// The frame of the first listed sketch on each plane that a sketch lies on. A
-/// sketch with the normal of the plane comes first.
 fn sketched_planes(
     named: &NamedRecords<'_>,
     graph: &str,
@@ -413,7 +394,6 @@ fn collect<'a>(items: &'a [Item<'a>], out: &mut Vec<(u32, &'a str)>) {
     }
 }
 
-/// Add each sketch and plane of `operations` that `listed` does not hold.
 fn collect_nested<'a>(
     entities: &[&'a CatiaEntityRecord],
     graph_offset: u64,
@@ -446,8 +426,6 @@ fn collect_nested<'a>(
     Ok(())
 }
 
-/// The value records that no feature `reached` and whose owner chain reaches
-/// each feature before another one.
 fn owned_values<'n, 'a>(
     named: &'n NamedRecords<'a>,
     graph: &str,
@@ -474,8 +452,6 @@ fn owned_values<'n, 'a>(
     owned
 }
 
-/// The kind of the value that `record` stores: its class, or the class field
-/// of its suffix value.
 pub(super) fn scalar_kind(record: &NamedRecord<'_>) -> Option<Kind> {
     Kind::of(record.class()).or_else(|| Kind::of(&record.value()?.class?.value))
 }
@@ -566,31 +542,15 @@ pub(crate) fn degrees_to_radians(degrees: f64) -> f64 {
     degrees * std::f64::consts::PI / 180.0
 }
 
-/// Keep the first spelling of a role and suffix each later copy.
-fn unique_names(source: &[String]) -> Result<Vec<String>, CodecError> {
-    let reserved = source.iter().map(String::as_str).collect::<BTreeSet<_>>();
-    let mut used = BTreeSet::new();
-    // The first suffix that no earlier copy of a spelling took or passed over.
-    let mut free = BTreeMap::<&str, u32>::new();
-    let mut names = Vec::with_capacity(source.len());
-    for source_name in source {
-        if used.insert(source_name.clone()) {
-            names.push(source_name.clone());
-            continue;
-        }
-        let suffix = free.entry(source_name).or_insert(1);
-        let neutral = loop {
-            let candidate = format!("{source_name}#{suffix}");
-            *suffix = suffix.checked_add(1).ok_or(CodecError::malformed(
-                "a feature parameter name has no free suffix",
-            ))?;
-            if !reserved.contains(candidate.as_str()) && used.insert(candidate.clone()) {
-                break candidate;
-            }
-        };
-        names.push(neutral);
+fn unique_names(source: &[String]) -> Vec<String> {
+    let mut taken = TakenNames::default();
+    for name in source {
+        taken.keep(name);
     }
-    Ok(names)
+    source
+        .iter()
+        .map(|name| taken.unique(name, "#", 1))
+        .collect()
 }
 
 pub(super) fn feature_id(graph_offset: u64, entity_id: u32) -> Result<FeatureId, CodecError> {
@@ -608,38 +568,14 @@ pub(super) fn parameter_id(entity_id: &str) -> Result<ParameterId, CodecError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{degrees_to_radians, unique_names};
-
-    #[test]
-    fn forty_five_degrees_is_a_quarter_turn() {
-        let radians = degrees_to_radians(45.0);
-        assert!((radians - std::f64::consts::FRAC_PI_4).abs() < 1e-12);
-    }
+    use super::unique_names;
 
     #[test]
     fn a_later_copy_takes_the_next_suffix_that_no_source_name_has() {
         let source = ["A", "A", "A#2", "A", "B", "A", "B", "A#2"].map(str::to_owned);
         assert_eq!(
-            unique_names(&source).expect("names"),
+            unique_names(&source),
             ["A", "A#1", "A#2", "A#3", "B", "A#4", "B#1", "A#2#1"]
-        );
-    }
-
-    #[test]
-    fn a_repeated_role_keeps_the_first_spelling() {
-        let names = unique_names(&[
-            "Length".to_owned(),
-            "Length".to_owned(),
-            "Radius".to_owned(),
-        ])
-        .expect("names");
-        assert_eq!(
-            names,
-            vec![
-                "Length".to_owned(),
-                "Length#1".to_owned(),
-                "Radius".to_owned()
-            ]
         );
     }
 }

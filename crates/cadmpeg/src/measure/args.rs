@@ -10,26 +10,16 @@ use clap::{Args, ValueEnum};
 use crate::application::refusal::ApplicationError;
 use crate::selection::{select, Candidate, Selector};
 
-/// A canonical surface kind on the command line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum KindArg {
-    /// A plane.
     Plane,
-    /// A circular cylinder.
     Cylinder,
-    /// A cone.
     Cone,
-    /// A sphere.
     Sphere,
-    /// A torus.
     Torus,
-    /// A NURBS surface.
     Nurbs,
-    /// A polygonal surface.
     Polygonal,
-    /// A procedural surface.
     Procedural,
-    /// An unknown surface.
     Unknown,
 }
 
@@ -49,7 +39,6 @@ impl From<KindArg> for SurfaceKind {
     }
 }
 
-/// A radius range: `MIN..MAX`, `MIN..`, `..MAX`, or `R`.
 #[derive(Debug, Clone)]
 pub(crate) struct RadiusArg {
     text: String,
@@ -89,81 +78,48 @@ fn parse_radius(text: &str) -> Result<RadiusArg, String> {
     })
 }
 
-/// Evaluation, configuration, and stale-state selection.
 #[derive(Debug, Args)]
 pub(crate) struct HistoryArgs {
-    /// Measure the stored evaluation ID: an exact id or a unique id suffix.
     #[arg(long, value_name = "ID", conflicts_with = "config")]
     pub(crate) evaluation: Option<String>,
-    /// Measure this configuration: an exact id, a unique name, or a unique
-    /// id suffix.
     #[arg(long, value_name = "ID")]
     pub(crate) config: Option<String>,
-    /// Scope of `--config`: an exact product-definition id, a unique name,
-    /// or a unique id suffix.
     #[arg(long, value_name = "ID", requires = "config")]
     pub(crate) scope: Option<String>,
-    /// Exit 1 when the measured state is not current. Without `--evaluation`
-    /// or `--config`, exit 1 when any current state is not current.
     #[arg(long)]
     pub(crate) reject_stale: bool,
 }
 
 impl HistoryArgs {
-    /// Whether the command reads design records.
     pub(crate) fn needs_design(&self) -> bool {
         self.evaluation.is_some() || self.config.is_some() || self.reject_stale
     }
 }
 
-/// What `measure` measures.
 #[derive(Debug, Args)]
 pub(crate) struct SelectionArgs {
-    /// Measure only these bodies: an exact ID or a unique ID suffix. Repeatable.
     #[arg(long = "body", value_name = "ID")]
     bodies: Vec<String>,
-    /// Print a row for this face: an exact ID or a unique ID suffix. Repeatable.
     #[arg(long = "face", value_name = "ID")]
     faces: Vec<String>,
-    /// Print a row for this edge: an exact ID or a unique ID suffix. Repeatable.
     #[arg(long = "edge", value_name = "ID")]
     edges: Vec<String>,
-    /// Print the carrier row of this surface: an exact ID or a unique ID
-    /// suffix. Repeatable. A surface row holds the carrier's parameters and
-    /// no bounded measure.
     #[arg(long = "surface", value_name = "ID")]
     surfaces: Vec<String>,
-    /// Measure in the instance space of this occurrence: an exact ID or a
-    /// unique ID suffix. The scope is the bodies of its prototype and of
-    /// the prototypes of its subtree, each placed by its own transform and
-    /// then by the occurrence chain from the root. Repeatable: the last
-    /// value is the occurrence, and the ones before it, outermost first,
-    /// select one of its instances where a definition above it is placed
-    /// more than once.
     #[arg(long = "occurrence", value_name = "ID")]
     occurrence: Vec<String>,
-    /// Enumerate every placed instance of the root definition's bodies
-    /// (and unlisted bodies), placing each by its own transform and then
-    /// by its occurrence chain from the root.
     #[arg(long, conflicts_with = "occurrence")]
     instances: bool,
-    /// Print a row for every face in scope.
     #[arg(long = "faces")]
     all_faces: bool,
-    /// Print a row for every edge in scope.
     #[arg(long = "edges")]
     all_edges: bool,
-    /// Keep face rows of these canonical surface kinds.
     #[arg(long, value_enum, value_delimiter = ',', value_name = "KIND")]
     kind: Vec<KindArg>,
-    /// Keep face rows whose radius lies in RANGE: `MIN..MAX`, `MIN..`,
-    /// `..MAX`, or `R`. The radius is a cylinder's radius, a sphere's radius
-    /// or a torus's tube radius; other faces never match.
     #[arg(long, value_parser = parse_radius, value_name = "RANGE")]
     radius: Option<RadiusArg>,
 }
 
-/// The one table `--tsv` prints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Level {
     Bodies,
@@ -173,22 +129,18 @@ pub(super) enum Level {
 }
 
 impl SelectionArgs {
-    /// Whether a face selector or filter is given.
     pub(super) fn face_level(&self) -> bool {
         !self.faces.is_empty() || self.all_faces || !self.kind.is_empty() || self.radius.is_some()
     }
 
-    /// Whether an edge selector is given.
     pub(super) fn edge_level(&self) -> bool {
         !self.edges.is_empty() || self.all_edges
     }
 
-    /// Whether a surface selector is given.
     pub(super) fn surface_level(&self) -> bool {
         !self.surfaces.is_empty()
     }
 
-    /// The number of row levels other than bodies the selectors select.
     pub(super) fn levels(&self) -> usize {
         [self.face_level(), self.edge_level(), self.surface_level()]
             .into_iter()
@@ -208,8 +160,6 @@ impl SelectionArgs {
         }
     }
 
-    /// Resolve every selector against `ir`. Every unresolved or ambiguous
-    /// selector is reported before the command exits.
     pub(super) fn resolve(&self, ir: &CadIr) -> Result<Selection, ApplicationError> {
         let mut errors = Vec::new();
         let bodies = resolve_all(
@@ -288,7 +238,6 @@ impl SelectionArgs {
         })
     }
 
-    /// The note printed when a face or edge selection matches no row.
     pub(super) fn empty_note(&self, report: &MeasureReport) -> Option<String> {
         if self.face_level() && report.faces().is_empty() {
             let mut filters = Vec::new();
@@ -316,7 +265,6 @@ impl SelectionArgs {
     }
 }
 
-/// The arena a selector reads, for messages.
 #[derive(Clone, Copy)]
 struct Arena {
     kind: &'static str,
@@ -324,8 +272,6 @@ struct Arena {
     path: &'static str,
 }
 
-/// Resolve each request against the arena's IDs, once per distinct ID,
-/// recording each failure.
 fn resolve_all<'a, T: Clone + 'a>(
     requests: &[String],
     arena: Arena,
@@ -342,8 +288,6 @@ fn resolve_all<'a, T: Clone + 'a>(
     resolved
 }
 
-/// Resolve each request against the arena's IDs in request order, one ID
-/// per request, by [`crate::selection`], recording each failure.
 fn resolve_each<'a, T: Clone + 'a>(
     requests: &[String],
     arena: Arena,

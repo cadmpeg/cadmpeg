@@ -18,36 +18,21 @@ use cadmpeg_core::parallelism::parallelism;
 use super::{DataRecords, ParseDiagnostic, Parser, RawRecord};
 use cadmpeg_ir::part21::lex::{Token, TokenKind};
 
-/// Sections shorter than this are parsed on the calling thread alone.
 const MIN_PARALLEL_BYTES: usize = 4 << 20;
-/// Each range is at least this long, so a thread has enough work to repay
-/// its start.
 const MIN_RANGE_BYTES: usize = 1 << 20;
-/// Most ranges one section is cut into.
 const RANGE_CEILING: usize = 16;
 
-/// One range's parse, ready to be accepted after the ranges before it.
 struct RangeParse {
     start: usize,
-    /// The records in source order, each name once.
     records: Vec<(u64, RawRecord)>,
-    /// The instance names of `records` in ascending order.
     names: Vec<u64>,
     diagnostics: Vec<ParseDiagnostic>,
-    /// The token after the last record: the next range's first instance
-    /// name, `ENDSEC`, or the end of input.
     current: Option<Token>,
-    /// The end of the last record's semicolon.
     last_end: usize,
-    /// Where the lexer stands after `current`.
     lexer_at: usize,
 }
 
 impl Parser<'_, '_, '_> {
-    /// Parses a prefix of the DATA section that starts at the current token
-    /// on several threads and leaves the parser after it, as the serial loop
-    /// would. Leaves the parser where it is when the section is short, the
-    /// host runs one thread, or the first range cannot be used.
     pub(super) fn parse_data_ranges(&mut self, records: &mut DataRecords) {
         if !matches!(
             self.current.as_ref().map(|token| &token.kind),
@@ -112,9 +97,6 @@ impl Parser<'_, '_, '_> {
     }
 }
 
-/// Parses the records that start in `range` on the fork `ctx`. `None` when a
-/// statement in the range is given up, an instance name repeats, or the parse
-/// fails: the serial loop then reads it.
 fn parse_range(input: &[u8], range: &Range<usize>, ctx: &DecodeContext<'_>) -> Option<RangeParse> {
     let mut parser = Parser::new(input, ctx);
     parser.defer_lexical_errors = true;
@@ -144,7 +126,6 @@ fn parse_range(input: &[u8], range: &Range<usize>, ctx: &DecodeContext<'_>) -> O
     })
 }
 
-/// Whether the ascending `left` and `right` share no name.
 fn disjoint(left: &[u64], right: &[u64]) -> bool {
     if let (Some(left_first), Some(left_last), Some(right_first), Some(right_last)) =
         (left.first(), left.last(), right.first(), right.last())
@@ -168,10 +149,6 @@ fn disjoint(left: &[u64], right: &[u64]) -> bool {
     true
 }
 
-/// The first byte of each range of the section from `start`: `start`, then
-/// one instance name that follows a semicolon past each even cut. A cut may
-/// fall inside a string; the range before it then does not end there, and
-/// is accepted only up to where it does end.
 pub(super) fn range_starts(input: &[u8], start: usize, threads: usize) -> Vec<usize> {
     let Some(length) = input.len().checked_sub(start) else {
         return Vec::new();
@@ -197,8 +174,6 @@ pub(super) fn range_starts(input: &[u8], start: usize, threads: usize) -> Vec<us
     starts
 }
 
-/// The offset of the first `#` at or after `at` that begins an instance name
-/// and follows a semicolon across only spaces and line breaks.
 fn instance_after_semicolon(input: &[u8], at: usize) -> Option<usize> {
     let mut search = at;
     loop {

@@ -37,33 +37,27 @@ pub(crate) struct Node {
 }
 
 impl Node {
-    /// A childless element with a one-byte or two-byte length.
     pub(crate) fn leaf(family: u8, payload: Vec<u8>) -> Self {
         let descriptor = if payload.len() > 0xff { 0x04 } else { 0x02 };
         Self::raw(family, descriptor, None, payload, None)
     }
 
-    /// A childless element with a one-byte type.
     pub(crate) fn typed(family: u8, kind: u8, payload: Vec<u8>) -> Self {
         Self::raw(family, 0x12, Some(u16::from(kind)), payload, None)
     }
 
-    /// A childless element with a two-byte type.
     pub(crate) fn wide(family: u8, kind: u16, payload: Vec<u8>) -> Self {
         Self::raw(family, 0x22, Some(kind), payload, None)
     }
 
-    /// An element with no payload and a child list.
     pub(crate) fn list(family: u8, children: Vec<Node>) -> Self {
         Self::raw(family, 0x80, None, Vec::new(), Some(children))
     }
 
-    /// An element with a payload and a child list.
     pub(crate) fn parent(family: u8, payload: Vec<u8>, children: Vec<Node>) -> Self {
         Self::raw(family, 0x82, None, payload, Some(children))
     }
 
-    /// An element with a one-byte type, a payload, and a child list.
     pub(crate) fn typed_parent(
         family: u8,
         kind: u8,
@@ -89,7 +83,6 @@ impl Node {
         }
     }
 
-    /// The element bytes.
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut bytes = vec![self.family, self.descriptor];
         match self.descriptor & 0x0f {
@@ -153,15 +146,6 @@ pub(crate) fn definition(name: &str, children: Vec<Node>) -> Node {
     } else {
         Node::parent(0x20, inline_atom(name), children)
     }
-}
-
-/// A geometry element naming `member`, with bounds (§3.8).
-pub(crate) fn geometry(member: &str, bounds: [f32; 6]) -> Node {
-    let mut payload = inline_atom(member);
-    for value in bounds {
-        payload.extend_from_slice(&value.to_le_bytes());
-    }
-    Node::typed(0x23, 0x01, payload)
 }
 
 /// A child occurrence of definition `index` (§3.9).

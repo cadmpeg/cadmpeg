@@ -40,21 +40,14 @@ use serde::Serialize;
 
 use crate::native::{self, EntryRecord, PropertyRecord};
 
-/// One exact-shape property bound to its side entry.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShapePayloadRecord {
-    /// Stable payload identity.
     pub(crate) id: String,
-    /// Owning property identity.
     pub(crate) property: String,
-    /// Side-entry identity.
     pub(crate) entry: String,
-    /// Carrier payload.
     pub(crate) payload: ShapePayload,
 }
 
-/// What remains of a payload once its tables have transferred. A null
-/// shape has no root count, distinct from a table with no roots.
 #[derive(Clone, Debug)]
 pub(crate) struct ShapePayloadMeta {
     pub(crate) id: String,
@@ -74,19 +67,14 @@ impl ShapePayloadRecord {
     }
 }
 
-/// Supported text topology grammar versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextTopologyVersion {
-    /// Version 1.
     V1,
-    /// Version 2.
     V2,
-    /// Version 3.
     V3,
 }
 
 impl TextTopologyVersion {
-    /// Returns the wire version number.
     const fn number(self) -> u8 {
         match self {
             Self::V1 => 1,
@@ -108,21 +96,15 @@ impl TryFrom<u8> for TextTopologyVersion {
     }
 }
 
-/// Supported binary topology grammar versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BinaryTopologyVersion {
-    /// Version 1.
     V1,
-    /// Version 2.
     V2,
-    /// Version 3.
     V3,
-    /// Version 4.
     V4,
 }
 
 impl BinaryTopologyVersion {
-    /// Returns the wire version number.
     const fn number(self) -> u8 {
         match self {
             Self::V1 => 1,
@@ -146,29 +128,20 @@ impl TryFrom<u8> for BinaryTopologyVersion {
     }
 }
 
-/// Parsed exact-shape carrier.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ShapePayload {
-    /// Explicit zero-byte null shape.
     Empty,
-    /// Compact text shape-set grammar.
     Text {
-        /// Text grammar version.
         version: TextTopologyVersion,
-        /// Shared table contents.
         facts: ShapeSet,
     },
-    /// Binary shape-set grammar.
     Binary {
-        /// Binary grammar version.
         version: BinaryTopologyVersion,
-        /// Shared table contents.
         facts: ShapeSet,
     },
 }
 
 impl ShapePayload {
-    /// Returns the grammar version for a nonempty carrier.
     pub(crate) const fn topology_version(&self) -> Option<u8> {
         match self {
             Self::Empty => None,
@@ -177,7 +150,6 @@ impl ShapePayload {
         }
     }
 
-    /// Shared table contents when the carrier is text or binary.
     pub(crate) const fn shape_set(&self) -> Option<&ShapeSet> {
         match self {
             Self::Empty => None,
@@ -186,30 +158,19 @@ impl ShapePayload {
     }
 }
 
-/// Versioned prefix tables shared by text and binary shape sets.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShapeSet {
-    /// Ordered location table with resolved transforms.
     locations: Vec<TextLocation>,
-    /// Ordered parameter-space curve table.
     curve2ds: Vec<TextCurve2d>,
-    /// Ordered 3D curve table.
     curves: Vec<TextCurve>,
-    /// Ordered standalone 3D polygons.
     polygons3d: Vec<TextPolygon3d>,
-    /// Ordered polygons indexing triangulation nodes.
     polygons_on_triangulations: Vec<TextPolygonOnTriangulation>,
-    /// Ordered exact surface table.
     surfaces: Vec<TextSurface>,
-    /// Ordered display triangulation table.
     triangulations: Vec<TextTriangulation>,
-    /// Ordered subshape-first topology records.
     tshapes: TextTShapes,
-    /// Root shape uses stored after the shape set.
     roots: Vec<TextShapeUse>,
 }
 
-/// Immutable tables from one validated shape set.
 #[derive(Clone, Copy)]
 pub(crate) struct Tables<'a> {
     pub(crate) locations: &'a [TextLocation],
@@ -245,8 +206,6 @@ impl<'a> Tables<'a> {
 }
 
 impl ShapeSet {
-    /// Refuses a polygon of an edge that names a node past those of its
-    /// triangulation. The record readers check every other table reference.
     fn validate_indexed_polygons(&self) -> Result<(), String> {
         for shape in self.tshapes.iter() {
             let TextTShapeGeometry::Edge {
@@ -300,7 +259,6 @@ impl ShapeSet {
     }
 }
 
-/// Topological shape family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum TextShapeKind {
     Vertex,
@@ -313,7 +271,6 @@ pub(crate) enum TextShapeKind {
     Compound,
 }
 
-/// Orientation of one shape use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextOrientation {
     Forward,
@@ -322,131 +279,81 @@ pub(crate) enum TextOrientation {
     External,
 }
 
-/// One oriented, located use of a topology record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TextShapeUse {
-    /// One-based `tshapes` index.
     pub(crate) shape: usize,
-    /// Use orientation.
     pub(crate) orientation: TextOrientation,
-    /// One-based location index, or zero for identity.
     pub(crate) location: LocationRef,
 }
 
-/// One vertex point representation.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextPointRepresentation {
-    /// Kind 1: point on a 3D curve.
     Curve3d {
-        /// Curve parameter.
         parameter: FiniteReal,
-        /// One-based 3D curve index.
         curve: usize,
-        /// Location index, or zero for identity.
         location: usize,
     },
     /// Kind 2: point on a parameter-space curve of a surface.
     Pcurve {
-        /// Parameter-curve parameter.
         parameter: FiniteReal,
-        /// One-based 2D curve index.
         curve: usize,
-        /// One-based surface index.
         surface: usize,
-        /// Location index, or zero for identity.
         location: usize,
     },
-    /// Kind 3: point on a surface.
     Surface {
-        /// First surface parameter.
         parameter: FiniteReal,
-        /// Second surface parameter.
         second_parameter: FiniteReal,
-        /// One-based surface index.
         surface: usize,
-        /// Location index, or zero for identity.
         location: usize,
     },
 }
 
-/// One edge representation record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextEdgeRepresentation {
-    /// Kind 1: exact 3D curve.
     Curve3d {
-        /// One-based 3D curve index.
         curve: usize,
-        /// Location index, or zero for identity.
         location: usize,
-        /// Curve parameter range.
         parameter_range: [FiniteReal; 2],
     },
     /// Kind 2: one parameter-space curve on a surface.
     Pcurve {
-        /// One-based 2D curve index.
         curve: usize,
-        /// One-based surface index.
         surface: usize,
-        /// Surface location index, or zero for identity.
         location: usize,
-        /// Parameter-curve range.
         parameter_range: [FiniteReal; 2],
-        /// Optional V2 cached UV endpoints.
         uv_endpoints: Option<[FinitePoint2; 2]>,
     },
     /// Kind 3: a pair of parameter-space curves on one surface.
     PcurvePair {
-        /// One-based primary and secondary 2D curve indices.
         curves: [usize; 2],
-        /// Continuity token joining the pair.
         continuity: String,
-        /// One-based surface index.
         surface: usize,
-        /// Surface location index, or zero for identity.
         location: usize,
-        /// Parameter-curve range.
         parameter_range: [FiniteReal; 2],
-        /// Optional V2 cached UV endpoints.
         uv_endpoints: Option<[FinitePoint2; 2]>,
     },
     /// Kind 4: regularity between two surfaces.
     Regularity {
-        /// Continuity token.
         continuity: String,
-        /// One-based first and second surface indices.
         surfaces: [usize; 2],
-        /// First and second location indices.
         locations: [usize; 2],
     },
     /// Kind 5: standalone 3D polygon.
-    Polygon3d {
-        /// One-based 3D polygon index.
-        polygon: usize,
-        /// Location index, or zero for identity.
-        location: usize,
-    },
-    /// Kind 6: polygon on one triangulation.
+    Polygon3d { polygon: usize, location: usize },
     PolygonOnTriangulation {
-        /// One-based polygon-on-triangulation index.
         polygon: usize,
-        /// One-based triangulation index.
         triangulation: usize,
-        /// Location index, or zero for identity.
         location: usize,
     },
     /// Kind 7: a pair of polygons on one triangulation.
     PolygonPair {
-        /// One-based primary and secondary polygon-on-triangulation indices.
         polygons: [usize; 2],
-        /// One-based triangulation index.
         triangulation: usize,
-        /// Location index, or zero for identity.
         location: usize,
     },
 }
 
 impl TextEdgeRepresentation {
-    /// Primary location index, or zero for identity.
     pub(crate) const fn location(&self) -> usize {
         match *self {
             Self::Curve3d { location, .. }
@@ -462,7 +369,6 @@ impl TextEdgeRepresentation {
         }
     }
 
-    /// Parameter range when the representation carries one.
     pub(crate) const fn parameter_range(&self) -> Option<[FiniteReal; 2]> {
         match *self {
             Self::Curve3d {
@@ -479,7 +385,6 @@ impl TextEdgeRepresentation {
     }
 }
 
-/// Geometry and flags specific to a topology record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextTShapeGeometry {
     Vertex {
@@ -509,7 +414,6 @@ pub(crate) enum TextTShapeGeometry {
 }
 
 impl TextTShapeGeometry {
-    /// Shape family.
     const fn kind(&self) -> TextShapeKind {
         match self {
             Self::Vertex { .. } => TextShapeKind::Vertex,
@@ -524,12 +428,9 @@ impl TextTShapeGeometry {
     }
 }
 
-/// An identity placement or a nonzero location-table reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LocationRef {
-    /// The identity placement.
     Identity,
-    /// A stored placement.
     Table(TableRef<TextLocation>),
 }
 
@@ -540,7 +441,6 @@ impl From<usize> for LocationRef {
 }
 
 impl LocationRef {
-    /// The one-based table index, or zero for the identity.
     pub(crate) fn index(self) -> usize {
         match self {
             Self::Identity => 0,
@@ -548,7 +448,6 @@ impl LocationRef {
         }
     }
 
-    /// Resolves a placement against the location table.
     pub(crate) fn resolve(self, table: &[TextLocation]) -> Result<Transform, CodecError> {
         match self {
             Self::Identity => Ok(Transform::identity()),
@@ -557,7 +456,6 @@ impl LocationRef {
     }
 }
 
-/// A nonzero one-based reference to an owned table.
 #[derive(Debug)]
 pub(crate) struct TableRef<T> {
     index: std::num::NonZeroUsize,
@@ -581,7 +479,6 @@ impl<T> Clone for TableRef<T> {
 }
 
 impl<T> TableRef<T> {
-    /// Admits an optional one-based table index.
     fn optional(index: usize) -> Option<Self> {
         std::num::NonZeroUsize::new(index).map(|index| Self {
             index,
@@ -589,12 +486,10 @@ impl<T> TableRef<T> {
         })
     }
 
-    /// Returns the one-based wire index.
     pub(crate) fn index(self) -> usize {
         self.index.get()
     }
 
-    /// Resolves the reference against its table.
     pub(crate) fn resolve(self, table: &[T]) -> Result<&T, CodecError> {
         table.get(self.index.get() - 1).ok_or_else(|| {
             CodecError::malformed(format_args!(
@@ -605,30 +500,23 @@ impl<T> TableRef<T> {
     }
 }
 
-/// One subshape-first topology record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextTShape {
-    /// Family-specific geometry, including geometry-less families.
     pub(crate) geometry: TextTShapeGeometry,
-    /// Free, modified, checked, orientable, closed, infinite, convex flags.
     pub(crate) flags: [bool; 7],
-    /// Ordered child uses.
     pub(crate) children: Vec<TextShapeUse>,
 }
 
 impl TextTShape {
-    /// Shape family.
     pub(crate) const fn kind(&self) -> TextShapeKind {
         self.geometry.kind()
     }
 }
 
-/// Topology records whose one-based identity is their collection position.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct TextTShapes(Vec<TextTShape>);
 
 impl TextTShapes {
-    /// Resolve a one-based topology identity without unchecked subtraction.
     pub(crate) fn resolve(&self, index: usize) -> Result<&TextTShape, CodecError> {
         index
             .checked_sub(1)
@@ -647,30 +535,21 @@ impl std::ops::Deref for TextTShapes {
 
 impl From<Vec<TextTShape>> for TextTShapes {
     fn from(shapes: Vec<TextTShape>) -> Self {
-        // Native records have no independent index; position defines identity.
         Self(shapes)
     }
 }
 
-/// One standalone 3D polygon carrier.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextPolygon3d {
-    /// Chordal deflection.
     pub(crate) deflection: NonNegativeReal,
-    /// Ordered model-space nodes.
     pub(crate) nodes: Vec<FinitePoint3>,
-    /// Optional per-node curve parameters.
     pub(crate) parameters: Option<Vec<FiniteReal>>,
 }
 
-/// One polygon whose indices address a triangulation node table.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextPolygonOnTriangulation {
-    /// One-based source node indices.
     pub(crate) nodes: Vec<u32>,
-    /// Chordal deflection.
     pub(crate) deflection: NonNegativeReal,
-    /// Optional per-node curve parameters.
     pub(crate) parameters: Option<Vec<FiniteReal>>,
 }
 
@@ -680,61 +559,30 @@ fn admit_polygon_deflection(value: FiniteReal) -> Result<NonNegativeReal, CodecE
     })
 }
 
-/// A rational or non-rational 2D B-spline curve.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NurbsCurve2d {
-    /// Curve degree.
     pub(crate) degree: u32,
-    /// Full knot vector.
     pub(crate) knots: Vec<FiniteReal>,
-    /// Ordered parameter-space poles.
     pub(crate) control_points: Vec<FinitePoint2>,
-    /// Optional rational weights.
     pub(crate) weights: Option<Vec<FiniteReal>>,
-    /// Periodicity flag.
     pub(crate) periodic: bool,
 }
 
-/// Admitted count of inline geometry records over one leaf record.
-///
-/// A geometry record states its basis or directrix inline, so one input token
-/// or byte adds a record and an input of ordinary size can nest deeper than the
-/// stack holds. `NestedCurve2d`, `NestedCurve` and `NestedSurface` own this
-/// count: every recursive field of `TextCurve2d`, `TextCurve` and `TextSurface`
-/// is one of them, and each refuses a record whose own count is already the
-/// bound. No deeper tree exists to parse or walk, so
-/// `census_surface`, `append_text_surface`, `append_text_curve`,
-/// `surface_parameter_affine` and `pcurve_geometry` hold no budget of their
-/// own. An extrusion or revolution directrix spends the same count as its
-/// surface, so the count is the records in one table entry, not per type.
-///
-/// The three readers restate the number because their recursion descends before
-/// any record is constructed: the reader guard bounds the parse stack, these
-/// carriers bound the value. One table entry therefore costs at most
-/// `MAX_GEOMETRY_NESTING_DEPTH + 1` parse frames on either route.
-///
-/// The native trees are not neutral carriers. `MAX_GEOMETRY_NESTING` bounds the
-/// neutral chain separately, in the carrier constructors `topology_transfer`
-/// calls.
 // resource-cap: MAX_GEOMETRY_NESTING_DEPTH = 2
 const MAX_GEOMETRY_NESTING_DEPTH: usize = 64;
 
-/// One exact parameter-space curve record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextCurve2d {
-    /// Infinite line.
     Line {
         origin: FinitePoint2,
         direction: FinitePoint2,
     },
-    /// Full circle with its oriented parameter frame.
     Circle {
         center: FinitePoint2,
         x_axis: FinitePoint2,
         y_axis: FinitePoint2,
         radius: FiniteReal,
     },
-    /// Full ellipse.
     Ellipse {
         center: FinitePoint2,
         x_axis: FinitePoint2,
@@ -742,14 +590,12 @@ pub(crate) enum TextCurve2d {
         major_radius: FiniteReal,
         minor_radius: FiniteReal,
     },
-    /// Parabola.
     Parabola {
         vertex: FinitePoint2,
         x_axis: FinitePoint2,
         y_axis: FinitePoint2,
         focal_distance: FiniteReal,
     },
-    /// Hyperbola.
     Hyperbola {
         center: FinitePoint2,
         x_axis: FinitePoint2,
@@ -757,21 +603,17 @@ pub(crate) enum TextCurve2d {
         major_radius: FiniteReal,
         minor_radius: FiniteReal,
     },
-    /// Rational or non-rational B-spline.
     Nurbs(NurbsCurve2d),
-    /// Parameter restriction of an inline basis curve.
     Trimmed {
         parameter_range: [FiniteReal; 2],
         basis: NestedCurve2d,
     },
-    /// Signed planar offset of an inline basis curve.
     Offset {
         distance: FiniteReal,
         basis: NestedCurve2d,
     },
 }
 
-/// The depth of one more inline record over a basis of depth `inner`.
 fn nested_depth(inner: usize, kind: &str) -> Result<usize, String> {
     let depth = inner + 1;
     if depth > MAX_GEOMETRY_NESTING_DEPTH {
@@ -783,7 +625,6 @@ fn nested_depth(inner: usize, kind: &str) -> Result<usize, String> {
 }
 
 impl TextCurve2d {
-    /// Inline records this curve carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
         match self {
             Self::Line { .. }
@@ -797,7 +638,6 @@ impl TextCurve2d {
     }
 }
 
-/// One inline parameter-space basis curve, with the records it carries.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NestedCurve2d {
     curve: Box<TextCurve2d>,
@@ -805,7 +645,6 @@ pub(crate) struct NestedCurve2d {
 }
 
 impl NestedCurve2d {
-    /// Admits `curve` as the basis of one more inline record.
     pub(crate) fn try_new(curve: TextCurve2d) -> Result<Self, String> {
         let depth = nested_depth(curve.nesting_depth(), "parameter-curve")?;
         Ok(Self {
@@ -814,46 +653,35 @@ impl NestedCurve2d {
         })
     }
 
-    /// The carried record.
     pub(crate) fn curve(&self) -> &TextCurve2d {
         &self.curve
     }
 }
 
-/// One factor in a compound location.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LocationFactor {
-    /// One-based index of an earlier location.
     pub(crate) location: usize,
-    /// Signed composition power.
     pub(crate) power: i64,
 }
 
-/// One text B-rep location record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextLocation {
-    /// Ordered source factors; empty for an elementary transform.
     pub(crate) factors: Vec<LocationFactor>,
-    /// Fully composed affine transform.
     pub(crate) transform: Transform,
 }
 
-/// Supported byte-exact 3D curve records from the text carrier table.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextCurve {
-    /// Infinite line.
     Line {
         origin: FinitePoint3,
         direction: FiniteVector3,
     },
-    /// Full circle.
     Circle {
         center: FinitePoint3,
         axis: FiniteVector3,
         ref_direction: FiniteVector3,
         radius: FiniteReal,
     },
-    /// Full ellipse.
     Ellipse {
         center: FinitePoint3,
         axis: FiniteVector3,
@@ -861,14 +689,12 @@ pub(crate) enum TextCurve {
         major_radius: FiniteReal,
         minor_radius: FiniteReal,
     },
-    /// Parabola.
     Parabola {
         vertex: FinitePoint3,
         axis: FiniteVector3,
         major_direction: FiniteVector3,
         focal_distance: FiniteReal,
     },
-    /// Hyperbola.
     Hyperbola {
         center: FinitePoint3,
         axis: FiniteVector3,
@@ -876,14 +702,11 @@ pub(crate) enum TextCurve {
         major_radius: FiniteReal,
         minor_radius: FiniteReal,
     },
-    /// Rational or non-rational B-spline curve.
     Nurbs(NurbsCurve),
-    /// A parameter sub-range of an inline basis curve.
     Trimmed {
         parameter_range: [FiniteReal; 2],
         basis: NestedCurve,
     },
-    /// A signed offset from an inline basis curve in a fixed direction.
     Offset {
         distance: FiniteReal,
         direction: FiniteVector3,
@@ -892,7 +715,6 @@ pub(crate) enum TextCurve {
 }
 
 impl TextCurve {
-    /// Inline records this curve carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
         match self {
             Self::Line { .. }
@@ -906,7 +728,6 @@ impl TextCurve {
     }
 }
 
-/// One inline 3D basis or directrix curve, with the records it carries.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NestedCurve {
     curve: Box<TextCurve>,
@@ -914,7 +735,6 @@ pub(crate) struct NestedCurve {
 }
 
 impl NestedCurve {
-    /// Admits `curve` as the basis or directrix of one more inline record.
     pub(crate) fn try_new(curve: TextCurve) -> Result<Self, String> {
         let depth = nested_depth(curve.nesting_depth(), "3D curve")?;
         Ok(Self {
@@ -923,23 +743,19 @@ impl NestedCurve {
         })
     }
 
-    /// The carried record.
     pub(crate) fn curve(&self) -> &TextCurve {
         &self.curve
     }
 }
 
-/// Supported byte-exact surface records from the text carrier table.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextSurface {
-    /// Infinite plane.
     Plane {
         origin: FinitePoint3,
         axis: FiniteVector3,
         u_axis: FiniteVector3,
         v_reversed: bool,
     },
-    /// Circular cylinder.
     Cylinder {
         origin: FinitePoint3,
         axis: FiniteVector3,
@@ -947,7 +763,6 @@ pub(crate) enum TextSurface {
         radius: FiniteReal,
         u_reversed: bool,
     },
-    /// Circular cone.
     Cone {
         origin: FinitePoint3,
         axis: FiniteVector3,
@@ -956,7 +771,6 @@ pub(crate) enum TextSurface {
         half_angle: FiniteReal,
         u_reversed: bool,
     },
-    /// Sphere.
     Sphere {
         center: FinitePoint3,
         axis: FiniteVector3,
@@ -964,7 +778,6 @@ pub(crate) enum TextSurface {
         radius: FiniteReal,
         u_reversed: bool,
     },
-    /// Torus.
     Torus {
         center: FinitePoint3,
         axis: FiniteVector3,
@@ -973,25 +786,20 @@ pub(crate) enum TextSurface {
         minor_radius: FiniteReal,
         u_reversed: bool,
     },
-    /// Rational or non-rational tensor-product B-spline surface.
     Nurbs(NurbsSurface),
-    /// Translation of an inline directrix curve.
     Extrusion {
         direction: FiniteVector3,
         directrix: NestedCurve,
     },
-    /// Revolution of an inline directrix around an axis.
     Revolution {
         axis_origin: FinitePoint3,
         axis_direction: FiniteVector3,
         directrix: NestedCurve,
     },
-    /// Rectangular parameter sub-range of an inline basis surface.
     Trimmed {
         parameter_ranges: [[FiniteReal; 2]; 2],
         basis: NestedSurface,
     },
-    /// Signed normal offset from an inline basis surface.
     Offset {
         distance: FiniteReal,
         basis: NestedSurface,
@@ -1017,7 +825,6 @@ impl TextSurface {
         }
     }
 
-    /// Inline records this surface carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
         match self {
             Self::Plane { .. }
@@ -1034,7 +841,6 @@ impl TextSurface {
     }
 }
 
-/// One inline basis surface, with the records it carries.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NestedSurface {
     surface: Box<TextSurface>,
@@ -1042,7 +848,6 @@ pub(crate) struct NestedSurface {
 }
 
 impl NestedSurface {
-    /// Admits `surface` as the basis of one more inline record.
     pub(crate) fn try_new(surface: TextSurface) -> Result<Self, String> {
         let depth = nested_depth(surface.nesting_depth(), "surface")?;
         Ok(Self {
@@ -1051,7 +856,6 @@ impl NestedSurface {
         })
     }
 
-    /// The carried record.
     pub(crate) fn surface(&self) -> &TextSurface {
         &self.surface
     }
@@ -1119,7 +923,6 @@ pub(crate) fn surface_parameter_affine(surface: &TextSurface) -> SurfaceParamete
     }
 }
 
-/// Parse one stored shape without adding model geometry.
 pub(crate) fn parse_shape_payload(name: &str, data: &[u8]) -> Result<ShapePayload, CodecError> {
     if data.is_empty() {
         Ok(ShapePayload::Empty)
@@ -1156,10 +959,6 @@ pub(crate) fn parse_payloads(
 
 pub(crate) mod pipeline;
 
-/// The carrier census of every exact-shape payload, each payload parsed and
-/// dropped on a fork of `ctx` ([`DecodeContext::map_ordered`]). An `Ok` holds
-/// the census of the parsed payloads, an `Err` in it the refusal of the
-/// census; the outer `Err` is a refusal while parsing a payload.
 pub(crate) fn parsed_carrier_census(
     ctx: &DecodeContext<'_>,
     properties: &[PropertyRecord],
@@ -1192,7 +991,6 @@ pub(crate) fn parsed_carrier_census(
     Ok(Ok(census))
 }
 
-/// One selected exact-shape property and the entry that holds its payload.
 struct PayloadJob<'p, 'e> {
     property: &'p PropertyRecord,
     name: String,
@@ -1218,15 +1016,10 @@ impl PayloadJob<'_, '_> {
     }
 }
 
-/// The exact-shape properties in property order.
 struct PayloadJobs<'p, 'e> {
-    /// The selected properties with their entries.
     jobs: Vec<PayloadJob<'p, 'e>>,
-    /// The properties with a side entry the selection passes over.
     passed: Vec<&'p PropertyRecord>,
-    /// The properties whose carrier does not read, each with its refusal.
     refused: Vec<(&'p PropertyRecord, CodecError)>,
-    /// The refusal that ends the decode while binding entries.
     stop: Option<CodecError>,
 }
 
@@ -1280,8 +1073,6 @@ impl<'p, 'e> PayloadJobs<'p, 'e> {
     }
 }
 
-/// The payload of shape property `property`, and `None` where it names no
-/// stored entry.
 fn stored_payload(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -1372,8 +1163,6 @@ pub(crate) struct CarrierCensusRecord {
     pub(crate) triangulations: u64,
 }
 
-/// The family census of one parsed exact-shape payload; an empty payload has
-/// none.
 fn census_of(
     ctx: &DecodeContext<'_>,
     payload: &ShapePayloadRecord,
@@ -1632,8 +1421,6 @@ fn parse_binary_prefix(bytes: &[u8]) -> Result<(ShapeSet, BinaryTopologyVersion)
     Ok((facts, version))
 }
 
-/// The one root that a binary shape set stores after its records. Its index is
-/// not counted from the last shape, and its orientation comes last.
 fn binary_root(
     cursor: &mut BinaryCursor<'_>,
     rows: &TableRows,
@@ -1677,7 +1464,6 @@ fn transform_power(transform: Transform, power: i64) -> Result<Transform, CodecE
     Ok(result)
 }
 
-/// Converts location arithmetic failure to the shape decoder error.
 pub(crate) fn location_transform_error(error: cadmpeg_ir::transform::TransformError) -> CodecError {
     CodecError::malformed(format_args!("invalid location transform: {error}"))
 }
@@ -1914,8 +1700,6 @@ fn append_text_curve(
             basis,
         } => {
             let basis_id: CurveId = model_identity("curve", id.as_str(), "basis")?;
-            // A trimmed curve keeps its basis's parameter, so a trim of a trim is a trim of
-            // the curve under both.
             let mut basis = basis.curve();
             while let TextCurve::Trimmed { basis: inner, .. } = basis {
                 basis = inner.curve();
@@ -2070,15 +1854,6 @@ fn append_text_surface(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::new(*origin, frame, radius),
             ))
         }
-        // The persisted b-rep cone holds a signed half angle in
-        // `0 < |half_angle| < pi/2`, and the sign selects the direction the
-        // cross-section grows along the frame axis. The reader keeps it: the
-        // slant-to-axial conversion `surface_parameter_affine` applies to the
-        // cone's pcurves is `cos(half_angle)`, which is even, so a negative
-        // angle converts as consistently as a positive one. Both decode goldens
-        // that hold cones hold negative half angles, so a positive interval here
-        // would fail those decodes. Each arm of this match refuses what its IR
-        // carrier refuses and nothing more.
         TextSurface::Cone {
             origin,
             axis,

@@ -47,7 +47,6 @@ use std::collections::{HashMap, HashSet};
 
 const EPS_TYPED_RELATIONS_TYPED_MARKER_RELATION_DEFINITION_IN_SKETCH_E12: f64 = 1.0e-12;
 
-/// A relation kind narrowed to the single-entity forms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SingleEntityRelation {
     Horizontal,
@@ -56,8 +55,6 @@ enum SingleEntityRelation {
 }
 
 impl SingleEntityRelation {
-    /// The constrained coordinate and the profile axis it is measured along, when this
-    /// relation is axis-aligned.
     fn axes(self) -> Option<(SketchCoordinateAxis, ProfileAxis)> {
         match self {
             Self::Horizontal => Some((SketchCoordinateAxis::V, ProfileAxis::U)),
@@ -75,7 +72,6 @@ impl SingleEntityRelation {
     }
 }
 
-/// A quarter-turn sweep named by an arc- or ellipse-angle relation kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum QuarterTurn {
     Quarter,
@@ -93,7 +89,6 @@ impl QuarterTurn {
     }
 }
 
-/// A relation kind narrowed to the two-entity forms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BinaryRelation {
     Parallel,
@@ -123,7 +118,6 @@ impl BinaryRelation {
     }
 }
 
-/// The relation-kind groups the typed marker projection handles as one shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MarkerRelationGroup {
     SingleEntity(SingleEntityRelation),
@@ -304,8 +298,6 @@ fn unique_entity_from_link_intersection(
     })
 }
 
-/// The native form of a marker relation: its native code, the entities its
-/// links and owner markers resolve to, and those links and owners as operands.
 pub(super) fn native_marker_relation_definition(
     ctx: &DecodeContext<'_>,
     marker: &SketchInputEntity,
@@ -408,10 +400,6 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
             }
         }
         if let Some((same_coordinate, _)) = single.axes() {
-            // Point targets disambiguate these operands when a local/object index
-            // happens to collide with the relation handle's index.
-            // Forward point links are explicit operands. Reverse incidences are
-            // ownership metadata and must not suppress those operands.
             let mut point_links = Vec::new();
             for link in marker.links() {
                 if link.entity_ref == marker.id()
@@ -1022,8 +1010,6 @@ pub(super) fn sketch_entity_contains_point(entity: &SketchEntity, point: Point2)
         .passes_through(point, SKETCH_POINT_TOLERANCE * size.max(1.0))
 }
 
-/// How exact the solved coordinates are that a marker relation is checked
-/// against, where the largest of them is `reach`.
 struct MarkerRounding {
     reach: f64,
 }
@@ -1038,7 +1024,6 @@ impl Tolerance for MarkerRounding {
     }
 }
 
-/// Whether the evaluated geometry satisfies the relation `definition`.
 fn relation_holds(
     definition: &SketchConstraintDefinitionInput,
     sketch_entities: &[SketchEntity],
@@ -1161,8 +1146,6 @@ fn sort_axis_relation_point_loci(loci: &mut Vec<SketchLocus>) {
     loci.dedup();
 }
 
-/// The sketch, marker index and locus index that every step of one axis-relation
-/// traversal reads.
 struct AxisRelationScope<'s, 'a> {
     sketch: &'s SketchId,
     sketch_entities: &'s [SketchEntity],
@@ -1355,8 +1338,6 @@ pub(super) fn relation_link_is_geometric_operand(
     link: &crate::records::SketchInputLink,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
 ) -> bool {
-    // Relation markers are solver handles; geometric operands come from direct
-    // links or reverse incidence, never from a relation-to-relation chain.
     !relation_link_identifies_owner(relation, link)
         && !matches!(
             markers_by_id
@@ -1366,9 +1347,6 @@ pub(super) fn relation_link_is_geometric_operand(
         )
 }
 
-/// Whether the solved sketch geometry contradicts the typed reading of a
-/// marker relation: it misses the relation, or an operand is of a class that
-/// the relation does not take.
 pub(super) fn marker_relation_contradicts_geometry(
     definition: &SketchConstraintDefinitionInput,
     sketch_entities: &[SketchEntity],
@@ -1414,8 +1392,6 @@ pub(super) fn line_endpoint_markers<'a>(
     line_endpoint_markers_with(line, markers_by_id, None)
 }
 
-/// The markers in `markers_by_id` that link to each marker identifier, each
-/// listed once.
 pub(super) fn marker_referrers<'a>(
     markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
 ) -> HashMap<&'a str, Vec<&'a SketchInputEntity>> {
@@ -1488,8 +1464,6 @@ pub(super) fn marker_curve_endpoint_markers<'a>(
     marker_curve_endpoint_markers_with(payload, curve, markers_by_id, None, markers)
 }
 
-/// [`marker_curve_endpoint_markers`] with `referrers` built from
-/// `markers_by_id` by [`marker_referrers`].
 pub(super) fn marker_curve_endpoint_markers_with<'a>(
     payload: &[u8],
     curve: &'a SketchInputEntity,
@@ -1645,7 +1619,6 @@ fn coordinate_profile_line_endpoints<'a>(
     (curve.coordinates_m?.get() != point.coordinates_m?.get()).then_some([curve, point])
 }
 
-/// The one point marker in the feature of `curve` at `coordinates`.
 fn point_marker_at<'a>(
     markers: &[&'a SketchInputEntity],
     curve: &SketchInputEntity,
@@ -1987,10 +1960,6 @@ fn current_coordinate_linked_line_endpoints<'a>(
         return None;
     }
     let local_id = u32::from(View::u16_le_at(cell, 2)?);
-    // A local-link endpoint can select a coordinate-bearing curve marker before
-    // the binding pass promotes it to a profile vertex. Keep that candidate in
-    // the graph; the binding pass retains it as a curve only when it resolves
-    // its own two endpoints.
     let mut endpoints = markers.iter().copied().filter(|marker| {
         marker.feature_ref == line.feature_ref
             && marker.id() != line.id()

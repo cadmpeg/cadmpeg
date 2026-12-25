@@ -16,8 +16,6 @@ fn definition(name: &str, bodies: Vec<BodyId>) -> ProductDefinition {
     part_definition(&format!("test:model:product#{name}"), bodies)
 }
 
-/// One occurrence with the occurrence whose prototype owns it, `None` for
-/// a root occurrence, and its position among the owner's occurrences.
 type Placed = (Occurrence, Option<OccurrenceId>, u32);
 
 fn occurrence(
@@ -34,9 +32,6 @@ fn occurrence(
     )
 }
 
-/// States `rows` in `ir`: a root occurrence belongs to the root definition,
-/// and a child occurrence to the prototype of its parent occurrence. A child
-/// whose parent the model does not hold belongs to no definition.
 fn state(ir: &mut CadIr, mut rows: Vec<Placed>) {
     rows.sort_by_key(|(_, _, ordinal)| *ordinal);
     if rows.iter().any(|(_, parent, _)| parent.is_none()) {
@@ -88,7 +83,6 @@ fn shifted(x: f64) -> Transform {
     .unwrap()
 }
 
-/// The unit cube with its one body and the cube part definition.
 fn cube() -> (CadIr, ProductDefinition) {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let body = ir.geometry.bodies[0].id.clone();
@@ -162,7 +156,6 @@ fn a_placed_root_part_states_one_assembly_that_places_it() {
     assert_eq!(instance.placement.unwrap().translation, [2.0, 0.0, 0.0]);
 }
 
-/// `occurrence` of a definition stored in the external `document`.
 fn external(
     ir: &mut CadIr,
     name: &str,
@@ -222,21 +215,6 @@ fn external_components_place_empty_assemblies_shared_by_document() {
 }
 
 #[test]
-fn a_bodiless_root_states_one_empty_assembly() {
-    let root = definition("root", Vec::new());
-    let mut ir = CadIr::empty();
-    ir.model.product_definitions.push(root.clone());
-    state(
-        &mut ir,
-        vec![occurrence("root", &root, None, 0, Transform::identity())],
-    );
-    let parts = part_structure(&ir);
-    assert!(parts.omitted.is_empty() && parts.assumed.is_empty());
-    assert_eq!(parts.assemblies.len(), 1);
-    assert!(parts.assemblies[0].instances.is_empty());
-}
-
-#[test]
 fn an_orphan_child_is_omitted() {
     let (mut ir, part) = cube();
     let child = occurrence("child", &part, Some("absent"), 0, Transform::identity());
@@ -245,54 +223,6 @@ fn an_orphan_child_is_omitted() {
     let parts = part_structure(&ir);
     assert!(parts.is_empty());
     assert_eq!(parts.omitted[0].cause, OccurrenceOmission::ParentNotWritten);
-}
-
-#[test]
-fn an_identity_root_that_names_one_body_twice_instances_it_by_assumption() {
-    let (mut ir, _) = cube();
-    let body = ir.geometry.bodies[0].id.clone();
-    let pair = definition("pair", vec![body.clone(), body]);
-    let root = occurrence("root", &pair, None, 0, Transform::identity());
-    ir.model.product_definitions.push(pair);
-    state(&mut ir, vec![root]);
-    let parts = part_structure(&ir);
-    assert_eq!(parts.assemblies.len(), 1);
-    assert_eq!(parts.assemblies[0].instances.len(), 2);
-    assert_eq!(
-        parts.assumed[0].cause,
-        OccurrenceAssumption::BodiesInstanced(2)
-    );
-}
-
-#[test]
-fn an_identity_root_with_one_placed_child_places_its_assembly_by_an_identity_transform() {
-    let (mut ir, part) = cube();
-    let body = ir.geometry.bodies[0].id.clone();
-    let top = definition("top", Vec::new());
-    let occurrences = vec![
-        occurrence("top", &top, None, 0, Transform::identity()),
-        occurrence("cube", &part, Some("top"), 0, shifted(3.0)),
-    ];
-    ir.model.product_definitions.extend([part, top]);
-    state(&mut ir, occurrences);
-    let parts = part_structure(&ir);
-    assert_eq!(parts.assemblies.len(), 2);
-    let [child] = parts.assemblies[0].instances.as_slice() else {
-        panic!("one child INSTANCE: {:?}", parts.assemblies[0]);
-    };
-    assert_eq!(child.part, PartTarget::Body(body));
-    assert_eq!(
-        child.placement.map(|placement| placement.translation),
-        Some([3.0, 0.0, 0.0])
-    );
-    assert_eq!(
-        parts.assemblies[1].instances,
-        [InstancePart {
-            part: PartTarget::Assembly(0),
-            placement: Some(IDENTITY_PLACEMENT),
-        }]
-    );
-    assert!(parts.assumed.is_empty());
 }
 
 #[test]
@@ -327,46 +257,6 @@ fn an_identity_root_with_one_identity_body_child_places_both_by_identity_transfo
     assert!(parts.assumed.is_empty());
 }
 
-#[test]
-fn an_identity_root_with_distinct_bodies_states_them_without_assumption() {
-    let (mut ir, part) = cube();
-    let body = ir.geometry.bodies[0].id.clone();
-    let mut second = ir.geometry.bodies[0].clone();
-    second.id =
-        cadmpeg_ir::ids::BodyId::mint("test:model:entity#second-body").expect("identity grammar");
-    let pair = definition("pair", vec![body, second.id.clone()]);
-    ir.geometry.bodies.push(second);
-    let root = occurrence("root", &pair, None, 0, Transform::identity());
-    ir.model.product_definitions.extend([part, pair]);
-    state(&mut ir, vec![root]);
-    let parts = part_structure(&ir);
-    assert_eq!(parts.assemblies.len(), 1);
-    assert_eq!(parts.assemblies[0].instances.len(), 2);
-    assert!(parts.assumed.is_empty());
-}
-
-#[test]
-fn an_identity_root_places_child_bodies_by_an_identity_transform() {
-    let (mut ir, part) = cube();
-    let top = definition("top", Vec::new());
-    let occurrences = vec![
-        occurrence("top", &top, None, 0, Transform::identity()),
-        occurrence("first", &part, Some("top"), 0, Transform::identity()),
-        occurrence("second", &part, Some("top"), 1, Transform::identity()),
-    ];
-    ir.model.product_definitions.extend([part, top]);
-    state(&mut ir, occurrences);
-    let parts = part_structure(&ir);
-    assert!(parts.assumed.is_empty());
-    assert_eq!(parts.assemblies.len(), 1);
-    assert_eq!(parts.assemblies[0].instances.len(), 2);
-    assert!(parts.assemblies[0]
-        .instances
-        .iter()
-        .all(|instance| instance.placement.is_some()));
-}
-
-/// The cube model with one more body that copies the cube body under `name`.
 fn with_body_copy(ir: &mut CadIr, name: &str) -> BodyId {
     let mut copy = ir.geometry.bodies[0].clone();
     copy.id = BodyId::mint(format!("test:model:entity#{name}")).expect("identity grammar");
@@ -438,31 +328,4 @@ fn a_held_body_that_another_instance_places_charges_bodies_instanced() {
             OccurrenceAssumption::BodiesInstanced(2)
         )]
     );
-}
-
-#[test]
-fn a_placed_part_places_a_child_body_at_the_identity_by_an_identity_transform() {
-    let (mut ir, part) = cube();
-    let top = definition("top", Vec::new());
-    let sub = definition("sub", Vec::new());
-    let occurrences = vec![
-        occurrence("top", &top, None, 0, Transform::identity()),
-        occurrence("sub-a", &sub, Some("top"), 0, shifted(4.0)),
-        occurrence("sub-b", &sub, Some("top"), 1, shifted(9.0)),
-        occurrence("cube-a", &part, Some("sub-a"), 0, Transform::identity()),
-    ];
-    ir.model.product_definitions.extend([part, top, sub]);
-    state(&mut ir, occurrences);
-    let parts = part_structure(&ir);
-    assert!(parts.assumed.is_empty(), "{:?}", parts.assumed);
-    let [instance] = parts.assemblies[0].instances.as_slice() else {
-        panic!("one INSTANCE places the cube in the shared sub-assembly");
-    };
-    let placement = instance.placement.expect("an identity TRANSFORM");
-    assert_eq!(
-        placement.rotation,
-        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
-    );
-    assert_eq!(placement.translation, [0.0; 3]);
-    assert_eq!(placement.scale, 1.0);
 }

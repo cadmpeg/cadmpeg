@@ -4,9 +4,8 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    carried_source_losses,
     edits::{dropped_edits, DesignEdit},
-    kept_source::KeptSource,
+    kept_source::{new_or_patched, KeptSource},
     target::ResolvedWrite,
     ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDisposition, NativeDispositions,
     PatchConsumption, WritePath,
@@ -19,28 +18,8 @@ use crate::ids;
 use crate::loss::F3dLossCode;
 use crate::writer::KeptArchive;
 
-/// The name of the format in the reasons of a report.
 const LABEL: &str = "F3D";
 
-/// Plan the export the resolved request names.
-///
-/// `Explicit(id)` refuses an id outside the synthesis catalog, and is
-/// otherwise the replay law's compare: preserving the retained archive is
-/// eligible exactly when `id` is the source's dialect.
-///
-/// `Inherit` asks for preservation instead: a valid retained baseline
-/// replays or patches whatever dialect the source is, the F3Z
-/// multi-document row and the recovery row included, which the generator
-/// could never synthesize. Where the baseline is not usable, or the patch
-/// cannot carry an edit, the document is synthesized; an off-catalog source
-/// is then written as the catalog default, and the sealed encoder charges
-/// the displacement.
-///
-/// The catalog default supplies the target only when there is nothing to
-/// inherit: the document has no source, or a source of another format.
-///
-/// The sealed encoder stamps the target identity and maps
-/// [`Consumption`] onto the report; this body states only what was done.
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -63,17 +42,14 @@ pub(crate) fn plan(
                     .iter()
                     .map(ToString::to_string)
                     .collect::<Vec<_>>();
-                let consumption = Consumption::Degraded {
-                    reason: format!(
+                return new_or_patched(
+                    format!(
                         "the F3D patch does not write these design edits: {}",
                         edits.join(", ")
                     ),
-                };
-                return match synthesized_body(ctx, token, input, source, consumption) {
-                    Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-                    Err(_) => Ok(preserved_body(input, preserved)),
-                    Ok(body) => Ok(body),
-                };
+                    |consumption| synthesized_body(ctx, token, input, source, consumption),
+                    || Ok(preserved_body(input, preserved)),
+                );
             }
             Ok(Preservation::SourceImageUnavailable) => Consumption::source_unavailable(LABEL),
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -89,7 +65,6 @@ pub(crate) fn plan(
 
 enum Preservation {
     Written(Preserved),
-    /// No retained source image, or one without bytes.
     SourceImageUnavailable,
 }
 
@@ -103,9 +78,7 @@ struct Preserved {
     bytes: Vec<u8>,
     write_path: PreservedWritePath,
     notes: Vec<String>,
-    /// What the patch writes otherwise than the document states.
     losses: Vec<LossNote>,
-    /// The design edits that the patch leaves as the archive stores them.
     dropped: Vec<DesignEdit>,
 }
 
@@ -158,14 +131,7 @@ fn preserved_body(input: EncodeInput<'_>, preserved: Preserved) -> ExportBody {
         },
         PreservedWritePath::VerbatimReplay => WritePath::VerbatimReplay,
     };
-    // Replay runs only while the document digest matches its decode baseline.
-    // The patcher refuses unless the patched baseline digests equal to the
-    // target document outside the design, and names each design edit it leaves
-    // out, so every arena is carried; the configuration tables it writes
-    // report what they state otherwise. Bytes the decode kept without decoding
-    // are carried too, and reported.
-    let mut losses = carried_source_losses(input.fidelity, &write_path);
-    losses.extend(preserved.losses);
+    let mut losses = preserved.losses;
     losses.extend(dropped_edits(LABEL, &preserved.dropped));
     let mut native = NativeDispositions::dropped("which the F3D writer does not write");
     native.namespace("f3d", NativeDisposition::Written);
@@ -181,9 +147,6 @@ fn preserved_body(input: EncodeInput<'_>, preserved: Preserved) -> ExportBody {
     body
 }
 
-/// `ir` with the native arenas that its decode left in the source archive
-/// `source`, the bulletin boards, entity changes and records of the ASM
-/// history included; `None` where `ir` holds them or `source` does not read.
 pub(crate) fn with_source_native<'c: 'a, 'a>(
     ctx: &DecodeContext<'c>,
     token: NativeToken,

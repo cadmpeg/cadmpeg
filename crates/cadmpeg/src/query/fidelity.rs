@@ -21,24 +21,17 @@ use clap::Args;
 
 use super::{print_json, read_input, sniff_kind, ArtifactKind};
 
-/// Input selection for `query fidelity`.
 #[derive(Debug, Args)]
 #[command(mut_arg("output", |arg| arg.value_name("FILE").requires("stream")),
     mut_arg("force", |arg| arg.requires("output")))]
 pub(crate) struct FidelityArgs {
-    /// Decode sidecar (`<stem>.fidelity.json`), or `-` for standard input.
     pub(super) file: PathBuf,
-    /// Extract the retained bytes of this source stream instead of
-    /// printing the table.
     #[arg(long, value_name = "NAME")]
     stream: Option<String>,
     #[command(flatten)]
     output: OptionalFileDestination,
-    /// Stream the extracted bytes to stdout even though they are binary.
     #[arg(long, requires = "stream")]
     binary_stdout: bool,
-    /// Write the JSON command report to standard output.
-    /// The report holds the record metadata, not the bytes.
     #[arg(long, conflicts_with = "stream")]
     json: bool,
 }
@@ -67,7 +60,6 @@ impl FidelityArgs {
     }
 }
 
-/// One complete fidelity query operation.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::query) enum FidelityMode<'a> {
     Table,
@@ -75,14 +67,12 @@ pub(in crate::query) enum FidelityMode<'a> {
     Extract { stream: &'a str, sink: Sink<'a> },
 }
 
-/// Destination for extracted retained bytes.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::query) enum Sink<'a> {
     File(&'a FileDestination),
     Stdout,
 }
 
-/// Runs `query fidelity` against one artifact.
 pub(super) fn run(inputs: &InputCatalog, file: &Path, mode: FidelityMode<'_>) -> Result<()> {
     super::load::refuse_native(
         inputs,
@@ -201,7 +191,6 @@ fn class_names(classes: &BTreeSet<cadmpeg_core::decode::ArenaClass>) -> Vec<&'st
     classes.iter().copied().map(arena_class_name).collect()
 }
 
-/// Comma-separated arena classes, or `-` for none.
 fn class_list(classes: &BTreeSet<cadmpeg_core::decode::ArenaClass>) -> String {
     if classes.is_empty() {
         return "-".to_owned();
@@ -209,7 +198,6 @@ fn class_list(classes: &BTreeSet<cadmpeg_core::decode::ArenaClass>) -> String {
     class_names(classes).join(",")
 }
 
-/// Reassembles one stream's retained bytes and writes them byte-exactly.
 fn extract(
     input: &Path,
     payload: &cadmpeg_ir::SourceFidelity,

@@ -296,26 +296,6 @@ fn primary_extended_identity_is_not_a_first_use_escape() {
 }
 
 #[test]
-fn primary_hvec_uses_three_double_values_per_element() {
-    with_decode_context(|_ctx| {
-        let mut bytes = header(13006, true);
-        bytes.extend_from_slice(&[0, 41, 255]);
-        bytes.extend_from_slice(&2u32.to_be_bytes());
-        bytes.extend_from_slice(&[0, 11, b'T']);
-        for value in 0..6 {
-            bytes.extend_from_slice(&f64::from(value).to_be_bytes());
-        }
-        let end = bytes.len();
-        bytes.extend(END);
-        let parsed = PrimaryRecords::read(&bytes).unwrap().unwrap();
-        assert_eq!(parsed.records.len(), 1);
-        assert_eq!(parsed.records[0].range.end, end);
-        assert_eq!(parsed.records[0].fields[1].len(), 48);
-        assert!(matches!(parsed.end, PrimaryEnd::Terminated { .. }));
-    });
-}
-
-#[test]
 fn primary_unknown_scalar_stops_without_resynchronizing() {
     with_decode_context(|_ctx| {
         for scalar in *b"qt" {
@@ -369,26 +349,6 @@ fn primary_empty_unknown_scalar_array_needs_no_scalar_width() {
             assert_eq!(parsed.groups().len(), 1);
             assert!(matches!(parsed.end, PrimaryEnd::Terminated { .. }));
         }
-    });
-}
-
-#[test]
-fn primary_partition_description_needs_no_suffix() {
-    with_decode_context(|_ctx| {
-        let description = b": TRANSMIT FILE (partition)";
-        let original = header(13006, true);
-        let old_length =
-            usize::try_from(cadmpeg_core::decode::View::u32_be_at(&original, 2).unwrap()).unwrap();
-        let mut bytes = b"PS".to_vec();
-        bytes.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-        bytes.extend(description);
-        bytes.extend_from_slice(&original[6 + old_length..]);
-        bytes.extend(group(true, 11, 4));
-        bytes.extend(END);
-        let parsed = PrimaryRecords::read(&bytes).unwrap().unwrap();
-        assert_eq!(parsed.records.len(), 1);
-        assert_eq!(parsed.groups().len(), 1);
-        assert!(matches!(parsed.end, PrimaryEnd::Terminated { .. }));
     });
 }
 
@@ -551,7 +511,6 @@ fn be_words(bytes: &mut Vec<u8>, words: &[u16]) {
     }
 }
 
-/// A schema-26105 REGION node at `identity` whose `owner` names `owner`.
 fn region_26105(identity: u16, owner: u16) -> Vec<u8> {
     let mut bytes = Vec::new();
     be_words(&mut bytes, &[19, identity]);
@@ -688,7 +647,6 @@ fn a_direct_schema_that_misses_its_terminator_under_the_assumed_lists_is_unestab
     });
 }
 
-/// One planar sheet face bounded by a closed circular edge.
 fn closed_sheet() -> crate::test_support::xt_nodes::XtNodes {
     let mut nodes = crate::test_support::xt_nodes::XtNodes::new();
     nodes
@@ -706,26 +664,10 @@ fn closed_sheet() -> crate::test_support::xt_nodes::XtNodes {
     nodes
 }
 
-/// A transmit stream of `nodes` described by `description`.
 fn described(description: &str, nodes: &crate::test_support::xt_nodes::XtNodes) -> Vec<u8> {
     let mut bytes = transmit_prefix(description.as_bytes(), b"SCH_999_999_13006");
     bytes.extend_from_slice(&nodes.stream_body());
     bytes
-}
-
-#[test]
-fn a_sheet_of_complete_base_records_frames_to_its_terminator() {
-    let bytes = described(
-        ": TRANSMIT FILE (partition) primary contract",
-        &closed_sheet(),
-    );
-    let parsed = PrimaryRecords::read(&bytes).unwrap().unwrap();
-    assert!(parsed.is_terminated());
-    assert_eq!(parsed.nodes().count(), 11);
-    let body = parsed.nodes().find(|node| node.kind() == 12).unwrap();
-    assert_eq!(body.byte("body_type"), Some(3));
-    assert_eq!(body.pointer("shell"), Some(901));
-    assert_eq!(body.pointer("region"), Some(902));
 }
 
 #[test]

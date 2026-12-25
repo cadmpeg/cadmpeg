@@ -8,6 +8,7 @@ use crate::design::profile_select::{
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history_records::AsmHistoricalTopology;
+use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
@@ -17,8 +18,6 @@ use cadmpeg_ir::report::loss::LossNote;
 
 pub(super) type SketchPoint = (f64, f64);
 
-/// A rectangle of 4 by 3, its divider, and a line across the part left of the
-/// divider that no ring names.
 pub(super) const SEGMENTS: [(u64, SketchPoint, SketchPoint); 6] = [
     (103, (0.0, 0.0), (4.0, 0.0)),
     (106, (4.0, 0.0), (4.0, 3.0)),
@@ -28,11 +27,8 @@ pub(super) const SEGMENTS: [(u64, SketchPoint, SketchPoint); 6] = [
     (118, (0.0, 1.5), (2.0, 1.5)),
 ];
 
-/// A member of a stored ring: its curve, its traversal flag, its piece, and the
-/// number of pieces of its curve.
 pub(super) type Member = (u64, u32, [u32; 2]);
 
-/// The curves around the part left of the divider.
 const LEFT_PART: [Member; 4] = [
     (103, 0, [1, 2]),
     (115, 0, [1, 1]),
@@ -40,8 +36,6 @@ const LEFT_PART: [Member; 4] = [
     (112, 0, [1, 1]),
 ];
 
-/// The scope stores `ring` for two regions, so no reading of one exterior ring
-/// in the complete Sketch takes it.
 fn scope(ring: &[Member]) -> DesignParameterScope {
     let members = ring
         .iter()
@@ -91,16 +85,12 @@ fn scope(ring: &[Member]) -> DesignParameterScope {
     scope
 }
 
-/// The bound profile and its losses.
 pub(super) struct Bound {
     pub(super) profile: ProfileRef,
     pub(super) inferred: bool,
     pub(super) losses: Vec<LossNote>,
 }
 
-/// Bind an Extrude that stores `ring` in a Sketch of `shapes`, of which
-/// `profile` is the profile loop. With `cap` the state after it has a cap on
-/// the left half of a rectangle of 4 by 3.
 pub(super) fn bind(
     shapes: &[(u64, SketchGeometry)],
     profile: &[u64],
@@ -201,8 +191,6 @@ pub(super) fn line(start: SketchPoint, end: SketchPoint) -> SketchGeometry {
     SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
 }
 
-/// The rings state the picked area, so the cap does not divide it and adds no
-/// assumption.
 #[test]
 fn a_closed_ring_comes_before_the_cap_of_the_state_after_it() {
     let shapes = SEGMENTS.map(|(id, start, end)| (id, line(start, end)));
@@ -215,4 +203,31 @@ fn a_closed_ring_comes_before_the_cap_of_the_state_after_it() {
         [SketchProfileRegion::Trimmed { .. }]
     ));
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
+}
+
+#[test]
+fn a_ring_against_the_flag_of_a_line_comes_after_the_cap_with_a_loss() {
+    let shapes = SEGMENTS.map(|(id, start, end)| (id, line(start, end)));
+    let mut ring = LEFT_PART;
+    ring[1].1 = 1;
+    let direction = F3dLossCode::FeatureProfileLineDirectionAssumed.kind();
+    let bound = bind(&shapes, &[103, 106, 109, 112], &ring, false);
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
+        panic!("regions: {:?} {:?}", bound.profile, bound.losses);
+    };
+    assert_eq!(regions.len(), 1);
+    assert!(bound.inferred);
+    let codes = bound
+        .losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(codes, std::slice::from_ref(&direction));
+
+    let bound = bind(&shapes, &[103, 106, 109, 112], &ring, true);
+    assert!(bound
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureProfileAfterStateCapAssumed.kind()));
+    assert!(bound.losses.iter().all(|loss| loss.code != direction));
 }

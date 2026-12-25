@@ -19,7 +19,6 @@ pub(crate) fn is_non_geometric(entity: &PmDcSketchEntity) -> bool {
     )
 }
 
-/// Whether the record is a curve, which a block instance places.
 pub(super) fn is_curve(entity: &PmDcSketchEntity) -> bool {
     !is_non_geometric(entity) && !matches!(entity.kind, PmDcSketchEntityKind::Point { .. })
 }
@@ -88,8 +87,6 @@ pub(crate) fn native_losses(entities: &[PmDcSketchEntity]) -> Vec<LossNote> {
     native_loss_notes(entities, &HashSet::new())
 }
 
-/// Curve losses for a sketch inventory. A polygon whose stored sides are one
-/// regular polygon is the lines of that polygon, so it is not a native curve.
 pub(crate) fn native_losses_of(inventory: &SketchInventory) -> Vec<LossNote> {
     let established = super::polygon::classify(inventory);
     native_loss_notes(&inventory.entities, &established.entities)
@@ -263,14 +260,8 @@ pub(super) fn member_loss_counts<'a>(
     losses
 }
 
-/// The unqualified constraint-header word that geometric relations store in
-/// the parameter field. The word is a parameter reference only when its top
-/// bit is set; an unqualified word is a plain number and names no parameter.
 const NO_PARAMETER: u32 = 16;
 
-/// Whether a constraint-header parameter word names no parameter: the null
-/// word or the unqualified plain word geometric relations store. Other
-/// unqualified words do not occur in the records read and stay native.
 fn names_no_parameter(parameter: super::PmDcReference) -> bool {
     parameter.index() == 0 || (!parameter.qualified() && parameter.index() == NO_PARAMETER)
 }

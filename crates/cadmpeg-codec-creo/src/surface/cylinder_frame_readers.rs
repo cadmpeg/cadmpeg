@@ -113,13 +113,6 @@ pub(crate) fn bounded_rotation_cylinder_frame(
     Some(frame)
 }
 
-/// Index of the coordinate axis when `axis` is one `+-1` component and two
-/// zeros, each within the surface-agreement tolerance of the exact value:
-/// stored rotation components carry floating-point roundoff.
-///
-/// The position is the first component within tolerance of unit magnitude;
-/// the remaining components must all be within tolerance of zero. A tilted
-/// axis with two sizeable components matches no index.
 fn exact_coordinate_axis(axis: [f64; 3]) -> Option<usize> {
     let index = axis
         .iter()
@@ -176,7 +169,7 @@ pub(crate) fn counted_rotation_parameter_bounds(
         .min()
         .unwrap_or(*frame_end);
     let start = super::row_prefix::positional_body_start(payload, row)?;
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let cache = scalar::ScalarCache::from_section(payload);
     bounded_rotation_parameter_bounds(payload.get(start..end)?, frame, &cache)
 }
 
@@ -1387,10 +1380,7 @@ fn decode_signed_axis_aligned_cylinder_frame(
         return None;
     };
     let corners = AxisAlignedCorners::new(corner_pair[0], corner_pair[1], Some(signed_length));
-    // The auxiliary lane stays under the extent in magnitude, so it raises no tolerance scale.
     (auxiliary.abs() < signed_length.abs()).then_some(())?;
-    // The lane states the axial extent, so this lane's axis is the one span that witnesses it and
-    // a second witness leaves the axis unstated.
     let mut witnesses = crate::axis::Axis::ALL
         .into_iter()
         .filter(|axis| corners.close(corners.spans[axis.index()], signed_length.abs()));
@@ -1848,9 +1838,6 @@ pub(super) fn decode_directrix_lane_axis_aligned_cylinder_frame(
     } else {
         return None;
     };
-    // The lane's first scalar is positive. The frame's axial length is the axial corner span over
-    // `values[1..7]`, which that scalar does not always equal, so the frame carries it nowhere and
-    // no later statement reads `values[0]`.
     (values[0] > 0.0).then_some(())?;
     axis_aligned_cylinder_from_corners(
         [values[1], values[2], values[3]],
@@ -1860,15 +1847,12 @@ pub(super) fn decode_directrix_lane_axis_aligned_cylinder_frame(
     )
 }
 
-/// The corner the cylinder axis runs from, out of the two corners a body states.
 #[derive(Clone, Copy)]
 enum AxisAlignedCornerOrientation {
     FirstToSecond,
     SecondToFirst,
 }
 
-/// The model axes of one corner-pair cylinder: the axis the cylinder runs along, the perpendicular
-/// axis whose corner span is the diameter, and the perpendicular axis whose span is the radius.
 #[derive(Clone, Copy)]
 struct AxisAlignedCylinderAxes {
     axis: usize,
@@ -1876,27 +1860,15 @@ struct AxisAlignedCylinderAxes {
     radius: usize,
 }
 
-/// Two axis-aligned corners of a cylinder body, with the corner spans and the magnitude scale that
-/// every step of the corner-to-cylinder derivation reads.
-///
-/// The derivation takes a corner pair to a cylinder in three steps: an axis whose perpendicular
-/// spans hold a diameter and a radius, an agreement tolerance that scales with the body's
-/// magnitudes, and a frame whose origin sits on the diameter midpoint and whose directions run
-/// from one corner to the other. A reader states which axis its lane selects and which extent the
-/// frame carries; the steps below are the same for every reader.
 #[derive(Clone, Copy)]
 struct AxisAlignedCorners {
     first: [f64; 3],
     second: [f64; 3],
-    /// Corner-to-corner extent per model axis.
     spans: [f64; 3],
-    /// The largest magnitude the body states, at least one. Every tolerance scales with it.
     scale: f64,
 }
 
 impl AxisAlignedCorners {
-    /// Takes the corner pair. `extent` is an axial extent the body states outside the corners; its
-    /// magnitude joins the scale.
     fn new(first: [f64; 3], second: [f64; 3], extent: Option<f64>) -> Self {
         Self {
             first,
@@ -1911,12 +1883,9 @@ impl AxisAlignedCorners {
                 .fold(1.0, f64::max),
         }
     }
-    /// States that two extents agree within the body's scaled agreement tolerance.
     fn close(&self, left: f64, right: f64) -> bool {
         (left - right).abs() <= EPS_SURFACE_AGREEMENT * self.scale
     }
-    /// Splits the two axes perpendicular to `axis` into the diameter axis and the radius axis,
-    /// which the corners state as one span twice the other.
     fn axes(&self, axis: crate::axis::Axis) -> Option<AxisAlignedCylinderAxes> {
         let [left, right] = axis.complement().map(crate::axis::Axis::index);
         let (diameter, radius) = match (
@@ -1933,8 +1902,6 @@ impl AxisAlignedCorners {
             radius,
         })
     }
-    /// Admits the cylinder the corners state on `axes`, running along the axis as `orientation`
-    /// states, with `length` as the frame's axial extent and the radius span as the radius.
     fn frame(
         &self,
         axes: AxisAlignedCylinderAxes,
@@ -1963,13 +1930,6 @@ impl AxisAlignedCorners {
     }
 }
 
-/// Admits the cylinder frame that two axis-aligned corners describe.
-///
-/// `stored_length` is a body's own axial extent, which the candidate filter uses as a witness of
-/// the axial span within `EPS_SURFACE_AGREEMENT`. Its type states the extent's sign and finiteness,
-/// so a caller reading one admits it once and this function states no refusal of its own. A body
-/// whose lane carries no extent, or carries one the frame does not witness, passes `None`. The
-/// frame carries the axial corner span, which the extent only witnesses.
 fn axis_aligned_cylinder_from_corners(
     first: [f64; 3],
     second: [f64; 3],
@@ -1986,187 +1946,6 @@ fn axis_aligned_cylinder_from_corners(
     let axes = candidates.next()?;
     candidates.next().is_none().then_some(())?;
     corners.frame(axes, orientation, corners.spans[axes.axis])
-}
-
-struct RotationCylinderEnvelope {
-    axial: [f64; 2],
-    corners: [[f64; 3]; 2],
-    end: usize,
-}
-
-fn rotation_cylinder_envelope(
-    body: &[u8],
-    cache: &scalar::ScalarCache,
-) -> Option<RotationCylinderEnvelope> {
-    fn values<const N: usize>(
-        body: &[u8],
-        cursor: &mut usize,
-        previous: &mut Option<f64>,
-        cache: &scalar::ScalarCache,
-    ) -> Option<[f64; N]> {
-        let mut values = [0.0; N];
-        let mut slot = 0usize;
-        while slot < N {
-            let (value, repeat, end) = scalar::decode_stateful_scalar_run(
-                body,
-                *cursor,
-                *previous,
-                cache,
-                scalar::StatefulScalarKind::Plane,
-            )?;
-            let next = slot.checked_add(repeat)?;
-            values.get_mut(slot..next)?.fill(value);
-            *previous = Some(value);
-            *cursor = end;
-            slot = next;
-        }
-        Some(values)
-    }
-    let byte = |offset| {
-        let mut view = cadmpeg_core::decode::View::over_retained(body);
-        view.seek(offset)?;
-        view.u8()
-    };
-    let mut cursor = 0;
-    let mut previous = None;
-    let [angle, lower] = values::<2>(body, &mut cursor, &mut previous, cache)?;
-    (angle == 0.0 && byte(cursor) == Some(0x12)).then_some(())?;
-    cursor += 1;
-    previous = Some(std::f64::consts::FRAC_PI_2);
-    let [upper, x0, y0, z0, x1, y1, z1] = values::<7>(body, &mut cursor, &mut previous, cache)?;
-    if byte(cursor) == Some(psb::token::ENTITY_REF) {
-        let (_, next) = psb::reference_id(body, cursor + 1).ok()?;
-        cursor = next;
-    }
-    (cursor == body.len() || byte(cursor) == Some(psb::token::COMPOUND_CLOSE)).then_some(())?;
-    Some(RotationCylinderEnvelope {
-        axial: [lower, upper],
-        corners: [[x0, y0, z0], [x1, y1, z1]],
-        end: cursor,
-    })
-}
-
-fn rotation_cylinder_envelope_agrees(
-    envelope: &RotationCylinderEnvelope,
-    frame: PositionalCylinderFrame,
-) -> Option<()> {
-    let origin = frame.frame().origin();
-    let axis = frame.frame().axis();
-    let u = frame.frame().ref_direction();
-    let v = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(u)),
-    );
-    u.into_iter()
-        .chain(v)
-        .all(|value| matches!(value, -1.0 | 0.0 | 1.0))
-        .then_some(())?;
-    let radius = frame.radius().get();
-    let [lower, upper] = envelope.axial;
-    PositiveLength::new((upper - lower).abs())?;
-    let corners = envelope.corners;
-    let axial = crate::decode::uniqueness::exactly_one((0..3).filter(|i| axis[*i].abs() == 1.0))?;
-    let scale = origin
-        .into_iter()
-        .chain(corners.into_iter().flatten())
-        .chain([radius, lower, upper])
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    let close_value = |a: f64, b: f64| (a - b).abs() <= EPS_SURFACE_AGREEMENT * scale;
-    let endpoints = [
-        origin[axial] + axis[axial] * lower,
-        origin[axial] + axis[axial] * upper,
-    ];
-    (close_value(
-        corners[0][axial].min(corners[1][axial]),
-        endpoints[0].min(endpoints[1]),
-    ) && close_value(
-        corners[0][axial].max(corners[1][axial]),
-        endpoints[0].max(endpoints[1]),
-    ))
-    .then_some(())?;
-    for radial in (0..3).filter(|i| *i != axial) {
-        let bounds = [corners[0][radial], corners[1][radial]];
-        let limit = origin[radial] + radius * (u[radial] + v[radial]);
-        (close_value(bounds[0].min(bounds[1]), origin[radial].min(limit))
-            && close_value(bounds[0].max(bounds[1]), origin[radial].max(limit)))
-        .then_some(())?;
-    }
-    Some(())
-}
-
-pub(crate) fn rotation_cylinder_parameter_bounds(
-    body: &[u8],
-    frame: PositionalCylinderFrame,
-) -> Option<[[f64; 2]; 2]> {
-    if let Some(envelope) = rotation_cylinder_envelope(body, &scalar::ScalarCache::default()) {
-        rotation_cylinder_envelope_agrees(&envelope, frame)?;
-        return Some([[0.0, std::f64::consts::FRAC_PI_2], envelope.axial]);
-    }
-    super::bends::parameter_bounds(body, frame)
-}
-
-/// The parts of a cylinder frame that a compact rotation and its radius state.
-pub(super) struct RotationRadiusSplit {
-    pub(super) origin: [f64; 3],
-    pub(super) axis: [f64; 3],
-    pub(super) reference: [f64; 3],
-    pub(super) radius: f64,
-    /// Offset of the compound close after the radius.
-    pub(super) close: usize,
-}
-
-/// Every split of `body` from `start` into a compact plane rotation, an inline
-/// radius and a compound close.
-pub(super) fn rotation_radius_splits<'a>(
-    body: &'a [u8],
-    cache: &'a scalar::ScalarCache,
-    start: usize,
-) -> impl Iterator<Item = RotationRadiusSplit> + 'a {
-    let mut view = cadmpeg_core::decode::View::over_retained(body);
-    (start..body.len()).filter_map(move |radius_start| {
-        let slots = scalar::decode_compact_plane_rotation(body.get(start..radius_start)?, cache)?
-            .ok()?
-            .get();
-        let (radius, close) =
-            scalar::decode_inline_surface_suffix_scalar(body, radius_start, cache)?;
-        view.seek(close)?;
-        (view.u8() == Some(psb::token::COMPOUND_CLOSE)).then_some(())?;
-        let [u, _, v, origin] = local_system_lanes(slots);
-        let axis = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(u).cross(cadmpeg_ir::math::Vector3::from(v)),
-        );
-        Some(RotationRadiusSplit {
-            origin,
-            axis,
-            reference: u,
-            radius,
-            close,
-        })
-    })
-}
-
-pub(super) fn decode_rotation_cylinder_body(
-    body: &[u8],
-    cache: &scalar::ScalarCache,
-) -> Option<(Option<PositionalCylinderFrame>, usize)> {
-    let envelope = rotation_cylinder_envelope(body, cache)?;
-    let mut view = cadmpeg_core::decode::View::over_retained(body);
-    view.seek(envelope.end)?;
-    (view.u8() == Some(psb::token::COMPOUND_CLOSE)).then_some(())?;
-    let height = (envelope.axial[1] - envelope.axial[0]).abs();
-    let mut candidates = rotation_radius_splits(body, cache, view.read_len()).filter_map(|split| {
-        let frame = PositionalCylinderFrame::new(
-            split.origin,
-            split.axis,
-            split.reference,
-            split.radius,
-            Some(height),
-        )?;
-        let frame = rotation_cylinder_envelope_agrees(&envelope, frame).map(|()| frame);
-        Some((frame, split.close))
-    });
-    let result = candidates.next()?;
-    candidates.next().is_none().then_some(result)
 }
 
 #[cfg(test)]

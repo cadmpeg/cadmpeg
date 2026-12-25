@@ -10,7 +10,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use super::super::{solved_surface, SurfaceRecord};
 use crate::brep::SurfaceKind;
 
-/// Distance within which a record point and its stated point agree.
 const POINT_AGREEMENT_MM: f64 = 1e-9;
 
 #[test]

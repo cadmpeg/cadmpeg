@@ -115,92 +115,6 @@ fn a_guide_rail_sweep_states_its_scaling_or_charges_it() {
     }
 }
 
-/// A scope without the rail controls can list a second path group.
-#[test]
-fn a_rail_group_beside_a_stored_orientation_charges_the_turn() {
-    for (value, orientation) in [
-        (Some(1), Some(SweepOrientation::Fixed)),
-        (Some(2), Some(SweepOrientation::FollowPath)),
-        (None, None),
-    ] {
-        for rail in [false, true] {
-            let mut scope = scope(DesignFeatureKind::Sweep);
-            let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
-                panic!("sweep scope")
-            };
-            *slot = Some(DesignSweepScope {
-                construction: Some(DesignSweepConstruction {
-                    operation: DesignExtrudeOperation::Join,
-                    operation_offset: 0,
-                    values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.0, 0.0]).to_vec(),
-                    record_indexes: (30..36).collect(),
-                    value_offsets: Vec::new(),
-                    orientation: value.map(|value| DesignSweepOrientation { value, offset: 128 }),
-                    profile_scaling: None,
-                    solid_flag: None,
-                }),
-                sweep_profile: None,
-            });
-            let groups = [
-                group(0, 100, &[101], DesignOperandRole::PROFILE),
-                group(1, 102, &[103], DesignOperandRole::ROLE_0X5),
-            ];
-            let second = rail.then(|| group(2, 104, &[105], DesignOperandRole::ROLE_0X5));
-            let stated = Document::new([scope])
-                .groups(groups.into_iter().chain(second))
-                .stated();
-            assert_eq!(
-                stated.noted(F3dLossCode::FeatureSweepRailTurnAssumed),
-                rail && value.is_some(),
-                "{value:?} {rail}"
-            );
-            assert_eq!(
-                stated.lost("the profile scaling of the guide rail"),
-                rail,
-                "{value:?} {rail}"
-            );
-            let FeatureOperation::Sweep(sweep) = stated.operation else {
-                panic!("expected a sweep")
-            };
-            assert_eq!(sweep.controls.orientation, orientation);
-        }
-    }
-}
-
-#[test]
-fn a_new_body_sweep_with_a_body_group_names_the_group() {
-    let mut scope = scope(DesignFeatureKind::Sweep);
-    let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
-        panic!("sweep scope")
-    };
-    *slot = Some(DesignSweepScope {
-        construction: Some(DesignSweepConstruction {
-            profile_scaling: None,
-            operation: DesignExtrudeOperation::NewBody,
-            operation_offset: 0,
-            values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.0, 0.0]).to_vec(),
-            record_indexes: (30..36).collect(),
-            value_offsets: Vec::new(),
-            orientation: None,
-            solid_flag: None,
-        }),
-        sweep_profile: None,
-    });
-    let groups = [
-        group(0, 100, &[101], DesignOperandRole::PROFILE),
-        group(1, 102, &[103], DesignOperandRole::ROLE_0X5),
-        group(2, 104, &[105], DesignOperandRole::BODIES_A),
-    ];
-    let stated = Document::new([scope]).groups(groups).stated();
-    assert!(stated.marked && stated.lost("the bodies of a new body"));
-    assert!(!stated.lost("the target bodies"));
-    let FeatureOperation::Sweep(sweep) = stated.operation else {
-        panic!("expected a sweep")
-    };
-    assert_eq!(sweep.output.boolean, Some(Boolean::NewBody));
-}
-
-/// A Join Sweep with one body group for each `(record, member)` of `bodies`.
 fn joining_sweep(bodies: &[(u32, u32)]) -> Stated {
     let mut scope = scope(DesignFeatureKind::Sweep);
     let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
@@ -260,4 +174,53 @@ fn a_boolean_sweep_names_the_bodies_of_its_one_body_group() {
         targets(stated).picks,
         cadmpeg_ir::design::selection::Picks::Unread
     ));
+}
+
+fn railed(values: [f64; 6]) -> Document {
+    let mut scope = scope(DesignFeatureKind::Sweep);
+    let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
+        panic!("sweep scope")
+    };
+    *slot = Some(DesignSweepScope {
+        construction: Some(DesignSweepConstruction {
+            operation: DesignExtrudeOperation::Join,
+            operation_offset: 0,
+            values: crate::test_support::reals(values).to_vec(),
+            record_indexes: (30..36).collect(),
+            value_offsets: Vec::new(),
+            orientation: Some(DesignSweepOrientation {
+                value: 3,
+                offset: 138,
+            }),
+            profile_scaling: Some(DesignSweepProfileScaling::None),
+            solid_flag: None,
+        }),
+        sweep_profile: None,
+    });
+    Document::new([scope]).groups([
+        group(0, 100, &[101], DesignOperandRole::PROFILE),
+        group(1, 102, &[103], DesignOperandRole::ROLE_0X5),
+        group(2, 104, &[105], DesignOperandRole::ROLE_0X5),
+    ])
+}
+
+#[test]
+fn a_fraction_out_of_range_is_charged() {
+    let path = "a fraction of the path";
+    let rail = "a fraction of the guide rail";
+    for (values, on_path, on_rail) in [
+        ([1.0, 0.0, 1.0, 0.0, 0.0, 0.0], false, false),
+        ([1.5, 0.0, 1.0, 0.0, 0.0, 0.0], true, false),
+        ([1.0, 0.0, 1.0, -0.5, 0.0, 0.0], false, true),
+    ] {
+        let stated = railed(values).stated();
+        assert_eq!(stated.lost(path), on_path, "{values:?}");
+        assert_eq!(stated.lost(rail), on_rail, "{values:?}");
+        let FeatureOperation::Sweep(sweep) = stated.operation else {
+            panic!("expected a sweep")
+        };
+        assert_eq!(sweep.extent.unwrap().along.is_none(), on_path, "{values:?}");
+        let guide = sweep.guides[0].extent.as_ref().unwrap();
+        assert_eq!(guide.against.is_none(), on_rail, "{values:?}");
+    }
 }

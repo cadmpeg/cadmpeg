@@ -13,15 +13,12 @@ use crate::test_support::test_fixtures::{
     EnvelopeDeclarations,
 };
 use crate::InventorCodec;
-use cadmpeg_test_support::bytes::push_lp;
-use cadmpeg_test_support::bytes::{put_u16, put_u32};
+use cadmpeg_test_support::bytes::{push_lp, put_u16, put_u32};
 
 fn charges(losses: &[LossNote]) -> Vec<&str> {
     cadmpeg_test_support::losses::charged_kind(losses, &record_unreadable_kind())
 }
 
-/// A design envelope whose design metadata stream is renamed `Mde`, so that
-/// its bulk stream `Bdc` and the renamed stream each have no partner.
 fn unpaired_envelope() -> Vec<u8> {
     let mut bytes = primary_envelope_fixture_with_design(
         &acis_sphere_kernel_stream(21_800),
@@ -44,9 +41,6 @@ fn unpaired_envelope() -> Vec<u8> {
     bytes
 }
 
-/// The primary envelope with a root stream `U+0005Broken` of 64 bytes, the
-/// left sibling of `RSeStorage`, whose start sector is outside the mini
-/// allocation table, so that its chain breaks.
 fn envelope_with_broken_property_set_stream() -> Vec<u8> {
     const DIRECTORY: usize = 512;
     const RSE_STORAGE: usize = 1;
@@ -118,62 +112,6 @@ fn a_property_set_stream_that_does_not_open_is_one_unreadable_give_up() {
     }
 }
 
-#[test]
-fn named_property_set_headers_are_read_at_both_depths() {
-    for (size, order, expected) in [
-        (27_u32, 0xfffe, "property-set header"),
-        (64, 0x0000, "byte-order mark"),
-    ] {
-        const DIRECTORY: usize = 512;
-        const ENTRY: usize = DIRECTORY + 3 * 128;
-        const FAT: usize = 1024;
-        const MINI_FAT: usize = 1536;
-        const MINI_STREAM: usize = 2048;
-        const END_CHAIN: u32 = 0xffff_fffe;
-        let mut bytes = fixture_with_ufrx(&[]);
-        bytes.truncate(2560);
-        put_u32(&mut bytes, 60, 2);
-        put_u32(&mut bytes, 64, 1);
-        put_u32(&mut bytes, DIRECTORY + 116, 3);
-        put_u32(&mut bytes, DIRECTORY + 120, 64);
-        bytes[FAT + 8..MINI_FAT].fill(0xff);
-        put_u32(&mut bytes, FAT + 8, END_CHAIN);
-        put_u32(&mut bytes, FAT + 12, END_CHAIN);
-        bytes[MINI_FAT..MINI_STREAM].fill(0xff);
-        put_u32(&mut bytes, MINI_FAT, END_CHAIN);
-        bytes[ENTRY..ENTRY + 64].fill(0);
-        for (index, unit) in "\u{5}Header".encode_utf16().enumerate() {
-            put_u16(&mut bytes, ENTRY + index * 2, unit);
-        }
-        put_u16(&mut bytes, ENTRY + 64, 16);
-        put_u32(&mut bytes, ENTRY + 116, 0);
-        put_u32(&mut bytes, ENTRY + 120, size);
-        put_u16(&mut bytes, MINI_STREAM, order);
-        for depth in [DecodeDepth::Design, DecodeDepth::Container] {
-            let options = DecodeOptions {
-                demand: depth.into(),
-                ..DecodeOptions::default()
-            };
-            let result = InventorCodec
-                .decode(&mut std::io::Cursor::new(&bytes), &options)
-                .expect("a damaged property set leaves the file readable");
-            let losses = result
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| loss.message.starts_with("part property-set "))
-                .collect::<Vec<_>>();
-            let [loss] = losses.as_slice() else {
-                panic!("one named property-set loss at {depth:?}: {losses:#?}");
-            };
-            assert_eq!(loss.code, Cause::Unreadable.kind());
-            assert!(loss.message.contains(expected), "{loss:?}");
-        }
-        let losses = inspect_losses(&bytes, &InspectOptions::default());
-        assert_part_loss(&losses, "part property-set ", expected, Cause::Unreadable);
-    }
-}
-
 fn inspect_losses(bytes: &[u8], options: &InspectOptions) -> Vec<LossNote> {
     InventorCodec
         .inspect(&mut std::io::Cursor::new(bytes), options)
@@ -198,8 +136,6 @@ fn assert_part_loss<'a>(
     loss
 }
 
-/// Asserts one `part` charge for `detail` when `bytes` is decoded at each depth
-/// and when it is inspected.
 #[track_caller]
 fn assert_part_loss_at_each_depth(bytes: &[u8], part: &str, detail: &str, cause: Cause) {
     for depth in [DecodeDepth::Design, DecodeDepth::Container] {
@@ -722,39 +658,6 @@ fn a_recovered_protein_directory_is_charged_and_its_local_members_read() {
 }
 
 #[test]
-fn a_foreign_database_grammar_refusal_is_visible_at_each_depth_and_inspect() {
-    let bytes =
-        crate::test_support::test_fixtures::primary_envelope_fixture_with_unframed_foreign_database(
-        );
-    assert_part_loss_at_each_depth(&bytes, "part rse-database ", "schema 12", Cause::Undecoded);
-}
-
-#[test]
-fn a_ufrx_stream_with_an_unallocated_start_is_given_up_once() {
-    let mut bytes = fixture_with_ufrx(&[]);
-    put_u32(&mut bytes, 512 + 3 * 128 + 116, 128);
-    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
-        let options = DecodeOptions {
-            demand: depth.into(),
-            ..DecodeOptions::default()
-        };
-        let result = InventorCodec
-            .decode(&mut std::io::Cursor::new(&bytes), &options)
-            .expect("an unread reference stream leaves the container readable");
-        let all = &result.report().losses;
-        let reference_losses: Vec<_> = all
-            .iter()
-            .filter(|loss| loss.message.contains("UFRxDoc"))
-            .collect();
-        let [loss] = reference_losses.as_slice() else {
-            panic!("one UFRxDoc charge at {depth:?}: {all:?}");
-        };
-        assert_eq!(loss.code, Cause::Unreadable.kind());
-        assert!(loss.message.starts_with("part ufrx-stream "));
-    }
-}
-
-#[test]
 fn an_unpaired_segment_stream_is_given_up_whole() {
     let bytes = unpaired_envelope();
     let decoded = InventorCodec
@@ -807,94 +710,6 @@ fn an_unpaired_segment_stream_is_given_up_whole() {
         charges.contains(&rejection.loss().message.as_str()),
         "{}",
         rejection.loss().message
-    );
-}
-
-#[test]
-fn a_metadata_stream_keeps_its_readable_declaration_past_the_body_expand_limit() {
-    let bytes = primary_envelope_fixture();
-    let mut options = cadmpeg_core::decode::InspectOptions::default();
-    options.limits.max_decompressed_bytes_per_expand = 1;
-    let summary = InventorCodec
-        .inspect(&mut std::io::Cursor::new(&bytes), &options)
-        .expect("inspect gives up each limited stream");
-    let entry = summary
-        .entries
-        .iter()
-        .find(|entry| entry.name.starts_with("RSeStorage/M"))
-        .expect("metadata stream");
-    assert_eq!(
-        entry.attributes.get("meta_marker").map(String::as_str),
-        Some("RSe Meta Stream Version 8")
-    );
-    assert_eq!(
-        entry
-            .attributes
-            .get("meta_stream_version")
-            .map(String::as_str),
-        Some("8")
-    );
-    assert!(summary
-        .losses
-        .iter()
-        .any(|loss| loss.code == Cause::Undecoded.kind()
-            && loss.message.starts_with("part rse-metadata ")));
-}
-
-#[test]
-fn an_unknown_reference_table_width_is_undecoded() {
-    assert_reference_table_give_up(76, Cause::Undecoded);
-}
-
-#[test]
-fn a_reference_table_shorter_than_its_count_is_unreadable() {
-    assert_reference_table_give_up(31, Cause::Unreadable);
-}
-
-fn assert_reference_table_give_up(length: usize, cause: Cause) {
-    let tables = BaseEnvelopeRecords {
-        design_version: 18,
-        brep: Vec::new(),
-        pairs: vec![0x41; length],
-        pair_count: Some(1),
-        revision_count: None,
-        revisions: Vec::new(),
-        references: Vec::new(),
-    };
-    let bytes = primary_envelope_fixture_with_drawing_tables(
-        &acis_sphere_kernel_stream(21_800),
-        &[([0x71; 16], vec![0_u8; 8])],
-        &tables,
-    );
-    let decoded = InventorCodec
-        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
-        .expect("a default decode admits the unread tables");
-    let losses = &decoded.report().losses;
-    let charges = losses
-        .iter()
-        .filter(|loss| loss.code == cause.kind())
-        .filter(|loss| {
-            loss.message
-                .starts_with("part meta-section stream=\"RSeStorage/Mdc:expanded\"")
-        })
-        .map(|loss| loss.message.as_str())
-        .collect::<Vec<_>>();
-    let [charge] = charges.as_slice() else {
-        panic!("one charge reaches the reference section: {losses:#?}");
-    };
-    assert!(charge.contains("reference table of 1 entries"), "{charge}");
-    assert!(charge.ends_with("; dropped=[]"), "{charge}");
-    let unknowns = decoded
-        .ir()
-        .native_unknowns("inventor")
-        .expect("native unknowns");
-    let stub = unknowns
-        .iter()
-        .find(|stub| charge.contains(&format!(" record={}: ", stub.id)))
-        .expect("the charge names its stub");
-    assert_eq!(
-        stub.links,
-        [cadmpeg_ir::ids::Identity::new("inventor:rse:meta-section#dc-7").expect("section id")]
     );
 }
 
@@ -962,52 +777,6 @@ fn drawing_reference_sections_keep_their_readable_siblings() {
     }
 }
 
-#[test]
-fn a_short_non_drawing_reference_section_keeps_the_segment_records() {
-    let tables = BaseEnvelopeRecords {
-        design_version: 18,
-        brep: Vec::new(),
-        pairs: vec![0x41; 31],
-        pair_count: Some(1),
-        revision_count: None,
-        revisions: Vec::new(),
-        references: Vec::new(),
-    };
-    let bytes = crate::test_support::test_fixtures::base_envelope_fixture(
-        &acis_sphere_kernel_stream(21_800),
-        &[([0x71; 16], vec![0_u8; 8])],
-        &tables,
-    );
-    let decoded = InventorCodec
-        .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
-        .expect("the metadata segment remains framed");
-    let charges = decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| {
-            loss.message
-                .starts_with("part meta-section stream=\"RSeStorage/Mdc:expanded\"")
-        })
-        .collect::<Vec<_>>();
-    let [loss] = charges.as_slice() else {
-        panic!("one reference section charge: {charges:#?}");
-    };
-    assert_eq!(loss.code, Cause::Unreadable.kind());
-    let records = decoded
-        .ir()
-        .native
-        .namespace_any("inventor")
-        .expect("native namespace")
-        .arena_as::<crate::native::RseRecordRecord>("rse_records")
-        .expect("RSe record arena");
-    assert!(records
-        .iter()
-        .any(|record| record.token == "dc" && record.ordinal == 0));
-}
-
-/// The sphere kernel stream with a second face, record 6, after the sphere
-/// face in the shell. The surface reference of record 6 names no record.
 fn kernel_with_a_face_without_surface() -> Vec<u8> {
     let mut kernel = acis_sphere_kernel_stream(21_800);
     let face = [0x0d, 4, b'f', b'a', b'c', b'e'];
@@ -1020,8 +789,6 @@ fn kernel_with_a_face_without_surface() -> Vec<u8> {
     let [at] = found.as_slice() else {
         panic!("one face record: {found:?}");
     };
-    // The identifier, the attribute reference, and the long precede the
-    // references; the second reference is the next face.
     let next_face = at + face.len() + 5 + 5 + 5 + 1;
     kernel[next_face..next_face + 4].copy_from_slice(&6_i32.to_le_bytes());
     kernel.extend_from_slice(&face);

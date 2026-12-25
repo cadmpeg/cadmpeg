@@ -10,35 +10,20 @@ use crate::design::selection::{
     Keyed, MemberOrder, PickTarget, Picked, Picks, PrincipalEntity, Selection, SelectionRule,
 };
 
-/// The kind of entity a pick targets, where its target states one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::validate) enum Class {
-    /// A topological entity or carrier, by its name's derived kind.
     Name(NameKind),
-    /// A whole sketch.
     Sketch,
-    /// A planar sketch entity.
     SketchEntity,
-    /// A spatial sketch entity.
     SpatialSketchEntity,
-    /// A region of a sketch.
     SketchRegion,
-    /// A sketch's plane, axes, normal, or origin.
     SketchFrame,
-    /// A datum feature or a part of one.
     Datum,
-    /// A principal entity of a definition or a container.
     Principal(PrincipalEntity),
-    /// A feature as an object.
     Feature,
-    /// A feature's whole result.
     FeatureResult,
-    /// A container's whole result.
     ContainerResult,
-    /// The occurrence the pick's context names.
     Component,
-    /// A target whose kind the pick does not state: a native member, a
-    /// template input, a publication, or a name whose kind does not derive.
     Unknown,
 }
 
@@ -83,7 +68,6 @@ fn kind_of(name: &TopoName) -> Option<NameKind> {
     }
 }
 
-/// The class of a pick's target.
 pub(in crate::validate) fn class(pick: &Picked) -> Class {
     match &pick.target {
         PickTarget::Entity(name) => kind_of(name).map_or(Class::Unknown, Class::Name),
@@ -106,7 +90,6 @@ pub(in crate::validate) fn class(pick: &Picked) -> Class {
     }
 }
 
-/// The members of a `Named` selection.
 pub(in crate::validate::design) fn named<O: MemberOrder>(
     selection: &Selection<O>,
 ) -> Option<&[Picked]> {
@@ -116,13 +99,10 @@ pub(in crate::validate::design) fn named<O: MemberOrder>(
     }
 }
 
-/// The number of picks a `Named` selection holds.
 pub(super) fn count<O: MemberOrder>(selection: &Selection<O>) -> Option<usize> {
     named(selection).map(<[Picked]>::len)
 }
 
-/// Whether the selection states no pick: a `Named` selection with no
-/// members, or a rule with no terms.
 pub(super) fn is_empty<O: MemberOrder>(selection: &Selection<O>) -> bool {
     match &selection.picks {
         Picks::Unread => false,
@@ -131,9 +111,6 @@ pub(super) fn is_empty<O: MemberOrder>(selection: &Selection<O>) -> bool {
     }
 }
 
-/// The classes a selection states: each `Named` pick's, the kind an `All` or
-/// `Of` term selects, and each seed of an `Explicit` term. Other terms
-/// select entities whose kind the rule's operands decide, and are skipped.
 pub(in crate::validate) fn classes<O: MemberOrder>(selection: &Selection<O>) -> Vec<Class> {
     match &selection.picks {
         Picks::Unread => Vec::new(),
@@ -156,8 +133,6 @@ pub(in crate::validate) const fn is_point_or_plane(class: Class) -> bool {
     is_point(class) || is_plane(class)
 }
 
-/// The first stated class of `selection` that `allowed` refuses. An
-/// `Unknown` class is never refused.
 pub(in crate::validate) fn refused<O: MemberOrder>(
     selection: &Selection<O>,
     allowed: impl Fn(Class) -> bool,
@@ -167,7 +142,6 @@ pub(in crate::validate) fn refused<O: MemberOrder>(
         .find(|&class| class != Class::Unknown && !allowed(class))
 }
 
-/// Whether two selections name one pick: equal identity keys.
 pub(in crate::validate::design) fn share_pick<A: MemberOrder, B: MemberOrder>(
     first: &Selection<A>,
     second: &Selection<B>,
@@ -193,7 +167,6 @@ pub(in crate::validate::design) fn share_pick<A: MemberOrder, B: MemberOrder>(
         .any(|a| second.iter().any(|b| a.key() == b.key()))
 }
 
-/// The pick-kind predicates the rules name.
 pub(super) const fn is_body(class: Class) -> bool {
     matches!(
         class,
@@ -213,8 +186,6 @@ pub(super) const fn is_vertex(class: Class) -> bool {
     matches!(class, Class::Name(NameKind::Vertex))
 }
 
-/// A plane: a face or surface, a datum, a principal plane, or a sketch's
-/// plane.
 pub(in crate::validate) const fn is_plane(class: Class) -> bool {
     matches!(
         class,
@@ -227,8 +198,6 @@ pub(in crate::validate) const fn is_plane(class: Class) -> bool {
     )
 }
 
-/// A point: a vertex, a datum point, a principal origin, a sketch's origin,
-/// or a sketch entity, whose curve the sketch rules check.
 pub(super) const fn is_point(class: Class) -> bool {
     matches!(
         class,

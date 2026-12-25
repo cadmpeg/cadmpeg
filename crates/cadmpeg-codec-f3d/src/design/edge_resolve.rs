@@ -51,7 +51,6 @@ pub(in crate::design) fn edge_group(
     )
 }
 
-/// Resolve a grouped patch boundary through the serialized recipe roles.
 fn surface_patch_edges(
     group: &DesignConstructionOperandGroup,
     groups: &[DesignConstructionOperandGroup],
@@ -141,9 +140,6 @@ fn stable_edge_slot(edge: &cadmpeg_ir::ids::EdgeId) -> Option<i64> {
         .ok()
 }
 
-/// Resolve an `EdgeFlange` group from the evidence of its members, else from
-/// its updated source edges. A member that neither settles stays unresolved
-/// beside the edges of the others.
 fn edge_flange_edges(
     group: &DesignConstructionOperandGroup,
     groups: &[DesignConstructionOperandGroup],
@@ -166,16 +162,6 @@ fn edge_flange_edges(
     }
 }
 
-/// Resolve a selectorless `EdgeFlange` group from its updated source edges.
-///
-/// An `EdgeFlange` operation preserves the selected source edge as an updated
-/// edge. This fallback is admitted only when no member carries names that a zero
-/// discriminator closes, and each member whose names select no edge has exactly
-/// one such edge and carries no selector evidence. A member whose discriminated
-/// names select an edge keeps it, also beside a member without names. A
-/// multi-edge update therefore remains native instead of assigning every
-/// changed boundary edge to the group. An updated edge beside names that select
-/// none is an assumption, which a loss states for each such member.
 fn edge_flange_updated_edges(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignEdgeOperand],
@@ -183,7 +169,6 @@ fn edge_flange_updated_edges(
     previous_state_id: Option<i64>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<GroupEdges> {
-    // The edges that the names select for fewer than all members.
     let named: &[i64] = match selection {
         GroupEdges::Unread => &[],
         GroupEdges::State {
@@ -243,8 +228,6 @@ fn edge_flange_updated_edges(
     Some(updated.assumed())
 }
 
-/// By member, the edge that its names select, alone or in the one assignment of
-/// the group to the edges `named`.
 fn named_member_edges(members: &[&DesignEdgeOperand], named: &[i64]) -> Vec<Option<i64>> {
     let mut edges = members
         .iter()
@@ -263,7 +246,6 @@ fn named_member_edges(members: &[&DesignEdgeOperand], named: &[i64]) -> Vec<Opti
     edges
 }
 
-/// Whether the recipe of `operand` holds no proof that assigns it an edge.
 fn contributes_context_only(operand: &DesignEdgeOperand) -> bool {
     edge_group_assignment_candidates(
         &operand.recipe_selectors,
@@ -271,7 +253,6 @@ fn contributes_context_only(operand: &DesignEdgeOperand) -> bool {
     ) == Some(EdgeAssignmentCandidates::Context)
 }
 
-/// The one edge operand of the scope of `group` at the record `member`.
 fn sole_group_operand<'a>(
     group: &DesignConstructionOperandGroup,
     member: u32,
@@ -287,10 +268,6 @@ fn sole_group_operand<'a>(
     matching.next().is_none().then_some(operand)
 }
 
-/// Name the members that contribute no edge to a `selection` with fewer edges
-/// than members. Members that share one edge all contribute it. A set that is
-/// neither the assignment of the member evidence nor made of edges that members
-/// state alone shows no member for its edges, and stays as it is.
 fn name_unsettled_members(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignEdgeOperand],
@@ -358,8 +335,6 @@ fn name_unsettled_members(
     selection
 }
 
-/// The one updated boundary edge of an `EdgeFlange` member whose names select no
-/// edge. Names admit it where they are `discriminated`.
 fn edge_flange_updated_edge_candidate(
     operand: &DesignEdgeOperand,
     discriminated: bool,
@@ -387,8 +362,6 @@ fn edge_flange_updated_edge_candidate(
     Some(*edge)
 }
 
-/// Whether the names of `operand` join faces and none of these faces bounds
-/// `edge`.
 fn named_faces_miss_edge(operand: &DesignEdgeOperand, edge: i64) -> bool {
     let mut contexts = operand
         .recipe_reference_contexts
@@ -410,10 +383,6 @@ pub(crate) struct EdgeTreatmentInputs<'a> {
     pub(crate) treatment_radius: Option<f64>,
 }
 
-/// Resolve an edge-treatment group. With `shared_transition`, the group's
-/// transition proofs and one-member radius-candidate proof are withheld when
-/// an identity of another group in the scope carries the group's transition
-/// edge set, and the flag records that they were withheld.
 fn treatment_group(
     group: &DesignConstructionOperandGroup,
     input: EdgeTreatmentInputs<'_>,
@@ -607,21 +576,15 @@ fn treatment_group_with_corners(
     }
 }
 
-/// Readings that a resolved treatment group assumes.
 #[derive(Default)]
 struct EdgeGroupAssumptions {
-    /// The treated edge set equals the transition-deleted set.
     deleted_set: bool,
-    /// A member whose first side names three faces selects an edge that two
-    /// of them share, and the members select distinct edges.
     first_side_pair: bool,
 }
 
 #[derive(Clone, Copy)]
 enum EdgeGroupProof {
-    /// Member-local recipe and persistent-identity proofs only.
     Generic,
-    /// Fillet or Chamfer proofs that may consume an exact operation transition.
     Treatment { radius: Option<f64> },
 }
 
@@ -858,9 +821,6 @@ fn edge_group_with_transition_chain(
         Some(chain) => recipe_supports_transition_chain(chain),
         None => false,
     };
-    // A cardinality mismatch is a group-level transition proof, not a
-    // member-to-edge assignment. Recipe evidence must therefore cover the
-    // complete chain before it can replace the unresolved member identities.
     let identity_group_transition_is_admitted = match identity_group_transition_slots.as_deref() {
         Some(edges) => edges.len() == members.len() || recipe_supports_transition_chain(edges),
         None => false,
@@ -1101,8 +1061,6 @@ fn edge_group_with_transition_chain(
     } else if resolved_slots.is_some() || transition_state_id.is_none() {
         resolved_slots
     } else if has_standard_recipe_operands {
-        // Standard recipes resolve member by member; their group may also
-        // take the edges its transition deletes.
         if allow_edge_treatment_transition_chain {
             let slots = shared_reference_deleted_edge_group_candidates(&matched_operands);
             assumptions.deleted_set = slots.is_some();
@@ -1223,11 +1181,6 @@ fn hem_edges(
     GroupEdges::state(previous_state_id, vec![edge])
 }
 
-/// Return the one historical edge a single-member Hem operand identifies.
-///
-/// A directly resolved operand is preferred. The transition proof is the
-/// fallback used by the compact recipe form, where the operand carries only
-/// the changed support boundaries and the selectorless edge context.
 pub(crate) fn resolved_hem_edge_slot(
     operand: &DesignEdgeOperand,
     previous_state_id: Option<i64>,
@@ -1239,17 +1192,6 @@ pub(crate) fn resolved_hem_edge_slot(
     hem_transition_edge_slot(operand)
 }
 
-/// Check recipe evidence before an exact edge-treatment transition chain
-/// replaces persistent recipe or identity context.
-///
-/// Changed and deleted recipe boundaries are hard evidence. A deleted edge
-/// proven by a recipe but absent from the treatment chain contradicts that
-/// chain. A member with deleted boundaries must also share at least one edge
-/// with the chain. When any member has changed or deleted boundary evidence,
-/// every edge in the exact chain must occur in the group's combined recipe
-/// boundary set. The set includes the selected reference contexts because a
-/// structured recipe can carry the operation edge on a reference face that is
-/// not the operand's primary candidate face.
 fn transition_chain_is_supported_by_recipe(
     chain: &[i64],
     member_count: usize,
@@ -1404,10 +1346,6 @@ fn context_only_edge_group_candidates<'a>(
     (!edges.is_empty()).then_some(edges)
 }
 
-/// The edges of a group whose members each have a proven edge or endpoint
-/// clauses that bind edges. The members select distinct edges, so the
-/// selection is proven when one assignment is possible, or when the members
-/// name together as many edges as the group has members.
 fn clause_edge_group_assignment(operands: &[&DesignEdgeOperand]) -> Option<Vec<i64>> {
     let mut candidate_sets = Vec::new();
     for operand in operands {
@@ -1542,9 +1480,6 @@ pub(super) enum EdgeAssignmentCandidates {
     Edges(Vec<i64>),
 }
 
-// `None` means the record claims an edge operand but its proofs do not admit a
-// candidate. `Context` means the recipe has no edge-assignment proof and the
-// record only contributes topology context to its neighboring operands.
 pub(super) fn edge_group_assignment_candidates<'a>(
     selector_contexts: &[crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
     reference_edge_sets: impl IntoIterator<Item = &'a [i64]>,
@@ -1612,14 +1547,6 @@ pub(super) fn radius_edge_group_candidates(
     Some(chain)
 }
 
-/// Resolve a treatment group whose identity members have no exact slot. The
-/// operation transition is the proof: every member identity carries the same
-/// transition edge set, every edge in that set blends at the group radius,
-/// every member's deleted predecessor edges are a nonempty subset of it, and
-/// the members' union is the whole set. A single-member group also proves its
-/// edge when the transition is the radius-qualified subset of its deleted
-/// set: every radius candidate on the member lies in the transition, so no
-/// deleted edge outside it carries competing treatment evidence.
 fn transition_complete_edge_group_candidates(
     operands: &[&DesignEdgeOperand],
     identities: &[&DesignEdgeIdentityOperand],
@@ -1695,9 +1622,6 @@ fn transition_complete_edge_group_candidates(
     None
 }
 
-/// Whether an identity of another group in the group's scope carries the
-/// group's transition edge set. The set then states the edges of several
-/// groups together.
 fn transition_is_shared_by_sibling_group(
     group: &DesignConstructionOperandGroup,
     identity_operands: &[DesignEdgeIdentityOperand],
@@ -1717,15 +1641,11 @@ fn transition_is_shared_by_sibling_group(
         })
 }
 
-/// One edge group to which a Fillet scope's radius store assigns a radius.
 pub(crate) struct ScopeTreatmentGroup<'a> {
-    /// The construction group of the assignment, when the scope has it.
     pub(crate) group: Option<&'a DesignConstructionOperandGroup>,
-    /// The constant radius of the assignment.
     pub(crate) radius: Option<f64>,
 }
 
-/// The inputs that every edge-treatment group of one scope shares.
 #[derive(Clone, Copy)]
 pub(crate) struct ScopeTreatmentInputs<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
@@ -1750,20 +1670,11 @@ impl<'a> ScopeTreatmentInputs<'a> {
     }
 }
 
-/// The edges of one group of a Fillet scope and the losses they charge.
 pub(crate) struct ScopeGroupSelection<E = GroupEdges> {
     pub(crate) edges: E,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// Resolve the groups of one Fillet scope, in the order of `scope_groups`.
-/// A group without a construction group has no selection.
-///
-/// When an identity of one group carries the transition edge set of another
-/// group, the scope is first read with the leftover partition. The scope
-/// keeps that first reading when it gives every group a historical
-/// selection, except groups whose every member is a lost reference. When
-/// neither applies, every group keeps the selection that its own proofs give.
 fn fillet_scope_groups(
     scope_groups: &[ScopeTreatmentGroup<'_>],
     input: ScopeTreatmentInputs<'_>,
@@ -1788,8 +1699,6 @@ fn fillet_scope_groups(
     resolved_scope_pass(scope_groups, input, None)
 }
 
-/// Whether the shared-transition pass gives every group a historical
-/// selection, except groups whose every member is a lost reference.
 fn shared_pass_is_complete(
     scope_groups: &[ScopeTreatmentGroup<'_>],
     selections: &[ScopeGroupSelection],
@@ -1830,19 +1739,6 @@ fn resolved_scope_pass(
     selections
 }
 
-/// Give the one native group of a Fillet scope the transition edges that
-/// the other groups of the scope do not take, and report whether it did.
-///
-/// The transition edge set of an identity is the union of the edges of every
-/// group in the scope, and every group that carries it is in `groups`. Each
-/// other group with members has a complete historical selection inside that
-/// set, or every member of that group is a lost reference and the group
-/// contributes the edges its selection states. The other groups' edges are
-/// disjoint. The target group has a constant radius, and its distinct
-/// members are identities that carry the set and the same radius
-/// candidates, have no exact slot and no recipe operand. The leftover set is
-/// nonempty, holds at least one edge per member, and blends every edge at
-/// the group radius.
 fn partition_leftover_treatment_groups(
     groups: &[ScopeTreatmentGroup<'_>],
     selections: &mut [ScopeGroupSelection],
@@ -2006,10 +1902,6 @@ fn radius_edge_identity_group_candidates(
     }
     let tolerance =
         EPS_EDGE_RESOLVE_RADIUS_EDGE_IDENTITY_GROUP_CANDIDATES_E9 * (1.0 + radius.abs());
-    // Radius candidates on identity operands describe the complete operation
-    // transition, not one member. They prove a group only when that group has
-    // one member. A multi-member group requires an exact contribution from
-    // every identity; recipe-local radius candidates are handled separately.
     let use_transition_radius = operands.len() == 1;
     let mut chain = Vec::new();
     for operand in operands {
@@ -2044,12 +1936,6 @@ fn radius_edge_identity_group_candidates(
     (!chain.is_empty()).then_some(chain)
 }
 
-/// Assign the members of a treatment group whose first sides name three face
-/// references. Such a member's candidates are the transition-deleted edges
-/// that two of its three first-side reference lanes share, when the three
-/// lanes share no edge. Every other member contributes its proven edge. The
-/// group resolves when exactly one assignment gives each member a distinct
-/// candidate.
 fn first_side_pair_edge_group_assignment(operands: &[&DesignEdgeOperand]) -> Option<Vec<i64>> {
     let mut candidate_sets = Vec::new();
     let mut has_pair_member = false;
@@ -2179,11 +2065,6 @@ fn first_side_pair_edge_candidates(operand: &DesignEdgeOperand) -> Option<Vec<i6
     first_side_pair_changed_candidates(&live_contexts, &operand.transition_deleted_edge_slots)
 }
 
-/// Fallback for three-reference first sides whose shared lanes have no pairwise
-/// overlap (e.g., an empty lane or shared lanes missing a transition-deleted
-/// edge). Requires at least two non-empty changed-reference lanes, no triple
-/// overlap when all three are non-empty, and every raw pairwise match to be
-/// present in `transition_deleted_edge_slots`.
 fn first_side_pair_changed_candidates(
     contexts: &[&crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext],
     transition_deleted: &[i64],
@@ -2270,8 +2151,6 @@ fn primary_side_changed_group_assignment(operands: &[&DesignEdgeOperand]) -> Opt
     unique_edges(&candidate_sets)
 }
 
-/// Settle any members forced to a single distinct edge by fixed-point
-/// singleton peeling inside a complete primary-side candidate-covered group.
 fn primary_side_peeled_edges(operands: &[&DesignEdgeOperand]) -> Option<Vec<Option<i64>>> {
     let mut work = primary_side_changed_group_candidate_sets(operands)?;
     let mut used = HashSet::new();
@@ -2348,23 +2227,18 @@ fn edge_assignment_candidates<'a>(
     corroborated_edge_candidates(selector_contexts, shared_edge_sets, slots)
 }
 
-/// The edge of each member where the candidates admit one assignment of
-/// distinct edges and no other. A group without members has none.
 fn unique_edges(candidate_sets: &[Vec<i64>]) -> Option<Vec<i64>> {
     let edges = distinct_edges(candidate_sets)?;
     (!candidate_sets.is_empty() && edges.is_only(|member| candidate_sets[member].iter().copied()))
         .then(|| edges.into_partners())
 }
 
-/// A distinct edge for each member, out of its candidates.
 fn distinct_edges(candidate_sets: &[Vec<i64>]) -> Option<Matching<i64>> {
     matching::complete(candidate_sets.len(), |member| {
         candidate_sets[member].iter().copied()
     })
 }
 
-/// Members of one construction operand group: `(identity, resolved edge slot,
-/// deleted boundary edge slots)`.
 #[derive(Clone)]
 struct EdgeGroupMember<'a> {
     identity: u32,
@@ -2527,16 +2401,6 @@ fn common_deleted_edge_group_candidates<'a>(
     (candidates.len() == member_count).then_some(candidates)
 }
 
-/// Resolve a treatment group whose recipe members expose the complete deleted
-/// predecessor-edge set, but do not expose one edge candidate per member.
-///
-/// The deleted set is an exact group proof only when every member has a full
-/// structured recipe context, every deleted edge is a changed predecessor
-/// boundary, each member contributes contextual evidence for at least one
-/// deleted edge, and the group-wide set has one edge per member. The context
-/// requirement excludes topology deletions that are visible only in the
-/// feature transition; the cardinality requirement excludes a member recipe
-/// that represents an edge chain rather than one selected edge.
 fn deleted_boundary_edge_group_candidates(operands: &[&DesignEdgeOperand]) -> Option<Vec<i64>> {
     if operands.is_empty() {
         return None;
@@ -2585,14 +2449,6 @@ fn deleted_boundary_edge_group_candidates(operands: &[&DesignEdgeOperand]) -> Op
     .then_some(deleted)
 }
 
-/// Resolve a treatment group when the deleted predecessor-edge set is complete
-/// at group level but one or more members lack an operation-level deletion.
-///
-/// A member is admitted only through a recipe context that names one of the
-/// deleted predecessor edges. The contextual candidate sets must have exactly
-/// one perfect assignment; otherwise the group remains native. This handles a
-/// legacy group whose transition records consolidate one member's deletion
-/// while retaining the member-to-edge relation in the recipe references.
 fn contextual_deleted_edge_group_candidates(operands: &[&DesignEdgeOperand]) -> Option<Vec<i64>> {
     if operands.is_empty() {
         return None;
@@ -2700,14 +2556,6 @@ fn shared_reference_deleted_edge_group_candidates(
     Some(deleted.clone())
 }
 
-/// Resolve a legacy single-member treatment whose selected edge persists in
-/// the result boundary instead of appearing in the operand boundary delta.
-///
-/// The zero-payload two-side recipe supplies support references but no direct
-/// edge entry. A result-boundary edge named by at least two changed-reference
-/// contexts is admitted only when it is the sole such edge and is absent from
-/// the operand's preceding candidate boundary. This leaves deleted-edge and
-/// ambiguous reference sets native.
 fn result_boundary_reference_edge_group_candidates(
     operands: &[&DesignEdgeOperand],
 ) -> Option<Vec<i64>> {
@@ -2779,8 +2627,6 @@ fn changed_boundary_count_edge_group_candidates<'a>(
     (member_count > 0 && candidates.len() == member_count).then_some(candidates)
 }
 
-/// Whether the recipe program of `operand` has the standard structure, or
-/// names faces between which the owning transition deletes closed edges.
 pub(crate) fn reads_edge_recipe(operand: &DesignEdgeOperand) -> bool {
     operand.recipe_structure.is_some() || !operand.clause_edge_slots.is_empty()
 }
@@ -2796,8 +2642,6 @@ pub(crate) fn resolved_edge_operand(operand: &DesignEdgeOperand) -> Option<i64> 
         .or_else(|| secondary_side_neighbor_edge(operand))
 }
 
-/// Bind `edge`, which the two-clause tail of `operand` selects, when the
-/// standard rules select no edge. Returns whether `edge` is bound.
 pub(crate) fn bind_two_clause_edge(operand: &mut DesignEdgeOperand, edge: i64) -> bool {
     if resolved_edge_operand(operand).is_some()
         || operand
@@ -2893,7 +2737,6 @@ fn secondary_side_neighbor_edge(operand: &DesignEdgeOperand) -> Option<i64> {
     selected.next().is_none().then_some(edge)
 }
 
-/// The first-side reading of an operand whose endpoint clauses bind no edge.
 fn primary_side_changed_reference_candidates(operand: &DesignEdgeOperand) -> Option<Vec<i64>> {
     if operand.transition_deleted_edge_slots.is_empty() || !operand.clause_edge_slots.is_empty() {
         return None;
@@ -2915,15 +2758,11 @@ fn primary_side_changed_reference_evidence(operand: &DesignEdgeOperand) -> Optio
     (!shared.is_empty()).then_some(shared)
 }
 
-/// The changed edges of the prefix reference `ordinal`.
 fn changed_reference_edges(operand: &DesignEdgeOperand, ordinal: usize) -> Option<&[i64]> {
     DesignEdgeRecipeReferenceContext::at(&operand.recipe_reference_contexts, ordinal)
         .map(|context| context.changed_reference_edge_slots.as_slice())
 }
 
-/// Edges that at least two primary-side face references of a two-sided recipe
-/// share as changed reference edges, restricted to the transition-deleted
-/// edges when that set is known.
 pub(crate) fn primary_side_changed_reference_pair_evidence(
     operand: &DesignEdgeOperand,
 ) -> Option<Vec<i64>> {
@@ -2953,9 +2792,6 @@ pub(crate) fn primary_side_changed_reference_pair_evidence(
     (!shared.is_empty()).then_some(shared)
 }
 
-/// Resolve the selected edge of a two-sided historical recipe whose primary
-/// side names two face references sharing one transition-deleted changed edge
-/// slot, optionally narrowed by selector incidence or clause-triplet edges.
 fn primary_side_changed_reference_edge(operand: &DesignEdgeOperand) -> Option<i64> {
     let shared = primary_side_changed_reference_candidates(operand)?;
     if let [edge] = shared.as_slice() {
@@ -3008,8 +2844,6 @@ fn primary_side_changed_reference_edge(operand: &DesignEdgeOperand) -> Option<i6
     }
 }
 
-/// Resolve the selected edge of a zero-payload terminal recipe from the two
-/// support-face references in its primary side.
 fn primary_terminal_reference_shared_edge(operand: &DesignEdgeOperand) -> Option<i64> {
     if !operand.recipe_reference_contexts.is_empty() {
         return None;
@@ -3315,8 +3149,6 @@ fn selector_candidate_edges(
     }
 }
 
-/// The edges of the edge-treatment `group` read alone, without histories
-/// or corner operands.
 #[cfg(test)]
 pub(in crate::design) fn treatment_edges(
     group: &DesignConstructionOperandGroup,

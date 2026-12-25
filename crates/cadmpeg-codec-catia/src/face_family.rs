@@ -15,8 +15,6 @@ pub(crate) enum FaceFamily {
     PointRun {
         ordinal: u32,
     },
-    /// Face `ordinal` of the face rows at `face_start`, whose loops come from
-    /// the display triangles of those rows.
     MeshBound {
         face_start: usize,
         ordinal: u32,
@@ -64,8 +62,6 @@ pub(crate) struct FaceFamilies {
     families: HashMap<FaceId, FaceFamily>,
     /// Faces whose surface is a class-`3d` copy.
     copied: HashSet<FaceId>,
-    /// Start of the face rows of each standard population in
-    /// `MainDataStream`, by population.
     pub(crate) population_starts: Vec<usize>,
 }
 

@@ -19,43 +19,27 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use super::model::{WritableEdge, WritableEdgeCurve, WritableFaceSurface, WritablePcurve};
 use super::EPS_WRITE_DEGENERATE;
 
-/// Golden-section steps that refine the closest edge parameter to a trim
-/// sample.
 const CLOSEST_POINT_STEPS: usize = 48;
 
-/// A parameter curve over the interval a trim runs, and what its image has to
-/// meet.
 struct Trim<'a> {
     pcurve: &'a PcurveGeometry,
     interval: [f64; 2],
-    /// The vertices at the start and at the end of `interval`.
     ends: [Point3; 2],
-    /// See [`trim_tolerance`].
     tolerance: f64,
 }
 
-/// Why a trim does not run along its edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum TrimFault {
-    /// The edge curve has no point at a sample of its domain.
     NoEdgePoint,
-    /// The pcurve has no parameters at a sample of its interval.
     NoParameters,
-    /// The pcurve leaves the parameter domain of the surface.
     OutsideDomain,
-    /// The surface has no point at the parameters of a sample.
     NoImage,
-    /// The image of a sample lies this far off the edge curve.
     OffEdge(f64),
-    /// The image of the first sample lies this far off the start vertex.
     OffStart(f64),
-    /// The image of the last sample lies this far off the end vertex.
     OffEnd(f64),
 }
 
 impl TrimFault {
-    /// The finding for the pcurve record `pcurve` along the curve record
-    /// `edge_curve`.
     fn finding(self, pcurve: &str, edge_curve: &str) -> String {
         match self {
             Self::NoEdgePoint => {
@@ -87,15 +71,11 @@ fn no_image(pcurve: &str) -> String {
     format!("pcurve {pcurve} cannot be evaluated through its NURBS surface")
 }
 
-/// The tolerance a trim is checked with: the largest of the face tolerance,
-/// the edge tolerance and the fit tolerance of the pcurve record written.
 fn trim_tolerance(face: f64, edge: Option<PositiveLength>, fit: Option<FitTolerance>) -> f64 {
     face.max(edge.map_or(0.0, PositiveLength::get))
         .max(fit.map_or(0.0, FitTolerance::get))
 }
 
-/// An edge curve sampled at `parameters`, and whether every point is
-/// finite.
 pub(super) struct EdgeSamples {
     parameters: Vec<f64>,
     points: Vec<Point3>,
@@ -103,8 +83,6 @@ pub(super) struct EdgeSamples {
 }
 
 impl EdgeSamples {
-    /// The samples of the edge curve `along` over the spans of `domain`
-    /// between `knots`, `None` where the curve has no point at one of them.
     fn of(
         domain: [f64; 2],
         knots: &[f64],
@@ -126,11 +104,6 @@ impl EdgeSamples {
     }
 }
 
-/// Why `trim` does not run along the edge curve `along`, from its start
-/// vertex to its end vertex, and `None` where it does. `image` takes the
-/// surface parameters of a sample to space. The pcurve and the edge are
-/// parameterized independently: each sample is measured against the closest
-/// point of the edge curve.
 fn trim_fault(
     ctx: &DecodeContext<'_>,
     trim: &Trim<'_>,
@@ -178,13 +151,6 @@ fn trim_fault(
     Ok(None)
 }
 
-/// Checks that `explicit`, mapped through the surface of its face, runs along
-/// `edge` between the coedge's start and end vertices `ends`, and returns the
-/// finding where it does not.
-///
-/// `face_tolerance` is the IR-stated tolerance `stated_write_tolerance`
-/// gives. `edge_samples` holds the samples of `edge` once a trim along it
-/// computed them.
 pub(super) fn validate_trim(
     ctx: &DecodeContext<'_>,
     surface: WritableFaceSurface<'_>,
@@ -239,7 +205,6 @@ pub(super) fn validate_trim(
         ),
     };
     let fault = trim_fault(ctx, &trim, samples, along, |uv| {
-        // A non-finite pcurve point fails the domain test.
         if !inside(uv) {
             return Ok(Err(TrimFault::OutsideDomain));
         }
@@ -248,9 +213,6 @@ pub(super) fn validate_trim(
     Ok(fault.map(finding))
 }
 
-/// Checks that the image of a singular trim's pcurve through its face's
-/// surface stays at the trim's vertex, and returns the finding where it does
-/// not. `tolerance` is the larger of the face and edge tolerances.
 pub(super) fn validate_singular_trim(
     ctx: &DecodeContext<'_>,
     surface: WritableFaceSurface<'_>,
@@ -277,7 +239,6 @@ pub(super) fn validate_singular_trim(
     }))
 }
 
-/// The parameter domain of `surface`, u then v.
 fn surface_domain(surface: &NurbsSurface) -> Result<[[f64; 2]; 2], CodecError> {
     let degree = |degree: u32| {
         usize::try_from(degree)
@@ -295,8 +256,6 @@ fn surface_domain(surface: &NurbsSurface) -> Result<[[f64; 2]; 2], CodecError> {
     ])
 }
 
-/// The point of `surface` at `uv`: a non-finite point as it is, `None` where
-/// the surface has no point there.
 fn surface_image(
     ctx: &DecodeContext<'_>,
     surface: WritableFaceSurface<'_>,
@@ -320,8 +279,6 @@ fn surface_image(
     }
 }
 
-/// The surface parameters of `pcurve` at `parameter`: a non-finite pair as it
-/// is, `None` where the pcurve has no parameters there.
 fn parameters_at(
     ctx: &DecodeContext<'_>,
     pcurve: &PcurveGeometry,
@@ -332,7 +289,6 @@ fn parameters_at(
         .or_else(cadmpeg_ir::eval::EvaluationFailure::non_finite)
 }
 
-/// The knots of a spline pcurve, none for the other kinds.
 pub(super) fn pcurve_knots(pcurve: &PcurveGeometry) -> &[f64] {
     match pcurve {
         PcurveGeometry::Nurbs { nurbs } => nurbs.knots(),
@@ -340,8 +296,6 @@ pub(super) fn pcurve_knots(pcurve: &PcurveGeometry) -> &[f64] {
     }
 }
 
-/// The point of `edge`'s curve at `parameter`: a non-finite point as it is,
-/// `None` where the curve has no point there.
 fn edge_curve_point(
     ctx: &DecodeContext<'_>,
     edge: &WritableEdge<'_>,
@@ -355,12 +309,6 @@ fn edge_curve_point(
     }
 }
 
-/// The distance from `point` to the edge curve `along`: the closest of the
-/// edge's samples, refined by golden-section search over the sample spans on
-/// either side of it. A distance within `tolerance` is returned as soon as
-/// one is found, since refinement only lowers it. The scan runs outward
-/// from sample `hint` and stores in `hint` the sample it found closest.
-/// `distances` is scratch space for the sample distances.
 fn closest_edge_distance(
     samples: &EdgeSamples,
     along: impl Fn(f64) -> Result<Option<Point3>, CodecError>,
@@ -371,8 +319,6 @@ fn closest_edge_distance(
 ) -> Result<f64, CodecError> {
     let count = samples.points.len();
     distances.resize(count, f64::NAN);
-    // A NaN distance can order first under `total_cmp`, so only finite
-    // distances end the scan early.
     let early = samples.finite && point.is_finite() && tolerance.is_finite();
     let start = *hint;
     let outward = (0..count)
@@ -410,10 +356,6 @@ fn closest_edge_distance(
     Ok(closest.map_or(f64::INFINITY, |(_, distance)| distance))
 }
 
-/// The parameter where `distance` is least and that distance: the sample of
-/// `parameters` with the least of `distances`, refined by golden-section
-/// search over the sample spans on either side of it. The search stops at
-/// the first distance within `enough`. `None` where there are no samples.
 pub(super) fn refine_closest<E>(
     parameters: &[f64],
     distances: &[f64],

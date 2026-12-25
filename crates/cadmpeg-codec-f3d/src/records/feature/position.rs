@@ -61,9 +61,6 @@ impl From<DesignPositionVersion> for u32 {
     }
 }
 
-/// The numbers of zero bytes that can end the Position suffix, the more likely
-/// first, by the version of the operation base type in the type table of the
-/// segment.
 pub(crate) fn suffix_zero_counts(operation_base: Option<u32>) -> &'static [usize] {
     const LONG: usize = suffix::ZERO_TAIL_VALUE.len();
     if operation_base == Some(1) {
@@ -107,7 +104,6 @@ pub(crate) struct DesignCapturedFreedom {
 
 impl DesignCapturedJoint {
     fn encoded_len(&self) -> Option<usize> {
-        // The selector and the freedom count.
         let mut length = 4 + 4;
         for reference in &self.references {
             length += reference_len(reference)?;
@@ -119,8 +115,6 @@ impl DesignCapturedJoint {
     }
 }
 
-/// The bytes of a freedom beside its reference: the leading word and value, two
-/// words, the value, and the trailing byte.
 pub(crate) const FREEDOM_FIXED_LEN: usize = 4 + 8 + 4 + 4 + 8 + 1;
 
 fn reference_len(reference: &ReferenceFields<String, String>) -> Option<usize> {
@@ -141,7 +135,6 @@ pub(crate) struct DesignCapturedPrefix {
 }
 
 impl DesignCapturedPrefix {
-    /// The bytes from the indexed header to the first row.
     fn encoded_len(&self, version: DesignPositionVersion) -> Option<usize> {
         let word = prefix::JOINT_COUNT - prefix::ZERO_WORD;
         let words =
@@ -241,7 +234,6 @@ impl DesignCapturedPositions {
         fixed.then_some(v4::ROW)
     }
 
-    /// The end of the rows when each row reference spans `reference` bytes.
     fn rows_end(&self, start: u64, reference: usize) -> Option<u64> {
         let fixed = row::LEN - 11 + reference;
         self.rows.iter().try_fold(start, |at, position| {
@@ -292,8 +284,3 @@ impl DesignCapturedPositions {
         next_path == self.paths.len()
     }
 }
-
-rewrite_native_scalar!(DesignPositionVersion);
-rewrite_native_scalar!(DesignCapturedPrefix);
-rewrite_native_record!(DesignCapturedPosition, []; {flag, target, matrix, path_index, occurrence});
-rewrite_native_record!(DesignCapturedPositions, []; {class_version, operation_base_version, prefix, rows, paths});

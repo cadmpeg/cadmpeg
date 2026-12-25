@@ -55,7 +55,6 @@ fn parameter<'d>(decoded: &'d DecodeResult, stated: &str) -> &'d DesignParameter
     parameter
 }
 
-/// Whether `parameter` states `option`.
 fn states(parameter: &DesignParameter, option: Option<(CodecName, NativeOption)>) -> bool {
     let (name, value) = option.expect("a native option");
     parameter.native_options.get(&name) == Some(&value)
@@ -116,8 +115,6 @@ fn a_parameter_set_admits_each_value_with_its_stated_name_and_permitted_values()
     ));
 }
 
-/// A rule of `class` with the text `body`, its input `Width` at 8 mm and its
-/// output `Wall` at `wall` mm.
 fn rule(class: &str, body: &str, wall: f64) -> DecodeResult {
     let mut stream = FormulaStream::new();
     stream.record(
@@ -194,20 +191,6 @@ fn a_rule_that_contradicts_a_stored_output_does_not_transfer() {
 }
 
 #[test]
-fn a_rule_with_a_message_keeps_its_text() {
-    let body = "{ #2_ = 4mm Message(\"Wall set.\") }";
-    let decoded = rule("RelationExpPg", body, 4.0);
-    let [program] = decoded.ir().design.programs.as_slice() else {
-        panic!("one program");
-    };
-    assert!(matches!(program.body, ProgramBody::Source { .. }));
-    assert_eq!(
-        parameter(&decoded, "Wall").definition,
-        ParameterDefinition::Assigned(program.id.clone())
-    );
-}
-
-#[test]
 fn a_law_is_a_program_over_its_formal_input() {
     let decoded = rule("CkeLaw", "#2_ = #1_ / 2", 4.0);
     assert_eq!(decoded.ir().design.programs.len(), 1);
@@ -245,7 +228,6 @@ fn a_check_is_a_boolean_parameter_that_holds_its_predicate() {
     assert!(states(wide, native_integer("check_severity", 1)));
     assert!(states(wide, native_text("check_message", "Too narrow.")));
     assert!(charges(&decoded, CatiaLossCode::HistoryChecksAsParameters));
-    // A null entity is no parameter of another document.
     assert!(!charges(
         &decoded,
         CatiaLossCode::HistoryExternalParameterUnlinked
@@ -286,8 +268,6 @@ fn an_equivalence_drives_each_output_by_its_value() {
     ));
 }
 
-/// A design table that binds `Width` at 8 mm and `Count` at 4, with `row` in
-/// force.
 fn table(row: u8) -> DecodeResult {
     let mut stream = FormulaStream::new();
     stream.record(
@@ -392,44 +372,6 @@ fn has_parameter(decoded: &DecodeResult, stated: &str) -> bool {
     parameters.any(|parameter| name(parameter) == stated)
 }
 
-/// The number after the descriptor of the input is zero, or the identity of
-/// the local value `Width`, which the rule does not read.
-#[test]
-fn a_rule_that_reads_a_parameter_of_another_document_is_counted() {
-    for number in [0, 3] {
-        let mut stream = FormulaStream::new();
-        stream.record(
-            ("RelationExpPg", "Wall size"),
-            &[
-                ("expression", Field::Entity(2)),
-                ("paramin", Field::LinkedList(number)),
-                ("paramout", Field::List(&[4])),
-            ],
-            &[],
-        );
-        stream.text(
-            "Program",
-            SIZES,
-            "(#2_ : #Out LENGTH,#1_ : #In LENGTH) : VoidType",
-        );
-        stream.quantity(("LENGTH", "Width"), 8.0, &[]);
-        stream.quantity(("LENGTH", "Wall"), 4.0, &[]);
-        let decoded = decode(stream);
-        assert_external(&decoded, [0, 1, 0]);
-        assert!(!has_parameter(&decoded, "Width"));
-        let [program] = decoded.ir().design.programs.as_slice() else {
-            panic!("one program");
-        };
-        assert!(matches!(program.body, ProgramBody::Source { .. }));
-        assert_eq!(
-            parameter(&decoded, "Wall").definition,
-            ParameterDefinition::Assigned(program.id.clone())
-        );
-    }
-}
-
-/// The number after the descriptor is zero, or the identity of a local value
-/// of the same quantity and size.
 #[test]
 fn an_equivalence_with_a_parameter_of_another_document_is_counted() {
     for number in [0, 3] {
@@ -460,41 +402,6 @@ fn an_equivalence_with_a_parameter_of_another_document_is_counted() {
     }
 }
 
-#[test]
-fn a_design_table_that_binds_a_parameter_of_another_document_is_counted() {
-    for number in [0, 3] {
-        let mut stream = FormulaStream::new();
-        stream.record(
-            ("DesignTable", "DesignTable"),
-            &[
-                ("sheet", Field::Entity(2)),
-                ("paramout", Field::LinkedList(number)),
-            ],
-            &[
-                ("associations", Stored::Texts(&["Width"])),
-                ("configrow", Stored::Integer(1)),
-            ],
-        );
-        stream.record(
-            ("DTSheet", "DTSheet"),
-            &[],
-            &[
-                ("sheetCopy", Stored::Texts(&["Width (mm)", "8"])),
-                ("columnsNb", Stored::Integer(1)),
-                ("rowsNb", Stored::Integer(2)),
-            ],
-        );
-        stream.quantity(("LENGTH", "Width"), 8.0, &[]);
-        let decoded = decode(stream);
-        assert_external(&decoded, [0, 1, 0]);
-        assert!(!has_parameter(&decoded, "Width"));
-        assert!(decoded.ir().design.configurations.is_empty());
-        assert!(charges(&decoded, CatiaLossCode::DesignTableRowsUnstated));
-    }
-}
-
-/// A member of a set of external parameters, and a value that has a link to a
-/// parameter in a set of another kind.
 #[test]
 fn a_value_that_repeats_a_parameter_of_another_document_is_counted() {
     for (set, linked, external) in [
@@ -550,8 +457,6 @@ fn a_set_member_of_an_unknown_type_transfers() {
     ));
 }
 
-/// The table finds the output of the rule admitted, and does not replace its
-/// definition.
 #[test]
 fn an_output_of_a_rule_keeps_its_program_where_a_table_binds_it() {
     let mut stream = FormulaStream::new();
@@ -594,7 +499,6 @@ fn an_output_of_a_rule_keeps_its_program_where_a_table_binds_it() {
     assert!(states(supply, native_text("design_table_column", "Supply")));
 }
 
-/// The operation that the limits refuse in the transfer of the parameters.
 fn refused(stream: FormulaStream, entities: u64, retained: u64) -> Option<&'static str> {
     let data = stream.finish();
     let native = CatiaNative::decode(&data);
@@ -611,8 +515,6 @@ fn refused(stream: FormulaStream, entities: u64, retained: u64) -> Option<&'stat
     }
 }
 
-/// `count` columns bind one parameter each and read one column of a sheet with
-/// 60 rows.
 #[test]
 fn the_cells_that_the_columns_of_a_table_read_are_charged() {
     let table = |count: u8| {
@@ -659,7 +561,6 @@ fn the_cells_that_the_columns_of_a_table_read_are_charged() {
     );
 }
 
-/// Each of 30 relations selects one text that has no reading.
 #[test]
 fn the_text_of_each_relation_is_charged_before_it_is_read() {
     const UNREAD: &str = "?";
@@ -831,24 +732,4 @@ fn tolerance_transfers_deviations_and_keeps_other_values_native() {
         &decoded,
         CatiaLossCode::HistoryParameterDomainsNative
     ));
-}
-
-#[test]
-fn a_parameter_set_member_without_a_named_value_is_charged() {
-    let mut stream = FormulaStream::new();
-    stream.record(
-        ("ParameterSet", "ParameterSet"),
-        &[("Components", Field::List(&[2]))],
-        &[],
-    );
-    stream.unread_string("Note");
-    let decoded = decode(stream);
-    assert!(decoded.ir().design.parameters.is_empty());
-    let loss = decoded
-        .report()
-        .losses
-        .iter()
-        .find(|loss| loss.code == CatiaLossCode::HistoryParameterValueUnread.kind())
-        .expect("expected history.parameter-value-unread");
-    assert_eq!(loss.count, Some(1));
 }

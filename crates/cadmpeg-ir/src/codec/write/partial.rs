@@ -27,8 +27,6 @@ use cadmpeg_core::CodecError;
 
 type FastSet<T> = HashSet<T, FastBuildHasher>;
 
-/// The arenas whose records are left out where only removed records
-/// referenced them.
 const CARRIER_ARENAS: [&str; 8] = [
     "edges",
     "vertices",
@@ -91,7 +89,7 @@ pub fn without_partial_topology(
             body.kind = BodyKind::Sheet;
         }
     }
-    drop_unreferenced(&mut out, &left_out)?;
+    drop_unreferenced(&mut out, &left_out, &mut None)?;
     Ok(Some((out, losses)))
 }
 
@@ -243,8 +241,6 @@ pub fn leave_out(
     left_out
 }
 
-/// Takes the faces for which `out` holds out of `geometry` with their loops
-/// and coedges, and closes every radial ring that ran through one of them.
 fn take_faces(geometry: &mut Topology, out: impl Fn(&Face) -> bool) -> LeftOut {
     let faces: Vec<Face> = geometry.faces.extract_if(.., |face| out(face)).collect();
     let gone: FastSet<&str> = faces.iter().map(|face| face.id.as_str()).collect();
@@ -277,13 +273,18 @@ fn take_faces(geometry: &mut Topology, out: impl Fn(&Face) -> bool) -> LeftOut {
 /// shells. A carrier, edge, vertex, point, or pcurve that only the records left
 /// out referenced is left out with them.
 ///
+/// `outside` is filled where it is `None`. A caller that drops in turns from
+/// documents that differ only in their geometry passes one `outside` to every
+/// turn; any other caller passes `None`.
+///
 /// # Errors
 ///
-/// Returns a malformed error where the geometry does not serialize.
+/// Returns a malformed error where the document does not serialize.
 pub fn without_faces_and_bodies(
     ir: &CadIr,
     faces: &BTreeSet<&str>,
     bodies: &BTreeSet<&str>,
+    outside: &mut Option<NamedOutside>,
 ) -> Result<CadIr, CodecError> {
     let mut out = ir.clone();
     let left_out = leave_out(
@@ -296,13 +297,32 @@ pub fn without_faces_and_bodies(
             body.kind = BodyKind::Sheet;
         }
     }
-    drop_unreferenced(&mut out, &left_out)?;
+    drop_unreferenced(&mut out, &left_out, outside)?;
     Ok(out)
 }
 
-/// Leaves out of `out` each carrier that only `left_out` referenced, keeping
-/// those a record outside the geometry names.
-fn drop_unreferenced(out: &mut CadIr, left_out: &LeftOut) -> Result<(), CodecError> {
+/// Every string that a document holds outside its geometry, which includes the
+/// id of each geometry record that a record outside the geometry names.
+#[derive(Debug)]
+pub struct NamedOutside(BTreeSet<String>);
+
+impl NamedOutside {
+    fn of(ir: &mut CadIr) -> Result<Self, CodecError> {
+        let geometry = std::mem::take(&mut ir.geometry);
+        let outside = to_json(ir);
+        ir.geometry = geometry;
+        let outside = outside?;
+        let mut named = Vec::new();
+        strings(&outside, &mut named);
+        Ok(Self(named.into_iter().map(str::to_owned).collect()))
+    }
+}
+
+fn drop_unreferenced(
+    out: &mut CadIr,
+    left_out: &LeftOut,
+    outside: &mut Option<NamedOutside>,
+) -> Result<(), CodecError> {
     let mut removed = Vec::new();
     macro_rules! record_removed {
         ($($arena:ident),*) => {$(
@@ -312,21 +332,17 @@ fn drop_unreferenced(out: &mut CadIr, left_out: &LeftOut) -> Result<(), CodecErr
         )*};
     }
     record_removed!(bodies, regions, shells, faces, loops, coedges);
-    let geometry = std::mem::take(&mut out.geometry);
-    let outside = to_json(out);
-    out.geometry = geometry;
-    let outside = outside?;
-    let mut named_outside = Vec::new();
-    strings(&outside, &mut named_outside);
-    let named_outside: BTreeSet<String> = named_outside.into_iter().map(str::to_owned).collect();
-    remove_unreferenced(&mut out.geometry, &removed, &named_outside)
+    let named_outside = match outside {
+        Some(named) => named,
+        None => outside.insert(NamedOutside::of(out)?),
+    };
+    remove_unreferenced(&mut out.geometry, &removed, named_outside)
 }
 
 fn to_json<T: serde::Serialize>(record: &T) -> Result<Json, CodecError> {
     cadmpeg_core::serde_erase::to_json_value(record).map_err(CodecError::malformed)
 }
 
-/// Every string a JSON value holds.
 fn strings<'a>(value: &'a Json, into: &mut Vec<&'a str>) {
     match value {
         Json::String(text) => into.push(text),
@@ -336,13 +352,10 @@ fn strings<'a>(value: &'a Json, into: &mut Vec<&'a str>) {
     }
 }
 
-/// Leaves out each record of a carrier arena that only `removed` referenced,
-/// and in turn each that only records left out referenced. A record that a
-/// record outside the geometry names, in `named_outside`, stays.
 fn remove_unreferenced(
     geometry: &mut Topology,
     removed: &[Json],
-    named_outside: &BTreeSet<String>,
+    named_outside: &NamedOutside,
 ) -> Result<(), CodecError> {
     let value = to_json(geometry)?;
     let Json::Object(arenas) = &value else {
@@ -387,7 +400,7 @@ fn remove_unreferenced(
             .is_some_and(|arena| CARRIER_ARENAS.contains(arena));
         if !carrier
             || left_out.contains(&id)
-            || named_outside.contains(&id)
+            || named_outside.0.contains(&id)
             || uses.get(&id).copied().unwrap_or(0) != 0
         {
             continue;

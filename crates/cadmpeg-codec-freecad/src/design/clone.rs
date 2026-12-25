@@ -19,19 +19,15 @@ use super::stored_shape::StoredShapes;
 use super::{bool_selector, property, vector_property, PropertyRecord};
 use crate::native::ObjectRecord;
 
-/// A clone, or why it stays native.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadClone {
-    /// The scalar properties of the object, by name.
     pub(super) parameters: BTreeMap<NonBlankString, String>,
     pub(super) copy: Result<ReadCopy, &'static str>,
 }
 
-/// The object that a clone copies.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadCopy {
     pub(super) source: FeatureId,
-    /// From the place of the source to the place of the clone.
     pub(super) moved: Transform,
 }
 
@@ -42,24 +38,13 @@ const NO_PLACEMENT: &str = "its placement or that of its source is not read";
 const NO_SHAPE: &str = "its shape or that of its source is not decoded";
 const NO_MATCH: &str = "its stored shape is not that of its source at its placement";
 
-/// Whether `object` is a `Draft` clone outside a CAM job: a
-/// `Part::FeaturePython` whose `Proxy` names the class. A clone with a
-/// `PathResource` is a resource of a job, which the process states.
 pub(super) fn is_clone(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     object.type_name == "Part::FeaturePython"
         && property(properties, "PathResource").is_none()
-        && property(properties, "Proxy").is_some_and(names_clone)
+        && property(properties, "Proxy")
+            .is_some_and(|proxy| proxy.is_python_class("draftobjects.clone", "Clone"))
 }
 
-fn names_clone(proxy: &PropertyRecord) -> bool {
-    proxy.type_name == "App::PropertyPythonObject"
-        && proxy.values().iter().any(|value| {
-            value.attributes.get("class").map(String::as_str) == Some("Clone")
-                && value.attributes.get("module").map(String::as_str) == Some("draftobjects.clone")
-        })
-}
-
-/// The clone of `owned`. `settle` compares it with its stored shape.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     owned: &[&PropertyRecord],
@@ -111,7 +96,6 @@ fn read_copy(
     }))
 }
 
-/// The placement that `owned` stores, the identity where it stores none.
 fn placement(owned: &[&PropertyRecord]) -> Option<Transform> {
     match property(owned, "Placement") {
         Some(property) => crate::placement::placement_matrix_unreported(property)
@@ -120,8 +104,6 @@ fn placement(owned: &[&PropertyRecord]) -> Option<Transform> {
     }
 }
 
-/// Keeps native each clone whose stored shape is not that of its source, moved
-/// from the place of the source to the place of the clone.
 pub(super) fn settle(geometry: &Topology, features: &mut [ReadFeature]) {
     let sources = features
         .iter()

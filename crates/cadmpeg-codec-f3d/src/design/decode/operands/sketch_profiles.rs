@@ -47,8 +47,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
-/// The loss of an Extrude, the feature or scope `owner`, with `profile_count`
-/// Sketch-profile operands of unknown composition.
 pub(crate) fn unresolved_profile_group_loss(
     owner: &str,
     profile_count: usize,
@@ -58,8 +56,6 @@ pub(crate) fn unresolved_profile_group_loss(
     ))
 }
 
-/// Several Sketch-profile operands of one Extrude are one selection when they
-/// name the same Sketch and each carries a region selection.
 pub(crate) fn composable_sketch_profiles(profiles: &[DesignSketchProfileOperand]) -> bool {
     let Some(first) = profiles.first() else {
         return false;
@@ -70,8 +66,6 @@ pub(crate) fn composable_sketch_profiles(profiles: &[DesignSketchProfileOperand]
         })
 }
 
-/// Resolve the unique sketch-profile frame named by profile-based scopes, and
-/// record the Extrudes whose operands carry text selections.
 pub(crate) fn bind_sketch_profiles(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -128,7 +122,6 @@ pub(crate) fn bind_sketch_profiles(
             }
             profiles.push(profile);
         }
-        // The other operands alone would state a part of the profile.
         if unread {
             continue;
         }
@@ -249,9 +242,6 @@ pub(in crate::design) fn parse_sketch_profile(
     .filter(|profile| !lacks_selection(bytes, profile))
 }
 
-/// Whether `profile` has a separate status record and a selection record that
-/// holds no readable region or text selection. A profile without a selection
-/// states its whole Sketch, which such a record does not select.
 fn lacks_selection(bytes: &[u8], profile: &DesignSketchProfileOperand) -> bool {
     profile.region_selection.is_none()
         && usize::try_from(profile.byte_offset())
@@ -287,7 +277,6 @@ fn parse_indexed_frame<'a>(
     {
         return None;
     }
-    // A separate status record is proven above; the ordinary one is `N + 2`.
     let names_marker = |at| {
         separate_marker || marked_record_reference(bytes, at) == header.record_index.checked_add(2)
     };
@@ -454,8 +443,6 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
     selection_delta: u32,
 ) -> Option<DesignSketchProfileRegionSelection> {
     const COUNT_LEN: usize = 4;
-    // Each counted region stores at least its four-byte loop count, so the
-    // bytes after a count bound it.
     let fits = |count: u32, after: usize| {
         usize::try_from(count)
             .ok()
@@ -506,8 +493,6 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
     if region_count == 0 || !fits(region_count, region_count_end) {
         return None;
     }
-    // The regions, the atomic regions, and the offset of the companion header
-    // of a selection whose members all have `member_len` bytes.
     let read = |member_len: usize| {
         let mut cursor = region_count_end;
         let mut regions = Vec::new();
@@ -562,10 +547,6 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
     })
 }
 
-/// The boundary loops of one selected or atomic region, starting at its
-/// nonzero u32 loop count. Each member has `member_len` bytes, and each loop
-/// ends with an exterior byte. Returns the loops and the offset after the last
-/// exterior byte.
 pub(super) fn parse_sketch_profile_region_loops(
     bytes: &[u8],
     at: usize,
@@ -575,7 +556,6 @@ pub(super) fn parse_sketch_profile_region_loops(
     const COUNT_LEN: usize = 4;
     const EXTERIOR_LEN: usize = 1;
     let loop_count = View::u32_le_at(bytes, at)?;
-    // Each loop holds at least a count, one member, and its exterior byte.
     let minimum_loop_len = COUNT_LEN
         .checked_add(member_len)?
         .checked_add(EXTERIOR_LEN)?;
@@ -602,10 +582,6 @@ pub(super) fn parse_sketch_profile_region_loops(
     Some((loops, cursor))
 }
 
-/// One counted member list of a nested sketch-profile selection, starting
-/// at its u32 member count. Each member has `member_len` bytes, and
-/// `trailing_minimum_len` bytes must follow the list. Returns the list and the
-/// offset after its last member.
 pub(super) fn parse_sketch_profile_region_members(
     bytes: &[u8],
     mut cursor: usize,
@@ -636,7 +612,6 @@ pub(super) fn parse_sketch_profile_region_members(
             cursor.checked_add(region_member::CURVE_PRIMARY_ID)?,
         )?)?;
         let incidence_words_offset = cursor.checked_add(region_member::ZERO_WORD_AFTER_PRIMARY)?;
-        // A short member ends before the two last zero words.
         let word_count = member_len.checked_sub(region_member::ZERO_WORD_AFTER_PRIMARY)? / 4;
         let mut incidence_words = [0; 8];
         for (ordinal, word) in incidence_words.iter_mut().take(word_count).enumerate() {
@@ -696,8 +671,6 @@ pub(super) fn parse_sketch_profile_region_members(
     ))
 }
 
-/// Chain-record bytes after its fourteen zero bytes and before the typed
-/// Sketch scope reference.
 pub(super) const TYPED_PROFILE_CHAIN_MARKER: [u8; 6] = [1, 1, 1, 0, 0, 0];
 
 pub(crate) fn decode_profile_curve_selections(
@@ -761,14 +734,10 @@ pub(crate) fn decode_profile_curve_selections(
     Ok(out)
 }
 
-/// The typed entry kind that is read as the kind `2`, by assumption.
 const ASSUMED_ENTRY_KIND: u32 = 0;
-/// Entry kinds of a typed-reference profile identity record.
 const TYPED_ENTRY_KINDS: &[u32] = &[ASSUMED_ENTRY_KIND, 2];
-/// Entry kinds of a compact-reference profile identity record.
 const COMPACT_ENTRY_KINDS: &[u32] = &[3];
 
-/// The loss of each selection with an entry whose kind is read by assumption.
 pub(crate) fn profile_entry_kind_losses(
     selections: &[crate::records::topology::entity_selection::DesignProfileCurveSelection],
 ) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
@@ -931,14 +900,9 @@ pub(super) fn parse_profile_curve_selection_prefix(
     ))
 }
 
-/// Type GUID of the typed references that a profile status record counts.
 const PROFILE_STATUS_REFERENCE_TYPE_GUID: &str = "1ABFB679-C79B-4F24-AD6C-215A7DCE1AC4";
-/// ASCII marker of a lost profile-reference record.
 const PROFILE_REFERENCE_LOST: &[u8] = b"PROFILE_REFERENCE_LOST";
 
-/// The lost profile-reference records that the typed profile status record at
-/// `status_at` references, in stored order. A status record whose fixed
-/// fields or counted references do not decode references none.
 fn lost_profile_references(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -984,8 +948,6 @@ fn lost_profile_references(
     lost
 }
 
-/// Whether the record at `record_at` is a lost profile-reference record:
-/// its indexed header, fourteen zero bytes, the marker length, and the marker.
 fn lost_profile_reference_record(bytes: &[u8], record_at: usize) -> bool {
     let zero_at = record_at + lost_record::ZERO_RUN_14;
     let length_at = record_at + lost_record::MARKER_LENGTH;
@@ -996,10 +958,6 @@ fn lost_profile_reference_record(bytes: &[u8], record_at: usize) -> bool {
         && bytes.get(marker_at..record_at + lost_record::LEN) == Some(PROFILE_REFERENCE_LOST)
 }
 
-/// The record indices that typed local references of type
-/// [`crate::design::decode::sketch::SKETCH_CONTAINER_TYPE_GUID`] name inside the frame of the record at
-/// `record_at`, in stored order without repeats. The frame ends at the next
-/// indexed record header.
 pub(super) fn typed_sketch_container_references(bytes: &[u8], record_at: usize) -> Vec<u32> {
     use crate::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
     let mut containers = Vec::new();
@@ -1050,8 +1008,6 @@ pub(super) fn parse_profile_curve_selection(
         else {
             return Ok(None);
         };
-        // A nested region selection whose members name curves without a
-        // secondary identity is the sketch-profile frame's own selection.
         if parse_sketch_profile_region_selection(bytes, header.record_index, paired_at)
             .is_some_and(|selection| !selection.has_secondary_identity())
         {
@@ -1066,8 +1022,6 @@ pub(super) fn parse_profile_curve_selection(
     Ok(selection.valid_layout().then_some(selection))
 }
 
-/// Smallest stored region: a loop count, an entry count, one entry and the
-/// exterior flag.
 pub(super) const MIN_PROFILE_REGION_BYTES: usize = 49;
 
 pub(super) fn parse_profile_region(
@@ -1161,7 +1115,6 @@ pub(super) fn parse_profile_region_groups(
     }
     let mut view = field!(View::over_retained(bytes).child(start, end));
     let count = field!(view.u32_le());
-    // A group is one region and the u32 count of its further regions.
     let count = field!(view.counted(u64::from(count), MIN_PROFILE_REGION_BYTES + 4)).get();
     if count == 0 {
         return Ok(None);
@@ -1183,12 +1136,8 @@ pub(super) fn parse_profile_region_groups(
     Ok((view.remaining() == 0).then_some(groups))
 }
 
-/// Chain-record bytes after its fourteen zero bytes and before the typed
-/// reference back to the selection record of a sketchless chain record.
 pub(super) const SKETCHLESS_PROFILE_CHAIN_MARKER: [u8; 6] = [1, 1, 0, 0, 0, 0];
 
-/// The asset GUID of the typed-reference or compact profile selection at
-/// `header` when its chain record is sketchless.
 pub(super) fn sketchless_profile_selection_asset(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -1253,8 +1202,6 @@ pub(super) fn sketchless_profile_selection_asset(
     Some(asset_guid)
 }
 
-/// The `feature.extrude-profile-sketch-absent` note for selection record
-/// `selection_record` of the Extrude `feature`.
 pub(super) fn sketchless_profile_selection_loss(
     selection_record: u32,
     feature: &str,
@@ -1275,9 +1222,6 @@ pub(super) fn sketchless_profile_selection_loss(
     crate::loss::F3dLossCode::FeatureExtrudeProfileSketchAbsent.note(message)
 }
 
-/// One `feature.extrude-profile-sketch-absent` note for each Extrude profile
-/// member that stays native and whose typed-reference or compact selection
-/// has a sketchless chain record.
 pub(crate) fn sketchless_profile_selection_losses(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],

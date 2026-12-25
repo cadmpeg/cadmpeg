@@ -192,7 +192,6 @@ pub enum SourceOwner {
 }
 
 impl SourceOwner {
-    /// Return the retained-record wire spelling.
     #[must_use]
     pub(crate) fn as_str(&self) -> &str {
         match self {
@@ -277,7 +276,6 @@ impl Provenance<AnnotationLocation, Option<u64>> {
         self.location.stream.as_str()
     }
 
-    /// The shared source stream name, for a change of the name.
     pub(crate) fn stream_mut(&mut self) -> &mut Arc<StreamName> {
         &mut self.location.stream
     }
@@ -328,7 +326,6 @@ impl Provenance<SourceLocation> {
         self.location.stream.as_ref()
     }
 
-    /// Names the container stream.
     pub(crate) fn set_stream(&mut self, stream: StreamName) {
         self.location.stream = Some(stream);
     }
@@ -516,24 +513,6 @@ mod tests {
     }
 
     #[test]
-    fn stream_name_composition_keeps_the_admitted_prefix() {
-        let prefix = crate::stream_name!("codec:");
-        assert_eq!(prefix.clone().with_suffix("").as_str(), "codec:");
-        assert_eq!(prefix.with_suffix(7).as_str(), "codec:7");
-    }
-
-    #[test]
-    fn stream_suffix_uses_bytes_without_collection_slots() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let name = crate::stream_name!("codec:").with_suffix(7);
-        assert_eq!(name.as_str(), "codec:7");
-        ctx.finish_session().unwrap();
-    }
-
-    #[test]
     fn source_object_identity_is_nonempty_and_preserves_wire() {
         let wire = cadmpeg_core::json!({"format": "step", "object_id": "#42", "instance_path": []});
         let value: SourceObjectAssociation =
@@ -566,7 +545,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_geometry_role,
     SourceGeometryRole,

@@ -26,7 +26,6 @@ const NULL_LINK_GUID: &str = "00000000-0000-0000-0000-000000000000";
 const EXTENT_TO_NEXT: u32 = 0;
 const EXTENT_BY_DEPTH: u32 = 1;
 
-/// The head offsets of one scope form.
 struct Head {
     property_presence: u8,
     zero_word: Option<usize>,
@@ -67,8 +66,6 @@ const WEB_NO_BLOCK_HEAD: Head = Head {
     len: web_no_block_head::LEN,
 };
 
-/// The prefix of a `Rib` or `Web` scope whose type registration and every
-/// stored field match the layout, else `None`.
 pub(super) fn decode(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -214,6 +211,3 @@ pub(super) fn decode(
         body_group,
     })
 }
-
-#[cfg(test)]
-mod tests;

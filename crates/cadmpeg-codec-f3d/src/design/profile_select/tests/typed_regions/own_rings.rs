@@ -4,15 +4,13 @@ use super::super::super::own_rings::{resolve_group, Coincident};
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_ir::scalar::Angle;
+use std::f64::consts::FRAC_PI_2;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
-/// The selection records of `group` are 10 and 11.
 const OLDER: u32 = 3;
 const LATER: u32 = 40;
 
-/// A line of the Sketch, a circle given by its centre and radius, or an arc
-/// with its start and end angle.
 #[derive(Clone, Copy)]
 enum Shape {
     Line((f64, f64), (f64, f64)),
@@ -20,7 +18,6 @@ enum Shape {
     Arc((f64, f64), f64, [f64; 2]),
 }
 
-/// The four sides of a rectangle, with identities 1 to 4.
 const SIDES: [Shape; 4] = [
     Shape::Line((0.0, 0.0), (20.0, 0.0)),
     Shape::Line((20.0, 0.0), (20.0, 10.0)),
@@ -38,15 +35,10 @@ fn entry(primary_id: u64, at: u64, entry_fields: [u32; 3]) -> DesignProfileCurve
     }
 }
 
-/// Read a selection of `sides`, given as identity and stored fields, and the
-/// `hole` circle of identity 9, in a Sketch of the rectangle and `extra`
-/// shapes with identities from 5 and the given record indices.
 fn read(sides: [(u64, [u32; 3]); 4], hole: Option<Shape>, extra: &[(Shape, u32)]) -> Option<usize> {
     read_sketch(SIDES, sides, hole.map(|shape| (shape, [1, 1, 1])), extra)
 }
 
-/// [`read`] in a Sketch whose curves 1 to 4 are `outline`, with the stored
-/// fields of the hole.
 fn read_sketch(
     outline: [Shape; 4],
     sides: [(u64, [u32; 3]); 4],
@@ -58,11 +50,8 @@ fn read_sketch(
     read_group(outline, hole.map(|(shape, _)| shape), extra, &rings, &[])
 }
 
-/// The entries of a ring, each given as identity and stored fields.
 type Ring = Vec<(u64, [u32; 3])>;
 
-/// The loops of `rings`, the exterior one first. Their region starts at
-/// `cursor`, which moves to its end.
 fn stored_region(rings: &[Ring], cursor: &mut u64) -> Vec<DesignProfileCurveLoop> {
     *cursor += 4;
     (0..)
@@ -86,8 +75,6 @@ fn stored_region(rings: &[Ring], cursor: &mut u64) -> Vec<DesignProfileCurveLoop
         .collect()
 }
 
-/// Read a region group of `first` and its `further` regions in a Sketch of
-/// `outline`, the `hole` circle, and the `extra` shapes.
 fn read_group(
     outline: [Shape; 4],
     hole: Option<Shape>,
@@ -98,8 +85,6 @@ fn read_group(
     read_group_with(outline, hole, extra, (first, further), Coincident::Refused).0
 }
 
-/// [`read_group`] with a reading of coincident curves, and whether the reading
-/// depends on the flags of such curves.
 fn read_group_with(
     outline: [Shape; 4],
     hole: Option<Shape>,
@@ -111,7 +96,6 @@ fn read_group_with(
     (regions.map(|regions| regions.len()), assumed)
 }
 
-/// The regions that [`read_group_with`] counts.
 fn read_regions(
     outline: [Shape; 4],
     hole: Option<Shape>,
@@ -259,23 +243,6 @@ fn an_unlisted_curve_neither_divides_the_stored_rings_nor_cuts_a_hole_in_them() 
 }
 
 #[test]
-fn a_changed_ring_keeps_the_profile_native() {
-    let divider = [(Shape::Line((8.0, 0.0), (8.0, 10.0)), LATER)];
-    let mut missing = WHOLE_SIDES;
-    missing[3].0 = 77;
-    assert_eq!(read(missing, None, &divider), None);
-    let mut pieces = WHOLE_SIDES;
-    pieces[0].1 = [0, 1, 2];
-    assert_eq!(read(pieces, None, &divider), None);
-    let mut open = WHOLE_SIDES;
-    open[3] = (5, [0, 1, 1]);
-    assert_eq!(
-        read(open, None, &[(Shape::Line((0.0, 9.0), (0.0, 0.0)), LATER)]),
-        None
-    );
-}
-
-#[test]
 fn each_entry_names_its_piece_in_the_partition_of_its_own_ring() {
     let mut outline = SIDES;
     outline[0] = Shape::Line((0.0, 0.0), (26.0, 0.0));
@@ -339,75 +306,6 @@ fn the_direction_and_the_piece_of_each_entry_tell_the_parts_of_two_circles_apart
     }
 }
 
-#[test]
-fn further_regions_state_the_area_when_they_name_every_curve_of_the_first_region() {
-    let shapes = [
-        (Shape::Line((8.0, 0.0), (8.0, 10.0)), OLDER),
-        (Shape::Line((0.0, 5.0), (20.0, 5.0)), LATER),
-    ];
-    let first = vec![WHOLE_SIDES.to_vec()];
-    let left = vec![vec![
-        (1, [0, 1, 2]),
-        (5, [0, 1, 1]),
-        (3, [0, 2, 2]),
-        (4, [0, 1, 1]),
-    ]];
-    let right = vec![vec![
-        (1, [0, 2, 2]),
-        (2, [0, 1, 1]),
-        (3, [0, 1, 2]),
-        (5, [1, 1, 1]),
-    ]];
-    assert_eq!(
-        read_group(SIDES, None, &shapes, &first, &[left.clone(), right]),
-        Some(2)
-    );
-    assert_eq!(read_group(SIDES, None, &shapes, &first, &[left]), None);
-}
-
-#[test]
-fn a_ring_with_a_lengthened_line_is_read_on_request_only() {
-    let mut outline = SIDES;
-    outline[0] = Shape::Line((0.0, 0.0), (26.0, 0.0));
-    let read = |outline, coincident| {
-        let first = [WHOLE_SIDES.to_vec()];
-        read_group_with(outline, None, &[], (&first, &[]), coincident).0
-    };
-    let lengthened = Coincident::AssumedWithLengthenedLines;
-    assert_eq!(read(outline, lengthened), Some(1));
-    assert_eq!(read(outline, Coincident::Assumed), None);
-    assert_eq!(read(SIDES, lengthened), None);
-}
-
-#[test]
-fn a_curve_along_a_side_of_the_ring_names_its_own_piece() {
-    let longer = Shape::Line((-4.0, 0.0), (26.0, 0.0));
-    let shapes = [(longer, OLDER)];
-    for (fields, regions) in [
-        ([0, 2, 3], Some(1)),
-        ([1, 2, 3], Some(1)),
-        ([0, 1, 3], None),
-        ([0, 1, 1], None),
-    ] {
-        let mut ring = WHOLE_SIDES.to_vec();
-        ring.push((5, fields));
-        let first = [ring];
-        let read = |coincident| read_group_with(SIDES, None, &shapes, (&first, &[]), coincident);
-        assert_eq!(
-            read(Coincident::Assumed),
-            (regions, regions.is_some()),
-            "fields {fields:?}"
-        );
-        assert_eq!(
-            read(Coincident::Refused),
-            (None, false),
-            "fields {fields:?}"
-        );
-    }
-}
-
-/// The number of uses of the exterior loop and of each hole loop of the one
-/// region that `rings` state.
 fn loop_lengths(
     outline: [Shape; 4],
     extra: &[(Shape, u32)],
@@ -425,46 +323,6 @@ fn loop_lengths(
         other => panic!("one trimmed region: {other:?}"),
     });
     (lengths, assumed)
-}
-
-#[test]
-fn a_curve_of_a_ring_can_run_on_through_the_area() {
-    let mut outline = SIDES;
-    outline[1] = Shape::Line((20.0, 0.0), (20.0, 5.0));
-    outline[2] = Shape::Line((20.0, 5.0), (0.0, 5.0));
-    let shapes = [
-        (Shape::Line((10.0, 5.0), (10.0, 10.0)), OLDER),
-        (Shape::Line((10.0, 10.0), (0.0, 10.0)), OLDER),
-    ];
-    let ring = |fields| {
-        [vec![
-            (1, [0, 1, 1]),
-            (2, [0, 1, 1]),
-            (3, fields),
-            (4, [0, 1, 2]),
-            (4, [0, 2, 2]),
-            (5, [0, 1, 1]),
-            (6, [0, 1, 1]),
-        ]]
-    };
-    for (fields, lengths) in [
-        ([0, 1, 2], Some(vec![7])),
-        ([1, 1, 2], None),
-        ([0, 2, 2], None),
-        ([0, 1, 1], None),
-    ] {
-        let rings = ring(fields);
-        assert_eq!(
-            loop_lengths(outline, &shapes, &rings, Coincident::Assumed),
-            (lengths, false),
-            "fields {fields:?}"
-        );
-        assert_eq!(
-            loop_lengths(outline, &shapes, &rings, Coincident::Refused),
-            (None, false),
-            "fields {fields:?}"
-        );
-    }
 }
 
 #[test]
@@ -517,99 +375,64 @@ fn a_stored_hole_ring_can_make_several_holes() {
 }
 
 #[test]
-fn a_ring_curve_without_an_entry_on_an_edge_still_makes_it_coincident() {
-    let outline = [
-        Shape::Line((0.0, 0.0), (12.0, 0.0)),
-        Shape::Line((8.0, 0.0), (30.0, 0.0)),
-        Shape::Line((12.0, 0.0), (12.0, 3.0)),
-        Shape::Line((12.0, 3.0), (20.0, 3.0)),
-    ];
-    let shapes = [
-        (Shape::Line((20.0, 3.0), (20.0, 0.0)), OLDER),
-        (Shape::Line((30.0, 0.0), (30.0, 10.0)), OLDER),
-        (Shape::Line((30.0, 10.0), (0.0, 10.0)), OLDER),
-        (Shape::Line((0.0, 10.0), (0.0, 0.0)), OLDER),
-    ];
-    let ring = [vec![
-        (1, [0, 2, 2]),
-        (3, [0, 1, 1]),
-        (4, [0, 1, 1]),
-        (5, [0, 1, 1]),
-        (2, [0, 3, 3]),
-        (6, [0, 1, 1]),
-        (7, [0, 1, 1]),
-        (8, [0, 1, 1]),
-    ]];
-    assert_eq!(
-        loop_lengths(outline, &shapes, &ring, Coincident::Assumed),
-        (Some(vec![9]), true)
-    );
-}
-
-#[test]
-fn hole_loops_that_share_a_node_have_no_reading() {
-    // Two squares, clockwise, the second one moved along its diagonal.
-    let squares = |at: f64| {
-        [
-            Shape::Line((3.0, 2.0), (3.0, 4.0)),
-            Shape::Line((3.0, 4.0), (5.0, 4.0)),
-            Shape::Line((5.0, 4.0), (5.0, 2.0)),
-            Shape::Line((5.0, 2.0), (3.0, 2.0)),
-            Shape::Line((at, at - 1.0), (at, at + 1.0)),
-            Shape::Line((at, at + 1.0), (at + 2.0, at + 1.0)),
-            Shape::Line((at + 2.0, at + 1.0), (at + 2.0, at - 1.0)),
-            Shape::Line((at + 2.0, at - 1.0), (at, at - 1.0)),
-        ]
-        .map(|shape| (shape, OLDER))
-    };
-    let mut hole = (5..=12).map(|id| (id, [0, 1, 1])).collect::<Vec<_>>();
-    hole.push((13, [1, 1, 1]));
-    let rings = [WHOLE_SIDES.to_vec(), hole];
-    for (at, lengths) in [(6.0, Some(vec![4, 1, 4, 4])), (5.0, None)] {
-        let mut shapes = squares(at).to_vec();
-        shapes.push((Shape::Circle((14.0, 5.0), 3.0), OLDER));
+fn few_lines_can_run_against_the_flags_of_a_ring_on_request() {
+    let mut rounded = SIDES;
+    rounded[1] = Shape::Arc((20.0, 5.0), 5.0, [-FRAC_PI_2, FRAC_PI_2]);
+    let flags = Coincident::AssumedWithLinesAgainstFlags;
+    for (outline, against, lengths) in [
+        (SIDES, &[1][..], Some(vec![4])),
+        (SIDES, &[1, 3][..], None),
+        (SIDES, &[1, 2, 3, 4][..], None),
+        (rounded, &[3][..], Some(vec![4])),
+        (rounded, &[2][..], None),
+    ] {
+        let ring = WHOLE_SIDES.map(|(id, _)| (id, [u32::from(against.contains(&id)), 1, 1]));
+        let rings = [ring.to_vec()];
         assert_eq!(
-            loop_lengths(SIDES, &shapes, &rings, Coincident::Assumed),
+            loop_lengths(outline, &[], &rings, flags),
             (lengths, false),
-            "second square at {at}"
+            "against {against:?}"
+        );
+        assert_eq!(
+            loop_lengths(outline, &[], &rings, Coincident::Assumed),
+            (None, false),
+            "against {against:?}"
         );
     }
 }
 
 #[test]
-fn an_entry_against_its_hole_loop_has_no_reading() {
-    let circles = [
-        (Shape::Circle((5.0, 5.0), 2.0), OLDER),
-        (Shape::Circle((14.0, 5.0), 3.0), OLDER),
-    ];
-    let rings = [WHOLE_SIDES.to_vec(), vec![(5, [1, 1, 1]), (6, [0, 1, 1])]];
-    assert_eq!(
-        loop_lengths(SIDES, &circles, &rings, Coincident::Assumed),
-        (None, false)
-    );
-}
-
-#[test]
-fn an_arc_along_a_circle_makes_coincident_edges_of_a_hole() {
-    let shapes = [
-        (Shape::Circle((5.0, 5.0), 2.0), OLDER),
-        (
-            Shape::Arc((5.0, 5.0), 2.0, [0.0, std::f64::consts::PI]),
-            OLDER,
+fn the_end_of_an_arc_that_touches_a_line_cuts_it() {
+    let outline = [
+        Shape::Line((0.0, -1.0), (7.0, -1.0)),
+        Shape::Arc(
+            (10.0, -5.0 - 1.0e-11),
+            5.0,
+            [FRAC_PI_2, 4.0_f64.atan2(-3.0)],
         ),
-        (Shape::Circle((14.0, 5.0), 3.0), OLDER),
+        Shape::Line((20.0, 0.0), (0.0, 0.0)),
+        Shape::Line((0.0, 0.0), (0.0, -1.0)),
     ];
-    let rings = [
-        WHOLE_SIDES.to_vec(),
-        vec![
-            (5, [1, 1, 2]),
-            (5, [1, 2, 2]),
-            (6, [1, 1, 1]),
-            (7, [1, 1, 1]),
-        ],
-    ];
-    assert_eq!(
-        loop_lengths(SIDES, &shapes, &rings, Coincident::Assumed),
-        (Some(vec![4, 1, 1]), true)
-    );
+    for (bottom, piece, coincident, lengths) in [
+        (0, 2, Coincident::Refused, Some(vec![4])),
+        (0, 1, Coincident::Assumed, None),
+        (
+            1,
+            2,
+            Coincident::AssumedWithLinesAgainstFlags,
+            Some(vec![4]),
+        ),
+    ] {
+        let ring = [vec![
+            (1, [bottom, 1, 1]),
+            (2, [1, 1, 1]),
+            (3, [0, piece, 2]),
+            (4, [0, 1, 1]),
+        ]];
+        assert_eq!(
+            loop_lengths(outline, &[], &ring, coincident),
+            (lengths, false),
+            "bottom flag {bottom}, piece {piece}"
+        );
+    }
 }

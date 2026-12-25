@@ -26,25 +26,17 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// Type GUID of the direct persistent face selection carried by a `Hole`.
 const HOLE_FACE_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 
-/// Type GUID of the reconstructed construction plane record that a direct
-/// persistent selection owns. Its type version is `0`.
 const RECONSTRUCTED_PLANE_TYPE_GUID: &str = "8D424E29-DE23-4B1F-A3AD-84C52A497D1A";
 
-/// Point-data `refType` of a point on a face or reconstructed plane.
 const POINT_DATA_HOST_POINT: u32 = 17;
 
-/// Records after a direct persistent selection that can belong to it.
 // resource-cap: MAX_SELECTION_CHAIN = 4
 const MAX_SELECTION_CHAIN: u32 = 16;
 
-/// Accepted norm error for a serialized Hole drilling direction.
 const EPS_HOLE_DIRECTION_NORM: f64 = 1.0e-12;
 
-/// Longest standard sizing name, in UTF-16 code units, that a Hole extent
-/// block admits.
 // resource-cap: MAX_HOLE_STANDARD_NAME = 2
 const MAX_HOLE_STANDARD_NAME: usize = 256;
 
@@ -53,14 +45,6 @@ pub(in crate::design::decode) struct ExactHole {
     pub(in crate::design::decode) input_loss: Option<LossNote>,
 }
 
-/// Decode the exact point-and-direction carrier owned by a `Hole` scope.
-///
-/// The carrier's versioned base level is distinct from the `WorkPoint` level:
-/// it writes the position, direction, two construction parameters, `refType`,
-/// and a counted input-reference run. Version four inserts tangent-point data
-/// before that run; version one omits it and retains additional class members
-/// before the paired header. The type GUID and version select the layout; the
-/// dynamic class tag does not.
 pub(in crate::design::decode) fn exact_hole_construction(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -186,9 +170,6 @@ pub(in crate::design::decode) fn exact_hole_construction(
     }))
 }
 
-/// Read every point-data record that `scope` references, in reference order.
-/// A record that does not read leaves no location, so a partial run cannot
-/// stand for the Hole's placements.
 fn hole_locations(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -243,13 +224,6 @@ fn hole_locations(
         .unwrap_or_default()
 }
 
-/// Read the reconstructed construction plane that the direct persistent
-/// selection at `selection` owns.
-///
-/// The plane record is the only record of type `8D424E29-...` and version `0`
-/// between the selection and the next direct persistent selection. Its payload
-/// stores two f64 minimum extents, a zero byte, the origin, the u axis, the v
-/// axis, and two f64 maximum extents.
 fn reconstructed_plane(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -264,7 +238,6 @@ fn reconstructed_plane(
         match stream_types.get(u64::from(record_index)) {
             Some((HOLE_FACE_SELECTION_TYPE_GUID, _)) => break,
             Some((RECONSTRUCTED_PLANE_TYPE_GUID, 0)) => {
-                // The record has one indexed header and no paired header.
                 if let &[start] = records.offsets(record_index) {
                     if let Some(plane) =
                         reconstructed_plane_at(bytes, start, selection, record_index)
@@ -291,7 +264,6 @@ fn reconstructed_plane_at(
     if View::u32_le_at(bytes, after_tag) != Some(record_index) {
         return None;
     }
-    // The record name is empty.
     let name_at = after_tag.checked_add(8)?;
     if View::u32_le_at(bytes, name_at)? != 0 {
         return None;
@@ -318,8 +290,6 @@ fn reconstructed_plane_at(
     })
 }
 
-/// Read the Hole extent controls of `scope`. `type_version` is the Hole type
-/// version that the scope class row states.
 pub(super) fn hole_extent(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -337,8 +307,6 @@ pub(super) fn hole_extent(
     hole_extent_payload(bytes, prologue, extent_layout(type_version?)?)
 }
 
-/// The extent block of a Hole type version: whether a u32 word precedes the
-/// `01 01` marker, and whether an extent control byte follows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ExtentLayout {
     leading_word: bool,
@@ -429,7 +397,6 @@ fn hole_extent_payload(
     })
 }
 
-/// The fields that type versions 5 and 7 store after their extent controls.
 struct HoleStandardBlock {
     standard: Option<hole::DesignHoleStandard>,
     direction_control: Option<crate::records::identity::Located<u8>>,
@@ -491,8 +458,6 @@ fn hole_standard_block(bytes: &[u8], controls: usize, flag: u8) -> Option<HoleSt
     })
 }
 
-/// The one direct support-face selection that `scope` references, at
-/// `record` where it is given.
 fn exact_hole_face_selection(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

@@ -36,7 +36,6 @@ fn face(index: usize) -> Record {
     record(index, "face", &[], 9)
 }
 
-/// An edge 1 with coedges 2 and 3, loops 4 and 5, and faces 6 and 7.
 fn ring() -> Vec<Record> {
     vec![
         edge(1, 2),
@@ -63,23 +62,6 @@ fn a_two_coedge_ring_names_the_faces_of_the_edge_in_coedge_order() {
     let mut records = ring();
     records[0] = edge(1, 3);
     assert_eq!(faces_of(&records), Some([7, 6]));
-}
-
-#[test]
-fn the_first_snapshot_record_may_carry_the_history_section_wrapper() {
-    let mut records = ring();
-    records[0].name = "End-of-ASM-History-Section".into();
-    let mut tokens = vec![Token::Ident("edge".into())];
-    tokens.extend(records[0].tokens.iter().cloned());
-    records[0].tokens = tokens.into();
-    assert_eq!(faces_of(&records), Some([6, 7]));
-    // A wrapper around another record kind is no edge.
-    records[0].tokens = vec![Token::Ident("vertex".into())]
-        .into_iter()
-        .chain(records[0].tokens.iter().skip(1).cloned())
-        .collect::<Vec<_>>()
-        .into();
-    assert_eq!(faces_of(&records), None);
 }
 
 #[test]

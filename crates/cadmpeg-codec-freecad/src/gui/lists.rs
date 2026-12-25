@@ -8,7 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteBinary32;
 
 use super::color::convert_packed_alpha;
+use crate::layout::fillet_edge_item;
 use crate::native::GuiPropertyRecord;
+use crate::real_list;
 
 #[derive(Clone)]
 pub(super) struct GuiMaterial {
@@ -67,16 +69,10 @@ pub(super) fn validate_gui_list_payloads(
                 parse_color_list(view, entry_name, requires_alpha_conversion)?;
             }
             "App::PropertyFloatList" => {
-                validate_finite_list(view, entry_name, "float-list", "value", 8, |view| {
-                    Some(view.f64_le()?.is_finite())
-                })?;
+                real_list::read::<1>(view).map_err(real_fault("float-list", entry_name))?;
             }
             "Part::PropertyFilletEdges" => {
-                validate_finite_list(view, entry_name, "fillet-edges", "radius", 20, |view| {
-                    view.i32_le()?;
-                    let [first, second] = [view.f64_le()?, view.f64_le()?];
-                    Some(first.is_finite() && second.is_finite())
-                })?;
+                validate_fillet_edges(view, entry_name)?;
             }
             "App::PropertyMaterialList" => {
                 let version = property
@@ -100,14 +96,10 @@ pub(super) fn validate_gui_list_payloads(
                 );
             }
             "App::PropertyPlacementList" => {
-                validate_finite_list(view, entry_name, "placement-list", "value", 56, |view| {
-                    finite_scalars::<7>(view)
-                })?;
+                real_list::read::<7>(view).map_err(real_fault("placement-list", entry_name))?;
             }
             "App::PropertyVectorList" => {
-                validate_finite_list(view, entry_name, "vector-list", "value", 24, |view| {
-                    finite_scalars::<3>(view)
-                })?;
+                real_list::read::<3>(view).map_err(real_fault("vector-list", entry_name))?;
             }
             _ => {}
         }
@@ -158,42 +150,36 @@ fn read_gui_counted<'a, T>(
     Some(values)
 }
 
-/// Refuses a `kind` side entry whose counted `stride`-byte records do not fill
-/// it, or hold a `quantity` that `finite` reads as not finite.
-fn validate_finite_list<'a>(
-    mut view: View<'a>,
-    entry_name: &str,
-    kind: &str,
-    quantity: &str,
-    stride: usize,
-    finite: impl FnMut(&mut View<'a>) -> Option<bool>,
-) -> Result<(), CodecError> {
+fn real_fault<'a>(
+    kind: &'a str,
+    entry_name: &'a str,
+) -> impl FnOnce(real_list::RealListFault) -> CodecError + 'a {
+    move |fault| CodecError::malformed(format_args!("{kind} entry {entry_name} {fault}"))
+}
+
+fn validate_fillet_edges(mut view: View<'_>, entry_name: &str) -> Result<(), CodecError> {
     let count = view.req_u32_le()?;
-    let records = read_gui_counted(&mut view, count, stride, finite).ok_or_else(|| {
+    let finite = read_gui_counted(&mut view, count, fillet_edge_item::LEN, |view| {
+        view.i32_le()?;
+        let [first, second] = [view.f64_le()?, view.f64_le()?];
+        Some(first.is_finite() && second.is_finite())
+    })
+    .ok_or_else(|| {
         CodecError::malformed(format_args!(
-            "{kind} entry {entry_name} count exceeds its payload"
+            "fillet-edges entry {entry_name} count exceeds its payload"
         ))
     })?;
-    if records.contains(&false) {
+    if finite.contains(&false) {
         return Err(CodecError::malformed(format_args!(
-            "{kind} entry {entry_name} has a non-finite {quantity}"
+            "fillet-edges entry {entry_name} has a non-finite radius"
         )));
     }
     if !view.is_empty() {
         return Err(CodecError::malformed(format_args!(
-            "{kind} entry {entry_name} has trailing bytes"
+            "fillet-edges entry {entry_name} has trailing bytes"
         )));
     }
     Ok(())
-}
-
-/// Whether the next `N` scalars are all finite.
-fn finite_scalars<const N: usize>(view: &mut View<'_>) -> Option<bool> {
-    let mut finite = true;
-    for _ in 0..N {
-        finite &= view.f64_le()?.is_finite();
-    }
-    Some(finite)
 }
 
 fn parse_material_list(

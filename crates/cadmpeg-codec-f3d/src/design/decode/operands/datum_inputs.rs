@@ -34,11 +34,8 @@ use std::collections::HashMap;
 
 const MM_PER_CM: f64 = 10.0;
 
-/// The `refType` values of a point-data record whose one input is a vertex or
-/// a sketch point.
 const POINT_ON_VERTEX: [u32; 2] = [1, 10];
 
-/// The `refType` values of a `WorkAxis` carrier.
 mod axis_rule {
     pub(super) const AXIS_OF_REVOLUTION: u32 = 6;
     pub(super) const STRAIGHT_EDGE: u32 = 8;
@@ -47,23 +44,14 @@ mod axis_rule {
     pub(super) const PERPENDICULAR_AT_POINT: u32 = 19;
 }
 
-/// Where the stored geometry of a datum puts an entity that an input selects.
-/// Points are in model millimetres.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DatumLocus {
-    /// A vertex at the point, a circle about it, or a straight edge or a plane
-    /// face that holds it.
     Point(Point3),
-    /// A straight edge on the line, a plane face that holds it, or a face of
-    /// revolution about it.
     Line(Point3, Vector3),
-    /// A plane face through the point and normal to the direction.
     Normal(Point3, Vector3),
-    /// What agrees with a line or with a normal.
     Axis(Point3, Vector3),
 }
 
-/// The topology recipe of one datum input.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DatumRecipe {
     pub(crate) kind: ConstructionRecipeKind,
@@ -71,16 +59,13 @@ pub(crate) struct DatumRecipe {
     pub(crate) locus: DatumLocus,
 }
 
-/// What the stored records of one datum input name.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DatumInputName {
     Unread,
-    /// The native id of a sketch point.
     SketchPoint(String),
     Recipe(DatumRecipe),
 }
 
-/// One record that the datum scope at `scope` takes as its input.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DatumInputPick {
     pub(crate) scope: usize,
@@ -88,7 +73,6 @@ pub(crate) struct DatumInputPick {
     pub(crate) name: DatumInputName,
 }
 
-/// The decoded records that the inputs of a datum name.
 #[derive(Clone, Copy)]
 pub(crate) struct DatumInputRecords<'a> {
     pub(crate) headers: &'a [DesignRecordHeader],
@@ -97,8 +81,6 @@ pub(crate) struct DatumInputRecords<'a> {
     pub(crate) types: &'a [crate::records::entity_header::SegmentType],
 }
 
-/// What each input of the `WorkAxis`, `WorkPoint`, `JointOrigin` and
-/// `CoordinateSystem` scopes names.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -265,8 +247,6 @@ impl Reader<'_, '_> {
         Ok(names)
     }
 
-    /// What the point-data record `record` names, where its rule puts it on
-    /// one vertex or sketch point.
     fn vertex_point(&self, record: u32) -> Result<DatumInputName, CodecError> {
         let Some(construction) = exact_point_data_construction(
             self.bytes,
@@ -286,8 +266,6 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// What an input of a coordinate frame names: the one input of a
-    /// point-data record or of a point-and-direction carrier.
     fn frame_input(&self, record: u32) -> Result<DatumInputName, CodecError> {
         if self.registered(record, POINT_DATA_TYPE_GUID) {
             let construction = exact_point_data_construction(
@@ -337,8 +315,6 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// What the selection record `record` names: the sketch point of a direct
-    /// selection or the topology recipe of a recipe selection.
     fn selection(&self, record: u32, locus: DatumLocus) -> Result<DatumInputName, CodecError> {
         let Some(header) = self.headers.get(&(self.stream, record)) else {
             return Ok(DatumInputName::Unread);

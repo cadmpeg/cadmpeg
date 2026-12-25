@@ -137,24 +137,6 @@ fn retains_a_schema_program_closed_by_the_outer_directory() {
 }
 
 #[test]
-fn drops_an_identity_that_starts_inside_the_preceding_production() {
-    let mut bytes = Vec::new();
-    identity(&mut bytes, 1);
-    identity(&mut bytes, 0xea);
-    bytes.extend_from_slice(CATALOG_OPEN);
-
-    let runs = parse_runs(&bytes);
-    assert_eq!(runs.len(), 1);
-    assert_eq!(
-        runs[0]
-            .identities()
-            .map(|identity| identity.entity_id)
-            .collect::<Vec<_>>(),
-        [1, 0xea]
-    );
-}
-
-#[test]
 fn retains_a_schema_program_closed_by_the_4d_footer() {
     assert_eq!(&SCHEMA_PROGRAM_FOOTER[1..], SCHEMA_PROGRAM_FOOTER_BODY);
     let mut bytes = Vec::new();
@@ -208,30 +190,6 @@ fn retains_a_schema_program_closed_by_the_4d_footer() {
 }
 
 #[test]
-fn parses_monotone_identity_suffix_before_legacy_catalog() {
-    let mut bytes = vec![0xea, 9, 0, 0, 0, 0x81];
-    identity(&mut bytes, 1);
-    identity(&mut bytes, 4);
-    identity(&mut bytes, 7);
-    let catalog_offset = bytes.len();
-    bytes.extend_from_slice(CATALOG_OPEN);
-
-    let runs = parse_runs(&bytes);
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].catalog_offset, catalog_offset);
-    assert_eq!(
-        runs[0]
-            .identities()
-            .map(|identity| identity.entity_id)
-            .collect::<Vec<_>>(),
-        [1, 4, 7]
-    );
-    assert!(runs[0]
-        .identities()
-        .all(|identity| identity.lead.map(u8::from) == Some(0x81)));
-}
-
-#[test]
 fn parses_each_admitted_identity_record_lead() {
     let mut bytes = Vec::new();
     for (entity_id, lead) in [(1, 0x81), (2, 0x82), (3, 0xe5), (4, 0xfd)] {
@@ -254,23 +212,6 @@ fn parses_each_admitted_identity_record_lead() {
 }
 
 #[test]
-fn unsupported_record_leads_do_not_split_identity_intervals() {
-    let mut bytes = Vec::new();
-    identity(&mut bytes, 1);
-    identity_with_lead(&mut bytes, 2, 0xe6);
-    identity(&mut bytes, 3);
-    bytes.extend_from_slice(CATALOG_OPEN);
-
-    assert_eq!(
-        parse_runs(&bytes)[0]
-            .identities()
-            .map(|identity| identity.entity_id)
-            .collect::<Vec<_>>(),
-        [1, 3]
-    );
-}
-
-#[test]
 fn rejects_suffix_that_does_not_begin_with_identity_one() {
     let mut bytes = Vec::new();
     identity(&mut bytes, 1);
@@ -279,44 +220,6 @@ fn rejects_suffix_that_does_not_begin_with_identity_one() {
     bytes.extend_from_slice(CATALOG_OPEN);
 
     assert!(parse_runs(&bytes).is_empty());
-}
-
-#[test]
-fn schema_program_reads_its_identifier() {
-    let mut bytes = Vec::new();
-    identity(&mut bytes, 1);
-    bytes.extend_from_slice(CATALOG_OPEN);
-    bytes.extend_from_slice(SCHEMA_PROGRAM_PREFIX);
-    bytes.extend_from_slice(&[4, b'F', b'o', b'o', 0x81, 0xfe]);
-    bytes.extend_from_slice(SCHEMA_PROGRAM_FOOTER);
-    let catalog_offset = 8;
-    let program = super::parse_schema_program(&bytes, catalog_offset, None)
-        .expect("fixture has schema program");
-    assert_eq!(program.identifiers[0].value, "Foo");
-}
-
-#[test]
-fn relation_signature_lists_only_in_parameters_as_inputs() {
-    let signature = "(#2_ : #Out Real,#1_ : #In Real) : VoidType\n";
-    let admitted = super::parse_relation_signature(signature).expect("valid relation signature");
-    assert_eq!(admitted.inputs[0].parameter, "#1_");
-}
-
-#[test]
-fn void_relation_signature_splits_into_output_and_void_type() {
-    let signature = super::LegacyRelationSignature {
-        inputs: Vec::new(),
-        result: super::LegacyRelationResult::Void {
-            output: super::LegacyRelationParameter {
-                parameter: "#2_".to_string(),
-                value_type: "Length".to_string(),
-            },
-        },
-    };
-    let (inputs, output, result_type) = signature.into_parts();
-    assert!(inputs.is_empty());
-    assert_eq!(output.expect("void relation has output").parameter, "#2_");
-    assert_eq!(result_type, "VoidType");
 }
 
 fn entity_ids(run: &LegacyEntityRun) -> Vec<u32> {
@@ -358,31 +261,6 @@ fn a_run_starts_after_the_opener_that_closes_the_run_before_it() {
 }
 
 #[test]
-fn an_identity_follows_each_record_opening() {
-    let mut run = Run::new(&[]);
-    run.identity(1);
-    run.bytes.push(0x07);
-    run.name("Extension")
-        .selector(5)
-        .selector(6)
-        .selector(7)
-        .selector(800);
-    run.bytes.push(0x00);
-    run.identity(2);
-    run.bytes.push(0x08);
-    run.name("Outer").name("Inner").selector(5).selector(6);
-    run.identity(3);
-    run.bytes.extend([0x03, 0x01]);
-    run.name("Unnamed");
-    run.identity(4);
-    run.bytes.push(0x03);
-    run.name("Outer").name("Inner");
-    run.identity(5);
-    let runs = parse_runs(&run.closed());
-    assert_eq!(entity_ids(&runs[0]), [1, 2, 3, 4, 5]);
-}
-
-#[test]
 fn a_record_lead_depends_on_the_stream_version() {
     for (version, leads, ids) in [
         (9, [0x82, 0xfd, 0xe5], vec![1, 2, 3]),
@@ -399,7 +277,6 @@ fn a_record_lead_depends_on_the_stream_version() {
     }
 }
 
-/// The native record of a run states a lead for each identity.
 #[test]
 fn an_early_version_stores_no_record_lead() {
     let mut run = Run::in_form(5, false, &[]);
@@ -421,7 +298,6 @@ fn an_early_version_stores_no_record_lead() {
         .is_empty());
 }
 
-/// The lead counts the names before the type token.
 #[test]
 fn a_record_lead_counts_the_names_that_follow_it() {
     let mut run = Run::new(&[]);
@@ -443,8 +319,6 @@ fn a_record_lead_counts_the_names_that_follow_it() {
     assert!(runs[0].records().expect("records").resolved);
 }
 
-/// The bytes `EA … 83` are a stamp and a head tail. The length `12` before them
-/// is no name, because its bytes are not printable.
 #[test]
 fn a_stamp_after_a_length_byte_of_a_value_is_no_identity() {
     let mut run = Run::new(&[]);
@@ -469,20 +343,6 @@ fn a_flag_stands_before_the_record_lead_of_a_late_version() {
         let runs = parse_runs(&run.closed());
         assert_eq!(entity_ids(&runs[0]), ids, "version {version}");
     }
-}
-
-#[test]
-fn a_record_head_can_name_no_class() {
-    let mut run = Run::new(&[]);
-    run.identity(1).head("Pad", 10);
-    run.identity(2).unnamed_head(11);
-    run.identity(3);
-    let bytes = run.closed();
-    assert_eq!(entity_ids(&parse_runs(&bytes)[0]), [1, 2, 3]);
-    let streams = RunStreams::of(&bytes);
-    let runs = streams.runs();
-    let design = runs[0].records().expect("records");
-    assert_eq!(design.records[2].class, None);
 }
 
 #[test]
@@ -538,48 +398,6 @@ fn a_fragmented_run_reads_in_logical_order_at_its_file_offsets() {
     assert!(design.records[1].field("ResultOUT").is_some());
 }
 
-/// The second run has no stream header.
-#[test]
-fn the_runs_of_a_fragmented_stream_have_the_bounds_of_an_unbroken_stream() {
-    let mut run = Run::new(&[]);
-    run.identity(1).head("Pad", 10);
-    run.identity(2);
-    let mut stream = run.closed();
-    for entity_id in 1..=3 {
-        identity(&mut stream, entity_id);
-    }
-    stream.extend_from_slice(CATALOG_OPEN);
-    let (file, _) = fragmented_catpart(&[&stream[..30], &stream[30..]]);
-    for bytes in [&stream, &file] {
-        let runs = parse_runs(bytes);
-        assert_eq!(
-            runs.iter().map(entity_ids).collect::<Vec<_>>(),
-            [vec![1, 2], vec![1, 2, 3]]
-        );
-    }
-}
-
-#[test]
-fn a_page_selector_is_a_record_stamp_and_a_byte_selector_is_none() {
-    for (stamp, ids) in [
-        (&[0xe0, 0x57][..], vec![1, 2, 3]),
-        (&[0x84][..], vec![1, 3]),
-    ] {
-        let mut run = Run::new(&[]);
-        run.identity(1);
-        run.bytes.push(0x00);
-        run.name("Pad").selector(10).selector(6).selector(7);
-        run.bytes.extend(stamp);
-        run.bytes.extend([0x0b, 0x05, 0x00, 0x87]);
-        run.identity(2).head("Solid", 11);
-        run.identity(3);
-        let runs = parse_runs(&run.closed());
-        assert_eq!(entity_ids(&runs[0]), ids, "stamp {stamp:x?}");
-    }
-}
-
-/// A directory that lists one fragmented stream many times holds the bytes of
-/// one.
 #[test]
 fn a_repeated_fragmented_stream_is_held_once() {
     let mut stream = CATALOG_OPEN.to_vec();

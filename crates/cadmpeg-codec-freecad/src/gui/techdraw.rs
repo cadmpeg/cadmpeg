@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The value grammars of drawing format and cosmetic records.
 
+use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
 
 use crate::native::parse_bool;
@@ -25,20 +26,7 @@ pub(super) fn validate_gui_techdraw_list(
             &format!("requires a leading {list_tag} value"),
         ));
     }
-    let count = root
-        .attribute("count")
-        .ok_or_else(|| gui_techdraw_error(property_name, &format!("{list_tag} has no count")))?
-        .parse::<usize>()
-        .map_err(|_| {
-            gui_techdraw_error(property_name, &format!("{list_tag} has an invalid count"))
-        })?;
-    if root.children().filter(roxmltree::Node::is_element).count() != count {
-        return Err(gui_techdraw_error(
-            property_name,
-            &format!("{list_tag} count does not match its records"),
-        ));
-    }
-    for record in root.children().filter(roxmltree::Node::is_element) {
+    for record in counted_elements(root, property_name, list_tag, "count")? {
         if !record.has_tag_name(record_tag)
             || record.attribute("type") != Some(format!("TechDraw::{record_tag}").as_str())
         {
@@ -254,20 +242,12 @@ fn validate_gui_center_line_string_collection(
             "CenterLine has an invalid collection field",
         ));
     }
-    let count = field
-        .attribute(count_attribute)
-        .ok_or_else(|| gui_techdraw_error(property_name, "CenterLine collection has no count"))?
-        .parse::<usize>()
-        .map_err(|_| {
-            gui_techdraw_error(property_name, "CenterLine collection has an invalid count")
-        })?;
-    if field.children().filter(roxmltree::Node::is_element).count() != count {
-        return Err(gui_techdraw_error(
-            property_name,
-            "CenterLine collection count does not match its records",
-        ));
-    }
-    for item in field.children().filter(roxmltree::Node::is_element) {
+    for item in counted_elements(
+        field,
+        property_name,
+        "CenterLine collection",
+        count_attribute,
+    )? {
         if !item.has_tag_name(item_tag)
             || item.attribute("value").is_none()
             || item.children().any(|node| node.is_element())
@@ -334,7 +314,6 @@ pub(super) fn validate_gui_cosmetic_edge_record(
     Ok(())
 }
 
-/// A `TechDraw` `GeomType` discriminant supported by the GUI validator.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TechDrawGeometryType {
     Circle,
@@ -573,18 +552,7 @@ fn validate_gui_techdraw_points(
     field: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    let count = field
-        .attribute("PointsCount")
-        .ok_or_else(|| gui_techdraw_error(property_name, "TechDraw Points has no count"))?
-        .parse::<usize>()
-        .map_err(|_| gui_techdraw_error(property_name, "TechDraw Points has an invalid count"))?;
-    if field.children().filter(roxmltree::Node::is_element).count() != count {
-        return Err(gui_techdraw_error(
-            property_name,
-            "TechDraw Points count does not match its records",
-        ));
-    }
-    for point in field.children().filter(roxmltree::Node::is_element) {
+    for point in counted_elements(field, property_name, "TechDraw Points", "PointsCount")? {
         if !point.has_tag_name("Point") || point.children().any(|node| node.is_element()) {
             return Err(gui_techdraw_error(
                 property_name,
@@ -705,17 +673,17 @@ fn validate_gui_techdraw_point(
         ));
     }
     for attribute in ["X", "Y", "Z"] {
-        let value = field
+        let text = field
             .attribute(attribute)
-            .ok_or_else(|| gui_techdraw_error(property_name, "point has no coordinate"))?
-            .parse::<f64>()
-            .map_err(|_| gui_techdraw_error(property_name, "point has an invalid coordinate"))?;
-        if !value.is_finite() {
-            return Err(gui_techdraw_error(
-                property_name,
+            .ok_or_else(|| gui_techdraw_error(property_name, "point has no coordinate"))?;
+        gui_techdraw_finite(
+            text,
+            property_name,
+            [
+                "point has an invalid coordinate",
                 "point has a non-finite coordinate",
-            ));
-        }
+            ],
+        )?;
     }
     Ok(())
 }
@@ -724,9 +692,7 @@ fn validate_gui_techdraw_boolean(
     field: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    let value = field
-        .attribute("value")
-        .ok_or_else(|| gui_techdraw_error(property_name, "TechDraw Boolean has no value"))?;
+    let value = gui_techdraw_value(field, property_name, "TechDraw Boolean has no value")?;
     if parse_bool(value).is_none() {
         return Err(gui_techdraw_error(
             property_name,
@@ -740,9 +706,7 @@ fn validate_gui_techdraw_color(
     field: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    let color = field
-        .attribute("value")
-        .ok_or_else(|| gui_techdraw_error(property_name, "TechDraw color has no value"))?;
+    let color = gui_techdraw_value(field, property_name, "TechDraw color has no value")?;
     if !(color.len() == 7 || color.len() == 9)
         || !color.starts_with('#')
         || !color.bytes().skip(1).all(|byte| byte.is_ascii_hexdigit())
@@ -759,18 +723,15 @@ fn parse_gui_techdraw_finite(
     field: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    let value = field
-        .attribute("value")
-        .ok_or_else(|| gui_techdraw_error(property_name, "TechDraw scalar has no value"))?
-        .parse::<f64>()
-        .map_err(|_| gui_techdraw_error(property_name, "TechDraw scalar is invalid"))?;
-    if !value.is_finite() {
-        return Err(gui_techdraw_error(
-            property_name,
+    let text = gui_techdraw_value(field, property_name, "TechDraw scalar has no value")?;
+    gui_techdraw_finite(
+        text,
+        property_name,
+        [
+            "TechDraw scalar is invalid",
             "TechDraw scalar is non-finite",
-        ));
-    }
-    Ok(())
+        ],
+    )
 }
 
 fn parse_gui_techdraw_integer_named(
@@ -786,9 +747,7 @@ fn parse_gui_techdraw_integer_value(
     property_name: &str,
     field_name: &str,
 ) -> Result<i64, CodecError> {
-    field
-        .attribute("value")
-        .ok_or_else(|| gui_techdraw_error(property_name, "TechDraw integer has no value"))?
+    gui_techdraw_value(field, property_name, "TechDraw integer has no value")?
         .parse::<i64>()
         .map_err(|_| {
             gui_techdraw_error(
@@ -803,18 +762,8 @@ fn validate_gui_techdraw_uuid(
     property_name: &str,
     field_name: &str,
 ) -> Result<(), CodecError> {
-    let value = field
-        .attribute("value")
-        .ok_or_else(|| gui_techdraw_error(property_name, "CosmeticVertex tag has no value"))?;
-    let bytes = value.as_bytes();
-    let valid = bytes.len() == 36
-        && [8, 13, 18, 23].iter().all(|&index| bytes[index] == b'-')
-        && bytes
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| ![8, 13, 18, 23].contains(index))
-            .all(|(_, byte)| byte.is_ascii_hexdigit());
-    if !valid {
+    let value = gui_techdraw_value(field, property_name, "CosmeticVertex tag has no value")?;
+    if !is_guid_hyphenated(value) {
         return Err(gui_techdraw_error(
             property_name,
             &format!("CosmeticVertex {field_name} is not a UUID"),
@@ -827,19 +776,59 @@ fn parse_gui_techdraw_integer(
     field: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    field
-        .attribute("value")
-        .ok_or_else(|| gui_techdraw_error(property_name, "GeomFormat field has no value"))?
+    gui_techdraw_value(field, property_name, "GeomFormat field has no value")?
         .parse::<i64>()
         .map(|_| ())
         .map_err(|_| gui_techdraw_error(property_name, "GeomFormat has an invalid integer"))
 }
 
-/// A `TechDraw` `GeomType` this decoder has no reading for.
 fn unsupported_geometry_type(property_name: &str) -> CodecError {
     CodecError::NotImplemented(format!(
         "GUI property {property_name} TechDraw geometry has an unsupported GeometryType"
     ))
+}
+
+fn gui_techdraw_value<'a>(
+    field: roxmltree::Node<'a, '_>,
+    property_name: &str,
+    missing: &str,
+) -> Result<&'a str, CodecError> {
+    field
+        .attribute("value")
+        .ok_or_else(|| gui_techdraw_error(property_name, missing))
+}
+
+fn gui_techdraw_finite(
+    text: &str,
+    property_name: &str,
+    [invalid, non_finite]: [&str; 2],
+) -> Result<(), CodecError> {
+    let value = text
+        .parse::<f64>()
+        .map_err(|_| gui_techdraw_error(property_name, invalid))?;
+    if !value.is_finite() {
+        return Err(gui_techdraw_error(property_name, non_finite));
+    }
+    Ok(())
+}
+
+fn counted_elements<'a, 'input: 'a>(
+    node: roxmltree::Node<'a, 'input>,
+    property_name: &str,
+    owner: &str,
+    count_attribute: &str,
+) -> Result<impl Iterator<Item = roxmltree::Node<'a, 'input>>, CodecError> {
+    let refused = |detail| gui_techdraw_error(property_name, &format!("{owner} {detail}"));
+    let count = node
+        .attribute(count_attribute)
+        .ok_or_else(|| refused("has no count"))?
+        .parse::<usize>()
+        .map_err(|_| refused("has an invalid count"))?;
+    let elements = node.children().filter(roxmltree::Node::is_element);
+    if elements.clone().count() != count {
+        return Err(refused("count does not match its records"));
+    }
+    Ok(elements)
 }
 
 fn gui_techdraw_error(property_name: &str, detail: &str) -> CodecError {

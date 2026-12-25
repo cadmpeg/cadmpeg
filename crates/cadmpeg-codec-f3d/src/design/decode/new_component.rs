@@ -35,14 +35,12 @@ fn supported(row: &SegmentTypeData, guid: &str, base: &str, version: u32) -> boo
         && row.module == DESIGN_MODULE_FUSION
 }
 
-/// The parts of a group before its item tail.
 struct Group {
     rows: Vec<DesignNewComponentRow>,
     step: u64,
     inline_type: bool,
 }
 
-/// The group that `fields` starts with.
 fn read_group(ctx: &DecodeContext<'_>, mut fields: Fields<'_>) -> Option<Group> {
     fields.zeros(prefix::FLAG - header::LEN)?;
     if fields.flag()? {
@@ -78,13 +76,11 @@ fn read_group(ctx: &DecodeContext<'_>, mut fields: Fields<'_>) -> Option<Group> 
     })
 }
 
-/// The records of one Design stream and the types that its type table registers.
 struct Segment<'a> {
     index: RecordIndex<'a>,
     types: RegisteredTypes<'a>,
 }
 
-/// One group, its step, and where their records start.
 struct Creation {
     group: Group,
     group_offset: u64,
@@ -93,8 +89,6 @@ struct Creation {
 }
 
 impl Segment<'_> {
-    /// The group `entity` and its step. `tags` are the type rows of the group,
-    /// the step, and the carrier.
     fn read(
         &self,
         ctx: &DecodeContext<'_>,
@@ -188,8 +182,6 @@ impl Assumed {
     }
 }
 
-/// Read the group and its step only when both primary records and their
-/// reciprocal links agree with the registered types.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,

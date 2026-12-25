@@ -19,7 +19,7 @@ use cadmpeg_ir::topology::{Edge, Face, Point, Sense, Vertex};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
 
-use super::sketches::{stored_bool, support_links, Attached, Scope};
+use super::sketches::{support_links, Attached, Scope};
 use super::Source;
 use crate::attachment::map_mode_name;
 use crate::design::resolve::index_occurrences;
@@ -30,13 +30,10 @@ use crate::topology_transfer::TopologyOccurrence;
 const NORMAL_TO_EDGE: &str = "NormalToEdge";
 const TANGENT_PLANE: &str = "TangentPlane";
 
-/// Whether the roles of attachment mode `mode` need the stored geometry.
 pub(super) fn needs_geometry(mode: &str) -> bool {
     matches!(mode, NORMAL_TO_EDGE | TANGENT_PLANE)
 }
 
-/// The stored shapes of a document, by the names that links give their
-/// edges, faces, and vertices.
 pub(super) struct AttachedGeometry<'a> {
     tolerances: Tolerances,
     names: HashMap<(&'a str, &'a str, usize), Option<&'a str>>,
@@ -46,24 +43,16 @@ pub(super) struct AttachedGeometry<'a> {
     surfaces: HashMap<&'a str, &'a Surface>,
     vertices: HashMap<&'a str, &'a Vertex>,
     points: HashMap<&'a str, &'a Point>,
-    /// The point and the tangent of an edge on a curve that is neither a line
-    /// nor a circle, by the edge and the bits of the fraction of its parameter
-    /// range where a plane is normal to it.
     evaluated: HashMap<(&'a str, u64), (Point3, Vector3)>,
 }
 
-/// The role of one reference of an attachment.
 pub(super) struct ProvenRole {
-    /// The index of the reference among the links of the support.
     pub(super) reference: usize,
-    /// How the reference constrains the whole plane.
     pub(super) relation: Relation,
     pub(super) value: Option<ScalarDimension>,
     pub(super) reversed: Option<bool>,
 }
 
-/// The frame of an attached object before `MapReversed` and
-/// `AttachmentOffset`.
 struct AttachedFrame {
     origin: Point3,
     normal: Vector3,
@@ -80,7 +69,6 @@ impl AttachedFrame {
     }
 }
 
-/// A shape that an object stores, and the placement of the object.
 struct StoredShape<'a> {
     property: &'a PropertyRecord,
     placement: Transform,
@@ -96,26 +84,18 @@ impl StoredShape<'_> {
     }
 }
 
-/// A point of an edge and the unit tangent there, along the edge's stored
-/// direction.
 struct Station {
     point: Point3,
     tangent: Vector3,
-    /// Whether the curve's parameter is proportional to its arc length.
     by_length: bool,
 }
 
-/// How a plane is normal to an edge.
 struct NormalToEdge {
-    /// Whether the plane's normal is against the edge's direction.
     against: bool,
-    /// Whether the fraction of the parameter range is that of the arc length.
     by_length: bool,
 }
 
 impl<'a> AttachedGeometry<'a> {
-    /// The stored shapes of `topology`. An edge that an object of
-    /// `properties` is normal to is evaluated there.
     pub(super) fn of(
         ctx: &DecodeContext<'_>,
         source: &Source<'a>,
@@ -186,8 +166,6 @@ impl<'a> AttachedGeometry<'a> {
         Ok(geometry)
     }
 
-    /// Evaluates the edge `name` of the shape property `shape` at `fraction`,
-    /// where its curve is neither a line nor a circle.
     fn evaluate(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -234,8 +212,6 @@ impl<'a> AttachedGeometry<'a> {
         Ok(())
     }
 
-    /// The record of the subelement `name`, such as `Edge5`, of the shape that
-    /// the property `shape` stores.
     fn id(&self, shape: &str, kind: &str, name: &str) -> Option<&'a str> {
         let number = name
             .rsplit('.')
@@ -250,13 +226,10 @@ impl<'a> AttachedGeometry<'a> {
         first.distance(second) <= self.tolerances.linear.get()
     }
 
-    /// Whether two unit vectors have one line of direction.
     fn is_same_line(&self, first: Vector3, second: Vector3) -> bool {
         first.cross(second).norm() <= self.tolerances.angular.get()
     }
 
-    /// The point of the edge `name` of `shape` at `fraction` of its stored
-    /// parameter range.
     fn station(
         &self,
         shape: &StoredShape<'_>,
@@ -318,8 +291,6 @@ impl<'a> AttachedGeometry<'a> {
         })
     }
 
-    /// How a plane with `frame` is normal to an edge at `fraction` of the
-    /// edge's parameter range from its start.
     fn normal_to_edge(
         &self,
         shape: &StoredShape<'_>,
@@ -340,8 +311,6 @@ impl<'a> AttachedGeometry<'a> {
         })
     }
 
-    /// Whether a plane that is tangent to the face `face` at the vertex
-    /// `vertex` has its normal against the outward normal of the face.
     fn tangent_plane(
         &self,
         (face_shape, face): (&StoredShape<'_>, &str),
@@ -390,7 +359,6 @@ impl<'a> AttachedGeometry<'a> {
     }
 }
 
-/// The shape that `object` stores.
 fn stored_shape<'a>(scope: &Scope<'a>, object: &str) -> Result<StoredShape<'a>, &'static str> {
     Ok(StoredShape {
         property: scope
@@ -402,8 +370,6 @@ fn stored_shape<'a>(scope: &Scope<'a>, object: &str) -> Result<StoredShape<'a>, 
     })
 }
 
-/// The placement property `name` of `object`: the identity where the object
-/// stores none, and `None` where it is not readable.
 fn stored_transform(scope: &Scope<'_>, object: &str, name: &str) -> Option<Transform> {
     match scope.source.property(object, name) {
         Some(property) => crate::placement::placement_matrix_unreported(property)
@@ -424,14 +390,6 @@ fn stored_float(property: &PropertyRecord) -> Option<FiniteReal> {
     }
 }
 
-/// The roles that attachment mode `mode` gives the references `links`, where
-/// the stored frame of the object agrees with them, or why they are not
-/// stated:
-/// - `NormalToEdge` with one edge: the plane contains the point of the edge
-///   at the fraction `MapPathParameter` of its parameter range from the
-///   start, and is perpendicular to the edge there;
-/// - `TangentPlane` with a cylindrical face and a vertex on it: the plane is
-///   tangent to the face, and contains the vertex.
 pub(super) fn roles(
     scope: &Scope<'_>,
     attached: &Attached<'_>,
@@ -460,7 +418,7 @@ pub(super) fn roles(
             let flipped = scope
                 .source
                 .property(object, "MapReversed")
-                .and_then(stored_bool)
+                .and_then(crate::native::PropertyRecord::sole_flag)
                 .unwrap_or(false);
             AttachedFrame::of(placement, offset, flipped)
         })
@@ -495,7 +453,6 @@ pub(super) fn roles(
                 .map_or(Dimension::Literal(fraction), |parameter| {
                     Dimension::Parameter(parameter.id.clone())
                 });
-            // The two fractions agree at the ends of the edge.
             let at_end =
                 matches!(&value, Dimension::Literal(value) if [0.0, 1.0].contains(&value.get()));
             let value = if by_length || at_end {

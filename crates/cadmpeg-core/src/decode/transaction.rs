@@ -39,10 +39,7 @@ pub(super) enum Event {
         operation: &'static str,
         refusal: Option<ResourceLimit>,
     },
-    /// Opens the operations of a rolled-back transaction.
     Begin,
-    /// Closes the operations of a rolled-back transaction, which a charge
-    /// of them refused or not. Replay restores the counters of its opening.
     End {
         refused: bool,
     },
@@ -106,10 +103,6 @@ pub(super) fn record(events: &mut Vec<Event>, event: Event) {
     }
 }
 
-/// The recorded resource operations of a context, or none where it does not
-/// record. Charges and leaves extend an open group held in cells, which
-/// joins the events when another event or a reader needs them; the events
-/// are those that [`record`] would build from the same operations.
 #[derive(Debug, Default)]
 pub(super) struct Trace {
     events: RefCell<Option<Vec<Event>>>,
@@ -153,12 +146,10 @@ impl Trace {
         }
     }
 
-    /// Ends recording and returns the events.
     pub(super) fn take(&self) -> Option<Vec<Event>> {
         self.replace(None)
     }
 
-    /// Records into `events` from now on and returns the events recorded so far.
     pub(super) fn replace(&self, events: Option<Vec<Event>>) -> Option<Vec<Event>> {
         self.close_group();
         self.recording.set(events.is_some());
@@ -201,8 +192,6 @@ impl Trace {
         self.minimum.set(group.minimum);
     }
 
-    /// Opens the group that a charge extends: the group that ends the
-    /// events, or an empty one.
     #[inline]
     fn open_group(&self) {
         if self.open.get() {
@@ -295,7 +284,6 @@ impl Charges {
     }
 }
 
-/// The replay state at the opening of a rolled-back transaction.
 struct Group {
     state: BudgetState,
     derived_spaces: usize,
@@ -395,7 +383,6 @@ impl DecodeTrace {
         Self { events, refused }
     }
 
-    /// Whether the task ended refused, so that no context accepts it.
     pub(super) fn refused(&self) -> bool {
         self.refused
     }
@@ -658,14 +645,10 @@ impl<'a> DecodeContext<'a> {
         self.accept(trace, rebind, true)
     }
 
-    /// Applies the operations of a fork of this context's fan-out, whose
-    /// charges the fork already drew from the pool.
     pub(super) fn accept_fork(&self, trace: &DecodeTrace) -> bool {
         self.accept(trace, DecodeSpaceRebinding::is_identity, false)
     }
 
-    /// Applies a task's operations. With `draw`, a forked context draws
-    /// the charges they add from its pool.
     fn accept(
         &self,
         trace: &DecodeTrace,

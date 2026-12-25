@@ -20,11 +20,9 @@ use crate::directory::DirectoryEntry;
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::parameter::ParameterRecord;
 
-/// The two kinds of subfigure.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Subfigure {
     Plain,
-    /// With a type flag, a reference designator and connect points.
     Network,
 }
 
@@ -60,7 +58,6 @@ impl Subfigure {
     }
 }
 
-/// The lookups that [`project`] reads.
 pub(super) struct Sources<'a> {
     pub(super) directory: &'a [DirectoryEntry],
     pub(super) entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
@@ -83,20 +80,14 @@ struct Instance {
     fields: InstanceFields,
 }
 
-/// The own fields of an instance whose definition was read.
 enum InstanceFields {
     Valid,
-    /// A type flag, designator or display template breaks its rule.
     Damaged,
     Unplaced(PlacementFailure),
 }
 
-/// The fields that a network subfigure adds.
 struct NetworkFields {
-    /// Whether the type flag, the reference designator and the display
-    /// template follow their rules.
     valid: bool,
-    /// The connect points, `None` where the record does not hold the list.
     connect_points: Option<Vec<Option<u32>>>,
 }
 
@@ -107,9 +98,6 @@ impl<'a> Sources<'a> {
             .filter(move |entry| entry.entity_type == entity_type && entry.form == 0)
     }
 
-    /// The network fields of `record` from the parameter `start`, the type
-    /// flag. A definition states its flag and an instance defaults it. A plain
-    /// subfigure has none of the fields.
     fn network_fields(
         &self,
         kind: Subfigure,
@@ -143,7 +131,6 @@ impl<'a> Sources<'a> {
         }
     }
 
-    /// The definition that `entry` states, or the text of its loss.
     fn definition(
         &self,
         kind: Subfigure,
@@ -190,8 +177,6 @@ impl<'a> Sources<'a> {
     }
 }
 
-/// Decodes the subfigure definitions and instances of the file, or charges
-/// their losses. Returns why the instances that are not placed are not.
 pub(super) fn project(
     sources: &Sources<'_>,
     decoded: &mut BTreeSet<u32>,
@@ -236,8 +221,7 @@ pub(super) fn project(
                 record,
                 entries,
                 sources.records,
-                global.length_factor_mm(),
-                global.real_precision(),
+                global.matrix_context(),
                 ctx,
             ) {
                 Ok(_) => None,
@@ -296,7 +280,6 @@ pub(super) fn project(
         }
     }
 
-    // How a definition of depth `depth` holds its member `member`.
     let member = |member: u32, depth: usize| {
         let Some(member_entry) = entries.get(&member) else {
             return Member::Needed(member);
@@ -441,13 +424,8 @@ pub(super) fn network_connectivity_valid(
 /// How a Type 308 or Type 320 definition holds one member.
 #[derive(Clone, Copy)]
 enum Member {
-    /// The member is not an instance, or it is a decodable instance of a
-    /// shallower definition.
     Held,
-    /// The member instance places a definition whose depth is not below the
-    /// containing definition's depth.
     TooDeep(u32),
-    /// The member has no decodable instance in the projection.
     Needed(u32),
 }
 

@@ -68,35 +68,20 @@ impl VersionMap for SlotVersions {
     }
 }
 
-/// The record table of the last state a read decoded, in slot order, and
-/// what makes it incomplete.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 pub(super) struct RecordTable<'a> {
-    /// The records of the slots whose revision the archive holds as a record
-    /// of that slot, in slot order.
     records: Vec<&'a Record>,
-    /// The slots of the table whose revision the archive does not hold, or
-    /// holds as a record of another slot (sorted, deduplicated).
     unread: Vec<i64>,
-    /// The references of `records` to each slot.
     referrers: FastMap<i64, usize>,
-    /// The references of `records` to slots the table does not hold.
     dangling: usize,
-    /// The slots that the boards of the states walked since the table was
-    /// last patched change, or `None` before the first table.
     changed: Option<Vec<i64>>,
-    /// The slots changed since the last complete table returned by
-    /// `records_and_changes`, or `None` before the first complete table.
     unreported: Option<Vec<i64>>,
-    /// Reusable sorted buffer of changed slots for [`TableDelta::Changed`].
     delta_buf: Vec<i64>,
-    /// Reusable record buffer for patching `records` in place.
     scratch: Vec<&'a Record>,
 }
 
 impl<'a> RecordTable<'a> {
-    /// Takes the changes of `state`, the state the walk undid last.
     pub(super) fn undo(&mut self, state: &DeltaStateView<'_>) {
         let Some(changed) = &mut self.changed else {
             return;
@@ -109,10 +94,6 @@ impl<'a> RecordTable<'a> {
         );
     }
 
-    /// The records of the table `versions` maps each slot to the revision
-    /// of, in slot order, or `None` where the table is empty, the archive
-    /// does not hold a slot's revision as a record of that slot, or a record
-    /// refers to a slot the table does not hold.
     #[cfg(test)]
     pub(super) fn records<V: VersionMap>(
         &mut self,
@@ -123,8 +104,6 @@ impl<'a> RecordTable<'a> {
             .map(|(records, _)| records)
     }
 
-    /// The records of the table `versions` maps each slot to, along with the
-    /// delta since the last complete table returned by this method.
     pub(super) fn records_and_changes<V: VersionMap>(
         &mut self,
         versions: &V,
@@ -166,8 +145,6 @@ impl<'a> RecordTable<'a> {
         Some((self.records.as_slice(), delta))
     }
 
-    /// Sets each of the sorted `slots` to the record of its revision in
-    /// `versions`, where each other slot of the table keeps its revision.
     fn patch<V: VersionMap>(
         &mut self,
         slots: &[i64],
@@ -188,7 +165,6 @@ impl<'a> RecordTable<'a> {
             .zip(&held)
             .map(|(slot, held)| held.is_ok() || self.unread.binary_search(slot).is_ok())
             .collect::<Vec<_>>();
-        // A slot outside `slots` holds the same revision before and after.
         let live_before = |target: i64| match slots.binary_search(&target) {
             Ok(at) => was_live[at],
             Err(_) => versions.contains_slot(target),
@@ -290,7 +266,6 @@ impl<'a> RecordTable<'a> {
     }
 }
 
-/// The slots that `tokens` refer to.
 fn references(tokens: &TokenSlice) -> impl Iterator<Item = i64> + '_ {
     let slice = if tokens.has_ref() {
         tokens.as_slice()
@@ -303,8 +278,6 @@ fn references(tokens: &TokenSlice) -> impl Iterator<Item = i64> + '_ {
     })
 }
 
-/// What identifies a record of a table: its slot, its bytes, and its
-/// payload as the archive holds it.
 #[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Identity(usize, usize, usize, *const Token);

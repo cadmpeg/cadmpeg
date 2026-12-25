@@ -9,6 +9,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::jet_section::rolling_ball_jet_section;
 use cadmpeg_ir::eval::{finite_or_refusal, ModelSurfaceEvaluator, SurfacePartials};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+use cadmpeg_ir::geometry::pcurve::trace::parameter_rate;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -16,36 +17,20 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-/// Newton steps of a closest-point search.
 const FOOT_STEPS: usize = 24;
-/// Largest move, in millimetres, of a settled closest-point search.
 const FOOT_SETTLED_MM: f64 = 1.0e-9;
-/// Offset supports between a construction and the surface that gives its
-/// parameters.
 // resource-cap: MAX_OFFSET_SUPPORTS = 2
 const MAX_OFFSET_SUPPORTS: usize = 64;
-/// Step of a difference quotient as a part of the parameter interval.
 const DIFFERENCE_STEP: f64 = 1.0e-5;
-/// Seed intervals along a curve or a part of a turn.
 const CURVE_SEEDS: usize = 32;
-/// Seed intervals over a full turn.
 const TURN_SEEDS: usize = 16;
-/// Seed intervals across the section of a rolling ball.
 const BALL_SEEDS: usize = 4;
-/// Knot spans of a NURBS surface up to which each span has a middle seed.
 const MIDDLE_SEED_SPANS: usize = 1024;
-/// Seeds from which a search without a near foot starts.
 const TRIED_SEEDS: usize = 3;
-/// Distance, in millimetres, beyond which a foot is searched from the seeds. A
-/// point that is not farther from its surface has its foot.
 const SEARCHED_MM: f64 = 0.1;
-/// Largest distance, in millimetres, between the poles of a span over which a
-/// surface stays in place.
 const STILL_MM: f64 = 1.0e-9;
-/// Largest change of a weight over such a span, as a part of the weight.
 const STILL_WEIGHT: f64 = 1.0e-11;
 
-/// The closest point of a surface with the unit normal and the partials there.
 #[derive(Clone, Copy)]
 pub(crate) struct Foot {
     pub(crate) point: Point3,
@@ -65,14 +50,10 @@ impl Foot {
     }
 }
 
-/// The values of one parameter of a construction.
 #[derive(Clone, Copy)]
 enum Lane {
-    /// An interval with its count of seed intervals.
     Interval([f64; 2], usize),
-    /// The angle of a full turn, which has no end.
     Turn,
-    /// The length along a straight ruling, which has no end.
     Ruling,
 }
 
@@ -91,7 +72,6 @@ impl Lane {
         }
     }
 
-    /// One seed stands for a ruling.
     fn seeds(self) -> Vec<f64> {
         let (interval, steps) = match self {
             Self::Interval(interval, steps) => (interval, steps),
@@ -104,18 +84,14 @@ impl Lane {
     }
 }
 
-/// A construction that is evaluated without the model evaluator.
 #[derive(Clone, Copy)]
 enum Direct<'ir> {
-    /// One offset of a NURBS surface with its signed distance.
     Offset(&'ir SolvedSurfaceGeometry, f64),
-    /// A rolling-ball jet.
     Jet(&'ir ProceduralSurfaceDefinition),
 }
 
 enum Carrier<'index, 'ir> {
     Solved(&'ir SolvedSurfaceGeometry),
-    /// A construction without a solved cache.
     Construction {
         evaluator: ModelSurfaceEvaluator<'index, 'ir>,
         lanes: [Lane; 2],
@@ -125,11 +101,7 @@ enum Carrier<'index, 'ir> {
 
 pub(crate) struct Support<'index, 'ir> {
     carrier: Carrier<'index, 'ir>,
-    /// Points of the surface over its parameter box, from the first search
-    /// that needs them.
     seeds: OnceCell<Vec<(Point2, SurfacePartials)>>,
-    /// The still intervals of each parameter of the NURBS surface that the
-    /// carrier evaluates.
     still: OnceCell<[Vec<Still>; 2]>,
 }
 
@@ -137,14 +109,11 @@ pub(crate) struct Support<'index, 'ir> {
 /// there differ by their rounding, which gives the partials any direction.
 struct Still {
     from: f64,
-    /// The first parameter after the interval.
     to: f64,
-    /// The nearest parameter at which the surface moves.
     beside: f64,
 }
 
 impl<'index, 'ir> Support<'index, 'ir> {
-    /// The support of `surface`, absent when no carrier evaluates it.
     pub(crate) fn new(
         index: &'index ModelIndex<'ir>,
         surface: &'ir Surface,
@@ -168,7 +137,6 @@ impl<'index, 'ir> Support<'index, 'ir> {
             .map(ProceduralSurface::definition)
             .filter(|stated| matches!(stated, ProceduralSurfaceDefinition::RollingBallJet(_)))
             .map(Direct::Jet);
-        // An offset keeps the parameters of its support.
         let mut charted = surface;
         let mut offset_layers = 0usize;
         let mut first_offset_distance = 0.0_f64;
@@ -244,8 +212,6 @@ impl<'index, 'ir> Support<'index, 'ir> {
         }
     }
 
-    /// `uv` on `solved`, the NURBS surface of the carrier, outside the still
-    /// intervals.
     fn beside_still(&self, solved: &SolvedSurfaceGeometry, uv: Point2) -> Point2 {
         let SolvedSurfaceGeometry::Nurbs(nurbs) = solved else {
             return uv;
@@ -323,8 +289,6 @@ impl<'index, 'ir> Support<'index, 'ir> {
             Carrier::Construction { evaluator, .. } => {
                 match finite_or_refusal(evaluator.point(ctx.into(), uv.u, uv.v))? {
                     Some(point) => Ok(point),
-                    // The partials form the normal that an offset takes from
-                    // its support.
                     None => evaluator
                         .partials(ctx.into(), uv.u, uv.v)
                         .map(|partials| partials.point),
@@ -334,7 +298,6 @@ impl<'index, 'ir> Support<'index, 'ir> {
         Ok(finite_or_refusal(found)?.map(cadmpeg_ir::units::FinitePoint3::get))
     }
 
-    /// The closest point near `near`, or anywhere without it.
     pub(crate) fn foot(
         &self,
         ctx: &DecodeContext<'_>,
@@ -382,7 +345,6 @@ impl<'index, 'ir> Support<'index, 'ir> {
         Ok(found)
     }
 
-    /// The foot at `uv`.
     pub(super) fn foot_at(
         &self,
         ctx: &DecodeContext<'_>,
@@ -393,10 +355,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
             .and_then(|at| self.foot_from(uv, at)))
     }
 
-    /// The foot at `uv`, where the surface has the point and partials `at`.
     fn foot_from(&self, uv: Point2, at: SurfacePartials) -> Option<Foot> {
-        // The partials vanish at the pole of a sphere, where the radius still
-        // gives the normal.
         let normal = match (&self.carrier, at.du.cross(at.dv).unit()) {
             (Carrier::Solved(SolvedSurfaceGeometry::Sphere(sphere)), None) => {
                 at.point.vector_from(sphere.center().get()).unit()
@@ -419,7 +378,6 @@ impl<'index, 'ir> Support<'index, 'ir> {
         }
     }
 
-    /// The parameter periods of the surface.
     pub(super) fn periods(&self) -> [Option<f64>; 2] {
         const TURN: Option<f64> = Some(TAU);
         match &self.carrier {
@@ -434,7 +392,6 @@ impl<'index, 'ir> Support<'index, 'ir> {
         }
     }
 
-    /// The parameters of the seeds along each lane.
     fn seed_lanes(&self) -> [Vec<f64>; 2] {
         match &self.carrier {
             Carrier::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
@@ -452,7 +409,6 @@ impl<'index, 'ir> Support<'index, 'ir> {
         }
     }
 
-    /// The seeds nearest to `point`.
     fn nearest_seeds(
         &self,
         ctx: &DecodeContext<'_>,
@@ -510,7 +466,6 @@ impl<'index, 'ir> Support<'index, 'ir> {
             let moved = at.du.scale(next.u - uv.u) + at.dv.scale(next.v - uv.v);
             uv = next;
             if moved.norm() <= FOOT_SETTLED_MM {
-                // The tangent plane holds the surface over so short a move.
                 let point = at.point.translated(moved, 1.0);
                 return Ok(self.foot_from(uv, SurfacePartials { point, ..at }));
             }
@@ -523,18 +478,14 @@ impl<'index, 'ir> Support<'index, 'ir> {
     }
 }
 
-/// The parameters in `bounds` whose image on the tangent plane is closest to
-/// `arm`. A lane that leaves its interval stays at the end, and the other lane
-/// is closest for that end. Where the lanes give no tangent plane, as at a border
-/// that shrinks to a point, the step is along the longer partial.
 fn bounded_step(
     uv: Point2,
     [du, dv]: [Vector3; 2],
     arm: Vector3,
     bounds: [Option<[f64; 2]>; 2],
 ) -> Option<Point2> {
-    let [step_u, step_v] = match tangent_components([du, dv], arm) {
-        Some(steps) => steps,
+    let [step_u, step_v] = match parameter_rate([du, dv], arm) {
+        Some(step) => [step.u, step.v],
         None if du.norm() > dv.norm() => [along(arm, du)?, 0.0],
         None => [0.0, along(arm, dv)?],
     };
@@ -554,7 +505,6 @@ fn bounded_step(
     Some(free)
 }
 
-/// The multiple of `partial` nearest to `arm`.
 fn along(arm: Vector3, partial: Vector3) -> Option<f64> {
     let squared = partial.dot(partial);
     (squared > 0.0).then(|| arm.dot(partial) / squared)
@@ -567,7 +517,6 @@ fn nurbs_domain(nurbs: &NurbsSurface) -> [Option<[f64; 2]>; 2] {
     ]
 }
 
-/// The still intervals of the parameters of `nurbs`.
 fn still_intervals(nurbs: &NurbsSurface) -> [Vec<Still>; 2] {
     let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
     let moves = |from: [usize; 2], to: [usize; 2]| {
@@ -594,9 +543,6 @@ fn still_intervals(nurbs: &NurbsSurface) -> [Vec<Still>; 2] {
     ]
 }
 
-/// The still intervals of one parameter, whose pole `index` differs from the
-/// next one where `moves(index)`. A surface that stays in place over its whole
-/// `domain` has none.
 fn still_lane(
     degree: u32,
     knots: &[f64],
@@ -623,7 +569,6 @@ fn still_lane(
     intervals
         .into_iter()
         .filter_map(|[from, high]| {
-            // A knot belongs to the span after it, and the end to the last span.
             let to = if high < end { high } else { high.next_up() };
             let beside = if from > start {
                 from.next_down()
@@ -637,7 +582,6 @@ fn still_lane(
         .collect()
 }
 
-/// The partials of a construction, from its points where it states none.
 fn construction_partials(
     ctx: &DecodeContext<'_>,
     evaluator: &ModelSurfaceEvaluator<'_, '_>,
@@ -670,8 +614,6 @@ fn construction_partials(
     }))
 }
 
-/// The partials of a rolling-ball jet. Points of equal `u` share a section,
-/// which costs more than the points.
 fn jet_partials(
     jet: &ProceduralSurfaceDefinition,
     bounds: [Option<[f64; 2]>; 2],
@@ -705,7 +647,6 @@ fn jet_partials(
     }))
 }
 
-/// The parameters beside `uv` between which a difference quotient is taken.
 fn difference_steps(bounds: [Option<[f64; 2]>; 2], uv: Point2) -> Option<[[f64; 2]; 2]> {
     let interval = |value: f64, [low, high]: [f64; 2]| {
         let step = (high - low) * DIFFERENCE_STEP;
@@ -713,20 +654,6 @@ fn difference_steps(bounds: [Option<[f64; 2]>; 2], uv: Point2) -> Option<[[f64; 
     };
     let [along, across] = [interval(uv.u, bounds[0]?), interval(uv.v, bounds[1]?)];
     (along[0] < along[1] && across[0] < across[1]).then_some([along, across])
-}
-
-/// The parameter step whose image under `partials` is closest to `vector`.
-pub(crate) fn tangent_components([du, dv]: [Vector3; 2], vector: Vector3) -> Option<[f64; 2]> {
-    let (uu, uv, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
-    let determinant = uu * vv - uv * uv;
-    if determinant <= f64::EPSILON * uu * vv {
-        return None;
-    }
-    let (along_u, along_v) = (vector.dot(du), vector.dot(dv));
-    Some([
-        (along_u * vv - along_v * uv) / determinant,
-        (along_v * uu - along_u * uv) / determinant,
-    ])
 }
 
 fn clamped(value: f64, bounds: Option<[f64; 2]>) -> f64 {
@@ -740,7 +667,6 @@ fn grid([low, high]: [f64; 2], step: usize, steps: usize) -> f64 {
     low + (high - low) * fraction
 }
 
-/// The knots of `domain` without repetition.
 fn distinct_knots(knots: &[f64], domain: Option<[f64; 2]>) -> Vec<f64> {
     let Some([low, high]) = domain else {
         return Vec::new();
@@ -754,7 +680,6 @@ fn distinct_knots(knots: &[f64], domain: Option<[f64; 2]>) -> Vec<f64> {
     distinct
 }
 
-/// `values` with the middle of each interval.
 fn with_middles(values: &[f64]) -> Vec<f64> {
     let mut all = Vec::new();
     for pair in values.windows(2) {
@@ -769,7 +694,6 @@ fn knot_domain(degree: u32, knots: &[f64], poles: usize) -> Option<[f64; 2]> {
         .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
 }
 
-/// The parameters of a directrix that its construction does not limit.
 fn curve_lane(curve: &SolvedCurveGeometry) -> Option<Lane> {
     match curve {
         SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => Some(Lane::Turn),

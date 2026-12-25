@@ -10,7 +10,6 @@ use super::timeline_fixture::{append_timeline, TIMELINE_TYPE};
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
 use super::{indexed_header, lp_utf16, push_reference_u64};
 
-/// The record of the scope.
 pub(crate) const SCOPE: u32 = 1400;
 const BASE_TYPE: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const GROUP_TYPE: &str = "00000000-0000-0000-0000-000000001500";
@@ -19,12 +18,10 @@ const PARAMETER_TYPE: &str = "00000000-0000-0000-0000-000000001201";
 const COMPANION_TYPE: &str = "00000000-0000-0000-0000-000000001202";
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
-/// The records of the design around its scope.
 pub(crate) struct ScopeStream {
     bytes: Vec<u8>,
     records: Vec<(u64, u64)>,
     first_class: usize,
-    /// The types that the design adds, and the records of each.
     types: Vec<(&'static str, Vec<u64>)>,
     references: Vec<u64>,
     local_ordinal: u32,
@@ -44,7 +41,6 @@ impl ScopeStream {
         }
     }
 
-    /// The class tag of the type `guid`, which registers `record`.
     fn register(&mut self, guid: &'static str, record: u32) -> [u8; 3] {
         let row = self.types.iter().position(|(row, _)| *row == guid);
         let row = row.unwrap_or_else(|| {
@@ -56,7 +52,6 @@ impl ScopeStream {
         class.as_bytes().try_into().expect("class tag")
     }
 
-    /// Append `body` as the record `record` of the type `guid`.
     pub(crate) fn append(&mut self, guid: &'static str, record: u32, body: &[u8]) {
         let class = self.register(guid, record);
         let offset = u64::try_from(self.bytes.len()).expect("record offset");
@@ -65,14 +60,10 @@ impl ScopeStream {
         self.bytes.extend_from_slice(body);
     }
 
-    /// Append `record` to the reference table of the scope.
     pub(crate) fn refer(&mut self, record: u32) {
         self.references.push(u64::from(record));
     }
 
-    /// The owner `record` of a parameter with `role`, its parameter
-    /// `record + 1` and its companion `record + 2`. `value` is in centimetres
-    /// for a length, in radians for an angle, and plain without a `unit`.
     pub(crate) fn owner(&mut self, record: u32, role: &str, value: f64, unit: Option<&str>) {
         let (parameter, companion) = (record + 1, record + 2);
         let start = self.bytes.len();
@@ -114,7 +105,6 @@ impl ScopeStream {
         self.refer(record);
     }
 
-    /// The construction group `record` of `role`, which names `member`.
     pub(crate) fn group(&mut self, record: u32, member: u32, role: u64) {
         let mut body = vec![0; 10];
         body.extend_from_slice(&1_u32.to_le_bytes());
@@ -137,8 +127,6 @@ impl ScopeStream {
         self.refer(member);
     }
 
-    /// An archive with the scope `name`, whose level has `controls` between
-    /// its header and its null GUID.
     pub(crate) fn archive(mut self, smbh: &[u8], name: &str, controls: &[u8]) -> Vec<u8> {
         let mut types: Vec<(&str, &str, u32, &str, &[u64])> =
             generated_design_types(GeneratedDesignMetastreamVariant::BaseFeature);

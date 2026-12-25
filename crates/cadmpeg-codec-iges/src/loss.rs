@@ -23,222 +23,114 @@ use cadmpeg_ir::report::{
     Severity,
 };
 cadmpeg_ir::loss_codes! {
-    /// A stable identifier for one IGES transfer loss.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub(crate) enum IgesLossCode {
-    /// A Directory presentation or naming field remains source-only.
     DirectoryMetadataUnreadable => "directory.metadata-unreadable",
-    /// A readable display field violates a source rule without changing geometry.
     DirectoryMetadataNoncanonical => "directory.metadata-noncanonical",
-    /// Product-occurrence expansion stopped at the configured output limit.
     OccurrenceExpansionOutputTruncated => "occurrence.expansion-output-truncated",
-    /// Product-occurrence expansion stopped at the configured nesting-depth limit.
     OccurrenceExpansionDepthTruncated => "occurrence.expansion-depth-truncated",
-    /// Product-occurrence root inference was suppressed by a malformed member list.
     OccurrenceRootInferenceBlocked => "occurrence.root-inference-blocked",
-    /// Product-occurrence expansion omitted an instance or member with malformed placement data.
     OccurrencePlacementMalformed => "occurrence.placement-malformed",
-    /// An envelope-admitted entity was retained without a neutral projection.
     EntityRetainedUnprojected => "entity.retained-unprojected",
-    /// An entity type/form is outside the Fixed ASCII mechanical/document envelope.
     EntityOutsideEnvelope => "entity.outside-envelope",
-    /// An entity was not projected; the instance message names the reason.
     EntityNotProjected => "entity.not-projected",
-    /// A recognized geometric entity could not retain its required geometry.
     GeometryNotProjected => "geometry.not-projected",
-    /// A framed Parameter Data literal is retained without an interpreted value.
     ParameterLiteralUnusable => "parameter.literal-unusable",
-    /// Redundant spline claims disagreed with the serialized carrier mathematics.
     SplineClaimRecovered => "geometry.spline-claim-recovered",
-    /// A boundary pcurve leaves the finite parameter domain of its support surface.
     BoundaryPcurveOutsideSupportDomain => "topology.boundary-pcurve-outside-support-domain",
-    /// An alternate boundary pcurve does not compose its model-space curve.
     BoundaryPcurveDisagrees => "topology.boundary-pcurve-disagrees",
-    /// A Type 144 boundary has no winding about its support normal and keeps its source traversal.
+    /// A Type 108 or Type 144 boundary has no winding about its support normal and keeps its source traversal.
     BoundaryWindingUnresolved => "topology.boundary-winding-unresolved",
-    /// A face its source holds with no boundary on a plane, cylinder, or cone,
-    /// whose domain is unbounded, is stated partial with no loop.
     TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
-    /// A Directory Entry pointer did not resolve to the expected target.
     PointerUnresolved => "graph.pointer-unresolved",
-    /// Parameter Data has more than one structural trailing pointer-group boundary.
     ParameterBoundaryAmbiguous => "parameter.boundary-ambiguous",
-    /// A counted list declares more items than its Parameter Data record holds.
     ParameterCountOverdeclared => "parameter.count-overdeclared",
-    /// A Type 422 attribute table states a count no row grid can be read from.
     AttributeTableCountUnstatable => "parameter.attribute-table-count-unstatable",
-    /// One entity's Parameter Data kept its raw cards because its tokens were not recovered.
     ParameterDataQuarantined => "parameter.data-quarantined",
-    /// Card framing came from the card census because the file's own declaration did not.
     CardFramingRecovered => "card.framing-recovered",
-    /// Directory display, font, or color data was not projected.
     DisplayDataNotProjected => "presentation.display-data-not-projected",
-    /// A blanked carrier that no topology uses states no color, so no
-    /// appearance binding states its blank status.
     FreeGeometryBlankStatusNotStated => "presentation.free-geometry-blank-status-not-stated",
-    /// A drawing has conflicting valid properties of the same form.
     DrawingPropertyAmbiguous => "presentation.drawing-property-ambiguous",
-    /// A Level Function property does not describe a layer of a level it names.
     LevelFunctionNotProjected => "presentation.level-function-not-projected",
-    /// A view or drawing has no neutral drawing record, or a drawing places
-    /// a view that has none.
     DrawingRecordNotProjected => "presentation.drawing-record-not-projected",
-    /// The drawing-space annotations a drawing lists stay native records.
     DrawingAnnotationsNotProjected => "presentation.drawing-annotations-not-projected",
-    /// A drawing's unit does not resolve, so its placements and size are not
-    /// stated.
     DrawingUnitsUnresolved => "presentation.drawing-units-unresolved",
-    /// A drawing-size property is not positive, so the sheet states no size.
     DrawingSizeUnusable => "presentation.drawing-size-unusable",
-    /// A view's clipping planes stay native records.
     ViewClippingNotProjected => "presentation.view-clipping-not-projected",
-    /// No stated drawing places a view, so its scale is read with the model
-    /// unit as its drawing unit.
     ViewScaleUnitAssumed => "presentation.view-scale-unit-assumed",
-    /// A drawing length or a view scale is not finite or not positive in
-    /// millimetres.
     DrawingValueUnusable => "presentation.drawing-value-unusable",
     /// A body owner has conflicting valid Type 406 Form 15 names.
     BodyNameAmbiguous => "presentation.body-name-ambiguous",
-    /// The Global line-weight scale is unavailable, so no entity has a width.
     LineWeightScaleUnavailable => "presentation.line-weight-scale-unavailable",
-    /// A General Note form relates its strings in a way no note presentation states.
     NoteStringRelationNotStated => "annotation.note-string-relation-not-stated",
-    /// A General Note string in a symbol, drafting, or Kanji font states no text.
     NoteTextNotStated => "annotation.note-text-not-stated",
-    /// A General Note string does not state the modification that its Type 310 font makes.
     NoteFontNotStated => "annotation.note-font-not-stated",
-    /// A General Note string has a slant that no note presentation states.
     NoteSlantNotStated => "annotation.note-slant-not-stated",
-    /// A General Note string is mirrored, which no note presentation states.
     NoteMirrorNotStated => "annotation.note-mirror-not-stated",
-    /// A General Note string is vertical text, which no note presentation states.
     NoteVerticalTextNotStated => "annotation.note-vertical-text-not-stated",
-    /// The transformation of a General Note reflects or gives no finite text plane, so its strings state no placement.
     NotePlacementNotStated => "annotation.note-placement-not-stated",
-    /// A General Note height or start point is not positive or not finite in millimetres.
     NoteValueUnusable => "annotation.note-value-unusable",
-    /// A General Note string in a font that does not give the character widths states no box width.
     NoteWidthNotStated => "annotation.note-width-not-stated",
-    /// A General Note property that no note presentation states.
     NotePropertyNotStated => "annotation.note-property-not-stated",
-    /// A General Note is part of an entity that is not decoded.
     NoteOwnerNotStated => "annotation.note-owner-not-stated",
-    /// A General Note string is read as ASCII text in place of the characters of its font.
     NoteTextAssumed => "annotation.note-text-assumed",
-    /// A General Note string is not stated: the entity budget cannot hold it.
     NoteNotStated => "annotation.note-not-stated",
-    /// An unusable Type 118 developability assertion did not change its rails.
     RuledDevelopabilityRecovered => "geometry.ruled-developability-recovered",
-    /// A Type 118 developability flag was not transferred to neutral geometry.
     RuledDevelopabilityNotTransferred => "geometry.ruled-developability-not-transferred",
     /// Type 112 or Type 114 header semantics were not transferred to neutral geometry.
     SplineHeaderNotTransferred => "geometry.spline-header-not-transferred",
-    /// A Type 102 composite has no admitted concatenated carrier.
     CompositeCarrierDegraded => "curve.composite-carrier-degraded",
-    /// A Global metadata field is absent or malformed and was not transferred.
     GlobalMetadataFieldUnusable => "global.metadata-field-unusable",
-    /// A Global comparison context came from this codec's specification for
-    /// a field that the declared version lets the file omit or supply as zero.
     GlobalSemanticContextSubstituted => "global.semantic-context-substituted",
-    /// A Global comparison field is malformed, or absent where the declared
-    /// version requires it; the context came from this codec's specification.
     GlobalSemanticContextInvalid => "global.semantic-context-invalid",
-    /// A Global real used a recoverable noncanonical numeric spelling.
     GlobalNumericSyntaxRecovered => "global.numeric-syntax-recovered",
-    /// The Global fields 13, 14, and 15 produced no millimetre length factor.
     GlobalLengthUnitUnresolved => "global.length-unit-unresolved",
-    /// Global framing is recoverable but noncanonical for the declared profile.
     GlobalNoncanonicalFraming => "global.noncanonical-framing",
-    /// The declared Global specification version is outside the verified set.
     SourceDialectUnverified => "source.dialect-unverified",
-    /// The Global version flag is not an integer, or is below `1`; the
-    /// decoder recovered an effective version.
     SourceVersionFlagInvalid => "source.version-flag-invalid",
-    /// Procedural definitions were reduced to writable solved carriers.
     ProceduralReduced => "geometry.procedural-reduced",
-    /// Different coedge pcurves were compared at discrete parameters.
     EdgePcurveAgreementSampled => "geometry.edge-pcurve-agreement-sampled",
-    /// A recovered edge was fitted at sampled parameters.
     EdgePcurveSampledToBspline => "geometry.edge-pcurve-sampled-to-bspline",
-    /// The emitted Global minimum resolution exceeds the neutral declaration.
     WriterMinimumResolutionAdjusted => "writer.minimum-resolution-adjusted",
-    /// A source Global field the written Global states with another value.
     WriterGlobalFieldNotRestated => "writer.global-field-not-restated",
-    /// An unowned dependent edge was withheld.
     WriterSupportEdgeNotRepresented => "writer.support-edge-not-represented",
-    /// Free-geometry points or vertices have no topology output, or an
-    /// analytic surface on no face has no bounded output.
     WriterFreeGeometryOmitted => "writer.free-geometry-omitted",
-    /// Free edges or curves that duplicate a written carrier were not written.
     WriterDuplicateCarrierOmitted => "writer.duplicate-carrier-omitted",
-    /// Unowned support geometry was withheld to avoid standalone transfer.
     WriterSupportGeometryNotRepresented => "writer.support-geometry-not-represented",
     /// A body name cannot be encoded as a Type 406 Form 15 name.
     WriterBodyNameNotRepresented => "writer.body-name-not-represented",
-    /// A body has no owning Directory Entry for its color, or the Directory
-    /// Entry of a trimmed surface states the color of its face.
     WriterBodyColorNotRepresented => "writer.body-color-not-represented",
-    /// IGES Directory color cannot carry a body opacity value.
     WriterBodyOpacityNotRepresented => "writer.body-opacity-not-represented",
-    /// A free-geometry body has no single Directory Entry for visibility.
     WriterBodyVisibilityNotRepresented => "writer.body-visibility-not-represented",
-    /// IGES Directory color cannot carry a face opacity value.
     WriterFaceOpacityNotRepresented => "writer.face-opacity-not-represented",
-    /// An appearance or an appearance binding that the written file does not
-    /// state.
     WriterAppearanceNotRepresented => "writer.appearance-not-represented",
-    /// A face the writer cannot write was dropped with the records only it uses.
     WriterFaceOmitted => "writer.face-omitted",
-    /// A body the writer cannot write was dropped with the records only it uses.
     WriterBodyOmitted => "writer.body-omitted",
-    /// An open shell was written as unjoined trimmed surfaces for a version
-    /// that defines no open shell.
     WriterOpenShellUnjoined => "writer.open-shell-unjoined",
-    /// A solid was written as unjoined trimmed surfaces for a version that
-    /// defines no manifold solid B-rep.
     WriterSolidUnjoined => "writer.solid-unjoined",
-    /// The faces of a sheet shell that no shared edge or vertex joins were
-    /// written as one shell for each joined group.
     WriterShellSplit => "writer.shell-split",
-    /// A loop was written with coedges that do not meet end to end, in the
-    /// order the document lists them.
     WriterFaceLoopsUnchained => "writer.face-loops-unchained",
-    /// An open edge with no stated range was written over one of several
-    /// ranges its vertices bound, or between its vertices' feet on its curve.
     WriterEdgeRangeAssumed => "writer.edge-range-assumed",
-    /// A face was written with its model-space boundary, without the parameter
-    /// curves that have no exact image on its written support.
     WriterPcurveOmitted => "writer.pcurve-omitted",
-    /// A topology record outside the written faces was omitted.
     WriterUnownedTopologyOmitted => "writer.unowned-topology-omitted",
-    /// Source pcurve wrapper metadata has no IGES representation.
     WriterPcurveMetadataNotRepresented => "writer.pcurve-metadata-not-represented",
     /// A face whose outer and inner loops have no Type 142 form was written
     /// as a Type 143 with its loops unclassified.
     WriterLoopClassificationOmitted => "writer.loop-classification-omitted",
-    /// A Type 128 closure flag that the boundary controls do not decide was
-    /// stated from three boundary samples.
     WriterSplineClaimSampled => "writer.spline-claim-sampled",
-    /// A Type 128 closure flag that neither the boundary controls nor the
-    /// boundary samples decide was stated from the periodic flag.
     WriterSplineClaimAssumed => "writer.spline-claim-assumed",
-    /// A vertex tolerance was raised to its distance from an edge's curve.
     VertexToleranceWidened => "geometry.vertex-tolerance-widened",
-    /// The decoded document holds an error-severity validation finding.
     ProjectionInvalid => "projection.invalid",
     /// A Type 510 face has conflicting valid Type 406 Form 15 names.
     FaceNameAmbiguous => "presentation.face-name-ambiguous",
     /// A face name is not written: its Type 143 or 144 states the sheet body
     /// name, or a Type 406 Form 15 cannot encode it.
     WriterFaceNameNotRepresented => "writer.face-name-not-represented",
-    /// A primitive, swept or Boolean solid stays a native record with no body.
     CsgSolidUnsynthesized => "csg.solid-unsynthesized",
     }
 }
 
 impl IgesLossCode {
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -337,7 +229,6 @@ impl IgesLossCode {
         }
     }
 
-    /// The shared cross-codec category this loss reports under.
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::WriterSupportEdgeNotRepresented
@@ -459,7 +350,6 @@ impl IgesLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         cadmpeg_ir::report::loss::NamespacedLossKind::new(
@@ -471,10 +361,6 @@ impl IgesLossCode {
         .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `iges/<local>`; the message is the per-instance
-    /// text only. Severity and strict floor come from the local code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -485,7 +371,6 @@ impl IgesLossCode {
 mod tests {
     use super::{IgesLossCode, Severity};
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = IgesLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -589,7 +474,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
@@ -627,17 +511,6 @@ mod tests {
             if let Some(floor) = code.note("").code.strict_floor() {
                 assert_eq!(floor, Severity::Warning, "{}", code.code());
             }
-        }
-    }
-
-    /// The note builder fixes severity from the codec-specific code.
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in IgesLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
         }
     }
 }

@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
@@ -60,20 +60,13 @@ use super::tree::{
 use super::walk::{Image, Record};
 use crate::loss::EdrawingsLossCode;
 
-/// Tolerance for checking proper-rigid single-precision annotation matrices.
 const RIGID_MATRIX_TOL: f64 = 1.0e-5;
 
-/// Operation name for entity admission.
 const ADMIT_ANNOTATIONS: &str = "edrawings_annotations";
-/// Operation name for retained sketch image bytes.
 const RETAIN_IMAGE: &str = "edrawings_sketch_image";
-/// Conversion from SI square metres to neutral square millimetres.
 const SQUARE_MM_PER_SQUARE_M: f64 = 1.0e6;
-/// Conversion from SI cubic metres to neutral cubic millimetres.
 const CUBIC_MM_PER_CUBIC_M: f64 = 1.0e9;
-/// Conversion from SI `kg*m^2` to neutral `kg*mm^2`.
 const KG_MM2_PER_KG_M2: f64 = 1.0e6;
-/// Instance user-option keys emitted as [`SourceAttribute`] metadata.
 const PROPERTY_KEYS: &[&str] = &[
     "componentdescription",
     "componentreference",
@@ -86,7 +79,6 @@ const PROPERTY_KEYS: &[&str] = &[
     "__step/productid",
     "defaultdisplaymode",
 ];
-/// `dim_annot` option keys stored in `native_options`.
 const DIM_NATIVE_KEYS: &[&str] = &[
     "annot_view_id",
     "annotdimcategory",
@@ -96,12 +88,9 @@ const DIM_NATIVE_KEYS: &[&str] = &[
     "3dviewname",
     "mbvname",
 ];
-/// `dim_annot` option keys stored in `source_settings`.
 const DIM_SETTING_KEYS: &[&str] = &["annottextscalefactor"];
-/// Batch size for entity admission during large hole-marker sweeps.
 const ADMIT_BATCH: usize = 256;
 
-/// Counts of unsupported constructs and unattached records.
 #[derive(Default)]
 struct Counters {
     named_views: usize,
@@ -133,13 +122,11 @@ struct Counters {
     config_name_texts: usize,
 }
 
-/// Indexed image table tracking names shared by differing payloads.
 struct ImageTable<'a> {
     by_name: BTreeMap<String, Option<(u32, Image<'a>)>>,
     duplicate_count: usize,
 }
 
-/// State accumulated across the tree projection pass.
 struct Projector<'a, 'r> {
     ctx: &'r DecodeContext<'a>,
     length_to_mm: Option<f64>,
@@ -159,9 +146,6 @@ struct Projector<'a, 'r> {
     counters: Counters,
 }
 
-/// Projects annotations, hole markers, mass properties, stream properties,
-/// sketch pictures, and unsupported-construct losses from `tree` into `ir`,
-/// updating `claimed` with every side object and text slot handled.
 pub(super) fn apply<'a>(
     ctx: &DecodeContext<'a>,
     tree: &SegmentTree<'a>,
@@ -305,7 +289,6 @@ impl Projector<'_, '_> {
         };
         let name = segment.name.as_str();
 
-        // Count global and segment cameras and metadata text slots everywhere in the tree.
         for record in &segment.records {
             match record.kind {
                 RecordKind::ViewCamera => self.counters.cameras += 1,
@@ -341,7 +324,6 @@ impl Projector<'_, '_> {
             }
         }
 
-        // Unsupported construct counts.
         if parent_name == Some("namedviews") && name.starts_with("nmvw_") {
             self.counters.named_views += 1;
         } else if parent_name == Some("annotviews") && name.starts_with("anvw_") {
@@ -366,17 +348,14 @@ impl Projector<'_, '_> {
             self.mark_subtree_animation_texts(tree, claimed, seg_id);
         }
 
-        // Node metadata properties.
         if let Some(&node_idx) = self.node_ids.get(&seg_id) {
             self.emit_node_properties(tree, ir, seg_id, node_idx)?;
         }
 
-        // Document properties.
         if name == "documentproperties" {
             self.emit_document_properties(tree, ir, seg_id)?;
         }
 
-        // Mass properties.
         if name == "massprops" {
             if here_primary {
                 if self.emitted_massprops {
@@ -391,7 +370,6 @@ impl Projector<'_, '_> {
             return Ok(());
         }
 
-        // 3D annotations.
         if name == "dim_annot" {
             if here_primary {
                 for &child in &segment.children {
@@ -403,7 +381,6 @@ impl Projector<'_, '_> {
             return Ok(());
         }
 
-        // Hole markers.
         if name == "hole markers" {
             if here_primary {
                 let mut axis_line_slots: BTreeMap<SegmentId, u32> = BTreeMap::new();
@@ -434,7 +411,6 @@ impl Projector<'_, '_> {
             return Ok(());
         }
 
-        // Sketch picture carriers.
         if name == "sketchbitmaps" {
             if here_primary {
                 for &child in &segment.children {
@@ -887,7 +863,6 @@ impl Projector<'_, '_> {
                     NonNegativeReal::new(pz * KG_MM2_PER_KG_M2),
                 ];
                 if let [Some(mx), Some(my), Some(mz)] = moments {
-                    // Rows of the rotation from target axes to principal axes.
                     let axes = match (
                         vec3_fields(&fields, "lx"),
                         vec3_fields(&fields, "ly"),
@@ -1029,26 +1004,22 @@ impl Projector<'_, '_> {
             self.counters.dropped_sketch_bitmaps += 1;
             return Ok(());
         };
-        let Some(data) = AssetData::new(image.data.to_vec()) else {
-            self.counters.dropped_sketch_bitmaps += 1;
-            return Ok(());
-        };
-        self.ctx
-            .retain_bytes(u64_from_index(data.as_bytes().len()), RETAIN_IMAGE)?;
         claimed.objects.insert(reopened_id);
         let asset_id = AssetId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
             IdentityKey::encode_segment(&format!("sketch-{}", self.next_asset)),
         );
-        self.next_asset += 1;
         let name = latin1(image.name);
-        if let Ok(asset) = Asset::try_new(
+        let asset = Asset::embed(
+            self.ctx,
+            RETAIN_IMAGE,
             asset_id.clone(),
-            (!name.is_empty()).then_some(name),
-            Some(media_type.to_owned()),
-            AssetContent::Embedded { data },
-            None,
-        ) {
+            Some(name.as_str()).filter(|name| !name.trim().is_empty()),
+            Some(media_type),
+            image.data,
+        )?;
+        if let Some(asset) = asset {
+            self.next_asset += 1;
             ir.model.assets.push(asset);
             let placement = matrix.and_then(matrix_to_placement);
             let pres_id = self.next_pmi_id("sketch-image");
@@ -1228,7 +1199,6 @@ impl Projector<'_, '_> {
             )));
         }
 
-        // Reconcile every text object in the stream not claimed by structure, drawings, or annotations.
         let unmapped_texts = tree
             .texts
             .keys()
@@ -1591,7 +1561,6 @@ fn is_proper_rigid_matrix(matrix: [f32; 12]) -> bool {
 
 fn matrix_linear(matrix: [f32; 12]) -> [[f64; 3]; 3] {
     let m = matrix.map(f64::from);
-    // Column-vector rotation from row-vector HSF matrix.
     [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]]
 }
 
@@ -1611,7 +1580,6 @@ fn matrix_to_placement(matrix: [f32; 12]) -> Option<Placement> {
     FinitePoint3::new(Point3::new(tx, ty, tz)).map(Placement::Point)
 }
 
-/// Minimum vector length accepted during frame orthonormalization.
 const NORMALIZE_EPS: f64 = 1.0e-12;
 
 fn normalize(v: [f64; 3]) -> Option<[f64; 3]> {

@@ -23,40 +23,26 @@ use std::time::{Duration, Instant};
 // resource-cap: MAX_REPRO_INPUT_BYTES = N
 const MAX_REPRO_INPUT_BYTES: u64 = 256 * 1024 * 1024;
 
-/// The file `repro` writes the bundle to.
 #[derive(Debug, Args)]
 struct BundleDestination {
-    /// Bundle destination.
     #[arg(short, long, value_name = "FILE")]
     output: PathBuf,
-    /// Replace an existing bundle file.
     #[arg(long)]
     force: bool,
 }
 
-/// Select a finding from a persisted command report.
 #[derive(Debug, Args)]
 pub(crate) struct ReproArgs {
-    /// Command report written by `check --report`.
     #[arg(long, value_name = "FILE")]
     report: PathBuf,
-    /// Zero-based finding index: the `index` column of
-    /// `cadmpeg query findings REPORT`.
     #[arg(long, value_name = "INDEX")]
     finding: usize,
     #[command(flatten)]
     bundle: BundleDestination,
-    /// Return an error after writing a bundle that needs more context.
     #[arg(long)]
     require_reproduction: bool,
-    /// Reduce the written fragment while its check still reproduces the
-    /// finding signature. Reduction stops when the time budget ends. The
-    /// result is not guaranteed to be minimal. Shrinking does not make the
-    /// fragment anonymous.
     #[arg(long)]
     shrink: bool,
-    /// Seconds `--shrink` may run. The value is a finite number greater than
-    /// 0. When omitted, `--shrink` uses 10 seconds.
     #[arg(
         long,
         requires = "shrink",
@@ -66,12 +52,10 @@ pub(crate) struct ReproArgs {
         allow_negative_numbers = true
     )]
     shrink_budget: f64,
-    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
 }
 
-/// Accept a finite shrink budget greater than zero.
 fn parse_shrink_budget(text: &str) -> Result<f64, String> {
     let seconds: f64 = text
         .parse()

@@ -134,7 +134,6 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_settings, Located<u32>, "settings");
 cadmpeg_core::named_optional_field!(deserialize_aggregate_group, Located<u32>, "aggregate_group");
 cadmpeg_core::named_optional_field!(deserialize_result_count, Located<u32>, "result_count");
-rewrite_native_record!(DesignReferenceEdgeFlange, []; {bend_position, edge_count, height_datum, flipped, mitered, radius_control, angle_owner, height_owner, height_offset_owner, height_target_group, settings, aggregate_group, result_count, edges, results});
 
 impl DesignReferenceEdgeFlange {
     pub(crate) fn valid_for_scope(
@@ -276,7 +275,6 @@ impl DesignReferenceFlangeEdge {
             && self.second_boundary.is_none()
     }
 
-    /// Whether the wrapper of the edge states the complete edge as the width.
     pub(crate) fn spans_full_edge(&self) -> bool {
         self.wrapper_member_count
             .as_ref()
@@ -295,7 +293,6 @@ cadmpeg_core::named_optional_field!(deserialize_first_owner, Located<u32>, "firs
 cadmpeg_core::named_optional_field!(deserialize_second_owner, Located<u32>, "second_owner");
 cadmpeg_core::named_optional_field!(deserialize_first_boundary, Located<u32>, "first_boundary");
 cadmpeg_core::named_optional_field!(deserialize_second_boundary, Located<u32>, "second_boundary");
-rewrite_native_record!(DesignReferenceFlangeEdge, []; {wrapper, group, wrapper_member_count, first_owner, second_owner, first_boundary, second_boundary});
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -315,13 +312,6 @@ pub(crate) struct DesignReferenceFlangeResult {
 }
 cadmpeg_core::named_optional_field!(deserialize_record, Located<u32>, "record");
 cadmpeg_core::named_optional_field!(deserialize_trailer, Located<u32>, "trailer");
-rewrite_native_record!(DesignReferenceFlangeResult, []; {record, trailer});
-
-rewrite_native_enum!(DesignEdgeFlangeScope, []; {
-    Unresolved,
-    Legacy(field0),
-    ReferenceFramed(field0),
-});
 
 #[cfg(test)]
 mod tests;

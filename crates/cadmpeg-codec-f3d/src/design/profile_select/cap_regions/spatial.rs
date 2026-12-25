@@ -21,8 +21,6 @@ use super::{
 };
 use crate::history_records::AsmHistory;
 
-/// Whether the far caps of the transition from `state_ids.1` to
-/// `state_ids.0` prove the union of the `selected` profiles of `sketch`.
 pub(in crate::design::profile_select) fn profiles_agree(
     sketch: &SpatialSketch,
     entities: &[SpatialSketchEntity],
@@ -71,9 +69,6 @@ pub(in crate::design::profile_select) fn profiles_agree(
         && face_outlines_cover_caps(&caps, &faces, tolerance)
 }
 
-/// The closed boundary of one spatial profile as a cap in `frame`. `None`
-/// when a boundary curve is not a line, circle or circular arc on the frame
-/// plane, or when the boundary does not close.
 fn profile_cap(
     frame: &PlaneFrame,
     sketch: &SpatialSketch,
@@ -118,7 +113,6 @@ fn profile_cap(
     })
 }
 
-/// One boundary curve as a frame piece traversed in its boundary direction.
 fn boundary_piece(
     frame: &PlaneFrame,
     geometry: &SpatialSketchGeometry,
@@ -181,7 +175,6 @@ fn boundary_piece(
     }
 }
 
-/// A model-space circular arc from `start` to `end` radians.
 #[derive(Clone, Copy)]
 struct ArcCurve {
     center: cadmpeg_ir::math::Point3,
@@ -205,7 +198,6 @@ fn arc_piece(frame: &PlaneFrame, arc: ArcCurve, reversed: bool, tolerance: f64) 
     let center = frame.project(arc.center);
     let reference = frame.project(arc.center.translated(arc.reference, 1.0));
     let base = (reference.v - center.v).atan2(reference.u - center.u);
-    // An arc whose normal is opposite the frame normal turns clockwise in it.
     let turn = alignment.signum();
     let start = base + turn * arc.start;
     let sweep = turn * (arc.end - arc.start);

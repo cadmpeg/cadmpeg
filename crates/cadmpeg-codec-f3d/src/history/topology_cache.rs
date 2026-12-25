@@ -10,8 +10,6 @@ use crate::history_records::AsmHistoricalTopology;
 
 pub(super) type EdgeEndpoints = FastMap<i64, Option<[i64; 2]>>;
 
-/// The boundary edges of each face that has them complete, in ascending order
-/// and once each.
 #[derive(Default)]
 pub(super) struct BoundaryEdges {
     edges: Vec<i64>,
@@ -44,7 +42,6 @@ impl BoundaryEdges {
         boundaries
     }
 
-    /// Make the edges from `start` on the boundary of `face`.
     fn close(&mut self, face: i64, start: usize) {
         self.edges[start..].sort_unstable();
         let mut end = start;
@@ -72,8 +69,6 @@ impl BoundaryEdges {
             .map(|(&face, range)| (face, &self.edges[range.clone()]))
     }
 
-    /// The edges that the boundaries of `left` and `right` share, in ascending
-    /// order. A face without a complete boundary shares none.
     pub(super) fn shared(&self, left: i64, right: i64) -> impl Iterator<Item = i64> + '_ {
         let mut right = self
             .get(right)

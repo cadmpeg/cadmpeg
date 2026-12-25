@@ -36,8 +36,7 @@ use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::products::{
-    ExternalDocument, NestedOverride, Occurrence, Placements, ProductDefinition,
-    ProductDefinitionKind, Storage,
+    ExternalDocument, NestedOverride, Occurrence, Placements, ProductDefinition, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -51,23 +50,16 @@ use super::malformed;
 use super::sketch::{self, V3};
 use crate::loss::SolidcraftLossCode;
 
-/// How far from zero a frame axis may be and still be absent.
 const AXIS_EPSILON: f64 = 1.0e-12;
-/// How far from 0, 0, 0, 1 the last row of a transform may be.
 const AFFINE_EPSILON: f64 = 1.0e-9;
 
-/// What the assembly decode gave.
 #[derive(Debug, Default)]
 pub(super) struct Outcome {
-    /// The losses of the assembly.
     pub(super) losses: Vec<LossNote>,
-    /// The joint features, in source order.
     pub(super) joints: Vec<Feature>,
-    /// The grounded occurrences.
     pub(super) grounded: BTreeSet<OccurrenceId>,
 }
 
-/// Whether `from` places `to`, directly or through the components it places.
 fn reaches(places: &BTreeMap<u64, BTreeSet<u64>>, from: u64, to: u64) -> bool {
     let mut seen = BTreeSet::new();
     let mut pending = vec![from];
@@ -109,8 +101,6 @@ fn unit(v: Vector3) -> Option<UnitVector3> {
         .flatten()
 }
 
-/// The connector frame at `origin` whose z axis is `z` and whose x axis is
-/// `x` laid square to z, or the axis of [`ReferenceRule::SOLIDCRAFT_AXIS`].
 fn frame(origin: V3, z: V3, x: Option<V3>) -> Option<FrameValue> {
     let vector = |[x, y, z]: V3| Vector3::new(x, y, z);
     let z = unit(vector(z))?;
@@ -121,7 +111,6 @@ fn frame(origin: V3, z: V3, x: Option<V3>) -> Option<FrameValue> {
     FrameValue::from_axes(make::point3(origin)?, z, x)
 }
 
-/// The frame a joint origin's snap names, in component coordinates.
 fn snap_frame(origin: &Value) -> Option<FrameValue> {
     let snap = origin.get("snap")?;
     match snap.get("type")?.as_str()? {
@@ -139,17 +128,12 @@ fn snap_frame(origin: &Value) -> Option<FrameValue> {
     }
 }
 
-/// What the kind and the numbers of a joint record state.
 struct Relation {
     kind: JointKind,
-    /// The current coordinates of the joint.
     coordinates: NativeOptions,
-    /// Whether a limit of the record is no range of two numbers.
     limits_unread: bool,
 }
 
-/// The relation of a joint record; `None` for a kind that has no neutral
-/// family.
 fn relation(record: &Value) -> Option<Relation> {
     let value = |index: usize| {
         record
@@ -243,7 +227,6 @@ fn relation(record: &Value) -> Option<Relation> {
         "ball" => motion(JointMotion::Ball, Vec::new())?,
         "parallel" => JointKind::Parallel,
         "perpendicular" => JointKind::Perpendicular,
-        // The tilt of B's z from the mated position, about their common x.
         "angle" => JointKind::Angle {
             angle: record
                 .get("angle")
@@ -260,8 +243,6 @@ fn relation(record: &Value) -> Option<Relation> {
     })
 }
 
-/// The bounds that `range` states, a list of two ends in either order. A record
-/// measures them from `zero`, the coordinate at which its values start.
 fn bounds<Q: PartialOrd>(
     range: &Value,
     zero: f64,
@@ -284,8 +265,6 @@ fn array<'a>(document: &'a Map<String, Value>, key: &str) -> &'a [Value] {
 }
 
 impl super::Walk<'_, '_> {
-    /// Decodes the components, occurrences, and joints of `document`.
-    /// `bodies` holds the bodies each component owns.
     pub(super) fn assembly(
         &mut self,
         document: &Map<String, Value>,
@@ -332,8 +311,6 @@ impl super::Walk<'_, '_> {
             if !known.contains(&component_id) || !seen.insert(component_id) {
                 continue;
             }
-            // The design is the root file's definition, which holds no
-            // identity of its own; a component is stored in that file.
             let storage = if component_id == 0 {
                 Storage::File {
                     document: ExternalDocument {
@@ -360,7 +337,7 @@ impl super::Walk<'_, '_> {
             }
             self.ir.model.product_definitions.push(ProductDefinition {
                 id,
-                kind: Some(ProductDefinitionKind::Part),
+                kind: None,
                 source_name: label.map(str::to_owned),
                 label: label.map(str::to_owned),
                 description: None,
@@ -383,8 +360,6 @@ impl super::Walk<'_, '_> {
         }
     }
 
-    /// Places the occurrences. Each placement is one occurrence, owned by the
-    /// definition of the component it sits in, in source order.
     fn occurrences(
         &mut self,
         document: &Map<String, Value>,
@@ -392,7 +367,6 @@ impl super::Walk<'_, '_> {
         known: &BTreeSet<u64>,
         outcome: &mut Outcome,
     ) -> Result<(), CodecError> {
-        // The occurrence ids along each hidden path, outermost first.
         let hidden: Vec<Vec<u64>> = document
             .get("visibility")
             .and_then(|visibility| visibility.get("hidden_occurrences"))
@@ -422,7 +396,6 @@ impl super::Walk<'_, '_> {
         }
         let mut placed = BTreeSet::new();
         let mut owner: BTreeMap<u64, Vec<OccurrenceId>> = BTreeMap::new();
-        // The components each component places, to refuse a cycle.
         let mut places: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
         let mut unplaced = 0_usize;
         let mut unread = 0_usize;
@@ -537,8 +510,6 @@ impl super::Walk<'_, '_> {
             .iter()
             .map(|occurrence| (&occurrence.id, occurrence))
             .collect();
-        // The connector of one side, and whether a component above its
-        // occurrence has several placements: the record names no copy.
         let operand = |origin: &Value| -> Option<(JointConnector, bool)> {
             let occurrence = origin.get("occurrence")?.as_u64()?;
             let occurrence = placed.get(&make::occurrence_id(&occurrence.to_string()))?;

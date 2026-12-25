@@ -15,11 +15,8 @@ use crate::FcstdCodec;
 /// One XML value element in a source-less `FCStd` property.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FcstdPropertyValue {
-    /// Persistence value tag, such as `String`, `Float`, or `Bool`.
     tag: String,
-    /// Ordered-independent XML attributes.
     attributes: BTreeMap<String, String>,
-    /// Optional text content for a non-empty element.
     text: Option<String>,
     children: Vec<Self>,
 }
@@ -52,7 +49,6 @@ impl FcstdPropertyValue {
         }
     }
 
-    /// Whether a text of the value holds a character that XML has no form for.
     fn loses_text(&self) -> bool {
         (self.attributes.values().chain(&self.text)).any(|text| text.contains(has_no_form))
             || self.children.iter().any(Self::loses_text)
@@ -210,8 +206,6 @@ impl FcstdDocumentBuilder {
             })
     }
 
-    /// The object and the name of each property whose text the document holds
-    /// without the characters that XML has no form for.
     pub(crate) fn shortened_texts(&self) -> impl Iterator<Item = (&str, &str)> {
         self.objects.iter().flat_map(|object| {
             (object.properties.iter())

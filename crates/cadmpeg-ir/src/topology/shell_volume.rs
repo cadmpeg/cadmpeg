@@ -14,8 +14,6 @@ const FLAT_PART: f64 = 1.0e-9;
 /// surface and the segments of its sampled rings.
 #[derive(Debug, Clone, Default)]
 pub struct ShellVolume {
-    /// The first sampled point: volumes are summed near the shell, not from
-    /// a model origin far from it.
     origin: Option<Point3>,
     six_volume: f64,
     /// The sum that `six_volume` would have if every triangle stood at a right
@@ -31,18 +29,22 @@ impl ShellVolume {
     /// their inside points, so a point of the ring does not serve. A face
     /// without `inside` takes the mean of its first ring. `None` where a ring
     /// has fewer than three points or the face has no ring.
-    pub fn add_face(&mut self, rings: &[Vec<Point3>], inside: Option<Point3>) -> Option<()> {
-        if rings.iter().any(|ring| ring.len() < 3) {
+    pub fn add_face<Ring: AsRef<[Point3]>>(
+        &mut self,
+        rings: &[Ring],
+        inside: Option<Point3>,
+    ) -> Option<()> {
+        if rings.iter().any(|ring| ring.as_ref().len() < 3) {
             return None;
         }
-        let first = rings.first()?;
+        let first = rings.first()?.as_ref();
         let origin = *self.origin.get_or_insert(first[0]);
         let apex = match inside {
             Some(point) => point,
             None => mean_point(first)?,
         }
         .vector_from(origin);
-        for ring in rings {
+        for ring in rings.iter().map(Ring::as_ref) {
             for (index, point) in ring.iter().enumerate() {
                 let next = ring[(index + 1) % ring.len()];
                 let turn = point.vector_from(origin).cross(next.vector_from(origin));
@@ -95,7 +97,6 @@ mod tests {
     use super::{mean_chart_point, ShellVolume};
     use crate::math::{Point2, Point3};
 
-    /// The square of side 2 about the origin, counterclockwise seen from +z.
     fn square() -> Vec<Point3> {
         [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]
             .map(|[x, y]| Point3::new(x, y, 0.0))
@@ -107,8 +108,6 @@ mod tests {
         ring
     }
 
-    /// The volume between two faces on the ring of [`square`] whose inside
-    /// points lie at `top` and `bottom` above the square.
     fn between(top: Option<f64>, bottom: Option<f64>) -> f64 {
         let above = |height: Option<f64>| height.map(|z| Point3::new(0.0, 0.0, z));
         let mut volume = ShellVolume::default();
@@ -119,7 +118,6 @@ mod tests {
 
     #[test]
     fn two_faces_on_one_ring_enclose_the_space_between_their_inside_points() {
-        // Two pyramids of base 4 and height 3.
         assert!((between(Some(3.0), Some(-3.0)) - 8.0).abs() < 1.0e-12);
         assert!((between(Some(-3.0), Some(3.0)) + 8.0).abs() < 1.0e-12);
     }
@@ -154,7 +152,6 @@ mod tests {
 
     #[test]
     fn a_hole_ring_takes_its_area_from_the_face() {
-        // A pyramid of base 4 and height 3 less one of base 1, on one apex.
         let hole = turned(square())
             .into_iter()
             .map(|point| Point3::new(point.x / 2.0, point.y / 2.0, 0.0))
@@ -170,7 +167,7 @@ mod tests {
         let mut volume = ShellVolume::default();
         let ring = square().into_iter().take(2).collect::<Vec<_>>();
         assert_eq!(volume.add_face(&[square(), ring], None), None);
-        assert_eq!(volume.add_face(&[], None), None);
+        assert_eq!(volume.add_face::<Vec<Point3>>(&[], None), None);
     }
 
     #[test]

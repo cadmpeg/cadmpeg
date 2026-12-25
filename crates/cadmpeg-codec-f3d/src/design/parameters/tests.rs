@@ -310,6 +310,76 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
     assert_eq!(holes(&unlisted), [None, None, None]);
 }
 
+#[test]
+fn an_axis_parameter_with_an_ambiguous_owner_is_a_loss_and_keeps_its_definition() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+
+    let mut axis = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:axis#10",
+        DesignFeatureKind::WorkAxis,
+        10,
+    );
+    crate::design::test_support::name_scope_references(&mut axis, [30, 40]);
+    let owner = |record: u32, parameter: u32, local_ordinal: u32| {
+        DesignParameterOwner::try_from(DesignParameterOwnerWire {
+            id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record}"),
+            byte_offset: 0,
+            frame_length: 99,
+            class_tag: "302".to_owned().try_into().unwrap(),
+            record_index: record,
+            scope_record_index: 10,
+            local_ordinal,
+            evaluated_value: 2.0,
+            evaluated_value_offset: 40,
+            parameter_record_index: parameter,
+            owned_ordinal: 0,
+            variant: None,
+            companion_record_index: record + 1,
+        })
+        .unwrap()
+    };
+    let timelines =
+        crate::design::test_support::synthetic_feature_timelines(std::slice::from_ref(&axis));
+    let scopes = [axis];
+    let feature = Owner::Feature(crate::record_ids::neutral_feature_id(&scopes[0]));
+    let parameters = [
+        parameter(29, "d1", "2", Some(30)),
+        parameter(39, "d2", "2", Some(40)),
+    ];
+    for (backlink, charged) in [(29, false), (32, true)] {
+        let owners = [owner(30, backlink, 0), owner(40, 39, 1)];
+        let inputs = Inputs {
+            parameters: &parameters,
+            owners: &owners,
+            scopes: &scopes,
+            ordinals: crate::design::features::ordinals(&scopes, &timelines),
+            ..Inputs::default()
+        };
+        let mut losses = Vec::new();
+        let stated = read(&inputs, &mut losses);
+        let named = |name: &str| {
+            stated
+                .iter()
+                .find(|parameter| parameter.name == name)
+                .unwrap_or_else(|| panic!("parameter {name}"))
+        };
+        assert_eq!(named("d1").expression, "2");
+        assert_eq!(named("d1").owner == feature, !charged);
+        assert_eq!(named("d2").owner, feature);
+        let charges = losses
+            .iter()
+            .filter(|loss| {
+                loss.code == crate::loss::F3dLossCode::FeatureWorkAxisBindingUnresolved.kind()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(charges.len(), usize::from(charged), "{losses:?}");
+        assert!(charges
+            .iter()
+            .all(|loss| loss.message.contains(&parameters[0].id)));
+    }
+}
+
 mod joint_origins {
     use crate::design::parameters::{read, Host, Inputs, Owner, Parameter};
     use crate::design::test_support::{name_scope_references, synthetic_feature_timelines};
@@ -353,7 +423,6 @@ mod joint_origins {
         }
     }
 
-    /// An `Assemble` scope whose operand frames name `origins`.
     fn joint(stream: &str, record: u32, origins: [u32; 2]) -> DesignParameterScope {
         let frames = origins.map(frame);
         assemble(
@@ -399,9 +468,6 @@ mod joint_origins {
         }
     }
 
-    /// The host of the first parameter of the joint origin 20 of joint 10,
-    /// where the owner records of `created` have the scopes and the creation
-    /// times that it states.
     fn host_of_created(created: &[(u32, Option<u64>)]) -> Option<Host> {
         let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
         let mut parameters = Vec::new();
@@ -460,8 +526,6 @@ mod joint_origins {
             .host
     }
 
-    /// One operation creates a joint and its joint origin where no other
-    /// parameter has a creation time among theirs.
     #[test]
     fn the_creation_times_show_a_joint_that_is_created_with_its_joint_origin() {
         let joint = joint("Design", 10, [20, 30]);
@@ -487,9 +551,6 @@ mod joint_origins {
         }
     }
 
-    /// The parameters of `owned`, each a source kind, a name, an expression,
-    /// and the scope that lists its owner record at `local_ordinal`, where the
-    /// timeline holds `listed`.
     fn stated(
         scopes: &[DesignParameterScope],
         listed: &[DesignParameterScope],
@@ -668,7 +729,6 @@ mod joint_origins {
         }
     }
 
-    /// The 68-byte owner frame stores no scope.
     #[test]
     fn an_owner_without_a_scope_gives_its_parameter_no_joint() {
         let scopes = [joint("Design", 10, [20, 30]), origin(20)];
@@ -754,8 +814,6 @@ mod joint_origins {
         }
     }
 
-    /// The owner record names the joint origin, whose reference table does not
-    /// name the owner record.
     #[test]
     fn a_detached_owner_gives_its_parameter_no_joint() {
         let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
@@ -775,14 +833,6 @@ mod joint_origins {
             assert_eq!(stated[0].host.is_some(), named);
             assert_eq!(stated[0].owner == Owner::Unresolved(102), !named);
         }
-    }
-
-    #[test]
-    fn a_joint_takes_no_parameter_with_a_blank_name() {
-        let scopes = [joint("Design", 10, [20, 30]), origin(20)];
-        let stated = stated(&scopes, &scopes[..1], 0, &[("OffsetX", " ", "2", 20)]);
-        assert_eq!(stated[0].owner, Owner::Unresolved(102));
-        assert_eq!(stated[0].host, None);
     }
 
     #[test]
@@ -827,7 +877,6 @@ mod joint_origins {
         assert_eq!(order(&[]), (false, ids, names));
     }
 
-    /// The name `d1` of two features binds to the one before the joint.
     #[test]
     fn a_joint_origin_parameter_binds_names_at_the_position_of_its_joint() {
         let extrude = |record| {

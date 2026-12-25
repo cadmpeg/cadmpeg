@@ -50,31 +50,14 @@ pub(crate) const TARGETS: &[TargetDescriptor] = &[TargetDescriptor {
     aliases: &["4"],
 }];
 
-/// The rows this writer reaches only by patching a retained `Document.xml`
-/// that declares them.
 pub(crate) const REPLAY_ROWS: &[DialectId] = &[
     FcstdDialect::Schema2.id(),
     FcstdDialect::Schema3.id(),
     FcstdDialect::Unknown.id(),
 ];
 
-/// Key of `Document/@SchemaVersion` in [`DialectMatch::declared`].
-///
-/// Verbatim as read. The attribute is required — a document without it is
-/// refused as the wrong format before classification — so this key is always
-/// present.
 pub(crate) const DECLARED_SCHEMA_VERSION: &str = "schema_version";
-/// Key of `Document/@FileVersion` in [`DialectMatch::declared`].
-///
-/// Verbatim as read, except that an absent attribute is recorded as `"0"`,
-/// which is the substitution [`crate::container::parse_document`] already makes
-/// for the rest of the codec. The key is therefore always present.
 const DECLARED_FILE_VERSION: &str = "file_version";
-/// Key of `Document/@ProgramVersion` in [`DialectMatch::declared`].
-///
-/// Verbatim as read, and absent from the map when the attribute is absent from
-/// the document: unlike the two above it has no substituted default anywhere in
-/// the codec.
 const DECLARED_PROGRAM_VERSION: &str = "program_version";
 
 /// One row of `crates/cadmpeg-registry/docs/dialects.toml` under the `fcstd` namespace.
@@ -91,11 +74,9 @@ pub(crate) enum FcstdDialect {
 }
 
 impl FcstdDialect {
-    /// Every dialect identity this enum can name.
     #[cfg(test)]
     const ALL: [Self; 4] = [Self::Schema2, Self::Schema3, Self::Schema4, Self::Unknown];
 
-    /// The registry-generated id for this variant.
     pub(crate) const fn id(self) -> DialectId {
         match self {
             Self::Schema2 => FCSTD_SCHEMA_2,
@@ -105,12 +86,6 @@ impl FcstdDialect {
         }
     }
 
-    /// The row whose discriminant `declared` satisfies, or [`Self::Unknown`]
-    /// where the registry declares no such row.
-    ///
-    /// Keyed on the declared string rather than on a parsed integer, because
-    /// the registry's discriminants are strings and a row matches only when its
-    /// own discriminant matches.
     pub(crate) fn from_schema_version(declared: &str) -> Self {
         match declared {
             "2" => Self::Schema2,
@@ -124,16 +99,6 @@ impl FcstdDialect {
     /// reporting. Numeric grammar selection belongs to `persistence::Vocabulary`.
     const NEAREST_VERIFIED: Self = Self::Schema4;
 
-    /// Classifies one document. The single construction path for a
-    /// [`DialectMatch`] in this codec, so a classification bug and the report
-    /// can never disagree.
-    ///
-    /// Reached only after [`crate::container::parse_document`] has accepted the
-    /// document element, so `SchemaVersion` is present and reads as an
-    /// unsigned integer. `Admission::Refused` is unreachable here: every
-    /// decode path, container-only or full, and every inspect reads an
-    /// undeclared schema with the `Objects` vocabulary rather than refusing on
-    /// the discriminant.
     pub(crate) fn classify(document: &DocumentFacts, schema_version: &str) -> DialectMatch {
         let dialect = Self::from_schema_version(schema_version);
         let mut declared = BTreeMap::new();
@@ -159,10 +124,6 @@ impl FcstdDialect {
         .with_declared(declared)
     }
 
-    /// The loss charged when the document's schema names no declared row.
-    ///
-    /// `None` exactly when the completed match reports
-    /// [`Admission::Admitted`].
     pub(crate) fn dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
         let Admission::Unverified { .. } = matched.admission() else {
             return None;

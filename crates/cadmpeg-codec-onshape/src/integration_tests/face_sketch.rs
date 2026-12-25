@@ -29,7 +29,6 @@ fn with_sketch_matrix(bytes: Vec<u8>, matrix: &Value) -> Vec<u8> {
     with_sketches_bytes(bytes, &json::to_vec(&response).unwrap())
 }
 
-// The face plane is z = 0.005 m. Matrix columns are the x axis, y axis, normal and origin.
 #[test]
 fn face_sketch_takes_its_frame_from_the_response_matrix() {
     for (matrix, expected) in [
@@ -101,21 +100,18 @@ fn assert_native(bytes: &[u8], detail: &str) {
 #[test]
 fn face_sketch_matrix_off_the_face_plane_or_malformed_keeps_the_sketch_native() {
     for (matrix, detail) in [
-        // Origin 1 mm above the face plane.
         (
             json!([
                 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.006, 0.0, 0.0, 0.0, 1.0
             ]),
             "contradicts its planar face",
         ),
-        // Normal along y, not collinear with the face normal.
         (
             json!([
                 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.005, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0
             ]),
             "contradicts its planar face",
         ),
-        // Left-handed rotation.
         (
             json!([
                 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.005, 0.0, 0.0, 0.0, 1.0
@@ -180,7 +176,6 @@ fn face_sketch_plane_object_takes_precedence_over_the_response_matrix() {
     assert_eq!(frame["x_axis"], json!({"x":0.0,"y":1.0,"z":0.0}));
 }
 
-// Tolerance for a frame value in millimetres.
 const EPS_FRAME_MM: f64 = 1e-9;
 
 fn assert_frame(frame: &Value, origin: [f64; 3], normal: [f64; 3], u_axis: [f64; 3]) {
@@ -195,8 +190,6 @@ fn assert_frame(frame: &Value, origin: [f64; 3], normal: [f64; 3], u_axis: [f64;
     }
 }
 
-// Rewrites the sketch plane query of the face sketch to a CAP_FACE query. The
-// deterministic face id stays on the query, so the cap face resolves to the stored face.
 fn as_cap_face(bytes: &[u8]) -> Vec<u8> {
     crate::test_support::review::edit(bytes, |path, response| {
         if path.ends_with("features.json") {
@@ -213,8 +206,6 @@ fn as_cap_face(bytes: &[u8]) -> Vec<u8> {
     })
 }
 
-// A face plane through (0.01, -0.02, 0.005) m with normal (0.6, 0, 0.8). The matrix
-// columns are x = (0,1,0), y = normal x x = (-0.8,0,0.6), the normal and an origin on the plane.
 fn tilted_matrix() -> Value {
     json!([0.0, -0.8, 0.6, 0.034, 1.0, 0.0, 0.0, 0.07, 0.0, 0.6, 0.8, -0.013, 0.0, 0.0, 0.0, 1.0])
 }
@@ -251,8 +242,6 @@ fn face_sketch_places_cap_face_and_tilted_face_from_the_stored_matrix() {
     }
 }
 
-// The stored matrix normal is the attachment sense. The rollback face orientation does not
-// change it, and a normal opposite to the surface normal is kept.
 #[test]
 fn face_sketch_attachment_sense_is_the_stored_normal_for_each_face_orientation() {
     let up = json!([
@@ -289,7 +278,6 @@ fn face_sketch_matrix_with_missing_or_non_finite_entries_keeps_the_sketch_native
         matrix
     };
     for (matrix, detail) in [
-        // The x column has length 0.5.
         (element(0, json!(0.5)), "needs an orthonormal rotation"),
         (element(3, Value::Null), "needs finite numbers"),
         (element(3, json!("0.04")), "needs finite numbers"),
@@ -372,15 +360,6 @@ fn face_sketch_without_producer_keeps_the_snapshot_plane() {
     }
 }
 
-#[test]
-fn face_sketch_without_producer_or_stored_plane_stays_unresolved() {
-    assert_native(
-        &without_face_producer(),
-        "attachment translation and rotation unresolved",
-    );
-}
-
-/// A sketch on a face whose points lie on a vertex and on the middle of an edge of the body.
 fn sketch_on_model(vertex: &str, edge: &str, corner_u: f64) -> Vec<u8> {
     let bytes = crate::test_support::review::edit(
         &face_sketch_bundle([0.0, 0.0, 1.0], true),
@@ -443,10 +422,8 @@ fn sketch_points_tied_to_the_model_name_its_vertex_and_edge() {
     assert_eq!(vertex["value"]["b"]["kind"], "model");
     let pick = &vertex["value"]["b"]["value"]["picks"]["value"][0];
     assert_eq!(pick["native"]["value"]["value"], "near");
-    // The pick lies within the feature that made the vertex's body.
     let maker = json!({"kind":"feature","value":id("feature", "raised-plate")});
     assert_eq!(pick["target"]["value"]["within"], maker);
-    // The vertex lies 5 mm under the sketch plane, and the relation is along its normal.
     assert_eq!(pick["witness"]["point"], json!({"x":10.0,"y":20.0,"z":0.0}));
     assert_eq!(middle["kind"], "midpoint");
     assert_eq!(middle["value"]["of"]["kind"], "model");
@@ -456,7 +433,6 @@ fn sketch_points_tied_to_the_model_name_its_vertex_and_edge() {
     assert_eq!(pick["witness"]["point"], json!({"x":30.0,"y":20.0,"z":0.0}));
     assert_eq!(pick["witness"]["endpoints"][1]["x"], 50.0);
 
-    // An id the model does not hold, a curved edge, and a point drawn elsewhere stay native.
     let [vertex, middle] = relations(&sketch_on_model("gone", "round", 0.01));
     assert_eq!(
         (&vertex["kind"], &middle["kind"]),

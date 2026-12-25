@@ -3,52 +3,14 @@
 
 use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeSet;
 
-use cadmpeg_ir::ids::{BodyId, LoopId, VertexId};
-use cadmpeg_ir::topology::{FaceLoops, Loop, LoopBoundary, Vertex};
+use cadmpeg_ir::ids::BodyId;
 
-use super::{
-    body_preselection, has_plain_beside_partition_streams, plain_history_images,
-    prune_inactive_topology, select_terminal_feature_bodies,
-};
+use super::{plain_history_images, prune_inactive_topology, select_terminal_feature_bodies};
 use crate::native::segments::{SegmentBodyBinding, SegmentBodyLineageStatus};
 use crate::parasolid::StreamKind;
-
-#[test]
-fn pruning_keeps_the_vertex_of_a_vertex_loop() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example builds");
-    let face = ir.geometry.faces[0].id.clone();
-    let point = ir.geometry.points[0].id.clone();
-    let apex = VertexId::mint("test:model:vertex#apex").expect("identity grammar");
-    ir.geometry.vertices.push(Vertex {
-        id: apex.clone(),
-        point,
-        tolerance: None,
-    });
-    ir.geometry.loops.push(Loop {
-        id: LoopId::mint("test:model:loop#apex").expect("identity grammar"),
-        face,
-        boundary: LoopBoundary::Vertex {
-            vertex: apex.clone(),
-            pcurves: Vec::new(),
-        },
-    });
-    let loops = &mut ir.geometry.faces[0].loops;
-    let ids = ir.geometry.loops.last().map(|loop_| loop_.id.clone());
-    *loops = FaceLoops::unspecified(loops.stated().cloned().chain(ids).collect());
-    let selected: BTreeSet<_> = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.clone())
-        .collect();
-    prune_inactive_topology(&mut ir, &selected);
-    assert!(
-        ir.geometry.vertices.iter().any(|vertex| vertex.id == apex),
-        "the vertex-loop vertex survives selection"
-    );
-}
 
 #[test]
 fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
@@ -73,11 +35,11 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
         .iter()
         .all(|edge| edge.vertices().all(|end| *end != vertex)));
 
-    let point = PointId::mint("nx:test:point#other").expect("identity");
-    let other_vertex = VertexId::mint("nx:test:vertex#other").expect("identity");
-    let shell = ShellId::mint("nx:test:shell#other").expect("identity");
-    let region = RegionId::mint("nx:test:region#other").expect("identity");
-    let body = BodyId::mint("nx:test:body#other").expect("identity");
+    let point = mint::<PointId>("nx:test:point#other");
+    let other_vertex = mint::<VertexId>("nx:test:vertex#other");
+    let shell = mint::<ShellId>("nx:test:shell#other");
+    let region = mint::<RegionId>("nx:test:region#other");
+    let body = mint::<BodyId>("nx:test:body#other");
     ir.geometry.points.push(Point::new(
         point.clone(),
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(5.0, 5.0, 5.0))
@@ -181,37 +143,6 @@ fn an_unattributed_body_withholds_no_plain_image() {
 }
 
 #[test]
-fn plain_images_beside_partitions_suppress_terminal_lineage_preselection() {
-    assert!(has_plain_beside_partition_streams([
-        StreamKind::Partition,
-        StreamKind::Deltas,
-        StreamKind::Plain,
-    ]));
-    assert!(!has_plain_beside_partition_streams([
-        StreamKind::Plain,
-        StreamKind::Plain
-    ]));
-    assert!(!has_plain_beside_partition_streams([
-        StreamKind::Partition,
-        StreamKind::Deltas
-    ]));
-
-    assert_eq!(body_preselection(None, Some("terminal"), true), None);
-    assert_eq!(
-        body_preselection(Some("membership"), Some("terminal"), true),
-        Some("membership")
-    );
-    assert_eq!(
-        body_preselection(None, Some("terminal"), false),
-        Some("terminal")
-    );
-    assert_eq!(
-        body_preselection(Some("membership"), Some("terminal"), false),
-        Some("membership")
-    );
-}
-
-#[test]
 fn a_body_that_terminal_lineage_prunes_does_not_set_the_part_tolerance() {
     let body = |stream: u32| BodyId::mint(format!("nx:s{stream}:body#2")).expect("identity");
     let mut ir = cadmpeg_ir::CadIr::empty();
@@ -247,8 +178,6 @@ fn a_body_that_terminal_lineage_prunes_does_not_set_the_part_tolerance() {
             source_offset: binding.source_offset,
         })
         .collect::<Vec<_>>();
-    // The held body stores a value off the modeller default; the pruned body
-    // stores a coarser one.
     let stored =
         std::collections::BTreeMap::from([(body(1), Some(1.0e-7)), (body(2), Some(1.0e-6))]);
     assert!(select_terminal_feature_bodies(

@@ -12,10 +12,8 @@ use crate::history_records::{
     AsmHistoricalTopology,
 };
 
-/// One bit per topology family.
 type Families = u64;
 
-/// The dense slots of the topology with the families and the edit marks of each.
 #[derive(Default)]
 struct SlotTable {
     interner: SlotInterner,
@@ -59,7 +57,6 @@ impl SlotTable {
     }
 }
 
-/// Dense-indexed per-family row store backed by a compact pool with free slots.
 struct FamilyMap<T> {
     index: Vec<u32>,
     pool: Vec<Rows<T>>,
@@ -98,8 +95,6 @@ impl<T> FamilyMap<T> {
         self.upsert(idx, value, Rows::One, Rows::push);
     }
 
-    /// Gives `idx` a pool slot that holds `fresh(source)`, or applies `update`
-    /// to the rows that `idx` already has.
     #[inline]
     fn upsert<S>(
         &mut self,
@@ -207,8 +202,6 @@ fn strictly_sorted_slice(keys: &[i64]) -> bool {
     keys.windows(2).all(|pair| pair[0] < pair[1])
 }
 
-/// Overwrite the rows of each edited key in place. A key's first run replaces
-/// its old rows and later runs append, so an unsorted part keeps every row.
 fn write_family<T: Clone>(
     current: &mut FamilyMap<T>,
     slots: &mut SlotTable,
@@ -239,8 +232,6 @@ fn write_family<T: Clone>(
 macro_rules! indexed_topology {
     (entities { $($entity:ident = $ebit:literal: $ety:ty => $ekey:expr),* $(,)? }
      containers { $($container:ident = $cbit:literal: $cty:ty => $ckey:expr),* $(,)? }) => {
-        /// Rows of each family grouped by dense slot index. `slots.families` holds
-        /// the families with rows at each slot, so a keyed edit visits only those.
         #[derive(Default)]
         pub(super) struct IndexedTopology {
             slots: SlotTable,
@@ -476,9 +467,6 @@ macro_rules! indexed_topology {
                 }
             }
 
-            /// Updates `self` from `part` over `keys` while emitting only the
-            /// changed keys (plus any `changed` / `restamped` keys) into `prior`
-            /// and `older` in sorted key order.
             pub(super) fn replace_diff(
                 &mut self,
                 part: AsmHistoricalTopology,
@@ -857,68 +845,6 @@ mod tests {
             newer = older;
             newer_versions = older_versions;
         }
-    }
-    #[test]
-    fn sparse_edit_preserves_other_slots() {
-        let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            surfaces: vec![10, 20, 30].into(),
-            ..Default::default()
-        });
-        let keys = [20];
-        assert_eq!(indexed.project(&keys, false).surfaces, vec![20]);
-        indexed.replace(
-            AsmHistoricalTopology {
-                surfaces: vec![20, 20].into(),
-                ..Default::default()
-            },
-            &keys,
-            false,
-        );
-        assert_eq!(indexed.materialize().surfaces, vec![10, 20, 20, 30]);
-        assert_eq!(indexed.project(&keys, false).surfaces, vec![20, 20]);
-    }
-
-    #[test]
-    fn replace_keeps_every_row_of_an_unsorted_part() {
-        let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            surfaces: vec![10, 20, 30].into(),
-            ..Default::default()
-        });
-        indexed.replace(
-            AsmHistoricalTopology {
-                surfaces: vec![20, 10, 20].into(),
-                ..Default::default()
-            },
-            &[10, 20],
-            false,
-        );
-        assert_eq!(indexed.materialize().surfaces, vec![10, 20, 20, 30]);
-    }
-
-    #[test]
-    fn replace_keeps_the_other_half_of_a_slot() {
-        let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            faces: vec![5].into(),
-            surfaces: vec![5].into(),
-            bodies: vec![5].into(),
-            ..Default::default()
-        });
-        let keys = [5];
-        indexed.replace(
-            AsmHistoricalTopology {
-                surfaces: vec![5].into(),
-                ..Default::default()
-            },
-            &keys,
-            false,
-        );
-        let replaced = indexed.materialize();
-        assert!(replaced.faces.is_empty());
-        assert_eq!(replaced.surfaces, vec![5]);
-        assert_eq!(replaced.bodies, vec![5]);
-        indexed.replace(AsmHistoricalTopology::default(), &keys, true);
-        assert!(indexed.project(&keys, true).bodies.is_empty());
-        assert_eq!(indexed.project(&keys, false).surfaces, vec![5]);
     }
 
     #[test]

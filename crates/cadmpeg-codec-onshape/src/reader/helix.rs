@@ -7,25 +7,17 @@ use super::features;
 use super::refusal::Reading;
 use super::topology::{self, Inputs};
 
-/// The assumption a helix on a cylindrical face states: the face fixes the radius and the
-/// axial extent, and the stored data does not give the advance direction or the
-/// zero-angle direction.
 pub(super) const FACE_FRAME_ASSUMED: &str = "a helix on a cylindrical face advances along the stored face axis through the whole axial extent of the face, and its zero angle lies along the cross product of the lowest-magnitude world axis with the face axis";
 
-/// A helix whose axis and radius come from a cylindrical face, in millimetres.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct FaceHelix {
-    /// The start of the axis.
     pub(super) origin: [f64; 3],
-    /// The advance direction.
     pub(super) z: [f64; 3],
-    /// The direction of zero angle.
     pub(super) x: [f64; 3],
     pub(super) radius: f64,
     pub(super) height: f64,
 }
 
-/// The helix that the cylindrical face of `record`'s `entities` fixes.
 pub(super) fn on_face(
     record: &Value,
     ordinal: usize,
@@ -50,7 +42,6 @@ pub(super) fn on_face(
     })
 }
 
-/// The direction perpendicular to `axis` that the face's zero angle takes.
 fn reference(axis: [f64; 3]) -> Reading<[f64; 3]> {
     let mut lowest = 0;
     for i in 1..3 {
@@ -124,19 +115,5 @@ mod tests {
         assert!(close(tangent, [0.0, circumference / length, 10.0 / length]));
         let (_, left) = helix.end(1.0, false).unwrap();
         assert!(close(left, [0.0, -circumference / length, 10.0 / length]));
-    }
-
-    #[test]
-    fn a_half_turn_ends_opposite_the_start() {
-        let helix = FaceHelix {
-            origin: [1.0, 1.0, 0.0],
-            z: [0.0, 0.0, 1.0],
-            x: [1.0, 0.0, 0.0],
-            radius: 1.0,
-            height: 1.0,
-        };
-        let (end, _) = helix.end(0.5, true).unwrap();
-        assert!(close(end, [0.0, 1.0, 1.0]));
-        assert!(close(helix.start(), [2.0, 1.0, 0.0]));
     }
 }

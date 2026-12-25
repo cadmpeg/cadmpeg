@@ -15,11 +15,8 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use std::collections::BTreeMap;
 
-/// Smallest radial slope of a cone row, and the largest departure of its
-/// cross-section ratio from one.
 const EPS_CONE_SLOPE: f64 = 1.0e-9;
 
-/// The surface that the one row of `face` binds to it.
 pub(super) fn surface_of_face(topology: &AsmHistoricalTopology, face: i64) -> Option<i64> {
     sole(
         topology
@@ -30,7 +27,6 @@ pub(super) fn surface_of_face(topology: &AsmHistoricalTopology, face: i64) -> Op
     .map(|binding| binding.carrier)
 }
 
-/// The one plane row of `surface`.
 pub(super) fn plane_of_surface(
     topology: &AsmHistoricalTopology,
     surface: i64,
@@ -43,7 +39,6 @@ pub(super) fn plane_of_surface(
     )
 }
 
-/// The one plane row of the one surface of `face`.
 pub(super) fn plane_of_face(
     topology: &AsmHistoricalTopology,
     face: i64,
@@ -51,8 +46,6 @@ pub(super) fn plane_of_face(
     plane_of_surface(topology, surface_of_face(topology, face)?)
 }
 
-/// The owner of each member of `relations`, `None` for a member that the rows
-/// name several times.
 pub(super) fn sole_owners(
     relations: &crate::history_records::SharedVec<AsmHistoricalRelation>,
 ) -> FastMap<i64, Option<i64>> {
@@ -65,9 +58,7 @@ pub(super) fn sole_owners(
     sized_unique_rows(relations.len(), members)
 }
 
-/// The distinct row ranks one shell reaches, in first-visit order.
 pub(super) struct ShellRanks {
-    /// The shell visit that last reached each rank.
     pub(super) visits: Vec<usize>,
     pub(super) shell: usize,
     pub(super) ranks: Vec<usize>,
@@ -551,9 +542,6 @@ pub(super) fn historical_topology(
         face_samples: super::face_samples::historical_face_samples(brep).into(),
         body_design_links: last_body_design_links(&body_design_links(brep)?).into(),
     };
-    // Transitions diff each family in key order. The decoder appends the
-    // containers it builds for saved free edges after the containers it walks,
-    // and the curves it builds for tolerant coedges after the curves it walks.
     topology.bodies.sort_unstable();
     topology.regions.sort_unstable();
     topology.shells.sort_unstable();
@@ -612,7 +600,6 @@ pub(crate) fn historical_topology_with_tags(
     Ok(Some(topology))
 }
 
-/// The persistent design links attached to the bodies of `brep`.
 pub(super) fn body_design_links(
     brep: &cadmpeg_asm::brep::AsmBrep,
 ) -> Result<Vec<crate::brep::BodyLinkGroup>, cadmpeg_core::CodecError> {
@@ -623,7 +610,6 @@ pub(super) fn body_design_links(
     Ok(links)
 }
 
-/// The highest-ordinal persistent design link of each body, in body order.
 pub(super) fn last_body_design_links(
     groups: &[crate::brep::BodyLinkGroup],
 ) -> Vec<crate::history_records::AsmHistoricalBodyDesignLink> {

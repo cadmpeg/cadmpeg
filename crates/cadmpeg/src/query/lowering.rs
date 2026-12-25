@@ -19,20 +19,15 @@ const ACCEPTS: &str = "a convert or edit command report";
 const PRODUCE: &str =
     "cadmpeg convert FILE --to FORMAT --dry-run --report - | cadmpeg query lowering -";
 
-/// Input selection and output format for `query lowering`.
 #[derive(Debug, Args)]
 pub(crate) struct LoweringArgs {
-    /// JSON file, or `-` for standard input.
     file: PathBuf,
-    /// Print one row per freeze boundary instead of one row per source feature.
     #[arg(long, conflicts_with = "json")]
     freeze_boundaries: bool,
-    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
 }
 
-/// Projects `export.lowering` from a command report.
 pub(super) fn run(inputs: &InputCatalog, args: &LoweringArgs) -> Result<(), ApplicationError> {
     super::load::refuse_native(inputs, &args.file, "lowering", ACCEPTS, PRODUCE)
         .map_err(ApplicationError::from)?;
@@ -93,7 +88,6 @@ struct OperationProbe {
 }
 
 impl OperationProbe {
-    /// The family name of a typed or unresolved operation, else the kind.
     fn label(&self) -> &str {
         self.value.as_deref().unwrap_or(&self.kind)
     }
@@ -202,7 +196,6 @@ fn project(artifact: &Artifact, path: &Path, args: &LoweringArgs) -> Result<()> 
     Ok(())
 }
 
-/// `code: message` of a refused report.
 fn refusal_text(report: &ReportProbe) -> Option<String> {
     if report.status != "refused" {
         return None;
@@ -294,7 +287,6 @@ fn opt(text: Option<&str>) -> String {
     text.map(cell).unwrap_or_default()
 }
 
-/// A comma-separated list cell.
 fn join(items: &[String]) -> String {
     items
         .iter()

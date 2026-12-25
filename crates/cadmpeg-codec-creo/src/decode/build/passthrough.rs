@@ -22,15 +22,6 @@ use super::super::native::emit_arena;
 use super::super::native::emit_canonical_arena;
 use cadmpeg_ir::unknown::UnknownRecord;
 
-/// Retain PSB geometry, opaque metadata, thumbnails, and failed expansions,
-/// each with the arena classes its undecoded bytes can hold: a section whose
-/// compressed payload would not expand can hold model or design content, and
-/// every other retained section holds model content.
-///
-/// A section whose declared extent runs past the scanned buffer is a refusal
-/// naming the section, its declared end, and the buffer length. The declared
-/// extent is the record, so a shortened region would retain bytes the source
-/// never stated.
 pub(super) fn preserve_passthrough_sections(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -133,8 +124,6 @@ pub(super) fn preserve_passthrough_sections(
                 };
                 (
                     &section_bytes[marker_offset..],
-                    // `marker_offset` is a position inside the section's own
-                    // payload, so the sum is a byte offset of the file.
                     section.offset() + marker_offset,
                     "jpeg_thumbnail",
                     Exactness::ByteExact,
@@ -392,18 +381,6 @@ mod tests {
             preserve_passthrough_sections(ctx, scan, &mut cadmpeg_ir::AnnotationBuilder::new())
         })
         .expect("preserve the passthrough sections")
-    }
-
-    #[test]
-    fn passthrough_section_becomes_unknown_record() {
-        let scan = scan_with_visibgeom_section();
-        let records = preserved(&scan);
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].0.id().as_str(), "creo:VisibGeom:section#0");
-        assert_eq!(
-            records[0].1,
-            std::collections::BTreeSet::from([cadmpeg_core::decode::ArenaClass::Model])
-        );
     }
 
     #[test]

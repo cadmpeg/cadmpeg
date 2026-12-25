@@ -28,7 +28,6 @@ use crate::validate::design::records::{DesignRecords, PositionKey};
 use crate::validate::nested_finding;
 use crate::validate::topology::nested;
 
-/// `records` as a `Topology` of their own, in id order.
 fn topology(records: &BTreeMap<&str, Located<'_>>) -> Topology {
     let mut topology = Topology::default();
     for located in records.values() {
@@ -38,8 +37,6 @@ fn topology(records: &BTreeMap<&str, Located<'_>>) -> Topology {
     topology
 }
 
-/// `state` with `delta` applied: each removed record the state holds in its
-/// arena goes, then each record of the delta replaces the record of its id.
 fn apply<'a>(
     graph: &RefGraph<'a>,
     mut state: BTreeMap<&'a str, Located<'a>>,
@@ -58,8 +55,6 @@ fn apply<'a>(
     state
 }
 
-/// The resolved state of the evaluation `at`: its base resolved, with its
-/// delta applied. `None` where its chain does not resolve.
 fn resolve<'a>(
     ir: &'a CadIr,
     resolver: &Resolver<'a, 'a, '_>,
@@ -125,8 +120,6 @@ fn resolve_base<'a>(
     }
 }
 
-/// The topology findings of every stored evaluation, each state and its base
-/// read whole.
 fn whole_state_findings(ir: &CadIr) -> Vec<String> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
@@ -188,8 +181,6 @@ fn whole_state_findings(ir: &CadIr) -> Vec<String> {
     findings
 }
 
-/// The topology findings of every stored evaluation, as design validation
-/// reports them.
 fn region_findings(ir: &CadIr) -> Vec<String> {
     design_findings(ir)
         .into_iter()
@@ -216,7 +207,6 @@ fn rebase(ir: &mut CadIr, step: usize, base: usize) {
         StateBase::Evaluation(id("evaluation", &format!("step-{base}")));
 }
 
-/// The point at the origin corner of `cube`, at `z`.
 fn corner(ir: &CadIr, cube: usize, z: f64) -> crate::topology::Point {
     let mut point = in_cube(&ir.geometry.points, cube)
         .into_iter()
@@ -226,7 +216,6 @@ fn corner(ir: &CadIr, cube: usize, z: f64) -> crate::topology::Point {
     point
 }
 
-/// The vertex of `cube` at its origin corner.
 fn corner_vertex(ir: &CadIr, cube: usize) -> crate::topology::Vertex {
     let point = corner(ir, cube, 0.0).id;
     in_cube(&ir.geometry.vertices, cube)
@@ -235,11 +224,8 @@ fn corner_vertex(ir: &CadIr, cube: usize) -> crate::topology::Vertex {
         .unwrap()
 }
 
-/// A change to the stored history of four cubes whose four evaluations each
-/// rest on the next, the last on the current state.
 struct Case {
     name: &'static str,
-    /// Whether the change is made to breach a topology rule.
     breaches: bool,
     change: fn(&mut CadIr),
 }
@@ -341,8 +327,6 @@ fn cases() -> [Case; 8] {
     ]
 }
 
-/// The resolved base of evaluation `at`, each delta of its chain applied
-/// in order.
 fn chained_base<'a>(ir: &'a CadIr, resolver: &Resolver<'a, 'a, '_>, at: usize) -> State<'a> {
     let evaluation = &ir.design.evaluations[at];
     match &evaluation.content.as_ref().unwrap().base {
@@ -474,10 +458,6 @@ fn a_batch_read_again_on_its_walk_thread_reports_each_finding_once() {
     assert_eq!(parallel, serial);
 }
 
-/// Two states, each adding a copy of a carrier chain that holds a curve
-/// whose evaluation runs out of a work slice of 64 steps. The second state
-/// adds its copy beside the first: its region holds the second copy only,
-/// the whole state both.
 fn two_capped_chains() -> CadIr {
     let (chain, _) = crate::test_support::evaluation_work::doubling_model(8);
     let mut ir = document();

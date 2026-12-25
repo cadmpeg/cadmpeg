@@ -7,23 +7,18 @@
 //! transmit stream starts, and [`write()`] states a preamble that it frames. The binary stream after it is the neutral-binary
 //! form that [`crate::xt::stream`] reads.
 
-/// The head of the first banner line: `**` and the 52 ASCII letters.
+use cadmpeg_core::bytes::find;
+
 const LETTERS_BANNER_HEAD: &[u8] = b"**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
-/// The head of the second banner line: `**PARASOLID `, the ASCII punctuation,
-/// and the ten digits.
 const PUNCTUATION_BANNER_HEAD: &[u8] = b"**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789";
 
-/// The character width of each banner line, `*` padding included.
 const BANNER_WIDTH: usize = 80;
 
-/// The head of a section line.
 const PART_HEAD: &[u8] = b"**PART";
 
-/// The head of the end-of-header line.
 const END_OF_HEADER_HEAD: &[u8] = b"**END_OF_HEADER";
 
-/// The preamble key that names the stream form.
 const FORMAT_KEY: &[u8] = b"FORMAT";
 
 /// The transmit-stream form a preamble declares.
@@ -131,7 +126,20 @@ pub fn read(bytes: &[u8]) -> Result<TransmitFile<'_>, PreambleError> {
     Err(PreambleError::EndOfHeaderMissing)
 }
 
-/// The section count of a written preamble.
+/// The byte after the line of the first end-of-header marker of a text header
+/// that a host stores without the banner lines of a transmit file, and the
+/// bytes that fill that line after the marker.
+#[must_use]
+pub fn after_header(bytes: &[u8]) -> Option<(usize, &[u8])> {
+    let fill = find(bytes, END_OF_HEADER_HEAD)? + END_OF_HEADER_HEAD.len();
+    let mut lines = Lines {
+        bytes,
+        position: fill,
+    };
+    let (_, filling) = lines.next()?;
+    Some((lines.position, filling))
+}
+
 const WRITTEN_SECTIONS: u32 = 3;
 
 /// Write a transmit-file preamble that [`read`] frames back.
@@ -174,26 +182,22 @@ pub fn write(entries: &[PreambleEntry<'_>]) -> Vec<u8> {
     out
 }
 
-/// Whether `line` is `head` followed by `*` characters to the banner width.
 fn is_banner(line: &[u8], head: &[u8]) -> bool {
     line.len() == BANNER_WIDTH
         && line.starts_with(head)
         && line[head.len()..].iter().all(|byte| *byte == b'*')
 }
 
-/// Whether `line` is `**END_OF_HEADER` followed by `*` characters.
 fn is_end_of_header(line: &[u8]) -> bool {
     line.strip_prefix(END_OF_HEADER_HEAD)
         .is_some_and(|rest| rest.iter().all(|byte| *byte == b'*'))
 }
 
-/// The decimal section number of a `**PART<n>;` line.
 fn part_number(line: &[u8]) -> Option<u32> {
     let digits = line.strip_prefix(PART_HEAD)?.strip_suffix(b";")?;
     cadmpeg_core::text::decimal_number(std::str::from_utf8(digits).ok()?)
 }
 
-/// The key and value of a `KEY=value;` line.
 fn entry(line: &[u8]) -> Option<(&[u8], &[u8])> {
     let body = line.strip_suffix(b";")?;
     let split = body.iter().position(|byte| *byte == b'=')?;
@@ -201,13 +205,8 @@ fn entry(line: &[u8]) -> Option<(&[u8], &[u8])> {
     (!key.is_empty() && !key.starts_with(b"*")).then_some((key, value))
 }
 
-/// The LF- or CR-LF-terminated lines of a byte sequence, with their offsets.
-///
-/// A line is the bytes before its LF, with one trailing CR removed. The final
-/// unterminated bytes form no line.
 struct Lines<'a> {
     bytes: &'a [u8],
-    /// Byte offset of the next line.
     position: usize,
 }
 

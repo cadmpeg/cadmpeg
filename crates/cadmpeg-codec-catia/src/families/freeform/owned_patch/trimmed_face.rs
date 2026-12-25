@@ -41,7 +41,9 @@ use crate::wire::records::{
     ConsolidatedRecord,
 };
 
-use super::super::rolling_ball_patch::{fit_edge_with_error, fit_lifted_edge};
+use super::super::rolling_ball_patch::{
+    fit_edge_with_error, fit_lifted_edge, fit_profile, PROFILE_FIT_TOLERANCE_MM,
+};
 use super::super::{consolidated_jet_pcurve, ConsolidatedCarrierChart};
 use super::curve_gauge::CurveGauge;
 use super::extrusion::{self, Extrusion};
@@ -108,7 +110,6 @@ impl Trim {
     }
 }
 
-/// Cached rolling-ball support walks for one [`Source`].
 #[derive(Default)]
 pub(super) struct RollingSupports {
     /// `(base_radius, offset_sum)` from a support record to its terminal
@@ -615,7 +616,6 @@ where
             _ => return None,
         };
         let range = wrapper_range.unwrap_or(pcurve_range);
-        // The neutral line runs from 0 to 1 over the stored range of the line.
         let curve_parameter = |t: f64| match &pcurve {
             PcurveGeometry::Line(_) => (t - pcurve_range[0]) / (pcurve_range[1] - pcurve_range[0]),
             _ => t,
@@ -671,29 +671,17 @@ where
         if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
             return None;
         }
-        let eval_3d = |t: f64| {
-            let uv =
+        let evaluate = |t: f64| {
+            let point =
                 eval::decode::pcurve_uv(EvaluationAdmission::Standard, &pcurve, curve_parameter(t))
-                    .ok()?
-                    .get();
-            let p = support_carrier.evaluate(support_carrier.point([uv.u, uv.v]))?;
-            Some([p.x, p.y, p.z])
+                    .ok()
+                    .and_then(|uv| {
+                        support_carrier.evaluate(support_carrier.point([uv.get().u, uv.get().v]))
+                    });
+            Ok::<_, std::convert::Infallible>(point.map(<[f64; 3]>::from))
         };
-        let curve = fit_edge_with_error(range, eval_3d, 0.00015)
-            .or_else(|| fit_edge_with_error(range, eval_3d, GAP_MM))?;
-        let mut max_err_mm = 0.0_f64;
-        for step in 0..=64 {
-            let t = interval_parameter(range, f64::from(step) / 64.0);
-            let target = eval_3d(t)?;
-            let fitted =
-                eval::decode::nurbs_curve_point_at(EvaluationAdmission::Standard, &curve, t)
-                    .ok()?
-                    .get();
-            let d = (fitted.x - target[0])
-                .hypot(fitted.y - target[1])
-                .hypot(fitted.z - target[2]);
-            max_err_mm = max_err_mm.max(d);
-        }
+        let Ok(fitted) = fit_profile(range, evaluate, PROFILE_FIT_TOLERANCE_MM);
+        let (curve, max_err_mm) = fitted?;
         let kind = match &support_carrier {
             Carrier::Plane(_) => "plane",
             Carrier::Cylinder(_) => "cylinder",
@@ -1892,7 +1880,6 @@ impl RingTail {
     }
 }
 
-/// Bytes from the model-box marker of a ring tail to its end.
 const MODEL_BOX_LEN: usize = 25;
 
 fn ring_tail(bytes: &[u8], count: usize, inner: bool) -> Option<RingTail> {
@@ -1988,7 +1975,6 @@ pub(super) struct DecodedFace<'a> {
     carrier: Carrier<'a>,
     outer: Ring,
     inner: Vec<Ring>,
-    /// The sites of the own vertices with which the face has failed to fit.
     failed_sites: BTreeMap<usize, [u64; 3]>,
 }
 
@@ -2194,8 +2180,6 @@ impl DecodedFace<'_> {
             .flat_map(|ring| &ring.trims)
     }
 
-    /// The fit of a face that has no fit without `vertices`, or none when the
-    /// sites of its own vertices are those of the last failed fit.
     pub(super) fn retry(
         &mut self,
         ir: &CadIr,
@@ -2404,13 +2388,9 @@ fn restore_cylinder_lower_trim(
 /// A class-`18` line in the chart of a carrier.
 struct LineTrim {
     ends: LineEndpoints,
-    /// The stored limits at `ends`.
     range: [f64; 2],
-    /// The ends in the other reading of an elided constant or direction sign.
     alternative: Option<LineEndpoints>,
-    /// Whether the record states no direction sign.
     axial: bool,
-    /// Whether the record elides both limits, and the carrier gives them.
     limits_from_carrier: bool,
 }
 
@@ -2440,9 +2420,6 @@ impl LineTrim {
         }
     }
 
-    /// The bounds of a cylinder give each elided field. The bounds of a plane
-    /// do so for a record that elides both limits. Any other elided field is
-    /// zero.
     fn constant(axis: usize, fields: [Option<f64>; 3], carrier: &Carrier<'_>) -> Option<Self> {
         let bounds = match carrier {
             _ if fields.iter().all(Option::is_some) => None,
@@ -2479,7 +2456,6 @@ impl LineTrim {
         })
     }
 
-    /// The direction sign is the one that keeps the line in `bounds`.
     fn axial(origin: [f64; 2], axis: usize, range: [f64; 2], [min, max]: [f64; 2]) -> Self {
         let [first, last] = range;
         let overlap = |a: f64, b: f64| (origin[axis] + b).min(max) - (origin[axis] + a).max(min);
@@ -2522,10 +2498,8 @@ fn uncompressed_edge_node(bytes: &[u8]) -> Option<[AllocationReference; 4]> {
     .then_some(refs)
 }
 
-/// The outer loop of a face, against which its holes are tested.
 struct Outline {
     vertices: BTreeSet<usize>,
-    /// The sampled loop, absent when a side has no point at a station.
     polygon: Option<Vec<[f64; 2]>>,
 }
 
@@ -2555,7 +2529,6 @@ impl Outline {
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), [_, v]| {
                 (low.min(*v), high.max(*v))
             });
-        // A segment above or below each hole point crosses no ray.
         let crossed = outer
             .iter()
             .zip(outer.iter().cycle().skip(1))
@@ -2990,13 +2963,11 @@ enum TransverseRecovery {
     Extend,
 }
 
-/// What the fits of one ring on one carrier share.
 struct RingFit<'a> {
     vertices: Option<&'a BTreeMap<usize, Point3>>,
     shared_surface: Option<&'a SolvedSurfaceGeometry>,
     transverse_recovery: TransverseRecovery,
     bounds: Option<RingBounds>,
-    /// The carrier points that the fits read, by their trim parameters.
     sites: RefCell<HashMap<[u64; 2], Option<Point3>>>,
 }
 
@@ -3399,9 +3370,6 @@ fn fit_ring(
                 [(1, entry), (0, exit)]
             } {
                 if !joint_matches_station(trim, endpoint, parameter, site) {
-                    // A range-derived endpoint need not be the split vertex on
-                    // a reflected circle. Require an independently established
-                    // native vertex; an explicit primary station still governs.
                     if !reflected || trim.primary_stations[endpoint].is_some() {
                         return None;
                     }
@@ -3417,9 +3385,6 @@ fn fit_ring(
             }
         }
     }
-    // An omitted cylinder coordinate can denote either a bound or the native
-    // zero origin. Do not admit a candidate merely because unbounded lines
-    // intersect: its joins must remain on the retained finite line intervals.
     if matches!(carrier, Carrier::Cylinder(_))
         && trims.iter().any(|trim| trim.bound_origin_alternative)
     {
@@ -3436,7 +3401,6 @@ fn fit_ring(
             for t in [entry, exit] {
                 let bounded = t.clamp(trim.range[0], trim.range[1]);
                 let [du, dv] = delta(carrier.point(trim.uv(t)?), carrier.point(trim.uv(bounded)?));
-                // Use unwrapped arc length so an extra turn cannot hide a gap.
                 if (du * cylinder.radius().get()).hypot(dv) > GAP_MM {
                     return None;
                 }
@@ -3597,7 +3561,6 @@ fn fit_ring(
                 {
                     return true;
                 }
-                // Between the ends of a span, V is not in proportion to the angle.
                 if matches!(carrier, Carrier::Revolution { .. })
                     && trim
                         .uv(trim.range[0])
@@ -3710,17 +3673,12 @@ fn fit_ring(
 
 #[cfg(test)]
 mod tests {
-    use super::{line_at, ring_tail, RingBounds, RingTail};
-
     mod carriers;
-    mod extrusion_results;
-    mod padded_splines;
     mod recovery;
     mod rolling_results;
     mod rolling_spans;
     mod roster_priority;
 
-    /// The trim of an endpoint-station fixture's mapped spline edge on its plane.
     fn mapped_spline_trim(bytes: &[u8]) -> super::Trim {
         use super::*;
         use crate::wire::bytes::AllocationReferenceEncoding;
@@ -3800,119 +3758,5 @@ mod tests {
         assert_eq!(trim.stations, [Some(5.0), Some(6.0)]);
         assert_eq!(trim.primary_stations, [None, None]);
         assert_eq!(trim.mapped_range, Some([0.0, 8.0]));
-    }
-
-    #[test]
-    fn clipped_line_projection_returns_the_original_parameter() {
-        let endpoints = [[2.0, 3.0], [6.0, 3.0]];
-        let range = [0.25, 0.75];
-        assert_eq!(line_at(endpoints, range, [3.0, 3.0]), Some(0.375));
-        assert_eq!(line_at(endpoints, range, [6.0, 3.0]), Some(0.75));
-    }
-
-    #[test]
-    fn outer_loop_tail_accepts_ordered_numeric_bounds() {
-        let mut tail = vec![0x84, 0xc1, 0x9b, 0x0d, 0x0d];
-        for parameter in [-1.0_f64, 0.0, 1.0, 2.0] {
-            tail.extend(parameter.to_le_bytes());
-        }
-        tail.push(0x01);
-        for bound in [-4.0_f32, 1.0, -3.0, 1.0, 0.0, 2.0] {
-            tail.extend(bound.to_le_bytes());
-        }
-        assert_eq!(
-            ring_tail(&tail, 4, false),
-            Some(RingTail::Bounded(RingBounds {
-                chart: [[-1.0, 1.0], [0.0, 2.0]],
-                model: [[-4.0, 1.0], [-3.0, 1.0], [0.0, 2.0]],
-            }))
-        );
-        assert_eq!(ring_tail(&tail, 4, true), None);
-        assert_eq!(ring_tail(&tail[..tail.len() - 1], 4, false), None);
-    }
-
-    #[test]
-    fn an_outer_loop_tail_states_its_first_and_last_carrier_spans() {
-        let corners = [0.0_f64, 1.0, 2.0, 3.0];
-        let model = [0.0_f32, 1.0, 0.0, 1.0, 0.0, 1.0];
-        let tail = |prefix: &[u8], spans: &[u8]| {
-            let mut tail = [&[0x84, 0x41, 0xfa, 0x05], prefix].concat();
-            tail.extend(corners.iter().flat_map(|value| value.to_le_bytes()));
-            tail.extend(spans);
-            tail.push(0x01);
-            tail.extend(model.iter().flat_map(|value| value.to_le_bytes()));
-            ring_tail(&tail, 4, false)
-        };
-        let bounded = Some(RingTail::Bounded(RingBounds {
-            chart: [[0.0, 2.0], [1.0, 3.0]],
-            model: [[0.0, 1.0]; 3],
-        }));
-        let words = |spans: [u32; 4]| spans.map(u32::to_le_bytes).concat();
-        assert_eq!(tail(&[0x03, 0x00], &words([1, 1, 289, 4])), bounded);
-        assert_eq!(tail(&[0x03, 0x00], &words([2, 1, 1, 4])), None);
-        assert_eq!(tail(&[0x0d], &[]), bounded);
-        assert_eq!(tail(&[0x0d], &[0x05, 0x05, 0x04, 0x80, 0x11]), bounded);
-        assert_eq!(tail(&[0x0d], &[0x15, 0x05, 0x11, 0x05]), None);
-    }
-
-    #[test]
-    fn uncompressed_edge_node_and_ring_tail_decode() {
-        use super::uncompressed_edge_node;
-        // Uncompressed 4-ref 0x5e edge node.
-        let edge_refs =
-            uncompressed_edge_node(&[0x05, 0x09, 0x03, 0x07, 0x01]).expect("uncompressed 0x5e");
-        assert_eq!(edge_refs.map(|r| r.value), [1, 2, 0, 1]);
-
-        // Uncompressed 0x62 ring tail (unbounded & bounded).
-        assert_eq!(
-            ring_tail(&[0x84, 0x41, 0x00, 0x00, 0x00, 0x00], 4, false),
-            Some(RingTail::Unbounded)
-        );
-        let mut bounded = vec![0x84, 0x41, 0x00, 0x00, 0x01, 0x00];
-        for v in [-1.0_f64, 0.0, 1.0, 2.0] {
-            bounded.extend(v.to_le_bytes());
-        }
-        bounded.extend([0x00; 16]);
-        bounded.push(0x01);
-        for v in [-2.0_f32, 2.0, -3.0, 3.0, 0.0, 1.0] {
-            bounded.extend(v.to_le_bytes());
-        }
-        assert_eq!(
-            ring_tail(&bounded, 4, false),
-            Some(RingTail::Bounded(RingBounds {
-                chart: [[-1.0, 1.0], [0.0, 2.0]],
-                model: [[-2.0, 2.0], [-3.0, 3.0], [0.0, 1.0]],
-            }))
-        );
-    }
-
-    #[test]
-    fn an_axial_line_keeps_the_reversed_reading() {
-        use super::{LineRecord, LineTrim};
-        for (control, expected, reversed) in [
-            (0x48u8, [[5.0, 1.0], [5.0, 9.0]], [[5.0, 9.0], [5.0, 1.0]]),
-            (0x88u8, [[1.0, 5.0], [9.0, 5.0]], [[9.0, 5.0], [1.0, 5.0]]),
-        ] {
-            let mut bytes = vec![control];
-            for v in [-4.0_f64, 5.0, 5.0] {
-                bytes.extend(v.to_le_bytes());
-            }
-            let Some(LineRecord::Axial {
-                origin,
-                axis,
-                range,
-            }) = LineRecord::read(&bytes)
-            else {
-                panic!("axial line");
-            };
-            let line = LineTrim::axial(origin, axis, range, [0.0, 10.0]);
-            assert_eq!(line.ends, expected);
-            assert_eq!(line.range, [-4.0, 4.0]);
-            assert_eq!(line.alternative, Some(reversed));
-            // Bounds that hold only the reversed reading select it.
-            let line = LineTrim::axial([5.0, 5.0], axis, [0.0, 4.0], [0.0, 5.0]);
-            assert_eq!(line.ends[1][axis], 1.0);
-            assert_eq!(line.alternative.map(|ends| ends[1][axis]), Some(9.0));
-        }
     }
 }

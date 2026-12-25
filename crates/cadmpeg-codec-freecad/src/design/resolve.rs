@@ -155,17 +155,13 @@ struct Resolver<'a> {
     shapes: FastMap<&'a str, &'a PropertyRecord>,
     unique: FastMap<(&'a str, &'a str), Option<&'a PropertyRecord>>,
     occurrences: FastMap<(&'a str, &'a str, usize), Option<&'a str>>,
-    /// Whether the second object is a dependency of the first and comes
-    /// before it.
     precedes: &'a dyn Fn(&str, &str) -> bool,
     faces: FastMap<&'a str, &'a FaceId>,
     edges: FastMap<&'a str, &'a EdgeId>,
-    /// The bodies of an object's shape, where each is in the current model.
     outputs: &'a dyn Fn(&str) -> Option<Vec<BodyId>>,
 }
 
 impl<'a> Resolver<'a> {
-    /// Resolves one selection, where it names current entities.
     fn resolve(&self, selection: Resolvable<'_>) {
         match selection {
             Resolvable::Faces(read) => {
@@ -200,8 +196,6 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// The bodies of the objects selection property `property` links, where
-    /// they are distinct.
     fn bodies(&self, property: &str) -> Option<Vec<BodyId>> {
         let selection = self.by_id.get(property)?;
         let mut bodies = Vec::new();
@@ -224,8 +218,6 @@ impl<'a> Resolver<'a> {
         (distinct && !bodies.is_empty()).then_some(bodies)
     }
 
-    /// The entities the sub-elements of selection property `property` name,
-    /// where each names one of `entities`.
     fn named<T: Clone>(
         &self,
         property: &str,
@@ -238,8 +230,6 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    /// The shape and the index of each sub-element that selection property
-    /// `property` names.
     fn subelements(
         &self,
         property: &str,
@@ -258,7 +248,6 @@ impl<'a> Resolver<'a> {
             }
             let shape = *self.shapes.get(object)?;
             for subelement in link.subelements() {
-                // A mapped name ends with its indexed name after the last `.`.
                 let indexed = subelement.rsplit('.').next()?;
                 let index = indexed.strip_prefix(indexed_name)?.parse::<usize>().ok()?;
                 named.push((shape, index));
@@ -267,7 +256,6 @@ impl<'a> Resolver<'a> {
         (!named.is_empty()).then_some(named)
     }
 
-    /// The edges a Part treatment numbers on the object its `Base` links.
     fn numbered(&self, base: &str, numbers: &[i32]) -> Option<Vec<EdgeId>> {
         self.numbered_subelements(base, numbers)?
             .into_iter()
@@ -275,8 +263,6 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    /// The shape and the index of each edge a Part treatment numbers on the
-    /// object its `Base` links.
     fn numbered_subelements(
         &self,
         base: &str,
@@ -311,9 +297,6 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
-    /// Whether the first face of each edge of `edges` goes along the edge
-    /// against the edge's own direction. The shape can be an intermediate one:
-    /// the result names no entity of it.
     fn against(&self, edges: &ReadEdges, uses: &EdgeUses<'_>) -> Option<Vec<bool>> {
         let ReadEdges::Named { base, numbers, .. } = edges else {
             return None;
@@ -373,8 +356,6 @@ fn occurrences_by_key<S: std::hash::BuildHasher + Default>(
     index
 }
 
-/// Collect fallback geometric witnesses for unresolved native edge and face
-/// picks before intermediate payloads leave `ir.geometry`.
 pub(crate) fn collect_pick_witnesses(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -464,9 +445,6 @@ pub(crate) fn collect_pick_witnesses(
     Ok(witnesses)
 }
 
-/// Fill Body member picks from the stored state entering each feature, resolve
-/// current-state native picks against `ir.geometry`, and attach fallback
-/// witness geometry where no stored state holds them.
 pub(crate) fn resolve_state_picks(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -593,7 +571,6 @@ fn current_state_entities(ir: &CadIr) -> HashSet<String> {
     entities
 }
 
-/// Each pick that a selection of a design record names.
 struct NamedPicks<F>(F);
 
 impl<'a, F: FnMut(&'a Picked)> Visit<'a> for NamedPicks<F> {
@@ -605,11 +582,8 @@ impl<'a, F: FnMut(&'a Picked)> Visit<'a> for NamedPicks<F> {
     }
 }
 
-/// The state-pick resolution of the selections of one feature or sketch.
 struct EnteringPicks<'p, 'a> {
     picks: &'p StatePickContext<'a>,
-    /// The feature whose stored state enters the one that holds the
-    /// selections.
     entering: Option<&'p FeatureId>,
 }
 

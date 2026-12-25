@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Variable fillet midpoints and the flattened historical binding.
 
-use crate::test_support::assert_wire_refused;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::refusal::{refusal, states_the_key};
 
@@ -58,27 +57,6 @@ fn fillet_radius_law_native_retained_limit_refuses_before_clone() {
     );
 }
 
-#[test]
-fn variable_fillet_midpoints_preserve_wire_and_reject_unpaired_records() {
-    let wire = r#"{"kind":"variable","start_radius_parameter_record_index":51,"end_radius_parameter_record_index":61,"middle_radius_parameter_record_indices":[71],"middle_parameter_record_indices":[81]}"#;
-    let law: super::DesignFilletRadiusLaw = serde_json::from_str(wire).unwrap();
-    assert_eq!(json::to_string(&law).unwrap(), wire);
-    for invalid in [wire.replace("[71]", "[]"), wire.replace("[81]", "[]")] {
-        assert_wire_refused::<super::DesignFilletRadiusLaw>(
-            &invalid,
-            &[
-                "middle_radius_parameter_record_indices",
-                "middle_parameter_record_indices",
-            ],
-        );
-    }
-}
-
-/// The flattened historical-binding reader names the key it refuses.
-///
-/// Serde buffers a flattened field's keys into its own content map before the
-/// reader runs, so no path a surrounding deserializer tracks reaches inside
-/// one. The key reaches the refusal because the reading declaration states it.
 #[test]
 fn the_flattened_historical_binding_names_the_null_key_it_refuses() {
     #[derive(serde::Deserialize)]

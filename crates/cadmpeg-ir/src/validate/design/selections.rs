@@ -40,8 +40,6 @@ use super::states::{Extent, States};
 use super::walk::{with_limits, PicksView, SelectionView, TermView};
 use super::{error, record_finding, warning, Held, Holder};
 
-/// Where a pick sits: its holder, its selection's anchor, and the definition
-/// it resolves in without a context.
 #[derive(Clone, Copy)]
 pub(super) struct Site<'a> {
     pub(super) holder: Holder<'a>,
@@ -50,7 +48,6 @@ pub(super) struct Site<'a> {
 }
 
 impl<'a> Site<'a> {
-    /// The site of a selection that `record` holds, anchored at `anchor`.
     pub(super) fn of(index: &DesignIndex<'a>, record: &Held<'a>, anchor: &'a Anchor) -> Self {
         let owner = match record.holder {
             Holder::Definition(_) | Holder::Owned { .. } => record
@@ -67,7 +64,6 @@ impl<'a> Site<'a> {
     }
 }
 
-/// Checks every selection of the design, and every publication's target.
 pub(super) fn check<'a>(
     ctx: &DecodeContext<'_>,
     index: &DesignIndex<'a>,
@@ -207,9 +203,6 @@ fn check_anchor<'a>(
     }
 }
 
-/// Whether a position names existing members, and `Start` and
-/// `After(Container(c))` a container that is ordered or does not state
-/// whether it is.
 fn position_resolves(index: &DesignIndex<'_>, position: &Position) -> bool {
     match position {
         Position::Start(container) => matches!(
@@ -236,9 +229,6 @@ fn position_resolves(index: &DesignIndex<'_>, position: &Position) -> bool {
     }
 }
 
-/// The definition a pick resolves in: its context's, else the owner's.
-/// `None` where a path runs through an occurrence the document does not
-/// hold.
 pub(super) fn resolving_definition<'a>(
     index: &DesignIndex<'a>,
     owner: Option<&'a ProductDefinitionId>,
@@ -344,7 +334,6 @@ fn check_rules(selection: &SelectionView<'_>, site: Site<'_>, findings: &mut Vec
     }
 }
 
-/// Whether a boundary pick picks a curve rather than a face.
 fn picks_curve(pick: &Picked) -> bool {
     match &pick.target {
         PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_) => true,
@@ -356,8 +345,6 @@ fn picks_curve(pick: &Picked) -> bool {
     }
 }
 
-/// A pick's witness body is closed over its own references, and the rules of
-/// one topology hold on it (part 10, Coincidence).
 fn check_witness_body(
     ctx: &DecodeContext<'_>,
     document: NativeView<'_>,
@@ -391,7 +378,6 @@ fn check_witness_body(
     Ok(())
 }
 
-/// The rules on one pick: its target, its context, and its caches.
 fn check_pick<'a>(
     index: &DesignIndex<'a>,
     matchers: &Matchers<'a>,
@@ -531,10 +517,6 @@ pub(in crate::validate) struct ProcessPick<'a> {
     pub(in crate::validate) workpieces: Vec<(&'a str, &'a crate::design::selection::SetSelection)>,
 }
 
-/// The bodies `selection` names in `scope`, where every anchored state
-/// resolves it to one set of bodies. `None` where the selection is unread,
-/// anchored `input` or `native`, names anything other than bodies, or the
-/// states disagree: the caller then checks nothing about it.
 pub(in crate::validate) fn selected_bodies<'a>(
     index: &DesignIndex<'a>,
     matchers: &Matchers<'a>,
@@ -599,8 +581,6 @@ pub(in crate::validate) fn selected_bodies<'a>(
     found
 }
 
-/// Whether `id` is a body in `bodies`, or a face, edge, vertex, surface, or
-/// curve of one. `None` where the state does not hold `id` as one of those.
 fn of_workpiece(
     topology: &super::matching::StateTopology<'_>,
     bodies: &BTreeSet<&str>,
@@ -704,7 +684,6 @@ pub(in crate::validate) fn check_process_picks<'a>(
     }
 }
 
-/// A pick with no context resolves in each stored state its anchor names.
 fn check_anchored<'a>(
     index: &DesignIndex<'a>,
     matchers: &Matchers<'a>,
@@ -748,9 +727,6 @@ fn check_anchored<'a>(
     }
 }
 
-/// Every `Alias` pick sits directly in a selection member list with another
-/// non-alias pick that resolves to the same entities (earlier in an ordered
-/// selection). Non-member picks never carry `Alias`.
 fn check_selection_resolution<'a>(
     selection: &SelectionView<'a>,
     site: Site<'a>,
@@ -862,18 +838,12 @@ fn state_scope<'a>(index: &DesignIndex<'a>, site: Site<'_>) -> Option<&'a str> {
     index.records.state_scope(site.owner?.as_str())
 }
 
-/// A stored state a pick resolves in.
 pub(super) enum Stored<'a> {
-    /// The extents of current states.
     Extents(Vec<Arc<Extent<'a>>>),
-    /// A stored evaluation, by id.
     Evaluation(&'a str),
 }
 
 impl<'a> Stored<'a> {
-    /// The configuration the state is resolved in: the scope's active
-    /// configuration for current states, the evaluation's own for a stored
-    /// evaluation.
     pub(super) fn configuration(&self, records: &DesignRecords<'a>) -> Option<&'a str> {
         let configuration = match self {
             Self::Extents(extents) => extents.first().and_then(|extent| {
@@ -891,7 +861,6 @@ impl<'a> Stored<'a> {
     }
 }
 
-/// The states that the anchor of a pick with no context can name.
 struct SiteStates<'x, 'a> {
     index: &'x DesignIndex<'a>,
     states: &'x States<'a>,
@@ -900,7 +869,6 @@ struct SiteStates<'x, 'a> {
 }
 
 impl<'x, 'a> SiteStates<'x, 'a> {
-    /// `None` where no scope of the document holds the states of the pick.
     fn new(index: &'x DesignIndex<'a>, states: &'x States<'a>, site: Site<'x>) -> Option<Self> {
         Some(Self {
             index,
@@ -1120,7 +1088,6 @@ fn target_kind(target: &PickTarget) -> &'static str {
     }
 }
 
-/// Whether the record a target names exists.
 fn target_exists(index: &DesignIndex<'_>, target: &PickTarget) -> bool {
     use crate::design::selection::NativeOwner;
     match target {
@@ -1260,7 +1227,6 @@ fn stateless_everywhere(index: &DesignIndex<'_>, feature: &str) -> bool {
     }
 }
 
-/// A datum part names a part the datum has.
 fn check_datum_part(index: &DesignIndex<'_>, pick: &Picked, at: &str, findings: &mut Vec<Finding>) {
     let PickTarget::Datum {
         feature,
@@ -1380,11 +1346,6 @@ pub(in crate::validate) fn check_unconfigured(
     }
 }
 
-/// An occurrence path resolves step by step from its root definition: each
-/// `Occurrence` step names an occurrence placed in the previous step's
-/// prototype, or in the root for the first step; every step after a
-/// `Native` step is `Native`. A step's `configuration` follows the
-/// `ConfigurationRef` rule for that step's prototype.
 pub(in crate::validate) fn check_path(
     records: &DesignRecords<'_>,
     root: Option<&str>,
@@ -1454,9 +1415,6 @@ pub(in crate::validate) fn check_path(
     }
 }
 
-/// Every `TemplateInput` pick names an input of an instance that lists the
-/// picking feature as a member: the feature whose definition holds the pick,
-/// or that owns the sketch, sketch record, or parameter that holds it.
 pub(super) fn check_template_inputs(
     index: &DesignRecords<'_>,
     held: &[Held<'_>],

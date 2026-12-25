@@ -8,12 +8,6 @@ use crate::records::topology::edge_recipe::{
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 
-/// Work cap for the side-sequence search of one recipe program.
-///
-/// Each search level tries every payload-prefix split of a candidate side,
-/// and each candidate side branches the search, so a crafted program grows
-/// the work combinatorially. Decoded Design recipe programs stay several
-/// orders of magnitude below this cap.
 pub(crate) const RECIPE_SIDE_SEARCH_WORK: usize = 1 << 22;
 
 pub(crate) fn edge_recipe_structure(
@@ -23,8 +17,6 @@ pub(crate) fn edge_recipe_structure(
     edge_recipe_structure_within(ctx, &WorkBudget::new(RECIPE_SIDE_SEARCH_WORK), program)
 }
 
-/// Decode the edge-recipe structure within `budget`. A search that exhausts
-/// the budget yields no structure.
 pub(crate) fn edge_recipe_structure_within(
     ctx: &DecodeContext<'_>,
     budget: &WorkBudget,
@@ -64,14 +56,10 @@ pub(in crate::design::decode) fn edge_recipe_prelude_length(
     Some(length)
 }
 
-/// Whether an edge-recipe program names the two faces of its edge and stores
-/// the endpoint clause count zero.
 pub(crate) fn names_faces_without_clauses(program: &[i32]) -> bool {
     matches!(program, [-1, -1, 2, 0, -1..=1, 1, -1..=1, 0, -1..=1])
 }
 
-/// The face-reference count `word` of a clause when `words` words follow it.
-/// Each reference takes an ordinal and a delimiter.
 pub(super) fn clause_face_count(word: i32, words: usize) -> Option<usize> {
     usize::try_from(word)
         .ok()
@@ -290,7 +278,6 @@ pub(super) enum RecipeSideGrammar {
 }
 
 impl RecipeSideGrammar {
-    /// The words after the delimiter between two sides.
     pub(super) fn delimiter(self, words: &[i32]) -> Option<&[i32]> {
         match self {
             Self::Edge => recipe_ordinal_tag(words),
@@ -299,7 +286,6 @@ impl RecipeSideGrammar {
     }
 }
 
-/// The words after the tag that follows an operand ordinal of a recipe.
 pub(crate) fn recipe_ordinal_tag(words: &[i32]) -> Option<&[i32]> {
     matches!(words.first(), Some(-1..=1)).then(|| &words[1..])
 }
@@ -339,9 +325,6 @@ pub(super) fn complete_recipe_payload_prefix(budget: &WorkBudget, prefix: &[i32]
     false
 }
 
-/// Return every byte-valid face-recipe payload prefix end offset in
-/// `remaining`, scanning strictly left-to-right so dead tails never incur
-/// quadratic work.
 fn face_recipe_payload_prefix_ends(budget: &WorkBudget, remaining: &[i32]) -> Vec<usize> {
     let Some(&first) = remaining.first() else {
         return Vec::new();
@@ -418,8 +401,6 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
     let Some(mut remaining) = words.get(2..).and_then(recipe_ordinal_tag) else {
         return Vec::new();
     };
-    // Each scalar consumes at least one remaining word; a larger count is
-    // corrupt and must not reach the allocator.
     if scalar_count > remaining.len() {
         return Vec::new();
     }
@@ -439,7 +420,6 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
         RecipeSideGrammar::Face => face_recipe_payload_prefix_ends(budget, remaining),
         RecipeSideGrammar::Edge => (0..remaining.len())
             .filter(|&entry_count_at| {
-                // The prefix check scans `entry_count_at` words.
                 budget.charge_by(entry_count_at + 1)
                     && complete_recipe_payload_prefix(budget, &remaining[..entry_count_at])
             })
@@ -481,8 +461,6 @@ pub(crate) fn face_recipe_structure(
     face_recipe_structure_within(ctx, &WorkBudget::new(RECIPE_SIDE_SEARCH_WORK), program)
 }
 
-/// Decode the face-recipe structure within `budget`. A search that exhausts
-/// the budget yields no structure.
 pub(crate) fn face_recipe_structure_within(
     ctx: &DecodeContext<'_>,
     budget: &WorkBudget,
@@ -701,15 +679,6 @@ pub(super) fn edge_recipe_topology_triplet(
     })
 }
 
-/// Find the indexed header that terminates a face-recipe member.
-///
-/// The ordinary envelope terminates at the record after recipe record `R`. One
-/// serialized generation omits that header and terminates at `R+2`. When neither
-/// expected index is present within the enclosing boundary, the first following
-/// valid indexed header terminates the envelope; its record index has no fixed
-/// delta from `R`. Select an expected continuation before applying that fallback.
-/// Without an enclosing boundary and a following header, the stream end
-/// terminates the envelope and the returned record index is `0`.
 pub(super) fn face_recipe_next_boundary_in(
     bytes_len: usize,
     records: &crate::metastream::IndexedRecordOffsets,
@@ -741,21 +710,4 @@ pub(super) fn face_recipe_next_boundary_in(
         None => limit.is_none().then_some((0, bytes_len)),
     })
     .map(|(record_index, offset)| (offset, record_index))
-}
-
-#[cfg(test)]
-pub(super) fn face_recipe_next_boundary(
-    bytes: &[u8],
-    position: usize,
-    record_index: u32,
-    limit: Option<u64>,
-) -> Option<(usize, u32)> {
-    let records = crate::metastream::IndexedRecordOffsets::build(bytes);
-    face_recipe_next_boundary_in(
-        bytes.len(),
-        &records,
-        position,
-        record_index.checked_add(3)?,
-        limit,
-    )
 }

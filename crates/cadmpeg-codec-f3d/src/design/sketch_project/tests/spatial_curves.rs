@@ -4,9 +4,6 @@ use super::*;
 use crate::design::sketches::{SpatialSketchConstraintDefinition, SpatialSketchGeometry};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
-/// Every curve record of a spatial sketch is one entity of it: an ellipse in
-/// model space, and a native entity where the record gives no spatial curve.
-/// A relation names that entity.
 #[test]
 fn every_curve_of_a_spatial_sketch_is_an_entity() {
     let placement = DesignSketchPlacement {
@@ -14,7 +11,6 @@ fn every_curve_of_a_spatial_sketch_is_an_entity() {
             100,
             crate::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
                 crate::records::sketch_placement::SketchPlacementMatrix::try_from([
-                    // Centimetres: the frame's origin is 10, 20, 30 mm.
                     [0.0, 0.0, 1.0, 1.0],
                     [1.0, 0.0, 0.0, 2.0],
                     [0.0, 1.0, 0.0, 3.0],
@@ -61,8 +57,6 @@ fn every_curve_of_a_spatial_sketch_is_an_entity() {
         )
         .unwrap()
     };
-    // The ends are apart in the record and less than the spatial line minimum
-    // apart.
     let short_line = SketchCurveGeometry::line(
         Point3::new(1.0, 2.0, 3.0),
         Point3::new(1.0, 2.0, 3.000_000_000_000_1),

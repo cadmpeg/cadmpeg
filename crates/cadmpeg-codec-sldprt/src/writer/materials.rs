@@ -19,7 +19,6 @@ use crate::loss::{NamedCount, SldprtLossCode};
 pub(super) const MATERIAL_NAME: TextCapacity =
     TextCapacity::new("material name", TextUnit::Utf16CodeUnit, 255);
 
-/// One material record and the appearance or body it is written from.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Material<'a> {
     pub(super) source: &'a str,
@@ -33,15 +32,10 @@ impl<'a> Material<'a> {
     }
 }
 
-/// Why no material record is written for an appearance or body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum MaterialSkip {
-    /// The appearance states no base colour.
     NoBaseColor,
-    /// The part already has a body material; `SWObjects` holds one.
     SecondBodyMaterial,
-    /// The bound body shows another colour, or the binding names one instance
-    /// or state of the body.
     NotShown,
 }
 
@@ -59,8 +53,6 @@ impl MaterialSkip {
     }
 }
 
-/// The material records of a document, in write order, and the appearances
-/// and bodies that give none.
 #[derive(Debug, Default)]
 pub(super) struct Materials<'a> {
     pub(super) records: Vec<Material<'a>>,
@@ -68,15 +60,11 @@ pub(super) struct Materials<'a> {
 }
 
 impl<'a> Materials<'a> {
-    /// The records as the material digest hashes them.
     pub(super) fn digest_view(&self) -> Vec<(&'a str, Color)> {
         self.records.iter().map(Material::record).collect()
     }
 }
 
-/// The part material from the colours that the bodies show, one that an
-/// appearance states before any other, then one record per distinct
-/// `moVisualProperties_c` appearance.
 pub(super) fn swobjects_materials(ir: &CadIr) -> Materials<'_> {
     let display = DisplayIndex::of(ir);
     let mut materials = Materials::default();
@@ -147,7 +135,6 @@ pub(super) fn swobjects_materials(ir: &CadIr) -> Materials<'_> {
     materials
 }
 
-/// Make `material` the part material, or skip it when another one is.
 fn select_body_material<'a>(
     body: &mut Option<Material<'a>>,
     material: Material<'a>,
@@ -162,14 +149,10 @@ fn select_body_material<'a>(
     }
 }
 
-/// The generated `SWObjects` material member and its losses.
 pub(super) struct MaterialsPayload {
     pub(super) bytes: Vec<u8>,
-    /// `export:value.unwritable` entries for names cut to their field.
     pub(super) cut: Vec<String>,
-    /// One `WriterMaterialsOmitted` note per skip reason.
     pub(super) omitted: Vec<LossNote>,
-    /// The materials whose opacity the record does not hold.
     pub(super) opaque: Option<LossNote>,
 }
 
@@ -203,8 +186,6 @@ pub(super) fn materials_payload(ir: &CadIr) -> Result<MaterialsPayload, CodecErr
     })
 }
 
-/// One `WriterMaterialsOmitted` note per skip reason of `skipped`, saying
-/// what follows for the write.
 fn omitted_notes(skipped: &[(&str, MaterialSkip)], outcome: &str) -> Vec<LossNote> {
     let mut grouped = BTreeMap::<MaterialSkip, NamedCount>::new();
     for (source, reason) in skipped {
@@ -222,12 +203,6 @@ fn omitted_notes(skipped: &[(&str, MaterialSkip)], outcome: &str) -> Vec<LossNot
         .collect()
 }
 
-/// The `WriterMaterialsOmitted` notes of a write that keeps the retained
-/// `SWObjects` materials. An appearance or body that gives no material record
-/// is named unless the `baseline` decode skips it for the same reason or holds
-/// a material record from it: the retained records keep what the source
-/// stated, and [`retained_materials_kept`] names a changed record. Without a
-/// baseline every one is named, and the note says the write cannot tell.
 pub(super) fn retained_materials_omitted(ir: &CadIr, baseline: Option<&CadIr>) -> Vec<LossNote> {
     let current = swobjects_materials(ir);
     let Some(baseline) = baseline else {
@@ -259,7 +234,6 @@ pub(super) fn retained_materials_omitted(ir: &CadIr, baseline: Option<&CadIr>) -
     )
 }
 
-/// One `moVisualProperties_c` record. `name` fits [`MATERIAL_NAME`].
 fn material_payload(name: &str, color: Color) -> Result<Vec<u8>, CodecError> {
     let length = u8::try_from(name.encode_utf16().count()).map_err(|_| {
         CodecError::Malformed("SLDPRT material name exceeds 255 UTF-16 code units".into())
@@ -277,10 +251,6 @@ fn material_payload(name: &str, color: Color) -> Result<Vec<u8>, CodecError> {
     Ok(out)
 }
 
-/// `export:edit.dropped` for a write that keeps the retained `SWObjects`
-/// materials while the document's materials differ from them: each material
-/// record added, removed or changed against the `baseline` decode, or every
-/// record when there is no baseline.
 pub(super) fn retained_materials_kept(ir: &CadIr, baseline: Option<&CadIr>) -> Option<LossNote> {
     let current = swobjects_materials(ir);
     let changed = match baseline {

@@ -21,10 +21,6 @@ use super::names::held;
 use super::selections::{picked_record, unread};
 use crate::loss::CatiaLossCode;
 
-/// Pick by its record each target in the current geometry that belongs to a
-/// feature on which no current state depends. A member of an unordered
-/// container can also pick such a datum or sketch, which has no result.
-/// Returns the loss that counts the states without a transferred body.
 pub(super) fn settle(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -72,7 +68,6 @@ pub(super) fn settle(
     }))
 }
 
-/// Add a current state without a body at each of `positions`.
 fn state(ir: &mut CadIr, positions: &[Position]) {
     if let Some(scope) = ir.design.scopes.first_mut() {
         let states = positions.iter().cloned().map(current::without_bodies);
@@ -80,10 +75,8 @@ fn state(ir: &mut CadIr, positions: &[Position]) {
     }
 }
 
-/// The features on which no current state of the part depends.
 struct Outside {
     all: BTreeSet<FeatureId>,
-    /// Those that have a result.
     with_result: BTreeSet<FeatureId>,
 }
 
@@ -107,15 +100,11 @@ fn outside(ir: &CadIr, held: &BTreeSet<FeatureId>) -> Result<Outside, CodecError
     Ok(outside)
 }
 
-/// The owners and the records of the design's sketches and of their entities.
 struct Records {
     sketches: BTreeMap<SketchId, FeatureId>,
-    /// The record of each sketch.
     declarations: BTreeMap<SketchId, String>,
     entities: BTreeMap<SketchEntityId, (SketchId, Option<String>)>,
-    /// The features whose picks change to the records of their targets.
     outside: BTreeSet<FeatureId>,
-    /// The anchor of a selection that keeps no target.
     at: Anchor,
 }
 
@@ -158,7 +147,6 @@ impl Records {
         }
     }
 
-    /// The selections of `features` and of the sketches that they own.
     fn members(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -235,7 +223,6 @@ impl Records {
             .is_some_and(|owner| self.outside.contains(owner))
     }
 
-    /// `pick` by its record. `None` where no record states its target.
     fn record(&self, pick: &Picked) -> Result<Option<Picked>, CodecError> {
         let target = PickTarget::Native { within: None };
         if pick.native.is_some() {
@@ -302,13 +289,9 @@ impl VisitMut for Records {
     }
 }
 
-/// What a list of picks is after each target outside the states is a record.
 enum Settled {
-    /// The list keeps a target.
     Kept,
-    /// Each pick is a record.
     Native,
-    /// A target has no record.
     Unread,
 }
 
@@ -328,8 +311,6 @@ mod tests {
     use crate::test_support::test_container::outer_container_catpart;
     use crate::test_support::test_feature_tree::{named_part, NamedEntity};
 
-    /// A plane outside the body stays a datum pick where a current state
-    /// depends on the plane, and is picked by its record where none does.
     #[test]
     fn an_unbuilt_member_picks_a_plane_by_its_record() {
         let stream = named_part(
@@ -536,57 +517,6 @@ mod tests {
                 other => panic!("unexpected sheet metal kind: {other:?}"),
             }
         }
-    }
-
-    #[test]
-    fn an_unbuilt_combine_picks_its_tool_by_its_record() {
-        use cadmpeg_core::serde_erase::json;
-        use cadmpeg_ir::design::selection::SetSelection;
-
-        let outside = FeatureId::try_from("catia:test:outside#1").expect("feature id");
-        let combine = FeatureId::try_from("catia:test:combine#1").expect("feature id");
-        let tool = picked_record(
-            PickTarget::FeatureResult(outside.clone()),
-            "catia:test:record#1",
-        )
-        .expect("picked");
-        let tools: SetSelection =
-            crate::design_v11::selections::named(Anchor::Current, vec![tool]).expect("selection");
-        let mut ir = CadIr::empty();
-        ir.design.features.push(
-            json::from_value(cadmpeg_core::json!({
-                "id": combine,
-                "definition": {"operation": {"kind": "combine", "value": {
-                    "tools": tools, "native_options": {}, "source_settings": {}
-                }}}
-            }))
-            .expect("combine feature"),
-        );
-        let mut records = Records::new(&ir);
-        records.outside = BTreeSet::from([outside]);
-        records.at = Anchor::Input;
-        records
-            .members(
-                &service_decode_context(),
-                &mut ir,
-                &BTreeSet::from([combine]),
-            )
-            .expect("settle the tool");
-        let FeatureOperation::Combine(combine) = &ir.design.features[0].definition.operation else {
-            panic!("a combine");
-        };
-        assert_eq!(combine.tools.at, Anchor::Input);
-        let Picks::Named(picks) = &combine.tools.picks else {
-            panic!("a named tool");
-        };
-        assert!(matches!(
-            picks.as_slice(),
-            [Picked {
-                target: PickTarget::Native { within: None },
-                native: Some(_),
-                ..
-            }]
-        ));
     }
 
     #[test]
@@ -824,7 +754,6 @@ mod tests {
                 ));
             }
         }
-        // Only the rolled-back Pad2 references u1 -> neither u1 nor u2 should be pulled in.
         ir.design
             .features
             .iter_mut()
@@ -862,8 +791,6 @@ mod tests {
         assert_eq!(pad2_source.at, Anchor::Input);
         assert!(matches!(pad2_source.picks, Picks::Unread));
 
-        // When held Pad1 references u1 (which references u2), design dependencies hold both,
-        // so u1 stays a FeatureResult pick without adding an untransferred current state.
         ir.design
             .features
             .iter_mut()

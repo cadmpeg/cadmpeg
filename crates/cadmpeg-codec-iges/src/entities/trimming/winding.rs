@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Traversal direction of a Type 144 boundary about its support normal.
+//! Traversal direction of a face boundary about its support normal.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -7,33 +7,22 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::bezier::value;
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
 
 use super::super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use super::BoundaryItem;
 
-/// Points sampled on each boundary curve to find the boundary's winding.
 const BOUNDARY_WINDING_SAMPLES: u32 = 64;
 
-/// A parameter-space image closes when, on each axis, its ends lie within
-/// this fraction of the support's period on a periodic axis, or of the
-/// image's extent on another axis. A boundary that turns around a periodic
-/// axis leaves a gap of one period within this fraction of it.
-/// A parameter curve approximated within the model tolerance leaves a gap
-/// far below it.
 const PARAMETER_RING_CLOSURE_FRACTION: f64 = 1.0e-2;
 
-/// A boundary whose twice signed area is at most this fraction of the
-/// square of its extent encloses no area at the sampling resolution and has
-/// no winding.
 const BOUNDARY_AREA_DEGENERATE_FRACTION: f64 = 1.0e-9;
 
-/// Two turning boundaries whose bounds on the lowest or the highest
-/// coordinate on the other axis are at most this fraction of their joint
-/// extent apart bound no strip.
 const RING_ORDER_TIE_FRACTION: f64 = 1.0e-9;
 
 /// Equal steps inside a Bézier span of degree three or more at which the
@@ -42,28 +31,18 @@ const BRACKET_SPAN_SAMPLES: u32 = 16;
 
 #[cfg(test)]
 thread_local! {
-    /// Calls of [`support_turn`] on this thread.
     pub(super) static TURN_CLOSURE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// A step between consecutive samples of an image that is longer than this
-/// fraction of a turn on the turning axis is a jump across the seam. A
-/// sampled parameter curve that runs once around steps far below it.
 const TURN_JUMP_FRACTION: f64 = 0.5;
 
-/// The traversal of a Type 144 boundary against the neutral loop direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum BoundaryWinding {
-    /// The source order keeps the face on the neutral side.
+pub(in crate::entities) enum BoundaryWinding {
     Kept,
-    /// The source order runs backward.
     Reversed,
-    /// The boundary has no winding; the reason names why.
     Unresolved(&'static str),
 }
 
-/// Twice the signed area of a closed sample polygon with the diagonal of its
-/// bounding box.
 #[derive(Debug, Clone, Copy)]
 struct SignedArea {
     twice: f64,
@@ -71,7 +50,6 @@ struct SignedArea {
 }
 
 impl SignedArea {
-    /// Whether the area is too small against the extent to give a sign.
     fn degenerate(self) -> bool {
         !(self.twice.is_finite() && self.extent.is_finite())
             || self.twice.abs() <= BOUNDARY_AREA_DEGENERATE_FRACTION * self.extent * self.extent
@@ -84,7 +62,6 @@ fn sample_parameters([start, end]: [f64; 2]) -> impl Iterator<Item = f64> {
     })
 }
 
-/// Twice the signed area of the closed polygon through `points`.
 pub(super) fn polygon_signed_area_twice(points: &[[f64; 2]]) -> f64 {
     let Some(origin) = points.first().copied() else {
         return 0.0;
@@ -148,8 +125,6 @@ fn support_turn(
     })
 }
 
-/// The signed area of a closed parameter-space sample polygon, or `None`
-/// when its ends do not meet under [`PARAMETER_RING_CLOSURE_FRACTION`].
 fn closed_parameter_area(points: &[[f64; 2]], periods: [Option<f64>; 2]) -> Option<SignedArea> {
     let (first, last) = (*points.first()?, *points.last()?);
     let mut low = first;
@@ -177,9 +152,6 @@ fn closed_parameter_area(points: &[[f64; 2]], periods: [Option<f64>; 2]) -> Opti
     })
 }
 
-/// The parameter-space image of a boundary traversed in source order. It is
-/// absent when an item has no parameter curves or when a curve does not
-/// evaluate.
 fn parameter_image(
     items: &[BoundaryItem],
     ctx: &DecodeContext<'_>,
@@ -209,17 +181,12 @@ fn parameter_image(
     Ok(Some(points))
 }
 
-/// A boundary whose parameter-space image turns once around the one closed
-/// axis of its support and closes on the other axis.
 #[derive(Debug, Clone, Copy)]
 struct Turn {
     axis: usize,
-    /// Whether the image advances along `axis`.
     forward: bool,
 }
 
-/// Closed intervals that hold the lowest and the highest coordinate of a
-/// boundary on one axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Extremes {
     lowest: [f64; 2],
@@ -227,7 +194,6 @@ struct Extremes {
 }
 
 impl Extremes {
-    /// The extremes of the single coordinate `value`.
     const fn at(value: f64) -> Self {
         Self {
             lowest: [value; 2],
@@ -235,7 +201,6 @@ impl Extremes {
         }
     }
 
-    /// The extremes of the union of the two point sets.
     fn join(self, other: Self) -> Self {
         Self {
             lowest: [
@@ -250,19 +215,14 @@ impl Extremes {
     }
 }
 
-/// A turn of one boundary of a face, at its position among the boundaries
-/// of the face, with its extremes on the other axis.
 #[derive(Debug, Clone, Copy)]
 struct Turning {
     position: usize,
-    /// Whether the file states the boundary as the outer boundary.
     outer: bool,
     turn: Turn,
     extremes: Extremes,
 }
 
-/// The extremes on `axis` of the parameter curves of a boundary, or `None`
-/// where a curve has no certain extremes.
 fn boundary_extremes(items: &[BoundaryItem], axis: usize) -> Option<Extremes> {
     let mut joined: Option<Extremes> = None;
     for (geometry, range) in items.iter().flat_map(|item| &item.pcurves) {
@@ -365,12 +325,6 @@ fn quadratic_stationary(net: &[[f64; 4]], axis: usize) -> [Option<f64>; 2] {
     roots.map(|root| root.filter(|parameter| *parameter > 0.0 && *parameter < 1.0))
 }
 
-/// The turn of an image around `axis`, whose turn is `length` long. The
-/// ends of the image lie one turn apart on `axis` within
-/// [`PARAMETER_RING_CLOSURE_FRACTION`] of the turn, and meet on the other
-/// axis within that fraction of the image extent. No step between
-/// consecutive samples is longer on `axis` than [`TURN_JUMP_FRACTION`] of
-/// the turn.
 fn turn_of(points: &[[f64; 2]], axis: usize, length: f64) -> Option<Turn> {
     let (first, last) = (*points.first()?, *points.last()?);
     let other = 1 - axis;
@@ -397,6 +351,81 @@ fn turn_of(points: &[[f64; 2]], axis: usize, length: f64) -> Option<Turn> {
     })
 }
 
+fn corner_parameters(geometry: &SolvedCurveGeometry) -> Option<Vec<f64>> {
+    match geometry {
+        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.degree() == 1 => Some(nurbs.knots().to_vec()),
+        SolvedCurveGeometry::Transformed(placed) => corner_parameters(placed.basis()),
+        _ => None,
+    }
+}
+
+fn model_curve_points(
+    geometry: &CurveGeometry,
+    range: [f64; 2],
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Vec<Point3>>, CodecError> {
+    let parameters = match geometry.solved().and_then(corner_parameters) {
+        Some(corners) => std::iter::once(range[0])
+            .chain(
+                corners
+                    .into_iter()
+                    .filter(|corner| range[0] < *corner && *corner < range[1]),
+            )
+            .chain([range[1]])
+            .collect(),
+        None => sample_parameters(range).collect::<Vec<_>>(),
+    };
+    let mut points = Vec::new();
+    for parameter in parameters {
+        let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::curve_point(ctx, geometry, parameter),
+        )?)?
+        else {
+            return Ok(None);
+        };
+        points.push(point.get());
+    }
+    Ok(Some(points))
+}
+
+/// The signed area of the closed polygon through `points` about `normal`:
+/// positive when it runs counterclockwise about it.
+fn polygon_area_about(points: &[Point3], normal: Vector3) -> Option<SignedArea> {
+    let origin = points.first().copied()?;
+    let (mut low, mut high) = (origin, origin);
+    let mut twice = 0.0;
+    for (position, point) in points.iter().enumerate() {
+        let next = points[(position + 1) % points.len()];
+        twice += point
+            .vector_from(origin)
+            .cross(next.vector_from(origin))
+            .dot(normal);
+        low = Point3::new(low.x.min(point.x), low.y.min(point.y), low.z.min(point.z));
+        high = Point3::new(
+            high.x.max(point.x),
+            high.y.max(point.y),
+            high.z.max(point.z),
+        );
+    }
+    Some(SignedArea {
+        twice,
+        extent: high.distance(low),
+    })
+}
+
+/// The winding of one closed model curve on a plane as the outer or an inner
+/// boundary of a face whose oriented normal is `normal`.
+pub(in crate::entities) fn closed_curve_winding(
+    (geometry, range): (&CurveGeometry, [f64; 2]),
+    normal: Vector3,
+    outer: bool,
+    ctx: &DecodeContext<'_>,
+) -> Result<BoundaryWinding, CodecError> {
+    let area = model_curve_points(geometry, range, ctx)?
+        .and_then(|points| polygon_area_about(&points, normal));
+    Ok(winding_from_area(area, outer))
+}
+
 /// The signed model-space area of a boundary on a plane about the plane
 /// normal: positive when it runs counterclockwise about that normal.
 fn planar_model_boundary_signed_area(
@@ -417,51 +446,17 @@ fn planar_model_boundary_signed_area(
         let Some(range) = item.source_edge.param_range() else {
             return Ok(None);
         };
-        let mut item_points = Vec::new();
-        for parameter in sample_parameters(range.get()) {
-            let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::curve_point(ctx, &curve.geometry, parameter),
-            )?)?
-            else {
-                return Ok(None);
-            };
-            item_points.push(point.get());
-        }
+        let Some(mut item_points) = model_curve_points(&curve.geometry, range.get(), ctx)? else {
+            return Ok(None);
+        };
         if item.sense == Sense::Reversed {
             item_points.reverse();
         }
         points.extend(item_points);
     }
-    let Some(origin) = points.first().copied() else {
-        return Ok(None);
-    };
-    let (mut low, mut high) = (origin, origin);
-    let mut twice = 0.0;
-    for (position, point) in points.iter().enumerate() {
-        let next = points[(position + 1) % points.len()];
-        twice += point
-            .vector_from(origin)
-            .cross(next.vector_from(origin))
-            .dot(normal);
-        low = cadmpeg_ir::math::Point3::new(
-            low.x.min(point.x),
-            low.y.min(point.y),
-            low.z.min(point.z),
-        );
-        high = cadmpeg_ir::math::Point3::new(
-            high.x.max(point.x),
-            high.y.max(point.y),
-            high.z.max(point.z),
-        );
-    }
-    Ok(Some(SignedArea {
-        twice,
-        extent: high.distance(low),
-    }))
+    Ok(polygon_area_about(&points, normal))
 }
 
-/// `twice_area` about the oriented normal of `support`: the sign is inverted
-/// on a NURBS support whose oriented normal is opposite `Pu × Pv`.
 fn support_oriented_area(twice_area: f64, support: &SolvedSurfaceGeometry) -> f64 {
     match support {
         SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed() => -twice_area,

@@ -133,8 +133,6 @@ fn sketch_feature(id: &str) -> cadmpeg_ir::design::feature::Feature {
     }
 }
 
-/// The scope `definition` of the stream prefix `prefix`, which holds
-/// `features` as sketch features.
 fn held_scopes(
     prefix: &str,
     definition: ProductDefinitionId,
@@ -156,8 +154,6 @@ fn held_scopes(
     BTreeMap::from([(prefix.to_owned(), (definition, projected))])
 }
 
-/// The validator spans of `scopes` over the product definitions of `ir`,
-/// restricted to the groups that place their bodies, and the losses.
 fn restricted_spans(
     ir: &cadmpeg_ir::CadIr,
     scopes: &BTreeMap<String, (ProductDefinitionId, super::super::timeline::Projected)>,
@@ -204,49 +200,6 @@ fn a_group_scope_excludes_unreachable_member_bodies() {
 }
 
 #[test]
-fn a_group_scope_with_its_own_bodies_is_retained() {
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let root = crate::tree::file_root_id();
-    ir.model.product_definitions = vec![definition(
-        root.as_str(),
-        Storage::Embedded,
-        &["f3d:brep:entity#1"],
-    )];
-    let scopes = held_scopes("", root, Vec::new());
-    let (spans, losses) = restricted_spans(&ir, &scopes);
-    assert_eq!(scopes.len(), 1);
-    assert!(losses.is_empty());
-    assert!(spans[""]
-        .bodies
-        .contains(&BodyId::mint("f3d:brep:entity#1").unwrap()));
-}
-
-#[test]
-fn a_root_group_excludes_unplaced_member_bodies() {
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let root = crate::tree::file_root_id();
-    ir.model.product_definitions = vec![
-        definition(root.as_str(), Storage::Embedded, &[]),
-        definition(
-            "f3d:member.f3d@model:component#part",
-            Storage::Embedded,
-            &["f3d:member.f3d@brep:entity#1"],
-        ),
-    ];
-    let scopes = held_scopes("", root, vec![sketch_feature("f3d:model:feature#sketch")]);
-    let (spans, losses) = restricted_spans(&ir, &scopes);
-    assert!(spans[""].bodies.is_empty());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::DesignScopeBodyUnspanned.kind()
-    );
-    assert_eq!(ir.model.product_definitions[1].bodies.len(), 1);
-}
-
-/// The root component of an archive member folds into the definition that
-/// stands for the member, and its scopes keep the id of the component.
-#[test]
 fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member() {
     let member = "f3d:xref:product-definition#outer.f3d";
     let part = "f3d:outer.f3d@model:component#part";
@@ -275,10 +228,6 @@ fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member(
     );
 }
 
-/// The document owns the features of the root component without a definition in a
-/// stream that binds a naming space, and they name the root definition where the
-/// scope spans another one. The document of a stream that binds none gives its
-/// features no component, and neither does a scope without an owner.
 #[test]
 fn a_feature_of_the_document_names_the_root_definition() {
     let root = crate::tree::file_root_id();

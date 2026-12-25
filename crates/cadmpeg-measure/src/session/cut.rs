@@ -18,7 +18,6 @@ use crate::owners::Owners;
 use crate::value::Quantity;
 use crate::{FastMap, MIN_PARALLEL_ITEMS};
 
-/// A decision taken over item results in item order.
 pub(super) trait Cut<I, T> {
     /// Whether this decision always reads every item in the slice.
     const ALWAYS_FULL: bool = false;
@@ -36,7 +35,6 @@ pub(super) trait Cut<I, T> {
     fn ended(&self) -> bool;
 }
 
-/// The decision that needs every item.
 #[derive(Clone, Copy)]
 pub(super) struct Every;
 
@@ -54,20 +52,6 @@ impl<I, T> Cut<I, T> for Every {
     }
 }
 
-/// `measure` of the items in order, each under the slice of `kind` it draws
-/// from `pass`, with whether that slice ran out, up to the item after which
-/// `cut` needs no more.
-///
-/// While the work committed before an item leaves at least a full slice in
-/// the pass, the item's slice is full and its result does not depend on the
-/// items before it. Up to `workers` forks of the context therefore measure
-/// the items under copies of the pass and stop once their total work leaves
-/// less than a full slice, or once a copy of `cut`, read over the items they
-/// have finished, ends before an item. A fork measuring an item after that
-/// end has its charges refused and drops the item. The results commit in item order
-/// ([`DecodeContext::commit_fork`]) until `cut` ends, and the items after the
-/// committed ones are measured in order on this thread until it ends. No
-/// item after the end reaches the pass or the context.
 #[derive(Clone, Copy)]
 pub(super) struct MeasureRun<'a, 'ctx> {
     pub(super) ctx: &'a DecodeContext<'ctx>,
@@ -492,17 +476,13 @@ fn advance_frontier<T>(
     }
 }
 
-/// A copy of a cut read ahead of the commits, over the items the forks have
-/// finished, which tells the forks the first item it no longer needs.
 struct Ahead<C, M> {
-    /// The position of the last item the cut needs; every item once unknown.
     last: Arc<AtomicUsize>,
     state: Mutex<AheadState<C, M>>,
 }
 
 struct AheadState<C, M> {
     marks: Vec<Option<M>>,
-    /// The items the copy has read, a prefix of those finished.
     read: usize,
     cut: C,
 }
@@ -523,8 +503,6 @@ impl<C, M: Copy> Ahead<C, M> {
         position > self.last.load(Ordering::Relaxed)
     }
 
-    /// Record the mark of the item at `position`, and read the copy on over
-    /// the finished prefix.
     fn finish<I, T>(&self, position: usize, mark: M)
     where
         C: Cut<I, T, Mark = M>,
@@ -547,20 +525,14 @@ impl<C, M: Copy> Ahead<C, M> {
     }
 }
 
-/// What a body row's reader needs measured: its area, its volume, or every
-/// quantity.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct BodyReads {
-    /// The body's area.
     pub(crate) area: bool,
-    /// The body's volume or solid centroid.
     pub(crate) volume: bool,
-    /// The sheet centroid needs the area moments of every face.
     pub(crate) every: bool,
 }
 
 impl BodyReads {
-    /// The quantities either reader reads.
     pub(crate) const fn union(self, other: Self) -> Self {
         Self {
             area: self.area || other.area,
@@ -570,37 +542,21 @@ impl BodyReads {
     }
 }
 
-/// What the declared volume and solid centroid can still read.
 #[derive(Debug, Clone)]
 enum VolumeNeed<'ir> {
     Decided,
-    /// The first missing flux in shell order decides the failure.
     Flux {
         positions: Arc<FastMap<&'ir str, usize>>,
         available: Vec<Option<bool>>,
         next: usize,
     },
-    /// A missing flux decides the sum, but an open shell takes precedence.
     Closure,
 }
 
-/// The faces of one body, in ID order, that its area and volume read.
-///
-/// The area is the sum over the faces in ID order and names the first face
-/// whose area is unavailable. The first such face that awaits no witness
-/// decides it, together with the verdicts of the faces before it that
-/// await one, which their witnesses settle
-/// ([`measure_witness_neighbourhood`]) over the shells they need.
-/// The volume of a body whose shells are complete is unavailable as soon as
-/// one shell is open; a shell that every edge closes is open when one of
-/// its faces reaches a natural domain edge, so that face decides it.
 #[derive(Debug, Clone)]
 pub(super) struct FaceCut<'ir> {
     area: bool,
-    /// The faces read before the area's decision that await a witness.
     witnessed: Vec<&'ir str>,
-    /// The shells known open: by an edge, or by a face read whose region
-    /// reaches a natural domain edge.
     open: BTreeSet<&'ir str>,
     volume: VolumeNeed<'ir>,
 }
@@ -630,8 +586,6 @@ impl<'ir> FaceCut<'ir> {
             }
         }
         let volume = if reads.volume && complete && open.is_empty() {
-            // Keep small batches together instead of splitting off a
-            // second pass to check for natural edges.
             let mut positions = crate::fast_map();
             let mut available = Vec::new();
             if faces.len() >= MIN_PARALLEL_ITEMS {
@@ -660,13 +614,10 @@ impl<'ir> FaceCut<'ir> {
         !self.open.contains(face.shell.as_str())
     }
 
-    /// After the first missing flux, a natural edge can still change the
-    /// volume failure to an open shell.
     pub(super) fn needs_closure(&self) -> bool {
         matches!(self.volume, VolumeNeed::Closure)
     }
 
-    /// The cut after reading `faces`, measured in order.
     pub(super) fn read_all<'a>(
         mut self,
         faces: impl IntoIterator<Item = (&'a (&'ir str, &'ir Face), &'a FaceResult<'ir>)>,
@@ -680,13 +631,11 @@ impl<'ir> FaceCut<'ir> {
         self
     }
 
-    /// The faces read before the area's decision that await a witness.
     pub(super) fn witnessed(&self) -> &[&'ir str] {
         &self.witnessed
     }
 }
 
-/// What a face cut reads of one face.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FaceMark<'ir> {
     face: &'ir str,
@@ -694,7 +643,6 @@ pub(super) struct FaceMark<'ir> {
     missing_flux: bool,
     verdict: Verdict,
     shell: &'ir str,
-    /// Whether the face's region reaches a natural domain edge.
     natural: bool,
 }
 
@@ -741,19 +689,11 @@ impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {
         }
     }
 
-    /// A witness that needs a shell sign reads that whole shell in the
-    /// neighbourhood pass. It need not keep unrelated shells in this pass.
     fn ended(&self) -> bool {
         !self.area && !matches!(self.volume, VolumeNeed::Flux { .. })
     }
 }
 
-/// Measure with `measure` the faces the witness pass reads to settle
-/// `witnessed`, faces in `faces` that await a witness, so that it settles
-/// them as over every face. A tangent-edge or shared-sphere witness of a
-/// face reads its edge neighbours and, through those that await a witness
-/// too, theirs; a shell sign reads every face of a shell that the faces
-/// measured do not show open.
 pub(super) fn measure_witness_neighbourhood<'ir>(
     owners: &Owners<'_, 'ir>,
     edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
@@ -762,7 +702,6 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
     mut measure: impl FnMut(&[(&'ir str, &'ir Face)]) -> Result<Vec<FaceResult<'ir>>, ResourceLimit>,
 ) -> Result<(), ResourceLimit> {
     let mut seen: BTreeSet<&'ir str> = witnessed.iter().copied().collect();
-    // The shells whose openness the faces measured settle, once checked.
     let mut checked: BTreeSet<&'ir str> = BTreeSet::new();
     let mut frontier: Vec<&'ir str> = witnessed.to_vec();
     while !frontier.is_empty() {
@@ -773,8 +712,6 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
                 continue;
             };
             let shell = face.shell.as_str();
-            // A shell sign needs every member's flux. A missing flux
-            // leaves only edge-neighbour votes for this shell.
             if checked.insert(shell)
                 && !owners.stated_shell_faces(&face.shell).iter().any(|member| {
                     faces
@@ -814,7 +751,6 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
     Ok(())
 }
 
-/// The faces other than `face` whose coedges use an edge of `face`.
 fn edge_neighbours<'a, 'ir>(
     owners: &'a Owners<'a, 'ir>,
     face: &'ir str,
@@ -877,7 +813,6 @@ mod tests {
         assert!(cut.needs_closure());
     }
 
-    /// A decision that needs only the first item.
     #[derive(Clone, Copy)]
     struct First {
         read: bool,
@@ -946,7 +881,6 @@ mod tests {
 
         let items: Vec<usize> = (0..320).collect();
 
-        // 1. Normal completion: 4 workers vs 1 worker must match bit-for-bit.
         let run_normal = |workers: usize| {
             let ctx = service_context();
             let pass = PassAllowance::new(1 << 30);
@@ -970,7 +904,6 @@ mod tests {
         assert_eq!(parallel_out, serial_out);
         assert_eq!(parallel_used, serial_used);
 
-        // 2. Per-edge work exhaustion: passes small edge_limit and verifies bit-identical exhaustion flags.
         let run_exhausted = |workers: usize| {
             let ctx = service_context();
             let pass = PassAllowance::with_limits(1 << 30, 1 << 26, 5);
@@ -994,7 +927,6 @@ mod tests {
         assert_eq!(parallel_ex, serial_ex);
         assert_eq!(parallel_ex_used, serial_ex_used);
 
-        // 3. ResourceLimit mid-batch refusal (at item 300 inside chunk [288..320]).
         let run_refusal = |workers: usize| {
             let arena = DecodeArena::new();
             let mut policy = DecodePolicy::service();
@@ -1029,8 +961,6 @@ mod tests {
     fn guaranteed_safe_wave_lpt_never_executes_past_tight_allowance() {
         use super::{measured_until_weighted, Every};
 
-        // 1. Tight allowance: 200 total with face_limit=100 -> cutoff after item 1.
-        // Tail item 9 carries a huge LPT weight and must never run with remaining > 0.
         let items: Vec<(usize, u64)> = (0..10)
             .map(|i| (i, if i == 9 { 1_000_000 } else { 1 }))
             .collect();
@@ -1069,8 +999,6 @@ mod tests {
         assert_eq!(tight_par, tight_ser);
         assert_eq!(tight_par_used, tight_ser_used);
 
-        // 2. Generous allowance: wave LPT runs heavy tail items first in worker pool
-        // while committing identical outputs, order, exhaustion flags, and work.
         let generous_items: Vec<(usize, u64)> = (0..24)
             .map(|i| {
                 let idx = u64::try_from(i).unwrap();
@@ -1109,7 +1037,6 @@ mod tests {
     fn safe_frontier_lpt_matches_serial_under_worker_counts_and_tight_allowance() {
         use super::{measured_until_weighted, Every};
 
-        // 1. Dynamically expanding frontier with uneven weights & actual work >= MIN_PARALLEL_ITEMS.
         let items: Vec<(usize, u64)> = (0..64)
             .map(|i| {
                 let idx = u64::try_from(i).unwrap();
@@ -1147,7 +1074,6 @@ mod tests {
             assert_eq!(par_used, ser_used, "used mismatch at workers={workers}");
         }
 
-        // 2. Tight allowance where frontier seeds >= MIN_PARALLEL_ITEMS, then tightens mid-run.
         let (tight_ser, tight_ser_used) = run_frontier(1, 1800);
         for workers in [2, 4, 16] {
             let (tight_par, tight_par_used) = run_frontier(workers, 1800);
@@ -1158,7 +1084,6 @@ mod tests {
             );
         }
 
-        // 3. Suffix fallthrough when initial spare / face_limit < MIN_PARALLEL_ITEMS.
         let (suffix_ser, suffix_ser_used) = run_frontier(1, 500);
         for workers in [2, 4, 16] {
             let (suffix_par, suffix_par_used) = run_frontier(workers, 500);
@@ -1203,9 +1128,6 @@ mod tests {
             (out, pass.used(), started.load(Ordering::Relaxed))
         };
 
-        // allowance = 280, face_limit = 100 -> tail_spare = 180.
-        // Frontier cannot seed MIN_PARALLEL_ITEMS (180 / 100 = 1), so execution
-        // enters the bounded tail-wave loop directly.
         let (ser_out, ser_used, ser_started) = run(1, 280);
         for workers in [2, 4, 16] {
             let (par_out, par_used, par_started) = run(workers, 280);
@@ -1217,7 +1139,6 @@ mod tests {
                 par_used, ser_used,
                 "tail used mismatch at workers={workers}"
             );
-            // Bounded wave discards at most `workers` speculative executions beyond serial.
             assert!(
                 par_started <= ser_started + workers,
                 "unbounded speculative fan-out at workers={workers}: started={par_started}, ser={ser_started}"

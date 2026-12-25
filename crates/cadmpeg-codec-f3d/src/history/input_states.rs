@@ -37,7 +37,6 @@ use crate::records::topology::edge_identity::{DesignEdgeIdentityOperand, DesignE
 use crate::records::topology::entity_selection::DesignEntitySelectionOperand;
 use crate::records::topology::face::DesignFaceOperand;
 
-/// The operands whose entities the states show.
 pub(crate) struct Sources<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) faces: &'a [DesignFaceOperand],
@@ -48,18 +47,12 @@ pub(crate) struct Sources<'a> {
 
 const MM_PER_CM: f64 = 10.0;
 
-/// Largest distance, in millimetres, between a Hole position and the plane of
-/// the face that the position selects.
 const EPS_HOLE_PLACEMENT_MM: f64 = 1.0e-6;
 
-/// Largest deviation of the cosine between a face normal and the drilling
-/// direction of a Hole from its exact value.
 const EPS_HOLE_PLACEMENT_AXIS: f64 = 1.0e-9;
 
-/// The entities that one scope reads of each state.
 type Requests = BTreeMap<i64, BTreeSet<(DesignGroupEntity, i64)>>;
 
-/// State the geometry of the entities that the operands of each scope select.
 #[cfg(test)]
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
@@ -553,7 +546,6 @@ pub(super) fn visit_placement_plane_job(
     if updated {
         found.retain(|face| changed.updated.contains(face));
     } else if !found.is_empty() {
-        // Slot numbers are those of one history.
         if job.result_history_index != history_index {
             return None;
         }
@@ -628,7 +620,6 @@ pub(super) fn finish_direct_hole_start_faces(
     }
 }
 
-/// The number of values that the copy of `entity` holds.
 fn copied(entity: &DesignInputEntity) -> u64 {
     match &entity.witness.surface {
         Some(InlineSurface::Nurbs(surface)) => {
@@ -638,8 +629,6 @@ fn copied(entity: &DesignInputEntity) -> u64 {
     }
 }
 
-/// Whether a feature of `kind` can join a body that it makes, which is a new
-/// body where its input state has none.
 fn joins_bodies(kind: &DesignFeatureKind) -> bool {
     matches!(
         kind,
@@ -654,32 +643,6 @@ fn joins_bodies(kind: &DesignFeatureKind) -> bool {
     ) || crate::design::is_solid_primitive(kind)
 }
 
-/// The [`placement_plane`] of `scope`, where its Hole has a face selection
-/// without a face proof.
-#[cfg(test)]
-fn placement_face(
-    scope: &DesignParameterScope,
-    histories: &[AsmHistory],
-) -> Option<DesignPlacementFace> {
-    let construction = scope.hole_construction()?;
-    let selection = construction.face_selection.as_ref()?;
-    let previous = effective_scope_previous_history_state_id(scope, histories)?;
-    if selection
-        .historical_face_candidates
-        .iter()
-        .any(|candidate| candidate.historical.state_ids.contains(&previous))
-    {
-        return None;
-    }
-    placement_plane(scope, histories)
-}
-
-/// The one plane face of the state before `scope` that holds every entry point
-/// of its Hole, faces against the drilling direction and is updated by the
-/// transition that drills the Hole. Where that transition updates no such face,
-/// the one such face that it replaces: it deletes the face and inserts a plane
-/// face that holds the entry points on the same surface slot. Entry points are
-/// in centimetres and history geometry is in millimetres.
 #[cfg(test)]
 fn placement_plane(
     scope: &DesignParameterScope,
@@ -722,7 +685,6 @@ fn placement_plane(
     if updated {
         found.retain(|face| changed.updated.contains(face));
     } else if !found.is_empty() {
-        // Slot numbers are those of one history.
         if !std::ptr::eq(history, result_history) {
             return None;
         }
@@ -758,7 +720,6 @@ fn placement_plane(
     })
 }
 
-/// Whether `plane`, in millimetres, holds each of `points`, in centimetres.
 fn holds(plane: &PlaneSurface, points: &[[FiniteReal; 3]]) -> bool {
     let origin = plane.origin().get();
     let normal = *plane.frame().axis().as_raw();
@@ -770,7 +731,6 @@ fn holds(plane: &PlaneSurface, points: &[[FiniteReal; 3]]) -> bool {
     })
 }
 
-/// The surface slot of `face` in the state `topology`.
 fn surface_slot(topology: &AsmHistoricalTopology, face: i64) -> Option<i64> {
     let mut bindings = topology.face_surfaces.iter();
     bindings
@@ -778,10 +738,6 @@ fn surface_slot(topology: &AsmHistoricalTopology, face: i64) -> Option<i64> {
         .map(|binding| binding.carrier)
 }
 
-/// Whether `topology`, the state after a Hole, has the holes of `points` in the
-/// plane `face`: the plane is normal to the hole axis, each cylinder or cone on
-/// an inserted face is about the axis of a point, and for each point such a
-/// face shares an edge with `face`. That edge is on a circle about the point.
 fn drilled_with_direction(
     direction: [FiniteReal; 3],
     points: &[[FiniteReal; 3]],
@@ -914,8 +870,6 @@ fn direct_placement_face(
     )
 }
 
-/// The face slot that the face selection of a Hole names in its input state,
-/// with whether the decoder assumes it from the placement of the Hole.
 pub(crate) fn hole_start_face(
     scope: &DesignParameterScope,
     scope_histories: &HashMap<String, String>,
@@ -1026,7 +980,6 @@ fn requests(
     requests
 }
 
-/// The first row of each key of `wanted`.
 fn fast_rows<'a, T>(
     rows: &'a crate::history_records::SharedVec<T>,
     key: impl Fn(&T) -> i64,

@@ -139,6 +139,17 @@ pub enum SketchPlane {
     Block,
 }
 
+impl SketchPlane {
+    /// The normal of the solved plane frame.
+    #[must_use]
+    pub fn normal(&self) -> Option<UnitVector3> {
+        match self {
+            Self::Placed(construction) => construction.resolved.as_ref().map(|frame| frame.z_axis),
+            Self::Block => None,
+        }
+    }
+}
+
 /// A spatial sketch: entities in the coordinates of its definition. It has
 /// no placement.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

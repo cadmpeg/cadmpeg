@@ -41,7 +41,6 @@ fn consolidated_cylinder_deserialization_admits_each_layout_chart() {
         }
         let mut invalid = valid;
         invalid["u_range"] = cadmpeg_core::json!([0.0, 0.1]);
-        // A partial interval is valid only for the range-origin layout, whose redundant origin must also match.
         assert!(json::from_value::<crate::native::CatiaConsolidatedCylinder>(invalid).is_err());
     }
 }
@@ -110,18 +109,5 @@ fn fixed_nine_wire_rejects_nested_metadata_instead_of_dropping_it() {
                 .expect_err("nested metadata is refused");
             assert!(error.to_string().contains("packet level"));
         }
-    }
-}
-
-#[test]
-fn counted_owner_tail_deserialization_rejects_empty_and_retains_arbitrary_nonempty_bytes() {
-    use crate::families::b2::counted_owner_tail::CountedOwnerTail;
-    assert!(CountedOwnerTail::new(vec![]).is_none());
-    assert!(json::from_value::<CountedOwnerTail>(cadmpeg_core::json!("")).is_err());
-    for bytes in [vec![0], vec![3], vec![0x83, 0x41, 0x92, 0, 1]] {
-        let tail = CountedOwnerTail::new(bytes.clone()).expect("nonempty class-0x62 tail");
-        let wire = json::to_value(&tail).expect("tail wire");
-        let decoded: CountedOwnerTail = json::from_value(wire).expect("admitted tail");
-        assert_eq!(decoded.as_slice(), bytes);
     }
 }

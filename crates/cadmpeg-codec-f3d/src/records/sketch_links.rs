@@ -72,7 +72,6 @@ pub(crate) struct SketchCurveLink {
 pub(crate) struct DesignPersistentIdText(String);
 
 impl DesignPersistentIdText {
-    /// Original decimal spelling of the identifier.
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
@@ -130,9 +129,6 @@ impl Clone for PersistentDesignLink {
     }
 }
 
-/// The active persistent design link of every target: the highest-ordinal link
-/// of that target's ordered run. Every other link of the run is a superseded
-/// historical id retained for provenance.
 pub(crate) fn current_persistent_design_links(
     links: &[PersistentDesignLink],
 ) -> std::collections::BTreeMap<&AttributeTarget, &PersistentDesignLink> {
@@ -238,7 +234,6 @@ pub(crate) struct PersistentSubentityTag {
 }
 
 impl PersistentSubentityTag {
-    /// The part of `id` that all groups of one attribute share.
     pub(crate) fn attribute_id(&self) -> &str {
         match self.id.rsplit_once(':') {
             Some((attribute, ordinal)) if ordinal.bytes().all(|byte| byte.is_ascii_digit()) => {
@@ -249,8 +244,6 @@ impl PersistentSubentityTag {
     }
 }
 
-/// The attributes of `tags` that hold a group with a nonzero discriminator. A
-/// join by a Design reference alone leaves out all groups of them.
 pub(crate) fn discriminated_attributes(tags: &[PersistentSubentityTag]) -> HashSet<&str> {
     tags.iter()
         .filter(|tag| tag.discriminator != 0)
@@ -265,25 +258,19 @@ fn deserialize_persistent_tag_token<'de, D: Deserializer<'de>>(
         .ok_or_else(|| serde::de::Error::custom("token must not be empty"))
 }
 
-/// The id family of a tag group that the solved B-rep of the model holds.
 const TAG_FAMILY: &str = "persistent-subentity-tag#";
-/// The id family of a tag group on a face or edge of a body outside the
-/// current model.
 const PAST_TAG_FAMILY: &str = "past-subentity-tag#";
 
 impl PersistentSubentityTag {
-    /// Moves the group to the family of the bodies outside the current model.
     pub(crate) fn set_past(&mut self) {
         self.id = self.id.replacen(TAG_FAMILY, PAST_TAG_FAMILY, 1);
     }
 
-    /// Whether the target belongs to a body outside the current model.
     pub(crate) fn is_past(&self) -> bool {
         is_past_tag_id(&self.id)
     }
 }
 
-/// The faces of `tags` that belong to bodies outside the current model.
 pub(crate) fn past_faces(tags: &[PersistentSubentityTag]) -> std::collections::HashSet<&str> {
     tags.iter()
         .filter(|tag| tag.is_past())
@@ -294,13 +281,15 @@ pub(crate) fn past_faces(tags: &[PersistentSubentityTag]) -> std::collections::H
         .collect()
 }
 
-/// Whether the tag group `id` is on a body outside the current model.
 pub(crate) fn is_past_tag_id(id: &str) -> bool {
     id.contains(PAST_TAG_FAMILY)
 }
+
+rewrite_attached_record!(PersistentDesignLink);
+rewrite_attached_record!(PersistentSubentityTag);
+rewrite_attached_record!(SketchCurveLink);
 
 #[cfg(test)]
 mod tests;
 
 pub(crate) mod faults;
-mod identity_rewrite;

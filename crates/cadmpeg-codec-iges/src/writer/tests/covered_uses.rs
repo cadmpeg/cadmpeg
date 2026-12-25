@@ -21,17 +21,10 @@ use cadmpeg_ir::topology::{BodyKind, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
-/// Bound on the distance between a read-back point and its expected place.
 const ON_EDGE: f64 = 1.0e-9;
 
-/// The parameter of the end of a covered B-spline curve; the use covers
-/// `[1, 2]`.
 const NURBS_END: f64 = 3.0;
 
-/// The poles of the covered B-spline curve as fractions of its edge, and
-/// their weights. Its double knots at 1 and 2 put the edge ends on the poles
-/// `2` and `4`; the off-centre middle pole of weight 2 gives the covered
-/// part a parameterization that no refit of its points keeps.
 const NURBS_POLES: [(f64, f64); 7] = [
     (-1.0, 1.0),
     (-0.5, 1.0),
@@ -42,15 +35,10 @@ const NURBS_POLES: [(f64, f64); 7] = [
     (2.0, 1.0),
 ];
 
-/// The poles of the covered B-spline curve that state its restriction to
-/// the covered range `[1, 2]`, in either direction of the curve.
 const COVERED_POLES: std::ops::Range<usize> = 2..5;
 
-/// The parameters, as fractions of a use, at which a written curve is
-/// compared with its source.
 const SAMPLES: [f64; 7] = [0.0, 0.1, 0.25, 0.5, 0.6, 0.85, 1.0];
 
-/// The point at `t` on the line from `from` that reaches `to` at `t = 1`.
 fn along(from: Point2, to: Point2, t: f64) -> Point2 {
     Point2::new(
         t.mul_add(to.u - from.u, from.u),
@@ -58,8 +46,6 @@ fn along(from: Point2, to: Point2, t: f64) -> Point2 {
     )
 }
 
-/// A parameter curve from `start` to `end` with its use, as coedge
-/// `position` of [`cube_with_pcurves`] states it.
 fn carrier(
     id: PcurveId,
     start: Point2,
@@ -119,11 +105,6 @@ fn carrier(
     )
 }
 
-/// The example cube with a parameter curve on each coedge, from the start
-/// to the end of the coedge on the plane of its face. Where `covered`, each
-/// curve reaches past both ends of its coedge and its use covers the middle;
-/// the coedges take in turn a line, a line run backward, a rational quadratic
-/// B-spline and a rational quadratic B-spline run backward.
 pub(super) fn cube_with_pcurves(covered: bool) -> CadIr {
     let mut ir = unit_cube().expect("the example cube builds");
     let arena = DecodeArena::new();
@@ -208,7 +189,6 @@ pub(super) fn cube_with_pcurves(covered: bool) -> CadIr {
     ir
 }
 
-/// `ir` reduced to a sheet of its first face.
 fn first_face_sheet(mut ir: CadIr) -> CadIr {
     let geometry = &mut ir.geometry;
     geometry.bodies[0].kind = BodyKind::Sheet;
@@ -263,20 +243,12 @@ fn first_face_sheet(mut ir: CadIr) -> CadIr {
     ir
 }
 
-/// A parameter curve use of a coedge, lifted onto the support of its face
-/// and run in the direction of the coedge.
 struct Trace {
-    /// The ends of the coedge.
     ends: [Point3; 2],
-    /// The points of the use at the [`SAMPLES`] of its run from the start
-    /// to the end of the coedge.
     samples: Vec<Point3>,
-    /// The degree, the lifted poles, the weights and the knot span of a
-    /// B-spline curve.
     nurbs: Option<(u32, Vec<Point3>, Vec<f64>, f64)>,
 }
 
-/// The parameter curve uses of each coedge of `geometry`, as [`Trace`]s.
 fn traces(geometry: &Topology) -> Vec<Trace> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
@@ -394,13 +366,6 @@ fn traces(geometry: &Topology) -> Vec<Trace> {
     traces
 }
 
-/// Assert that `ir` is written with every face and parameter curve, and
-/// that each read-back parameter curve is the covered part of its source:
-/// it runs between the ends of its coedge through the points of its source
-/// at the same fractions of the use. Each covered B-spline curve reads back
-/// as its restriction to the covered range: the poles [`COVERED_POLES`] of
-/// its source with their weights, over a knot span of the length of the
-/// range.
 fn assert_covered_parts_written(ir: &CadIr) {
     let (losses, read) = written_and_read(ir);
     for code in [
@@ -472,9 +437,6 @@ fn near(first: Point3, second: Point3) -> bool {
         && (first.z - second.z).abs() <= ON_EDGE
 }
 
-/// `ir` with the parameter line of each reversed coedge run in the
-/// direction of its edge, from the end of the coedge to its start, over the
-/// same range.
 fn with_lines_along_reversed_edges(mut ir: CadIr) -> CadIr {
     let reversed = ir
         .geometry
@@ -525,8 +487,6 @@ fn a_brep_face_writes_the_covered_part_of_each_edge_use() {
     assert_covered_parts_written(&cube_with_pcurves(true));
 }
 
-/// Removes the stated range of the parameter curve of the first coedge and
-/// returns the identity of the curve.
 fn unbound_first_pcurve(ir: &mut CadIr) -> PcurveId {
     let id = ir.geometry.coedges[0].pcurves[0].pcurve.clone();
     let pcurve = ir.geometry.pcurves.iter_mut().find(|p| p.id == id);

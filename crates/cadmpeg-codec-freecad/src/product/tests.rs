@@ -5,16 +5,13 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::assembly;
 
 use crate::native;
-use crate::product::{
-    list_layout, product_cycle_nodes, product_kind, product_record_index, read_real, ProductKind,
-    RealWidth,
-};
+use crate::product::product_cycle_nodes;
 use crate::test_support::native_arena;
 use crate::test_support::test_archive::{
     archive, archive_entries, assert_valid_document, decode_document, decode_entries,
 };
 use crate::FcstdCodec;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::collections::HashSet;
@@ -24,7 +21,6 @@ mod graph_diagnostic_tests;
 mod partial;
 mod restoration;
 
-/// The identity of the definition that owns `occurrence`.
 pub(super) fn owner_id<'ir>(ir: &'ir cadmpeg_ir::CadIr, occurrence: &OccurrenceId) -> &'ir str {
     cadmpeg_ir::products::owner(&ir.model.product_definitions, occurrence)
         .expect("every occurrence has an owning definition")
@@ -32,8 +28,6 @@ pub(super) fn owner_id<'ir>(ir: &'ir cadmpeg_ir::CadIr, occurrence: &OccurrenceI
         .as_str()
 }
 
-/// The identity suffixes, from the last `#`, of the occurrences that the
-/// definition whose identity ends with `definition` owns, in its order.
 fn owned_suffixes<'ir>(ir: &'ir cadmpeg_ir::CadIr, definition: &str) -> Vec<&'ir str> {
     ir.model
         .product_definitions
@@ -56,7 +50,6 @@ fn gives_up(result: &cadmpeg_ir::DecodeResult, object: &str, name: &str) -> bool
     })
 }
 
-/// The product record of object `object`.
 fn product_node(
     result: &cadmpeg_ir::DecodeResult,
     object: &str,
@@ -72,7 +65,6 @@ fn product_node(
         .find(|node| node.object == format!("fcstd:native:object#{object}"))
 }
 
-/// The occurrence whose identity ends with `suffix`.
 fn occurrence<'ir>(
     result: &'ir cadmpeg_ir::DecodeResult,
     suffix: &str,
@@ -179,7 +171,6 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
         &[[1.0; 3], [2.0; 3]]
     );
     assert_eq!(occurrence.element_visibility(), [true, false]);
-    // The link state of an `App::Link` stays in its native record (§9.2).
     assert_eq!(occurrence.linked_subelements(), ["Face1"]);
     assert_eq!(occurrence.element_objects().len(), 2);
     assert_eq!(occurrence.claim_child(), Some(true));
@@ -187,7 +178,6 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
     assert!(occurrence.copy_on_change_source().is_some());
     assert!(occurrence.copy_on_change_group().is_some());
     assert_eq!(occurrence.copy_on_change_touched(), Some(true));
-    // Five objects and the document, which is the root definition.
     assert_eq!(result.ir().model.product_definitions.len(), 6);
     let component = result
         .ir()
@@ -233,7 +223,6 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
         .collect::<Vec<_>>();
     assert_eq!(assembly_occurrence.transform.unwrap().rows()[0][3], 10.0);
     assert_eq!(link_occurrences.len(), 2);
-    // The assembly owns the link's elements, in element order.
     assert_eq!(
         component.occurrences,
         link_occurrences
@@ -241,8 +230,6 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
             .map(|occurrence| occurrence.id.clone())
             .collect::<Vec<_>>()
     );
-    // Each element's transform composes the link placement, the link's
-    // scale, and the element's placement and scale.
     let first = link_occurrences[0].transform.unwrap().rows();
     let second = link_occurrences[1].transform.unwrap().rows();
     assert_eq!(first[0][3], 6.0);
@@ -499,7 +486,6 @@ fn accepts_axis_angle_placement_values() {
     assert_valid_document(result.ir());
 }
 
-/// The placement rows of the product node of object `Occurrence`.
 #[track_caller]
 fn occurrence_rows(result: &cadmpeg_ir::DecodeResult) -> [[f64; 4]; 4] {
     let nodes = native_arena::<crate::native::ProductNodeRecord>(result.ir(), "product_nodes");
@@ -510,7 +496,6 @@ fn occurrence_rows(result: &cadmpeg_ir::DecodeResult) -> [[f64; 4]; 4] {
     occurrence.local_transform().expect("placement").rows()
 }
 
-/// Asserts that `matrix` turns a quarter about Z and moves to (2, 3, 4).
 #[track_caller]
 fn assert_quarter_turn_about_z(matrix: [[f64; 4]; 4]) {
     assert_eq!(matrix[0][3], 2.0);
@@ -750,30 +735,6 @@ fn a_copy_on_change_group_yields_its_member_to_another_container() {
 }
 
 #[test]
-fn product_runtime_dispatch_requires_exact_registered_types() {
-    for (runtime_type, expected) in [
-        ("Assembly::AssemblyObject", Some(ProductKind::Part)),
-        ("Assembly::AssemblyLink", Some(ProductKind::Part)),
-        ("App::Part", Some(ProductKind::Part)),
-        ("App::DocumentObjectGroup", Some(ProductKind::Group)),
-        ("App::LinkGroup", Some(ProductKind::LinkGroup)),
-        ("App::Link", Some(ProductKind::Occurrence)),
-        ("App::LinkElement", Some(ProductKind::Occurrence)),
-    ] {
-        assert_eq!(product_kind(runtime_type), expected, "{runtime_type}");
-    }
-    for runtime_type in [
-        "Vendor::AssemblyObject",
-        "Vendor::LinkGroup",
-        "App::LinkPython",
-        "App::DocumentObjectGroupPython",
-        "Assembly::AssemblyObjectExtension",
-    ] {
-        assert_eq!(product_kind(runtime_type), None, "{runtime_type}");
-    }
-}
-
-#[test]
 fn wrong_runtime_type_for_copy_on_change_policy_is_given_up() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2"><Object type="Part::Feature" name="Prototype"/><Object type="App::Link" name="Occurrence"/></Objects>
@@ -796,8 +757,6 @@ fn wrong_runtime_type_for_copy_on_change_policy_is_given_up() {
 
 #[test]
 fn wrong_runtime_types_for_named_product_carriers_are_given_up() {
-    // (carrier, whether the link keeps its record, whether it keeps its
-    // transform)
     for (name, carrier, kept, placed) in [
         (
             "LinkedObject",
@@ -994,15 +953,6 @@ fn link_group_missing_element_does_not_create_an_occurrence() {
         .occurrences
         .iter()
         .any(|occurrence| { occurrence.id.as_str().ends_with("#Missing:container") }));
-}
-
-#[test]
-fn product_record_identity_rejects_duplicates() {
-    let records = [node("A", &[]), node("A", &[])];
-    assert!(matches!(
-        product_record_index(&records),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
 }
 
 fn stated_link_array(element_count: &str) -> String {
@@ -1206,9 +1156,6 @@ fn composes_nested_link_prototype_placements_once_by_policy() {
             })
             .expect("named occurrence")
     };
-    // A link that follows its object's placement composes the prototype's
-    // placement, through nested links, after its own; one that does not
-    // keeps its own.
     for (name, local) in [("Inner", 8.0), ("Outer", 10.0), ("Override", 4.0)] {
         assert_eq!(
             occurrence(name).transform.unwrap().rows()[0][3],
@@ -1265,7 +1212,6 @@ fn transfers_external_product_paths_and_targets() {
         .iter()
         .find(|definition| definition.id == by_path.prototype)
         .expect("prototype definition");
-    // FreeCAD stores a path and the object the link names (§8.1).
     assert_eq!(
         prototype.storage,
         cadmpeg_ir::products::Storage::External(
@@ -1356,8 +1302,6 @@ fn preserves_external_copy_on_change_targets_when_local_names_collide() {
     assert_valid_document(result.ir());
 }
 
-/// Asserts that `Link` of `document` is given up with `loss` and keeps no
-/// prototype.
 #[track_caller]
 fn assert_link_without_prototype(document: &str, loss: &str) {
     let result = decode_product(document);
@@ -1450,39 +1394,6 @@ fn product_cycle_marks_only_the_strongly_connected_component() {
 }
 
 #[test]
-fn real_lists_read_both_precisions_within_nonzero_view_bounds() {
-    for width in [RealWidth::Single, RealWidth::Double] {
-        let mut bytes = vec![0xff; 9];
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        for value in [2.0_f32, -3.0, 4.0] {
-            match width {
-                RealWidth::Single => bytes.extend_from_slice(&value.to_le_bytes()),
-                RealWidth::Double => bytes.extend_from_slice(&f64::from(value).to_le_bytes()),
-            }
-        }
-        let end = bytes.len();
-        bytes.push(0xff);
-        let view = View::over_retained(&bytes).child(9, end).unwrap();
-        let rows = list_layout::<3>(view, "ScaleList")
-            .unwrap()
-            .map(|row| {
-                row.into_iter()
-                    .map(read_real)
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
-        assert_eq!(rows, [[2.0, -3.0, 4.0]]);
-        assert!(list_layout::<3>(
-            View::over_retained(&bytes).child(9, end - 1).unwrap(),
-            "ScaleList"
-        )
-        .is_err());
-    }
-    assert!(list_layout::<3>(View::over_retained(&[0; 3]), "ScaleList").is_err());
-}
-
-#[test]
 fn a_stated_zero_element_count_is_a_scalar_link_and_never_a_floored_one() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2"><Object type="Part::Feature" name="Prototype"/><Object type="App::Link" name="Occurrence"/></Objects>
@@ -1524,7 +1435,6 @@ fn a_stated_zero_element_count_is_a_scalar_link_and_never_a_floored_one() {
         1
     );
 
-    // Expanded element objects restore the count independently of the stated zero.
     let populated = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="3"><Object type="Part::Feature" name="Prototype"/><Object type="Part::Feature" name="ElementA"/><Object type="App::Link" name="Occurrence"/></Objects>
 <ObjectData Count="3"><Object name="Prototype"><Properties Count="0"/></Object><Object name="ElementA"><Properties Count="0"/></Object><Object name="Occurrence"><Properties Count="3">

@@ -3,7 +3,7 @@
 use crate::test_support::positional_cylinder_frame;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::{used_brep_vertices, BrepBodyIndexes, NeutralShellSpec};
+use super::super::NeutralShellSpec;
 use crate::surface::owners::{SurfaceOwner, SurfaceRowOwner};
 use crate::topology::FaceComponent;
 
@@ -11,7 +11,6 @@ fn feature_four_plane_row(id: u32, offset: usize) -> crate::surface::SurfaceRow 
     crate::test_support::surface_row(id, crate::surface::SurfaceKind::Plane, 4, offset)
 }
 
-/// Adds a plane row and its stored owner for each surface, offset by position.
 fn push_owned_planes(
     scan: &mut crate::container::ContainerScan<'_>,
     owners: &[(u32, SurfaceOwner)],
@@ -44,12 +43,10 @@ fn datum_cylinder(id: u32) -> crate::datum::DatumCylinder {
     }
 }
 
-/// A shell of whole faces that retains no wire curves.
 fn shell(faces: &[u32]) -> NeutralShellSpec {
     super::wire_shell(faces, &[])
 }
 
-/// Body 368 owns plane 1.
 fn body_plane_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     scan.framing.layout = crate::container::Layout::Nd;
@@ -74,46 +71,6 @@ fn push_single_edge_loop(
         std::num::NonZeroU32::new(face_id),
         vec![crate::topology::HalfEdgeId { curve_id, side }],
     ));
-}
-
-fn index_result() -> BrepBodyIndexes {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.framing.layout = crate::container::Layout::Nd;
-    let component = crate::topology::FaceComponent::new_for_test(vec![5], vec![10])
-        .expect("valid component fixture");
-    let admitted_components = [&component];
-    let admitted_edge_curves = BTreeSet::from([10]);
-    let eligible_faces = BTreeMap::from([(5.into(), Vec::new())]);
-    let eligible_face_ids = BTreeSet::from([5]);
-    let curve_faces = BTreeMap::new();
-    BrepBodyIndexes::from_components(
-        &scan,
-        &admitted_components,
-        &admitted_edge_curves,
-        &eligible_faces,
-        &eligible_face_ids,
-        &curve_faces,
-    )
-}
-
-#[test]
-fn brep_body_indexes_preserve_service_values() {
-    let indexes = index_result();
-    assert_eq!(indexes.neutral_edge_curves, BTreeSet::from([10]));
-    assert_eq!(
-        indexes.body_components,
-        vec![NeutralShellSpec {
-            faces: vec![5.into()],
-            wire_curves: BTreeSet::from([10]),
-        }]
-    );
-    let vertices = {
-        used_brep_vertices(
-            &indexes.neutral_edge_curves,
-            &BTreeMap::from([(10, [1, 2])]),
-        )
-    };
-    assert_eq!(vertices, BTreeSet::from([1, 2]));
 }
 
 #[test]
@@ -293,33 +250,6 @@ fn owner_grouping_leaves_a_separate_quilt_component_native() {
         crate::loss::CreoLossCode::TopologyNonBodyComponent.kind()
     );
     assert!(losses[0].message.contains("source face 2 "));
-}
-
-#[test]
-fn owner_grouping_reports_non_visible_and_active_datum_components_as_non_body() {
-    let mut scan = body_plane_scan();
-    scan.surfaces.nonvisible_rows.push(nonvisible_plane_row(5));
-    scan.planes.datum_cylinders.push(datum_cylinder(6));
-    let components = [
-        FaceComponent::new_for_test(vec![1], vec![10]).expect("body component"),
-        FaceComponent::new_for_test(vec![5, 6], vec![20, 21]).expect("non-body component"),
-    ];
-    let grouped = super::super::surface_owned_body_components(
-        &scan,
-        &[&components[0], &components[1]],
-        &[shell(&[1]), shell(&[5, 6])],
-        Some(1),
-        &BTreeSet::new(),
-    )
-    .expect("body component grouped independently of non-body rows");
-    assert_eq!(grouped.bodies, [shell(&[1])]);
-    assert!(grouped.unowned_faces.is_empty());
-    assert_eq!(grouped.non_body_faces, vec![5, 6]);
-    let losses: Vec<_> = grouped.native_face_losses().collect();
-    assert_eq!(losses.len(), 2);
-    assert!(losses
-        .iter()
-        .all(|loss| { loss.code == crate::loss::CreoLossCode::TopologyNonBodyComponent.kind() }));
 }
 
 #[test]

@@ -259,7 +259,6 @@ impl Serialize for DesignCoilPlacement {
 }
 
 impl DesignCoilPlacement {
-    /// Row-major local-to-model matrix with translation in source centimetres.
     #[must_use]
     pub(crate) fn transform(&self) -> &SketchPlacementMatrix {
         self.explicit_transform
@@ -362,7 +361,6 @@ pub(crate) struct DesignCoilTransform {
 /// Coil-specific records carried by a Coil parameter scope.
 #[derive(Debug, PartialEq, Default, Deserialize)]
 #[serde(try_from = "DesignCoilScopeWire")]
-// Field names are the native record serialized keys.
 pub(crate) struct DesignCoilScope {
     pub(crate) operation: Option<RecordedValue<DesignExtrudeOperation>>,
     pub(crate) extent: Option<MaybeRecordedValue<DesignCoilExtent>>,
@@ -456,7 +454,6 @@ impl Serialize for DesignCoilScope {
 
 /// Coil-specific records carried by a Coil parameter scope.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-// Field names are the native record serialized keys.
 struct DesignCoilScopeWire {
     /// Coil result operation from the fixed scope prologue.
     #[serde(
@@ -609,5 +606,3 @@ impl From<DesignCoilScope> for DesignCoilScopeWire {
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

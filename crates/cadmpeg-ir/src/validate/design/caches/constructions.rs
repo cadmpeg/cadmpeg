@@ -41,47 +41,32 @@ use crate::report::check::Finding;
 use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
-/// A value a subject or a reference supplies.
 #[derive(Clone, Copy)]
 enum Locus {
     Point(Vector3),
     Direction(Vector3),
-    /// A point on the line and its unit direction.
     Line(Vector3, Vector3),
-    /// A point on the plane and its unit normal.
     Plane(Vector3, Vector3),
-    /// The center and the unit axis of a circle or of a surface of revolution.
     Round(Vector3, Vector3),
-    /// The origin and the unit x, y, and z axes.
     Frame(Vector3, [Vector3; 3]),
 }
 
-/// What a residual measures.
 #[derive(Clone, Copy)]
 enum Measure {
     Length,
     Angle,
 }
 
-/// The residuals of one input, each with what it measures.
 type Residuals = Vec<(f64, Measure)>;
 
 struct Reader<'a, 'v> {
     index: &'v DesignRecords<'a>,
     chain: Vec<&'a DesignConfiguration>,
-    /// The configuration whose value is read; `None` is `resolved`.
     configuration: Option<&'a str>,
-    /// The map from the construction's frame into its definition's frame in
-    /// the configuration read, where it is known and rigid.
     frame: Option<Placement>,
     current: &'v OnceCell<StateTopology<'a>>,
 }
 
-/// Checks `construction`'s `resolved` in the scope's active configuration and
-/// each `resolved_in` value in its configuration. `frame` gives the map from
-/// the frame the construction states its values in into its definition's
-/// frame, in a configuration (`None` is `resolved`); `current` holds the
-/// current geometry's topology once a pick reads it.
 pub(in crate::validate::design) fn check_construction<'a>(
     index: &DesignRecords<'a>,
     construction: ConstructionView<'a>,
@@ -160,7 +145,6 @@ pub(in crate::validate::design) fn check_construction<'a>(
     }
 }
 
-/// A construction's value, by kind.
 #[derive(Clone, Copy)]
 enum Value {
     Point(Vector3),
@@ -175,7 +159,6 @@ fn point(value: FinitePoint3) -> Vector3 {
     Vector3::new(point.x, point.y, point.z)
 }
 
-/// `locus` under a rigid `placement`.
 fn placed(placement: Placement, locus: Locus) -> Option<Locus> {
     let at = |at: Vector3| {
         let moved = frames::point(placement, Point3::new(at.x, at.y, at.z))?;
@@ -246,7 +229,6 @@ fn configurations(construction: ConstructionView<'_>) -> Vec<&str> {
         .collect()
 }
 
-/// The part of `value` that `subject` names.
 fn subject(value: Value, subject: Subject) -> Option<Locus> {
     match (value, subject) {
         (Value::Point(point), Subject::Whole) => Some(Locus::Point(point)),
@@ -279,7 +261,6 @@ fn direction(locus: Locus) -> Option<Vector3> {
     }
 }
 
-/// The angle between two undirected directions, in [0, π/2].
 fn skew(first: Vector3, second: Vector3) -> f64 {
     first.cross(second).norm().min(1.0).portable_asin()
 }
@@ -292,8 +273,6 @@ fn to_plane(point: Vector3, origin: Vector3, normal: Vector3) -> f64 {
     (point - origin).dot(normal)
 }
 
-/// How far `subject` is from lying in `reference`, or `reference` in it, or
-/// from coinciding with it where both have one dimension.
 fn incidence(subject: Locus, reference: Locus) -> Option<Residuals> {
     let length = |residual: f64| Some(vec![(residual, Measure::Length)]);
     match (subject, reference) {
@@ -334,7 +313,6 @@ impl Reader<'_, '_> {
         dimension_value(self.index, &self.chain, dimension)
     }
 
-    /// The references of an input, each read as a locus.
     fn references(&self, input: &ConstructionInput) -> Option<Vec<Locus>> {
         match input.reference.as_ref()? {
             InputReference::Built(built) => Some(vec![self.built(built)?]),
@@ -400,8 +378,6 @@ impl Reader<'_, '_> {
         })
     }
 
-    /// A vertex, a straight or circular edge, or a planar or cylindrical
-    /// face of the current geometry, in the construction's frame.
     fn entity(&self, entity: &EntityRef) -> Option<Locus> {
         let topology = self
             .current
@@ -450,8 +426,6 @@ impl Reader<'_, '_> {
         placed(relative(self.frame?, held)?, locus)
     }
 
-    /// The residual of one input on the construction's `value`, where
-    /// arithmetic decides it.
     fn residual(&self, value: Value, input: &ConstructionInput) -> Option<Residuals> {
         let role = input.role.as_ref()?;
         let subject = subject(value, role.subject)?;
@@ -477,7 +451,6 @@ impl Reader<'_, '_> {
                 let (first, second) = (direction(subject)?, direction(reference)?);
                 let planar = |locus: Locus| matches!(locus, Locus::Plane(..) | Locus::Frame(..));
                 let linear = |locus: Locus| matches!(locus, Locus::Line(..) | Locus::Direction(_));
-                // A plane perpendicular to a line has its normal along it.
                 if (planar(subject) && linear(reference)) || (linear(subject) && planar(reference))
                 {
                     return angle(skew(first, second));
@@ -564,9 +537,6 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// A point's position, a direction's components, or a plane's equation
-    /// in the reference frame, the definition frame where the input has no
-    /// reference.
     fn coordinates(&self, subject: Locus, input: &ConstructionInput) -> Option<Residuals> {
         let (origin, axes) = match &input.reference {
             None => (
@@ -629,7 +599,6 @@ impl Reader<'_, '_> {
     }
 }
 
-/// A principal entity in the definition frame.
 fn principal_locus(principal: PrincipalEntity) -> Locus {
     let origin = Vector3::new(0.0, 0.0, 0.0);
     let [x, y, z] = [

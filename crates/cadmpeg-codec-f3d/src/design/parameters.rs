@@ -31,7 +31,6 @@ use crate::records::parameters::{
     DesignParameter, DesignParameterCompanion, DesignParameterKind, DesignParameterOwner,
 };
 
-/// Millimetres per Design length unit (the Design stream stores centimetres).
 pub(crate) const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
 
 pub(super) fn design_length(parameter: &DesignParameter) -> Option<cadmpeg_ir::scalar::Length> {
@@ -51,7 +50,6 @@ pub(crate) fn design_angle_unit(unit: &str) -> bool {
     matches!(unit, "deg" | "rad")
 }
 
-/// Whether `unit` is the token of a parameter that has no unit.
 pub(crate) fn design_no_unit(unit: &str) -> bool {
     unit == "No Units"
 }
@@ -76,7 +74,6 @@ pub(super) fn design_dimension_unit(parameter: &DesignParameter) -> bool {
     false
 }
 
-/// Count parameters whose unit token has no settled neutral quantity kind.
 pub(crate) fn untyped_parameter_unit_count(parameters: &[DesignParameter]) -> usize {
     parameters
         .iter()
@@ -94,7 +91,6 @@ pub(crate) fn untyped_parameter_unit_count(parameters: &[DesignParameter]) -> us
         .count()
 }
 
-/// The records that state the parameters.
 #[derive(Default)]
 pub(crate) struct Inputs<'a> {
     pub(crate) parameters: &'a [DesignParameter],
@@ -106,9 +102,6 @@ pub(crate) struct Inputs<'a> {
     pub(crate) presentation_frames: &'a [DesignDimensionPresentationFrame],
 }
 
-/// The stream, item record, and owner record of each parameter owner that a
-/// timeline item without a parameter scope names in its ordered reference
-/// table.
 pub(crate) fn item_owners(timelines: &[DesignFeatureTimeline]) -> HashSet<(&str, u64, u64)> {
     timelines
         .iter()
@@ -121,9 +114,6 @@ pub(crate) fn item_owners(timelines: &[DesignFeatureTimeline]) -> HashSet<(&str,
         .collect()
 }
 
-/// The entity suffix of the sketch that the dimension frames of each parameter
-/// owner without a scope name, by the stream and the record of the owner. An
-/// owner whose frames name different sketches has none.
 pub(crate) fn sketch_owners<'a>(
     owners: &'a [DesignParameterOwner],
     frames: &'a [DesignDimensionAnnotationFrame],
@@ -149,12 +139,10 @@ pub(crate) fn sketch_owners<'a>(
         .collect()
 }
 
-/// What owns a parameter.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Owner {
     Document,
     Feature(FeatureId),
-    /// The owner record index that leads to no feature.
     Unresolved(u32),
 }
 
@@ -167,17 +155,11 @@ impl Owner {
     }
 }
 
-/// The feature that uses a companion scope, which can have no timeline item.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Host {
-    /// The Hole of the one Thread scope that names that Hole.
     Hole(FeatureId),
-    /// The joint of the one joint scope whose decoded operand names a
-    /// `JointOrigin` scope with no timeline position.
     Joint {
         feature: FeatureId,
-        /// Whether one operation created the parameters of the joint and those
-        /// of its joint origins.
         created_together: bool,
     },
 }
@@ -190,35 +172,29 @@ impl Host {
     }
 }
 
-/// The value that a parameter stores.
 #[derive(Clone, Debug)]
 pub(crate) enum Value {
     Text(String),
-    /// A number in database units.
     Number {
         value: FiniteReal,
         unit: Option<String>,
     },
 }
 
-/// The dimension presentation of a parameter.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Display {
     Diameter,
     Radius,
 }
 
-/// The parameter of a driven dimension.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Driven {
-    /// The measured value that a frame of the dimension stores, in mm or rad.
     pub(crate) measured: Option<f64>,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Parameter {
     pub(crate) id: ParameterId,
-    /// The id of the parameter record.
     pub(crate) record: String,
     pub(crate) owner: Owner,
     pub(crate) ordinal: u32,
@@ -226,19 +202,14 @@ pub(crate) struct Parameter {
     pub(crate) expression: String,
     pub(crate) value: Value,
     pub(crate) display: Option<Display>,
-    /// The parameters that the expression names.
     pub(crate) dependencies: Vec<ParameterId>,
-    /// The source kind of a model parameter.
     pub(crate) role: Option<String>,
-    /// The feature that uses the scope that lists the owner record.
     pub(crate) host: Option<Host>,
     pub(crate) comment: Option<String>,
     pub(crate) driven: Option<Driven>,
 }
 
 impl Parameter {
-    /// The stored number in mm, in rad, or without a unit, and its quantity.
-    /// A number of another unit has none.
     pub(crate) fn quantity(&self) -> Option<(Quantity, FiniteReal)> {
         let Value::Number { value, unit } = &self.value else {
             return None;
@@ -255,11 +226,8 @@ impl Parameter {
     }
 }
 
-/// The source kinds of the placement parameters of a joint operand, in the
-/// order of their owner records.
 const OPERAND_ROLES: [&str; 4] = ["OffsetX", "OffsetY", "OffsetZ", "AngleZ"];
 
-/// The parameters that `inputs` state, in the order of their ids.
 pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Parameter> {
     let mut features = HashMap::new();
     let mut feature_order = HashMap::new();
@@ -379,7 +347,6 @@ pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Param
                         created_together: created_together.contains(joint_key),
                     })
                 });
-            // The legacy 68-byte owner form names no scope.
             let scopeless = owner_record.is_some_and(DesignParameterOwner::is_unscoped);
             let owner = match (record.owner_record_index(), bound) {
                 (_, Some((_, feature))) => Owner::Feature(feature.clone()),
@@ -430,8 +397,6 @@ pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Param
     parameters
 }
 
-/// Drops from each dependency cycle of the parameters of one owner the
-/// dependencies that close it.
 fn open_cycles(parameters: &mut [Parameter]) {
     let by_id = parameters
         .iter()
@@ -461,10 +426,6 @@ fn open_cycles(parameters: &mut [Parameter]) {
     }
 }
 
-/// The joints of `origins` whose parameters, together with those of the joint
-/// origins, are one uninterrupted run of the creation times of their stream.
-/// Each parameter owner of the run has a companion with a creation time, and
-/// the joint and each joint origin own at least one of them.
 fn joints_created_with_origins<'a>(
     inputs: &Inputs<'a>,
     origins: &HashMap<(&'a str, u32), Vec<u32>>,
@@ -511,9 +472,6 @@ fn joints_created_with_origins<'a>(
         .collect()
 }
 
-/// The Hole record of each Thread scope whose stored form names a Hole scope
-/// of its stream that no other Thread scope names, by the stream and the
-/// Thread record. A stream with an undecoded Thread scope has none.
 fn hole_threads(scopes: &[DesignParameterScope]) -> HashMap<(&str, u32), u32> {
     let holes = scopes
         .iter()
@@ -556,9 +514,6 @@ fn hole_threads(scopes: &[DesignParameterScope]) -> HashMap<(&str, u32), u32> {
         .collect()
 }
 
-/// The `Assemble` record that names each `JointOrigin` scope of its stream by
-/// an operand frame or as its datum envelope, where no other joint scope names
-/// it, by the stream and the `JointOrigin` scope.
 fn operand_origins(scopes: &[DesignParameterScope]) -> Vec<((&str, &DesignParameterScope), u32)> {
     let mut joints = HashMap::<(&str, u32), HashMap<u32, DesignFeatureKind>>::new();
     for joint in scopes {
@@ -603,10 +558,6 @@ fn operand_origins(scopes: &[DesignParameterScope]) -> Vec<((&str, &DesignParame
         .collect()
 }
 
-/// Bind the names in each expression. A name is that of a parameter of the
-/// same owner, else of the document, else of the one earlier feature that has
-/// a parameter of that name. A unique model name also binds without an
-/// earlier owner, but never across streams or past a shadowing ambiguity.
 fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u64>) {
     let mut document = HashMap::<(&str, &str), Option<usize>>::new();
     let mut local = HashMap::<(&str, &FeatureId, &str), Option<usize>>::new();

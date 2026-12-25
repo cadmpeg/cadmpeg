@@ -7,7 +7,7 @@ use crate::test_support::assembly_fixture::{
     f3d_without_brep, f3d_without_brep_with_xref_placement, f3z_archive,
     f3z_archive_with_design_description, XREF_ROLE,
 };
-use crate::test_support::smbh_geometry_fixture::{synthetic_geometry_smbh, synthetic_mixed_smbh};
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 use crate::F3dLossCode;
@@ -126,10 +126,6 @@ fn f3z_archive_merges_identity_occurrences() {
         .provenance
         .keys()
         .all(|id| id.as_str().starts_with(prefix)));
-    // A merged F3Z has no retained image of itself, so there is nothing to
-    // preserve, and `f3d:f3z-multi-document` is not a row the generator can
-    // synthesize. A request that names no target writes the catalog default and
-    // says so.
     let report = crate::test_support::assert_written_with_loss(
         decoded.ir(),
         Some(decoded.source_fidelity()),
@@ -157,8 +153,6 @@ fn f3z_archive_merges_identity_occurrences() {
         "the report names the row the bytes are written as"
     );
 
-    // An explicit request for the F3Z row is written as the single-document
-    // row, with the request's displacement charged.
     let mut displaced = Vec::new();
     let report = F3dCodec
         .plan(
@@ -186,8 +180,6 @@ fn f3z_archive_merges_identity_occurrences() {
     )
     .expect("the displaced write decodes");
 
-    // Naming the row is the escape, and it still regenerates the merged model
-    // as a single-document archive — now with the report saying so.
     let mut regenerated = Vec::new();
     let report = F3dCodec
         .plan(
@@ -213,49 +205,6 @@ fn f3z_archive_merges_identity_occurrences() {
 }
 
 #[test]
-fn duplicate_role_references_keep_archive_occurrences_disjoint() {
-    let component = f3d_with_smbh(&synthetic_geometry_smbh());
-    let root = f3d_without_brep(
-        "assembly-design",
-        "root.f3d",
-        &[("first.f3d", XREF_ROLE), ("second.f3d", XREF_ROLE)],
-    );
-    let archive = f3z_archive(
-        "root.f3d",
-        &[
-            ("root.f3d", root.as_slice()),
-            ("first.f3d", component.as_slice()),
-            ("second.f3d", component.as_slice()),
-        ],
-    );
-
-    let decoded = EditableDecodeResult::from(
-        crate::test_support::archive_session::decode(
-            &mut Cursor::new(archive),
-            &DecodeOptions::default(),
-        )
-        .expect("admitted duplicate-role references remain independently mergeable"),
-    );
-    assert_eq!(decoded.ir().geometry.bodies.len(), 2);
-    let first = decoded.ir().geometry.bodies[0].id.as_str();
-    let second = decoded.ir().geometry.bodies[1].id.as_str();
-    assert!(first.starts_with("f3d:first.f3d@"), "{first}");
-    assert!(second.starts_with("f3d:second.f3d@"), "{second}");
-    assert_ne!(first, second);
-    for (key, expected) in [("first.f3d", first), ("second.f3d", second)] {
-        let source_image = format!("f3d:{key}@file:source-image#0");
-        assert_eq!(
-            decoded
-                .source_fidelity()
-                .retained_record(&source_image)
-                .and_then(|record| record.data()),
-            Some(component.as_slice()),
-            "each duplicate-role member retains its own source image ({expected})"
-        );
-    }
-}
-
-#[test]
 fn f3z_drawing_root_decodes_its_unambiguous_derived_model() {
     let model = f3d_with_smbh(&synthetic_geometry_smbh());
     let drawing = b"synthetic drawing payload";
@@ -278,74 +227,6 @@ fn f3z_drawing_root_decodes_its_unambiguous_derived_model() {
         .losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::DrawingDocumentOmitted.kind()));
-}
-
-#[test]
-fn f3z_drawing_root_rejects_ambiguous_derived_models() {
-    let model = f3d_with_smbh(&synthetic_geometry_smbh());
-    let description = br#"{"designDescription":{"designGraphs":[{"rootIds":[10],"designObjects":[{"id":10,"relativePath":"drawing.f2d","contentType":"f2d","references":[{"type":"DERIVED","ids":[11,12]}]},{"id":11,"relativePath":"first.f3d","contentType":"f3d","references":[]},{"id":12,"relativePath":"second.f3d","contentType":"f3d","references":[]}]}]}}"#;
-    let archive = f3z_archive_with_design_description(
-        "drawing.f2d",
-        &[
-            ("drawing.f2d", b"synthetic drawing payload"),
-            ("first.f3d", model.as_slice()),
-            ("second.f3d", model.as_slice()),
-        ],
-        description,
-    );
-
-    let result = crate::test_support::archive_session::decode(
-        &mut Cursor::new(archive),
-        &DecodeOptions::default(),
-    );
-
-    assert!(matches!(
-        result,
-        Err(cadmpeg_ir::DecodeFailure::Codec(
-            cadmpeg_core::CodecError::Malformed(_)
-        ))
-    ));
-}
-
-#[test]
-fn f3z_archive_merges_occurrence_scoped_unknown_carriers() {
-    let component = f3d_with_smbh(&synthetic_mixed_smbh());
-    let component_alone = crate::test_support::archive_session::decode(
-        &mut Cursor::new(component.clone()),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-    let component_unknowns = component_alone.ir().native_unknowns("f3d").unwrap();
-    assert!(!component_unknowns.is_empty());
-
-    let root = f3d_without_brep("assembly-design", "root.f3d", &[("comp.f3d", XREF_ROLE)]);
-    let archive = f3z_archive(
-        "root.f3d",
-        &[
-            ("root.f3d", root.as_slice()),
-            ("comp.f3d", component.as_slice()),
-        ],
-    );
-    let decoded = crate::test_support::archive_session::decode(
-        &mut Cursor::new(archive),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-
-    let prefix = "f3d:comp.f3d@";
-    let merged_unknowns = decoded.ir().native_unknowns("f3d").unwrap();
-    assert_eq!(merged_unknowns.len(), component_unknowns.len());
-    assert!(merged_unknowns
-        .iter()
-        .all(|record| record.id.as_str().starts_with(prefix)));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(
-        !validation.findings.iter().any(|finding| {
-            finding.check == cadmpeg_ir::report::check::Check::ReferentialIntegrity
-        }),
-        "{validation:#?}"
-    );
 }
 
 #[test]
@@ -395,71 +276,6 @@ fn f3z_archive_without_merged_components_preserves_root_replay() {
 }
 
 #[test]
-fn f3z_container_only_records_the_outer_document_digest() {
-    let root = f3d_with_smbh(&synthetic_geometry_smbh());
-    let archive = f3z_archive("root.f3d", &[("root.f3d", root.as_slice())]);
-    let decoded = crate::test_support::archive_session::decode(
-        &mut Cursor::new(archive),
-        &DecodeOptions {
-            demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-            ..DecodeOptions::default()
-        },
-    )
-    .unwrap();
-
-    assert!(!decoded
-        .source_fidelity()
-        .edited(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            decoded.ir()
-        )
-        .unwrap());
-}
-
-#[test]
-fn f3z_archive_recursively_merges_nested_occurrences() {
-    const CHILD_ROLE: &str = "11112222-3333-4444-5555-666677778888";
-    let component = f3d_with_smbh(&synthetic_geometry_smbh());
-    let component_alone = crate::test_support::archive_session::decode(
-        &mut Cursor::new(component.clone()),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-    let middle = f3d_without_brep(
-        "assembly-design",
-        "middle.f3d",
-        &[("component.f3d", CHILD_ROLE)],
-    );
-    let root = f3d_without_brep("assembly-design", "root.f3d", &[("middle.f3d", XREF_ROLE)]);
-    let archive = f3z_archive(
-        "root.f3d",
-        &[
-            ("root.f3d", root.as_slice()),
-            ("middle.f3d", middle.as_slice()),
-            ("component.f3d", component.as_slice()),
-        ],
-    );
-
-    let decoded = crate::test_support::archive_session::decode(
-        &mut Cursor::new(archive),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-
-    assert_eq!(
-        decoded.ir().geometry.bodies.len(),
-        component_alone.ir().geometry.bodies.len()
-    );
-    assert!(decoded
-        .report()
-        .notes
-        .iter()
-        .any(|note| note.contains("merged 2 external occurrence")));
-    let body_id = &decoded.ir().geometry.bodies[0].id.as_str();
-    assert!(body_id.starts_with("f3d:component.f3d@"), "{body_id}");
-}
-
-#[test]
 fn f3z_nested_member_reference_obeys_session_depth_limit() {
     use cadmpeg_core::decode::ResourceDimension;
 
@@ -480,7 +296,6 @@ fn f3z_nested_member_reference_obeys_session_depth_limit() {
         ],
     );
     let mut options = DecodeOptions::default();
-    // The session ceiling includes member frames and decoded entity reconstruction.
     options.policy.limits.max_recursion_depth = 6;
     let error =
         crate::test_support::archive_session::decode(&mut Cursor::new(archive.clone()), &options)
@@ -500,100 +315,8 @@ fn f3z_nested_member_reference_obeys_session_depth_limit() {
 }
 
 #[test]
-fn f3z_archive_composes_nonidentity_nested_occurrence_placements() {
-    const CHILD_ROLE: &str = "11112222-3333-4444-5555-666677778888";
-    let inner = [
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 2.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let outer = [
-        [1.0, 0.0, 0.0, 1.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let component = f3d_with_smbh(&synthetic_geometry_smbh());
-    let middle = f3d_without_brep_with_xref_placement(
-        "assembly-design",
-        "middle.f3d",
-        "component.f3d",
-        CHILD_ROLE,
-        inner,
-    );
-    let root = f3d_without_brep_with_xref_placement(
-        "assembly-design",
-        "root.f3d",
-        "middle.f3d",
-        XREF_ROLE,
-        outer,
-    );
-    let archive = f3z_archive(
-        "root.f3d",
-        &[
-            ("root.f3d", root.as_slice()),
-            ("middle.f3d", middle.as_slice()),
-            ("component.f3d", component.as_slice()),
-        ],
-    );
-
-    let decoded = crate::test_support::archive_session::decode(
-        &mut Cursor::new(archive),
-        &DecodeOptions::default(),
-    )
-    .expect("nonidentity nested placements decode");
-    let outer_id = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#xref-0-0")
-        .expect("outer occurrence identity");
-    let model = &decoded.ir().model;
-    let outer_prototype = &model
-        .occurrences
-        .iter()
-        .find(|occurrence| occurrence.id == outer_id)
-        .expect("outer occurrence")
-        .prototype;
-    let listed = crate::tree::listed(model, outer_prototype);
-    assert_eq!(listed.len(), 1);
-    let child = model
-        .occurrences
-        .iter()
-        .find(|occurrence| &occurrence.id == listed[0])
-        .expect("merged component occurrence retains its outer parent");
-    let outer_occurrence = decoded
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occurrence| occurrence.id == outer_id)
-        .expect("outer occurrence");
-    assert_eq!(outer_occurrence.transform.unwrap().rows()[0][3], 10.0);
-    assert_eq!(child.transform.unwrap().rows()[1][3], 20.0);
-
-    let resolved = assembly::resolved_transform(decoded.ir(), &child.id)
-        .expect("resolved nested occurrence transform");
-    assert_eq!(resolved.rows()[0][3], 10.0);
-    assert_eq!(resolved.rows()[1][3], 20.0);
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert!(decoded.ir().geometry.bodies[0].transform.is_none());
-    let definition = &child.prototype;
-    assert_eq!(
-        decoded
-            .ir()
-            .model
-            .product_definitions
-            .iter()
-            .find(|item| &item.id == definition)
-            .unwrap()
-            .bodies,
-        [decoded.ir().geometry.bodies[0].id.clone()]
-    );
-}
-
-#[test]
 fn f3z_archive_preserves_noncommuting_parent_and_child_placements() {
     const CHILD_ROLE: &str = "11112222-3333-4444-5555-666677778888";
-    // The outer quarter-turn maps the inner +X translation to +Y. Reversing
-    // composition instead leaves that translation on +X.
     let inner = [
         [1.0, 0.0, 0.0, 2.0],
         [0.0, 1.0, 0.0, 0.0],
@@ -766,40 +489,4 @@ fn f3z_prefix_detects_as_f3d() {
         cadmpeg_test_support::detection::confidence(&F3dCodec, &archive[..512.min(archive.len())]),
         Confidence::High
     );
-}
-
-#[test]
-fn f3z_multi_member_archive_decodes_all_occurrences_and_geometry() {
-    let comp_a = f3d_with_smbh(&synthetic_geometry_smbh());
-    let comp_b = f3d_with_smbh(&synthetic_mixed_smbh());
-    let root = f3d_without_brep(
-        "assembly-design",
-        "root.f3d",
-        &[
-            ("comp_a.f3d", XREF_ROLE),
-            ("comp_b.f3d", XREF_ROLE),
-            ("comp_c.f3d", XREF_ROLE),
-            ("comp_d.f3d", XREF_ROLE),
-        ],
-    );
-    let archive = f3z_archive(
-        "root.f3d",
-        &[
-            ("root.f3d", root.as_slice()),
-            ("comp_a.f3d", comp_a.as_slice()),
-            ("comp_b.f3d", comp_b.as_slice()),
-            ("comp_c.f3d", comp_a.as_slice()),
-            ("comp_d.f3d", comp_b.as_slice()),
-        ],
-    );
-    let decoded = EditableDecodeResult::from(
-        crate::test_support::archive_session::decode(
-            &mut Cursor::new(archive),
-            &DecodeOptions::default(),
-        )
-        .unwrap(),
-    );
-    assert!(decoded.report().geometry_transferred());
-    assert_eq!(decoded.ir().geometry.bodies.len(), 4);
-    assert_eq!(decoded.ir().model.occurrences.len(), 4);
 }

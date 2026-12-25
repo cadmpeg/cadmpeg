@@ -40,17 +40,14 @@ pub(super) const SEL_END: u32 = 0x2;
 pub(super) const SEL_CENTER: u32 = 0x4;
 pub(super) const SEL_MIDPOINT: u32 = 0x20;
 
-/// Tolerance for unit direction vectors and axis alignment.
 const EPS_DIR: f64 = 1e-6;
 
-/// Outcome of projecting one profile relation member.
 pub(super) enum MemberOutcome {
     Emitted,
     Unread(&'static str),
     Disagrees(&'static str),
 }
 
-/// Shared state passed to relation projectors for one sketch.
 pub(super) struct RelationCtx<'a, 'c> {
     pub(super) ctx: &'a DecodeContext<'c>,
     pub(super) cluster: &'a Cluster<'c>,
@@ -62,6 +59,20 @@ pub(super) struct RelationCtx<'a, 'c> {
 }
 
 impl RelationCtx<'_, '_> {
+    pub(super) fn emit(
+        &mut self,
+        id: SketchConstraintId,
+        operation: &'static str,
+        relation: SketchRelation<Planar>,
+    ) -> Result<(), CodecError> {
+        self.ctx.charge_entities(1, operation)?;
+        let sketch = self.sketch.sketch.clone();
+        self.out
+            .constraints
+            .push(make_constraint(id, sketch, relation));
+        Ok(())
+    }
+
     pub(super) fn missing_operand_reason(&self, ids: &[u32]) -> &'static str {
         if ids.contains(&0) {
             "null operand"
@@ -78,22 +89,15 @@ impl RelationCtx<'_, '_> {
     }
 }
 
-/// One stated sketch's curves and unread relation members.
 pub(super) struct SketchContext {
     pub(super) profile: u32,
     pub(super) sketch: SketchId,
-    /// Stated curves of this sketch, keyed by cluster member identifier.
     pub(super) curves: BTreeMap<u32, (SketchEntityId, PlanarCurve)>,
-    /// Arc and elliptical-arc members whose stored direction byte is clockwise.
     pub(super) cw_arcs: BTreeSet<u32>,
-    /// Non-curve profile members `(source_profile, member_id)` that are
-    /// candidates for constraint decoding.
     pub(super) members: Vec<(u32, u32)>,
-    /// Non-curve identifiers from the trailing third member list that stay unread.
     pub(super) extra_unread: Vec<u32>,
 }
 
-/// Point kind minted once per curve member inside one sketch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum PointKind {
     Start,
@@ -122,7 +126,6 @@ impl PointKind {
     }
 }
 
-/// A resolved keypoint target before mutating output arenas.
 pub(super) enum PointPlan {
     Existing {
         id: SketchEntityId,
@@ -136,7 +139,6 @@ pub(super) enum PointPlan {
     },
 }
 
-/// Tracks minted keypoint entities so each `(member, kind)` emits at most once.
 pub(super) struct Keypoints {
     profile: u32,
     sketch: SketchId,
@@ -154,8 +156,6 @@ impl Keypoints {
         }
     }
 
-    /// Coordinates in millimetres of a resolved point plan, whether newly
-    /// planned, previously minted, or an existing point entity.
     pub(super) fn coords(&self, plan: &PointPlan) -> Option<(f64, f64)> {
         match plan {
             PointPlan::Mint { position, .. } => {
@@ -168,7 +168,6 @@ impl Keypoints {
         }
     }
 
-    /// Resolve `(member, selector)` without mutating output arenas.
     fn plan(&self, sketch: &SketchContext, member: u32, selector: u32) -> Option<PointPlan> {
         let (curve_id, curve) = sketch.curves.get(&member)?;
         if let PlanarCurve::Point(point) = curve {
@@ -219,8 +218,6 @@ impl Keypoints {
         })
     }
 
-    /// Realize a validated [`PointPlan`], minting its entity (and `Midpoint`
-    /// constraint when needed) on first use.
     pub(super) fn realize(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -292,7 +289,6 @@ impl Keypoints {
     }
 }
 
-/// Coordinates in millimetres of `kind` on canonical `curve`.
 pub(super) fn point_position(curve: &PlanarCurve, kind: PointKind) -> Option<(f64, f64)> {
     match kind {
         PointKind::Start => curve_ends(curve).ok().flatten().map(|[start, _]| start),
@@ -342,13 +338,10 @@ pub(super) fn make_constraint(
     }
 }
 
-/// Whether `(dx, dy)` is a unit vector parallel to the sketch x axis.
 pub(super) fn aligned_to_x(dx: f64, dy: f64) -> bool {
     dx.is_finite() && dy.is_finite() && (dx.hypot(dy) - 1.0).abs() <= EPS_DIR && dy.abs() <= EPS_DIR
 }
 
-/// Project readable constraints for every sketch in `sketches`. Returns the
-/// count of members that remain unread, keyed by class name.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
@@ -459,6 +452,22 @@ fn project_keypoint(
     if first == second {
         return Ok(MemberOutcome::Unread("self-referencing keypoint"));
     }
+    project_points(
+        rctx,
+        object,
+        [(first, sel_a), (second, sel_b)],
+        "project Solid Edge sketch keypoint constraint",
+        |a, b| SketchRelation::Coincident { a, b },
+    )
+}
+
+fn project_points(
+    rctx: &mut RelationCtx<'_, '_>,
+    object: &Object<'_>,
+    [(first, sel_a), (second, sel_b)]: [(u32, u32); 2],
+    operation: &'static str,
+    relation: impl FnOnce(Operand<Planar>, Operand<Planar>) -> SketchRelation<Planar>,
+) -> Result<MemberOutcome, CodecError> {
     if !rctx.sketch.curves.contains_key(&first) || !rctx.sketch.curves.contains_key(&second) {
         return Ok(MemberOutcome::Unread(
             rctx.missing_operand_reason(&[first, second]),
@@ -472,16 +481,11 @@ fn project_keypoint(
     };
     let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
     let b = rctx.keypoints.realize(rctx.ctx, plan_b, rctx.out)?;
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch keypoint constraint")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
-        SketchRelation::Coincident {
-            a: Operand::Entity(a),
-            b: Operand::Entity(b),
-        },
-    ));
+        operation,
+        relation(Operand::Entity(a), Operand::Entity(b)),
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
@@ -513,16 +517,14 @@ fn project_point_on(
         return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
     };
     let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch point-on constraint")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch point-on constraint",
         SketchRelation::Coincident {
             a: Operand::Entity(a),
             b: Operand::Entity(curve_id),
         },
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
@@ -552,38 +554,19 @@ fn project_align(
     if !aligned_to_x(dx, dy) {
         return Ok(MemberOutcome::Unread("rotated reference direction"));
     }
-    if !rctx.sketch.curves.contains_key(&first) || !rctx.sketch.curves.contains_key(&second) {
-        return Ok(MemberOutcome::Unread(
-            rctx.missing_operand_reason(&[first, second]),
-        ));
-    }
-    let (Some(plan_a), Some(plan_b)) = (
-        rctx.keypoints.plan(rctx.sketch, first, sel_a),
-        rctx.keypoints.plan(rctx.sketch, second, sel_b),
-    ) else {
-        return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
-    };
-    let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
-    let b = rctx.keypoints.realize(rctx.ctx, plan_b, rctx.out)?;
-    let relation = if vertical {
-        SketchRelation::Vertical {
-            a: Operand::Entity(a),
-            b: Some(Operand::Entity(b)),
-        }
-    } else {
-        SketchRelation::Horizontal {
-            a: Operand::Entity(a),
-            b: Some(Operand::Entity(b)),
-        }
-    };
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch alignment constraint")?;
-    rctx.out.constraints.push(make_constraint(
-        constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
-        relation,
-    ));
-    Ok(MemberOutcome::Emitted)
+    project_points(
+        rctx,
+        object,
+        [(first, sel_a), (second, sel_b)],
+        "project Solid Edge sketch alignment constraint",
+        |a, b| {
+            if vertical {
+                SketchRelation::Vertical { a, b: Some(b) }
+            } else {
+                SketchRelation::Horizontal { a, b: Some(b) }
+            }
+        },
+    )
 }
 
 fn project_intersect(
@@ -617,16 +600,14 @@ fn project_intersect(
     };
     let point = rctx.keypoints.realize(rctx.ctx, plan_pt, rctx.out)?;
     for (curve, index) in [(c1, 0_u32), (c2, 1_u32)] {
-        rctx.ctx
-            .charge_entities(1, "project Solid Edge sketch intersection constraint")?;
-        rctx.out.constraints.push(make_constraint(
+        rctx.emit(
             constraint_id_indexed(rctx.source_profile, object.id, index),
-            rctx.sketch.sketch.clone(),
+            "project Solid Edge sketch intersection constraint",
             SketchRelation::Coincident {
                 a: Operand::Entity(point.clone()),
                 b: Operand::Entity(curve),
             },
-        ));
+        )?;
     }
     Ok(MemberOutcome::Emitted)
 }
