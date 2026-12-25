@@ -35,8 +35,10 @@ use cadmpeg_ir::CadIr;
 use crate::loss::IgesLossCode;
 
 use crate::test_support::test_owned::owned_test_file;
+use crate::test_support::test_owned::owned_test_file_with_fields;
 use crate::test_support::test_owned::owned_test_file_with_global;
 use crate::test_support::test_owned::owned_test_file_with_global_and_line_fonts;
+use crate::test_support::test_owned::DirectoryFields;
 use crate::test_support::test_owned::OwnedTestEntity;
 use crate::test_support::test_owned::FIXTURE_GLOBAL;
 use crate::test_support::test_procedural_surfaces::interval_certified_linear_bezier_ruled_surface_file;
@@ -225,20 +227,81 @@ fn decode_type_140_uses_the_bounded_support_midpoint_normal() {
     assert_lossless(&result);
     assert_valid_model(result.ir());
 
+    // Not that normal, but on its side of the support.
     let result = decode(offset_nurbs_surface_file("0,0,1"));
-    assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
-    assert_eq!(
-        result.report().losses.len(),
-        1,
-        "{:#?}",
-        result.report().losses
-    );
-    assert!(reports_text(
-        result.report(),
-        IgesLossCode::GeometryNotProjected,
-        "offset indicator is not the support normal at the designated parameters"
-    ));
-    crate::test_support::assert_gives_up(result.report(), &[("entity", 3)]);
+    let point = point_on_surface(&result, &surface.id, 0.0, 0.0);
+    assert_eq!(point.get(), Point3::new(0.0, 0.0, 1.0));
+    let losses = &result.report().losses;
+    assert_eq!(losses.len(), 1, "{losses:#?}");
+    assert_eq!(losses[0].code, IgesLossCode::OffsetSideAssumed.kind());
+}
+
+#[test]
+fn an_offset_indicator_that_is_no_support_normal_selects_the_likely_side() {
+    for (indicator, height) in [
+        ("0,0,0", 2.0),
+        (".6,.8,0", 2.0),
+        ("0,0,.5", 2.0),
+        ("0,0,-.5", -2.0),
+    ] {
+        let result = decode(owned_test_file(&[
+            OwnedTestEntity::new(128, 0, "SUPPORT", "00000000", UNIT_SQUARE),
+            OwnedTestEntity::new(
+                140,
+                0,
+                "OFFSET",
+                "00000000",
+                format!("140,{indicator},2,1;"),
+            ),
+        ]));
+
+        let id = SurfaceId::try_from("iges:model:surface#D3").unwrap();
+        assert_eq!(
+            point_on_surface(&result, &id, 0.0, 0.0).get(),
+            Point3::new(0.0, 0.0, height),
+            "{indicator}"
+        );
+        let losses = &result.report().losses;
+        assert_eq!(losses.len(), 1, "{losses:#?}");
+        assert_eq!(losses[0].code, IgesLossCode::OffsetSideAssumed.kind());
+        assert_valid_model(result.ir());
+    }
+}
+
+/// The offset by 2 along z of a support in the plane z = 0, under a quarter
+/// turn about x and under a mirror in z, each with a shift of 10 along x.
+#[test]
+fn a_type_140_matrix_places_the_offset() {
+    let supports = [(128, UNIT_SQUARE), (108, "108,0,0,1,0,0,0,0,0,0;")];
+    let matrices = [
+        (0, "124,1,0,0,10,0,0,-1,0,0,1,0,0;", [10.0, -2.0, 0.0]),
+        (1, "124,1,0,0,10,0,1,0,0,0,0,-1,0;", [10.0, 0.0, -2.0]),
+    ];
+    for (entity_type, support) in supports {
+        for (form, matrix, [x, y, z]) in matrices {
+            let result = decode(owned_test_file_with_fields(
+                &[
+                    OwnedTestEntity::new(entity_type, 0, "SUPPORT", "00000000", support),
+                    OwnedTestEntity::new(124, form, "PLACE", "00010000", matrix),
+                    OwnedTestEntity::new(140, 0, "OFFSET", "00000000", "140,0,0,1,2,1;"),
+                ],
+                FIXTURE_GLOBAL,
+                DirectoryFields {
+                    transforms: &[(5, 3)],
+                    ..DirectoryFields::default()
+                },
+            ));
+
+            let id = SurfaceId::try_from("iges:model:surface#D5").unwrap();
+            assert_eq!(
+                point_on_surface(&result, &id, 0.0, 0.0).get(),
+                Point3::new(x, y, z),
+                "{entity_type} {form}"
+            );
+            assert_lossless(&result);
+            assert_valid_model(result.ir());
+        }
+    }
 }
 
 /// The unit square of the plane z = 0 as a Type 128 surface.

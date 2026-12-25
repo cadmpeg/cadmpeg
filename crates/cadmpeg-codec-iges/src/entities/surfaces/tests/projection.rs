@@ -192,46 +192,29 @@ fn decode_solves_an_offset_of_an_offset_surface() {
 
 #[test]
 fn decode_applies_declared_real_significance_to_offset_surface_indicators() {
-    for (components, decoded) in [
-        (("0", "0", ".9999995"), true),
-        (("0", "0", ".99999949"), false),
-        (("0", "0", ".9999999D0"), false),
+    for (component, assumed) in [
+        (".9999995", false),
+        (".99999949", true),
+        (".9999999D0", true),
     ] {
-        let result = decode(offset_plane_file_with_indicator(
-            components.0,
-            components.1,
-            components.2,
-            2.0,
-        ));
+        let result = decode(offset_plane_file_with_indicator("0", "0", component, 2.0));
 
-        let offset = result
+        assert!(result
             .ir()
             .geometry
             .surfaces
             .iter()
-            .any(|surface| surface.id.as_str() == "iges:model:surface#D3");
-        assert_eq!(offset, decoded, "{components:?}");
-        if !decoded {
-            assert!(result.report().losses.iter().any(|loss| {
-                loss.message
-                    .contains("offset indicator is not a unit vector")
-                    || loss.message.contains("not the support normal")
-            }));
-        }
+            .any(|surface| surface.id.as_str() == "iges:model:surface#D3"));
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == IgesLossCode::OffsetSideAssumed.kind()),
+            assumed,
+            "{component}"
+        );
     }
-}
-
-#[test]
-fn decode_rejects_a_unit_offset_indicator_that_is_not_the_designated_normal() {
-    let result = decode(offset_plane_file_with_indicator(".6", ".8", "0", 2.0));
-
-    assert!(result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .all(|surface| surface.id.as_str() != "iges:model:surface#D3"));
-    assert!(mentions(result.report(), "not the support normal"));
 }
 
 #[test]
