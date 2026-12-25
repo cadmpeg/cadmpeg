@@ -159,6 +159,14 @@ pub(crate) enum DecodedProceduralSurface {
 }
 
 impl DecodedProceduralSurface {
+    /// The curves that the construction moves.
+    pub(crate) fn children(&self) -> &[DecodedCurve] {
+        match self {
+            Self::Revolution { children, .. } => &**children,
+            Self::Sum { children, .. } => &**children,
+        }
+    }
+
     /// The arcs along the parameters of the construction. The parameter of a
     /// revolution stays in proportion to its angle.
     pub(crate) fn chart(&self) -> ArcChart {
@@ -520,8 +528,8 @@ fn read_revolution(
     })?;
     let turn = RationalArc::circular(angular_interval, parameter_interval)
         .ok_or_else(|| error(reader.position(), "revolution intervals are invalid"))?;
-    let child = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let profile = exact_nurbs(&child, version_offset)?;
+    let mut child = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
+    let profile = child_nurbs(&mut child, version_offset)?;
     let geometry = revolution_nurbs(
         &profile,
         from.get(),
@@ -541,6 +549,14 @@ fn read_revolution(
             transposed,
         },
     })
+}
+
+/// The exact NURBS form of a construction child. The child keeps the warnings
+/// of the joins.
+fn child_nurbs(child: &mut DecodedCurve, offset: usize) -> Result<NurbsCurve, GeometryError> {
+    let mut exact = exact_nurbs(child, offset)?;
+    child.warnings_mut().append(&mut exact.warnings);
+    Ok(exact.curve)
 }
 
 fn read_sum(
@@ -577,10 +593,10 @@ fn read_sum(
             .get(),
     );
     bbox(reader)?;
-    let first = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let second = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let first_nurbs = exact_nurbs(&first, version_offset)?;
-    let second_nurbs = exact_nurbs(&second, version_offset)?;
+    let mut first = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
+    let mut second = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
+    let first_nurbs = child_nurbs(&mut first, version_offset)?;
+    let second_nurbs = child_nurbs(&mut second, version_offset)?;
     let geometry = sum_nurbs(ctx, &first_nurbs, &second_nurbs, basepoint, version_offset)?;
     reader.skip_remaining()?;
     Ok(DecodedSurface::Procedural {

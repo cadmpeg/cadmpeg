@@ -35,8 +35,9 @@ use serde::Serialize;
 
 use crate::chunks::{chunk_at, parse_header, ArchiveVersion, BoundedReader, FramingError};
 use crate::container::{give_up_retained, V1_RECORD_PART};
+use crate::curves::NurbsJoin;
 use crate::layout::file_header;
-use crate::loss::RhinoLossCode;
+use crate::loss::{Diagnostics, RhinoLossCode};
 use crate::retention::SourceRetention;
 use crate::settings::MillimeterScale;
 
@@ -812,12 +813,10 @@ fn legacy_curve(
     data: &[u8],
     range: std::ops::Range<usize>,
     scale: MillimeterScale,
-) -> Result<NurbsCurve, CodecError> {
+) -> Result<NurbsJoin, CodecError> {
     let offset = range.start;
     let segments = legacy_curve_segments(data, range, scale)?;
-    crate::curves::join_nurbs_segments(&segments, offset)
-        .map(|joined| joined.curve)
-        .map_err(geometry_error)
+    crate::curves::join_nurbs_segments(&segments, offset).map_err(geometry_error)
 }
 
 fn nested_chunk(
@@ -1499,14 +1498,13 @@ enum Mate {
     Mated,
 }
 
-#[derive(Clone)]
 struct LegacyTrim {
     mate: Mate,
     reversed: bool,
     tolerance_3d: f64,
     tolerance_2d: f64,
-    pcurve: NurbsCurve,
-    curve: Option<NurbsCurve>,
+    pcurve: NurbsJoin,
+    curve: Option<NurbsJoin>,
 }
 
 struct LegacyLoop {
@@ -1550,12 +1548,29 @@ fn curve_ends(
     Ok([point(start)?, point(end)?])
 }
 
+/// Adds the topology of `brep` to `ir` and returns what the joins of its
+/// curves moved.
 fn append_legacy_brep(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    brep: LegacyBrep,
+    mut brep: LegacyBrep,
     suffix: &str,
-) -> Result<(), CodecError> {
+) -> Result<Diagnostics, CodecError> {
+    let mut warnings = Diagnostics::new();
+    for (index, trim) in brep
+        .faces
+        .iter_mut()
+        .flat_map(|face| &mut face.loops)
+        .flat_map(|loop_record| &mut loop_record.trims)
+        .enumerate()
+    {
+        for joined in std::iter::once(&mut trim.pcurve).chain(&mut trim.curve) {
+            warnings.append_prefixed(
+                std::mem::take(&mut joined.warnings),
+                format_args!("{suffix} trim {index}"),
+            );
+        }
+    }
     let mut draft = cadmpeg_ir::draft::ModelDraft::new();
     let geometry = draft.geometry_mut();
     let suffix_key = legacy_identity_key(suffix.to_owned())?;
@@ -1650,7 +1665,7 @@ fn append_legacy_brep(
     for (index, (face, loop_index, trim)) in trim_paths.iter().copied().enumerate() {
         let record = &brep.faces[face].loops[loop_index].trims[trim];
         let root = roots[index];
-        if let Some(curve) = &record.curve {
+        if let Some(NurbsJoin { curve, .. }) = &record.curve {
             if let std::collections::btree_map::Entry::Vacant(entry) = group_curve.entry(root) {
                 entry.insert(curve.clone());
             }
@@ -1949,18 +1964,19 @@ fn append_legacy_brep(
                         "{suffix}.face-{face_index}-{loop_index}-{trim_index}"
                     ))?,
                 );
-                let pcurve_domain = curve_domain(&trim.pcurve)?;
-                let pcurve_knots = trim.pcurve.knots().clone();
+                let pcurve = trim.pcurve.curve;
+                let pcurve_domain = curve_domain(&pcurve)?;
+                let pcurve_knots = pcurve.knots().clone();
                 let mut pcurve_points = Vec::<cadmpeg_ir::units::FinitePoint2>::new();
                 let mut pcurve_weights = if matches!(
-                    trim.pcurve.pole_rows(),
+                    pcurve.pole_rows(),
                     cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { .. }
                 ) {
                     Some(Vec::<cadmpeg_ir::scalar::NonZeroReal>::new())
                 } else {
                     None
                 };
-                match trim.pcurve.pole_rows() {
+                match pcurve.pole_rows() {
                     cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => {
                         for point in points {
                             let [x, y, _] = point.coordinates();
@@ -1983,11 +1999,11 @@ fn append_legacy_brep(
                     id: pcurve_id.clone(),
                     geometry: PcurveGeometry::Nurbs {
                         nurbs: PcurveNurbs::from_checked_lanes(
-                            trim.pcurve.degree(),
+                            pcurve.degree(),
                             pcurve_knots,
                             pcurve_points,
                             pcurve_weights,
-                            trim.pcurve.periodic(),
+                            pcurve.periodic(),
                         )
                         .map_err(|error| CodecError::Malformed(error.to_string()))?,
                     },
@@ -2110,7 +2126,10 @@ fn append_legacy_brep(
         visible: None,
         unstated: None,
     });
-    draft.commit_model(ir, ctx)?.map_err(CodecError::malformed)
+    draft
+        .commit_model(ir, ctx)?
+        .map_err(CodecError::malformed)?;
+    Ok(warnings)
 }
 
 fn legacy_trim(
@@ -2480,6 +2499,7 @@ pub(crate) fn decode_v1(
     let mut retention = SourceRetention::new();
     let mut diagnostics = Vec::new();
     let mut tolerance_losses = Vec::new();
+    let mut join_losses = Vec::new();
     let mut scale = MillimeterScale::IDENTITY;
     while offset < data.len() {
         let chunk = chunk_at(data, offset, data.len(), ArchiveVersion::V1, false)
@@ -2782,7 +2802,13 @@ pub(crate) fn decode_v1(
                     &format!("legacy-brep-{decoded_breps:06}"),
                 )
             }) {
-                Ok(()) => {
+                Ok(warnings) => {
+                    join_losses.extend(warnings.iter().map(|warning| {
+                        warning
+                            .code
+                            .unwrap_or(RhinoLossCode::ObjectDecodeDiagnostic)
+                            .note(format_args!("{}", warning.message))
+                    }));
                     typed_source_records.push(retain_v1_record(ctx, data, &chunk, &mut retention)?);
                     decoded_breps += 1;
                 }
@@ -2887,6 +2913,7 @@ pub(crate) fn decode_v1(
         });
     }
     losses.append(&mut tolerance_losses);
+    losses.append(&mut join_losses);
     let mut notes = Vec::new();
     notes.push(format!("decoded {decoded} V1 point records, {decoded_curves} curve segments, {decoded_meshes} meshes, and {decoded_breps} Breps"));
     if !direct_records.is_empty() {
@@ -3576,6 +3603,33 @@ mod tests {
     }
 
     fn legacy_line(from: [f64; 3], to: [f64; 3], dimension: u8) -> Vec<u8> {
+        legacy_lines(&[[from, to]], dimension)
+    }
+
+    /// A V1 curve with one linear segment for each entry of `segments`.
+    fn legacy_lines(segments: &[[[f64; 3]; 2]], dimension: u8) -> Vec<u8> {
+        let mut curve = vec![dimension, 0];
+        curve.extend(
+            u16::try_from(segments.len())
+                .expect("fixture value fits u16")
+                .to_le_bytes(),
+        );
+        let bounds = [segments[0][0], segments[segments.len() - 1][1]];
+        for point in bounds {
+            for value in &point[..usize::from(dimension)] {
+                curve.extend(value.to_le_bytes());
+            }
+        }
+        for [from, to] in segments {
+            curve.extend(legacy_line_segment(*from, *to, dimension));
+        }
+        legacy_chunk(
+            TCODE_LEGACY_CRV,
+            &legacy_chunk(TCODE_LEGACY_CRVSTUFF, &curve),
+        )
+    }
+
+    fn legacy_line_segment(from: [f64; 3], to: [f64; 3], dimension: u8) -> Vec<u8> {
         let mut spline = vec![dimension, 0, 2];
         spline.extend(2_u16.to_le_bytes());
         spline.extend([0, 0]);
@@ -3592,36 +3646,26 @@ mod tests {
                 spline.extend(value.to_le_bytes());
             }
         }
-        let spline = legacy_chunk(
+        legacy_chunk(
             TCODE_LEGACY_SPL,
             &legacy_chunk(TCODE_LEGACY_SPLSTUFF, &spline),
-        );
-        let mut curve = vec![dimension, 0];
-        curve.extend(1_u16.to_le_bytes());
-        for value in from[..usize::from(dimension)]
-            .iter()
-            .chain(&to[..usize::from(dimension)])
-        {
-            curve.extend(value.to_le_bytes());
-        }
-        curve.extend(spline);
-        legacy_chunk(
-            TCODE_LEGACY_CRV,
-            &legacy_chunk(TCODE_LEGACY_CRVSTUFF, &curve),
         )
     }
 
     fn legacy_trim(from: [f64; 3], to: [f64; 3], flags: u8) -> Vec<u8> {
+        let edge = (flags & 1 != 0).then(|| legacy_line(from, to, 3));
+        legacy_trim_with(flags, false, &legacy_line(from, to, 2), edge.as_deref())
+    }
+
+    fn legacy_trim_with(flags: u8, reversed: bool, pcurve: &[u8], edge: Option<&[u8]>) -> Vec<u8> {
         let mut stuff = vec![flags];
-        stuff.extend(0_i32.to_le_bytes());
+        stuff.extend(i32::from(reversed).to_le_bytes());
         stuff.extend(0_i32.to_le_bytes());
         stuff.extend(0_i32.to_le_bytes());
         stuff.extend(0.001_f64.to_le_bytes());
         stuff.extend(0.001_f64.to_le_bytes());
-        stuff.extend(legacy_line(from, to, 2));
-        if flags & 1 != 0 {
-            stuff.extend(legacy_line(from, to, 3));
-        }
+        stuff.extend(pcurve);
+        stuff.extend(edge.unwrap_or_default());
         legacy_chunk(
             TCODE_LEGACY_TRM,
             &legacy_chunk(TCODE_LEGACY_TRMSTUFF, &stuff),
@@ -3664,20 +3708,28 @@ mod tests {
 
     fn legacy_face_archive_with(corners: &[[f64; 3]], trim_flags: &[u8], glue: &[u16]) -> Vec<u8> {
         assert_eq!(corners.len(), trim_flags.len());
-        let mut boundary = (i32::try_from(corners.len()).expect("fixture value fits i32"))
+        let trims = (0..corners.len())
+            .map(|index| {
+                legacy_trim(
+                    corners[index],
+                    corners[(index + 1) % corners.len()],
+                    trim_flags[index],
+                )
+            })
+            .collect::<Vec<_>>();
+        legacy_face_archive_of(&trims, glue)
+    }
+
+    /// An archive with one face, whose one outer boundary has `trims`.
+    fn legacy_face_archive_of(trims: &[Vec<u8>], glue: &[u16]) -> Vec<u8> {
+        let mut boundary = (i32::try_from(trims.len()).expect("fixture value fits i32"))
             .to_le_bytes()
             .to_vec();
         boundary.extend(0_i32.to_le_bytes());
         for value in [0.0_f64, 0.0, 1.0, 1.0] {
             boundary.extend(value.to_le_bytes());
         }
-        for index in 0..corners.len() {
-            boundary.extend(legacy_trim(
-                corners[index],
-                corners[(index + 1) % corners.len()],
-                trim_flags[index],
-            ));
-        }
+        boundary.extend(trims.concat());
         let boundary = legacy_chunk(
             TCODE_LEGACY_BND,
             &legacy_chunk(TCODE_LEGACY_BNDSTUFF, &boundary),
@@ -4175,6 +4227,43 @@ mod tests {
             .notes
             .iter()
             .any(|note| { note.contains("states no outer boundary") }));
+    }
+
+    #[test]
+    fn v1_trim_curves_that_do_not_meet_report_the_moved_join() {
+        let corners = [
+            [0.0_f64, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let first = [
+            [corners[0], [0.5, 0.0, 0.0]],
+            [[0.5, 0.01, 0.0], corners[1]],
+        ];
+        let trims = [
+            legacy_trim_with(
+                1,
+                false,
+                &legacy_lines(&first, 2),
+                Some(&legacy_lines(&first, 3)),
+            ),
+            legacy_trim(corners[1], corners[2], 1),
+            legacy_trim(corners[2], corners[3], 1),
+            legacy_trim(corners[3], corners[0], 1),
+        ];
+        let result = sealed_v1(&legacy_face_archive_of(&trims, &[]), "V1 face with a gap");
+        let joins = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == RhinoLossCode::PolycurveJoinGap.kind())
+            .map(|loss| loss.message.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(joins.len(), 2, "{joins:?}");
+        assert!(joins
+            .iter()
+            .all(|message| message.contains("trim 0") && message.contains("0.01")));
     }
 
     #[test]

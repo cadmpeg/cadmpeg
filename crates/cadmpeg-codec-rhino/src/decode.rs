@@ -2982,6 +2982,14 @@ impl<'a> DecodeContext<'a> {
                     geometry,
                     definition,
                 } => {
+                    for child in definition.children() {
+                        append_curve_warnings(
+                            self.expand.ctx(),
+                            &mut self.report.phase_warnings,
+                            child,
+                            &identity.source_id,
+                        )?;
+                    }
                     return self.commit_procedural_surface(
                         source_order,
                         key.as_str(),
@@ -4340,6 +4348,14 @@ fn stage_brep_carriers(
                         definition,
                     },
             }) => {
+                for child in definition.children() {
+                    append_curve_warnings(
+                        expand.ctx(),
+                        &mut staged.warnings,
+                        child,
+                        format_args!("surface slot {index}"),
+                    )?;
+                }
                 let chart = definition.chart();
                 match stage_brep_procedural_surface(
                     &mut procedural_admission,
@@ -5074,10 +5090,7 @@ fn decode_pcurves(
         let Some(trim_curve) = trim_refs.curve else {
             continue;
         };
-        let nurbs = if let Some(nurbs) = decoded_slots.get(&trim_curve) {
-            let Some(nurbs) = nurbs else { continue };
-            nurbs.clone()
-        } else {
+        if !decoded_slots.contains_key(&trim_curve) {
             let decoded = (|| -> Result<crate::curves::NurbsJoin, crate::curves::GeometryError> {
                 let child = raw
                     .c2
@@ -5100,15 +5113,12 @@ fn decode_pcurves(
                         "C2 child is not a curve",
                     ));
                 };
-                c2_curve_to_nurbs_join(curve, trim.source_range.start)
+                crate::curves::exact_nurbs(&curve, trim.source_range.start)
             })();
             match decoded {
                 Ok(joined) => {
                     warnings.append_prefixed(joined.warnings, format_args!("trim {index}"));
-                    let cached = joined.curve.clone();
-
-                    decoded_slots.insert(trim_curve, Some(cached));
-                    joined.curve
+                    decoded_slots.insert(trim_curve, Some(joined.curve));
                 }
                 Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
                 Err(error) => {
@@ -5118,9 +5128,11 @@ fn decode_pcurves(
                     );
 
                     decoded_slots.insert(trim_curve, None);
-                    continue;
                 }
             }
+        }
+        let Some(Some(nurbs)) = decoded_slots.get(&trim_curve) else {
+            continue;
         };
         let surface = resolved
             .loops
@@ -5214,56 +5226,6 @@ fn decode_pcurves(
         values,
         warnings,
     })
-}
-
-fn c2_curve_to_nurbs_join(
-    curve: crate::curves::DecodedCurve,
-    offset: usize,
-) -> Result<crate::curves::NurbsJoin, crate::curves::GeometryError> {
-    match curve {
-        crate::curves::DecodedCurve::Leaf { geometry, .. } => match geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                Ok(crate::curves::NurbsJoin {
-                    curve: nurbs,
-                    warnings: Diagnostics::new(),
-                })
-            }
-            _ => Err(crate::curves::error(
-                offset,
-                "C2 child has no parameter-space representation",
-            )),
-        },
-        crate::curves::DecodedCurve::Compound {
-            children,
-            end_parameter,
-            ..
-        } => {
-            let mut segments = Vec::new();
-            let mut warnings = Diagnostics::new();
-            let mut children = children.into_iter().peekable();
-            while let Some((start, child)) = children.next() {
-                let end = children.peek().map_or(end_parameter, |(start, _)| *start);
-                let target = [start, end];
-                if target[0] >= target[1] {
-                    return Err(crate::curves::error(
-                        offset,
-                        "C2 polycurve segment domain is invalid",
-                    ));
-                }
-                let mut joined = c2_curve_to_nurbs_join(child, offset)?;
-                warnings.append(&mut joined.warnings);
-                segments.push(crate::curves::remap_nurbs_domain(
-                    joined.curve,
-                    target,
-                    offset,
-                )?);
-            }
-            let mut joined = crate::curves::join_nurbs_segments(&segments, offset)?;
-            warnings.append(&mut joined.warnings);
-            joined.warnings = warnings;
-            Ok(joined)
-        }
-    }
 }
 
 fn scaled_tolerance(
@@ -5664,13 +5626,13 @@ fn transform_curve(
         (Some(placed), _) => placed,
         (None, SolvedCurveGeometry::Circle(_)) => {
             let decoded = crate::curves::DecodedCurve::leaf(geometry.clone(), Diagnostics::new());
-            let nurbs = crate::curves::exact_nurbs(&decoded, 0).map_err(|error| match error {
+            let exact = crate::curves::exact_nurbs(&decoded, 0).map_err(|error| match error {
                 crate::curves::GeometryError::Codec(error) => ReferenceFailure::Codec(error),
                 other => ReferenceFailure::Semantic(format!(
                     "analytic instance curve conversion failed: {other}"
                 )),
             })?;
-            placed_curve(transform, &SolvedCurveGeometry::Nurbs(nurbs))
+            placed_curve(transform, &SolvedCurveGeometry::Nurbs(exact.curve))
                 .ok_or_else(|| refused(NON_FINITE_PLACEMENT))?
         }
         (None, SolvedCurveGeometry::Line(line)) => {

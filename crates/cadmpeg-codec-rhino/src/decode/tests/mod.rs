@@ -2,8 +2,8 @@
 #![allow(clippy::disallowed_methods)]
 
 use super::{
-    append_record_links, brep_free_vertex_indices, c2_curve_to_nurbs_join, edge_param_range,
-    edge_vertices, face_components, face_sense, hatch_plane_transform, region_shell_groups,
+    append_record_links, brep_free_vertex_indices, edge_param_range, edge_vertices,
+    face_components, face_sense, hatch_plane_transform, region_shell_groups,
     region_shell_groups_without_records, scaled_tolerance, seal_for_test, set_exactness,
     stage_brep, stage_extrusion_caps, transform_decoded_curve, transform_surface, with_expand,
     with_expand_bytes, BrepDraft, BrepTransferInput, BrepTransferKind, CandidateError,
@@ -873,7 +873,9 @@ fn c2_polycurve_merges_clamped_rational_segments_in_parent_domain() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = c2_curve_to_nurbs_join(compound, 0).expect("merge").curve;
+    let merged = crate::curves::exact_nurbs(&compound, 0)
+        .expect("merge")
+        .curve;
     assert_eq!(
         merged.knots().as_slice(),
         vec![10.0, 10.0, 20.0, 40.0, 40.0]
@@ -906,7 +908,7 @@ fn recursive_c2_polycurve_preserves_nested_parent_parameterization() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = c2_curve_to_nurbs_join(outer, 0)
+    let merged = crate::curves::exact_nurbs(&outer, 0)
         .expect("nested merge")
         .curve;
     assert_eq!(merged.knots().as_slice(), vec![5.0, 5.0, 7.0, 9.0, 9.0]);
@@ -938,7 +940,7 @@ fn unequal_degree_c2_polycurve_elevates_lower_degree() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = c2_curve_to_nurbs_join(compound, 0)
+    let merged = crate::curves::exact_nurbs(&compound, 0)
         .expect("degree elevation")
         .curve;
     assert_eq!(merged.degree(), 2);
