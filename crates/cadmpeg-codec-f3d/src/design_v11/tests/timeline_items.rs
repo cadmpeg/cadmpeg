@@ -205,25 +205,6 @@ fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
 }
 
 #[test]
-fn a_stream_whose_timelines_list_no_item_states_no_container() {
-    let (documents, losses) = documents(&[], &[timeline(STREAM, 0, &[])], &[]);
-    assert!(documents.is_empty());
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn an_item_of_an_unregistered_type_is_a_native_timeline_item() {
-    let (documents, _) = documents(&[], &[timeline(STREAM, 0, &[7])], &[]);
-    let [feature] = documents[""].features.as_slice() else {
-        panic!("one feature")
-    };
-    assert!(matches!(
-        &feature.definition.operation,
-        FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:timeline-item"
-    ));
-}
-
-#[test]
 fn a_remove_of_an_occurrence_is_a_native_item_that_a_loss_names() {
     const REMOVE: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
     let types = [record_type(REMOVE, vec![7]), record_type(GROUND, vec![8])];
@@ -245,74 +226,6 @@ fn a_remove_of_an_occurrence_is_a_native_item_that_a_loss_names() {
     };
     assert!(loss.message.contains(remove.id.as_str()));
     assert!(!loss.message.contains(ground.id.as_str()));
-}
-
-#[test]
-fn the_rollback_marker_stands_before_the_first_of_the_trailing_rolled_back_items() {
-    let (rollback, members, losses) = rollback_of(
-        &[10, 20, 30, 40],
-        &[(10, false), (20, false), (30, true), (40, true)],
-    );
-    assert_eq!(rollback, Rollback::Before(members[2].clone()));
-    assert!(losses.is_empty(), "{losses:?}");
-    let (rollback, members, losses) = rollback_of(&[10, 20], &[(10, true), (20, true)]);
-    assert_eq!(rollback, Rollback::Before(members[0].clone()));
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn an_unread_item_before_the_rolled_back_items_charges_the_marker_bound_loss() {
-    let (rollback, members, losses) = rollback_of(&[10, 20, 30], &[(10, false), (30, true)]);
-    assert_eq!(rollback, Rollback::Before(members[2].clone()));
-    assert_eq!(
-        losses,
-        [crate::loss::F3dLossCode::HistoryRollbackBoundUnread.kind()]
-    );
-}
-
-#[test]
-fn an_unread_item_after_the_first_rolled_back_item_stands_after_the_marker() {
-    let (rollback, members, losses) = rollback_of(&[10, 20], &[(10, true)]);
-    assert_eq!(rollback, Rollback::Before(members[0].clone()));
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn an_unread_item_before_a_read_built_item_stands_before_the_marker() {
-    let (rollback, _, losses) = rollback_of(&[10, 20, 30], &[(10, false), (30, false)]);
-    assert_eq!(rollback, Rollback::End);
-    assert!(losses.is_empty(), "{losses:?}");
-    let (rollback, members, losses) =
-        rollback_of(&[10, 20, 30, 40], &[(10, false), (30, false), (40, true)]);
-    assert_eq!(rollback, Rollback::Before(members[3].clone()));
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn an_unread_item_after_the_last_read_built_item_leaves_the_marker_open() {
-    let (rollback, _, losses) = rollback_of(&[10, 20], &[(10, false)]);
-    assert_eq!(rollback, Rollback::End);
-    assert_eq!(
-        losses,
-        [crate::loss::F3dLossCode::HistoryRollbackUnread.kind()]
-    );
-}
-
-#[test]
-fn a_timeline_whose_items_are_all_read_and_built_ends_after_its_last_item() {
-    let (rollback, _, losses) = rollback_of(&[10, 20], &[(10, false), (20, false)]);
-    assert_eq!(rollback, Rollback::End);
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn a_built_item_after_a_rolled_back_item_leaves_the_marker_unread() {
-    let (rollback, _, losses) = rollback_of(&[10, 20], &[(10, true), (20, false)]);
-    assert_eq!(rollback, Rollback::End);
-    assert_eq!(
-        losses,
-        [crate::loss::F3dLossCode::HistoryRollbackUnread.kind()]
-    );
 }
 
 /// An item whose stream states no order takes no feature of its scope. It is

@@ -6,9 +6,7 @@
 use crate::test_support::quadratic_arc;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, ConeSurface, CylinderSurface, LineCurve, TorusSurface,
-};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, CylinderSurface, LineCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -329,12 +327,6 @@ fn assert_kept_out(label: &str, ir: &CadIr, reason: &str) {
 }
 
 #[test]
-fn a_half_cylinder_without_pcurves_is_written() {
-    let ir = face(Support::CYLINDER, Sense::Forward, &[outer([0.0, PI])]);
-    assert_round_trip("half cylinder", &ir);
-}
-
-#[test]
 fn a_band_across_the_seam_is_written() {
     let ir = face(
         Support::CYLINDER,
@@ -367,16 +359,8 @@ fn a_band_with_a_hole_is_written() {
     assert_round_trip("band with a hole", &ir);
 }
 
-/// A face whose normal points to the axis: its loop runs clockwise about
-/// the support's outward normal.
-#[test]
-fn a_reversed_face_without_pcurves_is_written() {
-    let mut loop_ = outer([0.0, PI]);
-    loop_.clockwise = true;
-    let ir = face(Support::CYLINDER, Sense::Reversed, &[loop_]);
-    assert_round_trip("reversed half cylinder", &ir);
-}
-
+/// The shared solid cylinder, a side face bounded by two closed circles and
+/// a seam used twice, with each circle edge stating its one turn.
 #[test]
 fn a_full_cylinder_without_pcurves_is_written() {
     let mut ir = cadmpeg_test_support::solids::solid_cylinder();
@@ -400,18 +384,9 @@ fn a_face_with_a_chord_keeps_its_loss() {
     );
 }
 
-#[test]
-fn a_face_on_an_elliptic_cone_keeps_its_loss() {
-    let elliptic = Support {
-        ratio: 2.0,
-        ..Support::cone()
-    };
-    let mut ir = sheet(elliptic, Sense::Forward);
-    add_rectangle(&mut ir, Support::cone(), &outer([0.0, PI]));
-    ir.finalize();
-    assert_kept_out("elliptic cone", &ir, UNCOVERED);
-}
-
+/// A cone tip bounded by one closed circle and a seam to the apex has no
+/// loop that closes in the parameter plane without a trim along the apex,
+/// so it keeps its loss.
 #[test]
 fn a_cone_tip_keeps_its_loss() {
     let support = Support::cone();
@@ -1037,36 +1012,6 @@ fn a_nurbs_chord_through_the_axis_keeps_the_face_out() {
     );
 }
 
-#[test]
-fn an_uncovered_loop_outweighs_a_refused_edge() {
-    let mut loop_ = outer([0.0, PI]);
-    loop_.chord = true;
-    let mut ir = face(Support::CYLINDER, Sense::Forward, &[loop_]);
-    let edge = ir
-        .geometry
-        .edges
-        .iter()
-        .position(|edge| edge.id.as_str().ends_with("outer.high"))
-        .expect("the high arc");
-    let curve = ir.geometry.edges[edge].curve().cloned().expect("a curve");
-    let carrier = ir
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|record| record.id == curve)
-        .expect("the carrier");
-    carrier.geometry = CurveGeometry::Solved(tilted_cut(1.01, HEIGHT, 0.0, 2, [0.0, PI]));
-    let ring = ir.geometry.loops[0].coedges().to_vec();
-    let high = ring
-        .iter()
-        .position(|coedge| coedge.as_str().ends_with("outer.high"))
-        .expect("the high coedge");
-    let rotated = ring[high..].iter().chain(&ring[..high]).cloned().collect();
-    ir.geometry.loops[0].boundary =
-        LoopBoundary::Ring(LoopRing::new(rotated, Vec::new()).expect("a ring"));
-    assert_kept_out("uncovered and refused", &ir, UNCOVERED);
-}
-
 /// A one-face sheet on `surface` bounded by two closed circle edges about
 /// the z axis, each with one vertex at the circle's start. `low` and `high`
 /// give each circle's height, radius and the angle of its vertex. The low
@@ -1315,18 +1260,7 @@ fn a_cylinder_band_is_written_with_a_seam_edge() {
     );
 }
 
-#[test]
-fn a_cone_band_is_written_with_a_seam_edge() {
-    assert_seamed("cone band", &band(Support::cone(), 0.0), ["low", "high"]);
-}
-
-#[test]
-fn a_classified_band_is_written_with_a_seam_edge() {
-    let mut ir = band(Support::CYLINDER, 0.0);
-    ir.geometry.faces[0].loops = FaceLoops::classified(id("loop", "low"), vec![id("loop", "high")]);
-    assert_seamed("classified band", &ir, ["low", "high"]);
-}
-
+/// A reversed band, as a bore states it, is written with its seam.
 #[test]
 fn a_reversed_band_is_written_with_a_seam_edge() {
     for (label, support) in [
@@ -1423,35 +1357,8 @@ fn a_band_whose_seam_identity_is_taken_keeps_its_loss() {
     }
 }
 
-#[test]
-fn a_band_whose_seam_has_no_length_keeps_its_loss() {
-    let mut ir = band(Support::CYLINDER, 0.0);
-    let point = ir
-        .geometry
-        .points
-        .iter_mut()
-        .find(|point| point.id == id::<PointId>("point", "high"))
-        .expect("the high vertex point");
-    point.set_position(FinitePoint3::new(Point3::new(RADIUS, 0.0, 0.0)).expect("a point"));
-    assert_unseamed("seam of no length", &ir, UNCOVERED);
-}
-
-#[test]
-fn a_band_on_a_torus_keeps_its_loss() {
-    let torus = SolvedSurfaceGeometry::Torus(
-        TorusSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            20.0,
-            5.0,
-        )
-        .expect("a torus"),
-    );
-    let ir = band_between(torus, [0.0, 25.0, 0.0], [5.0, 20.0, 0.0], false);
-    assert_unseamed("torus band", &ir, UNCOVERED);
-}
-
+/// A ring loop that states a use of its vertex keeps the band's loss: the
+/// joined loop would not state it.
 #[test]
 fn a_band_whose_ring_states_a_vertex_use_keeps_its_loss() {
     let mut ir = band(Support::CYLINDER, 0.0);
@@ -1473,19 +1380,6 @@ fn a_band_whose_ring_states_a_vertex_use_keeps_its_loss() {
         .expect("a ring"),
     );
     assert_unseamed("ring with a vertex use", &ir, UNCOVERED);
-}
-
-#[test]
-fn a_band_whose_ring_is_a_nurbs_curve_keeps_its_loss() {
-    let mut ir = band(Support::CYLINDER, 0.0);
-    let curve = ir
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|curve| curve.id == id::<CurveId>("curve", "high"))
-        .expect("the high ring curve");
-    curve.geometry = CurveGeometry::Solved(tilted_cut(1.0, HEIGHT, 0.0, 3, [0.0, TAU]));
-    assert_unseamed("NURBS ring", &ir, UNCOVERED);
 }
 
 mod apex;

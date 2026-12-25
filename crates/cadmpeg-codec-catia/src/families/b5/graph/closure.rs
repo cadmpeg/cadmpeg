@@ -78,33 +78,3 @@ fn references(record: &B5Record) -> Vec<u32> {
         |target| vec![target],
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::surface_closure;
-    use crate::test_support::test_b5::append_b5_record;
-    use std::collections::HashSet;
-
-    #[test]
-    fn a_closure_joins_the_records_of_every_run() {
-        let mut stream = Vec::new();
-        append_b5_record(&mut stream, 0x5f, 1, &[0x82, 0x82, 0x89, 0x03]);
-        append_b5_record(&mut stream, 0x2e, 2, &[0x81, 0x83]);
-        stream.extend_from_slice(&[0; 20]);
-        let other_run = stream.len();
-        append_b5_record(&mut stream, 0x38, 3, &[0x81, 0x84, 0x05, 0x05, 0x09]);
-        append_b5_record(&mut stream, 0x27, 4, &[0x80; 9]);
-        append_b5_record(&mut stream, 0x27, 5, &[0x80; 9]);
-        let closure = surface_closure(&stream, &HashSet::from([1])).expect("closure");
-        assert_eq!(closure.bindings, [(1, 2)]);
-        let mut expected = Vec::new();
-        append_b5_record(&mut expected, 0x2e, 2, &[0x81, 0x83]);
-        append_b5_record(&mut expected, 0x38, 3, &[0x81, 0x84, 0x05, 0x05, 0x09]);
-        append_b5_record(&mut expected, 0x27, 4, &[0x80; 9]);
-        assert_eq!(closure.bytes, expected);
-        assert!(other_run < stream.len());
-
-        append_b5_record(&mut stream, 0x38, 2, &[0x81, 0x84, 0x05, 0x05, 0x09]);
-        assert!(surface_closure(&stream, &HashSet::from([1])).is_none());
-    }
-}

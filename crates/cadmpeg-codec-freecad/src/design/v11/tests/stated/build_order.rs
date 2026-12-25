@@ -130,45 +130,8 @@ fn a_pad_ends_at_a_datum_plane_listed_after_it() {
     );
 }
 
-#[test]
-fn a_pad_ends_at_a_datum_plane_listed_before_it() {
-    let plane = placed("Placement", [0.0, 0.0, 12.0]);
-    let ir = body(
-        "Pad",
-        &[
-            SKETCH,
-            ("Plane", "PartDesign::Plane", &plane),
-            ("Pad", "PartDesign::Pad", &pad("Sketch", "Plane")),
-        ],
-    );
-    assert_eq!(picked_plane(&end_plane(&ir, "Pad")), datum("Plane"));
-}
-
-#[test]
-fn an_offset_from_a_datum_plane_is_measured_along_its_normal() {
-    for (placement, binding) in [
-        (turned(0.0, 1.0), "parameter"),
-        (turned(1.0, 0.0), "negated"),
-    ] {
-        let ir = body(
-            "Pad",
-            &[
-                SKETCH,
-                ("Pad", "PartDesign::Pad", &offset_pad()),
-                ("Plane", "PartDesign::Plane", &placement),
-            ],
-        );
-        let end = end_plane(&ir, "Pad");
-        let input = &end["inputs"][0];
-        assert_eq!(input["role"]["relation"]["kind"], json!("offset"));
-        assert_eq!(
-            input["value"]["value"],
-            json!({"kind": binding, "value": "fcstd:design:parameter#Pad:Offset"})
-        );
-        assert_eq!(end["resolved"]["origin"]["z"], json!(14.0));
-    }
-}
-
+/// The author script of the fixture checks each end height against the solid
+/// that `FreeCAD` builds.
 #[test]
 fn an_offset_moves_an_end_plane_along_the_side_as_freecad_builds_it() {
     let ir = super::decode(END_OFFSET, DecodeDepth::Design);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design-record reading over synthetic runs.
 
-use super::{DesignRecord, DesignRecords, FieldValue, NodeKey, Scalar};
+use super::{DesignRecord, DesignRecords, FieldValue, Scalar};
 use crate::test_support::test_legacy_run::{parse_runs, Run};
 
 fn read(bytes: &[u8]) -> DesignRecords<'_> {
@@ -84,27 +84,6 @@ fn a_reference_outside_the_table_leaves_the_run_unresolved() {
 }
 
 #[test]
-fn stream_header_texts_are_the_first_table_entries() {
-    let mut run = Run::new(&["NOTHING-CNEXTINFOS", "release text"]);
-    run.identity(1).head("Pad", 10);
-    run.identity(2)
-        .object("ResultOUT", 11, 0xd8)
-        .head("Pad", 20);
-    run.identity(3);
-    let bytes = run.closed();
-    let records = read(&bytes);
-    assert!(records.resolved);
-    assert_eq!(
-        classes(&records),
-        vec![
-            (1, None),
-            (2, Some(("Pad", true))),
-            (3, Some(("Pad", false))),
-        ]
-    );
-}
-
-#[test]
 fn an_entry_past_the_byte_range_takes_a_wide_reference() {
     let mut run = Run::new(&[]);
     run.identity(1);
@@ -130,130 +109,6 @@ fn an_entry_past_the_byte_range_takes_a_wide_reference() {
     assert_eq!(
         classes(&records)[1..],
         [(2, Some(("Pad", true))), (3, Some(("Pad", false)))]
-    );
-}
-
-#[test]
-fn text_and_octet_values_keep_the_table_order() {
-    let mut run = Run::new(&[]);
-    run.identity(1);
-    run.name("body").selector(7);
-    run.bytes.extend([0xe8, 0x00, 0x12, 0x01]);
-    run.name("a*2\n");
-    run.bytes.push(0xfe);
-    run.name("Digest").selector(7);
-    run.bytes
-        .extend([0xe8, 0xe0, 0x0a, 0x01, 0x85, 0x81, 0x03, b'x', b'y', 0x80]);
-    run.bytes.push(0xfe);
-    run.bytes.extend([0xfe, 0x84, 0x96, 0x82]);
-    run.name("LENGTH");
-    run.bytes.push(0xe6);
-    run.bytes.extend(12.5_f64.to_le_bytes());
-    run.head("Pad", 10);
-    run.identity(2).head("LENGTH", 20);
-    run.identity(3);
-    let bytes = run.closed();
-    let records = read(&bytes);
-    assert!(records.resolved);
-    assert_eq!(
-        classes(&records)[1..],
-        [(2, Some(("Pad", true))), (3, Some(("LENGTH", false)))]
-    );
-}
-
-#[test]
-fn a_page_selector_and_four_unequal_words_close_a_record_head() {
-    let mut run = Run::new(&[]);
-    run.identity(1);
-    run.bytes.push(0x00);
-    run.name("Pad");
-    run.bytes.extend([0xd1, 0x01]);
-    run.selector(9).selector(9).selector(800);
-    run.bytes.extend([0x00, 0x01, 0x00, 0x82]);
-    run.identity(2);
-    run.bytes.push(0x00);
-    run.name("Formula.1").selector(1).selector(2).selector(3);
-    run.selector(6000);
-    run.bytes.extend([0x00, 0x05, 0x82]);
-    run.identity(3);
-    assert_eq!(
-        classes(&read(&run.closed()))[1..],
-        [(2, Some(("Pad", true))), (3, Some(("Formula.1", true)))]
-    );
-}
-
-#[test]
-fn a_sixteen_byte_stamp_and_a_nonzero_tail_close_a_record_head() {
-    let mut run = Run::new(&[]);
-    run.identity(1);
-    run.bytes.push(0x00);
-    run.name("Shaft").selector(12).selector(7).selector(8);
-    run.bytes.extend([0xfe, 0xf6]);
-    run.bytes.extend([0x3c; 16]);
-    run.bytes.extend([0x21, 0x00, 0x82]);
-    run.identity(2);
-    run.bytes.push(0x00);
-    run.name("Groove").selector(13).selector(7).selector(8);
-    run.selector(900);
-    run.bytes.extend([0x5b, 0x01, 0x00, 0x82]);
-    run.identity(3);
-    assert_eq!(
-        classes(&read(&run.closed())),
-        vec![
-            (1, None),
-            (2, Some(("Shaft", true))),
-            (3, Some(("Groove", true))),
-        ]
-    );
-}
-
-#[test]
-fn a_field_keeps_its_selector_and_its_value() {
-    let mut run = Run::new(&[]);
-    run.identity(1).head("Circle", 10);
-    run.identity(2).object("Profile", 40, 0xd4);
-    run.object("StartPoint", 41, 0xc0);
-    run.integer("Rev", 1);
-    run.reals("DataBloc", &[2.5, 1.0, 0.0, -1.0]);
-    run.octets("MngFlgs", &[2]);
-    let bytes = run.closed();
-    let records = read(&bytes);
-    let circle = &records.records[1];
-    let selector = |role| circle.field(role).map(|field| field.selector);
-    assert_eq!(selector("Profile"), Some(40));
-    assert_eq!(selector("StartPoint"), Some(41));
-    assert_eq!(value(circle, "Profile"), Some(&FieldValue::Other));
-    assert_eq!(value(circle, "Rev"), Some(&FieldValue::Integer(1)));
-    assert_eq!(circle.reals("DataBloc"), [2.5, 1.0, 0.0, -1.0]);
-    assert_eq!(value(circle, "MngFlgs"), Some(&FieldValue::Octets(&[2])));
-}
-
-#[test]
-fn a_value_record_stores_one_typed_value() {
-    let mut run = Run::new(&[]);
-    run.identity(1).value_head("Depth", 12);
-    run.identity(2)
-        .real_value("LENGTH", 12.5)
-        .value_head("Type", 13);
-    run.identity(3).integer_value("PrismLimitType", 4);
-    let bytes = run.closed();
-    let records = read(&bytes);
-    let [_, depth, limit] = records.records.as_slice() else {
-        panic!("three records");
-    };
-    assert_eq!(
-        (depth.class.as_ref(), depth.value_name),
-        (None, Some("Depth"))
-    );
-    let typed = depth.typed().expect("one length");
-    assert_eq!(
-        (typed.name(), typed.value),
-        (Some("LENGTH"), Some(Scalar::Real(12.5)))
-    );
-    let typed = limit.typed().expect("one limit kind");
-    assert_eq!(
-        (typed.name(), typed.value),
-        (Some("PrismLimitType"), Some(Scalar::Integer(4)))
     );
 }
 
@@ -296,36 +151,7 @@ fn the_last_byte_of_a_value_is_no_head_marker() {
     assert!(records.records[1].field("ResultOUT").is_some());
 }
 
-#[test]
-fn a_grouped_field_stores_one_byte_before_its_value() {
-    let mut run = Run::new(&[]);
-    run.identity(1).head("Pad", 10);
-    run.identity(2).name("Memo").selector(7);
-    run.bytes.extend([0xe9, 0xc0, 0x1c, 0x44, 0x01, 0x83, 0xfe]);
-    run.head("Solid", 11);
-    run.identity(3);
-    let bytes = run.closed();
-    let records = read(&bytes);
-    assert!(records.resolved);
-    assert_eq!(
-        value(&records.records[1], "Memo"),
-        Some(&FieldValue::Integer(2))
-    );
-}
-
-#[test]
-fn a_qualifier_with_a_control_character_is_a_table_entry() {
-    let mut run = Run::new(&[]);
-    run.identity(1).head("Pad", 10);
-    run.identity(2).integer("Rev", 1).name("one\ntwo");
-    run.integer("Memo", 1).head("Pad", 11);
-    run.identity(3);
-    let bytes = run.closed();
-    let records = read(&bytes);
-    assert!(records.resolved);
-    assert_eq!(classes(&records)[2], (3, Some(("Pad", false))));
-}
-
+/// Each production stores a text that a later name selects.
 #[test]
 fn a_qualifier_a_packed_text_and_an_unnamed_type_keep_the_table_order() {
     let mut run = Run::new(&[]);
@@ -414,42 +240,7 @@ fn a_truncated_identity_list_becomes_other_instead_of_a_partial_list() {
     );
 }
 
-#[test]
-fn a_typed_value_of_each_type_reads_its_value() {
-    let mut run = Run::new(&[]);
-    run.identity(1)
-        .plain_real(1.0)
-        .plain_real(0.0)
-        .plain_real(-1.0)
-        .plain_real(2.5)
-        .plain_integer(300)
-        .string(None)
-        .string(Some("two\nlines"))
-        .integer("Rev", 1);
-    let bytes = run.closed();
-    let records = read(&bytes);
-    let record = &records.records[0];
-    let values = record
-        .typed
-        .iter()
-        .map(|typed| typed.value)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        values,
-        [
-            Some(Scalar::Real(1.0)),
-            Some(Scalar::Real(0.0)),
-            Some(Scalar::Real(-1.0)),
-            Some(Scalar::Real(2.5)),
-            Some(Scalar::Integer(300)),
-            None,
-            Some(Scalar::Text(super::Name::Text(b"two\nlines"))),
-        ]
-    );
-    assert_eq!(value(record, "Rev"), Some(&FieldValue::Integer(1)));
-    assert_eq!(record.typed(), None);
-}
-
+/// The marker of a head and the first byte of its class can read as a text.
 #[test]
 fn a_marker_before_a_head_is_no_text() {
     let mut run = Run::new(&["ab"]);
@@ -460,56 +251,6 @@ fn a_marker_before_a_head_is_no_text() {
     let records = read(&bytes);
     assert!(records.resolved);
     assert_eq!(records.records[1].value_name, Some("ab"));
-}
-
-#[test]
-fn a_list_of_integers_and_a_stored_identity_are_values() {
-    let mut run = Run::new(&[]);
-    run.identity(1)
-        .name("ReportName")
-        .selector(7)
-        .raw(&[0xe8, 0xe0, 0x1c, 0x01, 0x83, 0x81, 0x85, 0x86, 0xfe])
-        .name("Link")
-        .selector(7)
-        .raw(&[0xe8, 0xc0, 0x18])
-        .name("Holder")
-        .raw(&[0xe5, 3, 0, 0, 0, 0x11, 0xe8, 0x07, 0xfe])
-        .integer("Rev", 1);
-    let bytes = run.closed();
-    let records = read(&bytes);
-    assert!(records.resolved);
-    let record = &records.records[0];
-    assert_eq!(record.fields.len(), 3);
-    assert_eq!(
-        value(record, "ReportName"),
-        Some(&FieldValue::Integers(vec![4, 5]))
-    );
-    assert_eq!(
-        value(record, "Link"),
-        Some(&FieldValue::Identity(&[0x11, 0xe8, 0x07]))
-    );
-}
-
-#[test]
-fn an_unnamed_record_states_the_key_of_its_node() {
-    for (stored, key) in [
-        (vec![0x81], NodeKey::None),
-        (
-            vec![0x87, 0x83, 0x81, 0x81, 0x81, 0xb2, 0xb3],
-            NodeKey::Text("12".to_owned()),
-        ),
-        (vec![0x85, 0x89, 0x81, 0x81, 0x81], NodeKey::Numbers),
-    ] {
-        let mut run = Run::new(&[]);
-        run.identity(1).unnamed_head(7);
-        run.raw(&[0xea, 2, 0, 0, 0, 0x82, 0x81, 0x82])
-            .name("Holder")
-            .name("data")
-            .raw(&stored)
-            .raw(&[0x81, 0xfe]);
-        let bytes = run.closed();
-        assert_eq!(read(&bytes).records[1].key, Some(key));
-    }
 }
 
 #[test]

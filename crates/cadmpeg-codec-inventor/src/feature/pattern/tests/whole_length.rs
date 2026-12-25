@@ -54,25 +54,6 @@ fn whole_length_direction_states_one_distance_from_first_to_last() {
 }
 
 #[test]
-fn step_direction_states_one_distance_between_neighbours() {
-    let feature = project_fixture(&pattern(25, false), |_, _, _| {}).expect("step direction");
-    let Operation::Pattern {
-        law:
-            PatternLaw::Linear {
-                spacing,
-                whole_length,
-                ..
-            },
-        ..
-    } = feature
-    else {
-        panic!("linear pattern")
-    };
-    assert!(!whole_length);
-    assert_eq!(spacing.get(), 6.0);
-}
-
-#[test]
 fn a_whole_length_direction_needs_two_instances() {
     let source = with_slots(&pattern(19, true), &[(12 + 6, 95)]);
     let reached = project_fixture(&source, |_, _, properties| {

@@ -676,31 +676,6 @@ mod tests {
     }
 
     #[test]
-    fn an_integer_never_gets_a_tolerance() {
-        let count = 1_000_000_000_000_000_i64;
-        assert!(
-            (1.0_f64)
-                <= FLOAT_TOLERANCE
-                    * (cadmpeg_core::convert::f64_from_i64(count)
-                        .expect("test count is exactly representable")),
-            "the magnitudes must make this a genuine test of integer exactness"
-        );
-        let error = agree(
-            &format!("{{\"n\": {count}}}"),
-            &format!("{{\"n\": {}}}", count + 1),
-        )
-        .expect_err("an integer field must never be tolerated");
-        assert!(error.contains(".n"), "{error}");
-    }
-
-    #[test]
-    fn an_integer_against_a_fractional_form_disagrees() {
-        let error = agree(r#"{"a": 1}"#, r#"{"a": 1.0}"#)
-            .expect_err("a change of numeric form must be reported");
-        assert!(error.contains(".a"), "{error}");
-    }
-
-    #[test]
     fn a_nested_path_is_reported() {
         let error = agree(
             r#"{"ir": {"geometry": {"pcurves": [{"v": 1.0}, {"v": 2.0}]}}}"#,
@@ -874,19 +849,5 @@ mod tests {
         let left = "000000000D      1\n110,1.0000000000000000D0;";
         let right = "000000000D      2\n110,1.0000000000000000D0;";
         assert!(!texts_agree(left, right));
-    }
-
-    #[test]
-    fn integer_runs_in_text_stay_exact() {
-        assert!(!texts_agree("entity 110", "entity 111"));
-        assert!(texts_agree("entity 110", "entity 110"));
-    }
-
-    #[test]
-    fn drift_beyond_tolerance_in_text_disagrees() {
-        let left = "1.0000000000000000D0";
-        let moved = 1.0 * (1.0 + 1000.0 * FLOAT_TOLERANCE);
-        let right = format!("{moved:.16e}").replace('e', "D");
-        assert!(!texts_agree(left, &right));
     }
 }

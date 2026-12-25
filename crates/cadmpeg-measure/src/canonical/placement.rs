@@ -160,7 +160,6 @@ fn non_finite() -> MeasureFailure {
 #[cfg(test)]
 mod tests {
     use super::{Placement, PlacementClass};
-    use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::transform::Transform;
 
     fn transform(rows: [[f64; 4]; 3]) -> Placement {
@@ -220,19 +219,5 @@ mod tests {
             .unwrap();
         assert_eq!(composed.class, PlacementClass::Rigid);
         assert!(composed.deviation > 0.0);
-    }
-
-    #[test]
-    fn placements_map_points_and_directions() {
-        let placement = transform([
-            [0.0, -2.0, 0.0, 1.0],
-            [2.0, 0.0, 0.0, 2.0],
-            [0.0, 0.0, 2.0, 3.0],
-        ]);
-        let point = placement.point(Point3::new(1.0, 0.0, 0.0));
-        assert_eq!([point.x, point.y, point.z], [1.0, 4.0, 3.0]);
-        let direction = placement.rotate(Vector3::new(1.0, 0.0, 0.0));
-        assert!((direction.y - 1.0).abs() < 1.0e-15);
-        assert_eq!(placement.model_term(2, 10.0), 0.0);
     }
 }

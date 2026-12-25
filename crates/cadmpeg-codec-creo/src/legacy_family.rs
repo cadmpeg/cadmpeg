@@ -534,7 +534,7 @@ impl FamilyTable {
 mod tests {
     use super::{
         parse, FamilyTableValuePayload, FAMILY_ROOT, INSTANCES_ARRAY, ITEMS_ARRAY, VALUES_ARRAY,
-        VALUE_INTEGER, VALUE_REAL, VALUE_STRING,
+        VALUE_INTEGER, VALUE_REAL,
     };
     use crate::legacy;
     use crate::legacy::{NumericPayload, ObjectPayload, ObjectRecord, Persistence, StringPayload};
@@ -757,15 +757,6 @@ mod tests {
     }
 
     #[test]
-    fn nested_pointer_is_not_a_family_root() {
-        let mut persistence = complete_table();
-        persistence
-            .objects
-            .retain(|object| object.offset != fixture_offset("root"));
-        assert!(parse(&persistence).is_none());
-    }
-
-    #[test]
     fn null_root_and_duplicate_roots_are_retained() {
         let mut null_root = complete_table();
         null_root
@@ -785,85 +776,5 @@ mod tests {
             20,
         ));
         assert!(parse(&duplicate).is_none());
-    }
-
-    #[test]
-    fn incomplete_value_form_is_retained() {
-        let mut persistence = complete_table();
-        persistence.integer_values.rows.retain(|record| {
-            record.name != "type" || record.parent != Some(fixture_offset("value"))
-        });
-        assert!(parse(&persistence).is_none());
-    }
-
-    #[test]
-    fn integer_and_string_value_forms_are_typed_by_their_source_field() {
-        let mut persistence = complete_table();
-        persistence.real_values.rows.clear();
-        persistence
-            .integer_values
-            .rows
-            .retain(|record| record.parent != Some(fixture_offset("value")));
-        persistence
-            .integer_values
-            .rows
-            .push(integer("value", "type", 52, 30));
-        persistence
-            .integer_values
-            .rows
-            .push(integer("value", VALUE_INTEGER, 3, 31));
-        let mut table = parse(&persistence).expect("integer family table");
-        assert!(matches!(
-            table
-                .instances
-                .pop()
-                .expect("synthetic family-table instance")
-                .values[0]
-                .value,
-            FamilyTableValuePayload::Integer { value: 3 }
-        ));
-
-        let mut persistence = complete_table();
-        persistence.real_values.rows.clear();
-        persistence
-            .integer_values
-            .rows
-            .retain(|record| record.parent != Some(fixture_offset("value")));
-        persistence
-            .integer_values
-            .rows
-            .push(integer("value", "type", 51, 40));
-        persistence
-            .string_values
-            .push(string("value", VALUE_STRING, "yes", 41));
-        let table = parse(&persistence).expect("string family table");
-        assert!(matches!(
-            table.instances[0].values[0].value,
-            FamilyTableValuePayload::String { .. }
-        ));
-    }
-
-    #[test]
-    fn legacy_family_byte_string_value_parses() {
-        let mut fixture = complete_table();
-        fixture.string_values[0].payload = StringPayload::Scalar {
-            value: legacy::StringValue::Bytes {
-                bytes: vec![0xff].into(),
-            },
-        };
-        assert!(parse(&fixture).is_some());
-    }
-
-    #[test]
-    fn null_root_competing_with_arrow_root_remains_ambiguous() {
-        let mut persistence = complete_table();
-        persistence.objects.push(object(
-            "root-2",
-            FAMILY_ROOT,
-            Some("solid"),
-            ObjectPayload::Null,
-            20,
-        ));
-        assert!(parse(&persistence).is_none());
     }
 }

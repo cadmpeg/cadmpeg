@@ -45,25 +45,6 @@ impl TryFrom<AsBuiltAlignmentDraft> for assembly::DesignAssemblyAlignmentForm {
     }
 }
 
-#[cfg(test)]
-pub(super) fn exact_assembly_alignment(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    scope: &DesignParameterScope,
-    parameter_owners: &[DesignParameterOwner],
-) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
-    crate::test_support::with_decode_context(|ctx| {
-        exact_assembly_alignment_with_types(
-            ctx,
-            bytes,
-            records,
-            scope,
-            parameter_owners,
-            &crate::design::decode::meta::StreamTypes::default(),
-        )
-    })
-}
-
 use crate::layout::assembly_as_built_scope_owner_run as as_built;
 
 /// Whether a placement-ordered `As-built` scope stores its owner run: the u32

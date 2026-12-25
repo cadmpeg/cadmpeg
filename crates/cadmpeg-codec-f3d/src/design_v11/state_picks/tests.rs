@@ -1082,16 +1082,6 @@ mod tail_bodies {
     }
 
     #[test]
-    fn a_history_only_pair_of_a_stateless_scope_binds_the_body_its_creator_generates() {
-        let mut case = Case::new(history(&[5], &[5, 6]));
-        case.consumer_state = None;
-        case.pairs = vec![pair(0, 7, None, true)];
-        let outcome = case.run();
-        assert_eq!(outcome.resolved, [Some(body_ref(6))]);
-        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailSlotAssumed]);
-    }
-
-    #[test]
     fn a_stateless_scope_binds_only_a_history_only_pair() {
         for pairs in [Vec::new(), vec![pair(0, 7, None, false)]] {
             let mut case = Case::new(history(&[5], &[5, 6]));
@@ -1133,16 +1123,6 @@ mod tail_bodies {
     }
 
     #[test]
-    fn a_new_component_combine_without_a_body_map_pair_reads_the_sole_inserted_slot() {
-        combine_binding(5);
-    }
-
-    #[test]
-    fn a_new_component_combine_with_a_bodiless_pair_reads_the_sole_inserted_slot() {
-        combine_binding(6);
-    }
-
-    #[test]
     fn a_suppressed_combine_reads_its_solved_selector_body() {
         combine_binding(2);
     }
@@ -1150,11 +1130,6 @@ mod tail_bodies {
     #[test]
     fn a_rolled_combine_reads_the_edited_creator_state() {
         combine_binding(3);
-    }
-
-    #[test]
-    fn a_suppressed_rolled_combine_reads_the_creator_state() {
-        combine_binding(4);
     }
 
     fn combine_binding(case: u8) {

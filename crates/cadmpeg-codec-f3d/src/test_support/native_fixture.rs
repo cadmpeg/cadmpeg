@@ -2,7 +2,6 @@
 //! Typed F3D native-namespace helpers for crate tests.
 
 use cadmpeg_core::serde_erase::json;
-use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::cell::Cell;
 use std::io::Write;
@@ -203,19 +202,4 @@ pub(crate) fn update_f3d_native<R>(
 ) -> R {
     let mut native = f3d_native_mut(ir);
     update(&mut native)
-}
-
-pub(crate) fn reject_changed_id<T: Serialize + DeserializeOwned + std::fmt::Debug>(
-    record: T,
-    alternatives: &[&str],
-) {
-    let wire = json::to_value(record).unwrap();
-    let restored: T = json::from_value(wire.clone()).unwrap();
-    assert_eq!(json::to_value(restored).unwrap(), wire);
-    for id in alternatives {
-        let mut invalid = wire.clone();
-        invalid["id"] = cadmpeg_core::json!(id);
-        let error = json::from_value::<T>(invalid).expect_err("invalid id");
-        assert!(error.to_string().contains("id"), "{error}");
-    }
 }

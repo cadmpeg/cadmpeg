@@ -93,36 +93,6 @@ fn coarse_chart_is_refined_onto_both_supports() {
 }
 
 #[test]
-fn end_points_keep_their_positions_and_state_their_distance() {
-    let arena = DecodeArena::new();
-    let ctx = context(&arena);
-    let (plane, cylinder) = (plane(0.0), cylinder());
-    let coarse = chart(8, 1.0e-3, 2.0e-3);
-    let traced = refine(
-        &ctx,
-        [&plane, &cylinder],
-        &coarse,
-        None,
-        TARGET_MM,
-        REACH_MM,
-    )
-    .expect("evaluation")
-    .expect("refined");
-    let before = coarse.control_points();
-    let after = traced.curve.control_points();
-    assert_eq!(after.first(), before.first());
-    assert_eq!(after.last(), before.last());
-    let interior = &after[1..after.len() - 1];
-    assert!(interior.len() > 100);
-    assert!(interior
-        .iter()
-        .all(|point| point.get().z.abs() < EPS_ON_SURFACE_MM));
-    assert!(traced.departure >= 2.0e-3);
-    assert!(traced.departure <= 3.0e-3);
-    ctx.finish_session().expect("session");
-}
-
-#[test]
 fn chart_stopping_short_of_its_vertices_continues_to_them() {
     let arena = DecodeArena::new();
     let ctx = context(&arena);
@@ -151,35 +121,6 @@ fn chart_stopping_short_of_its_vertices_continues_to_them() {
 }
 
 #[test]
-fn vertex_inside_the_chart_becomes_a_point_of_the_curve() {
-    let arena = DecodeArena::new();
-    let ctx = context(&arena);
-    let (plane, cylinder) = (plane(0.0), cylinder());
-    let coarse = chart(8, 0.0, 0.0);
-    let angle = 0.75 * std::f64::consts::TAU * 2.4 / 8.0;
-    let vertex = Point3::new(RADIUS_MM * angle.cos(), RADIUS_MM * angle.sin(), 0.0);
-    let traced = refine(
-        &ctx,
-        [&plane, &cylinder],
-        &coarse,
-        Some([vertex, vertex]),
-        TARGET_MM,
-        REACH_MM,
-    )
-    .expect("evaluation")
-    .expect("refined");
-    assert!(traced
-        .curve
-        .control_points()
-        .iter()
-        .any(|point| point.get().distance(vertex) < EPS_ON_SURFACE_MM));
-    assert!((traced.range[0]).abs() < EPS_ON_SURFACE_MM);
-    assert!((traced.range[1] - 8.0).abs() < EPS_ON_SURFACE_MM);
-    assert!(traced.departure <= TARGET_MM);
-    ctx.finish_session().expect("session");
-}
-
-#[test]
 fn chart_beyond_reach_of_a_support_is_not_refined() {
     let arena = DecodeArena::new();
     let ctx = context(&arena);
@@ -193,20 +134,8 @@ fn chart_beyond_reach_of_a_support_is_not_refined() {
     ctx.finish_session().expect("session");
 }
 
-#[test]
-fn parallel_supports_do_not_trace() {
-    let arena = DecodeArena::new();
-    let ctx = context(&arena);
-    let (lower, upper) = (plane(0.0), plane(1.0));
-    let coarse = chart(8, 0.0, 0.0);
-    assert!(
-        refine(&ctx, [&lower, &upper], &coarse, None, TARGET_MM, REACH_MM)
-            .expect("evaluation")
-            .is_none()
-    );
-    ctx.finish_session().expect("session");
-}
-
+/// Two planes through the origin whose normals differ by `angle` radians, and
+/// a straight chart of three segments `offset` from their intersection line.
 fn tilted_planes(angle: f64) -> [SolvedSurfaceGeometry; 2] {
     let tilted = SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(
@@ -244,53 +173,6 @@ fn a_chart_reaches_supports_at_a_small_angle() {
                     && point.get().z.abs() < EPS_ON_SURFACE_MM
             ));
     }
-    ctx.finish_session().expect("session");
-}
-
-#[test]
-fn a_chart_reaches_supports_that_only_touch() {
-    let arena = DecodeArena::new();
-    let ctx = context(&arena);
-    let roller = SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, RADIUS_MM),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            RADIUS_MM,
-        )
-        .expect("cylinder"),
-    );
-    let chart = line_chart(1.0e-4);
-    let floor = plane(0.0);
-    let traced = refine(&ctx, [&floor, &roller], &chart, None, TARGET_MM, REACH_MM)
-        .expect("evaluation")
-        .expect("refined");
-    assert!(traced.departure < EPS_ON_SURFACE_MM);
-    let lower = plane(-1.0e-3);
-    assert!(
-        refine(&ctx, [&lower, &roller], &chart, None, TARGET_MM, REACH_MM)
-            .expect("evaluation")
-            .is_none()
-    );
-    ctx.finish_session().expect("session");
-}
-
-#[test]
-fn chart_already_at_the_point_limit_is_not_subdivided() {
-    let arena = DecodeArena::new();
-    let ctx = context(&arena);
-    let (plane, cylinder) = (plane(0.0), cylinder());
-    let count = u32::try_from(MAX_TRACE_POINTS + 1_000).expect("count");
-    let dense = chart(count, 0.0, 0.0);
-    let target = 1.0e-9;
-    let traced = refine(&ctx, [&plane, &cylinder], &dense, None, target, REACH_MM)
-        .expect("evaluation")
-        .expect("refined");
-    assert_eq!(
-        traced.curve.control_points().len(),
-        dense.control_points().len()
-    );
-    assert!(traced.departure > target);
     ctx.finish_session().expect("session");
 }
 

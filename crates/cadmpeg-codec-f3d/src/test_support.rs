@@ -43,7 +43,6 @@ pub(crate) mod mesh_feature;
 pub(crate) mod operand_records;
 pub(crate) mod origin_types;
 pub(crate) mod own_path_fixture;
-pub(crate) mod parameter_machinery;
 pub(crate) mod path_carrier;
 pub(crate) mod placed_carriers;
 pub(crate) mod procedural_support;

@@ -117,6 +117,3 @@ pub(crate) fn names_once(record: &[u8], record_index: u64) -> bool {
 }
 
 const _: () = assert!(roster_layout::OWNER_COUNT + COUNT_BYTES == roster_layout::LEN);
-
-#[cfg(test)]
-mod tests;

@@ -2712,21 +2712,6 @@ fn feature_object_index(bytes: &[u8], at: usize) -> Option<(Option<u32>, usize)>
     }
 }
 
-#[cfg(test)]
-fn operation_state_messages(bytes: &[u8], base_offset: usize) -> Vec<OperationStateMessage<'_>> {
-    let mut messages = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        let Some(message) = OperationStateMessage::read(bytes, at, base_offset) else {
-            at += 1;
-            continue;
-        };
-        at = message.end_offset() - base_offset;
-        messages.push(message);
-    }
-    messages
-}
-
 fn operation_state_group_table_before_counter_map(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -2816,37 +2801,6 @@ fn operation_state_group_table_before_counter_map(
         return Ok(None);
     };
     Ok(OperationStateGroupTable::new(groups, trailing))
-}
-
-#[cfg(test)]
-fn operation_state_group_table(
-    bytes: &[u8],
-    start: usize,
-    end: usize,
-    base_offset: usize,
-) -> Option<OperationStateGroupTable> {
-    if start >= end || end > bytes.len() {
-        return None;
-    }
-    let mut groups = Vec::new();
-    let mut at = start;
-    let mut trailing_start = end;
-    while at < end {
-        let Some(group) = operation_state_group_at(bytes, at, end, base_offset) else {
-            if bytes.get(at..end) == Some(&[0x01, 0x01]) {
-                trailing_start = at;
-                at = end;
-                break;
-            }
-            return None;
-        };
-        at = group.end_offset().checked_sub(base_offset)?;
-        groups.push(group);
-    }
-    if at != end {
-        return None;
-    }
-    OperationStateGroupTable::new(groups, bytes.get(trailing_start..end)?)
 }
 
 fn audit_trail_row_at(
@@ -2999,26 +2953,13 @@ fn operation_state_journal_groups_before_boundary(
     (!groups.is_empty()).then_some(groups)
 }
 
-#[cfg(test)]
-fn operation_state_journal(
-    bytes: &[u8],
-    start: usize,
-    end: usize,
-    base_offset: usize,
-) -> Option<Vec<JournalGroup<usize>>> {
-    if start >= end || end > bytes.len() {
-        return None;
-    }
-    let mut groups = Vec::new();
-    let mut at = start;
-    while at < end {
-        let group = JournalGroup::read(bytes, at, end, base_offset)?;
-        at = group.end_offset().checked_sub(base_offset)?;
-        groups.push(group);
-    }
-    (!groups.is_empty() && at == end).then_some(groups)
-}
-
+/// Return one decoded candidate only when the scan produced exactly one.
+///
+/// A number of OM fields are discovered by probing every byte in an already
+/// bounded payload. Materializing all successful probes lets overlapping
+/// malformed framing turn a linear scan into an allocation proportional to
+/// the number of hits. The parser needs only the uniqueness decision, so keep
+/// the first candidate and reject as soon as a second one is complete.
 fn unique_candidate<T>(candidates: impl IntoIterator<Item = T>) -> Option<T> {
     let mut candidate = None;
     for next in candidates {
@@ -3367,47 +3308,7 @@ pub(crate) fn uuid_string_values(bytes: &[u8], base_offset: usize) -> Vec<UuidSt
     values
 }
 
-#[cfg(test)]
-mod uuid_string_value_tests {
-    use super::uuid_string_values;
-
-    #[test]
-    fn decodes_only_complete_canonical_uuid_frames() {
-        let mut bytes = b"prefix\x03\x2601234567-89ab-cdef-0123-456789abcdef\0suffix".to_vec();
-        let values = uuid_string_values(&bytes, 100);
-        assert_eq!(values.len(), 1);
-        assert_eq!(values[0].offset, 106);
-        assert_eq!(
-            values[0].value.as_str(),
-            "01234567-89ab-cdef-0123-456789abcdef"
-        );
-
-        bytes[6 + 2 + 9] = b'A';
-        assert!(uuid_string_values(&bytes, 0).is_empty());
-        assert!(
-            crate::canonical_uuid::CanonicalUuid::new("01234567-89ab-cdef-0123-456789abcde")
-                .is_err()
-        );
-        assert!(
-            crate::canonical_uuid::CanonicalUuid::new("01234567-89ab-cdef-0123_456789abcdef")
-                .is_err()
-        );
-        assert!(
-            crate::canonical_uuid::CanonicalUuid::new("01234567-89ab-cdef-0123-456789abcdeg")
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn rejects_truncated_or_unterminated_uuid_frames() {
-        let frame = b"\x03\x2601234567-89ab-cdef-0123-456789abcdef\0";
-        assert!(uuid_string_values(&frame[..frame.len() - 1], 0).is_empty());
-        let mut unterminated = frame.to_vec();
-        *unterminated.last_mut().expect("nonempty frame") = 1;
-        assert!(uuid_string_values(&unterminated, 0).is_empty());
-    }
-}
-
+/// Decode `66 1b 03, byte-length, printable UTF-8, 00` values in `bytes`.
 pub(crate) fn surface_payload_strings(bytes: &[u8]) -> Vec<SurfacePayloadString<'_>> {
     const MARKER: &[u8] = &[0x66, 0x1b, 0x03];
 

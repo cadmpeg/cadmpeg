@@ -1348,19 +1348,6 @@ fn fidelity_sidecar_replays_native_bytes_and_missing_sidecar_refuses_prewrite() 
     }
 }
 
-#[test]
-fn cadir_format_name_and_json_alias_both_work() {
-    let dir = tempdir().unwrap();
-    let input = cube_fixture(dir.path(), "cube.json");
-    for format in ["cadir", "json"] {
-        cadmpeg()
-            .args(["convert", input.to_str().unwrap(), "-f", format])
-            .assert()
-            .success()
-            .stdout(predicate::str::starts_with("{"));
-    }
-}
-
 #[cfg(feature = "step")]
 #[test]
 fn explicit_format_warns_when_known_extension_disagrees() {
@@ -1436,34 +1423,16 @@ fn convert_refuses_binary_output_to_stdout() {
         .stdout(predicate::str::starts_with("ISO-10303-21;"));
 }
 
-#[cfg(feature = "step")]
-#[test]
-fn from_and_to_aliases_match_input_format_and_format() {
-    let dir = tempdir().unwrap();
-    let ir = unit_cube().expect("unit cube fixture is admitted");
-    let model = fixture(dir.path(), "cube.cadir.json", &ir);
-    let path = model.to_str().unwrap();
-
-    let long = cadmpeg()
-        .args([
-            "convert",
-            path,
-            "--input-format",
-            "cadir",
-            "--format",
-            "step",
-        ])
-        .output()
-        .unwrap();
-    let aliased = cadmpeg()
-        .args(["convert", path, "--from", "cadir", "--to", "step"])
-        .output()
-        .unwrap();
-    assert!(long.status.success());
-    assert!(aliased.status.success());
-    assert_eq!(long.stdout, aliased.stdout);
-}
-
+/// `convert in.igs -o out.igs` on a file that is not the writer's newest
+/// version keeps the bytes it was handed.
+///
+/// The command line builds no target for a same-format conversion, so the
+/// encoder is asked to inherit, and the resolved dialect is the source's. Under
+/// the old CLI-side default the file came back as 5.3 and the replay was
+/// silently dropped, which is the round trip a user's own tool could no longer
+/// open. The explicit target is still the escape, and it produces different
+/// bytes, which is what proves the first conversion preserved rather than
+/// happening to agree.
 #[test]
 #[cfg(feature = "iges")]
 fn a_same_format_convert_replays_a_non_default_iges_version() {

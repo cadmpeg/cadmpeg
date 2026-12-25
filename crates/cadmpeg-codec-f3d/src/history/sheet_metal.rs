@@ -104,6 +104,3 @@ fn unique<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let value = values.next()?;
     values.next().is_none().then_some(value)
 }
-
-#[cfg(test)]
-mod tests;

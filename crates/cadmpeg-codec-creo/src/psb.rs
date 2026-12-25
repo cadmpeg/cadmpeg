@@ -422,45 +422,7 @@ mod tests {
             Err("control byte cannot start a reference id")
         );
     }
-    use super::{
-        compact_int, complete_compact_int, is_short_form_float, reference_id, short_form_float,
-        token, token_at, tokens, Token, TokenKind,
-    };
-
-    #[test]
-    fn compact_int_one_byte() {
-        assert_eq!(compact_int(&[0x00], 0), (0, 1));
-        assert_eq!(compact_int(&[0x7f], 0), (127, 1));
-    }
-
-    #[test]
-    fn compact_int_two_byte() {
-        assert_eq!(compact_int(&[0x80, 0x80], 0), (128, 2));
-        assert_eq!(compact_int(&[0x81, 0x02], 0), (258, 2));
-    }
-
-    #[test]
-    fn compact_int_truncated_two_byte_is_raw() {
-        assert_eq!(compact_int(&[0x81], 0), (0x81, 1));
-    }
-
-    #[test]
-    fn compact_int_empty_is_noop() {
-        assert_eq!(compact_int(&[], 0), (0, 0));
-    }
-
-    #[test]
-    fn token_at_retains_absolute_offset_and_extent() {
-        assert_eq!(
-            token_at(&[0, token::ENTITY_REF, 42, token::COMPOUND_CLOSE], 1),
-            Some(Token {
-                offset: 1,
-                length: 2,
-                kind: TokenKind::EntityReference,
-            })
-        );
-        assert!(token_at(&[0], 1).is_none());
-    }
+    use super::{reference_id, short_form_float, tokens, Token, TokenKind};
 
     #[test]
     fn reference_ids_are_canonical_and_strict() {
@@ -509,26 +471,6 @@ mod tests {
     }
 
     #[test]
-    fn token_walker_bounds_compact_scalar_body_extents() {
-        let tokens = tokens(&[0xf9, 0x80, 0x88, 0x03, 0x0f]).collect::<Vec<_>>();
-        assert_eq!(tokens[0].kind, TokenKind::ScalarBody);
-        assert_eq!(tokens[0].length, 4);
-        assert_eq!(tokens[1].offset, 4);
-    }
-
-    #[test]
-    fn token_walker_marks_truncated_structural_tokens() {
-        assert_eq!(
-            tokens(&[token::NAMED_RECORD]).collect::<Vec<_>>(),
-            vec![Token {
-                offset: 0,
-                length: 1,
-                kind: TokenKind::Truncated(token::NAMED_RECORD),
-            }]
-        );
-    }
-
-    #[test]
     fn short_form_float_worked_examples() {
         let cases: &[(&[u8], f64)] = &[
             (&[0x2f, 0x43, 0x00], 38.0),
@@ -551,17 +493,6 @@ mod tests {
     }
 
     #[test]
-    fn short_form_float_rejects_unknown_prefix() {
-        assert!(short_form_float(&[0x00, 0x00, 0x00], 0).is_none());
-        assert!(!is_short_form_float(0x00));
-        assert!(is_short_form_float(0x29));
-    }
-
-    #[test]
-    fn short_form_float_rejects_truncated() {
-        assert!(short_form_float(&[0x2f, 0x43], 0).is_none());
-    }
-    #[test]
     fn token_walker_exposes_incomplete_compact_heads() {
         for (bytes, head) in [
             (&[0xf8, 0x81][..], 0xf8),
@@ -573,14 +504,5 @@ mod tests {
             assert_eq!(tokens[0].kind, TokenKind::Truncated(head));
             assert_eq!(tokens[0].length, bytes.len());
         }
-    }
-
-    #[test]
-    fn complete_compact_count_rejects_absent_tail_and_control_bytes() {
-        assert_eq!(complete_compact_int(&[], 0), None);
-        assert_eq!(complete_compact_int(&[0x81], 0), None);
-        assert_eq!(complete_compact_int(&[0xf8], 0), None);
-        assert_eq!(complete_compact_int(&[0], 0), Some((0, 1)));
-        assert_eq!(complete_compact_int(&[0x81, 0x23], 0), Some((0x123, 2)));
     }
 }

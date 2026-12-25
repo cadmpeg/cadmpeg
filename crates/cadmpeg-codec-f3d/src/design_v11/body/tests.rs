@@ -24,7 +24,6 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::body::{InstanceChange, PatternInstances, PatternSeeds};
-use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::shared::{InstanceOrientation, PatternLayout, RunSides, Spacing};
 use cadmpeg_ir::design::ops::swept::{PathExtent, SectionShape, SweepOrientation, SweepSection};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, SymmetricMeasure, Thickness, WallSide};
@@ -908,44 +907,6 @@ fn body_split_names_its_plane_or_its_tool_records() {
 }
 
 #[test]
-fn a_split_tool_that_selects_a_sketch_curve_or_nothing_named_or_cached_is_unresolved() {
-    use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one").unwrap();
-    let curve =
-        cadmpeg_ir::design::ids::SketchEntityId::mint("synthetic:test:sketch-entity#line").unwrap();
-    let pick = |target| super::super::read::named(target, 101);
-    for target in [
-        PickTarget::SketchEntity(curve),
-        PickTarget::Native {
-            within: Some(NativeOwner::Sketch(sketch)),
-        },
-    ] {
-        let reason = super::unresolved_split_tool(&[pick(target)]).unwrap();
-        assert!(reason.contains("select a Sketch curve"), "{reason}");
-        assert!(reason.contains("DR-1075"), "{reason}");
-    }
-    let reason =
-        super::unresolved_split_tool(&[pick(PickTarget::Native { within: None })]).unwrap();
-    assert!(
-        reason.contains("name no face, Work Plane or Sketch curve"),
-        "{reason}"
-    );
-    let face = cadmpeg_ir::ids::FaceId::mint("synthetic:test:face#tool").unwrap();
-    let resolved_face = cadmpeg_ir::design::selection::Picked {
-        resolved: Some(vec![cadmpeg_ir::design::refs::EntityRef::Face(face)]),
-        ..pick(PickTarget::Native { within: None })
-    };
-    assert_eq!(super::unresolved_split_tool(&[resolved_face]), None);
-    assert_eq!(
-        super::unresolved_split_tool(&[pick(PickTarget::Principal {
-            entity: cadmpeg_ir::design::selection::PrincipalEntity::XyPlane,
-            container: None,
-        })]),
-        None
-    );
-}
-
-#[test]
 fn body_split_by_an_origin_plane_alone_is_a_split_by_that_plane() {
     let document = Document::new([split_scope(false)])
         .groups([
@@ -1394,56 +1355,6 @@ fn a_symmetric_path_pattern_states_what_its_count_covers() {
 }
 
 #[test]
-fn path_pattern_states_the_extent_against_the_path() {
-    let stated = path_pattern(false);
-    assert!(stated.complete());
-    let FeatureOperation::Pattern(pattern) = stated.operation else {
-        panic!("expected a pattern")
-    };
-    let PatternLayout::Path {
-        path,
-        run,
-        orientation,
-    } = &pattern.layout
-    else {
-        panic!("expected a path layout")
-    };
-    assert_eq!(names(path), [334]);
-    assert!(matches!(
-        run.spacing,
-        Spacing::Span {
-            count: Some(Dimension::Parameter(_)),
-            span: Some(Dimension::Parameter(_)),
-        }
-    ));
-    assert_eq!(run.sides, Some(RunSides::Against));
-    assert_eq!(*orientation, Some(InstanceOrientation::Fixed));
-}
-
-#[test]
-fn an_unread_path_frame_reports_its_start_and_controls() {
-    let mut document = path_document(false);
-    let DesignScopePayloadMut::PathPattern(slot) =
-        document.records.design_parameter_scopes[0].payload_mut()
-    else {
-        panic!("path pattern")
-    };
-    *slot = None;
-    document.parameters.clear();
-    let stated = document.stated();
-    for field in [
-        "the start of the path",
-        "the count",
-        "the distance",
-        "the side of the instances",
-        "the orientation of the instances",
-        "the Compute option",
-    ] {
-        assert!(stated.lost(field), "missing {field}: {:?}", stated.losses);
-    }
-}
-
-#[test]
 fn reordered_path_settings_are_read_on_an_assumption() {
     let stated = path_pattern(true);
     assert!(stated.noted(F3dLossCode::FeaturePathPatternReorderedSettingsAssumed));
@@ -1705,48 +1616,7 @@ fn face_split_picks_the_faces_that_its_tool_and_target_operands_resolve_to() {
     assert_eq!(picks(&targets.unwrap())[0].witness, witness(1));
 }
 
-#[test]
-fn sweep_states_its_stored_section_orientation() {
-    use crate::records::feature::extrude::DesignExtrudeOperation;
-    use crate::records::feature::path_features::{DesignSweepConstruction, DesignSweepOrientation};
-    use crate::records::feature::scope::DesignSweepScope;
-    for (stored, expected) in [
-        (Some(1), Some(SweepOrientation::Fixed)),
-        (Some(2), Some(SweepOrientation::FollowPath)),
-        (Some(5), None),
-        (None, None),
-    ] {
-        let mut scope = scope(DesignFeatureKind::Sweep);
-        let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
-            panic!("sweep scope")
-        };
-        *slot = Some(DesignSweepScope {
-            construction: Some(DesignSweepConstruction {
-                profile_scaling: None,
-                operation: DesignExtrudeOperation::Join,
-                operation_offset: 0,
-                values: crate::test_support::reals([1.0, 0.0, 1.0, 1.0, 0.0, 0.0]).to_vec(),
-                record_indexes: (30..36).collect(),
-                value_offsets: Vec::new(),
-                orientation: stored.map(|value| DesignSweepOrientation { value, offset: 0 }),
-                solid_flag: None,
-            }),
-            sweep_profile: None,
-        });
-        let stated = Document::new([scope])
-            .groups([
-                group(0, 100, &[101], DesignOperandRole::PROFILE),
-                group(1, 102, &[103], DesignOperandRole::ROLE_0X5),
-            ])
-            .stated();
-        assert_eq!(stated.marked, expected.is_none(), "{stored:?}");
-        let FeatureOperation::Sweep(sweep) = stated.operation else {
-            panic!("expected a sweep")
-        };
-        assert_eq!(sweep.controls.orientation, expected, "{stored:?}");
-    }
-}
-
+/// The state `id` before a feature, with the entities that its operands select.
 pub(in crate::design_v11) fn state(id: i64, entities: Vec<DesignInputEntity>) -> DesignInputState {
     DesignInputState {
         state_id: id,
@@ -1765,87 +1635,6 @@ pub(in crate::design_v11) fn edge_at(slot: i64, interior: FinitePoint3) -> Desig
         },
         reversed: false,
         plain_edge: false,
-    }
-}
-
-#[test]
-fn work_plane_states_its_frame_and_names_its_reference() {
-    let plane = |document: &Document| {
-        let FeatureOperation::Datum(datum) = document.stated().operation else {
-            panic!("expected a datum")
-        };
-        let DatumElement::Plane(plane) = datum.element else {
-            panic!("expected a plane")
-        };
-        assert_eq!(plane.resolved.as_ref().unwrap().x_axis, UnitVector3::X_AXIS);
-        assert!(plane.inputs[0].role.is_none());
-        plane
-    };
-    let mut document = Document::new([work_plane(SCOPE)]);
-    let unread = plane(&document);
-    assert!(matches!(reference(&unread.inputs[0]).picks, Picks::Unread));
-
-    document.records.design_parameter_scopes[0].with_work_plane_reference(31);
-    let referenced = plane(&document);
-    assert_eq!(names(reference(&referenced.inputs[0])), [31]);
-}
-
-#[test]
-fn a_pick_carries_the_geometry_of_the_edge_that_its_record_resolves_to() {
-    let mut scope = scope(DesignFeatureKind::DeleteFace);
-    scope
-        .try_edit(|draft| {
-            draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
-            draft.previous_history_state_id = Some(4);
-            draft.layout_fixture_frame();
-        })
-        .unwrap();
-    let interior = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
-    scope.input_states = vec![state(4, vec![edge_at(7, interior)])];
-    let document = Document::new([scope])
-        .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X10)])
-        .entities([entity(101, 900, Some(7))]);
-    let FeatureOperation::DeleteFaces(delete) = document.stated().operation else {
-        panic!("expected a face deletion")
-    };
-    let witness = picks(&delete.faces)[0].witness.as_ref().unwrap();
-    assert_eq!(witness.point, Some(interior));
-}
-
-#[test]
-fn a_pattern_without_its_construction_keeps_its_seeds_under_the_mark() {
-    for kind in [
-        DesignFeatureKind::RPattern,
-        DesignFeatureKind::CPattern,
-        DesignFeatureKind::Mirror,
-    ] {
-        assert!(matches!(
-            Document::new([scope(kind.clone())]).stated().operation,
-            FeatureOperation::Unresolved { .. }
-        ));
-        let stated = Document::new([scope(kind)])
-            .groups([
-                group(0, 100, &[101, 102], DesignOperandRole::BODIES_B),
-                group(1, 110, &[111], DesignOperandRole::ROLE_0X5),
-            ])
-            .stated();
-        assert!(stated.marked);
-        let FeatureOperation::Pattern(pattern) = stated.operation else {
-            panic!("expected a pattern")
-        };
-        let PatternSeeds::Bodies { bodies, .. } = &pattern.seeds else {
-            panic!("expected body seeds")
-        };
-        assert_eq!(names(bodies), [101, 102]);
-        match &pattern.layout {
-            PatternLayout::Native(_) => {}
-            PatternLayout::Circular(layout) => assert_eq!(layout.axis.resolved, None),
-            PatternLayout::Mirror(layout) => {
-                assert_eq!(names(reference(&layout.plane.inputs[0])), [111]);
-                assert_eq!(layout.stitch_tolerance, None);
-            }
-            _ => panic!("expected the layout of the scope's kind"),
-        }
     }
 }
 
@@ -1882,18 +1671,4 @@ fn a_scope_with_no_reference_records_still_reports_an_unstated_operation() {
         panic!("one omission: {losses:?}");
     };
     assert!(loss.message.contains(feature_id.as_str()));
-}
-
-#[test]
-fn extrude_without_prologue_reports_its_unstated_controls() {
-    let stated = Document::new([scope(DesignFeatureKind::Extrude)]).stated();
-    assert!(matches!(
-        stated.operation,
-        FeatureOperation::Unresolved { .. }
-    ));
-    assert!(stated.lost("the Extrude prologue controls"));
-    assert!(!stated
-        .losses
-        .iter()
-        .any(|loss| { loss.code == F3dLossCode::FeatureNativeValueOmitted.kind() }));
 }

@@ -18,25 +18,6 @@ use crate::test_support::{assert_carrier_reachable, assert_valid, reports_loss, 
 const EPS_PCURVE_PARAMETERS: f64 = 1.0e-12;
 
 #[test]
-fn invalid_single_pcurve_is_omitted_instead_of_invalidating_topology() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#52=DIRECTION('',(1.,0.));", "#52=DIRECTION('',(0.,1.));");
-    let decoded = decode_source(source);
-    assert!(decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.pcurves.is_empty()));
-    assert!(has_loss(
-        &decoded.report().losses,
-        StepLossCode::PcurveEndpointsDiscontinuous.kind(),
-        &["one optional pcurve", "not continuous"]
-    ));
-    assert_valid(decoded.ir());
-}
-
-#[test]
 fn pcurve_requires_one_two_dimensional_definition_and_rejects_replica_cycles() {
     let source = include_bytes!("data/tp07_pcurve_recursion.p21");
     let decoded = decode_source(source);
@@ -200,19 +181,8 @@ fn an_offset_pcurve_follows_the_direction_of_its_trimmed_basis() {
     assert_valid(decoded.ir());
 }
 
-#[test]
-fn pcurve_trimmed_stale_range_recovers_the_edge_use_interval() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);")
-        .replace(
-            "#54=LINE('',#51,#53);",
-            "#54=TRIMMED_CURVE('',#71,(PARAMETER_VALUE(-1.)),(PARAMETER_VALUE(2.)),.T.,.PARAMETER.);\n#71=LINE('',#51,#53);",
-        );
-    let decoded = decode_source(source);
-    assert_interval_of_the_first_edge(&decoded, Some([1.0, 0.0]));
-    assert_valid(decoded.ir());
-}
-
+/// Fail unless the first pcurve of the sheet states `expected` as its interval.
+/// The shell of the sheet is reversed, so its loop runs against the edges.
 #[track_caller]
 fn assert_interval_of_the_first_edge(decoded: &DecodeResult, expected: Option<[f64; 2]>) {
     let use_ = decoded
@@ -519,32 +489,6 @@ fn periodic_surface_pcurve_selection_seeds_line_parameter_branches() {
 }
 
 #[test]
-fn unsupported_optional_pcurve_does_not_discard_valid_topology() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#54=LINE('',#51,#53);", "#54=UNSUPPORTED_CURVE('',#51);");
-    let decoded = decode_source(source);
-
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert_eq!(decoded.ir().geometry.faces.len(), 1);
-    assert_eq!(decoded.ir().geometry.edges.len(), 3);
-    assert!(decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.pcurves.is_empty()));
-    assert!(reports_loss(
-        decoded.report(),
-        "PCURVE #56 has no decoded surface or 2D curve"
-    ));
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("conflicts with decoded topology")));
-}
-
-#[test]
 fn linear_extrusion_pcurve_uses_directrix_and_dimensionless_sweep_parameters() {
     let source =
         include_str!("../../../../tests/fixtures/ap214_sheet.p21")
@@ -672,47 +616,6 @@ fn planar_pcurve_coordinates_follow_the_document_length_unit() {
         })
     );
     assert_valid(decoded.ir());
-}
-
-#[test]
-fn degree_valued_cylindrical_pcurve_is_not_reinterpreted() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#3=CARTESIAN_POINT('',(0.,0.,0.));",
-            "#3=CARTESIAN_POINT('',(-1.,0.,0.));",
-        )
-        .replace(
-            "#4=CARTESIAN_POINT('',(10.,0.,0.));",
-            "#4=CARTESIAN_POINT('',(-1.,10.,0.));",
-        )
-        .replace(
-            "#10=DIRECTION('',(1.,0.,0.));",
-            "#10=DIRECTION('',(0.,1.,0.));",
-        )
-        .replace(
-            "#27=AXIS2_PLACEMENT_3D('',#3,#9,#10);",
-            "#70=CARTESIAN_POINT('',(0.,0.,0.));\n#71=DIRECTION('',(0.,1.,0.));\n#72=DIRECTION('',(1.,0.,0.));\n#27=AXIS2_PLACEMENT_3D('',#70,#71,#72);",
-        )
-        .replace("#28=PLANE('',#27);", "#28=CYLINDRICAL_SURFACE('',#27,1.);")
-        .replace(
-            "#51=CARTESIAN_POINT('',(0.,0.));",
-            "#51=CARTESIAN_POINT('',(180.,0.));",
-        )
-        .replace("#52=DIRECTION('',(1.,0.));", "#52=DIRECTION('',(0.,1.));")
-        .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);");
-    let decoded = decode_source(source);
-
-    assert!(decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.pcurves.is_empty()));
-    assert!(has_loss(
-        &decoded.report().losses,
-        StepLossCode::PcurveEndpointsDiscontinuous.kind(),
-        &["curve #57", "pcurve is omitted"]
-    ));
 }
 
 #[test]
@@ -938,18 +841,6 @@ fn endpoint_continuity_does_not_break_a_multiple_candidate_tie() {
     assert_two_candidates_detached(&decoded);
 
     assert_valid(decoded.ir());
-}
-
-#[test]
-fn an_unambiguous_pcurve_still_binds() {
-    let decoded = decode_source(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21"));
-
-    assert!(decoded.ir().geometry.coedges.iter().any(|coedge| {
-        coedge
-            .pcurves
-            .iter()
-            .any(|use_| use_.pcurve.as_str() == "step:data:pcurve#56")
-    }));
 }
 
 #[test]

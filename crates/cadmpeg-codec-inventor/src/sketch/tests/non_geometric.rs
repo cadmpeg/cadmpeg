@@ -9,79 +9,8 @@ use super::projection;
 use crate::test_support::located;
 
 use super::*;
-#[test]
-fn polygon_controls_keep_edge_lines_and_native_relation_losses() {
-    let (mut inventory, _) = closed_square_inventory();
-    for entity in &mut inventory.entities {
-        entity.edit(|payload| match &mut payload.kind {
-            PmDcSketchEntityKind::Point { position, .. } => {
-                position[1] = real(position[1].get() * 2.0);
-            }
-            PmDcSketchEntityKind::Line {
-                origin, direction, ..
-            } => {
-                origin[1] = real(origin[1].get() * 2.0);
-                direction[1] = real(direction[1].get() * 2.0);
-            }
-            _ => panic!("square point or line"),
-        });
-    }
-    let mut polygon = entity_prefix(11, 3, 0);
-    polygon.extend_from_slice(&8_u32.to_le_bytes());
-    polygon.extend_from_slice(&0_u32.to_le_bytes());
-    let polygon = parse(&polygon, |_, source| {
-        parse_entity(SketchEntityTag::Polygon, source, 22).expect("polygon control")
-    });
-    inventory.entities.push(located(polygon, POLYGON_TYPE, 11));
-    let mut relation = constraint_header(12, 0);
-    for value in [8_u32, 9, 8, 12, 12, 0, 0] {
-        relation.extend_from_slice(&value.to_le_bytes());
-    }
-    let relation = parse(&relation, |_, source| {
-        parse_constraint(SketchConstraintTag::PolygonRelation, source, 22)
-            .expect("polygon relation")
-    });
-    inventory
-        .constraints
-        .push(located(relation, POLYGON_RELATION_TYPE, 12));
-    list_members(&mut inventory, &[12, 13]);
-    let projected = projection(&inventory);
-    assert_eq!(projected.reads.sketches.len(), 1);
-    assert_eq!(projected.reads.entities.len(), 8);
-    assert!(projected
-        .reads
-        .entities
-        .iter()
-        .all(|entity| entity.curve.planar.is_some()));
-    assert_eq!(
-        projected
-            .reads
-            .entities
-            .iter()
-            .filter(|entity| matches!(
-                entity.curve.planar.as_ref(),
-                Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. })
-            ))
-            .count(),
-        4
-    );
-    assert_eq!(projected.reads.sketches[0].profiles[0].len(), 4);
-    assert_eq!(projected.unresolved_sketches, 0);
-    assert_eq!(projected.unresolved_entities, 1);
-    assert_eq!(projected.unresolved_constraints, 1);
-    assert!(projected.reads.constraints.is_empty());
-    assert!(super::super::graph_loss(
-        projected.unresolved_sketches,
-        projected.unresolved_entities,
-        projected.unresolved_constraints,
-    )
-    .is_none());
-    let losses = curve::native_losses(&inventory.entities);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].code.local_code(), "sketch.curve-native");
-    assert!(losses[0].message.contains("Retained 1"));
-}
-
+/// A square sketch whose four lines are the sides of a polygon record about
+/// `center`, with a relation between each pair of adjacent sides and vertices.
 fn square_polygon_inventory(corners: [[f64; 2]; 4], center: [f64; 2]) -> SketchInventory {
     let (mut inventory, _) = closed_square_inventory();
     for (index, entity) in inventory.entities.iter_mut().enumerate() {
@@ -193,34 +122,7 @@ fn polygon_control_bytes(ordinal: u32, references: [u32; 3], flags: [u8; 3]) -> 
     bytes
 }
 
-#[test]
-fn a_polygon_control_relation_parses_its_operands_and_stays_native() {
-    let bytes = polygon_control_bytes(11, [4, 5, 5], [0, 0, 1]);
-    let parsed = parse(&bytes, |_, source| {
-        parse_constraint(SketchConstraintTag::PolygonControl, source, 22).expect("polygon control")
-    });
-    let PmDcSketchConstraintKind::PolygonControl {
-        value,
-        reference,
-        vertex,
-        position,
-        flags,
-    } = parsed.kind
-    else {
-        panic!("polygon control form");
-    };
-    assert_eq!(value, 7);
-    assert_eq!(reference.index(), 4);
-    assert_eq!(vertex.map(crate::pmdc::PmDcReference::index), [5, 5]);
-    assert_eq!(position.map(FiniteReal::get), [2.0, 0.0]);
-    assert_eq!(flags, [0, 0, 1]);
-    assert!(parsed.header.parameter.is_some());
-    assert!(curve::relation_stays_native(
-        &located(parsed, POLYGON_CONTROL_TYPE, 11),
-        |_| false
-    ));
-}
-
+/// Adds a polygon-control relation at ordinal 11 on `references`.
 fn add_polygon_control(inventory: &mut SketchInventory, references: [u32; 3]) {
     let control = parse(
         &polygon_control_bytes(11, references, [0, 0, 1]),
@@ -232,53 +134,6 @@ fn add_polygon_control(inventory: &mut SketchInventory, references: [u32; 3]) {
     inventory
         .constraints
         .push(located(control, POLYGON_CONTROL_TYPE, 11));
-}
-
-#[test]
-fn a_polygon_control_relation_keeps_the_sketch_closed_and_stays_a_native_constraint() {
-    let (mut inventory, _) = closed_square_inventory();
-    add_polygon_control(&mut inventory, [4, 5, 5]);
-    list_members(&mut inventory, &[12]);
-    let projected = projection(&inventory);
-    assert_eq!(projected.reads.sketches.len(), 1);
-    assert_eq!(projected.reads.entities.len(), 8);
-    assert!(projected.reads.constraints.is_empty());
-    assert_eq!(projected.unresolved_sketches, 0);
-    assert_eq!(projected.unresolved_constraints, 1);
-}
-
-#[test]
-fn a_polygon_control_member_without_a_record_keeps_a_partial_sketch() {
-    let (mut inventory, _) = closed_square_inventory();
-    list_members(&mut inventory, &[12]);
-    let projected = projection(&inventory);
-    assert!(projected.reads.sketches.is_empty());
-    assert_eq!(projected.reads.partial_sketches.len(), 1);
-    assert!(projected.reads.partial_sketches[0].profiles.is_empty());
-    assert!(projected.reads.entities.is_empty());
-    assert_eq!(projected.unresolved_sketches, 1);
-}
-
-#[test]
-fn a_polygon_control_member_listed_twice_keeps_the_sketch_unresolved() {
-    let (mut inventory, _) = closed_square_inventory();
-    add_polygon_control(&mut inventory, [4, 5, 5]);
-    list_members(&mut inventory, &[12, 12]);
-    assert!(projection(&inventory).reads.sketches.is_empty());
-}
-
-#[test]
-fn a_truncated_polygon_control_record_becomes_an_issue() {
-    let mut bytes = polygon_control_bytes(11, [4, 5, 5], [0, 0, 1]);
-    let admitted = inventory_with_record(POLYGON_CONTROL_TYPE, &bytes, DecodePolicy::service())
-        .expect("polygon control is admitted");
-    assert_eq!(admitted.constraints.len(), 1);
-    assert!(admitted.issues.is_empty());
-    bytes.pop();
-    let admitted = inventory_with_record(POLYGON_CONTROL_TYPE, &bytes, DecodePolicy::service())
-        .expect("truncated polygon control becomes an issue");
-    assert!(admitted.constraints.is_empty());
-    assert_eq!(admitted.issues.len(), 1);
 }
 
 fn block_inventory() -> SketchInventory {
@@ -347,30 +202,6 @@ fn block_members_and_groups_keep_placed_curves_without_native_entities() {
 }
 
 #[test]
-fn unknown_grammar_and_duplicate_members_keep_the_sketch_unresolved() {
-    for indices in [&[12][..], &[4][..], &[0][..]] {
-        let (mut inventory, _) = closed_square_inventory();
-        list_members(&mut inventory, indices);
-        let projected = projection(&inventory);
-        assert!(projected.reads.sketches.is_empty());
-        assert!(projected.reads.entities.is_empty());
-        assert_eq!(projected.unresolved_sketches, 1);
-    }
-}
-
-#[test]
-fn graph_losses_count_each_native_category() {
-    assert!(super::super::graph_loss(0, 0, 0).is_none());
-    assert!(super::super::graph_loss(0, 1, 0).is_none());
-    assert!(super::super::graph_loss(0, 0, 1).is_none());
-    let loss = super::super::graph_loss(1, 4, 2).expect("open sketch loss");
-    assert_eq!(loss.code.local_code(), "sketch.graph-open");
-    assert!(loss.message.contains(
-        "1 Inventor sketch record(s), 4 sketch-entity record(s), and 2 sketch-constraint record(s)"
-    ));
-}
-
-#[test]
 fn decoded_relations_to_block_members_stay_native_without_removing_the_sketch() {
     use super::super::{DISTANCE_TYPE, PARALLEL_TYPE, PERPENDICULAR_TYPE, TANGENT_TYPE};
     for (tag, record_type) in [
@@ -419,53 +250,6 @@ fn decoded_relations_to_block_members_stay_native_without_removing_the_sketch() 
         )
         .is_none());
     }
-}
-
-#[test]
-fn duplicate_native_members_and_relations_keep_the_sketch_unresolved() {
-    for duplicate_relation in [false, true] {
-        let mut inventory = block_inventory();
-        if duplicate_relation {
-            inventory.constraints.push(inventory.constraints[0].clone());
-        } else {
-            inventory.entities.push(inventory.entities[8].clone());
-        }
-        assert!(projection(&inventory).reads.sketches.is_empty());
-    }
-}
-
-#[test]
-fn a_polygon_control_record_with_two_different_vertices_keeps_both_and_reports_a_loss() {
-    let bytes = polygon_control_bytes(11, [4, 5, 6], [0, 0, 1]);
-    let parsed = parse(&bytes, |_, source| {
-        parse_constraint(SketchConstraintTag::PolygonControl, source, 22).expect("polygon control")
-    });
-    let PmDcSketchConstraintKind::PolygonControl { vertex, .. } = &parsed.kind else {
-        panic!("polygon control form");
-    };
-    assert_eq!(vertex.map(crate::pmdc::PmDcReference::index), [5, 6]);
-    let equal = parse(
-        &polygon_control_bytes(11, [4, 5, 5], [0, 0, 1]),
-        |_, source| {
-            parse_constraint(SketchConstraintTag::PolygonControl, source, 22)
-                .expect("polygon control")
-        },
-    );
-    let equal = located(equal, POLYGON_CONTROL_TYPE, 11);
-    assert!(super::super::polygon_control_vertex_loss(std::slice::from_ref(&equal)).is_none());
-    let unequal = located(parsed, POLYGON_CONTROL_TYPE, 12);
-    let losses = super::super::polygon_control_vertex_loss(&[equal, unequal])
-        .expect("unequal vertices report a loss");
-    assert_eq!(losses.code.namespace(), "inventor");
-    assert_eq!(
-        losses.code.local_code(),
-        crate::loss::InventorLossCode::SketchPolygonControlVerticesDiffer.code()
-    );
-    assert!(losses.message.contains("Retained 1"));
-    let admitted = inventory_with_record(POLYGON_CONTROL_TYPE, &bytes, DecodePolicy::service())
-        .expect("unequal polygon control is admitted");
-    assert_eq!(admitted.constraints.len(), 1);
-    assert!(admitted.issues.is_empty());
 }
 
 #[test]

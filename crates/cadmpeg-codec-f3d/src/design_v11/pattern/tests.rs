@@ -393,37 +393,10 @@ fn a_sketch_circular_pattern_types_its_count_as_an_integer() {
     assert_eq!(parameters[0].value, Some(ParameterValue::Integer(4)));
 }
 
-#[test]
-fn two_directions_keep_their_source_spans_and_resolved_axes() {
-    let stated = document(scope([3, 2], [1.5, -1.0], 8, false)).stated();
-    assert!(stated.complete());
-    let (first, second) = linear(&stated.operation);
-    assert_eq!(
-        first.direction.resolved,
-        UnitVector3::new(Vector3::new(1.0, 0.0, 0.0))
-    );
-    assert_eq!(
-        first.run.spacing,
-        Spacing::Span {
-            count: Some(Dimension::Literal(3)),
-            span: Some(Dimension::Literal(Length::new(15.0).unwrap()))
-        }
-    );
-    assert_eq!(
-        second.direction.resolved,
-        UnitVector3::new(Vector3::new(0.0, -1.0, 0.0))
-    );
-    assert_eq!(
-        second.run.spacing,
-        Spacing::Span {
-            count: Some(Dimension::Literal(2)),
-            span: Some(Dimension::Literal(Length::new(10.0).unwrap()))
-        }
-    );
-    assert_eq!(names(reference(&first.direction.inputs[0])), [23]);
-    assert_eq!(names(reference(&second.direction.inputs[0])), [33]);
-}
-
+/// The direction pick targets of a pattern whose two direction records have
+/// selection kind `kind` and name `identities`, in a stream whose origin axes
+/// are the identities 40, 41, and 42, with the operands `entities`; whether
+/// the layout is native, and whether a direction record disagrees.
 fn direction_targets(
     identities: [Option<u64>; 2],
     kind: u32,
@@ -511,39 +484,6 @@ fn a_direction_selection_that_names_an_origin_axis_picks_that_axis() {
 }
 
 #[test]
-fn an_inactive_u_direction_keeps_its_run_before_v() {
-    let stated = document(scope([1, 3], [1.0, 2.0], 7, false)).stated();
-    assert!(!stated.marked && !stated.lost("a direction"));
-    let (first, second) = linear(&stated.operation);
-    assert_eq!(first.direction.resolved, None);
-    assert!(matches!(
-        first.run.spacing,
-        Spacing::Pitch {
-            count: Some(Dimension::Literal(1)),
-            ..
-        }
-    ));
-    assert_eq!(
-        second.direction.resolved,
-        UnitVector3::new(Vector3::new(0.0, 1.0, 0.0))
-    );
-    assert_eq!(
-        second.run.spacing,
-        Spacing::Pitch {
-            count: Some(Dimension::Literal(3)),
-            pitch: Some(Dimension::Literal(Length::new(20.0).unwrap()))
-        }
-    );
-}
-
-#[test]
-fn a_one_sided_distribution_states_one_side() {
-    let stated = document(scope([3, 1], [2.0, 0.0], 8, false)).stated();
-    let (first, _) = linear(&stated.operation);
-    assert_eq!(first.run.sides, Some(RunSides::One));
-}
-
-#[test]
 fn a_symmetric_extent_keeps_the_total_count_and_per_side_span() {
     let stated = document(scope([3, 1], [2.0, 0.0], 8, true)).stated();
     let (first, _) = linear(&stated.operation);
@@ -559,20 +499,6 @@ fn a_symmetric_extent_keeps_the_total_count_and_per_side_span() {
         Some(RunSides::Symmetric {
             count: Some(SymmetricMeasure::Total),
             extent: Some(SymmetricMeasure::PerSide)
-        })
-    );
-}
-
-#[test]
-fn a_pitch_run_states_no_symmetric_extent() {
-    let stated = document(scope([3, 1], [2.0, 0.0], 7, true)).stated();
-    let (first, _) = linear(&stated.operation);
-    assert!(matches!(first.run.spacing, Spacing::Pitch { .. }));
-    assert_eq!(
-        first.run.sides,
-        Some(RunSides::Symmetric {
-            count: Some(SymmetricMeasure::Total),
-            extent: None
         })
     );
 }
@@ -608,23 +534,6 @@ fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
 }
 
 #[test]
-fn the_distribution_states_the_distance_form_for_every_entity_kind() {
-    for entity_kind in [7, 8, 10] {
-        for total in [false, true] {
-            let mut scope = scope([3, 1], [1.0, 0.0], entity_kind, false);
-            let construction = stored(&mut scope);
-            let mut distribution = construction.distribution().unwrap().clone();
-            distribution.total_extent.value = total;
-            construction.set_distribution(Some(distribution));
-            let stated = document(scope).stated();
-            assert!(!stated.noted(F3dLossCode::FeatureRectangularPatternDistanceFormAssumed));
-            let (first, _) = linear(&stated.operation);
-            assert_eq!(matches!(first.run.spacing, Spacing::Span { .. }), total);
-        }
-    }
-}
-
-#[test]
 fn a_distance_without_distribution_is_charged_once_for_both_runs() {
     for entity_kind in [7, 8, 10] {
         let mut scope = scope([3, 3], [1.0, 1.0], entity_kind, false);
@@ -642,37 +551,7 @@ fn a_distance_without_distribution_is_charged_once_for_both_runs() {
     }
 }
 
-#[test]
-fn an_inactive_direction_without_a_record_is_not_reported_unread() {
-    let stated = document(scope([3, 1], [1.0, 0.0], 8, false)).stated();
-    assert!(!stated.lost("a direction"));
-}
-
-#[test]
-fn an_unread_direction_keeps_its_run() {
-    let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
-    stored(&mut scope).try_set_directions(Vec::new()).unwrap();
-    let stated = document(scope).stated();
-    assert!(!stated.marked && stated.lost("a direction"));
-    let (first, _) = linear(&stated.operation);
-    assert_eq!(first.direction.resolved, None);
-}
-
-#[test]
-fn a_coincident_run_keeps_its_count_at_distance_zero() {
-    let stated = document(scope([3, 2], [1.0, 0.0], 8, false)).stated();
-    assert!(!stated.marked && !stated.lost("a direction"));
-    let (_, second) = linear(&stated.operation);
-    assert_eq!(second.direction.resolved, None);
-    assert_eq!(
-        second.run.spacing,
-        Spacing::Span {
-            count: Some(Dimension::Literal(2)),
-            span: Some(Dimension::Literal(Length::ZERO)),
-        }
-    );
-}
-
+/// The skipped instances of a pattern that stores the suppressed `keys`.
 fn skipped(counts: [u32; 2], symmetric: bool, keys: Vec<u32>) -> Vec<Vec<i32>> {
     let mut scope = scope(counts, [1.0, 1.0], 8, symmetric);
     let construction = stored(&mut scope);

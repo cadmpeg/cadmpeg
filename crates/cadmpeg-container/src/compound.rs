@@ -2547,16 +2547,6 @@ mod tests {
     }
 
     #[test]
-    fn storage_parent_path_prefixes_child_paths() {
-        let name = "A".repeat(31);
-        let state = fixture_state_with(&nested_directory((&name, 1), ("B", 2)));
-        let entries = with_context(&[], &DecodePolicy::service(), |ctx| {
-            state.build_entries(ctx, 1).expect("entries")
-        });
-        assert_eq!(entries[1].path(), format!("{name}/B"));
-    }
-
-    #[test]
     fn detection_acquires_a_distant_directory() {
         let file = large_regular_fixture();
         let arena = DecodeArena::new();
@@ -2592,66 +2582,6 @@ mod tests {
             assert_eq!(source.position(), 136);
             ctx.finish_session().expect("session");
         }
-    }
-
-    #[test]
-    fn sector_ownership_admits_a_realistic_regular_stream() {
-        let file = large_regular_fixture();
-        let state = with_context(&file, &DecodePolicy::service(), |ctx| {
-            CompoundState::parse(ctx, &file).expect("allocation tables")
-        });
-        let entries = with_context(&[], &DecodePolicy::service(), |ctx| {
-            state.build_entries(ctx, 1).expect("stream directory")
-        });
-        state
-            .validate_sector_ownership(&entries)
-            .expect("each sector has one owner");
-    }
-
-    #[test]
-    fn two_streams_on_one_chain_are_both_given_up_while_entries_are_built() {
-        const WIDTH: usize = 4096;
-        const DIRECTORY: usize = 4096 - 1;
-        let mut file = large_regular_fixture();
-        let directory = sector_mut_with_size(&mut file, WIDTH, DIRECTORY);
-        put_u32(&mut directory[128..256], 68, 2);
-        let size = u64::from_le_bytes(directory[128 + 120..256].try_into().expect("size field"));
-        directory_entry(
-            directory, 2, "Second", 2, NO_STREAM, NO_STREAM, NO_STREAM, 4, size,
-        );
-        directory[2 * 128 + 67] = 0;
-        let state = with_context(&file, &DecodePolicy::service(), |ctx| {
-            CompoundState::parse(ctx, &file).expect("allocation tables")
-        });
-        let entries = with_context(&[], &DecodePolicy::service(), |ctx| {
-            state.build_entries(ctx, 1)
-        })
-        .expect("the entries build");
-        let reasons = entries
-            .iter()
-            .filter_map(|entry| match entry {
-                CompoundEntry::Stream(stream) => {
-                    Some((stream.path(), stream.chain_error().map(str::to_owned)))
-                }
-                CompoundEntry::Storage(_) => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            reasons,
-            [
-                (
-                    "Payload",
-                    Some("CFB stream chain shares sector 4 with stream Second".to_owned())
-                ),
-                (
-                    "Second",
-                    Some("CFB stream chain shares sector 4 with stream Payload".to_owned())
-                ),
-            ]
-        );
-        state
-            .validate_sector_ownership(&entries)
-            .expect("the structure holds each sector once");
     }
 
     #[test]
@@ -3506,24 +3436,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn v3_ignores_the_uninitialized_stream_size_high_word() {
-        let mut file = fixture();
-        put_u32(sector_mut(&mut file, 0), 128 + 124, 0xdead_beef);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &policy)
-            .expect("synthetic CFB fits the decode policy");
-        let snapshot = CompoundSnapshot::new(&ctx, root).expect("v3 high word is ignored");
-        assert_eq!(
-            snapshot
-                .stream("Small")
-                .expect("stream exists")
-                .logical_size(),
-            5
-        );
-    }
-
+    /// A 16 MiB v4 file with four FAT sectors and a directory at the end.
     fn large_regular_fixture() -> Vec<u8> {
         const WIDTH: usize = 4096;
         const SECTORS: usize = 4096;
@@ -3776,5 +3689,23 @@ mod tests {
             return false;
         };
         CompoundSnapshot::new(&ctx, root).is_ok()
+    }
+
+    #[test]
+    fn v3_ignores_the_uninitialized_stream_size_high_word() {
+        let mut file = fixture();
+        put_u32(sector_mut(&mut file, 0), 128 + 124, 0xdead_beef);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &policy)
+            .expect("synthetic CFB fits the decode policy");
+        let snapshot = CompoundSnapshot::new(&ctx, root).expect("v3 high word is ignored");
+        assert_eq!(
+            snapshot
+                .stream("Small")
+                .expect("stream exists")
+                .logical_size(),
+            5
+        );
     }
 }

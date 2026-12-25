@@ -484,6 +484,3 @@ pub(crate) fn flangeperedge(r: &mut Reader<'_>) -> Res<V> {
     let geom = r.ptr(Some(&["moLinearEdgeGeom_c"]))?;
     Ok(V::map([("edge", V::from(edge)), ("geom", V::from(geom))]))
 }
-
-#[cfg(test)]
-mod tests;

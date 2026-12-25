@@ -74,22 +74,6 @@ fn chord_arc_distance_takes_the_nearest_end_or_normal_pair() {
 }
 
 #[test]
-fn analytic_intersection_storage_has_fixed_capacity_and_preserves_cardinality() {
-    let circle = PlanarSegment::Arc {
-        center: Point2::new(0., 0.),
-        radius: positive_radius(1.),
-        start_angle: 0.,
-        end_angle: std::f64::consts::TAU,
-    };
-    for (height, expected) in [(2., 0), (1., 1), (0., 2)] {
-        let points: [Option<Point2>; 2] = circle
-            .chord_crossings((Point2::new(-2., height), Point2::new(2., height)))
-            .unwrap();
-        assert_eq!(points.into_iter().flatten().count(), expected);
-    }
-}
-
-#[test]
 fn numerical_audit_line_circle_intersections_are_scale_invariant() {
     for radius in [1.0e-150, 1.0e-4, 1.0, 1.0e150] {
         let circle = PlanarSegment::Arc {

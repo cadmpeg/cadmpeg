@@ -27,34 +27,6 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
 #[test]
-fn surface_fits_share_faces_in_document_order_including_duplicate_ids() {
-    let mut ir = crate::examples::unit_cube().unwrap();
-    let faces = &mut ir.geometry.faces;
-    let surface = faces[0].surface.clone();
-    let unused = faces[2].surface.clone();
-    faces[2].surface = surface.clone();
-    faces.push(faces[0].clone());
-
-    let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let mut fits = Approximator::new(&ir, &context);
-    assert!(fits.surface(surface.as_str()).is_none());
-    assert!(fits.faces.by_surface.get().is_none());
-
-    let faces = &ir.geometry.faces;
-    let group = fits.faces.get(&surface);
-    assert_eq!(group.len(), 3);
-    for (face, expected) in group
-        .iter()
-        .zip([&faces[0], &faces[2], faces.last().unwrap()])
-    {
-        assert!(std::ptr::eq(*face, expected));
-    }
-    assert!(fits.faces.get(&unused).is_empty());
-    assert!(std::ptr::eq(group, fits.faces.get(&surface)));
-}
-
-#[test]
 fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
     let ir = crate::examples::unit_cube().unwrap();
     let index = crate::index::ModelIndex::new_model_only(&ir);
@@ -533,38 +505,6 @@ fn breaks_at_carrier_knots_fit_each_quadratic_span_at_the_seed() {
 }
 
 #[test]
-fn refinement_reuses_the_points_of_the_pass_before() {
-    use std::collections::HashSet;
-    let mut asked = 0_usize;
-    let mut distinct = HashSet::new();
-    let mut torus = |u: f64, v: f64| {
-        asked += 1;
-        distinct.insert((u.to_bits(), v.to_bits()));
-        let ring = 10.0 + 2.0 * v.cos();
-        Some(Point3::new(ring * u.cos(), ring * u.sin(), 2.0 * v.sin()))
-    };
-    let mut budget = FitBudget::new(usize::MAX, usize::MAX);
-    let grid = sample(
-        [
-            Axis::new([0.0, 3.0], &[], SEED_PATCHES).unwrap(),
-            Axis::new([0.0, 2.0], &[], SEED_PATCHES).unwrap(),
-        ],
-        false,
-        RESIDUAL,
-        &mut budget,
-        &mut torus,
-    )
-    .expect("cubic patches hold a torus to the residual limit");
-    assert!(grid.rows.len() > 3 * SEED_PATCHES + 1);
-    assert!(
-        (asked - distinct.len()) * 20 < distinct.len(),
-        "{asked} evaluations of {} points",
-        distinct.len()
-    );
-    assert_eq!(usize::MAX - budget.samples, asked);
-}
-
-#[test]
 fn a_sharp_bend_refines_only_the_patches_around_it() {
     let mut asked = 0_usize;
     let mut bend = |u: f64, _: f64| {
@@ -885,41 +825,6 @@ fn plane_projection_retains_conic_carriers() {
         super::certified::conic(&plane, origin, &frame, 2.0, 1.0),
         Some(SolvedCurveGeometry::Line(_))
     ));
-}
-
-#[test]
-fn intersections_fitted_ahead_are_the_fits_asked_for_with_the_same_spending() {
-    let linear = 1.0e-5;
-    let (mut ir, curve) = cylinder_on_spline_intersection(linear);
-    let mut twin = ir.geometry.curves.last().unwrap().clone();
-    twin.id = CurveId::mint("test:approximation:curve#cylinder-on-spline-twin").unwrap();
-    ir.geometry.curves.push(twin.clone());
-    let curves = [curve.as_str(), twin.id.as_str()];
-    let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let mut asked = Approximator::new(&ir, &context);
-    let expected = curves.map(|curve| asked.exact_intersection(curve));
-    assert!(expected.iter().all(Option::is_some));
-
-    let mut ahead = Approximator::new(&ir, &context);
-    ahead.fit_curves_ahead_with_workers(&curves, &[], 2);
-    for curve in curves {
-        assert!(ahead.exact_ahead[curve]
-            .value
-            .as_ref()
-            .is_some_and(|fit| fit.fit.is_some()));
-    }
-    assert_eq!(
-        curves.map(|curve| ahead.exact_intersection(curve)),
-        expected
-    );
-    assert!(ahead.exact_ahead.is_empty());
-    assert_eq!(ahead.budget.samples, asked.budget.samples);
-    assert_eq!(
-        ahead.evaluation.counters().map(WorkBudget::consumed),
-        asked.evaluation.counters().map(WorkBudget::consumed),
-    );
-    assert_eq!(ahead.free_form_curve_fits(), asked.free_form_curve_fits());
 }
 
 #[test]

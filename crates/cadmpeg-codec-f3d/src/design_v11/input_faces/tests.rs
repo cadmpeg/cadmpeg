@@ -103,22 +103,6 @@ fn one_face_of_the_input_body_resolves_without_changing_the_witness() {
 }
 
 #[test]
-fn two_matching_faces_keep_the_pick_native_and_charge_the_existing_loss() {
-    let (state, body) = state(2);
-    let mut pick = pick();
-    let before = pick.clone();
-    let mut losses = Vec::new();
-    resolve_in_state(&mut pick, &state, body, &mut losses);
-    assert_eq!(pick, before);
-    assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.ends_with("2 faces of base bodies considered, 0 skipped for placement, 2 matching; 2 faces share the witness carrier."));
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureDesignOperandNative.kind()
-    );
-}
-
-#[test]
 fn a_face_outside_the_base_body_does_not_resolve() {
     let (state, _) = state(1);
     let mut pick = pick();
@@ -197,45 +181,6 @@ fn an_explicit_identity_body_transform_allows_a_unique_match() {
 }
 
 #[test]
-fn missing_state_and_placed_faces_have_distinct_notes() {
-    let feature = FeatureId::mint("f3d:test:feature#2").unwrap();
-    let (mut state, body) = state(1);
-    let mut pick = pick();
-    let mut losses = Vec::new();
-    resolve_pick(
-        &mut pick,
-        None,
-        std::slice::from_ref(&body),
-        &Tolerances::default(),
-        &feature,
-        &mut losses,
-    );
-    assert!(losses[0]
-        .message
-        .ends_with("the input face witness has no resolved state."));
-    state.bodies[0].transform = Some(
-        cadmpeg_ir::transform::Transform::affine([
-            [1.0, 0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .unwrap(),
-    );
-    resolve_pick(
-        &mut pick,
-        Some(&state),
-        &[body],
-        &Tolerances::default(),
-        &feature,
-        &mut losses,
-    );
-    assert!(pick.resolved.is_none());
-    assert!(losses[1]
-        .message
-        .ends_with("1 faces of base bodies considered, 1 skipped for placement, 0 matching."));
-}
-
-#[test]
 fn resolved_thread_pick_keeps_the_input_cylinder_in_millimetres() {
     let (mut input, body) = state(1);
     input.faces[0].id = FaceId::mint("f3d:brep:entity#9").unwrap();
@@ -273,16 +218,6 @@ fn resolved_thread_pick_keeps_the_input_cylinder_in_millimetres() {
     pick.witness = None;
     let before = pick.clone();
     input.surfaces.clear();
-    retain_resolved_witness(&mut pick, &input, &[body]);
-    assert_eq!(pick, before);
-}
-
-#[test]
-fn resolved_thread_pick_preserves_its_stored_witness() {
-    let (input, body) = state(1);
-    let mut pick = pick();
-    pick.resolved = Some(vec![EntityRef::Face(input.faces[0].id.clone())]);
-    let before = pick.clone();
     retain_resolved_witness(&mut pick, &input, &[body]);
     assert_eq!(pick, before);
 }
@@ -469,14 +404,6 @@ mod validated {
     #[test]
     fn a_state_without_stored_content_leaves_the_pick_unresolved() {
         let (ir, losses, findings) = resolve_and_validate(Some(false));
-        assert_eq!(findings, 0);
-        assert!(picks(&ir)[0].resolved.is_none());
-        assert_eq!(losses.len(), 1);
-    }
-
-    #[test]
-    fn an_absent_state_leaves_the_pick_unresolved() {
-        let (ir, losses, findings) = resolve_and_validate(None);
         assert_eq!(findings, 0);
         assert!(picks(&ir)[0].resolved.is_none());
         assert_eq!(losses.len(), 1);

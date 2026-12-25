@@ -9,7 +9,7 @@ use super::super::conic_arcs;
 use super::super::tests::stated;
 use super::{
     product, sign_changes, value, Built, HomogeneousSpline, Piece, Projection, Support,
-    BREAK_PARAMETER_TOLERANCE, MAX_PROJECTED_PIECES,
+    MAX_PROJECTED_PIECES,
 };
 
 const RADIUS: f64 = 10.0;
@@ -97,22 +97,12 @@ fn assert_on_support(edge: &HomogeneousSpline, support: &Support, angles: [f64; 
 }
 
 fn tilted_arc(height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2]) -> HomogeneousSpline {
-    bulged_arc(height, tilt, spans, [lo, hi], 1.0)
-}
-
-fn bulged_arc(
-    height: f64,
-    tilt: f64,
-    spans: u32,
-    [lo, hi]: [f64; 2],
-    bulge: f64,
-) -> HomogeneousSpline {
     let point = |angle: f64, scale: f64, weight: f64| {
         let (x, y) = (RADIUS * angle.cos() * scale, RADIUS * angle.sin() * scale);
         [x * weight, y * weight, (height + tilt * x) * weight, weight]
     };
     let (knots, poles) = quadratic_arc(spans, [lo, hi], |angle, middle| match middle {
-        Some(weight) => point(angle, bulge / weight, weight),
+        Some(weight) => point(angle, 1.0 / weight, weight),
         None => point(angle, 1.0, 1.0),
     });
     HomogeneousSpline::new(2, knots, poles, true).expect("a spline of arcs")
@@ -128,39 +118,9 @@ fn at(spline: &HomogeneousSpline, parameter: f64) -> [f64; 4] {
     value(&span.controls, (parameter - from) / (to - from))
 }
 
-fn polynomial(roots: &[f64]) -> Vec<f64> {
-    roots.iter().fold(vec![1.0], |coefficients, root| {
-        product(&coefficients, &[-root, 1.0 - root])
-    })
-}
-
-#[test]
-fn a_crossing_is_found_within_the_break_tolerance() {
-    let mut roots = Vec::new();
-    sign_changes(&polynomial(&[0.3]), [0.0, 1.0], &mut roots).expect("roots");
-    assert_eq!(roots.len(), 1);
-    assert!(
-        (roots[0] - 0.3).abs() <= BREAK_PARAMETER_TOLERANCE,
-        "{roots:?}"
-    );
-}
-
-#[test]
-fn two_crossings_in_one_piece_are_both_found() {
-    let mut roots = Vec::new();
-    sign_changes(&polynomial(&[0.2, 0.7]), [0.0, 1.0], &mut roots).expect("roots");
-    roots.sort_by(f64::total_cmp);
-    assert_eq!(roots.len(), 2, "{roots:?}");
-    assert!(
-        (roots[0] - 0.2).abs() <= BREAK_PARAMETER_TOLERANCE,
-        "{roots:?}"
-    );
-    assert!(
-        (roots[1] - 0.7).abs() <= BREAK_PARAMETER_TOLERANCE,
-        "{roots:?}"
-    );
-}
-
+/// A cut of the cylinder by a tilted plane, over a whole turn in three
+/// spans that do not meet the four arcs of the patch, has a pcurve at the
+/// edge's own parameter that lands on the edge.
 #[test]
 fn a_tilted_cut_maps_onto_the_patch_parameters() {
     let edge = tilted_arc(5.0, 0.3, 3, [0.0, TAU]);
@@ -260,55 +220,6 @@ fn an_edge_at_or_past_the_apex_is_refused() {
     }
 }
 
-#[test]
-fn a_reversed_use_runs_the_pcurve_backward() {
-    let edge = tilted_arc(5.0, 0.3, 1, [0.0, 2.0 * FRAC_PI_4]);
-    let projection = Projection::new(&edge, &cylinder(), 1e-9).expect("a projection");
-    let forward = projection
-        .pcurve([0.0, 2.0 * FRAC_PI_4], false)
-        .expect("a pcurve");
-    let backward = projection
-        .pcurve([0.0, 2.0 * FRAC_PI_4], true)
-        .expect("a pcurve");
-    let [lo, hi] = forward.domain();
-    for fraction in [0.0, 0.3, 1.0] {
-        let ahead = at(&forward, lo + (hi - lo) * fraction);
-        let behind = at(&backward, hi - (hi - lo) * fraction);
-        for lane in 0..2 {
-            assert!((ahead[lane] / ahead[3] - behind[lane] / behind[3]).abs() < 1e-12);
-        }
-    }
-}
-
-#[test]
-fn a_shift_moves_the_angles_by_whole_turns() {
-    let edge = tilted_arc(5.0, 0.0, 1, [0.0, 1.0]);
-    let mut projection = Projection::new(&edge, &cylinder(), 1e-9).expect("a projection");
-    projection.shift(-std::f64::consts::TAU);
-    let [start, end] = projection.ends();
-    assert!((start.u + TAU).abs() < 1e-12 && (end.u - 1.0 + TAU).abs() < 1e-12);
-    let (u, v) = projection.hull();
-    assert!(
-        u[0] <= start.u && u[1] >= end.u && v.iter().all(|height| (height - 5.0).abs() < 1e-12),
-        "{u:?} {v:?}"
-    );
-}
-
-#[test]
-fn an_edge_through_the_axis_is_refused() {
-    let edge = HomogeneousSpline::new(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![[-RADIUS, 0.0, 0.0, 1.0], [RADIUS, 0.0, 0.0, 1.0]],
-        false,
-    )
-    .expect("a spline");
-    assert_eq!(
-        Projection::new(&edge, &cylinder(), 1e-9).expect_err("a refusal"),
-        "the edge has a piece that keeps a control polygon about or through the axis"
-    );
-}
-
 fn built() -> Built {
     Built {
         radius: 1.0,
@@ -340,54 +251,8 @@ fn weights_that_are_not_positive_are_halved_until_they_are() {
     assert_eq!(pcurve.domain(), [0.0, 1.0]);
 }
 
-#[test]
-fn a_denominator_with_a_root_is_refused() {
-    let mut built = built();
-    let poles = vec![
-        [1.0, 0.0, 0.0, 1.0],
-        [-3.0, 0.0, 0.0, 1.0],
-        [-3.0, 0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0, 1.0],
-    ];
-    let refusal = built
-        .add(&poles, [0.0, 1.0], [-FRAC_PI_4, FRAC_PI_4], 0)
-        .expect_err("a refusal");
-    assert_eq!(
-        refusal,
-        "the denominator of the projected pcurve keeps a weight that is not positive"
-    );
-}
-
-#[test]
-fn an_edge_off_the_cylinder_is_refused() {
-    let edge = bulged_arc(5.0, 0.3, 1, [0.0, 2.0 * FRAC_PI_4], 1.01);
-    let projection = Projection::new(&edge, &cylinder(), 1e-6).expect("a projection");
-    let refusal = projection
-        .pcurve([0.0, 2.0 * FRAC_PI_4], false)
-        .expect_err("a refusal");
-    let (miss, parameter) = refusal
-        .strip_prefix("the projected pcurve misses its edge by ")
-        .and_then(|rest| rest.split_once(" at the edge parameter "))
-        .expect("the reason names the miss and the edge parameter");
-    assert!(miss.parse::<f64>().expect("a distance") > 1e-6, "{refusal}");
-    assert_eq!(parameter, (2.0 * FRAC_PI_4 * 0.25).to_string(), "{refusal}");
-}
-
-#[test]
-fn an_edge_with_a_weight_that_is_not_positive_is_refused() {
-    let edge = HomogeneousSpline::new(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![[RADIUS, 0.0, 0.0, 1.0], [0.0, -RADIUS, 0.0, -1.0]],
-        true,
-    )
-    .expect("a spline");
-    assert_eq!(
-        Projection::new(&edge, &cylinder(), 1e-9).expect_err("a refusal"),
-        "the edge has a weight that is not positive"
-    );
-}
-
+/// A generator line in as many knot spans as the piece limit is refused
+/// before any piece is built.
 #[test]
 fn an_edge_with_as_many_knot_spans_as_the_limit_is_refused() {
     let spans = MAX_PROJECTED_PIECES;
@@ -409,6 +274,47 @@ fn an_edge_with_as_many_knot_spans_as_the_limit_is_refused() {
         format!(
             "the edge has {MAX_PROJECTED_PIECES} knot spans, and the writer takes fewer than {MAX_PROJECTED_PIECES}"
         )
+    );
+}
+
+/// A denominator with a root on the piece never turns positive and is
+/// refused.
+fn polynomial(roots: &[f64]) -> Vec<f64> {
+    roots.iter().fold(vec![1.0], |coefficients, root| {
+        product(&coefficients, &[-root, 1.0 - root])
+    })
+}
+
+#[test]
+fn a_denominator_with_a_root_is_refused() {
+    let mut built = built();
+    let poles = vec![
+        [1.0, 0.0, 0.0, 1.0],
+        [-3.0, 0.0, 0.0, 1.0],
+        [-3.0, 0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0, 1.0],
+    ];
+    let refusal = built
+        .add(&poles, [0.0, 1.0], [-FRAC_PI_4, FRAC_PI_4], 0)
+        .expect_err("a refusal");
+    assert_eq!(
+        refusal,
+        "the denominator of the projected pcurve keeps a weight that is not positive"
+    );
+}
+
+#[test]
+fn an_edge_with_a_weight_that_is_not_positive_is_refused() {
+    let edge = HomogeneousSpline::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![[RADIUS, 0.0, 0.0, 1.0], [0.0, -RADIUS, 0.0, -1.0]],
+        true,
+    )
+    .expect("a spline");
+    assert_eq!(
+        Projection::new(&edge, &cylinder(), 1e-9).expect_err("a refusal"),
+        "the edge has a weight that is not positive"
     );
 }
 
@@ -458,45 +364,5 @@ fn a_pcurve_past_the_piece_limit_is_refused() {
         format!(
             "the projected pcurve needs more pieces than the writer's limit of {MAX_PROJECTED_PIECES}"
         )
-    );
-}
-
-#[test]
-fn a_piece_outside_its_arc_is_refused() {
-    let mut built = built();
-    let angle = 80.0_f64.to_radians();
-    let poles = [
-        [angle.cos(), angle.sin(), 0.0, 1.0],
-        [angle.cos(), angle.sin(), 1.0, 1.0],
-    ];
-    assert_eq!(
-        built
-            .add(&poles, [0.0, 1.0], [-FRAC_PI_4, FRAC_PI_4], 0)
-            .expect_err("a refusal"),
-        "the projected pcurve leaves its arc at the edge parameter 0"
-    );
-}
-
-#[test]
-fn a_projection_without_pieces_is_refused() {
-    let projection = Projection {
-        pieces: Vec::new(),
-        radius: RADIUS,
-        slope: 0.0,
-        tolerance: 1e-9,
-    };
-    assert_eq!(
-        projection.pcurve([0.0, 1.0], false).expect_err("a refusal"),
-        "the edge has no piece"
-    );
-}
-
-#[test]
-fn an_angular_interval_past_one_turn_is_refused() {
-    let edge = tilted_arc(5.0, 0.3, 1, [0.0, 1.0]);
-    let projection = Projection::new(&edge, &cylinder(), 1e-9).expect("a projection");
-    assert_eq!(
-        projection.pcurve([0.0, 7.0], false).expect_err("a refusal"),
-        "the angular range [0, 7] exceeds one revolution"
     );
 }

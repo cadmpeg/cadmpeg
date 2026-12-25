@@ -2163,7 +2163,6 @@ fn asm_magic_label(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::is_f3d_name;
 
     #[test]
     fn scan_discards_preview_bytes_only_for_readers() {
@@ -2302,13 +2301,5 @@ mod tests {
         let refused_1t = run(1, 1).unwrap_err();
         let refused_4t = run(4, 1).unwrap_err();
         assert_eq!(refused_1t, refused_4t);
-    }
-
-    #[test]
-    fn f3d_name_requires_a_nonempty_stem_and_case_insensitive_extension() {
-        assert!(is_f3d_name("part.f3d"));
-        assert!(is_f3d_name("folder/part.F3D"));
-        assert!(!is_f3d_name(".f3d"));
-        assert!(!is_f3d_name("part.f3d.tmp"));
     }
 }

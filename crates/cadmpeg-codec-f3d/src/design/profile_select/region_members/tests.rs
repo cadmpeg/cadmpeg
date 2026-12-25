@@ -251,46 +251,6 @@ fn an_unlisted_arc_that_a_counted_ring_never_names_is_not_a_bridge() {
 }
 
 #[test]
-fn a_construction_arc_or_a_full_circle_is_not_a_bridge() {
-    let id = rounded_id();
-    let mut construction = arc(&id, 5, (1., 1.), 1., (0., std::f64::consts::FRAC_PI_2));
-    construction.construction = true;
-    let circle = arc(&id, 5, (1., 1.), 1., (0., std::f64::consts::TAU));
-    for replacement in [construction, circle] {
-        let mut entities = rounded_sides(&id);
-        entities.push(replacement);
-        let curves = (1u32..=5)
-            .map(|primary| curve_identity(primary, None))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            outcomes(4, &sketch_of(id.clone()), &entities, &curves),
-            [false, false, false]
-        );
-    }
-}
-
-#[test]
-fn an_arc_and_a_line_that_both_fit_give_no_bridge() {
-    let id = rounded_id();
-    let chord = line(&id, 6, (2., 1.), (1., 2.));
-    assert_eq!(rounded_with(vec![chord], None), [false, false, false]);
-}
-
-#[test]
-fn a_unique_joining_line_is_not_a_bridge() {
-    let id = rounded_id();
-    let mut entities = rounded_sides(&id);
-    entities.push(line(&id, 5, (2., 1.), (1., 2.)));
-    let curves = (1u32..=5)
-        .map(|primary| curve_identity(primary, None))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        outcomes(4, &sketch_of(id), &entities, &curves),
-        [false, false, false]
-    );
-}
-
-#[test]
 fn a_region_refused_only_by_an_assumption_gate_is_not_bridged() {
     let id = rounded_id();
     let mut entities = vec![

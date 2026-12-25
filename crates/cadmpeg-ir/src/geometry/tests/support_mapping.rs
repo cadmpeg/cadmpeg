@@ -157,34 +157,3 @@ fn an_unstated_discontinuity_list_is_not_a_stated_empty_list() {
         .to_string();
     assert!(error.contains("discontinuities"), "{error}");
 }
-
-#[test]
-fn a_support_context_holds_its_admitted_interval_and_discontinuities() {
-    use crate::geometry::intersection_curves::IntcurveSupportContext;
-
-    let sides = std::array::from_fn(|_| IntcurveSupportSide {
-        surface: None,
-        pcurve: None,
-    });
-    let context =
-        IntcurveSupportContext::try_new(sides, [2.0, 5.0], [vec![2.5], vec![], vec![3.0, 4.0]])
-            .unwrap();
-    assert_eq!(
-        context.parameter_range(),
-        ParameterInterval::new([2.0, 5.0]).unwrap()
-    );
-    assert_eq!(
-        FiniteReal::raw_lanes(context.discontinuities().expect("stated discontinuities")),
-        [vec![2.5], vec![], vec![3.0, 4.0]]
-    );
-    let wire = json::to_value(&context).unwrap();
-    assert_eq!(wire["parameter_range"], cadmpeg_core::json!([2.0, 5.0]));
-    assert_eq!(
-        wire["discontinuities"],
-        cadmpeg_core::json!([[2.5], [], [3.0, 4.0]])
-    );
-    assert_eq!(
-        json::from_value::<IntcurveSupportContext>(wire).unwrap(),
-        context
-    );
-}

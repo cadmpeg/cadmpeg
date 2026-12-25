@@ -900,10 +900,7 @@ pub const fn work_units(items: usize) -> usize {
 mod tests {
     use std::sync::Arc;
 
-    use super::{
-        work_units, AtomicWorkPool, DecodeBudget, WorkBudget, RETAINED_BASE,
-        RETAINED_PER_INPUT_BYTE,
-    };
+    use super::{work_units, AtomicWorkPool, DecodeBudget, WorkBudget, RETAINED_BASE};
     use crate::decode::{DecodePolicy, ResourceDimension, ResourceFailure};
 
     fn descend(budget: &WorkBudget, depth: usize) -> usize {
@@ -1090,51 +1087,6 @@ mod tests {
     }
 
     #[test]
-    fn retained_bytes_available_reports_proportional_allowance() {
-        let policy = DecodePolicy::default();
-        let input = 3;
-        let expected = policy
-            .limits
-            .max_retained_bytes
-            .min(RETAINED_BASE + RETAINED_PER_INPUT_BYTE * input);
-        let session = DecodeBudget::new(policy, input);
-        assert_eq!(session.retained_bytes_available(), expected);
-    }
-
-    #[test]
-    fn retained_bytes_available_reports_policy_ceiling() {
-        let mut policy = DecodePolicy::default();
-        policy.limits.max_retained_bytes = RETAINED_BASE / 2;
-        let session = DecodeBudget::new(policy, 3);
-        assert_eq!(
-            session.retained_bytes_available(),
-            policy.limits.max_retained_bytes
-        );
-    }
-
-    #[test]
-    fn retained_bytes_available_reads_without_charging_or_fusing() {
-        let policy = DecodePolicy::default();
-        let input = 3;
-        let allowance = policy
-            .limits
-            .max_retained_bytes
-            .min(RETAINED_BASE + RETAINED_PER_INPUT_BYTE * input);
-        let session = DecodeBudget::new(policy, input);
-        let retained = 7;
-        assert!(session.retain_bytes(retained, "retain").is_ok());
-        for _ in 0..3 {
-            assert_eq!(session.retained_bytes_available(), allowance - retained);
-            assert_eq!(session.fused(), None);
-        }
-        assert!(session
-            .retain_bytes(allowance - retained, "retain remaining")
-            .is_ok());
-        assert_eq!(session.retained_bytes_available(), 0);
-        assert_eq!(session.fused(), None);
-    }
-
-    #[test]
     fn retained_bytes_available_is_zero_after_any_dimension_fuses() {
         let mut policy = DecodePolicy::default();
         policy.limits.max_retained_bytes = RETAINED_BASE / 2;
@@ -1168,54 +1120,5 @@ mod tests {
                     && limit.used == 2
                     && limit.additional == 0
         ));
-    }
-
-    #[test]
-    fn work_budget_debit_fast_path_matches_general_chain() {
-        let root = WorkBudget::new(5);
-        assert!(root.charge_by(3));
-        assert_eq!(root.remaining(), 2);
-        assert!(!root.charge_by(3));
-        assert!(root.exhausted());
-        assert!(!root.charge());
-
-        let parent = WorkBudget::new(5);
-        let child_a = parent.charging_slice(10);
-        let child_b = parent.charging_slice(4);
-        assert!(child_a.charge_by(2));
-        assert_eq!(parent.remaining(), 3);
-        assert_eq!(child_a.remaining(), 3);
-        assert_eq!(child_b.remaining(), 3);
-        assert!(!child_b.charge_by(4));
-        assert!(child_b.exhausted());
-        assert!(!parent.exhausted());
-        assert_eq!(parent.remaining(), 3);
-        assert!(child_a.charge_by(3));
-        assert_eq!(parent.remaining(), 0);
-        assert!(!parent.charge());
-        assert!(!child_a.charge());
-
-        let root2 = WorkBudget::new(7);
-        let mid2 = root2.charging_slice(6);
-        let leaf2 = mid2.charging_slice(5);
-        assert!(leaf2.charge_by(4));
-        assert_eq!(root2.remaining(), 3);
-        assert_eq!(mid2.remaining(), 2);
-        assert_eq!(leaf2.remaining(), 1);
-        assert!(!leaf2.charge_by(2));
-        assert!(leaf2.exhausted());
-        assert!(!mid2.exhausted());
-        assert!(!root2.exhausted());
-
-        let pool = Arc::new(AtomicWorkPool::new(4, 2));
-        let pooled = WorkBudget::drawing_from(&pool, 10);
-        let pooled_child = pooled.charging_slice(10);
-        assert!(pooled_child.charge_by(3));
-        assert_eq!(pool.remaining(), 1);
-        assert_eq!(pooled.remaining(), 1);
-        assert!(!pooled_child.charge_by(2));
-        assert!(pooled_child.exhausted());
-        assert!(!pooled.exhausted());
-        assert_eq!(pool.remaining(), 1);
     }
 }

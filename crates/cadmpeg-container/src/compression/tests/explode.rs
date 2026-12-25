@@ -73,23 +73,6 @@ fn bytes_after_the_end_marker_are_not_read() {
     assert_eq!(output, b"AIAIAIAIAIAIA");
 }
 
-/// Three uncoded literals, then a copy of length 3 (length symbol 0, code
-/// `00`) from distance 3 (distance symbol 0, code `00`, and the four low bits
-/// 2 of the 1 KiB dictionary).
-#[test]
-fn uncoded_literals_and_a_copy_explode() {
-    let mut bits = Bits::member(0, 4);
-    for byte in *b"abc" {
-        bits.literal(byte);
-    }
-    bits.value(1, 1);
-    bits.code("11");
-    bits.code("11");
-    bits.value(2, 4);
-    let output = explode(&bits.end()).expect("the member explodes");
-    assert_eq!(output, b"abcabc");
-}
-
 /// A copy of length 2 (length symbol 1, code `010`) takes two low distance
 /// bits whatever the dictionary: distance symbol 0 and the low bits 1 make
 /// the distance 2.

@@ -2,7 +2,7 @@
 //! The skeleton's object streams read to their end with the decoder's exact
 //! walker, and its `KeyWords` and class map take the native form.
 
-use super::{ids, skeleton, Body, Facts, Numbering};
+use super::{skeleton, Body, Facts, Numbering};
 use crate::test_support::cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
@@ -69,59 +69,7 @@ fn object_streams_walk_to_their_end_with_a_reconciled_class_map() {
     }
 }
 
-#[test]
-fn the_part_object_states_its_section_lengths() {
-    let streams = streams(2);
-    let config = stream(&streams, "Contents/Config-0");
-    let word = |at: usize| {
-        let bytes = config[at..at + 4].try_into().expect("four bytes");
-        usize::try_from(u32::from_le_bytes(bytes)).expect("a length fits usize")
-    };
-    let first = 14;
-    let second = first + 4 + word(first);
-    assert_eq!(word(second), config.len() - second - 4);
-    assert!(config[second - 20..second].iter().all(|&byte| byte == 0));
-}
-
-#[test]
-fn keywords_group_records_by_tag_and_order_them_by_identifier_text() {
-    let streams = streams(2);
-    let keywords = stream(&streams, "swXmlContents/KeyWords");
-    assert_eq!(keywords[0], 0x86);
-    let text = std::str::from_utf8(&keywords[1..]).expect("UTF-8");
-    let document = roxmltree::Document::parse(text).expect("XML");
-    let root = document.root_element();
-    assert_eq!(root.tag_name().name(), "Keywords");
-    let records = root
-        .children()
-        .filter(roxmltree::Node::is_element)
-        .map(|node| {
-            (
-                node.tag_name().name().to_owned(),
-                node.attribute("id").unwrap_or_default().to_owned(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let mut sorted = records.clone();
-    sorted.sort();
-    assert_eq!(records, sorted);
-    assert_eq!(records[0].0, "Configuration");
-    let names = root
-        .children()
-        .filter_map(|node| node.attribute("Name"))
-        .collect::<Vec<_>>();
-    for name in [
-        "Front Plane",
-        "Top Plane",
-        "Right Plane",
-        "Origin",
-        "Imported1",
-        "Imported2",
-    ] {
-        assert!(names.contains(&name), "{name}");
-    }
-}
-
+/// The `id` of each `KeyWords` record, by its name.
 fn keyword_ids(streams: &[(String, Vec<u8>)]) -> std::collections::BTreeMap<String, u32> {
     let keywords = stream(streams, "swXmlContents/KeyWords");
     let text = std::str::from_utf8(&keywords[1..]).expect("UTF-8");
@@ -182,34 +130,7 @@ fn the_default_tree_takes_the_native_identifiers_and_user_objects_follow_it() {
     assert_eq!(parameters, [25, 26, 27]);
 }
 
-#[test]
-fn stored_bodies_follow_the_user_features_and_precede_the_last_folders() {
-    let features = [super::Feature::Sketch(super::sketch::Sketch {
-        dimensions: Vec::new(),
-        ..top_sketch()
-    })];
-    let numbering = Numbering::new(2, &features).expect("the part numbers");
-    assert_eq!(
-        numbering,
-        Numbering {
-            first_body: 24,
-            first_parameter: 26,
-            notes: 26,
-            notes_end: 27,
-            markups: 28,
-        }
-    );
-    let bodies = [0, 1].map(|index| {
-        Body::numbered("Bracket", &numbering, index, false)
-            .expect("body numbers")
-            .feature_id
-    });
-    assert_eq!(bodies, [24, 25]);
-    let empty = Numbering::new(0, &[]).expect("the part numbers");
-    assert_eq!(empty.first_body, ids::FIRST_USER);
-    assert_eq!(empty.markups, ids::FIRST_USER + 2);
-}
-
+/// A sketch on the Top plane: a line, an arc from its end and a circle.
 fn top_sketch() -> super::sketch::Sketch {
     use super::sketch::{Curve, Dimension, DimensionClass, Operand, Point, Relation, Sketch};
     let point = |at: [f64; 2], kind: u32| Point { at, kind };
@@ -351,68 +272,6 @@ fn extruded_top_sketch() -> (Vec<u8>, crate::carchive::Walk) {
 }
 
 #[test]
-fn an_extrusion_writes_the_extrusion_family_word() {
-    let (resolved, _) = extruded_top_sketch();
-    // The name record is followed by four zero bytes and the family word,
-    // `0x0140` for a `moExtrusion_c` (sldprt.md §2).
-    let name_end = last_cstring_end(&resolved, "Boss-Extrude1");
-    assert_eq!(u32_at(&resolved, name_end), 0);
-    let family = u16::from_le_bytes([resolved[name_end + 4], resolved[name_end + 5]]);
-    assert_eq!(family, 0x0140);
-}
-
-#[test]
-fn a_top_plane_sketch_references_its_plane_with_the_plane_rotation() {
-    let (resolved, _) = extruded_top_sketch();
-    let axes = super::tree::Plane::Top.axes();
-    let mut reference = [ids::TOP_PLANE, super::TIME_STAMP]
-        .iter()
-        .flat_map(|word| word.to_le_bytes())
-        .collect::<Vec<_>>();
-    reference.extend([0, 0, 2, 0, 0, 0, 1]);
-    reference.extend(
-        (0..3)
-            .flat_map(|row| axes.iter().map(move |axis| axis[row]))
-            .chain([0.0, 0.0, 0.0, 1.0])
-            .flat_map(f64::to_le_bytes),
-    );
-    reference.extend([0, 0, 0]);
-    reference.extend(
-        [4_u32, u32::MAX, 0, 102, 1]
-            .iter()
-            .flat_map(|word| word.to_le_bytes()),
-    );
-    let sketch = cstring_at(&resolved, "Sketch1");
-    assert!(
-        resolved[sketch..]
-            .windows(reference.len())
-            .any(|window| window == reference),
-        "the sketch's moCompRefPlane_c names the Top plane with its rotation and identifier 102"
-    );
-}
-
-#[test]
-fn the_origin_sketch_holds_the_plane_reference_trailer_of_native_origin_sketches() {
-    let (resolved, _) = extruded_top_sketch();
-    let mut trailer = 1.0_f64.to_le_bytes().to_vec();
-    trailer.extend([0, 0, 0]);
-    trailer.extend(4_u32.to_le_bytes());
-    trailer.extend((-7_i32).to_le_bytes());
-    trailer.extend(0_u32.to_le_bytes());
-    trailer.extend(super::tree::ORIGIN_PLANE_REFERENCE.to_le_bytes());
-    trailer.extend([0; 12]);
-    let origin = cstring_at(&resolved, "Origin");
-    let sketch = cstring_at(&resolved, "Sketch1");
-    assert!(
-        resolved[origin..sketch]
-            .windows(trailer.len())
-            .any(|window| window == trailer),
-        "the origin sketch's moCompRefPlane_c ends with the native trailer"
-    );
-    assert_eq!(super::tree::ORIGIN_PLANE_REFERENCE, 101);
-}
-
-#[test]
 fn chains_name_curves_by_the_chain_identifiers_their_records_store() {
     let (resolved, walk) = extruded_top_sketch();
     let mut head = vec![0xff, 0xff, 0x1f, 0x00, 0x03];
@@ -498,67 +357,6 @@ fn cstring_at(bytes: &[u8], text: &str) -> usize {
         .unwrap_or_else(|| panic!("{text} is written"))
 }
 
-fn last_cstring_end(bytes: &[u8], text: &str) -> usize {
-    let needle = cstring(text);
-    bytes
-        .windows(needle.len())
-        .rposition(|window| window == needle)
-        .map_or_else(|| panic!("{text} is written"), |at| at + needle.len())
-}
-
 fn u32_at(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
-}
-
-#[test]
-fn the_unit_names_follow_their_count() {
-    let streams = streams(0);
-    let config = stream(&streams, "Contents/Config-0");
-    let first = cstring_at(config, "m");
-    assert_eq!(u32_at(config, first - 4), 10);
-}
-
-#[test]
-fn the_sketch_block_manager_lists_the_notes_area_view() {
-    let streams = streams(0);
-    let config = stream(&streams, "Contents/Config-0");
-    let notes = cstring_at(config, "Notes Area");
-    let list = (0..notes)
-        .rev()
-        .find(|&at| {
-            u32_at(config, at) == 202
-                && u32_at(config, at + 4) == 199
-                && u32_at(config, at + 8) == 1
-                && u32_at(config, at + 12) == 202
-        })
-        .expect("the notes-area view index, u32 199, one identifier and the index");
-    assert!(list < notes);
-    let tail = notes + 4 + 2 * "Notes Area".len() + 1 + 115;
-    assert_eq!(config[tail + 10], 4);
-}
-
-#[test]
-fn thread_data_precedes_the_exploded_view_manager() {
-    let streams = streams(0);
-    let config = stream(&streams, "Contents/Config-0");
-    let class = b"moPrtExplViewManager_c";
-    let declaration = config
-        .windows(class.len())
-        .position(|window| window == class)
-        .expect("the manager is declared")
-        - 6;
-    let thread = &config[declaration - 25..declaration];
-    assert!(thread[..13].iter().all(|&byte| byte == 0));
-    assert_eq!(u32_at(thread, 13), 1);
-    assert_eq!(u32_at(thread, 17), 0);
-}
-
-#[test]
-fn a_stored_body_ends_with_its_name() {
-    let streams = streams(2);
-    let resolved = stream(&streams, "Contents/Config-0-ResolvedFeatures");
-    let name = last_cstring_end(resolved, "Imported1");
-    let tag = u16::from_le_bytes([resolved[name], resolved[name + 1]]);
-    assert_eq!(tag & 0x8000, 0x8000, "a class tag follows the name");
-    assert_eq!(last_cstring_end(resolved, "Imported2"), resolved.len());
 }

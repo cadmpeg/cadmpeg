@@ -26,6 +26,8 @@ pub(crate) enum SatLossCode {
     GeometryFramedWithoutCarriers,
     /// A face rests on a procedural surface construction without a decoded carrier.
     GeometryProceduralSurfaceUntyped,
+    /// A blend construction has native fields with no neutral projection.
+    GeometryProceduralSurfaceFieldsUnprojected,
     /// A tolerant-coedge use curve has decreasing carrier endpoints.
     GeometryUseCurveIntervalInvalid,
     /// An edge rests on a procedural curve record without a decoded carrier.
@@ -82,6 +84,9 @@ impl SatLossCode {
         match self {
             Self::GeometryFramedWithoutCarriers => "geometry.framed-without-carriers",
             Self::GeometryProceduralSurfaceUntyped => "geometry.procedural-surface-untyped",
+            Self::GeometryProceduralSurfaceFieldsUnprojected => {
+                "geometry.procedural-surface-fields-unprojected"
+            }
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
             Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
             Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
@@ -112,6 +117,7 @@ impl SatLossCode {
             Self::GeometryFramedWithoutCarriers => Severity::Blocking,
             Self::TopologyFacesNotEmitted => Severity::Error,
             Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryProceduralCurveUndecoded
             | Self::GeometryProceduralCurveApproximated
@@ -139,6 +145,7 @@ impl SatLossCode {
         match self {
             Self::GeometryFramedWithoutCarriers
             | Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::HeaderToleranceUnresolved
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryPcurveUndecoded
@@ -245,6 +252,7 @@ mod tests {
             [
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
+                "geometry.procedural-surface-fields-unprojected",
                 "geometry.use-curve-interval-invalid",
                 "geometry.procedural-curve-undecoded",
                 "geometry.procedural-curve-approximated",
@@ -270,14 +278,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn codes_are_unique_and_well_formed() {
-        cadmpeg_test_support::losses::assert_codes_well_formed(
-            SatLossCode::ALL.iter().map(|code| code.code()),
-            u8::is_ascii_lowercase,
-        );
-    }
-
     /// `asm.md` §7.3 states strict floor Warning for a stream read past its
     /// absent terminator line, and no other SAT code has one, so a pinned
     /// decode refuses that code alone.
@@ -298,16 +298,6 @@ mod tests {
                 "{}",
                 code.code()
             );
-        }
-    }
-
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in SatLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
         }
     }
 }

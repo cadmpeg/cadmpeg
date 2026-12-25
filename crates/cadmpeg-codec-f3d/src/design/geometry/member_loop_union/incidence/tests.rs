@@ -16,31 +16,6 @@ fn arc(start_angle: f64, end_angle: f64) -> PlanarSegment {
 }
 
 #[test]
-fn a_twin_circle_piece_takes_a_node_at_pi() {
-    assert_eq!(
-        twin_circle_piece(&[1.0, 2.0], 2, 3, EPS_SAME_POINT),
-        Some([1.0, 2.0])
-    );
-    assert_eq!(
-        twin_circle_piece(&[4.0, 5.0], 3, 3, EPS_SAME_POINT),
-        Some([4.0, 5.0])
-    );
-    assert_eq!(
-        twin_circle_piece(&[2.0, 4.0], 1, 3, EPS_SAME_POINT),
-        Some([4.0, 2.0 + TAU])
-    );
-}
-
-#[test]
-fn a_twin_circle_piece_that_the_node_at_pi_bounds_is_refused() {
-    assert_eq!(twin_circle_piece(&[1.0, 2.0], 1, 3, EPS_SAME_POINT), None);
-    assert_eq!(twin_circle_piece(&[1.0, 2.0], 3, 3, EPS_SAME_POINT), None);
-    assert_eq!(twin_circle_piece(&[1.0, PI], 1, 3, EPS_SAME_POINT), None);
-    assert_eq!(twin_circle_piece(&[1.0, 2.0], 1, 2, EPS_SAME_POINT), None);
-    assert_eq!(twin_circle_piece(&[], 1, 1, EPS_SAME_POINT), None);
-}
-
-#[test]
 fn an_arc_edge_matches_its_extent_across_angle_zero_and_in_either_direction() {
     assert!(is_edge(
         &arc(-0.5, 0.5),

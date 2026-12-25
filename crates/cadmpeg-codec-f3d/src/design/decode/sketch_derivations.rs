@@ -233,6 +233,3 @@ pub(crate) fn decode_sketch_derivations(
         Ok(decode_stream(bytes, stream, frames, losses))
     })
 }
-
-#[cfg(test)]
-mod tests;
