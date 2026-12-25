@@ -171,8 +171,6 @@ fn a_vertex_free_edge_on_a_closed_curve_is_written_with_one_vertex_at_its_start(
     );
 }
 
-/// A vertex-free edge closes within the binding allowance of the edge: 0.01 mm,
-/// or its own tolerance where that is larger (CADIR part 10, Coincidence).
 #[test]
 fn a_vertex_free_edge_whose_ends_meet_within_the_allowance_is_written() {
     for (gap, tolerance, written) in [

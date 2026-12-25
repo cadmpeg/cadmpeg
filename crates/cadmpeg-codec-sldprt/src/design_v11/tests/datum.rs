@@ -41,7 +41,6 @@ struct Part {
     ir: CadIr,
     native: SldprtNative,
     datums: Datums,
-    /// What the archive walk read, where the test gives the lanes to the reader.
     walked: Option<ExactProfiles>,
 }
 

@@ -291,7 +291,6 @@ fn overflowing_cone_lift() -> (SurfaceGeometry, PcurveGeometry) {
     )
 }
 
-/// Whether the lift of `pcurve` over `[0, 1]` reaches `endpoints`.
 fn lift_reaches((cone, pcurve): (SurfaceGeometry, PcurveGeometry), endpoints: [Point3; 2]) -> bool {
     crate::test_support::with_service_context(|ctx| {
         pcurve_lift_reaches_endpoints(

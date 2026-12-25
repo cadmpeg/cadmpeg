@@ -55,7 +55,6 @@ struct Field {
     ty: Vec<TokenTree>,
 }
 
-/// One argument of a `#[serde(...)]` attribute.
 struct Item {
     key: String,
     text: String,
@@ -267,7 +266,6 @@ fn attributes(tokens: &[TokenTree], at: &mut usize) -> Result<Vec<Vec<Item>>, St
     Ok(serde)
 }
 
-/// The arguments of one `serde(...)` attribute.
 fn items(stream: TokenStream) -> Result<Vec<Item>, String> {
     let tokens: Vec<TokenTree> = stream.into_iter().collect();
     let mut found = Vec::new();

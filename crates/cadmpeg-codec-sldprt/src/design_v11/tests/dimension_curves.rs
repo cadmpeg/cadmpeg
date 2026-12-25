@@ -338,10 +338,6 @@ fn a_dimension_circle_no_face_lies_on_is_construction_and_its_unnamed_twin_is_le
     assert_no_design_findings(&ir);
 }
 
-/// A cylinder of their radius lies on two built circles on one carrier: the
-/// first stays profile geometry, and the second, which a relation names, is
-/// construction before the cylinder is read, so the profile holds the
-/// circle once.
 #[test]
 fn a_dimension_circle_repeating_a_witnessed_one_is_construction() {
     let mut ir = with_dimension_circle([10.0, 10.0], 3.0);
@@ -483,9 +479,6 @@ fn a_dimension_circle_repeating_two_arcs_names_the_first() {
     );
 }
 
-/// A built circle with a cylinder of its radius on an axis along the sketch
-/// normal through its center is the solid's hole: it stays profile geometry,
-/// and the pick's regions differ from the stored profile by that hole.
 #[test]
 fn a_dimension_circle_on_a_coaxial_cylinder_stays() {
     let mut ir = with_dimension_circle([10.0, 10.0], 3.0);

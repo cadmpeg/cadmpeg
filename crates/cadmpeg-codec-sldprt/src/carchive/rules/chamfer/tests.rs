@@ -6,7 +6,6 @@ use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The declaration of the first identity rep of a surface-identity tail.
 const SURFACE_ID_REP: &[u8] = b"\xff\xff\x01\x00\x10\x00moSurfaceIdRep_c";
 const OWNER: &[u8] = b"\xff\xff\x01\x00\x06\x00moFR_c";
 

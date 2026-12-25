@@ -105,8 +105,6 @@ fn anonymous_body(body: &[u8]) -> Vec<u8> {
     crc_chunk(ArchiveVersion::V8, 0x4000_8000, body)
 }
 
-/// The PostScript name only comes from the description when the stamp says
-/// the writer is newer than 2018-02-23. An unstamped archive drops it.
 #[test]
 fn unstamped_legacy_text_style_charges_the_font_name_stamp_loss() {
     let bytes = legacy_text_style_bytes();

@@ -46,7 +46,6 @@ pub(crate) struct SpaceItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SpaceMap {
     items: Vec<SpaceItem>,
-    /// The serials of the free list.
     free: BTreeSet<u16>,
 }
 
@@ -110,9 +109,7 @@ pub(crate) struct Object<'a> {
 }
 
 pub(crate) enum ClusterMapError {
-    /// A stream could not be opened without hitting a session resource limit.
     Read(String),
-    /// A required stream is absent, malformed, or names an overflowing cluster.
     Invalid(String),
 }
 

@@ -21,11 +21,9 @@ enum Step {
     Assign {
         target: ParameterRef,
         kind: ValueKind,
-        /// `None` where the value has no neutral form.
         value: Option<Node<ParameterRef>>,
     },
     If {
-        /// `None` where the condition has no neutral form.
         condition: Option<Node<ParameterRef>>,
         then: Vec<Step>,
         otherwise: Vec<Step>,
@@ -35,8 +33,6 @@ enum Step {
 #[derive(Debug, PartialEq)]
 pub(super) struct Program {
     steps: Vec<Step>,
-    /// The steps state every construct of the text under the source's
-    /// semantics.
     exact: bool,
 }
 

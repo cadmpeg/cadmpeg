@@ -63,7 +63,6 @@ fn widen_discriminator(frame: &mut Vec<u8>, discriminator: u64) {
     frame.splice(22..22, [0; 4]);
 }
 
-/// The text scalar envelope of a text parameter's owner: `00` + LP-UTF16 `text`.
 fn text_envelope(text: &str) -> Vec<u8> {
     let mut envelope = vec![0];
     lp_utf16(&mut envelope, text);
@@ -523,8 +522,6 @@ fn legacy_parameter_owner_88_repeats_a_nonzero_scope_without_a_scalar_lane() {
     .is_none());
 }
 
-/// Ends a frame's scope lane at its variant byte by dropping the zero byte
-/// that follows it.
 fn without_variant_padding(mut frame: Vec<u8>) -> Vec<u8> {
     frame.remove(frame.len() - 24);
     frame

@@ -11,7 +11,6 @@ use crate::geometry::helix::{
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 
-/// The surface path as a helix curve over the surface's path angle interval.
 pub(super) fn path_helix(surface: &HelixSurfaceConstruction) -> Option<HelixCurveConstruction> {
     let path = surface.path();
     let [first, second] = surface.dimension_range().get();
@@ -30,7 +29,6 @@ pub(super) fn path_helix(surface: &HelixSurfaceConstruction) -> Option<HelixCurv
     .ok()
 }
 
-/// The radial vector `ρ(t)` and its derivative `τ(t)` of the path frame.
 fn path_frame(path: &HelixCurveConstruction, parameter: f64) -> (Vector3, Vector3) {
     let (sine, cosine) = parameter.portable_sin_cos();
     let (major, minor) = (path.major().get(), path.minor().get());
@@ -40,8 +38,6 @@ fn path_frame(path: &HelixCurveConstruction, parameter: f64) -> (Vector3, Vector
     )
 }
 
-/// The displacement `d(t) = x ρ(t) + y τ(t) + z n` of the linear surface from
-/// its path per unit of `u`, and `d'(t)`. `axis` is the unit axis `n`.
 pub(super) fn line_profile(
     path: &HelixCurveConstruction,
     direction: Vector3,

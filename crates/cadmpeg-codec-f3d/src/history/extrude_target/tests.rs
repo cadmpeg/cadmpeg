@@ -32,8 +32,6 @@ fn to_face(offset: f64) -> TravelSides {
     })
 }
 
-/// The fixture starts at 7.5 above the plane of the sketch and ends 1.5 below
-/// its face.
 pub(super) fn fixture() -> (
     ExtrudeTravel,
     Sketch,
@@ -297,8 +295,6 @@ fn conflicting_candidates_without_unique_cap_agreement_stay_native() {
     }
 }
 
-/// The offset runs along the outward normal of the target face, also when that
-/// normal runs against the travel.
 #[test]
 fn a_target_offset_runs_along_the_outward_normal_of_its_face() {
     for (forward, cap) in [(true, 24.0), (false, 16.0)] {
@@ -359,8 +355,6 @@ fn a_lateral_plane_with_its_origin_on_a_cap_is_not_a_cap_match() {
     assert_unresolved_target(&face, &slots, &losses);
 }
 
-/// The losses of the history binding and the target step, for a recipe of a
-/// changed boundary that names face 100 at -8. Face 101 lies at `beside`.
 fn losses_of_a_changed_boundary(cap: f64, beside: f64) -> Vec<LossNote> {
     let (target, slots, losses) = run_steps(
         false,

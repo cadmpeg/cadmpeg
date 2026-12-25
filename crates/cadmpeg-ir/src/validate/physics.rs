@@ -19,7 +19,6 @@ struct Arenas<'ir> {
     colliders: BorrowedIdentities<'ir, ()>,
     articulations: BorrowedIdentities<'ir, ()>,
     scenes: BorrowedIdentities<'ir, ()>,
-    /// The design features whose operation is a joint.
     joints: BorrowedIdentities<'ir, ()>,
 }
 

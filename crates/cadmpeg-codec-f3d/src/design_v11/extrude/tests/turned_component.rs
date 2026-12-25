@@ -21,15 +21,10 @@ const SKETCH: u32 = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Placed {
-    /// Turned by 180 degrees about x and moved along z.
     Turned,
     Aligned,
-    /// The carrier states the identity, and the group names no placements.
     Own,
-    /// The carrier states that the placement is not the identity, without the
-    /// matrix.
     Unstated,
-    /// The group has no carrier and names no placements.
     Absent,
 }
 
@@ -155,8 +150,6 @@ fn a_start_offset_takes_the_profile_normal_in_the_frame_of_the_face() {
     }
 }
 
-/// A work plane of the component of the extrusion has the frame of the sketch
-/// where the carrier states the identity.
 #[test]
 fn a_target_plane_beside_the_extrusion_has_the_frame_of_an_aligned_sketch() {
     for (placed, charged) in [

@@ -389,7 +389,6 @@ pub(crate) enum Feature<'a> {
         valid_source: bool,
         linked: bool,
         suppressed: bool,
-        /// Declare the source and site classes under their older names.
         older_classes: bool,
     },
     /// A `CLSID_JMPart` with this function name and state word.
@@ -400,7 +399,6 @@ pub(crate) enum Feature<'a> {
     Folder(&'a [u32]),
     /// A `CLSID_JMFeatureGroup` whose pairs carry the marker 2.
     FolderBadMarker(&'a [u32]),
-    /// An object of this other class.
     Other(&'a str),
 }
 
@@ -588,28 +586,16 @@ pub(crate) fn feature_document_streams(
 
 #[derive(Clone, Copy)]
 pub(crate) enum Member2d {
-    /// A line from (x0, y0) to (x1, y1).
     Line([f64; 4]),
-    /// A circle by centre x, y and radius.
     Circle([f64; 3]),
-    /// An arc by centre x, y, radius, start angle and end angle.
     Arc([f64; 5]),
-    /// An arc with its direction byte.
     DirectedArc([f64; 5], u8),
-    /// An elliptical arc by centre x, y, axis vector x, y, ratio, start angle
-    /// and end angle, with its direction byte.
     EllipticalArc([f64; 7], u8),
-    /// A constraint.
     Constraint,
-    /// A member whose object the document deleted.
     Deleted,
-    /// The identifier of the member at this earlier index, listed again.
     Repeat(usize),
-    /// The identifier of a member object that another profile group stores.
     Shared(u32),
-    /// A hole position by x and y.
     Hole([f64; 2]),
-    /// A spline by its poles and its knots with their multiplicities.
     Spline(&'static [[f64; 2]], &'static [(u32, f64)]),
 }
 
@@ -851,13 +837,9 @@ pub(crate) const EXTENT_CLASSES: [&str; 20] = [
 
 #[derive(Clone, Copy)]
 pub(crate) enum Slot {
-    /// A key-point extent that names a vertex proxy with a model point in metres.
     KeyPoint([f64; 3]),
-    /// An external reference with an optional stored vertex point.
     ExternalKeyPoint(Option<[f64; 3]>),
-    /// The slot holds `0`.
     Empty,
-    /// A `Double Value Object` with this value.
     Double(f64),
     /// A `CLSID_JDim` with this value, in the layout with `p` = 148.
     Dim(f64),
@@ -1359,7 +1341,6 @@ pub(crate) struct HoleProps {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Dress {
-    /// A slot object of [`Slot`].
     Value(Slot),
     /// A `CLSID_JMTopologyProxy` without a geometry record.
     Proxy,
@@ -1792,8 +1773,6 @@ pub(crate) fn part_owner_bodies(entries: u32, records: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
-/// The messages of the validation errors on the model `result` decodes,
-/// checked without its source.
 pub(crate) fn design_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     let mut ir = result.ir().clone();
     ir.source = None;

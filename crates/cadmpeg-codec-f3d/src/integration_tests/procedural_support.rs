@@ -20,7 +20,6 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::Point3;
 use std::io::Cursor;
 
-/// The distance a point of the analytic helix support may lie off the curve.
 const EPS_ON_SUPPORT: f64 = 1.0e-9;
 
 fn intersection_context(ir: &CadIr) -> &IntcurveSupportContext {
@@ -117,8 +116,6 @@ fn curve_points(profile: HelixProfile) -> [Point3; 3] {
     }
 }
 
-/// The pcurve of `side`, on the helix support, lies on the curve of
-/// [`helix_intersection`].
 fn assert_pcurve_on_curve(ir: &CadIr, side: usize, profile: HelixProfile) {
     let construction = helix_support(ir, side);
     let pcurve = intersection_context(ir).sides()[side]
@@ -240,7 +237,6 @@ fn a_refused_intersection_leaves_no_helix_support_behind() {
         let kept = over([0.0, 1.0]);
         assert_pcurve_on_curve(kept.ir(), 0, HelixProfile::Line);
         assert!(states_helix(kept.ir()));
-        // A decreasing interval refuses the construction and keeps the curve.
         let refused = over([1.0, 0.0]);
         assert!(!states_helix(refused.ir()));
         assert!(!refused

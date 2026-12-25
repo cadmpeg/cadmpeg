@@ -327,8 +327,6 @@ fn document_with_placement(role: &str, mut placement: Vec<u8>) -> Vec<u8> {
     document_with_streams(role, &meta, &placement)
 }
 
-/// An assembly archive whose design segment holds `placement`, tagged `256`, as
-/// the typed placement record of `part.f3d` under `role`.
 fn paired_design_archive(role: &str, mut placement: Vec<u8>) -> Vec<u8> {
     placement[4..7].copy_from_slice(b"256");
     let meta = design_metastream_with_records(
@@ -344,8 +342,6 @@ fn paired_design_archive(role: &str, mut placement: Vec<u8>) -> Vec<u8> {
     document_with_streams(role, &meta, &placement)
 }
 
-/// A document whose table names `role` and whose Design segment stores
-/// `meta` and `bulk`.
 fn document_with_streams(role: &str, meta: &[u8], bulk: &[u8]) -> Vec<u8> {
     let properties =
         br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
@@ -594,8 +590,6 @@ mod schema;
 mod document_admission;
 mod message_names;
 
-/// A `CommonData` component-path carrier whose path is the occurrence's
-/// cross-document element followed by a local element naming its placement.
 fn component_path_carrier(
     role: &str,
     entity_id: u64,

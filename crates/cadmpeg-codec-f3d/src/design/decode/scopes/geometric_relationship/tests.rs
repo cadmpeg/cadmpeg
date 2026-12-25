@@ -13,7 +13,6 @@ const TIMESTAMP: u32 = 204;
 const LOCATOR_A: u32 = 205;
 const LOCATOR_B: u32 = 206;
 const TRAILER: u32 = 900;
-/// Distance from a locator's record index to that of its path record.
 const LOCATOR_PATH_STRIDE: u32 = 1000;
 const FIRST_CONSTRAINT: u32 = 300;
 const CONSTRAINT_STRIDE: u32 = 20;
@@ -25,21 +24,13 @@ const ASSET_B: u8 = 0x42;
     reason = "independent fixture toggles model orthogonal stream mutations"
 )]
 struct Variant {
-    /// Whether the second operand's table also stores an entry.
     both_moved: bool,
-    /// Whether the first operand's table stores an entry.
     first_moved: bool,
-    /// The relation code of the first constraint.
     code: u8,
     point_rules: [u32; 2],
-    /// Whether the first point's selection stores the other operand's
-    /// identity.
     same_identity: bool,
-    /// Whether the first operand's pose is a turn with a translation.
     turned: bool,
-    /// Whether the first constraint is flipped.
     flipped: bool,
-    /// Whether the table lists an extra, unrelated member.
     extra_member: bool,
 }
 const VALID: Variant = Variant {
@@ -52,9 +43,7 @@ const VALID: Variant = Variant {
     flipped: false,
     extra_member: false,
 };
-/// The record types of a stream, by record index: type GUID and version.
 type StreamTypes = crate::design::decode::meta::StreamTypes<'static>;
-/// A stream, its record types, and the members of its scope.
 type Built = (Vec<u8>, StreamTypes, Vec<u32>);
 struct Stream {
     bytes: Vec<u8>,
@@ -99,7 +88,6 @@ impl Stream {
         self.types.insert(u64::from(index), (guid, version));
     }
 
-    /// An operand locator and the path record that ends it.
     fn locator(&mut self, index: u32, table: u32) {
         self.open(index, (LOCATOR_TYPE, 5), locator::LEN, |bytes| {
             put_reference(bytes, locator::OPERATION_TABLE, table);
@@ -108,7 +96,6 @@ impl Stream {
         self.header(index + LOCATOR_PATH_STRIDE, *b"302");
     }
 
-    /// A record with no paired header; the next header ends it.
     fn open(
         &mut self,
         index: u32,
@@ -131,7 +118,6 @@ fn translation(shift: f64) -> [f64; 16] {
     matrix[3] = shift;
     matrix
 }
-/// The pose of the other operand: 30 degrees about Z with a translation.
 fn other_pose(point: [f64; 3]) -> [f64; 3] {
     let (sin, cos) = 30.0_f64.to_radians().sin_cos();
     [
@@ -140,16 +126,12 @@ fn other_pose(point: [f64; 3]) -> [f64; 3] {
         point[2] + 3.0,
     ]
 }
-/// Where the moved point lands: the other operand's point in the world, plus
-/// the offset along the world normal of its face (its local Z).
 fn target(other: [f64; 3], offset: f64) -> [f64; 3] {
     let origin = other_pose([0.0; 3]);
     let tilted = other_pose([0.0, 0.0, 1.0]);
     let point = other_pose(other);
     [0, 1, 2].map(|lane| point[lane] + offset * (tilted[lane] - origin[lane]))
 }
-/// A world pose of the moved operand that places `moved` at `target`: a turn
-/// of -30 degrees about Z and the translation that completes it.
 fn turned_pose(moved: [f64; 3], target: [f64; 3]) -> [f64; 16] {
     let (sin, cos) = (-30.0_f64).to_radians().sin_cos();
     let rotated = [
@@ -180,8 +162,6 @@ fn pose_entry(table: &mut [u8], at: usize, scope: u32, matrix: [f64; 16]) {
     put_reference(table, at, scope);
     put_reals(table, at + 12, &matrix);
 }
-/// One constraint with the relation record at `base`, returned with its ten
-/// table members.
 fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Variant) -> Vec<u32> {
     let [relation, owner, group_a, group_b, selection_ga, selection_gb] =
         [0, 1, 2, 3, 4, 5].map(|lane| base + lane);
@@ -297,8 +277,6 @@ fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Varia
         selection_pb,
     ]
 }
-/// A stream with two constraints, a linear one and an angular one, and the
-/// scope that lists their twenty records.
 fn build(variant: Variant) -> Built {
     let mut stream = Stream::new();
     stream.types.insert(u64::from(SCOPE), (SCOPE_TYPE, 1));
@@ -385,7 +363,6 @@ fn payload_survives_serialization_and_rejects_an_empty_constraint_run() {
     assert!(json::from_value::<DesignParameterScope>(malformed).is_err());
 }
 
-/// The table that `LOCATOR_A` names in a stream that `write` fills.
 fn table_of_locator(write: impl FnOnce(&mut Stream)) -> Option<u32> {
     let mut stream = Stream::new();
     write(&mut stream);

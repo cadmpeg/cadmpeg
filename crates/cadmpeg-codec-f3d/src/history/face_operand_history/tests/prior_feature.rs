@@ -23,8 +23,6 @@ fn state(state_id: i64) -> AsmDeltaState {
         )
     }
 }
-/// `removed_faces` for a scope of `kind`, with `edit` applied to the operand.
-/// The operation also changes face 101 where it keeps it.
 pub(super) fn deletion_case(
     kind: DesignFeatureKind,
     deleted: i64,
@@ -35,8 +33,6 @@ pub(super) fn deletion_case(
     let group = super::group(0x10_0000_0000, 21, 10);
     transition_case(kind, &group, deleted, (complete, linked), edit)
 }
-/// The tetrahedron with one named tag for each face, and the same topology
-/// without face `deleted`.
 pub(super) fn deletion_topologies(deleted: i64) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let mut previous = tetrahedron_topology();
     for face in 0..4 {
@@ -56,7 +52,6 @@ pub(super) fn deletion_topologies(deleted: i64) -> (AsmHistoricalTopology, AsmHi
     let result = without_face(&previous, deleted);
     (previous, result)
 }
-/// `topology` without face `deleted`.
 pub(super) fn without_face(
     topology: &AsmHistoricalTopology,
     deleted: i64,
@@ -75,7 +70,6 @@ pub(super) fn without_face(
         .retain(|tag| tag.entity_ref != deleted);
     result
 }
-/// [`deletion_case`] for an operand of `group`.
 pub(super) fn transition_case(
     kind: DesignFeatureKind,
     group: &crate::records::topology::construction::DesignConstructionOperandGroup,

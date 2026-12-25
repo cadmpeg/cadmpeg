@@ -176,7 +176,6 @@ fn a_fixed_flag_before_values_that_are_not_affine_falls_back_to_the_search() {
     assert!(scene[0].matrix_searched);
 }
 
-/// An object marker with identifier `id`.
 fn marker(id: u32) -> Vec<u8> {
     let mut out = OBJECT_MARKER.to_vec();
     out.extend_from_slice(&id.to_le_bytes());

@@ -128,9 +128,6 @@ fn parse_bytes(bytes: &[u8], version: u8) -> Result<Option<FaceSelector>, CodecE
     parse(&context(), View::over_retained(bytes), version)
 }
 
-/// The naming attribute record of `owner` with the values `values`. Schema 44
-/// states the class `tag` in a generic record; earlier schemas name the record
-/// `class`.
 fn naming_record(
     index: usize,
     owner: i64,
@@ -216,7 +213,6 @@ fn a_matched_face_owner_with_the_face_qualifier_and_a_shared_generator_is_select
     }
 }
 
-/// A generated name of a second family, the blend family.
 fn blend(index: usize, owner: i64, schema: u32, generator: i64) -> Record {
     naming_record(
         index,
@@ -499,7 +495,6 @@ fn a_partly_joined_collection_keeps_its_unresolved_items_native() {
     }
 }
 
-/// Replaces the Move Face operation of a fixture.
 fn retarget(feature: &mut Feature, _tag: &str, operation: Operation) {
     feature.operation = operation;
 }
@@ -660,8 +655,6 @@ fn a_thread_joins_one_cylinder_or_cone_of_the_stated_size() {
     }
 }
 
-/// A Thicken feature whose selection list holds two wrappers. Each wrapper
-/// names a face collection of one face item.
 fn thicken_fixture(_ctx: &DecodeContext<'_>) -> (crate::feature::FeatureInventory, Feature) {
     let source = test_feature(10, 1, &[(0, 30)]);
     let properties = vec![
@@ -844,7 +837,6 @@ fn face_on(index: usize, surface: usize, reversed: bool) -> Record {
     record(index, "face", tokens)
 }
 
-/// Two faces on separate surface records with matched attributes of one pair.
 fn two_owners(schema: u32, second: Record, reversed: bool) -> Vec<Record> {
     let mut records = archive(schema);
     records[0] = face_on(1, 3, false);
@@ -936,7 +928,6 @@ fn modified_untagged_operands_keep_move_face_partial_and_offset_native() {
     }
 }
 
-/// The history snapshot of a surface record.
 fn snapshot(surface: &Record) -> Record {
     let mut tokens = vec![
         Token::Ident(surface.head().into()),

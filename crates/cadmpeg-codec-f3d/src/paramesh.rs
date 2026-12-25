@@ -92,13 +92,8 @@ pub(crate) struct MeshContainer {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum MeshAttributeDomain {
-    /// One value per vertex. The registry declares no index stream, and the
-    /// value count equals the vertex count.
     Vertex,
-    /// One value per triangle corner, deduplicated per vertex. The index
-    /// stream selects a value for each corner.
     Corner,
-    /// One value per triangle.
     Triangle,
 }
 
@@ -112,15 +107,9 @@ pub(crate) struct MeshAttribute {
 }
 
 pub(crate) enum MeshAttributeAddressing {
-    /// One value per vertex.
     Vertex,
-    /// One value per triangle corner, selected by the decoded corner positions
-    /// of the channel's index stream.
     Corner(Vec<u32>),
-    /// A corner channel whose unsettled element width leaves its index stream
-    /// undecoded.
     UndecodedCorner,
-    /// One value per triangle.
     Triangle,
 }
 
@@ -136,9 +125,7 @@ impl MeshAttributeAddressing {
 
 #[derive(Clone, Copy)]
 pub(crate) enum FloatWidth {
-    /// Two components.
     Pair,
-    /// Four components.
     Quad,
 }
 
@@ -163,15 +150,10 @@ impl TriangleDeltaStream {
 }
 
 pub(crate) enum MeshElements {
-    /// Floating-point elements.
     Float { width: FloatWidth, values: Vec<u8> },
-    /// Packed directions.
     PackedDirection { values: Vec<u8> },
-    /// Delta-coded triangle values.
     TriangleDelta(TriangleDeltaStream),
-    /// Delta-coded quad numbers. `-1` marks a triangle outside every quad.
     QuadNumbers { values: Vec<u8> },
-    /// Elements with an unresolved layout.
     Opaque { code: u32, values: Vec<u8> },
 }
 
@@ -937,11 +919,7 @@ fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError
 
 struct MeshStream {
     descriptor: Vec<(String, StreamDescriptorValue)>,
-    /// The stored descriptor map of a split stream or of a stream that stores
-    /// the `Z: true` flag.
     split_descriptor: Option<Vec<u8>>,
-    /// Whether the stream or a nested split component stores the `Z: true`
-    /// flag.
     component_flag: bool,
     bytes: Vec<u8>,
 }
@@ -1071,8 +1049,6 @@ fn inflate_stream(ctx: &DecodeContext<'_>, body: &[u8]) -> Result<MeshStream, Co
     Ok(stream)
 }
 
-/// The packed-direction descriptor of an unsplit stream without its
-/// `Z: true` entry, or `None` for any other descriptor.
 fn unflagged_packed_descriptor(
     descriptor: &[(String, StreamDescriptorValue)],
 ) -> Option<Vec<(String, StreamDescriptorValue)>> {
@@ -1323,20 +1299,14 @@ impl std::io::Write for LzmaOutput<'_, '_> {
 
 #[derive(Clone, Copy)]
 enum StreamLayout {
-    /// One byte per element.
     Byte,
-    /// A fixed number of unpacked f32 components per element.
     Float2,
     Float3,
     Float4,
-    /// One octahedrally packed three-component direction per two f32 values.
     PackedDirection,
-    /// One u32 value, with every nonterminal word interpreted as an i32 delta.
     TerminalDelta,
 }
 
-/// Whether `descriptor` is the exact descriptor of `layout`, in any entry
-/// order.
 fn descriptor_has_layout(
     descriptor: &[(String, StreamDescriptorValue)],
     layout: StreamLayout,
@@ -1373,7 +1343,6 @@ fn descriptor_has_layout(
         })
 }
 
-/// Require an exact descriptor before interpreting stream bytes.
 fn require_layout(stream: &MeshStream, layout: StreamLayout) -> Result<(), CodecError> {
     if !descriptor_has_layout(&stream.descriptor, layout) {
         return Err(CodecError::malformed(
@@ -2011,7 +1980,6 @@ pub(crate) fn decode_mesh_container(
     for stream in &streams {
         require_version_2_descriptor(stream)?;
     }
-    // The kind-4 chunks follow the name table in ascending stream-id order.
     name_table.sort_by_key(|(_, left)| *left);
     let named = |name: &str| {
         name_table
@@ -2489,9 +2457,6 @@ mod tests {
         );
         body.push(LZMA_PROPERTIES);
         body.push(LZMA_ENCODING_TAG);
-        // `lzma_compress` writes the properties byte, the four-byte dictionary
-        // size, and the eight-byte unpacked size ahead of the stream; the
-        // container stores none of those three.
         body.extend_from_slice(&compressed[13..]);
         let mut chunk = (u64_from_index(body.len())).to_le_bytes().to_vec();
         chunk.extend_from_slice(&CHUNK_STREAM.to_le_bytes());
@@ -2737,8 +2702,6 @@ mod tests {
         bytes.extend_from_slice(&1u32.to_le_bytes());
         bytes.extend_from_slice(&protobuf);
 
-        // The name table maps every stream name to its id; `v` and `t` take
-        // ids 2 and 3, and each extra stream follows in declaration order.
         let mut table = vec![0x80 | u8::try_from(2 + extra.len()).expect("stream count")];
         for (index, name) in [("v", 2u8), ("t", 3)]
             .iter()
@@ -3338,7 +3301,6 @@ mod tests {
         assert!(!stream.component_flag);
         assert_eq!(stream.split_descriptor, None);
 
-        // The flag has a reading on a packed direction only, and only as true.
         let vectors = [0x83, 0xa1, b'D', 3, 0xa1, b'T', 3, 0xa1, b'Z', 0xc3];
         let mut cleared = flagged;
         cleared[12] = 0xc2;
@@ -3351,8 +3313,6 @@ mod tests {
         }
     }
 
-    /// The flag does not change the corner normals of the mesh, and the
-    /// container keeps the stored descriptor.
     #[test]
     fn a_flagged_direction_channel_gives_the_normals_of_the_plain_one() {
         let registry = channel_entry(

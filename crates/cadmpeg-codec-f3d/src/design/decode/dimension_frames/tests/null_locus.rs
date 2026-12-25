@@ -9,7 +9,6 @@ const REGISTERED: NullLocus = NullLocus(AssetSettingsRegistration::Record(4));
 const OTHER: NullLocus = NullLocus(AssetSettingsRegistration::Record(5));
 const GEOMETRY: NullLocus = NullLocus(AssetSettingsRegistration::Record(360));
 
-/// An annotated three-operand frame whose first operand stores `null_slot`.
 fn annotation_frame(null_slot: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());

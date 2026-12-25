@@ -129,7 +129,6 @@ pub(crate) fn spline_record(
     at
 }
 
-/// Where a record writes its u16 state.
 const STATE: usize = 29;
 const SELECTOR: usize = 37;
 const SELECTOR_CONSTRUCTION_BIT: u16 = 8;

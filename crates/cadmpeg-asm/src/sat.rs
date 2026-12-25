@@ -93,11 +93,8 @@ pub struct TextHeader {
     pub product_version: Option<String>,
     /// Save date string.
     pub save_date: Option<String>,
-    /// Length unit of the stream.
     units: TextUnits,
-    /// Absolute distance tolerance in stream length units.
     resabs: Option<NonNegativeReal>,
-    /// Normal tolerance.
     resnor: Option<NonNegativeReal>,
     normalized_resabs_cm: Option<NonNegativeReal>,
     /// Header recovery notes; framing and resource failures remain fatal.
@@ -231,19 +228,12 @@ mod segments;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Prim {
-    /// An exact signed decimal integer field.
     Integer(i64),
-    /// A real field whose lexical shape includes a decimal point or exponent.
     Real(f64),
-    /// `$N` entity reference.
     Ref(i64),
-    /// `@N` length-prefixed raw-byte string.
     Str(String),
-    /// `{` subtype open.
     Open,
-    /// `}` subtype close.
     Close,
-    /// Any other bare word.
     Word(String),
 }
 
@@ -254,7 +244,6 @@ fn is_ws(b: u8) -> bool {
 struct FieldReader<'a> {
     bytes: &'a [u8],
     pos: usize,
-    /// Offset of the first field that is not valid UTF-8, and the field count.
     invalid_utf8: Option<(usize, usize)>,
 }
 
@@ -265,8 +254,6 @@ impl<'a> FieldReader<'a> {
         }
     }
 
-    /// Read one raw field bounded by whitespace or a SAT delimiter. Counted
-    /// payloads are read separately and can contain either kind of boundary.
     fn next_field(&mut self) -> Option<(usize, Cow<'a, str>)> {
         self.skip_ws();
         if self.pos >= self.bytes.len() {
@@ -286,9 +273,6 @@ impl<'a> FieldReader<'a> {
         Some((start, self.text(start, self.pos)))
     }
 
-    /// The field bytes `start..end` as text. A field that is not valid UTF-8
-    /// keeps its framed boundary; it is read with replacement characters and
-    /// reported once per stream.
     fn text(&mut self, start: usize, end: usize) -> Cow<'a, str> {
         let raw = &self.bytes[start..end];
         match std::str::from_utf8(raw) {
@@ -445,10 +429,8 @@ fn header_extension(bytes: &[u8], pos: &mut usize) -> Result<Option<String>, Str
 
 const FIRST_UNITS_LINE_SAVE_FORMAT: u32 = 200;
 
-/// The first save format whose major version selects the ASM branch.
 const FIRST_ASM_SAVE_FORMAT: u32 = 10_000;
 
-/// The first save format whose stream ends with a terminator line.
 const FIRST_TERMINATOR_SAVE_FORMAT: u32 = 106;
 
 fn push_diagnostic(
@@ -1037,39 +1019,22 @@ fn lex_prim(
 /// One typed field slot of a fixed-shape record ([`asm.md` §5, §6]).
 #[derive(Clone, Copy)]
 enum Slot {
-    /// Entity reference.
     R,
-    /// `LONG` integer.
     L,
-    /// `DOUBLE`, dimensionless.
     D,
-    /// `DOUBLE`, a model-space length in the stream unit.
     DLen,
     /// `DOUBLE` length whose `-1` value is an unset sentinel and does not
     /// convert (tolerant-vertex tolerance slots).
     DLenSentinel,
-    /// String.
     S,
-    /// `POSITION`: three bare numbers, length-converted.
     P,
-    /// `VECTOR_3D` carrying lengths (direction magnitude is a model length).
     VLen,
-    /// `VECTOR_3D` carrying a direction or a dimensionless scaled direction;
-    /// not converted.
     VUnit,
-    /// Sense word: `forward` = `FALSE`, `reversed` = `TRUE`.
     Sense,
-    /// Face sides word: `single` = `FALSE`, `double` = `TRUE`.
     Sides,
-    /// Surface v-sense word: `forward_v` = `FALSE`, `reverse_v` = `TRUE`.
     UvSense,
-    /// Plain logical word: `T`/`in`/property words = `TRUE`, `F`/`out`/`no_*`
-    /// words = `FALSE`.
     B,
-    /// Optional range bound: `I` = `FALSE` (unbounded); `F` = `TRUE` followed
-    /// by one dimensionless `DOUBLE` (the bound value).
     OptB,
-    /// One balanced subtype scope typed by the construction grammars.
     Sub,
 }
 
@@ -1089,7 +1054,6 @@ const CLOSURE: &[(&str, i64)] = &[
     ("CLOSED", 1),
     ("PERIODIC", 2),
 ];
-/// Singularity enumeration words (surface block headers).
 const SINGULARITY: &[(&str, i64)] = &[("none", 0), ("NON_SINGULAR", 0)];
 const CACHE_FORM: &[(&str, i64)] = &[
     ("full", 0),
@@ -1111,7 +1075,6 @@ macro_rules! push_token {
 struct Cur<'a, 'c, 'p> {
     prims: &'a [Prim],
     pos: usize,
-    /// Millimetres per stream length unit.
     scale: f64,
     save_format: u32,
     failure: Option<TypeFailure>,
@@ -1500,15 +1463,10 @@ fn try_shape(
     }
 }
 
-/// Coordinate domain of one B-spline curve block.
 #[derive(Clone, Copy)]
 enum BsKind {
-    /// Two unscaled surface parameters per pole.
     Parameter,
-    /// Two lengths per pole along the parameter directions of a plane
-    /// support.
     PlaneLength,
-    /// Three model-space lengths per pole.
     Model,
 }
 
@@ -2365,8 +2323,6 @@ mod tests {
         ));
     }
 
-    /// An inch stream: one stream unit is 25.4 mm, so a stream length is 2.54
-    /// binary centimetres.
     fn inch_stream(body: &str) -> Vec<u8> {
         let mut text = String::from("23200 0 2 2 \n");
         text.push_str("16 Autodesk Neutron 21 ASM 232.4.0.65535 OSX 9 Synthetic \n");

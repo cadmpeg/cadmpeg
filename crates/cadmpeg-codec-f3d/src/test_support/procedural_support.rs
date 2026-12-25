@@ -88,7 +88,6 @@ pub(crate) fn helix_intersection(profile: HelixProfile, referenced: bool, side: 
     helix_intersection_over(profile, referenced, side, None)
 }
 
-/// [`helix_intersection`] with the stored parameter `interval`.
 pub(crate) fn helix_intersection_over(
     profile: HelixProfile,
     referenced: bool,

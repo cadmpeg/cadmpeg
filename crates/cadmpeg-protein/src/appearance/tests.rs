@@ -58,7 +58,6 @@ fn unknown_texture_distance_unit_has_no_usable_texture_or_zero_scale() {
     ));
 }
 
-/// A texture record of `schema` that states the float `value` under `suffix`.
 fn float_record(schema: &str, suffix: &str, value: f64) -> crate::DecodedRecord {
     let mut record = distance_record(0x200e, 1.0);
     record.schema = schema.into();

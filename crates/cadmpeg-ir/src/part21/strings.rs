@@ -16,9 +16,7 @@ pub enum DirectText {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message} at string byte {offset}")]
 pub struct StringError {
-    /// Byte position within the unquoted string token.
     offset: usize,
-    /// Description of the violated escape invariant.
     message: String,
 }
 

@@ -97,7 +97,6 @@ pub fn push_fields(out: &mut Vec<u8>, text: &str) {
     }
 }
 
-/// The bytes of one word of [`set_fields`].
 fn field(word: &str) -> Vec<u8> {
     let Some((kind, value)) = word.split_once(':') else {
         let (byte, count) = word.split_once('*').unwrap_or((word, "1"));

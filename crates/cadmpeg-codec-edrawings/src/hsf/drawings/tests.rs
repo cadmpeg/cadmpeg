@@ -1187,7 +1187,6 @@ fn a_view_with_parallel_axes_keeps_its_direction() {
         let charged = has_loss(&losses, EdrawingsLossCode::DrawingsItemDropped);
         (axes, charged)
     };
-    // The first column is the x direction, and the third is the direction.
     let square = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
     let parallel = [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 1.0, 0.0, 0.0, 0.0];
     let direction = Some([0.0, 0.0, 1.0]);

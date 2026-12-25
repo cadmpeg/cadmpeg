@@ -237,8 +237,6 @@ fn nominal_number(parameters: &BoundParameters<'_>, dimension: &PmiDimension) ->
     }
 }
 
-/// A tolerance in the opposite sign: its lower and upper exchanged and
-/// negated (part 10, D61). A fit keeps its designations.
 fn mirrored(tolerance: &Tolerance) -> Option<Tolerance> {
     let flip = |deviations: &Deviations| {
         Some(Deviations {

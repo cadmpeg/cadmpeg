@@ -32,19 +32,14 @@ fn preceding_byte(payload: &[u8], offset: usize) -> Option<u8> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureParameterFrameKind {
-    /// `local_sys` frame field.
     LocalSystem,
-    /// `transf` transform field.
     Transform,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureParameterFrameOwner {
-    /// First field of the feature's `place_rec_ptr` placement record.
     PlacementRecord,
-    /// `gsec2d_ptr` section-location field, followed by `rigid_data`.
     SectionLocation,
-    /// Any other owning record.
     Other,
 }
 
@@ -72,11 +67,8 @@ pub(crate) struct FeaturePlacementInstruction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutlinePhase {
-    /// Labeled `outline` before rollback.
     PreRollback,
-    /// Positional replay after rollback.
     PostRollback,
-    /// Positional replay after regeneration.
     PostRegen,
 }
 
@@ -142,7 +134,6 @@ pub(crate) enum VariableType {
     Unknown(UnknownVariableType),
 }
 
-/// Unclassified code, constructed only by normalizing the encoded integer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct UnknownVariableType(u32);
 
@@ -183,10 +174,8 @@ pub(crate) struct FeatureVariableRow {
     pub(crate) variable_type: VariableType,
     pub(crate) key: u32,
     pub(crate) value: ScalarLane,
-    /// Exact encoded scalar body of the stored value.
     pub(crate) value_body: Vec<u8>,
     pub(crate) guess: ScalarLane,
-    /// Exact encoded scalar body of the pre-solve estimate.
     pub(crate) guess_body: Vec<u8>,
     pub(crate) known: Option<u32>,
     pub(crate) homogeneity: Option<u32>,
@@ -351,11 +340,8 @@ impl FeatureEquationTable {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureSegmentKind {
-    /// Type `2` line segment with its endpoint IDs.
     Line([u32; 2]),
-    /// Type `3` circular-arc segment with its endpoint IDs.
     Arc([u32; 2]),
-    /// Type `5` isolated point entity with its point ID.
     Point(u32),
 }
 
@@ -363,7 +349,6 @@ pub(crate) enum FeatureSegmentKind {
 pub(crate) struct FeatureSegment {
     pub(crate) kind: FeatureSegmentKind,
     pub(crate) directions: [Option<u32>; 3],
-    /// Arc center point ID, or `None` for the null sentinel.
     pub(crate) center_id: Option<u32>,
     pub(crate) arc_orientation: Option<u32>,
     pub(crate) vertical_horizontal: Option<u32>,
@@ -481,13 +466,8 @@ impl FeatureSegmentTable {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TrimEntityKind {
-    /// No center vertex: trimmed line.
     Line,
-    /// Center vertex present: trimmed circular arc.
-    Arc {
-        /// Solved center vertex identifier.
-        center_vertex: u32,
-    },
+    Arc { center_vertex: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -647,9 +627,7 @@ impl FeatureOrderTable {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BinaryFlag {
-    /// Stored byte `00`.
     Clear,
-    /// Stored byte `01`.
     Set,
 }
 
@@ -715,9 +693,7 @@ impl ReferencePlanes {
 pub(crate) enum DimensionUnit {
     /// Type `0x0a` angle value stored in radians.
     Radians,
-    /// Linear dimension value stored in model millimeters.
     Millimeters,
-    /// Dimension type whose unit is defined by its enclosing section schema.
     SchemaDefined,
 }
 
@@ -774,11 +750,9 @@ impl DimensionValue {
 pub(crate) struct FeatureDimension {
     pub(crate) dimension_type: u32,
     pub(crate) value: DimensionValue,
-    /// Exact encoded scalar body of the primary value.
     pub(crate) value_body: Vec<u8>,
     pub(crate) direction_byte: u8,
     pub(crate) auxiliary_value: Option<f64>,
-    /// Exact encoded scalar body of the auxiliary value.
     pub(crate) auxiliary_body: Vec<u8>,
     pub(crate) external_id: u32,
     pub(crate) references: Option<FeatureDimensionReferenceTable>,
@@ -828,7 +802,6 @@ pub(crate) enum SolverSubtable<T> {
     Declared {
         header: FeatureSolverTableHeader,
         rows: Vec<T>,
-        /// Byte offset in the original stream where the row reader stopped.
         rows_end: Option<usize>,
     },
     Unframed(NonEmptySolverRows<T>),
@@ -980,11 +953,8 @@ pub(crate) struct FeatureSkamp {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRelationTriple {
-    /// Relation identifier, or the native null sentinel.
     pub(crate) relation_id: Option<u32>,
-    /// Equation identifier, or the native null sentinel.
     pub(crate) equation_id: Option<u32>,
-    /// Incidence identifier, or the native null sentinel.
     pub(crate) skamp_id: Option<u32>,
     pub(crate) offset: usize,
 }
@@ -1030,7 +1000,6 @@ pub(crate) struct FeatureSavedConic {
     pub(crate) offset: usize,
 }
 
-/// A decoded field and its complete encoded value bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DecodedField<T> {
     pub(crate) value: T,
@@ -1057,17 +1026,11 @@ pub(crate) struct FeatureSavedDummy {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FeatureSavedEntity {
-    /// Saved straight-line entity.
     Line(FeatureSavedLine),
-    /// Saved circular-arc entity.
     Arc(FeatureSavedArc),
-    /// Saved full-circle entity.
     Circle(FeatureSavedCircle),
-    /// Saved conic entity.
     Conic(FeatureSavedConic),
-    /// Saved interpolation-spline entity.
     Spline(FeatureSavedSpline),
-    /// Saved non-geometric placeholder.
     Dummy(FeatureSavedDummy),
 }
 
@@ -1137,12 +1100,10 @@ impl SourcePosition {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DefinitionIdentity {
-    /// A recorded or inherited identifier, with ownership independent of its name.
     Parsed {
         schema_id: Option<NonZeroU32>,
         owner_feature_id: Option<u32>,
     },
-    /// A unique join selects the canonical owner for record naming.
     BoundOwner {
         schema_id: Option<NonZeroU32>,
         owner_feature_id: u32,
@@ -1501,8 +1462,6 @@ fn named_variable_prototype(
     ))
 }
 
-/// Read a row `<type> <key> <value> <guess> <known> <homogeneity> <uvar_id>`,
-/// whose last three fields can be absent, and return the offset after it.
 fn variable_row(
     payload: &[u8],
     offset: usize,
@@ -1611,8 +1570,6 @@ fn positional_variable_table(
     table_class: u32,
     cache: &scalar::ScalarCache,
 ) -> Option<FeatureVariableTable> {
-    // A positional definition has one variable array. Do not bind the first
-    // header when another array in the same bounded definition matches it.
     let header = TableHeader::sole(payload, start, end, table_class)?;
     let mut cursor = header.rows_start;
     if payload.get(cursor) != Some(&psb::token::ENTITY_REF) {
@@ -1624,8 +1581,6 @@ fn positional_variable_table(
     cursor = after_row_class;
 
     let row_limit = index_from_u32(header.declared_count);
-    // Each row consumes at least one byte before its 0xe2 separator, so the row
-    // count cannot exceed the unread bytes in the table window.
     let mut rows = Vec::new();
     let mut rows_end = cursor;
     while cursor < end && rows.len() < row_limit {
@@ -2022,9 +1977,7 @@ fn positional_segment_table(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PrototypeRow {
-    /// The first declared row is elided from the body.
     Elided,
-    /// Every declared row is present in the body.
     Present,
 }
 
@@ -2395,8 +2348,6 @@ fn trim_entity_table(payload: &[u8], start: usize, end: usize) -> Option<Feature
     })
 }
 
-/// The rows `<external_id> <mode> <start> <end> <center> 00` at those of `starts`
-/// that hold one, and the sorted external identifiers of the rows.
 fn trim_entity_rows(
     payload: &[u8],
     starts: impl Iterator<Item = usize>,
@@ -2841,7 +2792,6 @@ fn trim_table_header(
     })
 }
 
-/// The first table of a class, and the start of the next table or `end`.
 fn positional_table_region(
     payload: &[u8],
     start: usize,
@@ -2879,7 +2829,6 @@ fn positional_trim_entity_table(
                 && payload.get(after_reference..after_reference + 2) == Some(&[0, 0xe3])
         })
     });
-    // The first position holds a class reference, not a row.
     let starts = if header.declared_count == 0 || has_entry_class {
         header.rows_start + 1..region_end
     } else {
@@ -3292,8 +3241,6 @@ fn trim_vertex_corner(
     corner(&carriers)
 }
 
-/// The identifier pairs of the order rows read so far. One pair can recur
-/// with a different bitmask; an identifier never takes a second partner.
 #[derive(Default)]
 struct OrderPairs {
     internal_by_external: BTreeMap<u32, u32>,
@@ -3410,9 +3357,6 @@ fn order_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureOrderT
     if payload.get(cursor) == Some(&0xe2) {
         cursor += 1;
     }
-    // A decoded prototype row is one of the declared rows. A declared count of
-    // zero with the prototype row present states a body-row count the table
-    // cannot hold, and refuses the table.
     let declared_body_rows = if prototype.is_some() {
         declared_count.checked_sub(1)?
     } else {
@@ -3459,11 +3403,6 @@ fn positional_order_table(
         (class == table_class && payload.get(after_reference) == Some(&0xe2)).then_some(())?;
         Some((after_reference + 1, null_reference))
     })();
-    // The declared count of a positional order table counts its prototype row.
-    // A declared count of zero with the prototype row present states a body-row
-    // count the table cannot hold, and refuses the table. Each row consumes at
-    // least one byte before its 0xe2 separator, so the row count cannot exceed
-    // the unread bytes in the table window.
     let rows = match prototype.filter(|&(rows_start, _)| rows_start < end) {
         Some((rows_start, null_reference)) => {
             let row_limit = index_from_u32(header.declared_count.checked_sub(1)?);
@@ -6833,8 +6772,6 @@ fn claimed_s2d_replay_markers(
     markers
 }
 
-/// Decode one standalone DEPDB `gsec2d_ptr` section with an optional proven owner.
-/// The sole `gsec2d_ptr` starts the range, so no contextual owner pair occurs inside it.
 pub(crate) fn depdb_section_definition(
     payload: &[u8],
     owner_feature_id: Option<u32>,
@@ -6917,14 +6854,6 @@ pub(crate) fn bind_definition_owners(
     definitions
 }
 
-/// The one owner of each definition without an owner, found through the source
-/// entities that an owning feature copies into its generated-entity table.
-///
-/// The trimmed entities of the section are exactly the source entities of the
-/// owner. When no table has them and `match_order` holds, the source entities
-/// are a nonempty subset of the order table instead. A definition with several
-/// owners, and an owner of several definitions, stay without a match, and a
-/// claimed owner is no candidate.
 fn matched_section_owners(
     definitions: &[FeatureDefinition],
     entity_tables: &[FeatureEntityTable],
@@ -6980,9 +6909,6 @@ fn matched_section_owners(
         .collect()
 }
 
-/// Bind instantiated saved sections through the exact set of trimmed section
-/// entities copied into the owning feature's generated-entity table. Schema
-/// identifiers remain unchanged; only the omitted canonical owner is filled.
 pub(crate) fn bind_trimmed_definition_owners(
     mut definitions: Vec<FeatureDefinition>,
     entity_tables: &[FeatureEntityTable],

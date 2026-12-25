@@ -138,7 +138,6 @@ pub struct PresentationLayer {
 }
 
 impl PresentationLayer {
-    /// Changes each item by `change`.
     pub(crate) fn each_item_mut(
         &mut self,
         mut change: impl FnMut(&mut crate::references::InstanceTarget<PresentationItem>),

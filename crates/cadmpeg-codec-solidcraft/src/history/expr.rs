@@ -22,11 +22,8 @@ use super::make;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
-    /// A pure number.
     Unitless,
-    /// Millimetres.
     Length,
-    /// Radians.
     Angle,
 }
 
@@ -272,14 +269,12 @@ pub(super) struct Parameter {
     pub(super) expression: String,
     pub(super) kind: Kind,
     pub(super) scale: f64,
-    /// An empty declaration is dimensionless. Unknown units cannot project.
     unit: Option<String>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Scope {
     parameters: BTreeMap<String, Parameter>,
-    /// The value of each parameter that a reference has evaluated.
     values: RefCell<BTreeMap<String, Known>>,
 }
 
@@ -437,7 +432,6 @@ struct Parser<'p> {
     tokens: &'p [Token],
     at: usize,
     references: usize,
-    /// The longest reference chain that the read names start.
     chain: usize,
     project: bool,
 }

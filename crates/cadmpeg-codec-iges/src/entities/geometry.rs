@@ -602,7 +602,6 @@ fn base_geometry_line_font_valid(
 
 #[derive(Clone, Copy)]
 pub(crate) enum ControlPointPlane {
-    /// The unit normal of the one plane that holds the control points.
     Unique(Vector3),
     NonPlanar,
     NoUniquePlane,
@@ -619,8 +618,6 @@ pub(crate) fn spline_plane_tolerance(points: &[Point3], minimum_resolution: f64)
         .then(|| minimum_resolution.max(extent.max(1.0) * COMPUTATION_TOLERANCE))
 }
 
-/// The largest distance of a control point from the first, infinite where a
-/// distance is not finite.
 fn control_point_extent(points: &[Point3]) -> f64 {
     points
         .iter()
@@ -1538,8 +1535,6 @@ struct CoplanarCheck<'a, 'ir, 'c> {
     plane: (Point3, Vector3),
     resolution: f64,
     ctx: &'a DecodeContext<'c>,
-    /// The deepest nesting at which each composite member passed. A member
-    /// that passed holds no curve above it, so the active set does not matter.
     proven: BTreeMap<PlacedCurve, usize>,
 }
 

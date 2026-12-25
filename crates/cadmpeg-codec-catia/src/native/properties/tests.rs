@@ -42,7 +42,6 @@ fn reads_the_next(payload: &[u8]) -> bool {
     Properties::of(&payload, &catalog()).integer("second") == Some(5)
 }
 
-/// The slot after a value selects an entry or is null.
 #[test]
 fn a_selected_slot_does_not_open_a_property() {
     let mut payload = property([0x00, 0x1c], &[0xc0]);

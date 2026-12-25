@@ -30,10 +30,6 @@ use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 const EPS_COORD: f64 = 1.0e-9;
-/// A sketch feature that binds its sketch, the sketch's entities and the lane
-/// of one point marker stored at `coordinates_m`, whose three anchor markers
-/// fix the marker transform `(u, v) -> (1000 v, 1000 u)` and whose marker
-/// carries a dimension circle, and the marker's id.
 fn fixture(coordinates_m: [f64; 2]) -> (Node, Vec<SketchEntity>, FeatureInputLane, String) {
     let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let feature = Node {
@@ -169,10 +165,6 @@ fn a_relation_point_marker_with_subnormal_coordinates_is_charged_and_not_drawn()
     }
 }
 
-/// The writer projects the configuration states again when they differ from
-/// the document's baseline. A relation point charge of that projection falls
-/// on the decode's projection as well, so the write goes on and its report
-/// names the marker whose point is not drawn.
 #[test]
 fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point() {
     let subnormal = f64::MIN_POSITIVE / 4.0;
@@ -297,16 +289,12 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
     );
 }
 
-/// What marks one of the two places in [`Readings`].
 #[derive(Clone, Copy, Debug)]
 enum Mark {
-    /// The centre of a circle of the sketch.
     Curve(Point2),
-    /// A vertex of the solid, at the place on the sketch plane z = 0.
     Vertex(Point2),
 }
 
-/// The anchors that fit the marker transform `(u, v) -> (v + 100, u + 200)`.
 const SWAPPED_ANCHORS: [Point2; 3] = [
     Point2 { u: 100.0, v: 200.0 },
     Point2 { u: 101.0, v: 202.0 },
@@ -418,7 +406,6 @@ fn circle(sketch: &SketchId, index: usize, center: Point2) -> SketchEntity {
     )
 }
 
-/// Projects the relation point of [`Readings`] with [`SWAPPED_ANCHORS`].
 fn project_between_readings(marks: &[Mark]) -> (Vec<SketchEntity>, Vec<LossNote>, String) {
     let mut readings = Readings::new(SWAPPED_ANCHORS, marks);
     let losses = readings.project().into_notes().collect();

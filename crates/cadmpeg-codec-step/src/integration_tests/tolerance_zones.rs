@@ -239,7 +239,6 @@ fn a_zone_that_names_no_defining_tolerance_is_given_up() {
     assert!(constraints(&result, "profile").zones.is_empty());
 }
 
-/// The give-ups whose text names tolerance zone #20.
 fn zone_charges(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> Vec<&cadmpeg_ir::report::loss::LossNote> {

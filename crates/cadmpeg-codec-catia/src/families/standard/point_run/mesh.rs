@@ -36,7 +36,6 @@ type Segment = (u32, u32);
 
 struct FaceMesh {
     triangles: Vec<Triangle>,
-    /// The boundary cycles of the triangles, by vertex ordinal.
     cycles: Vec<Vec<u32>>,
 }
 
@@ -493,7 +492,6 @@ fn edge_curve(row: &[[f64; 3]], curve: &StandardCurveGeometry, sag: f64) -> Opti
     }
 }
 
-/// The arc of the circle about `center` that follows the samples of `row`.
 pub(super) fn circle_form(row: &[[f64; 3]], center: [f64; 3], radius: f64) -> Option<CurveForm> {
     if row
         .iter()

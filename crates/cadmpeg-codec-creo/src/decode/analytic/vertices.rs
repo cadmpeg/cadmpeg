@@ -37,7 +37,6 @@ const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const CARRIER_VERTEX_SAMPLE_LIMIT: usize = 8;
 
 pub(super) struct VisibleModelCurves {
-    /// `None` marks an identity that two or more curves carry.
     indices: HashMap<u32, Option<usize>>,
 }
 
@@ -154,18 +153,6 @@ fn line_line_intersection(first: &CurveGeometry, second: &CurveGeometry) -> Opti
     .then(|| std::array::from_fn(|axis| f64::midpoint(first_point[axis], second_point[axis])))
 }
 
-/// The points where a line meets a conic.
-///
-/// A line in the conic's plane restricts the conic to a quadratic in the line
-/// parameter whose three coefficients are cancelling sums: the quadratic one
-/// cancels where the direction is a hyperbola asymptote, the linear one where
-/// the line origin is the conic centre, and the constant where the line origin
-/// is on the conic. `real_roots` owns the degree and discriminant decisions for
-/// that problem, so the coefficients reach it with the magnitudes of their own
-/// terms.
-///
-/// The points are in ascending order of the line parameter, which is the order
-/// `real_roots` states its roots in.
 fn line_conic_intersections(line: &CurveGeometry, conic: &CurveGeometry) -> Vec<[f64; 3]> {
     let CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) = line else {
         return Vec::new();

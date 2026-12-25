@@ -608,7 +608,6 @@ fn nested_selection_with_identity(identity: &[u8]) -> Vec<u8> {
     nested_selection_with_context(identity, "2b40eee7-408c-429b-9216-8b6f7e9a62c9")
 }
 
-/// `nested_selection_with_identity` with the LP-UTF16 context text `context`.
 fn nested_selection_with_context(identity: &[u8], context: &str) -> Vec<u8> {
     use crate::test_support::indexed_header;
     let record_index = 100;

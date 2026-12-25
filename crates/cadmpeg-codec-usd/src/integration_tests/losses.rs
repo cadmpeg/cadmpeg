@@ -758,9 +758,6 @@ fn a_curve_batch_whose_knots_decrease_is_unreadable() {
     assert!(result.ir().geometry.edges.is_empty());
 }
 
-/// A malformed value that leaves a mesh with no points is one fact: the
-/// give-up of the tessellation names it, and no
-/// `attribute.value-malformed` note repeats it.
 #[test]
 fn a_malformed_value_of_a_given_up_mesh_is_one_entry() {
     let text = mesh("int[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]\npoint3f[] points = [1, 2, 3]");
@@ -913,8 +910,6 @@ fn body_mesh_is_written_for_faced_and_faceless_bodies() {
     ));
 }
 
-/// A material that a folded `BrepArray` binds and the layer does not hold is
-/// reported as one that an occurrence binds is.
 #[test]
 fn a_missing_material_of_a_folded_brep_is_reported_as_a_material() {
     let text = std::fs::read_to_string(format!(

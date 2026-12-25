@@ -20,7 +20,6 @@ use super::subelements::{Spread, Subelement, Subelements};
 use super::{push_gui_appearance_loss, GuiSources};
 use crate::loss::FreecadLossCode;
 
-/// The word for `kind` in an identity, and the property that stores its colors.
 fn identity(kind: Subelement) -> (&'static str, &'static str) {
     match kind {
         Subelement::Face => ("face", "FCStd DiffuseColor"),

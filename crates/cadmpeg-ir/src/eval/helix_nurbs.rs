@@ -110,13 +110,6 @@ pub fn helix_nurbs(
     Ok(HelixFit { curve, error })
 }
 
-/// The largest length of the fourth derivative of `helix` by its path angle.
-///
-/// The path is `center + s·ρ + q·pitch`, with the turn count `q = t/2π`, the
-/// scale `s = 1 + apex·q` and `ρ = major·cos t + minor·sin t`. Its fourth
-/// derivative is `s·ρ + 4s′·ρ‴`. `ρ` and `ρ‴` are images of unit vectors under
-/// `[major minor]`. The largest singular value of that matrix bounds both. For
-/// two axes of the length `r` at the angle `φ` it is `r·√(1 + |cos φ|)`.
 fn fourth_derivative_bound(helix: &HelixCurveConstruction) -> f64 {
     let (major, minor) = (helix.major().get(), helix.minor().get());
     let radius = major.norm().max(minor.norm());
@@ -325,7 +318,6 @@ fn segment_breaks(start: f64, end: f64, segments: usize) -> Result<Vec<f64>, Hel
     Ok(breaks)
 }
 
-/// The Bézier poles of every segment, with each shared segment end once.
 fn hermite_poles(breaks: &[f64], ends: &[TrackSample]) -> Result<Vec<Point3>, HelixNurbsError> {
     let capacity = ends
         .len()

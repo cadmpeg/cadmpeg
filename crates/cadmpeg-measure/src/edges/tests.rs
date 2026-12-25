@@ -243,8 +243,6 @@ fn an_ellipse_quarter_integrates_to_its_series_length() {
     let [(interval, length)] = edges(&ir).try_into().ok().unwrap();
     let [t0, t1] = interval.unwrap();
     assert!((t1 - t0 - PI / 2.0).abs() < 1.0e-15);
-    // Quarter perimeter of an ellipse with a = 3, b = 2: a·E(e), e² = 1 − b²/a²,
-    // with E(m) = (π/2)·Σ ((2n)!/(2^{2n} n!²))² · m^n / (1 − 2n).
     let m = 1.0 - 4.0 / 9.0;
     let mut term = 1.0_f64;
     let mut sum = 0.0_f64;

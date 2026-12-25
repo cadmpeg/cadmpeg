@@ -6,8 +6,6 @@
 use super::{assert_stored, coverage, decode_formula, withheld_formulas, Input};
 use crate::test_support::test_parameters::{inputs, name, stored};
 
-/// The case name, its inputs, the result type, the stored result, and the
-/// formula.
 type Case = (
     &'static str,
     &'static [Input<'static>],
@@ -71,8 +69,6 @@ fn an_evaluated_formula_states_its_inputs_and_stored_result() {
     }
 }
 
-/// The formula does not transfer: its output has its stored value and no
-/// formula.
 #[test]
 fn a_formula_that_does_not_evaluate_is_withheld() {
     let cases: &[Case] = &[

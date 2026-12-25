@@ -20,8 +20,6 @@ pub(crate) fn same_axis_line(left: (Point3, UnitVector3), right: (Point3, UnitVe
     same_axis_line_within(left, right, SAME_AXIS_LINE_DISTANCE)
 }
 
-/// Whether two axes lie on one line within `linear` millimetres. The senses of
-/// the directions can differ.
 pub(crate) fn same_axis_line_within(
     left: (Point3, UnitVector3),
     right: (Point3, UnitVector3),
@@ -276,7 +274,6 @@ pub(crate) struct AsmDeltaState {
 }
 
 impl AsmDeltaState {
-    /// The node links of the state.
     pub(crate) fn links(&self) -> StateLinks {
         StateLinks {
             node_index: self.node_index,
@@ -522,10 +519,7 @@ fn rebuild_page_prefix<T>(pages: &[Arc<Vec<T>>]) -> (Vec<usize>, usize) {
     (prefix, total)
 }
 struct SharedVecInner<T> {
-    /// Non-empty contiguous pages. Empty sequence has `pages.is_empty() && len == 0`.
     pages: Vec<Arc<Vec<T>>>,
-    /// Prefix sum of page lengths (`prefix[0] == 0`, `prefix[pages.len()] == len`)
-    /// when non-empty.
     prefix: Vec<usize>,
     len: usize,
     sorted: std::sync::atomic::AtomicU8,
@@ -1192,7 +1186,6 @@ impl SharedVec<i64> {
         self.any_adjacent(|before, value| before > value)
     }
 
-    /// Whether `holds` a value and the one after it.
     #[inline]
     fn any_adjacent(&self, holds: impl Fn(i64, i64) -> bool) -> bool {
         let mut before: Option<i64> = None;

@@ -46,7 +46,6 @@ fn a_binary_layer_of_an_undeclared_version_is_refused_with_its_identity() {
         .is_err());
 }
 
-/// Relative deviation that one binary32 rounding of a coordinate admits.
 const EPS_BINARY32: f64 = 1e-7;
 
 fn close(left: f64, right: f64) -> bool {

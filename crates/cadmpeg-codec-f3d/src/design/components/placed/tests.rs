@@ -216,7 +216,6 @@ fn a_component_pattern_places_its_seeds_and_then_the_copies_of_each_instance() {
     assert!(held.complete());
     assert_eq!(held.occurrences, [1, 2, 3, 4, 5, 6].map(id));
 
-    // A copy that is no occurrence of the design leaves the seeds alone.
     placed(&mut scopes, &paths, &projected(&[1, 2, 3, 4, 5]));
     let held = scopes[0].placed_occurrences.as_ref().unwrap();
     assert_eq!(held.occurrences, [1, 2].map(id));

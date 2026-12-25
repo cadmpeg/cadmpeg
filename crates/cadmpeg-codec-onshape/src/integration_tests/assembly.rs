@@ -113,8 +113,6 @@ fn mates_keep_evaluated_frames_and_report_unresolved_limits() {
         .any(|l| l.code.as_deref() == Some("onshape/assembly.mate-limits-unresolved")));
 }
 
-/// A record one studio drops leaves every record of another studio, also
-/// where both studios' STEP text states the same instance labels.
 #[test]
 fn a_record_one_studio_drops_leaves_the_records_of_another_studio() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};

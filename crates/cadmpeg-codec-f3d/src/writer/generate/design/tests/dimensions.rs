@@ -419,7 +419,6 @@ struct WrittenFrame {
     prefix: String,
     text: String,
     measurement: Vec<u8>,
-    /// The text frame's style byte and four style values.
     style: (u8, [f32; 4]),
 }
 
@@ -645,8 +644,6 @@ fn a_dimension_that_disagrees_with_its_geometry_is_omitted() {
     assert!(bound_kinds(&decoded).contains_key("Gap"));
 }
 
-/// The driven state of each decoded constraint bound to a parameter, by the
-/// parameter's name.
 fn driving(decoded: &CadIr) -> BTreeMap<String, Option<bool>> {
     decoded
         .design
@@ -822,11 +819,6 @@ fn a_driven_parameter_shared_by_two_dimensions_is_written_with_the_first() {
     assert_eq!(driving(&decoded).get("Gap"), Some(&Some(false)));
 }
 
-/// The record of a driven dimension's parameter keeps the literal its source
-/// record stores (the source setting `f3d:literal`, 21 mm), which differs
-/// from the measured value (20 mm, the parameter's value) that its frame
-/// states. Read back, the parameter is `Driven` with the measured value, and
-/// keeps the literal.
 #[test]
 fn a_driven_parameter_keeps_the_literal_its_source_record_stores() {
     use cadmpeg_ir::design::options::NativeOption;

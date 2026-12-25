@@ -28,8 +28,6 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
     assert_units_refuse_value(&[file], &BTreeMap::from(readers));
 }
 
-/// A corner seam's corner is a fixed pair of selections, and its optional
-/// fields have one spelling each: absent, never `null`.
 #[test]
 fn a_corner_seam_has_one_spelling() {
     let seam = SheetMetalKind::CornerSeam {

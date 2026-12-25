@@ -746,8 +746,6 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
 }
 
-/// A body whose physical material no library states keeps its appearance, and
-/// the report names the material.
 #[test]
 fn a_physical_material_that_no_library_states_charges_a_loss() {
     let vis = "11111111-2222-3333-4444-555555555521";

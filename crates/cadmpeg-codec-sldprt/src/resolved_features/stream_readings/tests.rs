@@ -143,11 +143,6 @@ fn a_marker_reading_binds_in_place_of_a_lone_circle_it_does_not_repeat() {
     );
 }
 
-/// The frame a parallel marker reading of an asymmetric profile takes on
-/// the stream plane: with the same normal sense, its own u axis, here a
-/// quarter turn from the stream sketch's; with opposed normals, the stream
-/// sketch's normal and u axis. The solid carries the profile in that frame
-/// and in no other, so it confirms the binding.
 #[test]
 fn an_asymmetric_parallel_marker_reading_keeps_its_u_axis_only_with_the_same_normal_sense() {
     let whole = circle("whole", [0.0, 0.0], 10.0);
@@ -241,11 +236,6 @@ fn a_parallel_revolve_profile_binds_on_its_own_placement() {
     }
 }
 
-/// A marker reading that holds the stream circle's loop among other loops,
-/// a plate whose hole is the stream circle once on the stream plane, is
-/// decided by the plane and the solid like any other: it binds where the
-/// solid carries every loop or where the solid gives no verdict, and leaves
-/// the stream circle bound where the solid carries the circle alone.
 #[test]
 fn a_marker_reading_that_holds_the_circle_among_other_loops_binds_where_the_solid_carries_it() {
     let hole = circle("hole", [8.0, 8.0], 2.0);
@@ -452,7 +442,6 @@ fn a_parallel_marker_reading_off_the_solid_leaves_a_stream_circle_on_it_bound() 
     );
 }
 
-/// The addition with the given parts.
 fn added(loops: bool, open_curves: bool, free_points: bool) -> Addition {
     Addition {
         loops,
@@ -477,10 +466,6 @@ fn a_marker_box_adds_loops_only_where_the_stream_loops_differ() {
     assert_eq!(addition(&marker, &marker_sides, &holed, &entities), None);
 }
 
-/// A curve that closes no loop is an addition beside any stream sketch,
-/// alone or with loops the stream sketch lacks. A point at the end or the
-/// centre of a curve, or one that a curve names as its end, is none; any
-/// other point is a free point, also in a sketch that closes no loop.
 #[test]
 fn a_curve_in_no_loop_is_an_open_addition() {
     let stream_circle = circle("stream-circle", [0.0, 0.0], 40.0);

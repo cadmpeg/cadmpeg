@@ -191,8 +191,6 @@ fn extruding(change: impl FnOnce(&mut Extrude)) -> CadIr {
     ir
 }
 
-// ----------------------------------------------------------------- shared option types
-
 #[test]
 fn a_profile_holds_a_pick_of_what_profiles_are_made_of() {
     assert_finding(
@@ -1384,7 +1382,6 @@ fn a_symmetric_contour_flange_extent_is_admitted() {
     );
 }
 
-/// The sketch fixture with a circle beside its line and points.
 fn sketched_with_circle() -> CadIr {
     let mut ir = sketched();
     ir.design.sketch_entities.push(sketch_entity(

@@ -253,7 +253,6 @@ fn chain_poses(reference: &XrefReference) -> impl Iterator<Item = &XrefOwnedPose
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RootOwner {
-    /// The placement states an owner that has no unique instance.
     Unresolved,
     Unstated,
 }
@@ -387,10 +386,7 @@ pub(crate) mod operation_pose {
     struct PoseSelection<'a> {
         by_target: BTreeMap<(String, u64), Vec<TargetPathEntry<'a>>>,
         instance_paths: BTreeMap<&'a str, BTreeSet<Vec<u64>>>,
-        /// The records with an instance below an ancestor that has no
-        /// occurrence record; their path in `instance_paths` is shortened.
         incomplete: BTreeSet<&'a str>,
-        /// The records whose own component path places them at the document root.
         root_posed: BTreeSet<&'a str>,
     }
 
@@ -499,13 +495,9 @@ pub(crate) mod operation_pose {
     }
 
     struct PathRecords {
-        /// The poses of the records of one stream and chain.
         by_chain: BTreeMap<(String, Vec<u64>), Vec<Transform>>,
-        /// The record poses at which instances of a native occurrence stand.
         followed: BTreeMap<String, Vec<Transform>>,
-        /// The chains of those instances.
         followed_chains: Vec<(String, Vec<u64>)>,
-        /// The native occurrence and the world pose of each instance.
         instances: BTreeMap<(String, Vec<u64>), (String, Transform)>,
     }
 
@@ -1239,10 +1231,7 @@ pub(crate) mod operation_pose {
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     pub(crate) enum FrameAssumption {
-        /// The table has an unsettled form.
         RootComponent,
-        /// The container stands at a component-path record that no usable
-        /// direct table of the container confirms.
         RecordedContainer,
     }
 

@@ -27,9 +27,6 @@ pub(super) fn collect_attributes<'r>(
     Ok(())
 }
 
-/// The records of the attribute chain that starts at record `first`, with their
-/// indexes. The chain ends at an index that `lookup` does not hold or that it
-/// has given before.
 fn attribute_chain<'r>(
     first: i64,
     mut lookup: impl FnMut(i64) -> Option<&'r Record>,
@@ -161,8 +158,6 @@ pub fn attribute_key(attribute: &SourceAttribute) -> &str {
         .unwrap_or(attribute.id.as_str())
 }
 
-/// Serialize one attribute record's value chunks as a [`SourceAttribute`]
-/// bound to `target`. A NaN or infinite number refuses the record.
 pub(super) fn source_attribute(
     record: &Record,
     target: AttributeTarget,
@@ -349,8 +344,6 @@ fn direct_attribute_color(record: &Record) -> Option<DirectAttributeColor> {
                 })
                 .last()?;
             let packed = packed_u32(packed)?;
-            // AcCmColor stores its color method in the high byte. Only
-            // kByColor carries self-contained RGB channels.
             if packed >> 24 != 0xc2 {
                 return None;
             }

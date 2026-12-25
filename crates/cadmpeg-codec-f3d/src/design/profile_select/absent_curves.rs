@@ -32,7 +32,6 @@ struct Entry {
     primary_id: u64,
     secondary_id: u64,
     reversed: bool,
-    /// The piece ordinal and piece count of a stored curve.
     piece: [u32; 2],
 }
 
@@ -104,10 +103,7 @@ impl StoredRegion {
 
 struct StoredProfile<'a> {
     stream: &'a str,
-    /// Entity suffix of the Sketch.
     owner: u32,
-    /// Whether the sketch-profile operand counts the regions. A profile group
-    /// states them otherwise.
     counted: bool,
     regions: Vec<StoredRegion>,
 }
@@ -364,14 +360,10 @@ impl HeldCurves<'_> {
 
 struct Run {
     curves: BTreeSet<u64>,
-    /// The held curves before and after the run along the loop.
     before: u64,
     after: u64,
 }
 
-/// The runs of `stored` that `held` lacks, from the ends that `tracked`
-/// states for their curves. `None` when a curve of a run is not tracked
-/// between two curves of the loop.
 fn absent_runs(stored: &Loop, held: &HeldCurves<'_>, tracked: &[TrackedCurve]) -> Option<Vec<Run>> {
     let mut links = BTreeMap::new();
     for entry in &stored.entries {
@@ -434,11 +426,6 @@ fn absent_runs(stored: &Loop, held: &HeldCurves<'_>, tracked: &[TrackedCurve]) -
     (taken == links.len()).then_some(runs)
 }
 
-/// The held tracked curves that lead from `run.before` to `run.after`, each
-/// joined to the next at the ends that both state. A curve of `stored` is no
-/// candidate. The curves have to be the same in every result. The results then
-/// differ in direction, where a curve or the run meets one curve at both ends.
-/// `None` also when the budget of `work` ends.
 fn chains(
     run: &Run,
     stored: &Loop,
@@ -505,12 +492,7 @@ fn chains(
 
 struct CurrentLoop {
     held: Loop,
-    /// The lists of tracked curves that can replace each run.
     runs: Vec<Vec<Vec<Entry>>>,
-    /// Whether the loop has no absent curve, or one run of them between two
-    /// different held curves with one list of tracked curves in its place. The
-    /// ends of a tracked curve name primary identities, so each curve of the
-    /// join is the only one with its primary identity.
     settled: bool,
 }
 
@@ -681,10 +663,6 @@ fn enclosed(
     ))
 }
 
-/// The profile of `scope` with the outline of each region group whose further
-/// regions do not all close. The first region of a group is this outline. The
-/// further regions of every other group state its area. `None` when no group
-/// needs its outline.
 pub(super) fn from_outlines(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,
@@ -755,11 +733,6 @@ pub(super) struct CurrentProfile {
     pub(super) assumed: Option<LossNote>,
 }
 
-/// The profile of `scope` with the curves that its table tracks in place of
-/// the stored curves that its Sketch lacks. `None` unless every loop with an
-/// absent curve has exactly one such reading and the curves of every region
-/// enclose one area. All readings of the profile share one work budget of
-/// their own.
 pub(super) fn current_profile(
     feature: &FeatureId,
     scope: &DesignParameterScope,

@@ -64,8 +64,6 @@ fn a_geometry_item_with_no_state_id_keeps_the_unread_loss_where_histories_exist(
     assert!(outcome.losses.iter().any(|loss| loss.code == unread));
 }
 
-/// Whether the states of the timeline `names`, whose items other than `a` and
-/// `c` store no state, take the current poses by assumption.
 fn assumes_poses(names: &[&str]) -> bool {
     let design = design(names, "c", Vec::new());
     let kinds = names
@@ -284,10 +282,6 @@ fn the_item_before_a_component_remove_at_the_end_of_the_timeline_has_an_evaluati
     assert_eq!(*delta, StateDelta::default());
 }
 
-/// A design of two bodies, where each of the states 2 and 3 of its history adds
-/// one, whose items `a` and `c` store these states around `item`. The tail of
-/// `item` stores no state id where `read` holds, and is unread elsewhere.
-/// Returns the design with its evaluations, and its losses.
 fn between_two_bodies(item: &str, read: bool) -> (Design, Vec<LossNote>) {
     let smbh = crate::test_support::history_stream::DesignScale {
         states: 2,
