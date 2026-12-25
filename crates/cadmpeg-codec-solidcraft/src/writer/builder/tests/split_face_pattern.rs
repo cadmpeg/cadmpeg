@@ -526,7 +526,9 @@ fn a_sketch_on_a_datum_keeps_the_emitted_solidcraft_basis() {
     design::push_extrusion(&mut ir, "Boss", "Sketch1", Boolean::NewBody, 10.0);
     let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
     assert!(!imported);
-    assert!(losses.is_empty(), "{losses:?}");
+    // The fixed plane does not follow `lift`.
+    let codes: Vec<_> = losses.iter().map(|loss| loss.code.to_string()).collect();
+    assert_eq!(codes, ["solidcraft/writer.sketch-plane-baked"]);
     assert_eq!(feature(&output, "DatumXZ")["plane"]["type"], "offset");
     assert_eq!(feature(&output, "Sketch1")["plane"]["type"], "custom");
     assert_eq!(
