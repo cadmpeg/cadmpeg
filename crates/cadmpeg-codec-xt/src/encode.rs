@@ -203,6 +203,7 @@ pub(crate) fn encode(
             source,
             &BTreeSet::new(),
             &absent,
+            &mut None,
         )?)
     };
     let MeshBodies {

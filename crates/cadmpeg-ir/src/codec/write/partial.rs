@@ -106,7 +106,7 @@ pub fn without_partial_topology(
             body.kind = BodyKind::Sheet;
         }
     }
-    drop_unreferenced(ctx, &mut out, &left_out)?;
+    drop_unreferenced(ctx, &mut out, &left_out, &mut None)?;
     Ok(Some((out, losses)))
 }
 
@@ -292,6 +292,10 @@ fn take_faces(geometry: &mut Topology, out: impl Fn(&Face) -> bool) -> LeftOut {
 /// shells. A carrier, edge, vertex, point, or pcurve that only the records left
 /// out referenced is left out with them.
 ///
+/// `outside` is filled where it is `None`. A caller that drops in turns from
+/// documents that differ only in their geometry passes one `outside` to every
+/// turn; any other caller passes `None`.
+///
 /// # Errors
 ///
 /// Returns a malformed error where the design does not serialize, and the
@@ -301,6 +305,7 @@ pub fn without_faces_and_bodies(
     ir: &CadIr,
     faces: &BTreeSet<&str>,
     bodies: &BTreeSet<&str>,
+    outside: &mut Option<NamedOutside>,
 ) -> Result<CadIr, CodecError> {
     let mut out = ir.clone();
     let left_out = leave_out(
@@ -313,16 +318,53 @@ pub fn without_faces_and_bodies(
             body.kind = BodyKind::Sheet;
         }
     }
-    drop_unreferenced(ctx, &mut out, &left_out)?;
+    drop_unreferenced(ctx, &mut out, &left_out, outside)?;
     Ok(out)
+}
+
+/// The names that the records outside the geometry use.
+#[derive(Debug)]
+pub struct NamedOutside(HashSet<String, FastBuildHasher>);
+
+impl NamedOutside {
+    fn of(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Self, CodecError> {
+        let mut named = HashSet::default();
+        let mut add = |name: &str| -> Result<(), CodecError> {
+            if !named.contains(name) {
+                named.insert(name.to_owned());
+            }
+            Ok(())
+        };
+        macro_rules! model {
+            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+                $(if stringify!($home) != "geometry" {
+                    for record in &ir.$home.$field {
+                        record.visit_references(ctx, &mut add)?;
+                    }
+                })*
+            };
+        }
+        crate::document::arena_registry!(model);
+        // The records of these homes state no typed references.
+        for home in [
+            to_json(&ir.design)?,
+            to_json(&ir.process)?,
+            to_json(&ir.native)?,
+        ] {
+            visit_strings(&home, &mut add)?;
+        }
+        Ok(Self(named))
+    }
 }
 
 /// Leaves out of `out` each record of a carrier arena that only `left_out`
 /// referenced, and in turn each that only records left out referenced.
+/// Fills `outside` from `out` where it is `None`.
 fn drop_unreferenced(
     ctx: &DecodeContext<'_>,
     out: &mut CadIr,
     left_out: &LeftOut,
+    outside: &mut Option<NamedOutside>,
 ) -> Result<(), CodecError> {
     let geometry = &out.geometry;
     let mut slots: HashMap<&str, usize, FastBuildHasher> = HashMap::default();
@@ -374,23 +416,22 @@ fn drop_unreferenced(
         }
         Ok(())
     };
-    macro_rules! hold_outside {
+    macro_rules! hold_topology {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-            $(if !CARRIER_ARENAS.contains(&stringify!($field)) {
+            $(if stringify!($home) == "geometry" && !CARRIER_ARENAS.contains(&stringify!($field)) {
                 for record in &out.$home.$field {
                     record.visit_references(ctx, &mut add)?;
                 }
             })*
         };
     }
-    crate::document::arena_registry!(hold_outside);
-    // The records of these homes state no typed references.
-    for home in [
-        to_json(&out.design)?,
-        to_json(&out.process)?,
-        to_json(&out.native)?,
-    ] {
-        visit_strings(&home, &mut add)?;
+    crate::document::arena_registry!(hold_topology);
+    let named = match outside {
+        Some(named) => named,
+        None => outside.insert(NamedOutside::of(ctx, out)?),
+    };
+    for name in &named.0 {
+        add(name)?;
     }
 
     let mut dropped: FastSet<usize> = FastSet::default();

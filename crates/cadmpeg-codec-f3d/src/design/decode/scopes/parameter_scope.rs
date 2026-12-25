@@ -1520,6 +1520,14 @@ fn decode_header_chunk(
             stream_types,
         );
         bind_component_pattern_occurrences(&mut scope, component_occurrences)?;
+        scope.component_pattern = super::component_pattern::run(
+            ctx,
+            bytes,
+            records,
+            &scope,
+            stream_types,
+            component_occurrences,
+        )?;
         {
             let stated_by_owned_scope = body_owners
                 .values()

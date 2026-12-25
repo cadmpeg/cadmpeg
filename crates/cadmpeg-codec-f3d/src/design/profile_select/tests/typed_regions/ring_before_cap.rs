@@ -8,6 +8,7 @@ use crate::design::profile_select::{
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history_records::AsmHistoricalTopology;
+use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
@@ -215,4 +216,32 @@ fn a_closed_ring_comes_before_the_cap_of_the_state_after_it() {
         [SketchProfileRegion::Trimmed { .. }]
     ));
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
+}
+
+/// The flag of the divider runs against the ring.
+#[test]
+fn a_ring_against_the_flag_of_a_line_comes_after_the_cap_with_a_loss() {
+    let shapes = SEGMENTS.map(|(id, start, end)| (id, line(start, end)));
+    let mut ring = LEFT_PART;
+    ring[1].1 = 1;
+    let direction = F3dLossCode::FeatureProfileLineDirectionAssumed.kind();
+    let bound = bind(&shapes, &[103, 106, 109, 112], &ring, false);
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
+        panic!("regions: {:?} {:?}", bound.profile, bound.losses);
+    };
+    assert_eq!(regions.len(), 1);
+    assert!(bound.inferred);
+    let codes = bound
+        .losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(codes, std::slice::from_ref(&direction));
+
+    let bound = bind(&shapes, &[103, 106, 109, 112], &ring, true);
+    assert!(bound
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureProfileAfterStateCapAssumed.kind()));
+    assert!(bound.losses.iter().all(|loss| loss.code != direction));
 }

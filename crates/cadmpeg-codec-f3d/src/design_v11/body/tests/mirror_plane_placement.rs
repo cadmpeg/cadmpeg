@@ -227,17 +227,17 @@ fn a_placed_origin_plane_of_another_component_is_no_assumption() {
     }
 }
 
-const ROOT_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001";
-const PART_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-000000000002";
+pub(in crate::design_v11) const ROOT_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001";
+pub(in crate::design_v11) const PART_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-000000000002";
 /// The XZ planes of the origins of the root component and of the part.
-const ROOT_XZ: u64 = 14;
-const PART_XZ: u64 = 64;
+pub(in crate::design_v11) const ROOT_XZ: u64 = 14;
+pub(in crate::design_v11) const PART_XZ: u64 = 64;
 
 fn part() -> ProductDefinitionId {
     ProductDefinitionId::mint(format!("f3d:model:component#{PART_UUID}")).unwrap()
 }
 
-fn owner(uuid: &str) -> DesignScopeOwner {
+pub(in crate::design_v11) fn owner(uuid: &str) -> DesignScopeOwner {
     let id = ProductDefinitionId::mint(format!("f3d:model:component#{uuid}")).unwrap();
     DesignScopeOwner::Component(id)
 }
@@ -246,18 +246,29 @@ fn owner(uuid: &str) -> DesignScopeOwner {
 /// is a `WorkPlane` of the root component or else the origin plane `identity`.
 /// The root component places the part at each of `places`.
 fn two_components(in_part: bool, identity: Option<u64>, places: &[&str]) -> Document {
-    let meta_stream = "f3d:Design/MetaStream.dat";
     let mut mirror = mirror_scope(construction(identity.is_none().then_some(41)));
     mirror.product_owner = Some(owner(if in_part { PART_UUID } else { ROOT_UUID }));
     let mut plane = work_plane(41);
     plane.product_owner = Some(owner(ROOT_UUID));
-    let mut document = Document::new([mirror, plane])
+    let document = Document::new([mirror, plane])
         .groups([
             super::group(0, 20, &[21], DesignOperandRole::BODIES_B),
             plane_group(true, Some(RELATIVE), None),
         ])
-        .entities(identity.map(|identity| entity(31, identity, None)))
-        .occurrences(places);
+        .entities(identity.map(|identity| entity(31, identity, None)));
+    with_part(document, in_part, places)
+}
+
+/// `document` with the part, which the root component places at each of
+/// `places`, and the origins of both. Its first feature belongs to the part,
+/// where `in_part`, or to the root component.
+pub(in crate::design_v11) fn with_part(
+    document: Document,
+    in_part: bool,
+    places: &[&str],
+) -> Document {
+    let meta_stream = "f3d:Design/MetaStream.dat";
+    let mut document = document.occurrences(places);
     for occurrence in &mut document.occurrences {
         occurrence.prototype = part();
     }
@@ -284,11 +295,11 @@ fn two_components(in_part: bool, identity: Option<u64>, places: &[&str]) -> Docu
     document
 }
 
-fn placed_at(key: &str) -> OccurrencePath {
+pub(in crate::design_v11) fn placed_at(key: &str) -> OccurrencePath {
     [occurrence(key)].into_iter().collect()
 }
 
-fn whole(definition: ProductDefinitionId) -> DefinitionRef {
+pub(in crate::design_v11) fn whole(definition: ProductDefinitionId) -> DefinitionRef {
     DefinitionRef {
         definition,
         configuration: None,

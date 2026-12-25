@@ -2,6 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::attributes::{AttributeTarget, SourceAttribute};
+use crate::codec::write::NamedOutside;
+use crate::ids::AttributeId;
 use crate::topology::{BodyKind, FaceLoops, RegionUnstated};
 
 use cadmpeg_core::decode::test_support::service_decode_context as context;
@@ -88,6 +91,7 @@ fn a_dropped_face_opens_its_solid_into_a_valid_sheet() {
         &ir,
         &BTreeSet::from([dropped.as_str()]),
         &BTreeSet::new(),
+        &mut None,
     )
     .unwrap();
     let geometry = &written.geometry;
@@ -116,7 +120,8 @@ fn dropping_every_face_leaves_out_the_shell_region_body_and_carriers() {
         .iter()
         .map(|face| face.id.as_str())
         .collect::<BTreeSet<_>>();
-    let written = without_faces_and_bodies(&context(), &ir, &faces, &BTreeSet::new()).unwrap();
+    let written =
+        without_faces_and_bodies(&context(), &ir, &faces, &BTreeSet::new(), &mut None).unwrap();
     let geometry = &written.geometry;
     assert!(geometry.bodies.is_empty());
     assert!(geometry.regions.is_empty());
@@ -138,6 +143,7 @@ fn a_dropped_body_takes_its_topology_and_carriers() {
         &ir,
         &BTreeSet::new(),
         &BTreeSet::from([body.as_str()]),
+        &mut None,
     )
     .unwrap();
     let geometry = &written.geometry;
@@ -163,6 +169,7 @@ fn a_name_that_spells_an_identity_does_not_keep_a_carrier() {
         &ir,
         &BTreeSet::from([dropped.as_str()]),
         &BTreeSet::new(),
+        &mut None,
     )
     .unwrap();
     assert!(written
@@ -170,4 +177,44 @@ fn a_name_that_spells_an_identity_does_not_keep_a_carrier() {
         .surfaces
         .iter()
         .all(|row| row.id != surface));
+}
+
+#[test]
+fn turns_that_share_the_outside_names_drop_the_same_records() {
+    let mut ir = crate::examples::unit_cube().unwrap();
+    crate::examples::add_document_root(&mut ir);
+    let [first, second] = [0, 1].map(|at| ir.geometry.faces[at].clone());
+    ir.model.attributes.push(SourceAttribute {
+        id: AttributeId::mint("test:model:attribute#surface").unwrap(),
+        target: AttributeTarget::Surface(second.surface.clone()).into(),
+        name: "surface".into(),
+        values: Vec::new(),
+    });
+    let drop = |ir: &crate::CadIr, face: &str, outside: &mut Option<NamedOutside>| {
+        without_faces_and_bodies(
+            &context(),
+            ir,
+            &BTreeSet::from([face]),
+            &BTreeSet::new(),
+            outside,
+        )
+        .unwrap()
+    };
+    let mut outside = None;
+    let mut shared = ir.clone();
+    let mut separate = ir;
+    for face in [&first, &second] {
+        shared = drop(&shared, face.id.as_str(), &mut outside);
+        separate = drop(&separate, face.id.as_str(), &mut None);
+        assert_eq!(shared, separate);
+    }
+    let holds = |id| {
+        shared
+            .geometry
+            .surfaces
+            .iter()
+            .any(|surface| surface.id == id)
+    };
+    assert!(!holds(first.surface));
+    assert!(holds(second.surface));
 }
