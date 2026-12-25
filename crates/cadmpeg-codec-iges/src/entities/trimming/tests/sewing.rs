@@ -424,11 +424,45 @@ fn faces_that_share_an_arc_are_sewn_at_its_farthest_point() {
     assert_eq!(shared, 4, "each half of the arc has two uses");
 }
 
-/// A quarter disk and a quarter cone over it share an arc of 90 degrees. The disk
-/// states it as a circular arc and the cone as a rational spline, which reaches
-/// its points at other parameters.
+/// A rational spline over a quarter circle reaches its points at other parameters
+/// than a circular arc.
 #[test]
 fn faces_that_state_one_arc_in_two_forms_are_sewn() {
+    check_arc_as_spline(
+        "126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.7071067811865476,1,\
+         20,0,0,20,20,0,0,20,0,0,1,0,0,1;",
+    );
+}
+
+/// The first piece of a joined spline takes most of the parameters for a very
+/// short way back to the start of the arc, and the second piece runs over the
+/// arc. A search along the first piece leads away from the arc.
+#[test]
+fn an_arc_is_sewn_to_a_spline_whose_pieces_run_at_different_speeds() {
+    let joint = 0.888;
+    let back = 1.0e-5_f64;
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let [first, second] = [back, quarter].map(|sweep| (0.5 * sweep).cos());
+    let at = |angle: f64, weight: f64| {
+        let radius = 20.0 / weight;
+        format!("{},{},0", radius * angle.cos(), radius * angle.sin())
+    };
+    let poles = [
+        at(back, 1.0),
+        at(0.5 * back, first),
+        at(0.0, 1.0),
+        at(0.5 * quarter, second),
+        at(quarter, 1.0),
+    ]
+    .join(",");
+    check_arc_as_spline(&format!(
+        "126,4,2,1,0,0,0,0,0,0,{joint},{joint},1,1,1,1,{first},1,{second},1,{poles},0,1,0,0,1;"
+    ));
+}
+
+/// Decodes a quarter disk and a quarter cone over it, which share an arc of 90
+/// degrees. The disk states it as a circular arc and the cone as `spline`.
+fn check_arc_as_spline(spline: &str) {
     let child = |entity_type, label, parameters: &str| {
         entity(entity_type, 0, label, "00010000", parameters.into())
     };
@@ -443,12 +477,7 @@ fn faces_that_state_one_arc_in_two_forms_are_sewn() {
         child(110, "AXIS", "110,0,0,0,0,0,1;"),
         child(110, "SIDE", "110,20,0,0,0,0,100;"),
         child(120, "CONE", "120,15,17,0,1.5707963267948966;"),
-        child(
-            126,
-            "SPLINE",
-            "126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.7071067811865476,1,\
-             20,0,0,20,20,0,0,20,0,0,1,0,0,1;",
-        ),
+        child(126, "SPLINE", spline),
         child(110, "UP", "110,0,20,0,0,0,100;"),
         child(110, "DOWN", "110,0,0,100,20,0,0;"),
         child(102, "CONERIM", "102,3,21,23,25;"),
@@ -516,8 +545,52 @@ fn check_disk_in_hole(of_disk: &str, of_hole: &str) {
         child(144, "PLATE", "00000000", "144,1,1,1,19,23;"),
     ];
 
-    let result = decode(owned_test_file(&entities));
+    assert_one_shared_rim(&decode(owned_test_file(&entities)));
+}
 
+/// A disk fills the round hole of a sheet that states no outer boundary, on a
+/// hyperbolic cylinder that has no solved form. The two rims have different
+/// speeds, so their match needs the derivatives of the surface of each face.
+#[test]
+fn a_hole_in_a_sheet_without_an_outer_boundary_is_filled() {
+    let child = |entity_type, form, label, status, parameters: &str| {
+        entity(entity_type, form, label, status, parameters.into())
+    };
+    let root = std::f64::consts::FRAC_1_SQRT_2;
+    let spline = format!(
+        "126,8,2,1,1,0,0,0,0,0,0.55,0.55,0.7,0.7,0.85,0.85,1,1,1,\
+         1,{root},1,{root},1,{root},1,{root},1,\
+         0.75,0.5,0,0.75,0.75,0,0.5,0.75,0,0.25,0.75,0,0.25,0.5,0,\
+         0.25,0.25,0,0.5,0.25,0,0.75,0.25,0,0.75,0.5,0,0,1,0,0,1;"
+    );
+    let entities = [
+        child(
+            104,
+            2,
+            "HYPER",
+            "00010000",
+            "104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;",
+        ),
+        child(122, 0, "WALL", "00010000", "122,1,2,0,4;"),
+        child(
+            100,
+            0,
+            "RIM",
+            "00010500",
+            "100,0,0.5,0.5,0.75,0.5,0.75,0.5;",
+        ),
+        child(142, 0, "DISKBND", "00010000", "142,0,3,5,0,1;"),
+        child(144, 0, "DISK", "00000000", "144,3,1,0,7;"),
+        child(126, 0, "RIM", "00010500", &spline),
+        child(142, 0, "HOLE", "00010000", "142,0,3,11,0,1;"),
+        child(144, 0, "PLATE", "00000000", "144,3,0,1,0,13;"),
+    ];
+
+    assert_one_shared_rim(&decode(owned_test_file(&entities)));
+}
+
+/// Asserts that the two faces of the one body of `result` share one edge.
+fn assert_one_shared_rim(result: &cadmpeg_ir::codec::DecodeResult) {
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.bodies.len(), 1, "{:#?}", result.report().losses);
     let shared: Vec<_> = geometry
@@ -529,7 +602,7 @@ fn check_disk_in_hole(of_disk: &str, of_hole: &str) {
         panic!("one edge has two uses: {shared:#?}");
     };
     assert_ne!(disk.sense, hole.sense);
-    // Both faces keep the side of the one plane that they lie on.
+    // Both faces keep the side of the one surface that they lie on.
     assert_eq!(geometry.faces[0].sense, geometry.faces[1].sense);
 }
 

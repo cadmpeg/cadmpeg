@@ -3277,11 +3277,21 @@ fn stage_trimmed_entry<'entry>(
         let derived_surface_id = crate::ids::surface(
             &crate::ids::Stem::directory(entry.sequence).part(crate::ids::Word::ImplicitOuter),
         );
+        let derived_construction = crate::ids::procedural_surface(
+            &crate::ids::Stem::directory(entry.sequence).part(crate::ids::Word::ImplicitOuter),
+        );
         recorded_surface = Some((derived_surface_id.clone(), entry.sequence));
         ctx.charge_entities(1, "iges_geometry_trimming")?;
         candidate.geometry_mut().surfaces.push(Surface {
             id: derived_surface_id.clone(),
-            geometry: support_geometry,
+            // The construction of the support belongs to the support alone.
+            geometry: match support_geometry {
+                SurfaceGeometry::Procedural { cache: None, .. } => SurfaceGeometry::Procedural {
+                    construction: derived_construction.clone(),
+                    cache: None,
+                },
+                solved => solved,
+            },
             source_object: Some(match source_object(entry) {
                 Ok(source) => source,
                 Err(error) => {
@@ -3324,22 +3334,22 @@ fn stage_trimmed_entry<'entry>(
         };
 
         ctx.charge_entities(1, "iges_geometry_trimming")?;
-        let _attached = candidate.geometry_mut().add_procedural_surface(
-            &derived_surface_id.clone(),
-            ProceduralSurface::new(
-                crate::ids::procedural_surface(
-                    &crate::ids::Stem::directory(entry.sequence)
-                        .part(crate::ids::Word::ImplicitOuter),
+        candidate
+            .geometry_mut()
+            .add_procedural_surface(
+                &derived_surface_id,
+                ProceduralSurface::new(
+                    derived_construction,
+                    ProceduralSurfaceDefinition::CurveBounded {
+                        support: surface_id.clone(),
+                        boundaries: implicit_boundary_curves,
+                        boundary_pcurves: implicit_boundary_pcurves,
+                        implicit_outer: true,
+                    },
+                    record_bounds,
                 ),
-                ProceduralSurfaceDefinition::CurveBounded {
-                    support: surface_id.clone(),
-                    boundaries: implicit_boundary_curves,
-                    boundary_pcurves: implicit_boundary_pcurves,
-                    implicit_outer: true,
-                },
-                record_bounds,
-            ),
-        );
+            )
+            .map_err(CodecError::malformed)?;
         derived_surface_id
     } else {
         surface_id

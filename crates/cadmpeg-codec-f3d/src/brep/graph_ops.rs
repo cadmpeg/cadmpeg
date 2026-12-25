@@ -3,6 +3,7 @@
 
 use super::Brep;
 use crate::container::ContainerScan;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::ids::ID_FORMAT;
 use crate::records::sketch_links::PersistentSubentityTag;
 use cadmpeg_asm::brep::AsmBrep;
@@ -624,8 +625,6 @@ pub(crate) fn sketch_region_bodies(asm: &AsmBrep) -> HashSet<BodyId> {
 /// Bodies of `asm` with at least one edge, whose every edge is one of
 /// `linked_edges`, and whose faces store no attribute.
 fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId> {
-    type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-    type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
     let mut attributed_faces = FastSet::default();
     for attribute in &asm.attributes {
         if let AttributeTarget::Face(face) = &attribute.target.entity {

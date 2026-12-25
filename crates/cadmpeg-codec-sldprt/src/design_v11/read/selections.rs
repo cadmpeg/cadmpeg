@@ -23,6 +23,7 @@ use crate::resolved_features::projections::{
 use crate::resolved_features::scalars::{FeatureObjectNames, FeatureObjects};
 use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
+use crate::sole;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -436,7 +437,7 @@ impl Read<'_> {
         record: &records::Feature,
         name: &str,
     ) -> Option<f64> {
-        let mut values = self.lanes.iter().flat_map(|lane| {
+        let values = self.lanes.iter().flat_map(|lane| {
             let named = |scalar: &&records::FeatureInputScalar| {
                 let mut names = lane.names.iter();
                 names.any(|held| held.id == scalar.name && held.value == name)
@@ -448,10 +449,7 @@ impl Read<'_> {
             let scalars = lane.scalars.iter().filter(owned).filter(named);
             scalars.filter_map(|scalar| Some(scalar.value?.get()))
         });
-        let first = values.next()?;
-        values
-            .all(|value| value.to_bits() == first.to_bits())
-            .then_some(first)
+        sole::unanimous_by(values, |value, first| value.to_bits() == first.to_bits())
     }
 
     /// The lane that holds the edge vectors of `record`, and those vectors.

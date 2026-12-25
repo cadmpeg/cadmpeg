@@ -548,16 +548,12 @@ pub(super) fn pick(
     let name = NonBlankString::new(name)
         .ok_or_else(|| CodecError::malformed("Rhino v11 native name is blank"))?;
     Ok(Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("rhino"),
             value: NativeNameValue::Text(name),
         }),
-        domain: None,
-        witness: None,
         resolved,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     })
 }
 
