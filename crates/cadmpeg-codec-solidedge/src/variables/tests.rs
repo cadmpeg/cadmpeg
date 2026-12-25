@@ -5,7 +5,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::{Dimension, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::body::{ScaleFactors, TransformBodies, TransformStep, Transformation};
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Bore, Chamfer, ChamferSet, ChamferSize, Cone, Fillet, FilletSection, FilletSet,
@@ -245,21 +245,7 @@ fn run_cluster_project(
     (ir, losses)
 }
 
-fn param_named<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|p| {
-            p.name
-                .as_ref()
-                .map(cadmpeg_core::text::NonBlankString::as_str)
-                == Some(name)
-        })
-        .unwrap_or_else(|| panic!("missing parameter {name}"))
-}
+use cadmpeg_test_support::design::parameter_named as param_named;
 
 fn neutral_errors(ir: &cadmpeg_ir::CadIr) -> Vec<String> {
     cadmpeg_ir::validate::validate_neutral(ir)
@@ -653,22 +639,7 @@ fn unread_sel<O: cadmpeg_ir::design::selection::MemberOrder>() -> Selection<O> {
 }
 
 fn feature_stub(oid: u32, operation: FeatureOperation) -> Feature {
-    Feature {
-        id: crate::features::feature_id(oid),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
-    }
+    cadmpeg_test_support::design::bare_feature(crate::features::feature_id(oid), operation)
 }
 
 fn run_link_scenario(

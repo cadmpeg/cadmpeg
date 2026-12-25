@@ -372,12 +372,7 @@ fn a_distant_co_facet_does_not_replace_the_first_facet() {
 }
 
 fn wide_cylinder(gap: f64) -> SurfaceGeometry {
-    cylinder_surface(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0 + gap,
-    )
+    SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cylinder(1.0 + gap))
 }
 
 fn refused_faces(topology: &E5Topology, carriers: &[E5Surface]) -> HashSet<u32> {

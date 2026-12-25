@@ -415,10 +415,10 @@ fn unwrap_angles(raw: &[f64]) -> (Vec<f64>, f64) {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::test_geometry::{self, cone_surface, cylinder_surface};
+    use crate::test_support::test_geometry;
     use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::ids::LoopId;
-    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::FaceLoops;
 
     fn classify_surface(
@@ -562,23 +562,11 @@ mod tests {
     }
 
     fn cylinder() -> SurfaceGeometry {
-        cylinder_surface(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cylinder(1.0))
     }
 
     fn cone() -> SurfaceGeometry {
-        cone_surface(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-            1.0,
-            0.4,
-        )
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cone(1.0, 1.0, 0.4))
     }
 
     fn axial_rectangle(min_angle: f64, min_z: f64, max_angle: f64, max_z: f64) -> Vec<Point3> {

@@ -894,47 +894,20 @@ fn unsupported_surfaces_are_refused_with_reason() {
             vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
         ]
     };
-    let torus = |minor_radius| {
-        SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-                minor_radius,
-            )
-            .expect("the IR admits any finite nonzero tube radius"),
-        )
-    };
     let cases = [
         (
-            SolvedSurfaceGeometry::Cone(
-                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    1.0,
-                    1.0,
-                    -0.5,
-                )
-                .expect("the IR admits a finite signed cone angle"),
-            ),
+            cadmpeg_test_support::model::z_cone(1.0, 1.0, -0.5),
             "cone semi-angle",
         ),
+        (cadmpeg_test_support::model::z_sphere(-1.0), "sphere radius"),
         (
-            SolvedSurfaceGeometry::Sphere(
-                cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    -1.0,
-                )
-                .expect("the IR admits a negative nonzero sphere radius"),
-            ),
-            "sphere radius",
+            cadmpeg_test_support::model::z_torus(2.0, -1.0),
+            "torus radii",
         ),
-        (torus(-1.0), "torus radii"),
-        (torus(3.0), "torus radii"),
+        (
+            cadmpeg_test_support::model::z_torus(2.0, 3.0),
+            "torus radii",
+        ),
         (
             SolvedSurfaceGeometry::Nurbs(
                 cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(

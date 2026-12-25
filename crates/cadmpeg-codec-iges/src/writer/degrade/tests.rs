@@ -121,6 +121,44 @@ fn one_pass_finds_every_face_it_refuses_and_each_keeps_its_own_reason() {
 }
 
 #[test]
+fn one_pass_finds_every_trimmed_surface_it_refuses_in_a_version_without_shells() {
+    let mut ir = cube();
+    let faces = Uses::new(&ir).faces[ir.geometry.edges[0].id.as_str()]
+        .iter()
+        .map(|face| (*face).to_owned())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(faces.len(), 2);
+    ir.geometry.edges[0]
+        .set_curve(None)
+        .expect("an edge may state no curve");
+
+    let (unjoined, _, _) = crate::writer::unjoined::unjoined_open_shells(&ir, IgesVersion::V5_0)
+        .expect("version 5.0 defines no solid");
+    let token = || cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec);
+    let refused =
+        desktop(|ctx| crate::writer::synthesize(ctx, token(), &unjoined, IgesVersion::V5_0))
+            .err()
+            .expect("two faces are refused");
+    assert_eq!(1 + refused.also.len(), 2, "{refused:?}");
+
+    let synthesis = desktop(|ctx| synthesize_dropping(ctx, token(), &ir, IgesVersion::V5_0))
+        .expect("the rest is written");
+    let omitted = charged(&synthesis.losses, "iges/writer.face-omitted");
+    assert_eq!(omitted.len(), 2, "{omitted:?}");
+    for face in faces {
+        assert!(
+            omitted.iter().any(|message| message.contains(&face)),
+            "{face}: {omitted:?}"
+        );
+    }
+    let surfaces = ["143_bounded_surface", "144_trimmed_surface"]
+        .iter()
+        .filter_map(|entity| synthesis.counts.get(*entity))
+        .sum::<usize>();
+    assert_eq!(surfaces, 4, "{:?}", synthesis.counts);
+}
+
+#[test]
 fn a_body_under_a_singular_transform_is_dropped_and_the_empty_file_is_written() {
     let mut ir = cube();
     ir.geometry.bodies[0].transform = Transform::affine([
