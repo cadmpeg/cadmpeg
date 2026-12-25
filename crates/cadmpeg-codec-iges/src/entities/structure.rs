@@ -1973,9 +1973,6 @@ fn read_flow_optional_pointers(
         .collect()
 }
 
-/// The `count` member pointers of a Type 308 or Type 320 definition, each a
-/// positive odd Directory sequence. A member that the projection does not
-/// hold makes the definition a dependent of that member.
 fn flow_associativity(
     entry: &DirectoryEntry,
     record: &ParameterRecord,

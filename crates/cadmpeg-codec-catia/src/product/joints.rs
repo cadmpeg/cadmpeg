@@ -82,7 +82,10 @@ pub(super) fn emit(
     if features.is_empty() && grounded.is_empty() {
         return Ok(());
     }
-    ctx.charge_entities(1, "catia product design scope")?;
+    let mut scopes = ir.design.scopes.iter();
+    if scopes.all(|scope| scope.definition != *root) {
+        ctx.charge_entities(1, "catia product design scope")?;
+    }
     let occurrences = &mut ir.scope_entry(root).occurrences;
     for occurrence in grounded {
         ctx.charge_entities(1, "catia grounded occurrence")?;

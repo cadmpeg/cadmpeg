@@ -620,8 +620,7 @@ pub(super) fn decode(
                 usage_id,
                 Cause::Unreadable,
                 &StepLossCode::DecodeWarning.note(format!(
-                    "NAUO #{usage_id} lies in or below an assembly definition cycle that no \
-                     root product definition reaches"
+                    "NAUO #{usage_id} is reached from no root product definition"
                 )),
             );
         }

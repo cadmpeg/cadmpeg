@@ -681,7 +681,7 @@ struct Writer<'ir, 'spool> {
     /// Names of the prims that enclose the prim being written.
     stack: Vec<String>,
     occurrence_active: Vec<bool>,
-    /// Occurrences whose creating feature is after the rollback.
+    /// Which instances stand in the current product.
     presence: Presence<'ir>,
     ambiguous_occurrences: BTreeSet<OccurrenceId>,
     /// Occurrences written as a prim, whether or not their path is unique.

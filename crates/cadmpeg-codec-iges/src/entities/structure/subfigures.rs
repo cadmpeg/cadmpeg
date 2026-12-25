@@ -512,6 +512,9 @@ fn settle_definition(
     }
 }
 
+/// The `count` member pointers of a Type 308 or Type 320 definition, each a
+/// positive odd Directory sequence. A member that the projection does not
+/// hold makes the definition a dependent of that member.
 fn definition_members(record: &ParameterRecord, count: usize) -> Option<Vec<u32>> {
     let mut members = Vec::new();
     for index in 0..count {
