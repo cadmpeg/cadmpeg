@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::json;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
@@ -340,6 +340,10 @@ impl<'a> Looks<'a> {
                 ..MassProperties::new(id, target.into())
             });
         }
+        ctx.charge_entities(
+            u64_from_index(self.records.len() + self.bindings.len()),
+            "solidcraft looks",
+        )?;
         for record in self.records.into_values() {
             ir.model
                 .appearances

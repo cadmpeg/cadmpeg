@@ -1332,14 +1332,9 @@ impl Builder<'_, '_, '_, '_> {
         source: &str,
     ) -> Result<(), CodecError> {
         self.ir.model.appearance_bindings.push(AppearanceBinding {
-            id,
-            target: target.into(),
-            appearance,
             precedence,
             source_entity_id: Some(source.to_owned()),
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
+            ..AppearanceBinding::new(id, target, appearance)
         });
         self.admit("usd_appearance")
     }
@@ -1921,17 +1916,11 @@ fn surface_appearance(surface: &SurfaceShader) -> Appearance {
         }
     }
     Appearance {
-        id: crate::ids::appearance(&surface.material),
         name: Some(surface.name.clone()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
         schema: Some(surface.shader.clone()),
-        category: None,
         base_color,
         properties,
-        textures: Vec::new(),
+        ..Appearance::new(crate::ids::appearance(&surface.material))
     }
 }
 

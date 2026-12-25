@@ -7071,6 +7071,9 @@ pub(crate) fn resolve_face_appearance_bindings(
             bound_faces.insert(*face, &appearance.id);
             let target = AppearanceTarget::Face((*face).clone());
             let appearance_id = appearance.id.clone();
+            // The face id completes the key: one appearance attribute GUID
+            // reaches every face carrying it, so the assignment pair alone
+            // repeats across those faces.
             let id =
                 crate::ids::face_appearance_binding_id(face_guid, visual_guid.identity_key(), face)
                     .map_err(|error| {
@@ -7078,19 +7081,7 @@ pub(crate) fn resolve_face_appearance_bindings(
                             "F3D face appearance binding identity is invalid: {error}"
                         ))
                     })?;
-            new_bindings.push(AppearanceBinding {
-                // The face id completes the key: one appearance attribute GUID
-                // reaches every face carrying it, so the assignment pair alone
-                // repeats across those faces.
-                id,
-                target: target.into(),
-                appearance: appearance_id,
-                precedence: None,
-                source_entity_id: None,
-                visible: None,
-                channels: BTreeMap::new(),
-                native_ref: None,
-            });
+            new_bindings.push(AppearanceBinding::new(id, target, appearance_id));
         }
         if unselected != 0 {
             losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(

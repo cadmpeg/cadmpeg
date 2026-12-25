@@ -281,17 +281,8 @@ fn project_default_bindings(
                 style.identity.key()?,
             );
             projection.appearances.push(Appearance {
-                id: id.clone(),
                 name: Some(style.name.clone()),
-                asset_guid: None,
-                library_id: None,
-                visual_guid: None,
-                physical_token: None,
-                schema: Some("InventorRenderingStyle".into()),
-                category: None,
-                base_color: Some(color),
-                properties: BTreeMap::default(),
-                textures: Vec::new(),
+                ..Appearance::of_color(id.clone(), "InventorRenderingStyle", color)
             });
             id
         }
@@ -305,17 +296,15 @@ fn project_default_bindings(
     for body in bodies {
         ctx.charge_entities(1, "project Inventor default appearance binding")?;
         bindings.push(AppearanceBinding {
-            id: AppearanceBindingId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "presentation", "body-default"),
-                short_digest_key(body.as_str().as_bytes()),
-            ),
-            target: AppearanceTarget::Body(body.clone()).into(),
-            appearance: appearance.clone(),
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: BTreeMap::default(),
             native_ref: native_record_id(default_style_id(&default.identity)),
+            ..AppearanceBinding::new(
+                AppearanceBindingId::compose(
+                    &cadmpeg_ir::identity_namespace!("inventor", "presentation", "body-default"),
+                    short_digest_key(body.as_str().as_bytes()),
+                ),
+                AppearanceTarget::Body(body.clone()),
+                appearance.clone(),
+            )
         });
     }
     projection.bindings = bindings;
@@ -467,36 +456,26 @@ fn project_face_bindings(
                 style.identity.key()?,
             );
             projection.face_color_appearances += 1;
-            projection.appearances.push(Appearance {
-                id: id.clone(),
-                name: None,
-                asset_guid: None,
-                library_id: None,
-                visual_guid: None,
-                physical_token: None,
-                schema: Some("InventorPrimaryColorStyle".into()),
-                category: None,
-                base_color: Some(color),
-                properties: BTreeMap::new(),
-                textures: Vec::new(),
-            });
+            projection.appearances.push(Appearance::of_color(
+                id.clone(),
+                "InventorPrimaryColorStyle",
+                color,
+            ));
             appearance_ids.insert(appearance_key, id.clone());
             id
         };
         ctx.charge_entities(1, "project Inventor face appearance binding")?;
         projection.additional_style_bindings += usize::from(additional_styles);
         projection.bindings.push(AppearanceBinding {
-            id: AppearanceBindingId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "presentation", "face-override"),
-                short_digest_key(face_id.as_str().as_bytes()),
-            ),
-            target: AppearanceTarget::Face(face_id.clone()).into(),
-            appearance: appearance_id,
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: BTreeMap::new(),
             native_ref: native_record_id(graphics_face_id(&graphics_face.identity)),
+            ..AppearanceBinding::new(
+                AppearanceBindingId::compose(
+                    &cadmpeg_ir::identity_namespace!("inventor", "presentation", "face-override"),
+                    short_digest_key(face_id.as_str().as_bytes()),
+                ),
+                AppearanceTarget::Face(face_id.clone()),
+                appearance_id,
+            )
         });
     }
     Ok(())

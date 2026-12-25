@@ -446,16 +446,11 @@ pub(crate) fn display_geometry(
                 );
                 if let Some(base) = mesh.appearance {
                     used.insert(base);
-                    ir.model.appearance_bindings.push(AppearanceBinding {
-                        id: crate::ids::appearance_binding(member, index),
-                        target: AppearanceTarget::Tessellation(id.clone()).into(),
-                        appearance: crate::ids::appearance(member, base),
-                        precedence: None,
-                        source_entity_id: None,
-                        visible: None,
-                        channels: BTreeMap::new(),
-                        native_ref: None,
-                    });
+                    ir.model.appearance_bindings.push(AppearanceBinding::new(
+                        crate::ids::appearance_binding(member, index),
+                        AppearanceTarget::Tessellation(id.clone()),
+                        crate::ids::appearance(member, base),
+                    ));
                 }
             }
             Err(reason) => rejected.push((id, format!("mesh {index}: {reason}"))),
@@ -475,6 +470,11 @@ pub(crate) fn display_geometry(
         colors_rejected += rejected_values;
         ir.model.appearances.push(appearance);
     }
+    ctx.admit_entities(
+        u64_from_index(ir.entity_count()),
+        &mut admitted,
+        "pvz_appearance",
+    )?;
     if untriangulated > 0 {
         losses.push(PvzLossCode::TessellationRecordsUndecoded.note(format!(
             "geometry member {member:?}: {untriangulated} vertices that no triangle primitive \
@@ -584,17 +584,10 @@ fn appearance(member: &str, base: u32, defined: &crate::ol::Appearance) -> (Appe
         }
     }
     let appearance = Appearance {
-        id: crate::ids::appearance(member, base),
         name: (!defined.name.is_empty()).then(|| defined.name.clone()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
         base_color,
         properties,
-        textures: Vec::new(),
+        ..Appearance::new(crate::ids::appearance(member, base))
     };
     (appearance, rejected)
 }

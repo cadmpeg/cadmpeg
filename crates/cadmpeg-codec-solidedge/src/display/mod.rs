@@ -785,17 +785,10 @@ fn build_appearance(id: AppearanceId, style: &library::StyleRecord) -> Option<Ap
         return None;
     }
     Some(Appearance {
-        id,
         name,
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
         base_color,
         properties,
-        textures: Vec::new(),
+        ..Appearance::new(id)
     })
 }
 
@@ -814,17 +807,8 @@ fn build_inline_appearance(
     let id = inline_appearance_id(style_word);
     ctx.charge_entities(1, "admit Solid Edge inline display appearance")?;
     ir.model.appearances.push(Appearance {
-        id: id.clone(),
-        name: None,
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
         base_color: Some(base_color),
-        properties: BTreeMap::new(),
-        textures: Vec::new(),
+        ..Appearance::new(id.clone())
     });
     Ok(Some(id))
 }
@@ -837,16 +821,11 @@ fn push_binding(
     appearance: AppearanceId,
 ) -> Result<(), CodecError> {
     ctx.charge_entities(1, "admit Solid Edge appearance binding")?;
-    ir.model.appearance_bindings.push(AppearanceBinding {
+    ir.model.appearance_bindings.push(AppearanceBinding::new(
         id,
-        target: InstanceTarget::new(target),
+        InstanceTarget::new(target),
         appearance,
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: BTreeMap::new(),
-        native_ref: None,
-    });
+    ));
     Ok(())
 }
 
