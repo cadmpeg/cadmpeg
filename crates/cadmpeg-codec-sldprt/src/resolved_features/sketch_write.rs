@@ -10,6 +10,7 @@ use cadmpeg_parasolid::xt::encode::metres;
 use std::collections::BTreeMap;
 use std::io::Write;
 
+use crate::brep::patch::StreamPatch;
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::DesignRead;
 
@@ -281,15 +282,15 @@ fn point_metres(point: Point3) -> [f64; 3] {
 }
 
 fn patch_direct_curve_body(
-    body: &mut [u8],
+    patch: &mut StreamPatch<'_>,
     request: &CurvePatch,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let (center_2d, radius) = match &request.geometry {
         PatchCurve::Circle { center, radius } => (*center, *radius),
-        PatchCurve::Ellipse(ellipse) => return patch_direct_ellipse(body, request, ellipse),
-        PatchCurve::Nurbs(curve) => return patch_direct_nurbs(body, request, curve),
+        PatchCurve::Ellipse(ellipse) => return patch_direct_ellipse(patch, request, ellipse),
+        PatchCurve::Nurbs(curve) => return patch_direct_nurbs(patch, request, curve),
     };
-    let frame = match crate::brep::patch::curve_by_xmt(body, request.carrier_attr) {
+    let frame = match patch.curve(request.carrier_attr) {
         Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve))) => {
             *circle_curve.frame()
         }
@@ -319,7 +320,7 @@ fn patch_direct_curve_body(
         0.001,
         crate::writer::XT_PRODUCT_LABEL,
     )?;
-    if !crate::brep::patch::patch_curve_values(body, request.carrier_attr, &values) {
+    if !patch.curve_values(request.carrier_attr, &values) {
         return Err(cadmpeg_core::CodecError::Malformed(
             "SLDPRT sketch circle carrier cannot be patched".into(),
         ));
@@ -341,8 +342,9 @@ fn edit_stream(
 ) -> Result<(), cadmpeg_core::CodecError> {
     use crate::parasolid::StreamCarrier;
     let edit_stream_bytes = |bytes: &mut [u8]| {
+        let mut patch = StreamPatch::new(bytes);
         for (attr, xyz_m) in &patches.points {
-            if !crate::brep::patch::patch_point(bytes, *attr, *xyz_m) {
+            if !patch.point(*attr, *xyz_m) {
                 return Err(cadmpeg_core::CodecError::malformed(format_args!(
                     "SLDPRT sketch point {attr} is missing"
                 )));
@@ -351,7 +353,7 @@ fn edit_stream(
         patches
             .curves
             .iter()
-            .try_for_each(|request| patch_direct_curve_body(bytes, request))
+            .try_for_each(|request| patch_direct_curve_body(&mut patch, request))
     };
 
     let span = match &stream.carrier {
@@ -426,7 +428,7 @@ fn edit_stream(
 }
 
 fn patch_direct_nurbs(
-    body: &mut [u8],
+    patch: &mut StreamPatch<'_>,
     request: &CurvePatch,
     curve: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -444,7 +446,7 @@ fn patch_direct_nurbs(
                 "SLDPRT sketch NURBS lift is invalid: {error}"
             ))
         })?;
-    if !crate::brep::patch::patch_nurbs_by_xmt(body, request.carrier_attr, &curve)? {
+    if !patch.nurbs(request.carrier_attr, &curve)? {
         return Err(cadmpeg_core::CodecError::NotImplemented(
             "SLDPRT sketch NURBS edit changes native storage shape".into(),
         ));
@@ -453,11 +455,11 @@ fn patch_direct_nurbs(
 }
 
 fn patch_direct_ellipse(
-    body: &mut [u8],
+    patch: &mut StreamPatch<'_>,
     request: &CurvePatch,
     ellipse: &PatchEllipse,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let axis = match crate::brep::patch::curve_by_xmt(body, request.carrier_attr) {
+    let axis = match patch.curve(request.carrier_attr) {
         Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve))) => {
             *ellipse_curve.frame().axis()
         }
@@ -509,7 +511,7 @@ fn patch_direct_ellipse(
         0.001,
         crate::writer::XT_PRODUCT_LABEL,
     )?;
-    if !crate::brep::patch::patch_curve_values(body, request.carrier_attr, &values) {
+    if !patch.curve_values(request.carrier_attr, &values) {
         return Err(cadmpeg_core::CodecError::Malformed(
             "SLDPRT sketch ellipse carrier cannot be patched".into(),
         ));

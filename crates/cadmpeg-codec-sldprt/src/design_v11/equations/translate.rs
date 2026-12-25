@@ -14,6 +14,7 @@
 //! away from zero: an integer parameter's tree is `round` of the real tree,
 //! unless it is one reference to an integer parameter.
 
+use cadmpeg_core::text::number_length;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{ExpressionToken, Function, MulOp, Node, UnaryOp};
 use cadmpeg_ir::design::ids::ParameterId;
@@ -89,22 +90,7 @@ pub(super) fn literal(expression: &str) -> Option<(Node<ParameterRef>, Quantity,
 
 /// The number that `word` is, with the unit its suffix names.
 fn number(word: &str) -> Option<(f64, Option<UnitSymbol>)> {
-    let bytes = word.as_bytes();
-    let mut end = bytes
-        .iter()
-        .position(|byte| !(byte.is_ascii_digit() || *byte == b'.'))
-        .unwrap_or(bytes.len());
-    if matches!(bytes.get(end), Some(b'e' | b'E')) {
-        let sign = usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
-        let digits = bytes[end + 1 + sign..]
-            .iter()
-            .take_while(|byte| byte.is_ascii_digit())
-            .count();
-        if digits > 0 {
-            end += 1 + sign + digits;
-        }
-    }
-    let (number, suffix) = word.split_at(end);
+    let (number, suffix) = word.split_at(number_length(word.as_bytes())?);
     let value = number
         .parse::<f64>()
         .ok()

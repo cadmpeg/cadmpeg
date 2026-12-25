@@ -6130,7 +6130,9 @@ pub(crate) fn edgeparams(r: &mut Reader<'_>) -> Res<V> {
 /// `edgeRadiusObject_c`.
 pub(crate) fn edgeradius(r: &mut Reader<'_>) -> Res<V> {
     let d = r.ptr(None)?;
-    r.ptr(None)?;
+    let edge_at = r.p;
+    let edge = r.ptr(None)?;
+    r.note_edge_radius(edge_at, &edge);
     if r.zeros(r.p, 66) {
         r.skip(66);
     } else if before_named_string(r)

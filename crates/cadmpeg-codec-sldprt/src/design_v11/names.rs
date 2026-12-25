@@ -65,6 +65,9 @@ pub(in crate::design_v11) mod class {
     pub(in crate::design_v11) const END_FACE_3INT: u32 = 81;
     /// `moFilletSurfIdRep_c`: a fillet or chamfer face, by its ordinal.
     pub(in crate::design_v11) const FILLET: u32 = 72;
+    /// `moThinOffsetSurfIdRep_c`: the face of a thin wall offset from that of a
+    /// sketch entity, whose one field is the entity's id.
+    pub(in crate::design_v11) const THIN_OFFSET: u32 = 78;
     /// `moSurfaceIdRep_c`: the four-word set of a feature's faces.
     pub(super) const SURFACE: u32 = 36;
     /// `moWzdHoleSurfIdRep_c`: a face that a Hole Wizard operation makes.

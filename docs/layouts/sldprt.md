@@ -3998,7 +3998,7 @@ Spec §2 · layout: byte offsets · size: 25 B
 Offsets begin after the type and optional first-of-type schema marker. This layout uses short XMT/pointer fields; extended indices shift subsequent fields.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs`
+- `crates/cadmpeg-parasolid/src/records/primary.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -4023,7 +4023,7 @@ Spec §2 · layout: byte offsets · size: 8 B
 Relative to the end of the schema token. Zero user-field width and a first BODY define this supported construction-stream prefix.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs`
+- `crates/cadmpeg-parasolid/src/records/primary.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

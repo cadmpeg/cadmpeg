@@ -224,12 +224,31 @@ fn analytic_curve_angles_preserve_extreme_radii() {
             assert!(
                 crate::families::standard::decode::edge_geometry::standard_analytic_curve_angle(
                     &geometry,
-                    Point3::new(2.0 * radius, 0.0, 0.0)
+                    Point3::new(2.0 * radius.max(1.0), 0.0, 0.0)
                 )
                 .is_none()
             );
         }
     }
+}
+
+#[test]
+fn a_point_is_on_a_conic_within_a_length_and_in_its_plane() {
+    use crate::families::standard::decode::edge_geometry::standard_analytic_curve_angle;
+    let angle = |radius: f64, x: f64, z: f64| {
+        let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            radius,
+        )
+        .expect("valid test circle");
+        let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
+        standard_analytic_curve_angle(&circle, Point3::new(x, 0.0, z))
+    };
+    assert_eq!(angle(500.0, 500.4, 0.0), None);
+    assert_eq!(angle(0.5, 0.501, 0.0), Some(0.0));
+    assert_eq!(angle(5.0, 5.0, 0.1), None);
 }
 
 #[test]

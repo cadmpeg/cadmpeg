@@ -1,4 +1,3 @@
-use crate::native::attach::feature_projection::hole_axis_placements_for_operations;
 use crate::native::attach::feature_projection::hole_body_projection;
 use crate::native::attach::feature_projection::simple_hole_chamfers;
 use crate::native::attach::feature_projection::HoleGeometry;
@@ -170,8 +169,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 &HoleGeometry::new(&ir),
                 &operations,
                 &std::collections::BTreeMap::new(),
-            )
-            .expect("complete bore bijection");
+            );
             assert_eq!(inferred.outputs, outputs);
             assert_eq!(
                 simple_hole_diameters(&ir, &templates, std::slice::from_ref(&group), &outputs,),
@@ -212,17 +210,17 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     ),
                 ])
             );
-            assert!(hole_axis_placements_for_operations(
-                &HoleGeometry::new(&ir),
-                &operations,
-                &outputs
-            )
-            .is_empty());
-            assert!(hole_axis_placements_for_operations(
+            assert!(
+                hole_body_projection(&HoleGeometry::new(&ir), &operations, &outputs)
+                    .placements
+                    .is_empty()
+            );
+            assert!(hole_body_projection(
                 &HoleGeometry::new(&ir),
                 &operations,
                 &std::collections::BTreeMap::new()
             )
+            .placements
             .is_empty());
             let mut single_hole = ir.clone();
             let kept = FaceId::mint("test:model:entity#face-1").expect("identity grammar");
@@ -233,11 +231,12 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 outputs[&operations[1]].clone(),
             )]);
             assert_eq!(
-                hole_axis_placements_for_operations(
+                hole_body_projection(
                     &HoleGeometry::new(&single_hole),
                     &single_operation,
                     &single_output
-                ),
+                )
+                .placements,
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
                     HolePosition::Axis {
@@ -267,11 +266,12 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             )
             .unwrap();
             assert_eq!(
-                hole_axis_placements_for_operations(
+                hole_body_projection(
                     &HoleGeometry::new(&single_hole),
                     &single_operation,
                     &single_output
-                ),
+                )
+                .placements,
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
                     HolePosition::Axis {
@@ -325,11 +325,12 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 .unwrap();
             }
             assert_eq!(
-                hole_axis_placements_for_operations(
+                hole_body_projection(
                     &HoleGeometry::new(&opposite_axis),
                     &single_operation,
                     &single_output
-                ),
+                )
+                .placements,
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
                     HolePosition::Axis {
@@ -390,7 +391,8 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 &operations,
                 &std::collections::BTreeMap::new()
             )
-            .is_none());
+            .diameters
+            .is_empty());
             let unresolved_primary =
                 std::collections::BTreeMap::from([(operations[0].clone(), Vec::<BodyId>::new())]);
             assert!(hole_body_projection(
@@ -398,7 +400,8 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 std::slice::from_ref(&operations[0]),
                 &unresolved_primary
             )
-            .is_none());
+            .diameters
+            .is_empty());
             assert_eq!(
                 simple_hole_diameters(
                     &ir,
@@ -486,11 +489,12 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 radius,
             )
             .unwrap();
-            assert!(hole_axis_placements_for_operations(
+            assert!(hole_body_projection(
                 &HoleGeometry::new(&nonparallel),
                 &single_operation,
                 &single_output
             )
+            .placements
             .is_empty());
             let mut sheet = ir.clone();
             sheet.geometry.bodies[0].kind = BodyKind::Sheet;
@@ -599,6 +603,24 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     vec![BodyId::mint("test:model:entity#second-body").expect("identity grammar")],
                 ),
             ]);
+            let one_without_body = std::collections::BTreeMap::from([
+                ("hole-a".to_string(), distinct_outputs["hole-a"].clone()),
+                (
+                    "hole-b".to_string(),
+                    vec![BodyId::mint("test:model:entity#absent").expect("identity grammar")],
+                ),
+            ]);
+            let partial = hole_body_projection(
+                &HoleGeometry::new(&distinct),
+                &operations,
+                &one_without_body,
+            );
+            assert!(partial.outputs.is_empty());
+            assert!(partial.diameters.is_empty());
+            assert_eq!(
+                partial.placements.keys().collect::<Vec<_>>(),
+                [&operations[0]]
+            );
             assert_eq!(
                 simple_hole_diameters(
                     &distinct,
