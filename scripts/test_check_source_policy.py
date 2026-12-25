@@ -232,9 +232,16 @@ class CodecDependencyTests(TempSourceCase):
             self.assertEqual(len(self.findings("measurement_dependency")), 1)
             self.assertEqual(len(self.findings("measurement_use")), 1)
             self.assertEqual(len(self.findings("native_byte_array")), 1)
-            candidates = policy._native_byte_candidates()
-            self.assertIsNotNone(candidates)
-            self.assertIn(helper_src.resolve(), candidates)
+            seen_targets: list[list[str]] = []
+
+            def fake_rg(targets: list[str], pattern: str, *, multiline: bool = False) -> set[Path]:
+                seen_targets.append(list(targets))
+                return {helper_src.resolve()}
+
+            with patch.object(policy, "_rg_matching_files", side_effect=fake_rg):
+                candidates = policy._native_byte_candidates()
+            self.assertEqual(candidates, {helper_src.resolve()})
+            self.assertTrue(any("crates/cadmpeg-f3d-native" in t for t in seen_targets))
             self.assertEqual(policy._codec_format("cadmpeg-f3d-native"), "f3d")
 
 
