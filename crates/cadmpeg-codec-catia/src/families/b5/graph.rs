@@ -932,12 +932,17 @@ impl B5PcurveParameterization {
 /// Exact great-circle fields carried by a class-`1d` sphere pcurve.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct B5SphereGreatCirclePcurve {
-    /// Increasing length-valued U bounds of the curve in the sphere chart.
+    /// Increasing bounds stored at the start of the record. They are
+    /// intrinsic station `t` bounds for the principal form and chart `U`
+    /// bounds for the equator-reflected form.
     pub(super) u_bounds: IncreasingParameterInterval,
     /// Length-valued V bounds of the curve in the sphere chart.
     pub(super) v_bounds: [FiniteReal; 2],
-    /// Length-valued shift contributing to the great-circle plane phase.
+    /// Length-valued shift contributing to the great-circle plane phase and,
+    /// when the curve uses the affine station map, the chart origin.
     pub(super) chart_shift: FiniteReal,
+    /// Sign (`-1` or `+1`) of the affine map `U = chart_shift + direction * t`.
+    pub(super) direction: FiniteReal,
     /// Positive length scale converting the sphere chart's angular
     /// coordinates.
     pub(super) chart_scale: PositiveReal,
@@ -945,10 +950,24 @@ pub(super) struct B5SphereGreatCirclePcurve {
     pub(super) slope: FiniteReal,
     /// Stored phase term. The geometric phase is `chart_shift / chart_scale + phase`.
     pub(super) phase: FiniteReal,
-    /// Intrinsic parameter direction and interval when the curve is
-    /// equator-reflected (`U = chart_shift + direction * t`); `None` selects
-    /// the principal branch where the station is `U`.
-    pub(super) reflected: Option<(FiniteReal, IncreasingParameterInterval)>,
+    /// Intrinsic parameter interval when the curve is equator-reflected
+    /// (inverted from `u_bounds` through `U = chart_shift + direction * t`);
+    /// `None` selects the principal form, whose intrinsic interval is
+    /// `u_bounds`.
+    pub(super) reflected: Option<IncreasingParameterInterval>,
+}
+
+impl B5SphereGreatCirclePcurve {
+    /// Increasing intrinsic parameter interval of the curve.
+    pub(super) fn parameter_bounds(&self) -> IncreasingParameterInterval {
+        self.reflected.unwrap_or(self.u_bounds)
+    }
+
+    /// Whether intrinsic station `t` maps to chart coordinate
+    /// `U = chart_shift + direction * t` instead of `U = t`.
+    pub(super) fn uses_affine_parameter(&self) -> bool {
+        self.reflected.is_some() || self.direction.get() < 0.0
+    }
 }
 
 /// An identity- and support-resolved pcurve whose native chart equation is
@@ -3412,6 +3431,7 @@ fn pcurve_endpoints(
     let Some(surface) = geometry.surfaces.get(&opaque.surface) else {
         return Ok(None);
     };
+    let bounds = pcurve.parameter_bounds().finite_endpoints();
     let [start, end] = edge_pcurve_parameter_values(
         geometry.pcurves,
         geometry.edge_parameter_incidences,
@@ -3419,8 +3439,8 @@ fn pcurve_endpoints(
         edge_id,
         pcurve_id,
     )
-    .and_then(|parameters| bounded_occurrence_range(parameters, pcurve.u_bounds.finite_endpoints()))
-    .unwrap_or(pcurve.u_bounds.finite_endpoints());
+    .and_then(|parameters| bounded_occurrence_range(parameters, bounds))
+    .unwrap_or(bounds);
     Ok(sphere_great_circle_point(pcurve, surface, start)
         .zip(sphere_great_circle_point(pcurve, surface, end))
         .map(|(start, end)| [start, end]))
@@ -5731,8 +5751,7 @@ fn parse_sphere_great_circle_pcurve(
         } else {
             [(u0 - shift) * direction, (u1 - shift) * direction]
         };
-        let t_bounds = IncreasingParameterInterval::new([t0, t1])?;
-        Some((FiniteReal::new(direction)?, t_bounds))
+        Some(IncreasingParameterInterval::new([t0, t1])?)
     } else {
         None
     };
@@ -5749,6 +5768,7 @@ fn parse_sphere_great_circle_pcurve(
         u_bounds,
         v_bounds,
         chart_shift,
+        direction: FiniteReal::new(direction)?,
         chart_scale,
         slope,
         phase,
@@ -5781,19 +5801,14 @@ fn sphere_great_circle_point(
     );
     let parameter = parameter.get();
     let chart_scale = pcurve.chart_scale.get();
-    let u = match pcurve.reflected {
-        Some((direction, t_bounds)) => {
-            if parameter < t_bounds.lower() || parameter > t_bounds.upper() {
-                return None;
-            }
-            pcurve.chart_shift.get() + direction.get() * parameter
-        }
-        None => {
-            if parameter < pcurve.u_bounds.lower() || parameter > pcurve.u_bounds.upper() {
-                return None;
-            }
-            parameter
-        }
+    let bounds = pcurve.parameter_bounds();
+    if parameter < bounds.lower() || parameter > bounds.upper() {
+        return None;
+    }
+    let u = if pcurve.uses_affine_parameter() {
+        pcurve.chart_shift.get() + pcurve.direction.get() * parameter
+    } else {
+        parameter
     };
     if !u.is_finite() || chart_scale != construction_radius.get() {
         return None;
