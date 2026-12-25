@@ -3157,49 +3157,55 @@ pub(super) fn blend_boundary_parameter_from_contact_pcurve(
     else {
         return Ok(None);
     };
+    let reaching =
+        |parameter: Option<f64>| -> Result<_, cadmpeg_core::decode::ResourceLimit> {
+            let Some(parameter) = parameter else {
+                return Ok(None);
+            };
+            let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, contact_pcurve, parameter),
+            )?
+            else {
+                return Ok(None);
+            };
+            let at = decoded_surface_point_with_geometry_and_budget(
+                index,
+                support,
+                support_geometry,
+                uv.u,
+                uv.v,
+                0,
+                geometry_budget,
+            )?;
+            Ok(at
+                .filter(|at| Point3::distance(*at, target.point) <= target.tolerance)
+                .map(|_| parameter))
+        };
     let seeded = match target.seed {
-        Some(seed) => closest_pcurve_parameter_from_seed(
+        Some(seed) => reaching(closest_pcurve_parameter_from_seed(
             geometry_budget.ctx,
             contact_pcurve,
             support_uv.get(),
             seed.u,
-        )?,
+        )?)?,
         None => None,
     };
+    // The foot from the seed can be the nearest place of one part of the pcurve
+    // only.
     let parameter = match seeded {
         Some(parameter) => Some(parameter),
-        None => closest_pcurve_parameter_from_coarse_grid(
-            geometry_budget.ctx,
+        None => reaching(closest_contact_pcurve_parameter_with_geometry_and_budget(
+            index,
+            support,
             contact_pcurve,
-            support_uv.get(),
-        )?,
+            target.point,
+            target.seed.map(|seed| seed.u),
+            geometry_budget,
+        )?)?,
     };
     let Some(parameter) = parameter else {
         return Ok(None);
     };
-    let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-        geometry_budget.ctx,
-        contact_pcurve,
-        parameter,
-    ))?
-    else {
-        return Ok(None);
-    };
-    let Some(candidate) = decoded_surface_point_with_geometry_and_budget(
-        index,
-        support,
-        support_geometry,
-        uv.u,
-        uv.v,
-        0,
-        geometry_budget,
-    )?
-    else {
-        return Ok(None);
-    };
-    if Point3::distance(candidate, target.point) > target.tolerance {
-        return Ok(None);
-    }
     let boundary = blend_support_section_boundary_with_index_and_budget(
         index,
         blend,
@@ -3546,25 +3552,6 @@ impl PcurveSearch<'_, '_> {
     }
 }
 
-/// The surface whose parameters are the coordinates of its points in the xy
-/// plane.
-fn chart_point(
-    uv: FinitePoint2,
-) -> Result<Option<FinitePoint3>, cadmpeg_core::decode::ResourceLimit> {
-    Ok(FinitePoint3::new(Point3::new(uv.u, uv.v, 0.0)))
-}
-
-fn chart_partials(
-    uv: FinitePoint2,
-) -> Result<Option<SurfacePartials<FinitePoint3, FiniteVector3>>, cadmpeg_core::decode::ResourceLimit>
-{
-    Ok(chart_point(uv)?.map(|point| SurfacePartials {
-        point,
-        du: UnitVector3::X_AXIS.into(),
-        dv: UnitVector3::Y_AXIS.into(),
-    }))
-}
-
 fn pcurve_domain(pcurve: &PcurveGeometry) -> Option<([f64; 2], bool)> {
     let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
@@ -3574,22 +3561,6 @@ fn pcurve_domain(pcurve: &PcurveGeometry) -> Option<([f64; 2], bool)> {
     let domain = [*nurbs.knots().get(degree)?, *nurbs.knots().get(count)?];
     (domain[0].is_finite() && domain[1].is_finite() && domain[0] < domain[1])
         .then_some((domain, nurbs.periodic()))
-}
-
-fn closest_pcurve_parameter_from_coarse_grid(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    pcurve: &PcurveGeometry,
-    point: Point2,
-) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
-    let search = PcurveSearch {
-        ctx,
-        pcurve,
-        target: Point3::new(point.u, point.v, 0.0),
-    };
-    match search.nearest_sample(None, chart_point)? {
-        Some(parameter) => closest_pcurve_parameter_from_seed(ctx, pcurve, point, parameter),
-        None => Ok(None),
-    }
 }
 
 fn closest_pcurve_parameter_from_seed(
@@ -3603,10 +3574,18 @@ fn closest_pcurve_parameter_from_seed(
         pcurve,
         target: Point3::new(point.u, point.v, 0.0),
     };
-    let foot = search.foot(seed, chart_point, chart_partials)?;
-    Ok(foot
-        .filter(|foot| foot.settled)
-        .map(|foot| foot.parameters[0].get()))
+    // The surface whose parameters are the coordinates of its points in the xy
+    // plane.
+    let point_at = |uv: FinitePoint2| Ok(FinitePoint3::new(Point3::new(uv.u, uv.v, 0.0)));
+    let partials_at = |uv| {
+        Ok(point_at(uv)?.map(|point| SurfacePartials {
+            point,
+            du: UnitVector3::X_AXIS.into(),
+            dv: UnitVector3::Y_AXIS.into(),
+        }))
+    };
+    let foot = search.foot(seed, point_at, partials_at)?;
+    Ok(foot.map(|foot| foot.parameters[0].get()))
 }
 
 /// Return the closest parameters of one NURBS pcurve.
