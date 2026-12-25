@@ -16,6 +16,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use crate::bodies;
 use crate::container::{self, insert_attribute, OpenedSource, WORKSPACE_MEMBER};
 use crate::dialect;
+use crate::items;
 use crate::loss::Shapr3dLossCode;
 use crate::sketch;
 use crate::sqlite::{SqliteDb, WorkspaceSummary};
@@ -88,6 +89,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 Ok((db, summary)) => {
                     record_workspace_metadata(&summary, &mut attributes, &mut declared);
                     let mut scan_capped = summary.scan_capped;
+                    let mut body_sources = Vec::new();
                     if ctx.depth().scope().holds(ArenaClass::Model) {
                         let outcome = bodies::decode_bodies(
                             ctx,
@@ -98,6 +100,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         )?;
                         model_transferred = outcome.transferred;
                         scan_capped |= outcome.scan_capped;
+                        body_sources = outcome.body_sources;
                     }
                     if model_transferred {
                         if let Some(root) = ir.state_root_definition(
@@ -107,6 +110,22 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         )? {
                             let root = root.id.clone();
                             ir.display_unresolved_meshes(&root);
+                        }
+                    }
+                    if ctx.depth().scope().holds(ArenaClass::Model) {
+                        match items::read_workspace_items(&db, &summary.settings) {
+                            Ok(ws_items) => {
+                                scan_capped |= ws_items.scan_capped;
+                                items::apply_to_ir(&ws_items, &body_sources, &mut ir, &mut losses)?;
+                            }
+                            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
+                                return Err(error);
+                            }
+                            Err(error) => {
+                                losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
+                                    "`workspace` item metadata could not be read: {error}"
+                                )));
+                            }
                         }
                     }
                     if scan_capped {

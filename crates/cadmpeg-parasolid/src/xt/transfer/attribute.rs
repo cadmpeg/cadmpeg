@@ -524,20 +524,33 @@ pub(crate) fn apply_system_attribute(
 ) {
     match class {
         SYSTEM_COLOUR => {
-            let AttributeTarget::Face(face_id) = target else {
-                return;
-            };
             let Some(color) = system_colour(fields) else {
                 return;
             };
-            let Some(face) = positions
-                .face(ir, face_id.as_str())
-                .and_then(|position| ir.geometry.faces.get_mut(position))
-            else {
-                return;
-            };
-            if face.color.is_none() {
-                face.color = Some(color);
+            match target {
+                AttributeTarget::Body(body_id) => {
+                    let Some(body) = positions
+                        .body(ir, body_id.as_str())
+                        .and_then(|position| ir.geometry.bodies.get_mut(position))
+                    else {
+                        return;
+                    };
+                    if body.color.is_none() {
+                        body.color = Some(color);
+                    }
+                }
+                AttributeTarget::Face(face_id) => {
+                    let Some(face) = positions
+                        .face(ir, face_id.as_str())
+                        .and_then(|position| ir.geometry.faces.get_mut(position))
+                    else {
+                        return;
+                    };
+                    if face.color.is_none() {
+                        face.color = Some(color);
+                    }
+                }
+                _ => {}
             }
         }
         SYSTEM_NAME => {
