@@ -8,7 +8,7 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::{selects_for, Inputs, LimitFaces};
+use super::{clear, selects_for, Inputs, LimitFaces};
 use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
@@ -19,18 +19,19 @@ use crate::history::face_recipe::own_name::named_faces;
 use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::history::recipe_index::RecipeTopologyCache;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use crate::ids::native_stream;
 use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::DesignFaceOperand;
 
-/// The faces of each native profile group in `places`, one for each member and
-/// in member order. A group has none where one of its members gives no face.
-/// The losses that keep such a group native for the faces of the history of the
-/// Extrude go.
+/// The faces of each profile group in `places`, one for each member and in
+/// member order. A group has none where one of its members gives no face. The
+/// faces of the history of the Extrude that such a group holds, and the losses
+/// about them, go.
 pub(crate) fn bind(
-    extrusions: &[Extrusion<'_>],
-    operands: &[DesignFaceOperand],
+    extrusions: &mut [Extrusion<'_>],
+    operands: &mut [DesignFaceOperand],
     places: &HashMap<String, LimitPlaces>,
     inputs: &Inputs<'_>,
     losses: &mut Vec<LossNote>,
@@ -41,13 +42,8 @@ pub(crate) fn bind(
     }
     let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
     for extrusion in extrusions {
-        let ProfileRef::Planar(PlanarProfileRef::Native(native)) = &extrusion.profile else {
-            continue;
-        };
-        let (Some(places), Some(group)) = (
-            places.get(native),
-            sole(inputs.groups.iter().filter(|group| group.id == *native)),
-        ) else {
+        let scope = extrusion.scope;
+        let Some((group, places)) = placed_group(extrusion, places, inputs.groups) else {
             continue;
         };
         let members = group
@@ -59,23 +55,60 @@ pub(crate) fn bind(
                 }))
             })
             .collect::<Option<Vec<_>>>();
-        let (Some(members), Some(entered)) =
-            (members, inputs.entered(extrusion.scope, places, &ordinals))
+        let (Some(members), Some(entered)) = (members, inputs.entered(scope, places, &ordinals))
         else {
             continue;
         };
         let Some(faces) = inputs.profile_faces(entered, (group, places), &members)? else {
             continue;
         };
-        let stays_native = format!("Extrude profile group {native} stays native:");
-        losses.retain(|loss| !loss.message.contains(&stays_native));
-        found.extend(
-            faces
-                .into_iter()
-                .map(|face| (extrusion.scope.id.clone(), face)),
-        );
+        let mut withdrawn = vec![format!("Extrude profile group {}", group.id)];
+        for operand in operands
+            .iter_mut()
+            .filter(|operand| selects_for(operand, group))
+        {
+            clear(operand);
+            withdrawn.push(format!("Face operand {}", operand.id));
+        }
+        losses.retain(|loss| !withdrawn.iter().any(|name| names(&loss.message, name)));
+        extrusion.profile = ProfileRef::Planar(PlanarProfileRef::Native(group.id.clone()));
+        extrusion.inferred = false;
+        found.extend(faces.into_iter().map(|face| (scope.id.clone(), face)));
     }
     Ok(found)
+}
+
+/// The profile group of `extrusion` in `places`, where the profile is native or
+/// holds faces.
+fn placed_group<'g, 'p>(
+    extrusion: &Extrusion<'_>,
+    places: &'p HashMap<String, LimitPlaces>,
+    groups: &'g [DesignConstructionOperandGroup],
+) -> Option<(&'g DesignConstructionOperandGroup, &'p LimitPlaces)> {
+    if !matches!(
+        extrusion.profile,
+        ProfileRef::Planar(
+            PlanarProfileRef::Native(_)
+                | PlanarProfileRef::HistoricalFaces { .. }
+                | PlanarProfileRef::Faces(_)
+        )
+    ) {
+        return None;
+    }
+    let scope = extrusion.scope;
+    sole(groups.iter().filter_map(|group| {
+        let held = group.scope_record_index == scope.record_index
+            && native_stream(&group.id) == native_stream(&scope.id);
+        Some((group, places.get(&group.id).filter(|_| held)?))
+    }))
+}
+
+/// Whether `message` holds `name`, and not as the start of a longer record
+/// number.
+fn names(message: &str, name: &str) -> bool {
+    message
+        .split_once(name)
+        .is_some_and(|(_, rest)| !rest.starts_with(|next: char| next.is_ascii_digit()))
 }
 
 pub(crate) fn state(scopes: &mut [DesignParameterScope], faces: LimitFaces) {

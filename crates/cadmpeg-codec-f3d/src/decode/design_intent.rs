@@ -1890,6 +1890,26 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_construction_operand_groups,
         &group_places.limits,
     );
+    let other_components = crate::history::extrude_target::other_component::Inputs {
+        sketches: &sketches.planar,
+        groups: &design.design_construction_operand_groups,
+        places: &group_places.limits,
+        withdrawn: &withdrawn,
+        naming_spaces: &prereqs.design_component_naming_spaces,
+        scopes: &design.design_parameter_scopes,
+        timelines,
+        histories: &design.asm_histories,
+        scope_histories: &scope_histories,
+        linear_tolerance: geometry.tolerances.linear.get(),
+        angular_tolerance: geometry.tolerances.angular.get(),
+    };
+    let profile_faces = crate::history::extrude_target::other_component::profile::bind(
+        &mut extrusions,
+        &mut design.design_face_operands,
+        &group_places.recipe_profiles,
+        &other_components,
+        &mut losses,
+    )?;
     let mut limits = crate::history::extrude_target::Inputs {
         groups: &design.design_construction_operand_groups,
         places: &group_places.limits,
@@ -1933,30 +1953,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             scope_histories: &scope_histories,
         },
     )?;
-    let other_components = crate::history::extrude_target::other_component::Inputs {
-        sketches: &sketches.planar,
-        groups: &design.design_construction_operand_groups,
-        places: &group_places.limits,
-        withdrawn: &withdrawn,
-        naming_spaces: &prereqs.design_component_naming_spaces,
-        scopes: &design.design_parameter_scopes,
-        timelines,
-        histories: &design.asm_histories,
-        scope_histories: &scope_histories,
-        linear_tolerance: geometry.tolerances.linear.get(),
-        angular_tolerance: geometry.tolerances.angular.get(),
-    };
     let limit_faces = crate::history::extrude_target::other_component::bind(
         &extrusions,
         &mut design.design_face_operands,
         &other_components,
-    )?;
-    let profile_faces = crate::history::extrude_target::other_component::profile::bind(
-        &extrusions,
-        &design.design_face_operands,
-        &group_places.recipe_profiles,
-        &other_components,
-        &mut losses,
     )?;
     let opposed_normals = crate::history::extrude_target::opposed_normal::read(
         scan,

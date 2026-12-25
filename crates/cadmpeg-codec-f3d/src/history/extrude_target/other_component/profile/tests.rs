@@ -17,9 +17,22 @@ use crate::test_support::history::{authored_timeline, bounded_face_member, opera
 use cadmpeg_core::serde_erase::json;
 use std::collections::HashMap;
 
-/// The faces of the profile group of `operands`, and whether the reason that
-/// kept the group native is gone.
+/// The faces of the profile group of `operands`, and whether the losses about
+/// the group and its first member are gone.
 fn run(operands: &[DesignFaceOperand], order: [u32; 2]) -> (LimitFaces, bool) {
+    let native = PlanarProfileRef::Native(GROUP.into());
+    let (faces, settled, _, _) = run_from(native, operands, order);
+    (faces, settled)
+}
+
+/// As [`run`], for an Extrude that holds `profile`, with the profile and the
+/// operands that it leaves.
+fn run_from(
+    profile: PlanarProfileRef,
+    operands: &[DesignFaceOperand],
+    order: [u32; 2],
+) -> (LimitFaces, bool, ProfileRef, Vec<DesignFaceOperand>) {
+    let mut operands = operands.to_vec();
     let extrude = source_scope(EXTRUDE_RECORD, 2);
     let source = source_scope(SOURCE_RECORD, 3);
     let scope_histories = HashMap::from([
@@ -38,22 +51,30 @@ fn run(operands: &[DesignFaceOperand], order: [u32; 2]) -> (LimitFaces, bool) {
         length: 5.0,
         drafted: false,
     };
-    let extrusion = extrusion(
+    let mut extrusion = extrusion(
         &scopes[0],
-        ProfileRef::Planar(PlanarProfileRef::Native(GROUP.into())),
+        ProfileRef::Planar(profile),
         travel(DesignExtrudeOperation::NewBody, TravelSides::One(end)),
     );
     let code = F3dLossCode::FeatureExtrudeProfileGroupNative;
-    let other = code.note("Extrude profile group other stays native: a reason.");
+    let note = |message: String| code.note(message);
+    let member = operands[0].id.clone();
+    let others = [
+        note(format!(
+            "Extrude profile group {GROUP}1 stays native: a reason."
+        )),
+        note(format!("Face operand {member}1 selects a face.")),
+    ];
     let mut losses = vec![
-        code.note(format!(
+        note(format!(
             "Extrude profile group {GROUP} stays native: a reason."
         )),
-        other.clone(),
+        note(format!("Face operand {member} selects a face.")),
     ];
+    losses.extend(others.clone());
     let faces = bind(
-        std::slice::from_ref(&extrusion),
-        operands,
+        std::slice::from_mut(&mut extrusion),
+        &mut operands,
         &HashMap::from([(
             GROUP.to_owned(),
             LimitPlaces {
@@ -77,8 +98,10 @@ fn run(operands: &[DesignFaceOperand], order: [u32; 2]) -> (LimitFaces, bool) {
         &mut losses,
     )
     .unwrap();
-    assert!(losses.contains(&other));
-    (faces, losses.len() == 1)
+    let settled = losses == others;
+    assert!(settled || losses.len() == 4, "{losses:?}");
+    let profile = extrusion.profile.clone();
+    (faces, settled, profile, operands)
 }
 
 #[test]
@@ -97,6 +120,22 @@ fn a_profile_member_takes_the_face_that_it_names_in_the_other_component() {
         assert_eq!(face.own.keys[0].as_str(), OWN);
         assert_eq!(face.target.keys[0].as_str(), TARGET);
         assert!(face.by_own_name && settled);
+    }
+}
+
+#[test]
+fn a_face_of_the_other_component_replaces_one_of_the_history_of_the_extrude() {
+    for (order, replaced) in [(AUTHORED, true), ([EXTRUDE_RECORD, SOURCE_RECORD], false)] {
+        let mut operand = operand();
+        operand.resolved_face_slots = vec![500];
+        operand.resolved_active_face = None;
+        let own = PlanarProfileRef::historical_faces(1, vec![500], vec![GROUP.into()]).unwrap();
+        let (faces, settled, profile, operands) = run_from(own.clone(), &[operand], order);
+        assert_eq!((faces.len(), settled), (usize::from(replaced), replaced));
+        assert_eq!(operands[0].resolved_face_slots.is_empty(), replaced);
+        let native = PlanarProfileRef::Native(GROUP.into());
+        let expected = if replaced { native } else { own };
+        assert_eq!(profile, ProfileRef::Planar(expected));
     }
 }
 
