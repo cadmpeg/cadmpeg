@@ -1725,6 +1725,32 @@ If a condition is false, the text keeps its native kind, and `design.text-outlin
 the condition. A text that such a feature takes whole as its `Profile` without preceding it in one
 Body also keeps its native kind and emits `design.text-outline-unstated`. A text that no extrusion
 or revolution takes as its `Profile` keeps its native kind without this loss.
+
+A `Part::FeaturePython` or a `Part::Part2DObjectPython` that stores a `Shape`, and whose Proxy
+module is in the package `draftobjects`, is a feature outside a Body also where the decoder does not
+read its class. It has a native operation with the options
+`fcstd:Proxy.class` and `fcstd:Proxy.module` and its scalar properties, its shape is its result, and
+the decoder charges `feature.native-kind-retained`. An operation that links the object picks that
+result. An extrusion or a revolution picks it as its profile only where the shape has no face; the
+link to a filled outline stays native. A Draft array (§9) and a resource of a CAM job are no such feature.
+
+The other Draft classes with a stored shape have these properties, in the frame of `Placement`
+(`draft_objects.FCStd`). Each angle is from the X axis toward the Y axis. A curve with `MakeFace`
+true and a closed outline stores a face, and otherwise edges.
+
+- `draftobjects.wire` `Wire`: straight edges through `Points` in order, and with `Closed` true one
+  from the last point to the first.
+- `draftobjects.rectangle` `Rectangle`: the corners (0, 0), (`Length`, 0), (`Length`, `Height`), and
+  (0, `Height`).
+- `draftobjects.circle` `Circle`: the circle of `Radius` about the origin. With `FirstAngle` equal to
+  `LastAngle` it is whole, and otherwise the arc from `FirstAngle` to `LastAngle`.
+- `draftobjects.polygon` `Polygon`: `FacesNumber` corners at equal angles about the origin, the
+  first on the X axis. `DrawMode` `inscribed` puts the corners at `Radius`, and `circumscribed` the
+  middles of the sides.
+- `draftobjects.bspline` `BSpline`: one B-spline through `Points`, which starts at the first point
+  and, with `Closed` false, ends at the last.
+- `draftobjects.point` `Point`: one vertex at `Placement`, whose position is also `X`, `Y`, and `Z`.
+
 A native member can be the Tip. Intermediate shapes follow the same state and native-payload
 rules as other members; a state does not list a body absent from its geometry.
 A body displays its active `Tip` result through its own `Shape`, with visibility set by the body's
