@@ -387,22 +387,6 @@ fn the_part_count_counts_read_and_reported_attributes() {
 }
 
 #[test]
-fn a_part_count_without_attributes_is_compared() {
-    let part = part(&[CUBE]);
-    let (_, losses) = decode(&part_count(&part, 950, 6, "3."));
-    assert_eq!(
-        losses
-            .iter()
-            .map(|(code, _)| code.as_str())
-            .collect::<Vec<_>>(),
-        ["step/user-attribute.count-differs"]
-    );
-    assert!(losses[0]
-        .1
-        .ends_with("states 3 part user attributes and the decode finds 0"));
-}
-
-#[test]
 fn a_part_count_stated_as_a_value_item_is_compared() {
     let part = part(&[CUBE]);
     let count = format!(

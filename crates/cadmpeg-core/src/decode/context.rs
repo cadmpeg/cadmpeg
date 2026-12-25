@@ -17,9 +17,7 @@ use super::view::{u64_from_index, BoundedCount, View};
 
 #[derive(Clone, Copy)]
 enum ExpansionAllowance {
-    /// The session's cumulative allowance.
     Total,
-    /// The allowance of one expansion.
     PerExpand,
 }
 

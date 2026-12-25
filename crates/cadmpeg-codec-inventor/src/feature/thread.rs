@@ -169,10 +169,7 @@ fn decimal(text: &str) -> Option<f64> {
 }
 
 pub(crate) enum Designation<'a> {
-    /// `M<diameter>x<pitch>`, in millimetres.
     Metric { diameter: &'a str, pitch: &'a str },
-    /// `<size>-<count> <series>` of the `UNC` or `UNF` series, in inches and
-    /// threads per inch.
     Unified { size: &'a str, count: &'a str },
 }
 

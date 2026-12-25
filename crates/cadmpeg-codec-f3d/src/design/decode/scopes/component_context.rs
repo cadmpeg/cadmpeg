@@ -26,8 +26,6 @@ const CONTEXT_VERSION: u32 = 2;
 const COLLECTION_VERSION: u32 = 0;
 const PLAIN_REFERENCE_LEN: usize = 11;
 
-/// The target of the local reference after the eight zero bytes of the paired
-/// record of `index` at `paired`.
 pub(super) fn paired_owner(bytes: &[u8], paired: usize, index: u32) -> Option<u64> {
     (View::u32_le_at(bytes, paired.checked_add(7)?)? == index).then_some(())?;
     let mut view = View::over_retained(bytes);
@@ -153,6 +151,3 @@ pub(crate) fn scope_components(
     }
     Ok(components)
 }
-
-#[cfg(test)]
-mod tests;

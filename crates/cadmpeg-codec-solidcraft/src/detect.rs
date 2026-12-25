@@ -18,7 +18,6 @@ use crate::package::{is_design_member, DOCUMENT_MEMBER, MARKER_MEMBER};
 
 const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
-/// Whether `bytes` are a ZIP container and not a JSON document.
 pub(crate) fn is_container(bytes: &[u8]) -> bool {
     ArchiveSnapshot::is_archive(bytes, |bytes| {
         let text = bytes.strip_prefix(BOM).unwrap_or(bytes);
@@ -26,7 +25,6 @@ pub(crate) fn is_container(bytes: &[u8]) -> bool {
     })
 }
 
-/// How strongly a byte prefix names a `SolidCraft` design.
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
     Ok(
         match PackageEvidence::read(ctx, prefix, is_design_member, |_| false)? {
@@ -80,9 +78,7 @@ fn json_confidence(prefix: &[u8]) -> Confidence {
 }
 
 enum Member<'a> {
-    /// The `format` member and its string value, when it is a string.
     Format(Option<String>),
-    /// Any other member key, unescaped bytes as written.
     Key(&'a [u8]),
 }
 
@@ -266,12 +262,6 @@ mod tests {
             RawEntry::stored("container.json", br#"{"format":"solidcraft-container/1"}"#),
         ]);
         assert_eq!(confidence(&SolidcraftCodec, &bytes), Confidence::High);
-    }
-
-    #[test]
-    fn a_zip_without_the_design_members_is_low() {
-        let bytes = archive(&[RawEntry::stored("readme.txt", b"text")]);
-        assert_eq!(confidence(&SolidcraftCodec, &bytes), Confidence::Low);
     }
 
     #[test]

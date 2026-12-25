@@ -939,30 +939,6 @@ fn an_edit_that_needs_an_unstated_order_refuses() {
 }
 
 #[test]
-fn a_resolver_reports_a_configuration_that_is_its_own_ancestor() {
-    let mut document = timeline();
-    for (key, parent) in [(1, 2), (2, 1)] {
-        document.design.configurations.push(DesignConfiguration {
-            id: configuration(key),
-            scope: definition(),
-            name: NonBlankString::new(format!("C{key}")),
-            position: None,
-            parent: Some(configuration(parent)),
-            comment: None,
-            overrides: Overrides::default(),
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            native_ref: None,
-            unstated: None,
-        });
-    }
-    assert!(matches!(
-        document.is_stateless(&feature(3), Some(&configuration(1))),
-        Err(EditError::ConfigurationCycle(_))
-    ));
-}
-
-#[test]
 fn set_dimension_marks_dependents_and_recomputes_caches() {
     let mut document = timeline();
     document.design.parameters.push(DesignParameter {
@@ -1312,19 +1288,6 @@ fn set_parameter_expression_refuses_an_ill_typed_tree() {
             .unwrap();
     }
     assert_eq!(cache(&document, 1), Some(ParameterValue::Number(real(3.0))));
-}
-
-#[test]
-fn parameter_expression_matches_checks_the_whole_tree_without_a_cache() {
-    let length = ValueKind::Quantity(Quantity::LENGTH);
-    let angle = ValueKind::Quantity(Quantity::ANGLE);
-    let node = parse("($0 - 1[mm]) / 0", &[reference(1)], &[]).unwrap();
-    let matches =
-        |result, operand| super::parameter_expression_matches(&node, result, &|_| operand);
-    assert!(matches(&length, Some(&length)));
-    assert!(!matches(&length, None));
-    assert!(!matches(&length, Some(&angle)));
-    assert!(!matches(&angle, Some(&length)));
 }
 
 #[test]

@@ -49,31 +49,22 @@ pub(in crate::writer) const ROW_ID: TextCapacity = TextCapacity::new(
 
 pub(super) struct Plan {
     root: Option<ConfigurationRoot>,
-    /// The configuration whose row `root` names.
     active: Option<String>,
-    /// The record index of the source's root record.
     source: Option<u32>,
     losses: Vec<LossNote>,
 }
 
 struct ConfigurationRoot {
-    /// The active configuration whose row the record names, or the
-    /// configuration table document whose stated row it names.
     subject: String,
     table_id: String,
     row_id: String,
-    /// The table whose ids the record writes renamed in its document.
     renamed: Option<RenamedTable>,
 }
 
 struct RenamedTable {
-    /// The position of the table's document.
     document: usize,
-    /// The position of the table in the document's `tables` array.
     table: usize,
-    /// The table id as the document states it.
     table_id: String,
-    /// The row id as the document states it.
     row_id: String,
 }
 

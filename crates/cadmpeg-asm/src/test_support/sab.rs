@@ -81,7 +81,6 @@ pub fn frame_history(
     })
 }
 
-/// One SAB name chain: each part before the last a sub-identifier.
 fn name_chain(bytes: &mut Vec<u8>, chain: &[&str]) {
     for (index, part) in chain.iter().enumerate() {
         let tag = if index + 1 == chain.len() { 0x0d } else { 0x0e };

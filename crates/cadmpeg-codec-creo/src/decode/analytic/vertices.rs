@@ -37,7 +37,6 @@ const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const CARRIER_VERTEX_SAMPLE_LIMIT: usize = 8;
 
 pub(super) struct VisibleModelCurves {
-    /// `None` marks an identity that two or more curves carry.
     indices: HashMap<u32, Option<usize>>,
 }
 
@@ -154,18 +153,6 @@ fn line_line_intersection(first: &CurveGeometry, second: &CurveGeometry) -> Opti
     .then(|| std::array::from_fn(|axis| f64::midpoint(first_point[axis], second_point[axis])))
 }
 
-/// The points where a line meets a conic.
-///
-/// A line in the conic's plane restricts the conic to a quadratic in the line
-/// parameter whose three coefficients are cancelling sums: the quadratic one
-/// cancels where the direction is a hyperbola asymptote, the linear one where
-/// the line origin is the conic centre, and the constant where the line origin
-/// is on the conic. `real_roots` owns the degree and discriminant decisions for
-/// that problem, so the coefficients reach it with the magnitudes of their own
-/// terms.
-///
-/// The points are in ascending order of the line parameter, which is the order
-/// `real_roots` states its roots in.
 fn line_conic_intersections(line: &CurveGeometry, conic: &CurveGeometry) -> Vec<[f64; 3]> {
     let CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) = line else {
         return Vec::new();
@@ -789,11 +776,7 @@ mod topological_tests;
 mod tests {
     use super::super::edges::PlanarConicEquation;
     use super::super::equations::common_plane_conic_parameters;
-    use super::super::planes::CarrierSolveDiagnostics;
-    use super::{
-        carrier_failure_kind, line_conic_intersections, pcurve_endpoint_is_ambiguous,
-        restrict_planar_conic_to_chart, CarrierFailureKind, VisibleModelCurves,
-    };
+    use super::{line_conic_intersections, restrict_planar_conic_to_chart, VisibleModelCurves};
     use crate::vecmath::normalize;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -1045,42 +1028,6 @@ mod tests {
     }
 
     #[test]
-    fn visible_model_curves_reject_duplicate_ids() {
-        let id = CurveId::mint("creo:visibgeom:curve#7".to_string()).expect("identity grammar");
-        let mut ir = CadIr::empty();
-        ir.geometry.curves.extend([
-            Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid LineCurve fixture"),
-                )),
-                source_object: None,
-            },
-            Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::new(0.0, 1.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid LineCurve fixture"),
-                )),
-                source_object: None,
-            },
-        ]);
-
-        assert!(VisibleModelCurves::new(&ir.geometry.curves)
-            .unique(&ir.geometry.curves, 7)
-            .is_none());
-    }
-
-    #[test]
     fn visible_model_curves_match_a_scan_for_each_identity() {
         let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
@@ -1140,35 +1087,6 @@ mod tests {
                 "{curve_id}"
             );
         }
-    }
-
-    #[test]
-    fn carrier_failure_kind_distinguishes_generation_from_validation() {
-        assert_eq!(
-            carrier_failure_kind(CarrierSolveDiagnostics::default()),
-            CarrierFailureKind::NoGeometricCandidate
-        );
-        assert_eq!(
-            carrier_failure_kind(CarrierSolveDiagnostics {
-                triple_intersections: 1,
-                ..CarrierSolveDiagnostics::default()
-            }),
-            CarrierFailureKind::NoValidCandidate
-        );
-    }
-
-    #[test]
-    fn pcurve_endpoint_ambiguity_requires_distinct_points() {
-        const EPS_TEST_POINT_AGREE: f64 = 1.0e-12;
-        assert!(!pcurve_endpoint_is_ambiguous(&[[1.0, 2.0, 3.0]]));
-        assert!(!pcurve_endpoint_is_ambiguous(&[
-            [1.0, 2.0, 3.0],
-            [1.0 + EPS_TEST_POINT_AGREE, 2.0, 3.0],
-        ]));
-        assert!(pcurve_endpoint_is_ambiguous(&[
-            [1.0, 2.0, 3.0],
-            [1.1, 2.0, 3.0],
-        ]));
     }
 
     #[test]

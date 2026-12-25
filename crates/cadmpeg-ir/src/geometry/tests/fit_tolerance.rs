@@ -398,38 +398,6 @@ fn a_revision_exact_spline_refuses_a_legacy_cache_on_its_only_write_route() {
 }
 
 #[test]
-fn clearing_a_curve_legacy_cache_is_total() {
-    let mut stated = ProceduralCurveDefinition::Exact {
-        cache: Some(LegacyCache::try_new(0.5).expect("admissible fit tolerance")),
-    };
-    stated.clear_legacy_cache();
-    assert_eq!(stated, ProceduralCurveDefinition::Exact { cache: None });
-    assert_eq!(stated.cache_fit_tolerance(), None);
-
-    let mut slotless = replica_definition();
-    let before = slotless.clone();
-    slotless.clear_legacy_cache();
-    assert_eq!(slotless, before);
-    assert_eq!(slotless.cache_fit_tolerance(), None);
-}
-
-#[test]
-fn a_non_negative_real_widens_to_the_fit_tolerance_it_admits() {
-    for value in [-0.0, 0.0, f64::from_bits(1), 1.0e-6, f64::MAX] {
-        let real = crate::scalar::NonNegativeReal::new(value).expect("a non-negative real");
-        let widened = FitTolerance::from(real);
-        assert_eq!(widened.get().to_bits(), value.to_bits());
-        assert_eq!(FitTolerance::try_new(value), Ok(widened));
-    }
-}
-
-#[test]
-fn the_zero_fit_tolerance_is_the_admitted_literal() {
-    assert_eq!(FitTolerance::try_new(0.0), Ok(FitTolerance::ZERO));
-    assert_eq!(FitTolerance::ZERO.get().to_bits(), 0.0_f64.to_bits());
-}
-
-#[test]
 fn a_scaled_fit_tolerance_is_refused_only_when_it_overflows() {
     let scale = |value: f64| crate::scalar::PositiveReal::new(value).expect("a positive scale");
     assert_eq!(

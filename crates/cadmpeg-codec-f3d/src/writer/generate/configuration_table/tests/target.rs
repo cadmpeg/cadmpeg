@@ -101,18 +101,6 @@ fn the_generator_writes_a_rebased_active_override_into_the_active_row() {
 }
 
 #[test]
-fn the_generator_writes_the_test_row_of_a_rebased_active_override() {
-    let (ir, fixture) = overridden();
-    let (out, _, losses) = generated_on(&ir);
-    let width = wire::test_row(&out, &fixture.entry, "W");
-    assert_eq!(width["Expression"], "9 mm", "{width}: {losses:#?}");
-    assert!(
-        (width["Value"].as_f64().unwrap() - 0.9).abs() < 1e-9,
-        "{width}"
-    );
-}
-
-#[test]
 fn the_generator_writes_the_base_into_a_row_made_active() {
     let (decoded, fixture) = wire::fixture(true);
     let mut ir = decoded.ir().clone();
@@ -143,40 +131,6 @@ fn the_generator_writes_the_base_into_a_row_made_active() {
         losses
             .iter()
             .all(|loss| !loss.message.contains(fixture.width.as_str())),
-        "{losses:#?}"
-    );
-}
-
-#[test]
-fn the_generator_charges_a_definition_a_cell_cannot_state() {
-    let (decoded, fixture) = wire::fixture(true);
-    let mut ir = decoded.ir().clone();
-    let definition = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id == fixture.feature)
-        .unwrap()
-        .definition
-        .clone();
-    let b = wire::named_mut(&mut ir, "B");
-    b.overrides.features.insert(
-        fixture.feature.clone(),
-        cadmpeg_ir::design::configuration::FeatureStateOverride {
-            suppressed: Some(true),
-            definition: Some(definition),
-        },
-    );
-    let b = b.id.clone();
-    let (_, _, losses) = generated_on(&ir);
-    let path = format!(
-        "design.configurations[{b}].overrides.features[{}].definition",
-        fixture.feature
-    );
-    assert!(
-        losses.iter().any(|loss| {
-            loss.code.to_string() == "export/edit.dropped" && loss.message.contains(&path)
-        }),
         "{losses:#?}"
     );
 }

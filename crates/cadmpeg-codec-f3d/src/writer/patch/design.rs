@@ -12,11 +12,8 @@ use cadmpeg_ir::schema::ArenaRecord;
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Edit<'a> {
-    /// The expression text of the parameter's record.
     ParameterExpression(&'a DesignParameter),
-    /// The cached value of the parameter's record.
     ParameterValue(&'a DesignParameter),
-    /// The rows, the cells and the active row of the configuration tables.
     Configurations,
 }
 

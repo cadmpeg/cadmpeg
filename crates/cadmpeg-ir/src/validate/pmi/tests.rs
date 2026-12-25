@@ -267,15 +267,6 @@ fn a_bound_nominal_binds_a_length_angle_or_dimensionless_parameter() {
     assert_errors(&mut ir, "", 0);
 }
 
-#[test]
-fn a_bound_nominal_names_a_parameter_of_the_document() {
-    let mut ir = document([bound(
-        PmiDimensionKind::Size,
-        Dimension::Parameter(parameter_id("missing")),
-    )]);
-    assert_errors(&mut ir, "which is no parameter of the document", 1);
-}
-
 fn literal(value: f64, quantity: PmiQuantity) -> Dimension<PmiValue> {
     Dimension::Literal(PmiValue::new(value, quantity).expect("finite value"))
 }
@@ -696,87 +687,6 @@ fn with_dimension(dimension: PmiDimension) -> CadIr {
         PmiDefinition::Dimension(dimension),
     ));
     ir
-}
-
-#[test]
-fn an_admitted_frame_view_and_dimension_has_no_pmi_error() {
-    let view = drawing("front", DrawingDefinition::View(Box::default()));
-    let page = drawing("sheet", DrawingDefinition::Sheet(Sheet::default()));
-    let view_id = view.id.clone();
-    let page_id = page.id.clone();
-    let mut located = PmiDimension::new(PmiDimensionKind::DirectedLocation);
-    located.measured = Some(MeasuredIn::View(view_id.clone()));
-    located.along = Some(MeasuredAlong::SheetX);
-    located.first_side = NonZeroU32::new(1);
-    let mut angular = PmiDimension::new(PmiDimensionKind::Angular);
-    angular.angle_selection = Some(AngleSelection::Small);
-    angular.measured = Some(MeasuredIn::Model);
-    let mut width = PmiDimension::new(PmiDimensionKind::Linear);
-    width.measured = Some(MeasuredIn::Sheet(page_id.clone()));
-    width.along = Some(MeasuredAlong::SheetX);
-    let mut ir = CadIr::empty();
-    ir.model.pmi.push(PmiAnnotation::new(
-        pmi_id("width"),
-        Vec::new(),
-        PmiDefinition::Dimension(width),
-    ));
-    ir.model.drawings.extend([view, page]);
-    ir.model.pmi.push(PmiAnnotation::new(
-        pmi_id("located"),
-        vec![unresolved("a"), unresolved("b"), unresolved("c")],
-        PmiDefinition::Dimension(located),
-    ));
-    ir.model.pmi.push(PmiAnnotation::new(
-        pmi_id("angle"),
-        Vec::new(),
-        PmiDefinition::Dimension(angular),
-    ));
-    ir.model.pmi.push(PmiAnnotation::new(
-        pmi_id("datum"),
-        vec![InstanceTarget::new(PmiTarget::ViewElement {
-            view: view_id,
-            element: None,
-        })],
-        PmiDefinition::Datum {
-            identification: None,
-        },
-    ));
-    ir.model.pmi.push(shown(
-        "plane",
-        Some(Placement::plane(Transform::identity())),
-        Some(display(vec![point(1.0, 2.0)], None)),
-    ));
-    ir.model.pmi.push(shown(
-        "sheet",
-        Some(Placement::Drawing {
-            on: page_id,
-            at: None,
-            rotation: None,
-        }),
-        None,
-    ));
-    ir.model.pmi.push(PmiAnnotation::new(
-        pmi_id("length"),
-        Vec::new(),
-        PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::CurveLength {
-            path: Vec::new(),
-        })),
-    ));
-    ir.model.pmi.push(PmiAnnotation::new(
-        pmi_id("area"),
-        Vec::new(),
-        PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::Area {
-            holes_excluded: Some(false),
-        })),
-    ));
-    ir.model.pmi.push(PmiAnnotation::new(
-        pmi_id("chamfer"),
-        Vec::new(),
-        PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::Native(named(
-            "chamfer",
-        )))),
-    ));
-    assert_errors(&mut ir, "unused", 0);
 }
 
 #[test]

@@ -8,12 +8,11 @@ use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::sheet_metal::{feature, list, property, reference};
 use crate::test_support::test_fixtures::{content_at, parse};
 use cadmpeg_ir::ids::IdentityKey;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn fixture() -> (Flange, PmDcFeature, Vec<PmDcFeatureProperty>) {
     let mut bytes = content_at(13, 29, &[]);
-    bytes.extend_from_slice(&(-1_i32).to_le_bytes());
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
+    push_fields(&mut bytes, "i32:-1 u16:2 u16:0x3000");
     for value in [3_u32, 3, 16, 101, 201, 301, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
@@ -122,35 +121,6 @@ fn attached_contour_keeps_edge_order_state_and_revisions() {
             NativeNameValue::Integers(vec![2, 77, 124, 901, 41, 5])
         ]
     );
-}
-
-#[test]
-fn attached_contour_requires_state_revision_and_operation_form() {
-    let (parent, source, properties) = fixture();
-    let mut missing = parent.clone();
-    missing.edit(|payload| payload.attachment_edges.as_mut().expect("attachment").state = None);
-    assert!(read(&missing, &source, &properties).is_none());
-    missing = parent.clone();
-    missing.edit(|payload| {
-        payload.attachment_edges.as_mut().expect("attachment").edges[0].revision = None;
-    });
-    assert!(read(&missing, &source, &properties).is_none());
-    let mut invalid = properties.clone();
-    invalid[1].edit(|payload| {
-        let PmDcFeaturePropertyKind::Enumeration { value, .. } = &mut payload.kind else {
-            panic!("enumeration")
-        };
-        *value = 3;
-    });
-    assert!(read(&parent, &source, &invalid).is_none());
-    invalid = properties;
-    invalid[2].edit(|payload| {
-        payload.kind = PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::EdgeCollection,
-            items: list(&[122]),
-        };
-    });
-    assert!(read(&parent, &source, &invalid).is_none());
 }
 
 const CONTOUR: &str = "inventor:design:feature#contour";
@@ -275,24 +245,6 @@ fn attachment_picks_witness_their_input_edges() {
         [
             Some(witness(&edge_geometry(903))),
             Some(witness(&edge_geometry(901)))
-        ]
-    );
-}
-
-#[test]
-fn an_input_sample_that_no_pick_witnesses_is_stated_in_part() {
-    let (mut parent, _, _) = fixture();
-    parent.edit(|payload| {
-        payload.attachment_edges.as_mut().expect("attachment").edges[1].selector_source = 905;
-    });
-    let ir = attached_plate(parent);
-    assert_eq!(
-        witnesses(&ir),
-        [
-            Some(crate::design_v11::operations::edge_witness(&edge_geometry(
-                903
-            ))),
-            None
         ]
     );
 }

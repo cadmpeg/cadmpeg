@@ -178,9 +178,6 @@ fn word(text: &str) -> &str {
     &text[..end.unwrap_or(text.len())]
 }
 
-/// The tree of an expression of numbers with an optional unit, unit words,
-/// variables, signs, `+ - * /`, and parentheses. `variable` gives the reference
-/// for the name of a variable.
 pub(super) fn parse<R: Clone>(
     source: &str,
     mut variable: impl FnMut(&str) -> Reading<R>,

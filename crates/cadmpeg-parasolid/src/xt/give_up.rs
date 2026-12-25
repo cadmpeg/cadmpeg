@@ -68,8 +68,6 @@ pub(crate) fn give_up_record(
     )
 }
 
-/// A part of a stream that the decode gives up once it knows the faces that
-/// the part's records leave partial.
 #[derive(Debug)]
 struct PendingPart {
     stream: PartStream,
@@ -78,11 +76,7 @@ struct PendingPart {
     cause: Cause,
     reason: XtLoss,
     id: Identity,
-    /// The kind and XMT index of the record that the part holds, for a record
-    /// of the stream that needs it.
     record: Option<(NodeKind, u32)>,
-    /// Whether `id` is the id of the record itself, which is given up without
-    /// a part.
     named: bool,
 }
 

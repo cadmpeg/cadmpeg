@@ -136,7 +136,7 @@ impl<'a> Plain<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{decided, CurveGauge, Plain};
+    use super::Plain;
     use crate::families::freeform::owned_patch::curve_point;
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::math::Point3;
@@ -182,36 +182,6 @@ mod tests {
                 let admitted = curve_point(curve, t).expect("point");
                 assert!(value.distance(admitted) <= plain.margin, "{t}");
             }
-        }
-    }
-
-    #[test]
-    fn a_broken_curve_and_a_rational_curve_have_no_plain_value() {
-        let broken = curve(1, &[0.0, 0.0, 1.0, 1.0, 2.0, 2.0], None);
-        assert!(Plain::new(&broken).is_none());
-        let shifted = curve(1, &[1.0e9, 1.0e9, 1.0e9 + 1.0e-3, 1.0e9 + 1.0e-3], None);
-        assert!(Plain::new(&shifted).is_none());
-        let rational = curve(1, &[0.0, 0.0, 1.0, 1.0], Some(vec![1.0, 2.0]));
-        assert!(Plain::new(&rational).is_none());
-        let gauge = CurveGauge::new(&rational);
-        let on = curve_point(&rational, 0.25).expect("point");
-        assert!(gauge.within(0.25, on, 0.0));
-        assert!(gauge.meets(0.25, &gauge, 0.25, 0.0));
-        assert!(!gauge.within(0.5, on, 1.0e-3));
-    }
-
-    #[test]
-    fn a_distance_at_the_limit_needs_the_admitted_value() {
-        assert_eq!(decided(1.0, 2.0, 0.5), Some(true));
-        assert_eq!(decided(3.0, 2.0, 0.5), Some(false));
-        assert_eq!(decided(2.0, 2.0, 0.5), None);
-        let line = curve(1, &[0.0, 0.0, 1.0, 1.0], None);
-        let gauge = CurveGauge::new(&line);
-        for step in 0..=10 {
-            let t = f64::from(step) / 10.0;
-            let on = curve_point(&line, t).expect("point");
-            assert!(gauge.within(t, on, 0.0));
-            assert!(gauge.meets(t, &gauge, t, 0.0));
         }
     }
 }

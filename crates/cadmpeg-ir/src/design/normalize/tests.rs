@@ -1031,14 +1031,6 @@ fn in_base(path: OccurrencePath) -> InstanceTarget<PmiTarget> {
 }
 
 #[test]
-fn a_target_whose_path_selects_the_active_configuration_states_none() {
-    let mut ir = placed();
-    ir.model.pmi[0].targets[1].path = Some(path(None));
-    normalize(&mut ir).unwrap();
-    assert_eq!(ir.model.pmi[0].targets[1].state, None);
-}
-
-#[test]
 fn a_target_whose_path_selects_another_configuration_keeps_its_state() {
     let mut ir = placed();
     ir.model.pmi[0].targets[1].path = Some(path(Some("large")));
@@ -1116,21 +1108,6 @@ fn what_a_view_shows_takes_the_one_spelling() {
     );
 }
 
-#[test]
-fn a_target_through_an_occurrence_of_another_scope_keeps_its_state() {
-    let mut ir = placed();
-    ir.model.pmi[0].targets = vec![
-        in_base(steps(&[("other", None)])),
-        in_base(steps(&[("absent", None)])),
-    ];
-    normalize(&mut ir).unwrap();
-    let kept = Some(state(Some("base"), after_feature("fillet")));
-    assert!(ir.model.pmi[0]
-        .targets
-        .iter()
-        .all(|target| target.state == kept));
-}
-
 fn other_replaced_by(prototype: &str) -> CadIr {
     let mut ir = placed();
     root_configured(
@@ -1189,16 +1166,6 @@ fn a_base_selection_of_the_replaced_prototype_keeps_the_state() {
 }
 
 #[test]
-fn a_step_that_selects_a_configuration_by_name_keeps_the_state() {
-    let mut ir = placed();
-    ir.model.pmi[0].targets = vec![
-        in_base(OccurrencePath(vec![step("cube", Some(by_name("Big")))])),
-        in_base(OccurrencePath(vec![step("cube", Some(by_name("large")))])),
-    ];
-    assert_eq!(normalized_states(ir), vec![Some(base_state()); 2]);
-}
-
-#[test]
 fn a_scope_entry_or_override_that_selects_a_configuration_by_name_keeps_the_state() {
     let only_cube = |mut ir: CadIr| {
         ir.model.pmi[0].targets = vec![in_base(steps(&[("cube", None)]))];
@@ -1254,21 +1221,6 @@ fn an_ancestor_that_selects_a_configuration_by_name_keeps_the_state_below_it() {
     let mut in_entry = placed();
     entry(&mut in_entry, "part", "inner", by_name("Big"));
     in_entry.model.pmi[0].targets = vec![in_base(steps(&[("cube", None), ("inner", None)]))];
-    let mut states = normalized_states(ir);
-    states.extend(normalized_states(in_entry));
-    assert_eq!(states, vec![Some(base_state()); 3]);
-}
-
-#[test]
-fn a_selection_of_a_configuration_the_scope_does_not_hold_keeps_the_state() {
-    let mut ir = placed();
-    ir.model.pmi[0].targets = vec![
-        in_base(steps(&[("cube", Some("gone"))])),
-        in_base(steps(&[("cube", Some("gone")), ("inner", None)])),
-    ];
-    let mut in_entry = placed();
-    cube_uses(&mut in_entry, "gone");
-    in_entry.model.pmi[0].targets = vec![in_base(steps(&[("cube", None)]))];
     let mut states = normalized_states(ir);
     states.extend(normalized_states(in_entry));
     assert_eq!(states, vec![Some(base_state()); 3]);

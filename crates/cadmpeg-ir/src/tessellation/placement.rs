@@ -162,8 +162,6 @@ fn turn_corners<T>(values: &mut [T]) {
 
 struct NormalMap {
     placement: Transform,
-    /// The columns of a positive multiple of the inverse transpose of the
-    /// linear part; zero where the map is singular.
     columns: [Vector3; 3],
 }
 

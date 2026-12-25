@@ -43,7 +43,6 @@ pub(crate) mod mesh_feature;
 pub(crate) mod operand_records;
 pub(crate) mod origin_types;
 pub(crate) mod own_path_fixture;
-pub(crate) mod parameter_machinery;
 pub(crate) mod path_carrier;
 pub(crate) mod placed_carriers;
 pub(crate) mod procedural_support;
@@ -523,9 +522,6 @@ pub(crate) fn legacy_attributed_external_placement(
     bytes
 }
 
-/// A cross-document reference record: the presence byte, the target, the
-/// cross-document marker, the source type GUID, the link type GUID, and the
-/// link name.
 pub(crate) fn cross_document_reference(target: u64, link_name: &str) -> Vec<u8> {
     typed_cross_document_reference(target, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", link_name)
 }

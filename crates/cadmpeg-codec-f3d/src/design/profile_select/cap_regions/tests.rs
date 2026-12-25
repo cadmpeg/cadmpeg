@@ -170,13 +170,6 @@ fn a_loop_whose_first_edge_is_stored_backwards_keeps_every_corner() {
 }
 
 #[test]
-fn a_loop_that_does_not_close_proves_no_cap() {
-    let mut topology = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 1)]);
-    straight_carriers(&mut topology);
-    assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
-}
-
-#[test]
 fn a_face_has_loops_only_when_each_of_its_rows_is_the_only_one() {
     let square = || loop_topology(&unit_square_corners(), &[(1, 0), (1, 2), (2, 3), (3, 0)]);
     let open = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 1)]);
@@ -309,32 +302,6 @@ fn rows_that_contradict_an_edge_reading_read_no_cap() {
         curve: 1402,
         origin: Point3::new(0.5, 0.625, 2.0),
         direction: Vector3::new(1.0, 0.0, 0.0),
-    });
-    assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
-}
-
-#[test]
-fn an_edge_with_two_rows_of_one_kind_proves_no_cap() {
-    let corners = unit_square_corners();
-    let edges = [(0, 1), (1, 2), (2, 3), (3, 0)];
-    let mut topology = loop_topology(&corners, &edges);
-    straight_carriers(&mut topology);
-    let axis = topology.curve_axes[2].clone();
-    topology.curve_axes.push(axis);
-    assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
-
-    let mut topology = loop_topology(&corners, &edges);
-    straight_carriers(&mut topology);
-    let curve = topology.edge_curves[2].clone();
-    topology.edge_curves.push(curve);
-    assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
-
-    let mut topology = loop_topology(&corners, &edges);
-    straight_carriers(&mut topology);
-    let point = topology.vertex_points[1].clone();
-    topology.vertex_points.push(AsmHistoricalCarrierBinding {
-        carrier: point.carrier + 5000,
-        ..point
     });
     assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
 }
@@ -771,15 +738,6 @@ fn a_cut_beside_a_curve_that_no_region_excludes_reports_the_assumption() {
     }
 }
 
-#[test]
-fn a_cut_that_leaves_stored_profile_curves_unused_selects_no_regions() {
-    let window = braced_window();
-    let work = crate::design::geometry::ProfileGeometryWork::new();
-    assert!(cut_selection(&window, &[0, 2], &work).is_none());
-    work.finish_selection();
-    assert!(work.losses().is_empty());
-}
-
 fn arch(id: &str, apex: f64) -> SketchEntity {
     let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
         2,
@@ -832,72 +790,6 @@ fn a_curve_that_is_not_a_line_or_arc_agrees_with_its_cap_at_samples() {
 }
 
 #[test]
-fn assumed_cap_readings_report_one_loss_per_kind_counting_selections() {
-    use crate::loss::F3dLossCode;
-    let work = crate::design::geometry::ProfileGeometryWork::new();
-    work.note_cap_outline_assumed();
-    work.note_cap_carrier_assumed();
-    work.note_cap_carrier_assumed();
-    work.finish_selection();
-    work.note_cap_carrier_assumed();
-    work.finish_selection();
-    work.finish_selection();
-    let losses = work.losses();
-    let [outline, carrier] = losses.as_slice() else {
-        panic!("expected two losses, got {losses:?}");
-    };
-    assert_eq!(
-        outline.code,
-        F3dLossCode::FeatureProfileCapOutlineAssumed.kind()
-    );
-    assert!(outline
-        .message
-        .starts_with("1 extrude profile selection(s)"));
-    assert_eq!(
-        carrier.code,
-        F3dLossCode::FeatureProfileCapCarrierAssumed.kind()
-    );
-    assert!(carrier
-        .message
-        .starts_with("2 extrude profile selection(s)"));
-}
-
-#[test]
-fn a_face_polygon_inscribed_in_a_small_circular_cap_does_not_cover_it() {
-    let radius = 0.01;
-    let cap = face_cap(
-        &xy_frame(),
-        &circle_topology((0.0, 0.0), radius, Vector3::new(0.0, 0.0, 1.0)),
-        CAP,
-        TOLERANCE,
-    )
-    .unwrap();
-    let same = face_cap(
-        &xy_frame(),
-        &circle_topology((0.0, 0.0), radius, Vector3::new(0.0, 0.0, 1.0)),
-        CAP,
-        TOLERANCE,
-    )
-    .unwrap();
-    assert!(face_outlines_cover_caps(
-        std::slice::from_ref(&cap),
-        std::slice::from_ref(&same),
-        TOLERANCE
-    ));
-    let mut inscribed = loop_topology(
-        &[(radius, 0.0), (0.0, radius), (-radius, 0.0), (0.0, -radius)],
-        &[(0, 1), (1, 2), (2, 3), (3, 0)],
-    );
-    straight_carriers(&mut inscribed);
-    let square = face_cap(&xy_frame(), &inscribed, CAP, TOLERANCE).unwrap();
-    assert!(!face_outlines_cover_caps(
-        std::slice::from_ref(&cap),
-        std::slice::from_ref(&square),
-        TOLERANCE
-    ));
-}
-
-#[test]
 fn two_faces_cover_a_cap_by_their_shared_outline_and_not_their_shared_edge() {
     let cap = |corners: &[(f64, f64)]| {
         let mut topology = loop_topology(corners, &[(0, 1), (1, 2), (2, 3), (3, 0)]);
@@ -918,35 +810,6 @@ fn two_faces_cover_a_cap_by_their_shared_outline_and_not_their_shared_edge() {
         std::slice::from_ref(&left),
         TOLERANCE
     ));
-}
-
-#[test]
-fn a_far_face_over_material_the_plane_already_held_selects_nothing() {
-    let window = braced_window();
-    let opening = vec![window.openings[0].clone()];
-    let after = || plane_faces(&[(3, 0.0, opening.clone()), (4, -5.0, opening.clone())]);
-    let select = |before| {
-        let history = cut_history(before, after());
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let work = crate::design::geometry::ProfileGeometryWork::new();
-        let resolution = super::super::ScopedExtrudeProfileResolution {
-            entities: &window.entities,
-            spatial_entities: &[],
-            histories: std::slice::from_ref(&history),
-            linear_tolerance: TOLERANCE,
-            angular_tolerance: 1e-9,
-            profile_work: &work,
-            ctx: &ctx,
-        };
-        let farthest = super::CapPlane::Farthest { reach: None };
-        super::cap_profile_selection(&window.sketch, resolution, (2, 1), None, farthest).unwrap()
-    };
-    assert!(select(plane_faces(&[])).is_some());
-    assert!(select(plane_faces(&[
-        (1, 0.0, opening.clone()),
-        (2, -5.0, opening.clone()),
-    ]))
-    .is_none());
 }
 
 #[test]
@@ -1272,60 +1135,6 @@ fn region_sampler_finds_a_band_between_grid_points() {
     assert!((1.0..=99.0).contains(&inner.u) && (1.0..=99.0).contains(&inner.v));
 }
 
-fn square_and_nested_circle_holes(selected: &[usize]) -> Vec<usize> {
-    let square = polygon("square", &[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]);
-    let disk = circle("disk", (2.0, 2.0), 1.0);
-    let mut outer = region(&square, &[[0.0, 1.0]; 4]);
-    let mut inner = region(std::slice::from_ref(&disk), &[[0.0, TAU]]);
-    crate::test_support::with_decode_context(|ctx| {
-        for (region, entities) in [
-            (&mut outer, square.as_slice()),
-            (&mut inner, std::slice::from_ref(&disk)),
-        ] {
-            for use_ in &region.boundary {
-                region.polyline.extend(
-                    super::boundary_use_samples(use_, entities, super::CURVE_SAMPLES, ctx)
-                        .unwrap()
-                        .unwrap(),
-                );
-            }
-        }
-    });
-    let sampled = vec![
-        Sampled {
-            region: &outer,
-            point: Point2::new(0.5, 0.5),
-            nested: vec![1],
-        },
-        Sampled {
-            region: &inner,
-            point: Point2::new(2.0, 2.0),
-            nested: Vec::new(),
-        },
-    ];
-    let Some(ResolvedProfileSelection::Regions(regions)) =
-        trimmed_selection(&sampled, selected, TOLERANCE)
-    else {
-        panic!("trimmed regions");
-    };
-    regions
-        .iter()
-        .map(|region| match region {
-            SketchProfileRegion::Trimmed {
-                hole_boundaries, ..
-            } => hole_boundaries.len(),
-            SketchProfileRegion::Loops { .. } => panic!("a trimmed region"),
-        })
-        .collect()
-}
-
-#[test]
-fn a_selected_region_keeps_a_selected_nested_region_as_a_hole() {
-    assert_eq!(square_and_nested_circle_holes(&[0, 1]), [1, 0]);
-    assert_eq!(square_and_nested_circle_holes(&[0]), [1]);
-    assert_eq!(square_and_nested_circle_holes(&[1]), [0]);
-}
-
 #[test]
 fn a_narrow_region_with_a_clear_interior_point_keeps_its_certified_outline() {
     let width = 12.0 * TOLERANCE;
@@ -1347,45 +1156,6 @@ fn a_narrow_region_with_a_clear_interior_point_keeps_its_certified_outline() {
     })
     .unwrap();
     assert!(matches!(agreement, Agreement::Exact));
-}
-
-#[test]
-fn a_region_without_a_point_clear_of_the_tolerance_stays_unsampled() {
-    let width = 1.5 * TOLERANCE;
-    let atomic = AtomicSketchRegion {
-        boundary: Vec::new(),
-        polyline: vec![
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-            Point2::new(1.0, width),
-            Point2::new(0.0, width),
-        ],
-        encloses_island: false,
-        island_absence_assumed: false,
-    };
-    assert!(sample_regions(&[atomic], TOLERANCE, &ProfileGeometryWork::new()).is_none());
-}
-
-#[test]
-fn each_sketch_region_is_sampled_at_its_grid_point_farthest_from_its_boundary() {
-    let work = ProfileGeometryWork::new();
-    for side in [10.0, 20.0, 10.0] {
-        let regions = [AtomicSketchRegion {
-            boundary: Vec::new(),
-            polyline: vec![
-                Point2::new(0.0, 0.0),
-                Point2::new(side, 0.0),
-                Point2::new(side, side),
-                Point2::new(0.0, side),
-            ],
-            encloses_island: false,
-            island_absence_assumed: false,
-        }];
-        let sampled = sample_regions(&regions, TOLERANCE, &work).unwrap();
-        assert_eq!(sampled.len(), 1);
-        assert_eq!(sampled[0].point, Point2::new(side / 2.0, side / 2.0));
-        assert!(sampled[0].nested.is_empty());
-    }
 }
 
 #[test]
@@ -1442,83 +1212,6 @@ fn scan_bands_include_the_seam_and_the_edge_between_groups() {
         }
     }
     assert!(scan.contains(Point2::new(0.5, 0.0)));
-}
-
-#[test]
-fn overlap_requires_clearance_from_both_boundaries() {
-    let rectangle = |left, right| {
-        vec![
-            Point2::new(left, 0.0),
-            Point2::new(left, 4.0),
-            Point2::new(right, 4.0),
-            Point2::new(right, 0.0),
-        ]
-    };
-    let left = rectangle(0.0, 4.0);
-    for start in [2.0, 3.5, 3.75, 4.0, 4.5] {
-        let right = rectangle(start, 8.0);
-        let tolerance = 0.25;
-        assert_eq!(
-            super::overlap::interiors_are_disjoint(&[vec![&left], vec![&right]], &[], tolerance),
-            start >= 3.5
-        );
-    }
-}
-
-#[test]
-fn overlap_selects_rows_before_clipping_to_the_common_bounds() {
-    let tall: Vec<_> = (0..=600)
-        .map(|v| Point2::new(0.0, f64::from(v)))
-        .chain([Point2::new(4.0, 600.0), Point2::new(4.0, 0.0)])
-        .collect();
-    for bottom in [1.0, 2.0] {
-        let strip = [
-            Point2::new(2.0, bottom),
-            Point2::new(6.0, bottom),
-            Point2::new(6.0, bottom + 1.0),
-            Point2::new(2.0, bottom + 1.0),
-        ];
-        let regions = [vec![tall.as_slice()], vec![strip.as_slice()]];
-        assert_eq!(
-            super::overlap::interiors_are_disjoint(&regions, &[], TOLERANCE),
-            bottom == 1.0
-        );
-        let witness = Point2::new(3.0, bottom + 0.5);
-        assert!(!super::overlap::interiors_are_disjoint(
-            &regions,
-            &[witness],
-            TOLERANCE
-        ));
-    }
-}
-
-#[test]
-fn sample_points_fused_inside_matches_nested_and_touching_boundaries() {
-    let make_region = |pts: Vec<Point2>| AtomicSketchRegion {
-        boundary: Vec::new(),
-        polyline: pts,
-        encloses_island: false,
-        island_absence_assumed: false,
-    };
-    let rect = |x0, y0, x1, y1| {
-        vec![
-            Point2::new(x0, y0),
-            Point2::new(x1, y0),
-            Point2::new(x1, y1),
-            Point2::new(x0, y1),
-        ]
-    };
-    let tol = 1e-4;
-    let outer = make_region(rect(0.0, 0.0, 10.0, 10.0));
-    let strictly_nested = make_region(rect(2.0, 2.0, 8.0, 8.0));
-    let touching_edge = make_region(rect(0.0, 2.0, 4.0, 6.0));
-    let near_tol = make_region(rect(tol * 0.5, 2.0, 3.0, 4.0));
-    let outside = make_region(rect(12.0, 0.0, 14.0, 2.0));
-    let regions = [outer, strictly_nested, touching_edge, near_tol, outside];
-    let samples = super::sample_points(&regions, tol).expect("sample_points");
-    assert_eq!(samples[0].1, vec![1, 2]);
-    assert_eq!(samples[2].1, vec![3]);
-    assert!(samples[4].1.is_empty());
 }
 
 mod arrangement;

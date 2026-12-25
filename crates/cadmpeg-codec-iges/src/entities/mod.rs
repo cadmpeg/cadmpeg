@@ -174,16 +174,6 @@ fn projected_record(entry: &DirectoryEntry) -> Option<Identity> {
     })
 }
 
-/// Pushes `why` for `entry`'s entity, which the projection drops. Where it
-/// drops the entity because the entity of Directory sequence `needs` has no
-/// projected record, it pushes the marker that [`give_up_entities`] settles:
-/// the entity's records, named by `record`, are dropped with `needs` where
-/// the decode gives `needs` up, and otherwise the entity is given up on its
-/// own for `cause`, or for [`Cause::Unreadable`] where `needs` has no
-/// Directory Entry. `record` is the id of [`projected_record`], or of the
-/// record that the pass mints for the entity in its place. The marker's
-/// severity is that of `cause`. Where `needs` is `None`, it pushes the
-/// entity's own give-up for `cause`.
 fn give_up_needing(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -234,10 +224,6 @@ fn give_up_record(
     }
 }
 
-/// Gives up `record`, a neutral record that a pass mints from `entry`'s
-/// decoded entity and then drops, for `cause`, with `why`'s text, naming
-/// `marked`, the record that states its unstated children for the drop
-/// (§5.6).
 fn give_up_marking(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -684,10 +670,6 @@ fn push_geometry_loss(
     give_up(losses, entry, cause, geometry_note(entry, reason));
 }
 
-/// Pushes the loss of geometry that the projection drops: where it drops it
-/// because the entity of Directory sequence `needs` has no projected record,
-/// with the marker of [`give_up_needing`], and otherwise with its own
-/// give-up for `cause`.
 fn push_geometry_loss_needing(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,

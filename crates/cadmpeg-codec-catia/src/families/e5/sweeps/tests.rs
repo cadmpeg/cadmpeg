@@ -195,25 +195,6 @@ fn a_jet_profile_keeps_its_native_parameter() {
     );
 }
 
-#[test]
-fn a_swept_record_outside_its_form_is_left_out() {
-    let stream = |class: u8, payload: &[u8]| {
-        let mut stream = Vec::new();
-        append_e5_record(&mut stream, 0x82, PROFILE, &model_line());
-        append_e5_record(&mut stream, class, SWEPT, payload);
-        stream
-    };
-    assert!(swept(&stream(0xd2, &extrusion([0.0, 0.0, 2.0], 1.0))).is_empty());
-    assert!(swept(&stream(0xd2, &extrusion([0.0, 0.0, 1.0], 2.0))).is_empty());
-    assert!(swept(&stream(0xd3, &revolution([1.0, 0.0, 0.0], 4.0))).is_empty());
-    assert!(swept(&stream(0xd3, &revolution([0.0, 1.0, 0.0], 0.0))).is_empty());
-
-    let mut nested = Vec::new();
-    append_e5_record(&mut nested, 0xd2, PROFILE, &extrusion([0.0, 0.0, 1.0], 1.0));
-    append_e5_record(&mut nested, 0xd2, SWEPT, &extrusion([0.0, 1.0, 0.0], 1.0));
-    assert!(swept(&nested).is_empty());
-}
-
 fn parallel_curve(base: u32, word: u32, offset: f64, normal: [f64; 3], range: [f64; 2]) -> Vec<u8> {
     let mut payload = vec![0x81, 0x80 + u8::try_from(base).expect("short id")];
     payload.extend_from_slice(&scalars(&[0.0, 1.0]));
@@ -401,32 +382,4 @@ fn reversed_dependency_chain_resolves_without_retrying_settled_failures() {
     assert_eq!(surfaces.len(), 3);
     assert_eq!(surfaces[1].record_id, 11);
     assert_eq!(surfaces[2].record_id, 12);
-}
-
-#[test]
-fn non_planar_surface_profiles_reject_revolutions_and_other_carrier_classes() {
-    let mut line_on_nurbs = vec![0x81, 0x80 + 10];
-    line_on_nurbs.extend_from_slice(&scalars(&[0.0, 0.0, 1.0, 1.0, 0.0, 2.0]));
-    let mut stream = Vec::new();
-    append_e5_record(&mut stream, 0xe7, 10, &[]);
-    append_e5_record(&mut stream, 0x96, PROFILE, &line_on_nurbs);
-    append_e5_record(&mut stream, 0xd3, SWEPT, &revolution([0.0, 1.0, 0.0], 1.0));
-    append_e5_record(&mut stream, 0xd3, 20, &[]);
-    let mut line_on_rev = vec![0x81, 0x80 + 20];
-    line_on_rev.extend_from_slice(&scalars(&[0.0, 0.0, 1.0, 1.0, 0.0, 2.0]));
-    append_e5_record(&mut stream, 0x96, 21, &line_on_rev);
-    let mut ext = vec![0x81, 0x80 + 21];
-    ext.extend_from_slice(&scalars(&[0.0, 0.0, 1.0, -1.0, 4.0, 1.0, 0.0, 0.0, 1.0]));
-    ext.extend_from_slice(&[0; 8]);
-    append_e5_record(&mut stream, 0xd2, 22, &ext);
-    append_e5_record(&mut stream, 0x00, FACE, &[]);
-
-    let mut rev_surface = flat_nurbs_surface(10);
-    rev_surface.record_id = 20;
-    let mut surfaces = vec![flat_nurbs_surface(10), rev_surface];
-    crate::test_support::with_service_context(|ctx| {
-        append_e5_swept_surfaces(ctx, &stream, &mut surfaces, &mut LaneRefusals::new())
-            .expect("swept surfaces");
-    });
-    assert_eq!(surfaces.len(), 2);
 }

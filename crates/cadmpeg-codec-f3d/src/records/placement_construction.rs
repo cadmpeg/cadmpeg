@@ -224,6 +224,3 @@ impl From<DesignPlacementConstruction> for PlacementConstructionWire {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

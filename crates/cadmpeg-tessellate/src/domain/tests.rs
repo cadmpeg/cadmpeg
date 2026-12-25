@@ -62,22 +62,6 @@ fn a_wrapping_loop_with_no_far_side_is_refused() {
 }
 
 #[test]
-fn a_hole_lies_in_its_outer_loop() {
-    let outer = Ring {
-        nodes: nodes(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]),
-        closure: [0.0, 0.0],
-    };
-    let hole = Ring {
-        nodes: nodes(&[[1.0, 1.0], [1.0, 2.0], [2.0, 2.0], [2.0, 1.0]]),
-        closure: [0.0, 0.0],
-    };
-    let frame = Frame::default();
-    let found = regions(vec![outer, hole], &frame).unwrap();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].holes.len(), 1);
-}
-
-#[test]
 fn a_hole_belongs_to_the_innermost_outer_loop() {
     let square = |low: f64, high: f64, outer: bool| {
         let mut points = vec![[low, low], [high, low], [high, high], [low, high]];

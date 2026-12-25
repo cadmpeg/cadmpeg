@@ -24,11 +24,13 @@ pub(crate) struct DesignLinkedMotions {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum LinkedRatio {
-    /// The rotation of the second joint per rotation of the first.
     Rotations(FiniteReal),
     /// The rotation of the joint `pinion` in radians per millimetre of travel
     /// of the other joint.
-    RackPinion { ratio: FiniteReal, pinion: usize },
+    RackPinion {
+        ratio: FiniteReal,
+        pinion: usize,
+    },
 }
 
 impl DesignLinkedMotions {

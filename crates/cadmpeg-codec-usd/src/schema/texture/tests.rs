@@ -3,7 +3,6 @@
 use super::{connected, omni_pbr, Transform2d};
 use crate::schema::tests::with_layer;
 
-/// Absolute agreement of two texture coordinates of unit size.
 const EPS_COORDINATE: f64 = 1e-12;
 
 fn map(scale: [f64; 2], rotation: f64, translation: [f64; 2]) -> Transform2d {
@@ -46,7 +45,6 @@ fn a_transform_after_another_maps_as_the_two_in_order() {
     }
 }
 
-/// A stretch after a turn shears the image, which no transform states.
 #[test]
 fn a_transform_that_shears_keeps_its_first_axis_and_its_area() {
     let outer = map([3.0, 0.5], 20.0, [1.0, 2.0]);
@@ -60,9 +58,6 @@ fn a_transform_that_shears_keeps_its_first_axis_and_its_area() {
     assert!((area(&both) - area(&outer) * area(&inner)).abs() <= EPS_COORDINATE);
 }
 
-/// A material whose preview surface takes its diffuse color from a
-/// `UsdUVTexture` that reads coordinates `uv` through a transform, and its
-/// roughness from the green channel of a second texture.
 const PREVIEW: &str = r#"#usda 1.0
 def Material "M"
 {
@@ -171,9 +166,6 @@ def Material "M"
     });
 }
 
-/// A surface whose base color comes from the image node `image` through the
-/// coordinate nodes `nodes`; the image reads `/M/Last`, and `/M/Reader`
-/// reads `st`.
 fn with_network(image: &str, nodes: &str, run: impl FnOnce(super::Texture)) {
     let text = format!(
         r#"#usda 1.0
@@ -208,15 +200,12 @@ def Material "M"
     });
 }
 
-/// A coordinate node that reads node `from`.
 fn node(name: &str, id: &str, input: &str, from: &str, inputs: &str) -> String {
     format!(
         "    def Shader \"{name}\"\n    {{\n        uniform token info:id = \"{id}\"\n        float2 inputs:{input}.connect = </M/{from}.outputs:out>\n{inputs}\n        float2 outputs:out\n    }}\n"
     )
 }
 
-/// The library node `tiledimage` multiplies the coordinates by `uvtiling`
-/// and subtracts `uvoffset`.
 #[test]
 fn a_tiled_image_applies_its_tiling_after_its_coordinate_nodes() {
     let turn = node(
@@ -230,7 +219,6 @@ fn a_tiled_image_applies_its_tiling_after_its_coordinate_nodes() {
     with_network(image, &turn, |texture| {
         assert!(texture.mapped);
         assert_eq!(texture.coordinates.as_deref(), Some("st"));
-        // `st` turns to `(0.5 − t, s)`, then tiles to `(2(0.5 − t) − 0.25, 3s + 1)`.
         for [s, t] in [[0.0, 0.0], [1.0, 0.0], [0.25, 0.75]] {
             assert_close(
                 texture.transform.apply([s, t]),
@@ -280,8 +268,6 @@ fn coordinate_nodes_of_materialx_compose_to_one_transform() {
     });
 }
 
-/// The unauthored second input of a product is 1 and that of a sum is 0. An
-/// input that another node drives has no constant value.
 #[test]
 fn a_coordinate_node_takes_the_unauthored_value_of_its_second_input() {
     let image = "uniform token info:id = \"ND_image_color3\"";

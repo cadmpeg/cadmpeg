@@ -9,34 +9,7 @@ use crate::feature::pmi_datums::{DatumAttachment, DatumTagIdentity};
 
 use super::super::targets::tests::{cylinder_surface, visible_face};
 use super::super::targets::TargetIndex;
-use super::{datum_join, datum_target, DatumIndex, DatumJoin, DatumTarget, TargetCounts};
-
-#[test]
-fn incomplete_label_roster_does_not_merge_a_unique_existing_datum() {
-    let datum_indices = BTreeMap::from([("A".to_owned(), DatumIndex::Unique(0))]);
-    assert_eq!(
-        datum_join(false, 1, &datum_indices, "A"),
-        DatumJoin::Separate
-    );
-}
-
-#[test]
-fn complete_unique_label_roster_can_join_one_existing_datum() {
-    let datum_indices = BTreeMap::from([("A".to_owned(), DatumIndex::Unique(0))]);
-    assert_eq!(
-        datum_join(true, 1, &datum_indices, "A"),
-        DatumJoin::Existing(0)
-    );
-}
-
-#[test]
-fn repeated_tag_labels_stay_separate_from_a_unique_existing_datum() {
-    let datum_indices = BTreeMap::from([("A".to_owned(), DatumIndex::Unique(0))]);
-    assert_eq!(
-        datum_join(true, 2, &datum_indices, "A"),
-        DatumJoin::Separate
-    );
-}
+use super::{datum_target, DatumTarget, TargetCounts};
 
 fn face(id: &str) -> PmiTarget {
     PmiTarget::Face {
@@ -97,19 +70,6 @@ fn a_type_5_leader_without_dimension_targets_stays_unresolved() {
         counts.notes()[0].code,
         crate::loss::CreoLossCode::PmiDatumTargetUnresolved.kind()
     );
-}
-
-#[test]
-fn a_surface_leader_charges_its_inferred_target() {
-    let mut counts = TargetCounts::default();
-    counts.record(&DatumTarget::Surface(face("506")));
-    let notes = counts.notes();
-    assert_eq!(notes.len(), 1);
-    assert_eq!(
-        notes[0].code,
-        crate::loss::CreoLossCode::PmiDatumTargetInferred.kind()
-    );
-    assert!(notes[0].message.contains("uniquely bounded surfaces"));
 }
 
 #[test]

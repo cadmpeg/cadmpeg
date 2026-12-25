@@ -276,7 +276,6 @@ fn face_witness(sample: &FaceSample) -> Option<Witness> {
     })
 }
 
-/// The straight edge `sample` as a sketch relation's operand, within the feature that made its body.
 pub(in crate::reader::design) fn model_edge(
     sample: &EdgeSample,
     maker: Option<&FeatureId>,
@@ -286,7 +285,6 @@ pub(in crate::reader::design) fn model_edge(
     selection(vec![picked])
 }
 
-/// The model vertex `vertex` as a sketch relation's operand, within the feature that made its body.
 pub(in crate::reader::design) fn model_vertex(
     vertex: &ModelVertex,
     maker: Option<&FeatureId>,

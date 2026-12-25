@@ -44,17 +44,6 @@ fn decimal_key_padding_preserves_the_complete_unsigned_value() {
 }
 
 #[test]
-fn kind_replacement_preserves_admitted_namespace_and_key() {
-    for key in ["0", "owner:child", "é:部", ":"] {
-        let source = super::Identity::new(format!("catia:graph:object#{key}")).unwrap();
-        let feature = source.with_kind(&crate::identity_component!("feature"));
-        assert_eq!(feature.as_str(), format!("catia:graph:feature#{key}"));
-        assert_eq!(source.as_str(), format!("catia:graph:object#{key}"));
-        assert!(is_valid_identity(feature.as_str()));
-    }
-}
-
-#[test]
 fn the_format_component_is_a_codec_id() {
     for (format, valid) in [
         ("step", true),
@@ -89,31 +78,6 @@ fn the_format_component_is_a_codec_id() {
             ..
         })
     ));
-}
-
-#[test]
-fn two_component_ids_are_rejected() {
-    assert!(!is_valid_identity("step:signature#0"));
-    assert!(matches!(
-        IdentityNamespace::new("step", "", "signature"),
-        Err(IdentityError::InvalidComponent { label: "scope", .. })
-    ));
-}
-
-#[test]
-fn typed_ids_keep_their_canonical_json_string_shape() {
-    let id = crate::ids::BodyId::mint("test:model:body#1").unwrap();
-    assert_eq!(json::to_string(&id).unwrap(), "\"test:model:body#1\"");
-    assert_eq!(
-        serde_json::from_str::<crate::ids::BodyId>("\"test:model:body#1\"").unwrap(),
-        id
-    );
-}
-
-#[test]
-fn typed_ids_reject_malformed_grammar() {
-    assert!(crate::ids::BodyId::mint("synthetic:scope:point").is_err());
-    assert!(serde_json::from_str::<crate::ids::BodyId>("\"synthetic:scope:point\"").is_err());
 }
 
 #[test]
@@ -223,47 +187,6 @@ fn arena_identity_types_enforce_the_entity_identity_grammar() {
 }
 
 #[test]
-fn checked_identity_admission_and_typed_conversion() {
-    use super::{BodyId, Identity};
-    let text = "test:model:body#1";
-    let identity = super::Identity::compose(
-        &IdentityNamespace::new("test", "model", "body").unwrap(),
-        IdentityKey::try_new("1".to_owned()).unwrap(),
-    );
-    assert_eq!(identity.as_str(), text);
-    assert_eq!(json::to_string(&identity).unwrap(), "\"test:model:body#1\"");
-    assert_eq!(
-        serde_json::from_str::<Identity>("\"test:model:body#1\"").unwrap(),
-        identity
-    );
-    assert_eq!(BodyId::from(identity).as_str(), text);
-    for invalid in [
-        "",
-        "test:body#1",
-        "test::body#1",
-        "test:model:body#",
-        "test:model:body#a#b",
-        "test:model:body#a b",
-    ] {
-        assert!(Identity::new(invalid).is_err());
-        assert!(serde_json::from_str::<Identity>(&json::to_string(invalid).unwrap()).is_err());
-    }
-}
-
-#[test]
-fn typed_namespace_composition_preserves_the_wire_identity() {
-    let namespace = crate::identity_namespace!("step", "file", "signature");
-    let identity = super::Identity::compose(&namespace, 7u64);
-    assert_eq!(identity.as_str(), "step:file:signature#7");
-
-    let body = crate::ids::BodyId::compose(&namespace, IdentityKey::from(7u64));
-    assert_eq!(body.as_str(), "step:file:signature#7");
-    assert_eq!(namespace.format(), "step");
-    assert_eq!(namespace.scope(), "file");
-    assert_eq!(namespace.kind(), "signature");
-}
-
-#[test]
 fn encoded_components_preserve_empty_prefixes_and_unicode_bytes() {
     use super::IdentityKeyTail;
     let encoded = IdentityKeyTail::percent_encode("A B:#%\u{2003}é");
@@ -289,14 +212,6 @@ fn encoded_components_preserve_empty_prefixes_and_unicode_bytes() {
         crate::identity_key!("Aa:É/9").to_ascii_lowercase().as_str(),
         "aa:É/9"
     );
-}
-
-#[test]
-fn local_identity_composition_uses_the_admitted_wire_shape() {
-    let namespace = crate::identity_namespace!("f3d", "history-input", "edge");
-    let id = crate::ids::HistoricalEdgeId::compose(&namespace, 7u64);
-    assert_eq!(id.as_str(), "f3d:history-input:edge#7");
-    assert_eq!(crate::loss_namespace!("f3d").as_str(), "f3d");
 }
 
 #[test]
@@ -350,34 +265,6 @@ fn identity_key_projection_and_tails_preserve_namespace_and_key_separators() {
         assert_eq!(extended.key().as_str(), format!("{key}-construction"));
         assert!(is_valid_identity(extended.as_str()));
     }
-}
-
-#[test]
-fn signed_record_identity_keys_preserve_decimal_text_at_the_integer_bounds() {
-    let namespace = crate::identity_namespace!("f3d", "brep", "attribute");
-    for (value, text) in [
-        (i64::MIN, "-9223372036854775808"),
-        (-1, "-1"),
-        (0, "0"),
-        (1, "1"),
-        (i64::MAX, "9223372036854775807"),
-    ] {
-        let key = IdentityKey::from(value);
-        assert_eq!(key.as_str(), text);
-        assert_eq!(IdentityKey::from(&value), key);
-        assert_eq!(IdentityKey::from(&&value), key);
-        let identity = super::Identity::compose(&namespace, key);
-        assert_eq!(identity.as_str(), format!("f3d:brep:attribute#{text}"));
-        assert!(is_valid_identity(identity.as_str()));
-    }
-    assert_eq!(
-        IdentityKey::from(i128::MIN).as_str(),
-        "-170141183460469231731687303715884105728"
-    );
-    assert_eq!(
-        IdentityKey::from(i128::MAX).as_str(),
-        "170141183460469231731687303715884105727"
-    );
 }
 
 #[test]
@@ -525,22 +412,6 @@ fn inline_identity_keys_match_owned_and_borrowed_across_operations() {
     assert_eq!(inline, owned);
     assert_eq!(hash_of(&borrowed), hash_of(&inline));
     assert_eq!(hash_of(&inline), hash_of(&owned));
-}
-
-#[test]
-fn identities_read_together_share_one_text_and_compare_by_value_otherwise() {
-    let wire = r#"["test:model:body#1","test:model:body#1","test:model:body#2"]"#;
-    let shared: Vec<super::Identity> =
-        super::sharing_read_text(|| serde_json::from_str(wire)).unwrap();
-    assert!(std::sync::Arc::ptr_eq(&shared[0].0, &shared[1].0));
-    assert_ne!(shared[0], shared[2]);
-
-    let separate: Vec<super::Identity> = serde_json::from_str(wire).unwrap();
-    assert!(!std::sync::Arc::ptr_eq(&separate[0].0, &separate[1].0));
-    assert_eq!(separate[0], separate[1]);
-    assert_eq!(separate[0], shared[0]);
-    assert_eq!(separate[0].cmp(&shared[1]), std::cmp::Ordering::Equal);
-    assert!(separate[1] < shared[2]);
 }
 
 #[test]

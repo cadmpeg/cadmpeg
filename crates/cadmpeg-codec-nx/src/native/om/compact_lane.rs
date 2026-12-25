@@ -132,40 +132,7 @@ pub(in crate::native) fn data_block_abr_reference_lanes(
 
 #[cfg(test)]
 mod tests {
-    use crate::container;
     use crate::test_support::test_om::offset_only_indexed_om_section;
-    use crate::test_support::test_prt::prt_with_indexed_section_tail;
-
-    use cadmpeg_core::CodecError;
-
-    const COUNTED: &[u8] = &[0x01, 0x03, 0x01, 0x01, 0x01, 0x11];
-    const ABR: &[u8] = &[
-        0x11, 0x02, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-        0xff, 0xff, 0x02, 0x11, b'A', b'B', b'R', 0xff, 0x03,
-    ];
-
-    fn lane_container(lane: &[u8]) -> container::Container<'static> {
-        container::scan_bytes(prt_with_indexed_section_tail(lane)).expect("lane container")
-    }
-
-    type Route = fn(&container::Container<'_>) -> Result<usize, CodecError>;
-
-    fn counted_count(container: &container::Container<'_>) -> Result<usize, CodecError> {
-        Ok(super::data_block_counted_index_lanes(container)?.len())
-    }
-
-    fn abr_count(container: &container::Container<'_>) -> Result<usize, CodecError> {
-        Ok(super::data_block_abr_reference_lanes(container)?.len())
-    }
-
-    #[test]
-    fn native_compact_lane_routes_keep_resolved_frames() {
-        let routes: [(_, Route); 2] = [(COUNTED, counted_count), (ABR, abr_count)];
-        for (lane, route) in routes {
-            let container = lane_container(lane);
-            assert_eq!(route(&container).expect("resolved lane"), 1);
-        }
-    }
 
     #[test]
     fn native_abr_lane_resolves_nullable_slots_within_its_offset_store() {

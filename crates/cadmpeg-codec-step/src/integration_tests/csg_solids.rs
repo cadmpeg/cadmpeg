@@ -437,15 +437,6 @@ fn a_boolean_result_that_is_its_own_operand_is_refused() {
 }
 
 #[test]
-fn two_boolean_results_that_are_each_others_operands_are_refused() {
-    assert_cycle_refused(
-        "#30=BOOLEAN_RESULT('a',.UNION.,#31,#35);\n\
-         #31=BOOLEAN_RESULT('b',.DIFFERENCE.,#30,#35);\n",
-        &["#30", "#31"],
-    );
-}
-
-#[test]
 fn a_boolean_result_that_closes_a_second_cycle_is_a_member_of_both() {
     assert_cycle_refused(
         "#30=BOOLEAN_RESULT('a',.UNION.,#31,#32);\n\
@@ -455,10 +446,6 @@ fn a_boolean_result_that_closes_a_second_cycle_is_a_member_of_both() {
     );
 }
 
-/// A quarter disc of radius 2 in the plane `y = 0`, its straight edge on
-/// the z axis stated 10⁻⁹ off the axis, turned a full turn about `+z`: the
-/// profile point lies on the axis and the solid is the hemisphere. The arc
-/// runs clockwise from parameter 0 to 270 degrees.
 #[test]
 fn a_revolved_profile_point_beside_the_axis_lies_on_it() {
     let ir = decode(

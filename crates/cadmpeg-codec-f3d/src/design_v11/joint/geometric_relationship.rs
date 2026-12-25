@@ -52,8 +52,6 @@ pub(super) struct OwnedScalar {
 #[derive(Default)]
 pub(in crate::design_v11) struct GeometricInputs<'a> {
     scopes: HashMap<&'a str, &'a DesignParameterScope>,
-    /// Keyed by `(stream, owner_record_index, owner_feature_id)`. `None` marks a
-    /// collision where two parameters claim the same owner record.
     scalars: HashMap<(String, u32, FeatureId), Option<OwnedScalar>>,
     /// Maps `(stream, path_record_indices)` from a `549FBB80` table header to
     /// its unique model occurrence, or `None` when ambiguous.
@@ -167,7 +165,6 @@ fn collect_occurrence_paths(
         let Some((stream, target)) = record(o) else {
             continue;
         };
-        // An owner of another stream holds the member that this path is in.
         let owners = tree.owner_records(&model.occurrences, position, None, |owner| {
             record(owner)
                 .filter(|(owner_stream, _)| *owner_stream == stream)

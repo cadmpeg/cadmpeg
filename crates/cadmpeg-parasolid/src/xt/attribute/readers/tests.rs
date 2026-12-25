@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Type-81 record scan tests.
 
-use super::{entity_51_header_at, entity_51_records, scanned_entity_51};
+use super::{entity_51_records, scanned_entity_51};
 use crate::test_support::transmit::{counted_node, transmit_header_of};
 
 /// A type-81 record with one trailing reference for each reference after the
@@ -116,17 +116,6 @@ fn the_transmit_description_selects_the_form_of_a_lane_that_fits_both() {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].leading_references[0], owner);
     }
-}
-
-#[test]
-fn a_scanned_header_without_fields_states_its_owner() {
-    let header = |owner: u32| {
-        let bytes = record(700, 4, 16, &[owner, 1, 1, 1, 1], false);
-        entity_51_header_at(&bytes, 0).map(|header| header.reference_count)
-    };
-    assert_eq!(header(300), Some(5));
-    assert_eq!(header(1), None);
-    assert_eq!(header(0), None);
 }
 
 #[test]

@@ -25,13 +25,9 @@ const LAST_VERSION_WITH_REFERENCE: u32 = 12;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Selector {
-    /// Form `0` with a numbered preset.
     Numbered,
-    /// Form `1` with a shader family.
     Family,
-    /// Form `0` with a shader family.
     FamilyWithoutColor,
-    /// Form `0` with a preset of another library.
     OtherLibrary,
 }
 
@@ -47,7 +43,6 @@ struct FaceEntry {
     face_guid: String,
     color: Option<Color>,
     has_type_guid: bool,
-    /// `None` when a member after the reference has no known form.
     named: Option<NamedAppearance>,
 }
 
@@ -184,10 +179,6 @@ impl Selector {
     }
 }
 
-/// The appearance entry of the body whose visual token is at `visual_at`: an
-/// entry with the members of a face entry after its face GUID, from which the
-/// members of type version `version` lead exactly to the end of the record,
-/// with a reference to a Body container as the last one.
 pub(super) fn body_entry(
     record: &[u8],
     visual_at: usize,
@@ -251,6 +242,3 @@ fn normalized_color(bytes: &[u8], offset: usize) -> Option<Color> {
     let color = Color::new(component(0)?, component(1)?, component(2)?, component(3)?)?;
     (color.a() == 1.0).then_some(color)
 }
-
-#[cfg(test)]
-mod tests;

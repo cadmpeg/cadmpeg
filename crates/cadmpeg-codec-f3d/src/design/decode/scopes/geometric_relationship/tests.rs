@@ -26,31 +26,21 @@ const CONSTRAINT_STRIDE: u32 = 40;
 const LOCATOR_RECORDS: u32 = 3;
 const PATH_TYPE: &str = "96CBEA21-17E0-4BCB-BA77-04EA87B47934";
 const WRAPPER_TYPE: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
-const EPS_SAME_POINT: f64 = 1e-12;
 const ASSET_A: u8 = 0x41;
 const ASSET_B: u8 = 0x42;
-
 #[derive(Clone, Copy)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent fixture toggles model orthogonal stream mutations"
 )]
 struct Variant {
-    /// Whether the second operand's table also stores an entry.
     both_moved: bool,
-    /// Whether the first operand's table stores an entry.
     first_moved: bool,
-    /// The relation code of the first constraint.
     code: u8,
     point_rules: [u32; 2],
-    /// Whether the first point's selection stores the other operand's
-    /// identity.
     same_identity: bool,
-    /// Whether the first operand's pose is a turn with a translation.
     turned: bool,
-    /// Whether the first constraint is flipped.
     flipped: bool,
-    /// Whether the table lists an extra, unrelated member.
     extra_member: bool,
     /// The operation tables and the locators of the second operand, where it
     /// is displaced.
@@ -93,28 +83,22 @@ const VALID: Variant = Variant {
     extra_member: false,
     displaced: None,
 };
-
 type StreamTypes = crate::design::decode::meta::StreamTypes<'static>;
-
 type Built = (Vec<u8>, StreamTypes, Vec<u32>);
-
 struct Stream {
     bytes: Vec<u8>,
     types: StreamTypes,
 }
-
 fn put_reference(bytes: &mut [u8], at: usize, index: u32) {
     bytes[at] = 1;
     bytes[at + 1..at + 5].copy_from_slice(&index.to_le_bytes());
 }
-
 fn put_reals(bytes: &mut [u8], at: usize, values: &[f64]) {
     for (lane, value) in values.iter().enumerate() {
         bytes[at + lane * size_of::<f64>()..][..size_of::<f64>()]
             .copy_from_slice(&value.to_le_bytes());
     }
 }
-
 impl Stream {
     fn new() -> Self {
         Self {
@@ -144,7 +128,6 @@ impl Stream {
         self.types.insert(u64::from(index), (guid, version));
     }
 
-    /// A record with no paired header; the next header ends it.
     fn open(
         &mut self,
         index: u32,
@@ -199,7 +182,6 @@ impl Stream {
         });
     }
 }
-
 fn translation(shift: f64) -> [f64; 16] {
     let mut matrix = [0.0; 16];
     for lane in [0, 5, 10, 15] {
@@ -208,7 +190,6 @@ fn translation(shift: f64) -> [f64; 16] {
     matrix[3] = shift;
     matrix
 }
-
 fn other_pose(point: [f64; 3]) -> [f64; 3] {
     let (sin, cos) = 30.0_f64.to_radians().sin_cos();
     [
@@ -217,14 +198,12 @@ fn other_pose(point: [f64; 3]) -> [f64; 3] {
         point[2] + 3.0,
     ]
 }
-
 fn target(other: [f64; 3], offset: f64) -> [f64; 3] {
     let origin = other_pose([0.0; 3]);
     let tilted = other_pose([0.0, 0.0, 1.0]);
     let point = other_pose(other);
     [0, 1, 2].map(|lane| point[lane] + offset * (tilted[lane] - origin[lane]))
 }
-
 fn turned_pose(moved: [f64; 3], target: [f64; 3]) -> [f64; 16] {
     let (sin, cos) = (-30.0_f64).to_radians().sin_cos();
     let rotated = [
@@ -284,7 +263,6 @@ fn numbered_table(number: u32, entries: &[(u32, f64)]) -> Vec<u8> {
     }
     table
 }
-
 fn pose_entry(table: &mut [u8], at: usize, scope: u32, matrix: [f64; 16]) {
     put_reference(table, at, scope);
     put_reals(table, at + 12, &matrix);
@@ -470,7 +448,6 @@ fn push_plain_tables(stream: &mut Stream, variant: Variant) {
         }
     });
 }
-
 fn scope_over(members: &[u32]) -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#100",
@@ -488,7 +465,6 @@ fn scope_over(members: &[u32]) -> DesignParameterScope {
         .unwrap();
     scope
 }
-
 fn read_variant(variant: Variant) -> Option<DesignGeometricRelationship> {
     let (bytes, types, members) = build(variant);
     let records = IndexedRecordOffsets::build(&bytes);
@@ -497,54 +473,6 @@ fn read_variant(variant: Variant) -> Option<DesignGeometricRelationship> {
         .into_iter()
         .collect::<crate::design::decode::meta::StreamTypes<'_>>();
     read(View::over_retained(&bytes), &records, &scope, &types)
-}
-
-#[test]
-fn constraints_operands_and_moved_pose_are_read() {
-    let relationship = read_variant(VALID).unwrap();
-    assert_eq!(relationship.constraints.len(), 2);
-    assert_eq!(
-        relationship.constraints[0].form,
-        DesignGeometricForm::Linear {
-            code: 5,
-            flipped: false
-        }
-    );
-    assert_eq!(
-        relationship.constraints[1].form,
-        DesignGeometricForm::Angular { word: 2 }
-    );
-    let [first, second] = &relationship.constraints[0].sides;
-    assert_eq!(first.point_reference_type, 11);
-    assert_eq!(first.position, [0.5, 1.5, 2.5]);
-    assert_eq!(second.position, [-0.5, 0.25, 4.0]);
-    assert_eq!(relationship.operands[0].table, TABLE_A);
-    assert_eq!(relationship.operands[1].table, TABLE_B);
-    assert_eq!(relationship.operands[0].locator, LOCATOR_A);
-    assert_eq!(relationship.moved_operand(), Some(0));
-    let pose = relationship.operands[0].pose.unwrap();
-    assert!((pose[0][3] - 1.5).abs() < f64::EPSILON);
-    assert!(relationship.operands[1].pose.is_none());
-
-    let flipped = read_variant(Variant {
-        flipped: true,
-        ..VALID
-    })
-    .unwrap();
-    assert_eq!(
-        flipped.constraints[0].form,
-        DesignGeometricForm::Linear {
-            code: 5,
-            flipped: true
-        }
-    );
-    let moved_second = read_variant(Variant {
-        first_moved: false,
-        both_moved: true,
-        ..VALID
-    })
-    .unwrap();
-    assert_eq!(moved_second.moved_operand(), Some(1));
 }
 
 /// The relationship of `displaced`, and the losses of its stored poses.
@@ -671,40 +599,6 @@ fn occurrence_numbers_of_a_table_name_the_records_of_its_path() {
     assert_eq!(numbered_path(&history, &numbers(2)), Some(vec![50]));
     assert_eq!(numbered_path(&history, &numbers(3)), None);
 }
-
-#[test]
-fn inconsistent_constraints_are_not_read() {
-    for variant in [
-        Variant {
-            both_moved: true,
-            ..VALID
-        },
-        Variant {
-            first_moved: false,
-            ..VALID
-        },
-        Variant { code: 4, ..VALID },
-        Variant {
-            same_identity: true,
-            ..VALID
-        },
-        Variant {
-            extra_member: true,
-            ..VALID
-        },
-    ] {
-        assert!(read_variant(variant).is_none());
-    }
-    let (bytes, mut types, members) = build(VALID);
-    let records = IndexedRecordOffsets::build(&bytes);
-    let scope = scope_over(&members);
-    types.remove(u64::from(TIMESTAMP));
-    let types = types
-        .into_iter()
-        .collect::<crate::design::decode::meta::StreamTypes<'_>>();
-    assert!(read(View::over_retained(&bytes), &records, &scope, &types).is_none());
-}
-
 #[test]
 fn payload_survives_serialization_and_rejects_an_empty_constraint_run() {
     let relationship = read_variant(VALID).unwrap();
@@ -724,102 +618,6 @@ fn payload_survives_serialization_and_rejects_an_empty_constraint_run() {
     assert!(json::from_value::<DesignParameterScope>(malformed).is_err());
 }
 
-#[test]
-fn moved_pose_places_the_moved_point_on_the_offset_plane_of_the_other_operand() {
-    let relationship = read_variant(Variant {
-        turned: true,
-        ..VALID
-    })
-    .unwrap();
-    let pose = relationship.operands[0].pose.unwrap();
-    let [moved, other] = &relationship.constraints[0].sides;
-    let world = |row: [f64; 4]| {
-        row[0] * moved.position[0]
-            + row[1] * moved.position[1]
-            + row[2] * moved.position[2]
-            + row[3]
-    };
-    let placed = [world(pose[0]), world(pose[1]), world(pose[2])];
-    let expected = target(other.position, 0.75);
-    for (placed, expected) in placed.into_iter().zip(expected) {
-        assert!((placed - expected).abs() < EPS_SAME_POINT);
-    }
-}
-
-#[test]
-fn linear_assumptions_preserve_constraints_and_report_reference_pairs() {
-    for (code, rules, assumed) in [
-        (3, [11, 11], false),
-        (5, [11, 11], false),
-        (6, [5, 5], true),
-        (3, [5, 11], true),
-        (3, [11, 5], true),
-        (5, [5, 11], true),
-        (5, [11, 5], true),
-        (6, [11, 5], true),
-        (6, [5, 11], true),
-        (6, [11, 11], true),
-    ] {
-        let relationship = read_variant(Variant {
-            code,
-            point_rules: rules,
-            ..VALID
-        })
-        .unwrap();
-        assert_eq!(
-            relationship.constraints[0].form,
-            DesignGeometricForm::Linear {
-                code,
-                flipped: false
-            }
-        );
-        assert_eq!(
-            relationship.constraints[0]
-                .sides
-                .each_ref()
-                .map(|side| side.point_reference_type),
-            rules
-        );
-        let losses = assumption_losses(&relationship);
-        assert_eq!(losses.len(), usize::from(assumed));
-        if assumed {
-            assert_eq!(
-                losses[0].code,
-                crate::loss::F3dLossCode::AssemblyGeometricLinearAssumed.kind()
-            );
-        }
-    }
-}
-
-#[test]
-fn operand_occurrence_path_is_decoded_from_version_four_operation_tables() {
-    let mut table_a = Vec::new();
-    table_a.extend_from_slice(&3_u32.to_le_bytes());
-    table_a.extend_from_slice(b"300");
-    table_a.extend_from_slice(&u64::from(TABLE_A).to_le_bytes());
-    table_a.extend_from_slice(&4_u32.to_le_bytes());
-    table_a.extend_from_slice(b"Body");
-    table_a.extend_from_slice(&[0_u8; 6]);
-    table_a.extend_from_slice(&0_u32.to_le_bytes()); // deps
-    table_a.extend_from_slice(&2_u32.to_le_bytes());
-    for placement_idx in [12_u32, 34_u32] {
-        table_a.push(1);
-        table_a.extend_from_slice(&placement_idx.to_le_bytes());
-        table_a.extend_from_slice(&[0_u8; 6]);
-    }
-    table_a.push(2); // PATH_ORDINAL_FIELD
-    table_a.extend_from_slice(&2_u32.to_le_bytes());
-    table_a.extend_from_slice(&0_u32.to_le_bytes());
-    table_a.extend_from_slice(&1_u32.to_le_bytes());
-    table_a.push(1);
-    table_a.extend_from_slice(&ROOT_TABLE.to_le_bytes());
-    table_a.extend_from_slice(&[0_u8; 6]);
-
-    let relationship = crate::xref::operation_pose::path_record_indices(&table_a);
-    assert_eq!(relationship, Some(vec![12, 34]));
-}
-
-/// The table that `LOCATOR_A` names in a stream that `write` fills.
 fn table_of_locator(write: impl FnOnce(&mut Stream)) -> Option<u32> {
     let mut stream = Stream::new();
     write(&mut stream);

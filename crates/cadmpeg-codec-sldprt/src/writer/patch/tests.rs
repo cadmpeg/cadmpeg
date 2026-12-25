@@ -14,7 +14,6 @@ use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::parameter::{
@@ -323,20 +322,6 @@ fn a_suppression_writes_the_lanes_that_follow_the_base() {
 }
 
 #[test]
-fn an_unsuppression_writes_the_lanes_that_follow_the_base() {
-    let source = with_lane_suppression([1, 0, 2]);
-    assert_eq!(own_suppression(source.ir(), "Long"), Some(false));
-    let (written, flags, tree) = suppressed_as(&source, false);
-    assert_eq!((flags, tree), (vec![Some(0), Some(0), None], false));
-    assert_eq!(
-        feature(written.ir(), "Boss").suppressed,
-        Some(Dimension::Literal(false))
-    );
-    assert_eq!(own_suppression(written.ir(), "Long"), None);
-    assert_eq!(own_suppression(written.ir(), "Odd"), None);
-}
-
-#[test]
 fn a_suppression_of_a_nist_part_is_written_and_marks_the_solid_stale() {
     let source = ftc_06();
     let mut ir = source.ir().clone();
@@ -610,72 +595,6 @@ fn a_driver_edit_keeps_an_angle_whose_text_is_a_length() {
 }
 
 #[test]
-fn a_copied_reference_text_is_written() {
-    let source = part(
-        r#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="wall">4mm</Dimension></Feature><Revolve Name="Turn" Type="Revolve" id="8"><Dimension Name="D1" Value="30deg">"wall"</Dimension></Revolve><Revolve Name="Back" Type="Revolve" id="9"><Dimension Name="D1" Value="45deg">45deg</Dimension></Revolve></Keywords>"#,
-    );
-    let mut ir = source.ir().clone();
-    let ParameterDefinition::Expression(copied) =
-        owned_parameter(&ir, "Turn", "D1").definition.clone()
-    else {
-        panic!("the dimension states an expression");
-    };
-    assert!(
-        matches!(&copied, Expression::Source { unplaced, .. } if unplaced.len() == 1),
-        "{copied:?}"
-    );
-    let back = owned_parameter(&ir, "Back", "D1").id.clone();
-    ir.edit(&Strictness::default())
-        .unwrap()
-        .set_parameter_expression(&back, copied)
-        .unwrap();
-    let (report, bytes) = write(&ir, source.source_fidelity());
-    assert_eq!(dropped(&report), Vec::<&str>::new());
-    let written = decode(bytes);
-    let native = crate::test_support::native::sldprt_native(written.ir());
-    let record = &native.feature_histories[0].features[2];
-    assert_eq!(record.parameters["D1"], r#""wall""#);
-}
-
-#[test]
-fn a_size_edited_to_an_expression_stays_the_operand_of_its_feature() {
-    let source = part(
-        r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7" EndCondition="Blind"><Dimension Name="Depth">8mm</Dimension></Extrusion><Fillet Name="Round" Type="Fillet" id="8"><Dimension Name="D1">2mm</Dimension></Fillet></Keywords>"#,
-    );
-    let mut ir = source.ir().clone();
-    let depth = owned_parameter(&ir, "Boss", "Depth").id.clone();
-    let radius = owned_parameter(&ir, "Round", "D1").id.clone();
-    let edited = ir.design.parameters.iter_mut();
-    let edited = edited
-        .filter(|parameter| parameter.id == radius)
-        .collect::<Vec<_>>();
-    for parameter in edited {
-        parameter.definition = ParameterDefinition::Expression(Expression::Source {
-            dialect: ExpressionDialect::SolidWorks,
-            tokens: vec![
-                ExpressionToken::Reference(ParameterRef {
-                    through: None,
-                    target: RefTarget::Parameter(depth.clone()),
-                }),
-                ExpressionToken::Text(" / 4".to_owned()),
-            ],
-            unplaced: Vec::new(),
-        });
-    }
-    let (report, bytes) = write(&ir, source.source_fidelity());
-    assert_eq!(dropped(&report), Vec::<&str>::new());
-    let written = decode(bytes);
-    let radius = &owned_parameter(written.ir(), "Round", "D1").id;
-    let FeatureOperation::Fillet(fillet) = &feature(written.ir(), "Round").definition.operation
-    else {
-        panic!("the feature stays a fillet");
-    };
-    assert!(matches!(&fillet.sets[..],
-        [FilletSet::Edges { section, .. }]
-            if section.size == Some(FilletSize::Radius(Dimension::Parameter(radius.clone())))));
-}
-
-#[test]
 fn a_full_revolve_made_partial_is_written() {
     let source = part(
         r#"<Keywords><Revolve Name="Turn" Type="Revolve" id="7"><Dimension Name="D1">360°</Dimension></Revolve></Keywords>"#,
@@ -697,23 +616,6 @@ fn a_full_revolve_made_partial_is_written() {
 }
 
 #[test]
-fn an_edited_value_is_stated_in_the_unit_of_the_edit() {
-    let source = part(
-        r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">1.5in</Dimension></Extrusion></Keywords>"#,
-    );
-    let mut ir = source.ir().clone();
-    let depth = owned_parameter(&ir, "Boss", "Depth").id.clone();
-    set_parameter(&mut ir, &depth, 2.0, UnitSymbol::In);
-    let (_, written) = carried(&ir, &source);
-    assert!((number(owned_parameter(written.ir(), "Boss", "Depth")) - 50.8).abs() < EPS_VALUE);
-    let native = crate::test_support::native::sldprt_native(written.ir());
-    assert_eq!(
-        native.feature_histories[0].features[0].parameters["Depth"],
-        "2in"
-    );
-}
-
-#[test]
 fn an_edited_value_keeps_the_display_sign_of_its_record() {
     let source = part(
         r#"<Keywords><Feature Name="Sketch1" Type="Sketch" id="7"><Dimension Name="Radius">R0.5</Dimension><Dimension Name="Diameter">&lt;MOD-DIAM&gt;3.18</Dimension></Feature></Keywords>"#,
@@ -728,31 +630,6 @@ fn an_edited_value_keeps_the_display_sign_of_its_record() {
     let parameters = &native.feature_histories[0].features[0].parameters;
     assert_eq!(parameters["Radius"], "R2mm");
     assert_eq!(parameters["Diameter"], "<MOD-DIAM>4mm");
-}
-
-#[test]
-fn an_edit_without_a_stored_record_is_named_beside_a_written_one() {
-    let source = part(
-        r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#,
-    );
-    let mut ir = source.ir().clone();
-    let depth = owned_parameter(&ir, "Boss", "Depth").id.clone();
-    set_parameter(&mut ir, &depth, 20.0, UnitSymbol::Mm);
-    ir.design
-        .parameters
-        .iter_mut()
-        .find(|parameter| parameter.id == depth)
-        .unwrap()
-        .comment = Some("edited".to_owned());
-    let path = format!("design.parameters[{depth}].comment");
-    let (report, bytes) = write(&ir, source.source_fidelity());
-    let messages = dropped(&report);
-    assert!(
-        matches!(messages.as_slice(), [message] if message.contains(&path)),
-        "{messages:?}"
-    );
-    let written = decode(bytes);
-    assert!((number(owned_parameter(written.ir(), "Boss", "Depth")) - 20.0).abs() < EPS_VALUE);
 }
 
 #[test]

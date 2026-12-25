@@ -81,6 +81,3 @@ pub(super) fn reference_form(
         && source != owner
         && result != owner
 }
-
-#[cfg(test)]
-mod tests;

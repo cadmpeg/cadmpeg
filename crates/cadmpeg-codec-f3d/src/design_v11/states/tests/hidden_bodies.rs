@@ -484,7 +484,6 @@ fn a_part_of_an_item_consumes_at_the_item_that_holds_it() {
     for (stream, _) in design.scope.items.values_mut() {
         PAIR_STREAM.clone_into(stream);
     }
-    // The item 11 holds the linked scope 40.
     let parts = std::collections::HashMap::from([((PAIR_STREAM, 40), 11)]);
     for (consumers, placed) in [
         (&[40][..], Some(1)),
@@ -501,15 +500,10 @@ fn a_part_of_an_item_consumes_at_the_item_that_holds_it() {
     }
 }
 
-/// [`consumed_pair_with`] of a timeline whose items have no parts.
 fn consumed_pair(design: &Design, consumers: &[u64], owned: bool) -> Consumed {
     consumed_pair_with(design, consumers, owned, &std::collections::HashMap::new())
 }
 
-/// The consumed bodies of the one history of `design`, whose body map has one
-/// history-only pair of key 7 that `consumers` select. The current bodies of
-/// the history have one owner where `owned`. `parts` gives the item that holds
-/// each linked scope.
 fn consumed_pair_with(
     design: &Design,
     consumers: &[u64],

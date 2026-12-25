@@ -39,16 +39,9 @@ use crate::schema::rewrite::typed::RewriteIdentities;
 
 #[derive(Debug, Default)]
 pub(crate) struct States {
-    /// The position each ordered container's `After(Container(c))` names,
-    /// by the container's id.
     rollbacks: BTreeMap<String, Position>,
-    /// The scope that holds each member, by its definition's id.
     scopes: BTreeMap<Member, String>,
-    /// The active configuration of each scope and the positions of its
-    /// current states, in their one spelling.
     current: BTreeMap<String, (Option<ConfigurationId>, Vec<Position>)>,
-    /// Whether every arrangement that a scope or a configuration puts in
-    /// force is an arrangement of that scope.
     arrangements_resolve: bool,
 }
 

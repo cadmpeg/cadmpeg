@@ -5,6 +5,7 @@
 //! (§5.2, §5.5).
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeSet, HashSet};
 
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
@@ -160,12 +161,12 @@ fn an_enclosed_profile_keeps_its_swept_owner_and_its_entities() {
                 read.sketches[0].id.clone()
             } else {
                 let mut enclosed = read.sketches[0].clone();
-                enclosed.id = SketchId::mint("synthetic:test:sketch#enclosed").unwrap();
+                enclosed.id = mint::<SketchId>("synthetic:test:sketch#enclosed");
                 enclosed.name = Some("Enclosed".into());
                 let sketch = enclosed.id.clone();
                 read.sketches.push(enclosed);
                 read.sketch_entities.push(SketchEntity::new(
-                    SketchEntityId::mint("synthetic:test:entity#enclosed").unwrap(),
+                    mint::<SketchEntityId>("synthetic:test:entity#enclosed"),
                     sketch.clone(),
                     SketchGeometryDefinition::Circle {
                         center: Point2::new(1.0, 2.0),
@@ -183,10 +184,9 @@ fn an_enclosed_profile_keeps_its_swept_owner_and_its_entities() {
                     .find(|node| node.name.as_deref() == Some("Sketch1"))
                     .unwrap()
                     .clone();
-                explicit.id = cadmpeg_ir::design::ids::FeatureId::mint(
+                explicit.id = mint::<cadmpeg_ir::design::ids::FeatureId>(
                     "synthetic:test:feature#explicit-owner",
-                )
-                .unwrap();
+                );
                 explicit.name = Some("Explicit owner".into());
                 explicit.native_ref = "synthetic:native:feature#explicit-owner".into();
                 explicit.role = Role::Sketch(Some(sketch.clone()));
@@ -305,7 +305,7 @@ fn a_profile_named_by_two_sweeps_keeps_a_separate_owner() {
     let (mut ir, mut read) = super::state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::sldprt_native(&ir);
     let mut profile = read.sketches[0].clone();
-    profile.id = SketchId::mint("synthetic:test:sketch#shared-profile").unwrap();
+    profile.id = mint::<SketchId>("synthetic:test:sketch#shared-profile");
     let sketch = profile.id.clone();
     read.sketches.push(profile);
     let mut consumers = Vec::new();
@@ -384,7 +384,7 @@ fn a_sketch_no_timeline_feature_lists_is_owned_by_a_member_of_one_group() {
         native_ref: None,
     });
     read.sketch_entities.push(SketchEntity::new(
-        SketchEntityId::mint("sldprt:model:sketch-entity#extra:c").unwrap(),
+        mint::<SketchEntityId>("sldprt:model:sketch-entity#extra:c"),
         id,
         SketchGeometryDefinition::Circle {
             center: Point2::new(1.0, 2.0),
@@ -469,7 +469,7 @@ fn an_unnamed_unbound_sketch_is_owned_by_an_unnamed_feature() {
         native_ref: None,
     });
     read.sketch_entities.push(SketchEntity::new(
-        SketchEntityId::mint("sldprt:model:sketch-entity#markers:lane:9:0").unwrap(),
+        mint::<SketchEntityId>("sldprt:model:sketch-entity#markers:lane:9:0"),
         id,
         SketchGeometryDefinition::Line {
             start: Point2::new(0.0, 0.0),

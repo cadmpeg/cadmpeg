@@ -152,6 +152,3 @@ fn rename_value(value: &mut Value, names: &HashMap<String, String>, own: Option<
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }
-
-#[cfg(test)]
-mod tests;

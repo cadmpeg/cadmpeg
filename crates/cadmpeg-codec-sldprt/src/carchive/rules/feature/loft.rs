@@ -102,7 +102,6 @@ const LOFT_OPTIONS: [u8; 30] = [
 ];
 const LOFT_PROFILES: u32 = 1024;
 
-/// A loft's u32 profile count and that many u32 profile ids.
 fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
     let n = r.u32()?;
     if n > LOFT_PROFILES {

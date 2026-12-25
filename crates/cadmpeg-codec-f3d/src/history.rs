@@ -538,10 +538,7 @@ pub(crate) const HISTORY_RETAINED_BYTES_PER_CHANGED_SLOT: u64 = 170;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HistoryBindingAdmission {
-    /// The estimate fits; it is reserved and the history is bound.
     Admitted,
-    /// The estimate exceeds the remaining allowance; the history keeps its state
-    /// headers only.
     Skipped,
 }
 
@@ -635,24 +632,6 @@ pub(crate) fn walk_entity_versions(
         active_count,
         archived_ids,
         visit,
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn decode_record_archive(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    states: &[AsmDeltaState],
-    bytes: &[u8],
-    width: RefWidth,
-) -> Result<Option<HistoricalRecordArchive>, cadmpeg_core::CodecError> {
-    let views = delta_state_views(states);
-    let Some(frames) = cadmpeg_asm::history::decode_record_archive(ctx, &views, bytes, width)?
-    else {
-        return Ok(None);
-    };
-    Ok(
-        cadmpeg_asm::history::historical_record_archive(&views, frames)
-            .map(|rows| rows.into_iter().collect()),
     )
 }
 
