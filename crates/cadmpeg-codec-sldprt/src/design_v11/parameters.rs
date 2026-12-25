@@ -88,7 +88,9 @@ use cadmpeg_ir::scalar::FiniteReal;
 use super::tree::Timeline;
 use crate::design_read::parameters::Parameter;
 use crate::equation::{self, Naming, ParameterNames};
-use crate::history::literals::{conic_rho_number, dimension_display};
+use crate::history::literals::{
+    conic_rho_number, dimension_display, DimensionText, Shown, EPS_STORED_DISPLAY,
+};
 use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{native_parameter_is_length, parse_native_parameter_literal};
 use crate::history::project::{
@@ -111,10 +113,6 @@ const UNREAD_KIND: &str = "sldprt:dimension";
 /// Relative tolerance within which the decoder's value is a reading of a
 /// display's number.
 const EPS_DISPLAY_READING: f64 = 1.0e-12;
-
-/// Relative tolerance within which a stored value is a number a display
-/// shows, beyond the display's own rounding.
-const EPS_STORED_DISPLAY: f64 = 1.0e-9;
 
 /// Millimetres in a metre: a length scalar stores metres.
 const MM_PER_M: f64 = 1000.0;
@@ -529,54 +527,6 @@ fn stored(parameter: &Parameter, display: Option<f64>) -> bool {
         })
 }
 
-/// A bare display: the number Keywords shows, and half a unit in its last
-/// decimal place, the most the shown number can differ from the value.
-#[derive(Debug, Clone, Copy)]
-struct Shown {
-    number: f64,
-    rounding: f64,
-}
-
-impl Shown {
-    /// The display `text` shows where it is a bare number.
-    fn of(text: &str) -> Option<Self> {
-        let body = display_body(text);
-        let number = body
-            .parse::<f64>()
-            .ok()
-            .filter(|number| number.is_finite())?;
-        let rounding = if body.contains(['e', 'E']) {
-            0.0
-        } else {
-            let places = body.split_once('.').map_or(0, |(_, places)| places.len());
-            0.5 * 10f64.powi(-i32::try_from(places).ok()?)
-        };
-        Some(Self { number, rounding })
-    }
-
-    /// This display as a length the part shows at `places` decimal places
-    /// (`docs/formats/sldprt.md`): the text is the value rounded to those
-    /// places, with trailing zeros dropped or kept, so the value is within
-    /// half a unit in the last of those places, or in the display's own last
-    /// place where that is finer. `None` keeps the display's own place.
-    fn at_places(self, places: Option<u32>) -> Self {
-        let Some(places) = places else {
-            return self;
-        };
-        let rounding = i32::try_from(places).map_or(0.0, |places| 0.5 * 10f64.powi(-places));
-        Self {
-            rounding: self.rounding.min(rounding),
-            ..self
-        }
-    }
-
-    /// Whether `value` is a number this display shows.
-    fn shows(self, value: f64) -> bool {
-        (value - self.number).abs()
-            <= self.rounding + EPS_STORED_DISPLAY * value.abs().max(self.number.abs())
-    }
-}
-
 /// A bare number Keywords shows for a length, and the millimetres in one of
 /// the unit it is in.
 #[derive(Debug, Clone, Copy)]
@@ -605,7 +555,7 @@ pub(crate) fn displayed_length(
     places: Option<u32>,
 ) -> Option<DisplayedLength> {
     let text = text.trim();
-    if text.contains(['e', 'E']) || display_body(text) != text {
+    if text.contains(['e', 'E']) || DimensionText::of(text).number != text {
         return None;
     }
     let shown = Shown::of(text)?.at_places(places);
@@ -777,48 +727,6 @@ pub(crate) fn typed_cache(
         (ValueKind::Native(_), Stored::Real(real)) => number(real.get()),
         _ => None,
     }
-}
-
-/// The number of a dimension display that states no unit (see
-/// [`display_body`]): the number Keywords shows in the document's unit
-/// (`docs/formats/sldprt.md`).
-pub(crate) fn bare_display_number(text: &str) -> Option<f64> {
-    display_body(text)
-        .parse::<f64>()
-        .ok()
-        .filter(|number| number.is_finite())
-}
-
-/// The number text of a dimension display, after its count, its diameter or
-/// radius modifier, and a parenthesized comment.
-pub(crate) fn display_body(text: &str) -> &str {
-    let mut body = text.trim();
-    if let Some((count, rest)) = body.split_once(['X', 'x']) {
-        if !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()) {
-            body = rest.trim_start();
-        }
-    }
-    for modifier in [
-        "<MOD-DIAM>",
-        "&lt;MOD-DIAM&gt;",
-        "<MOD-RHO>",
-        "&lt;MOD-RHO&gt;",
-        "\u{2300}",
-        "\u{00d8}",
-        "R",
-        "r",
-    ] {
-        if let Some(rest) = body.strip_prefix(modifier) {
-            body = rest.trim_start();
-            break;
-        }
-    }
-    if let Some((number, comment)) = body.split_once('(') {
-        if comment.trim_end().ends_with(')') {
-            body = number.trim_end();
-        }
-    }
-    body
 }
 
 /// One parameter of the source, before its expression is read.
@@ -1784,7 +1692,7 @@ fn read(
         .and_then(|properties| properties.get("Value"));
     let parsed = parsed.or_else(|| {
         stored
-            .filter(|value| bare_display_number(value).is_none())
+            .filter(|value| Shown::of(value).is_none())
             .and_then(|value| parse_native_parameter_literal(feature, name, value))
     });
     let parsed = parsed.filter(|value| {

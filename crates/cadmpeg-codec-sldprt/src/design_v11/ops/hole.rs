@@ -30,6 +30,7 @@ use crate::classification::{classify, FeatureClass};
 use crate::design_v11::sketch::{model_point, off_plane};
 use crate::history::literals::{
     parse_length_mm, parse_point3_mm, parse_vector3, strip_diameter_modifier, valid_direction,
+    Shown,
 };
 use crate::records;
 use crate::resolved_features::hole_profile::{
@@ -423,7 +424,7 @@ pub(super) fn hole_profile<'a>(
                 if quantity != cadmpeg_ir::design::units::Quantity::LENGTH {
                     return None;
                 }
-                PositiveLength::new(super::super::parameters::bare_display_number(text)? * factor)
+                PositiveLength::new(Shown::of(text)?.number * factor)
             }),
         }
     };
@@ -1178,7 +1179,7 @@ fn other_length(
         }
         None => 1.0,
     };
-    let number = super::super::parameters::bare_display_number(text)?;
+    let number = Shown::of(text)?.number;
     PositiveLength::new(number * factor).map(Dimension::Literal)
 }
 
