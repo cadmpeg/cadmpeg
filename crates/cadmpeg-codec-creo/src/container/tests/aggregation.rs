@@ -24,6 +24,28 @@ fn legacy_visible_surface_rows_are_aggregated() {
 }
 
 #[test]
+fn a_manufacturing_file_takes_the_name_of_its_one_model() {
+    let name_of = |kind: &str, dependencies: &str| {
+        let bytes = format!(
+            "#UGC:2 {kind} 1\n#-END_OF_UGC_HEADER\n#P_OBJECT 6\n\
+@P_object 1 0\n@depend 2 0\n@model_name 3 10\n0 1 ->\n1 2 ->\n{dependencies}\
+#END_OF_P_OBJECT\n#Pro/ENGINEER  TM  Version H-01-21\n"
+        )
+        .into_bytes();
+        crate::container::scan_bytes_ok(bytes)
+            .framing
+            .model_name
+            .map(|model| model.name)
+    };
+    let one = "2 3 CLAMP\n1 2 ->\n2 3 CLAMP\n";
+    for kind in ["MFG_ASSEM", "MFG_ASSEM/PART_MFG"] {
+        assert_eq!(name_of(kind, one).as_deref(), Some("CLAMP"));
+        assert_eq!(name_of(kind, "2 3 CLAMP\n1 2 ->\n2 3 BOLT\n"), None);
+    }
+    assert_eq!(name_of("PART", one), None);
+}
+
+#[test]
 fn legacy_nonvisible_surface_rows_are_aggregated() {
     let bytes = legacy_surface_row_fixture("Sld_NonVisGeom", "inactive_geom");
     assert_eq!(

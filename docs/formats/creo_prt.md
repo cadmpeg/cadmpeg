@@ -48,8 +48,11 @@ the `model_name` that the root `Solid` or `Sld_BasicData` object owns is the
 root model name. A `model_name` below the root `P_object` names a model that the
 file depends on, and does not name the file. Where neither model root owns a
 name, the first nonempty value outside `P_object` other than the `NULL`
-placeholder in source order is the root
-source identity. Other scoped values remain separate model references. Relation
+placeholder in source order is the root source identity. A manufacturing file,
+whose version line has the type `MFG_ASSEM` or `MFG_ASSEM/<subtype>`, can hold
+no model root. If all values below its `P_object` are one name, that name is the
+root source identity: it names the assembly that holds the manufacturing process.
+Other scoped values remain separate model references. Relation
 evaluation uses the stricter unique-root resolver and does not use this
 fallback when those references conflict.
 

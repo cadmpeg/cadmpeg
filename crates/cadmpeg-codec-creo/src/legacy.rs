@@ -773,9 +773,10 @@ impl Persistence {
             .map(|&offset| value_record_id::<StringCode>(offset))
     }
 
-    /// The non-blank `model_name` texts in source order, without those of the
-    /// root `P_object`, which name the models that the file depends on.
-    fn model_names(&self) -> Vec<(&StringRecord, &str)> {
+    /// The non-blank `model_name` texts in source order. Those of the root
+    /// `P_object` name the models that the file depends on; `dependencies`
+    /// selects them or all others.
+    fn model_names(&self, dependencies: bool) -> Vec<(&StringRecord, &str)> {
         let roots = self
             .objects
             .iter()
@@ -786,11 +787,12 @@ impl Persistence {
             .iter()
             .filter(|record| record.name == "model_name")
             .filter(|record| {
-                record.parent.is_none()
-                    || roots
+                let below_p_object = record.parent.is_some()
+                    && roots
                         .range(..=record.offset)
                         .next_back()
-                        .is_none_or(|(_, root)| *root != "P_object")
+                        .is_some_and(|(_, root)| *root == "P_object");
+                below_p_object == dependencies
             })
             .filter_map(|record| {
                 let StringPayload::Scalar {
@@ -822,7 +824,7 @@ impl Persistence {
             })
             .map(|object| object.offset)
             .collect::<BTreeSet<_>>();
-        let names = self.model_names();
+        let names = self.model_names(false);
         let owned = names
             .iter()
             .filter(|(record, _)| {
@@ -846,11 +848,21 @@ impl Persistence {
     /// several scoped model names. [`Self::model_name`] remains the resolver
     /// for relation evaluation and withholds conflicting identities.
     pub(crate) fn first_source_model_name(&self) -> Option<(String, usize)> {
-        self.model_names()
+        self.model_names(false)
             .into_iter()
             .filter(|(_, text)| !text.eq_ignore_ascii_case("NULL"))
             .min_by_key(|(record, _)| record.offset)
             .map(|(record, text)| (text.to_owned(), record.offset))
+    }
+
+    /// The one model that the root `P_object` names, when it names no other.
+    pub(crate) fn sole_dependency_name(&self) -> Option<(String, usize)> {
+        let names = self.model_names(true);
+        let (record, text) = names.first()?;
+        names
+            .iter()
+            .all(|(_, other)| other == text)
+            .then(|| ((*text).to_owned(), record.offset))
     }
 
     /// Number of unique local attribute declarations across all scopes.

@@ -3062,10 +3062,17 @@ pub(crate) fn scan_bytes<'a>(
         }
     }
     if model_name.is_none() {
-        if let Some((name, offset)) = legacy_ascii
-            .as_ref()
-            .and_then(|framing| framing.persistence.first_source_model_name())
-        {
+        if let Some((name, offset)) = legacy_ascii.as_ref().and_then(|framing| {
+            let manufacturing = version_line
+                .split_ascii_whitespace()
+                .nth(1)
+                .is_some_and(|kind| kind.split('/').next() == Some("MFG_ASSEM"));
+            framing.persistence.first_source_model_name().or_else(|| {
+                manufacturing
+                    .then(|| framing.persistence.sole_dependency_name())
+                    .flatten()
+            })
+        }) {
             model_name = Some(ModelName { name, offset });
         }
     }
