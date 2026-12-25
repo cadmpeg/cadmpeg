@@ -11,97 +11,26 @@ use std::collections::HashMap;
 const CARRIER: u32 = 40;
 const FIRST_INPUT: u32 = 41;
 const SECOND_INPUT: u32 = 42;
-const RECIPE_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
 
-enum Input {
-    Plain(u32),
-    Typed(u32),
-    Classed(u32, &'static str),
-    CrossSegment(u32),
-    Null,
-}
-
-struct Carrier {
-    class_tag: [u8; 3],
-    leading: u8,
-    version: u32,
-    value_count: u32,
-    values: [f64; 8],
-    reference_type: u32,
-    inputs: Vec<Input>,
-}
-
-impl Carrier {
-    fn new(values: [f64; 8], reference_type: u32) -> Self {
-        Self {
-            class_tag: *b"421",
-            leading: 0,
-            version: 1,
-            value_count: 8,
-            values,
-            reference_type,
-            inputs: vec![Input::Plain(FIRST_INPUT), Input::Plain(SECOND_INPUT)],
-        }
+/// A version-4 carrier with plain references to `inputs`.
+fn write_carrier(bytes: &mut Vec<u8>, values: [f64; 8], reference_type: u32, inputs: &[u32]) {
+    indexed_header(bytes, *b"421", CARRIER);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&8_u32.to_le_bytes());
+    for value in values {
+        bytes.extend_from_slice(&value.to_le_bytes());
     }
-
-    fn write(&self, bytes: &mut Vec<u8>) -> usize {
-        let start = bytes.len();
-        indexed_header(bytes, self.class_tag, CARRIER);
-        bytes.extend_from_slice(&[0; 4]);
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&[self.leading, 0]);
-        bytes.extend_from_slice(&self.value_count.to_le_bytes());
-        for value in self.values {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.extend_from_slice(&self.reference_type.to_le_bytes());
-        if self.version == 4 {
-            bytes.push(0);
-        }
-        if self.version != 1 {
-            for value in [-1.0_f64; 3] {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        bytes.extend_from_slice(
-            &u32::try_from(self.inputs.len())
-                .expect("fixture input count fits u32")
-                .to_le_bytes(),
-        );
-        for input in &self.inputs {
-            if matches!(input, Input::Null) {
-                bytes.push(0);
-                continue;
-            }
-            bytes.push(1);
-            match input {
-                Input::Plain(target) => {
-                    bytes.extend_from_slice(&u64::from(*target).to_le_bytes());
-                }
-                Input::Typed(target) => {
-                    bytes.extend_from_slice(&u64::from(*target).to_le_bytes());
-                    bytes.extend_from_slice(&36u32.to_le_bytes());
-                    bytes.extend_from_slice(RECIPE_GUID.as_bytes());
-                }
-                Input::Classed(target, class) => {
-                    bytes.extend_from_slice(&u64::from(*target).to_le_bytes());
-                    bytes.extend_from_slice(&36u32.to_le_bytes());
-                    bytes.extend_from_slice(class.as_bytes());
-                }
-                Input::CrossSegment(target) => {
-                    bytes.extend_from_slice(&u64::from(*target).to_le_bytes());
-                    bytes.extend_from_slice(&[0, 1]);
-                    bytes.extend_from_slice(&7u32.to_le_bytes());
-                    continue;
-                }
-                Input::Null => panic!("written above"),
-            }
-            bytes.extend_from_slice(&[0, 0]);
-        }
-        bytes.extend_from_slice(&[0, 0, 1, 0, 0, 0]);
-        indexed_header(bytes, *b"260", CARRIER);
-        start
+    bytes.extend_from_slice(&reference_type.to_le_bytes());
+    bytes.push(0);
+    for value in [-1.0_f64; 3] {
+        bytes.extend_from_slice(&value.to_le_bytes());
     }
+    bytes.extend_from_slice(&u32::try_from(inputs.len()).unwrap().to_le_bytes());
+    for input in inputs {
+        crate::test_support::push_reference_u64(bytes, u64::from(*input));
+    }
+    bytes.extend_from_slice(&[0, 0, 1, 0, 0, 0]);
+    indexed_header(bytes, *b"260", CARRIER);
 }
 
 fn work_axis_scope() -> DesignParameterScope {
@@ -133,36 +62,7 @@ fn carrier_types(version: u32) -> crate::design::decode::meta::StreamTypes<'stat
 struct ReadAxis {
     evidence: DesignWorkAxisConstruction,
     stated: crate::design::datum::axis::Axis,
-    ir: cadmpeg_ir::CadIr,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    fidelity: cadmpeg_ir::SourceFidelity,
-}
-
-struct StatedAxis<'a>(&'a crate::design::datum::axis::Axis);
-
-impl<'a> StatedAxis<'a> {
-    fn origin(&self) -> Option<&'a cadmpeg_ir::units::FinitePoint3> {
-        self.0.line.as_ref().map(|line| &line.origin)
-    }
-    fn direction(&self) -> Option<cadmpeg_ir::math::Vector3> {
-        self.0.line.as_ref().map(|line| *line.direction.as_raw())
-    }
-    fn geometry(&self) -> Option<&'a cadmpeg_ir::design::construction::AxisValue> {
-        self.0.line.as_ref()
-    }
-    fn inputs(&self) -> &'a [cadmpeg_ir::design::construction::ConstructionInput] {
-        &self.0.inputs
-    }
-}
-
-impl ReadAxis {
-    fn axis(&self) -> Option<StatedAxis<'_>> {
-        (self.stated.line.is_some() || !self.stated.inputs.is_empty())
-            .then_some(StatedAxis(&self.stated))
-    }
-    fn has_loss(&self, code: F3dLossCode) -> bool {
-        self.losses.iter().any(|loss| loss.code == code.kind())
-    }
 }
 
 fn read(bytes: &[u8], types: &crate::design::decode::meta::StreamTypes<'_>) -> ReadAxis {
@@ -201,17 +101,9 @@ fn read(bytes: &[u8], types: &crate::design::decode::meta::StreamTypes<'_>) -> R
         *slot = Some(evidence.clone());
     }
     let mut ir = cadmpeg_ir::CadIr::empty();
-    let mut native = crate::native::F3dNative::default();
     let mut fidelity = cadmpeg_ir::SourceFidelity::for_root(source);
     let mut losses = Vec::new();
     let stated = crate::design::datum::axis::read(&ctx, &scope, &mut losses).unwrap();
-    native.design_parameter_scopes.push(scope);
-    native
-        .store(
-            &ctx,
-            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
-        )
-        .unwrap();
     for part in parts {
         losses.push(part.commit(&ctx, &mut ir, &mut fidelity).unwrap());
     }
@@ -219,9 +111,7 @@ fn read(bytes: &[u8], types: &crate::design::decode::meta::StreamTypes<'_>) -> R
     ReadAxis {
         evidence,
         stated,
-        ir,
         losses,
-        fidelity,
     }
 }
 
@@ -288,9 +178,9 @@ fn write_located_point(bytes: &mut Vec<u8>, record_index: u32, point: [f64; 3]) 
 
 #[track_caller]
 fn assert_line(read: &ReadAxis, origin: [f64; 3], direction: [f64; 3]) {
-    let axis = read.axis().unwrap();
-    let at = axis.origin().unwrap().get();
-    let along = axis.direction().unwrap();
+    let line = read.stated.line.as_ref().unwrap();
+    let at = line.origin.get();
+    let along = *line.direction.as_raw();
     for (value, expected) in [at.x, at.y, at.z, along.x, along.y, along.z]
         .into_iter()
         .zip(origin.into_iter().chain(direction))
@@ -304,12 +194,8 @@ fn assert_line(read: &ReadAxis, origin: [f64; 3], direction: [f64; 3]) {
 #[test]
 fn an_axis_along_an_edge_of_another_component_has_the_frame_of_its_own() {
     let mut bytes = Vec::new();
-    Carrier {
-        version: 4,
-        inputs: vec![Input::Plain(FIRST_INPUT)],
-        ..Carrier::new([0.3, 0.5, 0.7, 0.0, 0.0, 1.4, 0.0, 0.0], 8)
-    }
-    .write(&mut bytes);
+    let edge = [0.3, 0.5, 0.7, 0.0, 0.0, 1.4, 0.0, 0.0];
+    write_carrier(&mut bytes, edge, 8, &[FIRST_INPUT]);
     // The writer ends the carrier with two null references, a word, and the
     // paired header.
     let references = bytes.len() - 17;
@@ -334,11 +220,8 @@ fn an_axis_along_an_edge_of_another_component_has_the_frame_of_its_own() {
 #[test]
 fn the_points_of_another_component_corroborate_a_two_point_axis() {
     let mut bytes = Vec::new();
-    Carrier {
-        version: 4,
-        ..Carrier::new([5.7, -0.3, -0.5, 1.4, -1.0, -1.2, 0.0, 0.0], 12)
-    }
-    .write(&mut bytes);
+    let points = [5.7, -0.3, -0.5, 1.4, -1.0, -1.2, 0.0, 0.0];
+    write_carrier(&mut bytes, points, 12, &[FIRST_INPUT, SECOND_INPUT]);
     let mut types = carrier_types(4);
     for (record, point) in [
         (FIRST_INPUT, [0.3, 0.5, 0.7]),
@@ -355,9 +238,9 @@ fn the_points_of_another_component_corroborate_a_two_point_axis() {
         [57.0, -3.0, -5.0],
         [1.4 / length, -1.0 / length, -1.2 / length],
     );
-    assert!(!read.has_loss(F3dLossCode::FeatureWorkAxisTwoPointConflictSolvedAssumed));
-    let axis = read.axis().unwrap();
-    assert!(axis.inputs().iter().all(|input| {
+    let conflict = F3dLossCode::FeatureWorkAxisTwoPointConflictSolvedAssumed.kind();
+    assert!(read.losses.iter().all(|loss| loss.code != conflict));
+    assert!(read.stated.inputs.iter().all(|input| {
         input.role.as_ref().is_some_and(|role| {
             role.relation == cadmpeg_ir::design::construction::Relation::Coincident
         })
