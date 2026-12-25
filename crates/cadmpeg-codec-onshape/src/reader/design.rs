@@ -820,6 +820,19 @@ pub(super) fn project<'a>(
                     }
                     _ => {}
                 }
+                let rows = super::rows(source.record, "parameters").unwrap_or_default();
+                let unstated = options::unstated(rows);
+                if !unstated.is_empty() && !matches!(source.read, Read::Variable) {
+                    note(
+                        notes,
+                        OnshapeLossCode::DesignParameterUnprojected,
+                        name,
+                        &format!(
+                            "the stored options do not state the value of: {}",
+                            unstated.join(", ")
+                        ),
+                    );
+                }
                 operation
             }
         };
