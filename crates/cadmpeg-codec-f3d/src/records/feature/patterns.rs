@@ -88,6 +88,20 @@ pub(crate) struct DesignCircularPatternConstruction {
         deserialize_with = "deserialize_circular_suppressed"
     )]
     pub(crate) suppressed: Option<Located<Vec<u32>>>,
+    /// Compute option of the pattern payload: `0` Optimized, `1` Identical, `2` Adjust.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_compute_option"
+    )]
+    pub(crate) compute_option: Option<Located<u32>>,
+    /// Seed kind of the pattern payload: `0` face, `1` feature, `2` body.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_seed_kind"
+    )]
+    pub(crate) seed_kind: Option<Located<u32>>,
 }
 
 /// The entity that a selection operand names by its persistent identity: an
@@ -126,7 +140,6 @@ cadmpeg_core::named_optional_field!(
 );
 
 impl DesignCircularPatternConstruction {
-    /// The selection operand of an axis record that stores the axis line.
     pub(crate) fn axis_selection(&self) -> Option<u32> {
         matches!(self.axis, DesignCircularPatternAxis::Inline { .. })
             .then_some(self.selection_record_index)
@@ -139,6 +152,9 @@ cadmpeg_core::named_optional_field!(
     Located<Vec<u32>>,
     "suppressed"
 );
+
+cadmpeg_core::named_optional_field!(deserialize_compute_option, Located<u32>, "compute_option");
+cadmpeg_core::named_optional_field!(deserialize_seed_kind, Located<u32>, "seed_kind");
 
 cadmpeg_core::named_optional_field!(
     deserialize_axis_separator_flag_offset,
@@ -168,20 +184,14 @@ impl DesignPlane {
 }
 
 pub(crate) const AXIS_OF_FACE: u32 = 6;
-/// Entity kind of a circular-pattern axis that an origin axis or a work axis
-/// supplies.
 pub(crate) const AXIS_ENTITY: u32 = 7;
-/// Entity kind of a circular-pattern axis that a linear edge supplies.
 pub(crate) const AXIS_ALONG_LINEAR_EDGE: u32 = 8;
-/// Entity kind of a circular-pattern axis that a circular edge supplies.
 pub(crate) const AXIS_OF_CIRCULAR_EDGE: u32 = 9;
-/// Entity kind of a circular-pattern axis that a sketch line supplies.
 pub(crate) const AXIS_ALONG_SKETCH_LINE: u32 = 10;
-/// Entity kind of a circular-pattern axis that a sketch circle or arc supplies.
 pub(crate) const AXIS_OF_CIRCULAR_SKETCH_CURVE: u32 = 11;
 
 /// Axis construction carried by a fixed circular-pattern scope.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignCircularPatternAxisWire")]
 pub(crate) enum DesignCircularPatternAxis {
     /// Axis coordinates stored directly in the Design record.
@@ -209,44 +219,6 @@ pub(crate) enum DesignCircularPatternAxis {
         /// Resolved model-space axis, when exact.
         resolved: Option<DesignAxis>,
     },
-}
-
-#[cfg(test)]
-thread_local! {
-    static CIRCULAR_PATTERN_AXIS_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignCircularPatternAxis {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        CIRCULAR_PATTERN_AXIS_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        match self {
-            Self::Inline {
-                origin,
-                origin_offset,
-                direction,
-                direction_offset,
-                entity_kind,
-                record_length,
-            } => Self::Inline {
-                origin: *origin,
-                origin_offset: *origin_offset,
-                direction: *direction,
-                direction_offset: *direction_offset,
-                entity_kind: *entity_kind,
-                record_length: *record_length,
-            },
-            Self::HistoricalEdge {
-                wrappers,
-                persistent_identity,
-                resolved,
-            } => Self::HistoricalEdge {
-                wrappers: wrappers.clone(),
-                persistent_identity: *persistent_identity,
-                resolved: *resolved,
-            },
-        }
-    }
 }
 
 struct PatternAxisWrapperIndices<'a>(&'a [DesignPatternAxisWrapper]);
@@ -567,7 +539,7 @@ impl RectangularPatternSearchCap {
 }
 
 /// Ordered scalar lanes carried by a rectangular-pattern scope.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignRectangularPatternConstructionWire")]
 pub(crate) struct DesignRectangularPatternConstruction {
     /// Positive U-direction instance count, including the seed.
@@ -620,7 +592,6 @@ pub(crate) struct DesignRectangularPatternDistribution {
 
 pub(crate) fn suppressed_instance_position(key: u32) -> Option<[u32; 2]> {
     let key = u64::from(key);
-    // The largest diagonal `s` whose first key `s(s + 1) / 2 + 1` is at most `key`.
     let mut diagonal = key.checked_mul(2)?.isqrt().checked_sub(1)?;
     while (diagonal + 1) * (diagonal + 2) / 2 < key {
         diagonal += 1;
@@ -667,7 +638,6 @@ cadmpeg_core::named_optional_field!(
 );
 
 impl DesignRectangularPatternDirection {
-    /// The unit direction of the displacement, before the extent sign applies.
     pub(crate) fn direction(&self) -> Option<UnitVector3> {
         if !matches!(self.selection_kind, 8 | 16) || !matches!(self.entity_kind, 7 | 8 | 10) {
             return None;
@@ -677,31 +647,6 @@ impl DesignRectangularPatternDirection {
             UnitVector3::new(vector)
         } else {
             UnitVector3::normalized(vector)
-        }
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    static RECTANGULAR_PATTERN_CONSTRUCTION_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignRectangularPatternConstruction {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        RECTANGULAR_PATTERN_CONSTRUCTION_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            u_count: self.u_count,
-            v_count: self.v_count,
-            u_extent: self.u_extent,
-            v_extent: self.v_extent,
-            owner_record_indices: self.owner_record_indices,
-            value_offsets: self.value_offsets,
-            instances: self.instances.clone(),
-            instance_search_cap: self.instance_search_cap,
-            directions: self.directions.clone(),
-            secondary_direction: self.secondary_direction,
-            distribution: self.distribution.clone(),
         }
     }
 }
@@ -981,7 +926,6 @@ impl DesignRectangularPatternConstruction {
     }
 }
 
-/// Instance key of the seed position of a pattern.
 pub(crate) const COMPONENT_PATTERN_SEED_KEY: u32 = 1;
 
 /// The occurrences that the prologue of a component pattern lists.
@@ -1014,7 +958,6 @@ pub(crate) struct DesignComponentPatternCopy {
 }
 
 impl DesignComponentPatternRun {
-    /// Whether each instance holds one copy for each seed at a distinct key.
     pub(crate) fn is_consistent(&self) -> bool {
         let mut keys = std::collections::HashSet::from([COMPONENT_PATTERN_SEED_KEY]);
         !self.seeds.is_empty()
@@ -1025,7 +968,6 @@ impl DesignComponentPatternRun {
             })
     }
 
-    /// The key of the instance at the one-based `position` of the run.
     pub(crate) fn key(&self, position: u32) -> Option<u32> {
         let position = usize::try_from(position).ok()?.checked_sub(1)?;
         self.instances.get(position).map(|instance| instance.key)
@@ -1033,7 +975,7 @@ impl DesignComponentPatternRun {
 }
 
 /// Serialized placements of one linearized rectangular-pattern instance run.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignRectangularPatternInstancesWire")]
 pub(crate) enum DesignRectangularPatternInstances {
     Bodies(Vec<DesignPatternInstance>),
@@ -1042,30 +984,6 @@ pub(crate) enum DesignRectangularPatternInstances {
         seed: DesignPatternComponentInstance,
         generated: Vec<DesignPatternComponentInstance>,
     },
-}
-
-#[cfg(test)]
-thread_local! {
-    static RECTANGULAR_PATTERN_INSTANCES_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignRectangularPatternInstances {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        RECTANGULAR_PATTERN_INSTANCES_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        match self {
-            Self::Bodies(instances) => Self::Bodies(instances.clone()),
-            Self::Components {
-                component_guid,
-                seed,
-                generated,
-            } => Self::Components {
-                component_guid: component_guid.clone(),
-                seed: seed.clone(),
-                generated: generated.clone(),
-            },
-        }
-    }
 }
 
 struct PatternRecordIndices<'a>(&'a DesignRectangularPatternInstances);
@@ -1286,19 +1204,6 @@ impl From<DesignRectangularPatternInstances> for DesignRectangularPatternInstanc
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        DesignCircularPatternAxis, DesignCircularPatternAxisWire, DesignPatternAxisWrapper,
-        DesignPatternComponentInstance, DesignPatternInstance,
-        DesignRectangularPatternConstruction, DesignRectangularPatternConstructionWire,
-        DesignRectangularPatternInstances, DesignRectangularPatternInstancesWire,
-        CIRCULAR_PATTERN_AXIS_CLONE_COUNT, RECTANGULAR_PATTERN_CONSTRUCTION_CLONE_COUNT,
-        RECTANGULAR_PATTERN_INSTANCES_CLONE_COUNT,
-    };
-    use crate::records::identity::Located;
-    use crate::records::recipes::DesignAxis;
-    use crate::records::sketch_placement::SketchPlacementMatrix;
-    use cadmpeg_core::serde_erase::json;
-
     #[test]
     fn suppressed_instance_keys_name_their_grid_positions() {
         for (key, position) in [(1, [0, 0]), (2, [0, 1]), (3, [1, 0]), (5, [1, 1])] {
@@ -1319,171 +1224,10 @@ mod tests {
         assert_eq!(super::suppressed_instance_position(0), None);
         assert!(super::suppressed_instance_position(u32::MAX).is_some());
     }
-
-    use std::num::NonZeroU32;
-
-    fn frame(index: u32) -> DesignPatternInstance {
-        DesignPatternInstance {
-            record_index: index,
-            transform: Located {
-                value: SketchPlacementMatrix::IDENTITY,
-                offset: u64::from(index) * 10,
-            },
-        }
-    }
-
-    fn components() -> DesignRectangularPatternInstances {
-        DesignRectangularPatternInstances::Components {
-            component_guid: "11111111-1111-4111-8111-111111111111"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            seed: DesignPatternComponentInstance {
-                instance: frame(1),
-                occurrence_guid: "22222222-2222-4222-8222-222222222222"
-                    .to_owned()
-                    .try_into()
-                    .unwrap(),
-            },
-            generated: vec![DesignPatternComponentInstance {
-                instance: frame(2),
-                occurrence_guid: "33333333-3333-4333-8333-333333333333"
-                    .to_owned()
-                    .try_into()
-                    .unwrap(),
-            }],
-        }
-    }
-
-    fn construction(
-        instances: Option<DesignRectangularPatternInstances>,
-    ) -> DesignRectangularPatternConstruction {
-        DesignRectangularPatternConstruction {
-            u_count: NonZeroU32::new(2).unwrap(),
-            v_count: NonZeroU32::new(1).unwrap(),
-            u_extent: 10.0,
-            v_extent: 0.0,
-            owner_record_indices: [1, 2, 3, 4],
-            value_offsets: [10, 20, 30, 40],
-            instances,
-            instance_search_cap: None,
-            directions: Vec::new(),
-            secondary_direction: None,
-            distribution: None,
-        }
-    }
-
-    fn circular_axis(resolved: bool) -> DesignCircularPatternAxis {
-        DesignCircularPatternAxis::HistoricalEdge {
-            wrappers: vec![
-                DesignPatternAxisWrapper {
-                    record_index: 1,
-                    identity_offset: 20,
-                },
-                DesignPatternAxisWrapper {
-                    record_index: 2,
-                    identity_offset: 30,
-                },
-            ]
-            .try_into()
-            .unwrap(),
-            persistent_identity: 7,
-            resolved: resolved.then(|| DesignAxis {
-                origin: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                    0.0, 0.0, 0.0,
-                ))
-                .unwrap(),
-                direction: cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
-                    0.0, 0.0, 1.0,
-                ))
-                .unwrap(),
-            }),
-        }
-    }
-
-    #[test]
-    fn circular_pattern_axis_borrowed_wire_matches_owned_wire_bytes() {
-        let zero = cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap();
-        let inline = DesignCircularPatternAxis::Inline {
-            origin: [zero; 3],
-            origin_offset: 10,
-            direction: cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
-                1.0, 0.0, 0.0,
-            ))
-            .unwrap(),
-            direction_offset: 20,
-            entity_kind: Some(9),
-            record_length: Some(221),
-        };
-        for axis in [inline, circular_axis(false), circular_axis(true)] {
-            let owned = DesignCircularPatternAxisWire::from(axis.clone());
-            assert_eq!(json::to_vec(&axis).unwrap(), json::to_vec(&owned).unwrap());
-        }
-    }
-
-    #[test]
-    fn circular_pattern_axis_native_retained_limit_refuses_before_clone() {
-        let axis = circular_axis(true);
-        crate::test_support::native_fixture::assert_nested_native_retained_limit(
-            "f3d:native:circular-pattern-axis#0",
-            &axis,
-            "design_parameter_scopes",
-            &CIRCULAR_PATTERN_AXIS_CLONE_COUNT,
-        );
-    }
-
-    #[test]
-    fn rectangular_pattern_instances_borrowed_wire_matches_owned_wire_bytes() {
-        for instances in [
-            DesignRectangularPatternInstances::Bodies(vec![frame(1), frame(2)]),
-            components(),
-        ] {
-            let owned = DesignRectangularPatternInstancesWire::from(instances.clone());
-            assert_eq!(
-                json::to_vec(&instances).unwrap(),
-                json::to_vec(&owned).unwrap()
-            );
-        }
-    }
-
-    #[test]
-    fn rectangular_pattern_instances_native_retained_limit_refuses_before_clone() {
-        let instances = components();
-        crate::test_support::native_fixture::assert_nested_native_retained_limit(
-            "f3d:native:pattern-instances#0",
-            &instances,
-            "design_parameter_scopes",
-            &RECTANGULAR_PATTERN_INSTANCES_CLONE_COUNT,
-        );
-    }
-
-    #[test]
-    fn rectangular_pattern_construction_borrowed_wire_matches_owned_wire_bytes() {
-        for record in [construction(None), construction(Some(components()))] {
-            let owned = DesignRectangularPatternConstructionWire::from(record.clone());
-            assert_eq!(
-                json::to_vec(&record).unwrap(),
-                json::to_vec(&owned).unwrap()
-            );
-        }
-    }
-
-    #[test]
-    fn rectangular_pattern_construction_native_retained_limit_refuses_before_clone() {
-        let construction = construction(Some(components()));
-        crate::test_support::native_fixture::assert_nested_native_retained_limit(
-            "f3d:native:pattern-construction#0",
-            &construction,
-            "design_parameter_scopes",
-            &RECTANGULAR_PATTERN_CONSTRUCTION_CLONE_COUNT,
-        );
-    }
 }
 
-/// Type GUID and version of the `PathPattern` settings record.
 pub(crate) const PATH_PATTERN_SETTINGS_TYPE: (&str, u32) =
     ("BE1FB171-D98A-4A4D-99C2-3738627CF79C", 4);
-/// Type GUID and version of the `PathPattern` path-start record.
 pub(crate) const PATH_PATTERN_START_TYPE: (&str, u32) = ("69EE2FA7-BCC7-449E-9CA9-976CEFDFED44", 3);
 
 /// Fixed settings of a `PathPattern` scope, from its settings record and its

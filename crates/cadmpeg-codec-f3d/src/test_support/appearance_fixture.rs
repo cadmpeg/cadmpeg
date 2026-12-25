@@ -37,7 +37,6 @@ pub(crate) const EARLIER_BODY_PRESENTATION: RecordType = RecordType {
     version: BODY_PRESENTATION_TYPE_VERSION - 1,
 };
 
-/// Type GUID, base type GUID, version, module, and entities.
 type TypeRow = (
     &'static str,
     &'static str,
@@ -268,9 +267,6 @@ pub(crate) fn f3d_with_face_entries_of_two_bodies(
     design.archive(smbh, &visuals)
 }
 
-/// An archive whose body-presentation record of type version `version` ends
-/// with the appearance entry of its body, which stores the default colour and
-/// `library`, and the bytes `tail`.
 pub(crate) fn f3d_with_body_entry(
     smbh: &[u8],
     version: u32,
@@ -303,8 +299,6 @@ pub(crate) fn f3d_with_body_entry(
     design.archive(smbh, &[BODY_VISUAL])
 }
 
-/// An archive whose body-presentation record stores the visual token `visual`
-/// before the library id `library`.
 pub(crate) fn f3d_with_body_visual(smbh: &[u8], visual: &str, library: &str) -> Vec<u8> {
     f3d_with_body_visual_and_assets(smbh, visual, library, &[(visual, GENERATED_COLOR)])
 }

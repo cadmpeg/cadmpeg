@@ -490,8 +490,6 @@ fn an_unread_support_program_transfers_the_body_with_a_loss() {
     assert_unread_support_transfers(None);
 }
 
-/// Decode a result whose boundary supports name a second facet: `co_facet`, or
-/// the reference facet again.
 fn assert_unread_support_transfers(co_facet: Option<&[u8]>) {
     const HEADER: usize = 13;
     const BOUNDARY_SUFFIX: usize = 3 + 16 + 12;

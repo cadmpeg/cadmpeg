@@ -223,7 +223,6 @@ fn bound(document: &Document, at: usize) -> cadmpeg_ir::design::ids::ParameterId
     document.parameters[at].id.clone()
 }
 
-/// A remesh to a density of 0.3 or, with `target` 1, to an edge length.
 fn remesh(target: u32, edge_length: f64, shape: Option<f64>) -> Document {
     let settings = DesignMeshSettings::Remesh {
         density_owner: (target == BY_DENSITY).then_some(11),
@@ -287,7 +286,6 @@ fn a_remesh_states_its_edge_length_or_keeps_its_density() {
     );
 }
 
-/// A combine of the target body with two tool bodies in two groups.
 fn combine(operation: u32, algorithm: Option<u32>, keep_tools: u8) -> Document {
     let settings = DesignMeshSettings::Combine {
         operation,
@@ -356,7 +354,6 @@ fn a_combine_states_its_target_its_tools_in_order_and_its_operation() {
     }
 }
 
-/// A plane cut whose construction group 100 selects the work plane 601.
 fn plane_cut(cut: u32, fill: u32, side: u8, matrix: [f64; 16]) -> Document {
     let settings = DesignMeshSettings::PlaneCut {
         cut,
@@ -425,7 +422,6 @@ fn a_plane_cut_states_its_plane_its_kept_side_and_its_fill() {
     }
 }
 
-/// The stored matrix moves the selected plane by a rule that is not read.
 #[test]
 fn a_moved_cutting_plane_is_no_neutral_plane() {
     let mut matrix = IDENTITY;

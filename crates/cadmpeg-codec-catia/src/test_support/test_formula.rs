@@ -13,9 +13,7 @@ const TEXT_TYPE: [u8; 2] = [0xc0, 0x12];
 pub(crate) enum Field<'a> {
     Entity(u8),
     List(&'a [u8]),
-    /// An entity of another document, whose number there is the byte.
     Linked(u8),
-    /// A list of one entity of another document.
     LinkedList(u8),
 }
 
@@ -24,7 +22,6 @@ const DESCRIPTOR: [u8; 8] = [0xe5, 3, 0, 0, 0, 7, 8, 9];
 pub(crate) enum Stored<'a> {
     Text(&'a str),
     Texts(&'a [&'a str]),
-    /// A number from 0 through 79.
     Integer(u8),
     Reals(&'a [f64]),
 }
@@ -161,7 +158,6 @@ impl FormulaStream {
         table
     }
 
-    /// A `String` value with `properties`.
     pub(crate) fn string(&mut self, name: &str, text: &str, properties: &[(&str, Stored<'_>)]) {
         self.typed_text(("String", name), text, properties);
     }
@@ -412,7 +408,6 @@ pub(crate) fn standard_catpart_with_alternative_formulas(active: [bool; 2]) -> V
 pub(crate) enum FormulaChainCase {
     Linear,
     Cyclic,
-    /// `Cyclic`, and the length `Reader` with a formula of `Intermediate`.
     ReadCycle,
     DuplicateTerminal,
     DuplicateIntermediate,

@@ -565,12 +565,7 @@ fn style_name(look: Look<'_>) -> &str {
 }
 
 enum WrittenAnalyticSurface<'a> {
-    /// Written by `geometry::surface`, which takes a sphere radius and a torus
-    /// tube radius through `abs()` and reverses a negative cone's axis. A
-    /// `Transformed` carrier is held here through its emitted basis.
     Carrier(&'a SolvedSurfaceGeometry),
-    /// Written as `DEGENERATE_TOROIDAL_SURFACE`, which represents a tube radius
-    /// larger than the major radius and takes both radii through `abs()`.
     DegenerateTorus(&'a TorusSurface),
 }
 
@@ -578,8 +573,6 @@ enum WrittenAnalyticSurface<'a> {
 struct WrittenSurface {
     reference: Ref,
     chart: Option<UnsignedChart>,
-    /// The written record's natural normal is opposite the carrier's
-    /// oriented normal.
     reversed_normal: bool,
 }
 
@@ -647,7 +640,6 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
 #[derive(Clone, Copy)]
 struct RegionItem<'a> {
     region: &'a cadmpeg_ir::topology::Region,
-    /// The outer shell and the voids of the solid.
     solid: Option<&'a [ShellId]>,
 }
 
@@ -672,19 +664,15 @@ pub(crate) struct Builder<'a> {
     model_name: &'a str,
     preserve_source_product_ids: bool,
     region_shells: &'a [RegionShells],
-    /// The bodies of the input that hold only the omitted cages.
     cage_bodies: Vec<cadmpeg_ir::ids::BodyId>,
     emitter: Emitter,
     losses: Vec<LossNote>,
 
     surface_refs: FastMap<&'a str, WrittenSurface>,
     curve_refs: FastMap<&'a str, Ref>,
-    /// Curves a written record states in another chart, so no record of
-    /// their own stands in `curve_refs`.
     consumed_curves: BTreeSet<&'a str>,
     edge_refs: FastMap<&'a str, Vec<Ref>>,
     edge_midpoints: FastMap<&'a str, Ref>,
-    /// The encode's evaluation session, under the caller's limits.
     context: &'a cadmpeg_core::decode::DecodeContext<'a>,
     precompute_error: Option<cadmpeg_core::CodecError>,
     edge_split_error: Option<cadmpeg_core::CodecError>,
@@ -696,124 +684,68 @@ pub(crate) struct Builder<'a> {
     pub(crate) active_curves: BTreeSet<&'a str>,
     written_procedural_surfaces: BTreeSet<String>,
     written_procedural_curves: BTreeSet<String>,
-    /// Helix constructions written as fitted B-splines because they carry no
-    /// solved carrier.
     fitted_helix_curves: BTreeSet<String>,
     helix_curves: Helices<'a, HelixCurveConstruction, NurbsCurve>,
     helix_surfaces: Helices<'a, HelixSurfaceConstruction, NurbsSurface>,
-    /// Helix surface constructions written as fitted B-spline surfaces
-    /// because they carry no solved carrier.
     fitted_helix_surfaces: BTreeSet<String>,
-    /// Helix constructions without a solved carrier whose B-spline fit
-    /// failed, with the reason.
     failed_helix_fits: BTreeMap<String, &'static str>,
-    /// Pcurves omitted because their surface is a fitted helix surface.
     fitted_surface_pcurves: BTreeSet<String>,
-    /// Elliptical cone surfaces written as rational nets, whose u parameter
-    /// is not the stored section angle.
     elliptical_cone_net_surfaces: BTreeSet<String>,
-    /// Pcurves omitted because their surface is an elliptical cone net.
     elliptical_cone_net_pcurves: BTreeSet<String>,
-    /// Procedural surface constructions written as sampled B-spline
-    /// carriers.
     sampled_surfaces: BTreeSet<String>,
-    /// Procedural curve constructions written as sampled B-spline carriers.
     sampled_curves: BTreeSet<String>,
-    /// Analytic surface records the writer put in the file, in emission order.
     written_analytic_surfaces: Vec<WrittenAnalyticSurface<'a>>,
 
-    /// Edges skipped because they carry no attributed 3D curve, deduplicated
-    /// (a shared edge is reached once per coedge) and aggregated into a single
-    /// counted loss note.
     curveless_edges: BTreeSet<String>,
 
-    /// Degenerate carriers of point edges that need no curve record: those
-    /// written as `VERTEX_LOOP` vertices, and those of collapsed edges left
-    /// out of a loop that has edges with extent.
     point_loop_curves: BTreeSet<String>,
 
-    /// Points of poles that a seam ring written as a `VERTEX_LOOP` at another
-    /// pole leaves without a vertex.
     point_loop_points: BTreeSet<String>,
 
-    /// Vertex points of faces written as `CURVE_BOUNDED_SURFACE`s, which
-    /// their boundary curves imply.
     boundary_points: BTreeSet<String>,
 
-    /// Faces skipped because their surface geometry is unknown (opaque), so no
-    /// STEP surface exists to build an `ADVANCED_FACE` on. Deduplicated (a face
-    /// is reached once per shell) and aggregated into a single counted loss.
     unknown_surface_faces: BTreeSet<String>,
-    /// Surface, curve and pcurve carriers left out because a real they need
-    /// is not finite.
     non_finite_carriers: BTreeSet<String>,
-    /// Open edges whose ends coincide, written as one `EDGE_CURVE` because no
-    /// point of their curve between the ends was found.
     unsplit_open_edges: BTreeSet<String>,
-    /// Procedural constructions left out because a real the construction
-    /// needs is not finite.
     non_finite_constructions: BTreeSet<String>,
 
-    /// Individual enclosing topology relations that could not be emitted.
     topology_relation_losses: BTreeSet<String>,
     has_loop_omission_loss: bool,
 
     face_step_refs: FastMap<&'a str, Ref>,
-    /// Surfaces that a written record uses other than through a face
-    /// instance: the members of a geometric set.
     referenced_surfaces: FastSet<&'a str>,
-    /// Position in `losses` of the unwritten-carrier losses, which are charged
-    /// once the file's instances are settled.
     carrier_loss_index: usize,
     /// First emitted exact solid or shell for each body, used by AP242 tessellation links.
     body_step_refs: FastMap<String, Ref>,
     default_product_definition_shape: Option<Ref>,
     definition_shapes: FastMap<String, Ref>,
-    /// The representation of each product definition shape.
     shape_representations: FastMap<Ref, Ref>,
     body_shape_refs: FastMap<String, Ref>,
     pub(crate) body_item_refs: FastMap<String, Vec<Ref>>,
     advanced_brep_items: FastSet<Ref>,
-    /// Geometric sets of bounded surfaces that stand for sheet bodies.
     surface_set_items: FastSet<Ref>,
-    /// The representation that holds each shape item, and the
-    /// representation of the product definition shape it is written for.
     item_representations: FastMap<Ref, (Ref, Ref)>,
-    /// Points and wires that stand for topology a region lost.
     region_recovery_items: FastSet<Ref>,
     body_step_item_refs: FastMap<String, Vec<Ref>>,
     product_step_refs: FastMap<String, Ref>,
     occurrence_step_refs: FastMap<String, Ref>,
-    /// The definition of the document that each occurrence places, and the
-    /// shape that its usage states for it.
     occurrence_prototypes: FastMap<String, (String, Ref)>,
     occurrence_cdsr_refs: BTreeMap<String, (Ref, Ref)>,
     hidden_occurrences: Vec<OccurrenceId>,
     tessellation_step_refs: FastMap<String, Ref>,
-    /// The record of each mesh that the reader identifies it by.
     mesh_step_refs: FastMap<String, Ref>,
-    /// The curve that each carrier in `drawn` is written as.
     drawn_curve_refs: FastMap<String, Ref>,
     drawn: pmi::Drawn<'a>,
-    /// The shape items [`Self::build`] wrote for bodies and standalone
-    /// geometry.
     model_items: Vec<Ref>,
-    /// Whether the document states a product definition.
     states_structure: bool,
-    /// The number of instances written before the first that states a
-    /// record of the document other than its geometry and structure.
     scaffolding: usize,
     pmi_step_refs: FastMap<String, Ref>,
     written_appearance_bindings: BTreeSet<AppearanceBindingId>,
-    /// The source attributes written as item names.
     written_attributes: FastSet<String>,
     member_names: std::sync::OnceLock<FastMap<&'a str, Option<usize>>>,
     topology_targets: std::sync::OnceLock<TopologyTargets<'a>>,
-    /// The bindings that state another style than their target shows, by the
-    /// kind and the id of that target.
     appearance_binding_target_conflicts:
         BTreeMap<(&'static str, String), BTreeSet<AppearanceBindingId>>,
-    /// The bindings that hold in one placed instance or one state only.
     instance_appearance_bindings: BTreeSet<AppearanceBindingId>,
     hidden_appearance_items: Vec<Ref>,
     hidden_presentation_layer_items: Vec<Ref>,
@@ -832,20 +764,11 @@ pub(crate) struct Builder<'a> {
     angle_unit: Option<Ref>,
     ratio_unit: Option<Ref>,
     geometry_emission_depth: usize,
-    /// The carriers that no topology uses and that support no other carrier.
-    /// They depend on the document, not on what is written: a failed face must
-    /// never expose its full support as a root.
     loose: LooseCarriers<'a>,
     construction_only: ownership::ConstructionOnly<'a>,
     approximations: approximation::Approximator<'a>,
 }
 
-/// STEP names for entities that carry an id and an optional source name.
-///
-/// A source name is kept as written. An unnamed entity takes the key of its
-/// identity (`part-0` from `...#part-0`) when no other entry uses that text as a
-/// name or key, and an empty name otherwise. Every fallback name therefore
-/// identifies exactly one entity, or is absent.
 fn distinct_names<'n>(entries: &[(&'n str, Option<&'n str>)]) -> Vec<&'n str> {
     fn key(id: &str) -> &str {
         id.split_once('#').map_or(id, |(_, key)| key)
@@ -940,8 +863,6 @@ fn sanitize_neutral_product_id(raw: &str) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
-/// The meshes of the document by what they display, as indices into the
-/// tessellation arena.
 #[derive(Default)]
 struct MeshOwners<'a> {
     geometry: HashMap<&'a ProductDefinitionId, Vec<usize>>,
@@ -1432,7 +1353,7 @@ impl<'a> Builder<'a> {
                 Loose(LooseCarriers<'a>),
                 Only(ownership::ConstructionOnly<'a>),
             }
-            let forks = context.fork_each(2, &[0_u8, 1_u8], |fork_ctx, &task| {
+            let parts = context.fork_prefix(2, &[0_u8, 1_u8], |fork_ctx, &task| {
                 if task == 0 {
                     loose_carriers(fork_ctx).ok().map(OwnershipPart::Loose)
                 } else {
@@ -1447,11 +1368,8 @@ impl<'a> Builder<'a> {
                     .map(OwnershipPart::Only)
                 }
             });
-            for forked in forks {
-                if !context.commit_fork(&forked) {
-                    break;
-                }
-                match forked.value {
+            for part in parts {
+                match part {
                     OwnershipPart::Loose(carriers) => loose = Some(carriers),
                     OwnershipPart::Only(o) => construction_only = Some(o),
                 }
@@ -3297,10 +3215,8 @@ impl<'a> Builder<'a> {
         if solid {
             self.advanced_brep_items.insert(item);
         }
-        self.add_body_item(&region.body, item, context, items);
-        self.body_step_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(if solid { item } else { first_shell });
+        let link = if solid { item } else { first_shell };
+        self.add_linked_body_item(&region.body, item, link, context, items);
         let wire_written =
             plan.is_mixed_wire() && self.emit_region_wire(region, shells, context, items);
         self.emit_region_fallback_geometry(region, shells, context, wire_written, items);
@@ -3318,10 +3234,7 @@ impl<'a> Builder<'a> {
                 .insert(region.id.as_str().to_owned());
             return false;
         };
-        self.add_body_item(&region.body, item, context, items);
-        self.body_step_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(item);
+        self.add_linked_body_item(&region.body, item, item, context, items);
         true
     }
 
@@ -3336,11 +3249,24 @@ impl<'a> Builder<'a> {
             return false;
         };
         self.surface_set_items.insert(item);
-        self.add_body_item(&region.body, item, context, items);
-        self.body_step_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(item);
+        self.add_linked_body_item(&region.body, item, item, context, items);
         true
+    }
+
+    /// Place `item` in its body as a shape item. `link` names the body in
+    /// other records unless an earlier item of the body gave such a link.
+    fn add_linked_body_item(
+        &mut self,
+        body: &BodyId,
+        item: Ref,
+        link: Ref,
+        context: Ref,
+        items: &mut Vec<Ref>,
+    ) {
+        self.add_body_item(body, item, context, items);
+        self.body_step_refs
+            .entry(body.as_str().to_owned())
+            .or_insert(link);
     }
 
     fn add_body_item(
@@ -6296,18 +6222,12 @@ impl Builder<'_> {
     }
 }
 
-/// Whether `payload` states no source field that could move its chart away from
-/// its directrix.
 fn is_neutral_extrusion(payload: &ExtrusionSurfaceConstruction) -> bool {
     payload.parameter_interval().is_none()
         && payload.native_position().is_none()
         && payload.revision_form().is_none()
 }
 
-/// Whether `Builder::emit_procedural_surface` states `definition`, over the
-/// carrier's `solved` geometry, as a STEP construction. A source extrusion is a
-/// STEP sweep when it has no solved carrier, which has its own chart, and its
-/// directrix can be stated in the chart the model evaluator uses.
 fn will_emit_procedural_surface<'ir>(
     index: &ModelIndex<'ir>,
     solved: Option<&SolvedSurfaceGeometry>,
@@ -6323,11 +6243,6 @@ fn will_emit_procedural_surface<'ir>(
             }))
 }
 
-/// Whether `definition`, over the carrier's `solved` geometry, has a STEP
-/// construction in its own parameters. A replica under a
-/// transform that is not a similarity has no `SURFACE_REPLICA`; the solved
-/// carrier is written in its place, or the face is left out as on an
-/// unsupported surface.
 fn states_construction(
     solved: Option<&SolvedSurfaceGeometry>,
     definition: &ProceduralSurfaceDefinition,

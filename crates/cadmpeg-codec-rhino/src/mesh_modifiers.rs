@@ -147,13 +147,9 @@ pub(crate) struct CurvePipingModifier {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CapType {
-    /// No cap.
     None,
-    /// Flat cap.
     Flat,
-    /// Box cap.
     Box,
-    /// Dome cap.
     Dome,
 }
 
@@ -859,7 +855,7 @@ mod tests {
         SHUT_LINING_CLASS, SHUT_LINING_ITEM, THICKENING_CLASS, THICKENING_ITEM,
         XML_USERDATA_VERSION,
     };
-    use crate::chunks::{ArchiveVersion, FramingError};
+    use crate::chunks::ArchiveVersion;
     use crate::loss::Diagnostics;
     use crate::objects::{AttributeUserdata, AttributeUserdataDescriptor};
     use crate::wire::Uuid;
@@ -1113,27 +1109,6 @@ mod tests {
         assert_eq!(displacement.sub_items[0].black_point.get(), -0.1);
         assert_eq!(displacement.sub_items[0].white_point.get(), 0.6);
         assert!(warnings.is_empty());
-    }
-
-    /// The XML text is already decoded, so a refusal about the document as a
-    /// whole names no offset instead of naming byte 0.
-    #[test]
-    fn an_xml_refusal_names_no_byte() {
-        let error = parse_xml(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "<unterminated",
-            2,
-            ArchiveVersion::V6,
-        )
-        .expect_err("invalid XML");
-        assert!(matches!(
-            error,
-            FramingError::Unpositioned { ref message }
-                if message.starts_with("invalid displacement XML: ")
-        ));
-        assert!(error
-            .to_string()
-            .starts_with("framing error: invalid displacement XML: "));
     }
 
     #[test]

@@ -14,12 +14,6 @@ pub(crate) struct NumericArray<T> {
 }
 
 impl<T> NumericArray<T> {
-    /// Admits an array whose runs state the extent product.
-    ///
-    /// The extent product and the run-count sum are both taken as indices: an
-    /// array with more elements than the address space can index is refused
-    /// here, so [`NumericArray::element_count`] states an index and no later
-    /// conversion can fail.
     pub(super) fn try_new(dimensions: Vec<u32>, runs: Vec<NumericRun<T>>) -> Option<Self> {
         let expected = dimensions.iter().try_fold(1usize, |count, dimension| {
             count.checked_mul(index_from_u32(*dimension))
@@ -36,17 +30,12 @@ impl<T> NumericArray<T> {
         })
     }
 
-    /// Array extents from outermost to innermost dimension.
     pub(crate) fn dimensions(&self) -> &[u32] {
         &self.dimensions
     }
-    /// Source runs in element order.
     pub(crate) fn runs(&self) -> &[NumericRun<T>] {
         &self.runs
     }
-    /// Number of logical scalar elements.
-    ///
-    /// The constructor checks and retains this count during run admission.
     pub(super) fn element_count(&self) -> usize {
         self.element_count
     }

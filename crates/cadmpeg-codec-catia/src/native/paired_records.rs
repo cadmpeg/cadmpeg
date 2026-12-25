@@ -8,8 +8,6 @@ use cadmpeg_core::decode::{index_from_u64, unique_index};
 use super::entity_record::CatiaEntityRecord;
 use super::{CatiaObjectGraph, CatiaObjectRecord};
 
-/// The one record of identity `id` in `entities`, the entity records of `graph`
-/// in identity order, with the object record that names it.
 pub(crate) fn pair_in_graph<'a>(
     graph: &'a CatiaObjectGraph,
     entities: &[&'a CatiaEntityRecord],

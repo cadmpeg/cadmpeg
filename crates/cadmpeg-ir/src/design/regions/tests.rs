@@ -271,16 +271,17 @@ fn the_end_of_another_curve_on_an_edge_is_a_cut() {
 
 #[test]
 fn a_use_that_ends_between_cut_points_is_refused() {
+    let unmatched = "a trimmed boundary use does not start and end at cut points";
     let entities = square_and_cut();
     let arrangement = arrange(&entities);
-    assert!(arrangement.cover(0, [0.0, 0.25]).is_err());
-    assert!(arrangement.cover(0, [0.25, 0.5]).is_err());
+    assert_eq!(arrangement.cover(0, [0.0, 0.25]), Err(unmatched));
+    assert_eq!(arrangement.cover(0, [0.25, 0.5]), Err(unmatched));
     let entities = vec![
         circle("round", (0.0, 0.0), 10.0),
         line("chord", (-12.0, 6.0), (12.0, 6.0)),
     ];
     let arrangement = arrange(&entities);
-    assert!(arrangement.cover(0, [0.0, 1.0]).is_err());
+    assert_eq!(arrangement.cover(0, [0.0, 1.0]), Err(unmatched));
 }
 
 #[test]
@@ -938,7 +939,10 @@ fn gaps_overlaps_repeated_turns_and_wrong_traversal_are_no_whole_circle() {
             along([FRAC_PI_2, PI]),
         ],
     ] {
-        assert!(arrangement.ring(&ring, false).is_err());
+        assert_eq!(
+            arrangement.ring(&ring, false),
+            Err("a trimmed boundary use does not start and end at cut points")
+        );
     }
 }
 
@@ -1290,8 +1294,6 @@ fn uses_that_run_on_along_a_line_are_one() {
     assert!(ring([[0.0, 0.4], [0.3, 1.0]]).is_err());
 }
 
-/// A line along the bottom of a bow that dips 5e-6 below it, and the sides
-/// that join their ends.
 fn bow_and_base() -> (Vec<SketchEntity<Planar>>, [f64; 2], f64) {
     let (size, depth) = (50.0, 5.0e-6);
     let center = (0.0, size - depth);
@@ -1313,7 +1315,6 @@ fn curves_within_the_tolerance_between_two_crossings_make_one_cut() {
     let arrangement = arrange(&entities);
     assert_cuts(arrangement.cuts(0).expect("base cuts"), &[0.5]);
     assert_cuts(arrangement.cuts(1).expect("bow cuts"), &[-FRAC_PI_2]);
-    // The stored intervals end at the crossings.
     let (along, about) = (reach / 20.0, reach / 50.0);
     let west = [
         stored("base", [0.0, 0.5 - along], false),
@@ -1342,14 +1343,12 @@ fn curves_within_the_tolerance_between_two_crossings_make_one_cut() {
             ("bow", Some((1, 2))),
         ]))
     );
-    // An end beyond the crossing is at no cut.
     let beyond = [
         stored("base", [0.0, 0.5 - 1.1 * along], false),
         stored("bow", [low, -FRAC_PI_2 - about], true),
         stored("left", [0.0, 1.0], false),
     ];
     assert!(shape_of(&beyond).is_err());
-    // Nothing lies between the crossings.
     let between = [
         stored("base", [0.5 - along, 0.5 + along], true),
         stored("bow", [-FRAC_PI_2 - about, -FRAC_PI_2 + about], false),
@@ -1359,8 +1358,6 @@ fn curves_within_the_tolerance_between_two_crossings_make_one_cut() {
 
 #[test]
 fn a_closed_curve_between_the_crossings_of_one_cut_is_whole() {
-    // A circle or an ellipse that another curve cuts off by 1e-8 or less, with
-    // the crossings on both.
     let round = |half: f64| [FRAC_PI_2 + half, FRAC_PI_2 + TAU - half];
     let chord = |half: f64| [0.5 - half / 20.0, 0.5 + half / 20.0];
     let circle_half = (2.0 * 5.0 * 4.0e-9_f64).sqrt();
@@ -1399,8 +1396,6 @@ fn a_closed_curve_between_the_crossings_of_one_cut_is_whole() {
 
 #[test]
 fn a_crossing_beside_the_end_of_a_curve_is_that_end() {
-    // The line crosses the circle of the arc 3e-5 on each side of the arc's
-    // start.
     let reach = 3.0e-5;
     let depth = reach * reach / 40.0;
     let arrangement = arrange(&[
@@ -1429,7 +1424,6 @@ fn a_line_no_longer_than_the_tolerance_cuts_only_a_curve_it_lies_on() {
         region_of(&entities, &half_disc, NO_HOLES).map(|region| shape(&region.outer))
     };
     for length in [0.0, 1.0e-6] {
-        // Inside the box of the arc and off both curves.
         assert_eq!(
             with((0.8, 0.8), length),
             Ok(expected(&[("bow", None), ("chord", None)]))
@@ -1448,8 +1442,6 @@ fn a_line_no_longer_than_the_tolerance_cuts_only_a_curve_it_lies_on() {
 
 #[test]
 fn stored_ends_that_do_not_meet_are_refused_where_curves_run_together() {
-    // The two circles stay within the tolerance of each other for millimetres
-    // about (-10, 0), and make one cut there.
     let arrangement = arrange(&[
         circle("round", (0.0, 0.0), 10.0),
         circle("beside", (1.5e-5, 0.0), 10.0 + 1.0e-5),
@@ -1468,7 +1460,6 @@ fn stored_ends_that_do_not_meet_are_refused_where_curves_run_together() {
     };
     let half = 6.0_f64.atan2(-8.0);
     assert!(ring(half).is_ok());
-    // The arc ends 1.7 mm before the chord.
     assert_eq!(
         ring(half - 0.17),
         Err("a trimmed boundary ring does not close")

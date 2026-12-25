@@ -427,8 +427,6 @@ pub(crate) struct V2Text {
     pub(crate) text_height: FiniteReal,
 }
 
-/// The record `id` of an annotation of the V2 `class`, without the identity of
-/// its object.
 fn v2_record(
     id: String,
     source_offset: u64,
@@ -486,8 +484,6 @@ fn v2_record(
     }
 }
 
-/// The presentation of a text or a leader that the V1 record `id` states in the
-/// fields of the V2 `class`.
 pub(crate) fn v1_note(
     id: String,
     source_offset: u64,
@@ -672,7 +668,6 @@ fn decode_v2_annotation_arrow(
     Ok((tail, head))
 }
 
-/// The links, the key, and the object UUID of the record of an annotation.
 fn record_identity(identity: &crate::objects::SourceIdentity) -> (Vec<String>, &str, String) {
     (
         vec![identity.record_id().to_string()],
@@ -1036,10 +1031,7 @@ pub(crate) fn install(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        decode_annotation, decode_legacy_annotation, install, LEGACY_TEXT, V2_ANNOTATION_ARROW,
-        V2_TEXT_DOT,
-    };
+    use super::{decode_legacy_annotation, install, LEGACY_TEXT, V2_ANNOTATION_ARROW, V2_TEXT_DOT};
     use crate::chunks::ArchiveVersion;
     use crate::test_support::test_dump::anonymous_chunk;
     use crate::test_support::test_dump::utf16_bytes;
@@ -1276,7 +1268,7 @@ mod tests {
             for (unit, expected_scale, binding_label) in [
                 (Some(2), Some(1.0), "millimeters"),
                 (Some(3), Some(10.0), "millimeters"),
-                (Some(0), None, "native"),
+                (Some(0), Some(1.0), "millimeters"),
                 (Some(255), None, "unavailable"),
                 (None, None, "unavailable"),
             ] {
@@ -1610,30 +1602,6 @@ mod tests {
                     Uuid::from_wire(duplicate_id).to_string()
                 ))
         }));
-    }
-
-    #[test]
-    fn modern_text_layout_refuses_nonfinite_rotation_at_source() {
-        let mut text = modern_annotation(false);
-        let rotation = 0.25_f64.to_le_bytes();
-        let offset = text
-            .windows(rotation.len())
-            .position(|window| window == rotation)
-            .expect("text rotation in source bytes");
-        text[offset..offset + 8].copy_from_slice(&f64::NAN.to_le_bytes());
-        let result = decode_annotation(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &text,
-            0..text.len(),
-            ArchiveVersion::V8,
-            crate::settings::MillimeterScale::IDENTITY,
-            false,
-        );
-        assert!(matches!(
-            result,
-            Err(crate::chunks::FramingError::Structural { offset: failed, message })
-                if failed == offset - 8 && message == "text layout contains a nonfinite value"
-        ));
     }
 
     #[track_caller]

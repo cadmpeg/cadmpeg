@@ -403,7 +403,6 @@ impl Parameters<'_> {
         )
     }
 
-    /// A dimensionless or angular scalar invariant under a similarity.
     fn invariant(&self, fields: &[&str], value: f64, exact: bool, unit: Unit) -> Quantity<Scalar> {
         if !self.placement.is_similarity() {
             return non_similarity(self.entity);

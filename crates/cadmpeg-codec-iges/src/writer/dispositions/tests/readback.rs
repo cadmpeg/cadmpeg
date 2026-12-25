@@ -151,19 +151,13 @@ pub(super) struct Charged {
 #[derive(Debug, Clone)]
 pub(super) struct Fact {
     arena: String,
-    /// The record as the decode states it.
     stated: Value,
-    /// The record with each value another disposition charges replaced by
-    /// [`CHARGED`].
     compared: Value,
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Compared {
-    /// The value with each value another disposition charges replaced: what
-    /// a Regenerated entity states.
     Regenerated,
-    /// The value as the decode states it: what a Dropped entity loses.
     Dropped,
 }
 
@@ -283,7 +277,6 @@ fn geometry_records(geometry: &Value) -> BTreeMap<String, (&str, &Value)> {
 struct Inliner<'a> {
     records: &'a BTreeMap<String, (&'a str, &'a Value)>,
     charged: &'a Charged,
-    /// The records being written, outermost first, which a cycle names.
     named: Vec<&'a str>,
 }
 

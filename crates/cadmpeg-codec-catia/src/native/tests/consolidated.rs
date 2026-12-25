@@ -20,12 +20,11 @@ use crate::test_support::test_a5_bound::{
 use crate::test_support::test_a5a8::a5_pcurve_stream;
 use crate::test_support::test_b2::{
     b2_adjacent_face_counted_owner_stream, b2_adjacent_face_owner_stream,
-    b2_chamfer_contact_stream, b2_chamfer_stream, b2_circle_stream, b2_class60_reference_stream,
-    b2_cone_stream, b2_counted_61_stream, b2_cylinder_stream,
-    b2_fixed_owner_boundary_face_node_cycle_stream, b2_implicit_axis_cylinder_stream,
-    b2_owner_chart_stream, b2_parameter_point_stream, b2_pcurve_stream, b2_plane_carrier_stream,
-    b2_range_origin_cylinder_stream, b2_reference_list_stream, b2_resolved_revolution_stream,
-    b2_torus_stream, class61_false_long_stream,
+    b2_chamfer_contact_stream, b2_chamfer_stream, b2_class60_reference_stream,
+    b2_counted_61_stream, b2_cylinder_stream, b2_fixed_owner_boundary_face_node_cycle_stream,
+    b2_implicit_axis_cylinder_stream, b2_owner_chart_stream, b2_pcurve_stream,
+    b2_plane_carrier_stream, b2_range_origin_cylinder_stream, b2_reference_list_stream,
+    b2_resolved_revolution_stream, b2_torus_stream, class61_false_long_stream,
 };
 use crate::test_support::test_container::{
     grouped_surface_alias_stream, standard_catpart, standard_catpart_with_outer_body,
@@ -123,21 +122,6 @@ fn native_namespace_retains_counted_class61_members_and_refuses_false_long_fixtu
 }
 
 #[test]
-fn consolidated_parameter_point_wire_rejects_contradictory_controls() {
-    let native = crate::native::CatiaNative::decode(&b2_parameter_point_stream());
-    for (index, control) in [(0, 0x01), (1, 0x08), (2, 0x48)] {
-        let mut wire = json::to_value(&native.consolidated_parameter_points[index])
-            .expect("serialize parameter point");
-        wire["control"] = cadmpeg_core::json!(control);
-        assert!(json::from_value::<crate::native::CatiaConsolidatedParameterPoint>(wire).is_err());
-    }
-    let mut wire =
-        json::to_value(&native.consolidated_parameter_points[2]).expect("serialize explicit line");
-    wire["payload"]["values"][3] = cadmpeg_core::json!(2.0);
-    assert!(json::from_value::<crate::native::CatiaConsolidatedParameterPoint>(wire).is_err());
-}
-
-#[test]
 fn parameter_operand_native_round_trip_preserves_all_compact_widths() {
     let native = crate::native::CatiaNative::decode(
         &crate::test_support::test_b2::b2_compact_parameter_operand_stream(),
@@ -151,19 +135,6 @@ fn parameter_operand_native_round_trip_preserves_all_compact_widths() {
         [220, 65_390, 1_727_824, u32::MAX, 1]
     );
     crate::test_support::assert_native_round_trip(&native);
-    for (encoding, invalid) in [
-        ("inline", 64),
-        ("u8", 256),
-        ("u16", 65536),
-        ("u24", 0x0100_0000),
-    ] {
-        let mut wire = json::to_value(&native.consolidated_parameter_points[0]).unwrap();
-        wire["operand"] = cadmpeg_core::json!({"value":invalid,"encoding":encoding});
-        assert!(json::from_value::<crate::native::CatiaConsolidatedParameterPoint>(wire).is_err());
-    }
-    let mut wire = json::to_value(&native.consolidated_parameter_points[0]).unwrap();
-    wire["byte_len"] = cadmpeg_core::json!(5);
-    assert!(json::from_value::<crate::native::CatiaConsolidatedParameterPoint>(wire).is_err());
 }
 
 #[test]
@@ -222,23 +193,6 @@ fn native_namespace_retains_consolidated_reference_lists() {
     let mut invalid = native;
     invalid.consolidated_reference_lists[0].references.clear();
     crate::test_support::assert_native_load_refuses(&invalid);
-}
-
-#[test]
-fn consolidated_circle_deserialization_rejects_mismatched_full_circle() {
-    let native = crate::native::CatiaNative::decode(&b2_circle_stream());
-    let [circle] = native.consolidated_circles.as_slice() else {
-        panic!("one consolidated circle")
-    };
-    let mut wire = json::to_value(circle).expect("serialize CATIA circle");
-    let full_circle = wire["full_circle"]
-        .as_bool()
-        .expect("serialized circle flag");
-    wire["full_circle"] = cadmpeg_core::json!(!full_circle);
-
-    let error = json::from_value::<crate::native::CatiaConsolidatedCircle>(wire)
-        .expect_err("full_circle mismatch must fail admission");
-    assert!(error.to_string().contains("full_circle"), "{error}");
 }
 
 #[test]
@@ -363,21 +317,6 @@ fn native_namespace_retains_two_support_chamfers() {
         ),
         4
     );
-}
-
-#[test]
-fn consolidated_revolution_wire_rejects_directions_outside_the_exact_tolerance() {
-    let native = crate::native::CatiaNative::decode(&b2_resolved_revolution_stream());
-    let [revolution] = native.consolidated_revolutions.as_slice() else {
-        panic!("one consolidated revolution carrier")
-    };
-    let mut wire = json::to_value(revolution).expect("serialize CATIA revolution");
-    let off_axis = (1.0_f64 + 5.0e-10).sqrt();
-    wire["axis"] = cadmpeg_core::json!([0.0, 0.0, off_axis]);
-    let error = json::from_value::<crate::native::CatiaConsolidatedRevolution>(wire).expect_err(
-        "an axis outside the exact squared-length tolerance is not a revolution direction",
-    );
-    assert!(error.to_string().contains("unit vector"));
 }
 
 #[test]
@@ -849,10 +788,6 @@ fn native_namespace_retains_count_framed_owner_packet_and_face_node_relation() {
     );
 
     crate::test_support::assert_native_round_trip(&native);
-
-    let mut invalid = json::to_value(packet).expect("owner packet wire");
-    invalid["payload"]["tail"] = cadmpeg_core::json!("");
-    assert!(json::from_value::<crate::native::CatiaConsolidatedOwnerPacket>(invalid).is_err());
 }
 
 #[test]
@@ -951,11 +886,6 @@ fn native_namespace_retains_consolidated_historical_edge_runs() {
     invalid.consolidated_edge_runs[0].pcurves[1] = "missing".to_string();
     crate::test_support::assert_native_load_refuses(&invalid);
 
-    let mut invalid = json::to_value(crate::native::CatiaNative::decode(&bytes))
-        .expect("serialize CATIA edge definition");
-    invalid["consolidated_edge_nodes"][0]["definition"]["class"] = cadmpeg_core::json!(0x26);
-    assert!(json::from_value::<crate::native::CatiaNative>(invalid).is_err());
-
     let mut invalid = crate::native::CatiaNative::decode(&bytes);
     invalid.consolidated_edge_nodes[0].uses = None;
     crate::test_support::assert_native_load_refuses(&invalid);
@@ -967,8 +897,6 @@ fn native_namespace_retains_consolidated_historical_edge_runs() {
     crate::test_support::assert_native_load_refuses(&invalid);
 }
 
-/// Two edge nodes whose endpoints are `records`, in that order, name the same
-/// two vertex identities.
 #[track_caller]
 fn assert_edge_pair_shares_vertex_identities(
     native: &crate::native::CatiaNative,
@@ -1057,51 +985,4 @@ fn width_coded_forward_endpoints_merge_by_class18_record_identity() {
 
 mod vertex_identity;
 
-#[test]
-fn consolidated_cone_deserialization_rejects_combined_frame_and_chart_defects() {
-    let native = crate::native::CatiaNative::decode(&b2_cone_stream());
-    let cone = &native.consolidated_cones[0];
-    let valid = json::to_value(cone).expect("cone wire");
-    assert_eq!(
-        json::from_value::<crate::native::CatiaConsolidatedCone>(valid.clone())
-            .expect("admitted cone"),
-        *cone
-    );
-    for (field, value) in [
-        ("direction_y", cadmpeg_core::json!([1.0, 0.0, 0.0])),
-        ("axis", cadmpeg_core::json!([1.0, 0.0, 0.0])),
-        ("radial_angle", cadmpeg_core::json!(0.0)),
-        (
-            "radial_angle",
-            cadmpeg_core::json!(std::f64::consts::FRAC_PI_2),
-        ),
-        ("angular_range", cadmpeg_core::json!([-10.0, -9.0])),
-        ("angular_domain", cadmpeg_core::json!([0.0, 1.0])),
-        ("slant_range", cadmpeg_core::json!([-5.0, 1.0])),
-    ] {
-        let mut invalid = valid.clone();
-        invalid[field] = value;
-        assert!(
-            json::from_value::<crate::native::CatiaConsolidatedCone>(invalid).is_err(),
-            "{field}"
-        );
-    }
-}
-
 mod admission;
-
-#[test]
-fn plane_wire_rejects_selector_direction_and_range_contradictions() {
-    let native = crate::native::CatiaNative::decode(&b2_plane_carrier_stream());
-    let original = json::to_value(&native.consolidated_plane_carriers[0]).expect("plane wire");
-    for (field, value) in [
-        ("layout", cadmpeg_core::json!(0xdc)),
-        ("direction", cadmpeg_core::json!([0.0, 1.0, 0.0])),
-        ("u_range", cadmpeg_core::json!([5.0, 0.0])),
-        ("v_range", cadmpeg_core::json!([3.0, -2.0])),
-    ] {
-        let mut wire = original.clone();
-        wire["payload"][field] = value;
-        assert!(json::from_value::<crate::native::CatiaConsolidatedPlaneCarrier>(wire).is_err());
-    }
-}

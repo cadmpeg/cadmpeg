@@ -30,17 +30,8 @@ fn header(out: &mut Vec<u8>, class_tag: &[u8; 3], record_index: u32) {
 
 fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: "f3d:Design/BulkStream.dat:construction-group#90".into(),
-        scope_record_index: 80,
-        scope_reference_ordinal: 0,
-        record_index: 90,
         byte_offset: 1000,
         class_tag: DesignClassTag::try_from("289".to_owned()).unwrap(),
-        members: vec![Located {
-            value: 100,
-            offset: 1026,
-        }],
-        lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(
             DesignConstructionOperandGroupFrameDraft {
                 trailing_records: vec![Located {
@@ -53,10 +44,16 @@ fn group() -> DesignConstructionOperandGroup {
             },
         )
         .unwrap(),
-        operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE),
         role_offset: 1110,
         paired_class_tag: DesignClassTag::try_from("259".to_owned()).unwrap(),
         paired_byte_offset: 1200,
+        ..crate::design::test_support::operand_group_draft(
+            "f3d:Design/BulkStream.dat:construction-group#90".into(),
+            80,
+            90,
+            crate::design::test_support::located_members(&[100], 1026),
+            DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE),
+        )
     })
     .unwrap()
 }
@@ -109,7 +106,6 @@ fn chain(inner_loop: bool) -> Vec<u8> {
     bytes
 }
 
-/// The header of the selection record, at the start of the stream.
 fn selection_header() -> DesignRecordHeader {
     DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
@@ -302,9 +298,6 @@ fn compact_profile_selection_requires_its_entry_kind_and_complete_counts() {
     assert!(parse(&wrong_flag).is_none());
 }
 
-/// The `compact_chain` records with owner text `owner` and a compact
-/// sketchless chain record 101 whose reference to selection record 100 has
-/// the compact spelling, or the typed spelling when `typed_reference_back`.
 fn compact_sketchless_chain(owner: &str, typed_reference_back: bool) -> Vec<u8> {
     let plain = compact_chain();
     let owner_at = plain

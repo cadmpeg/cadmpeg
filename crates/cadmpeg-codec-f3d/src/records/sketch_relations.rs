@@ -101,9 +101,7 @@ pub(crate) fn constraint_kinds_iter(state: u64) -> impl Iterator<Item = SketchCo
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SketchRelationReference {
-    /// Indexed Design record whose identity has not been resolved.
     Index(u32),
-    /// Resolved identity, which contains its indexed Design record reference.
     Resolved(SketchRelationOperand),
 }
 
@@ -398,8 +396,6 @@ impl std::error::Error for SketchRelationPayloadError {}
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "SketchRelationSerde")]
 pub(crate) struct SketchRelation {
-    #[cfg(test)]
-    clone_probe: SketchRelationCloneProbe,
     /// Globally unique deterministic identifier for this native record.
     pub(crate) id: String,
     /// Index of this relation record within the `BulkStream` tree.
@@ -433,23 +429,6 @@ pub(crate) struct SketchRelation {
     return_members: SketchRelationReturnMembers,
     /// Complete variable-width source record for native replay/write.
     raw_bytes: NativeBytes<Vec<u8>>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static SKETCH_RELATION_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-#[derive(Debug, PartialEq, Eq)]
-struct SketchRelationCloneProbe;
-
-#[cfg(test)]
-impl Clone for SketchRelationCloneProbe {
-    fn clone(&self) -> Self {
-        SKETCH_RELATION_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self
-    }
 }
 
 struct FilteredColumn<'a, T, U> {
@@ -613,8 +592,6 @@ impl SketchRelation {
             }
         }
         Ok(Self {
-            #[cfg(test)]
-            clone_probe: SketchRelationCloneProbe,
             id: draft.id,
             record_index: draft.record_index,
             class_tag: draft.class_tag,
@@ -1191,6 +1168,3 @@ pub(crate) struct SketchPatternDirection {
     /// Optional record index of the distance parameter value record.
     pub(crate) distance_parameter: Option<u32>,
 }
-
-#[cfg(test)]
-mod tests;

@@ -5,6 +5,7 @@ use crate::loss::Diagnostics;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
@@ -88,8 +89,6 @@ impl From<crate::curves::GeometryError> for CandidateError {
 #[derive(Debug)]
 enum ReferenceFailure {
     Semantic(String),
-    /// The reference payload does not parse; the product install gives up
-    /// its object record.
     GivenUp,
     Codec(cadmpeg_core::CodecError),
 }
@@ -131,18 +130,14 @@ struct ClassOutcome<'a> {
     retained: usize,
     native: Option<(RhinoLossCode, NonZeroUsize)>,
     attribute_degraded: usize,
-    /// Source orders of the framed records the decoder gave up, and why.
     failed_framed: Vec<(usize, Failure)>,
     first_object: &'a ObjectRecord,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ObjectReference {
-    /// Exactly one record owns the UUID; the value is its source order.
     Resolved(usize),
-    /// No record owns the UUID.
     Missing,
-    /// Several records own the UUID, so no single record can be selected.
     Ambiguous,
 }
 
@@ -358,7 +353,6 @@ pub(crate) struct DecodeContext<'a> {
     retention: SourceRetention,
     mesh_budget: crate::mesh::MeshBudget,
     geometry_transferred: bool,
-    /// Transactional report buckets produced by semantic decode phases.
     report: ReportBuckets,
     instance_selection: Option<InstanceSelection>,
     instance_display: Option<InstanceDisplay>,
@@ -366,22 +360,17 @@ pub(crate) struct DecodeContext<'a> {
     definition_candidates: HashMap<crate::wire::Uuid, usize>,
     expansion_budget: ExpansionBudget,
     expansion_undo: Option<ExpansionUndo>,
-    /// Definition members that failed to decode in a rejected expansion.
     failed_members: BTreeMap<usize, Failure>,
-    /// The mesh objects committed, by tessellation id: each is a mesh body of
-    /// the root, stated with its own name, colour, and visibility once the
-    /// root exists.
     mesh_bodies: HashMap<String, MeshBody>,
-    /// The display state of each object decoded, by the key its source
-    /// associations carry.
     object_presentations: object_presentation::ObjectPresentations,
-    /// The history records whose native arena was admitted.
     history: &'a [crate::history::HistoryRecord],
-    /// The native features the decoded objects state in the design.
     pending_natives: Vec<PendingNative>,
     views: crate::views::ViewTables,
     layouts: Layouts,
     pending_details: Vec<annotations::PendingDetail>,
+    /// The object record of each transferred dimension that names a dimension
+    /// style, and the style.
+    dimension_styles: Vec<(usize, crate::wire::Uuid)>,
 }
 
 struct MeshBody {
@@ -442,6 +431,7 @@ impl<'a> DecodeContext<'a> {
             views,
             layouts,
             pending_details: Vec::new(),
+            dimension_styles: Vec::new(),
         };
         context.retain_object_records()?;
         context.retain_opaque_records()?;
@@ -510,8 +500,6 @@ impl<'a> DecodeContext<'a> {
             .map(|(_, links)| links)
     }
 
-    /// The bodies each object committed, for the objects whose UUID no other
-    /// object holds.
     fn object_bodies(&self) -> crate::history::v11::ObjectBodies {
         let document = self.session.document();
         let bodies = document
@@ -648,7 +636,6 @@ impl<'a> DecodeContext<'a> {
         self.session.document_mut().expect("test document mutation")
     }
 
-    /// Marks one retained object as successfully decoded.
     pub(crate) fn mark_decoded(&mut self, source_order: usize) -> bool {
         self.transition(source_order, GeometryOutcome::Decoded)
     }
@@ -2175,6 +2162,7 @@ impl<'a> DecodeContext<'a> {
         }
         let presentation =
             crate::presentation::install(ctx, self.token, self.scan, self.session.document_mut()?)?;
+        self.charge_unstored_dimension_styles()?;
         self.report.typed_losses.extend(presentation.losses);
         given_up.extend(presentation.given_up);
         for source in presentation.opaque_records {
@@ -2364,15 +2352,12 @@ impl<'a> DecodeContext<'a> {
         );
         let (mut ir, unknowns) = self.session.into_parts();
         source_fidelity.attach_native_unknown_records(&mut ir, "rhino", unknowns, ctx)?;
-        let untyped = self
-            .opaque_records
-            .iter()
-            .map(|record| record.id().clone())
-            .collect::<Vec<_>>();
-        source_fidelity.retain_unknown_records("", self.opaque_records)?;
-        for id in untyped {
-            source_fidelity.mark_untyped(id.as_str(), [cadmpeg_core::decode::ArenaClass::Model])?;
-        }
+        source_fidelity.retain_unknown_records(
+            "",
+            self.opaque_records
+                .into_iter()
+                .map(|record| record.with_untyped([cadmpeg_core::decode::ArenaClass::Model])),
+        )?;
         losses.extend(crate::container::commit_given_up(
             ctx,
             self.scan.data,
@@ -2412,14 +2397,6 @@ impl<'a> DecodeContext<'a> {
         if self.history.is_empty() && natives.is_empty() {
             return Ok(());
         }
-        let root = self
-            .session
-            .document()
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.is_root())
-            .map(|definition| definition.id.clone());
         let ctx = self.expand.ctx();
         let objects = self.object_bodies();
         let source = crate::history::v11::Source {
@@ -2427,35 +2404,32 @@ impl<'a> DecodeContext<'a> {
             archive: self.archive(),
             scale: self.neutral_scale(),
         };
-        let design = ctx.run_part(|| {
-            let root = root.ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("the document has no root product")
-            })?;
-            crate::history::v11::project(
-                ctx,
-                self.history,
-                &objects,
-                source,
-                root,
-                &natives,
-                self.session.document(),
-            )
-        })?;
-        match design {
-            Ok(design) => {
-                let document = self.session.document_mut()?;
-                document.design.features = design.features;
-                document.design.containers = design.containers;
-                document.design.scopes.push(design.scope);
-                self.report.typed_losses.extend(design.losses);
-            }
-            Err(error) => self.report.typed_losses.push(Cause::Undecoded.note(format!(
-                "rhino v11 design is not stated ({} history record(s), {} native object \
-                 feature(s)): {error}",
-                self.history.len(),
-                natives.len()
-            ))),
-        }
+        let history = self.history;
+        project_layer(
+            ctx,
+            &cadmpeg_ir::codec_id!("rhino"),
+            self.session.document_mut()?,
+            &mut self.report.typed_losses,
+            |ir, losses| {
+                let root = ir
+                    .model
+                    .product_definitions
+                    .iter()
+                    .find(|definition| definition.is_root())
+                    .map(|definition| definition.id.clone())
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("the document has no root product")
+                    })?;
+                let design = crate::history::v11::project(
+                    ctx, history, &objects, source, root, &natives, ir,
+                )?;
+                ir.design.features = design.features;
+                ir.design.containers = design.containers;
+                ir.design.scopes.push(design.scope);
+                losses.extend(design.losses);
+                Ok(())
+            },
+        )?;
         Ok(())
     }
 
@@ -3942,7 +3916,6 @@ struct StagedBrepSurface {
 
 struct StagedBrepCurve {
     id: cadmpeg_ir::ids::CurveId,
-    /// The arcs along the parameter of the curve.
     arcs: CoordinateArcs,
 }
 
@@ -4687,8 +4660,6 @@ pub(crate) fn stage_brep(
     Ok(staged)
 }
 
-/// The loops of `face` in its order, with the roles that their types state. A
-/// slit bounds the face like an inner loop.
 fn face_loops(
     raw: &crate::brep::RawBrep,
     face: &crate::brep::ResolvedFace,
@@ -5174,28 +5145,7 @@ fn region_shell_groups(
     components: &[usize],
 ) -> Result<ShellGrouping, crate::curves::GeometryError> {
     if raw.minor < 3 || raw.regions.is_empty() {
-        let mut face_groups =
-            ctx.alloc_filled(components.len(), 0usize, "Rhino Brep fallback face groups")?;
-        let mut groups = HashMap::new();
-        for (face, component) in components.iter().copied().enumerate() {
-            push_group_face(&mut groups, component, face);
-        }
-        let groups = ordered_group_faces(groups);
-        let mut shells = Vec::new();
-        for (group, (_component, faces)) in groups.into_iter().enumerate() {
-            for face in &faces {
-                face_groups[*face] = group;
-            }
-            shells.push(ShellGroup {
-                region: group,
-                faces,
-            });
-        }
-        return Ok(ShellGrouping {
-            face_groups,
-            shells,
-            fallback: false,
-        });
+        return component_shells(ctx, components, false);
     }
     let mut face_groups =
         ctx.alloc_filled(components.len(), 0usize, "Rhino Brep region face groups")?;
@@ -5212,18 +5162,18 @@ fn region_shell_groups(
             continue;
         };
         if *slot != usize::MAX {
-            return region_shell_groups_without_records(ctx, components);
+            return component_shells(ctx, components, true);
         }
         *slot = region;
     }
-    let mut grouped = HashMap::new();
+    let mut grouped = BTreeMap::<(usize, usize), Vec<usize>>::new();
     for (face, &region) in face_groups.iter().enumerate() {
         if region == usize::MAX {
-            return region_shell_groups_without_records(ctx, components);
+            return component_shells(ctx, components, true);
         }
-        push_group_face(&mut grouped, (region, components[face]), face);
+        let shell = grouped.entry((region, components[face])).or_default();
+        shell.push(face);
     }
-    let grouped = ordered_group_faces(grouped);
     let mut shells = Vec::new();
     for (group, ((region, _component), faces)) in grouped.into_iter().enumerate() {
         for face in &faces {
@@ -5238,48 +5188,31 @@ fn region_shell_groups(
     })
 }
 
-fn region_shell_groups_without_records(
+/// One shell in a region of its own for each connected group of faces, in the
+/// order of the labels, where `components` gives the label of each face.
+fn component_shells(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     components: &[usize],
+    fallback: bool,
 ) -> Result<ShellGrouping, crate::curves::GeometryError> {
     let mut face_groups =
         ctx.alloc_filled(components.len(), 0usize, "Rhino Brep incidence face groups")?;
-    let mut groups = HashMap::new();
-    for (face, component) in components.iter().copied().enumerate() {
-        push_group_face(&mut groups, component, face);
+    let mut grouped = BTreeMap::<usize, Vec<usize>>::new();
+    for (face, &component) in components.iter().enumerate() {
+        grouped.entry(component).or_default().push(face);
     }
-    let groups = ordered_group_faces(groups);
     let mut shells = Vec::new();
-    for (group, (_component, faces)) in groups.into_iter().enumerate() {
-        for face in &faces {
-            face_groups[*face] = group;
+    for (region, faces) in grouped.into_values().enumerate() {
+        for &face in &faces {
+            face_groups[face] = region;
         }
-        shells.push(ShellGroup {
-            region: group,
-            faces,
-        });
+        shells.push(ShellGroup { region, faces });
     }
     Ok(ShellGrouping {
         face_groups,
         shells,
-        fallback: true,
+        fallback,
     })
-}
-
-fn push_group_face<K: Eq + std::hash::Hash>(
-    groups: &mut HashMap<K, Vec<usize>>,
-    key: K,
-    face: usize,
-) {
-    let faces = groups.entry(key).or_default();
-
-    faces.push(face);
-}
-
-fn ordered_group_faces<K: Ord>(groups: HashMap<K, Vec<usize>>) -> Vec<(K, Vec<usize>)> {
-    let mut ordered: Vec<_> = groups.into_iter().collect();
-    ordered.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-    ordered
 }
 
 fn append_curve_warnings<P: std::fmt::Display + Copy>(
@@ -5902,7 +5835,12 @@ fn full_source_attributes(
     if let Some(units) = &settings.units {
         attribute!("unit_value", units.unit.value());
         match &units.unit {
-            crate::settings::UnitSystem::None => attribute!("unit_system", "none"),
+            crate::settings::UnitSystem::None => {
+                attribute!("unit_system", "none");
+                losses.push(RhinoLossCode::GeometryLengthUnitAssumed.note(
+                    "the document stores unit system none; length values are read as millimetres",
+                ));
+            }
             crate::settings::UnitSystem::Unset => attribute!("unit_system", "unset"),
             crate::settings::UnitSystem::Standard(value) => {
                 attribute!("unit_system", format_args!("standard:{}", value.value()));

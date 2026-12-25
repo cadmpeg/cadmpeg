@@ -34,13 +34,8 @@ use crate::resolved_features::terminations::{
 
 pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) hole_bodies: HashMap<String, Vec<u32>>,
-    /// The record of the feature that made each body of [`Self::hole_bodies`],
-    /// where every lane that holds the hole gives the same ones.
     pub(in crate::design_v11) hole_makers: HashMap<String, Vec<String>>,
-    /// The bodies that the scope of each hole names, each by the list of a
-    /// face of it, where every lane that holds the hole names the same.
     pub(in crate::design_v11) hole_targets: HashMap<String, Vec<Vec<u32>>>,
-    /// The translation of each body move.
     pub(in crate::design_v11) body_moves: BTreeMap<String, [Length; 3]>,
     pub(in crate::design_v11) combines: HashMap<String, CombineSelection>,
     pub(in crate::design_v11) drafts: HashMap<String, DraftOperands>,
@@ -293,8 +288,6 @@ impl<'a> Objects<'a> {
     }
 }
 
-/// The records of the features that made the bodies `ids` of the lane `lane`,
-/// in their order. `None` where one of them has no one maker.
 fn makers(
     histories: &[FeatureHistory],
     lane: &FeatureInputLane,

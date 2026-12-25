@@ -88,10 +88,7 @@ impl TryFrom<u64> for DesignParameterDiscriminator {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DesignParameterSource {
-    /// A document parameter. The discriminated form stores a family
-    /// discriminator; the typed compact form stores none.
     User {
-        /// Localized document-parameter source kind.
         source_kind: NonBlankString,
         family_discriminator: Option<Located<DesignParameterDiscriminator>>,
     },
@@ -162,8 +159,7 @@ pub(crate) struct DesignParameterFlags {
 }
 
 /// One indexed Design parameter or expression record.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignParameterSerde")]
 pub(crate) struct DesignParameter {
     /// Globally unique deterministic identifier for this native record.
@@ -201,37 +197,6 @@ pub(crate) struct DesignParameter {
     flags: DesignParameterFlags,
     /// Value of a text parameter, which can be empty.
     text_value: Option<Located<String>>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static PARAMETER_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignParameter {
-    fn clone(&self) -> Self {
-        PARAMETER_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            byte_offset: self.byte_offset,
-            class_tag: self.class_tag.clone(),
-            record_index: self.record_index,
-            source_ordinal: self.source_ordinal,
-            source: self.source.clone(),
-            expression: self.expression.clone(),
-            expression_offset: self.expression_offset,
-            source_kind_offset: self.source_kind_offset,
-            unit: self.unit.clone(),
-            name: self.name.clone(),
-            name_offset: self.name_offset,
-            evaluated_value: self.evaluated_value,
-            evaluated_value_offset: self.evaluated_value_offset,
-            comment: self.comment.clone(),
-            flags: self.flags,
-            text_value: self.text_value.clone(),
-        }
-    }
 }
 
 pub(crate) struct DesignParameterDraft {
@@ -778,8 +743,7 @@ impl From<DesignParameter> for DesignParameterSerde {
 }
 
 /// Indexed record that owns one Design parameter.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignParameterOwnerSerde")]
 pub(crate) struct DesignParameterOwner {
     id: String,
@@ -796,33 +760,6 @@ pub(crate) struct DesignParameterOwner {
     text_value: Option<Located<String>>,
     base_index: u32,
     order: ParameterFrameOrder,
-}
-
-#[cfg(test)]
-thread_local! {
-    static PARAMETER_OWNER_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignParameterOwner {
-    fn clone(&self) -> Self {
-        PARAMETER_OWNER_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            byte_offset: self.byte_offset,
-            frame_length: self.frame_length,
-            class_tag: self.class_tag.clone(),
-            scope_record_index: self.scope_record_index,
-            local_ordinal: self.local_ordinal,
-            evaluated_value: self.evaluated_value,
-            evaluated_value_offset: self.evaluated_value_offset,
-            owned_ordinal: self.owned_ordinal,
-            variant: self.variant,
-            text_value: self.text_value.clone(),
-            base_index: self.base_index,
-            order: self.order,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1195,8 +1132,7 @@ impl DesignCompanionPayload {
 }
 
 /// Fixed prefix of the indexed record paired with a Design parameter owner.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignParameterCompanionWire")]
 pub(crate) struct DesignParameterCompanion {
     id: String,
@@ -1207,28 +1143,6 @@ pub(crate) struct DesignParameterCompanion {
     timestamp_micros: NonZeroU64,
     timestamp_micros_offset: u64,
     payload: Option<DesignCompanionPayload>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static PARAMETER_COMPANION_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignParameterCompanion {
-    fn clone(&self) -> Self {
-        PARAMETER_COMPANION_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            byte_offset: self.byte_offset,
-            class_tag: self.class_tag.clone(),
-            record_index: self.record_index,
-            owner_record_index: self.owner_record_index,
-            timestamp_micros: self.timestamp_micros,
-            timestamp_micros_offset: self.timestamp_micros_offset,
-            payload: self.payload.clone(),
-        }
-    }
 }
 
 impl DesignParameterCompanion {
@@ -1453,6 +1367,3 @@ fn deserialize_companion_timestamp<'de, D: Deserializer<'de>>(
     NonZeroU64::new(u64::deserialize(deserializer)?)
         .ok_or_else(|| serde::de::Error::custom("timestamp_micros must be nonzero"))
 }
-
-#[cfg(test)]
-mod tests;

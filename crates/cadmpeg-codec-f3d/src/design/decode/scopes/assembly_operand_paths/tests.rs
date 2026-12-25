@@ -24,8 +24,6 @@ fn push_guid(bytes: &mut Vec<u8>, guid: &str) {
         bytes.extend_from_slice(&unit.to_le_bytes());
     }
 }
-/// An identity-qualified counted path record whose dynamic class tag is
-/// `class_tag`: one occurrence GUID, then the four identity GUIDs.
 fn identity_qualified_path_bytes(class_tag: [u8; 3], identities: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3_u32.to_le_bytes());

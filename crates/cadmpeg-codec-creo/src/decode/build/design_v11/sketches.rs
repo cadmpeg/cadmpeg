@@ -53,7 +53,7 @@ use crate::decode::sketch_ids::{
     sketch_feature_id,
 };
 use crate::decode::uniqueness::exactly_one;
-use crate::loss::{CreoLossCode, NAMED_INSTANCES_PER_NOTE};
+use crate::loss::CreoLossCode;
 
 const SKETCH_POINT: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "model", "sketch_point");
@@ -71,15 +71,10 @@ const END_AGREEMENT: f64 = 1e-6;
 /// of its own (§5.2).
 pub(super) struct Owners<'a> {
     sketches: BTreeMap<&'a SketchId, FeatureId>,
-    /// The section each feature's operation names.
     profiles: BTreeMap<&'a FeatureId, &'a SketchId>,
-    /// The sketch of each listed sketch feature.
     listed: BTreeMap<FeatureId, &'a SketchId>,
-    /// The section each feature owns whose role in its operation is not read.
     held: BTreeMap<FeatureId, &'a SketchId>,
     outside: Vec<&'a Section>,
-    /// The owner of each section that no row holds, by the sketch feature
-    /// identity its parameters state.
     unlisted: BTreeMap<FeatureId, FeatureId>,
 }
 
@@ -207,10 +202,7 @@ fn profile<'a>(operation: &Operation, sections: &'a [Section]) -> Option<&'a Sec
 }
 
 struct Join {
-    /// The feature whose row holds the definition, or the sketch feature of a
-    /// section no row holds.
     row: FeatureId,
-    /// The feature the definition names.
     definition: Option<FeatureId>,
 }
 
@@ -262,10 +254,7 @@ impl Dropped {
                 "Section relations name a parameter that states no quantity; they state the value that the relation stores, or no value",
             ),
         ] {
-            losses.extend(
-                ids.chunks(NAMED_INSTANCES_PER_NOTE)
-                    .map(|ids| code.note(format!("{text}: {}", ids.join(", ")))),
-            );
+            losses.extend(code.notes_naming(text, &ids));
         }
     }
 }
@@ -471,7 +460,6 @@ fn agree(a: FinitePoint2, b: FinitePoint2) -> bool {
 
 enum Standing {
     At(FinitePoint2),
-    /// The decoder does not evaluate the curve there.
     Unread,
 }
 
@@ -482,7 +470,6 @@ struct Points {
     curves: BTreeMap<SketchEntityId, Option<PlanarCurve>>,
     unread: BTreeMap<SketchEntityId, String>,
     point_entities: BTreeSet<SketchEntityId>,
-    /// The point entity at each point of a curve.
     standing: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
     minted: BTreeMap<SketchEntityId, SketchEntity<Planar>>,
     roles: BTreeMap<SketchEntityId, Vec<EntityRole<Planar>>>,
@@ -705,9 +692,7 @@ fn minted_point(record: &str) -> Option<SketchEntityId> {
 
 struct Stated {
     statement: Statement<Planar>,
-    /// Whether the row names a point that its curve does not have.
     unplaced: bool,
-    /// Whether the row names a parameter that states no quantity.
     unread: bool,
 }
 

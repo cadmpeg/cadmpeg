@@ -302,7 +302,6 @@ fn a_side_that_ends_off_the_section_plane_proves_nothing() {
 fn a_section_holds_the_points_of_its_arcs_and_not_those_of_their_circles() {
     let mut sketch = square(LOW, 0.0);
     sketch.primitives.truncate(1);
-    // The quarter turn from (2, 0) to (0, 2).
     sketch.primitives[0].curve = Curve::Arc {
         center: [0.0, 0.0],
         radius: 2.0,

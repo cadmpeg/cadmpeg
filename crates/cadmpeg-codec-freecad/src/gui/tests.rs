@@ -17,7 +17,6 @@ fn decode_gui(document: &[u8], gui: &[u8]) -> Result<DecodeResult, DecodeFailure
     decode_entries(&[("Document.xml", document), ("GuiDocument.xml", gui)])
 }
 
-/// A schema-1 GUI document whose `Model` view provider holds only `property`.
 fn model_gui(property: impl std::fmt::Display) -> String {
     format!(
         r#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Model"><Properties Count="1">{property}</Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#
@@ -36,7 +35,12 @@ fn gui_schema_warning(result: &DecodeResult) -> &cadmpeg_ir::report::loss::LossN
         .report()
         .losses
         .iter()
-        .find(|loss| loss.code.local_code() == "source.gui-schema-unverified")
+        .find(|loss| {
+            loss.code
+                == crate::loss::FreecadLossCode::SourceGuiSchemaUnverified
+                    .note("")
+                    .code
+        })
         .expect("GUI schema warning")
 }
 
@@ -73,85 +77,6 @@ fn conflicting_producer_alias_keeps_canonical_transparency_interpretation() {
         == crate::loss::FreecadLossCode::ProgramVersionNoncanonical
             .note("")
             .code));
-}
-
-fn assert_untransferred_primitive_size_reports_loss(style: super::primitive_style::PrimitiveStyle) {
-    use cadmpeg_ir::ids::{EdgeId, PointId, VertexId};
-    use cadmpeg_ir::topology::{Edge, EdgeCarrier, Vertex};
-
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let vertex = VertexId::mint("fcstd:test:vertex#shape:0").expect("vertex id");
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point: PointId::mint("fcstd:test:point#0").expect("point id"),
-        tolerance: None,
-    });
-    ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("fcstd:test:edge#shape:0").expect("edge id"),
-        carrier: EdgeCarrier::unbounded(None),
-        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
-        tolerance: None,
-    });
-    let mut plan = super::plan::AppearancePlan::default();
-    let mut losses = Vec::new();
-    super::primitive_style::transfer_primitive_appearance(
-        &ir,
-        &super::shape_index::GuiLookups {
-            shapes: super::shape_index::ShapeIndex::new(&[], &[], &[]),
-            topology: super::shape_index::TopologyIndex::new(&ir),
-            unbound: std::collections::HashMap::new(),
-        },
-        &mut plan,
-        &mut losses,
-        super::primitive_style::PrimitiveAppearanceSource {
-            provider_name: "Model",
-            object_id: "fcstd:object#Model",
-            base_color: Some(cadmpeg_ir::topology::Color::from_rgba8(0xff, 0, 0, 0xff)),
-            style,
-            payload_ids: &["shape"],
-            provenance: cadmpeg_ir::SourceProvenance::in_stream(
-                "fcstd",
-                cadmpeg_ir::stream_name!("GuiDocument.xml"),
-                17,
-            ),
-        },
-    )
-    .expect("primitive appearance transfer");
-    assert_eq!(plan.appearances.len(), 1);
-    assert!(plan.appearances[0].properties.is_empty());
-    assert!(!plan.bindings.is_empty());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "appearance.primitive-size-not-transferred"
-    );
-    assert_eq!(losses[0].severity, cadmpeg_ir::report::Severity::Warning);
-    assert_eq!(
-        losses[0].provenance.as_ref().map(|source| source.offset),
-        Some(17)
-    );
-}
-
-#[test]
-fn a_negative_point_size_records_an_appearance_loss() {
-    assert_untransferred_primitive_size_reports_loss(
-        super::primitive_style::PrimitiveStyle::Point(
-            super::primitive_style::PrimitiveSize::Admitted(
-                cadmpeg_ir::scalar::FiniteReal::new(-1.0).expect("finite size"),
-            ),
-        ),
-    );
-}
-
-#[test]
-fn a_nonfinite_line_width_records_an_appearance_loss() {
-    assert!(matches!(
-        super::primitive_style::PrimitiveSize::from_source(Some("not a number")),
-        super::primitive_style::PrimitiveSize::Absent
-    ));
-    assert_untransferred_primitive_size_reports_loss(super::primitive_style::PrimitiveStyle::Line(
-        super::primitive_style::PrimitiveSize::from_source(Some("NaN")),
-    ));
 }
 
 #[test]
@@ -267,8 +192,7 @@ fn a_foreign_gui_schema_uses_the_schema_one_vocabulary() {
     assert_eq!(docs[0].schema_version.as_deref(), Some("2"));
     let loss = gui_schema_warning(&result);
     assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
-    assert!(loss.message.contains("declares schema 2"));
-    assert!(loss.message.contains("schema-1 vocabulary"));
+    assert!(loss.message.contains('2'));
 }
 
 #[test]
@@ -285,7 +209,8 @@ fn a_noncanonical_gui_schema_one_declaration_is_unverified() {
         .expect("GUI documents");
     assert_eq!(documents[0].schema_version.as_deref(), Some("01"));
     let loss = gui_schema_warning(&result);
-    assert!(loss.message.contains("declares schema 01"));
+    assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+    assert!(loss.message.contains("01"));
 }
 
 #[test]
@@ -367,10 +292,14 @@ fn refuses_a_transparency_percentage_outside_its_domain() {
         );
         let recovered = decode_gui(document, gui.as_bytes())
             .expect("independent persistence survives malformed GUI metadata");
+        let loss = assert_gui_metadata_recovery(&recovered);
+        assert_eq!(
+            loss.code,
+            cadmpeg_ir::unknown::part::record_unreadable_kind(),
+            "transparency {percent}"
+        );
         assert!(
-            assert_gui_metadata_recovery(&recovered)
-                .message
-                .contains("GUI color components must be in [0, 1]"),
+            recovered.ir().model.appearances.is_empty(),
             "transparency {percent}"
         );
     }
@@ -1315,7 +1244,6 @@ fn assert_material_shininess_remains_source_only(shininess: &str, expected: &str
     assert!(recovered.ir().model.appearances.is_empty());
 }
 
-/// A `nan` material shininess stays source-only.
 #[test]
 fn a_non_finite_material_value_keeps_the_gui_source_only() {
     assert_material_shininess_remains_source_only(

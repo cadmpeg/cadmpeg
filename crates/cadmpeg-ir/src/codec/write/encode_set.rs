@@ -101,25 +101,14 @@ pub(super) fn output_document(
             }
         }
     }
-    let listed = |definition: &'_ ProductDefinition| -> Vec<BodyId> {
-        definition
-            .bodies
-            .iter()
-            .chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-            .cloned()
-            .collect()
-    };
-    let kept: BTreeSet<BodyId> = held
+    let kept: BTreeSet<&BodyId> = held
         .iter()
         .filter_map(|id| definitions.get(id))
-        .flat_map(|definition| listed(definition))
+        .flat_map(|definition| definition.listed_bodies())
         .collect();
-    let owned: BTreeSet<BodyId> = model.product_definitions.iter().flat_map(listed).collect();
+    let owned: BTreeSet<&BodyId> = (model.product_definitions.iter())
+        .flat_map(ProductDefinition::listed_bodies)
+        .collect();
     let removed: BTreeSet<&BodyId> = ir
         .geometry
         .bodies
@@ -131,6 +120,7 @@ pub(super) fn output_document(
         ir.clone()
     } else {
         super::without_faces_and_bodies(
+            ctx,
             ir,
             &BTreeSet::new(),
             &removed.iter().map(|body| body.as_str()).collect(),
@@ -203,17 +193,13 @@ pub(super) struct Holdings {
 }
 
 struct Output {
-    /// The records each record named that the output left out.
     needs: BTreeMap<String, BTreeSet<String>>,
-    /// The records the output holds in a partial form.
     partial: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy)]
 enum Unheld {
-    /// The output left the record out.
     Dropped,
-    /// The output holds the record in a partial form.
     Partial,
 }
 
@@ -364,11 +350,8 @@ fn identities(ir: &CadIr) -> BTreeSet<&str> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reach {
-    /// The output whose definitions a stated owner names.
     Held,
-    /// The output of another definition.
     Other,
-    /// No definition owns the record.
     Unowned,
 }
 
@@ -514,12 +497,7 @@ fn unheld_records(
         .filter(|(_, definition)| matches!(definition.storage, Storage::File { .. }))
         .filter_map(|(id, _)| Some((id.as_str().split_once('#')?.1, *id)))
         .collect();
-    let scoped = |id: &str| {
-        let scope = id.split(':').nth(1).unwrap_or_default();
-        scope
-            .split_once('@')
-            .map(|(key, _)| of(files.get(key).copied()))
-    };
+    let scoped = |id: &str| crate::ids::component::key(id).map(|key| of(files.get(key).copied()));
     let mut others = Vec::new();
     let mut unowned = Vec::new();
     let mut sort = |home: &'static str,

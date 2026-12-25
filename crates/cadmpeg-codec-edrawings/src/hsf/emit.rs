@@ -18,7 +18,7 @@
 use std::collections::{btree_map, BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::design::configuration::{
@@ -47,7 +47,7 @@ use super::appearance::{
     parse_shell_uvs, AppearanceContext, EmittedOccurrence, FinishInputs, PreparedBody,
 };
 use super::shape::{append_shell_with_attrs, MeshData};
-use super::structure::{Component, Structure};
+use super::structure::{column_transform, Component, Structure, RIGID_MATRIX_TOL};
 use super::tree::{ClaimedSide, SegmentTree};
 use crate::loss::EdrawingsLossCode;
 use crate::mesh_brep::{
@@ -59,8 +59,9 @@ const ADMIT_ENTITIES: &str = "edrawings_entity";
 const POSITION_BYTES: u64 = 24;
 const NORMAL_BYTES: u64 = 24;
 const TRIANGLE_BYTES: u64 = 12;
+/// Most names a loss message lists.
 // resource-cap: MAX_LISTED = N
-const MAX_LISTED: usize = 5;
+pub(super) const MAX_LISTED: usize = 5;
 
 struct Built {
     id: BodyId,
@@ -280,37 +281,29 @@ fn ancestor_listing<'s>(
     None
 }
 
+/// The occurrence transform of a stream matrix, in millimetres, with a
+/// rounded rotation made exact. `None` when a value is not finite.
 fn placement(matrix: Option<&[f32; 12]>, unit_scale: f64) -> Option<Transform> {
     let Some(matrix) = matrix else {
         return Some(Transform::identity());
     };
-    let [r0, r1, r2, r3, r4, r5, r6, r7, r8, tx, ty, tz] = matrix.map(f64::from);
-    Transform::affine([
-        [r0, r3, r6, tx * unit_scale],
-        [r1, r4, r7, ty * unit_scale],
-        [r2, r5, r8, tz * unit_scale],
-    ])
+    let stored = column_transform(matrix, unit_scale)?;
+    Some(
+        stored
+            .nearest_rigid(RIGID_MATRIX_TOL)
+            .map_or(stored, Transform::from),
+    )
 }
 
-fn lead(items: &[String]) -> String {
-    let shown: Vec<&str> = items.iter().take(MAX_LISTED).map(String::as_str).collect();
-    let more = items.len() - shown.len();
-    if more > 0 {
-        format!("{} and {more} more", shown.join(", "))
-    } else {
-        shown.join(", ")
-    }
+/// `names` as a loss message lists them.
+fn lead(names: impl IntoIterator<Item = impl std::fmt::Display>) -> NamedCount {
+    NamedCount::showing(MAX_LISTED).with(names)
 }
 
 struct BodySets {
-    /// Distinct body sets in order of first use.
     sets: Vec<Vec<usize>>,
-    /// Index into `sets` by instance node.
     of_instance: HashMap<usize, usize>,
-    /// Instance nodes that name no library body.
     unresolved: Vec<usize>,
-    /// Include references that name no library body in instances that name
-    /// another one.
     dangling: usize,
 }
 
@@ -612,21 +605,11 @@ fn structure_losses(structure: &Structure, losses: &mut Vec<LossNote>) {
             lead(&names)
         )));
     }
-    if structure.duplicate_body_count > 0 {
-        let extra = if structure.duplicate_body_count > structure.duplicate_bodies.len() {
-            structure.duplicate_body_count - structure.duplicate_bodies.len()
-        } else {
-            0
-        };
-        let suffix = if extra > 0 {
-            format!("{} and {extra} more", structure.duplicate_bodies.join(", "))
-        } else {
-            lead(&structure.duplicate_bodies)
-        };
+    if !structure.duplicate_bodies.is_empty() {
         losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
-            "{} library body definitions repeated an existing canonical path and were merged: \
-             {suffix}",
-            structure.duplicate_body_count
+            "{} library body definitions repeated an existing canonical path and were merged: {}",
+            structure.duplicate_bodies.count(),
+            structure.duplicate_bodies
         )));
     }
     if structure.ignored_includes > 0 {
@@ -791,24 +774,13 @@ fn emit_design(
     } else {
         active_arrangements
     };
-    let spanned = ir.spanned_definitions(root_def_id);
-    let unproduced: BTreeSet<BodyId> = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| spanned.contains(definition.id.as_str()))
-        .flat_map(|definition| definition.bodies.iter().cloned())
-        .collect();
-    ir.design.scopes.push(DesignScope {
-        definition: root_def_id.clone(),
-        roots: Vec::new(),
+    let mut scope = DesignScope {
         active_configuration: active_config_id,
         active_arrangements: scope_active_arrangements,
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
-        unproduced,
-        unstated: None,
-    });
+        ..DesignScope::new(root_def_id.clone())
+    };
+    scope.unproduced = ir.unproduced_bodies(&scope);
+    ir.design.scopes.push(scope);
 
     if dup_state_keys > 0 {
         losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
@@ -930,8 +902,7 @@ pub(super) fn emit(
         AppearanceContext::new(ctx, tree, structure, &matcher, materials_xml, ir, losses)?;
     let mut built: Vec<Option<Built>> = Vec::new();
     let mut totals = Totals::default();
-    let mut shell_failures: Vec<String> = Vec::new();
-    let mut shell_failure_count = 0_usize;
+    let mut shell_failures = NamedCount::showing(MAX_LISTED);
     let mut dropped_normal_shells = 0_usize;
     let mut dropped_normal_bodies: Vec<String> = Vec::new();
     let mut dropped_normal_reasons: BTreeSet<&'static str> = BTreeSet::new();
@@ -1069,11 +1040,8 @@ pub(super) fn emit(
                     let part = shell_parts.get(&slot).cloned().flatten();
                     if part.is_none() {
                         names_absent_object = true;
-                        shell_failure_count += 1;
-                        if shell_failures.len() < MAX_LISTED {
-                            shell_failures
-                                .push(format!("object {slot} of {name}: {}", error.text()));
-                        }
+                        shell_failures
+                            .push(format_args!("object {slot} of {name}: {}", error.text()));
                     }
                     if failed_shell.is_none() {
                         failed_shell = part;
@@ -1229,11 +1197,11 @@ pub(super) fn emit(
         );
     }
 
-    if shell_failure_count > 0 {
+    if !shell_failures.is_empty() {
         losses.push(EdrawingsLossCode::ModelShellInvalid.note(format!(
-            "{shell_failure_count} shells that the store does not hold were left out of their \
-             bodies: {}",
-            lead(&shell_failures)
+            "{} shells that the store does not hold were left out of their bodies: \
+             {shell_failures}",
+            shell_failures.count()
         )));
     }
     if dropped_normal_shells > 0 {
@@ -1624,6 +1592,7 @@ fn finish(ctx: &DecodeContext<'_>, ir: &mut CadIr, admitted: &mut u64) -> Result
 mod tests {
     use std::io::Cursor;
 
+    use cadmpeg_core::convert::f32_from_f64;
     use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
@@ -1631,6 +1600,27 @@ mod tests {
     use crate::test_support::hsf::{box_shells, Item, Stream};
     use crate::test_support::part_package;
     use crate::EdrawingsCodec;
+
+    #[test]
+    fn an_occurrence_with_a_rounded_rotation_is_rigid_and_a_mirrored_one_stays_as_stored() {
+        let (sine, cosine) = std::f64::consts::FRAC_PI_6.sin_cos();
+        let [sine, cosine] = [sine, cosine].map(|value| f32_from_f64(value).unwrap());
+        let turned = [
+            cosine, sine, 0.0, -sine, cosine, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0,
+        ];
+        let stored = super::column_transform(&turned, 10.0).unwrap();
+        assert!(!stored.is_proper_rigid());
+        let placed = super::placement(Some(&turned), 10.0).unwrap();
+        assert!(placed.is_proper_rigid());
+        assert!(placed.agrees_with(stored, 0.0, 1.0e-6));
+
+        let mut mirrored = turned;
+        mirrored[8] = -1.0;
+        assert_eq!(
+            super::placement(Some(&mirrored), 10.0),
+            super::column_transform(&mirrored, 10.0)
+        );
+    }
 
     fn decode(
         bytes: &[u8],

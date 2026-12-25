@@ -6,6 +6,7 @@ use crate::container::ContainerScan;
 use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::ids::ID_FORMAT;
 use crate::records::sketch_links::PersistentSubentityTag;
+use cadmpeg_asm::brep::identity_rewrite::Qualifier;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_asm::ids::IdFormat;
 use cadmpeg_core::decode::DecodeContext;
@@ -413,8 +414,6 @@ impl Brep {
             .map_err(CodecError::malformed)
     }
 
-    /// Qualify only the F3D link records and ASM-native namespace records derived
-    /// from an already-qualified ASM graph.
     pub(crate) fn qualify_f3d_links(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -486,19 +485,13 @@ impl Brep {
         Ok(())
     }
 
-    /// Qualify identity fields while preserving ordinary text and numeric payloads.
     pub(crate) fn qualify_ids(
         &mut self,
         ctx: &DecodeContext<'_>,
         format: IdFormat,
         namespace: &str,
     ) -> Result<(), CodecError> {
-        let qualifier = Qualifier::new(format, namespace);
-        let mut map = qualifier.identity_map(namespace);
-        let source = std::mem::take(self);
-        let rewritten = source.rewrite_identities(ctx, &mut map);
-        map.finish()?;
-        *self = rewritten?;
+        *self = Qualifier::new(format, namespace).qualify(ctx, std::mem::take(self))?;
         Ok(())
     }
 
@@ -522,11 +515,7 @@ impl Brep {
             });
         }
         if let Some(namespace) = namespace {
-            let qualifier = Qualifier::new(ID_FORMAT, namespace);
-            let mut map = qualifier.identity_map(namespace);
-            let rewritten = withheld.rewrite_identities(ctx, &mut map);
-            map.finish()?;
-            withheld = rewritten?;
+            withheld = Qualifier::new(ID_FORMAT, namespace).qualify(ctx, withheld)?;
         }
         let stream = scan.entry_stream(entry)?;
         withheld
@@ -550,8 +539,6 @@ fn tag_name(tag: &PersistentSubentityTag, reference: i64) -> (bool, &str, u32, u
     )
 }
 
-/// Qualify only the `.id` field of tag groups whose targets were already
-/// minted under `namespace`.
 pub(crate) fn qualify_tag_ids(
     tags: &mut [PersistentSubentityTag],
     format: IdFormat,
@@ -566,8 +553,6 @@ pub(crate) fn qualify_tag_ids(
     }
 }
 
-/// The tag groups `tags` with the ids that [`Brep::qualify_ids`] gives the
-/// graph of the blob under `namespace`.
 pub(crate) fn qualify_tags(
     ctx: &DecodeContext<'_>,
     tags: Vec<PersistentSubentityTag>,
@@ -576,43 +561,7 @@ pub(crate) fn qualify_tags(
     if tags.is_empty() {
         return Ok(tags);
     }
-    let qualifier = Qualifier::new(ID_FORMAT, namespace);
-    let mut map = IdentityMap::new(|source: &str| Ok(qualifier.id(source)));
-    let rewritten = tags.rewrite_identities(ctx, &mut map);
-    map.finish()?;
-    rewritten
-}
-
-pub(crate) struct Qualifier {
-    /// The text that opens an id of the format.
-    format: String,
-    /// The text that opens a qualified id.
-    qualified: String,
-}
-
-impl Qualifier {
-    pub(crate) fn new(format: IdFormat, namespace: &str) -> Self {
-        Self {
-            format: format!("{format}:"),
-            qualified: format!("{format}:brep/{namespace}/"),
-        }
-    }
-
-    pub(crate) fn id(&self, source: &str) -> String {
-        let suffix = source.strip_prefix(self.format.as_str()).unwrap_or(source);
-        let mut id = String::with_capacity(self.qualified.len() + suffix.len());
-        id.push_str(&self.qualified);
-        id.push_str(suffix);
-        id
-    }
-
-    pub(crate) fn identity_map<'a>(&'a self, namespace: &str) -> IdentityMap<'a> {
-        let inserted = format!("brep/{namespace}/");
-        IdentityMap::bijective_prefix(&self.format, &inserted, move |source: &str| {
-            Ok(self.id(source))
-        })
-        .unwrap_or_else(|| IdentityMap::new(move |source: &str| Ok(self.id(source))))
-    }
+    Qualifier::new(ID_FORMAT, namespace).qualify(ctx, tags)
 }
 
 impl RewriteIdentities for Brep {
@@ -664,8 +613,6 @@ pub(crate) fn sketch_region_bodies(asm: &AsmBrep) -> HashSet<BodyId> {
     region_bodies(asm, &linked_edges)
 }
 
-/// Bodies of `asm` whose every lump has an edge, has no edge outside
-/// `linked_edges`, and has no face that stores an attribute.
 fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId> {
     let mut attributed_faces = FastSet::default();
     for attribute in &asm.attributes {

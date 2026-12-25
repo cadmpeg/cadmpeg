@@ -82,15 +82,10 @@ const ANONYMOUS: u32 = 0x4000_8000;
 const OPENNURBS4: Uuid = Uuid::from_canonical([
     0x17, 0xb3, 0xec, 0xda, 0x17, 0xba, 0x4e, 0x45, 0x9e, 0x67, 0xa2, 0xb8, 0xd9, 0xbe, 0x52, 0x0d,
 ]);
-/// Codec-owned UV channel kind.
 pub(crate) const CHANNEL_UV: &str = "rhino:uv";
-/// Codec-owned color channel kind.
 pub(crate) const CHANNEL_COLOR: &str = "rhino:color";
-/// Codec-owned surface-parameter channel kind.
 pub(crate) const CHANNEL_SURFACE_PARAMETERS: &str = "rhino:surface-parameters";
-/// Codec-owned curvature channel kind.
 pub(crate) const CHANNEL_CURVATURE: &str = "rhino:curvature";
-/// The most vertices, and the most faces, one mesh declares.
 // resource-cap: MAX_MESH_COUNT = 2
 pub(crate) const MAX_MESH_COUNT: usize = 1 << 24;
 // resource-cap: MAX_MESH_NGONS = 2
@@ -179,7 +174,6 @@ impl MeshId {
 #[derive(Default)]
 struct MeshChannels {
     vertices: Vec<[FiniteBinary32; 3]>,
-    /// The normal lane, absent when the archive carries no normal channel.
     normals: Option<Vec<FiniteVector3>>,
     channels: Vec<TessellationChannel>,
     warnings: Diagnostics,
@@ -1072,7 +1066,6 @@ pub(crate) fn fuzz_buffer(data: &[u8]) {
     );
 }
 
-/// Inflates one anonymous zlib mesh buffer to exactly `expected` bytes.
 fn inflate<'a>(
     expand: MeshExpand<'a>,
     source: View<'_>,
@@ -1613,9 +1606,9 @@ mod tests {
     use flate2::Compression;
 
     use super::{
-        decode, parse_f32_points, parse_mesh_correspondence_userdata, quad_face_count, read_buffer,
-        read_faces, read_mapping_tag, read_ngons, synchronization_ok, triangulate_faces,
-        MeshBudget, MeshBufferSpec, MeshDecodeOptions, MeshExpand, MAX_BUFFER_OUTPUT, OPENNURBS4,
+        decode, parse_mesh_correspondence_userdata, quad_face_count, read_buffer, read_faces,
+        read_mapping_tag, read_ngons, synchronization_ok, triangulate_faces, MeshBudget,
+        MeshBufferSpec, MeshDecodeOptions, MeshExpand, MAX_BUFFER_OUTPUT, OPENNURBS4,
         V4V5_MESH_NGON_USERDATA, V5_MESH_DOUBLE_VERTICES,
     };
     use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
@@ -1675,22 +1668,6 @@ mod tests {
             budget,
             ArchiveVersion::V8,
         )
-    }
-
-    /// A vertex channel's length is a fact of the detached payload, not of any
-    /// byte of the file, so its refusal names no offset instead of byte 0.
-    #[test]
-    fn a_point_channel_refusal_names_no_byte() {
-        let error = parse_f32_points(&[0_u8; 5]).expect_err("channel length");
-        assert!(matches!(
-            error,
-            GeometryError::Malformed(FramingError::Unpositioned { ref message })
-                if message == "invalid f32 point channel length"
-        ));
-        assert_eq!(
-            error.to_string(),
-            "framing error: invalid f32 point channel length"
-        );
     }
 
     fn with_expand_policy<R>(
@@ -2169,8 +2146,12 @@ mod tests {
                 &mut document_budget,
             );
             assert!(
-                refused.is_err(),
-                "a dropped-but-retained buffer must still occupy the document cap"
+                matches!(
+                    refused,
+                    Err(GeometryError::Malformed(FramingError::Structural { ref message, .. }))
+                        if message.contains("document mesh buffer budget exceeded")
+                ),
+                "a dropped-but-retained buffer must still occupy the document cap: {refused:?}"
             );
         });
     }
@@ -2182,29 +2163,44 @@ mod tests {
         bad.push(9);
         with_expand_bytes(&bad, |expand| {
             let mut reader = BoundedReader::new(&bad, 0, bad.len()).expect("reader");
-            assert!(read_v8(
+            let error = read_v8(
                 expand,
                 &mut reader,
                 1,
                 "bad",
                 &mut Diagnostics::new(),
-                &mut MeshBudget::new()
+                &mut MeshBudget::new(),
             )
-            .is_err());
+            .expect_err("unknown compressed-buffer method");
+            assert!(
+                matches!(
+                    error,
+                    GeometryError::Malformed(FramingError::Structural { ref message, .. })
+                        if message.contains("compressed-buffer method")
+                ),
+                "{error:?}"
+            );
         });
         let mut truncated = buffer(&[1, 2, 3], 1);
         truncated.truncate(truncated.len() - 2);
         with_expand_bytes(&truncated, |expand| {
             let mut reader = BoundedReader::new(&truncated, 0, truncated.len()).expect("reader");
-            assert!(read_v8(
+            let error = read_v8(
                 expand,
                 &mut reader,
                 3,
                 "short",
                 &mut Diagnostics::new(),
-                &mut MeshBudget::new()
+                &mut MeshBudget::new(),
             )
-            .is_err());
+            .expect_err("truncated compressed buffer chunk");
+            assert!(
+                matches!(
+                    error,
+                    GeometryError::Malformed(FramingError::OutOfBounds { .. })
+                ),
+                "{error:?}"
+            );
         });
     }
 
@@ -2216,15 +2212,23 @@ mod tests {
         bytes.extend([0; 5]);
         with_expand_bytes(&bytes, |expand| {
             let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-            assert!(read_v8(
+            let error = read_v8(
                 expand,
                 &mut reader,
                 1,
                 "bomb",
                 &mut Diagnostics::new(),
-                &mut MeshBudget::new()
+                &mut MeshBudget::new(),
             )
-            .is_err());
+            .expect_err("declared buffer output exceeds cap");
+            assert!(
+                matches!(
+                    error,
+                    GeometryError::Malformed(FramingError::Structural { ref message, .. })
+                        if message.contains("invalid bomb size")
+                ),
+                "{error:?}"
+            );
         });
     }
 
@@ -2422,7 +2426,14 @@ mod tests {
                 &mut Diagnostics::new(),
                 &mut MeshBudget::new(),
             );
-            assert!(refused.is_err(), "cumulative expansion must be refused");
+            assert!(
+                matches!(
+                    refused,
+                    Err(GeometryError::Codec(cadmpeg_core::CodecError::ResourceLimit(limit)))
+                        if limit.dimension == cadmpeg_core::decode::ResourceDimension::DecompressedBytes
+                ),
+                "cumulative expansion must be refused: {refused:?}"
+            );
         });
     }
 

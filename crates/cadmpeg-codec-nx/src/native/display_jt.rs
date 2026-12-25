@@ -139,7 +139,7 @@ fn inflate_display_jt_segment<'a>(
 }
 
 /// Outer index of the embedded JT display-model stream.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "DisplayJtIndexWire")]
 pub(super) struct DisplayJtIndex {
     /// Globally unique index identity.
@@ -150,24 +150,6 @@ pub(super) struct DisplayJtIndex {
     rows: NonEmpty<DisplayJtIndexRow>,
     /// Absolute source offset of the `DisplayJT` payload.
     pub(super) source_offset: u64,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static JT_INDEX_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DisplayJtIndex {
-    fn clone(&self) -> Self {
-        JT_INDEX_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            version: self.version,
-            rows: self.rows.clone(),
-            source_offset: self.source_offset,
-        }
-    }
 }
 
 impl DisplayJtIndex {
@@ -277,8 +259,7 @@ pub(in crate::native) struct DisplayJtIndexRow {
 }
 
 /// One bounded embedded JT document and its table of contents.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "DisplayJtDocumentWire")]
 pub(in crate::native) struct DisplayJtDocument {
     /// Globally unique document identity.
@@ -297,28 +278,6 @@ pub(in crate::native) struct DisplayJtDocument {
     physical_byte_len: u64,
     /// Absolute source offset of the JT version field.
     pub(super) source_offset: u64,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static JT_DOCUMENT_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DisplayJtDocument {
-    fn clone(&self) -> Self {
-        JT_DOCUMENT_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            index_row: self.index_row.clone(),
-            version: self.version.clone(),
-            toc_offset: self.toc_offset,
-            lsg_segment_id: (self.lsg_segment_id),
-            toc_entries: self.toc_entries.clone(),
-            physical_byte_len: self.physical_byte_len,
-            source_offset: self.source_offset,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -544,16 +503,8 @@ impl TryFrom<DisplayJtCompressionWire> for DisplayJtCompression {
 }
 
 #[cfg(test)]
-std::thread_local! {
-    static JT_COMPRESSION_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static JT_SHAPE_LOD_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static JT_COMPRESSED_ELEMENT_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
 impl From<DisplayJtCompression> for DisplayJtCompressionWire {
     fn from(value: DisplayJtCompression) -> Self {
-        JT_COMPRESSION_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         Self {
             flag: 2,
             compressed_data_byte_len: value.envelope.compressed_byte_len + 1,
@@ -651,7 +602,6 @@ impl TryFrom<DisplayJtShapeLodElementWire> for DisplayJtShapeLodElement {
 #[cfg(test)]
 impl From<DisplayJtShapeLodElement> for DisplayJtShapeLodElementWire {
     fn from(value: DisplayJtShapeLodElement) -> Self {
-        JT_SHAPE_LOD_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         Self {
             id: value.id,
             segment: value.segment,
@@ -1133,15 +1083,8 @@ impl TryFrom<Vec<f32>> for JtRangeLimits {
 }
 
 #[cfg(test)]
-std::thread_local! {
-    static JT_RANGE_LIMITS_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static JT_STRING_PROPERTY_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
 impl From<JtRangeLimits> for Vec<f32> {
     fn from(value: JtRangeLimits) -> Self {
-        JT_RANGE_LIMITS_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         value.0.into_iter().map(FiniteBinary32::get).collect()
     }
 }
@@ -1555,7 +1498,6 @@ impl TryFrom<DisplayJtCompressedElementWire> for DisplayJtCompressedElement {
 #[cfg(test)]
 impl From<DisplayJtCompressedElement> for DisplayJtCompressedElementWire {
     fn from(value: DisplayJtCompressedElement) -> Self {
-        JT_COMPRESSED_ELEMENT_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         Self {
             id: value.id,
             segment: value.segment,
@@ -1672,14 +1614,8 @@ impl TryFrom<DisplayJtCompressedElementSequenceWire> for DisplayJtCompressedElem
 }
 
 #[cfg(test)]
-std::thread_local! {
-    static JT_COMPRESSED_SEQUENCE_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
 impl From<DisplayJtCompressedElementSequence> for DisplayJtCompressedElementSequenceWire {
     fn from(value: DisplayJtCompressedElementSequence) -> Self {
-        JT_COMPRESSED_SEQUENCE_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         let tail_sha256 = Sha256Digest::digest(&value.tail);
         Self {
             id: value.id,
@@ -1760,7 +1696,6 @@ struct DisplayJtStringPropertyAtomWire {
 #[cfg(test)]
 impl From<DisplayJtStringPropertyAtom> for DisplayJtStringPropertyAtomWire {
     fn from(value: DisplayJtStringPropertyAtom) -> Self {
-        JT_STRING_PROPERTY_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         let code_units = value.value.encode_utf16().collect();
         Self {
             id: value.id,
@@ -2050,9 +1985,7 @@ impl From<DisplayJtMaterialAttribute> for DisplayJtMaterialAttributeWire {
 
 #[derive(Debug, Clone, PartialEq)]
 enum DisplayJtPartitionBounds {
-    /// Reserved bounds when partition flag bit zero is clear.
     Reserved(JtBounds),
-    /// Untransformed bounds when partition flag bit zero is set.
     Untransformed(JtBounds),
 }
 
@@ -2356,9 +2289,7 @@ type PacketFrame = (u32, u8, usize);
 struct PacketChain<'a> {
     representation: &'a [u8],
     frames: Vec<PacketFrame>,
-    /// The end offset of each framed packet.
     ends: Vec<usize>,
-    /// Whether the bytes after the last framed packet are not a packet.
     broken: bool,
 }
 
@@ -4352,7 +4283,6 @@ pub(super) fn display_jt_shape_lod_bindings(
 }
 enum JtStep<T> {
     Skip,
-    /// Discards every record of the family.
     Reject,
     Take(T),
 }
@@ -4859,7 +4789,6 @@ fn jt_channel_kind(name: &str) -> Option<cadmpeg_ir::design::names::CodecName> {
 }
 
 struct DisplayJtPath {
-    /// From the coordinates of the node to those of the scene, in metres.
     placement: Transform,
     final_transform: bool,
     diffuse: [Option<UnitBinary32>; 4],
@@ -4937,9 +4866,7 @@ struct JtSceneGraph<'b> {
     by_object: BTreeMap<u32, &'b DisplayJtBaseNodeData>,
     parents: BTreeMap<u32, Vec<u32>>,
     instance_ids: BTreeMap<u32, String>,
-    /// Transform attributes by object id; `None` when the id repeats.
     transforms: HashMap<u32, Option<&'b DisplayJtGeometricTransformAttribute>>,
-    /// Material attributes by object id; `None` when the id repeats.
     materials: HashMap<u32, Option<&'b DisplayJtMaterialAttribute>>,
 }
 

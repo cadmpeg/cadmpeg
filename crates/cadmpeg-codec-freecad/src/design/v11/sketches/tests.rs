@@ -6,12 +6,14 @@ use std::f64::consts::FRAC_PI_2;
 use std::fmt::Write as _;
 use std::io::Cursor;
 
+use crate::test_support::test_archive::archive;
+use crate::FcstdCodec;
 use cadmpeg_ir::design::construction::{
     kinds, Construction, FrameAxis, PostStep, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::feature::{FeatureOperation, LinkState};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{
@@ -27,15 +29,9 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
-use crate::test_support::test_archive::archive;
-use crate::FcstdCodec;
-
+mod external_geometry;
 mod operand_shapes;
 
-/// A Body whose sketch lies on the Body's XY plane, offset by 1 mm along X
-/// and flipped. Line 1 runs from (0, 0) to (10, 0), line 2 is a
-/// construction line from (10, 0) to (10, 5), and circle 3 has its center
-/// at (5, 5).
 const BODY_SKETCH: &str = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4">
  <Object type="PartDesign::Body" name="Body" id="1"/>
@@ -348,7 +344,6 @@ fn a_cadir_write_carries_every_sketch_record() {
     );
 }
 
-/// The plane of the sketch read from `object`.
 fn placement<'a>(ir: &'a CadIr, object: &str) -> &'a Construction<kinds::Frame> {
     let id = format!("fcstd:design:sketch#{object}");
     let sketch = ir
@@ -930,55 +925,6 @@ fn a_sketch_attached_to_a_sketch_picks_a_plane_of_its_frame() {
     }
 }
 
-#[test]
-fn an_external_geometry_of_an_unread_object_picks_its_link_by_native_name() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2"><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="Part::FeaturePython" name="Window"/></Objects>
-<ObjectData Count="2"><Object name="Sketch"><Properties Count="3">
-<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>
-<Property name="ExternalGeometry" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Window" sub="Edge1"/></LinkSubList></Property>
-<Property name="ExternalGeo" type="Part::PropertyGeometryList"><GeometryList count="3">
-<Geometry type="Part::GeomLineSegment" id="-1"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="" Flags="0"/></GeoExtensions><LineSegment StartX="0" StartY="0" EndX="1" EndY="0"/></Geometry>
-<Geometry type="Part::GeomLineSegment" id="-2"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="" Flags="0"/></GeoExtensions><LineSegment StartX="0" StartY="0" EndX="0" EndY="1"/></Geometry>
-<Geometry type="Part::GeomLineSegment" id="1" ref="Window.Edge1"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="Window.Edge1" Flags="0"/></GeoExtensions><LineSegment StartX="2" StartY="3" EndX="4" EndY="3"/></Geometry>
-</GeometryList></Property>
-</Properties></Object><Object name="Window"><Properties Count="0"/></Object></ObjectData></Document>"#;
-    let decoded = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let ir = decoded.ir();
-    let entity = ir
-        .design
-        .sketch_entities
-        .iter()
-        .find(|entity| entity.id.as_str().ends_with(":external:0"))
-        .unwrap_or_else(|| panic!("{:?}", ir.design.sketch_entities));
-    let EntityDefinition::Defined { form, .. } = &entity.definition else {
-        panic!("{entity:?}");
-    };
-    let EntityForm::Derived(derivation) = form.as_ref() else {
-        panic!("{entity:?}");
-    };
-    assert_eq!(
-        native_paths(&derivation.source.picks),
-        ["Window.Edge1"],
-        "{derivation:?}"
-    );
-    let unread = crate::loss::FreecadLossCode::DesignSketchSourceUnread.note("");
-    assert!(
-        decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == unread.code && loss.message.contains(":external:0")),
-        "{:?}",
-        decoded.report().losses
-    );
-}
-
 fn native_paths(picks: &Picks<Ordered>) -> Vec<String> {
     let Picks::Named(members) = picks else {
         panic!("{picks:?}");
@@ -999,196 +945,6 @@ fn native_paths(picks: &Picks<Ordered>) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn an_external_geometry_with_no_stored_curve_picks_its_link_by_native_name() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2"><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="Part::FeaturePython" name="Window"/></Objects>
-<ObjectData Count="2"><Object name="Sketch"><Properties Count="2">
-<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>
-<Property name="ExternalGeometry" type="App::PropertyLinkSubList"><LinkSubList count="2"><Link obj="Window" sub="Edge4"/><Link obj="Window" sub="Edge2"/></LinkSubList></Property>
-</Properties></Object><Object name="Window"><Properties Count="0"/></Object></ObjectData></Document>"#;
-    let decoded = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let ir = decoded.ir();
-    let sources = ir
-        .design
-        .sketch_entities
-        .iter()
-        .filter(|entity| entity.id.as_str().contains(":external:"))
-        .map(|entity| {
-            let EntityDefinition::Defined { form, solved } = &entity.definition else {
-                panic!("{entity:?}");
-            };
-            let EntityForm::Derived(derivation) = form.as_ref() else {
-                panic!("{entity:?}");
-            };
-            assert!(solved.is_none(), "{entity:?}");
-            native_paths(&derivation.source.picks)
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        sources,
-        [
-            vec!["Window.Edge4".to_owned()],
-            vec!["Window.Edge2".to_owned()]
-        ],
-        "{:?}",
-        ir.design.sketch_entities
-    );
-}
-
-#[test]
-fn an_external_geometry_is_a_projection_of_its_linked_subelement() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2"><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="Part::Feature" name="Source"/></Objects>
-<ObjectData Count="2"><Object name="Sketch"><Properties Count="3">
-<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>
-<Property name="ExternalGeometry" type="App::PropertyLinkSubList"><LinkSubList count="2"><Link obj="Source" sub="Edge1"/><Link obj="Source" sub="Edge2"/></LinkSubList></Property>
-<Property name="ExternalGeo" type="Part::PropertyGeometryList"><GeometryList count="5">
-<Geometry type="Part::GeomLineSegment" id="-1"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="" Flags="0"/></GeoExtensions><LineSegment StartX="0" StartY="0" EndX="1" EndY="0"/></Geometry>
-<Geometry type="Part::GeomLineSegment" id="-2"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="" Flags="0"/></GeoExtensions><LineSegment StartX="0" StartY="0" EndX="0" EndY="1"/></Geometry>
-<Geometry type="Part::GeomCircle" id="1" ref="Source.Edge2"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="Source.Edge2" Flags="0"/></GeoExtensions><Circle CenterX="2" CenterY="3" Radius="1"/></Geometry>
-<Geometry type="Part::GeomLineSegment" id="2" ref="Source.Edge2"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="Source.Edge2" Flags="0"/></GeoExtensions><LineSegment StartX="2" StartY="3" EndX="4" EndY="3"/></Geometry>
-<Geometry type="Part::GeomPoint" id="3" ref="Source.Edge1"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="Source.Edge1" Flags="3"/></GeoExtensions><GeomPoint X="5" Y="6" Z="0"/></Geometry>
-</GeometryList></Property>
-</Properties></Object><Object name="Source"><Properties Count="0"/></Object></ObjectData></Document>"#;
-    let ir = decode(document);
-    let derived = |suffix: &str| {
-        let entity = ir
-            .design
-            .sketch_entities
-            .iter()
-            .find(|entity| entity.id.as_str().ends_with(suffix))
-            .unwrap_or_else(|| panic!("{suffix}: {:?}", ir.design.sketch_entities));
-        let EntityDefinition::Defined { form, solved } = &entity.definition else {
-            panic!("{entity:?}");
-        };
-        let EntityForm::Derived(derivation) = form.as_ref() else {
-            panic!("{entity:?}");
-        };
-        assert!(solved.is_some(), "{entity:?}");
-        let Picks::Named(members) = &derivation.source.picks else {
-            panic!("{derivation:?}");
-        };
-        let [picked] = members.as_slice() else {
-            panic!("{members:?}");
-        };
-        assert!(
-            matches!(picked.target, PickTarget::Native { within: Some(_) }),
-            "{picked:?}"
-        );
-        let Some(NativeNameValue::Text(sub)) = picked.native.as_ref().map(|name| &name.value)
-        else {
-            panic!("{picked:?}");
-        };
-        (
-            sub.as_str().to_owned(),
-            derivation.piece,
-            derivation.link,
-            entity.construction,
-        )
-    };
-    assert_eq!(
-        derived(":external:0"),
-        (
-            "Edge2".to_owned(),
-            Some(0),
-            Some(LinkState::Current),
-            Some(true)
-        )
-    );
-    assert_eq!(
-        derived(":external:1"),
-        (
-            "Edge2".to_owned(),
-            Some(1),
-            Some(LinkState::Current),
-            Some(true)
-        )
-    );
-    assert_eq!(
-        derived(":external:2"),
-        (
-            "Edge1".to_owned(),
-            None,
-            Some(LinkState::Locked),
-            Some(false)
-        )
-    );
-}
-
-/// An external geometry of each source kind keeps its link, and a flag that
-/// no field states stays in the source settings.
-#[test]
-fn external_geometry_keeps_its_source_and_its_unread_flags() {
-    let external = |sub: &str, flags: u32| {
-        format!(
-            r#"<Geometry type="Part::GeomPoint" ref="Source.{sub}"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="Source.{sub}" Flags="{flags}"/></GeoExtensions><GeomPoint X="5" Y="6" Z="0"/></Geometry>"#
-        )
-    };
-    let cases = [
-        ("Edge1", 0, LinkState::Current, true, None),
-        ("Vertex2", 1, LinkState::Current, false, None),
-        ("Face3", 2, LinkState::Locked, true, None),
-        ("Edge4", 8, LinkState::Broken, true, None),
-        ("Edge5", 4, LinkState::Current, true, Some(4)),
-        ("Edge6", 7, LinkState::Locked, false, Some(7)),
-    ];
-    let links = cases
-        .iter()
-        .map(|(sub, ..)| link("Source", sub))
-        .collect::<String>();
-    let cached = cases
-        .iter()
-        .map(|(sub, flags, ..)| external(sub, *flags))
-        .collect::<String>();
-    let sketch = format!(
-        r#"<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property><Property name="ExternalGeometry" type="App::PropertyLinkSubList"><LinkSubList count="{}">{links}</LinkSubList></Property><Property name="ExternalGeo" type="Part::PropertyGeometryList"><GeometryList count="{}"><Geometry type="Part::GeomLineSegment" id="-1"><LineSegment StartX="0" StartY="0" EndX="1" EndY="0"/></Geometry><Geometry type="Part::GeomLineSegment" id="-2"><LineSegment StartX="0" StartY="0" EndX="0" EndY="1"/></Geometry>{cached}</GeometryList></Property>"#,
-        cases.len(),
-        cases.len() + 2
-    );
-    let ir = decode(&document(&[
-        ("Sketcher::SketchObject", "Sketch", sketch),
-        ("Part::Feature", "Source", String::new()),
-    ]));
-    for (index, (sub, _, state, construction, unread)) in cases.into_iter().enumerate() {
-        let held = entity(&ir, &format!("external:{index}"));
-        let EntityDefinition::Defined { form, solved } = &held.definition else {
-            panic!("{held:?}")
-        };
-        let EntityForm::Derived(derivation) = form.as_ref() else {
-            panic!("{held:?}")
-        };
-        assert!(matches!(solved, Some(PlanarCurve::Point(_))), "{held:?}");
-        assert_eq!(derivation.link, Some(state), "{sub}");
-        assert_eq!(held.construction, Some(construction), "{sub}");
-        let Picks::Named(members) = &derivation.source.picks else {
-            panic!("{derivation:?}")
-        };
-        assert!(
-            matches!(
-                members.as_slice()[0].native.as_ref().map(|name| &name.value),
-                Some(NativeNameValue::Text(name)) if name.as_str() == sub
-            ),
-            "{sub}: {members:?}"
-        );
-        assert_eq!(
-            held.source_settings
-                .get(&cadmpeg_ir::codec_name!("fcstd:external_geometry_flags")),
-            unread
-                .map(|flags| NativeOption::Integer(Dimension::Literal(flags)))
-                .as_ref(),
-            "{sub}"
-        );
-    }
-}
-
-/// Whether decoding `document` charges `code` with a message that holds
-/// `subject`.
 fn charges(document: &str, code: crate::loss::FreecadLossCode, subject: &str) -> bool {
     let decoded = FcstdCodec
         .decode(
@@ -1227,6 +983,56 @@ fn a_sketch_on_an_object_no_design_record_restates_has_an_unread_support() {
         crate::loss::FreecadLossCode::DesignSketchSupportUnread,
         "fcstd:design:sketch#Sketch"
     ));
+}
+
+/// A support that names an axis of a sketch or a plane of a coordinate system
+/// picks that part of the frame, as an operand of an operation does.
+#[test]
+fn a_link_to_an_axis_or_a_plane_of_a_frame_picks_that_part() {
+    use super::{pick_link, Reading, Targets};
+    use cadmpeg_ir::design::selection::{DatumPart, PickTarget, PrincipalEntity};
+    let feature = |name: &str| {
+        cadmpeg_ir::design::ids::FeatureId::mint(format!("fcstd:design:feature#{name}")).unwrap()
+    };
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("fcstd:design:sketch#Sketch").unwrap();
+    let mut targets = Targets::default();
+    targets
+        .features
+        .insert("Sketch".into(), (feature("Sketch"), false));
+    targets
+        .features
+        .insert("System".into(), (feature("System"), true));
+    targets.sketches.insert("Sketch".into(), sketch.clone());
+    targets.frames.insert("System".into());
+    let target = |object: &str, part: &str, reading| {
+        pick_link(&targets, object, Some(&part.to_owned()), reading)
+            .unwrap()
+            .target
+    };
+    assert_eq!(
+        target("Sketch", "V_Axis", Reading::Shape),
+        PickTarget::SketchFrame {
+            sketch,
+            entity: PrincipalEntity::YAxis
+        }
+    );
+    assert_eq!(
+        target("System", "XZ_Plane", Reading::Plane),
+        PickTarget::Datum {
+            feature: feature("System"),
+            part: Some(DatumPart::Principal(PrincipalEntity::XzPlane))
+        }
+    );
+    for (object, part) in [
+        ("Sketch", "V_Axis"),
+        ("System", "X_Axis"),
+        ("System", "Edge1"),
+    ] {
+        assert!(matches!(
+            target(object, part, Reading::Plane),
+            PickTarget::Native { within: Some(_) }
+        ));
+    }
 }
 
 #[test]
@@ -1365,8 +1171,6 @@ fn a_perpendicularity_at_two_ends_states_the_curves_and_the_shared_point() {
     }
 }
 
-/// The stored geometry of each bounded conic is that of
-/// `corpus/freecad_fcstd/fixtures/sketch_conics.FCStd`.
 #[test]
 fn a_constraint_names_the_ends_and_the_center_of_each_conic() {
     const EPS_POINT: f64 = 1.0e-9;
@@ -1670,25 +1474,6 @@ fn a_bound_offset_of_a_translate_attachment_is_charged_at_the_identity() {
 }
 
 #[test]
-fn an_external_geometry_that_stores_no_link_has_an_unread_source() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="2">
-<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>
-<Property name="ExternalGeo" type="Part::PropertyGeometryList"><GeometryList count="3">
-<Geometry type="Part::GeomLineSegment" id="-1"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="" Flags="0"/></GeoExtensions><LineSegment StartX="0" StartY="0" EndX="1" EndY="0"/></Geometry>
-<Geometry type="Part::GeomLineSegment" id="-2"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="" Flags="0"/></GeoExtensions><LineSegment StartX="0" StartY="0" EndX="0" EndY="1"/></Geometry>
-<Geometry type="Part::GeomLineSegment" id="1"><GeoExtensions count="1"><GeoExtension type="Sketcher::ExternalGeometryExtension" Ref="" Flags="0"/></GeoExtensions><LineSegment StartX="2" StartY="3" EndX="4" EndY="3"/></Geometry>
-</GeometryList></Property>
-</Properties></Object></ObjectData></Document>"#;
-    assert!(charges(
-        document,
-        crate::loss::FreecadLossCode::DesignSketchSourceUnread,
-        "stores no link to its source"
-    ));
-}
-
-#[test]
 fn an_ellipse_stored_smaller_radius_first_keeps_its_curve_and_its_axes() {
     let document = BODY_SKETCH
         .replace(r#"<GeometryList count="3">"#, r#"<GeometryList count="5">"#)
@@ -1777,8 +1562,6 @@ fn a_distance_of_a_point_and_a_line_is_aligned() {
     assert_eq!(*relations(&ir)[7], aligned);
 }
 
-/// `BODY_SKETCH` with an ellipse, its major axis, and the constraint
-/// `constraint`.
 fn ellipse_sketch(constraint: &str) -> String {
     BODY_SKETCH
         .replace(r#"<GeometryList count="3">"#, r#"<GeometryList count="5">"#)

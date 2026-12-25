@@ -212,15 +212,9 @@ fn a_configuration_that_shares_a_current_body_keeps_its_geometry_and_charges_a_l
         .unwrap();
     long.bodies = Some(current.clone().try_into().unwrap());
     let mut losses = Vec::new();
-    let retired = super::super::states::retired_records(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &stored,
-        histories,
-        &current,
-        &mut losses,
-    )
-    .unwrap();
+    let retired =
+        super::super::states::retired_records(&ir, &stored, histories, &current, &mut losses)
+            .unwrap();
     assert!(retired.is_empty(), "{retired:?}");
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");

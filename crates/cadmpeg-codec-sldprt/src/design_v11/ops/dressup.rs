@@ -53,8 +53,6 @@ pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
         }
         (Some(stored), _) if !stored.radii.is_empty() => variable_sets(&mut reader, stored),
         (stored, _) => vec![walked_faces(&mut reader).unwrap_or_else(|| {
-            // The scan of the lane reads the edges alone, and can read one edge
-            // twice, once without its faces.
             let unnamed = stored.as_ref().is_some_and(|stored| {
                 let mut edges = stored.edges.iter();
                 edges.any(|edge| reader.bounded(edge).is_none())
@@ -80,7 +78,6 @@ pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// The size and the profile of a fillet of one radius.
 fn fillet_section(reader: &mut Reader<'_>) -> (Option<FilletSize>, Option<FilletProfile>) {
     let (radius, ratio) = fillet_dimensions(reader);
     let size = radius_size(reader, radius);
@@ -88,21 +85,19 @@ fn fillet_section(reader: &mut Reader<'_>) -> (Option<FilletSize>, Option<Fillet
     (size, profile)
 }
 
-/// The set of a face fillet or of a full round. Its object has three lists: the
-/// faces of the two sides and the hold lines, or the center faces and the faces
-/// of the two sides. A fillet of edges has more lists.
 fn walked_faces(reader: &mut Reader<'_>) -> Option<FilletSet> {
     let lists = reader.context.read.fillet_lists(reader.record)?;
     let [first, second, third] = lists[..] else {
         return None;
     };
-    let face = |member: &Option<WalkedEntity>| matches!(member, Some(WalkedEntity::Face(_)));
+    let face =
+        |member: &Option<WalkedEntity>| member.as_ref().is_some_and(WalkedEntity::names_face);
     if !first.iter().any(face) || !second.iter().any(face) {
         return None;
     }
     let mut side = |members: &[Option<WalkedEntity>], clause: &'static str| {
         let faces = members.iter().map(|member| match member {
-            Some(face @ WalkedEntity::Face(_)) => reader.entity(face),
+            Some(face) if face.names_face() => reader.entity(face),
             _ => None,
         });
         match picks::named(faces.collect::<Vec<_>>().into_iter()) {
@@ -140,9 +135,6 @@ fn walked_faces(reader: &mut Reader<'_>) -> Option<FilletSet> {
     })
 }
 
-/// The edges that the first object list of a fillet names, and the edges of the
-/// faces that its second list names. The last list holds the radii;
-/// the lists between them are empty.
 fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
     let lists = reader.context.read.fillet_lists(reader.record)?;
     let [edges, faces, others @ .., _] = &lists[..] else {
@@ -154,8 +146,6 @@ fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
     listed_edges(reader, edges, faces)
 }
 
-/// The selection of the `edges` and of the edges of the `faces` that the object
-/// lists of a feature name.
 fn listed_edges<O: MemberOrder>(
     reader: &mut Reader<'_>,
     edges: &[Option<WalkedEntity>],
@@ -166,7 +156,7 @@ fn listed_edges<O: MemberOrder>(
         _ => None,
     });
     let faces = faces.iter().map(|member| match member {
-        Some(face @ WalkedEntity::Face(_)) => reader.entity(face),
+        Some(face) if face.names_face() => reader.entity(face),
         _ => None,
     });
     let edges = edges.collect::<Option<Vec<_>>>()?;
@@ -195,10 +185,6 @@ fn listed_edges<O: MemberOrder>(
     }))
 }
 
-/// The sets of a fillet of edges that gives each edge its own radius object,
-/// one set for each radius dimension, in stream order. `None` where the edges
-/// share one dimension, or where an edge of the fillet has no name or no
-/// radius object.
 fn radius_sets(reader: &mut Reader<'_>) -> Option<Vec<FilletSet>> {
     let radii = reader.context.read.edge_radii(reader.record);
     let lists = reader.context.read.fillet_lists(reader.record)?;
@@ -230,7 +216,6 @@ fn radius_sets(reader: &mut Reader<'_>) -> Option<Vec<FilletSet>> {
     for (name, group) in groups {
         picks.push((name, picks::named(group.into_iter().map(Some))?));
     }
-    // One conic ratio shapes the section of every set.
     let ratio = reader.dimensions().into_iter().find(|name| {
         picks.iter().all(|(radius, _)| radius != name) && conic_rho(reader, name).is_some()
     });
@@ -243,13 +228,11 @@ fn radius_sets(reader: &mut Reader<'_>) -> Option<Vec<FilletSet>> {
     Some(sets.collect())
 }
 
-/// Whether the second object list of a fillet of edges selects faces.
 fn rounds_faces(reader: &Reader<'_>) -> bool {
     let lists = reader.context.read.fillet_lists(reader.record);
     lists.is_some_and(|lists| matches!(&lists[..], [_, faces, _, _, ..] if !faces.is_empty()))
 }
 
-/// The face `stored` of a full round.
 fn round(reader: &mut Reader<'_>, stored: &Stored<'_>) -> SetSelection {
     reader
         .faces([stored])
@@ -305,8 +288,6 @@ fn radius_size(reader: &mut Reader<'_>, name: Option<&str>) -> Option<FilletSize
     radius
 }
 
-/// The sets of a variable fillet, one for each group of edges that share the
-/// dimensions of their radii.
 fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Vec<FilletSet> {
     let sets = stored.radii.iter().map(|group| {
         let radii = &group.stations;
@@ -515,11 +496,6 @@ pub(super) fn wrap(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// The edges that a chamfer selects: those that the scan of the lane reads, and
-/// where one of them has no name, those of the first object list of the chamfer
-/// and of the faces of the second. An edge of that list can be the one that a
-/// distance is measured on, so the listed edges come with the faces beside them;
-/// `None` where the scan gives the edges.
 fn chamfered_edges<'a>(
     reader: &mut Reader<'a>,
     stored: Option<&(StoredEdges<'_>, bool)>,
@@ -541,7 +517,6 @@ fn chamfered_edges<'a>(
                     }),
                     _ => None,
                 });
-                // The edges of a listed face are not listed.
                 let beside = beside.collect::<Option<Vec<_>>>();
                 let beside = beside.filter(|_| faces.is_empty());
                 return (picks, Some(beside.unwrap_or_default()));

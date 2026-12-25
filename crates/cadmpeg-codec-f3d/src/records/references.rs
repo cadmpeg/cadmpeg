@@ -43,16 +43,12 @@ pub(crate) struct PersistentReference {
     pub(crate) value: u64,
 }
 
-/// The class tag that selects the first type-table row.
 const FIRST_ROW_TAG: usize = 256;
 
-/// The type-table row that a three-digit class tag selects.
 pub(crate) fn tagged_row(tag: &str) -> Option<usize> {
     tag.parse::<usize>().ok()?.checked_sub(FIRST_ROW_TAG)
 }
 
-/// The class tag that selects the type-table row `row`, where three digits
-/// hold it.
 pub(crate) fn row_tag(row: usize) -> Option<DesignClassTag> {
     DesignClassTag::try_from(row.checked_add(FIRST_ROW_TAG)?.to_string()).ok()
 }
@@ -97,8 +93,7 @@ impl DesignClassTag {
 }
 
 /// A construction-history edge selection that Fusion could not re-resolve.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "LostEdgeReferenceWire")]
 pub(crate) struct LostEdgeReference {
     /// Globally unique deterministic identifier for this native record.
@@ -113,26 +108,6 @@ pub(crate) struct LostEdgeReference {
     pub(crate) next_class_tag: DesignClassTag,
     /// Record index of the following indexed record.
     pub(crate) next_record_index: u32,
-}
-
-#[cfg(test)]
-thread_local! {
-    static LOST_EDGE_REFERENCE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for LostEdgeReference {
-    fn clone(&self) -> Self {
-        LOST_EDGE_REFERENCE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            record_byte_offset: self.record_byte_offset,
-            class_tag: self.class_tag.clone(),
-            record_index: self.record_index,
-            next_class_tag: self.next_class_tag.clone(),
-            next_record_index: self.next_record_index,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -335,8 +310,7 @@ impl DesignVisualToken {
 }
 
 /// One Design `BulkStream` material assignment joining a design entity to visual assets.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignMaterialAssignmentWire")]
 pub(crate) struct DesignMaterialAssignment {
     /// Globally unique deterministic identifier for this native record.
@@ -359,30 +333,6 @@ pub(crate) struct DesignMaterialAssignment {
     pub(crate) physical_token: Option<RecordedValue<String>>,
     /// Visual preset name, when present.
     pub(crate) visual_preset: Option<RecordedValue<String>>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static DESIGN_MATERIAL_ASSIGNMENT_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignMaterialAssignment {
-    fn clone(&self) -> Self {
-        DESIGN_MATERIAL_ASSIGNMENT_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            asm_body_key: self.asm_body_key,
-            asm_body_key_offset: self.asm_body_key_offset,
-            entity_suffix_offset: self.entity_suffix_offset,
-            entity_id: self.entity_id.clone(),
-            entity_id_offset: self.entity_id_offset,
-            visual_guid: self.visual_guid.clone(),
-            visual_guid_offset: self.visual_guid_offset,
-            physical_token: self.physical_token.clone(),
-            visual_preset: self.visual_preset.clone(),
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -527,6 +477,3 @@ impl From<DesignMaterialAssignment> for DesignMaterialAssignmentWire {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

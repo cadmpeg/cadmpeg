@@ -416,6 +416,54 @@ fn native_dimension_subtypes_are_reported() {
 }
 
 #[test]
+fn an_edge_on_a_point_does_not_leave_a_closed_shell_open() {
+    use cadmpeg_ir::geometry::analytic::DegenerateCurve;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds};
+
+    let cube = cadmpeg_test_support::solids::source_less_cube().geometry;
+    let mut brep = Brep {
+        faces: cube.faces,
+        loops: cube.loops,
+        coedges: cube.coedges,
+        edges: cube.edges,
+        curves: cube.curves,
+        ..Brep::default()
+    };
+    let unpaired = |brep: &Brep| {
+        super::super::brep_losses(&mut brep.clone())
+            .iter()
+            .any(|loss| loss.code == crate::loss::SldprtLossCode::TopologyShellEdgeUnpaired.kind())
+    };
+    assert!(!unpaired(&brep));
+
+    let curve = "test:model:curve#pole";
+    brep.curves.push(Curve {
+        id: curve.try_into().unwrap(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
+            DegenerateCurve::try_new(cube.points[0].position().get()).unwrap(),
+        )),
+        parameter_range: None,
+        source_object: None,
+    });
+    let mut edge = brep.edges[0].clone();
+    let vertex = edge.start().unwrap().clone();
+    edge.id = "test:model:edge#pole".try_into().unwrap();
+    edge.carrier = EdgeCarrier::unbounded(Some(curve.try_into().unwrap()));
+    edge.ends = Some(EdgeEnds::new(vertex.clone(), vertex));
+    let mut coedge = brep.coedges[0].clone();
+    coedge.id = "test:model:coedge#pole".try_into().unwrap();
+    coedge.radial_next = coedge.id.clone();
+    coedge.edge = edge.id.clone();
+    brep.edges.push(edge);
+    brep.coedges.push(coedge);
+    assert!(!unpaired(&brep));
+
+    brep.coedges.remove(0);
+    assert!(unpaired(&brep));
+}
+
+#[test]
 fn geometry_report_surfaces_ambiguous_pcurve_loss() {
     let scan = ContainerScan {
         source_image: &[],
@@ -492,7 +540,6 @@ fn geometry_report_aggregates_surface_solver_caps_across_partitions() {
     );
 }
 
-/// A lane with one point array and one relation row that no constraint names.
 fn relation_row_payload() -> (Vec<u8>, usize) {
     let mut payload = Vec::new();
     payload.extend_from_slice(&1u32.to_le_bytes());

@@ -67,6 +67,24 @@ fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> BTreeMap<&'a
     index
 }
 
+/// Whether `message` names the record `id`: holds it as a word of its own,
+/// which punctuation can enclose.
+fn message_names(message: &str, id: &str) -> bool {
+    message.match_indices(id).any(|(at, _)| {
+        let (before, after) = (&message[..at], &message[at + id.len()..]);
+        before
+            .chars()
+            .rev()
+            .take_while(|next| !next.is_whitespace())
+            .all(|next| "([{,;:'\"`".contains(next))
+            && (after
+                .chars()
+                .take_while(|next| !next.is_whitespace())
+                .all(|next| ")]},;:.'\"`".contains(next))
+                || after.starts_with("'s "))
+    })
+}
+
 fn record_finding(
     findings: &mut Vec<Finding>,
     check: Check,
@@ -111,14 +129,8 @@ fn record_related_finding(
 
 #[derive(Clone, Copy)]
 enum Scope<'r> {
-    /// Every finding of every rule.
     All,
-    /// Every finding `route` admits. A pass that reports none of the route's
-    /// rules does not run.
     Route(&'r admit::Admission),
-    /// Whether `route` admits an Error finding. A pass that reports none of
-    /// the route's rules does not run, and the run stops after the first
-    /// pass that reports such a finding.
     Verdict(&'r admit::Admission),
 }
 
@@ -149,9 +161,7 @@ type SharedPassFn<'p> =
     Box<dyn Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + Sync + 'p>;
 
 enum Work<'p> {
-    /// On any thread.
     Shared(SharedPassFn<'p>),
-    /// On the calling thread only.
     #[cfg(test)]
     Local(PassFn<'p>),
 }
@@ -666,15 +676,6 @@ fn validate_model_with_index<'ir>(
     })
 }
 
-/// The rules of part 10 that read the records of one `Topology`: radial
-/// rings, child lists, edges with no vertex, shell connectivity, partial
-/// records, wire members, carrier reachability, parameter domains, the
-/// coincidence of an edge's curve, a coedge's use curve, and a coedge's
-/// pcurves with the vertices, topology tolerances, and subdivision schemes.
-/// `index` holds the topology as the geometry of its document; `reach` is
-/// the document whose records also reach carriers. With `caches`, each
-/// procedural curve is compared with its solved carrier (Caches, K2).
-/// `scope` selects the rules as [`run_passes`] does.
 fn check_topology_rules(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'_>,

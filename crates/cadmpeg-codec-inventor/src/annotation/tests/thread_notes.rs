@@ -16,9 +16,7 @@ struct Thread<'a> {
     designation: Vec<u16>,
     text: &'a str,
     display: u32,
-    /// Words between the reference parameter and the size text.
     before: Vec<u32>,
-    /// The record ends after its hole parameters.
     cut: bool,
 }
 
@@ -116,8 +114,6 @@ fn a_thread_note_whose_size_differs_from_its_designation_stays_native() {
     assert_native(&thread("10", "M12x1.75"));
 }
 
-/// The four units `2, 0, 'M', '3'` also end in the two units `M3` that the
-/// u32 `2` before them counts.
 #[test]
 fn a_thread_text_that_two_counts_frame_stays_native() {
     let mut note = thread("3", "M3x0.5");

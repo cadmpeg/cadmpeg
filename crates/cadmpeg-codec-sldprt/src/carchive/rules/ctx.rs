@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use super::super::reader::{bad, ComponentPath, Ptr, Reader, Res, V};
-use super::feature::f64s;
 use super::feature::{isver, objat, ver_or, FFFEFF};
+use super::frame::{frame, frame_end};
 use crate::layout::context_form_a_tail as form_a_tail;
 use crate::layout::context_form_a_tail_middle as form_a_middle;
 use crate::layout::context_form_a_tail_short as form_a_short;
@@ -14,14 +14,10 @@ use crate::layout::context_form_a_tail_short as form_a_short;
 pub(crate) fn xform(r: &mut Reader<'_>) -> Res<V> {
     let a = r.u8()?;
     let b = r.u8()?;
-    let fl = r.u8()?;
-    if (a, b) != (1, 0) || fl > 1 {
+    if (a, b) != (1, 0) {
         return Err(bad("context transform head"));
     }
-    let m = f64s(r, if fl != 0 { 12 } else { 3 })?;
-    if r.f64()? != 1.0 {
-        return Err(bad("context transform scale"));
-    }
+    let m = frame(r, "context transform")?;
     r.expect_bytes(&[0], "context transform u8 0")?;
     Ok(V::List(m))
 }
@@ -53,14 +49,7 @@ mod context_old {
 /// and a translation) when it is `1` and three (a translation) when it is
 /// `0`, f64 `1` and a zero byte.
 pub(crate) fn placement(r: &mut Reader<'_>) -> Res<V> {
-    let flag = r.u8()?;
-    if flag > 1 {
-        return Err(bad("placement flag"));
-    }
-    let values = f64s(r, if flag == 1 { 12 } else { 3 })?;
-    if r.f64()? != 1.0 {
-        return Err(bad("placement scale"));
-    }
+    let values = frame(r, "placement")?;
     r.expect_bytes(&[0], "placement u8 0")?;
     Ok(V::List(values))
 }
@@ -148,7 +137,6 @@ pub(crate) const MATE_SELECTION_KIND_MAX: u32 = 8;
 
 /// The bytes of u16 `0` and two u32 after a selection's compressed body.
 const BODY_WORDS_END: usize = 10;
-/// The most bytes between a selection's marker and its compressed body.
 const SELECTION_BODY_GAP: usize = 40;
 
 /// A selected edge or face that writes a compressed body after its marker:
@@ -280,19 +268,7 @@ pub(crate) fn mateselection(
     } else {
         // A u32 `0` marker, where the direction or the plane frame follows it.
         let cylinder = |at: usize| r.eq(at + 8 * (4 + 7), &[1, 0]);
-        let plane = |at: usize| {
-            let flag = at + 8 * (4 + 6);
-            r.byte(flag).is_ok_and(|flag| flag <= 1)
-                && r.pf64(
-                    flag + 1
-                        + 8 * if r.byte(flag).is_ok_and(|f| f == 1) {
-                            12
-                        } else {
-                            3
-                        },
-                )
-                .is_ok_and(|scale| scale == 1.0)
-        };
+        let plane = |at: usize| frame_end(r, at + 8 * (4 + 6)).is_some();
         let shifted = |fits: &dyn Fn(usize) -> bool| !fits(r.p) && fits(r.p + 4);
         let zero_marker = match class {
             "moCylinderRef_w" => shifted(&cylinder),
@@ -389,16 +365,7 @@ pub(crate) fn mateselection(
         };
         r.skip(z);
     } else if class == "moPlaneRef_w" {
-        let flag = r.u8()?;
-        if flag > 1 {
-            return Err(bad("mate plane frame flag"));
-        }
-        for _ in 0..if flag == 1 { 12 } else { 3 } {
-            direction.push(V::from(r.f64()?));
-        }
-        if r.f64()? != 1.0 {
-            return Err(bad("mate plane frame scale"));
-        }
+        direction.extend(frame(r, "mate plane frame")?);
         r.expect_bytes(&[0], "mate plane u8 0")?;
         for _ in 0..3 {
             r.f64()?;
@@ -552,8 +519,6 @@ const CONTEXT_SHORT_REACH: usize = 64;
 /// Where form A's sixteen `ff` bytes start after the component identifier.
 const CONTEXT_FF_AT: usize = 32;
 
-/// `moContextChainComponent_c`. Forms A and D hold the place of the referenced entity's component,
-/// forms B and C the place of the part itself.
 pub(crate) fn contextcomp(r: &mut Reader<'_>) -> Res<V> {
     let chain_at = r.p + 2;
     let value = contextcomp_body(r)?;
@@ -978,7 +943,6 @@ pub(crate) fn linebackup(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::List(vec![V::from(a), V::from(b), V::from(x)]))
 }
 
-/// The most zero bytes that open an in-place mate before its selections.
 pub(crate) const IN_PLACE_HEAD: usize = 24;
 const IN_PLACE_GAP: usize = 64;
 

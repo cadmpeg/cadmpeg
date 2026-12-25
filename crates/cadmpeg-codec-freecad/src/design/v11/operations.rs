@@ -62,7 +62,8 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::bindings;
 use super::sketches::{
-    attachment, is_attached, is_outside_current, leading_offset, own_result, pick, Attached,
+    attachment, datum_part, is_attached, is_outside_current, leading_offset, named_pick,
+    own_result, pick, sketch_axis, Attached,
 };
 use crate::design::datum::ReadElement;
 use crate::design::feature::ReadFeature;
@@ -142,18 +143,6 @@ fn name_pick(object: &str, part: Option<&str>) -> Option<Picked> {
         Some(NativeName {
             codec: cadmpeg_ir::codec_id!("fcstd"),
             value: NativeNameValue::Text(NonBlankString::new(name)?),
-        }),
-    ))
-}
-
-fn named_pick(owner: NativeOwner, name: &str) -> Option<Picked> {
-    Some(pick(
-        PickTarget::Native {
-            within: Some(owner),
-        },
-        Some(NativeName {
-            codec: cadmpeg_ir::codec_id!("fcstd"),
-            value: NativeNameValue::Text(NonBlankString::new(name.to_owned())?),
         }),
     ))
 }
@@ -381,11 +370,8 @@ struct Stating<'a> {
     object: &'a str,
     anchor: Anchor,
     context: &'a Context<'a>,
-    /// A pick names an object that the state it is anchored in does not hold.
     named_only: Cell<bool>,
-    /// A draft takes its pull direction from a selected line.
     assumed_pull: Cell<bool>,
-    /// An axis is on no line that its selection can name.
     unread_line: Cell<bool>,
 }
 
@@ -643,16 +629,7 @@ impl Stating<'_> {
         let [picked] = members.as_slice() else {
             return None;
         };
-        let frame_plane = matches!(
-            picked.target,
-            PickTarget::Datum {
-                part: Some(DatumPart::Principal(
-                    PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane
-                )),
-                ..
-            }
-        );
-        if !frame_plane && !self.context.targets.is_plane(&picked.target) {
+        if !self.context.targets.is_plane(&picked.target) {
             return None;
         }
         let resolved = self.end_plane_value(&picked.target, selection);
@@ -789,40 +766,13 @@ impl Stating<'_> {
                     };
                     return Some(pick(PickTarget::SketchEntity(entity.clone()), Some(native)));
                 }
-                let entity = match name {
-                    "H_Axis" => Some(PrincipalEntity::XAxis),
-                    "V_Axis" => Some(PrincipalEntity::YAxis),
-                    "N_Axis" => Some(PrincipalEntity::ZAxis),
-                    _ => None,
-                };
-                if let Some(entity) = entity {
-                    return Some(pick(
-                        PickTarget::SketchFrame {
-                            sketch: sketch.clone(),
-                            entity,
-                        },
-                        None,
-                    ));
+                if let Some(axis) = sketch_axis(sketch, name) {
+                    return Some(pick(axis, None));
                 }
             }
             (None, ReadTarget::Datum(feature)) if self.context.is_frame(feature) => {
-                let entity = match name {
-                    "X_Axis" | "XAxis" | "X" => Some(PrincipalEntity::XAxis),
-                    "Y_Axis" | "YAxis" | "Y" => Some(PrincipalEntity::YAxis),
-                    "Z_Axis" | "ZAxis" | "Z" => Some(PrincipalEntity::ZAxis),
-                    "XY_Plane" | "XYPlane" | "XY" => Some(PrincipalEntity::XyPlane),
-                    "XZ_Plane" | "XZPlane" | "XZ" => Some(PrincipalEntity::XzPlane),
-                    "YZ_Plane" | "YZPlane" | "YZ" => Some(PrincipalEntity::YzPlane),
-                    _ => None,
-                };
-                if let Some(entity) = entity {
-                    return Some(pick(
-                        PickTarget::Datum {
-                            feature: feature.clone(),
-                            part: Some(DatumPart::Principal(entity)),
-                        },
-                        None,
-                    ));
+                if let Some(part) = datum_part(feature, name) {
+                    return Some(pick(part, None));
                 }
             }
             _ => {}

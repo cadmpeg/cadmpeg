@@ -98,11 +98,8 @@ type RegionRead = (
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RawBrepBaseType {
-    /// A curve-derived Rhino class.
     Curve,
-    /// A surface-derived Rhino class.
     Surface,
-    /// A class outside the expected family.
     Other,
 }
 
@@ -113,18 +110,13 @@ pub(crate) struct RawBrepChild {
     pub(crate) source_range: Range<usize>,
 }
 
-/// The carrier of one slot of a Brep.
 #[derive(Debug, Clone)]
 pub(crate) enum RawBrepCarrier {
-    /// An archive object, which the transfer decodes.
     Object(RawBrepChild),
-    /// The carrier that a reader decoded with the topology, in millimetres or
-    /// in the parameters of a surface.
     Decoded(DecodedGeometry),
 }
 
 impl RawBrepCarrier {
-    /// Returns the base-class family of the carrier.
     fn base_type(&self) -> RawBrepBaseType {
         match self {
             Self::Object(child) if crate::curves::curve_class(child.class_uuid) => {
@@ -139,7 +131,6 @@ impl RawBrepCarrier {
         }
     }
 
-    /// The model-space carrier in millimetres.
     pub(crate) fn decode(
         &self,
         ctx: &DecodeContext<'_>,
@@ -160,7 +151,6 @@ impl RawBrepCarrier {
         }
     }
 
-    /// The carrier in the parameters of a surface.
     pub(crate) fn decode_2d(
         &self,
         ctx: &DecodeContext<'_>,
@@ -280,7 +270,6 @@ impl RawLoopKind {
         })
     }
 
-    /// The loop type of a boundary record of archive 1 or of a major-2 Brep.
     pub(crate) fn from_boundary_type(value: i32) -> Option<Self> {
         Some(match value {
             -1 => Self::Slit,
@@ -302,7 +291,6 @@ pub(crate) struct RawBrepTrim {
     pub(crate) trim_type: RawTrimKind,
     pub(crate) iso: RawTrimIso,
     pub(crate) loop_index: i32,
-    /// Tolerances in the two surface parameters.
     pub(crate) tolerances: [f64; 2],
     pub(crate) domain: Interval,
     pub(crate) proxy_reversed: bool,
@@ -357,28 +345,29 @@ pub(crate) struct RawBrepRegion {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SolidState {
-    Open,
-    Closed,
-    ClosedManifold,
+    Unset,
+    OutwardNormals,
+    InwardNormals,
+    /// A cache value only: `ON_Brep::Read` discards it and derives the state
+    /// from the topology.
+    NotSolid,
 }
 
-/// The `ON_Brep` solid flag as the archive carries it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum RawSolidFlag {
-    /// The archive minor version predates the flag, so no flag was written.
     #[default]
     Unstamped,
     Known(SolidState),
-    /// A written flag outside the documented set, retained for native fidelity.
     OutOfRange(i32),
 }
 
 impl RawSolidFlag {
     fn parse(value: i32) -> Self {
         match value {
-            0 => Self::Known(SolidState::Open),
-            1 => Self::Known(SolidState::Closed),
-            2 => Self::Known(SolidState::ClosedManifold),
+            0 => Self::Known(SolidState::Unset),
+            1 => Self::Known(SolidState::OutwardNormals),
+            2 => Self::Known(SolidState::InwardNormals),
+            3 => Self::Known(SolidState::NotSolid),
             other => Self::OutOfRange(other),
         }
     }
@@ -386,32 +375,27 @@ impl RawSolidFlag {
     fn stored(self) -> Option<i32> {
         match self {
             Self::Unstamped => None,
-            Self::Known(SolidState::Open) => Some(0),
-            Self::Known(SolidState::Closed) => Some(1),
-            Self::Known(SolidState::ClosedManifold) => Some(2),
+            Self::Known(SolidState::Unset) => Some(0),
+            Self::Known(SolidState::OutwardNormals) => Some(1),
+            Self::Known(SolidState::InwardNormals) => Some(2),
+            Self::Known(SolidState::NotSolid) => Some(3),
             Self::OutOfRange(value) => Some(value),
         }
     }
 }
 
-/// Parsed Brep data before semantic validation.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RawBrep {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) minor: u8,
-    /// C2 curve slots.
     pub(crate) c2: Vec<Option<RawBrepCarrier>>,
-    /// C3 curve slots.
     pub(crate) c3: Vec<Option<RawBrepCarrier>>,
-    /// Surface slots.
     pub(crate) surfaces: Vec<Option<RawBrepCarrier>>,
-    /// Vertex records.
     pub(crate) vertices: Vec<RawBrepVertex>,
     pub(crate) edges: Vec<RawBrepEdge>,
     pub(crate) trims: Vec<RawBrepTrim>,
     pub(crate) loops: Vec<RawBrepLoop>,
     pub(crate) faces: Vec<RawBrepFace>,
-    /// Render mesh cache slots.
     pub(crate) render_meshes: Vec<Option<RawBrepMesh>>,
     pub(crate) analysis_meshes: Vec<Option<RawBrepMesh>>,
     pub(crate) is_solid: RawSolidFlag,
@@ -439,9 +423,7 @@ pub(crate) struct ResolvedTrim {
     pub(crate) edge: Option<usize>,
     pub(crate) vertices: [usize; 2],
     pub(crate) loop_index: usize,
-    /// Admitted tolerance in the first surface parameter.
     pub(crate) parameter_tolerance: BrepTolerance,
-    /// Admitted legacy model-space tolerance.
     pub(crate) model_tolerance: BrepTolerance,
 }
 
@@ -473,27 +455,20 @@ pub(crate) struct ResolvedBrep {
     pub(crate) face_sides: Vec<ResolvedFaceSide>,
 }
 
-/// A semantically validated raw Brep.
 #[derive(Debug, Clone)]
 pub(crate) struct ValidatedRawBrep {
-    /// Validated Brep payload.
     raw: RawBrep,
-    /// Every reference of the payload, resolved to an array position.
     resolved: ResolvedBrep,
-    /// Warnings for repaired positional fields or discarded optional data.
     warnings: Diagnostics,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BrepBodyKind {
-    /// A closed volumetric body.
     Solid,
-    /// An open sheet body.
     Sheet,
 }
 
 impl ValidatedRawBrep {
-    /// Validates a Brep that a reader assembled.
     pub(crate) fn try_new(mut raw: RawBrep) -> Result<Self, GeometryError> {
         let (resolved, warnings) = Self::validate(&mut raw)?;
         Ok(Self {
@@ -697,7 +672,6 @@ impl ValidatedRawBrep {
             let Some(outer) = loops.first() else {
                 return Err(error(face.source_range.start, "face has no loops"));
             };
-            // A face without a loop of a known role states -1 for each loop.
             let unspecified = || {
                 loops
                     .iter()
@@ -819,8 +793,8 @@ fn serialized_body_kind(
     };
     match is_solid {
         RawSolidFlag::Known(state) if trusted => match state {
-            SolidState::Closed | SolidState::ClosedManifold => BrepBodyKind::Solid,
-            SolidState::Open => shell_gauge,
+            SolidState::OutwardNormals | SolidState::InwardNormals => BrepBodyKind::Solid,
+            SolidState::Unset | SolidState::NotSolid => shell_gauge,
         },
         RawSolidFlag::Known(_) | RawSolidFlag::Unstamped | RawSolidFlag::OutOfRange(_) => {
             shell_gauge
@@ -830,21 +804,15 @@ fn serialized_body_kind(
 
 #[derive(Debug)]
 pub(crate) enum BrepParse {
-    /// The payload passed semantic topology validation.
     Valid(ValidatedRawBrep),
-    /// The payload was framed and decoded, but its topology is invalid.
     SemanticInvalid {
-        /// The decoded raw payload retained for geometry fallback.
         raw: RawBrep,
-        /// The semantic validation failure.
         error: GeometryError,
-        /// Recoverable optional-channel warnings found before validation.
         warnings: Diagnostics,
     },
 }
 
 impl BrepParse {
-    /// Validates `raw`, which its reader decoded with `warnings`.
     fn validated(mut raw: RawBrep, warnings: Diagnostics) -> Result<Self, GeometryError> {
         match ValidatedRawBrep::validate(&mut raw) {
             Ok((resolved, mut validation_warnings)) => {
@@ -865,7 +833,6 @@ impl BrepParse {
     }
 }
 
-/// Parses and validates one `ON_Brep` class-data payload.
 pub(crate) fn parse(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -988,12 +955,9 @@ pub(crate) fn parse(
     )
 }
 
-/// The model-space curve of one edge of a Brep that stores no edge records.
 pub(crate) struct LegacyEdgeCurve {
-    /// Archive offset of the curve.
     pub(crate) offset: usize,
     pub(crate) domain: Interval,
-    /// The points at the two ends of the domain.
     pub(crate) endpoints: [[f64; 3]; 2],
 }
 
@@ -1005,10 +969,6 @@ struct LegacyVertex {
 }
 
 impl LegacyVertex {
-    /// Answer the vertex carrying the mean of the endpoints merged into it, or
-    /// refuse a scaled sum that left the range its own construction states. A
-    /// vertex that no edge end meets has no finite position, which the Brep
-    /// validator refuses.
     fn into_vertex(mut self) -> Option<RawBrepVertex> {
         let mut point = [f64::NAN; 3];
         if self.point_count != 0 {
@@ -1288,7 +1248,6 @@ fn parse_legacy_major2(
     )
 }
 
-/// The slot of the direct `ON_PolyCurve` payload in `range`.
 fn polycurve_carrier(range: Range<usize>) -> RawBrepCarrier {
     RawBrepCarrier::Object(RawBrepChild {
         class_uuid: crate::curves::POLYCURVE,
@@ -1297,14 +1256,6 @@ fn polycurve_carrier(range: Range<usize>) -> RawBrepCarrier {
     })
 }
 
-/// Builds the vertices and the edges of a Brep that stores only trims, loops
-/// and one curve for each edge, and states the vertices and the types of its
-/// trims.
-///
-/// A loop joins the end of each trim to the start of the next one, and an edge
-/// joins the matching ends of its trims. A position never joins the vertices of
-/// two trims: each vertex is at the mean of the edge ends that meet in it.
-/// `offset` is the place in the archive that an error names.
 pub(crate) fn legacy_topology(
     ctx: &DecodeContext<'_>,
     offset: usize,
@@ -2636,7 +2587,6 @@ fn slot_pair(values: [i32; 2], len: usize, label: &str) -> Result<[usize; 2], Ge
     Ok([slot(values[0], len, label)?, slot(values[1], len, label)?])
 }
 
-/// Resolves one child slot reference, requiring the expected base type.
 fn child_slot(
     carriers: &[Option<RawBrepCarrier>],
     index: i32,
@@ -3160,40 +3110,52 @@ mod tests {
         }
     }
 
-    /// A missing stamp trusts the stored solid flag; the loss follows that reading.
-    ///
-    /// The same bytes classify as `Sheet` under any stamp older than the flag, so an
-    /// unstamped archive that reads `Solid` was classified on an assumption it does
-    /// not carry. Where the two readings agree nothing was substituted.
+    #[test]
+    fn each_solid_cache_value_is_named_and_kept() {
+        for (value, state) in [
+            (0, SolidState::Unset),
+            (1, SolidState::OutwardNormals),
+            (2, SolidState::InwardNormals),
+            (3, SolidState::NotSolid),
+        ] {
+            assert_eq!(RawSolidFlag::parse(value), RawSolidFlag::Known(state));
+            assert_eq!(RawSolidFlag::parse(value).stored(), Some(value));
+        }
+        for value in [-1, 4, i32::MAX] {
+            assert_eq!(RawSolidFlag::parse(value), RawSolidFlag::OutOfRange(value));
+            assert_eq!(RawSolidFlag::parse(value).stored(), Some(value));
+        }
+    }
+
     #[test]
     fn body_kind_gauge_charges_only_when_a_missing_stamp_changes_the_kind() {
         assert_eq!(
-            serialized_body_kind(RawSolidFlag::Known(SolidState::Closed), None, false),
+            serialized_body_kind(RawSolidFlag::Known(SolidState::OutwardNormals), None, false),
             BrepBodyKind::Solid
         );
         assert!(body_kind_rests_on_missing_stamp(
-            RawSolidFlag::Known(SolidState::Closed),
+            RawSolidFlag::Known(SolidState::OutwardNormals),
             None,
             false
         ));
         assert!(body_kind_rests_on_missing_stamp(
-            RawSolidFlag::Known(SolidState::ClosedManifold),
+            RawSolidFlag::Known(SolidState::InwardNormals),
             None,
             false
         ));
 
         assert!(!body_kind_rests_on_missing_stamp(
-            RawSolidFlag::Known(SolidState::Closed),
+            RawSolidFlag::Known(SolidState::OutwardNormals),
             Some(200_210_020),
             false
         ));
         assert!(!body_kind_rests_on_missing_stamp(
-            RawSolidFlag::Known(SolidState::Closed),
+            RawSolidFlag::Known(SolidState::OutwardNormals),
             None,
             true
         ));
         assert!(!body_kind_rests_on_missing_stamp(
-            RawSolidFlag::Known(SolidState::Open),
+            RawSolidFlag::Known(SolidState::Unset),
             None,
             false
         ));
@@ -3205,7 +3167,7 @@ mod tests {
 
         let mut raw = one_face_raw();
         raw.minor = 2;
-        raw.is_solid = RawSolidFlag::Known(SolidState::Closed);
+        raw.is_solid = RawSolidFlag::Known(SolidState::OutwardNormals);
         let validated = ValidatedRawBrep::try_new(raw).expect("valid Brep");
         let (kind, substituted) = validated.body_kind(None);
         assert_eq!(kind, BrepBodyKind::Solid);
@@ -3321,26 +3283,10 @@ mod tests {
     fn tolerance_accepts_explicit_signed_unset_values() {
         assert!(finite_tolerance(ON_UNSET_VALUE, "tolerance").is_ok());
         assert!(finite_tolerance(ON_UNSET_POSITIVE_VALUE, "tolerance").is_ok());
-        assert!(finite_tolerance(-1.0, "tolerance").is_err());
-    }
-
-    /// Both validators judge an already-decoded record field, which no byte of
-    /// the file locates, so their refusals name no offset instead of byte 0.
-    #[test]
-    fn an_interval_or_tolerance_refusal_names_no_byte() {
-        let error =
-            ordered_interval(finite_interval([0.0, 0.0]), "interval").expect_err("ordering");
         assert!(matches!(
-            error,
-            GeometryError::Malformed(crate::chunks::FramingError::Unpositioned { ref message })
-                if message == "interval is invalid"
-        ));
-        assert_eq!(error.to_string(), "framing error: interval is invalid");
-        let error = finite_tolerance(-1.0, "tolerance").expect_err("sign");
-        assert!(matches!(
-            error,
-            GeometryError::Malformed(crate::chunks::FramingError::Unpositioned { ref message })
-                if message == "tolerance is invalid"
+            finite_tolerance(-1.0, "tolerance"),
+            Err(GeometryError::Malformed(crate::chunks::FramingError::Unpositioned { ref message }))
+                if message.contains("tolerance")
         ));
     }
 
@@ -3354,7 +3300,11 @@ mod tests {
         ] {
             assert!(ordered_interval(value, "interval").is_ok());
         }
-        assert!(ordered_interval(finite_interval([0.0, 0.0]), "interval").is_err());
+        assert!(matches!(
+            ordered_interval(finite_interval([0.0, 0.0]), "interval"),
+            Err(GeometryError::Malformed(crate::chunks::FramingError::Unpositioned { ref message }))
+                if message.contains("interval")
+        ));
     }
 
     fn degenerate_trim_resolved(curve: Option<usize>) -> ResolvedBrep {
@@ -3396,7 +3346,11 @@ mod tests {
 
         let mut mismatched = degenerate_trim_raw(RawTrimKind::PointOnSurface, None);
         mismatched.loops[0].loop_type = RawLoopKind::CurveOnSurface;
-        assert!(validate_rings(&mismatched, &degenerate_trim_resolved(None)).is_err());
+        assert!(matches!(
+            validate_rings(&mismatched, &degenerate_trim_resolved(None)),
+            Err(GeometryError::Malformed(crate::chunks::FramingError::Structural { ref message, .. }))
+                if message.contains("matching single trim")
+        ));
     }
 
     type MeshSides = Result<(Vec<Option<RawBrepMesh>>, Range<usize>), GeometryError>;
@@ -3523,11 +3477,11 @@ mod tests {
 
     #[test]
     fn point_on_surface_trim_rejects_an_attributed_c2() {
-        assert!(ValidatedRawBrep::try_new(degenerate_trim_raw(
-            RawTrimKind::PointOnSurface,
-            Some(0)
-        ))
-        .is_err());
+        assert!(matches!(
+            ValidatedRawBrep::try_new(degenerate_trim_raw(RawTrimKind::PointOnSurface, Some(0))),
+            Err(GeometryError::Malformed(crate::chunks::FramingError::Structural { ref message, .. }))
+                if message.contains("point-on-surface")
+        ));
     }
 
     fn two_region_raw(first_side: i32, second_side: i32) -> RawBrep {

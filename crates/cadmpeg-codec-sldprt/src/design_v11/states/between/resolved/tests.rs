@@ -30,7 +30,18 @@ use super::super::{carriers, Between, End, Held, Reader, Resolved};
 use super::{has_source_geometry, Resolution};
 
 fn resolve_operation(operation: &FeatureOperation, state: &HeldState) -> Resolution {
-    super::resolve_operation(operation, state, &identities(state)).unwrap()
+    resolve_stored(operation, state, &identities(state))
+}
+
+/// [`super::resolve_operation`] under the limits of a service.
+fn resolve_stored(
+    operation: &FeatureOperation,
+    state: &HeldState,
+    identities: &[NativeIdentity<FaceId>],
+) -> Resolution {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    super::resolve_operation(&ctx, operation, state, identities).unwrap()
 }
 
 fn resolved(
@@ -145,9 +156,7 @@ fn stored_one(
     state: &HeldState,
     identities: &[NativeIdentity<FaceId>],
 ) -> Option<(String, Vec<String>)> {
-    let (operation, derived) = super::resolve_operation(operation, state, identities)
-        .unwrap()
-        .resolved?;
+    let (operation, derived) = resolve_stored(operation, state, identities).resolved?;
     let value = json::to_value(operation).unwrap();
     let value = &value["value"];
     let selection = value.get("faces").unwrap_or(&value["sets"][0]["edges"]);
@@ -161,7 +170,37 @@ fn stored_one(
     Some((entity, derived))
 }
 
-/// The faces of the cube with their lists, the top with `top`.
+/// A surface runs up to the faces of a body, whose list is that of one of its
+/// faces. The list of the set of a feature's faces names the face that carries
+/// it.
+#[test]
+fn an_extension_up_to_a_body_resolves_to_no_single_face() {
+    let up_to = |list: &[u32]| {
+        let mut target = picks(&[]);
+        let pick = &mut target["picks"]["value"][0];
+        pick["target"] = json!({"kind": "entity", "value": {"kind": "generated", "value": {
+            "kind": "face", "feature": "sldprt:model:feature#9"
+        }}});
+        pick["native"]["value"]["value"] = json!(list);
+        operation(
+            "extend",
+            json!({
+                "edges": {"at": {"kind": "input"}, "picks": {"kind": "unread"}},
+                "limit": {"kind": "up_to", "value": target}
+            }),
+        )
+    };
+    let set = vec![36, 9, 100, 0];
+    let (state, identities) = merged_cube(&with_top(&[list(2), set.clone()]));
+    let face = |list: &[u32]| resolve_stored(&up_to(list), &state, &identities).resolved;
+    assert!(face(&list(2)).is_none());
+    let (extend, derived) = face(&set).unwrap();
+    let value = json::to_value(extend).unwrap();
+    let face = &value["value"]["limit"]["value"]["picks"]["value"][0]["resolved"][0];
+    assert!(face["value"].as_str().unwrap().ends_with("#top"));
+    assert!(derived.is_empty());
+}
+
 fn with_top(top: &[Vec<u32>]) -> Vec<(&'static str, Vec<Vec<u32>>)> {
     FACES
         .map(|(face, local)| match face {
@@ -231,7 +270,6 @@ fn a_hole_start_face_resolves_only_in_a_matching_input_state() {
     assert!(resolved(&hole, &cube(&[])).is_none());
 }
 
-/// The part's lists, as the name table of the current state holds them.
 fn part_names() -> Names<'static> {
     Names::new(
         Persistent {
@@ -252,8 +290,6 @@ fn entry_table(state: &HeldState) -> BTreeMap<EntityRef, Option<NameEntry>> {
         .collect()
 }
 
-/// A face of merged faces is named by each list its native name holds end to
-/// end; a list of a class whose own words the name does not state ends them.
 #[test]
 fn a_stored_state_delimits_the_lists_its_face_names_hold() {
     let (state, _) = merged_cube(&with_top(&[list(2), list(8)]));
@@ -283,7 +319,6 @@ fn a_stored_state_delimits_the_lists_its_face_names_hold() {
     assert_eq!(top(&lists), vec![list(2)]);
 }
 
-/// Edge 4 of the cube lies between its front and its top.
 #[test]
 fn an_edge_is_the_one_between_the_two_faces_its_lists_name() {
     let derived = "definition.operation.value.sets.0.edges.picks.value.0.resolved".to_owned();
@@ -308,7 +343,6 @@ fn the_faces_at_its_ends_tell_an_edge_from_the_others_between_its_faces() {
     assert_eq!(edge(&[2, 4]), None);
 }
 
-/// A fillet that selects edge 4 of the cube and the edges of its top.
 #[test]
 fn an_edge_that_a_fillet_selects_beside_a_face_resolves() {
     let named = |locals: &[u32]| picks(locals)["picks"]["value"].clone();
@@ -346,8 +380,6 @@ fn an_edge_that_a_fillet_selects_beside_a_face_resolves() {
     assert_eq!(derived, [FieldName::try_from(path.to_owned()).unwrap()]);
 }
 
-/// A fillet of edge 4 of the cube, from corner 4 at the left to corner 5 at
-/// the right, whose radii start at the vertex that `start` picks.
 fn variable_fillet(start: &Value) -> FeatureOperation {
     let station = |fraction: f64, radius: f64| {
         json!({
@@ -479,7 +511,11 @@ fn every_operand_resolves_and_its_path_names_it() {
             json!({"profile": unread, "effect": {"kind": "native", "value": "x"}, "face": one()}),
             1,
         ),
-        ("thread", json!({"face": one(), "spec": {}}), 1),
+        (
+            "thread",
+            json!({"face": one(), "start": one(), "spec": {}}),
+            2,
+        ),
         ("thicken", json!({"faces": one()}), 1),
         (
             "offset",
@@ -529,6 +565,21 @@ fn every_operand_resolves_and_its_path_names_it() {
             );
         }
     }
+}
+
+/// A list that a pick of a body stores can be the list of a face.
+#[test]
+fn a_pick_resolves_to_no_entity_of_another_kind_than_its_name() {
+    let named = |kind: &str| {
+        let mut faces = picks(&[2]);
+        faces["picks"]["value"][0]["target"] = json!({"kind": "entity", "value": {
+            "kind": "generated",
+            "value": {"kind": kind, "feature": "sldprt:model:feature#a", "role": {"kind": "side"}}
+        }});
+        operation("dome", json!({"faces": faces}))
+    };
+    assert!(resolved(&named("face"), &cube(&FACES)).is_some());
+    assert!(resolved(&named("body"), &cube(&FACES)).is_none());
 }
 
 fn feature(name: &str, operation: FeatureOperation) -> Feature {

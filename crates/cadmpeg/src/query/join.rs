@@ -21,6 +21,7 @@ use super::load::QueryDecodeArgs;
 use super::output::OutputArgs;
 use crate::application::refusal::ApplicationError;
 
+/// How to emit matching rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
 enum JoinMode {
     /// Inner join: one row per matching pair (one-to-many is pair rows).
@@ -32,6 +33,7 @@ enum JoinMode {
     All,
 }
 
+/// Input selection for `query join`.
 #[derive(Debug, Args)]
 pub(crate) struct JoinArgs {
     /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
@@ -94,7 +96,6 @@ struct JoinSpec<'a> {
     head: Option<usize>,
 }
 
-/// Runs `query join` against one or two CADIR documents or native CAD files.
 pub(super) fn run(inputs: &InputCatalog, args: &JoinArgs) -> Result<(), ApplicationError> {
     let left_doc = CadirDocument::open(inputs, &args.file, &args.decode, "join")?;
     let right_decode = QueryDecodeArgs {

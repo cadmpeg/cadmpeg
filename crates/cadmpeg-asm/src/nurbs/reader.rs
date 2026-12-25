@@ -9,9 +9,7 @@ use cadmpeg_ir::scalar::NonZeroReal;
 
 #[derive(Debug, Clone)]
 pub(super) enum ReadPoles3 {
-    /// A polynomial record: its poles carry no weight.
     Polynomial(Vec<Point3>),
-    /// A rational record: every pole carries its weight.
     Rational(Vec<WeightedPole3>),
 }
 
@@ -73,7 +71,6 @@ impl ReadPoles3 {
 /// Millimetres per ASM model-space length unit (centimetres).
 pub const LEN_TO_MM: f64 = 10.0;
 
-/// A stored ASM model-space location in millimetres.
 pub(crate) fn millimetres(value: [f64; 3]) -> Point3 {
     Point3::new(
         value[0] * LEN_TO_MM,
@@ -85,12 +82,9 @@ pub(crate) fn millimetres(value: [f64; 3]) -> Point3 {
 #[cfg(test)]
 pub(crate) const NUBS_MARKER: &[u8] = b"\x0d\x04nubs";
 
-/// B-spline marker selecting whether each pole carries a weight component.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum BsplineMarker {
-    /// Non-rational block.
     Nubs,
-    /// Rational block with a homogeneous weight after each pole's coordinates.
     Nurbs,
 }
 
@@ -118,7 +112,6 @@ pub fn take_tagged_int(b: &[u8], pos: &mut usize, tag: u8, int_width: RefWidth) 
     Some(v)
 }
 
-/// Bounds for the shared ASM NURBS knot expansion check.
 // resource-cap: MAX_NURBS_POLES = 2
 const MAX_NURBS_POLES: usize = 100_000;
 // resource-cap: MAX_NURBS_DEGREE = 1

@@ -95,21 +95,15 @@ const EPS_UNIT_HEAP_NAME_SCALE: f64 = 1.0e-9;
 /// The persistence layout families ([spec §1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). Dispatched structurally, not per-file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Layout {
-    /// Dense PSB rows in `VisibGeom` (~40+ sections; `ND:` name decoration).
     Nd,
-    /// Sparse PSB views plus a persistence database (`DEPDB_DATA`, ~12 sections).
     Depdb,
-    /// ASCII `P_OBJECT` persistence used before the ND and DEPDB byte grammars.
     LegacyAscii(Box<LegacyAsciiFraming>),
-    /// No verified layout matched, with the failed discriminant retained.
     Unknown(UnknownLayout),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnknownLayout {
-    /// `DEPDB_DATA` was present but did not start with its required root record.
     DepdbRootMissing,
-    /// No DEPDB root, ND decoration, or complete legacy object was present.
     NoDiscriminant,
 }
 
@@ -117,9 +111,7 @@ pub(crate) enum UnknownLayout {
 pub(crate) struct LegacyAsciiFraming {
     pub(crate) schema: String,
     pub(crate) product_release: Option<String>,
-    /// Byte offset of the `#Pro/ENGINEER` banner and legacy TOC offset base.
     banner_offset: usize,
-    /// Byte offset of the header-adjacent `#P_OBJECT` line.
     object_offset: usize,
     pub(crate) persistence: legacy::Persistence,
 }
@@ -154,21 +146,15 @@ impl Layout {
 #[derive(Debug, Clone)]
 pub(crate) struct Section {
     pub(crate) raw_name: String,
-    /// Byte offset of the section header within the file.
     offset: usize,
-    /// Payload length in bytes (header to the next section, or EOF).
     length: usize,
-    /// Expanded payload length from the TOC, excluding the section header.
     expanded_length: Option<usize>,
-    /// The compressed region of the stored file whose expansion the section
-    /// is, in a legacy file with a compressed body.
     stored: Option<StoredRegion>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct ScannedSection<'a> {
     pub(crate) section: Section,
-    /// The section's payload bytes in the file the scan read it from.
     region: &'a [u8],
     scalars: std::sync::OnceLock<crate::scalar::ScalarCache>,
 }
@@ -253,7 +239,6 @@ pub(crate) struct ExpandedSection {
     pub(crate) name: String,
     pub(crate) source_offset: usize,
     pub(crate) compressed_length: usize,
-    /// Complete expanded PSB payload.
     pub(crate) data: Vec<u8>,
 }
 
@@ -291,10 +276,7 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) framing: FramingScan<'a>,
     pub(crate) primitives: PrimitiveScan,
     pub(crate) references: ReferenceScan,
-    /// The component records of an assembly, when the file holds them.
     pub(crate) assembly: Option<assembly::Components>,
-    /// Typed surface rows, parameter bodies, and prototypes across the model,
-    /// non-visible, and cross-section namespaces.
     pub(crate) surfaces: SurfaceScan,
     pub(crate) planes: PlaneScan,
     pub(crate) curves: CurveScan,
@@ -394,7 +376,6 @@ pub(crate) struct SurfaceScan {
     pub(crate) prototype_field_refusals: Vec<String>,
     pub(crate) nonvisible_prototype_field_refusals: Vec<String>,
     pub(crate) legacy_carriers: Vec<crate::legacy_geometry::LegacySurfaceCarrier>,
-    /// The pcurve parameter sign of each face of `legacy_carriers`.
     pub(crate) legacy_chart_signs: crate::legacy_geometry::LegacyChartSigns,
 }
 
@@ -484,8 +465,6 @@ impl CurveScan {
         }
     }
 
-    /// Whether the file stores samples between the endpoints of `curve_id`. The
-    /// chord between the endpoints of such a path is not the path.
     pub(crate) fn stores_interior_samples(&self, curve_id: u32) -> bool {
         self.two_chart_pcurves
             .iter()
@@ -909,8 +888,6 @@ fn legacy_directory_rows(data: &[u8], banner_offset: usize) -> Vec<DirectoryRow>
     rows
 }
 
-/// The sections that `rows` bound. A row whose region is still compressed
-/// after expansion states no section header.
 fn legacy_sections(data: &[u8], rows: Vec<DirectoryRow>) -> Vec<ScannedSection<'_>> {
     let mut sections = Vec::new();
     for DirectoryRow {
@@ -2642,8 +2619,6 @@ fn reference_scan(
     })
 }
 
-/// The unique component table across `NeuAsmSld` sections, or the component
-/// features of a legacy ASCII file.
 fn assembly_scan(
     sections: &[ScannedSection<'_>],
     legacy_ascii: Option<&LegacyAsciiFraming>,
@@ -2902,18 +2877,17 @@ pub(crate) fn scan_bytes<'a>(
     let (model_rows_per_section, mut surface_rows) =
         surface_rows_per_section(&model_geometry_sections, &mut local_work_cap_losses);
     surface_rows.extend(legacy_geometry.rows);
-    let surface_row_owners = collect_section_records_result(
+    let mut surface_row_owners = collect_section_records_result(
         model_geometry_sections.iter(),
         |bytes| Ok(crate::surface::owners::row_owners(bytes)),
         |record, base| record.offset += base,
         |record| record.offset,
     )?;
     surface_rows.as_mut_slice().sort_by_key(|left| left.offset);
-    let quilt_roots: Vec<u32> = model_geometry_sections
+    let mut quilt_roots: Vec<u32> = model_geometry_sections
         .iter()
         .flat_map(|section| crate::surface::owners::quilt_geometry_roots(section.region))
         .collect();
-    // A quilt's next-surface chain can cross an active-datum row before returning to visible rows.
     let active_datum_rows: Vec<SurfaceRow> = sections
         .iter()
         .filter(|section| section.section.name() == "ActDatums")
@@ -2927,6 +2901,34 @@ pub(crate) fn scan_bytes<'a>(
                 })
         })
         .collect();
+    if matches!(layout, Layout::LegacyAscii(_)) {
+        if let Some(solid_root) = legacy_ascii
+            .and_then(|framing| legacy_geom_depend_value(&framing.persistence, "frst_geom_ptr"))
+            .filter(|root| *root != 0)
+        {
+            let solid_body_ids = crate::surface::owners::quilt_geometry_ids(
+                &[solid_root],
+                &surface_rows,
+                &active_datum_rows,
+            );
+            if !solid_body_ids.is_empty() {
+                let offsets: BTreeMap<u32, usize> = surface_rows
+                    .iter()
+                    .map(|row| (row.id, row.offset))
+                    .collect();
+                for surface_id in solid_body_ids {
+                    surface_row_owners.push(crate::surface::owners::SurfaceRowOwner {
+                        surface_id,
+                        owner: crate::surface::owners::SurfaceOwner::Body(1),
+                        offset: offsets.get(&surface_id).copied().unwrap_or_default(),
+                    });
+                }
+                quilt_roots.extend(legacy_geometry.quilt_roots);
+                quilt_roots.sort_unstable();
+                quilt_roots.dedup();
+            }
+        }
+    }
     let quilt_geometry_ids =
         crate::surface::owners::quilt_geometry_ids(&quilt_roots, &surface_rows, &active_datum_rows);
     let (cross_rows_per_section, cross_section_surface_rows) =

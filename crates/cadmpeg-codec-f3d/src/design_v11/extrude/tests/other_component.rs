@@ -6,12 +6,12 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::transform::Transform;
 
 use super::*;
-use crate::design_v11::body::tests::occurrence;
+use crate::design_v11::body::tests::{noted_with, occurrence};
 use crate::records::feature::extrude::limit_face::{DesignExtrudeLimitFace, DesignOccurrencePlace};
 use crate::records::sketch_placement::SketchPlacementMatrix;
 
 const PLACEMENT: &str = "f3d:Side1TargetPlacement";
-const STORED: &str = "the stored placement of the component of a target of the extent";
+const OMITTED: F3dLossCode = F3dLossCode::FeatureDesignOperandOmitted;
 
 fn place(key: &str, z: f64) -> DesignOccurrencePlace {
     let mut rows = SketchPlacementMatrix::IDENTITY.rows();
@@ -29,7 +29,6 @@ fn step(key: &str) -> PathStep {
     }
 }
 
-/// The stored placement of the target that `stated` keeps.
 fn kept(stated: &Stated) -> Option<&NativeOption> {
     extrude(stated)
         .native_options
@@ -38,8 +37,6 @@ fn kept(stated: &Stated) -> Option<&NativeOption> {
         .map(|(_, option)| option)
 }
 
-/// An Extrude in occurrence 1, 10 mm above the root, to a face of occurrence
-/// 2, which was 17 mm above the root at the pick and is `z` above it now.
 fn to_other_component(z: f64) -> Document {
     let mut document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, true)
         .groups([end(1, 120, 121)])
@@ -97,13 +94,10 @@ fn a_target_in_another_component_states_its_occurrence_and_its_plane() {
     else {
         panic!("a plane witness: {pick:?}")
     };
-    // The plane is in the frame of its component.
     assert_eq!(plane.origin().get(), Point3::new(0.0, 0.0, 8.0));
     assert_eq!(kept(&stated), None);
 }
 
-/// Both occurrences hold the component of the Extrude, and none moved since the
-/// pick.
 #[test]
 fn a_target_in_another_occurrence_of_the_same_component_states_both_occurrences() {
     for (target_key, other) in [("2", true), ("1", false)] {
@@ -139,7 +133,7 @@ fn a_target_in_another_occurrence_of_the_same_component_states_both_occurrences(
 #[test]
 fn a_target_component_that_moved_since_the_pick_keeps_its_placement_at_the_pick() {
     let stated = to_other_component(30.0).stated();
-    assert!(stated.lost(STORED));
+    assert!(noted_with(&stated, OMITTED, "target"));
     let Some(NativeOption::Frame(frame)) = kept(&stated) else {
         panic!("the placement at the pick: {:?}", kept(&stated))
     };
@@ -160,7 +154,7 @@ fn a_target_of_an_extrude_whose_component_the_design_does_not_confirm_keeps_no_p
             assert!(pick.context.is_some() && pick.witness.is_some(), "{pick:?}");
             assert_eq!(kept(&stated), None, "{component:?} {z}");
             assert!(
-                stated.lost(STORED),
+                noted_with(&stated, OMITTED, "target"),
                 "{component:?} {z}: {:?}",
                 stated.losses
             );
@@ -206,7 +200,7 @@ fn a_face_by_its_own_name_is_charged_where_the_pick_states_it() {
         assert_eq!(charged.len(), count, "{key}: {charged:?}");
         assert!(charged
             .iter()
-            .all(|loss| loss.message.contains("of state 3 of BREP stream a.smbh")));
+            .all(|loss| loss.message.contains("state 3") && loss.message.contains("a.smbh")));
     }
 }
 
@@ -227,16 +221,12 @@ fn the_offset_of_a_target_in_an_unknown_occurrence_stays_an_option() {
         .extrude_limit_faces[0]
         .target = place("3", 1.7);
     let stated = document.stated();
-    assert!(stated.lost("the side of a target offset"));
+    assert!(noted_with(&stated, OMITTED, "target offset"));
     assert_eq!(target(limits(&stated).1).1, None);
 }
 
 const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
 
-/// The target plane is at z 8 in its component. The placements of the two
-/// components put it at z 15 or at z -12 in the component of the Extrude, and it
-/// gives the direction for both values of the stored reversal. The direction is
-/// charged where the face has its place by its name alone.
 #[test]
 fn the_direction_and_the_offset_follow_the_placed_target_plane() {
     for (z, expected, offset) in [(1.7, false, negated(0)), (-1.0, true, parameter(0))] {
@@ -263,12 +253,10 @@ fn the_direction_and_the_offset_follow_the_placed_target_plane() {
     }
 }
 
-/// The confirmed place of a face holds for the state of the Extrude, also where
-/// the component moved after it.
 #[test]
 fn a_later_move_of_the_target_component_leaves_the_direction() {
     let stated = to_other_component(-30.0).stated();
-    assert!(stated.lost(STORED));
+    assert!(noted_with(&stated, OMITTED, "target"));
     assert_eq!(reversed(&stated), Some(false));
     assert!(!stated.noted(DIRECTION));
 }

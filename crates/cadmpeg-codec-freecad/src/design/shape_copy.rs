@@ -89,9 +89,7 @@ pub(super) fn read_scale(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadOffsetExtent {
-    /// The faces of a shape.
     Spatial,
-    /// The edges of a planar shape, in its plane.
     Planar,
 }
 

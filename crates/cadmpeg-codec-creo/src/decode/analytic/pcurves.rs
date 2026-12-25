@@ -116,7 +116,6 @@ impl<'a> ModelSurfaceIndex<'a> {
 }
 
 pub(in crate::decode) struct ModelSurfacePositions {
-    /// `None` marks an identity that two or more surfaces carry.
     positions: HashMap<(u32, usize), Option<usize>>,
 }
 
@@ -1318,7 +1317,6 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
         {
             paths.push(path);
         }
-        // Only the binary layouts round a stored sample.
         let endpoint_tolerance = if matches!(
             scan.framing.layout,
             crate::container::Layout::LegacyAscii(_)
@@ -1595,6 +1593,19 @@ pub(super) fn cap_ruling_zero_stations(
     stations
 }
 
+/// The loss of the chart of `curve_id` on `face_id` that leaves its analytic
+/// candidate. It is about the curve, so that a later carrier withdraws it.
+pub(in crate::decode) fn sampled_path_loss(
+    curve_id: u32,
+    face_id: u32,
+) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved
+        .note(format!(
+            "Curve {curve_id} chart on face {face_id} has samples outside its analytic candidate; its sampled path remains native"
+        ))
+        .about(curve_id)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SampledCarrierMatch {
     Agrees,
@@ -1799,7 +1810,6 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             }
             Ok(false)
         };
-        // The endpoints of a sampled path state no chord carrier.
         let sampled_curve_ids: BTreeSet<u32> = scan
             .curves
             .two_chart_pcurves
@@ -1911,9 +1921,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                     continue;
                 }
             }
-            losses.push(crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.note(format!(
-                "Curve {curve_id} chart on face {face_id} has samples outside its analytic candidate; its sampled path remains native"
-            )));
+            losses.push(sampled_path_loss(curve_id, face_id));
         }
     }
     let mut cap_ruling_ids = BTreeSet::new();

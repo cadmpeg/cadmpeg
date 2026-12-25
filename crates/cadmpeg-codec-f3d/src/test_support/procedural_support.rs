@@ -38,68 +38,168 @@ pub(crate) fn revolution_intersection(
     definition.extend(revolution_cache());
     t_dbl(&mut definition, 0.0);
     definition.push(0x10);
-    intersection(&definition, [7.0, 11.0], referenced, side, has_pcurve, None)
+    intersection(
+        &definition,
+        &support_line(),
+        [7.0, 11.0],
+        referenced,
+        side,
+        has_pcurve,
+        None,
+    )
 }
 
-/// The intersection of [`revolution_intersection`] on a cacheless helix
-/// surface. The path turns about the Z axis with radius 13 and pitch 12, and
-/// the profile line runs along the axis, so `S(u, t) = C(t) + u Z`. The curve
-/// is that surface at `t = pi / 6` for `u` from 6 to 10.
-pub(crate) fn helix_intersection(circular: bool, referenced: bool, side: usize) -> Vec<u8> {
-    helix_intersection_over(circular, referenced, side, None)
+/// The profile of a [`helix_intersection`] support.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum HelixProfile {
+    Line,
+    Circle(CircularHelix),
 }
 
-/// [`helix_intersection`] with the stored parameter `interval`.
+/// The stored values that decide the chart of a `helix_spl_circ`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CircularHelix {
+    pub(crate) angle: f64,
+    pub(crate) radius: f64,
+    pub(crate) apex_factor: f64,
+    pub(crate) path_start: f64,
+    pub(crate) left_handed: bool,
+}
+
+impl CircularHelix {
+    /// A right-handed surface whose chart is settled.
+    pub(crate) const SETTLED: Self = Self {
+        angle: 0.0,
+        radius: 0.5,
+        apex_factor: 0.0,
+        path_start: 0.0,
+        left_handed: false,
+    };
+}
+
+/// An intersection on a cacheless helix surface whose path turns about the Z
+/// axis with radius 13 and pitch 12. The curve lies at `t = pi / 6`.
+///
+/// A line profile runs along the axis, so `S(u, t) = C(t) + u Z`, and the
+/// curve has `u` from 6 to 10. On a circle profile the curve is the quarter
+/// circle about `C(t)` from the point nearest the axis to the point farthest
+/// along Z, with `u` from 0 to `pi / 2`.
+pub(crate) fn helix_intersection(profile: HelixProfile, referenced: bool, side: usize) -> Vec<u8> {
+    helix_intersection_over(profile, referenced, side, None)
+}
+
 pub(crate) fn helix_intersection_over(
-    circular: bool,
+    profile: HelixProfile,
     referenced: bool,
     side: usize,
     interval: Option<[f64; 2]>,
 ) -> Vec<u8> {
+    let (name, profile_range, path_start, apex_factor, minor) = match profile {
+        HelixProfile::Line => ("helix_spl_line", [0.0, 20.0], 0.0, 0.0, 13.0),
+        HelixProfile::Circle(circle) => (
+            "helix_spl_circ",
+            [-std::f64::consts::PI, std::f64::consts::PI],
+            circle.path_start,
+            circle.apex_factor,
+            if circle.left_handed { -13.0 } else { 13.0 },
+        ),
+    };
+    let path_range = [path_start, path_start + std::f64::consts::TAU];
     let mut definition = vec![0x0f];
-    t_ident(
-        &mut definition,
-        if circular {
-            "helix_spl_circ"
-        } else {
-            "helix_spl_line"
-        },
-    );
-    for value in [0.0, 20.0, 0.0, std::f64::consts::TAU] {
+    t_ident(&mut definition, name);
+    for value in profile_range.into_iter().chain(path_range) {
         t_dbl(&mut definition, value);
     }
-    if circular {
-        t_dbl(&mut definition, 0.0);
+    if let HelixProfile::Circle(circle) = profile {
+        t_dbl(&mut definition, circle.angle);
     }
-    t_dbl(&mut definition, 0.0);
-    t_dbl(&mut definition, std::f64::consts::TAU);
+    for value in path_range {
+        t_dbl(&mut definition, value);
+    }
     for position in [
         [0.0, 0.0, 0.0],
         [13.0, 0.0, 0.0],
-        [0.0, 13.0, 0.0],
+        [0.0, minor, 0.0],
         [0.0, 0.0, 12.0],
     ] {
         t_pos(&mut definition, position);
     }
-    t_dbl(&mut definition, 0.0);
+    t_dbl(&mut definition, apex_factor);
     t_vec(&mut definition, [0.0, 0.0, 1.0]);
     for sentinel in ["null_surface", "null_surface", "nullbs", "nullbs"] {
         t_ident(&mut definition, sentinel);
     }
-    if circular {
-        t_dbl(&mut definition, 0.5);
-    } else {
-        t_pos(&mut definition, [0.0, 0.0, 1.0]);
-    }
+    let (curve, pcurve_u) = match profile {
+        HelixProfile::Line => {
+            t_pos(&mut definition, [0.0, 0.0, 1.0]);
+            (support_line(), [6.0, 10.0])
+        }
+        HelixProfile::Circle(circle) => {
+            t_dbl(&mut definition, circle.radius);
+            (
+                quarter_arc(circle.left_handed),
+                [0.0, std::f64::consts::FRAC_PI_2],
+            )
+        }
+    };
     definition.push(0x10);
-    intersection(&definition, [6.0, 10.0], referenced, side, true, interval)
+    intersection(
+        &definition,
+        &curve,
+        pcurve_u,
+        referenced,
+        side,
+        true,
+        interval,
+    )
 }
 
-/// An intersection whose support `side` is the spline subtype `definition`,
-/// with a linear pcurve from `u[0]` to `u[1]` at `v = pi / 6` and the stored
-/// parameter `interval`, or none.
+/// The solved curve of a line-profile or revolution support.
+fn support_line() -> Vec<u8> {
+    line_block(
+        [
+            [13.0 * angle().cos(), 13.0 * angle().sin(), 7.0],
+            [13.0 * angle().cos(), 13.0 * angle().sin(), 11.0],
+        ],
+        [0.0, 1.0],
+    )
+}
+
+/// The rational quarter circle of radius 0.5 about the path point `C(pi / 6)`
+/// at height 1, from distance 12.5 at height 1 to distance 13 at height 1.5.
+fn quarter_arc(left_handed: bool) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    t_ident(&mut bytes, "nurbs");
+    t_long(&mut bytes, 2);
+    push_native_enum(&mut bytes, 0);
+    t_long(&mut bytes, 2);
+    for parameter in [0.0, 1.0] {
+        t_dbl(&mut bytes, parameter);
+        t_long(&mut bytes, 2);
+    }
+    let sine = if left_handed {
+        -angle().sin()
+    } else {
+        angle().sin()
+    };
+    for (distance, height, weight) in [
+        (12.5, 1.0, 1.0),
+        (12.5, 1.5, std::f64::consts::FRAC_1_SQRT_2),
+        (13.0, 1.5, 1.0),
+    ] {
+        for value in [distance * angle().cos(), distance * sine, height, weight] {
+            t_dbl(&mut bytes, value);
+        }
+    }
+    bytes
+}
+
+/// An intersection with the solved curve block `solved` whose support `side` is
+/// the spline subtype `definition`, with a linear pcurve from `u[0]` to `u[1]`
+/// at `v = pi / 6` and the stored parameter `interval`, or none.
 fn intersection(
     definition: &[u8],
+    solved: &[u8],
     pcurve_u: [f64; 2],
     referenced: bool,
     side: usize,
@@ -122,13 +222,7 @@ fn intersection(
     t_ident(&mut curve, "int_int_cur");
     t_long(&mut curve, 23917);
     push_native_enum(&mut curve, 0);
-    curve.extend(line_block(
-        [
-            [13.0 * angle().cos(), 13.0 * angle().sin(), 7.0],
-            [13.0 * angle().cos(), 13.0 * angle().sin(), 11.0],
-        ],
-        [0.0, 1.0],
-    ));
+    curve.extend_from_slice(solved);
     t_dbl(&mut curve, 0.0);
     let mut scope = 0..0;
     for slot in 0..2 {

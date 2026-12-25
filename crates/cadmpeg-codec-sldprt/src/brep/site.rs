@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, PoisonError};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, ProceduralCurve, ProceduralSurface, Surface};
@@ -77,7 +78,7 @@ pub(crate) struct Stats {
     pub(crate) ambiguous_pcurve_parameters: usize,
     pub(crate) marker_conflict_edges: usize,
     pub(crate) off_surface_nurbs_pcurves: usize,
-    pub(crate) surface_solver_capped: crate::loss::NamedCount,
+    pub(crate) surface_solver_capped: NamedCount,
     pub(crate) synthetic_body_grouping: bool,
     pub(crate) derived_kind: DerivedKind,
 }
@@ -346,9 +347,6 @@ pub(crate) struct Brep {
     pub(crate) face_keys: Vec<(FaceId, u32)>,
     pub(crate) native_body_identities: Vec<attrib::NativeIdentity<BodyId>>,
     pub(crate) body_linear_precisions: Vec<cadmpeg_ir::scalar::PositiveLength>,
-    /// Source-local sequence-to-attribute links carried by face bridge
-    /// records. The decode boundary retains this map only for the active
-    /// source because SWIFT identifiers resolve in that source namespace.
     pub(crate) face_bridge_sequences: Vec<(u32, u32)>,
     pub(crate) edge_use_sequences: Vec<(u32, u32)>,
     pub(crate) vertex_use_sequences: Vec<(u32, u32)>,

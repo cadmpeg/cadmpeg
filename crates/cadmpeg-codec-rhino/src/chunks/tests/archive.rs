@@ -366,10 +366,6 @@ fn required_mesh_channel_failure_is_atomic_and_optional_crc_is_recoverable() {
         .any(|loss| loss.severity == Severity::Error && loss.message.contains("normals")));
 }
 
-/// A framed object record the decoder gives up charges `record.unreadable`
-/// naming its retained source record: a pinned decode refuses with that
-/// charge in its report, and a default decode admits the document and reports
-/// the charge as the one loss of the record.
 #[test]
 fn a_given_up_framed_object_record_is_charged_as_unreadable() {
     let bad_mesh = object_record(0x20, MESH_CLASS, &mesh_payload(3, 5, true, false));

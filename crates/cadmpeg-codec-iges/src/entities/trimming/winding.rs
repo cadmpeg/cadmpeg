@@ -17,14 +17,10 @@ use cadmpeg_ir::topology::Sense;
 use super::super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use super::BoundaryItem;
 
-/// Points sampled on each boundary curve to find the boundary's winding.
 const BOUNDARY_WINDING_SAMPLES: u32 = 64;
 
 const PARAMETER_RING_CLOSURE_FRACTION: f64 = 1.0e-2;
 
-/// A boundary whose twice signed area is at most this fraction of the
-/// square of its extent encloses no area at the sampling resolution and has
-/// no winding.
 const BOUNDARY_AREA_DEGENERATE_FRACTION: f64 = 1.0e-9;
 
 const RING_ORDER_TIE_FRACTION: f64 = 1.0e-9;
@@ -40,14 +36,10 @@ thread_local! {
 
 const TURN_JUMP_FRACTION: f64 = 0.5;
 
-/// The traversal of a face boundary against the neutral loop direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::entities) enum BoundaryWinding {
-    /// The source order keeps the face on the neutral side.
     Kept,
-    /// The source order runs backward.
     Reversed,
-    /// The boundary has no winding; the reason names why.
     Unresolved(&'static str),
 }
 
@@ -192,7 +184,6 @@ fn parameter_image(
 #[derive(Debug, Clone, Copy)]
 struct Turn {
     axis: usize,
-    /// Whether the image advances along `axis`.
     forward: bool,
 }
 
@@ -227,7 +218,6 @@ impl Extremes {
 #[derive(Debug, Clone, Copy)]
 struct Turning {
     position: usize,
-    /// Whether the file states the boundary as the outer boundary.
     outer: bool,
     turn: Turn,
     extremes: Extremes,
@@ -361,7 +351,6 @@ fn turn_of(points: &[[f64; 2]], axis: usize, length: f64) -> Option<Turn> {
     })
 }
 
-/// The parameters of the corners of a piecewise-linear curve.
 fn corner_parameters(geometry: &SolvedCurveGeometry) -> Option<Vec<f64>> {
     match geometry {
         SolvedCurveGeometry::Nurbs(nurbs) if nurbs.degree() == 1 => Some(nurbs.knots().to_vec()),
@@ -370,9 +359,6 @@ fn corner_parameters(geometry: &SolvedCurveGeometry) -> Option<Vec<f64>> {
     }
 }
 
-/// The points of a model curve over `range`: its ends and every corner
-/// between them on a piecewise-linear curve, and equal steps on any other. It
-/// is absent when the curve does not evaluate.
 fn model_curve_points(
     geometry: &CurveGeometry,
     range: [f64; 2],

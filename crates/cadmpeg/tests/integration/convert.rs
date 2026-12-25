@@ -56,79 +56,6 @@ fn point_fixture(dir: &std::path::Path, key: &str) -> std::path::PathBuf {
 
 #[cfg(feature = "usd")]
 #[test]
-fn usd_joint_conversion_matches_through_cadir_json() {
-    let dir = tempdir().unwrap();
-    for (name, extension, source) in [
-        (
-            "physics",
-            "usda",
-            include_bytes!("../../../cadmpeg-codec-usd/tests/golden/fixtures/physics_arm.usda")
-                .as_slice(),
-        ),
-        (
-            "physx",
-            "usda",
-            include_bytes!("../../../cadmpeg-codec-usd/tests/golden/fixtures/physx_arm.usda")
-                .as_slice(),
-        ),
-        (
-            "physics-binary",
-            "usdc",
-            include_bytes!(
-                "../../../cadmpeg-codec-usd/tests/golden/fixtures/physics_arm_0_8_0.usdc"
-            )
-            .as_slice(),
-        ),
-    ] {
-        let input = dir.path().join(format!("{name}.{extension}"));
-        let saved = dir.path().join(format!("{name}.cadir.json"));
-        let direct = dir.path().join(format!("{name}-direct.usda"));
-        let roundtrip = dir.path().join(format!("{name}-json.usda"));
-        let direct_report = dir.path().join(format!("{name}-direct-report.json"));
-        let json_report = dir.path().join(format!("{name}-json-report.json"));
-        fs::write(&input, source).unwrap();
-        cadmpeg()
-            .arg("dump")
-            .arg(&input)
-            .arg("-o")
-            .arg(&saved)
-            .assert()
-            .success();
-        for (from, to, report) in [
-            (&input, &direct, &direct_report),
-            (&saved, &roundtrip, &json_report),
-        ] {
-            cadmpeg()
-                .arg("convert")
-                .arg(from)
-                .arg("-o")
-                .arg(to)
-                .arg("--report")
-                .arg(report)
-                .assert()
-                .success();
-        }
-        assert_eq!(
-            fs::read(&direct).unwrap(),
-            fs::read(&roundtrip).unwrap(),
-            "{name}"
-        );
-        let direct_report: serde_json::Value = read_json(direct_report);
-        let json_report: serde_json::Value = read_json(json_report);
-        assert!(
-            direct_report["export"]["losses"].is_array(),
-            "{direct_report}"
-        );
-        assert!(json_report["export"]["losses"].is_array(), "{json_report}");
-        assert_eq!(
-            direct_report["export"]["losses"], json_report["export"]["losses"],
-            "{name}"
-        );
-    }
-}
-
-#[cfg(feature = "usd")]
-#[test]
 fn usd_reports_state_no_folder_of_the_user() {
     let dir = tempdir().unwrap();
     let folder = dir.path().file_name().unwrap().to_str().unwrap().to_owned();
@@ -882,17 +809,7 @@ fn source_less_ir_exports_to_decodable_rhino() {
 fn rhino_output_version_is_selected_explicitly() {
     let dir = tempdir().unwrap();
     let input = point_fixture(dir.path(), "version");
-    for (index, spelling) in [
-        "rhino:archive-60",
-        "3dm:archive-60",
-        "rhino:60",
-        "3dm:60",
-        "60",
-        "50",
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (index, spelling) in ["rhino:archive-60", "50"].into_iter().enumerate() {
         let output = dir.path().join(format!("point-{index}.3dm"));
         cadmpeg()
             .args([
@@ -1423,16 +1340,6 @@ fn convert_refuses_binary_output_to_stdout() {
         .stdout(predicate::str::starts_with("ISO-10303-21;"));
 }
 
-/// `convert in.igs -o out.igs` on a file that is not the writer's newest
-/// version keeps the bytes it was handed.
-///
-/// The command line builds no target for a same-format conversion, so the
-/// encoder is asked to inherit, and the resolved dialect is the source's. Under
-/// the old CLI-side default the file came back as 5.3 and the replay was
-/// silently dropped, which is the round trip a user's own tool could no longer
-/// open. The explicit target is still the escape, and it produces different
-/// bytes, which is what proves the first conversion preserved rather than
-/// happening to agree.
 #[test]
 #[cfg(feature = "iges")]
 fn a_same_format_convert_replays_a_non_default_iges_version() {

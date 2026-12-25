@@ -156,7 +156,6 @@ pub(super) struct ArchiveSession {
     pub(super) members: BTreeMap<String, ClassifiedMember>,
     pub(super) layers: DialectLayers,
     pub(super) losses: Vec<LossNote>,
-    /// Members by document identity, for references without a redirection table.
     lineage: std::sync::Arc<LineageMembers>,
     pub(super) given_up: Vec<GivenUpPart>,
 }

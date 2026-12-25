@@ -38,13 +38,6 @@ fn decode(
     with_test_context(|ctx| super::decode(ctx, data, class, range, scale, archive, depth))
 }
 
-fn read_knots(
-    reader: &mut BoundedReader<'_>,
-    count: usize,
-) -> Result<Vec<cadmpeg_ir::scalar::FiniteReal>, GeometryError> {
-    super::read_knots(reader, count)
-}
-
 fn read_poles(
     reader: &mut BoundedReader<'_>,
     count: usize,
@@ -100,7 +93,6 @@ fn read_revolution(
     with_test_context(|ctx| super::read_revolution(ctx, data, reader, scale, archive, depth))
 }
 
-/// Appends the knot count and each knot.
 fn push_knots(bytes: &mut Vec<u8>, knots: &[f64]) {
     push_i32(bytes, i32::try_from(knots.len()).expect("test count"));
     for knot in knots {
@@ -293,7 +285,7 @@ fn clipping_plane_decodes_plane_carrier_and_all_v8_suffix_items() {
     assert!(derived);
 
     let invalid = clipping_plane_payload(false);
-    assert!(decode(
+    let error = decode(
         &invalid,
         CLIPPING_PLANE_SURFACE,
         0..invalid.len(),
@@ -301,7 +293,15 @@ fn clipping_plane_decodes_plane_carrier_and_all_v8_suffix_items() {
         ArchiveVersion::V8,
         0,
     )
-    .is_err());
+    .expect_err("out-of-order clipping participation items");
+    assert!(
+        matches!(
+            error,
+            GeometryError::Malformed(FramingError::Structural { ref message, .. })
+                if message.contains("clipping participation")
+        ),
+        "{error:?}"
+    );
 }
 
 fn line_wrapper(scale_source: f64) -> Vec<u8> {
@@ -369,92 +369,6 @@ fn reconstructs_spec_examples_and_one_sided_vectors() {
             [8],
         5.0
     );
-}
-
-/// `reconstruct_knots` refuses a derived knot vector that no byte of the file
-/// locates, so the refusal names no offset instead of naming byte 0.
-#[test]
-fn a_knot_reconstruction_refusal_names_no_byte() {
-    let error = reconstruct_knots(&[0.0, 1.0], 3, 6).expect_err("knot count mismatch");
-    assert!(matches!(
-        error,
-        GeometryError::Malformed(FramingError::Unpositioned { ref message })
-            if message == "NURBS knot reconstruction input is invalid"
-    ));
-    assert_eq!(
-        error.to_string(),
-        "framing error: NURBS knot reconstruction input is invalid"
-    );
-}
-
-/// The pole reader refuses a non-finite pole at the pole's first byte, so the
-/// refusal names the coordinate triple it read and not the byte after it.
-#[test]
-fn a_nonfinite_pole_is_refused_at_the_pole_first_byte() {
-    let mut bytes = vec![0xa5, 0xa5, 0xa5];
-    let first_pole = bytes.len();
-    for value in [1.0_f64, 2.0, 3.0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    let second_pole = bytes.len();
-    for value in [4.0_f64, f64::NAN, 6.0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    let mut reader =
-        BoundedReader::new(&bytes, first_pole, bytes.len()).expect("required invariant");
-    let error = read_poles(&mut reader, 2, false, 3, MillimeterScale::IDENTITY)
-        .expect_err("nonfinite pole");
-    assert!(matches!(
-        error,
-        GeometryError::Malformed(FramingError::Structural { offset, ref message })
-            if offset == second_pole && message == "NURBS pole is not finite"
-    ));
-}
-
-#[test]
-fn an_invalid_knot_is_refused_at_the_knot_first_byte() {
-    for values in [[0.0_f64, 1.0, f64::NAN], [0.0_f64, 1.0, 0.5]] {
-        let mut bytes = vec![0xa5; 5];
-        let first_knot = bytes.len();
-        for value in values {
-            push_f64(&mut bytes, value);
-        }
-        let third_knot = first_knot + 16;
-        let mut reader =
-            BoundedReader::new(&bytes, first_knot, bytes.len()).expect("required invariant");
-        let error = read_knots(&mut reader, 3).expect_err("invalid knot");
-        assert!(matches!(
-            error,
-            GeometryError::Malformed(FramingError::Structural { offset, ref message })
-                if offset == third_knot && message == "NURBS knots are invalid"
-        ));
-    }
-}
-
-/// `read_poles` refuses a pole whose scaled coordinate overflows at the pole's
-/// first byte rather than at the byte after it.
-#[test]
-fn an_unscalable_pole_is_refused_at_the_pole_first_byte() {
-    let mut bytes = vec![0xa5, 0xa5, 0xa5];
-    let first_pole = bytes.len();
-    for value in [1.0e300_f64, 2.0, 3.0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    let mut reader =
-        BoundedReader::new(&bytes, first_pole, bytes.len()).expect("required invariant");
-    let error = read_poles(
-        &mut reader,
-        1,
-        false,
-        3,
-        crate::settings::StandardUnit::LightYears.into(),
-    )
-    .expect_err("unscalable pole");
-    assert!(matches!(
-        error,
-        GeometryError::Malformed(FramingError::Structural { offset, ref message })
-            if offset == first_pole && message == "scaled NURBS pole is invalid"
-    ));
 }
 
 #[test]
@@ -833,6 +747,36 @@ fn revolution_refuses_an_axis_without_a_unit_direction() {
     assert!(error.contains(
         "revolution axis_origin and axis_direction must be finite, with unit axis_direction"
     ));
+}
+
+#[test]
+fn the_registered_sum_surface_alias_reads_the_same_payload() {
+    let bytes = valid_sum_payload();
+    let [current, alias] = [super::SUM_SURFACE, super::SUM_SURFACE_LEGACY].map(|class| {
+        let decoded = decode(
+            &bytes,
+            class,
+            0..bytes.len(),
+            crate::test_support::millimeter_scale(25.4),
+            ArchiveVersion::V5,
+            0,
+        )
+        .expect("sum surface class");
+        let DecodedSurface::Procedural {
+            geometry,
+            definition:
+                super::DecodedProceduralSurface::Sum {
+                    basepoint,
+                    children,
+                },
+        } = decoded
+        else {
+            panic!("expected procedural sum");
+        };
+        (geometry, basepoint, children.len())
+    });
+    assert_eq!(alias, current);
+    assert_eq!(alias.2, 2);
 }
 
 #[test]

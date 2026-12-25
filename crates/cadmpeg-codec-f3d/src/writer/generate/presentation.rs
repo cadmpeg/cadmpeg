@@ -55,8 +55,6 @@ impl TryFrom<String> for GeneratedGuidText {
     }
 }
 
-/// One row of the type table: a type GUID, its base type, its version and
-/// its add-in. A root type has no base and an empty add-in.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::writer::generate) struct TypeRow {
     pub(super) guid: &'static str,
@@ -146,10 +144,7 @@ pub(in crate::writer::generate) struct GeneratedBrowserNodes {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BodySelection {
-    /// The bodies whose visibility the document states.
     Stated,
-    /// Every body; an unstated visibility is written as shown, Fusion's
-    /// default.
     Every,
 }
 
@@ -430,9 +425,6 @@ impl GeneratedDesignRegistry {
         dynamic_class_tag(ordinal)
     }
 
-    /// Register `entity_id` in place of `source` under the registered type
-    /// that lists `source`, and return the type's class tag; `None` when no
-    /// type lists it or that type's GUID is `unless`.
     pub(super) fn register_in_place_of(
         &mut self,
         source: u32,

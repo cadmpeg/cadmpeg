@@ -22,8 +22,6 @@ pub(super) struct BranchReference {
 }
 
 impl BranchReference {
-    /// Move the target out. The number and the location stay for
-    /// [`check_references`].
     pub(super) fn take_target(&mut self) -> Target {
         (self.token, self.data_block.take())
     }

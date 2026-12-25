@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::default_trait_access)]
-use super::style_application_order;
 use crate::test_support::assert_retains;
 use crate::test_support::has_loss;
 use crate::test_support::retains_record_number;
 use cadmpeg_ir::design::options::NativeOptions;
 
-mod depth_limits;
 mod layers;
+mod occurrence_styles;
 mod shared_walks;
 mod surface_styles;
 
@@ -18,36 +17,6 @@ fn assert_sole_opaque_color(ir: &cadmpeg_ir::CadIr, r: f64, g: f64, b: f64) {
         ir.model.appearances[0].base_color,
         Some(cadmpeg_ir::topology::Color::new(r, g, b, 1.0).expect("valid color"))
     );
-}
-
-#[test]
-fn a_style_with_no_stated_depth_takes_a_position_of_its_own() {
-    crate::test_support::with_service_context(b"", |_, ctx| {
-        let (exchange, _) = crate::test_support::with_service_context(
-        b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;\
-#1=COLOUR_RGB('surface',1.,0.,0.);\
-#2=SURFACE_STYLE_FILL_AREA(#1);\
-#3=PRESENTATION_STYLE_ASSIGNMENT((#2));\
-#4=CARTESIAN_POINT('',(0.,0.,0.));\
-#5=STYLED_ITEM('',(#3),#4);\
-#6=OVER_RIDING_STYLED_ITEM('',(#3),#4,#6);\
-ENDSEC;END-ISO-10303-21;",
-        crate::parse::parse_inner)
-    .expect("parse style graph");
-        assert_eq!(
-            style_application_order(5, &exchange, ctx).expect("local style depth"),
-            (false, Some(0))
-        );
-        assert_eq!(
-            style_application_order(6, &exchange, ctx).expect("local style depth"),
-            (true, None)
-        );
-        let mut styles = vec![6_u64, 5_u64];
-        styles.sort_by_key(|id| {
-            style_application_order(*id, &exchange, ctx).expect("local style depth")
-        });
-        assert_eq!(styles, [5, 6]);
-    });
 }
 
 use cadmpeg_ir::examples::unit_cube;

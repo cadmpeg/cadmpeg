@@ -40,18 +40,12 @@ pub(crate) const DESIGN_MODULE_FUSION: &str = "Fusion";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BaseTypeGuid {
-    /// The entry stores no base-type-GUID field.
     Absent,
-    /// The entry stores an explicit empty root GUID at this location.
     EmptyRoot {
-        /// Byte offset of the empty base-GUID bytes in the `MetaStream`.
         offset: u64,
     },
-    /// The entry names a base type at this location.
     Guid {
-        /// GUID naming the base type.
         value: DesignRelaxedGuidText,
-        /// Byte offset of the base-GUID bytes in the `MetaStream`.
         offset: u64,
     },
 }
@@ -64,7 +58,6 @@ impl BaseTypeGuid {
         }
     }
 
-    /// Byte offset of the stored base-GUID bytes, when the entry stores them.
     pub(crate) fn offset(&self) -> Option<u64> {
         match *self {
             Self::Absent => None,
@@ -102,7 +95,6 @@ pub(crate) struct SegmentTypeData {
     /// GUID naming this entry's record type. Class tags are segment-local, so
     /// this GUID is the only discriminator that is stable across files.
     pub(crate) type_guid: DesignRelaxedGuidText,
-    /// Byte offset of the type-GUID bytes in the `MetaStream`.
     pub(crate) type_guid_offset: u64,
     pub(crate) base_type_guid: BaseTypeGuid,
     pub(crate) version: u32,
@@ -122,8 +114,7 @@ impl SegmentTypeData {
 }
 
 /// An identified type registration whose native key binds its `MetaStream` offset.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "SegmentTypeWire")]
 pub(crate) struct SegmentType {
     id: NativeRecordId,
@@ -144,8 +135,6 @@ impl SegmentType {
     pub(crate) fn table_position(&self) -> (&str, u64) {
         (self.id.stream(), self.data.byte_offset)
     }
-    /// Puts the version, the GUIDs and the entity ids of `before` back at the
-    /// locations that this entry states.
     pub(crate) fn restore_values(&mut self, before: &Self) {
         self.data.version = before.version;
         self.data.type_guid.clone_from(&before.type_guid);
@@ -182,22 +171,6 @@ impl std::ops::Deref for SegmentType {
     type Target = SegmentTypeData;
     fn deref(&self) -> &Self::Target {
         &self.data
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    static SEGMENT_TYPE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for SegmentType {
-    fn clone(&self) -> Self {
-        SEGMENT_TYPE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            data: self.data.clone(),
-        }
     }
 }
 
@@ -305,7 +278,6 @@ struct SegmentTypeWire {
 
 impl TryFrom<SegmentTypeWire> for SegmentType {
     type Error = String;
-    /// Nonempty `base_type_guid` text outside the relaxed GUID domain is not decoder-producible and is rejected deliberately.
     fn try_from(wire: SegmentTypeWire) -> Result<Self, Self::Error> {
         Self::try_new(
             wire.id,
@@ -454,8 +426,7 @@ impl DesignTimelineFrame {
 }
 
 /// Counted Design timeline-item list that carries authored feature order.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignFeatureTimelineWire")]
 pub(crate) struct DesignFeatureTimeline {
     /// Globally unique deterministic identifier for this native record.
@@ -521,30 +492,6 @@ pub(crate) struct DesignTimelineItemTail {
     pub(crate) unlinked_derive: bool,
 }
 
-#[cfg(test)]
-thread_local! {
-    static TIMELINE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignFeatureTimeline {
-    fn clone(&self) -> Self {
-        TIMELINE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            segment_end: self.segment_end,
-            frame: self.frame.clone(),
-            class_tag: self.class_tag.clone(),
-            record_index: self.record_index,
-            source_ordinal: self.source_ordinal,
-            context_record_index: self.context_record_index,
-            item_tails: self.item_tails.clone(),
-            pins: self.pins.clone(),
-            pastes: self.pastes.clone(),
-        }
-    }
-}
-
 impl DesignFeatureTimeline {
     pub(crate) fn id(&self) -> &String {
         self.id.text()
@@ -581,8 +528,6 @@ impl DesignFeatureTimeline {
         })
     }
 
-    /// Admits `records`, the records that the list `member` names, where they
-    /// are items of the timeline in item order.
     fn admit_items(
         &self,
         member: &str,
@@ -598,7 +543,6 @@ impl DesignFeatureTimeline {
         }
     }
 
-    /// This timeline with the stored state of some of its items.
     pub(crate) fn with_item_tails(
         mut self,
         item_tails: Vec<DesignTimelineItemTail>,
@@ -821,8 +765,7 @@ impl From<DesignFeatureTimeline> for DesignFeatureTimelineWire {
 }
 
 /// Self-validating entity-bound header in the Design `BulkStream`.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignEntityHeaderWire")]
 pub(crate) struct DesignEntityHeader {
     /// Globally unique deterministic identifier for this native record.
@@ -837,26 +780,6 @@ pub(crate) struct DesignEntityHeader {
     pub(crate) optional_slot_present: bool,
     /// Module registration and its sketch-owned data.
     pub(crate) registration: DesignEntityRegistration,
-}
-
-#[cfg(test)]
-thread_local! {
-    static ENTITY_HEADER_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignEntityHeader {
-    fn clone(&self) -> Self {
-        ENTITY_HEADER_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            byte_offset: self.byte_offset,
-            entity_id: self.entity_id.clone(),
-            class_tag: self.class_tag.clone(),
-            optional_slot_present: self.optional_slot_present,
-            registration: self.registration.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1107,7 +1030,6 @@ struct DesignEntityHeaderWire {
 
 impl TryFrom<DesignEntityHeaderWire> for DesignEntityHeader {
     type Error = String;
-    /// Header references without paired `record_reference_offset` and `declared_reference_count` metadata are not decoder-producible and are rejected deliberately.
     fn try_from(wire: DesignEntityHeaderWire) -> Result<Self, Self::Error> {
         if wire
             .declared_reference_count
@@ -1195,6 +1117,3 @@ impl From<DesignEntityHeader> for DesignEntityHeaderWire {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

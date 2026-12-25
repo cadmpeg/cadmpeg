@@ -9,69 +9,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::*;
-use crate::design::ops::sketch::{TextAlign, TextContent, TextHorizontalBox, TextVerticalBox};
 use crate::design::tests::unit_variants::{assert_units_refuse_value, reads, Reader};
 use crate::test_support::round_trip::{refuses, to_value};
 use fixtures::*;
-
-pub(in crate::design::ops) fn text_content_samples() -> Vec<TextContent> {
-    vec![
-        TextContent {
-            content: text("codec:native"),
-            font: Some(text("codec:native")),
-            height: Some(lit(length(-1.5))),
-            width_factor: Some(lit(real(0.44))),
-            angle: Some(bound(1)),
-            horizontal: Some(text_align_samples().remove(0)),
-            vertical: Some(text_align_samples().remove(0)),
-            horizontal_box: Some(text_horizontal_box_samples().remove(0)),
-            vertical_box: Some(text_vertical_box_samples().remove(0)),
-            tracking: Some(lit(length(-1.5))),
-            oblique: Some(bound(1)),
-            filled: Some(lit(true)),
-        },
-        TextContent {
-            content: text("codec:native"),
-            font: None,
-            height: None,
-            width_factor: None,
-            angle: None,
-            horizontal: None,
-            vertical: None,
-            horizontal_box: None,
-            vertical_box: None,
-            tracking: None,
-            oblique: None,
-            filled: None,
-        },
-    ]
-}
-
-pub(in crate::design::ops) fn text_align_samples() -> Vec<TextAlign> {
-    vec![
-        TextAlign::Start,
-        TextAlign::Center,
-        TextAlign::End,
-        TextAlign::Baseline,
-        TextAlign::Native(text("codec:native")),
-    ]
-}
-
-pub(in crate::design::ops) fn text_horizontal_box_samples() -> Vec<TextHorizontalBox> {
-    vec![TextHorizontalBox::Ink, TextHorizontalBox::Pen]
-}
-
-pub(in crate::design::ops) fn text_vertical_box_samples() -> Vec<TextVerticalBox> {
-    vec![TextVerticalBox::Ink, TextVerticalBox::CapHeight]
-}
-
-pub(in crate::design::ops) fn tool_disposition_samples() -> Vec<ToolDisposition> {
-    vec![
-        ToolDisposition::Kept,
-        ToolDisposition::Consumed,
-        ToolDisposition::Absorbed,
-    ]
-}
 
 pub(in crate::design::ops) fn pair_element_samples() -> Vec<PairElement> {
     vec![PairElement::First, PairElement::Second]
@@ -449,7 +389,6 @@ pub(in crate::design::ops) fn bounds_angle_samples() -> Vec<Bounds<Angle>> {
     ]
 }
 
-/// A joint's connectors are a fixed pair, and three refuse.
 #[test]
 fn joint_connectors_are_a_fixed_pair() {
     let written = to_value(&joint_samples().remove(0));

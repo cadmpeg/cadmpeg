@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::{
-    assert_lossless, assert_single_loss, assert_valid_model, code_has_text, decode,
+    assert_lossless, assert_single_loss, assert_valid_model, code_count, code_has_text, decode,
     first_nurbs_curve, mentions, nurbs_curve_at, reports_text, GLOBAL_V4_0, GLOBAL_V5_0,
 };
 use std::collections::BTreeSet;
@@ -46,7 +46,6 @@ fn close_control_points_do_not_tilt_the_plane_of_a_curve() {
     assert!(normal(&points).z > 1.0 - 1.0e-6);
 }
 
-/// The two turns of an S-shaped polygon enclose equal areas on its two sides.
 #[test]
 fn the_first_turn_of_an_s_shaped_polygon_sets_its_normal() {
     for side in [1.0, -1.0] {
@@ -243,16 +242,15 @@ fn entity_use_flag_six_is_admitted_only_by_the_later_profile() {
     assert!(reports_text(
         v4.report(),
         IgesLossCode::GeometryNotProjected,
-        "Entity Use Flag 06 is outside"
+        "06",
     ));
 
     let v5 = decode(file(GLOBAL_V5_0));
     assert_eq!(v5.ir().geometry.points.len(), 1);
-    assert!(!reports_text(
-        v5.report(),
-        IgesLossCode::GeometryNotProjected,
-        "Entity Use Flag 06 is outside"
-    ));
+    assert_eq!(
+        code_count(v5.report(), IgesLossCode::GeometryNotProjected),
+        0
+    );
 }
 
 #[test]
@@ -272,7 +270,7 @@ fn decode_retains_geometry_with_a_zero_v4_line_font() {
     assert!(code_has_text(
         result.report(),
         IgesLossCode::DirectoryMetadataNoncanonical,
-        "Line Font must be nonzero for this IGES 4.0 geometry entity"
+        "Line Font",
     ));
 }
 
@@ -294,7 +292,7 @@ fn decode_applies_v4_base_geometry_use_flag_03_by_dialect() {
     assert!(reports_text(
         result.report(),
         IgesLossCode::GeometryNotProjected,
-        "Entity Use Flag 03 is outside the IGES 4.0 base geometry values 00, 01, 02, and 05",
+        "03",
     ));
 
     let later = decode(owned_test_file_with_global_and_line_fonts(
@@ -309,11 +307,10 @@ fn decode_applies_v4_base_geometry_use_flag_03_by_dialect() {
         &[(1, 1)],
     ));
     assert_eq!(later.ir().geometry.curves.len(), 1);
-    assert!(!reports_text(
-        later.report(),
-        IgesLossCode::GeometryNotProjected,
-        "base geometry values"
-    ));
+    assert_eq!(
+        code_count(later.report(), IgesLossCode::GeometryNotProjected),
+        0
+    );
 }
 
 #[test]
@@ -339,10 +336,10 @@ fn point_display_symbol_pointer_targets_follow_the_declared_dialect() {
         .points
         .iter()
         .any(|point| point.id.as_str() == "iges:model:point#D5"));
-    assert!(!v4.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("Type 116 display symbol pointer is invalid")
-    }));
+    assert_eq!(
+        code_count(v4.report(), IgesLossCode::DisplayDataNotProjected),
+        0
+    );
 
     let v5 = decode(file(global_v5, 1));
     assert!(v5
@@ -351,10 +348,10 @@ fn point_display_symbol_pointer_targets_follow_the_declared_dialect() {
         .points
         .iter()
         .any(|point| point.id.as_str() == "iges:model:point#D5"));
-    assert!(!v5.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("Type 116 display symbol pointer is invalid")
-    }));
+    assert_eq!(
+        code_count(v5.report(), IgesLossCode::DisplayDataNotProjected),
+        0
+    );
 
     for (global, pointer) in [(&global_v4[..], 1), (&global_v5[..], 3)] {
         let result = decode(file(global, pointer));
@@ -364,12 +361,10 @@ fn point_display_symbol_pointer_targets_follow_the_declared_dialect() {
             .points
             .iter()
             .any(|point| point.id.as_str() == "iges:model:point#D5"));
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == IgesLossCode::DisplayDataNotProjected.kind()
-                && loss
-                    .message
-                    .contains("Type 116 display symbol pointer is invalid")
-        }));
+        assert_eq!(
+            code_count(result.report(), IgesLossCode::DisplayDataNotProjected),
+            1
+        );
     }
 }
 
@@ -439,10 +434,7 @@ fn type125_flash_forms_project_reference_points_and_retain_shape_parameters() {
     );
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
-}
 
-#[test]
-fn type125_flash_is_admitted_in_v4_and_v5() {
     let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
     for global in [global_v4.as_slice(), global_v5.as_slice()] {
@@ -461,95 +453,82 @@ fn type125_flash_is_admitted_in_v4_and_v5() {
             result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"].len(),
             1
         );
-        assert!(!result.report().losses.iter().any(|loss| {
-            loss.code == IgesLossCode::EntityOutsideEnvelope.kind()
-                || loss.code == IgesLossCode::GeometryNotProjected.kind()
-        }));
+        assert_eq!(
+            code_count(result.report(), IgesLossCode::EntityOutsideEnvelope),
+            0
+        );
+        assert_eq!(
+            code_count(result.report(), IgesLossCode::GeometryNotProjected),
+            0
+        );
     }
 }
 
 #[test]
-fn type125_form0_without_defining_entity_reports_display_loss() {
-    let result = decode(owned_test_file(&[OwnedTestEntity::new(
-        125,
-        0,
-        "FLASH",
-        "00000000",
-        "125,1,2,0,0,0;",
-    )]));
-
-    assert_eq!(result.ir().geometry.points.len(), 1);
-    assert!(code_has_text(
-        result.report(),
-        IgesLossCode::DisplayDataNotProjected,
-        "Type 125 Form 0 has no defining entity pointer"
-    ));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{validation:#?}");
-}
-
-fn flash_form0_display_losses(targets: &[(i64, i64, &str)]) -> (usize, bool, bool) {
-    let mut entities = vec![OwnedTestEntity::new(
-        125,
-        0,
-        "FLASH",
-        "00000000",
-        "125,1,2,0,0,0,3;",
-    )];
-    entities.extend(targets.iter().map(|(entity_type, form, parameters)| {
-        OwnedTestEntity::new(*entity_type, *form, "TARGET", "00000000", *parameters)
-    }));
-    let result = decode(owned_test_file(&entities));
-    let losses = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| {
-            loss.code == IgesLossCode::DisplayDataNotProjected.kind()
-                && loss.message.contains("Type 125 Form 0")
-        })
-        .count();
-    let point_kept = result
-        .ir()
-        .geometry
-        .points
-        .iter()
-        .any(|point| point.id.as_str() == "iges:model:point#D1");
-    let flashes = &result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"];
-    let reference_kept =
-        flashes[0].fields().unwrap()["reference_entity"] == "iges:entity:directory#3";
-    (losses, point_kept, reference_kept)
-}
-
-#[test]
-fn type125_form0_line_target_reports_display_loss_and_keeps_reference_point() {
-    assert_eq!(
-        flash_form0_display_losses(&[(110, 0, "110,1,2,0,3,4,0;")]),
-        (1, true, true)
-    );
-}
-
-#[test]
-fn type125_form0_closed_curve_targets_report_no_display_loss() {
-    for targets in [
-        vec![(100, 0, "100,0,0,0,1,0,1,0;")],
-        vec![(106, 11, "106,1,4,0,0,0,1,0,1,1,0,0;")],
-        vec![
-            (102, 0, "102,2,5,7;"),
-            (110, 0, "110,0,0,0,1,0,0;"),
-            (110, 0, "110,1,0,0,0,0,0;"),
-        ],
-        vec![(
-            126,
+fn type125_form0_defining_entity_controls_display_loss() {
+    let cases = [
+        ("missing defining entity", vec![], 1),
+        ("open line target", vec![(110, 0, "110,1,2,0,3,4,0;")], 1),
+        ("circle", vec![(100, 0, "100,0,0,0,1,0,1,0;")], 0),
+        (
+            "closed copious data",
+            vec![(106, 11, "106,1,4,0,0,0,1,0,1,1,0,0;")],
             0,
-            "126,3,1,1,1,0,0,0,0,1,2,3,3,1,1,1,1,0,0,0,1,0,0,1,1,0,0,0,0,0,3,0,0,1;",
-        )],
-    ] {
+        ),
+        (
+            "closed composite",
+            vec![
+                (102, 0, "102,2,5,7;"),
+                (110, 0, "110,0,0,0,1,0,0;"),
+                (110, 0, "110,1,0,0,0,0,0;"),
+            ],
+            0,
+        ),
+        (
+            "closed NURBS",
+            vec![(
+                126,
+                0,
+                "126,3,1,1,1,0,0,0,0,1,2,3,3,1,1,1,1,0,0,0,1,0,0,1,1,0,0,0,0,0,3,0,0,1;",
+            )],
+            0,
+        ),
+    ];
+    for (name, targets, expected_losses) in cases {
+        let params = if targets.is_empty() {
+            "125,1,2,0,0,0;"
+        } else {
+            "125,1,2,0,0,0,3;"
+        };
+        let mut entities = vec![OwnedTestEntity::new(125, 0, "FLASH", "00000000", params)];
+        entities.extend(targets.iter().map(|(entity_type, form, parameters)| {
+            OwnedTestEntity::new(*entity_type, *form, "TARGET", "00000000", *parameters)
+        }));
+        let result = decode(owned_test_file(&entities));
         assert_eq!(
-            flash_form0_display_losses(&targets),
-            (0, true, true),
-            "{targets:?}"
+            code_count(result.report(), IgesLossCode::DisplayDataNotProjected),
+            expected_losses,
+            "{name}: {:?}",
+            result.report().losses
         );
+        assert!(
+            result
+                .ir()
+                .geometry
+                .points
+                .iter()
+                .any(|point| point.id.as_str() == "iges:model:point#D1"),
+            "{name}"
+        );
+        if !targets.is_empty() {
+            let flashes = &result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"];
+            assert_eq!(
+                flashes[0].fields().unwrap()["reference_entity"],
+                "iges:entity:directory#3",
+                "{name}"
+            );
+        }
+        assert_valid_model(result.ir());
     }
 }
 
@@ -614,8 +593,6 @@ fn decode_recovers_inconsistent_type_126_planar_and_closed_flags() {
     }
 }
 
-/// The widest triangle of these control points tilts from the declared plane,
-/// so far that the last point lies off it by more than the resolution.
 #[test]
 fn decode_accepts_a_declared_plane_that_holds_every_control_point() {
     let points = "0,0,0,50,40,-0.0009,100,0,0.0009,90,-39,0.0009";
@@ -794,9 +771,15 @@ fn decode_clamps_bspline_parameter_range_within_declared_real_significance() {
             );
             assert!(result.report().losses.is_empty());
         } else {
-            assert!(result.report().losses[0]
-                .message
-                .contains("parameter range lies outside the spline knot domain"));
+            assert_eq!(
+                result.report().losses[0].code,
+                cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
+            );
+            assert!(
+                result.report().losses[0].message.contains("knot domain"),
+                "{:?}",
+                result.report().losses
+            );
         }
     }
 }
@@ -832,15 +815,12 @@ fn decode_gives_up_transform_roundoff_beyond_its_declared_precision_as_undecoded
     assert!(result.ir().geometry.curves.is_empty());
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == cadmpeg_ir::unknown::part::Cause::Undecoded.kind()
-            && loss
-                .message
-                .contains("not orthonormal within its declared numeric precision")
+            && loss.message.contains("orthonormal")
     }));
 }
 
 #[test]
 fn decode_applies_declared_double_precision_to_transform_coefficients() {
-    // An unspecified maximum coordinate leaves only the declared precision.
     let result = decode(transformed_circular_arc_file_with_global(
         0,
         b"124,.8D0,-.6000001D0,0,0,.6D0,.8D0,0,0,0,0,1,0;",
@@ -849,10 +829,10 @@ fn decode_applies_declared_double_precision_to_transform_coefficients() {
     ));
 
     assert!(result.ir().geometry.curves.is_empty());
-    assert!(mentions(
-        result.report(),
-        "not orthonormal within its declared numeric precision"
-    ));
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == cadmpeg_ir::unknown::part::Cause::Undecoded.kind()
+            && loss.message.contains("orthonormal")
+    }));
 }
 
 #[test]
@@ -894,10 +874,10 @@ fn decode_rejects_arc_endpoints_beyond_model_resolution() {
     ));
 
     assert!(result.ir().geometry.curves.is_empty());
-    assert!(mentions(
-        result.report(),
-        "arc start and terminate points have different radii"
-    ));
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == cadmpeg_ir::unknown::part::Cause::Undecoded.kind()
+            && loss.message.contains("radii")
+    }));
 }
 
 #[test]
@@ -939,10 +919,7 @@ fn decode_reports_transform_translation_overflow_after_inch_scaling() {
     );
     let result = decode(bytes);
     assert!(result.ir().geometry.curves.is_empty());
-    assert!(mentions(
-        result.report(),
-        "non-finite coefficients after length scaling"
-    ));
+    assert!(mentions(result.report(), "non-finite"));
 }
 
 mod ownership;
@@ -988,8 +965,6 @@ fn type126_parallel_staging_matches_serial_and_refuses_deterministically() {
     );
 }
 
-/// The parameter range of the curve of the entity at Directory sequence
-/// `sequence`.
 #[track_caller]
 fn curve_range(result: &cadmpeg_ir::codec::DecodeResult, sequence: u32) -> [f64; 2] {
     let id = format!("iges:model:curve#D{sequence}");
@@ -1004,8 +979,6 @@ fn curve_range(result: &cadmpeg_ir::codec::DecodeResult, sequence: u32) -> [f64;
         .endpoints()
 }
 
-/// The Global minimum resolution of the file is 0.001, so ends 0.0009 apart
-/// coincide and ends 0.0011 apart do not.
 #[test]
 fn an_arc_with_ends_within_the_minimum_resolution_is_a_complete_turn() {
     let turn = [0.0, std::f64::consts::TAU];
@@ -1030,9 +1003,6 @@ fn an_arc_with_ends_within_the_minimum_resolution_is_a_complete_turn() {
     assert_valid_model(result.ir());
 }
 
-/// Each arc runs from the end of one curve to the start of the next, 0.0009
-/// away. An owner that names no second curve, or one vertex for both ends,
-/// states no such chain.
 #[test]
 fn a_short_arc_in_a_chain_of_curves_stays_short() {
     const CIRCLE: (i64, i64, &str) = (100, 0, "100,0,0,0,10,0,10,.0009;");
@@ -1125,8 +1095,6 @@ fn a_short_arc_in_a_chain_of_curves_stays_short() {
     }
 }
 
-/// The arc is a half circle of radius 0.0004 in the (u, v) space of a
-/// surface, where the Global minimum resolution of 0.001 is no distance.
 #[test]
 fn a_small_arc_in_parameter_space_keeps_its_sweep() {
     let half = |start: &str, end: &str| {

@@ -11,7 +11,6 @@ const ROLE: &str = "MONIKER/BODY_ID_ATTRIB";
 const DESIGN: &str = "SE 7.0.0.1 Type86";
 const CONSTRUCTION: &str = "SE 7.0.0.1 Type96";
 
-/// A part of `function` whose predecessor slot names `previous`.
 fn chained(function: &str, previous: u32) -> Vec<u8> {
     let mut body = part_body(function);
     body.extend_from_slice(&[0; 40]);
@@ -105,8 +104,6 @@ fn named_list(entries: &[(u32, &str)]) -> Vec<u8> {
 
 const SMART: &[u8] = b"JMSmartPatternFunction\0";
 
-/// A document with a listed multi-hole `JMUserDefinedPatternFunction` group
-/// whose `JMHoleFunction` parts follow `previous`.
 fn hole_group_doc(previous: &[u32]) -> Vec<u8> {
     let object = |id, form, body| Object {
         id,
@@ -195,8 +192,13 @@ fn chained_children_of_a_multi_hole_group_expand_as_a_folder_of_holes() {
     assert!(unread[0].contains("2 child JMHoleFunction"));
 }
 
-#[test]
-fn multi_seed_smart_pattern_copies_are_not_omitted_features() {
+fn decode_smart_pattern_fixture(
+    parts: &[(u32, &str, u32)],
+    seeds: &[u32],
+    result_names: &[&[u8]],
+    result_ids: &[u32],
+    listed: &[u32],
+) -> cadmpeg_ir::DecodeResult {
     let object = |id, form, body| Object {
         id,
         form,
@@ -208,8 +210,9 @@ fn multi_seed_smart_pattern_copies_are_not_omitted_features() {
         body.extend_from_slice(name);
     };
     let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
-    objects.push(object(10, 1, chained("JMProtrusionFunction", 0)));
-    objects.push(object(11, 1, chained("JMCutoutFunction", 10)));
+    for &(id, func, prev) in parts {
+        objects.push(object(id, 1, chained(func, prev)));
+    }
     let mut group = vec![0; 48];
     group[32..36].copy_from_slice(&2_u32.to_le_bytes());
     group[36..40].copy_from_slice(&1_u32.to_le_bytes());
@@ -220,9 +223,10 @@ fn multi_seed_smart_pattern_copies_are_not_omitted_features() {
     group.extend_from_slice(&1_u32.to_le_bytes());
     counted(&mut group, b"OccR1C0\0");
     group.extend_from_slice(&0_u32.to_le_bytes());
-    group.extend_from_slice(&2_u32.to_le_bytes());
-    group.extend_from_slice(&10_u32.to_le_bytes());
-    group.extend_from_slice(&11_u32.to_le_bytes());
+    group.extend_from_slice(&u32::try_from(seeds.len()).unwrap().to_le_bytes());
+    for &seed in seeds {
+        group.extend_from_slice(&seed.to_le_bytes());
+    }
     group.extend_from_slice(&1_u32.to_le_bytes());
     group.extend_from_slice(&named_list(&[(200, "OccR1C0")]));
     group.extend_from_slice(&[0; 40]);
@@ -230,20 +234,21 @@ fn multi_seed_smart_pattern_copies_are_not_omitted_features() {
     objects.push(object(20, 2, group));
 
     let mut result_group = vec![0; 48];
-    result_group[32..36].copy_from_slice(&2_u32.to_le_bytes());
+    result_group[32..36].copy_from_slice(&u32::try_from(result_names.len()).unwrap().to_le_bytes());
     for word in [36, 40, 44] {
         result_group[word..word + 4].copy_from_slice(&1_u32.to_le_bytes());
     }
-    counted(&mut result_group, b"OccFor10\0");
-    result_group.extend_from_slice(&1_u32.to_le_bytes());
-    result_group.extend_from_slice(&1_u32.to_le_bytes());
-    counted(&mut result_group, b"OccFor11\0");
-    result_group.extend_from_slice(&1_u32.to_le_bytes());
-    result_group.extend_from_slice(&named_list(&[(100, ""), (101, "")]));
+    for (idx, name) in result_names.iter().enumerate() {
+        if idx > 0 {
+            result_group.extend_from_slice(&1_u32.to_le_bytes());
+        }
+        counted(&mut result_group, name);
+        result_group.extend_from_slice(&1_u32.to_le_bytes());
+    }
+    let entries: Vec<(u32, &str)> = result_ids.iter().map(|&id| (id, "")).collect();
+    result_group.extend_from_slice(&named_list(&entries));
     objects.push(object(200, 2, result_group));
-    objects.push(object(100, 1, chained("JMProtrusionFunction", 11)));
-    objects.push(object(101, 1, chained("JMCutoutFunction", 100)));
-    objects.push(object(5000, 3, navigator_body([1, 2, 3], &[10, 11, 20])));
+    objects.push(object(5000, 3, navigator_body([1, 2, 3], listed)));
     objects.sort_by_key(|object| object.id);
     let (cluster, map) = cluster_and_map(&objects);
     let classes = [
@@ -252,12 +257,28 @@ fn multi_seed_smart_pattern_copies_are_not_omitted_features() {
         "CLSID_JMGroup",
         "FeatureNavigatorObject",
     ];
-    let result = decode(document(&[
+    decode(document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
         ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
-    ]));
+    ]))
+}
+
+#[test]
+fn multi_seed_smart_pattern_copies_are_not_omitted_features() {
+    let result = decode_smart_pattern_fixture(
+        &[
+            (10, "JMProtrusionFunction", 0),
+            (11, "JMCutoutFunction", 10),
+            (100, "JMProtrusionFunction", 11),
+            (101, "JMCutoutFunction", 100),
+        ],
+        &[10, 11],
+        &[b"OccFor10\0", b"OccFor11\0"],
+        &[100, 101],
+        &[10, 11, 20],
+    );
     assert!(messages(&result, "feature.unlisted").is_empty());
 }
 
@@ -310,70 +331,23 @@ fn consecutive_mirror_groups_chain_their_result_parts() {
 
 #[test]
 fn an_unowned_part_beside_a_smart_pattern_is_still_charged_unlisted() {
-    let object = |id, form, body| Object {
-        id,
-        form,
-        flags: 0,
-        body,
-    };
-    let counted = |body: &mut Vec<u8>, name: &[u8]| {
-        body.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
-        body.extend_from_slice(name);
-    };
-    let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
-    objects.push(object(10, 1, chained("JMProtrusionFunction", 0)));
-    objects.push(object(30, 1, chained("JMCutoutFunction", 0)));
-    let mut group = vec![0; 48];
-    group[32..36].copy_from_slice(&2_u32.to_le_bytes());
-    group[36..40].copy_from_slice(&1_u32.to_le_bytes());
-    group[40..44].copy_from_slice(&0_u32.to_le_bytes());
-    group[44..48].copy_from_slice(&1_u32.to_le_bytes());
-    counted(&mut group, b"OccR0C0\0");
-    group.extend_from_slice(&1_u32.to_le_bytes());
-    group.extend_from_slice(&1_u32.to_le_bytes());
-    counted(&mut group, b"OccR1C0\0");
-    group.extend_from_slice(&0_u32.to_le_bytes());
-    group.extend_from_slice(&1_u32.to_le_bytes());
-    group.extend_from_slice(&10_u32.to_le_bytes());
-    group.extend_from_slice(&1_u32.to_le_bytes());
-    group.extend_from_slice(&named_list(&[(200, "OccR1C0")]));
-    group.extend_from_slice(&[0; 40]);
-    counted(&mut group, SMART);
-    objects.push(object(20, 2, group));
-
-    let mut result_group = vec![0; 48];
-    result_group[32..36].copy_from_slice(&1_u32.to_le_bytes());
-    for word in [36, 40, 44] {
-        result_group[word..word + 4].copy_from_slice(&1_u32.to_le_bytes());
-    }
-    counted(&mut result_group, b"Result 1\0");
-    result_group.extend_from_slice(&1_u32.to_le_bytes());
-    result_group.extend_from_slice(&named_list(&[(100, "")]));
-    objects.push(object(200, 2, result_group));
-    objects.push(object(100, 1, chained("JMProtrusionFunction", 10)));
-    objects.push(object(5000, 3, navigator_body([1, 2, 3], &[10, 20])));
-    objects.sort_by_key(|object| object.id);
-    let (cluster, map) = cluster_and_map(&objects);
-    let classes = [
-        "ReferencePlaneObject",
-        "CLSID_JMPart",
-        "CLSID_JMGroup",
-        "FeatureNavigatorObject",
-    ];
-    let result = decode(document(&[
-        ("PSMcluster0", cluster),
-        ("PSMspacemap/0x00000000", map),
-        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
-        ("PSMtypetable", type_table(&classes, &[])),
-    ]));
+    let result = decode_smart_pattern_fixture(
+        &[
+            (10, "JMProtrusionFunction", 0),
+            (30, "JMCutoutFunction", 0),
+            (100, "JMProtrusionFunction", 10),
+        ],
+        &[10],
+        &[b"Result 1\0"],
+        &[100],
+        &[10, 20],
+    );
     let found = messages(&result, "feature.unlisted");
     assert_eq!(found.len(), 1);
     assert!(found[0].contains("(1 JMCutoutFunction)"));
     assert!(!found[0].contains("PROCEDURE"));
 }
 
-/// A document with a solver navigator of `sections`, the owner of the
-/// synchronous section having `bodies` body entries.
 fn sectioned(sections: &[NavigatorSection<'_>], bodies: u32) -> Vec<u8> {
     let functions = [
         (10, "JMCutoutFunction"),

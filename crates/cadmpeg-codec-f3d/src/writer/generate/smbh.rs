@@ -381,7 +381,6 @@ fn encode_source_less_wires(
     Ok(free_vertex_owners)
 }
 
-/// First record index of each kind that the owner records name.
 struct OwnerRecordStarts {
     body: i64,
     region: i64,
@@ -391,8 +390,6 @@ struct OwnerRecordStarts {
     attribute: i64,
 }
 
-/// Write the body, region and shell records. `first_faces` holds the record
-/// index of the first face of each shell that has one.
 fn encode_owner_records(
     records: &mut Vec<u8>,
     geometry: &cadmpeg_ir::document::Topology,
@@ -465,8 +462,6 @@ fn encode_owner_records(
     Ok(())
 }
 
-/// Write the ring of wire coedges of each shell. Gives the coedge record that
-/// owns each wire edge.
 fn encode_wire_coedges(
     records: &mut Vec<u8>,
     geometry: &cadmpeg_ir::document::Topology,
@@ -856,7 +851,9 @@ fn encode_face_topology_smbh(
             "source-less F3D generation requires owned face topology".into(),
         ));
     }
-    validate_source_less_body_kinds(geometry)?;
+    validate_source_less_body_kinds(geometry, |face| {
+        (topology.face_sidedness.get(face.as_str())).is_some_and(|side| side.containment.is_some())
+    })?;
 
     let plan = NativeRecordPlan::for_model(geometry)?;
     let NativeRecordPlan {
@@ -1242,8 +1239,6 @@ fn encode_face_topology_smbh(
     Ok(bytes)
 }
 
-/// Base record indices for the source-less stream sections that
-/// `encode_source_less_edges_vertices_points` cross-references.
 #[derive(Clone, Copy)]
 struct SourceLessRecordStarts {
     curve: i64,
@@ -1352,9 +1347,6 @@ fn encode_source_less_edges_vertices_points(
             }
             None => [0.0, 1.0],
         };
-        // Conic edge parameters are angles in both the IR and the native
-        // stream; line parameters are arc lengths, millimeters in the IR
-        // and centimeters natively.
         if edge.curve().is_some_and(|curve_id| {
             curve_ordinals.get(curve_id).is_some_and(|ordinal| {
                 matches!(
@@ -1709,9 +1701,6 @@ mod tests {
     use crate::test_support::zip_fixture::f3d_with_smbh;
     use crate::writer::generate::write_new;
 
-    /// A torus with a reversed parameter frame is written in the standard
-    /// frame, whose normal opposes the stated one, so its native sense turns
-    /// once more than on the standard-frame torus of the same radii.
     #[test]
     fn source_less_face_on_a_reversed_frame_torus_writes_the_native_sense() {
         use super::native_face_sense;

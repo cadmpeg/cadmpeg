@@ -161,8 +161,6 @@ pub(crate) fn project(
     }
 }
 
-/// The objects that no view provider gives a visibility and whose own
-/// `Visibility` property is false.
 fn application_hidden<'p>(
     properties: &'p [PropertyRecord],
     provided: &HashMap<&str, bool>,

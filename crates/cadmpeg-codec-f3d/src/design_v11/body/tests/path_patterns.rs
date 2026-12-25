@@ -24,12 +24,10 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 
 #[derive(Clone, Copy)]
 enum Follow {
-    /// The path member resolves to no curve.
     Unread,
     Line,
     Arc,
     LineAndArc,
-    /// A half circle and its chord.
     Closed,
 }
 
@@ -113,9 +111,7 @@ fn follow_curves(document: &mut Document, follow: Follow) {
 
 #[derive(Clone, Copy)]
 struct Start {
-    /// The spacing in millimetres.
     distance: f64,
-    /// The stored distance to the first instance, in centimetres.
     first: Option<f64>,
     fraction: Option<f64>,
     flipped: bool,

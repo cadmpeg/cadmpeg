@@ -17,14 +17,11 @@ use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
-use std::cell::RefCell;
-use std::collections::BTreeSet;
 
 use crate::container::{self, Container, EntryContent};
 use crate::loss::NxLossCode;
@@ -47,20 +44,9 @@ use emit::{source_meta, unknown_stream};
 pub(crate) struct Scan<'a> {
     pub(crate) container: Container<'a>,
     pub(crate) streams: Vec<Stream>,
-    pub(crate) untyped: RefCell<Vec<(UnknownId, BTreeSet<ArenaClass>)>>,
 }
 
 impl Scan<'_> {
-    pub(crate) fn note_untyped(
-        &self,
-        id: &UnknownId,
-        classes: impl IntoIterator<Item = ArenaClass>,
-    ) {
-        self.untyped
-            .borrow_mut()
-            .push((id.clone(), classes.into_iter().collect()));
-    }
-
     pub(super) fn count(&self, kind: StreamKind) -> usize {
         self.streams.iter().filter(|s| s.kind() == kind).count()
     }
@@ -80,20 +66,9 @@ pub(crate) fn scan<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Scan<'
         let streams = parasolid::extract_legacy_streams(ctx, part)?;
         (container, streams)
     };
-    Ok(Scan {
-        container,
-        streams,
-        untyped: RefCell::default(),
-    })
+    Ok(Scan { container, streams })
 }
 
-/// Decode an NX `.prt` into IR and a loss report.
-///
-/// When [`DecodeContext::container_only`] is set, the returned IR contains source
-/// metadata and preserved streams but no typed entities. Otherwise the decoder
-/// emits supported geometry and resolvable topology. A valid container can
-/// decode successfully with no geometry, including an assembly whose geometry
-/// resides in external child parts.
 pub(crate) fn decode<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
@@ -107,15 +82,6 @@ pub(crate) fn decode<'a>(
         .losses
         .extend(scan.container.deviation_losses());
     give_up_bounded_om_entries(ctx, &scan, &mut decoded)?;
-    for (id, classes) in scan.untyped.take() {
-        if decoded
-            .source_fidelity
-            .retained_record(id.as_str())
-            .is_some()
-        {
-            decoded.source_fidelity.mark_untyped(id.as_str(), classes)?;
-        }
-    }
     Ok(decoded)
 }
 
@@ -431,8 +397,7 @@ fn build_metadata_ir(
                 Some(stream.kind().label()),
             );
             annotations.exactness(unknown.id(), Exactness::Derived);
-            scan.note_untyped(unknown.id(), [ArenaClass::Model]);
-            unknowns.push(unknown);
+            unknowns.push(unknown.with_untyped([ArenaClass::Model]));
         }
     }
     if ctx.container_only() {

@@ -127,8 +127,6 @@ fn a_document_with_no_face_writes_an_empty_partition_and_names_it() {
     );
 }
 
-/// A plan of `ir` with its validation, and the number of Errors of that
-/// validation.
 fn validated_losses(ir: &cadmpeg_ir::CadIr) -> (Vec<LossNote>, usize) {
     let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
     let plan = SldprtCodec

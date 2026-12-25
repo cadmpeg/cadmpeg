@@ -34,11 +34,11 @@ fn cube_dir() -> TempDir {
 }
 
 #[test]
-fn dry_run_refuses_an_existing_output_as_the_real_run_does() {
+fn dry_run_refuses_overwrite_without_force_and_plans_with_force() {
     let dir = cube_dir();
     let output = dir.path().join("out.cadir.json");
     fs::write(&output, b"kept").expect("pre-create the output");
-    let asserted = run_in(
+    let refused = run_in(
         dir.path(),
         &[
             "convert",
@@ -51,20 +51,12 @@ fn dry_run_refuses_an_existing_output_as_the_real_run_does() {
         ],
     )
     .code(2)
-    .stderr(predicate::str::contains(
-        "exists; pass --force to overwrite",
-    ));
-    let report = report_on_stdout(&asserted);
+    .stderr(predicate::str::contains("--force"));
+    let report = report_on_stdout(&refused);
     assert_eq!(report["status"], "failed");
     assert_eq!(report["dry_run"], true);
     assert_eq!(fs::read(&output).expect("read the output"), b"kept");
-}
 
-#[test]
-fn forced_dry_run_over_an_existing_output_reports_the_plan_and_writes_nothing() {
-    let dir = cube_dir();
-    let output = dir.path().join("out.cadir.json");
-    fs::write(&output, b"kept").expect("pre-create the output");
     let asserted = run_in(
         dir.path(),
         &[
@@ -385,16 +377,15 @@ fn dry_run_refuses_one_path_for_the_output_and_the_report() {
             "same.cadir.json",
             "--report",
             "same.cadir.json",
+            "--force",
             "--dry-run",
         ],
     )
     .code(2)
-    .stderr(predicate::str::contains("resolve to the same path"));
+    .stderr(predicate::str::contains("same path"));
     assert_eq!(names(dir.path()), vec!["input.cadir.json".to_owned()]);
 }
 
-/// A CADIR output of a decoded file has a decode sidecar beside it. The
-/// dry-run plans it, and the real run names both files it wrote.
 #[cfg(feature = "f3d")]
 #[test]
 fn dry_run_and_real_run_name_the_same_files() {
@@ -441,8 +432,6 @@ fn dry_run_and_real_run_name_the_same_files() {
     assert_eq!(files[0]["sha256"], digest.to_string());
 }
 
-/// `asm_two.AD_ASM` holds two part definitions, so the `sldprt` writer
-/// plans `-1` and `-2` files beside the root.
 #[cfg(all(feature = "alibre", feature = "sldprt"))]
 #[test]
 fn dry_run_refuses_an_existing_secondary_output() {

@@ -161,8 +161,6 @@ fn cylinder() -> SolvedSurfaceGeometry {
     )
 }
 
-/// A scaled or mirrored cylinder changes the parameters of its basis: the
-/// radius scales its angle's arc length, and a mirror reverses its angle.
 #[test]
 fn a_scaled_or_mirrored_cylinder_is_not_placed() {
     let scaled = Transform::affine([
@@ -181,8 +179,6 @@ fn a_scaled_or_mirrored_cylinder_is_not_placed() {
     assert!(restated_placed_surface(&cylinder(), mirrored).is_err());
 }
 
-/// A sphere under a uniform scale keeps its two angles and scales its
-/// radius.
 #[test]
 fn a_scaled_sphere_keeps_its_parameters() {
     let sphere = SolvedSurfaceGeometry::Sphere(
@@ -299,4 +295,24 @@ fn a_placed_procedural_cache_is_restated() {
         );
     };
     assert_eq!(*kept, construction);
+}
+
+#[test]
+fn a_scaled_body_scales_the_tolerances_of_its_records() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example builds");
+    ir.geometry.bodies[0].transform = Some(
+        Transform::affine([
+            [1000.0, 0.0, 0.0, 0.0],
+            [0.0, 1000.0, 0.0, 0.0],
+            [0.0, 0.0, 1000.0, 0.0],
+        ])
+        .expect("a scale"),
+    );
+    ir.geometry.edges[0].tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.01);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let (placed, _) = placed_bodies(&ctx, &ir)
+        .map_err(|unwritten| unwritten.error)
+        .expect("a placed cube");
+    let tolerance = placed.geometry.edges[0].tolerance.expect("a tolerance");
+    assert!((tolerance.get() - 10.0).abs() <= PLACED);
 }

@@ -17,14 +17,11 @@ use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 
 use crate::design::configurations::{Configuration, ParameterCell};
 use crate::design::parameters::{Driven, Owner, Parameter, Value};
-use crate::records::entity_header::{
-    BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, DesignTimelineItemTail, SegmentType,
-    SegmentTypeData,
-};
+use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail, SegmentType};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
 };
-use crate::records::identity::{Located, ReferenceRun};
+use crate::records::identity::Located;
 
 mod history_states;
 
@@ -32,39 +29,24 @@ const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 const FLAT_PATTERN: &str = "f3d:FlatPatternAssetSubType/Design1/BulkStream.dat";
 const GROUND: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
 pub(super) fn timeline(stream: &str, source_ordinal: u32, items: &[u64]) -> DesignFeatureTimeline {
-    let byte_offset = 100 * u64::from(source_ordinal);
-    DesignFeatureTimeline::try_new(
-        crate::ids::native_design_feature_timeline_id_in_stream(stream, byte_offset),
-        DesignTimelineFrame::test_items(
-            byte_offset,
-            items
-                .iter()
-                .map(|&value| Located { value, offset: 0 })
-                .collect(),
-        ),
-        crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
-        std::num::NonZeroU64::new(1).unwrap(),
+    crate::design::test_support::timeline_with(
+        stream,
+        100 * u64::from(source_ordinal),
+        1,
         source_ordinal,
-        std::num::NonZeroU64::new(1).unwrap(),
+        1,
+        items,
     )
-    .unwrap()
 }
 
 fn record_type(guid: &str, entities: Vec<u64>) -> SegmentType {
-    SegmentType::try_new(
+    crate::design::test_support::segment_type(
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#0".to_owned(),
-        SegmentTypeData {
-            byte_offset: 0,
-            type_guid: guid.to_owned().try_into().unwrap(),
-            type_guid_offset: 0,
-            base_type_guid: BaseTypeGuid::Absent,
-            version: 1,
-            version_offset: 0,
-            module: "Fusion".into(),
-            entities: ReferenceRun::unlocated(entities),
-        },
+        0,
+        guid,
+        1,
+        entities,
     )
-    .unwrap()
 }
 
 fn scope(stream: &str, kind: DesignFeatureKind, record: u32) -> DesignParameterScope {
@@ -1678,8 +1660,6 @@ fn tail_flags(suppression: [bool; 2], no_result: bool, rolled_back: bool) -> Des
     }
 }
 
-/// The rollback marker, the members and the losses of one timeline of
-/// `items`, whose scope tails carry the rolled-back flags in `flags`.
 fn rollback_of(
     items: &[u64],
     flags: &[(u32, bool)],

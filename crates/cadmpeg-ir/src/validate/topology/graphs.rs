@@ -9,6 +9,7 @@ use cadmpeg_core::CodecError;
 
 use crate::document::CadIr;
 use crate::geometry::SurfaceGeometry;
+use crate::ids::BodyId;
 use crate::index::identities::BorrowedIdentities;
 use crate::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use crate::report::{
@@ -430,29 +431,15 @@ pub(in crate::validate) fn check_wire_topology(
     } else {
         emit_vertices(0, ir.geometry.vertices.len(), findings);
     }
-    let mut region_bodies: FastMap<&str, &str> =
-        HashMap::with_capacity_and_hasher(ir.geometry.regions.len(), FastBuildHasher::default());
-    for region in &ir.geometry.regions {
-        region_bodies.insert(region.id.as_str(), region.body.as_str());
-    }
-    let mut shell_bodies: FastMap<&str, &str> =
-        HashMap::with_capacity_and_hasher(ir.geometry.shells.len(), FastBuildHasher::default());
-    for shell in &ir.geometry.shells {
-        if let Some(&body) = region_bodies.get(shell.region.as_str()) {
-            shell_bodies.insert(shell.id.as_str(), body);
-        }
-    }
-    let mut bodies_with_faces: FastSet<&str> =
-        HashSet::with_capacity_and_hasher(ir.geometry.bodies.len(), FastBuildHasher::default());
-    for face in &ir.geometry.faces {
-        if let Some(&body) = shell_bodies.get(face.shell.as_str()) {
-            bodies_with_faces.insert(body);
-        }
-    }
+    let owners = ir.geometry.body_owners();
+    let bodies_with_faces: FastSet<&BodyId> = ir
+        .geometry
+        .faces
+        .iter()
+        .filter_map(|face| owners.of_face(face))
+        .collect();
     for body in &ir.geometry.bodies {
-        if body.kind == crate::topology::BodyKind::Wire
-            && bodies_with_faces.contains(body.id.as_str())
-        {
+        if body.kind == crate::topology::BodyKind::Wire && bodies_with_faces.contains(&body.id) {
             record_finding(
                 findings,
                 Check::WireTopology,
@@ -1175,11 +1162,6 @@ pub(in crate::validate) fn check_shell_connectivity(
     }
 }
 
-/// Every edge that a face of a `Solid` body uses is used at least twice by
-/// the faces of that body, unless the edge has no curve or a degenerate one
-/// (Warning; part 10, Topology and model records). A body that holds a
-/// partial face or a marked region or shell, or is marked itself, is not
-/// read.
 pub(in crate::validate) fn check_solid_edge_uses(
     index: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
@@ -1356,8 +1338,6 @@ pub(in crate::validate) fn check_loopless_faces(
     }
 }
 
-/// A partial face and a marked region, shell, or body are reported at
-/// Warning (part 10, Topology and model records).
 pub(in crate::validate) fn check_partial_topology(ir: &CadIr, findings: &mut Vec<Finding>) {
     let geometry = &ir.geometry;
     let partial = geometry

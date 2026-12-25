@@ -57,12 +57,9 @@ pub(super) fn bounded(count: f64) -> Outcome<usize> {
 /// multiples drops no lift.
 #[derive(Debug, Clone)]
 pub(super) struct Lifts {
-    /// The lift at the first multiple `⌈(low − x0)/period⌉`.
     start: f64,
     period: f64,
-    /// The next offset from `start`, in periods.
     step: f64,
-    /// The offsets left to visit.
     left: usize,
     low: f64,
     high: f64,

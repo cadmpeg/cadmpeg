@@ -463,8 +463,6 @@ fn spline_records(spec: &SplineSpec) -> Vec<Record> {
     records
 }
 
-/// Quadratic polynomial curve over knots [0, 2]: the Bernstein form in
-/// `s = t / 2` with these poles.
 const QUADRATIC_POLES: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [1.0, 2.0, 0.5], [3.0, 0.0, 1.0]];
 
 fn quadratic_point(t: f64) -> [f64; 3] {
@@ -499,8 +497,6 @@ fn quadratic(range: [f64; 2]) -> SplineSpec {
     }
 }
 
-/// Edge 1 on the spline carrier 6 with the quadratic curve whose middle pole
-/// has the ordinate `middle`, over its whole domain.
 pub(in crate::feature::edge_selection) fn quadratic_edge_records(middle: f64) -> Vec<Record> {
     let mut spec = quadratic([0.0, 2.0]);
     spec.poles[1][1] = middle;

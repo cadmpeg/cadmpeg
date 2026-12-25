@@ -30,12 +30,10 @@ enum ReferenceTarget<'a> {
     External,
 }
 
-/// Whether `name` is the root member that every STEP ZIP container holds.
 pub(crate) fn is_root_name(name: &str) -> bool {
     name == ROOT_NAME
 }
 
-/// One STEP ZIP container whose required root member is proven present.
 pub(crate) struct OpenedRoot<'a> {
     pub(crate) archive: ArchiveSnapshot<'a>,
     pub(crate) view: View<'a>,
@@ -69,8 +67,6 @@ pub(crate) fn open_root<'a>(
     })
 }
 
-/// Resolves one archive URI against the directory of its referencing member,
-/// or states why it names no member.
 fn resolve_uri<'a>(
     base_member: &'a str,
     uri: &'a str,
@@ -128,16 +124,12 @@ fn resolve_uri<'a>(
     })
 }
 
-/// The resource bindings of the root file.
 #[derive(Debug, Default)]
 pub(crate) struct RootReferences {
-    /// One note for each binding to an external resource or an archive member.
     pub(crate) notes: Vec<String>,
-    /// One loss for each reference that names no archive member.
     pub(crate) losses: Vec<LossNote>,
 }
 
-/// Resolves all root-file resource bindings and checks internal members.
 pub(crate) fn root_references(
     archive: &ArchiveSnapshot<'_>,
     exchange: &crate::parse::Exchange,

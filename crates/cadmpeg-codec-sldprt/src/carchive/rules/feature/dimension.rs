@@ -2,12 +2,13 @@
 //! their prefix and placement, the reference dimension and the dimension tolerance.
 
 use super::{
-    before_named_string, f64s, isclass, isver, list, objat, u32s, ver_or, F64_ONE, FFFEFF,
-    LONG_REF_EXTRA, LONG_REF_MARK, PLACEMENT_GAPS, TOLERANCE_ZEROS, TOLERANCE_ZEROS_BEFORE_10000,
+    before_named_string, f64s, isclass, isver, list, objat, u32s, ver_or, FFFEFF, LONG_REF_EXTRA,
+    LONG_REF_MARK, PLACEMENT_GAPS, TOLERANCE_ZEROS, TOLERANCE_ZEROS_BEFORE_10000,
 };
 use super::{DISPLAY_LEAD_MARKS, DISPLAY_PROBE};
 use crate::carchive::reader::{bad, Ptr, Reader, Res, V};
 use crate::carchive::rules::favhandle::view_block_end;
+use crate::carchive::rules::frame::frame;
 use crate::layout::dimension_handle_end_before_5000 as end_before_5000;
 use crate::layout::display_object_lead as display_lead;
 use crate::layout::reference_dimension_prefix as ref_dim_prefix;
@@ -133,12 +134,8 @@ pub(crate) fn refdim2e(r: &mut Reader<'_>) -> Res<V> {
         REF_DIM_ZEROS
     };
     r.expect_zeros(zeros, "reference dimension zero")?;
-    let flag = r.u8()?;
-    if flag > 1 {
-        return Err(bad("reference dimension frame flag"));
-    }
-    let frame = f64s(r, if flag == 0 { 3 } else { 12 })?;
-    r.expect_bytes(&F64_ONE, "reference dimension 1.0")?;
+    let flag = r.byte(r.p)?;
+    let frame = frame(r, "reference dimension frame")?;
     r.expect_bytes(&[0, 1], "reference dimension flag")?;
     let direction = f64s(r, 3)?;
     r.expect_bytes(&[0], "reference dimension direction zero")?;
@@ -510,7 +507,6 @@ fn note_handle_value(r: &mut Reader<'_>, end: usize) -> Res<()> {
     Ok(())
 }
 
-/// The most bytes from the four strings of a placement block to the first string of its short form.
 const PLACEMENT_SHORT_MAX: usize = 200;
 
 /// The placement block a back-referenced dimension carries: four

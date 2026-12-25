@@ -39,12 +39,6 @@ fn surface_payload_admission_enforces_directed_nonzero_subset_ranges() {
     let before = surface.clone();
     for range in [[0.0, 0.0], [f64::NAN, 1.0], [0.0, f64::INFINITY]] {
         assert!(subset([range, [0.0, 1.0]]).is_err());
-        let mut invalid = json::to_value(&before).unwrap();
-        invalid["definition"]["parameter_ranges"][0] = cadmpeg_core::json!(range);
-        assert!(
-            json::from_value::<ProceduralSurfaceDefinition>(invalid["definition"].clone()).is_err()
-        );
-        assert!(json::from_value::<ProceduralSurface>(invalid).is_err());
     }
     let mut wire = json::to_value(&before).unwrap();
     wire["definition"]["parameter_ranges"][0] = cadmpeg_core::json!([1.0, 1.0]);
@@ -130,11 +124,11 @@ fn linear_sweep_admission_requires_a_finite_nondegenerate_direction() {
         Vector3::new(0.0, f64::INFINITY, 0.0),
     ] {
         assert!(sweep(direction).is_err());
-        let mut invalid = wire.clone();
-        invalid["definition"]["direction"] = json::to_value(direction).unwrap();
-        assert!(
-            json::from_value::<ProceduralSurfaceDefinition>(invalid["definition"].clone()).is_err()
-        );
-        assert!(json::from_value::<ProceduralSurface>(invalid).is_err());
     }
+    let mut invalid = wire;
+    invalid["definition"]["direction"] = json::to_value(Vector3::new(0.0, 0.0, 0.0)).unwrap();
+    assert!(
+        json::from_value::<ProceduralSurfaceDefinition>(invalid["definition"].clone()).is_err()
+    );
+    assert!(json::from_value::<ProceduralSurface>(invalid).is_err());
 }

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lofts and loft cuts (`moBlend_c`, `moBlendCut_c`).
 
+use super::sweep_options::curve_source;
 use super::{
     bodies_with_selectors, bodyhead, feature, framed_members, isclass, objat, units, PMARK,
 };
-use crate::carchive::reader::{bad, Reader, Res, V};
+use crate::carchive::reader::{bad, GuideContour, Ptr, Reader, Res, WalkedGuides, V};
 
 const LOFT_FRAME_REACH: usize = 32768;
 
@@ -38,6 +39,38 @@ pub(crate) fn note_merge(r: &mut Reader<'_>) {
     if let (Some(name), Some(word)) = (name, word) {
         r.loft_merges.push((name, word));
     }
+}
+
+/// The members of the group of entities (`moCompEntGroup_c`) that `curve` refers to.
+fn group_members(curve: &Ptr) -> Option<&[V]> {
+    let value = curve.value()?;
+    if curve.obj_class() == Some("moCompEntGroup_c") {
+        return value.as_list();
+    }
+    // A curve reference is its entity, or a list that starts with it.
+    let entity = value.as_list().map_or(Some(value), <[V]>::first)?;
+    match entity {
+        V::Ptr(entity) => group_members(entity),
+        _ => None,
+    }
+}
+
+/// The contour of a sketch that the guide `curve` is: a group of one component profile whose
+/// chooser holds a chain for each contour chosen in the sketch, and the number of its own. The
+/// curve was read from `from` on.
+fn guide_contour(r: &Reader<'_>, curve: &Ptr, from: usize) -> Option<GuideContour> {
+    let [member] = group_members(curve)? else {
+        return None;
+    };
+    let sketch = curve_source(member)?;
+    let contours = r.contours.iter().filter(|(end, _)| *end > from);
+    let (_, contour) = crate::sole::sole(contours)?;
+    let chains = r.sketch_chains.iter().filter(|chain| chain.end > from);
+    let chain = crate::sole::sole(chains.filter(|chain| chain.contour == *contour))?;
+    (!chain.curves.is_empty()).then(|| GuideContour {
+        sketch,
+        curves: chain.curves.clone(),
+    })
 }
 
 /// `moBlend_c`, `moBlendCut_c`: a loft or a loft cut: a feature, a body head,
@@ -75,9 +108,12 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
     }
     let c = r.u16()?;
     let mut contacts = Vec::new();
+    let mut guides = Vec::new();
     for _ in 0..c {
         let contact = r.ptr(Some(&["moWireContact_c"]))?;
+        let curve_at = r.p;
         let curve = r.ptr(None)?;
+        guides.push(guide_contour(r, &curve, curve_at));
         contacts.push(V::List(vec![V::from(contact), V::from(curve)]));
     }
     let at = r.p;
@@ -90,6 +126,10 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
     n.set("mark", V::from(mark));
     n.set("curves", V::from(curves));
     n.set("contacts", V::from(contacts));
+    if let (V::Str(name), true) = (n.get("name"), guides.iter().any(Option::is_some)) {
+        let name = name.clone();
+        r.guides.push(WalkedGuides { name, guides });
+    }
     n.set("parts", V::from(parts));
     n.set("block", V::Bytes(block));
     Ok(n)
@@ -102,7 +142,6 @@ const LOFT_OPTIONS: [u8; 30] = [
 ];
 const LOFT_PROFILES: u32 = 1024;
 
-/// A loft's u32 profile count and that many u32 profile ids.
 fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
     let n = r.u32()?;
     if n > LOFT_PROFILES {
@@ -139,6 +178,8 @@ pub(super) fn head_bodies(r: &mut Reader<'_>) -> Res<V> {
 
 #[cfg(test)]
 mod tests {
+    use super::guide_contour;
+    use crate::carchive::reader::{GuideContour, Ptr, SketchChain, V};
     use crate::test_support::carchive::read_with;
 
     #[test]
@@ -160,5 +201,46 @@ mod tests {
         assert_eq!(merge(&block), [("Loft1".to_owned(), 1)]);
         assert_eq!(merge(&ends(1, 0)), []);
         assert_eq!(merge(&[1; 5]), []);
+    }
+
+    /// The curve reference to a group of the component profile of the sketch 100, `members`
+    /// times.
+    fn group(members: usize) -> Ptr {
+        let profile = V::map([("fid", V::from(100_u32))]);
+        let group = Ptr::Obj {
+            class: "moCompEntGroup_c".into(),
+            value: V::List(vec![profile; members]),
+        };
+        Ptr::Obj {
+            class: "moGeneralCurveRef_w".into(),
+            value: V::List(vec![V::from(group), V::from(1_u32)]),
+        }
+    }
+
+    #[test]
+    fn a_guide_is_the_chain_of_its_own_contour() {
+        read_with(&[0; 64], None, |reader| {
+            // The chooser of the second guide holds the contours of both.
+            for (end, contour, curves) in [(10, 1, vec![7]), (30, 1, vec![7]), (32, 2, vec![3, 5])]
+            {
+                reader.sketch_chains.push(SketchChain {
+                    end,
+                    contour,
+                    curves,
+                });
+            }
+            reader.contours = vec![(12, 1), (34, 2)];
+            let of = |curves| {
+                Some(GuideContour {
+                    sketch: 100,
+                    curves,
+                })
+            };
+            assert_eq!(guide_contour(reader, &group(1), 20), of(vec![3, 5]));
+            // Two profiles, and a contour without a chain.
+            assert_eq!(guide_contour(reader, &group(2), 20), None);
+            reader.contours = vec![(34, 4)];
+            assert_eq!(guide_contour(reader, &group(1), 20), None);
+        });
     }
 }

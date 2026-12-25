@@ -20,8 +20,6 @@ fn stated(id: &str, kind: &serde_json::Value, value: f64) -> DesignParameter {
     .expect("a design parameter")
 }
 
-/// The cube of the shared example, 10 on a side, whose first two faces are
-/// carried by coaxial cylinders about the x axis.
 fn cube_with_bend(inner: f64, outer: f64) -> cadmpeg_ir::CadIr {
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -228,15 +226,7 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
     );
     let rules = [rule];
     let solid = cube_with_bend(2.0, 3.5);
-    let brep = Brep {
-        surfaces: &solid.geometry.surfaces,
-        faces: &solid.geometry.faces,
-        loops: &solid.geometry.loops,
-        coedges: &solid.geometry.coedges,
-        edges: &solid.geometry.edges,
-        vertices: &solid.geometry.vertices,
-        points: &solid.geometry.points,
-    };
+    let brep = TopologyRecords::new(&solid.geometry);
     let inputs = Inputs {
         edge_flanges: &flanges,
         rules: &rules,

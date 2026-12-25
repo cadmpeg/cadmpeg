@@ -11,9 +11,7 @@ use crate::records::parameters::{
     DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
 };
 use crate::records::references::DesignClassTag;
-use crate::records::sketch_geometry::{
-    SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
-};
+use crate::records::sketch_geometry::{SketchPoint, SketchPointDraft};
 use crate::test_support::zip_fixture::manifest_archive;
 use crate::test_support::{indexed_header, lp_utf16, typed_local_reference};
 use cadmpeg_ir::math::Point2;
@@ -70,7 +68,6 @@ impl Kind {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Properties {
-    /// The byte `0` alone.
     Absent,
 }
 
@@ -577,31 +574,19 @@ pub(crate) fn annotation(kind: Kind) -> Vec<u8> {
 
 pub(crate) fn point(record_index: u32) -> SketchPoint {
     SketchPoint::try_from(SketchPointDraft {
-        id: format!(
-            "{}:sketch-point#{record_index}",
-            crate::ids::native_scope(STREAM)
-        ),
-        record_index,
-        owner_reference: None,
-        geometry_group: None,
         class_tag: "260".to_owned().try_into().unwrap(),
-        byte_offset: 0,
-        coordinate_offset: 141,
-        companion: SketchPointCompanion {
-            incident_curves: Vec::new(),
-        },
-        record_form: SketchPointRecordForm::version11(
-            u64::from(record_index),
-            SketchPointClosure::Selector0State0,
-            Some(2),
-            0.0,
-        ),
-        paired_reference: 0,
         coordinates: if record_index == SECOND {
             Point2::new(1.0, 0.0)
         } else {
             Point2::new(0.0, 0.0)
         },
+        ..crate::design::test_support::sketch_point_draft(
+            format!(
+                "{}:sketch-point#{record_index}",
+                crate::ids::native_scope(STREAM)
+            ),
+            record_index,
+        )
     })
     .unwrap()
 }

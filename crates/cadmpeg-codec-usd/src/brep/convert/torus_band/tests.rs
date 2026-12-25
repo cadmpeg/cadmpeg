@@ -111,9 +111,6 @@ fn assert_turns(turns: &[(usize, [f64; 2])], expected: &[(usize, [f64; 2])]) {
     }
 }
 
-/// The turn of the upper loop adds to the turns that join its exact
-/// pcurves: the second half of a circle whose record pcurve starts a turn
-/// back in `u` joins the first half a turn forward.
 #[test]
 fn the_turn_of_the_upper_loop_adds_to_its_joining_turns() {
     let upper = vec![
@@ -131,8 +128,6 @@ fn the_turn_of_the_upper_loop_adds_to_its_joining_turns() {
     assert_turns(&turns, &[(1, [TAU, TAU]), (0, [0.0, TAU])]);
 }
 
-/// Two loops that do not cross bound the band between them even where the
-/// `v` range of one overlaps the `v` range of the other.
 #[test]
 fn loops_whose_v_ranges_overlap_keep_the_band_between_them() {
     let brep = pieces_face(true, vec![wave(0.0, 0.3, true), wave(0.4, 0.3, false)]);

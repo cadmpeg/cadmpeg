@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -20,7 +19,7 @@ use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::entity_selection::{
-    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
+    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
 };
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use crate::test_support::extrusion::{group, profile_group};
@@ -52,36 +51,25 @@ fn axis_value(y: f64) -> AxisValue {
 }
 
 fn edge() -> DesignEdgeOperand {
-    json::from_value(cadmpeg_core::json!({
-        "id": "f3d:Design/BulkStream.dat:edge-operand#106",
-        "scope_record_index": 12,
-        "scope_reference_ordinal": 1,
-        "record_index": 106,
-        "byte_offset": 0,
-        "class_tag": "376",
-        "paired_byte_offset": 16,
-        "paired_class_tag": "260",
-        "recipe_record_index": 109,
-        "recipe_record_byte_offset": 32,
-        "recipe_id": "f3d:Design/BulkStream.dat:recipe#109",
-        "recipe_prefix_offset": 43,
-        "recipe_prefix_bytes": "",
-        "recipe_references": [],
-        "recipe_program_offset": 0,
-        "recipe_program": [-1, -1, 2],
-        "resolved_axis_origin": [0.0, 0.0, 0.0],
-        "resolved_axis_direction": [0.0, 1.0, 0.0],
-        "next_record_index": 110,
-        "next_byte_offset": 160
-    }))
-    .unwrap()
+    crate::design::test_support::edge_operand_with(
+        "f3d:Design/BulkStream.dat:edge-operand#106",
+        12,
+        106,
+        "376",
+        "f3d:Design/BulkStream.dat:recipe#109",
+        &[-1, -1, 2],
+        &cadmpeg_core::json!({
+            "scope_reference_ordinal": 1,
+            "resolved_axis_origin": [0.0, 0.0, 0.0],
+            "resolved_axis_direction": [0.0, 1.0, 0.0]
+        }),
+    )
 }
 
 struct Drawn {
     sketch: Sketch,
     entities: Vec<SketchEntity>,
     curves: Vec<SketchCurveIdentity>,
-    /// The boundary that the profile selection stores.
     operand: Option<DesignSketchProfileOperand>,
 }
 
@@ -248,27 +236,11 @@ fn an_axis_whose_profile_shows_no_side_has_an_assumed_direction() {
 
 fn picked(sketch: u64, curve: u64) -> DesignEntitySelectionOperand {
     DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
-        id: format!("f3d:Design/BulkStream.dat:entity-selection#{curve}"),
-        scope_record_index: 12,
-        group_record_index: 100,
-        group_member_ordinal: 0,
-        record_index: 101,
-        byte_offset: 0,
         class_tag: "277".to_owned().try_into().unwrap(),
-        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-            .to_owned()
-            .try_into()
-            .unwrap(),
         asset_id_offset: 0,
-        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
-            .to_owned()
-            .try_into()
-            .unwrap(),
         context_id_offset: 0,
-        serialization_form: SelectionSerializationForm::Zero,
         identity_record_index: 104,
         identity_record_offset: 0,
-        primary_identity: sketch,
         primary_identity_offset: 29,
         secondary: Some(DesignSecondaryIdentity {
             identity: Located {
@@ -277,11 +249,14 @@ fn picked(sketch: u64, curve: u64) -> DesignEntitySelectionOperand {
             },
             curve_identity: None,
         }),
-        historical_edge_candidates: Vec::new(),
-        historical_face_candidates: Vec::new(),
-        resolved_edge_slot: None,
         next_record_index: 105,
         next_byte_offset: 45,
+        ..crate::design::test_support::entity_selection_draft(
+            format!("f3d:Design/BulkStream.dat:entity-selection#{curve}"),
+            12,
+            101,
+            sketch,
+        )
     })
     .unwrap()
 }
@@ -358,13 +333,10 @@ fn a_negative_angle_reverses_an_assumed_side() {
     assert_eq!(directed(-2.0), (Some(axis_value(-1.0)), sense));
 }
 
-/// A circle of radius 5 about the point at `u` on the first sketch axis.
 fn circle(u: f64) -> SketchGeometry {
     SketchGeometry::circle(Point2::new(u, 0.0), Length::new(5.0).unwrap()).unwrap()
 }
 
-/// An ellipse about the point at `u` on the first sketch axis, with the radius
-/// 5 along that axis and 3 across it.
 fn ellipse(u: f64) -> SketchGeometry {
     SketchGeometry::Curve(PlanarCurve::Ellipse {
         center: FinitePoint2::new(Point2::new(u, 0.0)).unwrap(),
@@ -374,9 +346,6 @@ fn ellipse(u: f64) -> SketchGeometry {
     })
 }
 
-/// A closed curve that meets the axis has points on both sides of it, on
-/// whichever side its center lies. A curve wholly beside the axis shows its
-/// side.
 #[test]
 fn a_whole_curve_shows_a_side_only_where_it_does_not_cross_the_axis() {
     let whole = |geometry: SketchGeometry| {

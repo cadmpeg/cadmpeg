@@ -161,7 +161,6 @@ fn transaction_source_record_bytes_refuse_retained_limit() {
     .is_ok()));
 }
 
-/// A point at the origin whose source object is `object_id`.
 fn associated_point(id: &str, object_id: &str) -> Point {
     Point::new(
         id.try_into().expect("valid id"),
@@ -236,7 +235,6 @@ fn hatch_plane_places_and_scales_plane_space_loops_once() {
     assert_eq!(curve.control_points()[1], Point3::new(100.0, 220.0, 300.0));
 }
 
-/// The region fixture resolved the way validation resolves it.
 fn region_resolved(raw: &crate::brep::RawBrep) -> crate::brep::ResolvedBrep {
     crate::brep::ResolvedBrep {
         faces: vec![crate::brep::ResolvedFace {
@@ -338,7 +336,6 @@ fn child(
     })
 }
 
-/// The archive object in slot `index`.
 fn object_at(
     slots: &[Option<crate::brep::RawBrepCarrier>],
     index: usize,
@@ -459,13 +456,12 @@ fn source_shaped_plane_brep() -> (Vec<u8>, crate::brep::RawBrep) {
                 color: None,
                 source_range: 0..0,
             }],
-            is_solid: crate::brep::RawSolidFlag::OutOfRange(3),
+            is_solid: crate::brep::RawSolidFlag::Known(crate::brep::SolidState::NotSolid),
             ..crate::brep::RawBrep::default()
         },
     )
 }
 
-/// The shell grouping of one face with the sides `face_sides`.
 fn group_region_shells(
     face_sides: Vec<crate::brep::RawBrepFaceSide>,
     regions: Vec<crate::brep::RawBrepRegion>,
@@ -1170,6 +1166,46 @@ fn an_unparsed_reference_is_one_give_up() {
             .any(|loss| loss.message.contains("instance retained")),
         "{losses:#?}"
     );
+}
+
+/// Every value the solid cache defines decodes without a charge; a value
+/// outside them is charged and the topology still states the body kind.
+#[test]
+fn only_a_solid_cache_value_outside_the_format_is_charged() {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    for (value, charged) in [(0, 0), (1, 0), (2, 0), (3, 0), (4, 1), (-1, 1)] {
+        let brep = crate::test_support::test_archive::object_record(
+            0x10,
+            crate::test_support::test_archive::BREP_CLASS,
+            &crate::test_support::test_archive::solid_flagged_brep_payload(value),
+        );
+        let result = crate::RhinoCodec
+            .decode(
+                &mut std::io::Cursor::new(crate::test_support::test_archive::archive_writer(
+                    "50",
+                    200_206_170,
+                    &[brep],
+                )),
+                &DecodeOptions::default(),
+            )
+            .expect("synthesized 3DM archive should decode");
+        assert_eq!(
+            result.ir().geometry.bodies[0].kind,
+            BodyKind::Sheet,
+            "{value}"
+        );
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code == RhinoLossCode::EnumerationValueDegraded.kind())
+                .count(),
+            charged,
+            "{value}"
+        );
+    }
 }
 
 #[test]

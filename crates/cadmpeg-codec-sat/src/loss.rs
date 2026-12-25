@@ -22,58 +22,29 @@ const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("sat");
 cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum SatLossCode {
-    /// The stream framed but decoded no surfaces, points, or faces.
     GeometryFramedWithoutCarriers,
-    /// A face rests on a procedural surface construction without a decoded carrier.
     GeometryProceduralSurfaceUntyped,
-    /// A blend construction has native fields with no neutral projection.
     GeometryProceduralSurfaceFieldsUnprojected,
-    /// A tolerant-coedge use curve has decreasing carrier endpoints.
     GeometryUseCurveIntervalInvalid,
-    /// An edge rests on a procedural curve record without a decoded carrier.
     GeometryProceduralCurveUndecoded,
-    /// An edge carries a curve fitted to the intersection of its surfaces.
     GeometryProceduralCurveApproximated,
-    /// A coedge names a pcurve record with no decodable 2D carrier.
     GeometryPcurveUndecoded,
-    /// A helix curve record stores the zero vector as its axis; the axis is
-    /// stated as the unit normal of the radial plane.
     GeometryHelixAxisAssumed,
-    /// A native support pcurve has no surface in its construction chart.
     GeometrySupportChartUnresolved,
-    /// A tolerant vertex has no positive finite evaluated tolerance.
     VertexToleranceUnresolved,
-    /// Tolerant-edge tolerance cannot enter the positive neutral scalar.
     EdgeToleranceUnresolved,
-    /// A face states no loop on a plane, cylinder, or cone; the face is
-    /// stated partial.
     TopologyFaceBoundaryUnstated,
-    /// Faces state no surface record. They are not in the document.
     TopologyFacesNotEmitted,
-    /// A body-owned source wire cannot use the IR's shell ownership.
     TopologyWireOwnerUnprojected,
-    /// A framed record has no leading source-name component.
     SourceRecordNameUnresolved,
-    /// ACIS record extensions are retained without neutral projection.
     SourceRecordExtensionsUnprojected,
-    /// A header tolerance cannot supply a positive finite document tolerance.
     HeaderToleranceUnresolved,
-    /// Independently framed product metadata is malformed.
     HeaderMetadataNoncanonical,
-    /// The stream declares no usable length unit; lengths are read unscaled as
-    /// millimetres.
     HeaderLengthUnitUnresolved,
-    /// The input of a save format that ends with a terminator line ends
-    /// without one after its last complete record.
     FramingTerminatorMissing,
-    /// Bytes after the last framed record were not read as records.
     FramingRecordsUnread,
-    /// The stream was read with a grammar its own save-format declaration does
-    /// not select.
     SourceDialectUnverified,
-    /// Independently headed text streams have separate local reference tables.
     SourceConcatenatedStreamsRecovered,
-    /// A later text stream has an unreadable or different native record layout.
     SourceStreamLayoutUnprojected,
 }
 }

@@ -16,8 +16,6 @@ use crate::design::edge_sizes::ReadEdgeSizes;
 use super::dressup::{chamfer_sets, edges};
 use super::{Dimension, FeatureOperation, LossNote, Stating};
 
-/// The design fillet of `read`, and whether a stored operand is not in it. The
-/// first of two radii is at the start of the edge.
 pub(super) fn fillet(
     read: &ReadEdgeSizes,
     stating: &Stating<'_>,
@@ -53,7 +51,6 @@ pub(super) fn fillet(
     (operation, false)
 }
 
-/// The design chamfer of `read`, and whether a stored operand is not in it.
 pub(super) fn chamfer(
     read: &ReadEdgeSizes,
     stating: &Stating<'_>,
@@ -90,14 +87,12 @@ pub(super) fn chamfer(
     (operation, false)
 }
 
-/// One loss per kind of operand, however many sets lack it.
 fn note(mut dropped: Vec<&'static str>, stating: &Stating<'_>, losses: &mut Vec<LossNote>) {
     dropped.sort_unstable();
     dropped.dedup();
     stating.note(&dropped, losses);
 }
 
-/// The radius law of the one edge `edge`: `radii` at its start and its end.
 fn stations(
     edge: &OrderedSelection,
     radii: [PositiveLength; 2],

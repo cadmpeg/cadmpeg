@@ -658,11 +658,6 @@ pub(super) struct ExpressionDeclaration {
     pub(super) source_offset: u64,
 }
 
-#[cfg(test)]
-mod expression_wire_tests;
-#[cfg(test)]
-mod record_wire_tests;
-
 #[derive(Serialize)]
 struct ExpressionDeclarationRef<'a> {
     id: &'a str,
@@ -984,7 +979,6 @@ pub(super) struct ClassDefinition {
 }
 
 impl ClassDefinition {
-    /// Test ownership in one exact framed source section, without ordinal inference.
     pub(in crate::native) fn belongs_to_section(&self, entry: &str, offset: u64) -> bool {
         self.source_entry == entry && self.section_offset == offset
     }
@@ -2231,9 +2225,7 @@ impl Serialize for StoreHeader {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::native) struct FixedStoreHeader {
-    /// Persistent object identity.
     object_id: u32,
-    /// Product/version location and text.
     header: OffsetStoreHeader,
 }
 
@@ -3128,11 +3120,8 @@ pub(super) fn external_reference_record_children(
     output
 }
 
-/// Directory entry of the arrangement table.
 pub(super) const ARRANGEMENTS_ENTRY: &str = "/Root/part/arrangements";
 
-/// The arrangement table of a part in its stored order, or the rule that a
-/// table without a reading breaks.
 pub(super) fn configurations(
     ctx: &DecodeContext<'_>,
     container: &Container,

@@ -24,7 +24,7 @@ use crate::design::ids::{ConfigurationId, ContainerId};
 use crate::design::normalize::states::{
     each_target, each_target_state_mut, place_in_states, Reach, States,
 };
-use crate::design::refs::{Evaluated, Member, Position, StateRef};
+use crate::design::refs::{Evaluated, InState, Member, Position, StateRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::Process;
 use crate::ids::{BodyId, ProductDefinitionId};
@@ -32,12 +32,8 @@ use crate::process::state::{ProcessBase, ProcessContent};
 use crate::CadIr;
 
 struct Exchange {
-    /// The current state's index in its scope.
     index: usize,
-    /// The outgoing extent.
     outgoing: State,
-    /// The incoming configuration's evaluation at the state's position, and
-    /// its resolved state.
     incoming: Option<(EvaluationId, ResolvedState)>,
 }
 
@@ -343,7 +339,10 @@ impl CadIr {
                 .iter()
                 .zip(reached)
                 .find(|(movement, reached)| **reached && movement.ids.contains(id))
-                .map(|(movement, _)| &movement.outgoing)
+                .map(|(movement, _)| InState {
+                    state: &movement.outgoing,
+                    id: None,
+                })
         })
         .map_err(malformed)
     }

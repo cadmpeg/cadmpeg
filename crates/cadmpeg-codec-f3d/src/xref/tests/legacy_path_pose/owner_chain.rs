@@ -22,7 +22,6 @@ fn translation(x: f64) -> [[f64; 4]; 4] {
     rows
 }
 
-/// The stored `Properties.dat` payload of an assembly document.
 fn assembly_properties() -> Vec<u8> {
     let properties = br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     let mut framed = u32::try_from(properties.len())
@@ -33,9 +32,6 @@ fn assembly_properties() -> Vec<u8> {
     framed
 }
 
-/// The nested component design with one placement in the component `owner`
-/// and one own path of it. Occurrences 401 and 404 place component 201 in the
-/// root component 101, and occurrences 402 and 403 place component 301 in 201.
 fn nested_document(owner: u64, chain: &[u64]) -> Vec<u8> {
     let mut placement =
         super::super::repeated_target_occurrence_record(ROLE, PLACEMENT, 1, Some(translation(7.0)));

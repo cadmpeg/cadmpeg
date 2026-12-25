@@ -148,19 +148,11 @@ struct PreparedDerivationJob<'r> {
     derivation_index: usize,
     member_index: u32,
     primary: Option<(usize, usize)>,
-    /// The history of the last scope before the sketch, where `primary`
-    /// is in another one.
     entering: Option<usize>,
-    /// The state of the body that a recipe selection names, as a history
-    /// index and a state index.
     body_state: Option<(usize, usize)>,
-    /// The flag byte of a recipe selection.
     flag: bool,
-    /// The sketch and the stored results of a derivation with the flag
-    /// byte, where the records store all of them.
     stored: Option<(SketchAxes, Vec<ResultGeometry<'r>>)>,
     siblings: Vec<(usize, usize)>,
-    /// Whether each history gives one entering state.
     states_known: bool,
     compact_occurrence_records: Option<Vec<u32>>,
     kind: DerivationJobKind<'r>,
@@ -787,10 +779,6 @@ pub(super) fn finish_sketch_derivation_sources(
         }
     }
 
-    // Whether the source of a recipe is a match outside the state of the body
-    // that its selection names, or the selection sets its flag byte and the
-    // stored results are not the projection of the match. A single history
-    // leaves no choice.
     let history_assumed =
         |job: &PreparedDerivationJob<'_>, history_index: usize, state_id: i64, projected: bool| {
             let named = job.body_state.is_some_and(|(body_history, body_state)| {
@@ -903,13 +891,8 @@ fn state_findings(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Finding<T> {
-    /// The selection record names one entity.
     Stated(T),
-    /// The selection record names no single entity, and one entity that it
-    /// admits projects to the solved results.
     Assumed(T),
-    /// The selection record names no single entity, and the solved results do
-    /// not settle one.
     Open,
 }
 
@@ -932,13 +915,10 @@ struct SourceHit {
     every_name: bool,
 }
 
-/// The entity that a source selection gives in one model state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourceEntity {
     pub(super) kind: SketchDerivationEntityKind,
     pub(super) slot: i64,
-    /// Whether the recipe binds several entities, and this is the one that
-    /// carries every persistent name of the recipe.
     pub(super) every_name: bool,
 }
 
@@ -955,7 +935,6 @@ impl SourceEntity {
 #[derive(Debug, PartialEq, Eq)]
 enum SourceChoice {
     Stated(SourceHit),
-    /// The entities that the selection record names in several histories.
     Candidates(Vec<SourceHit>),
     Assumed(SourceHit),
     Native,
@@ -986,8 +965,6 @@ struct ResultRecords<'a> {
     placements: HashMap<(&'a str, u32), Option<&'a DesignSketchPlacement>>,
     foot_origin: &'a BTreeSet<String>,
     linear_tolerance: f64,
-    /// The owner of each point record; `None` where it states none, and where
-    /// two records share the key.
     points: HashMap<(&'a str, u32), Option<u32>>,
     curves: HashMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
 }
@@ -1124,11 +1101,8 @@ fn unique_typed_frame(
     Some((start, end))
 }
 
-/// The records that a direct persistent selection references.
 struct DirectSelectionTargets {
-    /// The nested record that stores the persistent identity of the pick.
     identity: u32,
-    /// The `EntityTracking` carrier that stores the geometry of the pick.
     carrier: u32,
 }
 
@@ -1563,9 +1537,6 @@ fn recipe_record_bounds(
     Some((u64::try_from(rec_start).ok()?, u64::try_from(limit).ok()?))
 }
 
-/// The state to match a recipe in, and the state to match it in next:
-/// `entering` of the last scope before the sketch, and `named` of the history
-/// of the body that the selection names.
 fn named_history_first(
     entering: Option<StateIndex>,
     named: Option<StateIndex>,
@@ -1587,9 +1558,6 @@ fn one_match(matches: &[SourceHit], entering: Option<usize>) -> Option<SourceHit
         .copied()
 }
 
-/// The last state of each history that the features before a sketch are bound
-/// to, except the history `primary`, latest first. The flag is false where one
-/// of these histories does not hold that state exactly once.
 fn preceding_sibling_states(
     preceding: &[FeatureState],
     primary: Option<usize>,
@@ -1624,7 +1592,6 @@ struct AuxLocatorContext<'a> {
 #[derive(Debug, PartialEq, Eq)]
 struct OccurrenceLocators {
     occurrences: Vec<u32>,
-    /// Whether each locator names one occurrence.
     complete: bool,
 }
 
@@ -1925,8 +1892,6 @@ pub(crate) struct SketchDerivationCaches<'a> {
     face_recipes: SnapshotCache<'a, AsmHistoricalTopology, FaceRecipeIndex>,
     topology_queries: TopologyQueryCache<'a>,
     edge_traces: SnapshotCache<'a, AsmHistoricalTopology, EdgeTraces>,
-    /// Whether the search for the entity that a recipe names stopped at its
-    /// work limit.
     search_exhausted: bool,
     live_faces: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
     live_edges: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
@@ -1985,7 +1950,6 @@ fn edge_from_results<'a>(
     )
 }
 
-/// The live faces that each of `references` names.
 fn named_faces(references: &[DesignRecipeReference], live: &FamilySlots<'_>) -> Vec<Vec<i64>> {
     let faces = |reference: &DesignRecipeReference| {
         live_slots(reference.candidate_faces.iter().map(FaceId::as_str), live)
@@ -1993,7 +1957,6 @@ fn named_faces(references: &[DesignRecipeReference], live: &FamilySlots<'_>) -> 
     references.iter().map(faces).collect()
 }
 
-/// The live edges that each of `references` names.
 fn named_edges(references: &[DesignRecipeReference], live: &FamilySlots<'_>) -> Vec<Vec<i64>> {
     let edges = |reference: &DesignRecipeReference| {
         live_slots(reference.candidate_edges.iter().map(EdgeId::as_str), live)
@@ -2001,20 +1964,17 @@ fn named_edges(references: &[DesignRecipeReference], live: &FamilySlots<'_>) -> 
     references.iter().map(edges).collect()
 }
 
-/// The slots of `ids` that are live, in the order of `ids`.
 fn live_slots<'i>(ids: impl Iterator<Item = &'i str>, live: &FamilySlots<'_>) -> Vec<i64> {
     ids.filter_map(stable_ref)
         .filter(|slot| live.contains(*slot))
         .collect()
 }
 
-/// The slot that every item of `slots` is.
 fn one_slot(slots: &[i64]) -> Option<i64> {
     let (first, rest) = slots.split_first()?;
     rest.iter().all(|slot| slot == first).then_some(*first)
 }
 
-/// `SketchDerivationCaches` is always state-local and never shared across threads.
 fn live_family_slots<'a, 'c>(
     slot: &'c mut Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
     topology: &'a AsmHistoricalTopology,
@@ -2029,10 +1989,6 @@ fn live_family_slots<'a, 'c>(
         .1
 }
 
-/// Resolve a face or bounded-face derivation recipe against the sketch's
-/// entering history topology. Returns a face only when the recipe names one
-/// live face in `topology`, or when one of the several live faces that it
-/// binds carries every name of the recipe.
 pub(crate) fn resolve_face_source<'a>(
     operand: &mut DesignFaceOperand,
     recipe_record_index: i32,
@@ -2100,7 +2056,6 @@ pub(crate) fn resolve_edge_source<'a>(
         )?;
     }
     let live_edges = live_family_slots(&mut caches.live_edges, topology, &topology.edges);
-    // A reference to a face names no edge and leaves the edges of the others.
     let named = named_edges(references, live_edges)
         .into_iter()
         .filter(|edges| !edges.is_empty())
@@ -2174,9 +2129,8 @@ mod tests {
     use super::super::feature_states::LeftState;
     use super::*;
     use crate::history_records::{
-        AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
-        AsmHistoricalEdgeSample, AsmHistoricalPersistentSubentityTag, AsmHistoricalPoint,
-        AsmHistoricalRelation,
+        AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalEdgeSample,
+        AsmHistoricalPersistentSubentityTag, AsmHistoricalPoint,
     };
     use crate::records::dimensions::DesignRecipeReference;
     use crate::records::feature::work_geometry::DesignVertexRecipeDraft;
@@ -2221,68 +2175,7 @@ mod tests {
     }
 
     fn box_corner_topology() -> AsmHistoricalTopology {
-        let relation = |owner_ref, member_refs| AsmHistoricalRelation {
-            owner_ref,
-            member_refs,
-        };
-        let coedge = |coedge, owner_loop, edge| AsmHistoricalCoedge {
-            coedge,
-            owner_loop,
-            edge,
-            next: coedge,
-            previous: coedge,
-            radial_next: coedge,
-        };
-        let edge = |edge, start_vertex, end_vertex| AsmHistoricalEdge {
-            edge,
-            start_vertex,
-            end_vertex,
-        };
         AsmHistoricalTopology {
-            faces: vec![10, 20, 30].into(),
-            loops: vec![200, 201, 202].into(),
-            coedges: vec![300, 301, 302, 303, 304, 305].into(),
-            edges: vec![100, 101, 102, 103].into(),
-            vertices: vec![1000, 1001, 1002, 1003].into(),
-            points: vec![50].into(),
-            face_loops: vec![
-                relation(10, vec![200]),
-                relation(20, vec![201]),
-                relation(30, vec![202]),
-            ]
-            .into(),
-            loop_coedges: vec![
-                relation(200, vec![300, 301]),
-                relation(201, vec![302, 303]),
-                relation(202, vec![304, 305]),
-            ]
-            .into(),
-            coedge_topology: vec![
-                coedge(300, 200, 100),
-                coedge(301, 200, 101),
-                coedge(302, 201, 100),
-                coedge(303, 201, 102),
-                coedge(304, 202, 101),
-                coedge(305, 202, 103),
-            ]
-            .into(),
-            edge_vertices: vec![
-                edge(100, 1000, 1001),
-                edge(101, 1000, 1002),
-                edge(102, 1000, 1003),
-                edge(103, 1002, 1003),
-            ]
-            .into(),
-            vertex_points: vec![AsmHistoricalCarrierBinding {
-                entity: 1000,
-                carrier: 50,
-            }]
-            .into(),
-            point_positions: vec![AsmHistoricalPoint {
-                point: 50,
-                position: Point3::new(0.0, 0.0, 0.0),
-            }]
-            .into(),
             persistent_subentity_tags: vec![
                 tag(AsmHistoricalEntityKind::Face, 10, "1", 500),
                 tag(AsmHistoricalEntityKind::Face, 20, "2", 500),
@@ -2294,7 +2187,20 @@ mod tests {
                 tag(AsmHistoricalEntityKind::Edge, 101, "8", 700),
             ]
             .into(),
-            ..AsmHistoricalTopology::default()
+            ..crate::test_support::history::topology_from_loops(
+                &[
+                    (10, 200, &[(300, 100), (301, 101)]),
+                    (20, 201, &[(302, 100), (303, 102)]),
+                    (30, 202, &[(304, 101), (305, 103)]),
+                ],
+                &[
+                    (100, 1000, 1001),
+                    (101, 1000, 1002),
+                    (102, 1000, 1003),
+                    (103, 1002, 1003),
+                ],
+                (1000, 50, Point3::new(0.0, 0.0, 0.0)),
+            )
         }
     }
 
@@ -2528,7 +2434,6 @@ mod tests {
             known(2, (1, 0)),
             known(3, (1, 1)),
             known(4, (0, 1)),
-            // A feature that no history is bound to names no sibling.
             feature(5, None, LeftState::Known((2, 0))),
         ];
         assert_eq!(
@@ -2539,7 +2444,6 @@ mod tests {
             preceding_sibling_states(&preceding, None),
             (vec![(0, 1), (1, 1)], true)
         );
-        // The history 1 does not hold the state of this feature.
         let absent = [
             known(1, (1, 0)),
             feature(2, Some(1), LeftState::Open(vec![1])),

@@ -539,6 +539,7 @@ fn type_scalars_from_archive(
         std::mem::take(&mut walk.known_tags),
     );
     exact.insert_sweeps(&lane.id, std::mem::take(&mut walk.sweeps));
+    exact.insert_guides(&lane.id, std::mem::take(&mut walk.guides));
     exact.insert_threads(&lane.id, std::mem::take(&mut walk.threads));
     exact.insert_thread_values(&lane.id, std::mem::take(&mut walk.thread_values));
     exact.insert_flat_faces(&lane.id, std::mem::take(&mut walk.flat_faces));
@@ -620,17 +621,8 @@ fn keep_settled_marks(walk: &mut crate::carchive::Walk) {
 /// What confirms the opening count of a compound-file lane (§2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CompoundBasis {
-    /// A class tag at `tag_at` pins the count, and the class-index scan of
-    /// `Config-N` reconciles with it ([`reconciled_map`]).
-    Reconciled {
-        /// The offset of the tag that pins the count.
-        tag_at: usize,
-    },
-    /// A class tag pins the count, and the class-index scans of `Config-N`
-    /// do not reconcile with it.
+    Reconciled { tag_at: usize },
     Pinned,
-    /// No class tag pins a count; the count is where the class-index scan of
-    /// `Config-N` ends without a bound.
     Scanned,
 }
 

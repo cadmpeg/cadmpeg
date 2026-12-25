@@ -567,8 +567,6 @@ fn f3z_reference_without_unique_lineage_match_keeps_the_path() {
     }
 }
 
-/// `archive` with the entry `name` replaced by an entry whose deflate payload
-/// is invalid. The entry is the first in the archive.
 fn with_unreadable_entry(archive: &[u8], name: &str) -> Vec<u8> {
     use std::io::Read;
     let mut source = zip::ZipArchive::new(Cursor::new(archive.to_vec())).unwrap();

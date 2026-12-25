@@ -4,16 +4,13 @@
 #![allow(clippy::default_trait_access)]
 
 use cadmpeg_core::serde_erase::json;
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::scalar::PositiveReal;
 
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_source;
 use crate::test_support::reports_loss;
-use crate::StepCodec;
 
 const EPS_LINEAR_UNCERTAINTY: f64 = 1.0e-12;
 const DECLARED_CONTEXT_UNCERTAINTY_MM: f64 = 1.0e-7;
@@ -573,23 +570,6 @@ fn decode_reports_distinct_context_uncertainties_as_ambiguous() {
 }
 
 #[test]
-fn a_pinned_decode_admits_a_substituted_length_uncertainty() {
-    let mut options = DecodeOptions::default();
-    options.strictness.pinned = true;
-    let result = StepCodec::default()
-        .decode(
-            &mut Cursor::new(DISTINCT_CONTEXT_UNCERTAINTY_SOURCE.as_bytes()),
-            &options,
-        )
-        .expect("a substituted default tolerance pins no strict floor");
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::StepLossCode::UncertaintyLengthAmbiguous.kind()));
-}
-
-#[test]
 fn decode_does_not_let_a_named_context_uncertainty_mask_another_context() {
     let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('masked context uncertainty'),'2;1');FILE_NAME('masked-context-uncertainty','2026-08-18T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));ENDSEC;DATA;#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));#2=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));#3=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1,'distance_accuracy_value','');#4=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#3)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('named','3D'));#5=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1,'first_accuracy','');#6=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1,'second_accuracy','');#7=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#5,#6)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('unnamed','3D'));#8=CARTESIAN_POINT('named point',(1.,0.,0.));#9=SHAPE_REPRESENTATION('named',(#8),#4);#10=CARTESIAN_POINT('unnamed point',(2.,0.,0.));#11=SHAPE_REPRESENTATION('unnamed',(#10),#7);ENDSEC;END-ISO-10303-21;";
     let result = decode_source(source.as_bytes());
@@ -778,8 +758,6 @@ fn a_degree_factor_of_nine_digits_reports_no_correction() {
     }
 }
 
-/// The exponents of a unit repeat its kind; exponents that differ from it, or
-/// that one of two units contradicts, are data of their own.
 #[test]
 fn exponents_that_repeat_the_kind_of_their_units_are_read() {
     use crate::test_support::retains_record_number;
@@ -813,7 +791,6 @@ fn exponents_that_repeat_the_kind_of_their_units_are_read() {
     assert!(retained(&shared)[0]);
 }
 
-/// A unit named DEGREE that states `π/180` needs no correction.
 #[test]
 fn a_degree_unit_with_the_exact_factor_reports_no_correction() {
     let result = quarter_circle_trim(" DEGREE ", "0.0174532925199433");

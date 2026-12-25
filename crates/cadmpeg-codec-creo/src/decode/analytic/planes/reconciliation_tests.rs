@@ -71,8 +71,6 @@ fn nurbs_curve(
     ))
 }
 
-/// Two of the corners lie on one side of the outline, and the third corner of
-/// that side comes between them.
 #[test]
 fn a_corner_on_a_side_does_not_tilt_a_slanted_face() {
     use cadmpeg_ir::math::{Point3, Vector3};
@@ -421,6 +419,26 @@ fn reconciles_equivalent_plane_frames_and_rejects_conflicts() {
         normal: [0.0, 0.0, 1.0],
     };
     assert!(agreed_plane(&[first, conflicting]).is_none());
+}
+
+#[test]
+fn planes_agree_across_a_rounding_error_in_the_leading_normal_component() {
+    let stored = PlaneEquation {
+        origin: [0.0, 300.0, 0.0],
+        normal: [0.0, -1.0, 0.0],
+    };
+    let rounded = PlaneEquation {
+        normal: [2.0e-12, -1.0, 0.0],
+        ..stored
+    };
+    assert!(agreed_plane(&[stored, rounded]).is_some());
+    assert!(agreed_plane(&[rounded, stored]).is_some());
+
+    let beside = PlaneEquation {
+        origin: [0.0, 300.1, 0.0],
+        ..rounded
+    };
+    assert!(agreed_plane(&[stored, beside]).is_none());
 }
 
 #[test]

@@ -21,9 +21,10 @@ pub(crate) struct Records {
 enum Lookup {
     #[default]
     Search,
-    /// `slots[name - first]` holds one plus the entry's position, or zero
-    /// when no instance has that name.
-    Slots { first: u64, slots: Vec<u32> },
+    Slots {
+        first: u64,
+        slots: Vec<u32>,
+    },
 }
 
 type Pair<'a> = (&'a u64, &'a RawRecord);
@@ -97,14 +98,9 @@ impl Records {
 
 #[derive(Debug)]
 pub(super) struct DataRecords {
-    /// Each record whose name's first statement was read, in reading order.
     entries: Vec<(u64, RawRecord)>,
-    /// Whether `entries` is in ascending name order.
     ascending: bool,
-    /// The position in `entries` of each name, built once `entries` is out
-    /// of name order and a name is looked up, and kept from then on.
     positions: Option<BTreeMap<u64, usize>>,
-    /// Stated names without a record: their first statement was given up.
     given_up: BTreeSet<u64>,
 }
 
@@ -193,7 +189,6 @@ impl DataRecords {
 #[derive(Debug)]
 pub(super) struct RecordTable {
     records: Records,
-    /// Whether the record at each position was removed; empty until one is.
     removed: Vec<bool>,
 }
 

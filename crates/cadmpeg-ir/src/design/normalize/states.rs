@@ -26,7 +26,7 @@ use crate::design::edit::effective::PathResolver;
 use crate::design::evaluation::StateBase;
 use crate::design::ids::ConfigurationId;
 use crate::design::ids::ContainerId;
-use crate::design::refs::{Evaluated, Member, Position, StateRef};
+use crate::design::refs::{Evaluated, InState, Member, Position, StateRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::{CadIr, Design, Model, Process};
 use crate::ids::ProductDefinitionId;
@@ -35,20 +35,14 @@ use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
 use crate::presentation::{PresentationItem, PresentationLayer};
 use crate::process::state::ProcessBase;
 use crate::references::InstanceTarget;
-use crate::schema::rewrite::typed::RewriteIdentities;
+use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+use crate::tessellation::Tessellation;
 
 #[derive(Debug, Default)]
 pub(crate) struct States {
-    /// The position each ordered container's `After(Container(c))` names,
-    /// by the container's id.
     rollbacks: BTreeMap<String, Position>,
-    /// The scope that holds each member, by its definition's id.
     scopes: BTreeMap<Member, String>,
-    /// The active configuration of each scope and the positions of its
-    /// current states, in their one spelling.
     current: BTreeMap<String, (Option<ConfigurationId>, Vec<Position>)>,
-    /// Whether every arrangement that a scope or a configuration puts in
-    /// force is an arrangement of that scope.
     arrangements_resolve: bool,
 }
 
@@ -181,63 +175,98 @@ pub(crate) fn each_target_entity(
         None => Ok(()),
     }
 }
+
 struct TargetPlacer<'c, F> {
     ctx: &'c DecodeContext<'c>,
-    state_of: F,
+    held: F,
     result: Result<(), CodecError>,
 }
 
-impl<'s, F: FnMut(Option<&OccurrencePath>, &str) -> Option<&'s StateRef>> TargetPlacer<'_, F> {
-    fn visit<E: RewriteIdentities>(&mut self, _: &str, target: &mut InstanceTarget<E>) {
-        if self.result.is_err() || target.state.is_some() {
-            return;
+impl<'s, F: Fn(Option<&OccurrencePath>, &str) -> Option<InState<'s>>> TargetPlacer<'_, F> {
+    fn visit<E: RewriteIdentities + Clone>(&mut self, _: &str, target: &mut InstanceTarget<E>) {
+        if self.result.is_ok() && target.state.is_none() {
+            self.result = self.place(target);
         }
+    }
+
+    fn place<E: RewriteIdentities + Clone>(
+        &self,
+        target: &mut InstanceTarget<E>,
+    ) -> Result<(), CodecError> {
         let path = target.path.as_ref();
         let mut state = None;
         let mut alike = true;
-        self.result = target
+        let mut renamed = false;
+        target
             .entity
             .visit_identity_references(self.ctx, &mut |id| {
-                let held = (self.state_of)(path, id);
+                let held = (self.held)(path, id);
+                renamed |= held.is_some_and(|held| held.id.is_some());
+                let held = held.map(|held| held.state);
                 alike &= held.is_some() && (state.is_none() || state == held);
                 state = held;
                 Ok(())
-            });
-        if let Some(state) = state.filter(|_| alike) {
-            target.state = Some(state.clone());
+            })?;
+        let Some(state) = state.filter(|_| alike) else {
+            return Ok(());
+        };
+        if renamed {
+            target.entity = rename(self.ctx, target.entity.clone(), |id| (self.held)(path, id))?;
         }
+        target.state = Some(state.clone());
+        Ok(())
     }
 }
 
+/// `record` with the id in its state on each record that it names.
+fn rename<'s, E: RewriteIdentities>(
+    ctx: &DecodeContext<'_>,
+    record: E,
+    held: impl Fn(&str) -> Option<InState<'s>>,
+) -> Result<E, CodecError> {
+    let mut map = IdentityMap::new(|id| {
+        let renamed = held(id).and_then(|held| held.id);
+        Ok(renamed.unwrap_or(id).to_owned())
+    });
+    let record = record.rewrite_identities(ctx, &mut map)?;
+    map.finish()?;
+    Ok(record)
+}
+
 /// Names the state that holds it on each instance target and each
-/// tessellation of `model` that names no state (§8). `state_of` gives that
-/// state for the path of a target and the id of a record it names; a target
+/// tessellation of `model` that names no state (§8), and the id there of
+/// each record that the target or the tessellation names. `held` gives them
+/// for the path of a target and the id of a record it names; a target
 /// stays as it is where its records have no state or several. A tessellation
 /// goes with its own id, else with the body it displays, and a target on it
 /// goes with the tessellation.
 pub(crate) fn place_in_states<'s>(
     model: &mut Model,
-    state_of: impl Fn(Option<&OccurrencePath>, &str) -> Option<&'s StateRef>,
+    held: impl Fn(Option<&OccurrencePath>, &str) -> Option<InState<'s>>,
 ) -> Result<(), CodecError> {
-    let mut meshes = HashMap::new();
-    for mesh in &mut model.tessellations {
-        if mesh.state.is_some() {
-            continue;
-        }
-        let state =
-            state_of(None, mesh.id.as_str()).or_else(|| state_of(None, mesh.of.body()?.as_str()));
-        if let Some(state) = state {
-            mesh.state = Some(state.clone());
-            meshes.insert(mesh.id.as_str().to_owned(), state);
-        }
-    }
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
+    let mut meshes = HashMap::new();
+    let place = |mut mesh: Tessellation| {
+        let of = || held(None, mesh.of.body()?.as_str());
+        let placed = held(None, mesh.id.as_str()).or_else(of);
+        let Some(InState { state, .. }) = placed.filter(|_| mesh.state.is_none()) else {
+            return Ok(mesh);
+        };
+        mesh = rename(&ctx, mesh, |id| held(None, id))?;
+        mesh.state = Some(state.clone());
+        meshes.insert(mesh.id.as_str().to_owned(), InState { state, id: None });
+        Ok(mesh)
+    };
+    model.tessellations = std::mem::take(&mut model.tessellations)
+        .into_iter()
+        .map(place)
+        .collect::<Result<_, CodecError>>()?;
     let mut visit = TargetPlacer {
         ctx: &ctx,
-        state_of: |path: Option<&OccurrencePath>, id: &str| {
-            state_of(path, id).or_else(|| match path {
+        held: |path: Option<&OccurrencePath>, id: &str| {
+            held(path, id).or_else(|| match path {
                 None => meshes.get(id).copied(),
                 Some(_) => None,
             })
@@ -250,20 +279,20 @@ pub(crate) fn place_in_states<'s>(
 
 impl CadIr {
     /// Names, on each instance target and each tessellation of the model
-    /// that names no state, the state `state_of` gives for the ids of the
-    /// records it names (§8): for a decoder that moves those records out of
-    /// the current geometry. A target with a path stays as it is, since the
-    /// instance there selects its configuration.
+    /// that names no state, the state and the ids that `held` gives for the
+    /// ids of the records it names (§8): for a decoder that moves those
+    /// records out of the current geometry. A target with a path stays as it
+    /// is, since the instance there selects its configuration.
     ///
     /// # Errors
     ///
     /// Returns a codec error where a target cannot be read.
     pub fn place_targets_in_states<'s>(
         &mut self,
-        state_of: impl Fn(&str) -> Option<&'s StateRef>,
+        held: impl Fn(&str) -> Option<InState<'s>>,
     ) -> Result<(), CodecError> {
         place_in_states(&mut self.model, |path, id| match path {
-            None => state_of(id),
+            None => held(id),
             Some(_) => None,
         })
     }

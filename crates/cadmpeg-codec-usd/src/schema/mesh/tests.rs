@@ -39,7 +39,6 @@ fn a_concave_face_is_cut_inside_its_sides_with_its_corner_values() {
         with_layer(&dart(orientation), |stage, issues| {
             let mesh = read(stage, &stage.prims[0], issues).unwrap();
             assert_eq!(mesh.triangles, expected);
-            // The `u` of a corner is its point.
             let corners: Vec<f64> = mesh
                 .triangles
                 .iter()

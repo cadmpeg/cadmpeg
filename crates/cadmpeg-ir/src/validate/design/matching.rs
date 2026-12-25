@@ -15,10 +15,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::design::names::{Generator, TopoName};
+use crate::design::refs::EntityRef;
+use crate::design::selection::{PickTarget, Picked};
 use crate::document::Topology;
 use crate::geometry::{Curve, Surface};
 use crate::index::FastBuildHasher;
 use crate::schema::EntitySchema;
+use crate::subd::SubdSurface;
 use crate::topology::{
     Body, Coedge, Edge, Face, Loop, LoopBoundary, Point, Region, Shell, ShellMember, Vertex,
 };
@@ -63,13 +66,11 @@ pub(super) struct StateTopology<'a> {
     pub(super) points: HashMap<&'a str, &'a Point, FastBuildHasher>,
     pub(super) curves: HashMap<&'a str, &'a Curve, FastBuildHasher>,
     pub(super) surfaces: HashMap<&'a str, &'a Surface, FastBuildHasher>,
+    pub(super) subds: HashMap<&'a str, &'a SubdSurface, FastBuildHasher>,
     pub(super) edge_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
     pub(super) vertex_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
-    /// The edges that each vertex ends.
     vertex_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
-    /// The shells that list each wire edge.
     wire_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher>,
-    /// The shells that list each free vertex.
     free_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher>,
     pub(super) edge_loops: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
     pub(super) loop_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
@@ -88,6 +89,7 @@ struct Collected<'a> {
     points: HashMap<&'a str, &'a Point, FastBuildHasher>,
     curves: HashMap<&'a str, &'a Curve, FastBuildHasher>,
     surfaces: HashMap<&'a str, &'a Surface, FastBuildHasher>,
+    subds: HashMap<&'a str, &'a SubdSurface, FastBuildHasher>,
 }
 
 impl<'a> Collected<'a> {
@@ -123,6 +125,7 @@ impl<'a> Collected<'a> {
         put(&mut self.points, &topology.points, carry);
         put(&mut self.curves, &topology.curves, carry);
         put(&mut self.surfaces, &topology.surfaces, carry);
+        put(&mut self.subds, &topology.subds, carry);
     }
 
     fn finish(self) -> StateTopology<'a> {
@@ -200,6 +203,7 @@ impl<'a> Collected<'a> {
             points: self.points,
             curves: self.curves,
             surfaces: self.surfaces,
+            subds: self.subds,
             edge_faces,
             vertex_faces,
             vertex_edges,
@@ -385,6 +389,24 @@ impl<'a> Matcher<'a> {
 
     pub(super) fn matches_any(&self, name: &TopoName) -> bool {
         !self.matched(name).is_empty()
+    }
+
+    /// The ids that `pick` resolves to in this state without a context: its
+    /// `resolved` entities, whether the state holds them or not, else the
+    /// entities its name matches. `None` where there is no such id.
+    pub(super) fn picked<'b>(&self, pick: &'b Picked) -> Option<Vec<&'b str>>
+    where
+        'a: 'b,
+    {
+        if pick.context.is_some() {
+            return None;
+        }
+        let ids: Vec<&str> = match (&pick.resolved, &pick.target) {
+            (Some(resolved), _) => resolved.iter().map(EntityRef::id).collect(),
+            (None, PickTarget::Entity(name)) => self.matched(name).into_iter().collect(),
+            (None, _) => return None,
+        };
+        (!ids.is_empty()).then_some(ids)
     }
 
     /// The entities `name` matches in the state by the rule of §5.7.

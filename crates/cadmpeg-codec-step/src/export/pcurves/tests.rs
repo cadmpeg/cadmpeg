@@ -383,9 +383,6 @@ fn a_gap_that_no_whole_period_closes_and_a_nonperiodic_surface_keep_their_pcurve
     assert!(shifts.iter().all(|shift| *shift == [0.0, 0.0]));
 }
 
-/// The unit cube with the surface of a face on its first edge replaced by a
-/// plane whose u axis runs along that edge from its start vertex, and a
-/// linear spline pcurve from `from` to `to` in that plane.
 fn cube_edge_with_pcurve(from: f64, to: f64) -> (cadmpeg_ir::CadIr, PcurveGeometry, String, Edge) {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let edge = ir.geometry.edges[0].clone();
@@ -823,10 +820,6 @@ fn reflected_conics_lower_to_exact_rational_splines() {
     ));
 }
 
-/// A conic record states its first axis alone and gives the second axis a
-/// quarter turn counterclockwise, and that of a parabola has the points
-/// `C + F(u²x + 2uy)`. A conic with other points at its parameters, such as one
-/// that runs clockwise, is a spline.
 #[test]
 fn a_conic_pcurve_with_another_parameter_than_its_record_is_a_spline() {
     use cadmpeg_ir::geometry::pcurve::{CirclePcurve, HyperbolaPcurve, ParabolaPcurve};

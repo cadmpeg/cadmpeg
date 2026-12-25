@@ -83,22 +83,22 @@ fn cadir_encoder_drops_a_record_past_the_document_bound() {
     let plan = CadirEncoder
         .plan(EncodeInput::new(&ir, None))
         .expect("a record past the bound does not refuse the write");
-    let messages = |code: &str| {
+    let losses = |code: &str| {
         plan.report()
             .losses
             .iter()
             .filter(|loss| loss.code.local_code() == code)
-            .map(|loss| loss.message.as_str())
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        messages("native.records-omitted"),
-        [format!(
-            "the CADIR write omits 1 native record(s) of `test` arena `deep` which {}: {PAST}",
-            crate::bounds::Bound::Document.describe()
-        )]
-    );
-    assert_eq!(messages("value.unwritable"), Vec::<&str>::new());
+    let omitted = losses("native.records-omitted");
+    assert_eq!(omitted.len(), 1);
+    assert_eq!(omitted[0].code.to_string(), "export/native.records-omitted");
+    assert_eq!(omitted[0].severity, crate::report::Severity::Warning);
+    assert_eq!(omitted[0].provenance, None);
+    assert_eq!(omitted[0].count, Some(1));
+    assert_eq!(omitted[0].entity, None);
+    assert!(omitted[0].message.contains(PAST), "{}", omitted[0].message);
+    assert!(losses("value.unwritable").is_empty());
     let mut encoded = Vec::new();
     plan.write_to(&mut encoded).unwrap();
     let written = CadIr::from_json(std::str::from_utf8(&encoded).unwrap()).unwrap();
@@ -191,32 +191,34 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
     let plan = CadirEncoder
         .plan(EncodeInput::new(&read, None))
         .expect("a scope breach does not refuse the write");
-    let messages = |code: &str| {
+    let losses = |code: &str| {
         plan.report()
             .losses
             .iter()
             .filter(|loss| loss.code.local_code() == code)
-            .map(|loss| loss.message.clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        messages("arena.omitted"),
-        [
-            format!(
-                "the cadir write drops the records of arena `attributes` that the document's \
-                 scope excludes or that need one: 1 record(s) omitted: {ON_CONFIGURATION}"
-            ),
-            format!(
-                "the cadir write drops the records of arena `design.parameters` that the \
-                 document's scope excludes or that need one: 1 record(s) omitted: {PARAMETER}"
-            ),
-        ]
-    );
-    let unwritable = messages("value.unwritable");
+    let omitted = losses("arena.omitted");
+    assert_eq!(omitted.len(), 2);
+    for (loss, id) in omitted.iter().zip([ON_CONFIGURATION, PARAMETER]) {
+        assert_eq!(loss.code.to_string(), "export/arena.omitted");
+        assert_eq!(loss.severity, crate::report::Severity::Warning);
+        assert_eq!(loss.provenance, None);
+        assert_eq!(loss.entity, None);
+        assert!(loss.message.contains(id), "{}", loss.message);
+    }
+    let unwritable = losses("value.unwritable");
     let [unwritable] = unwritable.as_slice() else {
         panic!("one value.unwritable: {unwritable:?}");
     };
-    assert!(unwritable.contains(NAMES_PARAMETER), "{unwritable}");
+    assert_eq!(unwritable.code.to_string(), "export/value.unwritable");
+    assert_eq!(unwritable.severity, crate::report::Severity::Warning);
+    assert_eq!(unwritable.provenance, None);
+    assert!(
+        unwritable.message.contains(NAMES_PARAMETER),
+        "{}",
+        unwritable.message
+    );
     let mut encoded = Vec::new();
     plan.write_to(&mut encoded).unwrap();
     let written = CadIr::from_json(std::str::from_utf8(&encoded).unwrap()).unwrap();
@@ -597,8 +599,6 @@ fn coverage_losses(ir: &CadIr, coverage: ArenaCoverage) -> Vec<crate::report::lo
         .clone()
 }
 
-/// An omitted sketch arena of the design home is charged as an omitted
-/// parametric record, and a written one is not.
 #[test]
 fn an_omitted_design_sketch_arena_is_charged() {
     use crate::design::evaluation::EvaluationStatus;
@@ -1185,7 +1185,6 @@ fn the_wrapper_charges_each_carried_error_of_the_validation() {
     assert!(rejection.loss().message.contains("error"));
 }
 
-/// A writer that enters one nesting level.
 struct NestingEncoder;
 
 impl EncoderBackend for NestingEncoder {

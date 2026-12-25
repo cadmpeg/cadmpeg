@@ -20,7 +20,6 @@ use crate::records::feature::surface_ops::{
 use crate::records::identity::{Located, ReferenceRun};
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::real;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -467,29 +466,15 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
 }
 
 fn edge(record: u32, program: &[i32]) -> DesignEdgeOperand {
-    json::from_value(cadmpeg_core::json!({
-        "id": format!("{STREAM}:design-edge-operand#{record}"),
-        "scope_record_index": SCOPE,
-        "scope_reference_ordinal": 0,
-        "record_index": record,
-        "byte_offset": 0,
-        "class_tag": "350",
-        "paired_byte_offset": 16,
-        "paired_class_tag": "260",
-        "recipe_record_index": record + 3,
-        "recipe_record_byte_offset": 32,
-        "recipe_id": format!("{STREAM}:construction-recipe#{record}"),
-        "recipe_prefix_offset": 43,
-        "recipe_prefix_bytes": "",
-        "recipe_references": [],
-        "recipe_program_offset": 0,
-        "recipe_program": program,
-        "changed_boundary_edge_slots": [],
-        "deleted_boundary_edge_slots": [],
-        "next_record_index": record + 4,
-        "next_byte_offset": 160
-    }))
-    .unwrap()
+    crate::design::test_support::edge_operand_with(
+        &format!("{STREAM}:design-edge-operand#{record}"),
+        SCOPE,
+        record,
+        "350",
+        &format!("{STREAM}:construction-recipe#{record}"),
+        program,
+        &cadmpeg_core::json!({ "changed_boundary_edge_slots": [], "deleted_boundary_edge_slots": [] }),
+    )
 }
 
 fn ruled_surface(stored: DesignRuledSurfaceOperation, owners: bool) -> Stated {
@@ -656,17 +641,10 @@ fn a_ruled_surface_keeps_the_stored_vector_that_no_turn_changes() {
     assert!(!stated.noted(F3dLossCode::FeatureDirectionFrameAssumed));
 }
 
-/// The target of the direction pick of a ruled surface along `vector` whose
-/// selector stores the persistent identity `identity`, and the stated sense.
-/// The origin has its axes at the identities 40 to 42 and its planes at 43 to
-/// 45. The Work Plane of identity 899 has the normal Z, and the Work Axis of
-/// identity 949 has the direction Z.
 fn direction_target(identity: u64, vector: [f64; 3]) -> (PickTarget, Option<bool>) {
     owned_direction_target(identity, vector, None)
 }
 
-/// [`direction_target`] in a design with two components, where `owners` are
-/// the owner of the ruled surface and that of the Work Plane and Work Axis.
 fn owned_direction_target(
     identity: u64,
     vector: [f64; 3],
@@ -772,7 +750,6 @@ fn a_direction_selector_names_a_construction_plane_or_axis_that_agrees_with_the_
         let native = (PickTarget::Native { within: None }, None);
         assert_eq!(target([0.0, 1.0, 0.0]), native);
 
-        // The frame of the vector is that of the component of the feature.
         for (z, reversed) in [(1.0, None), (-1.0, Some(true))] {
             let owned = |owners| owned_direction_target(identity, [0.0, 0.0, z], Some(owners));
             assert_eq!(owned(["a", "a"]), (datum.clone(), reversed));
@@ -824,8 +801,6 @@ fn selection_inputs_that_do_not_start_with_the_first_ruled_edge_charge_their_ass
     assert!(read(Normal, &[110], &[111], doubled));
 }
 
-/// A trim that removes `pieces`, each by its number and the piece count of its
-/// face.
 fn cells(pieces: &[(u32, Option<u32>)]) -> DesignSurfaceTrimOperation {
     let chain = |record_index, byte_offset| DesignSurfaceTrimChainRecord {
         record_index,

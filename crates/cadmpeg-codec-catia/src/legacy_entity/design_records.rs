@@ -39,7 +39,6 @@ pub(crate) const ENUMERATION: u8 = 0x92;
 pub(crate) const STRING: u8 = 0x93;
 pub(crate) const QUANTITY: u8 = 0x96;
 pub(crate) const PLAIN_INTEGER: u8 = 0x9d;
-/// Types of a descriptor that stores no byte after its type.
 const BARE_DESCRIPTORS: [u8; 8] = [
     PLAIN_REAL,
     ENUMERATION,
@@ -50,7 +49,6 @@ const BARE_DESCRIPTORS: [u8; 8] = [
     0x99,
     PLAIN_INTEGER,
 ];
-/// The type of a descriptor that stores no type name.
 const UNNAMED_TYPE: u8 = 0x81;
 const LIST_FLAG: u8 = 0x20;
 const NODE_LEAD: [u8; 3] = [0x82, 0x81, 0x82];
@@ -68,9 +66,7 @@ pub(crate) struct RecordClass {
 pub(crate) enum Name<'a> {
     Text(&'a [u8]),
     Entry {
-        /// The place of the entry in the table, from zero.
         ordinal: u32,
-        /// The entry, when the table of a resolved run holds one there.
         text: Option<&'a [u8]>,
     },
 }
@@ -96,17 +92,13 @@ impl<'a> Name<'a> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FieldValue<'a> {
-    /// No value, or the value of a kind that the reader keeps no value of.
     Other,
     Integer(i32),
     Integers(Vec<i32>),
     Reals(Vec<f64>),
     Octets(&'a [u8]),
     Texts(Vec<Name<'a>>),
-    /// The stored identity of an entity.
     Identity(&'a [u8]),
-    /// A list of stored identities of entities. `None` holds the place of a
-    /// local or null identity.
     Identities(Vec<Option<&'a [u8]>>),
 }
 
@@ -120,7 +112,6 @@ pub(crate) struct Field<'a> {
     pub(crate) flags: u8,
     pub(crate) kind: u8,
     pub(crate) value: FieldValue<'a>,
-    /// The bytes from the opener to the next field, descriptor, or record head.
     pub(crate) payload: &'a [u8],
 }
 
@@ -161,9 +152,7 @@ pub(crate) enum Scalar<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Typed<'a> {
-    /// Offset of the descriptor.
     pub(crate) offset: usize,
-    /// The type byte of the descriptor.
     pub(crate) kind: u8,
     pub(crate) type_name: Option<Name<'a>>,
     pub(crate) value: Option<Scalar<'a>>,
@@ -179,7 +168,6 @@ impl<'a> Typed<'a> {
 pub(crate) enum NodeKey {
     None,
     Text(String),
-    /// One integer or several.
     Numbers,
 }
 
@@ -479,7 +467,6 @@ impl<'a> Table<'a> {
     }
 }
 
-/// End of the type header `E5 <length:u32> 11 03 …` at `at`.
 fn type_header(order: ByteOrder, bytes: &[u8], at: usize) -> Option<usize> {
     if bytes.get(at) != Some(&0xe5) {
         return None;
@@ -505,9 +492,7 @@ fn schema_identifier(text: &[u8]) -> bool {
 }
 
 struct Interval<'a, 'run> {
-    /// Offset of `bytes` in the stream.
     base: usize,
-    /// Start of the payload of the last field, while it is open.
     open: Option<usize>,
     bytes: &'a [u8],
     form: &'run StreamForm<'a>,
@@ -795,9 +780,6 @@ impl<'a> Interval<'a, '_> {
         (self.bytes.get(end) == Some(&0x81)).then_some((count, end + 1))
     }
 
-    /// `FE <selector> <type> (81|82)? (FE | <name>) <value>`; returns the
-    /// value's end. The version states whether the byte after the type is
-    /// stored.
     fn descriptor(&mut self, start: usize) -> Option<usize> {
         if self.bytes.get(start) != Some(&0xfe)
             || self.bytes.get(start + 1) == Some(&0x80)
@@ -880,7 +862,6 @@ fn node_key<'a>(form: &StreamForm<'a>, table: &Table<'a>, bytes: &'a [u8]) -> Op
     NodeKey::read(&stored)
 }
 
-/// One real item: `E6 <f64>`, or one of the units `E7`, `E8`, and `E9`.
 fn real(order: ByteOrder, bytes: &[u8], at: usize) -> Option<(f64, usize)> {
     let value = match bytes.get(at)? {
         0xe6 => {
@@ -895,12 +876,10 @@ fn real(order: ByteOrder, bytes: &[u8], at: usize) -> Option<(f64, usize)> {
     Some((value, at.checked_add(1)?))
 }
 
-/// The name of a value record. A head after marker `02` opens one.
 fn value_name(name: Name<'_>, marker: Option<u8>) -> Option<&str> {
     (marker == Some(2)).then(|| name.utf8()).flatten()
 }
 
-/// The class of a design record. A head after marker `00` opens one.
 fn record_class(name: Name<'_>, marker: Option<u8>) -> Option<RecordClass> {
     if marker != Some(0) {
         return None;

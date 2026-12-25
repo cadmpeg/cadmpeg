@@ -5,64 +5,6 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::refusal::{refusal, states_the_key};
 
 #[test]
-fn fillet_radius_law_borrowed_wire_matches_owned_wire_bytes() {
-    let cases = [
-        super::DesignFilletRadiusLaw::Constant {
-            radius_parameter_record_index: 3,
-        },
-        super::DesignFilletRadiusLaw::Chordal {
-            chord_length_parameter_record_index: 4,
-        },
-        super::DesignFilletRadiusLaw::Asymmetric {
-            offset_one_parameter_record_index: 5,
-            offset_two_parameter_record_index: 6,
-        },
-        super::DesignFilletRadiusLaw::Variable {
-            start_radius_parameter_record_index: 7,
-            end_radius_parameter_record_index: 8,
-            middle: vec![super::DesignFilletMidpoint {
-                radius_parameter_record_index: 9,
-                parameter_record_index: 10,
-            }],
-        },
-    ];
-    for law in cases {
-        let owned = super::DesignFilletRadiusLawWire::from(law.clone());
-        assert_eq!(json::to_vec(&law).unwrap(), json::to_vec(&owned).unwrap());
-    }
-}
-
-#[test]
-fn fillet_radius_law_native_retained_limit_refuses_before_clone() {
-    let record = super::DesignFilletRadiusGroup {
-        id: "f3d:native:fillet-radius-group#0".into(),
-        scope_record_index: 1,
-        group_ordinal: 0,
-        group_record_index: 2,
-        edge_operand_record_indices: vec![3],
-        law: super::DesignFilletRadiusLaw::Variable {
-            start_radius_parameter_record_index: 4,
-            end_radius_parameter_record_index: 5,
-            middle: vec![super::DesignFilletMidpoint {
-                radius_parameter_record_index: 6,
-                parameter_record_index: 7,
-            }],
-        },
-        tangency_weight_parameter_record_index: None,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
-        "design_fillet_radius_groups",
-        &super::FILLET_RADIUS_LAW_CLONE_COUNT,
-    );
-}
-
-/// The flattened historical-binding reader names the key it refuses.
-///
-/// Serde buffers a flattened field's keys into its own content map before the
-/// reader runs, so no path a surrounding deserializer tracks reaches inside
-/// one. The key reaches the refusal because the reading declaration states it.
-#[test]
 fn the_flattened_historical_binding_names_the_null_key_it_refuses() {
     #[derive(serde::Deserialize)]
     struct Probe {

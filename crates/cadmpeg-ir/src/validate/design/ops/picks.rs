@@ -4,40 +4,25 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use super::super::names::derived_kinds;
-use crate::design::names::{NameKind, TopoName};
+use crate::design::names::NameKind;
 use crate::design::selection::{
     Keyed, MemberOrder, PickTarget, Picked, Picks, PrincipalEntity, Selection, SelectionRule,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::validate) enum Class {
-    /// A topological entity or carrier, by its name's derived kind.
     Name(NameKind),
-    /// A whole sketch.
     Sketch,
-    /// A planar sketch entity.
     SketchEntity,
-    /// A spatial sketch entity.
     SpatialSketchEntity,
-    /// A region of a sketch.
     SketchRegion,
-    /// A sketch's plane, axes, normal, or origin.
     SketchFrame,
-    /// A datum feature or a part of one.
     Datum,
-    /// A principal entity of a definition or a container.
     Principal(PrincipalEntity),
-    /// A feature as an object.
     Feature,
-    /// A feature's whole result.
     FeatureResult,
-    /// A container's whole result.
     ContainerResult,
-    /// The occurrence the pick's context names.
     Component,
-    /// A target whose kind the pick does not state: a native member, a
-    /// template input, a publication, or a name whose kind does not derive.
     Unknown,
 }
 
@@ -72,19 +57,9 @@ const fn name_kind(kind: NameKind) -> &'static str {
     }
 }
 
-/// The derived kind of a name (§5.7). `None` for a `Merged` name with no
-/// members or with members of several kinds.
-fn kind_of(name: &TopoName) -> Option<NameKind> {
-    let kinds = derived_kinds(name);
-    match kinds.first() {
-        Some(kind) if kinds.len() == 1 => Some(*kind),
-        _ => None,
-    }
-}
-
 pub(in crate::validate) fn class(pick: &Picked) -> Class {
     match &pick.target {
-        PickTarget::Entity(name) => kind_of(name).map_or(Class::Unknown, Class::Name),
+        PickTarget::Entity(name) => name.kind().map_or(Class::Unknown, Class::Name),
         PickTarget::Sketch(_) => Class::Sketch,
         PickTarget::SketchEntity(_) => Class::SketchEntity,
         PickTarget::SpatialSketchEntity(_) => Class::SpatialSketchEntity,

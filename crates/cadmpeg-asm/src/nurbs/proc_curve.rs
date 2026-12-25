@@ -17,7 +17,7 @@ use crate::nurbs::support_chart::SupportChart;
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::sab::Token;
 use cadmpeg_ir::eval::nurbs_domain_knots;
-use cadmpeg_ir::geometry::helix::{HelixSurfaceConstruction, HelixSurfaceProfile};
+use cadmpeg_ir::geometry::helix::HelixSurfaceConstruction;
 use cadmpeg_ir::geometry::isoline::Isoline;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
@@ -80,16 +80,17 @@ pub enum SupportSlot {
     DeclaredOnly,
     /// The support has a standalone geometry cache.
     Surface(SurfaceGeometry),
-    /// A cacheless `helix_spl_line`. Its `(u, v)` are the profile arc length
-    /// and the path angle, as its pcurves store them.
-    HelixLine(Box<HelixSurfaceConstruction>),
+    /// A cacheless helix surface whose chart is settled. Its `u` is the arc
+    /// length of a line profile or the angle of a circle profile, and its `v`
+    /// is the path angle, as its pcurves store them.
+    Helix(Box<HelixSurfaceConstruction>),
 }
 
 impl SupportSlot {
     pub(crate) fn into_surface(self) -> Option<SurfaceGeometry> {
         match self {
             Self::Surface(surface) => Some(surface),
-            Self::Absent | Self::DeclaredOnly | Self::HelixLine(_) => None,
+            Self::Absent | Self::DeclaredOnly | Self::Helix(_) => None,
         }
     }
 }
@@ -795,7 +796,7 @@ fn selected_support_pcurve<'a>(
     slot: usize,
 ) -> Option<&'a PcurveNurbs> {
     match surfaces.get(slot)? {
-        SupportSlot::Surface(_) | SupportSlot::HelixLine(_) => pcurves.get(slot)?.as_ref(),
+        SupportSlot::Surface(_) | SupportSlot::Helix(_) => pcurves.get(slot)?.as_ref(),
         SupportSlot::Absent | SupportSlot::DeclaredOnly => None,
     }
 }
@@ -817,8 +818,7 @@ fn selected_pcurve(decoded: &DecodedProceduralCurve, slot: usize) -> Option<&Pcu
         ProceduralCurveConstruction::Intersection(context, _) => {
             match context.surfaces.get(slot)? {
                 SupportSlot::Absent => return None,
-                SupportSlot::DeclaredOnly | SupportSlot::Surface(_) | SupportSlot::HelixLine(_) => {
-                }
+                SupportSlot::DeclaredOnly | SupportSlot::Surface(_) | SupportSlot::Helix(_) => {}
             }
             context.pcurves.get(slot)?.as_ref()
         }
@@ -1313,16 +1313,12 @@ fn embedded_spring(
     context_first_spring(&mut cur).map(|(spring, _)| Ok(spring))
 }
 
-/// The writable fields of a context-first `spring_int_cur`, by token position.
 pub(crate) struct SpringFields {
     pub(crate) context: ContextFields,
-    /// The boolean after the discontinuity arrays.
     pub(crate) discontinuity_flag: usize,
-    /// The direction enum.
     pub(crate) direction: usize,
 }
 
-/// The writable fields of the spring curve that `toks` owns.
 pub(crate) fn spring_fields(toks: &[Token]) -> Option<SpringFields> {
     let marker = toks::find_owned_intcurve_subtype(toks, "spring_int_cur")?;
     context_first_spring(&mut Cur::at(toks, marker + 2)).map(|(_, fields)| fields)
@@ -1381,17 +1377,11 @@ fn context_first_spring(cur: &mut Cur<'_>) -> Option<(EmbeddedSpring, SpringFiel
     Some((spring, fields))
 }
 
-/// The writable fields that end a context-first support context, by token
-/// position.
 pub(crate) struct ContextFields {
-    /// The numbers of the two range bounds.
     pub(crate) parameter_range: [usize; 2],
-    /// The values of the three discontinuity arrays.
     pub(crate) discontinuities: [Range<usize>; 3],
 }
 
-/// The parameter range and the three discontinuity arrays that end a
-/// context-first support context.
 struct ContextTail {
     parameter_range: [f64; 2],
     discontinuities: [Vec<f64>; 3],
@@ -1416,13 +1406,6 @@ fn context_tail(cur: &mut Cur<'_>) -> Option<ContextTail> {
     })
 }
 
-/// A base curve and the two optional parameter bounds that follow it.
-///
-/// The bounds are in the stored parameter of the curve: the angle of an
-/// `ellipse`, and the multiple of the direction of a `straight`. The conic
-/// keeps that parameter as an analytic curve, or as a rational arc over the
-/// bounds when the neutral conic refuses it. The line is a spline over the
-/// bounds.
 pub(super) fn bounded_base_curve(
     cur: &mut Cur<'_>,
     table: &SubtypeTable,
@@ -1442,14 +1425,11 @@ pub(super) fn bounded_base_curve(
         let major = cur.take_vector3()?;
         let ratio = cur.take_f64()?;
         let bounds = take_bounds(cur)?;
-        // A negative ratio turns the parameter about the axis.
         let axis = if ratio < 0.0 {
             normal.map(|component| -component)
         } else {
             normal
         };
-        // The neutral ellipse refuses a minor radius above the major one, and
-        // an axis that is not perpendicular to the major vector.
         let curve = analytic::ellipse(center, axis, major, ratio).or_else(|| {
             let range = conic_range(bounds);
             ellipse_over(center, normal, major, ratio, [range, range])
@@ -1470,8 +1450,6 @@ pub(super) fn bounded_base_curve(
     ))
 }
 
-/// The angles over which a conic with the stored `bounds` runs: the bounds, or
-/// one turn from the lower one when they do not state a part of a turn.
 pub(crate) fn conic_range(bounds: [Option<f64>; 2]) -> [f64; 2] {
     let turn = std::f64::consts::TAU;
     let [low, high] = [bounds[0].unwrap_or(0.0), bounds[1].unwrap_or(turn)];
@@ -1482,7 +1460,6 @@ pub(crate) fn conic_range(bounds: [Option<f64>; 2]) -> [f64; 2] {
     }
 }
 
-/// The line that `unit` runs over `0..1`, over the parameters `domain`.
 fn line_over(unit: &NurbsCurve, domain: [f64; 2]) -> Option<NurbsCurve> {
     let poles = unit.control_points();
     let [start, end] = [poles.first()?.get(), poles.last()?.get()];
@@ -1653,20 +1630,15 @@ fn embedded_surface_offset(
     context_first_surface_offset(&mut cur).map(|(offset, _)| Ok(offset))
 }
 
-/// The writable fields of a context-first `off_surf_int_cur`, by token
-/// position.
 pub(crate) struct SurfaceOffsetFields {
     pub(crate) context: ContextFields,
-    /// The boolean after the discontinuity arrays.
     pub(crate) discontinuity_flag: usize,
     pub(crate) base_u_range: [usize; 2],
     pub(crate) base_v_range: [usize; 2],
     pub(crate) base_range: [usize; 2],
-    /// The offset distance, the shift and the scale.
     pub(crate) scalars: Range<usize>,
 }
 
-/// The writable fields of the surface offset curve that `toks` owns.
 pub(crate) fn surface_offset_fields(toks: &[Token]) -> Option<SurfaceOffsetFields> {
     let marker = toks::find_owned_intcurve_subtype(toks, "off_surf_int_cur")?;
     context_first_surface_offset(&mut Cur::at(toks, marker + 2)).map(|(_, fields)| fields)
@@ -1709,10 +1681,8 @@ fn context_first_surface_offset(
 
 const ZERO_DRAFT_FACTOR: cadmpeg_ir::scalar::FiniteReal = cadmpeg_ir::scalar::FiniteReal::ZERO;
 
-/// The writable fields of a silhouette curve, by token position.
 pub(crate) struct SilhouetteFields {
     pub(crate) light_direction: usize,
-    /// The draft factor of a tapered silhouette.
     pub(crate) draft_factor: Option<usize>,
 }
 
@@ -1768,7 +1738,6 @@ pub(crate) fn embedded_silhouette(
     Some((silhouette, fields))
 }
 
-/// The first field and the family of the surface curve that `toks` owns.
 fn surface_curve_start(
     toks: &[Token],
 ) -> Option<(
@@ -1811,8 +1780,6 @@ fn embedded_surface_curve(
         .or_else(|| cache_first_surface_curve(ctx, toks, position, family, table))
 }
 
-/// The family and the writable fields of the context-first surface curve that
-/// `toks` owns.
 pub(crate) fn surface_curve_fields(
     toks: &[Token],
 ) -> Option<(
@@ -2205,20 +2172,15 @@ impl CacheFirstCurveContext {
     }
 }
 
-/// What a cache-first intcurve stores in the place of its solved curve.
 enum CurveCacheForm {
-    /// The solved curve with its fit tolerance, or a parameterization.
     Revision(
         cadmpeg_ir::geometry::revision_forms::RevisionCacheForm<
             cadmpeg_ir::geometry::surface_curves::CacheFirstCurveParameterization,
         >,
     ),
-    /// A summary of the solved curve, of which the parameter interval is kept.
     Summary([f64; 2]),
 }
 
-/// Read the serializer revision and the cache form that start a cache-first
-/// intcurve. No other value of the leading enum has a defined grammar.
 fn cache_first_form(cur: &mut Cur<'_>) -> Option<(PositiveI64, CurveCacheForm)> {
     use cadmpeg_ir::geometry::revision_forms::RevisionCacheForm;
     let revision = PositiveI64::new(cur.take_long()?)?;
@@ -2255,8 +2217,6 @@ fn cache_first_form(cur: &mut Cur<'_>) -> Option<(PositiveI64, CurveCacheForm)> 
     Some((revision, form))
 }
 
-/// The members of a cache-first intcurve from its supports to the range of its
-/// solved curve. They are the same for each cache form.
 struct CacheFirstSupports {
     surfaces: [SupportSlot; 2],
     bounds: [[Option<f64>; 4]; 2],
@@ -2295,8 +2255,6 @@ fn cache_first_supports(
     }))
 }
 
-/// Read a cache-first context. The summary form has no neutral cache form, so
-/// a record of that form is kept verbatim.
 fn cache_first_curve_context(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -2379,10 +2337,8 @@ fn embedded_surface_curve_from_parts(
     })
 }
 
-/// The writable fields of an `sss_int_cur`, by token position.
 pub(crate) struct ThreeSurfaceFields {
     pub(crate) context: ContextFields,
-    /// The integer after the discontinuity arrays.
     pub(crate) selector: usize,
 }
 
@@ -2418,11 +2374,10 @@ pub(crate) fn embedded_three_surface_intersection(
     Some((intersection, fields))
 }
 
-/// The writable tail of a `proj_int_cur`, by token position.
 pub(crate) enum ProjectionTailFields {
-    /// The scope closes after the flag.
-    EarlyClose { flag: usize },
-    /// A parameter range and a role name follow the flag.
+    EarlyClose {
+        flag: usize,
+    },
     Ranged {
         flag: usize,
         parameter_range: [usize; 2],
@@ -2430,10 +2385,8 @@ pub(crate) enum ProjectionTailFields {
     },
 }
 
-/// The writable fields of a `proj_int_cur`, by token position.
 pub(crate) struct ProjectionFields {
     pub(crate) context: ContextFields,
-    /// The boolean after the discontinuity arrays.
     pub(crate) discontinuity_flag: usize,
     pub(crate) tail: ProjectionTailFields,
 }
@@ -2494,7 +2447,6 @@ pub(crate) fn embedded_projection(
     Some((projection, fields))
 }
 
-/// The first field of the intersection curve that `toks` owns.
 fn intersection_start(toks: &[Token]) -> Option<usize> {
     let names = ["int_int_cur", "surf_surf_int_cur", "surfintcur"];
     toks::find_owned_subtype_marker(toks, &names).map(|(marker, _)| marker + 2)
@@ -2528,15 +2480,11 @@ fn context_first_context(cur: &mut Cur<'_>) -> Option<(EmbeddedIntersection, Con
     Some((context, fields))
 }
 
-/// The writable fields of a context-first intersection curve, by token
-/// position.
 pub(crate) struct IntersectionFields {
     pub(crate) context: ContextFields,
-    /// The boolean after the discontinuity arrays.
     pub(crate) discontinuity_flag: usize,
 }
 
-/// The writable fields of the intersection curve that `toks` owns.
 pub(crate) fn intersection_fields(toks: &[Token]) -> Option<IntersectionFields> {
     let position = intersection_start(toks)?;
     context_first_intersection(&mut Cur::at(toks, position)).map(|(_, _, fields)| fields)
@@ -2553,8 +2501,6 @@ fn context_first_intersection(
     Some((context, cur.take_bool()?, fields))
 }
 
-/// The intersection curve of a cache-first context. An end that the record does
-/// not state is the end of the solved curve.
 fn cache_first_intersection(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
@@ -2571,12 +2517,9 @@ fn cache_first_intersection(
     Some(Ok((intersection, form.extension != 0)))
 }
 
-/// The writable fields of an `off_int_cur`, by token position.
 pub(crate) struct TwoSidedOffsetFields {
     pub(crate) context: ContextFields,
-    /// The boolean after the discontinuity arrays.
     pub(crate) discontinuity_flag: usize,
-    /// The two side offsets.
     pub(crate) offsets: [usize; 2],
 }
 
@@ -2767,19 +2710,17 @@ impl EmbeddedSurfaceWithBounds {
     }
 }
 
-/// The support slot of a surface that has a construction and no cache.
 fn cacheless_support(decoded: DecodedProceduralSurface) -> SupportSlot {
     match decoded.into_parts().0 {
         DecodedProceduralSurfaceDefinition::Helix(construction)
-            if matches!(construction.profile(), HelixSurfaceProfile::Line(_)) =>
+            if construction.chart_is_settled() =>
         {
-            SupportSlot::HelixLine(construction)
+            SupportSlot::Helix(construction)
         }
         _ => SupportSlot::DeclaredOnly,
     }
 }
 
-/// Parse an optional embedded support surface and its U/V bounds.
 pub(super) fn optional_embedded_surface_with_bounds(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -2871,7 +2812,6 @@ pub(super) fn optional_embedded_surface_with_bounds(
     }))
 }
 
-/// The writable parameter arrays of a `comp_int_cur`, by token position.
 pub(crate) struct CompoundFields {
     pub(crate) parameters: Range<usize>,
     pub(crate) component_parameters: Range<usize>,
@@ -2914,8 +2854,6 @@ pub(crate) fn compound_definition(toks: &[Token]) -> Option<(CompoundDefinition,
     Some((definition, fields))
 }
 
-/// The subset construction that `toks` owns, with the token positions of its
-/// two range numbers.
 pub(crate) fn subset_definition(toks: &[Token]) -> Option<(SubsetDefinition, [usize; 2])> {
     let marker = toks::find_owned_intcurve_subtype(toks, "subset_int_cur")?;
     let mut cur = Cur::at(toks, marker + 2);
@@ -2925,7 +2863,6 @@ pub(crate) fn subset_definition(toks: &[Token]) -> Option<(SubsetDefinition, [us
     Some(((source, range), fields))
 }
 
-/// The writable fields of an `offset_int_cur`, by token position.
 pub(crate) struct VectorOffsetFields {
     pub(crate) parameter_range: [usize; 2],
     pub(crate) offset: usize,
@@ -2968,16 +2905,13 @@ pub(crate) fn vector_offset_definition(
     Some((definition, fields))
 }
 
-/// The writable fields of a `helix_int_cur`, by token position.
 pub(crate) struct HelixFields {
     pub(crate) angle_range: [usize; 2],
-    /// The center and the major, minor and pitch vectors.
     pub(crate) frame_vectors: Range<usize>,
     pub(crate) apex_factor: usize,
     pub(crate) axis: usize,
 }
 
-/// Decode the `helix_int_cur` construction fields.
 pub(crate) fn helix_definition(toks: &[Token]) -> Option<(HelixDefinition, HelixFields)> {
     let (marker, _) = toks::find_owned_subtype_marker(toks, &["helix_int_cur"])?;
     helix_fields(&mut Cur::at(toks, marker + 2))
@@ -3059,8 +2993,6 @@ fn helix_fields(cur: &mut Cur<'_>) -> Option<(HelixDefinition, HelixFields)> {
     Some((definition, fields))
 }
 
-/// Consume the current helix subtype's ASM release word when present. The
-/// earlier form begins directly with an optional range-bound flag or double.
 pub(super) fn optional_helix_revision(cur: &mut Cur<'_>) -> Option<bool> {
     if !matches!(cur.peek(), Some(Token::Long(_))) {
         return Some(false);

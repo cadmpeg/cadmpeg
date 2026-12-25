@@ -35,10 +35,6 @@ pub(super) fn resolve(
     )
 }
 
-/// The selection of a counted member list that closes once the curves that
-/// the Sketch gained after the selection was stored are dropped from the
-/// walk. The strict assumption gate applies. Only the assumed-boundary path
-/// calls it, after the arc-bridge reading.
 fn resolve_counted_later(
     stream: &str,
     profile: &DesignSketchProfileOperand,
@@ -154,19 +150,27 @@ fn resolve_with_bridge(
     }
     if has_split {
         let unnamed = unnamed_curves(curves, sketch, entities);
-        let Some(regions) = crate::design::geometry::arrangement_regions_matching_split_rings(
-            sketch,
-            entities,
-            &split_rings,
-            &unnamed,
-            resolution.linear_tolerance,
-            resolution.profile_work,
-            resolution.ctx,
-        )?
+        let Some((regions, assumed)) =
+            crate::design::geometry::arrangement_regions_matching_split_rings(
+                sketch,
+                entities,
+                &split_rings,
+                &unnamed,
+                resolution.linear_tolerance,
+                resolution.profile_work,
+                resolution.ctx,
+            )?
         else {
             return Ok(None);
         };
-        return Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok());
+        if !allow_assumptions && assumed != RingAssumptions::NONE {
+            return Ok(None);
+        }
+        let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok();
+        if profile.is_some() {
+            assumed.charge(resolution.profile_work);
+        }
+        return Ok(profile);
     }
     let has_bridge = bridge.is_some();
     if let Some(bridge) = bridge {
@@ -507,19 +511,6 @@ pub(super) fn resolve_assumed_boundary(
     Ok((selected, None))
 }
 
-/// The face that every curve of a member list bounds when curves that the
-/// list does not name also bound it, as a last fallback after `resolve`
-/// found no walk. Only a caller that accepts this assumption calls it.
-///
-/// A boundary curve is later when its persistent identity is above every
-/// named identity of the selection. Curves with tail marker `1` are neither
-/// named nor later; they stay on the boundary. `resolve` and its fallbacks
-/// have already failed, so no certificate tests the face.
-///
-/// `axis` is the axis of a Revolve that turns fully. Faces that mirror one
-/// another about it can hold the same named curves, and the full turn of a
-/// face and of its mirror image is one body. The selection then takes the
-/// faces on one side of the axis.
 pub(super) fn resolve_later_curve_boundary(
     stream: &str,
     profile: &DesignSketchProfileOperand,
@@ -599,8 +590,6 @@ pub(super) fn resolve_later_curve_boundary(
     Ok(profile)
 }
 
-/// The entities of `sketch` whose curve records carry tail marker `1`. A
-/// counted region member list never names them.
 fn unnamed_curves(
     curves: &[SketchCurveIdentity],
     sketch: &Sketch,
@@ -624,16 +613,6 @@ fn unnamed_curves(
         .collect()
 }
 
-/// The regions that the certified Extrude transition selects, when every
-/// curve that the counted member rings name bounds one of them.
-///
-/// A ring names the curves of one face of the arrangement that omits the
-/// curves with tail marker `1`; a face that such a curve splits is several
-/// atomic regions, and no atomic region has the ring's curves. The transition
-/// certificate (the far cap of a Join or `NewBody`, the removed planes of a
-/// Cut) fixes the atomic regions that the Extrude takes; each named curve
-/// has to bound one of them. A selection that names a curve identity the
-/// Sketch no longer holds is left to the stale-identity rule.
 pub(super) fn resolve_certified(
     stream: &str,
     profile: &DesignSketchProfileOperand,
@@ -854,18 +833,6 @@ pub(super) fn resolve_named(
     Ok(result)
 }
 
-/// Close a counted member ring that lists every curve of a region except one
-/// arc, by adding that arc to the ring.
-///
-/// The arc is added only when the listed members close no region at all: a
-/// ring that closes a region once assumptions are allowed was refused by an
-/// assumption gate, not by a missing curve. The arc is the one unlisted
-/// non-construction curve whose two ends meet two different listed endpoints;
-/// a second such arc, or a line that fits, leaves the selection native. A
-/// unique line is not added: a stored selection omits a line as readily as it
-/// omits a curve of an unselected neighbour region, so the line does not
-/// identify the missing curve the way an arc closing a corner does. Curves
-/// that a counted ring never names (tail marker `1`) are not candidates.
 pub(super) fn resolve_arc_bridges(
     stream: &str,
     profile: &DesignSketchProfileOperand,

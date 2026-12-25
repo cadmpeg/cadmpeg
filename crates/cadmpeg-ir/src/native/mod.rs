@@ -326,15 +326,8 @@ impl NativeField {
 /// arrays, so a reader parses the members it needs on demand.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NativeRecord {
-    /// Globally unique record identity, serialized as the leading `id` member.
     id: crate::ids::Identity,
-    /// Canonical compact JSON object text of the codec-owned fields in key
-    /// order. The leading `id` member is left out when it is the identity
-    /// written without escapes, which [`Self::full_text`] writes back; an
-    /// identity that needs escapes stays in the text as stored.
     text: Box<str>,
-    /// The read depth and two measured depths fit in one word even on
-    /// 32-bit targets. Preformatted records supply their own read depth.
     depth: usize,
 }
 
@@ -426,12 +419,6 @@ impl NativeRecord {
         Self::stored(id, text, 1 + usize::from(has_list), nesting)
     }
 
-    /// Build a record by serializing one codec-owned typed record.
-    ///
-    /// The canonical serializer admits what the plain value serializer does
-    /// not: a NaN or infinite number is refused by its member path, object
-    /// keys must be distinct, and a `RawValue` payload is read through
-    /// one-container replay rather than a recursion-limited parse.
     #[cfg(test)]
     pub(crate) fn from_typed<T: Serialize>(record: &T) -> Result<Self, NativeConvertError> {
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -625,8 +612,6 @@ impl NativeRecord {
         replay::value(replay::member(&self.text, name)?).ok()
     }
 
-    /// Cheap text check before parsing `self.text` for `name`: canonical
-    /// compact JSON renders any unescaped ASCII key literally as `"name":`.
     fn may_hold_field(&self, name: &str) -> bool {
         let plain_ascii = name
             .bytes()
@@ -1473,7 +1458,6 @@ impl Native {
         self.0.is_empty()
     }
 
-    /// Whether every namespace arena is in increasing order of id.
     pub(crate) fn is_finalized(&self) -> bool {
         self.0.values().all(|namespace| {
             namespace
@@ -1483,7 +1467,6 @@ impl Native {
         })
     }
 
-    /// Borrow every namespace arena in canonical identity order.
     pub(crate) fn sorted(&self) -> SortedNative<'_> {
         SortedNative(
             self.0
@@ -1506,8 +1489,6 @@ impl Native {
         )
     }
 
-    /// The first arena, as `<codec>.<arena>`, whose records do not state
-    /// their ids in strictly increasing order.
     pub(crate) fn unordered_arena(&self) -> Option<String> {
         self.0.iter().find_map(|(format, namespace)| {
             namespace.arenas.iter().find_map(|(arena, records)| {
@@ -1517,9 +1498,6 @@ impl Native {
         })
     }
 
-    /// States one record of each id in each sorted namespace arena whose
-    /// copies hold one value, and returns each id whose copies differ, whose
-    /// copies `differing` keeps.
     pub(crate) fn repeated_ids(
         &mut self,
         differing: crate::document::DifferingCopies,
@@ -1542,14 +1520,11 @@ impl Native {
         repeated
     }
 
-    /// The id of the record at `index` of `codec`'s arena `arena`.
     pub(crate) fn id_at(&self, codec: &str, arena: &str, index: usize) -> Option<String> {
         let records = self.0.get(codec)?.arenas.get(arena)?;
         records.get(index).map(|record| record.id().to_owned())
     }
 
-    /// The canonical JSON text of the records of `id` in `codec`'s arena
-    /// `arena`, or `None` where the arena holds none.
     pub(crate) fn record_text(&self, codec: &str, arena: &str, id: &str) -> Option<String> {
         let records = self.0.get(codec)?.arenas.get(arena)?;
         let start = records.partition_point(|record| record.id() < id);
@@ -1560,8 +1535,6 @@ impl Native {
         (!copies.is_empty()).then(|| crate::give_up::record_text(&copies))
     }
 
-    /// Removes every record of `id` from `codec`'s arena `arena`, which is in
-    /// identity order, returning the number removed.
     pub(crate) fn remove_records(&mut self, codec: &str, arena: &str, id: &str) -> usize {
         let Some(records) = self
             .0
@@ -1579,7 +1552,6 @@ impl Native {
         count
     }
 
-    /// Counts each namespace record in `references`.
     pub(crate) fn hold_ids(&self, references: &mut crate::give_up::References) {
         for record in self
             .0
@@ -1609,8 +1581,6 @@ impl Native {
         }
     }
 
-    /// The records of `id` in the native arena `arena`, which is in identity
-    /// order.
     fn records(&self, arena: &crate::give_up::Arena, id: &str) -> &[NativeRecord] {
         let crate::give_up::Arena::Native { codec, arena } = arena else {
             return &[];
@@ -1630,8 +1600,6 @@ impl Native {
         &records[start..start + length]
     }
 
-    /// The holder the records of `id` in the native arena `arena` are, where
-    /// they name an id of `gone`.
     pub(crate) fn holder(
         &self,
         arena: &crate::give_up::Arena,
@@ -1655,8 +1623,6 @@ impl Native {
         })
     }
 
-    /// Removes every record of the native arena `arena` whose id is in
-    /// `ids`, returning the number removed of each id.
     pub(crate) fn remove_ids(
         &mut self,
         arena: &crate::give_up::Arena,
@@ -1684,7 +1650,6 @@ impl Native {
         removed
     }
 
-    /// Sort every arena into canonical identity order.
     pub(crate) fn finalize(&mut self) {
         for namespace in self.0.values_mut() {
             for records in namespace.arenas.values_mut() {
@@ -1933,5 +1898,125 @@ mod parallel_tests {
         let mut wrapped = BTreeMap::new();
         wrapped.insert(&codec_id, &ns);
         assert_eq!(sorted_json, serde_json::to_string(&wrapped).unwrap());
+    }
+
+    #[test]
+    fn native_arena_serializes_once_without_cloning_and_refuses_retained_limit() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use cadmpeg_core::decode::ResourceDimension;
+        use serde::ser::SerializeMap;
+
+        struct PanicOnClone<'a> {
+            id: &'static str,
+            visits: &'a AtomicUsize,
+        }
+
+        impl Clone for PanicOnClone<'_> {
+            fn clone(&self) -> Self {
+                panic!("native record serialization must not clone inputs");
+            }
+        }
+
+        impl Serialize for PanicOnClone<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.visits.fetch_add(1, Ordering::SeqCst);
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("id", self.id)?;
+                map.serialize_entry("payload", "retained")?;
+                map.end()
+            }
+        }
+
+        let make_ctx = |max_retained_bytes| {
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::service();
+            policy.limits.max_retained_bytes = max_retained_bytes;
+            (arena, policy)
+        };
+        let assert_refused = |err: NativeConvertError| {
+            let CodecError::ResourceLimit(limit) = CodecError::from(err) else {
+                panic!("expected ResourceLimit refusal");
+            };
+            assert_eq!(limit.dimension, ResourceDimension::RetainedBytes);
+            assert_eq!(limit.operation, "serialize native record");
+        };
+
+        let sample_len =
+            u64::try_from(br#"{"id":"test:native:record#00","payload":"retained"}"#.len())
+                .expect("fixture length fits in u64");
+        let ids = [
+            "test:native:record#00",
+            "test:native:record#01",
+            "test:native:record#02",
+            "test:native:record#03",
+            "test:native:record#04",
+        ];
+
+        // 1. arena_from: single pass, no clone, refuses 1 byte short.
+        let serial_visits: Vec<AtomicUsize> =
+            ids[..3].iter().map(|_| AtomicUsize::new(0)).collect();
+        let serial_records: Vec<PanicOnClone<'_>> = ids[..3]
+            .iter()
+            .zip(&serial_visits)
+            .map(|(&id, visits)| PanicOnClone { id, visits })
+            .collect();
+        let total_3 = sample_len * 3;
+        let (arena, policy) = make_ctx(total_3);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let built =
+            arena_from(&ctx, serial_records.iter().map(Ok::<_, NativeConvertError>)).unwrap();
+        assert_eq!(built.len(), 3);
+        assert!(serial_visits.iter().all(|v| v.load(Ordering::SeqCst) == 1));
+
+        let (arena, policy) = make_ctx(total_3 - 1);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        assert_refused(
+            arena_from(&ctx, serial_records.iter().map(Ok::<_, NativeConvertError>)).unwrap_err(),
+        );
+        assert!(serial_visits.iter().all(|v| v.load(Ordering::SeqCst) == 2));
+
+        // 2. NativeNamespace::set_arena: single pass, no clone, refuses 1 byte short.
+        let set_visits: Vec<AtomicUsize> = ids[..3].iter().map(|_| AtomicUsize::new(0)).collect();
+        let set_records: Vec<PanicOnClone<'_>> = ids[..3]
+            .iter()
+            .zip(&set_visits)
+            .map(|(&id, visits)| PanicOnClone { id, visits })
+            .collect();
+        let (arena, policy) = make_ctx(total_3);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut ns = NativeNamespace::default();
+        ns.set_arena(&ctx, "items", &set_records).unwrap();
+        assert_eq!(ns.arenas()["items"].len(), 3);
+        assert!(set_visits.iter().all(|v| v.load(Ordering::SeqCst) == 1));
+
+        let (arena, policy) = make_ctx(total_3 - 1);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        assert_refused(ns.set_arena(&ctx, "items", &set_records).unwrap_err());
+        assert!(set_visits.iter().all(|v| v.load(Ordering::SeqCst) == 2));
+
+        // 3. NativeNamespace::set_arena_forked (multi-record chunked): single pass, no clone,
+        //    refuses 1 byte short.
+        let forked_visits: Vec<AtomicUsize> = ids.iter().map(|_| AtomicUsize::new(0)).collect();
+        let forked_records: Vec<PanicOnClone<'_>> = ids
+            .iter()
+            .zip(&forked_visits)
+            .map(|(&id, visits)| PanicOnClone { id, visits })
+            .collect();
+        let total_5 = sample_len * 5;
+        let (arena, policy) = make_ctx(total_5);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut ns = NativeNamespace::default();
+        ns.set_arena_forked(&ctx, Schedule::at_once(4), "items", &forked_records, 2)
+            .unwrap();
+        assert_eq!(ns.arenas()["items"].len(), 5);
+        assert!(forked_visits.iter().all(|v| v.load(Ordering::SeqCst) == 1));
+
+        let (arena, policy) = make_ctx(total_5 - 1);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        assert_refused(
+            ns.set_arena_forked(&ctx, Schedule::at_once(4), "items", &forked_records, 2)
+                .unwrap_err(),
+        );
     }
 }

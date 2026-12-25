@@ -63,7 +63,6 @@ pub(crate) enum SurfaceKind {
     Spline,
     /// `geom_type = 0x29`: fillet surface family.
     Fillet,
-    /// Linear-extrusion family, with its encoding variant.
     Extrusion(ExtrusionVariant),
 }
 
@@ -163,21 +162,13 @@ pub(crate) fn unique_surface_row(rows: &[SurfaceRow], id: u32) -> Option<&Surfac
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SurfacePrototypeFamily {
-    /// Plane prototype.
     Plane,
-    /// Cylinder prototype.
     Cylinder,
-    /// Cone prototype.
     Cone,
-    /// Torus or sphere prototype.
     Torus(TorusLabel),
-    /// Spline-surface prototype.
     Spline(SplineLabel),
-    /// Fillet-surface prototype.
     Fillet(FilletLabel),
-    /// Surface-of-extrusion prototype.
     Extrusion(ExtrusionLabel),
-    /// Structurally valid family name outside the defined set.
     Other(String),
 }
 
@@ -249,21 +240,14 @@ impl SurfacePrototypeFamily {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SurfaceNamedValue {
-    /// Present named field with an empty body.
     Empty,
-    /// One compact integer.
     CompactInt(u32),
-    /// Count-bounded compact-integer array.
     CompactIntArray(Vec<u32>),
-    /// Count consecutive entity IDs beginning at one stored reference.
     ContiguousEntityReferences(Vec<u32>),
     /// Dimensioned `f9` scalar body.
     ScalarArray(arrays::DimensionedScalars),
-    /// Counted `f8` scalar body.
     CountedScalarArray(arrays::CountedScalars),
-    /// One or more consecutive scalar tokens.
     ScalarSequence(Vec<f64>),
-    /// Exact bytes of a wrapper that is not structurally defined.
     Opaque(Vec<u8>),
 }
 
@@ -343,13 +327,9 @@ impl SurfacePrototypeRecord {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SurfaceBodyBoundary {
-    /// `e3` compound-close byte.
     CompoundClose,
-    /// Start of the next validated positional surface row.
     NextRow,
-    /// Start of the next named record.
     NamedRecord,
-    /// End of the containing section.
     SectionEnd,
 }
 
@@ -770,13 +750,6 @@ impl TabulatedCylinderFrame {
     }
 }
 
-/// Model-space origin with an orthonormal direction pair.
-///
-/// The positional and legacy analytic carriers hold one of these and add their own scalars.
-/// The origin is the origin of a plane, a point on the axis of a cylinder, the apex of a cone
-/// and the center of a torus or sphere. The pair is the IR [`OrthonormalFrame3`] and is
-/// admitted by its measurement, so an analytic carrier takes the held origin and frame
-/// without a second admission.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PositionalFrame {
     origin: FinitePoint3,
@@ -820,16 +793,7 @@ impl PositionalFrame {
 pub(crate) struct PositionalCylinderFrame {
     parameter_bounds: Option<[[f64; 2]; 2]>,
     frame: PositionalFrame,
-    /// Cylinder radius.
     radius: PositiveLength,
-    /// Distance between the axial ends.
-    ///
-    /// The type carries the sign and the finiteness of a present extent, so a reader converting
-    /// one to an IR length runs a total conversion and states no refusal arm.
-    ///
-    /// `None` states a file condition and not a decode gap: the body either carries no axial
-    /// extent field, or carries an axial span that its own nonzero tolerance refuses. A reader
-    /// that needs an extent takes one from the surrounding feature or states no geometry.
     length: Option<PositiveLength>,
 }
 
@@ -897,8 +861,6 @@ impl PositionalCylinderFrame {
     }
 }
 
-/// The angles from `bounds[0]` to `bounds[1]` where `u cos + v sin` can be least
-/// or greatest: both ends, and the turning angles between them.
 fn arc_extreme_angles(u: f64, v: f64, bounds: [f64; 2]) -> impl Iterator<Item = f64> {
     let lower = bounds[0].rem_euclid(std::f64::consts::TAU);
     let upper = lower + bounds[1] - bounds[0];
@@ -910,7 +872,6 @@ fn arc_extreme_angles(u: f64, v: f64, bounds: [f64; 2]) -> impl Iterator<Item = 
     [lower, upper].into_iter().chain(turning)
 }
 
-/// Complete model-space carrier decoded from a positional cone row.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PositionalConeFrame {
     frame: PositionalFrame,
@@ -940,9 +901,7 @@ impl PositionalConeFrame {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PositionalTorusFrame {
     frame: PositionalFrame,
-    /// Major radius; zero selects the sphere form.
     major_radius: NonNegativeLength,
-    /// Minor radius.
     minor_radius: PositiveLength,
 }
 
@@ -1021,9 +980,7 @@ pub(crate) struct TorusRadiusOverrides {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TorusRadius2Encoding {
-    /// The scalar stores `radius2` directly.
     Direct,
-    /// The scalar stores the outer ring radius `radius1 + radius2`.
     OuterRingDifference,
 }
 
@@ -2438,9 +2395,7 @@ fn type24_round_edge_separator_end(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LocalSystemClassification {
-    /// Compact byte-characterised local-system form.
     Simple,
-    /// Structurally bounded chunk outside the compact form.
     Unclassified,
 }
 
@@ -2533,18 +2488,13 @@ pub(crate) fn uses_matrix_column_frame(frame: &PlaneLocalSystem) -> bool {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PlaneEnvelope {
-    /// Four 2D bound values followed by two 3D corner triples.
     Standard {
-        /// Two parameter-space bound pairs.
         bounds_2d: [[Option<f64>; 2]; 2],
-        /// Two model-space corner triples.
         corners_3d: [[Option<f64>; 3]; 2],
     },
     /// `0x0e` variant with three prefix values and two 3D corner triples.
     Compact {
-        /// Three envelope-prefix values.
         prefix: [Option<f64>; 3],
-        /// Two model-space corner triples.
         corners_3d: [[Option<f64>; 3]; 2],
     },
 }
@@ -2560,6 +2510,31 @@ pub(crate) struct PlaneEnvelopeRecord {
     pub(crate) offset: usize,
 }
 
+impl PlaneEnvelopeRecord {
+    pub(crate) fn corners_3d(&self) -> &[[Option<f64>; 3]; 2] {
+        match &self.envelope {
+            PlaneEnvelope::Standard { corners_3d, .. }
+            | PlaneEnvelope::Compact { corners_3d, .. } => corners_3d,
+        }
+    }
+
+    /// The plane at the one coordinate on which the corners are equal, when
+    /// they are proven to differ on the other two.
+    pub(crate) fn held_plane(&self) -> Option<OutlinePlane> {
+        let axis = sole_held_axis(self.corner_coordinate_equal)?;
+        (0..3)
+            .all(|other| other == axis || self.corner_coordinate_equal[other] == Some(false))
+            .then_some(())?;
+        let coordinate = self.corners_3d()[0][axis]?;
+        Some(OutlinePlane::held(
+            self.surface_id,
+            axis,
+            coordinate,
+            self.offset,
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct OutlinePlane {
     pub(crate) surface_id: u32,
@@ -2570,6 +2545,27 @@ pub(crate) struct OutlinePlane {
 }
 
 impl OutlinePlane {
+    /// The plane that holds the coordinate of model axis `axis`.
+    fn held(surface_id: u32, axis: usize, coordinate: f64, offset: usize) -> Self {
+        let mut origin = [0.0; 3];
+        origin[axis] = coordinate;
+        Self {
+            surface_id,
+            origin,
+            normal: [
+                UnitVector3::X_AXIS,
+                UnitVector3::Y_AXIS,
+                UnitVector3::Z_AXIS,
+            ][axis],
+            u_axis: if axis == 0 {
+                UnitVector3::Y_AXIS
+            } else {
+                UnitVector3::X_AXIS
+            },
+            offset,
+        }
+    }
+
     pub(crate) fn normal(&self) -> [f64; 3] {
         Vector3::from(self.normal).into()
     }
@@ -2586,51 +2582,16 @@ pub(crate) fn unique_outline_plane(
     exactly_one(planes.iter().filter(|plane| plane.surface_id == surface_id))
 }
 
-/// Derive axis-aligned plane equations from complete, non-degenerate outline
-/// corner pairs. Ambiguous pairs with zero or multiple held axes are withheld.
+/// The one axis on which the two corners of a flat box are equal.
+pub(crate) fn sole_held_axis(equal: [Option<bool>; 3]) -> Option<usize> {
+    exactly_one((0..3).filter(|axis| equal[*axis] == Some(true)))
+}
+
 fn outline_planes(envelopes: &[PlaneEnvelopeRecord]) -> Vec<OutlinePlane> {
-    let mut result = Vec::new();
-    for record in envelopes {
-        let corners = match &record.envelope {
-            PlaneEnvelope::Standard { corners_3d, .. }
-            | PlaneEnvelope::Compact { corners_3d, .. } => corners_3d,
-        };
-        let mut held = (0..3).filter(|axis| record.corner_coordinate_equal[*axis] == Some(true));
-        let Some(axis) = held.next() else {
-            continue;
-        };
-        if held.next().is_some()
-            || record
-                .corner_coordinate_equal
-                .iter()
-                .enumerate()
-                .any(|(candidate, equal)| candidate != axis && *equal != Some(false))
-        {
-            continue;
-        }
-        let Some(coordinate) = corners[0][axis] else {
-            continue;
-        };
-        let mut origin = [0.0; 3];
-        origin[axis] = coordinate;
-        let normal = [
-            UnitVector3::X_AXIS,
-            UnitVector3::Y_AXIS,
-            UnitVector3::Z_AXIS,
-        ][axis];
-        let u_axis = if axis == 0 {
-            UnitVector3::Y_AXIS
-        } else {
-            UnitVector3::X_AXIS
-        };
-        result.push(OutlinePlane {
-            surface_id: record.surface_id,
-            origin,
-            normal,
-            u_axis,
-            offset: record.offset,
-        });
-    }
+    let mut result = envelopes
+        .iter()
+        .filter_map(PlaneEnvelopeRecord::held_plane)
+        .collect::<Vec<_>>();
     result.as_mut_slice().sort_by_key(|left| left.offset);
     result
 }
@@ -2772,38 +2733,18 @@ pub(crate) fn positional_frame_planes(
                 continue;
             }
             let scale = values.iter().map(|value| value.abs()).fold(1.0, f64::max);
-            let equal = std::array::from_fn::<_, 3, _>(|axis| {
-                (values[axis] - values[axis + 3]).abs() <= EPS_SURFACE_AGREEMENT * scale
+            let equal = std::array::from_fn(|axis| {
+                Some((values[axis] - values[axis + 3]).abs() <= EPS_SURFACE_AGREEMENT * scale)
             });
-            let mut held = equal
-                .iter()
-                .enumerate()
-                .filter_map(|(axis, equal)| equal.then_some(axis));
-            let Some(axis) = held.next() else {
+            let Some(axis) = sole_held_axis(equal) else {
                 continue;
             };
-            if held.next().is_some() {
-                continue;
-            }
-            let mut origin = [0.0; 3];
-            origin[axis] = values[axis];
-            let normal = [
-                UnitVector3::X_AXIS,
-                UnitVector3::Y_AXIS,
-                UnitVector3::Z_AXIS,
-            ][axis];
-            let u_axis = if axis == 0 {
-                UnitVector3::Y_AXIS
-            } else {
-                UnitVector3::X_AXIS
-            };
-            candidates.push(OutlinePlane {
-                surface_id: record.surface_id,
-                origin,
-                normal,
-                u_axis,
-                offset: record.body_offset + offset,
-            });
+            candidates.push(OutlinePlane::held(
+                record.surface_id,
+                axis,
+                values[axis],
+                record.body_offset + offset,
+            ));
         }
         candidates.dedup_by(|first, second| {
             first.origin == second.origin
@@ -2864,11 +2805,7 @@ pub(crate) fn frame_bound_outline_plane(
     if record.corner_coordinate_equal[axis] != Some(true) && !shortened_held_coordinate {
         return None;
     }
-    let corners = match &record.envelope {
-        PlaneEnvelope::Standard { corners_3d, .. } | PlaneEnvelope::Compact { corners_3d, .. } => {
-            corners_3d
-        }
-    };
+    let corners = record.corners_3d();
     let coordinate = corners[0][axis]?;
     let mut origin = [0.0; 3];
     origin[axis] = coordinate;
@@ -2923,11 +2860,7 @@ fn envelope_reconciles_with_frames(
     record: &PlaneEnvelopeRecord,
     frames: &[PlaneLocalSystem],
 ) -> bool {
-    let corners = match &record.envelope {
-        PlaneEnvelope::Standard { corners_3d, .. } | PlaneEnvelope::Compact { corners_3d, .. } => {
-            corners_3d
-        }
-    };
+    let corners = record.corners_3d();
     let mut found = false;
     for frame in frames
         .iter()
@@ -2980,7 +2913,7 @@ pub(crate) fn reconcile_plane_envelope_literals(
             if has_frame {
                 envelope_reconciles_with_frames(candidate, frames)
             } else {
-                !outline_planes(std::slice::from_ref(candidate)).is_empty()
+                candidate.held_plane().is_some()
             }
         };
         if !matches!(record.envelope, PlaneEnvelope::Standard { .. }) || reconciles(record) {
@@ -3084,7 +3017,6 @@ struct SurfaceArrayFrame {
 struct ForwardFind<'a> {
     haystack: &'a [u8],
     needle: &'a [u8],
-    /// The offset of the previous query and its answer.
     previous: Option<(usize, Option<usize>)>,
 }
 
@@ -3198,8 +3130,6 @@ fn complete_surface_array_bounds_for_rows(
     bounds
 }
 
-/// Rows of the reading a payload passes over, in one counted `srf_array`
-/// frame or outside every counted frame, that its kept reading lacks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackedRowReading {
     pub(crate) frame_start: Option<usize>,
@@ -3209,9 +3139,7 @@ pub(crate) struct PackedRowReading {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeptRowReading {
-    /// The packed `c0..df XX YY` reading.
     Packed,
-    /// The one- and two-byte reading.
     Compact,
 }
 
@@ -3447,8 +3375,6 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
             .iter()
             .any(|(start, end)| row.offset >= *start && row.offset < *end)
     });
-    // Bytes inside a parameter value are no row, so they leave before the
-    // identifiers of the rows are compared.
     let mut id_counts = std::collections::BTreeMap::<u32, usize>::new();
     for row in &result {
         match id_counts.entry(row.id) {
@@ -3459,10 +3385,6 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
         }
     }
     result.retain(|row| id_counts.get(&row.id) == Some(&1));
-    // A truncated prototype field can be followed by bytes before the next
-    // named field that match a row header by accident. Retire those candidates
-    // only when the containing counted frame would otherwise be overfull (which
-    // makes framed_rows discard the whole frame); a normal frame keeps them.
     if !prototype_parameter_gap_spans.is_empty() {
         let mut retire = vec![false; result.len()];
         for frame in &frames {
@@ -3852,9 +3774,6 @@ struct NamedPrototypeParameterRange<'a> {
     offset: usize,
     value_offset: usize,
     value_end: usize,
-    /// End of this prototype field's byte region when it is cut at a compound
-    /// close: the bytes before the next named field are still prototype data,
-    /// but only retired when a counted frame would otherwise be overfull.
     filter_end: usize,
 }
 
@@ -4623,11 +4542,8 @@ pub(crate) fn parameter_records(
 
 #[derive(Debug, Clone, Copy)]
 struct InlineSurfaceEnvelope {
-    /// Axial parameter bounds.
     axial: [f64; 2],
-    /// Two model-space outline corners.
     corners: [[Option<f64>; 3]; 2],
-    /// Offset of the envelope close relative to the bounded row body.
     close: usize,
 }
 
@@ -4866,6 +4782,24 @@ fn legacy_inline_surface_body(
         .or(referenced_envelope)
         .or(selector_envelope)
     else {
+        if kind == SurfaceKind::TorusOrSphere {
+            if let Some((close, frame)) = (0..body.len()).find_map(|close| {
+                (body[close] == psb::token::COMPOUND_CLOSE)
+                    .then(|| decode_positional_torus_frame(&body[..close], cache))
+                    .flatten()
+                    .map(|frame| (close, frame))
+            }) {
+                return Ok(Some(InlineSurfaceBody {
+                    rotation_frame: false,
+                    terminal_close: Some(close),
+                    matrix_frame: false,
+                    carrier: Some(InlineSurfaceCarrier::Torus(frame)),
+                    rotation_cylinder: false,
+                    type26_minor_radius: InlineType26MinorRadius::Absent,
+                    withheld_cone_origin_start: None,
+                }));
+            }
+        }
         return inline_surface_suffix_body(ctx, kind, body, cache);
     };
     let Some(local_start) = envelope.close.checked_add(1) else {
@@ -5693,8 +5627,6 @@ fn inline_vector_norm(vector: [f64; 3]) -> f64 {
         .sqrt()
 }
 
-/// The unit first direction, the stored axis, and the axis length of a prefix
-/// whose three stored directions are orthonormal.
 fn orthonormal_inline_frame(
     prefix: ResolvedInlineLocalSystemFrame,
 ) -> Option<([f64; 3], [f64; 3], f64)> {
@@ -6381,25 +6313,9 @@ fn decode_positional_torus_frame(
     candidate
 }
 
-fn decode_positional_torus_after_envelope(
-    body: &[u8],
-    local_start: usize,
-    cache: &scalar::ScalarCache,
-) -> Option<PositionalTorusFrame> {
-    let local = body.get(local_start..)?;
-    let (slots, frame_end) = scalar::decode_positional_torus_local_system_prefix(local, cache)
-        .or_else(|| scalar::decode_cylinder_rotation_prefix(local, cache))?;
-    let cursor = local_start.checked_add(frame_end)?;
-    let (major_radius, next) = scalar::decode_type26_radius_slot(body, cursor, cache)?;
-    let (minor_radius, end) = scalar::decode_type26_radius_slot(body, next, cache)?;
-    (end == body.len()
-        && major_radius.is_finite()
-        && major_radius >= 0.0
-        && minor_radius.is_finite()
-        && minor_radius > 0.0)
-        .then_some(())?;
-
-    let slots = slots.get();
+pub(super) fn orthonormal_local_system_frame(
+    slots: [f64; 12],
+) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
     let [ref_x, transverse_x, axis_x, ref_y, transverse_y, axis_y, ref_z, transverse_z, axis_z, origin_x, origin_y, origin_z] =
         slots;
     let origin = [origin_x, origin_y, origin_z];
@@ -6444,6 +6360,27 @@ fn decode_positional_torus_after_envelope(
     if (0..3).any(|axis| (cross[axis] - stored_axis[axis]).abs() > EPS_FRAME_AGREEMENT) {
         return None;
     }
+    Some((origin, stored_axis, ref_direction))
+}
+
+fn decode_positional_torus_after_envelope(
+    body: &[u8],
+    local_start: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<PositionalTorusFrame> {
+    let local = body.get(local_start..)?;
+    let (slots, frame_end) = scalar::decode_positional_torus_local_system_prefix(local, cache)
+        .or_else(|| scalar::decode_cylinder_rotation_prefix(local, cache))?;
+    let cursor = local_start.checked_add(frame_end)?;
+    let (major_radius, next) = scalar::decode_type26_radius_slot(body, cursor, cache)?;
+    let (minor_radius, end) = scalar::decode_type26_radius_slot(body, next, cache)?;
+    (end == body.len()
+        && major_radius.is_finite()
+        && major_radius >= 0.0
+        && minor_radius.is_finite()
+        && minor_radius > 0.0)
+        .then_some(())?;
+    let (origin, stored_axis, ref_direction) = orthonormal_local_system_frame(slots.get())?;
     PositionalTorusFrame::new(
         origin,
         stored_axis,
@@ -6589,6 +6526,11 @@ fn cone_frame_from_local_slots(
 fn compact_cone_local_slots(body: &[u8], cache: &scalar::ScalarCache) -> Option<[f64; 12]> {
     if let Some(slots) = scalar::axis_unit_matrix_slots(body, cache) {
         return Some(slots.get());
+    }
+    if let Some((slots, end)) = scalar::decode_positional_torus_local_system_prefix(body, cache) {
+        if end == body.len() {
+            return Some(slots.get());
+        }
     }
     let mut refusal = ScalarBodyRefusal::default();
     let slots = sequential_named_local_system_slots(body, 12, cache, &mut refusal)?;
@@ -7182,6 +7124,18 @@ fn scalar_surface_body_compound_close(
         if let Some(close) = (0..body.len()).find(|&close| {
             body[close] == psb::token::COMPOUND_CLOSE
                 && decode_positional_torus_frame(&body[..close], cache).is_some()
+        }) {
+            return Some(close);
+        }
+    }
+    if kind == SurfaceKind::Cylinder {
+        if let Some(close) = (0..body.len()).find(|&close| {
+            body[close] == psb::token::COMPOUND_CLOSE
+                && cylinder_frame_readers::decode_positional_orthonormal_cylinder_frame(
+                    &body[..close],
+                    cache,
+                )
+                .is_some()
         }) {
             return Some(close);
         }
@@ -8251,17 +8205,13 @@ fn plane_triple_frame(slots: &[Option<f64>], axes: [[usize; 3]; 3]) -> PlaneFram
     )
 }
 
-/// What one bounded plane local-system body states.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PlaneLocalSystemReading {
-    /// A complete admitted twelve-slot frame.
     Frame(
         cadmpeg_ir::units::FiniteVector<12>,
         scalar::PlaneSupportFrameLayout,
     ),
-    /// A compact rotation whose complete-field admission fails for the reason.
     Refused(&'static str),
-    /// No production reads the body.
     Unread,
 }
 

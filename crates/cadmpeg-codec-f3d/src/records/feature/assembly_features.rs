@@ -24,11 +24,8 @@ const TYPED_INSERT_SCOPE_TAIL: u64 = 196;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InsertPrologueHead {
-    /// Ten zero bytes.
     TenZero,
-    /// Nine zero bytes and `01 00 00 00 00`.
     Marked,
-    /// Nine zero bytes, `01 00 00 00 00` and four zero bytes.
     MarkedShifted,
 }
 
@@ -48,7 +45,6 @@ impl InsertPrologueForm {
         }
     }
 
-    /// The byte length from the primary header through the null GUID.
     pub(crate) fn length(self) -> u64 {
         use crate::layout::component_insert_identity_scope_272_prefix as fourteen_byte_head_identity;
         use crate::layout::component_insert_identity_scope_276_prefix as shifted_identity;
@@ -273,8 +269,7 @@ cadmpeg_core::named_optional_field!(
     "occurrence_key_offset"
 );
 /// External occurrence and placement joined through a `Component Insert` scope.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignComponentInsertConstructionWire")]
 pub(crate) struct DesignComponentInsertConstruction {
     /// Scope-owned relation record.
@@ -295,27 +290,6 @@ pub(crate) struct DesignComponentInsertConstruction {
     /// Explicit scope-local placement and its optional repeated carrier location.
     /// Absence is the encoded identity form.
     pub(crate) placement: Option<DesignComponentInsertMatrix>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static COMPONENT_INSERT_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignComponentInsertConstruction {
-    fn clone(&self) -> Self {
-        COMPONENT_INSERT_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            relation_record_index: self.relation_record_index,
-            carrier_record_index: self.carrier_record_index,
-            occurrence_identity: self.occurrence_identity,
-            neutron_role: self.neutron_role.clone(),
-            neutron_role_offset: self.neutron_role_offset,
-            occurrence_key: self.occurrence_key.clone(),
-            placement: self.placement.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -686,8 +660,7 @@ const MATRIX_BYTES: u64 = 128;
 const GUID_KEY_UNITS: usize = 36;
 
 /// One exact local component-occurrence carrier.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignComponentOccurrenceWire")]
 pub(crate) struct DesignComponentOccurrence {
     /// Stable native record identity.
@@ -728,17 +701,11 @@ pub(crate) enum DesignComponentOccurrenceFrame {
     /// The 229-byte identity frame or the 357-byte matrix frame.
     Fixed,
     EmptyAttributes,
-    /// A fixed frame with typed definition and owner references. A
-    /// non-empty `role` lengthens the frame by its code units.
     FixedTyped {
         separated: bool,
         role: Option<String>,
     },
-    /// The attributed frame, with a counted attribute run and an occurrence
-    /// key that can be a decimal key.
     Attributed(Box<DesignAttributedOccurrenceFrame>),
-    /// A frame with a source placement before the GUIDs and a local placement
-    /// after the repeated component reference.
     LeadingFlag(DesignLeadingFlagOccurrenceFrame),
 }
 
@@ -828,35 +795,6 @@ pub(crate) enum DesignOccurrenceAttributeValue {
     InternedText(String),
 }
 
-#[cfg(test)]
-thread_local! {
-    static COMPONENT_OCCURRENCE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignComponentOccurrence {
-    fn clone(&self) -> Self {
-        COMPONENT_OCCURRENCE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            class_tag: self.class_tag.clone(),
-            record_index: self.record_index,
-            byte_offset: self.byte_offset,
-            component_record_index: self.component_record_index,
-            component_guid: self.component_guid.clone(),
-            occurrence_guid: self.occurrence_guid.clone(),
-            placement: self.placement,
-            owner_entity: self.owner_entity,
-            frame: self.frame.clone(),
-            path_discriminator: self.path_discriminator,
-            owner_type_guid: self.owner_type_guid.clone(),
-            current_pose: self.current_pose.clone(),
-            operation_pose: self.operation_pose.clone(),
-            instance_name: self.instance_name.clone(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignComponentOccurrenceDraft {
     pub(crate) id: String,
@@ -872,11 +810,10 @@ pub(crate) struct DesignComponentOccurrenceDraft {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DesignComponentOccurrencePlacement {
-    /// Identity placement of the first occurrence; the frame stores no matrix.
     Base,
-    /// A later occurrence with a stored identity marker.
-    Identity { ordinal: NonZeroU32 },
-    /// Explicit matrix and one-based occurrence ordinal.
+    Identity {
+        ordinal: NonZeroU32,
+    },
     Explicit {
         ordinal: NonZeroU32,
         transform: SketchPlacementMatrix,
@@ -949,8 +886,6 @@ impl DesignComponentOccurrence {
         Ok(self)
     }
 
-    /// How many bytes earlier than a GUID key a shorter occurrence key of a
-    /// fixed frame ends.
     fn short_key_bytes(&self) -> u64 {
         let units = self.occurrence_guid.as_str().encode_utf16().count();
         GUID_KEY_UNITS.checked_sub(units).map_or(0, |shorter| {
@@ -1230,7 +1165,6 @@ impl DesignComponentOccurrence {
         self.byte_offset
     }
 
-    /// Component GUID byte offset.
     pub(crate) fn component_guid_offset(&self) -> u64 {
         match &self.frame {
             DesignComponentOccurrenceFrame::Fixed => self.byte_offset + 48,
@@ -1254,7 +1188,6 @@ impl DesignComponentOccurrence {
         }
     }
 
-    /// Occurrence GUID byte offset.
     fn occurrence_guid_offset(&self) -> u64 {
         match &self.frame {
             DesignComponentOccurrenceFrame::Fixed => self.byte_offset + 124,

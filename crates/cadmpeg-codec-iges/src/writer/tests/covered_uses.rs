@@ -189,7 +189,7 @@ pub(super) fn cube_with_pcurves(covered: bool) -> CadIr {
     ir
 }
 
-fn first_face_sheet(mut ir: CadIr) -> CadIr {
+pub(super) fn first_face_sheet(mut ir: CadIr) -> CadIr {
     let geometry = &mut ir.geometry;
     geometry.bodies[0].kind = BodyKind::Sheet;
     let face = geometry.faces[0].clone();
@@ -244,13 +244,8 @@ fn first_face_sheet(mut ir: CadIr) -> CadIr {
 }
 
 struct Trace {
-    /// The ends of the coedge.
     ends: [Point3; 2],
-    /// The points of the use at the [`SAMPLES`] of its run from the start
-    /// to the end of the coedge.
     samples: Vec<Point3>,
-    /// The degree, the lifted poles, the weights and the knot span of a
-    /// B-spline curve.
     nurbs: Option<(u32, Vec<Point3>, Vec<f64>, f64)>,
 }
 

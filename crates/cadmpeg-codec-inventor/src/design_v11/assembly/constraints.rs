@@ -16,7 +16,7 @@ use cadmpeg_ir::math::array::cross;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
     AxisValue, Construction, FrameAxis, FrameValue, PlaneValue,
@@ -92,7 +92,7 @@ pub(crate) fn project(
         (occurrence.id.clone(), occurrence.transform)
     });
     let mut features = Vec::new();
-    let mut rejections: Vec<(InventorLossCode, usize, Vec<String>)> = Vec::new();
+    let mut rejections: Vec<(InventorLossCode, NamedCount)> = Vec::new();
     for node in constraints {
         match joint(&occurrences, &root_id, node) {
             Ok(feature) => {
@@ -103,29 +103,28 @@ pub(crate) fn project(
                 return Err(error);
             }
             Err(Failure::Reject(rejection)) => {
-                let example = format!(
+                let name = format_args!(
                     "inventor:assembly:constraint#{}-{} ({})",
                     node.segment_token, node.record_ordinal, rejection.reason
                 );
                 match rejections
                     .iter_mut()
-                    .find(|(code, _, _)| *code == rejection.code)
+                    .find(|(code, _)| *code == rejection.code)
                 {
-                    Some((_, count, examples)) => {
-                        *count += 1;
-                        if examples.len() < MAX_LOSS_EXAMPLES {
-                            examples.push(example);
-                        }
-                    }
-                    None => rejections.push((rejection.code, 1, vec![example])),
+                    Some((_, constraints)) => constraints.push(name),
+                    None => rejections.push((
+                        rejection.code,
+                        NamedCount::showing(MAX_LOSS_EXAMPLES).with([name]),
+                    )),
                 }
             }
         }
     }
-    for (code, count, examples) in &rejections {
+    for (code, constraints) in &rejections {
         losses.push((*code).note(format!(
-            "{count} assembly constraint(s) keep their native records; first: {}",
-            examples.join("; ")
+            "{} assembly constraint(s) keep their native records: {}",
+            constraints.count(),
+            constraints.separated("; ")
         )));
     }
     if features.is_empty() {
@@ -452,10 +451,6 @@ fn pick_selection(side: &ConstraintSide<'_>, context: &PickContext) -> OrderedSe
     OrderedSelection::one(Anchor::Current, pick)
 }
 
-/// The connector of a side: a construction on a pick of the side's geometry
-/// copy, with the copy's value as its resolved value in the owner's
-/// coordinates, in millimetres. A suppressed constraint states no resolved
-/// value.
 fn connector(
     side: &ConstraintSide<'_>,
     context: &PickContext,
@@ -547,9 +542,6 @@ fn in_mm(point: [f64; 3]) -> [f64; 3] {
     point.map(|value| value * MM_PER_CM)
 }
 
-/// The resolved plane of a copy: origin in millimetres, normal and u axis as
-/// unit vectors. The stored axes need not be unit; the reader normalizes
-/// them and refuses only a zero or non-finite vector.
 fn plane_value(origin: [f64; 3], normal: [f64; 3], u: [f64; 3]) -> Result<PlaneValue, String> {
     let [x, y, z] = in_mm(origin);
     let origin = FinitePoint3::new(Point3::new(x, y, z))
@@ -565,9 +557,6 @@ fn plane_value(origin: [f64; 3], normal: [f64; 3], u: [f64; 3]) -> Result<PlaneV
     })
 }
 
-/// The resolved axis of a copy: point in millimetres, direction as a unit
-/// vector. The stored direction need not be unit; the reader normalizes it
-/// and refuses only a zero or non-finite vector.
 fn axis_value(point: [f64; 3], direction: [f64; 3]) -> Result<AxisValue, String> {
     let [x, y, z] = in_mm(point);
     let origin = FinitePoint3::new(Point3::new(x, y, z))
@@ -577,9 +566,6 @@ fn axis_value(point: [f64; 3], direction: [f64; 3]) -> Result<AxisValue, String>
     Ok(AxisValue { origin, direction })
 }
 
-/// The resolved direction of a copy as a unit vector. The stored direction
-/// need not be unit; the reader normalizes it and refuses only a zero or
-/// non-finite vector.
 fn direction_value(direction: [f64; 3]) -> Result<UnitVector3, String> {
     UnitVector3::normalized(Vector3::new(direction[0], direction[1], direction[2]))
         .ok_or_else(|| "the direction is zero or not finite".to_owned())
@@ -936,7 +922,6 @@ fn placed_geometry(
     Ok((&side.geometry, transform, turned))
 }
 
-/// The placed direction, negated when `turned`.
 fn turned_direction(transform: &Transform, direction: [f64; 3], turned: bool) -> [f64; 3] {
     let direction = placed_direction(transform, direction);
     if turned {
@@ -946,9 +931,6 @@ fn turned_direction(transform: &Transform, direction: [f64; 3], turned: bool) ->
     }
 }
 
-/// The point `point` in millimetres and the direction `direction` that
-/// `transform` places, the direction negated when `turned`. A zero or
-/// non-finite direction states no sense or offset, so no rule holds on it.
 fn placed_line_at(
     transform: &Transform,
     point: [f64; 3],
@@ -1080,9 +1062,6 @@ fn verify_line_plane(
     Ok(())
 }
 
-/// Checks a mate on two placed lines: parallel directions and collinear axes.
-/// `opposed` is the sense that a turned line mate states after the turn bits
-/// negate the stored directions.
 fn verify_lines(
     first: SidePlacement<'_>,
     second: SidePlacement<'_>,
@@ -1381,12 +1360,6 @@ fn required_gap(node: &ConstraintNode<'_>) -> Result<f64, Failure> {
         .ok_or_else(|| operands_native("the joint stores no length value").into())
 }
 
-/// The motion, offset, and alignment of a frame joint.
-///
-/// The stored separation is the first origin measured from the second along
-/// the second z axis. The neutral offset states the second origin in the
-/// first frame, so its z is that separation negated when the axes are
-/// aligned and the separation itself when they are opposed.
 fn motion_kind(
     kind: ProjectedKind,
     node: &ConstraintNode<'_>,
@@ -2252,7 +2225,6 @@ mod tests {
         .is_err());
     }
 
-    /// Projects `nodes` into a fresh assembly.
     fn project_nodes(nodes: &[ConstraintNode<'static>]) -> (CadIr, Vec<LossNote>) {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -2263,7 +2235,6 @@ mod tests {
         (ir, losses)
     }
 
-    /// A compact matrix that translates by `centimetres` along x.
     fn x_shift_cm(centimetres: f64) -> CompactMatrix {
         CompactMatrix::try_from_rows(
             0x8421,
@@ -2288,7 +2259,6 @@ mod tests {
         &members.as_slice()[0]
     }
 
-    /// A right-handed frame at `origin`, in centimetres.
     fn frame_geometry(origin: [f64; 3]) -> GeometryCopy {
         GeometryCopy::Frame {
             origin,

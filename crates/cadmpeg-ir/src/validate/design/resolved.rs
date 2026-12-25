@@ -175,14 +175,9 @@ struct Resolver<'a, 'g, 'c> {
     graph: &'g RefGraph<'g>,
     geom_first: u32,
     geom_len: usize,
-    /// Maps a `RefGraph` record id index (`0..graph.record_count()`) to its
-    /// first slot in `ir.geometry`, or `None` if absent from `ir.geometry`.
     geom_slot_by_id: Vec<Option<u32>>,
-    /// CSR offsets indexed by `slot - geom_first` (`len == geom_len + 1`).
     derived_child_offsets: Vec<u32>,
-    /// Derived child slots (body -> regions, shell -> faces).
     derived_child_slots: Vec<u32>,
-    /// The entries of `ir.design.names` by the slot of the record they name.
     names_by_slot: OnceLock<SlotNames<'g>>,
 }
 
@@ -443,8 +438,6 @@ pub(crate) fn leaves_state(
     !held && (topology.contains(target) || !IdentitySet::contains(ids, target))
 }
 
-/// The topology arena of each record id of `topology`, keeping the first of
-/// a repeated one.
 fn arenas(topology: &Topology) -> HashMap<&str, Arena, FastBuildHasher> {
     let mut arenas = HashMap::default();
     for (arena, id, _) in records(topology) {
@@ -539,7 +532,7 @@ pub(super) fn check_resolved_states(
             if wave.len() < 2 {
                 break;
             }
-            let forks = ctx.fork_each(workers, &wave, |fork_ctx, &idx| {
+            let checked = ctx.fork_prefix(workers, &wave, |fork_ctx, &idx| {
                 let weight = weights[idx];
                 let run = || {
                     let (below, roots) = &bottoms[idx];
@@ -588,16 +581,10 @@ pub(super) fn check_resolved_states(
                 }
                 run()
             });
-            let mut wave_refused = forks.len() < wave.len();
-            for fork in forks {
-                if !ctx.commit_fork(&fork) {
-                    wave_refused = true;
-                    break;
-                }
-                for (at, found) in fork.value {
-                    by_record[at] = found;
-                }
-                committed_bottoms += 1;
+            let wave_refused = checked.len() < wave.len();
+            committed_bottoms += checked.len();
+            for (at, found) in checked.into_iter().flatten() {
+                by_record[at] = found;
             }
             if wave_refused {
                 break;
@@ -636,7 +623,7 @@ pub(super) fn check_resolved_states(
             #[cfg(test)]
             let cap =
                 crate::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
-            let forks = ctx.fork_each(width, &weighted, |fork_ctx, &(batch, weight)| {
+            let checked = ctx.fork_prefix(width, &weighted, |fork_ctx, &(batch, weight)| {
                 let run = || {
                     let rules = StateRules::new(fork_ctx, ids.native_view());
                     let per_batch_cap = (workers / width).max(1);
@@ -674,11 +661,8 @@ pub(super) fn check_resolved_states(
                 }
                 run()
             });
-            for (fork, batch) in forks.into_iter().zip(&batches) {
-                if !ctx.commit_fork(&fork) {
-                    break;
-                }
-                for (at, found) in fork.value {
+            for (results, batch) in checked.into_iter().zip(&batches) {
+                for (at, found) in results {
                     by_record[at] = found;
                 }
                 committed += batch.len();

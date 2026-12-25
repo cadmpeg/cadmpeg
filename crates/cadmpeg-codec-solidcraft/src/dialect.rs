@@ -37,9 +37,7 @@ const DECLARED_FORMAT_PENDING: &str = "format_pending";
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Encoding<'a> {
-    /// A plain JSON document.
     Json,
-    /// A ZIP container with this marker.
     Container(&'a Marker),
 }
 
@@ -48,7 +46,6 @@ enum Band {
     V57,
     V58To86,
     Earlier,
-    /// Format 58 with the pending changes admitted by the earlier reader.
     Pending,
 }
 

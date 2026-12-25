@@ -353,6 +353,43 @@ pub(super) fn decode_positional_cylinder_frame(
         decode_directrix_lane_axis_aligned_cylinder_frame(body, cache),
     ];
     unique_positional_cylinder_frame(candidates.into_iter().flatten())
+        .or_else(|| decode_positional_orthonormal_cylinder_frame(body, cache))
+}
+
+pub(super) fn decode_positional_orthonormal_cylinder_frame(
+    body: &[u8],
+    cache: &scalar::ScalarCache,
+) -> Option<PositionalCylinderFrame> {
+    let mut candidate = None;
+    for (offset, byte) in body.iter().enumerate() {
+        if *byte != psb::token::COMPOUND_CLOSE {
+            continue;
+        }
+        let Some(frame) =
+            decode_positional_orthonormal_cylinder_after_envelope(body, offset + 1, cache)
+        else {
+            continue;
+        };
+        if candidate.is_some_and(|existing| existing != frame) {
+            return None;
+        }
+        candidate = Some(frame);
+    }
+    candidate
+}
+
+fn decode_positional_orthonormal_cylinder_after_envelope(
+    body: &[u8],
+    local_start: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<PositionalCylinderFrame> {
+    let local = body.get(local_start..)?;
+    let (slots, frame_end) = scalar::decode_positional_torus_local_system_prefix(local, cache)?;
+    let cursor = local_start.checked_add(frame_end)?;
+    let (radius, end) = scalar::decode_type26_radius_slot(body, cursor, cache)?;
+    (end == body.len() && radius.is_finite() && radius > 0.0).then_some(())?;
+    let (origin, stored_axis, ref_direction) = super::orthonormal_local_system_frame(slots.get())?;
+    PositionalCylinderFrame::new(origin, stored_axis, ref_direction, radius, None)
 }
 
 pub(super) fn decode_selector_corner_interval_cylinder_frame(
@@ -1864,9 +1901,7 @@ struct AxisAlignedCylinderAxes {
 struct AxisAlignedCorners {
     first: [f64; 3],
     second: [f64; 3],
-    /// Corner-to-corner extent per model axis.
     spans: [f64; 3],
-    /// The largest magnitude the body states, at least one. Every tolerance scales with it.
     scale: f64,
 }
 

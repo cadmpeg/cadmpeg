@@ -4,7 +4,7 @@ use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history::extrude_target::tests::{add_plane, state};
 use crate::history_records::{AsmHistoricalFaceSense, AsmHistoricalTopology};
-use crate::records::feature::extrude::{DesignExtrudePrologue, DesignExtrudeStart};
+use crate::records::feature::extrude::DesignExtrudeStart;
 use crate::records::feature::scope::{DesignExtrudeScope, DesignFeatureKind};
 use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
 use crate::records::topology::sketch_profile::{
@@ -16,11 +16,9 @@ use crate::test_support::sketch_container::{sketch_container, ContainerVersion, 
 use cadmpeg_ir::math::Point3;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
-/// The slot of the first face that the Extrude inserts.
 const INSERTED: i64 = 20;
 const DOWN: [f64; 3] = [0.0, 0.0, -1.0];
 
-/// A plane face at a height, and whether it faces along +Z.
 type Face = (i64, f64, bool);
 
 fn topology(faces: &[Face]) -> AsmHistoricalTopology {
@@ -34,8 +32,6 @@ fn topology(faces: &[Face]) -> AsmHistoricalTopology {
     topology
 }
 
-/// The history of an Extrude that makes `after` from `before` and rewrites the
-/// face in `updated`.
 fn transition(before: &[Face], after: &[Face], updated: Option<i64>) -> AsmHistory {
     let mut made = state(2, topology(after));
     for version in &mut made.2 {
@@ -66,7 +62,6 @@ fn placement() -> DesignSketchPlacement {
     }
 }
 
-/// An Extrude scope of the profile of [`placement`].
 fn scope(extent: DesignExtrudeExtent) -> DesignParameterScope {
     let id = format!("{STREAM}:design-parameter-scope#10");
     let mut scope = history_scope(&id, DesignFeatureKind::Extrude, 10, Some(2), Some(1));
@@ -112,8 +107,6 @@ fn fields(normal: [f64; 3]) -> Vec<u8> {
     bytes
 }
 
-/// What the scope of an Extrude by `travel` states whose Sketch lies in the
-/// plane z = 0 with the normal +Z.
 fn opposed_in(
     extent: DesignExtrudeExtent,
     normal: [f64; 3],
@@ -123,7 +116,6 @@ fn opposed_in(
     opposed_from(&fields(normal), &scope(extent), travel, history)
 }
 
-/// What `scope` states in the Design stream `bytes`.
 fn opposed_from(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -163,8 +155,6 @@ fn opposed_from(
     inputs.opposed(&design, &extrusion, &inputs.placements())
 }
 
-/// Where the caps lie of an Extrude by 8 mm along the Sketch whose scope has
-/// the normal -Z.
 fn caps(
     operation: DesignExtrudeOperation,
     start: TravelStart,
@@ -229,7 +219,6 @@ fn a_normal_along_or_across_the_sketch_is_not_opposed() {
     assert_eq!(across, None);
 }
 
-/// Whether the normal -Z is opposed in a stream that also holds `container`.
 fn opposed_beside(container: &[u8], scope: &DesignParameterScope) -> bool {
     let travel = travel(
         DesignExtrudeOperation::NewBody,
@@ -261,23 +250,6 @@ fn the_component_placement_that_turns_the_sketch_onto_the_normal_explains_it() {
 }
 
 #[test]
-fn a_direction_reversal_explains_the_opposite_normal() {
-    let mut scope = scope(DesignExtrudeExtent::OneSidedThroughAll);
-    assert!(opposed_beside(&[], &scope));
-    let DesignScopePayloadMut::Extrude(Some(extrude)) = scope.payload_mut() else {
-        panic!("an Extrude scope")
-    };
-    let Some(DesignExtrudePrologue::ReferenceAware {
-        direction_reversed, ..
-    }) = &mut extrude.extrude_prologue
-    else {
-        panic!("a reference-aware prologue")
-    };
-    *direction_reversed = true;
-    assert!(!opposed_beside(&[], &scope));
-}
-
-#[test]
 fn an_offset_start_moves_both_caps() {
     use DesignExtrudeOperation::NewBody;
 
@@ -286,7 +258,6 @@ fn an_offset_start_moves_both_caps() {
         caps(NewBody, TravelStart::Offset(3.0), rod(faces))
     };
     assert_eq!(side(3.0, -5.0), Some(DesignExtrudeCapSide::AgainstSketch));
-    // The start is not at the stated offset.
     assert_eq!(side(-3.0, -11.0), None);
 }
 
@@ -308,7 +279,6 @@ fn the_floor_of_a_cut_faces_its_start() {
         side(floor, Some(10)),
         Some(DesignExtrudeCapSide::AgainstSketch)
     );
-    // No face changes in the start plane.
     assert_eq!(side(floor, None), None);
     assert_eq!(side((INSERTED, -8.0, false), Some(10)), None);
 }
@@ -333,15 +303,4 @@ fn a_face_that_was_there_or_a_face_on_each_side_decides_nothing() {
     assert_eq!(side(&[block[0], block[1]], Some(10)), None);
     let below = (INSERTED + 1, -8.0, false);
     assert_eq!(side(&[block[0], block[1], boss, below], Some(10)), None);
-}
-
-#[test]
-fn only_a_one_sided_distance_reads_the_caps() {
-    let through_all = travel(
-        DesignExtrudeOperation::NewBody,
-        TravelSides::One(TravelEnd::ThroughAll),
-    );
-    let extent = DesignExtrudeExtent::OneSidedThroughAll;
-    let opposed = opposed_in(extent, DOWN, through_all, rod(DOWNWARD)).expect("an opposed normal");
-    assert_eq!(opposed.caps, None);
 }

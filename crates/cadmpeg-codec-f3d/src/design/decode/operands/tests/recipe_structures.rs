@@ -26,8 +26,6 @@ fn edge_recipe_structure_refuses_recursion_limit() {
     ));
 }
 
-/// An edge-recipe program whose one counted side has 3,000 payload-prefix
-/// splits, so the side search needs more work than its cap allows.
 fn exhausting_edge_recipe_program() -> Vec<i32> {
     let mut program = vec![-1, -1, 2, 0, -1, 1, -1];
     program.extend_from_slice(&[1, -1, 2, 5, -1, 7, -1]);

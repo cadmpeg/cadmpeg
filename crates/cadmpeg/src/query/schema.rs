@@ -19,6 +19,7 @@ use super::item::{unknown_arena, ArenaTarget, ParsedArena};
 use super::{cell, print_json};
 use crate::application::refusal::ApplicationError;
 
+/// Target selection for `query schema`.
 #[derive(Debug, Args)]
 pub(crate) struct SchemaArgs {
     /// Schema source; omit to list the neutral arenas.
@@ -32,6 +33,7 @@ pub(crate) struct SchemaArgs {
     raw: bool,
 }
 
+/// Source of a schema projection.
 #[derive(Debug, Subcommand)]
 enum SchemaTarget {
     /// Describe compiled IR types.
@@ -175,8 +177,6 @@ fn undefined_arena(requested: &str, known: &[String]) -> String {
     )
 }
 
-/// A home's arena schemas and the arenas its schema requires. A home with no
-/// arenas has an object schema without `properties`.
 type HomeArenas<'a> = (&'a Map<String, Value>, std::collections::BTreeSet<&'a str>);
 
 fn arena_properties(schema: &Map<String, Value>) -> HomeArenas<'_> {

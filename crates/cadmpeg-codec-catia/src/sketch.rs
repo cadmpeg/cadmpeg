@@ -2,6 +2,7 @@
 //! Transfer of source-closed CATIA sketch relations.
 
 pub(crate) mod constraints;
+pub(crate) mod contours;
 pub(crate) mod frame;
 pub(crate) mod geometry;
 pub(crate) mod outer_sheet;
@@ -42,7 +43,6 @@ pub(crate) fn transfer<'a>(
 
 struct SketchRecords<'n, 'a> {
     named: &'n NamedRecords<'a>,
-    /// `None` marks an identity that two or more objects carry.
     design_objects: HashMap<&'a str, Option<&'a CatiaDesignObject>>,
     graph_scope: &'n ModelingGraphScope,
 }

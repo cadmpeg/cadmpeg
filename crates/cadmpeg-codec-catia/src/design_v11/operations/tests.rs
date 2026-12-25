@@ -27,8 +27,6 @@ fn record(name: &str, operation: Operation) -> Record {
     }
 }
 
-/// A feature's parents are an option. A pick names a feature that the
-/// container orders before it, and a design object elsewhere.
 #[test]
 fn parents_name_the_features_that_precede_and_the_objects_that_do_not() {
     let earlier = record("earlier", Operation::Plane);

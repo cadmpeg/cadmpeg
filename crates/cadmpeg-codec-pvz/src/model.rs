@@ -357,11 +357,8 @@ fn uniform_scale_transform(scale: PositiveReal) -> Result<Transform, CodecError>
 }
 
 enum Placed {
-    /// A rigid transform and the uniform scale applied before it.
     Similarity(ProperRigidTransform, PositiveReal),
-    /// A general affine transform.
     Affine(Transform),
-    /// The placement holds a non-finite value.
     Invalid,
 }
 

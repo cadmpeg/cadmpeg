@@ -232,9 +232,6 @@ fn the_box_pass_gives_no_box_for_a_ring_that_does_not_close() {
     assert!(message.ends_with("boundary.not-closed"), "{message}");
 }
 
-/// The cylinder band `r = 10`, `z ∈ [0, 30]` between its two circles. Each
-/// circle alone wraps the axis and closes no region: listing one of the two
-/// loops gives no box in either pass, rather than the box of that circle.
 #[test]
 fn the_box_pass_gives_no_box_for_a_cylinder_face_that_lists_one_of_its_two_loops() {
     let mut builder = Builder::new();
@@ -268,9 +265,6 @@ fn the_box_pass_gives_no_box_for_a_cylinder_face_that_lists_one_of_its_two_loops
     }
 }
 
-/// A plane face and a cylinder face whose one loop is a vertex loop: the
-/// face is unbounded, so neither pass gives a box, rather than the box of
-/// the point.
 #[test]
 fn the_box_pass_gives_no_box_for_a_face_bounded_by_a_vertex_loop() {
     let mut builder = Builder::new();

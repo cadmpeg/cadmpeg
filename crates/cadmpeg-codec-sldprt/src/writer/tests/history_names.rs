@@ -20,13 +20,9 @@ use crate::SldprtCodec;
 const KEYWORDS: &str = r#"<Keywords Name="Part"><Application Name="Simulation"><Keyword Name="Analysis type">Static</Keyword><Keyword Name="Mesh type">Solid Mesh</Keyword></Application><Configuration Name="Default" SourceIndex="0"/><Feature Name="Sketch1" Type="ProfileFeature" id="1"/><Extrusion Name="Boss" Type="BossExtrude" id="2"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#;
 
 struct Written {
-    /// What the writer charged.
     losses: Vec<LossNote>,
-    /// The written Keywords member.
     keywords: Vec<u8>,
-    /// The history a decode of the written file reads.
     history: FeatureHistory,
-    /// What that decode charged.
     reread: Vec<LossNote>,
 }
 
@@ -381,7 +377,6 @@ fn a_history_the_decoder_reads_from_the_written_file_is_written_and_one_it_does_
     assert!(!gives_up_history(&written.reread));
 }
 
-/// The attributes of the feature of [`wide_feature`] besides `id` and `Name`.
 const WIDE_FEATURE_ATTRIBUTES: usize = 2000;
 
 fn wide_feature() -> String {

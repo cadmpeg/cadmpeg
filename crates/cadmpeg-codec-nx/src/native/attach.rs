@@ -118,15 +118,12 @@ fn attach_container_payloads(
             .id(&cadmpeg_ir::identity_component!("opaque"), ordinal);
         annotations.note(&id, &annotation_stream, offset, Some(content.label()));
         annotations.exactness(&id, Exactness::ByteExact);
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(bytes.len()),
-            "retain NX opaque container payload",
-        )?;
-        scan.note_untyped(&id, [ArenaClass::Model, ArenaClass::Design]);
+        let data = ctx.retained_copy(bytes, "retain NX opaque container payload")?;
         push_native_unknown(
             ctx,
             unknowns,
-            UnknownRecord::retained(id, offset, bytes.to_vec(), Vec::new()),
+            UnknownRecord::retained(id, offset, data, Vec::new())
+                .with_untyped([ArenaClass::Model, ArenaClass::Design]),
         )?;
     }
     attach_jpeg_preview_assets(ctx, ir, scan, annotations, unknowns)?;
@@ -152,10 +149,16 @@ fn attach_indexed_om_unknowns(
                 )
                 .is_none()
             });
-        let note_untyped = |id: &UnknownId, is_control: bool| {
-            if ctx.container_only() || (unclassified_control && is_control) {
-                scan.note_untyped(id, [ArenaClass::Model, ArenaClass::Design]);
-            }
+        let retained = |id, offset, bytes: &[u8], is_control: bool| {
+            let data = ctx.retained_copy(bytes, "retain NX indexed object-model record")?;
+            let record = UnknownRecord::retained(id, offset, data, Vec::new());
+            Ok::<_, CodecError>(
+                if ctx.container_only() || (unclassified_control && is_control) {
+                    record.with_untyped([ArenaClass::Model, ArenaClass::Design])
+                } else {
+                    record
+                },
+            )
         };
         match &section.store {
             crate::om::IndexedStore::Fixed { records } => {
@@ -167,16 +170,8 @@ fn attach_indexed_om_unknowns(
                     let offset = entry_offset + cadmpeg_core::decode::u64_from_index(record.offset);
                     annotations.note(&id, &annotation_stream, offset, Some("OM_ENTITY_RECORD"));
                     annotations.exactness(&id, Exactness::ByteExact);
-                    ctx.retain_bytes(
-                        cadmpeg_core::decode::u64_from_index(record.bytes.len()),
-                        "retain NX indexed object-model record",
-                    )?;
-                    note_untyped(&id, false);
-                    push_native_unknown(
-                        ctx,
-                        unknowns,
-                        UnknownRecord::retained(id, offset, record.bytes.to_vec(), Vec::new()),
-                    )?;
+                    let record = retained(id, offset, record.bytes, false)?;
+                    push_native_unknown(ctx, unknowns, record)?;
                 }
             }
             crate::om::IndexedStore::OffsetOnly {
@@ -192,16 +187,8 @@ fn attach_indexed_om_unknowns(
                     let offset = entry_offset + cadmpeg_core::decode::u64_from_index(record.offset);
                     annotations.note(&id, &annotation_stream, offset, Some("OM_DATA_BLOCK"));
                     annotations.exactness(&id, Exactness::ByteExact);
-                    ctx.retain_bytes(
-                        cadmpeg_core::decode::u64_from_index(record.bytes.len()),
-                        "retain NX indexed object-model record",
-                    )?;
-                    note_untyped(&id, record_index == 0);
-                    push_native_unknown(
-                        ctx,
-                        unknowns,
-                        UnknownRecord::retained(id, offset, record.bytes.to_vec(), Vec::new()),
-                    )?;
+                    let record = retained(id, offset, record.bytes, record_index == 0)?;
+                    push_native_unknown(ctx, unknowns, record)?;
                 }
             }
         }
@@ -263,8 +250,6 @@ pub(super) fn attach(
     }
 }
 
-/// Gives up each arrangement table entry of a part whose table breaks the rule
-/// `why`.
 fn give_up_arrangements(
     ctx: &DecodeContext<'_>,
     container: &crate::container::Container,
@@ -294,9 +279,6 @@ fn give_up_arrangements(
     Ok(parts)
 }
 
-/// Geometry arenas moved out of a model while the rest is copied.
-///
-/// [`attach_records`] reads these arenas and writes only face colors.
 struct GeometryArenas {
     bodies: Vec<cadmpeg_ir::topology::Body>,
     regions: Vec<cadmpeg_ir::topology::Region>,
@@ -2920,8 +2902,6 @@ fn all_distinct<T: Ord>(items: impl IntoIterator<Item = T>) -> bool {
     items.into_iter().all(|item| seen.insert(item))
 }
 
-/// The data blocks of the operand bodies of a main body, when each operand has
-/// a block of its own in the offset store of the main body.
 fn operand_blocks_in_store<'a>(
     main_object_index: u32,
     main_block: &str,
@@ -2940,8 +2920,6 @@ fn operand_blocks_in_store<'a>(
     all_distinct(std::iter::once(main_block).chain(blocks.iter().copied())).then_some(blocks)
 }
 
-/// Project exact feature-local input-store identities for a trim target and
-/// every complete, distinct tool operand. Retained-side semantics stay unresolved.
 fn offset_store_trim_body_definition(
     offset_store_bodies: &[(u32, String)],
     operands: &[&crate::native::features::FeatureOperationBodyOperand],
@@ -3096,8 +3074,6 @@ fn feature_body_outputs(
     vec![body.clone()]
 }
 
-/// Accept the body that every candidate names for a write. A write whose
-/// candidates disagree has no output.
 fn merge_operation_body_outputs<'a>(
     outputs: &mut BTreeMap<&'a str, BodyId>,
     conflicts: &mut BTreeSet<&'a str>,
@@ -3121,7 +3097,6 @@ fn merge_operation_body_outputs<'a>(
     }
 }
 
-/// The body of the segment binding that each write names by its body identity.
 fn operation_body_identity_outputs<'a>(
     uses: &'a [crate::native::features::FeatureOperationBodyIdentitySegmentUse],
     bodies_by_segment_binding: &'a BTreeMap<&str, Vec<BodyId>>,

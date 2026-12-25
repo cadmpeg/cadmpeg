@@ -770,8 +770,6 @@ mod tests {
         assert!(diff(&left, &right).tolerance_change.is_some());
     }
 
-    /// Two documents that hold different classes differ, and the diff
-    /// states both scopes.
     #[test]
     fn a_scope_change_is_a_difference() {
         use cadmpeg_core::decode::ContentScope;
@@ -796,8 +794,6 @@ mod tests {
         assert!(diff(&left, &left).scope_change.is_none());
     }
 
-    /// A change with physical meaning stays reported. A relative `1.0e-6` on a
-    /// coordinate is six orders above the tolerance.
     #[test]
     fn a_genuine_coordinate_change_is_still_reported() {
         let left = unit_cube().expect("valid unit cube fixture");
@@ -927,7 +923,6 @@ mod tests {
         ));
     }
 
-    /// An attribute present on one side only is a difference in either direction.
     #[test]
     fn an_added_or_removed_source_attribute_is_a_difference() {
         let left = with_source(&[("object_count", "3")]);
@@ -972,8 +967,6 @@ mod tests {
         assert!(diff(&bare, &bare).is_empty());
     }
 
-    /// The dialect and its declared fields are compared, so a divergence there
-    /// cannot pass as agreement.
     #[test]
     fn a_dialect_or_declared_divergence_is_a_difference() {
         let mut left = with_source(&[]);

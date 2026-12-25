@@ -85,8 +85,6 @@ type Votes<'ir> = FastMap<VoteKey<'ir>, KnownVote>;
 
 struct KnownVote {
     vote: Option<Vote>,
-    /// Work a worker thread did for the vote that the pass has not charged
-    /// yet: the first ask charges it.
     due: usize,
 }
 
@@ -94,8 +92,6 @@ type VoteKey<'ir> = (&'ir str, &'ir str, &'ir str);
 
 type Side<'ir> = (Chart<'ir>, f64, f64);
 
-/// The unit oriented normal of a face at a model point, or `None` at a
-/// singular point or where the point does not invert onto the chart.
 fn normal(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -595,9 +591,6 @@ fn shared_sphere_verdict(
     }
 }
 
-/// The vote of one edge: its two vertices and its midpoint, each with both
-/// faces' oriented normals. A singular point is skipped except the
-/// midpoint, which every vote needs.
 fn edge_vote(
     eval: &Eval<'_, '_>,
     edge: &EdgeGeometry<'_>,

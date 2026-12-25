@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchEntityId, SketchId};
@@ -27,7 +27,7 @@ use super::classes;
 use super::dimensions::{degrees_to_radians, feature_id, parameter_id, scalar_kind, Found};
 use super::names::Names;
 use super::placements::{principal_plane, Placements};
-use crate::loss::{identity_statement, CatiaLossCode};
+use crate::loss::CatiaLossCode;
 use crate::native::display::stated_text;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::named_value::StoredValue;
@@ -37,6 +37,7 @@ use crate::operation::{
     Operation, OwnedScalar, PatternOperands, RadiusAt, Recess, RoundFaces, ScalarKind, Selected,
     SketchPick, Slope, Target,
 };
+use crate::sketch::contours;
 use crate::sketch::record::SketchRecord;
 
 mod shapes;
@@ -129,15 +130,10 @@ pub(super) struct Open {
     pub(super) unplaced: Vec<String>,
     surface_sides: Vec<String>,
     surface_readings: Vec<String>,
-    /// Feature records that take every contour of their profile sketch.
     profiles: Vec<String>,
-    /// Feature records whose stored `Profile` or `ExtendedProfile` field gives
-    /// no profile.
     unread_profiles: Vec<String>,
-    /// Features whose profile member and body disagree on the sketch.
     profile_identities: Vec<String>,
     sheet_readings: Vec<String>,
-    /// Selected records that stand for an element of another document.
     external: BTreeSet<String>,
 }
 
@@ -303,7 +299,7 @@ impl Open {
             (
                 self.profiles,
                 CatiaLossCode::DesignProfileContoursAssumed,
-                "feature(s) take their whole profile sketch; the contours of the sketch that each uses are not read",
+                "feature(s) take their whole profile sketch; no record shows that each uses every contour of it",
             ),
             (
                 self.unread_profiles,
@@ -330,7 +326,7 @@ impl Open {
                 losses.push(code.note(format!(
                     "{} {statement}: {}",
                     features.len(),
-                    identity_statement(&features),
+                    NamedCount::of(&features),
                 )));
             }
         }
@@ -344,9 +340,7 @@ pub(super) struct Value {
 }
 
 enum StoredSize<S> {
-    /// The ribbon has no size field.
     Absent,
-    /// The part of the size that has a reading, and whether that is all of it.
     Stored { size: Option<S>, complete: bool },
 }
 
@@ -359,7 +353,6 @@ impl<S> StoredSize<S> {
 
 struct TurnEnd {
     limit: Limit<Angle>,
-    /// The stored angle, where it has a reading.
     degrees: Option<f64>,
 }
 
@@ -379,9 +372,7 @@ fn lacks(record: &NamedRecord<'_>, names: &[&str]) -> bool {
 
 #[derive(Default)]
 pub(super) struct BodyIdentities {
-    /// The body that lists each feature, by entity.
     bodies: HashMap<u32, u32>,
-    /// The nonzero identity of each member, by body and member entity.
     members: HashMap<(u32, u32), u32>,
 }
 
@@ -405,10 +396,7 @@ impl BodyIdentities {
 }
 
 enum Listed<'r, 'a> {
-    /// The one element.
     Element(&'r NamedRecord<'a>),
-    /// A sketch for which the `Profile` record and the body state different
-    /// persistent identities.
     Mismatch {
         profile: &'r NamedRecord<'a>,
         sketch: &'r SketchId,
@@ -703,8 +691,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(value(target)?.filter(|value| value.kind == kind))
     }
 
-    /// The parameter of the value of kind `kind` that field `name` selects,
-    /// where `accepts` takes the stored value.
     fn parameter(
         &self,
         record: &NamedRecord<'a>,
@@ -987,11 +973,16 @@ impl<'r, 'a> Reader<'r, 'a> {
         if drawn.is_none() && record.fields().contains(name) {
             self.open.unread_profiles.push(record.object.id.clone());
         }
-        if matches!(
-            &drawn,
-            Some(Drawn::Sketch(pick)) if matches!(pick.target, PickTarget::Sketch(_))
-        ) {
-            self.open.profiles.push(record.object.id.clone());
+        if let Some(Drawn::Sketch(SketchPick {
+            target: PickTarget::Sketch(sketch),
+            ..
+        })) = &drawn
+        {
+            let sketch = self.sketches.values().find(|record| record.id == *sketch);
+            let generators = self.names.generators(record.entity.entity_id);
+            if !sketch.is_some_and(|sketch| contours::each_used(sketch, &generators)) {
+                self.open.profiles.push(record.object.id.clone());
+            }
         }
         Ok(drawn)
     }
@@ -1170,7 +1161,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// The turn between two ends. The sense of a partial turn is assumed.
     fn turn(
         &mut self,
         record: &NamedRecord<'a>,

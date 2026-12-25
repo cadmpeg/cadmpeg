@@ -42,8 +42,8 @@ use crate::products::{
 use crate::report::Severity;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveReal};
 use crate::validate::design::fixture::{
-    assert_finding, assert_no_design_finding, assert_no_finding_containing, assert_warning,
-    design_findings, document, feature, id, parameter, unresolved,
+    assert_finding, assert_no_design_finding, assert_no_finding, assert_warning, design_findings,
+    document, feature, id, parameter, unresolved,
 };
 
 const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
@@ -82,15 +82,12 @@ fn names_are_unique_per_scope_and_owner() {
     let mut again = ir.design.parameters[0].clone();
     again.id = id("parameter", "again");
     ir.design.parameters.push(again.clone());
-    assert_finding(
-        &ir,
-        "parameters of the scope with no owner are named \"width\"",
-    );
+    assert_finding(&ir, "design.parameters-scope-named");
     again.owner = Some(ParameterOwner::Feature(feature("extrude")));
     ir.design.parameters[1] = again;
     assert_no_design_finding(&ir);
     ir.design.parameters[1].name = None;
-    assert_finding(&ir, "states no name but is no spreadsheet cell's parameter");
+    assert_finding(&ir, "design.parameter-states-no-name-no-spreadsheet-cell");
 }
 
 #[test]
@@ -101,10 +98,7 @@ fn positions_are_distinct_per_scope_and_owner() {
     again.id = id("parameter", "again");
     again.name = NonBlankString::new("again".to_owned());
     ir.design.parameters.push(again);
-    assert_finding(
-        &ir,
-        "2 parameters of the scope with no owner state position 0",
-    );
+    assert_finding(&ir, "design.parameters-position-distinct");
     ir.design.parameters[1].position = Some(1);
     assert_no_design_finding(&ir);
     ir.design.parameters[1].position = Some(0);
@@ -140,9 +134,9 @@ fn a_cell_parameter_states_no_position() {
     ir.design.parameters[0].position = Some(0);
     let findings = design_findings(&ir);
     assert!(
-        findings.iter().any(|finding| finding
-            .message
-            .contains("spreadsheet cell parameter states a `position`")),
+        findings
+            .iter()
+            .any(|finding| finding.rule.as_str() == "design.parameter-cell-position"),
         "{findings:#?}"
     );
     assert_eq!(findings.len(), clean.len() + 1, "{findings:#?}");
@@ -168,13 +162,12 @@ fn bind_weight(ir: &mut CadIr, key: &str, value: fn(ParameterId) -> Dimension<Po
 fn a_parameter_a_sketch_dimension_binds_needs_no_name() {
     let mut ir = with_width();
     ir.design.parameters[0].name = None;
-    assert_finding(&ir, "states no name but is no spreadsheet cell's parameter");
+    assert_finding(&ir, "design.parameter-states-no-name-no-spreadsheet-cell");
     bind_weight(&mut ir, "width", Dimension::Parameter);
     let findings = design_findings(&ir);
     assert!(
-        !findings
-            .iter()
-            .any(|finding| finding.message.contains("states no name")),
+        !findings.iter().any(|finding| finding.rule.as_str()
+            == "design.parameter-states-no-name-no-spreadsheet-cell"),
         "{findings:#?}"
     );
 }
@@ -183,24 +176,21 @@ fn a_parameter_a_sketch_dimension_binds_needs_no_name() {
 fn owners_belong_to_the_scope() {
     let mut ir = with_width();
     ir.design.parameters[0].owner = Some(ParameterOwner::Feature(feature("missing")));
-    assert_finding(&ir, "is no feature of the design");
+    assert_finding(&ir, "design.parameter-owner-no-feature-design");
     ir.design.parameters[0].owner = Some(ParameterOwner::Container(id("container", "timeline")));
     assert_no_design_finding(&ir);
     ir.design.parameters[0].owner = Some(ParameterOwner::Attribute(id("attribute", "missing")));
-    assert_finding(
-        &ir,
-        "is no model attribute with a value naming the parameter",
-    );
+    assert_finding(&ir, "design.parameter-owner-no-model-attribute-value");
 }
 
 #[test]
 fn values_and_units_follow_the_kind() {
     let mut ir = with_width();
     ir.design.parameters[0].value = Some(ParameterValue::Boolean(true));
-    assert_finding(&ir, "does not follow its kind");
+    assert_finding(&ir, "design.parameter-value-does-not-follow-kind");
     let mut ir = with_width();
     ir.design.parameters[0].unit = Some(Unit::from(UnitSymbol::Deg));
-    assert_finding(&ir, "parameter's unit has the quantity");
+    assert_finding(&ir, "design.parameter-unit-quantity-not-kind");
     ir.design.parameters[0].unit = Some(Unit::from(UnitSymbol::In));
     assert_no_design_finding(&ir);
 }
@@ -220,7 +210,7 @@ fn each_sheet_is_named_by_one_feature_that_owns_its_cells() {
     ir.design.spreadsheets.push(sheet);
     assert_finding(
         &ir,
-        "spreadsheet is named by no feature's spreadsheet operation",
+        "design.spreadsheet-named-no-feature-spreadsheet-operation",
     );
     let mut ir = with_width();
     let mut cells = unresolved(
@@ -229,28 +219,29 @@ fn each_sheet_is_named_by_one_feature_that_owns_its_cells() {
     );
     cells.definition.operation = FeatureOperation::Spreadsheet(id("spreadsheet", "missing"));
     ir.design.features.push(cells);
-    assert_finding(&ir, "is no spreadsheet of the design");
+    assert_finding(&ir, "design.feature-spreadsheet-no-spreadsheet-design");
 }
 
 #[test]
 fn expressions_type_check_and_resolve() {
     let mut ir = with_width();
     ir.design.parameters[0].definition = expression("1[mm] + 1[deg]", &[]);
-    assert_finding(&ir, "expression does not type-check");
+    assert_finding(&ir, "design.expression-does-not-type-check");
     ir.design.parameters[0].definition = expression("$0 * 2", &[reference("missing")]);
-    assert_finding(&ir, "which is no parameter of the design");
+    assert_finding(&ir, "design.expression-references-no-parameter-design");
     ir.design.parameters[0].definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens: vec![ExpressionToken::Reference(reference("width"))],
         unplaced: Vec::new(),
     });
-    assert_finding(&ir, "source expression holds no text token");
+    assert_finding(&ir, "design.source-expression-holds-no-text-token");
     ir.design.parameters[0].definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens: Vec::new(),
         unplaced: Vec::new(),
     });
-    assert_no_finding_containing(&ir, "source expression");
+    assert_no_finding(&ir, "design.source-expression-holds-no-text-token");
+    assert_no_finding(&ir, "design.source-expression-repeats-unplaced-reference");
     let unplaced = |tokens, unplaced| {
         ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Creo,
@@ -260,7 +251,7 @@ fn expressions_type_check_and_resolve() {
     };
     let text = || ExpressionToken::Text("2".to_owned());
     ir.design.parameters[0].definition = unplaced(vec![text()], vec![reference("missing")]);
-    assert_finding(&ir, "which is no parameter of the design");
+    assert_finding(&ir, "design.expression-references-no-parameter-design");
     for repeated in [
         unplaced(vec![text()], vec![reference("width"), reference("width")]),
         unplaced(
@@ -269,13 +260,13 @@ fn expressions_type_check_and_resolve() {
         ),
     ] {
         ir.design.parameters[0].definition = repeated;
-        assert_finding(&ir, "states an unplaced reference twice");
+        assert_finding(&ir, "design.source-expression-repeats-unplaced-reference");
     }
     let mut ir = with_width();
     let mut flag = parameter("flag", ValueKind::Boolean);
     flag.definition = expression("$0", &[reference("width")]);
     ir.design.parameters.push(flag);
-    assert_finding(&ir, "expression's root does not have the parameter's kind");
+    assert_finding(&ir, "design.expression-root-does-not-parameter-kind");
 }
 
 #[test]
@@ -293,10 +284,7 @@ fn measures_are_anchored_and_sized() {
     ir.design.parameters[0].definition = ParameterDefinition::Expression(Expression::Neutral(
         Neutral(parse("@0", &[], &[measure]).unwrap()),
     ));
-    assert_finding(
-        &ir,
-        "anchored `input` outside a feature-owned parameter's expression",
-    );
+    assert_finding(&ir, "design.measure-anchored-input-outside-feature-owned");
     ir.design.parameters[0].owner = Some(ParameterOwner::Feature(feature("extrude")));
     assert_no_design_finding(&ir);
 }
@@ -306,7 +294,7 @@ fn reference_cycles_are_warnings() {
     let mut ir = with_width();
     ir.design.parameters[0].definition = expression("$0 + 1[mm]", &[reference("width")]);
     ir.design.parameters[0].value = None;
-    assert_warning(&ir, "reference each other in a cycle");
+    assert_warning(&ir, "design.parameters-reference-other-cycle");
     assert!(design_findings(&ir)
         .iter()
         .all(|finding| finding.severity == Severity::Warning));
@@ -316,33 +304,30 @@ fn reference_cycles_are_warnings() {
 fn dimensions_bind_parameters_of_their_scope() {
     let mut ir = with_width();
     ir.design.features[0].suppressed = Some(Dimension::Parameter(id("parameter", "missing")));
-    assert_finding(
-        &ir,
-        "a dimension binds test:design:parameter#missing, which is no parameter",
-    );
+    assert_finding(&ir, "design.dimension-binds-no-parameter-design");
     let mut ir = with_width();
     let mut flag = parameter("flag", ValueKind::Boolean);
     flag.scope = id("definition", "other");
     flag.definition = expression("false", &[]);
     ir.design.parameters.push(flag);
     ir.design.features[0].suppressed = Some(Dimension::Parameter(id("parameter", "flag")));
-    assert_finding(&ir, "not of its owner's scope");
+    assert_finding(&ir, "design.dimension-binds-parameter-not-owner-scope");
 }
 
 #[test]
 fn driven_parameters_are_bound() {
     let mut ir = with_width();
     ir.design.parameters.push(parameter("measured", LENGTH));
-    assert_warning(&ir, "driven parameter is bound by no dimension");
+    assert_warning(&ir, "design.driven-parameter-bound-no-dimension");
     bind_weight(&mut ir, "measured", Dimension::Negated);
     let findings = design_findings(&ir);
     assert!(
         !findings
             .iter()
-            .any(|finding| finding.message.contains("bound by no dimension")),
+            .any(|finding| finding.rule.as_str() == "design.driven-parameter-bound-no-dimension"),
         "{findings:#?}"
     );
-    assert_finding(&ir, "binds test:design:parameter#measured, whose kind is");
+    assert_finding(&ir, "design.dimension-binds-kind");
 }
 
 fn extruding(depth: Dimension<Length>) -> CadIr {
@@ -381,28 +366,19 @@ fn extruding(depth: Dimension<Length>) -> CadIr {
 #[test]
 fn a_feature_dimension_binds_a_parameter_of_its_value_type() {
     let ir = extruding(Dimension::Parameter(id("parameter", "flag")));
-    assert_finding(
-        &ir,
-        "a length dimension binds test:design:parameter#flag, whose kind is Boolean",
-    );
+    assert_finding(&ir, "design.dimension-binds-kind");
     let mut ir = with_width();
     ir.design.features[0].definition.fuzzy_tolerance = Some(FuzzyTolerance::Explicit(
         Dimension::Negated(id("parameter", "width")),
     ));
-    assert_warning(
-        &ir,
-        "a positive length dimension binds test:design:parameter#width, whose cached value",
-    );
+    assert_warning(&ir, "design.dimension-binds-cached-value-does-not");
     let mut ir = with_width();
     ir.design.parameters[0].definition = expression("-2[mm]", &[]);
     ir.design.parameters[0].value = Some(number(-2.0));
     ir.design.features[0].definition.fuzzy_tolerance = Some(FuzzyTolerance::Explicit(
         Dimension::Parameter(id("parameter", "width")),
     ));
-    assert_warning(
-        &ir,
-        "a positive length dimension binds test:design:parameter#width, whose cached value",
-    );
+    assert_warning(&ir, "design.dimension-binds-cached-value-does-not");
 }
 
 #[test]
@@ -415,9 +391,12 @@ fn a_positive_dimension_binds_a_negative_parameter_through_negated() {
     ));
     let findings = design_findings(&ir);
     assert!(
-        !findings
-            .iter()
-            .any(|finding| finding.message.contains("width")),
+        !findings.iter().any(|finding| matches!(
+            finding.rule.as_str(),
+            "design.dimension-binds-cached-value-does-not"
+                | "design.dimension-binds-kind"
+                | "design.dimension-negated-only-quantity-boolean"
+        )),
         "{findings:#?}"
     );
 }
@@ -426,7 +405,7 @@ fn a_positive_dimension_binds_a_negative_parameter_through_negated() {
 fn an_unset_parameter_has_no_value() {
     let mut ir = with_width();
     ir.design.parameters[0].definition = ParameterDefinition::Unset;
-    assert_finding(&ir, "an `Unset` parameter states a `value`");
+    assert_finding(&ir, "design.unset-parameter-states-value-none");
     ir.design.parameters[0].value = None;
     assert_no_design_finding(&ir);
 }
@@ -435,7 +414,7 @@ fn an_unset_parameter_has_no_value() {
 fn a_general_parameter_needs_its_definitions_rule_and_an_entry() {
     let mut ir = with_width();
     ir.design.parameters[0].tolerance = Some(Tolerance::General);
-    assert_finding(&ir, "states no general tolerance rule for its quantity");
+    assert_finding(&ir, "design.parameter-tolerance-general-states-no-general");
 
     let part_id = id::<ProductDefinitionId>("definition", "part");
     let part = ir
@@ -451,7 +430,10 @@ fn a_general_parameter_needs_its_definitions_rule_and_an_entry() {
     assert_no_design_finding(&ir);
 
     ir.design.parameters[0].value = Some(number(0.1));
-    assert_finding(&ir, "states no entry for it");
+    assert_finding(
+        &ir,
+        "design.parameter-tolerance-general-general-tolerance-states",
+    );
 
     ir.design.parameters[0].value = Some(number(2.0));
     ir.design.parameters[0].decimals = Some(2);
@@ -474,8 +456,11 @@ fn a_general_parameter_needs_its_definitions_rule_and_an_entry() {
             upper: FiniteReal::new(0.1).unwrap(),
         })),
     });
-    assert_finding(&ir, "states no entry for it");
-    assert_finding(&ir, "is not below its upper deviation");
+    assert_finding(
+        &ir,
+        "design.parameter-tolerance-general-general-tolerance-states",
+    );
+    assert_finding(&ir, "design.general-tolerance-lower-deviation-not-below");
     let part = ir
         .model
         .product_definitions
@@ -486,7 +471,7 @@ fn a_general_parameter_needs_its_definitions_rule_and_an_entry() {
         linear: None,
         angular: None,
     });
-    assert_finding(&ir, "states neither a linear nor an angular rule");
+    assert_finding(&ir, "design.general-tolerance-states-neither-linear-nor");
 }
 
 fn symmetric(value: f64) -> Deviations {
@@ -516,19 +501,18 @@ fn a_general_tolerance_is_checked_without_a_design() {
             linear: None,
             angular: None,
         }),
-        "states neither a linear nor an angular rule",
+        "design.general-tolerance-states-neither-linear-nor",
     );
     assert_finding(
         &with(linear(LinearGeneral::ByDecimals(BTreeMap::new()))),
-        "rule holds no entry",
+        "design.general-tolerance-decimals-rule-holds-no",
     );
     assert_finding(
         &with(linear(LinearGeneral::Uniform(symmetric(0.0)))),
-        "is not below its upper deviation",
+        "design.general-tolerance-lower-deviation-not-below",
     );
 }
 
-/// The document of `target` with a program that assigns it 1 mm.
 fn assigning(mut ir: CadIr, key: &str, target: ParameterRef) -> CadIr {
     ir.design.programs.push(ParameterProgram {
         id: id("program", key),
@@ -546,11 +530,11 @@ fn assigning(mut ir: CadIr, key: &str, target: ParameterRef) -> CadIr {
 
 #[test]
 fn one_program_assigns_a_parameter() {
-    const FRAGMENT: &str = "whose definition is not `assigned` by this program";
+    const FRAGMENT: &str = "design.program-assigns-definition-not-assigned-program";
     let mut ir = with_width();
     ir.design.parameters[0].definition = ParameterDefinition::Assigned(id("program", "first"));
     let ir = assigning(ir, "first", reference("width"));
-    assert_no_finding_containing(&ir, FRAGMENT);
+    assert_no_finding(&ir, FRAGMENT);
     let ir = assigning(ir, "second", reference("width"));
     assert_finding(&ir, FRAGMENT);
 }
@@ -559,10 +543,7 @@ fn one_program_assigns_a_parameter() {
 fn a_neutral_program_assigns_no_parameter_the_document_does_not_hold() {
     let (ir, external) = with_library();
     let ir = assigning(ir, "relations", external);
-    assert_finding(
-        &ir,
-        "which the document does not hold; its body is `source`",
-    );
+    assert_finding(&ir, "design.program-assigns-document-does-not-hold");
 }
 
 #[test]
@@ -578,7 +559,7 @@ fn fit_designations_are_capital_letters_and_a_grade() {
         mate: None,
         deviations: None,
     });
-    assert_finding(&ir, "is not capital letters only");
+    assert_finding(&ir, "design.parameter-designation-not-capital-letters-only");
 }
 
 #[test]
@@ -592,7 +573,10 @@ fn names_of_documents_and_external_parameters_need_storage() {
         through: None,
     };
     ir.design.parameters[0].definition = expression("$0", &[external]);
-    assert_finding(&ir, "is no external definition");
+    assert_finding(
+        &ir,
+        "design.expression-references-parameter-name-no-external",
+    );
     let mut ir = with_width();
     ir.design.configurations[1].overrides.definitions.insert(
         id("definition", "part"),
@@ -602,14 +586,17 @@ fn names_of_documents_and_external_parameters_need_storage() {
             ..DefinitionOverride::default()
         },
     );
-    assert_finding(&ir, "but no document of its own stores it");
+    assert_finding(&ir, "design.part-number-document-name-no-document");
 }
 
 #[test]
 fn cached_values_agree_with_their_expressions() {
     let mut ir = with_width();
     ir.design.parameters[0].value = Some(number(3.0));
-    assert_warning(&ir, "disagrees with its expression's value");
+    assert_warning(
+        &ir,
+        "design.parameter-cached-value-disagrees-expression-value",
+    );
     let mut ir = with_width();
     let mut double = parameter("double", LENGTH);
     double.definition = expression("$0 * 2", &[reference("width")]);
@@ -617,12 +604,18 @@ fn cached_values_agree_with_their_expressions() {
     ir.design.parameters.push(double);
     assert_no_design_finding(&ir);
     ir.design.parameters[1].value = Some(number(4.5));
-    assert_warning(&ir, "disagrees with its expression's value");
+    assert_warning(
+        &ir,
+        "design.parameter-cached-value-disagrees-expression-value",
+    );
     let mut ir = with_width();
     let mut count = parameter("count", ValueKind::Integer);
     count.definition = expression("7 / 2", &[]);
     ir.design.parameters.push(count);
-    assert_warning(&ir, "evaluates to 3.5, not a whole number");
+    assert_warning(
+        &ir,
+        "design.integer-parameter-expression-evaluates-not-whole",
+    );
 }
 
 fn with_turn(cached: f64, bound: bool) -> CadIr {
@@ -650,8 +643,8 @@ fn with_turn(cached: f64, bound: bool) -> CadIr {
 
 #[test]
 fn a_rotation_cache_agrees_with_its_expression_to_within_a_whole_turn() {
-    const FRAGMENT: &str = "disagrees with its expression's value";
-    assert_no_finding_containing(&with_turn(-FRAC_PI_2, true), FRAGMENT);
+    const FRAGMENT: &str = "design.parameter-cached-value-disagrees-expression-value";
+    assert_no_finding(&with_turn(-FRAC_PI_2, true), FRAGMENT);
     assert_warning(&with_turn(-FRAC_PI_2, false), FRAGMENT);
     assert_warning(&with_turn(-FRAC_PI_2 + 0.1, true), FRAGMENT);
 }
@@ -687,28 +680,35 @@ fn equation_curve(x: &str) -> FeatureOperation {
 fn law_expressions_type_check() {
     let mut ir = with_width();
     ir.design.features[0].definition.operation = equation_curve("t * 10[mm]");
-    assert_no_finding_containing(&ir, "expression");
+    assert_no_finding(&ir, "design.expression-does-not-type-check");
+    assert_no_finding(&ir, "design.expression-root-does-not-place-quantity");
     ir.design.features[0].definition.operation = equation_curve("t + 1[mm]");
-    assert_finding(&ir, "expression does not type-check");
+    assert_finding(&ir, "design.expression-does-not-type-check");
     ir.design.features[0].definition.operation = equation_curve("t > 0.5");
-    assert_finding(&ir, "a law's value is a number");
+    assert!(design_findings(&ir).iter().any(|finding| {
+        finding.rule.as_str() == "design.expression-root-does-not-parameter-kind"
+            && finding.message.contains("a law's value is a number")
+    }));
     ir.design.features[0].definition.operation = equation_curve("t * 10[deg]");
-    assert_finding(
-        &ir,
-        "expression's root does not have the quantity its place takes",
-    );
+    assert_finding(&ir, "design.expression-root-does-not-place-quantity");
     ir.design.features[0].definition.operation = equation_curve("bendangle * 1[mm]");
-    assert_finding(&ir, "a bend variable occurs only in a bend allowance");
+    assert!(design_findings(&ir).iter().any(|finding| {
+        finding.rule.as_str() == "design.expression-does-not-type-check"
+            && finding.message.contains("bend variable")
+    }));
     ir.design.parameters[0].definition = expression("t * 1[mm]", &[]);
     ir.design.features[0].definition.operation = equation_curve("t * 10[mm]");
-    assert_finding(&ir, "the law parameter occurs only in a law expression");
+    assert!(design_findings(&ir).iter().any(|finding| {
+        finding.rule.as_str() == "design.expression-does-not-type-check"
+            && finding.message.contains("law parameter")
+    }));
 }
 
 #[test]
 fn a_through_path_resolves_from_the_referencing_scope() {
     use crate::design::selection::{PathStep, StepRef};
     use crate::products::Occurrence;
-    const FRAGMENT: &str = "is not an occurrence of the previous step's prototype";
+    const FRAGMENT: &str = "design.occurrence-path-step-not-occurrence-previous";
     let through = |first: &str| {
         let mut ir = with_width();
         let pin = id::<ProductDefinitionId>("definition", "pin");
@@ -749,7 +749,7 @@ fn a_through_path_resolves_from_the_referencing_scope() {
     let found = |ir: &CadIr| {
         design_findings(ir)
             .into_iter()
-            .any(|finding| finding.message.contains(FRAGMENT))
+            .any(|finding| finding.rule.as_str() == FRAGMENT)
     };
     assert!(!found(&through("a")));
     assert_finding(&through("nested"), FRAGMENT);
@@ -770,21 +770,24 @@ fn a_parameter_of_no_kind_states_a_number_and_a_source_expression() {
     assert_no_design_finding(&ir);
 
     ir.design.parameters[0].value = Some(ParameterValue::Text("2".into()));
-    assert_finding(&ir, "does not follow its kind None");
+    assert_finding(&ir, "design.parameter-value-does-not-follow-kind");
     ir.design.parameters[0].value = Some(number(2.0));
 
     ir.design.parameters[0].unit = Some(Unit::from(UnitSymbol::Mm));
-    assert_finding(&ir, "states a unit but its kind is no quantity");
+    assert_finding(&ir, "design.parameter-states-unit-kind-no-quantity");
     ir.design.parameters[0].unit = None;
 
     let mut reader = parameter("reader", LENGTH);
     reader.definition = expression("$0", &[reference("width")]);
     ir.design.parameters.insert(0, reader);
-    assert_finding(&ir, "states no kind");
+    assert!(design_findings(&ir).iter().any(|finding| {
+        finding.rule.as_str() == "design.expression-does-not-type-check"
+            && finding.message.contains("states no kind")
+    }));
     ir.design.parameters.remove(0);
 
     ir.design.parameters[0].definition = expression("2", &[]);
-    assert_finding(&ir, "parameter has no kind, so its expression is `source`");
+    assert_finding(&ir, "design.parameter-no-kind-expression-source");
 }
 
 fn with_library() -> (CadIr, ParameterRef) {
@@ -807,8 +810,7 @@ fn with_library() -> (CadIr, ParameterRef) {
     (ir, reference)
 }
 
-const EXTERNAL_PLACE: &str =
-    "an External reference is not the whole tree of an expression that states a design parameter's value";
+const EXTERNAL_PLACE: &str = "design.external-reference-not-whole-tree-expression";
 
 #[test]
 fn an_external_reference_is_the_whole_tree_of_a_parameter_value() {
@@ -816,14 +818,14 @@ fn an_external_reference_is_the_whole_tree_of_a_parameter_value() {
     ir.design.parameters[0].definition = expression("$0", std::slice::from_ref(&reference));
     assert!(design_findings(&ir)
         .iter()
-        .all(|finding| !finding.message.contains(EXTERNAL_PLACE)));
+        .all(|finding| finding.rule.as_str() != EXTERNAL_PLACE));
     ir.design.parameters[0].definition = expression("$0 + 1[mm]", &[reference]);
     assert_finding(&ir, EXTERNAL_PLACE);
 }
 
 #[test]
 fn parameters_naming_one_external_parameter_have_one_kind() {
-    const FRAGMENT: &str = "with another kind";
+    const FRAGMENT: &str = "design.external-reference-parameters-one-kind";
     let (mut ir, reference) = with_library();
     ir.design.parameters[0].definition = expression("$0", std::slice::from_ref(&reference));
     let mut depth = parameter("depth", LENGTH);
@@ -831,7 +833,7 @@ fn parameters_naming_one_external_parameter_have_one_kind() {
     ir.design.parameters.insert(0, depth);
     assert!(design_findings(&ir)
         .iter()
-        .all(|finding| !finding.message.contains(FRAGMENT)));
+        .all(|finding| finding.rule.as_str() != FRAGMENT));
     ir.design.parameters[0].kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     assert_finding(&ir, FRAGMENT);
 }
@@ -871,20 +873,18 @@ fn a_bend_equation_value_has_the_quantity_its_rule_yields() {
         ir.design.sheet_metal_rules.push(bend_rule(yields, value));
         ir
     };
-    let mismatch = "expression's root does not have the quantity its place takes";
+    let mismatch = "design.expression-root-does-not-place-quantity";
     let compensation = || BendQuantity::Compensation { flanges: None };
-    assert_no_finding_containing(
-        &with_rule(compensation(), "2 * bendthickness"),
-        "expression",
-    );
+    let assert_no_expr = |ir: &CadIr| {
+        assert_no_finding(ir, "design.expression-does-not-type-check");
+        assert_no_finding(ir, mismatch);
+    };
+    assert_no_expr(&with_rule(compensation(), "2 * bendthickness"));
     assert_finding(&with_rule(compensation(), "bendangle"), mismatch);
-    assert_no_finding_containing(&with_rule(BendQuantity::KFactor, "0.44"), "expression");
+    assert_no_expr(&with_rule(BendQuantity::KFactor, "0.44"));
     assert_finding(&with_rule(BendQuantity::KFactor, "bendradius"), mismatch);
-    assert_no_finding_containing(
-        &with_rule(
-            BendQuantity::Native(NonBlankString::new("test:quantity").unwrap()),
-            "bendangle",
-        ),
-        "expression",
-    );
+    assert_no_expr(&with_rule(
+        BendQuantity::Native(NonBlankString::new("test:quantity").unwrap()),
+        "bendangle",
+    ));
 }

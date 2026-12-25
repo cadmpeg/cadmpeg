@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use cadmpeg_core::graph::Descent;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::products::ProductDefinitionKind;
@@ -141,47 +142,41 @@ impl Structure {
             .flat_map(|definition| &definition.instances)
     }
 
+    /// Drop each instance that places a definition inside itself, on the walk
+    /// down from the root, and each instance of a definition that did not
+    /// read.
     fn drop_cycles(&mut self) {
-        let Some(root) = self.definitions.first().map(|root| root.entity_id) else {
-            return;
-        };
-        let mut placements = HashMap::<u32, usize>::new();
-        for component in self.instances().filter_map(Instance::embedded) {
-            *placements.entry(component).or_default() += 1;
-        }
-        let by_entity = self
-            .definitions
+        let definitions = &self.definitions;
+        let places = definitions
             .iter()
-            .map(|definition| (definition.entity_id, definition))
+            .enumerate()
+            .map(|(at, definition)| (definition.entity_id, at))
             .collect::<HashMap<_, _>>();
-        let mut kept = HashSet::from([root]);
-        let mut ready = vec![root];
-        while let Some(entity_id) = ready.pop() {
-            let instances = by_entity
-                .get(&entity_id)
-                .map_or(&[][..], |definition| &definition.instances);
-            for component in instances.iter().filter_map(Instance::embedded) {
-                if let Some(count) = placements.get_mut(&component) {
-                    *count -= 1;
-                    if *count == 0 && by_entity.contains_key(&component) && kept.insert(component) {
-                        ready.push(component);
-                    }
-                }
+        let mut dropped = HashSet::new();
+        let mut walk = Descent::new(u64::MAX);
+        walk.start(0);
+        while let Some((owner, listed)) = walk.next_edge(|at| {
+            definitions
+                .get(at)
+                .map_or(0, |definition| definition.instances.len())
+        }) {
+            let instance = &definitions[owner].instances[listed];
+            let Some(component) = instance.embedded() else {
+                continue;
+            };
+            if places
+                .get(&component)
+                .is_none_or(|&component| walk.enter(component).is_err())
+            {
+                dropped.insert(instance.entity_id);
             }
         }
-        let mut dropped = false;
-        self.definitions
-            .retain(|definition| kept.contains(&definition.entity_id));
+        self.unread_instances |= !dropped.is_empty();
         for definition in &mut self.definitions {
-            definition.instances.retain(|instance| {
-                let keep = instance
-                    .embedded()
-                    .is_none_or(|component| component != root && kept.contains(&component));
-                dropped |= !keep;
-                keep
-            });
+            definition
+                .instances
+                .retain(|instance| !dropped.contains(&instance.entity_id));
         }
-        self.unread_instances |= dropped;
     }
 }
 
@@ -260,15 +255,9 @@ impl Instance {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Placement {
-    /// The transform that the representation stores.
     Stored(Transform),
-    /// No representation of the instance states a position. The component
-    /// stands at the frame of its assembly.
     AssemblyFrame,
-    /// The representation of a legacy instance stores no position. The
-    /// component takes the frame of its assembly.
     AssumedFrame,
-    /// The instance states no rigid position.
     Unread,
 }
 
@@ -284,26 +273,18 @@ impl Placement {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Component {
-    /// The definition of this document with this entity identity.
     Embedded(u32),
-    /// A definition of another document.
     Document(DocumentLink),
-    /// The instance names no definition. Instances of one component class
-    /// and recorded part number place one component.
     Unlinked {
         class: Option<String>,
         part_number: Option<String>,
     },
-    /// The instance names a component that this decode does not find.
-    /// Instances with equal links place one component.
     Unread(UnreadLink),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum UnreadLink {
-    /// An entity of the document that is not a definition.
     Entity(u32),
-    /// A stored identity that is not a [`DocumentLink`].
     Identity(Vec<u8>),
 }
 

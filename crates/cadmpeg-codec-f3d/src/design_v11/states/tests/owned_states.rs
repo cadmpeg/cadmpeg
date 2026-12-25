@@ -469,7 +469,6 @@ fn an_owned_state_lies_in_the_history_that_its_scope_binds() {
     }
 }
 
-/// A scope of `kind` at `record` on the history states `previous -> state`.
 fn scope(
     kind: DesignFeatureKind,
     record: u32,
@@ -789,9 +788,6 @@ fn linked_tail(state: Option<i64>, history: Option<&'static str>) -> Tail<'stati
     }
 }
 
-/// The head of a history above a linked state, such as the state of a
-/// `RemoveBody` scope that the linked scope owns, is the state after the
-/// linking item.
 #[test]
 fn the_linking_item_takes_a_linked_state_and_the_head_above_it() {
     let mut design = design(&["pcb", "l", "c"], "c", Vec::new());

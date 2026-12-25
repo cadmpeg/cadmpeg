@@ -9,8 +9,6 @@ use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::records::feature::base_feature::DesignMovedBody;
 use crate::records::identity::Located;
 
-/// The zero bytes between the reference to the owned scope and the count of
-/// the moved bodies.
 const LEADING_ZEROS: usize = 12;
 const KEY_ZEROS: usize = 24;
 const LOCATOR_MARKER: u8 = 3;
@@ -46,8 +44,6 @@ pub(super) fn read(
     (key != NULL_GUID).then_some(moved)
 }
 
-/// Four zero bytes, the locator of the target component, the source body, four
-/// zero bytes, the locator of the source component, and the transform.
 fn moved_body(bytes: &[u8], view: &mut View<'_>) -> Option<DesignMovedBody> {
     zeros(view, 4)?;
     locator(bytes, view)?;

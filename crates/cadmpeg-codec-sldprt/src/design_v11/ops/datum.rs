@@ -4,6 +4,7 @@
 //! object stores, and an offset plane is offset from its reference by its
 //! distance. An operand that the decoder does not read is an unread input.
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::construction::{
     kinds, AnyConstruction, AxisValue, Construction, ConstructionInput, ConstructionKind,
     FrameValue, InputReference, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
@@ -24,7 +25,7 @@ use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
 
 use super::super::read::Read;
-use super::super::typed::{listed, named};
+use super::super::typed::named;
 use super::sizes::ANGLE;
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
@@ -42,12 +43,8 @@ type Named = (FeatureId, Option<String>);
 #[derive(Default)]
 pub(super) struct Losses {
     pub(super) unread: Vec<Named>,
-    /// The planes whose origin and x axis the decoder constructs.
     constructed_axis: Vec<Named>,
-    /// The planes with an angular `D1` whose x axis is their angular frame's
-    /// u-axis.
     angled_axis: Vec<Named>,
-    /// The offset planes whose support face the solid does not hold.
     support_assumed: Vec<Named>,
 }
 
@@ -85,7 +82,7 @@ impl Losses {
             code.note(format!(
                 "{} {text}: {}",
                 datums.len(),
-                listed(
+                NamedCount::of(
                     datums
                         .iter()
                         .map(|(feature, name)| named(feature, name.as_deref()))
@@ -213,12 +210,8 @@ const EPS_OFFSET_FACE: f64 = 1.0e-4;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Support {
-    /// The solid holds the face in a plane parallel to the offset plane, at
-    /// the stated distance.
     Confirmed,
-    /// The solid holds no face of the list.
     Absent,
-    /// The solid holds the face elsewhere, or the offset plane is unread.
     Contradicted,
 }
 

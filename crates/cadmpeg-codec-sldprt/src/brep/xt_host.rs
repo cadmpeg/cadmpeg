@@ -45,7 +45,6 @@ use crate::parasolid::StreamHeader;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 struct DriverIdentityProfile {
-    /// Whether a carrier is keyed by its record rather than its ordinal.
     by_record: bool,
 }
 
@@ -133,9 +132,7 @@ pub(crate) fn decode_bodies(
 }
 
 pub(crate) enum WrittenDecode {
-    /// Reframing succeeded; inner holds the decoded B-rep or non-fatal failure reason.
     Decoded(Result<Box<Brep>, String>),
-    /// Reframing the written transmit failed.
     Reframe,
 }
 
@@ -218,13 +215,8 @@ pub(crate) fn decode_bodies_with_solves(
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum SiteRead {
-    /// The site's current records, with their attributes and groups, and
-    /// the intersection pcurves and support-UV lanes the decode derives.
     #[default]
     Current,
-    /// A stored state that the replay of a site writes: its records keep no
-    /// attribute or group, and it derives no intersection pcurve or
-    /// support-UV lane that its stream does not store.
     StoredState,
 }
 
@@ -465,7 +457,6 @@ fn empty_decode() -> cadmpeg_parasolid::xt::XtDecode {
         ir: CadIr::empty(),
         annotations: cadmpeg_ir::Annotations::default(),
         unknowns: Vec::new(),
-        untyped: Vec::new(),
         remainder: Vec::new(),
         projection_issues: Vec::new(),
         losses: cadmpeg_parasolid::xt::driver::XtLossFacts::default(),
@@ -554,21 +545,16 @@ fn count_untyped_carriers(model: &cadmpeg_ir::document::Topology, extras: &mut H
 }
 
 struct StreamInput {
-    /// The stream is a deltas overlay.
     deltas: bool,
-    /// The name of the stream alone that its given-up parts name.
     part_stream: StreamName,
 }
 
 #[derive(Default)]
 struct SldprtXtHost {
-    /// The container section every offered stream belongs to.
     section: Option<StreamName>,
-    /// What the decode reads of the streams.
     read: SiteRead,
     inputs: Vec<StreamInput>,
     facts: entity::Facts,
-    /// The faces whose attribute chain starts at each node, by chain head.
     face_heads: BTreeMap<u32, BTreeSet<u32>>,
     admitted_entities: u64,
     attributes: Vec<StreamAttributes>,
@@ -820,12 +806,6 @@ impl XtHostHooks for SldprtXtHost {
         Ok(())
     }
 
-    fn retained_stream_classes(&self) -> &'static [cadmpeg_core::decode::ArenaClass] {
-        &[cadmpeg_core::decode::ArenaClass::Model]
-    }
-
-    /// Keeps no bytes: `release_retained_streams` drops the record, and the container section holds
-    /// the stream.
     fn retain_stream_data(
         &mut self,
         _ctx: &DecodeContext<'_>,
@@ -888,7 +868,6 @@ fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
             }
         });
     }
-    decode.untyped.clear();
     decode
         .annotations
         .retain_provenance(|id| !retained.contains(id));

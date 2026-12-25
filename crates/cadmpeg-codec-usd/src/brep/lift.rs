@@ -15,6 +15,7 @@
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::nurbs::bezier::{split, HomogeneousBezierSpan};
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::solve::solve_dense;
 
 use super::convert::{surface_homogeneous, surface_point};
 use super::nurbs::Nurbs;
@@ -139,46 +140,6 @@ fn bernstein(degree: usize, s: f64) -> Vec<f64> {
     values
 }
 
-fn solve(mut matrix: Vec<Vec<f64>>, mut rhs: Vec<[f64; 4]>) -> Option<Vec<[f64; 4]>> {
-    let size = matrix.len();
-    for column in 0..size {
-        let pivot = (column..size).max_by(|a, b| {
-            matrix[*a][column]
-                .abs()
-                .total_cmp(&matrix[*b][column].abs())
-        })?;
-        if matrix[pivot][column] == 0.0 {
-            return None;
-        }
-        matrix.swap(column, pivot);
-        rhs.swap(column, pivot);
-        let (pivot_rows, rows) = matrix.split_at_mut(column + 1);
-        let pivot_row = &pivot_rows[column];
-        let (pivot_rhs, rest) = rhs.split_at_mut(column + 1);
-        let pivot_value = pivot_rhs[column];
-        for (row, target) in rows.iter_mut().zip(rest.iter_mut()) {
-            let factor = row[column] / pivot_row[column];
-            for (entry, value) in row.iter_mut().zip(pivot_row).skip(column) {
-                *entry -= factor * value;
-            }
-            for (entry, value) in target.iter_mut().zip(pivot_value) {
-                *entry -= factor * value;
-            }
-        }
-    }
-    let mut out = rhs.clone();
-    for row in (0..size).rev() {
-        for axis in 0..4 {
-            let mut value = rhs[row][axis];
-            for entry in row + 1..size {
-                value -= matrix[row][entry] * out[entry][axis];
-            }
-            out[row][axis] = value / matrix[row][row];
-        }
-    }
-    Some(out)
-}
-
 fn bezier_point(coefficients: &[[f64; 4]], s: f64) -> Option<[f64; 3]> {
     let basis = bernstein(coefficients.len() - 1, s);
     let mut sum = [0.0; 4];
@@ -193,7 +154,6 @@ fn bezier_point(coefficients: &[[f64; 4]], s: f64) -> Option<[f64; 3]> {
 struct Composition<'a> {
     surface: &'a NurbsSurfaceRecord,
     curve: &'a Nurbs<2>,
-    /// The pcurve weight, or `None` when every weight of both is one.
     weight: Option<Nurbs<1>>,
 }
 
@@ -238,7 +198,8 @@ impl Composition<'_> {
             matrix.push(bernstein(degree, s));
             rhs.push(self.homogeneous(low + s * (high - low), power)?);
         }
-        let coefficients = solve(matrix, rhs)?;
+        solve_dense(&mut matrix, &mut rhs, 0.0)?;
+        let coefficients = rhs;
         for check in 0..CHECK_POINTS {
             let s = (f64_from_index(check)? + 0.5) / f64_from_index(CHECK_POINTS)?;
             let fitted = bezier_point(&coefficients, s)?;

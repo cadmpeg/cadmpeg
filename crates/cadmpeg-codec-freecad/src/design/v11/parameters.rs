@@ -48,9 +48,7 @@ const DISPLAY_UNIT: &str = "displayUnit";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum List {
-    /// The object's property list.
     Properties,
-    /// A sketch's constraint list.
     Constraints,
 }
 
@@ -90,19 +88,21 @@ pub(super) fn project(
     let all = || model.iter().chain(minted);
     let owners = all()
         .filter_map(|parameter| {
-            let owner = parameter.owner.as_ref()?;
-            let owner = containers.get(owner).map_or_else(
-                || {
-                    let holder = holder(owner, &stages);
-                    features
-                        .contains(holder)
-                        .then(|| ParameterOwner::Feature(holder.clone()))
-                },
-                |container| Some(ParameterOwner::Container(container.clone())),
-            )?;
+            let owner = match parameter.owner.as_ref() {
+                Some(owner) => Some(containers.get(owner).map_or_else(
+                    || {
+                        let holder = holder(owner, &stages);
+                        features
+                            .contains(holder)
+                            .then(|| ParameterOwner::Feature(holder.clone()))
+                    },
+                    |container| Some(ParameterOwner::Container(container.clone())),
+                )?),
+                None => None,
+            };
             Some((&parameter.id, owner))
         })
-        .collect::<BTreeMap<_, _>>();
+        .collect::<BTreeMap<_, Option<ParameterOwner>>>();
     let stage_objects = super::multi_transform_stages(objects, properties);
     let stage_features = objects
         .iter()
@@ -218,6 +218,12 @@ pub(super) fn project(
                     Some(stage) => {
                         NonBlankString::new(format!("{}.{}", stage.name, parameter.name))
                     }
+                    None if owner.is_none() => catalog
+                        .owner_object(parameter)
+                        .and_then(|object| {
+                            NonBlankString::new(format!("{}.{}", object.name(), parameter.name))
+                        })
+                        .or_else(|| name(parameter, false)),
                     None => name(parameter, carrier == Some(CONSTRAINT_LIST)),
                 },
                 None,
@@ -228,8 +234,8 @@ pub(super) fn project(
         projected.push(DesignParameter {
             id: parameter.id.clone(),
             scope: definition.clone(),
-            owner: Some(owner.clone()),
-            position,
+            owner: owner.clone(),
+            position: owner.is_some().then_some(position).flatten(),
             name,
             kind,
             unit,
@@ -258,30 +264,19 @@ fn holder<'a>(
 struct Catalog<'a> {
     parameters: &'a BTreeMap<&'a ParameterId, &'a StoredParameter>,
     names: Names<'a>,
-    /// Each object by its feature.
     objects: HashMap<FeatureId, &'a ObjectRecord>,
-    /// The feature of each object, by the object's id.
-    features: HashMap<&'a str, FeatureId>,
-    /// Each parameter by its owner and a name a path gives it: a
-    /// property's name, `Constraints.<name>`, and a cell's alias and
-    /// address. A name that two parameters share names neither.
-    named: HashMap<(FeatureId, String), Option<&'a ParameterId>>,
-    /// The cells of each sheet, with their addresses.
-    cells: HashMap<FeatureId, Vec<(CellAddress, &'a ParameterId)>>,
+    property_owners: HashMap<&'a str, &'a ObjectRecord>,
+    named: HashMap<(&'a str, String), Option<&'a ParameterId>>,
+    cells: HashMap<&'a str, Vec<(CellAddress, &'a ParameterId)>>,
 }
 
 enum Target<'a> {
     Parameter {
         id: &'a ParameterId,
-        /// The Python type of the parameter's property, where the property has
-        /// a stated type.
         python: Option<Python>,
-        /// The path names the `Value` of the parameter.
         value: bool,
     },
-    /// A property that is no parameter, with its value.
     Property(Value),
-    /// A property of another document or of a sub-object.
     Outside,
     Unresolved,
 }
@@ -296,35 +291,38 @@ impl<'a> Catalog<'a> {
             parameters,
             names: Names::new(objects, properties),
             objects: HashMap::new(),
-            features: HashMap::new(),
+            property_owners: HashMap::new(),
             named: HashMap::new(),
             cells: HashMap::new(),
         };
         for object in objects {
             if let Ok(feature) = crate::design::feature_id(object) {
-                catalog.objects.insert(feature.clone(), object);
-                catalog.features.insert(object.id().as_str(), feature);
+                catalog.objects.insert(feature, object);
             }
         }
-        let holders = properties
-            .iter()
-            .map(|property| (property.id.as_str(), property.owner.as_str()))
-            .collect::<HashMap<_, _>>();
+        for property in properties {
+            if let Some(object) = catalog.names.object(property.owner.as_str()) {
+                catalog.property_owners.insert(property.id.as_str(), object);
+            }
+        }
         for parameter in parameters.values() {
-            let Some(owner) = parameter.owner.as_ref() else {
+            let object = parameter
+                .owner
+                .as_ref()
+                .and_then(|owner| catalog.objects.get(owner).copied())
+                .or_else(|| {
+                    parameter
+                        .native_ref
+                        .as_deref()
+                        .and_then(|property| catalog.property_owners.get(property).copied())
+                });
+            let Some(object) = object else {
                 continue;
             };
-            if !catalog.objects.contains_key(owner) {
-                let object = parameter
-                    .native_ref
-                    .as_deref()
-                    .and_then(|property| holders.get(property))
-                    .and_then(|object| catalog.names.object(object));
-                if let Some(object) = object {
-                    catalog.objects.insert(owner.clone(), object);
-                    catalog.features.insert(object.id().as_str(), owner.clone());
-                }
+            if let Some(owner) = parameter.owner.as_ref() {
+                catalog.objects.entry(owner.clone()).or_insert(object);
             }
+            let object_id = object.id().as_str();
             let mut names = vec![parameter.name.clone()];
             names.extend(property(parameter, "alias").map(str::to_owned));
             if let Some(address) = property(parameter, "address") {
@@ -332,7 +330,7 @@ impl<'a> Catalog<'a> {
                 if let Some(address) = CellAddress::parse(address) {
                     catalog
                         .cells
-                        .entry(owner.clone())
+                        .entry(object_id)
                         .or_default()
                         .push((address, &parameter.id));
                 }
@@ -345,7 +343,7 @@ impl<'a> Catalog<'a> {
             for name in names {
                 catalog
                     .named
-                    .entry((owner.clone(), name))
+                    .entry((object_id, name))
                     .and_modify(|found| *found = None)
                     .or_insert(Some(&parameter.id));
             }
@@ -353,14 +351,24 @@ impl<'a> Catalog<'a> {
         catalog
     }
 
-    fn resolve(&self, owner: Option<&FeatureId>, path: &Path) -> Target<'a> {
+    fn owner_object(&self, parameter: &StoredParameter) -> Option<&'a ObjectRecord> {
+        parameter
+            .owner
+            .as_ref()
+            .and_then(|owner| self.objects.get(owner).copied())
+            .or_else(|| {
+                parameter
+                    .native_ref
+                    .as_deref()
+                    .and_then(|property| self.property_owners.get(property).copied())
+            })
+    }
+
+    fn resolve(&self, owner: Option<&'a ObjectRecord>, path: &Path) -> Target<'a> {
         if path.origin == Origin::Outside {
             return Target::Outside;
         }
-        let Some(named) = owner
-            .and_then(|owner| self.objects.get(owner))
-            .and_then(|own| self.names.resolve(own, path))
-        else {
+        let Some(named) = owner.and_then(|own| self.names.resolve(own, path)) else {
             return Target::Unresolved;
         };
         let Some((property, sub)) = named.rest.split_first() else {
@@ -386,22 +394,21 @@ impl<'a> Catalog<'a> {
     }
 
     fn parameter(&self, object: &ObjectRecord, path: &[String]) -> Option<&'a ParameterId> {
-        let feature = self.features.get(object.id().as_str())?;
         let (property, sub) = path.split_first()?;
         let name = std::iter::once(property.replace('$', ""))
             .chain(sub.iter().cloned())
             .collect::<Vec<_>>()
             .join(".");
-        *self.named.get(&(feature.clone(), name))?
+        *self.named.get(&(object.id().as_str(), name))?
     }
 
     fn range(
         &self,
-        owner: Option<&FeatureId>,
+        owner: Option<&'a ObjectRecord>,
         from: &str,
         to: &str,
     ) -> Option<impl Iterator<Item = &'a ParameterId> + '_> {
-        let owner = owner?;
+        let owner = owner?.id().as_str();
         let cells = self.cells.get(owner)?;
         let (from, to) = (
             self.range_address(owner, from)?,
@@ -419,9 +426,9 @@ impl<'a> Catalog<'a> {
         )
     }
 
-    fn range_address(&self, owner: &FeatureId, name: &str) -> Option<CellAddress> {
+    fn range_address(&self, owner: &'a str, name: &str) -> Option<CellAddress> {
         CellAddress::parse(&name.replace('$', "")).or_else(|| {
-            let id = (*self.named.get(&(owner.clone(), name.to_owned()))?)?;
+            let id = (*self.named.get(&(owner, name.to_owned()))?)?;
             CellAddress::parse(property(self.parameters.get(id)?, "address")?)
         })
     }
@@ -545,7 +552,7 @@ fn cell_values<'a>(
         .iter()
         .filter_map(|(id, node)| Some((*id, node.as_ref().ok()?)))
         .collect::<Vec<_>>();
-    let owner = |id: &ParameterId| parameters.get(id)?.owner.as_ref();
+    let owner = |id: &ParameterId| catalog.owner_object(parameters.get(id)?);
     let sources = |index: usize| {
         let (id, node) = pending[index];
         let owner = owner(id);
@@ -595,9 +602,7 @@ fn cell_values<'a>(
 struct Lookup<'c, 'a> {
     catalog: &'c Catalog<'a>,
     values: &'c HashMap<&'a ParameterId, Value>,
-    owner: Option<&'c FeatureId>,
-    /// The formula's kind takes a plain number of unstated value as an
-    /// `int`.
+    owner: Option<&'a ObjectRecord>,
     assumed: bool,
 }
 
@@ -651,8 +656,6 @@ impl Scope for Lookup<'_, '_> {
 struct Context<'c, 'a> {
     catalog: &'c Catalog<'a>,
     values: &'c HashMap<&'a ParameterId, Value>,
-    /// The formula cells whose kind takes a plain number of unstated value
-    /// as an `int`.
     assumed: &'c BTreeSet<&'a ParameterId>,
 }
 
@@ -873,6 +876,11 @@ fn expression(
     carrier: Option<&str>,
     losses: &mut Vec<LossNote>,
 ) -> Expression {
+    if let Some(StoredValue::String(text)) = &parameter.value {
+        if property(parameter, "expression_native_ref").is_none() {
+            return Expression::Neutral(Neutral(Node::Text(text.clone())));
+        }
+    }
     let text = parameter.expression.as_str();
     if text.trim().is_empty() {
         return empty_expression(parameter, carrier, losses);
@@ -896,7 +904,7 @@ fn expression(
     let mut lookup = Lookup {
         catalog: context.catalog,
         values: context.values,
-        owner: parameter.owner.as_ref(),
+        owner: context.catalog.owner_object(parameter),
         assumed: false,
     };
     let mut stated = node.kind(&mut lookup);
@@ -964,7 +972,9 @@ fn literal(
     if let Some(StoredValue::Integer(integer)) = value {
         if !matches!(
             carrier,
-            Some("App::PropertyInteger" | "App::PropertyIntegerConstraint")
+            Some(
+                "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent"
+            )
         ) || text.trim().parse::<i64>().ok()? != *integer
         {
             return None;
@@ -995,7 +1005,7 @@ fn translated(
     losses: &mut Vec<LossNote>,
 ) -> Expression {
     let catalog = context.catalog;
-    let owner = parameter.owner.as_ref();
+    let owner = catalog.owner_object(parameter);
     let operand = |id: &ParameterId| {
         let reference = ParameterRef {
             target: RefTarget::Parameter(id.clone()),
@@ -1043,14 +1053,14 @@ fn translated(
                 }
             }
             Reference::Range(range) => {
-                let addresses = range
-                    .endpoints
-                    .map(|name| owner.and_then(|owner| catalog.range_address(owner, name)));
+                let addresses = range.endpoints.map(|name| {
+                    owner.and_then(|owner| catalog.range_address(owner.id().as_str(), name))
+                });
                 let ids = addresses.map(|address| {
                     let address = address?;
                     catalog
                         .cells
-                        .get(owner?)?
+                        .get(owner?.id().as_str())?
                         .iter()
                         .find_map(|(cell, id)| (*cell == address).then_some(*id))
                 });

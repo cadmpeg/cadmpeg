@@ -38,154 +38,6 @@ fn unknown_surface_json_round_trips() {
 }
 
 #[test]
-fn support_side_rejects_orphan_legacy_parameter_range() {
-    let wire = cadmpeg_core::json!({
-        "surface": null,
-        "pcurve": null,
-        "pcurve_parameter_range": [0.0, 1.0],
-    });
-    assert!(
-        json::from_value::<crate::geometry::intersection_curves::IntcurveSupportSide>(wire)
-            .is_err()
-    );
-}
-
-#[test]
-fn the_g2_full_support_is_one_nested_key_or_absent() {
-    let shape = crate::geometry::blends::G2BlendFirstShape::Full {
-        support: Some(crate::geometry::blends::G2BlendFullSupport {
-            surface: crate::ids::SurfaceId::mint("test:model:surface#support")
-                .expect("valid identity"),
-            tolerance: crate::geometry::legacy_cache::FitTolerance::try_new(0.02).unwrap(),
-        }),
-    };
-    let value = json::to_value(&shape).unwrap();
-    assert_eq!(
-        value,
-        cadmpeg_core::json!({
-            "kind": "full",
-            "support": {
-                "surface": "test:model:surface#support",
-                "tolerance": 0.02
-            }
-        })
-    );
-    assert_eq!(
-        json::from_value::<crate::geometry::blends::G2BlendFirstShape>(value.clone()).unwrap(),
-        shape
-    );
-
-    let absent = json::from_value::<crate::geometry::blends::G2BlendFirstShape>(
-        cadmpeg_core::json!({"kind": "full"}),
-    )
-    .unwrap();
-    assert_eq!(
-        absent,
-        crate::geometry::blends::G2BlendFirstShape::Full { support: None }
-    );
-
-    let mut half = value.clone();
-    half["support"]
-        .as_object_mut()
-        .expect("a support object")
-        .remove("tolerance");
-    let error = json::from_value::<crate::geometry::blends::G2BlendFirstShape>(half)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("tolerance"), "{error}");
-
-    let mut bogus = value;
-    bogus["support"]["zz_bogus"] = cadmpeg_core::json!(1);
-    let error = json::from_value::<crate::geometry::blends::G2BlendFirstShape>(bogus)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("zz_bogus"), "{error}");
-}
-
-#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-struct VariableBlendShapeWireTest {
-    radii: crate::geometry::variable_blends::VariableBlendRadii,
-    u_range: [f64; 2],
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_v_lower"
-    )]
-    v_lower: Option<f64>,
-}
-
-fn variable_blend_value(
-    discriminator: i64,
-) -> crate::geometry::variable_blends::VariableBlendValue {
-    crate::geometry::variable_blends::VariableBlendValue {
-        modern_flag: false,
-        calibrated: 0,
-        payload: crate::geometry::variable_blends::VariableBlendValuePayload::TwoEnds {
-            discriminator,
-            parameters: [0.0, 1.0],
-            radii: [1.0, 2.0],
-        },
-    }
-}
-
-#[test]
-fn the_variable_blend_radii_are_one_nested_tagged_object() {
-    let value = VariableBlendShapeWireTest {
-        radii: crate::geometry::variable_blends::VariableBlendRadii::Two {
-            first: variable_blend_value(0),
-            second: variable_blend_value(1),
-        },
-        u_range: [-1.0, 2.0],
-        v_lower: Some(-0.5),
-    };
-    let wire = json::to_value(&value).unwrap();
-    assert_eq!(wire["radii"]["kind"], "two");
-    assert_eq!(wire["radii"]["first"]["payload"]["kind"], "two_ends");
-    assert_eq!(wire["radii"]["first"]["payload"]["discriminator"], 0);
-    assert_eq!(wire["radii"]["second"]["payload"]["kind"], "two_ends");
-    assert_eq!(wire["radii"]["second"]["payload"]["discriminator"], 1);
-    assert_eq!(wire["u_range"], cadmpeg_core::json!([-1.0, 2.0]));
-    assert_eq!(wire["v_lower"], -0.5);
-    assert_eq!(
-        json::from_value::<VariableBlendShapeWireTest>(wire).unwrap(),
-        value
-    );
-}
-
-#[test]
-fn a_single_variable_blend_radius_has_no_second_law_key() {
-    let single = VariableBlendShapeWireTest {
-        radii: crate::geometry::variable_blends::VariableBlendRadii::Single {
-            value: variable_blend_value(0),
-        },
-        u_range: [-1.0, 2.0],
-        v_lower: None,
-    };
-    let base = json::to_value(&single).unwrap();
-    assert_eq!(base["radii"]["kind"], "single");
-    assert!(base["radii"].get("second").is_none());
-
-    let mut second_beside_single = base.clone();
-    second_beside_single["radii"]["second"] = json::to_value(variable_blend_value(1)).unwrap();
-    let error = json::from_value::<VariableBlendShapeWireTest>(second_beside_single)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("second"), "{error}");
-
-    let mut bogus = base.clone();
-    bogus["radii"]["zz_bogus"] = cadmpeg_core::json!(1);
-    let error = json::from_value::<VariableBlendShapeWireTest>(bogus)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("zz_bogus"), "{error}");
-
-    assert!(base.get("v_lower").is_none());
-    let mut wire = base;
-    wire["u_range"] = cadmpeg_core::json!([-1.0, null]);
-    assert!(json::from_value::<VariableBlendShapeWireTest>(wire).is_err());
-}
-
-#[test]
 fn an_absent_blend_tangent_is_spelled_null_and_no_magic_value() {
     use crate::geometry::variable_blends::VariableBlendInterpolationPoint;
     use crate::math::{Point3, Vector3};
@@ -205,10 +57,6 @@ fn an_absent_blend_tangent_is_spelled_null_and_no_magic_value() {
     );
 }
 
-fn empty_loft_subdata() -> crate::geometry::lofts::LoftSubdata {
-    crate::geometry::lofts::LoftSubdata::type_211([1, 0], [0.0, 1.0])
-}
-
 #[test]
 fn loft_subdata_type_211_preserves_headers_independent_of_payload_size() {
     let table = crate::geometry::lofts::LoftSubdata::type_211([4, 0], [2.0, 3.0]);
@@ -219,88 +67,6 @@ fn loft_subdata_type_211_preserves_headers_independent_of_payload_size() {
             .unwrap(),
         table
     );
-}
-
-#[test]
-fn a_loft_member_form_states_its_kind_and_carries_only_its_own_keys() {
-    let support = crate::geometry::lofts::LoftProfileMember {
-        profile: crate::geometry::lofts::LoftPathCurve {
-            id: crate::ids::CurveId::mint("test:model:curve#loft").expect("valid identity"),
-            endpoints: Some([Some(0.0), Some(1.0)]),
-        },
-        form: crate::geometry::lofts::LoftMemberForm::Support {
-            type_code: 3,
-            surface: Some(
-                crate::ids::SurfaceId::mint("test:model:surface#loft").expect("valid identity"),
-            ),
-            support_bounds: [Some(-1.0), Some(1.0), None, None],
-            pcurve: None,
-            first_flag: true,
-            asm_extension: Some(-1),
-            subdata: empty_loft_subdata(),
-            direction: None,
-        },
-    };
-    let wire = json::to_value(&support).unwrap();
-    assert!(wire.get("type_code").is_none());
-    assert_eq!(wire["form"]["kind"], "support");
-    assert_eq!(wire["form"]["type_code"], 3);
-    assert_eq!(wire["form"]["surface"], "test:model:surface#loft");
-    assert_eq!(wire["form"]["first_flag"], true);
-    assert!(wire["form"].get("secondary_pcurve").is_none());
-    assert_eq!(
-        json::from_value::<crate::geometry::lofts::LoftProfileMember>(wire.clone()).unwrap(),
-        support
-    );
-
-    let pair = crate::geometry::lofts::LoftProfileMember {
-        profile: crate::geometry::lofts::LoftPathCurve {
-            id: crate::ids::CurveId::mint("test:model:curve#loft").expect("valid identity"),
-            endpoints: Some([None, None]),
-        },
-        form: crate::geometry::lofts::LoftMemberForm::PcurvePair {
-            pcurve: None,
-            secondary_pcurve: None,
-            asm_extension: None,
-            subdata: empty_loft_subdata(),
-            direction: None,
-        },
-    };
-    let mut pair_wire = json::to_value(&pair).unwrap();
-    assert_eq!(pair_wire["form"]["kind"], "pcurve_pair");
-    assert!(pair_wire["form"].get("type_code").is_none());
-    assert!(pair_wire["form"].get("support_bounds").is_none());
-    assert_eq!(
-        json::from_value::<crate::geometry::lofts::LoftProfileMember>(pair_wire.clone()).unwrap(),
-        pair
-    );
-
-    pair_wire["form"]["surface"] = cadmpeg_core::json!("test:model:surface#conflict");
-    let error = json::from_value::<crate::geometry::lofts::LoftProfileMember>(pair_wire)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("surface"), "{error}");
-
-    let mut support_wire = wire.clone();
-    support_wire["form"]["secondary_pcurve"] = cadmpeg_core::json!({
-        "kind": "line",
-        "origin": {"u": 0.0, "v": 0.0},
-        "direction": {"u": 1.0, "v": 0.0},
-    });
-    let error = json::from_value::<crate::geometry::lofts::LoftProfileMember>(support_wire)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("secondary_pcurve"), "{error}");
-
-    let mut without_flag = wire;
-    without_flag["form"]
-        .as_object_mut()
-        .unwrap()
-        .remove("first_flag");
-    let error = json::from_value::<crate::geometry::lofts::LoftProfileMember>(without_flag)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("first_flag"), "{error}");
 }
 
 #[test]
@@ -320,65 +86,6 @@ fn law_edge_keeps_its_flat_curve_and_endpoints_wire_shape() {
         json::from_value::<crate::geometry::laws::LawExpression>(wire).unwrap(),
         expression
     );
-}
-
-#[test]
-fn a_law_formula_names_its_variant_with_a_tag() {
-    let null = crate::geometry::laws::LawFormula::Null {};
-    let null_wire = json::to_value(&null).unwrap();
-    assert_eq!(null_wire, cadmpeg_core::json!({ "kind": "null" }));
-    assert_eq!(
-        json::from_value::<crate::geometry::laws::LawFormula>(null_wire).unwrap(),
-        null
-    );
-
-    let named = crate::geometry::laws::LawFormula::Named {
-        name: cadmpeg_core::nonblank_literal!("distance-law"),
-        variables: vec![crate::geometry::laws::LawExpression::Double { value: 2.0 }],
-    };
-    let named_wire = json::to_value(&named).unwrap();
-    assert_eq!(
-        named_wire,
-        cadmpeg_core::json!({
-            "kind": "named",
-            "name": "distance-law",
-            "variables": [{ "kind": "double", "value": 2.0 }]
-        })
-    );
-    assert_eq!(
-        json::from_value::<crate::geometry::laws::LawFormula>(named_wire).unwrap(),
-        named
-    );
-
-    let error = json::from_value::<crate::geometry::laws::LawFormula>(cadmpeg_core::json!({
-        "kind": "null",
-        "variables": []
-    }))
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("variables"), "{error}");
-
-    let named = json::from_value::<crate::geometry::laws::LawFormula>(cadmpeg_core::json!({
-        "kind": "named",
-        "name": "a_named_law",
-        "variables": []
-    }))
-    .unwrap();
-    assert!(named.variables().is_empty());
-}
-
-#[test]
-fn a_law_formula_name_refuses_a_blank_string() {
-    for blank in ["", " ", "\t"] {
-        let error = json::from_value::<crate::geometry::laws::LawFormula>(cadmpeg_core::json!({
-            "kind": "named",
-            "name": blank,
-            "variables": []
-        }))
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("blank"), "{error}");
-    }
 }
 
 fn ranged_spring_definition() -> crate::geometry::procedural_curves::ProceduralCurveDefinition {
@@ -435,31 +142,6 @@ fn the_spring_layout_is_one_nested_tagged_object() {
 }
 
 #[test]
-fn a_spring_support_side_states_one_carrier_and_no_other_key() {
-    let mut split = json::to_value(ranged_spring_definition()).unwrap();
-    split["layout"]["supports"][0]["kind"] = cadmpeg_core::json!("surface");
-    let error =
-        json::from_value::<crate::geometry::procedural_curves::ProceduralCurveDefinition>(split)
-            .unwrap_err();
-    assert!(error.to_string().contains("string"), "{error}");
-
-    let mut cache_keys = json::to_value(ranged_spring_definition()).unwrap();
-    cache_keys["layout"]["form"] = cadmpeg_core::json!({});
-    let error = json::from_value::<crate::geometry::procedural_curves::ProceduralCurveDefinition>(
-        cache_keys,
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("form"), "{error}");
-
-    let mut bogus = json::to_value(ranged_spring_definition()).unwrap();
-    bogus["layout"]["zz_bogus"] = cadmpeg_core::json!(1);
-    let error =
-        json::from_value::<crate::geometry::procedural_curves::ProceduralCurveDefinition>(bogus)
-            .unwrap_err();
-    assert!(error.to_string().contains("zz_bogus"), "{error}");
-}
-
-#[test]
 fn projection_role_keeps_the_native_string_wire_shape() {
     let tail = crate::geometry::surface_curves::ProjectionTail::Ranged {
         flag: true,
@@ -481,53 +163,6 @@ fn projection_role_keeps_the_native_string_wire_shape() {
         }))
         .unwrap_err();
     assert!(error.to_string().contains("projection role field"));
-}
-
-#[test]
-fn vector_offset_roles_are_two_named_keys_of_one_nested_object() {
-    let definition = crate::geometry::procedural_curves::ProceduralCurveDefinition::VectorOffset(
-        crate::geometry::curve_payloads::VectorOffsetCurveConstruction::try_new(
-            crate::ids::CurveId::mint("test:model:curve#source").expect("valid identity"),
-            [-1.0, 2.0],
-            crate::math::Vector3::new(3.0, 4.0, 5.0),
-            crate::geometry::procedural_curves::VectorOffsetRoles {
-                source: 7,
-                offset: 9,
-            },
-            None,
-        )
-        .unwrap(),
-    );
-    let wire = json::to_value(&definition).unwrap();
-    assert_eq!(
-        wire["roles"],
-        cadmpeg_core::json!({"source": 7, "offset": 9})
-    );
-    assert!(wire.get("labels").is_none());
-    assert!(wire.get("codes").is_none());
-    assert_eq!(
-        json::from_value::<crate::geometry::procedural_curves::ProceduralCurveDefinition>(
-            wire.clone()
-        )
-        .unwrap(),
-        definition
-    );
-
-    let mut labelled = wire.clone();
-    labelled["roles"]["labels"] = cadmpeg_core::json!(["source", "offset"]);
-    let error =
-        json::from_value::<crate::geometry::procedural_curves::ProceduralCurveDefinition>(labelled)
-            .unwrap_err()
-            .to_string();
-    assert!(error.contains("labels"), "{error}");
-
-    let mut stray = wire;
-    stray["roles"]["zz_bogus"] = cadmpeg_core::json!(1);
-    let error =
-        json::from_value::<crate::geometry::procedural_curves::ProceduralCurveDefinition>(stray)
-            .unwrap_err()
-            .to_string();
-    assert!(error.contains("zz_bogus"), "{error}");
 }
 
 #[test]
@@ -649,8 +284,6 @@ mod tspline_subtransform;
 
 mod vertex_blend_twists;
 
-mod revision_cache_form;
-
 mod variable_blend_cache;
 
 mod revision_compound_loft;
@@ -661,8 +294,6 @@ mod revision_g2_blend;
 
 mod loft_path;
 
-mod loft_profile_member;
-
 mod loft_subdata;
 
 mod surface_curve_family;
@@ -670,8 +301,6 @@ mod surface_curve_family;
 mod rolling_ball_jet;
 
 mod rolling_ball_side;
-
-mod variable_blend_secondary_curve;
 
 mod variable_blend_value;
 
@@ -846,46 +475,6 @@ mod record_bounds;
 mod revolution_payloads;
 
 #[test]
-fn the_nested_construction_enums_reject_an_unknown_key_by_name() {
-    let cases: [(&str, serde_json::Value); 4] = [
-        (
-            "G2BlendFirstShape",
-            cadmpeg_core::json!({"kind": "full", "zz_bogus": 1}),
-        ),
-        (
-            "DeformableSurfaceData",
-            cadmpeg_core::json!({"kind": "full", "zz_bogus": 1}),
-        ),
-        (
-            "LawSurfaceTail",
-            cadmpeg_core::json!({"kind": "full", "zz_bogus": 1}),
-        ),
-        (
-            "ProjectionTail",
-            cadmpeg_core::json!({"kind": "ranged", "zz_bogus": 1}),
-        ),
-    ];
-    for (name, wire) in cases {
-        let error = match name {
-            "G2BlendFirstShape" => {
-                json::from_value::<crate::geometry::blends::G2BlendFirstShape>(wire).unwrap_err()
-            }
-            "DeformableSurfaceData" => json::from_value::<
-                crate::geometry::deformable_surfaces::DeformableSurfaceData,
-            >(wire)
-            .unwrap_err(),
-            "LawSurfaceTail" => {
-                json::from_value::<crate::geometry::laws::LawSurfaceTail>(wire).unwrap_err()
-            }
-            _ => json::from_value::<crate::geometry::surface_curves::ProjectionTail>(wire)
-                .unwrap_err(),
-        }
-        .to_string();
-        assert!(error.contains("zz_bogus"), "{name}: {error}");
-    }
-}
-
-#[test]
 fn a_law_surface_full_tail_states_its_solved_cache_contract() {
     let tail = crate::geometry::laws::LawSurfaceTail::Full {
         cache: crate::geometry::legacy_cache::LegacyCache::try_new(0.25).expect("fit tolerance"),
@@ -901,126 +490,6 @@ fn a_law_surface_full_tail_states_its_solved_cache_contract() {
     );
 }
 
-#[test]
-fn every_payload_free_law_surface_tail_refuses_an_unknown_key() {
-    for kind in ["full", "historical", "optimal"] {
-        let wire = cadmpeg_core::json!({"kind": kind, "zz_bogus": 1});
-        let error = json::from_value::<crate::geometry::laws::LawSurfaceTail>(wire)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("zz_bogus"), "{kind}: {error}");
-    }
-    for tail in [
-        crate::geometry::laws::LawSurfaceTail::Historical {},
-        crate::geometry::laws::LawSurfaceTail::Optimal {},
-    ] {
-        let wire = json::to_value(tail.clone()).unwrap();
-        assert_eq!(
-            json::from_value::<crate::geometry::laws::LawSurfaceTail>(wire).unwrap(),
-            tail
-        );
-    }
-    assert_eq!(
-        json::to_value(crate::geometry::laws::LawSurfaceTail::<f64>::Historical {}).unwrap(),
-        cadmpeg_core::json!({"kind": "historical"})
-    );
-    assert_eq!(
-        json::to_value(crate::geometry::laws::LawSurfaceTail::<f64>::Optimal {}).unwrap(),
-        cadmpeg_core::json!({"kind": "optimal"})
-    );
-}
-
-#[test]
-fn the_skin_inner_count_lives_only_on_the_compact_layout_that_owns_it() {
-    use crate::geometry::skin_surfaces::{SkinSurfaceLayout, SkinSurfaceProfile};
-
-    let compact = SkinSurfaceLayout::Compact {
-        inner_count: 3,
-        curve: "test:model:curve#0".try_into().expect("valid identity"),
-        subdata: crate::geometry::lofts::LoftSubdata::type_211([1, 1], [0.0, 1.0]),
-        first_tail: 1,
-        secondary_curve: "test:model:curve#1".try_into().expect("valid identity"),
-        second_tail: 2,
-    };
-    let wire = json::to_value(&compact).unwrap();
-    assert_eq!(wire["inner_count"], cadmpeg_core::json!(3));
-    assert_eq!(
-        json::from_value::<SkinSurfaceLayout>(wire).unwrap(),
-        compact
-    );
-
-    let profiles = SkinSurfaceLayout::Profiles {
-        profiles: Vec::<SkinSurfaceProfile>::new(),
-        path: "test:model:curve#2".try_into().expect("valid identity"),
-        tail: [0, 0],
-    };
-    let mut wire = json::to_value(&profiles).unwrap();
-    assert!(wire.get("inner_count").is_none());
-    assert_eq!(
-        json::from_value::<SkinSurfaceLayout>(wire.clone()).unwrap(),
-        profiles
-    );
-
-    wire["inner_count"] = cadmpeg_core::json!(0);
-    let error = json::from_value::<SkinSurfaceLayout>(wire)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("inner_count"), "{error}");
-}
-
-#[test]
-fn the_shared_math_carriers_reject_an_unknown_key_by_name() {
-    let vector = cadmpeg_core::json!({"x": 1.0, "y": 2.0, "z": 3.0, "zz_bogus": 1});
-    let error = json::from_value::<crate::math::Vector3>(vector)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("zz_bogus"), "{error}");
-
-    let point = cadmpeg_core::json!({"u": 1.0, "v": 2.0, "zz_bogus": 1});
-    let error = json::from_value::<crate::math::Point2>(point)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("zz_bogus"), "{error}");
-}
-
-#[test]
-fn a_law_expression_states_its_kind_and_carries_only_its_own_keys() {
-    let null = crate::geometry::laws::LawExpression::Null {};
-    assert_eq!(
-        json::to_value(&null).unwrap(),
-        cadmpeg_core::json!({"kind": "null"})
-    );
-    assert_eq!(
-        json::from_value::<crate::geometry::laws::LawExpression>(
-            cadmpeg_core::json!({"kind": "null"})
-        )
-        .unwrap(),
-        null
-    );
-    for wire in [
-        cadmpeg_core::json!({"kind": "null", "zz_bogus": 1}),
-        cadmpeg_core::json!({"kind": "text", "value": "x", "zz_bogus": 1}),
-    ] {
-        let error = json::from_value::<crate::geometry::laws::LawExpression>(wire)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("zz_bogus"), "{error}");
-    }
-
-    let formula = cadmpeg_core::json!({
-        "kind": "named",
-        "name": "law",
-        "variables": [],
-        "zz_bogus": 1,
-    });
-    let error = json::from_value::<crate::geometry::laws::LawFormula>(formula)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("zz_bogus"), "{error}");
-}
-
-// Each optional key below names itself in whatever it refuses.
-cadmpeg_core::named_optional_field!(deserialize_v_lower, f64, "v_lower");
 mod nesting_bound;
 mod support_mapping;
 

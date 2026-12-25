@@ -2233,9 +2233,6 @@ pub(crate) struct F3dNative {
 }
 
 impl F3dNative {
-    /// Indexed record headers that the parameter machinery does not own. The
-    /// header arena also holds the headers of parameter scopes, parameters,
-    /// owners and companions, which state no geometry.
     fn entity_record_header_count(&self) -> usize {
         let mut parameter_records = std::collections::HashSet::new();
         let mut note = |id: &str, record_index: u32| {
@@ -2265,12 +2262,6 @@ impl F3dNative {
             .count()
     }
 
-    /// Design records that state intended geometry: feature timeline items,
-    /// framed records of no typed kind, sketch
-    /// and construction carriers, component occurrences, mesh features,
-    /// joints, selections, operands and dimension geometry. Parameters, their
-    /// scopes, owners and companions, material assignments, configurations and image
-    /// carriers state no geometry and do not count.
     pub(crate) fn geometry_record_count(&self) -> usize {
         self.design_feature_timelines
             .iter()
@@ -2318,7 +2309,6 @@ impl F3dNative {
             + self.design_dimension_recipe_records.len()
     }
 
-    /// Load the typed native records from `namespace` under `ctx`.
     pub(crate) fn load_inner(
         ctx: &DecodeContext<'_>,
         namespace: &cadmpeg_ir::NativeNamespace,
@@ -2332,10 +2322,6 @@ impl F3dNative {
         )
     }
 
-    /// Load the typed native records from `namespace` under `ctx`, skipping
-    /// `pipe::admit_scopes` when `skip_pipe_admit` is true (when source-backed
-    /// arenas such as `design_construction_operand_groups` may be omitted from
-    /// a compacted namespace).
     pub(crate) fn load_with_options(
         ctx: &DecodeContext<'_>,
         namespace: &cadmpeg_ir::NativeNamespace,
@@ -2344,8 +2330,6 @@ impl F3dNative {
         Self::load_impl(ctx, namespace, None, skip_pipe_admit, false)
     }
 
-    /// Arenas read by surviving validation groups when a compacted namespace is
-    /// validated with an inline retained source image.
     pub(crate) fn is_compacted_validation_arena(name: &str) -> bool {
         matches!(
             name,
@@ -2374,8 +2358,6 @@ impl F3dNative {
         )
     }
 
-    /// Load only the arenas read by surviving validation groups on a
-    /// source-image-compacted namespace.
     pub(crate) fn load_for_compacted_validation(
         ctx: &DecodeContext<'_>,
         namespace: &cadmpeg_ir::NativeNamespace,
@@ -2754,8 +2736,6 @@ impl F3dNative {
         Ok(native)
     }
 
-    /// Store the bulletin boards, entity changes and history records of
-    /// `asm_histories` into `namespace`.
     pub(crate) fn store_history_children(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -2772,8 +2752,6 @@ impl F3dNative {
         Ok(())
     }
 
-    /// The instance tree and scene readers use source identities before
-    /// the design projection. An archive also reads its merged records.
     pub(crate) fn store_projection_inputs(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -2820,10 +2798,6 @@ impl F3dNative {
         Ok(())
     }
 
-    /// Source-backed arenas read directly by sidecarless `writer/generate` and
-    /// retained validation groups. Retained verbatim on compacted decode so
-    /// default-decoded IR keeps surviving validation checks intact without
-    /// requiring `source_image`.
     pub(crate) fn is_generate_retained_arena(name: &str) -> bool {
         matches!(
             name,
@@ -2848,10 +2822,6 @@ impl F3dNative {
         )
     }
 
-    /// Source-backed arenas omitted only for standalone `.f3d` root scopes
-    /// (whose `FILE_SOURCE_IMAGE_ID` lets `writer/target` restore them on
-    /// demand). Multi-document `.f3z` members retain them because the
-    /// generator has no per-member source-image restore path.
     pub(crate) fn is_standalone_only_source_backed(name: &str) -> bool {
         matches!(
             name,
@@ -2873,12 +2843,6 @@ impl F3dNative {
         )
     }
 
-    /// Source-backed arenas are omitted on decode when the retained
-    /// `source_image` holds them verbatim. History and delta-state headers
-    /// stay because neutral evaluations and writers read them;
-    /// `design_intent_failures` stays because it records decode containment
-    /// errors when non-empty; arenas read by sidecarless `writer/generate`
-    /// stay so default-decoded IR synthesizes identically without a sidecar.
     pub(crate) fn is_source_backed_arena(name: &str) -> bool {
         matches!(name, n if F3D_ARENA_NAMES.contains(&n))
             && !matches!(
@@ -2888,8 +2852,6 @@ impl F3dNative {
             && !Self::is_generate_retained_arena(name)
     }
 
-    /// Subset of source-backed arenas that no neutral `native_ref` targets and
-    /// that sidecarless `writer/generate` does not read.
     pub(crate) fn is_never_linked_source_backed(name: &str) -> bool {
         matches!(
             name,
@@ -2956,9 +2918,6 @@ impl F3dNative {
         )
     }
 
-    /// Never-linked source-backed arenas still read by standalone
-    /// `joint_descent`, `scene`, `tree`, or `design_v11::records::Records::load`
-    /// between `Session::finalize` and pre-state compaction.
     pub(crate) fn kept_until_standalone_compact(name: &str) -> bool {
         matches!(
             name,
@@ -2969,9 +2928,6 @@ impl F3dNative {
         )
     }
 
-    /// Never-linked source-backed arenas still read by F3Z `merge`, `tree`,
-    /// `scene`, or `design_v11::records::Records::load` before
-    /// `f3z::finalize_result` compacts them.
     pub(crate) fn kept_until_f3z_compact(name: &str) -> bool {
         Self::is_standalone_only_source_backed(name)
             || Self::kept_until_standalone_compact(name)
@@ -2996,8 +2952,6 @@ impl F3dNative {
             )
     }
 
-    /// True when `namespace` has no non-empty never-linked source-backed arena,
-    /// matching a document compacted against a retained `source_image`.
     pub(crate) fn is_namespace_compacted(namespace: &cadmpeg_ir::NativeNamespace) -> bool {
         !namespace.arenas().iter().any(|(name, records)| {
             let arena_name = name.as_str();
@@ -3005,19 +2959,15 @@ impl F3dNative {
                 return false;
             }
             if Self::is_standalone_only_source_backed(arena_name) {
-                records.iter().any(|record| {
-                    record
-                        .id()
-                        .strip_prefix("f3d:")
-                        .is_some_and(|rest| !rest.contains('@'))
-                })
+                records
+                    .iter()
+                    .any(|record| crate::ids::is_root_identity(record.id()))
             } else {
                 true
             }
         })
     }
 
-    /// True when `namespace` was compacted against a retained `source_image`.
     pub(crate) fn is_source_image_compacted(
         _baseline: &Self,
         namespace: &cadmpeg_ir::NativeNamespace,
@@ -3025,7 +2975,6 @@ impl F3dNative {
         Self::is_namespace_compacted(namespace)
     }
 
-    /// Store `self` into `namespace`, keeping only arenas accepted by `keep`.
     pub(crate) fn store_decoded_with_filter(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -3045,10 +2994,6 @@ impl F3dNative {
         Ok(())
     }
 
-    /// Merge records from `baseline` that are missing from `self` across
-    /// source-backed arenas, preserving baseline ordering. Used when restoring a
-    /// compacted document whose source-backed arenas retain only
-    /// `native_ref`-linked rows.
     pub(crate) fn merge_missing_source_backed(&mut self, baseline: &Self) {
         fn merge_by_id<T: Clone>(target: &mut Vec<T>, source: &[T], id: impl Fn(&T) -> &str) {
             if source.is_empty() {

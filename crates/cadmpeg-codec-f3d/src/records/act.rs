@@ -190,8 +190,7 @@ impl ActChannelGroup {
 }
 
 /// One Fusion ACT change-version channel group and its optional inline table row.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "ActEntitySerde")]
 pub(crate) struct ActEntity {
     /// Globally unique deterministic identifier for this native record.
@@ -201,25 +200,6 @@ pub(crate) struct ActEntity {
     entity_id: String,
     table_row: Option<ActTableRow>,
     channel_group: ActChannelGroup,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static ACT_ENTITY_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for ActEntity {
-    fn clone(&self) -> Self {
-        ACT_ENTITY_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            record_index: self.record_index,
-            entity_id: self.entity_id.clone(),
-            table_row: self.table_row.clone(),
-            channel_group: self.channel_group.clone(),
-        }
-    }
 }
 
 struct ChannelValues<'a>(&'a BTreeMap<String, Located<DesignGuidText>>);
@@ -336,7 +316,6 @@ impl ActEntity {
     pub(crate) fn entity_id(&self) -> &str {
         &self.entity_id
     }
-    /// The number behind the segment of the entity key.
     pub(crate) fn entity_suffix(&self) -> Option<u64> {
         self.entity_id.split_once('_')?.1.parse().ok()
     }
@@ -567,8 +546,7 @@ impl From<ActEntity> for ActEntitySerde {
 }
 
 /// One GUID in the ordered ACT stream-wide asset/change-version pool.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "ActGuidWire")]
 pub(crate) struct ActGuid {
     /// Globally unique deterministic identifier for this native record.
@@ -579,24 +557,6 @@ pub(crate) struct ActGuid {
     pub(crate) ordinal: u32,
     /// The pooled GUID string.
     pub(crate) guid: DesignGuidText,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static ACT_GUID_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for ActGuid {
-    fn clone(&self) -> Self {
-        ACT_GUID_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            byte_offset: self.byte_offset,
-            ordinal: self.ordinal,
-            guid: self.guid.clone(),
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -692,8 +652,7 @@ impl From<ActGuid> for ActGuidWire {
 }
 
 /// One reference in the ACT table run between the GUID pool and channel registry.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "ActTableReferenceWire")]
 pub(crate) struct ActTableReference {
     /// Globally unique deterministic identifier for this native record.
@@ -704,24 +663,6 @@ pub(crate) struct ActTableReference {
     byte_offset: u64,
     /// Target ACT record index.
     pub(crate) target_record: u32,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static ACT_TABLE_REFERENCE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for ActTableReference {
-    fn clone(&self) -> Self {
-        ACT_TABLE_REFERENCE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            ordinal: self.ordinal,
-            byte_offset: self.byte_offset,
-            target_record: self.target_record,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -817,8 +758,7 @@ impl From<ActTableReference> for ActTableReferenceWire {
 }
 
 /// One named entry in the ACT table's stream-wide channel registry.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "ActRegistryChannelWire")]
 pub(crate) struct ActRegistryChannel {
     id: NativeRecordId,
@@ -826,25 +766,6 @@ pub(crate) struct ActRegistryChannel {
     byte_offset: u64,
     name: String,
     pub(crate) guid: DesignGuidText,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static ACT_REGISTRY_CHANNEL_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for ActRegistryChannel {
-    fn clone(&self) -> Self {
-        ACT_REGISTRY_CHANNEL_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            ordinal: self.ordinal,
-            byte_offset: self.byte_offset,
-            name: self.name.clone(),
-            guid: self.guid.clone(),
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -968,8 +889,7 @@ pub(crate) struct ActComponentReferences {
 }
 
 /// ACT link from a tracked Design entity to the instance/component registries.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "ActComponentLinkWire")]
 pub(crate) struct ActComponentLink {
     /// Globally unique deterministic identifier for this native record.
@@ -983,26 +903,6 @@ pub(crate) struct ActComponentLink {
     pub(crate) registry_flag: ActRegistryFlag,
     /// Checked source layout and the two variable-length strings.
     layout: ActComponentLayout,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static ACT_COMPONENT_LINK_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for ActComponentLink {
-    fn clone(&self) -> Self {
-        ACT_COMPONENT_LINK_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            record_index: self.record_index,
-            class_tag: self.class_tag.clone(),
-            references: self.references.clone(),
-            registry_flag: self.registry_flag,
-            layout: self.layout.clone(),
-        }
-    }
 }
 
 #[derive(Serialize)]

@@ -45,7 +45,6 @@ pub(super) fn native_smbh_header(target: &CadIr) -> Result<Vec<u8>, CodecError> 
     native_string(&mut bytes, "ASM 231.6.3.65535 OSX")?;
     native_string(&mut bytes, "Thu Jan  1 00:00:00 1970")?;
     native_f64(&mut bytes, 60.0);
-    // Binary ASM stores length tolerances in centimetres.
     native_f64(&mut bytes, target.tolerances.linear.get() / 10.0);
     native_f64(&mut bytes, target.tolerances.angular.get());
     Ok(bytes)
@@ -2714,9 +2713,6 @@ struct SweepSurfaceRecord<'a> {
     solved_cache: Option<&'a NurbsSurface>,
 }
 
-/// A curve field of a sweep and its parameter range, in the stored unit. The
-/// revision form also stores the two optional `endpoints` of the curve, and
-/// its range bounds are optional fields.
 fn native_sweep_curve(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -2738,7 +2734,6 @@ fn native_sweep_curve(
     Ok(())
 }
 
-/// The optional profile frame, the origin and the directions of a sweep.
 fn native_sweep_frame(
     bytes: &mut Vec<u8>,
     profile_frame: Option<&(Point3, Vector3)>,
@@ -2943,7 +2938,6 @@ fn encode_native_sweep_surface(
             formula,
             trailing_flag,
         } => {
-            // The path range of the older form is not a length.
             let (first_slot, path_range) = if form.is_some() {
                 let path_range = path_range.map(|value| value / LEN_TO_MM);
                 (SweepLawSlot::RevisionFirst, path_range)
@@ -3033,8 +3027,6 @@ fn encode_native_loft(
             for section in sections {
                 native_loft_section(bytes, target, section, None)?;
             }
-            // The record stores V, then U. A reversed pair is the empty
-            // interval of an open direction.
             let [u_closure, v_closure] = closures;
             for closure in [v_closure, u_closure] {
                 let interval = match closure {
@@ -4748,11 +4740,8 @@ pub(crate) fn native_procedural_curve(
         native_intcurve_base(bytes, reversed)?;
         bytes.push(0x0f);
         native_ident(bytes, "int_int_cur")?;
-        // The Fusion record always carries the boolean. An unstated ASM form is that record with false.
         let discontinuity_flag = asm.is_some_and(|form| form.discontinuity_flag);
-        if has_helix_line_support(target, context) {
-            // A support without a cache reads only in the cache-first layout,
-            // whose closing integer is the boolean.
+        if has_helix_support(target, context) {
             refuse_support_pcurve_intervals(context)?;
             let fit_tolerance = procedural.cache_fit_tolerance().ok_or_else(|| {
                 CodecError::NotImplemented(
@@ -5341,7 +5330,6 @@ fn native_helix_scope(
     Ok(())
 }
 
-/// The name of a `helix_int_cur` scope and its fields up to the solved cache.
 fn native_helix_fields(
     bytes: &mut Vec<u8>,
     helix_payload: &cadmpeg_ir::geometry::helix::HelixCurveConstruction,
@@ -5361,8 +5349,6 @@ fn native_helix_fields(
     Ok(())
 }
 
-/// The fields of a helix after its angle range, on a curve or as the path of
-/// a surface.
 fn native_helix_frame(bytes: &mut Vec<u8>, frame: &HelixFrame, apex_factor: FiniteReal) {
     let center = frame.center;
     native_length_point(bytes, [center.x, center.y, center.z]);
@@ -5373,11 +5359,6 @@ fn native_helix_frame(bytes: &mut Vec<u8>, frame: &HelixFrame, apex_factor: Fini
     native_vector(bytes, [frame.axis.x, frame.axis.y, frame.axis.z]);
 }
 
-/// Write an analytic surface record: `head` with the record kind, the fields
-/// of the kind, the forward sense, and the four optional U and V bounds.
-///
-/// Without `bounds` the four are absent; a plane then stores no bound field.
-/// Any other surface writes nothing and gives `false`.
 pub(super) fn native_analytic_surface(
     bytes: &mut Vec<u8>,
     geometry: &SolvedSurfaceGeometry,
@@ -5471,7 +5452,6 @@ pub(super) fn native_analytic_surface(
     Ok(true)
 }
 
-/// Write the `helix_spl_circ` or `helix_spl_line` subtype of `construction`.
 fn native_helix_surface_subtype(
     bytes: &mut Vec<u8>,
     construction: &HelixSurfaceConstruction,
@@ -5527,9 +5507,7 @@ fn native_helix_surface_subtype(
     Ok(())
 }
 
-/// Write a `helix_spl_line` support field: `spline`, the forward sense, and the
-/// subtype. The field's optional bounds follow it.
-fn native_helix_line_support_field(
+fn native_helix_support_field(
     bytes: &mut Vec<u8>,
     construction: &HelixSurfaceConstruction,
 ) -> Result<(), CodecError> {
@@ -5538,9 +5516,7 @@ fn native_helix_line_support_field(
     native_helix_surface_subtype(bytes, construction)
 }
 
-/// The construction of `surface` when it is a `helix_spl_line` without a
-/// solved cache, which is written as its subtype.
-fn helix_line_support<'a>(
+fn helix_support<'a>(
     target: &'a CadIr,
     surface: &cadmpeg_ir::geometry::Surface,
 ) -> Option<&'a HelixSurfaceConstruction> {
@@ -5554,17 +5530,14 @@ fn helix_line_support<'a>(
         .iter()
         .find(|procedural| procedural.id == *id)?;
     match procedural.definition() {
-        ProceduralSurfaceDefinition::Helix { construction }
-            if matches!(construction.profile(), HelixSurfaceProfile::Line(_)) =>
-        {
+        ProceduralSurfaceDefinition::Helix { construction } if construction.chart_is_settled() => {
             Some(construction)
         }
         _ => None,
     }
 }
 
-/// Whether a support of `context` is a `helix_spl_line`.
-fn has_helix_line_support(
+fn has_helix_support(
     target: &CadIr,
     context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
 ) -> bool {
@@ -5578,7 +5551,7 @@ fn has_helix_line_support(
                 .surfaces
                 .iter()
                 .find(|surface| surface.id == *id)
-                .is_some_and(|surface| helix_line_support(target, surface).is_some())
+                .is_some_and(|surface| helix_support(target, surface).is_some())
         })
 }
 
@@ -5668,8 +5641,6 @@ fn native_support_pcurve_for_range(
             {
                 Point2::new(point.u - std::f64::consts::PI, -point.v)
             }
-            // A reversed parameter frame places `(u, v)` at `(u + π, π − v)`
-            // of the standard frame.
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
                 if torus_surface.parameter_frame_reversed() =>
             {
@@ -6053,9 +6024,6 @@ fn write_intcurve_discontinuities(
     Ok(())
 }
 
-/// The support field of a revision-gated offset with its bounds. A support
-/// that is a linear helix construction is written as its `helix_spl_line`,
-/// which has no place to state the negated normal of the first boolean.
 fn native_offset_support(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -6063,7 +6031,9 @@ fn native_offset_support(
     bounds: &[Option<f64>; 4],
     negated_normal: bool,
 ) -> Result<(), CodecError> {
-    let Some(construction) = helix_line_support(target, support) else {
+    let linear = helix_support(target, support)
+        .filter(|construction| matches!(construction.profile(), HelixSurfaceProfile::Line(_)));
+    let Some(construction) = linear else {
         return native_embedded_surface_with_bounds(bytes, &support.geometry, bounds);
     };
     if negated_normal {
@@ -6071,15 +6041,13 @@ fn native_offset_support(
             "F3D offset writing over a helix surface support requires a false first boolean".into(),
         ));
     }
-    native_helix_line_support_field(bytes, construction)?;
+    native_helix_support_field(bytes, construction)?;
     for bound in bounds {
         native_optional_f64(bytes, *bound);
     }
     Ok(())
 }
 
-/// Emit an embedded support surface followed by its four optional U/V bound
-/// fields when the surface kind carries them.
 fn native_embedded_surface_with_bounds(
     bytes: &mut Vec<u8>,
     geometry: &SurfaceGeometry,
@@ -6278,8 +6246,8 @@ fn native_cache_first_curve_context(
                         "cache-first intcurve references missing support {surface_id}"
                     ))
                 })?;
-            let spline = if let Some(construction) = helix_line_support(target, surface) {
-                native_helix_line_support_field(bytes, construction)?;
+            let spline = if let Some(construction) = helix_support(target, surface) {
+                native_helix_support_field(bytes, construction)?;
                 true
             } else {
                 native_embedded_surface(bytes, &surface.geometry)?;
@@ -6321,7 +6289,6 @@ fn native_cache_first_curve_context(
 pub(super) enum NativePcurveForm<'a> {
     Inline(Cow<'a, PcurveInlineForm>),
     Reference {
-        /// Whether the pcurve runs against its companion.
         reversed: bool,
         uv_offset: [f64; 2],
         companion_ref: i64,
@@ -6502,7 +6469,6 @@ fn native_nurbs_knots(bytes: &mut Vec<u8>, knots: &[f64]) -> Result<(), CodecErr
     Ok(())
 }
 
-/// The pre-revision offset-surface extension gate in its positional native run.
 fn legacy_extension_flag_run(flags: cadmpeg_ir::geometry::LegacyExtensionFlags) -> Vec<bool> {
     match flags {
         cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {} => Vec::new(),

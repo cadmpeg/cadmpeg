@@ -10,17 +10,14 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
-/// The distance in millimetres below which two stored positions agree.
 const POSITION_TOLERANCE: f64 = 1.0e-5;
 
-/// The shape of an object, in the space of its placement.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct StoredShape {
     faces: usize,
     vertices: Vec<Point3>,
 }
 
-/// The shape of each body of a model.
 #[derive(Debug)]
 pub(super) struct StoredShapes<'a>(HashMap<&'a str, StoredShape>);
 
@@ -31,30 +28,17 @@ impl<'a> StoredShapes<'a> {
             .iter()
             .map(|body| (body.id.as_str(), StoredShape::default()))
             .collect::<HashMap<_, _>>();
-        let regions = geometry
-            .regions
-            .iter()
-            .map(|region| (region.id.as_str(), region.body.as_str()))
-            .collect::<HashMap<_, _>>();
-        let shells = geometry
-            .shells
-            .iter()
-            .filter_map(|shell| Some((shell.id.as_str(), *regions.get(shell.region.as_str())?)))
-            .collect::<HashMap<_, _>>();
-        let mut faces = HashMap::new();
-        for face in &geometry.faces {
-            let Some(body) = shells.get(face.shell.as_str()) else {
-                continue;
-            };
-            faces.insert(face.id.as_str(), *body);
-            if let Some(shape) = shapes.get_mut(body) {
+        let owners = geometry.body_owners();
+        let faces = owners.of_faces(&geometry.faces);
+        for body in faces.values() {
+            if let Some(shape) = shapes.get_mut(body.as_str()) {
                 shape.faces += 1;
             }
         }
         let loops = geometry
             .loops
             .iter()
-            .filter_map(|ring| Some((ring.id.as_str(), *faces.get(ring.face.as_str())?)))
+            .filter_map(|ring| Some((ring.id.as_str(), faces.get(&ring.face)?.as_str())))
             .collect::<HashMap<_, _>>();
         let edges = geometry
             .edges
@@ -82,7 +66,7 @@ impl<'a> StoredShapes<'a> {
             Some((body, coedge.edge.as_str()))
         });
         let of_wires = geometry.shells.iter().flat_map(|shell| {
-            let body = shells.get(shell.id.as_str()).copied();
+            let body = owners.of_shell(&shell.id).map(BodyId::as_str);
             shell
                 .wire_edges()
                 .filter_map(move |edge| Some((body?, edge.as_str())))
@@ -95,7 +79,7 @@ impl<'a> StoredShapes<'a> {
                 .map(move |vertex| (body, vertex.as_str()))
         });
         let free = geometry.shells.iter().flat_map(|shell| {
-            let body = shells.get(shell.id.as_str()).copied();
+            let body = owners.of_shell(&shell.id).map(BodyId::as_str);
             shell
                 .free_vertices()
                 .filter_map(move |vertex| Some((body?, vertex.as_str())))
@@ -119,8 +103,6 @@ impl<'a> StoredShapes<'a> {
         Self(shapes)
     }
 
-    /// The shape of `bodies` together. `None` where the model does not hold
-    /// one of them, or where they have no vertex.
     pub(super) fn of(&self, bodies: &[BodyId]) -> Option<StoredShape> {
         let mut all = StoredShape::default();
         for body in bodies {
@@ -133,8 +115,6 @@ impl<'a> StoredShapes<'a> {
 }
 
 impl StoredShape {
-    /// Whether `other` is this shape moved by `transform`, by the count of
-    /// faces and the positions of the vertices.
     pub(super) fn is_moved_to(&self, other: &Self, transform: Transform) -> bool {
         if self.faces != other.faces || self.vertices.len() != other.vertices.len() {
             return false;
@@ -151,7 +131,6 @@ impl StoredShape {
     }
 }
 
-/// Whether each of `points` is at one of `targets`.
 fn covers(targets: &[Point3], points: &[Point3]) -> bool {
     let mut targets = targets.to_vec();
     targets.sort_unstable_by(|a, b| a.x.total_cmp(&b.x));

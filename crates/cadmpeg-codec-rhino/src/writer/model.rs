@@ -90,10 +90,7 @@ impl WritableEdgeCurve<'_> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TrimEdge {
-    /// The edge at this position of [`WritableModel::edges`].
     Edge(usize),
-    /// A singular edge, which a 3DM Brep holds as no edge: the trim's ends
-    /// meet at the vertex at this position.
     Singular(usize),
 }
 
@@ -137,9 +134,7 @@ pub(super) struct WritableObjectCurve<'a> {
 }
 
 enum ObjectCurveGeometry<'a> {
-    /// A circle, or its arc over an angle range of at most one turn.
     Circle(&'a cadmpeg_ir::geometry::analytic::CircleCurve, [f64; 2]),
-    /// A bounded line: its endpoints and its parameter range.
     Line {
         from: Point3,
         to: Point3,
@@ -303,8 +298,6 @@ pub(super) enum WritableFaceSurface<'a> {
     },
     Nurbs {
         surface: &'a NurbsSurface,
-        /// Pole count at the archive's own lane width, proven by
-        /// `check_nurbs_surface` when the surface was admitted.
         pole_count: i32,
     },
 }
@@ -1077,30 +1070,6 @@ impl<'a> WritableModel<'a> {
                 return Err(CodecError::NotImplemented(format!(
                     "singular edge {id} has {uses} uses, and a 3DM singular trim is one use"
                 )));
-            }
-        }
-        if layout == Layout::MultiFace {
-            let mut neighbors = vec![Vec::new(); result.faces.len()];
-            let face = |index: usize| result.loops[result.coedges[index].owner_loop].face;
-            for edge in &result.edges {
-                if let &[a, b] = edge.uses.as_slice() {
-                    neighbors[face(a)].push(face(b));
-                    neighbors[face(b)].push(face(a));
-                }
-            }
-            let mut reached = BTreeSet::from([0_usize]);
-            let mut pending = vec![0_usize];
-            while let Some(current) = pending.pop() {
-                for &next in &neighbors[current] {
-                    if reached.insert(next) {
-                        pending.push(next);
-                    }
-                }
-            }
-            if reached.len() != result.faces.len() {
-                return Err(CodecError::NotImplemented(
-                    "multi-face planar sheet must be edge-connected in one shell".into(),
-                ));
             }
         }
         let mut plane_findings = Vec::new();

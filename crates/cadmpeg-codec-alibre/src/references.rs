@@ -9,21 +9,17 @@
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::NamedCount;
 
 use crate::part21::{Instance, Value};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Reference {
-    /// The drive letter.
     drive: String,
-    /// The path without the drive and the extension.
     path: String,
     /// The document GUID in upper case.
     document: String,
-    /// The integer that tells a part (1), an assembly (2), and a sheet-metal
-    /// part (7).
     kind: i64,
-    /// The integer after the kind, 1 in every public file.
     last: i64,
 }
 
@@ -137,14 +133,10 @@ pub(crate) fn difference<'r>(
         .collect::<BTreeSet<_>>();
     let placed = references.collect::<BTreeSet<_>>();
     let names = |only: Vec<&&Reference>| {
-        only.iter()
-            .take(MAX_NAMES)
-            .map(|reference| {
-                let name = reference.path.rsplit('/').next().unwrap_or(&reference.path);
-                format!("{name} ({})", reference.document)
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
+        NamedCount::of(only.iter().map(|reference| {
+            let name = reference.path.rsplit('/').next().unwrap_or(&reference.path);
+            format!("{name} ({})", reference.document)
+        }))
     };
     let extra = listed.difference(&placed).collect::<Vec<_>>();
     let missing = placed.difference(&listed).collect::<Vec<_>>();
@@ -162,9 +154,6 @@ pub(crate) fn difference<'r>(
     }
     Some(parts.join("; "))
 }
-
-// resource-cap: MAX_NAMES = 4
-const MAX_NAMES: usize = 8;
 
 impl Reference {
     pub(crate) fn differs(&self, own: &Record) -> Option<String> {

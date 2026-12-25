@@ -347,7 +347,6 @@ fn validate_parameter_scopes(
 ) {
     let table_type = crate::pmdc::type_id_string(crate::design::scope::PARAMETER_TABLE_TYPE);
     let root_type = crate::pmdc::type_id_string(crate::design::scope::MODEL_ROOT_TYPE);
-    // A null reference is admitted.
     let names_type = |identity: &RecordIdentity, reference: PmDcReference, expected: &str| {
         reference.record_ordinal().is_none()
             || stored.target(identity.segment_token.as_str(), reference) == Some(expected)
@@ -540,8 +539,6 @@ fn validate_sketches(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
     }
 }
 
-/// Check that a point tail has the form of its segment version and that the
-/// operands of a paired tail are typed sketch entities of the same segment.
 fn validate_point_tails(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut Vec<Finding>) {
     let entities = data
         .pm_dc_sketch_entities
@@ -592,7 +589,6 @@ fn validate_point_tails(data: &NativeData, stored: &StoredTypes<'_>, findings: &
     }
 }
 
-/// The references that a sketch entity stores, in its header and kind.
 fn add_entity_references(
     entity: &crate::sketch::PmDcSketchEntityPayload,
     references: &mut Vec<PmDcReference>,
@@ -933,7 +929,6 @@ fn validate_features(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
     }
 }
 
-/// The references that a feature property stores, in its header and kind.
 fn add_property_references(
     property: &crate::feature::PmDcFeaturePropertyPayload,
     references: &mut Vec<PmDcReference>,
@@ -2365,13 +2360,10 @@ fn document_kind(ir: &CadIr) -> Option<&str> {
         .map(String::as_str)
 }
 
-/// The spatial sketch that the second value word of a member curve names.
 fn named_sketch(values: &[u32]) -> PmDcReference {
     PmDcReference::from_packed(values.get(1).copied().unwrap_or(0))
 }
 
-/// Check the spatial curve members that list their points in a type-2 list
-/// and name the owning spatial sketch in their second value word.
 fn validate_spatial_curve_members<T>(
     findings: &mut Vec<Finding>,
     stored: &StoredTypes<'_>,
@@ -2429,7 +2421,6 @@ fn finding(check: Check, message: String, entity: Option<String>) -> Finding {
     }
 }
 
-/// Record references a sketch constraint stores, in its header, maps, and kind.
 pub(crate) fn sketch_constraint_references(
     constraint: &crate::sketch::PmDcSketchConstraintPayload,
 ) -> Vec<PmDcReference> {
@@ -2439,11 +2430,11 @@ pub(crate) fn sketch_constraint_references(
     for (key, _) in header.scalar_map.entries() {
         references.push(*key);
     }
-    // A tangent or perpendicular solver hint stores an unqualified code, not a
-    // reference, as its value.
     let hint_codes = matches!(
         constraint.kind,
-        PmDcSketchConstraintKind::Tangent { .. } | PmDcSketchConstraintKind::Perpendicular { .. }
+        PmDcSketchConstraintKind::Coincident { .. }
+            | PmDcSketchConstraintKind::Tangent { .. }
+            | PmDcSketchConstraintKind::Perpendicular { .. }
     );
     for (key, value) in header.reference_map.entries() {
         references.push(*key);

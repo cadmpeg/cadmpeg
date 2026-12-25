@@ -76,8 +76,6 @@ fn kind_of(record: &records::Feature, history: &[records::Feature]) -> Option<&'
         .then_some("flatten_bend")
 }
 
-/// Whether records of `history` with the type token of `record` have a class, and `names` holds for
-/// each such class.
 fn token_names(
     record: &records::Feature,
     history: &[records::Feature],
@@ -91,9 +89,6 @@ fn token_names(
     classes.peek().is_some() && classes.all(names)
 }
 
-/// Whether `record` of `history` keeps the state of a sheet or of its flat pattern, or is a node of
-/// the feature tree, such as a cut list or a folder of transformed sketches. Such a record changes
-/// no body.
 pub(super) fn is_bookkeeping(record: &records::Feature, history: &[records::Feature]) -> bool {
     let is_tree_node =
         |class: &str| matches!(native_object_class(class), NativeClassKind::TreeNode(_));

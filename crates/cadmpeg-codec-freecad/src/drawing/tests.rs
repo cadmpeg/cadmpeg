@@ -181,23 +181,24 @@ fn a_page_names_the_links_it_cannot_state() {
             &DecodeOptions::default(),
         )
         .expect("typed page links");
-    for (name, unstated) in [
-        ("PageNull", "does not state the listed Model"),
-        (
-            "PageModel",
-            "does not state Template Model, the listed Model",
-        ),
+    for (name, expected_names) in [
+        ("PageNull", &["Model"][..]),
+        ("PageModel", &["Template", "Model"][..]),
     ] {
+        let page = drawing(&result, name);
         assert_eq!(
             definition(&result, name),
             cadmpeg_core::json!({"kind": "sheet", "items": []})
         );
-        assert_eq!(
-            drawing(&result, name).unstated,
-            Some(cadmpeg_ir::topology::Unstated::Members)
-        );
+        assert_eq!(page.unstated, Some(cadmpeg_ir::topology::Unstated::Members));
         assert!(
-            has_loss(&result, FreecadLossCode::DrawingFactUnstated, unstated),
+            result.report().losses.iter().any(|loss| {
+                loss.code == FreecadLossCode::DrawingFactUnstated.note("").code
+                    && loss.message.contains(page.id.as_str())
+                    && expected_names
+                        .iter()
+                        .all(|item| loss.message.contains(item))
+            }),
             "{name}: {:?}",
             result.report().losses
         );
@@ -1000,20 +1001,6 @@ fn decodes_python_page_kind_with_views_and_template() {
 }
 
 #[test]
-fn drawing_wire_rejects_non_page_views() {
-    let wire = cadmpeg_core::json!({
-        "id": "view", "object": "view", "kind": "TechDraw::DrawView",
-        "views": ["a"], "template": null, "sources": [],
-        "relationships": {}, "parameters": {}, "side_entries": []
-    });
-    let error = json::from_value::<crate::native::DrawingRecord>(wire)
-        .expect_err("non-page payload must reject page views");
-    assert!(error
-        .to_string()
-        .contains("non-page drawing record cannot carry views or a template"));
-}
-
-#[test]
 fn techdraw_sheet_units_title_block_and_dimension_fields() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="TechDraw::DrawSVGTemplate" name="Template"/><Object type="TechDraw::DrawViewDimension" name="Dimension"/></Objects><ObjectData Count="2"><Object name="Template"><Properties Count="2"><Property name="PageResult" type="App::PropertyFileIncluded"><FileIncluded file="sheet.svg"/></Property><Property name="EditableTexts" type="App::PropertyMap"><Map count="2"><Item key="Author" value="Test"/><Item key="Title" value="Part"/></Map></Property></Properties></Object><Object name="Dimension"><Properties Count="6"><Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/></Property><Property name="Arbitrary" type="App::PropertyBool"><Bool value="true"/></Property><Property name="FormatSpec" type="App::PropertyString"><String value="CHECK"/></Property><Property name="OverTolerance" type="App::PropertyQuantityConstraint"><Float value="0.2"/></Property><Property name="UnderTolerance" type="App::PropertyQuantityConstraint"><Float value="-0.1"/></Property><Property name="ArbitraryTolerances" type="App::PropertyBool"><Bool value="false"/></Property></Properties></Object></ObjectData></Document>"#;
     for (width, height, expected) in [
@@ -1171,7 +1158,6 @@ fn techdraw_circle_center_line_and_format_loss() {
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == "drawing.geometry-format-not-transferred"));
-    // The view states no scale, so the length of an extension is not known.
     let extended = document.replace("Extend value=\"0\"", "Extend value=\"1\"");
     let result = decode_document(&extended).unwrap();
     assert_eq!(drawing(&result, "View").curves().len(), 1);

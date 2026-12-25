@@ -5,7 +5,7 @@ use super::binding_histories::{
     history_state_indexes, scope_index as build_scope_index, visit_histories_with_topology,
     BindingHistories,
 };
-use super::body_closures::{bodies_touching, stable_ref};
+use super::body_closures::{bodies_touching_faces, stable_ref};
 use super::body_index::CompleteBodyIndex;
 use super::brep_source::{active_brep_face_matches_source, historical_brep_source};
 use super::face_boundaries::face_changes_across_state_chain;
@@ -151,7 +151,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 let mut body_slots = if face_slots.is_empty() {
                     None
                 } else {
-                    bodies_touching(
+                    bodies_touching_faces(
                         topology,
                         &face_slots.iter().map(Vec::as_slice).collect::<Vec<_>>(),
                     )
@@ -377,9 +377,7 @@ pub(super) fn body_link_length_assumed(operand: &str) -> LossNote {
 
 #[derive(Clone, Copy)]
 struct IdentitySlot {
-    /// `None` when the operands select different slots.
     body: Option<i64>,
-    /// Whether a link of another stated length decides the slot of an operand.
     length_assumed: bool,
 }
 
@@ -426,14 +424,8 @@ pub(super) struct LinkedBody {
     pub(super) length_assumed: bool,
 }
 
-/// The bodies that the last persistent design links select over all states of
-/// each history.
 pub(super) struct LastBodyLinks<'h> {
-    /// By history, Design id and Design reference. `None` where the link is the
-    /// last one of two bodies.
     bodies: FastMap<(usize, &'h str, i64), Option<LinkedBody>>,
-    /// By document prefix, the histories of the document, or `None` where one of
-    /// them has a state that is not read.
     documents: FastMap<&'h str, Option<Vec<usize>>>,
 }
 
@@ -483,8 +475,6 @@ impl<'h> LastBodyLinks<'h> {
         out
     }
 
-    /// The one body over all histories of the document of `operand` that the
-    /// Design id and the selector of its recipe link.
     pub(super) fn select(
         &self,
         operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
@@ -504,8 +494,6 @@ impl<'h> LastBodyLinks<'h> {
         .flatten()
     }
 
-    /// The one body of the history at `history` that the Design id and the
-    /// selector of the recipe of `operand` link.
     pub(super) fn select_in(
         &self,
         history: usize,

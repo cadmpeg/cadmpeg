@@ -262,9 +262,6 @@ mod tests {
     };
     use cadmpeg_core::serde_erase::json;
 
-    /// The merge qualifies the neutral ids of an archive member with the key
-    /// of the member, and a record of the merged namespace states the same
-    /// ids.
     #[test]
     fn a_record_of_an_archive_member_states_the_ids_that_the_merge_gives() {
         use crate::records::sketch_placement::DesignSketchPlacement;

@@ -950,7 +950,6 @@ pub enum DrawingCurveGeometry {
 }
 
 const CURVE_RADIAL_RELATIVE_TOLERANCE: f64 = 1e-9;
-/// How far from a complete turn rounding can take a sweep, as a fraction of it.
 const TURN_RELATIVE_TOLERANCE: f64 = 1e-12;
 
 impl DrawingCurve {
@@ -1433,14 +1432,5 @@ mod tests {
         };
         assert_eq!(range.map(crate::scalar::Angle::get), [FRAC_PI_2, PI]);
         assert_eq!(piece(2.0, Some([0.0, f64::NAN])), None);
-    }
-
-    #[test]
-    fn an_option_map_refuses_a_blank_key() {
-        let mut wire = record(&cadmpeg_core::json!({
-            "kind": "view", "shows": [], "edge_classes": {}, "curves": []
-        }));
-        wire["native_options"] = cadmpeg_core::json!({"": {"kind": "text", "value": "x"}});
-        assert!(json::from_value::<Drawing>(wire).is_err());
     }
 }

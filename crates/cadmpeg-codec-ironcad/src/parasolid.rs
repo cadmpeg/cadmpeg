@@ -292,15 +292,10 @@ fn completion_messages(
 }
 
 struct TransmitHost {
-    /// Provenance stream of the decoded entities.
     name: StreamName,
-    /// Entity count already charged against the decode budget.
     admitted_entities: u64,
-    /// Whether an unknown record already retains the transmit bytes.
     retained: bool,
-    /// The attribute records of the transmit, until they attach.
     attributes: Vec<StreamAttributes>,
-    /// The attribute records and fields that do not resolve.
     unresolved: Vec<AttributeUnresolved>,
 }
 
@@ -362,10 +357,6 @@ impl XtHostHooks for TransmitHost {
         self.unresolved
             .extend(unresolved.into_iter().map(|(_, fact)| fact));
         Ok(())
-    }
-
-    fn retained_stream_classes(&self) -> &'static [cadmpeg_core::decode::ArenaClass] {
-        &[cadmpeg_core::decode::ArenaClass::Model]
     }
 
     fn retain_stream_data(

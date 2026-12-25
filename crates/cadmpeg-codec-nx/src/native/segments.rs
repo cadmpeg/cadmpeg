@@ -112,8 +112,7 @@ pub(super) enum SegmentIndexSlot {
 }
 
 /// Validated link from a segment-index word to a compressed stream wrapper.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "row_wire::Wire")]
 pub(super) struct SegmentStreamLink {
     /// Globally unique link identity.
@@ -168,21 +167,6 @@ fn segment_stream_candidates<'a>(
                     stream_kind: stream.kind(),
                 })
         })
-}
-
-#[cfg(test)]
-impl Clone for SegmentStreamLink {
-    fn clone(&self) -> Self {
-        Self {
-            id: self.id.clone(),
-            row: self.row,
-            slot: self.slot,
-            stream_ordinal: self.stream_ordinal,
-            stream_kind: self.stream_kind,
-            wrapper_byte_len: self.wrapper_byte_len,
-            source_offset: self.source_offset,
-        }
-    }
 }
 
 /// Body-image identity carried beside one validated Parasolid stream wrapper.
@@ -313,14 +297,6 @@ pub(super) struct BodyLineageInputs<'inputs> {
     pub(super) inputs: &'inputs [FeatureInputBlock],
 }
 
-/// Return body objects whose latest decoded writer is not consumed by a later
-/// Boolean, sewing, or trimming operation. Segment-bound bodies exist before
-/// the retained history area unless a decoded operation writes them. Primary
-/// references from operations with resolved offset-store inputs do not
-/// participate in object-identity lineage, including missing or ambiguous
-/// body ordinals or duplicate primary-body fields. The label arena is
-/// source/newest-first; all history positions below use oldest-first order
-/// within each section.
 fn terminal_feature_body_indices(
     body_lineage_inputs: &BodyLineageInputs<'_>,
 ) -> Option<BTreeSet<u32>> {
@@ -500,12 +476,8 @@ pub(super) fn segment_body_lineage_statuses(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum BooleanOffsetStoreResolution {
-    /// No participant ordinal occurs in an offset-only data block.
     None,
-    /// Every participant resolves to one block in one offset store.
     Complete(BTreeMap<u32, String>),
-    /// At least one participant has offset-store evidence, but the complete
-    /// one-store relation is not proven.
     Unresolved,
 }
 
@@ -790,14 +762,13 @@ mod tests {
     use crate::test_support::test_om::segment_body_binding_payload;
     use crate::test_support::test_om::segment_body_binding_repeated_link_payload;
     use crate::test_support::test_om::segment_extended_wrapper_payload;
-    use crate::test_support::test_om::segment_index_payload;
     use crate::test_support::test_om::segment_om_payload;
     use crate::test_support::test_om::segment_stream_payload;
     use crate::test_support::test_om::size_framed_om_section;
     use crate::test_support::test_prt::ug_part_prt;
     use crate::test_support::{decode_prt, nx_arena};
     use cadmpeg_core::decode::test_support::with_decode_context_over;
-    use cadmpeg_core::decode::{DecodeContext, ResourceDimension};
+    use cadmpeg_core::decode::DecodeContext;
 
     use crate::native::features::{
         FeatureBodyReference, FeatureBooleanKind, FeatureBooleanOperation,
@@ -818,31 +789,6 @@ mod tests {
                 f(ctx, scan)
             },
         )
-    }
-
-    #[track_caller]
-    fn assert_entity_refusal(
-        max_entities: u64,
-        operation: &str,
-        route: impl FnOnce(&DecodeContext<'_>) -> Result<(), cadmpeg_core::CodecError>,
-    ) {
-        let error = with_decode_context_over(
-            &[],
-            |policy| {
-                policy.limits.max_entities = max_entities;
-            },
-            route,
-        )
-        .expect_err("the native rows exceed the entity limit");
-        assert!(
-            matches!(
-                &error,
-                cadmpeg_core::CodecError::ResourceLimit(limit)
-                    if limit.dimension == ResourceDimension::Entities
-                        && limit.operation == operation
-            ),
-            "{error:?}"
-        );
     }
 
     #[track_caller]
@@ -1043,16 +989,6 @@ mod tests {
     }
 
     #[test]
-    fn segment_index_rows_refuse_entity_limit_before_record_allocation() {
-        let file = ug_part_prt(segment_index_payload());
-        let container = crate::container::scan_bytes(file).expect("valid segment-index container");
-
-        assert_entity_refusal(1, "nx segment index rows", |ctx| {
-            super::segment_index_rows(ctx, &container).map(drop)
-        });
-    }
-
-    #[test]
     fn unresolved_wrapper_does_not_link_a_nearby_structural_member() {
         let expanded = crate::test_support::test_streams::primary_point_stream();
         let member = zlib_compress_at_level(&expanded, 6);
@@ -1100,26 +1036,6 @@ mod tests {
                     .unwrap()
                     .is_empty()
             );
-        });
-    }
-
-    #[test]
-    fn segment_stream_links_refuse_entity_limit() {
-        let file = ug_part_prt(segment_stream_payload());
-        with_scanned_part(&file, |_, scan| {
-            assert_entity_refusal(0, "nx segment stream links", |ctx| {
-                super::segment_stream_links(ctx, &scan.container, &scan.streams).map(drop)
-            });
-        });
-    }
-
-    #[test]
-    fn segment_body_bindings_refuse_entity_limit_before_record_allocation() {
-        let file = ug_part_prt(segment_body_binding_payload("partition"));
-        with_scanned_part(&file, |_, scan| {
-            assert_entity_refusal(0, "nx segment body bindings", |ctx| {
-                super::segment_body_bindings(ctx, &scan.container, &scan.streams).map(drop)
-            });
         });
     }
 

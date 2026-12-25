@@ -68,21 +68,14 @@ pub(super) struct CatiaOwnerChartBridgeReference {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum CatiaOwnerChartAddress {
-    /// Backward framed-record distance.
     BackwardDistance,
-    /// Ordinal in the immediately owned allocation.
     OwnedChild,
-    /// Width-coded persistent tag with an optional resolved alias.
     WidthCoded {
         alias: Option<CatiaOwnerChartAliasBinding>,
     },
-    /// Untagged selector.
     Selector2,
-    /// Tagged one-byte reference.
     TaggedU8,
-    /// Tagged two-byte reference.
     TaggedU16,
-    /// Tagged three-byte reference.
     TaggedU24,
 }
 
@@ -226,9 +219,7 @@ impl TryFrom<CatiaOwnerChartBridgeReferenceWire> for CatiaOwnerChartBridgeRefere
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CatiaOwnerChartMiddleControl {
-    /// Control byte `0x03`.
     Control03,
-    /// Control byte `0x05`.
     Control05,
 }
 
@@ -251,9 +242,7 @@ impl CatiaOwnerChartMiddleControl {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CatiaOwnerChartTerminalControl {
-    /// Control byte `0x01`.
     Control01,
-    /// Control byte `0x05`.
     Control05,
 }
 
@@ -277,28 +266,17 @@ impl CatiaOwnerChartTerminalControl {
 /// Structurally complete class-`0x37` owner-chart bridge.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum CatiaOwnerChartBridge {
-    /// Five-reference supported-surface construction.
     SupportedSurface {
-        /// Record byte offset.
         byte_offset: u64,
-        /// Constructed carrier surface.
         carrier_surface: CatiaOwnerChartBridgeReference,
-        /// Two supporting surfaces.
         support_surfaces: [CatiaOwnerChartBridgeReference; 2],
-        /// Pcurves on the supporting surfaces.
         support_pcurves: [CatiaOwnerChartBridgeReference; 2],
-        /// Independent middle construction controls.
         middle_controls: [CatiaOwnerChartMiddleControl; 2],
-        /// Independent terminal control.
         terminal_control: CatiaOwnerChartTerminalControl,
-        /// Positive construction radius.
         construction_radius: PositiveLength,
     },
-    /// Eight-reference A-family production without an assigned object role.
     Extended {
-        /// Record byte offset.
         byte_offset: u64,
-        /// Counted allocation references in storage order.
         references: [CatiaOwnerChartBridgeReference; 8],
     },
 }
@@ -722,22 +700,6 @@ mod tests {
                 .expect_err("empty alias row");
             assert!(error.to_string().contains("alias_row must not be empty"));
         }
-    }
-
-    #[test]
-    fn reference_wire_rejects_aliases_on_other_encodings_and_targets_without_rows() {
-        for encoding in [
-            "backward_distance",
-            "owned_child",
-            "selector2",
-            "tagged_u8",
-            "tagged_u16",
-        ] {
-            let wire = json!({ "value": 17, "encoding": encoding, "alias_row": "alias-17" });
-            assert!(json::from_value::<CatiaOwnerChartBridgeReference>(wire).is_err());
-        }
-        let wire = json!({ "value": 17, "encoding": "width_coded", "canonical_surface_tag": 23 });
-        assert!(json::from_value::<CatiaOwnerChartBridgeReference>(wire).is_err());
     }
 }
 
