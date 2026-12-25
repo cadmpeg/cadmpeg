@@ -5359,7 +5359,8 @@ fn periodic_seed_coordinate([lower, upper]: [f64; 2], fraction: f64) -> Option<f
     }
 }
 
-fn pcurve_has_angular_parameterization(geometry: &PcurveGeometry) -> bool {
+/// Whether the parameter of `geometry` is an angle.
+pub(super) fn pcurve_has_angular_parameterization(geometry: &PcurveGeometry) -> bool {
     match geometry {
         PcurveGeometry::Circle(_)
         | PcurveGeometry::Ellipse(_)

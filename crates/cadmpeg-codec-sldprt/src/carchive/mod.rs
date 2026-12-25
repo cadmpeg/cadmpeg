@@ -118,6 +118,8 @@ pub(crate) struct Walk {
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
     /// The surface extensions read, in stream order.
     pub(crate) extensions: Vec<reader::WalkedExtension>,
+    /// The curves of the contacts of fill surfaces, in stream order.
+    pub(crate) curve_contacts: Vec<reader::WalkedCurveContact>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
@@ -517,6 +519,7 @@ fn read<'b>(
         displayed: r.displayed,
         feature_children: r.feature_children,
         extensions: r.extensions,
+        curve_contacts: r.curve_contacts,
         mirrors: r.mirrors,
         starts: r.starts,
         start_types: r.start_types,

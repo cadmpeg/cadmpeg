@@ -670,6 +670,32 @@ pub(crate) fn surface_aliases(
     aliases
 }
 
+/// The surface tag that each alias row stands for. `rows` gives the lead, the
+/// group and the tag of each row. A surface row stands for its own tag. A
+/// non-surface row stands for the one surface row of its group.
+pub(crate) fn canonical_surface_tags<'a>(
+    rows: impl Iterator<Item = (AliasLead, Option<&'a AliasGroupMembership>, u32)> + Clone,
+) -> Vec<Option<u32>> {
+    let key = |group: &AliasGroupMembership| (group.prototype, group.group_id);
+    let mut stored_by_group = HashMap::<(u32, u32), Option<u32>>::new();
+    for (lead, group, tag) in rows.clone() {
+        if let (AliasLead::SurfaceSupportStorage, Some(group)) = (lead, group) {
+            stored_by_group
+                .entry(key(group))
+                .and_modify(|stored| *stored = None)
+                .or_insert(Some(tag));
+        }
+    }
+    rows.map(|(lead, group, tag)| match lead {
+        AliasLead::SurfaceSupportStorage => Some(tag),
+        AliasLead::NonSurfaceAlias => {
+            group.and_then(|group| stored_by_group.get(&key(group)).copied().flatten())
+        }
+        _ => None,
+    })
+    .collect()
+}
+
 /// Resolve the outer persistent-surface alias closure for geometry routes.
 ///
 /// The returned map contains only alias cores outside complete object graphs,
@@ -709,34 +735,12 @@ pub(crate) fn surface_alias_tag_map(
             .any(|extents| extents.overlap(row.row_pos, 24))
     });
 
-    let mut stored_by_group = HashMap::<(u32, u32), Option<u32>>::new();
-    for row in &rows {
-        let Some(group) = row.group.as_ref() else {
-            continue;
-        };
-        if row.lead() != AliasLead::SurfaceSupportStorage {
-            continue;
-        }
-
-        stored_by_group
-            .entry((group.prototype, group.group_id))
-            .and_modify(|stored| *stored = None)
-            .or_insert(Some(row.tag()));
-    }
-
+    let canonical = canonical_surface_tags(
+        rows.iter()
+            .map(|row| (row.lead(), row.group.as_ref(), row.tag())),
+    );
     let mut tags = HashMap::<u32, Option<u32>>::new();
-    for row in rows {
-        let canonical = match row.lead() {
-            AliasLead::SurfaceSupportStorage => Some(row.tag()),
-            AliasLead::NonSurfaceAlias => row.group.as_ref().and_then(|group| {
-                stored_by_group
-                    .get(&(group.prototype, group.group_id))
-                    .copied()
-                    .flatten()
-            }),
-            _ => None,
-        };
-
+    for (row, canonical) in rows.iter().zip(canonical) {
         tags.entry(row.tag())
             .and_modify(|stored| *stored = None)
             .or_insert(canonical);
