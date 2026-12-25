@@ -74,12 +74,28 @@ fn three_images() -> [(u32, u32, Vec<u8>); 3] {
 
 #[test]
 fn a_body_is_current_when_a_record_names_its_segment() {
-    // The name is the segment identity plus one. A two-byte token counts from one.
+    // The name is the segment identity plus one.
     let records = [
         record(0, EXPORTED, &[12], SOLID),
         record(0, EXPORTED, &[0x81, 0x2c], SHEET),
     ];
     assert_eq!(select(&records, &three_images()), Some(vec![0, 2]));
+}
+
+#[test]
+fn a_name_is_read_on_both_sides_of_the_longest_compact_token() {
+    let images = [
+        (4095, 16, owner()),
+        (4096, 16, owner()),
+        (4097, 16, owner()),
+        (4098, 16, owner()),
+    ];
+    let records = [
+        record(0, EXPORTED, &[0x8f, 0xff], SOLID),
+        record(0, EXPORTED, &[0xa0, 0x10, 0x00], SOLID),
+        record(0, EXPORTED, &[0xa0, 0x10, 0x02], SOLID),
+    ];
+    assert_eq!(select(&records, &images), Some(vec![0, 1, 3]));
 }
 
 #[test]
@@ -101,9 +117,9 @@ fn a_record_outside_the_known_states_selects_nothing() {
         record(1, EXPORTED, &[14], SOLID),
         record(0, &[0x81, 0x10], &[14], SOLID),
         record(0, EXPORTED, &[14], 0x12),
-        // A field in a token form that is not known.
-        record(0, &[0xa0, 0x10], &[14], SOLID),
-        record(0, EXPORTED, &[0xff, 0, 0, 0, 14], SOLID),
+        // A field that is not a registry token with a value.
+        record(0, &[0xb0, 0x10], &[14], SOLID),
+        record(0, EXPORTED, &[0xff], SOLID),
         // No such segment, the model section itself, and a repeated name.
         record(0, EXPORTED, &[99], SOLID),
         record(0, EXPORTED, &[2], SOLID),

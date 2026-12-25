@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 
+use crate::om::registry::registry_token_at;
+
 const INDEX_VERSION: u32 = 2;
 const INDEX_HEADER_LEN: usize = 12;
 const INDEX_ROW_LEN: usize = 20;
@@ -73,16 +75,10 @@ fn segments(payload: &[u8]) -> Option<BTreeMap<u32, Segment>> {
     Some(segments)
 }
 
-/// A registry token: one byte below `80`, or a two-byte form that counts from
-/// one. Returns the value and the bytes after the token.
+/// The value of the registry token that starts `bytes`, and the bytes after it.
 fn token(bytes: &[u8]) -> Option<(u32, &[u8])> {
-    match *bytes {
-        [value @ 0..=0x7f, ref rest @ ..] => Some((u32::from(value), rest)),
-        [high @ 0x80..=0x9f, low, ref rest @ ..] => {
-            Some(((u32::from(high & 0x1f) << 8 | u32::from(low)) + 1, rest))
-        }
-        _ => None,
-    }
+    let token = registry_token_at(bytes, 0)?;
+    Some((token.value(), bytes.get(token.width()..)?))
 }
 
 struct BodyRecord {

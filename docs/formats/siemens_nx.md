@@ -2341,9 +2341,8 @@ blank:u8  color:token  disposition:token  body_name:token
 01 93 8e  body_kind:u8
 ```
 
-A token below `80` is one byte with its own value. A token `80..9f` has a
-second byte, and its value is `((first & 1f) << 8 | second) + 1`. `body_name`
-is the segment ID plus one.
+Each token is a non-null registry token (§3.3). `body_name` is the segment ID
+plus one.
 
 `body_kind` is 2 for a solid, 3 for a sheet, and 4 for a body without faces. A
 part exports a body when `blank` is `00`, `disposition` is a one-byte token,

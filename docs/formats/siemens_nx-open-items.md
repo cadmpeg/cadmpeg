@@ -784,7 +784,7 @@ assigns control geometry, continuity, or terminal semantics.
 
 In `nist_ctc_03_asme1_nx1980_rc.prt`, one record names the partition solid with `disposition` `02`. Twelve records name the sheets of the plain streams with `disposition` `81 0f`, and the STEP export of the same revision contains only the solid.
 
-**Need.** Identify the member that `disposition` serializes and the meaning of its one-byte values, of `81 0f`, and of other two-byte values. Identify the meaning of `blank` values other than `00` and `04`, and of `body_kind` values other than 2, 3, and 4.
+**Need.** Identify the member that `disposition` serializes and the meaning of its one-byte values, of `81 0f`, and of other values. Identify the meaning of `blank` values other than `00` and `04`, and of `body_kind` values other than 2, 3, and 4.
 
 **Conflict.** The terminal-lineage statuses can mark plain-stream bodies as terminal, also in parts whose NX-written STEP exports omit those bodies. §7.2 states that historical and tool bodies can own partition streams, so a partition stream does not by itself mark a body as current.
 
