@@ -5,12 +5,13 @@ use super::body_closures::stable_ref;
 use super::brep_source::is_history_of_blob;
 use super::cache::SnapshotCache;
 use super::edge_operand_history::{design_axis, historical_edge_axis};
-use super::topology_rows::{plane_of_face, sole_owners, surface_of_face, unique_rows};
+use super::topology_rows::{plane_of_face, sole_owners, surface_of_face};
 use super::treatment_candidates::treatment_edge_candidates;
 use super::{
     projection_was_finalized, EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9,
     EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9, MIRROR_PLANE_DISTANCE, MIRROR_PLANE_NORMAL_SINE,
 };
+use crate::history_records::keyed_rows::unique_rows;
 use crate::history_records::{
     fast_map::{FastMap, FastSet},
     same_axis_line,

@@ -3,7 +3,7 @@
 
 use super::body_closures::stable_ref;
 use crate::history_records::fast_map::FastMap;
-use crate::history_records::keyed_rows::KeyedRows;
+use crate::history_records::keyed_rows::{sized_unique_rows, KeyedRows};
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
@@ -18,25 +18,6 @@ use std::collections::BTreeMap;
 /// Smallest radial slope of a cone row, and the largest departure of its
 /// cross-section ratio from one.
 const EPS_CONE_SLOPE: f64 = 1.0e-9;
-
-/// The rows of one state by key, with `None` at a key that several rows have.
-pub(super) fn unique_rows<K: Eq + std::hash::Hash, V>(
-    rows: impl IntoIterator<Item = (K, V)>,
-) -> FastMap<K, Option<V>> {
-    let rows = rows.into_iter();
-    let (least, most) = rows.size_hint();
-    sized_unique_rows(most.unwrap_or(least), rows)
-}
-
-fn sized_unique_rows<K: Eq + std::hash::Hash, V>(
-    capacity: usize,
-    rows: impl IntoIterator<Item = (K, V)>,
-) -> FastMap<K, Option<V>> {
-    let mut table =
-        FastMap::with_capacity_and_hasher(capacity, std::hash::BuildHasherDefault::default());
-    cadmpeg_core::decode::extend_unique(&mut table, rows);
-    table
-}
 
 /// The surface that the one row of `face` binds to it.
 pub(super) fn surface_of_face(topology: &AsmHistoricalTopology, face: i64) -> Option<i64> {
