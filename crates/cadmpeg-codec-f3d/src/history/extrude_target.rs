@@ -11,7 +11,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::extrude_face_offset::along_face;
-use super::face_operand_history::OwnNameFace;
+use super::face_operand_history::{FaceNames, OwnNameFace};
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
@@ -284,6 +284,12 @@ fn reconciled(
     if let Some(slot) = sole_retained {
         if selected == Some(slot) {
             OwnNameFace::settle(input.own_names, &operand.id);
+            return Ok(None);
+        }
+        let by_earlier_features = input.own_names.iter().any(|own| {
+            own.operand == operand.id && own.face == slot && own.names == FaceNames::EarlierFeatures
+        });
+        if selected.is_none() && by_earlier_features {
             return Ok(None);
         }
         if selected.is_none() && (named.len() == 1 || own == Some(slot)) {

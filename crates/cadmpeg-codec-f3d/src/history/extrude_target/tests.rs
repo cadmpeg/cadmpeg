@@ -171,14 +171,16 @@ fn run_configured(
     terminal_cap: Option<f64>,
     configure: impl FnOnce(&mut Extrusion<'_>, &mut DesignFaceOperand, &mut AsmHistoricalTopology),
 ) -> (Target, Vec<i64>, Vec<LossNote>) {
-    let (target, slots, losses) = run_steps(ambiguous, (cap, terminal_cap), false, configure);
+    let (target, slots, losses) = run_steps(ambiguous, (cap, terminal_cap), None, configure);
     (target.unwrap(), slots, losses)
 }
 
+/// `history_binding` binds the operand by its recipe first, and gives which
+/// names select its face.
 fn run_steps(
     ambiguous: bool,
     (cap, terminal_cap): (f64, Option<f64>),
-    history_binding: bool,
+    history_binding: Option<FaceNames>,
     configure: impl FnOnce(&mut Extrusion<'_>, &mut DesignFaceOperand, &mut AsmHistoricalTopology),
 ) -> (Option<Target>, Vec<i64>, Vec<LossNote>) {
     let (travel, sketch, scope, group, mut operand) = fixture();
@@ -210,7 +212,7 @@ fn run_steps(
     let histories = [history];
     let groups = [group];
     let mut withdrawals = Withdrawals::default();
-    if history_binding {
+    if let Some(names) = history_binding {
         let [current, previous] = histories[0].states() else {
             panic!("expected two states")
         };
@@ -230,6 +232,9 @@ fn run_steps(
             &mut withdrawals,
         )
         .unwrap();
+        for own in &mut withdrawals.own_names {
+            own.names = names;
+        }
     }
     let Withdrawals {
         mut losses,
@@ -355,11 +360,11 @@ fn a_lateral_plane_with_its_origin_on_a_cap_is_not_a_cap_match() {
     assert_unresolved_target(&face, &slots, &losses);
 }
 
-fn losses_of_a_changed_boundary(cap: f64, beside: f64) -> Vec<LossNote> {
+fn losses_of_a_changed_boundary(cap: f64, beside: f64, names: FaceNames) -> Vec<LossNote> {
     let (target, slots, losses) = run_steps(
         false,
         (20.0, Some(cap)),
-        true,
+        Some(names),
         |extrusion, operand, before| {
             extrusion.travel.start = TravelStart::ProfilePlane;
             extrusion.travel.reversed = Some(true);
@@ -392,8 +397,27 @@ fn losses_of_a_changed_boundary(cap: f64, beside: f64) -> Vec<LossNote> {
 
 #[test]
 fn a_stored_cap_settles_the_face_that_the_history_binding_takes_by_its_name() {
-    let losses = losses_of_a_changed_boundary(-8.0, 4.0);
-    assert!(losses.is_empty(), "{losses:?}");
+    for names in [FaceNames::FirstOperand, FaceNames::EarlierFeatures] {
+        let losses = losses_of_a_changed_boundary(-8.0, 4.0, names);
+        assert!(losses.is_empty(), "{losses:?}");
+    }
+}
+
+#[test]
+fn a_face_that_a_cap_contradicts_keeps_the_loss_of_the_names_that_select_it() {
+    for (names, code) in [
+        (
+            FaceNames::FirstOperand,
+            crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed,
+        ),
+        (
+            FaceNames::EarlierFeatures,
+            crate::loss::F3dLossCode::FeatureFaceRecipePriorFeatureAssumed,
+        ),
+    ] {
+        let losses = losses_of_a_changed_boundary(5.0, 4.0, names);
+        assert_eq!(crate::test_support::loss_codes(&losses), [code.kind()]);
+    }
 }
 
 #[test]
