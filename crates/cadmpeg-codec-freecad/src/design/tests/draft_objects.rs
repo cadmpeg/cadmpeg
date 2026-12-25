@@ -114,7 +114,7 @@ fn an_unread_draft_object_is_a_native_feature_that_an_operation_can_pick() {
     }
 }
 
-/// `Block` extrudes the rectangle.
+/// `Prism` extrudes the closed wire, and `Block` the filled rectangle.
 #[test]
 fn each_stored_draft_curve_and_point_is_a_native_feature() {
     let decoded = FcstdCodec
@@ -152,19 +152,27 @@ fn each_stored_draft_curve_and_point_is_a_native_feature() {
         assert!(native_options.contains_key(option), "{name}");
     }
 
-    let rectangle = &feature(&decoded, "Rectangle").unwrap().id;
-    let FeatureOperation::Extrude(block) =
-        &feature(&decoded, "Block").unwrap().definition.operation
-    else {
-        panic!("the block is no extrusion");
+    let profile = |name: &str| {
+        let operation = &feature(&decoded, name).unwrap().definition.operation;
+        let FeatureOperation::Extrude(extrude) = operation else {
+            panic!("{operation:?}");
+        };
+        extrude.profile.picks.clone()
     };
-    let Picks::Named(picks) = &block.profile.picks else {
-        panic!("{:?}", block.profile);
-    };
-    assert!(matches!(
-        picks.as_slice(),
-        [pick] if matches!(&pick.target, PickTarget::FeatureResult(id) if id == rectangle)
-    ));
+    let outline = &feature(&decoded, "Wire001").unwrap().id;
+    let picks = profile("Prism");
+    assert!(
+        matches!(
+            &picks,
+            Picks::Named(picks) if matches!(
+                picks.as_slice(),
+                [pick] if matches!(&pick.target, PickTarget::FeatureResult(id) if id == outline)
+            )
+        ),
+        "{picks:?}"
+    );
+    // A stored face is no profile of curves.
+    assert!(matches!(profile("Block"), Picks::Unread));
 }
 
 /// The process states the resource of a CAM job, and the product layer an

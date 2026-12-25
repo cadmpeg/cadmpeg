@@ -288,8 +288,8 @@ authoring_app = "FreeCAD"
 authoring_app_version = "1.1.4"
 generator = "freecad_fcstd/author_draft_objects_fixture.py"
 license = "CC0-1.0"
-sha256 = "94fc5054452f5f400abe29a7da62ab3d8b44c7d45cee37ccd2a9f1165f521366"
-notes = "Blank-document Draft wires, rectangle, circle, arc, polygons, B-spline, and point, each with a placement of its own, and a Part extrusion of the rectangle. The generator compares each shape with the one its properties state."
+sha256 = "6ffd425f911b2eac0cdfdc301a8ee8b0bdbeb03ffa8345ab0d180b16b74dd36f"
+notes = "Blank-document Draft wires, rectangle, circle, arc, polygons, B-spline, and point, each with a placement of its own, and Part extrusions of the filled rectangle and of the closed wire. The generator compares each shape with the one its properties state."
 
 [[file]]
 filename = "freecad_fcstd/fixtures/draft_clones.FCStd"

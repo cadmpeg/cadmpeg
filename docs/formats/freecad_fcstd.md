@@ -1694,7 +1694,8 @@ module is in the package `draftobjects`, is a feature outside a Body also where 
 read its class. It has a native operation with the options
 `fcstd:Proxy.class` and `fcstd:Proxy.module` and its scalar properties, its shape is its result, and
 the decoder charges `feature.native-kind-retained`. An operation that links the object picks that
-result. A Draft array (§9) and a resource of a CAM job are no such feature.
+result. An extrusion or a revolution picks it as its profile only where the shape has no face; the
+link to a filled outline stays native. A Draft array (§9) and a resource of a CAM job are no such feature.
 
 The other Draft classes with a stored shape have these properties, in the frame of `Placement`
 (`draft_objects.FCStd`). Each angle is from the X axis toward the Y axis. A curve with `MakeFace`

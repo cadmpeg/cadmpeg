@@ -61,8 +61,8 @@ sides = [(b - a).Length for a, b in zip(corners, corners[1:] + corners[:1])]
 
 wire = finish(Draft.make_wire(corners, closed=False, face=False), "OpenWire", 0)
 stands(wire, 0, wire.Points, sum(sides[:3]))
-wire = finish(Draft.make_wire(corners, closed=True, face=False), "ClosedWire", 1)
-stands(wire, 0, wire.Points, sum(sides))
+outline = finish(Draft.make_wire(corners, closed=True, face=False), "ClosedWire", 1)
+stands(outline, 0, outline.Points, sum(sides))
 wire = finish(Draft.make_wire(corners, closed=True, face=True), "FilledWire", 2)
 stands(wire, 1, wire.Points, sum(sides))
 
@@ -99,14 +99,23 @@ stands(point, 0, [V(0, 0, 0)])
 if (point.Shape.Vertexes[0].Point - V(7, 8, 9)).Length > 1e-9:
     raise RuntimeError("the point is at another place")
 
-block = document.addObject("Part::Extrusion", "Block")
-block.Base = plate
-block.DirMode = "Normal"
-block.LengthFwd = 4
-block.Solid = True
-document.recompute()
-if not block.isValid() or abs(block.Shape.Volume - 14 * 6 * 4) > 1e-6:
-    raise RuntimeError("the block is not the rectangle raised by 4")
+
+
+def raised(name, base, volume):
+    """A solid extrusion of `base` by 4 along its normal."""
+    solid = document.addObject("Part::Extrusion", name)
+    solid.Base = base
+    solid.DirMode = "Normal"
+    solid.LengthFwd = 4
+    solid.Solid = True
+    document.recompute()
+    if not solid.isValid() or abs(solid.Shape.Volume - volume) > 1e-6:
+        raise RuntimeError(f"{name} is not its profile raised by 4")
+
+
+raised("Block", plate, 14 * 6 * 4)
+# The area of the four corners is 82.
+raised("Prism", outline, 82 * 4)
 
 document.saveAs(str(target))
 normalize_fcstd(target)
