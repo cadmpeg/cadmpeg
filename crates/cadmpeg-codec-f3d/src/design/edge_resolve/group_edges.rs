@@ -370,7 +370,7 @@ fn treatment<'a>(
     let feature = crate::record_ids::neutral_feature_id(scope);
     let mut notes = Vec::new();
     let (fillet, mut sets) = match scope.payload() {
-        DesignScopePayload::Fillet(stored) if stored.full_rounds.is_some() => return Ok(None),
+        DesignScopePayload::Fillet(stored) if stored.full_rounds.is_some() => return None,
         DesignScopePayload::Fillet(stored) => {
             let rounds = treatment_sets::rounds(stored, records)
                 .into_iter()
