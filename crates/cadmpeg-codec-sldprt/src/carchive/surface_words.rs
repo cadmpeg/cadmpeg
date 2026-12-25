@@ -26,6 +26,13 @@ pub(crate) enum SurfaceWords {
     Thicken { side: u32, merge: u32 },
     /// A shell (`moShell_c`) whose closing bytes are zero.
     Shell,
+    /// A ruled surface (`moRuledSrfFromEdge_c`).
+    Ruled {
+        /// How its lines leave the edges.
+        kind: u32,
+        /// Three words of options.
+        options: [u32; 3],
+    },
 }
 
 /// The box of one piece (`moBBoxCenterData_c`).
@@ -77,17 +84,14 @@ const SHELL_CLASS: &str = "moShell_c";
 const HANDLE_CLASS: &str = "moFavoriteHandle_c";
 /// The zero bytes after the display dimension of a shell.
 const SHELL_ZEROS: usize = 48;
+const RULED_CLASS: &str = "moRuledSrfFromEdge_c";
 /// The classes whose objects are read up to their ends.
 /// The classes whose objects are read up to their ends.
-pub(super) const CLOSED_CLASSES: &[&str] = &[
-    KNIT_CLASS,
-    DELETION_CLASS,
-    OFFSET_CLASS,
-    THICKEN_CLASS,
-    FACE_MOVE_CLASS,
-    SHELL_CLASS,
-    SURFACE_CUT_CLASS,
-];
+pub(super) const CLOSED_CLASSES: &[&str] = &[KNIT_CLASS, DELETION_CLASS, OFFSET_CLASS, THICKEN_CLASS, FACE_MOVE_CLASS, SHELL_CLASS, SURFACE_CUT_CLASS, RULED_CLASS];
+/// The largest error in the length of the unit direction of a ruled surface.
+const EPS_RULED_DIRECTION: f64 = 1e-9;
+/// The kinds of a ruled surface.
+const RULED_KINDS: u32 = 5;
 /// The class of the arrays after the words of a face deletion.
 const ARRAY_CLASS: &str = "su_CDWordArray";
 /// The words of a knit before its three f64.
@@ -108,6 +112,7 @@ fn closings(reader: &Reader<'_>) -> Vec<(usize, SurfaceWords)> {
             OFFSET_CLASS => offset(reader, end),
             THICKEN_CLASS => thicken(reader, nested, end),
             SHELL_CLASS => shell(reader, nested, end),
+            RULED_CLASS => ruled(reader, end),
             _ => None,
         };
         Some((end, words?))
@@ -192,6 +197,22 @@ fn shell(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<SurfaceWor
     (after && reader.zeros(from, SHELL_ZEROS)).then_some(SurfaceWords::Shell)
 }
 
+/// Four bytes of options, a zero byte, the u32 kind, the f64 angle, a u32 option, a unit
+/// direction and a u32 option end a ruled surface.
+fn ruled(reader: &Reader<'_>, end: usize) -> Option<SurfaceWords> {
+    let word = |back: usize| reader.pu32(end.checked_sub(back)?).ok();
+    let axis = |back: usize| reader.pf64(end.checked_sub(back)?).ok();
+    let options = [word(49)?, word(32)?, word(4)?];
+    let kind = word(44)?;
+    let length = axis(28)?.hypot(axis(20)?).hypot(axis(12)?);
+    let [flags, others @ ..] = options;
+    let fits = kind < RULED_KINDS
+        && flags.to_le_bytes().iter().all(|flag| *flag <= 1)
+        && others.iter().all(|word| *word <= 1)
+        && (length - 1.0).abs() <= EPS_RULED_DIRECTION;
+    fits.then_some(SurfaceWords::Ruled { kind, options })
+}
+
 /// The boxes of pieces that the walk of `reader` read, in stream order: u32
 /// `1`, the center, a size and the number of a body of the result. The u16
 /// before the chooser of the first piece of a list counts the pieces, and u16
@@ -229,10 +250,7 @@ fn boxes(reader: &Reader<'_>) -> Vec<PieceBox> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        deletion, knit, offset, shell, surfaces, thicken, PieceBox, SurfaceWords, ARRAY_CLASS,
-        HANDLE_CLASS,
-    };
+use super::{ARRAY_CLASS, HANDLE_CLASS, PieceBox, SurfaceWords, deletion, knit, offset, ruled, shell, surfaces, thicken};
     use crate::carchive::reader::Trace;
     use crate::test_support::carchive::read_with;
 
@@ -307,6 +325,31 @@ mod tests {
         assert_eq!(read(0.003, 1, 1), Some(stated));
         assert_eq!(read(0.0, 1, 1), None);
         assert_eq!(read(0.003, 3, 1), None);
+    }
+
+    #[test]
+    fn a_ruled_surface_ends_with_its_kind_and_its_options() {
+        let end = |kind: u32, x: f64, options: [u32; 3]| {
+            let mut bytes = words(&[options[0]]);
+            bytes.push(0);
+            bytes.extend(words(&[kind]));
+            bytes.extend(0.25_f64.to_le_bytes());
+            bytes.extend(words(&[options[1]]));
+            bytes.extend([x, 0.0, 0.0].iter().flat_map(|value| value.to_le_bytes()));
+            bytes.extend(words(&[options[2]]));
+            read_with(&bytes, None, |reader| ruled(reader, bytes.len()))
+        };
+        let options = [1, 0, 1];
+        let stated = SurfaceWords::Ruled { kind: 3, options };
+        assert_eq!(end(3, 1.0, options), Some(stated));
+        // Another byte of the first four.
+        let options = [0x0100_0000, 0, 1];
+        let stated = SurfaceWords::Ruled { kind: 0, options };
+        assert_eq!(end(0, 1.0, options), Some(stated));
+        assert_eq!(end(0, 1.0, [2, 0, 1]), None);
+        assert_eq!(end(5, 1.0, options), None);
+        assert_eq!(end(3, 0.5, options), None);
+        assert_eq!(end(3, 1.0, [1, 2, 1]), None);
     }
 
     #[test]
