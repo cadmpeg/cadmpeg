@@ -266,6 +266,112 @@ class Fragments(unittest.TestCase):
             ],
         )
 
+    def test_indented_fence_markers_follow_commonmark_rules(self) -> None:
+        text = (
+            "### Highlights\n\n"
+            "```markdown\n"
+            "    ```\n"
+            "### Breaking\n"
+            "- Fake breaking bullet.\n"
+            "```\n\n"
+            "### Breaking\n\n"
+            "- Real breaking bullet.\n"
+        )
+        self.assertEqual(notes.fragment_breaking_notes([text]), ["Real breaking bullet."])
+        self.assertEqual(
+            notes.fragment_highlights([text]),
+            [
+                "```markdown\n"
+                "    ```\n"
+                "### Breaking\n"
+                "- Fake breaking bullet.\n"
+                "```"
+            ],
+        )
+        indented_open = "### Highlights\n\n    ```sh\n### Breaking\n- After indented code.\n"
+        self.assertEqual(notes.fragment_breaking_notes([indented_open]), ["After indented code."])
+        self.assertEqual(notes.fragment_highlights([indented_open]), ["    ```sh"])
+
+    def test_list_marker_fences_close_cleanly_at_container_exit(self) -> None:
+        closed_list = (
+            "### Highlights\n\n"
+            "- ```sh\n"
+            "  echo ok\n"
+            "  ```\n"
+            "1. ```sh\n"
+            "   echo two\n"
+            "   ```\n\n"
+            "### Breaking\n\n"
+            "- Real breaking.\n"
+        )
+        self.assertEqual(notes.fragment_breaking_notes([closed_list]), ["Real breaking."])
+        self.assertIsNone(notes.open_fence(notes.fragment_highlights([closed_list])[0]))
+        unclosed_list = (
+            "### Highlights\n\n"
+            "- ```sh\n"
+            "  echo open\n\n"
+            "### Breaking\n\n"
+            "- Real breaking.\n"
+        )
+        highlights = notes.fragment_highlights([unclosed_list])
+        self.assertEqual(highlights, ["- ```sh\n  echo open\n  ```"])
+        self.assertIsNone(notes.open_fence(highlights[0]))
+        self.assertEqual(notes.fragment_breaking_notes([unclosed_list]), ["Real breaking."])
+
+    def test_comments_do_not_corrupt_fenced_or_inline_code(self) -> None:
+        text = (
+            "### Highlights\n\n"
+            "Inline `<!--` stays literal.\n\n"
+            "```html\n"
+            "<!--\n"
+            "```\n"
+            "<!-- real comment -->\n"
+            "### Breaking\n\n"
+            "- Real breaking bullet.\n"
+        )
+        self.assertEqual(
+            notes.fragment_highlights([text]),
+            ["Inline `<!--` stays literal.\n\n```html\n<!--\n```"],
+        )
+        self.assertEqual(notes.fragment_breaking_notes([text]), ["Real breaking bullet."])
+
+    def test_highlights_preserve_hard_breaks_and_trailing_code_spaces(self) -> None:
+        text = "### Highlights\n\nLine one  \nLine two.\n\n```txt\ncode   \n```\n"
+        self.assertEqual(
+            notes.fragment_highlights([text]),
+            ["Line one  \nLine two.\n\n```txt\ncode   \n```"],
+        )
+
+    def test_empty_atx_and_setext_headings_end_and_start_sections(self) -> None:
+        empty_atx = (
+            "### Highlights\n\nFirst.\n\n###\n\nOutside.\n\n"
+            "### Breaking\n- Drop.\n##  \n- Ignored.\n"
+            "### Breaking\n- Keep.\n### ###\n- Also ignored.\n"
+        )
+        self.assertEqual(notes.fragment_highlights([empty_atx]), ["First."])
+        self.assertEqual(notes.fragment_breaking_notes([empty_atx]), ["Drop.", "Keep."])
+
+        setext = (
+            "Highlights\n"
+            "----------\n\n"
+            "Summary.\n\n"
+            "- Bullet.\n"
+            "  Continuation.\n"
+            "---\n\n"
+            "After thematic break.\n\n"
+            "Breaking\n"
+            "--------\n\n"
+            "- Setext breaking.\n\n"
+            "Next\n"
+            "====\n\n"
+            "- Ignored.\n"
+        )
+        self.assertEqual(
+            notes.fragment_highlights([setext]),
+            ["Summary.\n\n- Bullet.\n  Continuation.\n---\n\nAfter thematic break."],
+        )
+        self.assertEqual(notes.fragment_breaking_notes([setext]), ["Setext breaking."])
+
     def test_the_release_takes_only_the_fragments_it_adds(self) -> None:
         cwd = os.getcwd()
         with tempfile.TemporaryDirectory() as directory:
@@ -639,6 +745,66 @@ class Render(unittest.TestCase):
         self.assertLessEqual(len(text), notes.RELEASE_BODY_LIMIT)
         self.assertIn("[All changes since v1.0.0]", text)
         self.assertIsNone(notes.open_fence(text))
+
+    def test_truncation_closes_four_char_fences_at_boundary_offsets(self) -> None:
+        compare = "https://github.com/o/r/compare/v1.0.0...v1.1.0"
+        footer = f"\n\n[All changes since v1.0.0]({compare})\n"
+        limit = notes.RELEASE_BODY_LIMIT - len(footer)
+        header_len = len("## Highlights\n\n")
+        for fence_open, fence_close in (("~~~~rust", "~~~~"), ("````rust", "````")):
+            for offset in range(-12, 10):
+                pad = limit - header_len + offset
+                highlight = "a" * pad + f"\n{fence_open}\nlet x = 1;\n{fence_close}"
+                with self.subTest(fence=fence_open, offset=offset):
+                    text = self.render([], highlights=[highlight])
+                    self.assertLessEqual(len(text), notes.RELEASE_BODY_LIMIT)
+                    self.assertIsNone(notes.open_fence(text))
+                    link_pos = text.rindex(f"[All changes since v1.0.0]({compare})")
+                    last_fence = text.rfind(fence_close)
+                    if fence_open[:4] in text:
+                        self.assertGreater(link_pos, last_fence)
+
+    def test_truncation_closes_authored_details_summary_and_nested_blocks(self) -> None:
+        compare = "https://github.com/o/r/compare/v1.0.0...v1.1.0"
+        footer = f"\n\n[All changes since v1.0.0]({compare})\n"
+        limit = notes.RELEASE_BODY_LIMIT - len(footer)
+        header_len = len("## Highlights\n\n")
+        cases = (
+            ("single", "<details><summary>More</summary>\n\n", "x" * 130_000 + "\n\n</details>"),
+            (
+                "nested",
+                "<details><summary>Outer</summary>\n\n<details><summary>Inner</summary>\n\n",
+                "x" * 130_000 + "\n\n</details>\n\n</details>",
+            ),
+            (
+                "fence_in_details",
+                "<details><summary>Code</summary>\n\n~~~~rust\n",
+                "let x = 1;\n" * 12_000 + "~~~~\n\n</details>",
+            ),
+        )
+        for name, opening, tail in cases:
+            with self.subTest(case=name):
+                text = self.render([], highlights=[opening + tail])
+                self.assertLessEqual(len(text), notes.RELEASE_BODY_LIMIT)
+                scanned, fence, in_comment = notes.scan_markdown(text)
+                self.assertIsNone(fence)
+                self.assertFalse(in_comment)
+                self.assertEqual(notes.details_state(scanned), (0, False))
+                link_pos = text.rindex(f"[All changes since v1.0.0]({compare})")
+                self.assertGreater(link_pos, text.rfind("</details>"))
+
+        for offset in range(-20, 20):
+            pad = limit - header_len + offset
+            highlight = "a" * pad + "\n<details><summary>Title</summary>\nbody\n</details>"
+            with self.subTest(boundary_offset=offset):
+                text = self.render([], highlights=[highlight])
+                self.assertLessEqual(len(text), notes.RELEASE_BODY_LIMIT)
+                scanned, fence, in_comment = notes.scan_markdown(text)
+                self.assertIsNone(fence)
+                self.assertFalse(in_comment)
+                self.assertEqual(notes.details_state(scanned), (0, False))
+                link_pos = text.rindex(f"[All changes since v1.0.0]({compare})")
+                self.assertGreater(link_pos, text.rfind("</details>"))
 
 
 if __name__ == "__main__":

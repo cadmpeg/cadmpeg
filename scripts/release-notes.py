@@ -15,6 +15,12 @@ The notes have these sections, each only when it has content:
 * Changes: one collapsed list per area, from the commit subject scope.
 * Contributors: the GitHub logins of the change authors, without bots.
 
+If the rendered notes exceed 125,000 characters, ``Changes`` collapses to a
+compare link. If the notes remain too long, per-pull-request breaking notes are
+shortened or omitted. If fixed sections still exceed the limit, the script
+truncates them, closes open code fences and ``<details>`` blocks, and keeps the
+compare link.
+
 The changes are the first-parent commits after the previous release tag (the
 release tag with the next lower version) that are not in that release.
 The fragments are the ``changelog.d/*.md`` files that the release adds
@@ -51,10 +57,19 @@ NO_NOTE = {"", "-", "none", "n/a", "na"}
 FIRST_SENTENCE = re.compile(r"[.:;](?:\s|$)")
 FRAGMENT_DIR = "changelog.d"
 FRAGMENT_README = "README.md"
-FRAGMENT_HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*$")
+FRAGMENT_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
 FRAGMENT_BREAKING = re.compile(r"^breaking(?: changes?)?$", re.IGNORECASE)
 FRAGMENT_HIGHLIGHTS = re.compile(r"^highlights?$", re.IGNORECASE)
-FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+THEMATIC_BREAK = re.compile(r"^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
+QUOTE_PREFIX = re.compile(r"^ {0,3}> ?")
+LIST_MARKER = re.compile(r"^([ \t]*)([-+*]|\d{1,9}[.)])([ \t]+|$)")
+FENCE_MARKER = re.compile(r"^([ \t]*)(`{3,}|~{3,})(.*)$")
+HTML_TAG_TOKEN = re.compile(r"</?(?:details|summary)(?:\s[^>]*)?>", re.IGNORECASE)
+PARTIAL_DETAILS_TAG = re.compile(
+    r"</?(?:details\s[^>]*|summary\s[^>]*|d(?:e(?:t(?:a(?:i(?:ls?)?)?)?)?)?|s(?:u(?:m(?:m(?:a(?:ry?)?)?)?)?)?)?$",
+    re.IGNORECASE,
+)
 GRAPHQL_BATCH = 40
 SHORT_SHA = 10
 RELEASE_BODY_LIMIT = 125_000
@@ -293,34 +308,344 @@ def breaking_notes(body: str) -> list[str]:
     return notes
 
 
+@dataclass(frozen=True)
+class Fence:
+    char: str
+    length: int
+    container_indent: int = 0
+    quote_depth: int = 0
+
+    def close_line(self) -> str:
+        return "> " * self.quote_depth + " " * self.container_indent + self.char * self.length
+
+
+@dataclass(frozen=True)
+class ScannedLine:
+    text: str
+    in_fence: bool
+    top_level: bool = True
+    comment_only: bool = False
+    closed_fence: Fence | None = None
+
+
 def heading_of(line: str) -> tuple[int, str] | None:
     match = FRAGMENT_HEADING.match(line)
     if not match:
         return None
-    title = re.sub(r"\s+#+$", "", match.group(2)).strip()
+    title = re.sub(r"(?:^|[ \t]+)#+$", "", (match.group(2) or "").strip()).strip()
     return len(match.group(1)), title
 
 
-def update_fence(fence: tuple[str, int] | None, line: str) -> tuple[str, int] | None:
-    match = FENCE.match(line)
+def indent_width(text: str, start_col: int = 0) -> int:
+    col = start_col
+    for char in text:
+        if char == " ":
+            col += 1
+        elif char == "\t":
+            col += 4 - (col % 4)
+        else:
+            break
+    return col - start_col
+
+
+def strip_quotes(line: str, max_quotes: int | None = None) -> tuple[int, str]:
+    depth = 0
+    rest = line
+    while max_quotes is None or depth < max_quotes:
+        match = QUOTE_PREFIX.match(rest)
+        if not match:
+            break
+        depth += 1
+        rest = rest[match.end() :]
+    return depth, rest
+
+
+def match_list_item(rest: str, base_indent: int, start_col: int = 0) -> tuple[int, str] | None:
+    match = LIST_MARKER.match(rest)
     if not match:
-        return fence
-    marker, rest = match.groups()
-    if fence is None:
-        if marker[0] == "`" and "`" in rest:
-            return None
-        return (marker[0], len(marker))
-    char, length = fence
-    if marker[0] == char and len(marker) >= length and not rest.strip():
         return None
-    return fence
+    lead, marker, spaces = match.groups()
+    marker_col = start_col + indent_width(lead, start_col)
+    if not (base_indent <= marker_col <= base_indent + 3):
+        return None
+    marker_end = marker_col + len(marker)
+    after_marker = rest[match.end() :]
+    if not after_marker.strip():
+        return marker_end + 1, ""
+    space_width = indent_width(spaces, marker_end)
+    if space_width >= 5:
+        return marker_end + 1, " " * (space_width - 1) + after_marker
+    return marker_end + space_width, after_marker
 
 
-def open_fence(text: str) -> tuple[str, int] | None:
-    fence: tuple[str, int] | None = None
+def match_fence_open(
+    rest: str, base_indent: int, quote_depth: int, start_col: int = 0
+) -> Fence | None:
+    match = FENCE_MARKER.match(rest)
+    if not match:
+        return None
+    lead, marker, info = match.groups()
+    fence_col = start_col + indent_width(lead, start_col)
+    if not (base_indent <= fence_col <= base_indent + 3):
+        return None
+    if marker[0] == "`" and "`" in info:
+        return None
+    return Fence(marker[0], len(marker), base_indent, quote_depth)
+
+
+def is_fence_close(rest: str, fence: Fence) -> bool:
+    match = FENCE_MARKER.match(rest)
+    if not match:
+        return False
+    lead, marker, info = match.groups()
+    fence_col = indent_width(lead)
+    if not (fence.container_indent <= fence_col <= fence.container_indent + 3):
+        return False
+    return marker[0] == fence.char and len(marker) >= fence.length and not info.strip()
+
+
+def _try_open_fence(
+    line: str, list_indents: list[int], prev_quote_depth: int
+) -> tuple[Fence, list[int], int] | None:
+    qdepth, rest = strip_quotes(line)
+    if not rest.strip():
+        return None
+    indents = list(list_indents) if qdepth == prev_quote_depth else []
+    indent = indent_width(rest)
+    while indents and indent < indents[-1]:
+        indents.pop()
+    base = indents[-1] if indents else 0
+    fence = match_fence_open(rest, base, qdepth)
+    if fence is not None:
+        return fence, indents, qdepth
+    start_col = 0
+    while True:
+        item = match_list_item(rest, base, start_col)
+        if item is None:
+            return None
+        content_col, rem = item
+        indents.append(content_col)
+        fence = match_fence_open(rem, content_col, qdepth, content_col)
+        if fence is not None:
+            return fence, indents, qdepth
+        rest = rem
+        base = content_col
+        start_col = content_col
+
+
+def _advance_list_indents(rest: str, list_indents: list[int], same_quote: bool) -> list[int]:
+    if not rest.strip():
+        return list(list_indents) if same_quote else []
+    indents = list(list_indents) if same_quote else []
+    indent = indent_width(rest)
+    while indents and indent < indents[-1]:
+        indents.pop()
+    base = indents[-1] if indents else 0
+    start_col = 0
+    while True:
+        item = match_list_item(rest, base, start_col)
+        if item is None:
+            return indents
+        content_col, rem = item
+        indents.append(content_col)
+        rest = rem
+        base = content_col
+        start_col = content_col
+
+
+def _find_closing_backticks(line: str, start: int, count: int) -> int:
+    index = start
+    while index < len(line):
+        if line[index] == "`":
+            end = index
+            while end < len(line) and line[end] == "`":
+                end += 1
+            if end - index == count:
+                return end
+            index = end
+        else:
+            index += 1
+    return -1
+
+
+def strip_inline_code(line: str) -> str:
+    out: list[str] = []
+    index = 0
+    while index < len(line):
+        if line[index] == "`":
+            end = index
+            while end < len(line) and line[end] == "`":
+                end += 1
+            close = _find_closing_backticks(line, end, end - index)
+            if close != -1:
+                index = close
+            else:
+                out.append(line[index:end])
+                index = end
+            continue
+        out.append(line[index])
+        index += 1
+    return "".join(out)
+
+
+def strip_comments_line(line: str, in_comment: bool) -> tuple[str, bool, bool]:
+    out: list[str] = []
+    saw_comment = False
+    index = 0
+    while index < len(line):
+        if in_comment:
+            saw_comment = True
+            end = line.find("-->", index)
+            if end == -1:
+                return "".join(out), True, saw_comment
+            index = end + 3
+            in_comment = False
+            continue
+        if line[index] == "`":
+            end = index
+            while end < len(line) and line[end] == "`":
+                end += 1
+            close = _find_closing_backticks(line, end, end - index)
+            if close != -1:
+                out.append(line[index:close])
+                index = close
+            else:
+                out.append(line[index:end])
+                index = end
+            continue
+        if line.startswith("<!--", index):
+            saw_comment = True
+            end = line.find("-->", index + 4)
+            if end == -1:
+                return "".join(out), True, saw_comment
+            index = end + 3
+            continue
+        out.append(line[index])
+        index += 1
+    return "".join(out), False, saw_comment
+
+
+def scan_markdown(text: str) -> tuple[list[ScannedLine], Fence | None, bool]:
+    scanned: list[ScannedLine] = []
+    fence: Fence | None = None
+    in_comment = False
+    list_indents: list[int] = []
+    prev_quote_depth = 0
     for line in text.splitlines():
-        fence = update_fence(fence, line)
-    return fence
+        closed_fence: Fence | None = None
+        if fence is not None:
+            qdepth, rest = strip_quotes(line, fence.quote_depth)
+            if qdepth < fence.quote_depth or (
+                rest.strip() and indent_width(rest) < fence.container_indent
+            ):
+                closed_fence = fence
+                fence = None
+                if qdepth < closed_fence.quote_depth:
+                    list_indents = []
+                else:
+                    indent = indent_width(rest)
+                    while list_indents and indent < list_indents[-1]:
+                        list_indents.pop()
+                prev_quote_depth = qdepth
+            else:
+                scanned.append(ScannedLine(line, True))
+                if is_fence_close(rest, fence):
+                    fence = None
+                continue
+        if not in_comment:
+            opened = _try_open_fence(line, list_indents, prev_quote_depth)
+            if opened is not None:
+                fence, list_indents, prev_quote_depth = opened
+                scanned.append(ScannedLine(line, True, closed_fence=closed_fence))
+                continue
+        cleaned, in_comment, saw_comment = strip_comments_line(line, in_comment)
+        if saw_comment and not cleaned.strip():
+            scanned.append(
+                ScannedLine("", False, top_level=False, comment_only=True, closed_fence=closed_fence)
+            )
+            continue
+        if saw_comment and not in_comment:
+            opened = _try_open_fence(cleaned, list_indents, prev_quote_depth)
+            if opened is not None:
+                fence, list_indents, prev_quote_depth = opened
+                scanned.append(ScannedLine(cleaned, True, closed_fence=closed_fence))
+                continue
+        qdepth, rest = strip_quotes(cleaned)
+        if rest.strip():
+            list_indents = _advance_list_indents(rest, list_indents, qdepth == prev_quote_depth)
+            prev_quote_depth = qdepth
+        elif qdepth != prev_quote_depth:
+            list_indents = []
+            prev_quote_depth = qdepth
+        top_level = qdepth == 0 and not list_indents
+        scanned.append(ScannedLine(cleaned, False, top_level=top_level, closed_fence=closed_fence))
+    return scanned, fence, in_comment
+
+
+def open_fence(text: str) -> Fence | None:
+    return scan_markdown(text)[1]
+
+
+def details_state(lines: list[ScannedLine]) -> tuple[int, bool]:
+    depth = 0
+    in_summary = False
+    for entry in lines:
+        if entry.in_fence or entry.comment_only:
+            continue
+        for match in HTML_TAG_TOKEN.finditer(strip_inline_code(entry.text)):
+            token = match.group(0).lower()
+            if token.startswith("<details"):
+                depth += 1
+            elif token.startswith("</details"):
+                depth = max(0, depth - 1)
+                in_summary = False
+            elif token.startswith("<summary"):
+                in_summary = True
+            elif token.startswith("</summary"):
+                in_summary = False
+    return depth, in_summary
+
+
+def detect_setext_headings(lines: list[ScannedLine]) -> dict[int, tuple[int, str, int]]:
+    headings: dict[int, tuple[int, str, int]] = {}
+    para_start: int | None = None
+    for index, entry in enumerate(lines):
+        if entry.in_fence or entry.comment_only:
+            para_start = None
+            continue
+        text = entry.text
+        if not text.strip() or not entry.top_level:
+            para_start = None
+            continue
+        if para_start is not None:
+            match = SETEXT_UNDERLINE.match(text)
+            if match:
+                level = 1 if match.group(1)[0] == "=" else 2
+                title = " ".join(part.text.strip() for part in lines[para_start:index]).strip()
+                headings[para_start] = (level, title, index)
+                para_start = None
+                continue
+        if (
+            heading_of(text) is not None
+            or QUOTE_PREFIX.match(text)
+            or LIST_MARKER.match(text)
+            or (para_start is None and (THEMATIC_BREAK.match(text) or indent_width(text) >= 4))
+        ):
+            para_start = None
+            continue
+        if para_start is None:
+            para_start = index
+    return headings
+
+
+def close_pending_fence(lines: list[str], fence: Fence) -> None:
+    blanks = 0
+    while lines and not lines[-1]:
+        lines.pop()
+        blanks += 1
+    lines.append(fence.close_line())
+    if blanks:
+        lines.append("")
 
 
 def fragment_breaking_notes(texts: list[str]) -> list[str]:
@@ -332,39 +657,48 @@ def fragment_breaking_notes(texts: list[str]) -> list[str]:
     """
     notes: list[str] = []
     for text in texts:
+        scanned, _, _ = scan_markdown(text)
+        setext = detect_setext_headings(scanned)
         inside = False
         continuing = False
         highlights_level: int | None = None
-        fence: tuple[str, int] | None = None
-        for line in COMMENT.sub("", text).splitlines():
-            next_fence = update_fence(fence, line)
-            in_fence = fence is not None or next_fence is not None
-            fence = next_fence
-            if in_fence:
+        index = 0
+        while index < len(scanned):
+            entry = scanned[index]
+            if entry.in_fence or entry.comment_only:
                 continuing = False
+                index += 1
                 continue
-            heading = heading_of(line)
-            if heading:
-                level, title = heading
-                if highlights_level is not None and level > highlights_level:
-                    continuing = False
-                    continue
-                highlights_level = level if FRAGMENT_HIGHLIGHTS.match(title) else None
-                inside = highlights_level is None and bool(FRAGMENT_BREAKING.match(title))
-                continuing = False
-                continue
-            stripped = line.strip()
-            if inside and stripped.startswith(("- ", "* ")):
-                bullet_text = stripped[2:].strip()
-                if bullet_text:
-                    notes.append(bullet_text)
-                    continuing = True
-                else:
-                    continuing = False
-            elif inside and stripped and continuing and line[:1].isspace():
-                notes[-1] = f"{notes[-1]} {stripped}"
+            setext_heading = setext.get(index)
+            if setext_heading is not None:
+                level, title, end_index = setext_heading
+                index = end_index + 1
             else:
+                heading = heading_of(entry.text)
+                if heading is not None:
+                    level, title = heading
+                    index += 1
+                else:
+                    stripped = entry.text.strip()
+                    if inside and stripped.startswith(("- ", "* ")):
+                        bullet_text = stripped[2:].strip()
+                        if bullet_text:
+                            notes.append(bullet_text)
+                            continuing = True
+                        else:
+                            continuing = False
+                    elif inside and stripped and continuing and entry.text[:1].isspace():
+                        notes[-1] = f"{notes[-1]} {stripped}"
+                    else:
+                        continuing = False
+                    index += 1
+                    continue
+            if highlights_level is not None and level > highlights_level:
                 continuing = False
+                continue
+            highlights_level = level if FRAGMENT_HIGHLIGHTS.match(title) else None
+            inside = highlights_level is None and bool(FRAGMENT_BREAKING.match(title))
+            continuing = False
     return notes
 
 
@@ -372,9 +706,9 @@ def fragment_highlights(texts: list[str]) -> list[str]:
     """Markdown sections under ``### Highlights`` headings in changelog fragments, in order.
 
     Each section runs up to the next heading of the same or higher level
-    outside fenced code blocks. Subheadings, paragraphs, nested bullets, and
-    fenced code blocks are preserved. An unclosed fence is closed at the end
-    of its fragment.
+    outside fenced code blocks. Subheadings, paragraphs, nested bullets, hard
+    line breaks, and fenced code blocks are preserved. An unclosed fence is
+    closed when its container ends or at the end of its fragment.
     """
     blocks: list[str] = []
 
@@ -388,15 +722,36 @@ def fragment_highlights(texts: list[str]) -> list[str]:
             lines.clear()
 
     for text in texts:
+        scanned, trailing_fence, _ = scan_markdown(text)
+        setext = detect_setext_headings(scanned)
         section_level: int | None = None
-        fence: tuple[str, int] | None = None
         lines: list[str] = []
-        for line in COMMENT.sub("", text).splitlines():
-            next_fence = update_fence(fence, line)
-            in_fence = fence is not None or next_fence is not None
-            if not in_fence:
-                heading = heading_of(line)
-                if heading:
+        index = 0
+        while index < len(scanned):
+            entry = scanned[index]
+            if section_level is not None and entry.closed_fence is not None:
+                close_pending_fence(lines, entry.closed_fence)
+            if entry.comment_only:
+                index += 1
+                continue
+            if not entry.in_fence:
+                setext_heading = setext.get(index)
+                if setext_heading is not None:
+                    level, title, end_index = setext_heading
+                    if section_level is not None and level <= section_level:
+                        flush(lines)
+                        section_level = None
+                    if section_level is None:
+                        if FRAGMENT_HIGHLIGHTS.match(title):
+                            section_level = level
+                        index = end_index + 1
+                        continue
+                    for part in scanned[index : end_index + 1]:
+                        lines.append(part.text)
+                    index = end_index + 1
+                    continue
+                heading = heading_of(entry.text)
+                if heading is not None:
                     level, title = heading
                     if section_level is not None and level <= section_level:
                         flush(lines)
@@ -404,18 +759,20 @@ def fragment_highlights(texts: list[str]) -> list[str]:
                     if section_level is None:
                         if FRAGMENT_HIGHLIGHTS.match(title):
                             section_level = level
+                        index += 1
                         continue
-            fence = next_fence
             if section_level is not None:
-                cleaned = line.rstrip()
-                if not in_fence and not cleaned:
+                if entry.in_fence:
+                    lines.append(entry.text)
+                elif not entry.text.strip():
                     if lines and lines[-1] != "":
                         lines.append("")
                 else:
-                    lines.append(cleaned)
+                    lines.append(entry.text)
+            index += 1
         if section_level is not None:
-            if fence is not None:
-                lines.append(fence[0] * fence[1])
+            if trailing_fence is not None:
+                close_pending_fence(lines, trailing_fence)
             flush(lines)
     return blocks
 
@@ -516,20 +873,37 @@ def bullets(lines: list[str]) -> str:
     return "\n".join(f"- {line}" for line in lines)
 
 
+def closing_for(prefix: str) -> str:
+    scanned, fence, in_comment = scan_markdown(prefix)
+    depth, in_summary = details_state(scanned)
+    parts: list[str] = []
+    if in_comment:
+        parts.append("-->")
+    if fence is not None:
+        parts.append(("" if prefix.endswith("\n") else "\n") + fence.close_line())
+    if in_summary:
+        parts.append("</summary>")
+    if depth > 0:
+        parts.append("\n\n</details>" * depth)
+    return "".join(parts)
+
+
 def truncate_body(body: str, suffix: str) -> str:
     limit = max(0, RELEASE_BODY_LIMIT - len(suffix))
-    prefix = body[:limit]
-    fence = open_fence(prefix)
-    if fence is not None:
-        close = "\n" + fence[0] * fence[1]
-        trimmed = body[: max(0, limit - len(close))]
-        trimmed_fence = open_fence(trimmed)
-        if trimmed_fence is not None:
-            close = "\n" + trimmed_fence[0] * trimmed_fence[1]
-            prefix = body[: max(0, limit - len(close))] + close
-        else:
-            prefix = trimmed
-    return prefix + suffix
+    cut = min(len(body), limit)
+    while cut > 0:
+        prefix = body[:cut]
+        _, fence, in_comment = scan_markdown(prefix)
+        if fence is None and not in_comment:
+            partial = PARTIAL_DETAILS_TAG.search(prefix)
+            if partial and partial.start() < cut:
+                cut = partial.start()
+                continue
+        closing = closing_for(prefix)
+        if len(prefix) + len(closing) <= limit:
+            return prefix + closing + suffix
+        cut = min(cut - 1, limit - len(closing))
+    return suffix.lstrip("\n")[:RELEASE_BODY_LIMIT]
 
 
 def render(
