@@ -895,12 +895,11 @@ fn list_components(scope: &mut DesignParameterScope, seeds: usize, keys: &[u32],
             .collect(),
         unlisted_steps: Vec::new(),
     });
-    scope.placed_occurrences = Some(
-        crate::records::feature::assembly_features::DesignPlacedOccurrences {
-            occurrences: held.iter().map(|key| occurrence(key)).collect(),
-            unjoined: Vec::new(),
-        },
-    );
+    let mut placed = crate::records::feature::assembly_features::DesignPlacedOccurrences::default();
+    placed
+        .occurrences
+        .extend(held.iter().map(|key| occurrence(key)));
+    scope.placed_occurrences = Some(placed);
 }
 
 /// The index and the occurrences of each instance of a component pattern.

@@ -144,9 +144,11 @@ impl Prologue<'_> {
     }
 }
 
-/// The seeds, the key and the steps of the copies of each instance, and the
-/// unlisted steps.
-fn facts(run: &DesignComponentPatternRun) -> (Vec<&str>, Vec<(u32, Vec<u32>)>, &[u32]) {
+/// The key and the steps of the copies of an instance.
+type KeyedSteps = (u32, Vec<u32>);
+
+/// The seeds, the instances, and the unlisted steps.
+fn facts(run: &DesignComponentPatternRun) -> (Vec<&str>, Vec<KeyedSteps>, &[u32]) {
     for copy in run.instances.iter().flat_map(|instance| &instance.copies) {
         assert_eq!(
             copy.occurrence_guid.as_str(),
