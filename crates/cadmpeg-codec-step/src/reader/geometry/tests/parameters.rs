@@ -5,7 +5,7 @@ use crate::reader::geometry::{
     conic_irreducible_offset, decode_pcurve_geometry, directrix_geometry_parameter_scale,
     edge_parameter_range, infer_edge_parameter_ranges, pcurve_trim_parameter, si_prefix,
     surface_parameter_scales_for_step, trimmed_curve_parameter_range,
-    trimmed_pcurve_parameterization, unit_scale_mm, unit_scale_radians,
+    trimmed_pcurve_parameterization, unit_scale_mm, unit_scale_radians, CurveParameterScales,
 };
 use cadmpeg_ir::document::CadIr;
 
@@ -355,7 +355,7 @@ fn surface_parameter_units_follow_the_surface_chart() {
             &plane,
             10.0,
             0.25,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -368,7 +368,7 @@ fn surface_parameter_units_follow_the_surface_chart() {
             &cylinder,
             10.0,
             0.25,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -381,7 +381,7 @@ fn surface_parameter_units_follow_the_surface_chart() {
             &sphere,
             10.0,
             0.25,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -394,7 +394,7 @@ fn surface_parameter_units_follow_the_surface_chart() {
             &transformed,
             10.0,
             0.25,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -407,7 +407,7 @@ fn surface_parameter_units_follow_the_surface_chart() {
             &SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             10.0,
             0.25,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -492,7 +492,7 @@ fn procedural_surface_units_follow_the_evaluated_parameter_order() {
             &ir.geometry.surfaces[0].geometry,
             length_scale,
             angle_scale,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -505,7 +505,7 @@ fn procedural_surface_units_follow_the_evaluated_parameter_order() {
             &ir.geometry.surfaces[1].geometry,
             length_scale,
             angle_scale,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -647,7 +647,7 @@ fn unresolved_procedural_directrix_has_no_assumed_parameter_units() {
             &ir.geometry.surfaces[0].geometry,
             0.001,
             std::f64::consts::PI / 180.0,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -707,7 +707,7 @@ fn axis_revolution_surface_parameter_units_use_plane_angle_for_u() {
             &ir.geometry.surfaces[0].geometry,
             10.0,
             std::f64::consts::PI / 180.0,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
