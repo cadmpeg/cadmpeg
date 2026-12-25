@@ -1526,7 +1526,7 @@ scored = ["shapr3d:workspace"]
 dialect = "shapr3d:workspace"
 read = "detected"
 write = "none"
-reason = "Content detection, ZIP container inspection, SQLite 3 header and catalog parsing, Settings and .metadata extraction, and pending losses for bodies, history, and sketches."
+reason = "Content detection, ZIP container inspection, SQLite 3 header and table parsing, Settings and .metadata extraction, sketch/constraint/legacy construction geometry decoding, and explicit pending losses for bodies and history."
 
 [[support]]
 dialect = "shapr3d:unknown"
