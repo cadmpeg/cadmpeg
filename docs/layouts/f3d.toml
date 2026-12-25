@@ -4047,6 +4047,29 @@ source = "spec"
 anchor = "the counted input-reference count at offset `118`"
 
 [[record]]
+name = "point_direction_frame_references"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/point_direction.rs"
+kind = "byte"
+section = "3.1"
+anchor = "After the counted input run, a version-4 point-direction record stores two nullable references."
+size = 22
+note = "Offsets are relative to the end of the counted input run, when both references are present."
+
+[[record.field]]
+name = "owner_locator"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "the first starts at the end of the run"
+
+[[record.field]]
+name = "source_locator"
+offset = 11
+type = "bytes[11]"
+source = "spec"
+anchor = "the second eleven bytes later"
+
+[[record]]
 name = "design_hole_direct_selection_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs"
 kind = "byte"
@@ -49036,6 +49059,118 @@ offset = 128
 type = "bytes[51]"
 source = "spec"
 anchor = "references at offsets 26, 77, and 128"
+
+[[record]]
+name = "torus_compact_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "A `TorusPrimitive` scope stores four prefix references"
+size = 74
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/torus.rs"
+
+[[record.gap]]
+offset = 0
+size = 25
+note = "Indexed header and inherited prefix."
+
+[[record.field]]
+name = "operation"
+offset = 25
+type = "u32"
+source = "spec"
+anchor = "compact torus prefix has operation offset 25 and marker offset 29"
+
+[[record.field]]
+name = "marker"
+offset = 29
+type = "u8"
+source = "spec"
+anchor = "compact torus prefix has operation offset 25 and marker offset 29"
+value = 1
+
+[[record.field]]
+name = "major_diameter_owner"
+offset = 30
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 30, 41, 52, and 63"
+
+[[record.field]]
+name = "placement"
+offset = 41
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 30, 41, 52, and 63"
+
+[[record.field]]
+name = "minor_diameter_owner"
+offset = 52
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 30, 41, 52, and 63"
+
+[[record.field]]
+name = "result"
+offset = 63
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 30, 41, 52, and 63"
+
+[[record]]
+name = "torus_shifted_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "A `TorusPrimitive` scope stores four prefix references"
+size = 70
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/torus.rs"
+
+[[record.gap]]
+offset = 0
+size = 21
+note = "Indexed header and inherited prefix."
+
+[[record.field]]
+name = "operation"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "shifted torus prefix has operation offset 21 and marker offset 25"
+
+[[record.field]]
+name = "marker"
+offset = 25
+type = "u8"
+source = "spec"
+anchor = "shifted torus prefix has operation offset 21 and marker offset 25"
+value = 1
+
+[[record.field]]
+name = "major_diameter_owner"
+offset = 26
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 26, 37, 48, and 59"
+
+[[record.field]]
+name = "placement"
+offset = 37
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 26, 37, 48, and 59"
+
+[[record.field]]
+name = "minor_diameter_owner"
+offset = 48
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 26, 37, 48, and 59"
+
+[[record.field]]
+name = "result"
+offset = 59
+type = "bytes[11]"
+source = "spec"
+anchor = "at offsets 26, 37, 48, and 59"
 
 [[record]]
 name = "captured_position_prefix"
