@@ -17,7 +17,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::stated_relation::{
-    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
+    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement, StoredOperand,
 };
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
@@ -28,7 +28,7 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::records::{self, only, Records};
-use super::relations::{native_name, native_operands, operand_options};
+use super::relations::{native_name, operand_options};
 use super::{Context, Sketches};
 use crate::design_read::spatial_sketches::{
     self as record, SpatialSketchConstraintDefinitionInput as Kind,
@@ -175,6 +175,7 @@ pub(super) fn restate(
                     between: [(point, None), (line, None)],
                     along: DistanceAxis::Aligned,
                     doubled: false,
+                    signed: false,
                 },
                 Vec::new(),
                 NativeOptions::new(),
@@ -186,10 +187,12 @@ pub(super) fn restate(
             } => (
                 native_kind.as_str(),
                 StatedRelation::Other(Vec::new()),
-                native_operands(operands, at, |operand| {
-                    let native = operand.native_ref.as_deref()?;
-                    carried.get(native).map(|id| (*id).clone())
-                }),
+                StoredOperand::operands(
+                    &cadmpeg_ir::codec_id!("sldprt"),
+                    at,
+                    operands.iter().map(StoredOperand::from),
+                    |operand| Some(Operand::Entity((*carried.get(operand.record?)?).clone())),
+                ),
                 operand_options(operands),
             ),
         };

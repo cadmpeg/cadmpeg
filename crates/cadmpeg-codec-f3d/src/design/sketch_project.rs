@@ -1253,6 +1253,7 @@ pub(crate) fn project_spatial_sketch_constraints(
                 id: crate::ids::neutral_sketch_constraint_id(&relation.id, relation.record_index),
                 sketch,
                 definition,
+                driving: None,
                 native_ref: Some(native_ref),
             })
         })() else {
