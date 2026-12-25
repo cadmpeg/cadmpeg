@@ -29,6 +29,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
+use cadmpeg_ir::codec_id;
 use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, FrameValue};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
@@ -49,6 +50,7 @@ use cadmpeg_ir::design::options::{NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
+use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::regions::linear_form::LinearForm;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
@@ -68,13 +70,6 @@ use constraints::DimensionParameter;
 use expr::{Kind, Scope};
 use sketch::{Frame, V3};
 
-/// What decoding the history gave.
-#[derive(Debug, Default)]
-pub(crate) struct Outcome {
-    /// The losses of the history.
-    pub(crate) losses: Vec<LossNote>,
-}
-
 fn malformed(error: impl std::fmt::Display) -> CodecError {
     CodecError::malformed(format_args!("solidcraft history record: {error}"))
 }
@@ -82,6 +77,8 @@ fn malformed(error: impl std::fmt::Display) -> CodecError {
 /// Counts of the history's untransferred content.
 #[derive(Default)]
 struct Tally {
+    /// Feature records without an id that reads.
+    nameless: usize,
     native: BTreeMap<String, usize>,
     unresolved: usize,
     curves: usize,
@@ -137,9 +134,11 @@ struct Walk<'w, 'c> {
     replays: BTreeMap<u64, crate::seed_replay::SeedReplay>,
 }
 
-/// Decodes the feature history of `document` into `ir`. `outputs` maps a
-/// feature id to the bodies of the final state that it made, and
-/// `components` a component id to the bodies it owns.
+/// Decodes the product structure of `document` into `ir` and, at design depth,
+/// its feature history. The history is one part: where it does not decode, the
+/// product structure and the model stand. `outputs` maps a feature id to the
+/// bodies of the final state that it made, and `components` a component id to
+/// the bodies it owns. The result holds the annotations of the history.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     document: &Map<String, Value>,
@@ -147,68 +146,73 @@ pub(crate) fn decode(
     outputs: &BTreeMap<u64, Vec<BodyId>>,
     components: &BTreeMap<u64, Vec<BodyId>>,
     ir: &mut CadIr,
-    annotations: &mut AnnotationBuilder,
-) -> Result<Outcome, CodecError> {
-    let mut outcome = Outcome::default();
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<AnnotationBuilder>, CodecError> {
     let migrated = crate::migrate::upgrade(version, document);
     let document = migrated.as_ref().unwrap_or(document);
     let Some(features) = document.get("features").and_then(Value::as_array) else {
-        return Ok(outcome);
+        return Ok(None);
     };
     ctx.charge_entities(u64_from_index(features.len()), "solidcraft feature history")?;
+    let mut assembled = assembly::Assembly { ctx, ir }.decode(document, components)?;
+    losses.append(&mut assembled.losses);
+    // Below design depth the document gives its product structure alone.
+    if ctx.depth() < DecodeDepth::Design {
+        return Ok(None);
+    }
     let params = document
         .get("params")
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice);
-    let designs = ctx.depth() >= DecodeDepth::Design;
-    let scope = Scope::of(params);
-    let integers = bind::integer_names(&scope, features);
-    let bodies = bind::body_creators(features);
-    let mut walk = Walk {
-        ctx,
-        scope,
-        ir,
-        tally: Tally::default(),
-        sketches: BTreeMap::new(),
-        planes: BTreeMap::new(),
-        owners: BTreeMap::new(),
-        dimension_parameters: Vec::new(),
-        features: Vec::new(),
-        faces: BTreeMap::new(),
-        order: BTreeMap::new(),
-        bodies,
-        integers,
-        replays: BTreeMap::new(),
-        annotations,
-    };
-    // Below design depth the document gives its product structure alone.
-    if !designs {
-        let assembled = walk.assembly(document, components)?;
-        outcome.losses.extend(assembled.losses);
-        return Ok(outcome);
-    }
-    let mut seen = BTreeSet::new();
-    for record in features {
-        let Some(feature_id) = record.get("id").and_then(Value::as_u64) else {
-            continue;
+    project_layer(ctx, &codec_id!("solidcraft"), ir, losses, |ir, losses| {
+        let mut annotations = AnnotationBuilder::new();
+        let scope = Scope::of(params);
+        let integers = bind::integer_names(&scope, features);
+        let mut walk = Walk {
+            ctx,
+            scope,
+            ir,
+            tally: Tally::default(),
+            sketches: BTreeMap::new(),
+            planes: BTreeMap::new(),
+            owners: BTreeMap::new(),
+            dimension_parameters: Vec::new(),
+            features: Vec::new(),
+            faces: BTreeMap::new(),
+            order: BTreeMap::new(),
+            bodies: bind::body_creators(features),
+            integers,
+            replays: BTreeMap::new(),
+            annotations: &mut annotations,
         };
-        if !seen.insert(feature_id) {
-            return Err(malformed(format_args!(
-                "two features have the id {feature_id}"
-            )));
+        let mut seen = BTreeSet::new();
+        for record in features {
+            let Some(feature_id) = record.get("id").and_then(Value::as_u64) else {
+                walk.tally.nameless += 1;
+                continue;
+            };
+            if !seen.insert(feature_id) {
+                return Err(malformed(format_args!(
+                    "two features have the id {feature_id}"
+                )));
+            }
+            walk.feature(feature_id, record)?;
         }
-        walk.feature(feature_id, record)?;
-    }
-    let mut assembled = walk.assembly(document, components)?;
-    outcome.losses.append(&mut assembled.losses);
-    walk.design(params, outputs, components, assembled)?;
-    outcome.losses.extend(walk.tally.losses());
-    Ok(outcome)
+        walk.design(params, outputs, components, assembled)?;
+        losses.extend(walk.tally.losses());
+        Ok(annotations)
+    })
 }
 
 impl Tally {
     fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
+        if self.nameless > 0 {
+            losses.push(SolidcraftLossCode::HistoryUndecoded.note(format!(
+                "{} feature records have no id that reads and stay in the retained document",
+                self.nameless
+            )));
+        }
         if !self.native.is_empty() {
             let total: usize = self.native.values().sum();
             losses.push(SolidcraftLossCode::HistoryUndecoded.note(format!(

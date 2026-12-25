@@ -1224,6 +1224,7 @@ mod joints;
 mod looks;
 mod occurrences;
 mod parameters;
+mod repeated_ids;
 mod replay;
 mod suppressed_body;
 

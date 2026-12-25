@@ -22,7 +22,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::construction::{FrameAxis, FrameValue};
@@ -33,6 +33,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::products::{
@@ -47,7 +48,6 @@ use cadmpeg_ir::units::UnitVector3;
 use serde_json::{Map, Value};
 
 use super::make;
-use super::malformed;
 use super::sketch::{self, V3};
 use crate::loss::SolidcraftLossCode;
 
@@ -283,10 +283,16 @@ fn array<'a>(document: &'a Map<String, Value>, key: &str) -> &'a [Value] {
         .map_or(&[][..], Vec::as_slice)
 }
 
-impl super::Walk<'_, '_> {
+/// The decode of the product structure into `ir`.
+pub(super) struct Assembly<'w, 'c> {
+    pub(super) ctx: &'w DecodeContext<'c>,
+    pub(super) ir: &'w mut CadIr,
+}
+
+impl Assembly<'_, '_> {
     /// Decodes the components, occurrences, and joints of `document`.
     /// `bodies` holds the bodies each component owns.
-    pub(super) fn assembly(
+    pub(super) fn decode(
         &mut self,
         document: &Map<String, Value>,
         bodies: &BTreeMap<u64, Vec<BodyId>>,
@@ -425,6 +431,7 @@ impl super::Walk<'_, '_> {
         // The components each component places, to refuse a cycle.
         let mut places: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
         let mut unplaced = 0_usize;
+        let mut repeated = 0_usize;
         let mut unread = 0_usize;
         for occurrence in occurrences {
             let Some(occurrence_id) = occurrence.get("id").and_then(Value::as_u64) else {
@@ -446,9 +453,8 @@ impl super::Walk<'_, '_> {
                 continue;
             };
             if !placed.insert(occurrence_id) {
-                return Err(malformed(format_args!(
-                    "two occurrences have the id {occurrence_id}"
-                )));
+                repeated += 1;
+                continue;
             }
             let id = make::occurrence_id(&occurrence_id.to_string());
             let transform = occurrence.get("transform").and_then(matrix_transform);
@@ -506,6 +512,14 @@ impl super::Walk<'_, '_> {
                 .push(SolidcraftLossCode::AssemblyOccurrenceUnplaced.note(format!(
                     "{unplaced} placements name no component the document holds, or would make a \
                      component contain itself, so they are not placed"
+                )));
+        }
+        if repeated > 0 {
+            outcome
+                .losses
+                .push(SolidcraftLossCode::AssemblyOccurrenceUnplaced.note(format!(
+                    "{repeated} placements repeat the id of an earlier placement, so they are \
+                     not placed"
                 )));
         }
         if unread > 0 {
