@@ -42,7 +42,7 @@ const CIRCLE_TOLERANCE: f64 = 2e-3;
 const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
 const EPS_PARALLEL_AXES_SINE: f64 = 1.0e-5;
 
-const EDGE_TOLERANCE_LIMIT_MM: f64 = 0.1;
+pub(super) const EDGE_TOLERANCE_LIMIT_MM: f64 = 0.1;
 
 pub(super) fn state_edge_curve_misses<Storage: cadmpeg_ir::annotations::AnnotationStorage>(
     ctx: &DecodeContext<'_>,
