@@ -1900,6 +1900,11 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
+        let contradiction = if transition_refused {
+            " The regions of its stored transition contradict its stored rings or cannot be compared with them."
+        } else {
+            ""
+        };
         if matches!(
             &*profile,
             ProfileRef::Planar(
@@ -1915,13 +1920,29 @@ fn bind_one_extrude_profile_selection_indexed(
             )? {
                 *profile = ProfileRef::Planar(selected);
                 *inferred = true;
-                let contradiction = if transition_refused {
-                    " The regions of its stored transition contradict its stored rings or cannot be compared with them."
-                } else {
-                    ""
-                };
                 losses.push(crate::loss::F3dLossCode::FeatureProfileLengthenedLineAssumed.note(
                     format!("Feature {feature_id} takes its profile from its stored rings, of which a line has more pieces now than the rings count; each further piece is taken as a later extension of the line past a corner of its ring (DR-4294).{contradiction}")
+                ));
+            }
+        }
+
+        if matches!(
+            &*profile,
+            ProfileRef::Planar(
+                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+            )
+        ) {
+            if let Some(selected) = own_ring_profile(
+                scope,
+                false,
+                curve_resolution,
+                &resolution,
+                own_rings::Coincident::AssumedWithLinesAgainstFlags,
+            )? {
+                *profile = ProfileRef::Planar(selected);
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileLineDirectionAssumed.note(
+                    format!("Feature {feature_id} takes its profile from its stored rings, which their named pieces close; the traversal flags of fewer than half of the edges of a ring, all of them lines, run against it and are not used (DR-124).{contradiction}")
                 ));
             }
         }

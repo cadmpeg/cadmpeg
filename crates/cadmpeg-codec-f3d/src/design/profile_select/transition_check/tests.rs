@@ -69,6 +69,7 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
         hole_lost: Vec::new(),
         sides: HashMap::new(),
         closed: closed.iter().copied().map(disc).collect(),
+        assumed: Vec::new(),
         complete,
         absent: false,
     }
@@ -367,6 +368,29 @@ fn a_closed_part_that_the_transition_does_not_show_is_added() {
             panic!("an assumption: {outline:?}");
         };
         assert_eq!(region_count(&profile), 2);
+    }
+}
+
+/// The rings of a part can close with an assumption only. The profile is then
+/// not read without this part.
+#[test]
+fn an_assumed_part_that_the_profile_does_not_cover_is_refused() {
+    for (closed, part, assumed) in [(&[][..], 1, true), (&[], 2, false), (&[2], 2, true)] {
+        let rings = Stored {
+            assumed: vec![disc(part)],
+            ..stored(&[1], &[1, 2], closed, false)
+        };
+        let checked = check(&loops(&[1]), rings);
+        assert_eq!(
+            matches!(checked, Checked::Assumed(_)),
+            assumed,
+            "{closed:?} {part}"
+        );
+        assert_eq!(
+            matches!(checked, Checked::Refused),
+            !assumed,
+            "{closed:?} {part}"
+        );
     }
 }
 

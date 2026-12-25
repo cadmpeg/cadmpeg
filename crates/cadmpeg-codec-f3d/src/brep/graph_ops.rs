@@ -575,8 +575,8 @@ pub(crate) fn sketch_region_bodies(asm: &AsmBrep) -> HashSet<BodyId> {
     region_bodies(asm, &linked_edges)
 }
 
-/// Bodies of `asm` with at least one edge, whose every edge is one of
-/// `linked_edges`, and whose faces store no attribute.
+/// Bodies of `asm` whose every lump has an edge, has no edge outside
+/// `linked_edges`, and has no face that stores an attribute.
 fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId> {
     let mut attributed_faces = FastSet::default();
     for attribute in &asm.attributes {
@@ -616,11 +616,11 @@ fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId>
                 by_region
             },
         );
-    let mut regions = HashSet::new();
+    let mut bodies = FastMap::<&BodyId, bool>::default();
     for row in &asm.regions {
+        let mut lump_edges = 0_usize;
         let shells = shells.get(row.id.as_str()).map_or(&[][..], Vec::as_slice);
-        let mut edge_count = 0_usize;
-        let is_region = shells.iter().all(|shell| {
+        let linked = shells.iter().all(|shell| {
             shell.wire_edges().next().is_none()
                 && faces_by_shell
                     .get(shell.id.as_str())
@@ -634,18 +634,18 @@ fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId>
                                 .flatten()
                                 .flat_map(|ring| edges_by_loop.get(ring).into_iter().flatten())
                                 .all(|edge| {
-                                    edge_count += 1;
+                                    lump_edges += 1;
                                     linked_edges.contains(edge)
                                 })
                     })
         });
-        if is_region && edge_count != 0 {
-            regions.insert(row.body.clone());
-        } else {
-            regions.remove(&row.body);
-        }
+        *bodies.entry(&row.body).or_insert(true) &= linked && lump_edges != 0;
     }
-    regions
+    bodies
+        .into_iter()
+        .filter(|(_, all_regions)| *all_regions)
+        .map(|(body, _)| body.clone())
+        .collect()
 }
 
 #[cfg(test)]

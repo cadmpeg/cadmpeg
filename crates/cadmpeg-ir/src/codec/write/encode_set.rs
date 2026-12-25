@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use super::OutputNames;
+use super::{NamedOutside, OutputNames};
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::SpreadsheetId;
 use crate::design::ids::{ContainerId, FeatureId};
@@ -44,7 +44,8 @@ use crate::tessellation::Meshed;
 /// where its scope is unqualified (§2.2). A record that no definition owns belongs to
 /// the root output; the output of another definition holds it only where a
 /// record that output holds names it. Returns the document with what the
-/// removal of the records it leaves out released.
+/// removal of the records it leaves out released. Each output of one encode
+/// set passes the same `outside` ([`super::without_faces_and_bodies`]).
 ///
 /// # Errors
 ///
@@ -56,6 +57,7 @@ pub(super) fn output_document(
     definition: Option<&ProductDefinitionId>,
     root: Option<&ProductDefinitionId>,
     names: &OutputNames,
+    outside: &mut Option<NamedOutside>,
 ) -> Result<(CadIr, Released), CodecError> {
     let model = &ir.model;
     let definitions: BTreeMap<&ProductDefinitionId, &ProductDefinition> = model
@@ -132,6 +134,7 @@ pub(super) fn output_document(
             ir,
             &BTreeSet::new(),
             &removed.iter().map(|body| body.as_str()).collect(),
+            outside,
         )?
     };
     super::cages::forget_bodies(&mut out, &removed);

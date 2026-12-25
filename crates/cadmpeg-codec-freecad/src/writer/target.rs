@@ -14,7 +14,7 @@ use cadmpeg_core::dialect::DialectId;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    carried_source_losses, edit_dropped, edit_unverified,
+    edit_dropped, edit_unverified,
     target::{ResolvedWrite, WrittenRow},
     ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDisposition, NativeDispositions,
     PatchConsumption, WritePath,
@@ -170,7 +170,7 @@ pub(crate) fn plan(
         }
     }
     let (resolution, written_row) = resolve(ctx, token, input.ir, resolved)?;
-    let mut body = finish(ctx, &resolution, input.fidelity, baseline)?;
+    let mut body = finish(ctx, &resolution, baseline)?;
     body.written_row = written_row;
     body.notes.extend(
         unconstructed
@@ -304,16 +304,14 @@ fn admit_unedited(
 
 /// Write the resolved export. The sealed encoder stamps the target identity
 /// and the fidelity resolution; this writer patches the retained document and
-/// consumes no sidecar. Every write is a patch, so `untyped` retained records
-/// in `fidelity` charge both carried-source codes. A [`Baseline::Unrecorded`]
-/// document charges `export:edit.unverified`, and a [`Baseline::Edited`] one
-/// charges `export:edit.dropped` naming the document, because the digest does
-/// not isolate the edited record, and the record the digest error names
-/// (§3.4, Paths item 4).
+/// consumes no sidecar. A [`Baseline::Unrecorded`] document charges
+/// `export:edit.unverified`, and a [`Baseline::Edited`] one charges
+/// `export:edit.dropped` naming the document, because the digest does not
+/// isolate the edited record, and the record the digest error names (§3.4,
+/// Paths item 4).
 fn finish(
     ctx: &DecodeContext<'_>,
     resolution: &Resolution<'_>,
-    fidelity: Option<&cadmpeg_ir::SourceFidelity>,
     baseline: Baseline,
 ) -> Result<ExportBody, CodecError> {
     let mut bytes = Vec::new();
@@ -321,7 +319,7 @@ fn finish(
     let write_path = WritePath::Patched {
         consumption: PatchConsumption::Independent(Consumption::NotConsumed),
     };
-    let mut losses = carried_source_losses(fidelity, &write_path);
+    let mut losses = Vec::new();
     match baseline {
         Baseline::Unedited => {}
         Baseline::Unrecorded => losses.push(edit_unverified(format!(

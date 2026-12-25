@@ -528,5 +528,3 @@ mod tests {
         assert!(json::from_value::<DesignTorusPrimitive>(wire).is_err());
     }
 }
-
-mod identity_rewrite;
