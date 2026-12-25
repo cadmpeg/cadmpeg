@@ -1101,9 +1101,12 @@ impl RevolutionInputs<'_> {
                         .filter(|offset| *offset > start)
                         .min();
                     let end = next.unwrap_or(lane.native_payload.len());
-                    let (line, others) = exact.lines(&lane.id, &(start..end)).split_first()?;
+                    let span = start..end;
+                    let (line, others) = exact.lines(&lane.id, &span).split_first()?;
                     several |= others.iter().any(|other| other.held != line.held);
-                    Some((*line, turn_sense(&lane.native_payload, start, end)))
+                    let sense = turn_sense(&lane.native_payload, start, end)
+                        .or_else(|| exact.surface_turn(&lane.id, &span));
+                    Some((*line, sense))
                 });
                 if let Some(input) = walked_input(votes) {
                     let input = RevolutionInput {

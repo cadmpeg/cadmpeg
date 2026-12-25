@@ -439,6 +439,8 @@ Additional wire memberships remain in the native shape record with
 `fcstd/topology.wire-ownership-retained`.
 A face with no boundary wire on a plane, cylinder, or cone states no boundary; its neutral face is
 partial (CADIR §5.6), with `fcstd/topology.face-boundary-unstated`.
+A face with no surface and no triangulation has no carrier. The decoder does not state it: its shell
+is `unstated: members` (CADIR §5.6), with `fcstd/topology.face-surface-unstated`.
 A face whose every boundary wire uses one seam edge forward and reversed, where the edge's two
 parameter-space curves on the face surface are equal records, encloses no (u, v) area. The
 reader keeps that face with its loop and coedges as stored, with
@@ -1018,7 +1020,9 @@ ends at 76.9530971 mm.
 
 Such a wall stays native, with the loss of the other walls and its own reason, where its edges are more
 than one, it has a gap, `kfactor` is not a number, no Body holds it, the plate has a curved face that is
-not the wall of a hole through the sheet, or the flat shape does not agree (open item SM-07).
+not the wall of a hole through the sheet, or the flat shape does not agree (open item SM-07). It also
+stays native where `baseObject` does not link the last member before it that can change the Body: the
+unfold states the flat shape of that state.
 
 ### Sheet metal base walls and folds
 
@@ -1072,14 +1076,16 @@ A fold whose line is on the bend of an unfolded wall before it in the Body is a 
 - The line runs along the bend on a face of the flat sheet, at the start, the middle, or the end of the
   bend zone.
 - `angle`, `radius`, and `kfactor` are those of the wall, and one wall is unfolded.
-- `baseObject` links the wall or a member between the wall and the fold.
+- `baseObject` links the wall or a member between the wall and the fold, and no member after that one
+  and before the fold can change the Body. A sketch, a datum, a binder, and a flat pattern cannot.
 - The stored shape has cylinders of radius `r` and `r + t` on the axis of the wall's bend.
 - The vertices of the stored shape are, within `1e-6` mm, those of the flat sheet folded back. A
   point at `m` from the start of the bend and `n` from the inner face stays in place for `m <= 0`. In the
   zone of length `z` it turns by `a m / z` about the axis at distance `r - n`. Beyond the zone it
   turns by `a` and moves `m - z` along the wall. Where a straight edge of the flat sheet crosses a limit of
-  the zone, the folded shape has a vertex. A curved edge that crosses a limit gives a vertex that this
-  comparison does not have, so that fold stays native.
+  the zone, the folded shape has a vertex. The comparison takes the same rule for a circular arc, of
+  which no stored file has one. A fold of a sheet whose other curves have their ends on both
+  sides of a limit stays native.
 
 With the bend above, a rectangular pocket from 7 mm before the start of the zone to 9 mm after it
 gives a refolded shape with 32 vertices, the 16 of the flat sheet and 16 at the limits of the zone. The
@@ -2656,7 +2662,10 @@ the model point `Position`, and the second at `BasePosition` plus `TextPosition`
 where its line starts. An annotation whose parents lead to no drawing record states no placement.
 
 `X` and `Y` are sheet millimetres from the origin of what the annotation lies on, with these
-exceptions. A balloon's `X` and `Y`, and a leader's, are multiplied by the view's scale, and a
+exceptions. The scale and the rotation of a view do not
+apply to what lies on it: in `techdraw-distances.FCStd` a note at (10, 7) is drawn 10 mm right of and
+7 mm above the centre of a view at scale 2, and of one at scale 0.5 turned by 30 degrees. A balloon's
+`X` and `Y`, and a leader's, are multiplied by the view's scale, and a
 leader's are also turned by the view's rotation. A weld symbol's are from its leader's attach
 point from FreeCAD 1.0 on, and are unused before. They are the position of the centre of a note, a
 symbol, a picture, a balloon, or a dimension's text, which is the presentation's `anchor`. What lies
@@ -3260,7 +3269,10 @@ termination, while signed blind lengths preserve the persisted side orientation.
 both taper angles and offsets, whether length follows the profile normal, and whether multiple
 profile faces are allowed. Direction provenance distinguishes the profile normal, an explicit
 custom vector, and a selected reference axis while also retaining the normalized resolved
-direction. A non-sketch planar profile supplies its profile normal from its persisted placement
+direction. A part extrusion with a taper of 90 degrees or more in either sense has no shape, and
+neither has a pad or pocket side with a length or through all; such a taper leaves the operation
+native. The taper of a pad or pocket side that ends at a face, a shape, the first or the last does
+not change the shape, so 90 degrees or more there states no draft. A non-sketch planar profile supplies its profile normal from its persisted placement
 frame. Reversal inverts the direction.
 
 A body's `Group` list orders its solid features. Its first solid feature creates a new body
@@ -3500,11 +3512,14 @@ have additional controls.
 ### Exact saved reference measurements
 
 An exact reference measurement has `MeasureType=1` (projected) without a custom
-enumeration list, and local `References2D` entries that all target one `DrawViewPart` with stored false `Perspective`. Horizontal
-and vertical distance require zero Rotation. Distance, radius, diameter, and
-the admitted right angle are rotation invariant. Each saved shape has one root
-edge with identity location, no degeneration, and one located-at-zero 3D curve
-representation with its trim interval. The reference subelement count equals
+enumeration list, and local `References2D` entries that all target one `DrawViewPart` with stored false `Perspective`. Distance, radius, diameter, and
+the admitted right angle do not depend on the view's Rotation. Horizontal and vertical distance are
+along the axes of the sheet, so the saved vector is turned by Rotation first. Each saved shape has one
+root. For an `Edge` reference it is an edge with no degeneration and one located-at-zero 3D curve
+representation with its trim interval, and for a `Vertex` reference a vertex. The location of the root
+applies to the saved coordinates: in a turned view, `techdraw-distances.FCStd` saves an edge in the
+turned frame with the location that turns it back. The root of a radius, a diameter, or an angle must
+have the identity location. The reference subelement count equals
 the saved curve count.
 
 The current source projection consists of trimmed lines and full circles
@@ -3516,11 +3531,23 @@ planar or axial cylinders whose axes are parallel to Direction. Other surfaces
 need silhouette bounds. The unrotated projected bounds give the view centre,
 with Y negated for the cache frame. Source line endpoints are stored edge vertex
 positions. Each saved line's endpoints, or circle's centre and radius, equals a
-current projected source primitive exactly. A cache that disagrees with that
+current projected source primitive exactly. Each saved vertex is an end of a projected line or the
+centre of a projected circle. A cache that disagrees with that
 source does not establish a current measurement.
 
 One planar line gives distance, absolute X distance, or absolute Y distance
-from its trimmed endpoints. One planar circle gives radius or twice radius.
+from its trimmed endpoints. A distance with two references measures between two points:
+
+- two vertices are the points;
+- a vertex and an edge give the vertex and its foot on the unbounded line of the edge, also where the
+  foot is outside the edge;
+- two edges give their nearest points, each within its edge. Two edges that touch have distance zero.
+
+`DistanceX` and `DistanceY` are the parts of the same connection along the sheet's axes. The points are
+in the order of the references. `techdraw-distances.FCStd` has each case in an upright and in a turned
+view. Two edges that cross are outside this form.
+
+One planar circle gives radius or twice radius.
 Two perpendicular planar line directions with a positive first-cross-second
 component in the saved XY frame give a 90-degree angle. The value is the dimension's nominal, a
 derived field.
@@ -3528,7 +3555,9 @@ derived field.
 Saved reference coordinates are centred and unscaled, with Y down. They are the view frame with y
 turned over, and the presentation's `anchors` are in that frame: a line's trimmed endpoints, the
 centre of a radius and its positive reference-axis point, and the opposite points of a diameter on
-that axis. Circular anchors require the full-circle interval `[0,2*pi]`. Angles have no point
+that axis. A distance with two references has the two points it measures between. It has no anchors
+where the points are one, or where other points of the two edges are as near, as between parallel edges
+that face each other. Circular anchors require the full-circle interval `[0,2*pi]`. Angles have no point
 anchors. A presentation that is on no view states no anchors. These are reference points, not
 dimension-line endpoints.
 

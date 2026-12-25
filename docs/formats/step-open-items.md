@@ -464,7 +464,7 @@ two exports.
 
 **Question.** When a presentation annotation reaches multiple text carriers with no order, or multiple placement carriers with no unique placement, how should the annotation compose its text and select its frame?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/pmi/presentations.rs:280,708,729` charges `pmi.presentation-annotation-text-unordered` when multiple reachable text carriers lack ordering and `pmi.presentation-annotation-placement-ambiguous` when multiple reachable placement carriers lack uniqueness.
+**Known.** `crates/cadmpeg-codec-step/src/reader/pmi/presentations.rs:278,704,723` charges `pmi.presentation-annotation-text-unordered` when multiple reachable text carriers lack ordering and `pmi.presentation-annotation-placement-ambiguous` when multiple reachable placement carriers lack uniqueness.
 
 **Need.** Exports of multi-line or multi-placement PMI annotations from systems that produce multiple reachable carriers, compared in receiving viewers to determine the composition order and active placement.
 
