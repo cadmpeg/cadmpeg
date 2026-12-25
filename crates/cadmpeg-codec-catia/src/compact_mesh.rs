@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View, WorkBudget};
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::pole_box::PoleBox;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::BodyId;
@@ -23,9 +24,7 @@ use crate::layout::{
     compact_face_mesh_prefix as mesh_prefix, compact_face_record_header as record_header,
 };
 use crate::loss::CatiaLossCode;
-use crate::surface_distance::{
-    box_holds, box_reaches, on_surface, point_box, pole_box, vertex_rounding,
-};
+use crate::surface_distance::{box_holds, on_surface, point_box, vertex_rounding};
 use crate::surfacic_mesh::{MeshIndex, INCIDENCE_MM, INDEX_CELL_MM};
 
 const NODE: [u8; 4] = [0x04, 0x04, 0xfd, 0xff];
@@ -976,7 +975,7 @@ struct ModelSurfaces<'a> {
 struct BoundedNurbs<'a> {
     surface: &'a NurbsSurface,
     /// The box of the poles when it holds the whole surface.
-    bounds: Option<[f64; 6]>,
+    bounds: Option<PoleBox>,
 }
 
 /// The surface and the parameters that held the last vertex of a mesh.
@@ -1015,7 +1014,7 @@ impl<'a> ModelSurfaces<'a> {
                 Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                     surfaces.nurbs.push(BoundedNurbs {
                         surface: nurbs,
-                        bounds: pole_box(nurbs),
+                        bounds: PoleBox::of_surface(nurbs),
                     });
                 }
                 Some(SolvedSurfaceGeometry::Unknown { .. }) => {
@@ -1110,7 +1109,7 @@ impl BoundedNurbs<'_> {
     ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
         if self
             .bounds
-            .is_some_and(|bounds| !box_reaches(bounds, point, allowance))
+            .is_some_and(|bounds| bounds.excludes(point, allowance))
         {
             return Ok(None);
         }

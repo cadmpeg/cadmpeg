@@ -1706,8 +1706,6 @@ mod cone_supports;
 
 mod planar_trim;
 
-mod pole_box;
-
 mod patch_boxes;
 
 mod owner_fit;

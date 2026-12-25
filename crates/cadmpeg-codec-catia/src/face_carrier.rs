@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::decode::nurbs_surface_point;
 use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::pole_box::PoleBox;
 use cadmpeg_ir::eval::{
     finite_or_refusal, nurbs_surface_parameter_and_point_near_point,
     nurbs_surface_parameter_fit_near_point, nurbs_surface_partials,
@@ -22,7 +23,7 @@ use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use crate::display_mesh::TopologyIndex;
 use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
-use crate::surface_distance::{box_reaches, on_nurbs_surface, pole_box};
+use crate::surface_distance::on_nurbs_surface;
 use crate::swept_distance::SweptCarrier;
 
 /// Stations of a surface sample on one parameter axis, at most.
@@ -89,7 +90,7 @@ enum Shape<'a> {
 /// A NURBS surface with what the searches on it share.
 struct Sampled<'a> {
     surface: &'a NurbsSurface,
-    bounds: OnceCell<Option<[f64; 6]>>,
+    bounds: OnceCell<Option<PoleBox>>,
     sample: OnceCell<Sample>,
 }
 
@@ -113,8 +114,8 @@ impl<'a> Sampled<'a> {
     /// Whether the surface can pass within `reach` of `point`.
     fn reaches(&self, point: Point3, reach: f64) -> bool {
         self.bounds
-            .get_or_init(|| pole_box(self.surface))
-            .is_none_or(|bounds| box_reaches(bounds, point, reach))
+            .get_or_init(|| PoleBox::of_surface(self.surface))
+            .is_none_or(|bounds| !bounds.excludes(point, reach))
     }
 
     fn sample(&self, ctx: &DecodeContext<'_>) -> Result<&Sample, ResourceLimit> {

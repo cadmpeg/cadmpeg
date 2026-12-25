@@ -98,6 +98,7 @@ mod near_point;
 pub mod nurbs_projection;
 /// Cubic B-spline approximation of planar offsets.
 pub mod offset_nurbs;
+pub mod pole_box;
 mod pole_hull_bounds;
 mod polyline;
 pub(crate) mod projected_curve;
@@ -2788,7 +2789,7 @@ fn nurbs_pcurve_differential_unsettled(
     })
 }
 
-/// Return whether a point lies within `tolerance` of a nonperiodic NURBS
+/// Return whether a point lies within `tolerance` of the domain of a NURBS
 /// pcurve, using evaluated witnesses and Lipschitz-bounded interval rejection.
 ///
 /// Positive rational weights make both the homogeneous curve and its
