@@ -290,12 +290,12 @@ impl Reader<'_> {
         Some(self.selection(picks))
     }
 
-    /// The direction `index` along the normal of the face that its reference
-    /// names.
+    /// The direction `index` along the normal of the face or the reference
+    /// plane that its reference names, or along the reference axis.
     fn direction_face(&mut self, index: usize) -> Option<Construction<kinds::Direction>> {
         let (_, list) = self.context.read.seeds(self.record)?;
         let face = list.directions.get(index)?.as_ref()?;
-        if !matches!(face, WalkedEntity::Face(_)) {
+        if !matches!(face, WalkedEntity::Face(_) | WalkedEntity::Datum(_)) {
             return None;
         }
         let picks = picks::named(std::iter::once(self.entity(face)))?;
