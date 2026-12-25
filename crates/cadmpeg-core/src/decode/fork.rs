@@ -492,6 +492,17 @@ impl DecodeContext<'_> {
     pub fn commit_fork<T>(&self, forked: &Forked<T>) -> bool {
         self.accept_fork(&forked.trace)
     }
+
+    /// Commits one fork of [`Self::fork_each`] as [`Self::commit_fork`]
+    /// does, and returns its value with the trace this context accepted, so
+    /// the caller can replay the same operations elsewhere with
+    /// [`Self::accept_trace`]. Returns `None`, changing nothing, when this
+    /// context does not accept them; the fork's value is dropped and the
+    /// caller runs that item and every later one on this context.
+    pub fn commit_fork_with_trace<T>(&self, forked: Forked<T>) -> Option<(T, DecodeTrace)> {
+        self.accept_fork(&forked.trace)
+            .then_some((forked.value, forked.trace))
+    }
 }
 
 /// How [`DecodeContext::fork_each_with`] runs the items of one fan-out.
@@ -650,7 +661,7 @@ impl Origin {
         account.release();
         let trace = ctx.take_trace();
         match value {
-            Some(value) if !trace.refused() && !account.abandoned.get() => {
+            Some(value) if !trace.is_refused() && !account.abandoned.get() => {
                 Some(Forked { item, value, trace })
             }
             _ => {
@@ -684,3 +695,131 @@ impl<T> Forked<T> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod trace_commit_tests {
+    use super::super::{
+        DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, DecodeTrace, ResourceLimits,
+    };
+
+    fn limited(entities: u64) -> DecodePolicy {
+        DecodePolicy {
+            limits: ResourceLimits {
+                max_entities: entities,
+                ..ResourceLimits::default()
+            },
+        }
+    }
+
+    fn observed(ctx: &DecodeContext<'_>) -> String {
+        format!(
+            "{:?} spaces {}",
+            ctx.budget.state(),
+            ctx.derived_spaces.get()
+        )
+    }
+
+    fn charge(ctx: &DecodeContext<'_>, count: u64) -> Option<u64> {
+        ctx.charge_entities(count, "item entities").ok()?;
+        Some(count * 10)
+    }
+
+    #[test]
+    fn an_accepted_fork_charges_as_commit_fork_and_returns_its_trace() {
+        let policy = limited(100);
+        let items = [3_u64, 4];
+        let (plain_arena, traced_arena) = (DecodeArena::new(), DecodeArena::new());
+        let plain = DecodeContext::new(&plain_arena, &policy, DecodeDepth::Design);
+        let traced = DecodeContext::new(&traced_arena, &policy, DecodeDepth::Design);
+        let plain_forks = plain.fork_each(2, &items, |ctx, count| charge(ctx, *count));
+        let traced_forks = traced.fork_each(2, &items, |ctx, count| charge(ctx, *count));
+        assert_eq!((plain_forks.len(), traced_forks.len()), (2, 2));
+
+        let mut traces = Vec::new();
+        for (plain_fork, traced_fork) in plain_forks.iter().zip(traced_forks) {
+            assert!(plain.commit_fork(plain_fork));
+            let (value, trace) = traced
+                .commit_fork_with_trace(traced_fork)
+                .expect("the session accepts the fork");
+            assert_eq!(value, plain_fork.value);
+            assert!(!trace.is_refused());
+            assert_eq!(observed(&plain), observed(&traced));
+            traces.push(trace);
+        }
+        assert_eq!(traced.budget.state().entities, 7);
+        assert_eq!(
+            traces
+                .iter()
+                .map(DecodeTrace::additive_charges)
+                .collect::<Vec<_>>(),
+            [Some(([0, 0, 3], 0)), Some(([0, 0, 4], 0))]
+        );
+
+        let replay_arena = DecodeArena::new();
+        let replay = DecodeContext::new(&replay_arena, &policy, DecodeDepth::Design);
+        for trace in &traces {
+            let copy = trace.clone();
+            assert!(replay.accept_trace(&copy));
+        }
+        assert_eq!(observed(&replay), observed(&traced));
+    }
+
+    #[test]
+    fn a_rejected_fork_changes_nothing_as_commit_fork_does() {
+        let policy = limited(10);
+        let items = [3_u64, 1];
+        let (plain_arena, traced_arena) = (DecodeArena::new(), DecodeArena::new());
+        let plain = DecodeContext::new(&plain_arena, &policy, DecodeDepth::Design);
+        let traced = DecodeContext::new(&traced_arena, &policy, DecodeDepth::Design);
+        let plain_forks = plain.fork_each(2, &items, |ctx, count| charge(ctx, *count));
+        let traced_forks = traced.fork_each(2, &items, |ctx, count| charge(ctx, *count));
+        assert_eq!((plain_forks.len(), traced_forks.len()), (2, 2));
+        for ctx in [&plain, &traced] {
+            ctx.charge_entities(8, "session entities")
+                .expect("the session admits the charge");
+        }
+        let before = observed(&traced);
+
+        let mut traced_forks = traced_forks.into_iter();
+        assert!(!plain.commit_fork(&plain_forks[0]));
+        assert!(traced
+            .commit_fork_with_trace(traced_forks.next().expect("first fork"))
+            .is_none());
+        assert_eq!(observed(&traced), before);
+        assert_eq!(observed(&plain), observed(&traced));
+        assert!(traced.resource_refusal().is_none());
+
+        assert!(plain.commit_fork(&plain_forks[1]));
+        let (value, trace) = traced
+            .commit_fork_with_trace(traced_forks.next().expect("second fork"))
+            .expect("the second fork still fits");
+        assert_eq!(value, 10);
+        assert_eq!(trace.additive_charges(), Some(([0, 0, 1], 0)));
+        assert_eq!(observed(&plain), observed(&traced));
+        assert_eq!(traced.budget.state().entities, 9);
+    }
+
+    #[test]
+    fn a_refused_trace_reports_its_refusal_and_is_never_accepted() {
+        let policy = limited(2);
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        let (result, clean) = ctx.record_trace(|| ctx.charge_entities(1, "fits"));
+        assert!(result.is_ok());
+        assert!(!clean.is_refused());
+        assert!(!clean.clone().is_refused());
+
+        let checkpoint = ctx.checkpoint();
+        let task_arena = DecodeArena::new();
+        let task = checkpoint.resume(&task_arena);
+        assert!(task.charge_entities(5, "exceeds").is_err());
+        let refused = task.take_trace();
+        assert!(refused.is_refused());
+        let copy = refused.clone();
+        assert!(copy.is_refused());
+        assert_eq!(copy.additive_charges(), None);
+        let before = observed(&ctx);
+        assert!(!ctx.accept_trace(&copy));
+        assert_eq!(observed(&ctx), before);
+    }
+}

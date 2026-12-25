@@ -2350,8 +2350,19 @@ pub(super) fn project(
             .filter(|sequence| *sequence != entry.sequence)
             .collect::<Vec<_>>();
         let fields_valid = property_fields_valid(entry, record, record.parameter_end(), &entries);
-        let attachment_valid =
-            entry.status.subordinate() == Some(Subordinate::Independent) || !owners.is_empty();
+        let noncanonical_unattached_file_list = entry.form == 12
+            && owners.is_empty()
+            && entry
+                .status
+                .subordinate()
+                .is_some_and(|sub| sub != Subordinate::Independent);
+        let attachment_valid = entry.status.subordinate() == Some(Subordinate::Independent)
+            || !owners.is_empty()
+            || noncanonical_unattached_file_list;
+        let noncanonical_generic_data_subordinate = entry.form == 27
+            && owners.len() == 1
+            && entry.status.subordinate().is_some()
+            && !entry.status.is_physically_dependent();
         let reference_designator_valid = entry.form != 7
             || owners.iter().all(|owner| {
                 entries
@@ -2383,7 +2394,11 @@ pub(super) fn project(
                             .is_some_and(|owner| matches!(owner.entity_type, 116 | 132))
                     })
             }
-            27 => entry.status.is_physically_dependent() && owners.len() == 1,
+            27 => {
+                owners.len() == 1
+                    && (entry.status.is_physically_dependent()
+                        || noncanonical_generic_data_subordinate)
+            }
             28 | 29 => {
                 !owners.is_empty()
                     && owners.iter().all(|owner| {
@@ -2536,6 +2551,17 @@ pub(super) fn project(
             _ => true,
         };
         if fields_valid && attachment_valid && reference_designator_valid && owner_kind_valid {
+            if noncanonical_unattached_file_list || noncanonical_generic_data_subordinate {
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    crate::loss::IgesLossCode::DirectoryMetadataNoncanonical,
+                    format_args!(
+                        "Directory D{} Type 406 Form {} subordinate switch is noncanonical; property retained",
+                        entry.sequence, entry.form
+                    ),
+                );
+            }
             decoded.insert(entry.sequence);
         } else {
             super::push_entity_finding(

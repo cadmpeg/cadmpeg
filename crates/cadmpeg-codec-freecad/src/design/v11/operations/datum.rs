@@ -30,6 +30,7 @@ pub(super) fn state(
             object: Some(stating.object),
             label: format!("feature {}", stating.feature),
             sketch: false,
+            frame_datum: read.element == ReadElement::Frame,
             frame: None,
         },
         &mut source_settings,
