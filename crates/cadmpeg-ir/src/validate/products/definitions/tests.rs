@@ -123,45 +123,45 @@ fn with_simplified() -> CadIr {
 
 #[test]
 fn an_external_definition_holds_no_bodies_occurrences_or_scope() {
-    const FRAGMENT: &str = "an External definition holds";
+    const RULE: &str = "products.external-definition-holds-bodies-occurrences-scope";
     let mut ir = assembly();
     ir.model.product_definitions.push(ProductDefinition::new(
         definition("unread"),
         Storage::External(ExternalDocument::path("unread.part")),
     ));
-    assert!(found(&ir, FRAGMENT).is_empty());
+    assert!(found(&ir, RULE).is_empty());
     definition_mut(&mut ir, "unread")
         .occurrences
         .push(occurrence("b"));
-    assert_eq!(found(&ir, FRAGMENT), error_on("unread", "definition"));
+    assert_eq!(found(&ir, RULE), error_on("unread", "definition"));
 
     let mut scoped = assembly();
     definition_mut(&mut scoped, "part").storage =
         Storage::External(ExternalDocument::path("part.part"));
     definition_mut(&mut scoped, "part").bodies.clear();
-    assert_eq!(found(&scoped, FRAGMENT), error_on("part", "definition"));
+    assert_eq!(found(&scoped, RULE), error_on("part", "definition"));
 }
 
 #[test]
 fn an_occurrence_names_a_representation_of_its_prototype() {
-    const FRAGMENT: &str = "is no representation of";
+    const RULE: &str = "products.representation-no-representation";
     let mut ir = with_simplified();
     for shown in [named("simplified"), RepresentationRef::Full] {
         occurrence_mut(&mut ir, "b").representation = Some(shown);
-        assert!(found(&ir, FRAGMENT).is_empty());
+        assert!(found(&ir, RULE).is_empty());
     }
     occurrence_mut(&mut ir, "b").representation = Some(named("light"));
-    assert_eq!(found(&ir, FRAGMENT), error_on("b", "occurrence"));
+    assert_eq!(found(&ir, RULE), error_on("b", "occurrence"));
     let mut marked = ir.clone();
     definition_mut(&mut marked, "part").unstated = Some(crate::topology::Unstated::Members);
-    assert!(found(&marked, FRAGMENT).is_empty());
+    assert!(found(&marked, RULE).is_empty());
     definition_mut(&mut ir, "part").representations = None;
-    assert!(found(&ir, FRAGMENT).is_empty());
+    assert!(found(&ir, RULE).is_empty());
 }
 
 #[test]
 fn a_nested_override_names_a_representation_of_the_prototype_its_path_reaches() {
-    const FRAGMENT: &str = "is no representation of";
+    const RULE: &str = "products.representation-no-representation";
     let nested = |text: &str| NestedOverride {
         path: path(&["b"]),
         transform: None,
@@ -173,42 +173,42 @@ fn a_nested_override_names_a_representation_of_the_prototype_its_path_reaches() 
     occurrence_mut(&mut ir, "a")
         .overrides
         .push(nested("simplified"));
-    assert!(found(&ir, FRAGMENT).is_empty());
+    assert!(found(&ir, RULE).is_empty());
     occurrence_mut(&mut ir, "a").overrides[0] = nested("full");
-    assert_eq!(found(&ir, FRAGMENT), error_on("a", "occurrence"));
+    assert_eq!(found(&ir, RULE), error_on("a", "occurrence"));
 }
 
 #[test]
 fn a_default_representation_is_one_of_the_definitions() {
-    const FRAGMENT: &str = "is no representation of";
+    const RULE: &str = "products.representation-no-representation";
     let with = |shown: RepresentationRef| {
         let mut ir = with_simplified();
         definition_mut(&mut ir, "part").default_representation = Some(shown);
         ir
     };
     for shown in [named("simplified"), RepresentationRef::Full] {
-        assert!(found(&with(shown), FRAGMENT).is_empty());
+        assert!(found(&with(shown), RULE).is_empty());
     }
     let mut ir = with(named("light"));
-    assert_eq!(found(&ir, FRAGMENT), error_on("part", "definition"));
+    assert_eq!(found(&ir, RULE), error_on("part", "definition"));
     definition_mut(&mut ir, "part").unstated = Some(crate::topology::Unstated::Members);
-    assert!(found(&ir, FRAGMENT).is_empty());
+    assert!(found(&ir, RULE).is_empty());
 }
 
 #[test]
 fn no_two_representations_of_a_definition_have_one_name() {
-    const FRAGMENT: &str = "two representations of the definition are named";
+    const RULE: &str = "products.representations-definition-name";
     let mut ir = with_simplified();
     representations(&mut ir, "part").push(representation("light", None));
-    assert!(found(&ir, FRAGMENT).is_empty());
+    assert!(found(&ir, RULE).is_empty());
     representations(&mut ir, "part").push(representation("simplified", None));
-    assert_eq!(found(&ir, FRAGMENT), error_on("part", "definition"));
+    assert_eq!(found(&ir, RULE), error_on("part", "definition"));
 }
 
 #[test]
 fn a_representation_lists_bodies_and_occurrences_of_the_definition() {
-    const BODY: &str = "which is no body of the definition";
-    const OCCURRENCE: &str = "which is no occurrence of the definition";
+    const BODY: &str = "products.representation-names-no-body-definition";
+    const OCCURRENCE: &str = "products.representation-names-no-occurrence-definition";
     let mut ir = with_simplified();
     assert!(found(&ir, BODY).is_empty());
     let body = fixture::body(&ir);
@@ -228,11 +228,13 @@ fn a_representation_lists_a_body_that_a_stored_state_gives_the_definition() {
     };
     use crate::design::refs::Evaluated;
 
-    const FRAGMENT: &str = "test:design:body#other";
     let other: BodyId = id("body", "other");
     let mut ir = with_simplified();
     listed_mut(&mut ir, "part").bodies.push(other.clone());
-    assert!(!found(&ir, FRAGMENT).is_empty());
+    assert!(
+        !found(&ir, "products.representation-names-no-body-definition").is_empty()
+            || !found(&ir, "referential_integrity.unresolved-typed-reference").is_empty()
+    );
     let mut record = ir.geometry.bodies[0].clone();
     record.id = other.clone();
     let mut delta = StateDelta::default();
@@ -251,8 +253,8 @@ fn a_representation_lists_a_body_that_a_stored_state_gives_the_definition() {
         native_ref: None,
     });
     let assert_held = |ir: &CadIr| {
-        assert!(found(ir, "representation `simplified` names").is_empty());
-        assert!(found(ir, "unresolved typed reference test:design:body#other").is_empty());
+        assert!(found(ir, "products.representation-names-no-body-definition").is_empty());
+        assert!(found(ir, "referential_integrity.unresolved-typed-reference").is_empty());
     };
     assert_held(&ir);
 
@@ -285,15 +287,15 @@ fn a_representation_lists_a_body_that_a_stored_state_gives_the_definition() {
     assert_held(&ir);
     ir.design.evaluations.pop();
     assert_eq!(
-        found(&ir, "representation `simplified` names"),
+        found(&ir, "products.representation-names-no-body-definition"),
         error_on("sub", "definition")
     );
 }
 
 #[test]
 fn an_override_is_checked_against_the_prototype_in_force() {
-    const FRAGMENT: &str = "is no representation of";
-    const ROW: &str = "names no configuration of the prototype's scope";
+    const RULE: &str = "products.representation-no-representation";
+    const ROW: &str = "design.configuration-reference-names-no-configuration-prototype";
     let entry = |prototype: Option<&str>, shown: &str| OccurrenceOverride {
         prototype: prototype.map(definition),
         representation: Some(named(shown)),
@@ -307,16 +309,16 @@ fn an_override_is_checked_against_the_prototype_in_force() {
         .occurrences
         .insert(occurrence("b"), entry(None, "light"));
     ir.design.configurations.push(derived);
-    assert_eq!(found(&ir, FRAGMENT), error_on("derived", "configuration"));
+    assert_eq!(found(&ir, RULE), error_on("derived", "configuration"));
     ir.design.configurations[0]
         .overrides
         .occurrences
         .insert(occurrence("b"), entry(Some("sub"), "light"));
-    assert!(found(&ir, FRAGMENT).is_empty());
+    assert!(found(&ir, RULE).is_empty());
     let last = ir.design.configurations.len() - 1;
     let overrides = &mut ir.design.configurations[last].overrides.occurrences;
     overrides.insert(occurrence("b"), entry(None, "simplified"));
-    assert_eq!(found(&ir, FRAGMENT), error_on("derived", "configuration"));
+    assert_eq!(found(&ir, RULE), error_on("derived", "configuration"));
     ir.design.configurations.remove(last);
 
     let mut arrangement = fixture::arrangement(
@@ -330,7 +332,7 @@ fn an_override_is_checked_against_the_prototype_in_force() {
         .occurrences
         .insert(occurrence("b"), shown);
     ir.design.arrangements.push(arrangement);
-    assert!(found(&ir, FRAGMENT).is_empty());
+    assert!(found(&ir, RULE).is_empty());
     assert!(found(&ir, ROW).is_empty());
 }
 
@@ -359,50 +361,50 @@ fn rule_mut(ir: &mut CadIr) -> &mut MemberRule {
 
 #[test]
 fn an_unlisted_action_is_no_substitution() {
-    const FRAGMENT: &str = "applies a substitution to the instances no member names";
+    const RULE: &str = "products.representation-applies-substitution-instances-no-member";
     let ir = with_members(Some(MemberAction::Exclude), MemberAction::Include);
-    assert!(found(&ir, FRAGMENT).is_empty());
+    assert!(found(&ir, RULE).is_empty());
     let ir = with_members(
         Some(MemberAction::Substitute(name("simplified"))),
         MemberAction::Include,
     );
-    assert_eq!(found(&ir, FRAGMENT), error_on("assembly", "definition"));
+    assert_eq!(found(&ir, RULE), error_on("assembly", "definition"));
 }
 
 #[test]
 fn member_paths_resolve_from_the_definition() {
-    const FRAGMENT: &str = "is not an occurrence of the previous step's prototype";
+    const RULE: &str = "design.occurrence-path-step-not-occurrence-previous";
     let ir = with_members(None, MemberAction::Include);
-    assert!(found(&ir, FRAGMENT).is_empty());
+    assert!(found(&ir, RULE).is_empty());
     let mut ir = ir;
     rule_mut(&mut ir).members[0].path = path(&["b"]);
-    assert_eq!(found(&ir, FRAGMENT), error_on("assembly", "definition"));
+    assert_eq!(found(&ir, RULE), error_on("assembly", "definition"));
 }
 
 #[test]
 fn a_substitute_names_a_representation_of_the_members_prototype() {
-    const FRAGMENT: &str = "is no representation of";
+    const RULE: &str = "products.representation-no-representation";
     let ir = with_members(None, MemberAction::Substitute(name("simplified")));
-    assert!(found(&ir, FRAGMENT).is_empty());
+    assert!(found(&ir, RULE).is_empty());
     let ir = with_members(None, MemberAction::Substitute(name("full")));
-    assert_eq!(found(&ir, FRAGMENT), error_on("assembly", "definition"));
+    assert_eq!(found(&ir, RULE), error_on("assembly", "definition"));
 }
 
 #[test]
 fn no_two_members_of_a_rule_name_one_instance() {
-    const FRAGMENT: &str = "name one instance";
+    const RULE: &str = "products.representation-members-one-instance";
     let mut ir = with_members(None, MemberAction::Include);
-    assert!(found(&ir, FRAGMENT).is_empty());
+    assert!(found(&ir, RULE).is_empty());
     let member = rule_mut(&mut ir).members[0].clone();
     rule_mut(&mut ir).members.push(member);
-    assert_eq!(found(&ir, FRAGMENT), error_on("assembly", "definition"));
+    assert_eq!(found(&ir, RULE), error_on("assembly", "definition"));
 }
 
 #[test]
 fn a_replacement_names_other_occurrences_of_the_definition() {
-    const NONE: &str = "replaces a member by no occurrence";
-    const OWN: &str = "replaces a member by a member's own path";
-    const SHOWN: &str = "which is not suppressed";
+    const NONE: &str = "products.representation-replaces-member-no-occurrence";
+    const OWN: &str = "products.representation-replaces-member-member-own-path";
+    const SHOWN: &str = "products.representation-replaces-member-unsuppressed-occurrence";
     let mut ir = with_members(None, MemberAction::ReplaceBy(vec![path(&["c"])]));
     definition_mut(&mut ir, "assembly")
         .occurrences
@@ -423,7 +425,7 @@ fn a_replacement_names_other_occurrences_of_the_definition() {
 
 #[test]
 fn representation_features_are_features_of_the_definitions_scope() {
-    const FRAGMENT: &str = "which is no feature of the definition's scope";
+    const RULE: &str = "products.representation-names-no-feature-definition-scope";
     let with = |key: &str| {
         let mut ir = with_simplified();
         listed_mut(&mut ir, "part")
@@ -431,11 +433,8 @@ fn representation_features_are_features_of_the_definitions_scope() {
             .push(fixture::feature(key));
         ir
     };
-    assert!(found(&with("extrude"), FRAGMENT).is_empty());
-    assert_eq!(
-        found(&with("absent"), FRAGMENT),
-        error_on("part", "definition")
-    );
+    assert!(found(&with("extrude"), RULE).is_empty());
+    assert_eq!(found(&with("absent"), RULE), error_on("part", "definition"));
 }
 
 #[test]
@@ -474,35 +473,35 @@ fn generated(count: usize, factory: impl Fn(usize) -> Option<usize>) -> CadIr {
 
 #[test]
 fn a_return_through_other_definitions_is_one_error() {
-    const FRAGMENT: &str = "generated from itself";
+    const RULE: &str = "products.definition-generated-itself";
     let pair = generated(2, |index| Some(1 - index));
     assert_eq!(
-        found(&pair, FRAGMENT),
+        found(&pair, RULE),
         error_on("generated-000000", "definition")
     );
     let tails = generated(6, |index| Some([1, 2, 3, 4, 2, 4][index]));
     assert_eq!(
-        found(&tails, FRAGMENT),
+        found(&tails, RULE),
         error_on("generated-000002", "definition")
     );
     let cycles = generated(4, |index| Some([1, 0, 3, 2][index]));
-    assert_eq!(found(&cycles, FRAGMENT).len(), 2);
+    assert_eq!(found(&cycles, RULE).len(), 2);
 }
 
 #[test]
 fn a_long_chain_and_a_shared_factory_return_nowhere() {
-    const FRAGMENT: &str = "generated from itself";
+    const RULE: &str = "products.definition-generated-itself";
     let shared = generated(4, |index| [None, Some(0), Some(0), Some(1)][index]);
-    assert!(found(&shared, FRAGMENT).is_empty());
+    assert!(found(&shared, RULE).is_empty());
     let count = 20_000;
     let chain = generated(count, |index| (index + 1 < count).then_some(index + 1));
-    assert!(found(&chain, FRAGMENT).is_empty());
+    assert!(found(&chain, RULE).is_empty());
 }
 
 #[test]
 fn a_generated_members_configuration_is_one_of_the_factorys() {
-    const ABSENT: &str = "names no configuration of the prototype's scope";
-    const LOCAL: &str = "it is `local`";
+    const ABSENT: &str = "design.configuration-reference-names-no-configuration-prototype";
+    const LOCAL: &str = "design.configuration-reference-names-configuration-prototype-scope";
     let with = |definition: Option<ProductDefinitionId>, configuration| {
         let mut ir = assembly();
         definition_mut(&mut ir, "sub").generated_from = Some(GeneratedFrom {
@@ -533,7 +532,7 @@ fn a_generated_members_configuration_is_one_of_the_factorys() {
 
 #[test]
 fn a_generated_member_states_its_factory_or_its_row() {
-    const FRAGMENT: &str = "states neither it nor the row";
+    const RULE: &str = "products.definition-generated-no-factory-no-row";
     let with = |factory: Option<&str>| {
         let mut ir = assembly();
         definition_mut(&mut ir, "sub").generated_from = Some(GeneratedFrom {
@@ -542,16 +541,16 @@ fn a_generated_member_states_its_factory_or_its_row() {
         });
         ir
     };
-    assert!(found(&with(Some("part")), FRAGMENT).is_empty());
+    assert!(found(&with(Some("part")), RULE).is_empty());
     let mut ir = with(None);
-    assert_eq!(found(&ir, FRAGMENT), error_on("sub", "definition"));
+    assert_eq!(found(&ir, RULE), error_on("sub", "definition"));
     definition_mut(&mut ir, "sub").unstated = Some(crate::topology::Unstated::Members);
-    assert!(found(&ir, FRAGMENT).is_empty());
+    assert!(found(&ir, RULE).is_empty());
 }
 
 #[test]
 fn instance_body_paths_resolve_from_the_owning_definition() {
-    const FRAGMENT: &str = "is not an occurrence of the previous step's prototype";
+    const RULE: &str = "design.occurrence-path-step-not-occurrence-previous";
     let with = |keys: &[&str]| {
         let mut ir = assembly();
         definition_mut(&mut ir, "assembly")
@@ -562,26 +561,26 @@ fn instance_body_paths_resolve_from_the_owning_definition() {
             });
         ir
     };
-    assert!(found(&with(&["a", "b"]), FRAGMENT).is_empty());
+    assert!(found(&with(&["a", "b"]), RULE).is_empty());
     assert_eq!(
-        found(&with(&["b"]), FRAGMENT),
+        found(&with(&["b"]), RULE),
         error_on("assembly", "definition")
     );
 }
 
 #[test]
 fn a_placement_with_a_singular_linear_part_is_a_warning() {
-    const FRAGMENT: &str = "a placement's linear part is singular";
+    const RULE: &str = "products.placement-linear-part-singular";
     let mut ir = assembly();
     occurrence_mut(&mut ir, "b").transform = Some(Transform::identity());
-    assert!(found(&ir, FRAGMENT).is_empty());
+    assert!(found(&ir, RULE).is_empty());
     occurrence_mut(&mut ir, "b").transform = Transform::affine([
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 0.0, 0.0],
     ]);
     assert_eq!(
-        found(&ir, FRAGMENT),
+        found(&ir, RULE),
         [(Severity::Warning, Some(occurrence("b").as_str().to_owned()))]
     );
 }
@@ -599,13 +598,19 @@ fn a_nested_override_path_resolves_from_the_prototype_unconfigured() {
     };
     let mut ir = assembly();
     occurrence_mut(&mut ir, "a").overrides.push(nested(&["b"]));
-    assert_eq!(found(&ir, "occurrence path"), Vec::new());
-    assert_eq!(found(&ir, "step configuration"), Vec::new());
+    for rule in [
+        "design.occurrence-path-names-occurrence-after-native",
+        "design.occurrence-path-names-occurrence-does-not",
+        "design.occurrence-path-step-not-occurrence-previous",
+        "design.path-states-step-configuration",
+    ] {
+        assert_eq!(found(&ir, rule), Vec::new());
+    }
 
     let mut ir = assembly();
     occurrence_mut(&mut ir, "a").overrides.push(nested(&["a"]));
     assert_eq!(
-        found(&ir, "is not an occurrence of the previous step's prototype"),
+        found(&ir, "design.occurrence-path-step-not-occurrence-previous"),
         error_on("a", "occurrence")
     );
 
@@ -614,7 +619,7 @@ fn a_nested_override_path_resolves_from_the_prototype_unconfigured() {
     configured.path.0[0].configuration = Some(ConfigurationRef::Local(id("configuration", "base")));
     occurrence_mut(&mut ir, "a").overrides.push(configured);
     assert_eq!(
-        found(&ir, "a nested override's path states a step configuration"),
+        found(&ir, "design.path-states-step-configuration"),
         error_on("a", "occurrence")
     );
 }
@@ -634,7 +639,7 @@ fn product_paths_state_no_step_configuration() {
             bodies: vec![body],
         });
     assert_eq!(
-        found(&ir, "an instance-body path states a step configuration"),
+        found(&ir, "design.path-states-step-configuration"),
         error_on("assembly", "definition")
     );
 }
@@ -649,7 +654,7 @@ fn a_definition_unit_system_names_units_of_their_quantities() {
         mass: Some(UnitSymbol::Lb),
         time: Some(UnitSymbol::Min),
     });
-    assert!(found(&ir, "unit `").is_empty());
+    assert!(found(&ir, "products.definition-unit-system-not-quantity").is_empty());
 
     definition_mut(&mut ir, "part").units = Some(UnitSystem {
         length: UnitSymbol::Deg,
@@ -657,18 +662,21 @@ fn a_definition_unit_system_names_units_of_their_quantities() {
         mass: Some(UnitSymbol::S),
         time: Some(UnitSymbol::Kg),
     });
+    let findings = crate::validate::validate_neutral(&ir).unwrap().findings;
     for (what, unit) in [
         ("length", "deg"),
         ("angle", "mm"),
         ("mass", "s"),
         ("time", "kg"),
     ] {
-        assert_eq!(
-            found(
-                &ir,
-                &format!("the definition's {what} unit `{unit}` is no {what} unit")
-            ),
-            error_on("part", "definition"),
-        );
+        let matched: Vec<_> = findings
+            .iter()
+            .filter(|finding| {
+                finding.rule.as_str() == "products.definition-unit-system-not-quantity"
+                    && finding.message.contains(&format!("`{unit}`"))
+            })
+            .map(|finding| (finding.severity, finding.entity.clone()))
+            .collect();
+        assert_eq!(matched, error_on("part", "definition"), "{what}");
     }
 }

@@ -5,7 +5,7 @@ use super::binding_histories::{
     history_state_indexes, scope_index as build_scope_index, visit_histories_with_topology,
     BindingHistories,
 };
-use super::body_closures::{bodies_touching, stable_ref};
+use super::body_closures::{bodies_touching_faces, stable_ref};
 use super::body_index::CompleteBodyIndex;
 use super::brep_source::{active_brep_face_matches_source, historical_brep_source};
 use super::face_boundaries::face_changes_across_state_chain;
@@ -151,7 +151,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 let mut body_slots = if face_slots.is_empty() {
                     None
                 } else {
-                    bodies_touching(
+                    bodies_touching_faces(
                         topology,
                         &face_slots.iter().map(Vec::as_slice).collect::<Vec<_>>(),
                     )

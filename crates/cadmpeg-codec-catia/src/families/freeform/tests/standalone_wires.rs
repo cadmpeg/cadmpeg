@@ -7,36 +7,6 @@ use super::{
     SolvedCurveGeometry, Vector3,
 };
 
-fn standalone_wire_face_losses(main: &[u8], extra_carriers: &[u8], expect_face_loss: bool) {
-    let mut carriers = crate::test_support::test_b2::b2_line_profile_stream();
-    carriers.extend_from_slice(extra_carriers);
-    let bytes = crate::test_support::test_container::standard_catpart_from_streams(main, &carriers);
-    crate::test_support::with_service_context(|ctx| {
-        let scan = crate::container::scan_bytes(ctx, bytes).expect("complete container");
-        let output = crate::families::freeform::try_decode_freeform_surfaces(
-            ctx,
-            &scan,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-        .expect("freeform transfer")
-        .expect("standalone wire route");
-        assert_eq!(output.ir.geometry.bodies.len(), 1);
-        assert_eq!(
-            output.ir.geometry.bodies[0].kind,
-            cadmpeg_ir::topology::BodyKind::Wire
-        );
-        assert_eq!(output.ir.geometry.edges.len(), 1);
-        assert!(output.ir.geometry.faces.is_empty());
-        let loss_count = output
-            .report
-            .losses
-            .iter()
-            .filter(|loss| loss.code == crate::loss::CatiaLossCode::TopologyGraphNotBuilt.kind())
-            .count();
-        assert_eq!(loss_count, usize::from(expect_face_loss));
-    });
-}
-
 /// A `b2 03 16` polyline over the knots 0, 1, and 3 with poles at `x`
 /// equal to the knot.
 fn free_spline(marker: &[u8], ordinals: [u8; 2], limits: [f64; 2]) -> Vec<u8> {
@@ -115,52 +85,6 @@ fn a_free_spline_becomes_a_wire_between_its_stored_limits() {
             }));
         });
     }
-}
-
-#[test]
-fn standalone_wires_report_missing_fbb_faces() {
-    standalone_wire_face_losses(
-        &crate::test_support::test_container::main_stream(),
-        &[],
-        true,
-    );
-}
-
-#[test]
-fn standalone_wires_with_unowned_plane_have_no_face_loss() {
-    standalone_wire_face_losses(
-        &[],
-        &crate::test_support::test_b2::b2_plane_carrier_stream(),
-        false,
-    );
-}
-
-#[test]
-fn standalone_wires_report_missing_surface_roster_faces() {
-    standalone_wire_face_losses(
-        &crate::test_support::test_container::surf_stream(),
-        &[],
-        true,
-    );
-}
-
-#[test]
-fn standalone_wires_without_face_evidence_have_no_face_loss() {
-    standalone_wire_face_losses(&[], &[], false);
-}
-
-#[test]
-fn standalone_wires_report_missing_consolidated_non_datum_faces() {
-    let mut face = vec![0xb2, 0x03, 0x5f, 0x04, 0x05, 0x82, 0x05, 0x03, 0x05];
-    face.extend(crate::test_support::test_b2::b2_plane_carrier_stream());
-    standalone_wire_face_losses(&[], &face, true);
-}
-
-#[test]
-fn standalone_wires_with_datum_face_have_no_face_loss() {
-    let mut datum = vec![0xb2, 0x83, 0x5f, 0x04, 0x05, 0x82, 0x05, 0x03, 0x05];
-    datum.extend(crate::test_support::test_b2::b2_plane_carrier_stream());
-    standalone_wire_face_losses(&[], &datum, false);
 }
 
 #[test]

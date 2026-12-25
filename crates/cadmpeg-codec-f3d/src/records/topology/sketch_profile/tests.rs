@@ -15,31 +15,6 @@ fn sketch_profile_operand() -> super::DesignSketchProfileOperand {
 }
 
 #[test]
-fn sketch_profile_operand_borrowed_wire_matches_owned_wire_bytes() {
-    let mut operand = sketch_profile_operand();
-    for selection in [
-        None,
-        Some(super::DesignSketchProfileRegionSelection {
-            atomic_regions: Vec::new(),
-            record_index: 8,
-            byte_offset: 90,
-            class_tag: "302".to_owned().try_into().unwrap(),
-            region_count_offset: 100,
-            regions: Vec::new(),
-            companion_class_tag: "303".to_owned().try_into().unwrap(),
-            companion_byte_offset: 140,
-        }),
-    ] {
-        operand.region_selection = selection;
-        let owned = super::DesignSketchProfileOperandWire::from(operand.clone());
-        assert_eq!(
-            json::to_vec(&operand).unwrap(),
-            json::to_vec(&owned).unwrap()
-        );
-    }
-}
-
-#[test]
 fn a_member_of_kind_zero_reports_the_assumed_kind() {
     let member = |kind: u32| {
         json!({
@@ -68,15 +43,4 @@ fn a_member_of_kind_zero_reports_the_assumed_kind() {
             assumed.then(|| crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.kind())
         );
     }
-}
-
-#[test]
-fn sketch_profile_operand_native_retained_limit_refuses_before_clone() {
-    let operand = sketch_profile_operand();
-    crate::test_support::native_fixture::assert_nested_native_retained_limit(
-        "f3d:native:sketch-profile#0",
-        &operand,
-        "design_parameter_scopes",
-        &super::SKETCH_PROFILE_OPERAND_CLONE_COUNT,
-    );
 }

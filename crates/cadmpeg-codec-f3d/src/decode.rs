@@ -5248,9 +5248,7 @@ pub(crate) fn compact_root_source_backed_except(
             }
             records.retain(|record| {
                 let id = record.id();
-                let is_root = id
-                    .strip_prefix("f3d:")
-                    .is_some_and(|rest| !rest.contains('@'));
+                let is_root = crate::ids::is_root_identity(id);
                 if is_root && !linked.contains(id) {
                     if let Some(annotations) = annotations.as_deref_mut() {
                         annotations.remove_record(id);
@@ -5314,13 +5312,9 @@ fn compact_source_backed_native_with_streams(
         return;
     }
     let is_retained = |record_id: &str| -> bool {
-        let Some(rest) = record_id.strip_prefix("f3d:") else {
-            return false;
-        };
-        if let Some((key, _)) = rest.split_once('@') {
-            member_prefixes.contains(key)
-        } else {
-            root_retained
+        match crate::ids::member_key(record_id) {
+            Some(key) => member_prefixes.contains(key),
+            None => root_retained,
         }
     };
     let linked = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
@@ -5337,9 +5331,7 @@ fn compact_source_backed_native_with_streams(
                 deferred_streams.and_then(|_| deferred_standalone_annotation_tag(arena_name));
             records.retain(|record| {
                 let id = record.id();
-                let is_root = id
-                    .strip_prefix("f3d:")
-                    .is_some_and(|rest| !rest.contains('@'));
+                let is_root = crate::ids::is_root_identity(id);
                 let can_omit = if standalone_only {
                     is_root && root_retained
                 } else {
@@ -5413,17 +5405,13 @@ pub(crate) fn compact_root_source_backed(token: NativeToken, ir: &mut CadIr, ref
             if supplied_arenas.contains(name.as_str()) {
                 records.retain(|record| {
                     let id = record.id();
-                    let is_root = id
-                        .strip_prefix("f3d:")
-                        .is_some_and(|rest| !rest.contains('@'));
+                    let is_root = crate::ids::is_root_identity(id);
                     !is_root || linked.contains(id)
                 });
             } else {
                 records.retain(|record| {
                     let id = record.id();
-                    let is_root = id
-                        .strip_prefix("f3d:")
-                        .is_some_and(|rest| !rest.contains('@'));
+                    let is_root = crate::ids::is_root_identity(id);
                     !is_root
                 });
             }
@@ -6857,24 +6845,13 @@ pub(crate) fn resolve_face_appearance_bindings(
             Some((face, &binding.appearance))
         })
         .collect::<HashMap<_, _>>();
-    let regions = ir
-        .geometry
-        .regions
-        .iter()
-        .map(|region| (&region.id, &region.body))
-        .collect::<HashMap<_, _>>();
-    let shells = ir
-        .geometry
-        .shells
-        .iter()
-        .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
-        .collect::<HashMap<_, _>>();
+    let owners = ir.geometry.body_owners();
     let places = ir
         .geometry
         .faces
         .iter()
         .enumerate()
-        .map(|(index, face)| (&face.id, (index, shells.get(&face.shell).copied())))
+        .map(|(index, face)| (&face.id, (index, owners.of_face(face))))
         .collect::<HashMap<_, _>>();
     let appearance_index = AppearanceIndex::new(&ir.model.appearances);
     let shown = |token: &crate::records::references::DesignVisualToken| {

@@ -346,6 +346,7 @@ fn treatment<'a>(
     let feature = crate::record_ids::neutral_feature_id(scope);
     let mut notes = Vec::new();
     let (fillet, mut sets) = match scope.payload() {
+        DesignScopePayload::Fillet(stored) if stored.full_rounds.is_some() => return None,
         DesignScopePayload::Fillet(stored) => {
             let rounds = treatment_sets::rounds(stored, records)
                 .into_iter()
@@ -519,11 +520,10 @@ pub(crate) fn bind(
     for group in groups {
         let stream = native_stream(&group.id);
         let scope = by_scope.get(&(stream, group.scope_record_index)).copied();
-        let is_treatment = scope.is_some_and(|scope| {
-            matches!(
-                scope.payload(),
-                DesignScopePayload::Fillet(_) | DesignScopePayload::Chamfer(_)
-            )
+        let is_treatment = scope.is_some_and(|scope| match scope.payload() {
+            DesignScopePayload::Fillet(stored) => stored.full_rounds.is_none(),
+            DesignScopePayload::Chamfer(_) => true,
+            _ => false,
         });
         match selected.get(&group.id) {
             Some(GroupEdges::State {

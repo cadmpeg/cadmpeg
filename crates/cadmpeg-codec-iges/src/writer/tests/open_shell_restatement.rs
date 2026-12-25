@@ -15,11 +15,12 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::appearance::shown_color;
-use cadmpeg_test_support::losses::charged;
+use cadmpeg_test_support::losses::charged_kind;
 use cadmpeg_test_support::solids::{CYLINDER_HEIGHT, CYLINDER_RADIUS};
 use std::f64::consts::FRAC_1_SQRT_2;
 use std::f64::consts::TAU;
 
+use crate::loss::IgesLossCode;
 use crate::test_support::decoded_with;
 use crate::test_support::test_closed_cylinder::solid_cylinder;
 use crate::IgesVersion;
@@ -112,10 +113,10 @@ fn an_open_shell_before_5_3_writes_each_face_as_its_own_trimmed_surface() {
     for version in [IgesVersion::V5_0, IgesVersion::V5_1] {
         let (losses, bytes) = written(&ir, version);
         assert!(
-            charged(&losses, "iges/writer.face-omitted").is_empty(),
+            charged_kind(&losses, &IgesLossCode::WriterFaceOmitted.kind()).is_empty(),
             "{losses:#?}"
         );
-        let unjoined = charged(&losses, "iges/writer.open-shell-unjoined");
+        let unjoined = charged_kind(&losses, &IgesLossCode::WriterOpenShellUnjoined.kind());
         assert_eq!(unjoined.len(), 1, "{losses:#?}");
         assert!(unjoined[0].contains(&body), "{unjoined:?}");
         let trimmed_surfaces = String::from_utf8(bytes.clone())
@@ -132,11 +133,11 @@ fn an_open_shell_before_5_3_writes_each_face_as_its_own_trimmed_surface() {
 
 /// Before IGES 5.3 each face of an open sheet is written as a trimmed
 /// surface of its own, whose one Directory colour field states the face
-/// colour. A body colour that differs from the face colours is charged once,
-/// naming the body and its faces. Where a binding of the whole body names the
-/// body colour, the charge of that binding states the loss.
+/// colour. A body colour that differs from the face colours is charged once
+/// unless an uncharged binding of the whole body carries that colour; a
+/// binding charged for its precedence leaves the body colour charged.
 #[test]
-fn a_body_colour_that_unjoined_faces_replace_is_charged_once() {
+fn a_body_colour_is_charged_unless_an_uncharged_binding_carries_it() {
     let mut ir = open_cylinder(isoparametric_side());
     let red = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0);
     let blue = cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0);
@@ -146,10 +147,10 @@ fn a_body_colour_that_unjoined_faces_replace_is_charged_once() {
     }
     let body = ir.geometry.bodies[0].id.clone();
     let (losses, _) = written(&ir, IgesVersion::V5_0);
-    let charges = charged(&losses, "iges/writer.body-color-not-represented");
+    let charges = charged_kind(&losses, &IgesLossCode::WriterBodyColorNotRepresented.kind());
     assert_eq!(charges.len(), 1, "{losses:#?}");
     assert!(
-        charges[0].contains(&format!("body {body} "))
+        charges[0].contains(body.as_str())
             && ir
                 .geometry
                 .faces
@@ -160,41 +161,32 @@ fn a_body_colour_that_unjoined_faces_replace_is_charged_once() {
     let binding = bind_the_body(&mut ir, red, None);
     let (losses, _) = written(&ir, IgesVersion::V5_0);
     assert!(
-        charged(&losses, "iges/writer.body-color-not-represented").is_empty(),
+        charged_kind(&losses, &IgesLossCode::WriterBodyColorNotRepresented.kind()).is_empty(),
         "{losses:#?}"
     );
     assert!(
-        charged(&losses, "iges/writer.appearance-not-represented")
-            .iter()
-            .any(|loss| loss.contains(binding.as_str())),
+        charged_kind(
+            &losses,
+            &IgesLossCode::WriterAppearanceNotRepresented.kind()
+        )
+        .iter()
+        .any(|loss| loss.contains(binding.as_str())),
         "{losses:#?}"
     );
-}
 
-#[test]
-fn a_body_colour_whose_binding_is_charged_for_its_precedence_is_charged() {
-    let mut ir = open_cylinder(isoparametric_side());
-    let red = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0);
-    let blue = cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0);
-    ir.geometry.bodies[0].color = red;
-    for face in &mut ir.geometry.faces {
-        face.color = blue;
-    }
-    let body = ir.geometry.bodies[0].id.clone();
-    let binding = bind_the_body(&mut ir, red, None);
     ir.model.appearance_bindings[0].precedence =
         Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer);
     let (losses, _) = written(&ir, IgesVersion::V5_0);
-    let charges = charged(&losses, "iges/writer.body-color-not-represented");
+    let charges = charged_kind(&losses, &IgesLossCode::WriterBodyColorNotRepresented.kind());
     assert_eq!(charges.len(), 1, "{losses:#?}");
+    assert!(charges[0].contains(body.as_str()), "{charges:#?}");
     assert!(
-        charges[0].contains(&format!("body {body} ")),
-        "{charges:#?}"
-    );
-    assert!(
-        charged(&losses, "iges/writer.appearance-not-represented")
-            .iter()
-            .any(|loss| loss.contains("precedence") && loss.contains(binding.as_str())),
+        charged_kind(
+            &losses,
+            &IgesLossCode::WriterAppearanceNotRepresented.kind()
+        )
+        .iter()
+        .any(|loss| loss.contains("precedence") && loss.contains(binding.as_str())),
         "{losses:#?}"
     );
 }
@@ -208,9 +200,12 @@ fn a_binding_alone_colours_and_blanks_its_body() {
     let binding = bind_the_body(&mut ir, red, Some(false));
     let (losses, bytes) = written(&ir, IgesVersion::V5_3);
     assert!(
-        charged(&losses, "iges/writer.appearance-not-represented")
-            .iter()
-            .all(|loss| !loss.contains(binding.as_str())),
+        charged_kind(
+            &losses,
+            &IgesLossCode::WriterAppearanceNotRepresented.kind()
+        )
+        .iter()
+        .all(|loss| !loss.contains(binding.as_str())),
         "{losses:#?}"
     );
     let read = decoded_with(&bytes, &[]);
@@ -231,30 +226,30 @@ fn a_body_name_and_opacity_that_unjoined_faces_carry_are_charged_once() {
     let body = ir.geometry.bodies[0].id.clone();
     let (losses, _) = written(&ir, IgesVersion::V5_0);
     for code in [
-        "iges/writer.body-name-not-represented",
-        "iges/writer.body-opacity-not-represented",
+        IgesLossCode::WriterBodyNameNotRepresented,
+        IgesLossCode::WriterBodyOpacityNotRepresented,
     ] {
-        let charges = charged(&losses, code);
-        assert_eq!(charges.len(), 1, "{code} {losses:#?}");
-        assert!(
-            charges[0].contains(&format!("body {body} ")),
-            "{charges:#?}"
-        );
+        let charges = charged_kind(&losses, &code.kind());
+        assert_eq!(charges.len(), 1, "{code:?} {losses:#?}");
+        assert!(charges[0].contains(body.as_str()), "{charges:#?}");
     }
 }
 
 #[test]
-fn a_translucent_appearance_is_charged_for_its_opacity() {
+fn a_translucent_appearance_is_charged_for_opacity_and_name() {
     let mut ir = open_cylinder(isoparametric_side());
     let translucent = cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 0.5);
     ir.geometry.bodies[0].color = translucent;
     let binding = bind_the_body(&mut ir, translucent, None);
     let (losses, bytes) = written(&ir, IgesVersion::V5_3);
-    let charges = charged(&losses, "iges/writer.appearance-not-represented");
+    let charges = charged_kind(
+        &losses,
+        &IgesLossCode::WriterAppearanceNotRepresented.kind(),
+    );
     assert_eq!(charges.len(), 1, "{losses:#?}");
     assert!(
         charges[0].contains("opacity")
-            && charges[0].ends_with(": test:model:appearance#red")
+            && charges[0].contains("test:model:appearance#red")
             && !charges[0].contains(binding.as_str()),
         "{charges:#?}"
     );
@@ -262,6 +257,20 @@ fn a_translucent_appearance_is_charged_for_its_opacity() {
     assert_eq!(
         shown_color(&read, &read.geometry.bodies[0].id),
         cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0)
+    );
+
+    ir.model.appearances[0].name = Some("Caf\u{e9}".to_owned());
+    let (losses, _) = written(&ir, IgesVersion::V5_3);
+    let charges = charged_kind(
+        &losses,
+        &IgesLossCode::WriterAppearanceNotRepresented.kind(),
+    );
+    assert_eq!(charges.len(), 1, "{losses:#?}");
+    assert!(
+        charges[0].contains("opacity")
+            && charges[0].contains("name")
+            && charges[0].contains("test:model:appearance#red"),
+        "{charges:#?}"
     );
 }
 
@@ -281,14 +290,14 @@ fn a_body_opacity_that_face_colours_restate_is_charged_once() {
     }
     let body = ir.geometry.bodies[0].id.clone();
     let (losses, _) = written(&ir, IgesVersion::V5_0);
-    let charges = charged(&losses, "iges/writer.body-opacity-not-represented");
-    assert_eq!(charges.len(), 1, "{losses:#?}");
-    assert!(
-        charges[0].contains(&format!("body {body} ")),
-        "{charges:#?}"
+    let charges = charged_kind(
+        &losses,
+        &IgesLossCode::WriterBodyOpacityNotRepresented.kind(),
     );
+    assert_eq!(charges.len(), 1, "{losses:#?}");
+    assert!(charges[0].contains(body.as_str()), "{charges:#?}");
     assert!(
-        charged(&losses, "iges/writer.body-color-not-represented").is_empty(),
+        charged_kind(&losses, &IgesLossCode::WriterBodyColorNotRepresented.kind()).is_empty(),
         "{losses:#?}"
     );
 
@@ -296,33 +305,20 @@ fn a_body_opacity_that_face_colours_restate_is_charged_once() {
     let face = ir.geometry.faces[0].id.clone();
     let (losses, _) = written(&ir, IgesVersion::V5_0);
     assert!(
-        charged(&losses, "iges/writer.body-opacity-not-represented").is_empty(),
+        charged_kind(
+            &losses,
+            &IgesLossCode::WriterBodyOpacityNotRepresented.kind()
+        )
+        .is_empty(),
         "{losses:#?}"
     );
-    let charges = charged(&losses, "iges/writer.body-color-not-represented");
+    let charges = charged_kind(&losses, &IgesLossCode::WriterBodyColorNotRepresented.kind());
     assert_eq!(charges.len(), 1, "{losses:#?}");
     assert!(
-        charges[0].contains(&format!("body {body} "))
+        charges[0].contains(body.as_str())
             && charges[0].contains(face.as_str())
-            && charges[0].contains("opacity 0.5"),
-        "{charges:#?}"
-    );
-}
-
-#[test]
-fn a_translucent_appearance_with_a_name_is_charged_for_both() {
-    let mut ir = open_cylinder(isoparametric_side());
-    let translucent = cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 0.5);
-    ir.geometry.bodies[0].color = translucent;
-    bind_the_body(&mut ir, translucent, None);
-    ir.model.appearances[0].name = Some("Caf\u{e9}".to_owned());
-    let (losses, _) = written(&ir, IgesVersion::V5_3);
-    let charges = charged(&losses, "iges/writer.appearance-not-represented");
-    assert_eq!(charges.len(), 1, "{losses:#?}");
-    assert!(
-        charges[0].contains("whose colour states an opacity")
-            && charges[0].contains("whose name no written colour definition states")
-            && charges[0].ends_with(": test:model:appearance#red"),
+            && charges[0].contains("opacity")
+            && charges[0].contains("0.5"),
         "{charges:#?}"
     );
 }
@@ -345,9 +341,12 @@ fn a_body_named_like_a_split_piece_carries_its_own_binding() {
     let binding = bind_the_body(&mut ir, red, None);
     let (losses, _) = written(&ir, IgesVersion::V5_3);
     assert!(
-        charged(&losses, "iges/writer.appearance-not-represented")
-            .iter()
-            .all(|loss| !loss.contains(binding.as_str())),
+        charged_kind(
+            &losses,
+            &IgesLossCode::WriterAppearanceNotRepresented.kind()
+        )
+        .iter()
+        .all(|loss| !loss.contains(binding.as_str())),
         "{losses:#?}"
     );
 }
@@ -400,9 +399,9 @@ fn bind_the_body(
 #[test]
 fn an_open_shell_at_5_3_keeps_its_joined_edges() {
     let (losses, bytes) = written(&open_cylinder(isoparametric_side()), IgesVersion::V5_3);
-    assert!(charged(&losses, "iges/writer.open-shell-unjoined").is_empty());
+    assert!(charged_kind(&losses, &IgesLossCode::WriterOpenShellUnjoined.kind()).is_empty());
     assert!(
-        charged(&losses, "iges/writer.face-omitted").is_empty(),
+        charged_kind(&losses, &IgesLossCode::WriterFaceOmitted.kind()).is_empty(),
         "{losses:#?}"
     );
     let read = decoded_with(&bytes, &[]);
@@ -454,7 +453,7 @@ fn assert_on_side(points: &[Point3], x_scale: f64) {
 fn an_analytic_face_outside_a_brep_writes_an_exact_rational_support() {
     let (losses, bytes) = written(&open_cylinder(isoparametric_side()), IgesVersion::V5_1);
     assert!(
-        charged(&losses, "iges/writer.face-omitted").is_empty(),
+        charged_kind(&losses, &IgesLossCode::WriterFaceOmitted.kind()).is_empty(),
         "{losses:#?}"
     );
     let text = std::str::from_utf8(&bytes).expect("IGES Fixed ASCII is UTF-8");
@@ -470,7 +469,7 @@ fn an_analytic_face_outside_a_brep_writes_an_exact_rational_support() {
 fn a_cylinder_face_without_parameter_curves_writes_computed_ones() {
     let (losses, bytes) = written(&open_sheet(), IgesVersion::V5_1);
     assert!(
-        charged(&losses, "iges/writer.face-omitted").is_empty(),
+        charged_kind(&losses, &IgesLossCode::WriterFaceOmitted.kind()).is_empty(),
         "{losses:#?}"
     );
     let read = decoded_with(&bytes, &[]);
@@ -491,11 +490,11 @@ fn a_cylinder_face_without_parameter_curves_writes_computed_ones() {
 fn a_cylinder_under_a_non_uniform_scale_writes_an_elliptic_rational_support() {
     let (losses, bytes) = written_stretched(open_cylinder(isoparametric_side()), IgesVersion::V5_1);
     assert!(
-        charged(&losses, "iges/writer.face-omitted").is_empty(),
+        charged_kind(&losses, &IgesLossCode::WriterFaceOmitted.kind()).is_empty(),
         "{losses:#?}"
     );
     assert!(
-        charged(&losses, "iges/writer.body-omitted").is_empty(),
+        charged_kind(&losses, &IgesLossCode::WriterBodyOmitted.kind()).is_empty(),
         "{losses:#?}"
     );
     let read = decoded_with(&bytes, &[]);
@@ -511,11 +510,11 @@ fn a_cylinder_under_a_non_uniform_scale_writes_an_elliptic_rational_support() {
 fn a_solid_cylinder_under_a_non_uniform_scale_writes_an_elliptic_rational_support() {
     let (losses, bytes) = written_stretched(solid_cylinder(), IgesVersion::V5_3);
     assert!(
-        charged(&losses, "iges/writer.body-omitted").is_empty(),
+        charged_kind(&losses, &IgesLossCode::WriterBodyOmitted.kind()).is_empty(),
         "{losses:#?}"
     );
     assert!(
-        charged(&losses, "iges/writer.face-omitted").is_empty(),
+        charged_kind(&losses, &IgesLossCode::WriterFaceOmitted.kind()).is_empty(),
         "{losses:#?}"
     );
     let read = &decoded_with(&bytes, &[]);
@@ -577,11 +576,14 @@ fn seamless_cylinder() -> CadIr {
 fn a_seamless_cylinder_band_under_a_non_uniform_scale_writes_its_full_turn_face() {
     let (losses, bytes) = written_stretched(seamless_cylinder(), IgesVersion::V5_3);
     for code in [
-        "iges/writer.body-omitted",
-        "iges/writer.face-omitted",
-        "iges/writer.pcurve-omitted",
+        IgesLossCode::WriterBodyOmitted,
+        IgesLossCode::WriterFaceOmitted,
+        IgesLossCode::WriterPcurveOmitted,
     ] {
-        assert!(charged(&losses, code).is_empty(), "{losses:#?}");
+        assert!(
+            charged_kind(&losses, &code.kind()).is_empty(),
+            "{losses:#?}"
+        );
     }
     let read = decoded_with(&bytes, &[]);
     assert_eq!(read.geometry.faces.len(), 3);
@@ -603,10 +605,10 @@ fn a_cylinder_face_with_a_slanted_parameter_curve_keeps_its_model_space_boundary
     curves[0].2 = [FRAC_1_SQRT_2, FRAC_1_SQRT_2];
     let (losses, bytes) = written(&open_cylinder(curves), IgesVersion::V5_1);
     assert!(
-        charged(&losses, "iges/writer.face-omitted").is_empty(),
+        charged_kind(&losses, &IgesLossCode::WriterFaceOmitted.kind()).is_empty(),
         "{losses:#?}"
     );
-    let omitted = charged(&losses, "iges/writer.pcurve-omitted");
+    let omitted = charged_kind(&losses, &IgesLossCode::WriterPcurveOmitted.kind());
     assert_eq!(omitted.len(), 4, "{losses:#?}");
     let read = decoded_with(&bytes, &["iges/topology.boundary-winding-unresolved"]);
     assert_eq!(read.geometry.faces.len(), 2);
@@ -667,8 +669,14 @@ fn seam_pcurves_without_an_interval_run_with_their_edge() {
         }
     }
     let (losses, bytes) = written(&ir, IgesVersion::V5_3);
-    for code in ["iges/writer.face-omitted", "iges/writer.pcurve-omitted"] {
-        assert!(charged(&losses, code).is_empty(), "{losses:#?}");
+    for code in [
+        IgesLossCode::WriterFaceOmitted,
+        IgesLossCode::WriterPcurveOmitted,
+    ] {
+        assert!(
+            charged_kind(&losses, &code.kind()).is_empty(),
+            "{losses:#?}"
+        );
     }
     let read = decoded_with(&bytes, &[]);
     assert_eq!(read.geometry.faces.len(), 2);
@@ -715,14 +723,17 @@ fn inline_pcurves_with_use_intervals_preserve_a_seamed_cylinder() {
     assert_eq!(read.geometry.bodies.len(), 1);
     assert_seam_keeps_both_curves(&read);
     assert!(
-        charged(&losses, "iges/writer.face-omitted").is_empty(),
+        charged_kind(&losses, &IgesLossCode::WriterFaceOmitted.kind()).is_empty(),
         "{losses:#?}"
     );
     assert!(
-        charged(&losses, "iges/writer.pcurve-omitted").is_empty(),
+        charged_kind(&losses, &IgesLossCode::WriterPcurveOmitted.kind()).is_empty(),
         "{losses:#?}"
     );
-    let metadata = charged(&losses, "iges/writer.pcurve-metadata-not-represented");
+    let metadata = charged_kind(
+        &losses,
+        &IgesLossCode::WriterPcurveMetadataNotRepresented.kind(),
+    );
     for source in &sources {
         assert!(
             metadata

@@ -382,6 +382,8 @@ impl OperandSources<'_> {
     }
 }
 
+/// The boundary curves of the profiles of a spatial Sketch that `profile`
+/// selects, profile by profile.
 fn spatial_profile_curves(
     profile: &ProfileRef,
     spatial_sketches: &[SpatialSketch],
@@ -389,18 +391,14 @@ fn spatial_profile_curves(
     let ProfileRef::SpatialSketchProfiles { sketch, profiles } = profile else {
         return None;
     };
-    let [index] = profiles.as_slice() else {
-        return None;
-    };
     let held = spatial_sketches
         .iter()
         .find(|candidate| candidate.id == *sketch)?;
-    let profile = held.profiles.get(usize::try_from(*index).ok()?)?;
-    let entities = profile
-        .boundary
-        .iter()
-        .map(|usage| usage.entity.clone())
-        .collect::<Vec<_>>();
+    let mut entities = Vec::new();
+    for index in profiles.as_slice() {
+        let profile = held.profiles.get(usize::try_from(*index).ok()?)?;
+        entities.extend(profile.boundary.iter().map(|usage| usage.entity.clone()));
+    }
     (!entities.is_empty()).then_some(DesignSelectedProfile::SpatialEntities(entities))
 }
 

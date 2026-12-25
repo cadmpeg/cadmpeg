@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 
 use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
-use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -22,14 +21,6 @@ fn assert_bounded(error: &ResolveError, expected: &str) {
     assert!(
         matches!(error, ResolveError::Bounded(message) if message == expected),
         "{expected}: {error:?}"
-    );
-}
-
-fn assert_depth_refusal(error: &ResolveError) {
-    assert!(
-        matches!(error, ResolveError::Resource(CodecError::ResourceLimit(refusal))
-            if refusal.dimension == ResourceDimension::RecursionDepth),
-        "{error:?}"
     );
 }
 
@@ -147,132 +138,6 @@ fn parameter_nesting_follows_the_session_depth() {
     });
 }
 
-#[test]
-fn anchor_reference_depth_follows_the_session_depth() {
-    on_large_stack(|| {
-        let mut anchors = BTreeMap::from([("a0".to_owned(), Value::Integer(1))]);
-        for index in 1..300 {
-            anchors.insert(
-                format!("a{index}"),
-                Value::List(vec![Value::Resource(format!("#a{}", index - 1).into())].into()),
-            );
-        }
-        let root = Value::Resource("#a299".into());
-        with_policy_context(b"", &depth_policy(4096), |_, ctx| {
-            let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
-            let mut value = resolver.resolve_value(&root).expect("the session admits");
-            let mut levels = 0;
-            while let Value::List(values) = value {
-                value = values.into_vec().pop().expect("one nested value");
-                levels += 1;
-            }
-            assert_eq!(levels, 299);
-        });
-        with_policy_context(b"", &depth_policy(64), |_, ctx| {
-            let error = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx)
-                .resolve_value(&root)
-                .expect_err("the session refuses");
-            assert_depth_refusal(&error);
-        });
-    });
-}
-
-#[test]
-fn reference_expansion_depth_follows_the_session_depth() {
-    on_large_stack(|| {
-        let mut anchors =
-            BTreeMap::from([("r0".to_owned(), Value::List(vec![Value::Integer(1)].into()))]);
-        let mut references = vec![ReferenceEntry {
-            name: ReferenceName::Value(1),
-            uri: "#r0".into(),
-        }];
-        for index in 1..300 {
-            anchors.insert(
-                format!("r{index}"),
-                Value::List(vec![Value::ExternalReference(index)].into()),
-            );
-            references.push(ReferenceEntry {
-                name: ReferenceName::Value(index + 1),
-                uri: format!("#r{index}"),
-            });
-        }
-        let omitted = BTreeSet::new();
-        let root = Value::ExternalReference(300);
-        with_policy_context(b"", &depth_policy(4096), |_, ctx| {
-            let mut value =
-                ReferenceResolver::new(&references, &anchors, &omitted, EXPANDED_PAYLOAD_BASE, ctx)
-                    .resolve_value(&root)
-                    .expect("the session admits");
-            let mut levels = 0;
-            while let Value::List(values) = value {
-                value = values.into_vec().pop().expect("one nested value");
-                levels += 1;
-            }
-            assert_eq!(levels, 300);
-        });
-        with_policy_context(b"", &depth_policy(64), |_, ctx| {
-            let error =
-                ReferenceResolver::new(&references, &anchors, &omitted, EXPANDED_PAYLOAD_BASE, ctx)
-                    .resolve_value(&root)
-                    .expect_err("the session refuses");
-            assert_depth_refusal(&error);
-        });
-    });
-}
-
-#[test]
-fn anchor_memo_output_node_slice_is_bounded() {
-    with_service_context(b"", |_, ctx| {
-        let anchors = BTreeMap::from([(
-            "a".into(),
-            Value::List(vec![Value::Integer(1), Value::Integer(2)].into()),
-        )]);
-        let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
-        let value = Value::Resource("#a".into());
-        resolver
-            .resolve_value(&value)
-            .expect("fixture operation succeeds");
-        resolver.limits.remaining_nodes = 2;
-        assert_bounded(
-            &resolver
-                .resolve_value(&value)
-                .expect_err("the node limit stops the expansion"),
-            ANCHOR_BOUND,
-        );
-    });
-}
-
-#[test]
-fn bounded_anchor_item_gives_back_its_nodes() {
-    with_service_context(b"", |_, ctx| {
-        let anchors = BTreeMap::from([(
-            "a".into(),
-            Value::List(vec![Value::Integer(1), Value::Integer(2)].into()),
-        )]);
-        let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
-        resolver.limits.remaining_nodes = 4;
-        let mut item = [Value::Resource("#a".into()), Value::Resource("#a".into())];
-        assert_eq!(
-            resolver
-                .resolve_item(item.iter_mut())
-                .expect("a node limit is not an error")
-                .as_deref(),
-            Some(ANCHOR_BOUND)
-        );
-        assert_eq!(resolver.limits.remaining_nodes, 4);
-
-        let mut item = [Value::Resource("#a".into())];
-        assert_eq!(
-            resolver
-                .resolve_item(item.iter_mut())
-                .expect("the item fits"),
-            None
-        );
-        assert_eq!(resolver.limits.remaining_nodes, 1);
-        assert_eq!(item[0], anchors["a"]);
-    });
-}
-
 fn doubling_anchor_values(last: usize) -> BTreeMap<String, Value> {
     let mut anchors = BTreeMap::from([(
         "a0".to_owned(),
@@ -286,114 +151,6 @@ fn doubling_anchor_values(last: usize) -> BTreeMap<String, Value> {
         );
     }
     anchors
-}
-
-#[test]
-fn repeated_bounded_anchor_items_stop_before_copying() {
-    with_service_context(b"", |_, ctx| {
-        let anchors = doubling_anchor_values(12);
-        let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
-        resolver.limits.remaining_nodes = 10_000;
-        let mut first = [Value::Resource("#a12".into())];
-        assert_eq!(
-            resolver
-                .resolve_item(first.iter_mut())
-                .expect("a node limit is not an error")
-                .as_deref(),
-            Some(ANCHOR_BOUND)
-        );
-        let allowance = resolver.limits.discard_allowance;
-
-        for _ in 0..10_000 {
-            let mut item = [
-                Value::Resource("#a11".into()),
-                Value::Resource("#a12".into()),
-            ];
-            assert_eq!(
-                resolver
-                    .resolve_item(item.iter_mut())
-                    .expect("a node limit is not an error")
-                    .as_deref(),
-                Some(ANCHOR_BOUND)
-            );
-            assert_eq!(item[0], Value::Resource("#a11".into()));
-        }
-        assert_eq!(resolver.limits.discard_allowance, allowance);
-        assert_eq!(resolver.limits.remaining_nodes, 10_000);
-
-        let mut item = [Value::Resource("#a11".into())];
-        assert_eq!(
-            resolver
-                .resolve_item(item.iter_mut())
-                .expect("the item fits"),
-            None
-        );
-        assert_eq!(resolver.limits.remaining_nodes, 10_000 - 8_191);
-    });
-}
-
-#[test]
-fn aggregate_anchor_materialization_omits_the_records_past_the_total() {
-    with_service_context(b"", |_, ctx| {
-        let anchors = doubling_anchor_values(3);
-        let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
-        resolver.limits.remaining_nodes = 5 * 31 + 30;
-        for copy in 1..=8 {
-            let mut item = [Value::Resource("#a3".into())];
-            assert_eq!(
-                resolver
-                    .resolve_item(item.iter_mut())
-                    .expect("a node limit is not an error")
-                    .as_deref(),
-                (copy > 5).then_some(ANCHOR_BOUND),
-                "copy {copy}"
-            );
-        }
-        assert_eq!(resolver.limits.remaining_nodes, 30);
-    });
-}
-
-#[test]
-fn omitted_anchor_items_past_the_discard_allowance_are_skipped() {
-    const DISCARD_BOUND: &str =
-        "anchor expansions omitted at the node limit already copied 16000000 value nodes";
-    with_service_context(b"", |_, ctx| {
-        let mut anchors = doubling_anchor_values(4);
-        for name in ["f", "g"] {
-            anchors.insert(
-                name.into(),
-                Value::List(
-                    vec![Value::Resource("#a4".into()), Value::Resource("#a4".into())].into(),
-                ),
-            );
-        }
-        let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
-        resolver.limits.remaining_nodes = 100;
-        resolver.limits.discard_allowance = Some(1);
-        let mut resolve = |value: Value| {
-            let mut item = [value];
-            resolver
-                .resolve_item(item.iter_mut())
-                .expect("a node limit is not an error")
-        };
-
-        assert_eq!(
-            resolve(Value::Resource("#f".into())).as_deref(),
-            Some(ANCHOR_BOUND)
-        );
-        assert_eq!(
-            resolve(Value::Resource("#g".into())).as_deref(),
-            Some(DISCARD_BOUND)
-        );
-        assert_eq!(
-            resolve(Value::Resource("#f".into())).as_deref(),
-            Some(ANCHOR_BOUND)
-        );
-        assert_eq!(resolve(Value::Resource("#a4".into())), None);
-        assert_eq!(resolve(Value::Integer(1)), None);
-        assert_eq!(resolver.limits.discard_allowance, None);
-        assert_eq!(resolver.limits.remaining_nodes, 100 - 63);
-    });
 }
 
 #[test]

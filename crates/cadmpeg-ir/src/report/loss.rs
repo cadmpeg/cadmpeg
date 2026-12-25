@@ -664,6 +664,11 @@ pub struct LossNote {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub(crate) give_up: Option<Box<crate::unknown::part::GiveUpIds>>,
+    /// What the note is about, in the words of the codec that charges it, so
+    /// that [`withdraw`] finds it. The wire form leaves it out.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    subject: Option<Box<str>>,
 }
 
 impl LossNote {
@@ -678,6 +683,7 @@ impl LossNote {
             count: None,
             entity: None,
             give_up: None,
+            subject: None,
         }
     }
 
@@ -708,6 +714,20 @@ impl LossNote {
         self.entity = Some(entity.into());
         self
     }
+
+    /// Names what this note is about for a later [`withdraw`].
+    #[must_use]
+    pub fn about(mut self, subject: impl fmt::Display) -> Self {
+        self.subject = Some(subject.to_string().into());
+        self
+    }
+}
+
+/// Takes back each note of kind `code` that is [about](LossNote::about)
+/// `subject`, because a later step settled the loss.
+pub fn withdraw(losses: &mut Vec<LossNote>, code: &LossKind, subject: impl fmt::Display) {
+    let subject = subject.to_string();
+    losses.retain(|loss| loss.code != *code || loss.subject.as_deref() != Some(subject.as_str()));
 }
 
 cadmpeg_core::named_optional_field!(deserialize_strict_floor, Severity, "strict_floor");

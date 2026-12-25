@@ -2,7 +2,8 @@
 //! The deleted-face count of a `DeleteFace` group beside the recipe readings
 //! of its member.
 
-use super::prior_feature::without_face;
+use super::own_name::change_boundary;
+use super::prior_feature::{deletion_topologies, without_face};
 use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
 use crate::history_records::{
@@ -12,9 +13,11 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::history::{
-    face_name_tag, standard_prefix_operand, two_tetrahedra_topology,
+    face_name_tag, face_operand_21, four_face_bounded_operand, standard_prefix_operand,
+    tetrahedron_topology, two_tetrahedra_topology,
 };
 use std::collections::HashMap;
+
 fn bind_between(
     operand: DesignFaceOperand,
     previous: AsmHistoricalTopology,
@@ -136,4 +139,92 @@ fn a_move_selects_no_bound_face_that_it_leaves_unchanged() {
         }
         assert_eq!(bind(&[]), (vec![104], vec![]), "{kind:?}");
     }
+}
+
+/// The recipe of face 100 with the Design references `references`, and
+/// `topology` with a tag under the same name on each face. The faces 104 to 107
+/// of a second body carry the names of the faces 100 to 103.
+fn named_by_references(
+    mut topology: AsmHistoricalTopology,
+    references: [i64; 4],
+) -> (DesignFaceOperand, AsmHistoricalTopology) {
+    let mut operand = four_face_bounded_operand();
+    for (reference, value) in operand.recipe_references.iter_mut().zip(references) {
+        reference.design_reference = value;
+    }
+    topology.persistent_subentity_tags = topology
+        .faces
+        .iter()
+        .map(|&face| {
+            let ordinal = usize::try_from((face - 100) % 4).unwrap();
+            face_name_tag(face, &format!("face{ordinal}"), &[references[ordinal]])
+        })
+        .collect();
+    (operand, topology)
+}
+
+#[test]
+fn a_member_named_by_earlier_features_takes_its_deleted_face() {
+    let prior_feature = F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.kind();
+    for references in [[-5; 4], [-5, -6, -5, -7], [-5, 1, 2, 3], [0, -6, 2, 3]] {
+        let (operand, previous) = named_by_references(tetrahedron_topology(), references);
+        // Healing deletes the neighbour face 101 too.
+        let result = without_face(&without_face(&previous, 100), 101);
+        assert_eq!(
+            bind_between(operand.clone(), previous.clone(), result),
+            (vec![100], vec![prior_feature.clone()]),
+            "{references:?}"
+        );
+        // The operation keeps face 100.
+        let result = without_face(&without_face(&previous, 102), 101);
+        assert_eq!(
+            bind_between(operand, previous, result).0,
+            Vec::<i64>::new(),
+            "{references:?}"
+        );
+    }
+}
+
+#[test]
+fn a_member_whose_earlier_feature_names_bind_two_faces_takes_none() {
+    let (operand, previous) = named_by_references(two_tetrahedra_topology(), [-5; 4]);
+    let result = without_face(&without_face(&previous, 100), 101);
+    assert_eq!(bind_between(operand, previous, result), (vec![], vec![]));
+}
+
+#[test]
+fn a_member_of_a_changed_boundary_takes_the_deleted_face_with_its_earlier_feature_name() {
+    let case = |topology, deleted: [i64; 2]| {
+        let (mut operand, previous) = named_by_references(topology, [-5; 4]);
+        operand.recipe_prefix_bytes = standard_prefix_operand().recipe_prefix_bytes;
+        operand.recipe_references[2].token = "gone".into();
+        let result = without_face(&without_face(&previous, deleted[0]), deleted[1]);
+        bind_between(operand, previous, result)
+    };
+    let own_name = F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind();
+    assert_eq!(
+        case(tetrahedron_topology(), [100, 101]),
+        (vec![100], vec![own_name])
+    );
+    assert_eq!(case(tetrahedron_topology(), [101, 102]), (vec![], vec![]));
+    // Face 104 carries the name too.
+    assert_eq!(
+        case(two_tetrahedra_topology(), [100, 101]),
+        (vec![], vec![])
+    );
+}
+
+#[test]
+fn a_member_takes_its_named_face_instead_of_another_deleted_candidate() {
+    let mut operand = face_operand_21(1, &[0, -1, 3]);
+    change_boundary(&mut operand, 103);
+    let (previous, result) = deletion_topologies(100);
+    let result = without_face(&result, 103);
+    assert_eq!(
+        bind_between(operand, previous, result),
+        (
+            vec![100],
+            vec![F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind()]
+        )
+    );
 }
