@@ -2,12 +2,12 @@
 //! Edge treatment radius, edge, and face support candidates.
 
 use super::body_closures::stable_ref;
-use super::surface_rows::StateRows;
 use super::topology_cache::BoundaryEdges;
-use super::topology_rows::{sole_owners, unique_rows};
+use super::topology_rows::sole_owners;
 use super::treatment_index::TreatmentCache;
 use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::KeyedRows;
+use crate::history_records::keyed_rows::{unique_rows, KeyedRows};
+use crate::history_records::surface_rows::StateRows;
 use crate::history_records::AsmHistoricalTopology;
 
 pub(super) fn terminal_edge_recipe_faces(

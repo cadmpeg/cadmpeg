@@ -31,7 +31,7 @@ fn states(id: &str, state_ids: &[i64]) -> AsmHistory {
 #[test]
 fn a_feature_leaves_a_state_of_its_bound_history_or_of_the_one_holder() {
     let histories = [states("first", &[4, 5]), states("second", &[4, 6])];
-    let scopes = [
+    let scopes = vec![
         scope(100, Some(4)),
         scope(101, Some(6)),
         scope(102, Some(4)),

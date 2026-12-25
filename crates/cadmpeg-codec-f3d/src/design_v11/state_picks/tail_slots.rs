@@ -96,8 +96,7 @@ impl<'a> TailBodies<'a> {
                     .map(|node| {
                         node_slot(
                             records,
-                            &body_rows,
-                            body_slots,
+                            (&body_rows, body_slots),
                             scope_histories,
                             prefix,
                             head_consumed,
@@ -130,8 +129,7 @@ impl<'a> TailBodies<'a> {
             for (record, node) in single {
                 if let Some(slot) = node_slot(
                     records,
-                    &body_rows,
-                    body_slots,
+                    (&body_rows, body_slots),
                     scope_histories,
                     prefix,
                     head_consumed,
@@ -150,8 +148,7 @@ impl<'a> TailBodies<'a> {
                 for node in &nodes {
                     let Some(slot) = node_slot(
                         records,
-                        &body_rows,
-                        body_slots,
+                        (&body_rows, body_slots),
                         scope_histories,
                         prefix,
                         head_consumed,
@@ -315,8 +312,7 @@ fn disambiguated_history_state_pair<'a>(
 /// either is history-only or names a solved body.
 fn node_slot(
     records: &Records,
-    body_rows: &BodyRows<'_>,
-    body_slots: &BodySlotIndex,
+    (body_rows, body_slots): (&BodyRows<'_>, &BodySlotIndex),
     scope_histories: &HashMap<String, String>,
     prefix: &str,
     head_consumed: &BTreeMap<(String, u64), BodyId>,

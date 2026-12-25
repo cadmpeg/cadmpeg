@@ -58,6 +58,27 @@ pub(super) fn extrude_limit_faces_hold<'a>(
     })
 }
 
+/// Whether each pair of profile components names one profile group of `scope`
+/// with two locators, and the two components differ in their occurrences.
+pub(super) fn extrude_profile_places_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    let mut held = HashSet::new();
+    scope.extrude_profile_places().iter().all(|places| {
+        let mut named = groups
+            .clone()
+            .filter(|group| group.record_index == places.group_record_index);
+        let (Some(group), None) = (named.next(), named.next()) else {
+            return false;
+        };
+        held.insert(places.group_record_index)
+            && design::decode::operands::limit_places::selects_profile(group)
+            && group.frame.auxiliary_records.len() == 2
+            && places.own.keys != places.source.keys
+    })
+}
+
 /// Whether the controls of a ruled surface stand after the header that its
 /// property block gives, and its references stand in the scope reference table.
 pub(super) fn ruled_surface_operation_valid(
@@ -1998,6 +2019,7 @@ pub(super) fn validate_parameter_scopes(
                     .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
             })
             && extrude_limit_faces_hold(scope, &scope_groups)
+            && extrude_profile_places_hold(scope, &scope_groups)
             && unique_index;
         if !valid {
             push_constant_finding(

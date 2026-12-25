@@ -2,6 +2,8 @@
 #![allow(clippy::unwrap_used)]
 
 use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::design::container::{Container, UnorderedKind};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::refs::Member;
@@ -1227,6 +1229,21 @@ fn verified_planar_and_axial_relations_emit_typed_joints() {
     assert!(matches!(coincident.connectors[0], JointConnector::Plane(_)));
     assert_eq!(count(&result, "assembly.relation-not-typed"), 0);
     assert_eq!(records(&result).len(), 2);
+    // The relation list is a set of relations, and state 1 is active.
+    let design = &result.ir().design;
+    let [Container::Unordered { kind, members, .. }] = design.containers.as_slice() else {
+        panic!("one unordered container: {:?}", design.containers);
+    };
+    assert_eq!(*kind, UnorderedKind::Group);
+    let members = members.iter().collect::<Vec<_>>();
+    let [Member::Feature(member)] = members.as_slice() else {
+        panic!("one member: {members:?}");
+    };
+    let feature = design.features.iter().find(|feature| feature.id == *member);
+    assert_eq!(
+        feature.and_then(|feature| feature.suppressed.clone()),
+        Some(Dimension::Literal(false))
+    );
 
     // Axis pick tags 3 and 23 emit a Concentric joint when collinear.
     let a_first = RelationSpec::Raw {

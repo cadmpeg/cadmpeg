@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edge that a constant-radius blend face replaces.
 
-use super::surface_rows::StateRows;
-use super::topology_rows::unique_rows;
 use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::KeyedRows;
+use crate::history_records::keyed_rows::{unique_rows, KeyedRows};
+use crate::history_records::surface_rows::StateRows;
 use crate::history_records::{
     AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
     AsmHistoricalTopology,

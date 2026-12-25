@@ -19,6 +19,7 @@ use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::history_records::chain::interval::StateInterval;
 use crate::history_records::states::{histories_of_scope, unique_history_state_pair};
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
@@ -94,7 +95,7 @@ pub(crate) fn bind(
             .interval(current, previous.state_id)
             .filter(|_| replaces_profile)
             .iter()
-            .flat_map(|interval| interval.transitions())
+            .flat_map(StateInterval::transitions)
             .flat_map(|transition| transition.topology.faces.deleted.iter().copied())
             .collect();
         if !name_faces(&members, input, &topology, &deleted, losses) {

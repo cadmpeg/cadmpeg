@@ -493,7 +493,7 @@ fn generated_source_less_drops_lossy_design_link_metadata() {
         &source_less,
         None,
         "export/native.records-omitted",
-        "contiguous ordinals",
+        "persistent links whose group numbers have a gap",
     );
 }
 

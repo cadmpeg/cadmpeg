@@ -678,7 +678,7 @@ impl RunRows<i64> for RepeatedSlot {
     }
 
     fn rows(self) -> impl Iterator<Item = i64> {
-        std::iter::repeat_n(self.slot, self.count)
+        (0..self.count).map(move |_| self.slot)
     }
 }
 
