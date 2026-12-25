@@ -839,6 +839,17 @@ pub(crate) fn affine_parameter_map(source: [f64; 2], target: [f64; 2]) -> Option
     Some((scale.get(), offset.get()))
 }
 
+/// The interval on which a pcurve on a Type 120 or 122 surface states the
+/// parameter of the directrix: the unit interval of a line entity, else the
+/// interval `stated` of the construction.
+pub(crate) fn directrix_file_interval(is_line: bool, stated: Option<[f64; 2]>) -> Option<[f64; 2]> {
+    if is_line {
+        Some([0.0, 1.0])
+    } else {
+        stated
+    }
+}
+
 mod analytic_surfaces;
 pub(crate) mod annotation;
 mod brep;
@@ -847,6 +858,7 @@ mod conics;
 pub(crate) mod copious;
 mod csg;
 pub(crate) mod curve_conversion;
+mod curve_uses;
 pub(crate) mod drawing;
 mod free_edge;
 pub(crate) mod geometry;

@@ -333,7 +333,12 @@ mod tests {
         };
         let mut constraint = crate::sketch::read::design_constraint(
             &crate::sketch::read::PendingConstraint {
-                decision: crate::sketch::read::RelationDecision::Horizontal(entity.clone()),
+                decision: crate::sketch::read::RelationDecision::Typed(
+                    cadmpeg_ir::design::ops::sketch::SketchRelation::Horizontal {
+                        a: cadmpeg_ir::design::ops::sketch::Operand::Entity(entity.clone()),
+                        b: None,
+                    },
+                ),
                 orientation: None,
                 id: mint::<cadmpeg_ir::design::ids::SketchConstraintId>(
                     "inventor:design:sketch-constraint#horizontal",

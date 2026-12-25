@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conic branch selection from the stored display samples of an edge row.
 
+use cadmpeg_ir::eval::edge_range::sampled_arc_runs_forward;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -19,47 +20,16 @@ pub(in crate::families::standard::decode) fn sampled_conic_branch(
     if endpoints[0] == endpoints[1] {
         return None;
     }
-    let candidates = match conic {
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
-            let mut reversed = *circle;
-            reversed.reverse_parameterization();
-            [*circle, reversed]
-                .map(|circle| CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)) => {
-            let mut reversed = *ellipse;
-            reversed.reverse_parameterization();
-            [*ellipse, reversed]
-                .map(|ellipse| CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)))
-        }
-        _ => return None,
+    let CurveGeometry::Solved(solved) = conic else {
+        return None;
     };
-    let mut selected = None;
-    for candidate in candidates {
-        if let Some(range) = followed_interval(&candidate, endpoints, samples) {
-            if selected.is_some() {
-                return None;
-            }
-            selected = Some((candidate, range));
-        }
-    }
-    selected
-}
-
-/// The increasing interval from the start point to the end point when the
-/// samples advance along it.
-fn followed_interval(
-    conic: &CurveGeometry,
-    [start, end]: [Point3; 2],
-    samples: &[Point3],
-) -> Option<[f64; 2]> {
-    let (center, normal, least_radius): (Point3, Vector3, f64) = match conic {
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => (
+    let (center, normal, least_radius): (Point3, Vector3, f64) = match solved {
+        SolvedCurveGeometry::Circle(circle) => (
             circle.center().get(),
             *circle.frame().axis().as_raw(),
             circle.radius().get(),
         ),
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)) => (
+        SolvedCurveGeometry::Ellipse(ellipse) => (
             ellipse.center().get(),
             *ellipse.frame().axis().as_raw(),
             ellipse.minor_radius().get(),
@@ -75,29 +45,24 @@ fn followed_interval(
             .then(|| standard_analytic_curve_angle(conic, point))
             .flatten()
     };
-    let first = angle(start)?;
-    let sweep = (angle(end)? - first).rem_euclid(std::f64::consts::TAU);
-    let mut previous = 0.0;
-    for &sample in samples {
-        let offset = (angle(sample)? - first).rem_euclid(std::f64::consts::TAU);
-        let offset = if offset <= sweep {
-            offset
-        } else if offset - sweep <= slack {
-            sweep
-        } else if std::f64::consts::TAU - offset <= slack {
-            0.0
-        } else {
-            return None;
-        };
-        if !(-slack..=SAMPLE_STEP_LIMIT_RAD + slack).contains(&(offset - previous)) {
-            return None;
-        }
-        previous = offset;
-    }
-    if sweep - previous > SAMPLE_STEP_LIMIT_RAD + slack {
+    let ends = [angle(endpoints[0])?, angle(endpoints[1])?];
+    if ends[0] == ends[1] {
         return None;
     }
-    crate::nurbs::canonical_periodic_range([first, first + sweep])
+    let angles = samples
+        .iter()
+        .map(|&sample| angle(sample))
+        .collect::<Option<Vec<_>>>()?;
+    let mut oriented = solved.clone();
+    let mut directed = ends;
+    if !sampled_arc_runs_forward(ends, &angles, SAMPLE_STEP_LIMIT_RAD, slack)? {
+        oriented.reverse_parameterization()?;
+        directed = ends.map(|angle| -angle);
+    }
+    let [first, last] = directed;
+    let sweep = (last - first).rem_euclid(std::f64::consts::TAU);
+    let range = crate::nurbs::canonical_periodic_range([first, first + sweep])?;
+    Some((CurveGeometry::Solved(oriented), range))
 }
 
 #[cfg(test)]

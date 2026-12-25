@@ -329,36 +329,32 @@ pub(super) fn project(
             || (matches!(entry.form, 11..=13)
                 && tuple_count == 1
                 && matches!(global.global_table(), GlobalTable::V4_0));
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                let stem = crate::ids::Stem::directory(entry.sequence);
-                let record: Option<cadmpeg_ir::ids::Identity> = if presentation_form(entry.form) {
-                    None
-                } else if projects_as_points {
-                    (tuple_count == 1).then(|| crate::ids::point(&stem.tail_index(1_usize)).into())
-                } else {
-                    Some(crate::ids::curve(&stem).into())
-                };
-                super::give_up_needing(
-                    &mut losses,
-                    entry,
-                    record,
-                    message.needs(),
-                    message.cause(),
-                    copious_note(entry, format_args!("{message}")),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    let stem = crate::ids::Stem::directory(entry.sequence);
+                    let record: Option<cadmpeg_ir::ids::Identity> = if presentation_form(entry.form)
+                    {
+                        None
+                    } else if projects_as_points {
+                        (tuple_count == 1)
+                            .then(|| crate::ids::point(&stem.tail_index(1_usize)).into())
+                    } else {
+                        Some(crate::ids::curve(&stem).into())
+                    };
+                    super::give_up_needing(
+                        &mut losses,
+                        entry,
+                        record,
+                        message.needs(),
+                        message.cause(),
+                        copious_note(entry, format_args!("{message}")),
+                    );
+                    continue;
+                }
+            };
         let (tuple_start, tuple_width, common_z) = match interpretation {
             1 => {
                 let Some(z) = record.number(3).and_then(FiniteReal::new) else {

@@ -506,6 +506,7 @@ fn select_target(
     matching.next().is_none().then_some(selected)
 }
 
+pub(crate) mod opposed_normal;
 pub(crate) mod other_component;
 #[cfg(test)]
 mod tests;

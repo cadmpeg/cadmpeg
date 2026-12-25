@@ -393,6 +393,26 @@ fn a_profile_that_shows_a_size_twice_draws_the_hole_that_one_dimension_draws() {
     assert!(matches!(hole.tip, Some(HoleTip::Point(angle)) if angle.name == Some("f")));
 }
 
+/// A plain sign marks a dimension as a tag does, and a fit or a comment is no part of its size.
+#[test]
+fn a_profile_reads_the_mark_and_the_number_of_each_dimension_text() {
+    let mut profile = native_history().features.remove(0);
+    profile.parameters = [
+        (cadmpeg_core::nonblank_literal!("a"), "\u{2300}5 H7".into()),
+        (cadmpeg_core::nonblank_literal!("b"), "9 (REF)".into()),
+        (cadmpeg_core::nonblank_literal!("c"), "R0.5".into()),
+    ]
+    .into_iter()
+    .collect();
+    let hole = hole_sketch_construction(&profile).expect("a drilled hole");
+    assert_eq!(hole.diameter.get(), 5.0);
+    assert_eq!(
+        hole.depth.map(cadmpeg_ir::scalar::PositiveLength::get),
+        Some(9.0)
+    );
+    assert_eq!(hole.tip, Some(HoleTip::Flat));
+}
+
 /// The first native feature, with an entry diameter `12.2`, a terminal
 /// diameter `13.66623` and a depth `42`.
 fn tapered_hole_feature() -> crate::records::Feature {

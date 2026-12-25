@@ -1162,6 +1162,18 @@
           "kind": "namespaced",
           "value": {
             "namespace": "f3d",
+            "code": "design.body-physical-material-unresolved",
+            "kind": "reference_graph_not_closed"
+          }
+        },
+        "severity": "warning",
+        "message": "Body f3d:brep:entity#1 names the physical material PrismMaterial-018 (99999999-8888-8777-A666-555555555555), which no Protein library of the document states once; its physical material and density stay unbound."
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
             "code": "sketch.curve-tail-construction-assumed",
             "kind": "metadata_not_transferred"
           }

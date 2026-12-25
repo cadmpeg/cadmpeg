@@ -10,7 +10,7 @@ use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
 };
 
-const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
+pub(super) const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
 
 pub(super) fn flag_byte_at(bytes: &[u8], offset: usize) -> Option<bool> {
     match bytes.get(offset)? {

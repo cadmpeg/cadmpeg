@@ -914,9 +914,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         };
         let surface_feet = [hoist_side(&sides[0]), hoist_side(&sides[1])];
         let closed = match spine {
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
+            CurveGeometry::Solved(solved @ SolvedCurveGeometry::Nurbs(nurbs)) => {
                 cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                    .map(|domain| spline_closes(ctx, spine, nurbs, domain.endpoints()))
+                    .map(|domain| spline_closes(ctx, solved, nurbs, domain.endpoints()))
             }
             _ => None,
         };

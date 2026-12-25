@@ -163,6 +163,18 @@ impl SegmentType {
     pub(crate) fn table_position(&self) -> (&str, u64) {
         (self.id.stream(), self.data.byte_offset)
     }
+    /// Puts the version, the GUIDs and the entity ids of `before` back at the
+    /// locations that this entry states.
+    pub(crate) fn restore_values(&mut self, before: &Self) {
+        self.data.version = before.version;
+        self.data.type_guid.clone_from(&before.type_guid);
+        if self.base_type_guid.offset() == before.base_type_guid.offset() {
+            self.data.base_type_guid.clone_from(&before.base_type_guid);
+        }
+        if self.entities.offsets().eq(before.entities.offsets()) {
+            self.data.entities.clone_from(&before.entities);
+        }
+    }
     #[cfg(test)]
     pub(crate) fn set_module(&mut self, module: String) {
         self.data.module = module;
@@ -595,33 +607,41 @@ impl DesignFeatureTimeline {
         })
     }
 
+    /// Admits `records`, the records that the list `member` names, where they
+    /// are items of the timeline in item order.
+    fn admit_items(
+        &self,
+        member: &str,
+        mut records: impl Iterator<Item = u64>,
+    ) -> Result<(), String> {
+        let mut items = self.frame.items().iter();
+        if records.all(|record| items.any(|item| item.value == record)) {
+            Ok(())
+        } else {
+            Err(format!(
+                "timeline.{member} must name items of the timeline in item order"
+            ))
+        }
+    }
+
     /// This timeline with the stored state of some of its items.
     pub(crate) fn with_item_tails(
         mut self,
         item_tails: Vec<DesignTimelineItemTail>,
     ) -> Result<Self, String> {
-        let mut items = self.frame.items().iter();
-        for tail in &item_tails {
-            if !items.any(|item| item.value == tail.record_index) {
-                return Err(
-                    "timeline.item_tails must name items of the timeline in item order".into(),
-                );
-            }
-        }
+        self.admit_items(
+            "item_tails",
+            item_tails.iter().map(|tail| tail.record_index),
+        )?;
         self.item_tails = item_tails;
         Ok(self)
     }
 
     /// This timeline with the occurrence paths of some of its pins.
     pub(crate) fn with_pins(mut self, pins: Vec<DesignTimelinePin>) -> Result<Self, String> {
-        let mut items = self.frame.items().iter();
-        for pin in &pins {
-            if !items.any(|item| item.value == pin.record_index) {
-                return Err("timeline.pins must name items of the timeline in item order".into());
-            }
-            if pin.occurrence_keys.is_empty() {
-                return Err("timeline.pins must name an occurrence each".into());
-            }
+        self.admit_items("pins", pins.iter().map(|pin| pin.record_index))?;
+        if pins.iter().any(|pin| pin.occurrence_keys.is_empty()) {
+            return Err("timeline.pins must name an occurrence each".into());
         }
         self.pins = pins;
         Ok(self)
@@ -629,12 +649,7 @@ impl DesignFeatureTimeline {
 
     /// This timeline with the linked scopes of some of its paste objects.
     pub(crate) fn with_pastes(mut self, pastes: Vec<DesignTimelinePaste>) -> Result<Self, String> {
-        let mut items = self.frame.items().iter();
-        for paste in &pastes {
-            if !items.any(|item| item.value == paste.record_index) {
-                return Err("timeline.pastes must name items of the timeline in item order".into());
-            }
-        }
+        self.admit_items("pastes", pastes.iter().map(|paste| paste.record_index))?;
         self.pastes = pastes;
         Ok(self)
     }

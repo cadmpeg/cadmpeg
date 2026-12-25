@@ -27,6 +27,7 @@ use super::direct_face::{
 };
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::limit_face::DesignExtrudeLimitFace;
+use super::extrude::opposed_normal::DesignExtrudeOpposedNormal;
 use super::extrude::profile_places::DesignProfilePlaces;
 use super::extrude::{
     DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
@@ -84,6 +85,12 @@ cadmpeg_core::named_optional_field!(
     deserialize_occurrence_transfer_intent,
     super::occurrence_transfer::DesignOccurrenceTransferIntent,
     "occurrence_transfer_intent"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_component_pattern,
+    super::patterns::DesignComponentPatternRun,
+    "component_pattern"
 );
 
 cadmpeg_core::named_optional_field!(
@@ -361,6 +368,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_extrude_target_words,
     DesignExtrudeTargetWords,
     "extrude_target_words"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_extrude_opposed_normal,
+    DesignExtrudeOpposedNormal,
+    "extrude_opposed_normal"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_fixed_chamfer_parameters,
@@ -659,8 +671,6 @@ cadmpeg_core::named_optional_field!(
 pub(crate) struct DesignSplitScope {
     pub(crate) extend_tool: Option<crate::records::identity::Located<bool>>,
 }
-
-rewrite_native_record!(DesignSplitScope, []; {extend_tool});
 
 impl ScopePayloadCompleteness for DesignSplitScope {
     fn is_uninterpreted(&self) -> bool {
@@ -1033,33 +1043,6 @@ macro_rules! design_feature_kinds {
             Native(DesignNativeFeatureName),
         }
 
-        impl cadmpeg_ir::schema::rewrite::typed::RewriteIdentities for DesignScopePayload {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("walk native typed references")?;
-                match self {
-                    $(Self::$variant(value) => value.visit_identity_references(ctx, visitor),)+
-                    $(Self::$fixed(value) => value.visit_identity_references(ctx, visitor),)+
-                    $(Self::$required(value) => value.visit_identity_references(ctx, visitor),)+
-                    $(Self::$unit => Ok(()),)+
-                    Self::Native(name) => name.visit_identity_references(ctx, visitor),
-                }
-            }
-            fn rewrite_identities(
-                self,
-                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-                map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>,
-            ) -> Result<Self, cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("rewrite native scope payload")?;
-                match self {
-                    $(Self::$variant(value) => Ok(Self::$variant(value.rewrite_identities(ctx, map)?)),)+
-                    $(Self::$fixed(value) => Ok(Self::$fixed(value.rewrite_identities(ctx, map)?)),)+
-                    $(Self::$required(value) => Ok(Self::$required(value.rewrite_identities(ctx, map)?)),)+
-                    $(Self::$unit => Ok(Self::$unit),)+
-                    Self::Native(name) => Ok(Self::Native(name)),
-                }
-            }
-        }
-
         /// Mutable construction fields with a fixed feature family.
         pub(crate) enum DesignScopePayloadMut<'a> {
             $($variant(&'a mut $payload),)+
@@ -1330,6 +1313,9 @@ pub(crate) struct DesignParameterScope {
     /// The occurrences that an insert, a paste or a derived instance places.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) placed_occurrences: Option<super::assembly_features::DesignPlacedOccurrences>,
+    /// The seeds and the copies of a component pattern.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) component_pattern: Option<super::patterns::DesignComponentPatternRun>,
     /// What an extrusion or a revolution selects as its profile and its axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) swept_selection: Option<super::swept_selection::DesignSweptSelection>,
@@ -1388,6 +1374,10 @@ pub(crate) struct DesignParameterScope {
     /// Resolved profile selections for construction operand groups (e.g. Loft sections).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
+    /// The components of each operand group that selects in another component,
+    /// on a scope that sweeps a profile and is no Extrude.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) operand_places: Vec<DesignProfilePlaces>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) captured_positions: Option<Box<super::position::DesignCapturedPositions>>,
     /// Family-specific construction records.
@@ -1498,6 +1488,12 @@ struct DesignParameterScopeSerde {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_component_pattern"
+    )]
+    component_pattern: Option<super::patterns::DesignComponentPatternRun>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_swept_selection"
     )]
     swept_selection: Option<super::swept_selection::DesignSweptSelection>,
@@ -1567,6 +1563,8 @@ struct DesignParameterScopeSerde {
     profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    operand_places: Vec<DesignProfilePlaces>,
     /// Globally unique deterministic identifier for this native record.
     id: String,
     /// Byte offset of the primary indexed record header.
@@ -2371,6 +2369,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.extrude_native_profiles.is_none()
                 && extrude.join_consumed_bodies.is_none()
                 && extrude.extrude_limit_faces.is_empty()
+                && extrude.extrude_opposed_normal.is_none()
                 && extrude.extrude_profile_places.is_empty()
         }
     }
@@ -2467,6 +2466,13 @@ pub(crate) struct DesignExtrudeScope {
     /// The faces of other components that end sides of the Extrude.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) extrude_limit_faces: Vec<DesignExtrudeLimitFace>,
+    /// The stored profile normal, where the Sketch has the opposite z axis.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_extrude_opposed_normal"
+    )]
+    pub(crate) extrude_opposed_normal: Option<DesignExtrudeOpposedNormal>,
     /// The components of each profile group that selects in another component.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) extrude_profile_places: Vec<DesignProfilePlaces>,
@@ -3404,6 +3410,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let occurrence_transfer = wire.occurrence_transfer.take();
         let occurrence_transfer_intent = wire.occurrence_transfer_intent.take();
         let placed_occurrences = wire.placed_occurrences.take();
+        let component_pattern = wire.component_pattern.take();
         let swept_selection = wire.swept_selection.take();
         let mesh_sources = std::mem::take(&mut wire.mesh_sources);
         let mesh_tessellation = wire.mesh_tessellation.take();
@@ -3422,6 +3429,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let identity_history = wire.identity_history.take();
         let profile_regions = std::mem::take(&mut wire.profile_regions);
         let group_profiles = std::mem::take(&mut wire.group_profiles);
+        let operand_places = std::mem::take(&mut wire.operand_places);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
             id: wire.id,
             byte_offset: wire.byte_offset,
@@ -3495,6 +3503,20 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         {
             return Err(DesignParameterScopePayloadError(
                 "occurrence_transfer_intent disagrees with scope".into(),
+            ));
+        }
+        if component_pattern.as_ref().is_some_and(|run| {
+            !run.is_consistent()
+                || !matches!(
+                    admitted.kind(),
+                    DesignFeatureKind::RPattern
+                        | DesignFeatureKind::RectangularPattern
+                        | DesignFeatureKind::CPattern
+                        | DesignFeatureKind::CircularPattern
+                )
+        }) {
+            return Err(DesignParameterScopePayloadError(
+                "component_pattern disagrees with scope".into(),
             ));
         }
         if let Some(name) = wire.display_name.as_deref() {
@@ -3585,6 +3607,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.occurrence_transfer = occurrence_transfer;
         admitted.occurrence_transfer_intent = occurrence_transfer_intent;
         admitted.placed_occurrences = placed_occurrences;
+        admitted.component_pattern = component_pattern;
         admitted.swept_selection = swept_selection;
         if mesh_tessellation.as_ref().is_some_and(|tessellation| {
             admitted.kind_name() != "MeshTessellate"
@@ -3653,6 +3676,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.identity_history = identity_history;
         admitted.profile_regions = profile_regions;
         admitted.group_profiles = group_profiles;
+        admitted.operand_places = operand_places;
         if wire.derived_base_owner.is_some_and(|owner| {
             !super::derived_base::is_derived_base(&admitted)
                 || !owner.frame_holds(admitted.byte_offset(), admitted.paired_byte_offset())
@@ -3710,6 +3734,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             occurrence_transfer: scope.occurrence_transfer,
             occurrence_transfer_intent: scope.occurrence_transfer_intent,
             placed_occurrences: scope.placed_occurrences,
+            component_pattern: scope.component_pattern,
             swept_selection: scope.swept_selection,
             mesh_sources: scope.mesh_sources,
             mesh_tessellation: scope.mesh_tessellation,
@@ -3728,6 +3753,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             identity_history: scope.identity_history,
             profile_regions: scope.profile_regions,
             group_profiles: scope.group_profiles,
+            operand_places: scope.operand_places,
             id: scope.id,
             byte_offset: scope.byte_offset,
             class_tag: scope.class_tag.into(),
@@ -4405,6 +4431,7 @@ impl DesignParameterScope {
             occurrence_transfer: None,
             occurrence_transfer_intent: None,
             placed_occurrences: None,
+            component_pattern: None,
             swept_selection: None,
             mesh_sources: Vec::new(),
             mesh_tessellation: None,
@@ -4423,6 +4450,7 @@ impl DesignParameterScope {
             identity_history: None,
             profile_regions: Vec::new(),
             group_profiles: Vec::new(),
+            operand_places: Vec::new(),
             payload: draft.payload,
             unclosed_construction_operand_groups: draft.unclosed_construction_operand_groups,
             deleted_members: draft.deleted_members,
@@ -5280,6 +5308,11 @@ impl DesignParameterScope {
             .map_or(&[], |extrude| extrude.extrude_limit_faces.as_slice())
     }
 
+    pub(crate) fn extrude_opposed_normal(&self) -> Option<DesignExtrudeOpposedNormal> {
+        self.extrude()
+            .and_then(|extrude| extrude.extrude_opposed_normal)
+    }
+
     /// The components of each profile group that selects in another component.
     pub(crate) fn extrude_profile_places(&self) -> &[DesignProfilePlaces] {
         self.extrude()
@@ -5634,8 +5667,6 @@ impl DesignParameterScope {
 mod tests;
 
 mod serialize;
-
-mod identity_rewrite;
 
 cadmpeg_core::named_optional_field!(
     deserialize_bend_operation,

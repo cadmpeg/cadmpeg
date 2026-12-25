@@ -12,13 +12,13 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, AngleSector, DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure,
-    SketchConstraint as DesignConstraint, SketchRelation,
+    AngleOperands, AngleSector, Operand, Planar, PlanarCurve, SketchConstraint as DesignConstraint,
+    SketchRelation,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::regions::ArrangedEntity;
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::design::stated_relation::StoredOperand;
+use cadmpeg_ir::design::stated_relation::{EntityClass, StoredOperand};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
@@ -74,6 +74,18 @@ pub(crate) struct ReadEntity {
 impl ReadEntity {
     pub(crate) fn is_point(&self) -> bool {
         matches!(self.curve.planar, Some(PlanarCurve::Point(_)))
+    }
+
+    /// The class of the entity, `None` where its record states none.
+    pub(crate) fn class(&self) -> Option<EntityClass> {
+        if let Some(planar) = &self.curve.planar {
+            return Some(planar.into());
+        }
+        match self.curve.native_kind.as_ref()?.as_str() {
+            "ellipse" => Some(EntityClass::Ellipse),
+            "spline" | "member_curve" => Some(EntityClass::Curve),
+            _ => None,
+        }
     }
 }
 
@@ -265,47 +277,12 @@ pub(crate) struct NativeOperand {
     pub(crate) record: Option<String>,
 }
 
-/// The sketch coordinate that two entities share.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CoordinateAxis {
-    U,
-    V,
-}
-
 /// The relation decided from one constraint record.
 #[derive(Clone)]
 pub(crate) enum RelationDecision {
-    Coincident([SketchEntityId; 2]),
-    Parallel([SketchEntityId; 2]),
-    Perpendicular([SketchEntityId; 2]),
-    Tangent([SketchEntityId; 2]),
-    Horizontal(SketchEntityId),
-    Vertical(SketchEntityId),
-    HorizontalDistance {
-        first: SketchEntityId,
-        second: SketchEntityId,
-        parameter: ParameterId,
-    },
-    VerticalDistance {
-        first: SketchEntityId,
-        second: SketchEntityId,
-        parameter: ParameterId,
-    },
-    Radius {
-        entity: SketchEntityId,
-        parameter: ParameterId,
-    },
-    Diameter {
-        entity: SketchEntityId,
-        parameter: ParameterId,
-    },
-    Equal([SketchEntityId; 2]),
-    Distance {
-        first: SketchEntityId,
-        second: SketchEntityId,
-        parameter: ParameterId,
-        doubled: bool,
-    },
+    /// A relation that the record states in full.
+    Typed(SketchRelation<Planar>),
+    /// An angle between two lines, whose sector the solved geometry decides.
     Angle {
         first: SketchEntityId,
         second: SketchEntityId,
@@ -314,26 +291,6 @@ pub(crate) enum RelationDecision {
         flags: u16,
         /// The native name of the selector word.
         sector: cadmpeg_core::text::NonBlankString,
-    },
-    Fixed(SketchEntityId),
-    SameCoordinate {
-        first: SketchEntityId,
-        second: SketchEntityId,
-        axis: CoordinateAxis,
-    },
-    Collinear([SketchEntityId; 2]),
-    EqualDistance {
-        first: [SketchEntityId; 2],
-        second: [SketchEntityId; 2],
-    },
-    Symmetric {
-        first: SketchEntityId,
-        second: SketchEntityId,
-        axis: SketchEntityId,
-    },
-    Midpoint {
-        point: SketchEntityId,
-        of: SketchEntityId,
     },
     Native {
         native_kind: cadmpeg_core::text::NonBlankString,
@@ -438,31 +395,7 @@ fn design_relation(
 ) -> SketchRelation<Planar> {
     let entity = |id: &SketchEntityId| Operand::Entity(id.clone());
     match decision {
-        RelationDecision::Coincident([a, b]) => SketchRelation::Coincident {
-            a: entity(a),
-            b: entity(b),
-        },
-        RelationDecision::Parallel([a, b]) => SketchRelation::Parallel {
-            a: entity(a),
-            b: entity(b),
-        },
-        RelationDecision::Perpendicular([a, b]) => SketchRelation::Perpendicular {
-            a: entity(a),
-            b: entity(b),
-        },
-        RelationDecision::Tangent([a, b]) => SketchRelation::Tangent {
-            a: entity(a),
-            b: entity(b),
-            contact: None,
-        },
-        RelationDecision::Horizontal(id) => SketchRelation::Horizontal {
-            a: entity(id),
-            b: None,
-        },
-        RelationDecision::Vertical(id) => SketchRelation::Vertical {
-            a: entity(id),
-            b: None,
-        },
+        RelationDecision::Typed(relation) => relation.clone(),
         RelationDecision::Angle {
             first,
             second,
@@ -477,89 +410,6 @@ fn design_relation(
             }),
             value: Dimension::Parameter(parameter.clone()),
         },
-        RelationDecision::Fixed(id) => SketchRelation::Fixed { of: entity(id) },
-        RelationDecision::Equal(members) => SketchRelation::Equal {
-            members: members.iter().map(entity).collect(),
-        },
-        RelationDecision::Midpoint { point, of } => SketchRelation::Midpoint {
-            point: point.clone(),
-            of: entity(of),
-        },
-        RelationDecision::SameCoordinate {
-            first,
-            second,
-            axis,
-        } => match axis {
-            CoordinateAxis::U => SketchRelation::Vertical {
-                a: entity(first),
-                b: Some(entity(second)),
-            },
-            CoordinateAxis::V => SketchRelation::Horizontal {
-                a: entity(first),
-                b: Some(entity(second)),
-            },
-        },
-        RelationDecision::Symmetric {
-            first,
-            second,
-            axis,
-        } => SketchRelation::Symmetric {
-            a: entity(first),
-            b: entity(second),
-            about: entity(axis),
-        },
-        RelationDecision::EqualDistance { first, second } => SketchRelation::EqualDistance {
-            first: [entity(&first[0]), entity(&first[1])],
-            second: [entity(&second[0]), entity(&second[1])],
-        },
-        RelationDecision::Distance {
-            first,
-            second,
-            parameter,
-            doubled,
-        } => SketchRelation::Distance {
-            a: entity(first),
-            b: entity(second),
-            along: Some(DistanceAxis::Aligned),
-            doubled: doubled.then_some(true),
-            value: Dimension::Parameter(parameter.clone()),
-        },
-        RelationDecision::HorizontalDistance {
-            first,
-            second,
-            parameter,
-        } => SketchRelation::Distance {
-            a: entity(first),
-            b: entity(second),
-            along: Some(DistanceAxis::Horizontal),
-            doubled: None,
-            value: Dimension::Parameter(parameter.clone()),
-        },
-        RelationDecision::VerticalDistance {
-            first,
-            second,
-            parameter,
-        } => SketchRelation::Distance {
-            a: entity(first),
-            b: entity(second),
-            along: Some(DistanceAxis::Vertical),
-            doubled: None,
-            value: Dimension::Parameter(parameter.clone()),
-        },
-        RelationDecision::Radius { entity, parameter } => SketchRelation::Radial {
-            of: entity.clone(),
-            measure: RadialMeasure::Radius,
-            value: Dimension::Parameter(parameter.clone()),
-        },
-        RelationDecision::Diameter { entity, parameter } => SketchRelation::Radial {
-            of: entity.clone(),
-            measure: RadialMeasure::Diameter,
-            value: Dimension::Parameter(parameter.clone()),
-        },
-        RelationDecision::Collinear([a, b]) => SketchRelation::Collinear {
-            a: entity(a),
-            b: entity(b),
-        },
         RelationDecision::Native {
             native_kind,
             entities: named,
@@ -567,14 +417,12 @@ fn design_relation(
             operands,
             ..
         } => {
-            let mut stated = Vec::with_capacity(operands.len() + named.len());
-            for operand in operands {
-                stated.push(match recorded_entity(operand, entities, sketch) {
-                    Some(entity) => entity,
-                    None => stored_operand(operand)
-                        .unresolved(cadmpeg_ir::codec_id!("inventor"), &Anchor::Input),
-                });
-            }
+            let mut stated = StoredOperand::operands(
+                &cadmpeg_ir::codec_id!("inventor"),
+                &Anchor::Input,
+                operands.iter().map(stored_operand),
+                |operand| recorded_entity(operand.record?, entities, sketch),
+            );
             for id in named {
                 let operand = Operand::Entity(id.clone());
                 if !stated.contains(&operand) {
@@ -602,14 +450,13 @@ fn relation_kind(
     cadmpeg_core::nonblank_literal!("inventor").qualify(native_kind.as_str())
 }
 
-/// The entity of this sketch whose record `operand` names, when exactly one
-/// entity carries that record.
+/// The entity of this sketch that carries the record `native`, when exactly
+/// one does.
 fn recorded_entity(
-    operand: &NativeOperand,
+    native: &str,
     entities: &[ReadEntity],
     sketch: &SketchId,
 ) -> Option<Operand<Planar>> {
-    let native = operand.record.as_deref()?;
     let mut named = entities
         .iter()
         .filter(|entity| &entity.sketch == sketch && entity.native_ref.as_deref() == Some(native));
@@ -968,45 +815,20 @@ mod tests {
     }
 
     #[test]
-    fn radius_and_horizontal_state_the_decided_relation() {
-        let radius = parameter("radius");
+    fn a_typed_decision_is_the_relation_without_a_loss() {
+        let relation = SketchRelation::Horizontal {
+            a: Operand::Entity(entity_id("line")),
+            b: None,
+        };
         let stated = design_constraint(
-            &pending(
-                RelationDecision::Radius {
-                    entity: entity_id("circle"),
-                    parameter: radius.clone(),
-                },
-                None,
-            ),
+            &pending(RelationDecision::Typed(relation.clone()), None),
             &[],
             &BTreeMap::new(),
             &BTreeMap::new(),
         );
-        assert_eq!(
-            stated.design.relation,
-            SketchRelation::Radial {
-                of: entity_id("circle"),
-                measure: RadialMeasure::Radius,
-                value: Dimension::Parameter(radius),
-            }
-        );
+        assert_eq!(stated.design.relation, relation);
+        assert!(stated.design.native_options.is_empty());
         assert!(stated.loss.is_none());
-
-        let horizontal = design_constraint(
-            &pending(RelationDecision::Horizontal(entity_id("line")), None),
-            &[],
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-        );
-        assert_eq!(
-            horizontal.design.relation,
-            SketchRelation::Horizontal {
-                a: Operand::Entity(entity_id("line")),
-                b: None,
-            }
-        );
-        assert!(horizontal.design.native_options.is_empty());
-        assert!(horizontal.loss.is_none());
     }
 
     #[test]

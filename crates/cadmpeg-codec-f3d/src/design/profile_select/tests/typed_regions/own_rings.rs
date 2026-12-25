@@ -4,6 +4,7 @@ use super::super::super::own_rings::{resolve_group, Coincident};
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_ir::scalar::Angle;
+use std::f64::consts::FRAC_PI_2;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
@@ -612,4 +613,69 @@ fn an_arc_along_a_circle_makes_coincident_edges_of_a_hole() {
         loop_lengths(SIDES, &shapes, &rings, Coincident::Assumed),
         (Some(vec![4, 1, 1]), true)
     );
+}
+
+#[test]
+fn few_lines_can_run_against_the_flags_of_a_ring_on_request() {
+    let mut rounded = SIDES;
+    rounded[1] = Shape::Arc((20.0, 5.0), 5.0, [-FRAC_PI_2, FRAC_PI_2]);
+    let flags = Coincident::AssumedWithLinesAgainstFlags;
+    for (outline, against, lengths) in [
+        (SIDES, &[1][..], Some(vec![4])),
+        (SIDES, &[1, 3][..], None),
+        (SIDES, &[1, 2, 3, 4][..], None),
+        (rounded, &[3][..], Some(vec![4])),
+        (rounded, &[2][..], None),
+    ] {
+        let ring = WHOLE_SIDES.map(|(id, _)| (id, [u32::from(against.contains(&id)), 1, 1]));
+        let rings = [ring.to_vec()];
+        assert_eq!(
+            loop_lengths(outline, &[], &rings, flags),
+            (lengths, false),
+            "against {against:?}"
+        );
+        assert_eq!(
+            loop_lengths(outline, &[], &rings, Coincident::Assumed),
+            (None, false),
+            "against {against:?}"
+        );
+    }
+}
+
+/// The arc ends below the top line by more than rounding noise and by less than
+/// the tolerance, so the two have no crossing.
+#[test]
+fn the_end_of_an_arc_that_touches_a_line_cuts_it() {
+    let outline = [
+        Shape::Line((0.0, -1.0), (7.0, -1.0)),
+        Shape::Arc(
+            (10.0, -5.0 - 1.0e-11),
+            5.0,
+            [FRAC_PI_2, 4.0_f64.atan2(-3.0)],
+        ),
+        Shape::Line((20.0, 0.0), (0.0, 0.0)),
+        Shape::Line((0.0, 0.0), (0.0, -1.0)),
+    ];
+    for (bottom, piece, coincident, lengths) in [
+        (0, 2, Coincident::Refused, Some(vec![4])),
+        (0, 1, Coincident::Assumed, None),
+        (
+            1,
+            2,
+            Coincident::AssumedWithLinesAgainstFlags,
+            Some(vec![4]),
+        ),
+    ] {
+        let ring = [vec![
+            (1, [bottom, 1, 1]),
+            (2, [1, 1, 1]),
+            (3, [0, piece, 2]),
+            (4, [0, 1, 1]),
+        ]];
+        assert_eq!(
+            loop_lengths(outline, &[], &ring, coincident),
+            (lengths, false),
+            "bottom flag {bottom}, piece {piece}"
+        );
+    }
 }

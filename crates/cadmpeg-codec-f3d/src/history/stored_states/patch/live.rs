@@ -16,7 +16,6 @@ use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, ProceduralCurve, ProceduralSurface, Surface};
-use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use cadmpeg_ir::units::Tolerances;
@@ -27,7 +26,7 @@ use crate::history::stored_states::{prefixed, StateRecords};
 
 use super::{
     within, AllKept, Arena, Arenas, Candidates, DirtyArenas, FastMap, Graph, Kept, Qualify,
-    ASM_ROW, NONE,
+    ASM_ROW, NONE, NONE_U32,
 };
 
 /// The guards under which a [`Topology`] rewrites the ids of a row.
@@ -321,16 +320,23 @@ impl Positions {
         self.initialized = true;
     }
 
-    /// The kept position of the row whose key is `id`.
-    fn find(&self, graph: &Graph, arena: &Arena, kept: &Kept, id: &str) -> Option<usize> {
-        let node = graph.find(id)?;
-        let raw = *self.slots.get(node)?;
+    /// The kept position of the row whose interned graph node is `node`.
+    #[inline]
+    fn find_node(&self, arena: &Arena, kept: &Kept, node: u32) -> Option<usize> {
+        let raw = *self.slots.get(index_from_u32(node))?;
         if raw == u32::MAX {
             return None;
         }
         let position = index_from_u32(raw);
         let row = kept.row_opt(arena, position)?;
-        (arena.keys.get(row).copied().map(index_from_u32) == Some(node)).then_some(position)
+        (arena.keys.get(row).copied() == Some(node)).then_some(position)
+    }
+
+    /// The kept position of the row whose key is `id`.
+    #[cfg(test)]
+    fn find(&self, graph: &Graph, arena: &Arena, kept: &Kept, id: &str) -> Option<usize> {
+        let node = graph.find(id)?;
+        self.find_node(arena, kept, id_from_index(node)?)
     }
 }
 
@@ -736,16 +742,14 @@ impl Undo {
 }
 
 /// Of each kept procedural record of one arena, the kept position of its
-/// owner, where `owner` gives the owner id of a row. None where an owner is
-/// not kept or owns two procedural records.
-fn owners<'a>(
+/// owner, where the owner node is cached in `proc_arena.keys[row]`. None where
+/// an owner is not kept or owns two procedural records.
+fn owners(
     lookup: &Positions,
-    graph: &Graph,
     arena: &Arena,
     kept: &Kept,
     procedurals: &Kept,
     proc_arena: &Arena,
-    owner: impl Fn(usize) -> &'a str,
 ) -> Option<Vec<usize>> {
     if procedurals.count == 0 {
         return Some(Vec::new());
@@ -754,7 +758,11 @@ fn owners<'a>(
     owned.resize(kept.count, false);
     let mut out = Vec::with_capacity(procedurals.count);
     for row in procedurals.iter_rows(proc_arena) {
-        let position = lookup.find(graph, arena, kept, owner(row))?;
+        let owner_node = proc_arena.keys.get(row).copied()?;
+        if owner_node == NONE_U32 {
+            return None;
+        }
+        let position = lookup.find_node(arena, kept, owner_node)?;
         if std::mem::replace(owned.get_mut(position)?, true) {
             return None;
         }
@@ -903,22 +911,18 @@ pub(super) fn build(
     let unowned = || CodecError::malformed("an F3D procedural record has no unique owner");
     let curve_owners = owners(
         &lookup.curves,
-        graph,
         &arenas.curves,
         &kept.curves,
         &kept.procedural_curves,
         &arenas.procedural_curves,
-        |row| asm.procedural_curves[row].0.as_str(),
     )
     .ok_or_else(unowned)?;
     let surface_owners = owners(
         &lookup.surfaces,
-        graph,
         &arenas.surfaces,
         &kept.surfaces,
         &kept.procedural_surfaces,
         &arenas.procedural_surfaces,
-        |row| asm.procedural_surfaces[row].0.as_str(),
     )
     .ok_or_else(unowned)?;
     let attach_error = |error: cadmpeg_ir::document::ProceduralCarrierError| {
@@ -1100,14 +1104,20 @@ pub(super) fn build(
     let mut projections = Vec::with_capacity(rows.edges.len());
     let mut edges = std::mem::take(&mut rows.edges);
     for position in layouts.edges.here() {
-        let row = &asm.edges[kept.edges.row(&arenas.edges, position)];
-        let line = row
-            .curve()
-            .and_then(|id| {
+        let edge_row = kept.edges.row(&arenas.edges, position);
+        let curve_node = arenas
+            .edges
+            .aux_nodes
+            .get(edge_row)
+            .copied()
+            .unwrap_or(NONE_U32);
+        let line = (curve_node != NONE_U32)
+            .then(|| {
                 lookup
                     .curves
-                    .find(graph, &arenas.curves, &kept.curves, id.as_str())
+                    .find_node(&arenas.curves, &kept.curves, curve_node)
             })
+            .flatten()
             .and_then(|at| {
                 geometry_admission::line(layouts.curves.get(
                     &rows.curves,
@@ -1116,19 +1126,30 @@ pub(super) fn build(
                     at,
                 ))
             });
-        let end = |id: &VertexId| {
+        let end = |vertex_node: u32| {
+            if vertex_node == NONE_U32 {
+                return None;
+            }
             let at = lookup
                 .vertices
-                .find(graph, &arenas.vertices, &kept.vertices, id.as_str())?;
+                .find_node(&arenas.vertices, &kept.vertices, vertex_node)?;
             let vertex = layouts
                 .vertices
                 .get(&rows.vertices, &prior.vertices, &kept.vertices, at);
-            let point = asm.vertices[kept.vertices.row(&arenas.vertices, at)]
-                .point
-                .as_str();
-            let point = lookup
-                .points
-                .find(graph, &arenas.points, &kept.points, point)
+            let vertex_row = kept.vertices.row(&arenas.vertices, at);
+            let point_node = arenas
+                .vertices
+                .aux_nodes
+                .get(vertex_row)
+                .copied()
+                .unwrap_or(NONE_U32);
+            let point = (point_node != NONE_U32)
+                .then(|| {
+                    lookup
+                        .points
+                        .find_node(&arenas.points, &kept.points, point_node)
+                })
+                .flatten()
                 .map(|at| {
                     layouts
                         .points
@@ -1136,10 +1157,11 @@ pub(super) fn build(
                 });
             Some((vertex, point))
         };
-        let ends = row
-            .ends
-            .as_ref()
-            .map(|ends| [end(&ends.start), end(&ends.end)])
+        let ends = arenas
+            .edges
+            .end_nodes
+            .get(edge_row)
+            .map(|&[start, finish]| [end(start), end(finish)])
             .unwrap_or_default();
         let edge = &mut edges[layouts.edges.at(position)];
         projections.push(geometry_admission::project_edge(edge, linear, line, ends)?);
@@ -1231,4 +1253,37 @@ pub(super) fn build(
         admitted: admission,
         undo,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_find_node_matches_find() {
+        let mut graph = Graph::default();
+        let node = graph.node("f3d:brep:entity#7").unwrap();
+        let node_u32 = id_from_index(node).unwrap();
+        let mut arena = Arena::default();
+        arena.keys.push(node_u32);
+        arena.kept.push(0);
+        arena.kept_rows.push(0);
+        arena.kept_nodes.push(node_u32);
+        let kept = Kept {
+            prefix_len: 0,
+            identity_prefix: 0,
+            tail_at: vec![0],
+            tail_rows: vec![0],
+            tail_reused: vec![NONE],
+            count: 1,
+            unchanged: false,
+        };
+        let mut positions = Positions::default();
+        positions.fill(graph.out.len(), &arena, &kept);
+        assert_eq!(
+            positions.find_node(&arena, &kept, node_u32),
+            positions.find(&graph, &arena, &kept, "f3d:brep:entity#7")
+        );
+        assert_eq!(positions.find_node(&arena, &kept, node_u32), Some(0));
+    }
 }

@@ -4,8 +4,9 @@
 pub(super) mod absent_limit;
 mod at_target;
 pub(super) mod chain;
+mod opposed_normal;
 mod other_component;
-mod profile_place;
+pub(super) mod profile_place;
 mod target_side;
 
 use cadmpeg_ir::design::construction::{
@@ -148,6 +149,13 @@ pub(super) fn extrude(
         &measures,
         &faces,
         &mut native_options,
+        source,
+        losses,
+    );
+    let reversed = opposed_normal::direction(
+        stored,
+        reversed,
+        starts_at_an_offset(prologue, &measures, &faces),
         source,
         losses,
     );
@@ -909,6 +917,21 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     let outward = Vector3::from(source.read.face_plane(source.scope, group)?.normal);
     let normal = source.read.profile_normal_at_bodies(source.scope)?;
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
+}
+
+/// Whether the start is the profile plane at an offset that is not 0.
+fn starts_at_an_offset(
+    prologue: DesignExtrudePrologue,
+    measures: &Measures,
+    faces: &LimitGroups<'_>,
+) -> bool {
+    let offset = measures.profile_offset.as_ref();
+    offset.is_some_and(|offset| offset.value != 0.0)
+        && match prologue.start() {
+            DesignExtrudeStart::ProfilePlane => false,
+            DesignExtrudeStart::OffsetProfilePlane => true,
+            DesignExtrudeStart::FromFace => faces.start_absent,
+        }
 }
 
 /// The start of an extrusion whose direction is `reversed`, where it is known.

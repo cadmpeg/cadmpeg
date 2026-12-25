@@ -25,6 +25,7 @@ use super::records::Records;
 use crate::design::features::{composed_name_loss, stored_name};
 use crate::ids::native_stream;
 use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_ir::design::construction::{kinds, Construction, PostStep};
 use cadmpeg_ir::design::ops::assembly::PlacementBase;
 
@@ -94,7 +95,7 @@ pub(super) fn creations(
             continue;
         };
         if let Some(placed) = &scope.placed_occurrences {
-            existing.extend(placed.occurrences.iter().cloned());
+            existing.extend(placed.occurrences.iter().skip(seed_count(scope)).cloned());
         }
     }
     let mut candidates = HashMap::new();
@@ -536,32 +537,73 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
     })
 }
 
-/// A pattern whose seed and instances are component occurrences.
+/// How many of the occurrences that `scope` holds first are seeds, which exist
+/// before it.
+fn seed_count(scope: &DesignParameterScope) -> usize {
+    match scope.payload() {
+        DesignScopePayload::RPattern(_)
+        | DesignScopePayload::RectangularPattern(_)
+        | DesignScopePayload::CPattern(_)
+        | DesignScopePayload::CircularPattern(_) => scope
+            .component_pattern
+            .as_ref()
+            .map_or(1, |run| run.seeds.len().max(1)),
+        _ => 0,
+    }
+}
+
+/// The seeds and the copies of a component pattern, and the number of its seeds.
+fn seeds_and_copies(scope: &DesignParameterScope) -> (&[OccurrenceId], &[OccurrenceId], usize) {
+    let seed_count = seed_count(scope).max(1);
+    let (seeds, copies) = scope
+        .placed_occurrences
+        .as_ref()
+        .and_then(|placed| placed.occurrences.split_at_checked(seed_count))
+        .unwrap_or((&[], &[]));
+    (seeds, copies, seed_count)
+}
+
+/// The instances of a component pattern whose occurrences are placed and whose
+/// place in the layout `index` gives by the one-based position of the instance.
+pub(super) fn instances(
+    index: impl Fn(u32) -> Option<InstanceIndex>,
+    source: &Source<'_>,
+) -> Vec<ComponentInstance> {
+    let (_, copies, seed_count) = seeds_and_copies(source.scope);
+    (1..)
+        .zip(copies.chunks_exact(seed_count))
+        .filter(|(_, copies)| {
+            copies
+                .iter()
+                .all(|copy| source.read.places_occurrence(copy))
+        })
+        .filter_map(|(position, copies)| {
+            Some(ComponentInstance {
+                index: index(position)?,
+                occurrences: copies.to_vec(),
+            })
+        })
+        .collect()
+}
+
+/// A pattern whose seeds and instances are component occurrences.
 pub(super) fn pattern(
     layout: PatternLayout,
-    index: impl Fn(u32) -> Option<InstanceIndex>,
+    instances: Vec<ComponentInstance>,
     native_options: NativeOptions,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
     const SEED: &str = "the seed component";
     let placed = source.scope.placed_occurrences.as_ref();
-    let seed = placed
-        .and_then(|placed| placed.occurrences.first())
-        .and_then(|seed| source.read.component(seed, source.component));
-    let seeds = source.selection(seed.into_iter().collect(), SEED);
-    let generated = placed.map_or(&[][..], |placed| placed.occurrences.get(1..).unwrap_or(&[]));
-    let instances = (1..)
-        .zip(generated)
-        .filter(|(_, occurrence)| source.read.places_occurrence(occurrence))
-        .filter_map(|(position, occurrence)| {
-            Some(ComponentInstance {
-                index: index(position)?,
-                occurrences: vec![occurrence.clone()],
-            })
-        })
-        .collect::<Vec<_>>();
+    let (seeds, _, seed_count) = seeds_and_copies(source.scope);
+    let seeds = seeds
+        .iter()
+        .map(|seed| source.read.component(seed, source.component))
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default();
+    let seeds = source.selection(seeds, SEED);
     let stored = placed.map_or(0, |placed| placed.occurrences.len() + placed.unjoined.len());
-    if instances.len() + 1 < stored.max(2) {
+    if (instances.len() + 1) * seed_count < stored.max(2 * seed_count) {
         source.unstated("an instance of the pattern");
     }
     FeatureOperation::ComponentPattern(Box::new(ComponentPattern {

@@ -482,43 +482,6 @@ impl NativeRecordId {
     }
 }
 
-impl cadmpeg_ir::schema::rewrite::typed::RewriteIdentities for NativeRecordId {
-    fn rewrite_native_value(
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _value: &mut serde_json::Value,
-        _map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        Ok(())
-    }
-
-    fn visit_identity_references(
-        &self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        Ok(())
-    }
-
-    fn rewrite_identities(
-        self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>,
-    ) -> Result<Self, cadmpeg_core::CodecError> {
-        let text =
-            <String as cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>::rewrite_identities(
-                self.text, ctx, map,
-            )?;
-        let stream_end = crate::ids::native_stream(&text)
-            .ok_or_else(|| cadmpeg_core::CodecError::malformed("id must contain a native stream"))?
-            .len();
-        let rewritten = Self { text, stream_end };
-        rewritten
-            .require_f3d_scope()
-            .map_err(cadmpeg_core::CodecError::malformed)?;
-        Ok(rewritten)
-    }
-}
-
 #[cfg(test)]
 mod native_record_id_tests {
     use super::NativeRecordId;
@@ -536,5 +499,3 @@ mod native_record_id_tests {
         );
     }
 }
-
-mod identity_rewrite;

@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    carried_source_losses, edit_dropped_note,
+    edit_dropped_note,
     edits::dropped_records,
     target::{ResolvedWrite, WrittenRow},
     EncodeInput, ExportBody, WritePath,
@@ -264,7 +264,6 @@ fn finish(
     let synthesis_cause = declined
         .filter(|_| matches!(write_path, WritePath::Synthesized { .. }))
         .map(|reason| SynthesisCause::PatchDeclined { reason });
-    losses.extend(carried_source_losses(input.fidelity, &write_path));
     let path_note = match &write_path {
         WritePath::VerbatimReplay if matches!(written, Written::Stored { .. }) => {
             "preserved source part replayed verbatim without the document's edits"
