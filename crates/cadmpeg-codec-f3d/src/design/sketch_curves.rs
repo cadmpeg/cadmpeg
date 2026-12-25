@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sketch curve that a stored selection names by its persistent numbers.
 
-use crate::history_records::fast_map::FastMap;
-use crate::ids::native_stream;
-use crate::records::feature::scope_layout::sole;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::entity_selection::DesignEntitySelectionOperand;
-use crate::records::topology::sketch_profile::DesignSketchProfileRegionMember;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileRegionMember;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 
 #[derive(Debug, Clone, Copy)]
@@ -120,9 +120,13 @@ impl<'a> SketchCurveIndex<'a> {
         curve: &SketchCurveIdentity,
     ) -> SketchEntityId {
         if self.shares_name(curve) {
-            crate::ids::neutral_sketch_record_id(sketch, curve.record_index)
+            cadmpeg_f3d_native::ids::neutral_sketch_record_id(sketch, curve.record_index)
         } else {
-            crate::ids::neutral_sketch_curve_id(sketch, curve.primary_id.get(), curve.secondary_id)
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
+                sketch,
+                curve.primary_id.get(),
+                curve.secondary_id,
+            )
         }
     }
 
@@ -132,9 +136,9 @@ impl<'a> SketchCurveIndex<'a> {
         curve: &SketchCurveIdentity,
     ) -> SpatialSketchEntityId {
         if self.shares_name(curve) {
-            crate::ids::neutral_spatial_sketch_record_id(sketch, curve.record_index)
+            cadmpeg_f3d_native::ids::neutral_spatial_sketch_record_id(sketch, curve.record_index)
         } else {
-            crate::ids::neutral_spatial_sketch_curve_id(
+            cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
                 sketch,
                 curve.primary_id.get(),
                 curve.secondary_id,

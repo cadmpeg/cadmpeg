@@ -208,9 +208,15 @@ pub(super) fn kinds(decoded: &CadIr) -> Vec<&'static str> {
     features
         .iter()
         .filter_map(|feature| match feature.scope.kind() {
-            crate::records::feature::scope::DesignFeatureKind::Sketch => Some("sketch"),
-            crate::records::feature::scope::DesignFeatureKind::Extrude => Some("extrude"),
-            crate::records::feature::scope::DesignFeatureKind::BaseFeature => Some("base"),
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Sketch => {
+                Some("sketch")
+            }
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude => {
+                Some("extrude")
+            }
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::BaseFeature => {
+                Some("base")
+            }
             _ => None,
         })
         .collect()

@@ -5,13 +5,13 @@ use super::draft::contains_consecutive_guid_pair;
 use super::parameter_scope::parameter_scope_payload_length;
 use super::position::operation_base_version;
 use super::shared_frames::MARKED_REFERENCE_LEN;
-use crate::bytes::lp_utf16_bounded;
-use crate::bytes::property_block::PropertyBlock;
-use crate::bytes::take_reference;
-use crate::bytes::Reference;
 use crate::design::decode::body_consumers::REMOVE_BODY_TYPE_GUID;
 use crate::design::decode::text::{fixed_guid_end, unbraced_guid};
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::bytes::Reference;
 
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -24,21 +24,21 @@ use crate::layout::combine_external_selector_tail as combine_tail;
 use crate::layout::combine_operand_list_operation_prefix as combine_lists;
 use crate::layout::combine_standard_operation_prefix as combine_standard;
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::combine;
-use crate::records::feature::combine::DesignCombineBodyNode;
-use crate::records::feature::combine::DesignCombineBodySelection;
-use crate::records::feature::combine::DesignCombineDestination;
-use crate::records::feature::combine::DesignCombineExternalBodyIdentity;
-use crate::records::feature::combine::DesignCombineExternalBodyIdentityWire;
-use crate::records::feature::combine::DesignCombineForm;
-use crate::records::feature::combine::DesignCombineLegacyExternalBodyIdentity;
-use crate::records::feature::combine::DesignCombineOperation;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use crate::records::mesh::DesignRelaxedGuidText;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::combine;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodySelection;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineDestination;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineExternalBodyIdentity;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineExternalBodyIdentityWire;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineForm;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineLegacyExternalBodyIdentity;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineOperation;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -407,9 +407,9 @@ fn combine_operation_with(
         let operation = match View::u32_le_at(bytes, operation_offset)
             .and_then(|code| code.checked_sub(first_operation_code))
         {
-            Some(0) => Some(crate::records::feature::combine::BooleanKind::Join),
-            Some(1) => Some(crate::records::feature::combine::BooleanKind::Cut),
-            Some(2) => Some(crate::records::feature::combine::BooleanKind::Intersect),
+            Some(0) => Some(cadmpeg_f3d_native::records::feature::combine::BooleanKind::Join),
+            Some(1) => Some(cadmpeg_f3d_native::records::feature::combine::BooleanKind::Cut),
+            Some(2) => Some(cadmpeg_f3d_native::records::feature::combine::BooleanKind::Intersect),
             _ => None,
         };
         let keep_tools = match bytes.get(keep_tools_offset) {
@@ -1261,7 +1261,7 @@ fn legacy_external_body_reference(
     let guid_at = field(reference::TYPE_GUID)?;
     let guid_text_at = guid_at.checked_add(4)?;
     let guid = bytes.get(guid_text_at..field(reference::CLOSING_ZERO)?)?;
-    let type_guid = crate::records::presentation::BROWSER_NODE_TYPE_GUID;
+    let type_guid = cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID;
     if browser_node == 0
         || source == 0
         || usize::try_from(View::u32_le_at(bytes, guid_at)?).ok()? != type_guid.len()

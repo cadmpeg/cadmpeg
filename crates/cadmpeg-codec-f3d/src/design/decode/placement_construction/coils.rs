@@ -3,19 +3,19 @@
 
 use crate::container::ContainerScan;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
-use crate::ids::{native_scope_matches, native_stream};
 use crate::loss::F3dLossCode;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::coil::{
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::{native_scope_matches, native_stream};
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::coil::{
     DesignCoilPlacement, DesignCoilSelection, DesignCoilTransform,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::identity::MaybeRecordedValue;
-use crate::records::placement_construction::DesignPlacementConstruction;
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::identity::MaybeRecordedValue;
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 
 /// The placement a Coil scope binds: its support selection with the solved
@@ -146,7 +146,7 @@ fn resolved_placement<'a>(
             identity_record_index: selection.identity_record_index,
             primary_identity: selection.primary_identity,
             secondary: selection.secondary.map(|identity| {
-                crate::records::identity::DesignSecondaryIdentity {
+                cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
                     identity: identity.identity.value,
                     curve_identity: identity.curve_identity.map(|value| value.value),
                 }

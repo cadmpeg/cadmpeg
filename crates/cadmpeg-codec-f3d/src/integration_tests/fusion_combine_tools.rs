@@ -86,7 +86,8 @@ fn a_join_combine_selects_its_target_and_tools_in_the_state_before_it() {
         };
         let mut bindings = native.design_body_bindings.iter().filter(|binding| {
             binding.entity_suffix == u64::from(target.body_entity_suffix)
-                && crate::ids::native_stream(binding.id()) == crate::ids::native_stream(&scope.id)
+                && cadmpeg_f3d_native::ids::native_stream(binding.id())
+                    == cadmpeg_f3d_native::ids::native_stream(&scope.id)
         });
         let binding = bindings.next().expect("target body binding");
         assert!(bindings.next().is_none());
@@ -100,8 +101,8 @@ fn a_join_combine_selects_its_target_and_tools_in_the_state_before_it() {
                 .iter()
                 .find(|candidate| {
                     candidate.record_index == node.creating_scope_record_index
-                        && crate::ids::native_stream(&candidate.id)
-                            == crate::ids::native_stream(&scope.id)
+                        && cadmpeg_f3d_native::ids::native_stream(&candidate.id)
+                            == cadmpeg_f3d_native::ids::native_stream(&scope.id)
                 })
                 .expect("tool producer");
             let id = crate::record_ids::neutral_feature_id(producer);

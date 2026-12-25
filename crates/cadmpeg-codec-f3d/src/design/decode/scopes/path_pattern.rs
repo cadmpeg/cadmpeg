@@ -3,17 +3,17 @@
 
 use super::pattern::LAST_COMPUTE_OPTION;
 use super::shared_frames::{marked_record_reference, MARKED_REFERENCE_LEN};
-use crate::bytes::finite_reals_at;
 use crate::layout::{
     path_pattern_controls as controls_layout, path_pattern_settings as settings_layout,
     path_pattern_start as start_layout,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::patterns::{
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
+use cadmpeg_f3d_native::bytes::finite_reals_at;
+use cadmpeg_f3d_native::records::feature::patterns::{
     self, PATH_PATTERN_SETTINGS_TYPE, PATH_PATTERN_START_TYPE,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 const INSTANCE_ENTRY_LEN: usize = 16;
 const SETTINGS_TAIL_LEN: usize = 37;
@@ -32,11 +32,14 @@ pub(super) fn exact_path_pattern_settings(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    class_types: &std::collections::HashMap<u32, &crate::records::entity_header::SegmentType>,
+    class_types: &std::collections::HashMap<
+        u32,
+        &cadmpeg_f3d_native::records::entity_header::SegmentType,
+    >,
 ) -> Option<patterns::DesignPathPatternSettings> {
-    use crate::records::identity::Located;
+    use cadmpeg_f3d_native::records::identity::Located;
 
-    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::PathPattern {
+    if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern {
         return None;
     }
     let settings_frame = (|| {
@@ -211,10 +214,18 @@ fn settings_controls(bytes: &[u8], at: usize) -> Option<usize> {
 fn record_frames_of_type<'a>(
     bytes: &'a [u8],
     records: &'a IndexedRecordOffsets,
-    class_types: &'a std::collections::HashMap<u32, &crate::records::entity_header::SegmentType>,
+    class_types: &'a std::collections::HashMap<
+        u32,
+        &cadmpeg_f3d_native::records::entity_header::SegmentType,
+    >,
     record_index: u32,
     type_guid: &'a str,
-) -> impl Iterator<Item = (usize, &'a crate::records::entity_header::SegmentType)> + 'a {
+) -> impl Iterator<
+    Item = (
+        usize,
+        &'a cadmpeg_f3d_native::records::entity_header::SegmentType,
+    ),
+> + 'a {
     records.offsets(record_index).iter().filter_map(move |at| {
         let row = bytes
             .get(at + 4..at + 7)
@@ -231,7 +242,10 @@ fn record_frames_of_type<'a>(
 fn typed_record(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    class_types: &std::collections::HashMap<u32, &crate::records::entity_header::SegmentType>,
+    class_types: &std::collections::HashMap<
+        u32,
+        &cadmpeg_f3d_native::records::entity_header::SegmentType,
+    >,
     record_index: u32,
     (type_guid, version): (&str, u32),
 ) -> Option<usize> {

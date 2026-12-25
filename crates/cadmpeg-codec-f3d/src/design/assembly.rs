@@ -16,9 +16,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design::components::ComponentInserts;
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::{
     assembly::{
         DesignAssemblyAlignment, DesignAssemblyAxialOperandTarget, DesignAssemblyLimitKind,
         DesignAssemblyOperandFrame, DesignAssemblyOperandPath, DesignAssemblyOperandQualifier,
@@ -30,7 +30,7 @@ use crate::records::feature::{
     },
     scope_layout::RigidGroupLayout,
 };
-use crate::records::recipes::DesignComponentNamingSpace;
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 
 /// One exact generation of the legacy 421-byte `As-built` alignment grammar.
 ///
@@ -499,7 +499,7 @@ impl RigidGroupLocatorLayout {
 
     pub(crate) fn reference_stride(self) -> usize {
         if self.typed {
-            crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+            cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
         } else {
             11
         }
@@ -579,7 +579,7 @@ pub(crate) fn joint_code_holds(scope: &DesignParameterScope) -> bool {
 pub(crate) fn placement_ordered_as_built_scope(scope: &DesignParameterScope) -> bool {
     !rigid_as_built_scope(scope)
         && !ownerless_as_built_scope(scope)
-        && scope.kind() == crate::records::feature::scope::DesignFeatureKind::AsBuilt
+        && scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
         && (compact_placement_as_built_scope(scope)
             || wide_placement_as_built_layout(scope).is_some())
 }
@@ -593,7 +593,7 @@ pub(crate) fn compact_placement_as_built_prefix_shift(
 ) -> Option<usize> {
     use crate::layout::assembly_as_built_scope_378 as layout;
     use crate::layout::assembly_as_built_scope_381_403_prefix as shifted;
-    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::AsBuilt {
+    if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt {
         return None;
     }
     let count_offset = match (
@@ -626,7 +626,7 @@ pub(crate) fn typed_path_wrapper_gap(
     wrapper: u32,
     types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
-    use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+    use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
     const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
 
     let registered = |index: u32| types.get(u64::from(index));
@@ -661,7 +661,7 @@ pub(crate) fn path_keys_allow_wrapper_gap(
     scope: &DesignParameterScope,
     path: &DesignAssemblyOperandPath,
 ) -> bool {
-    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble {
+    if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble {
         one_typed_record(path) && path.occurrence_guids().len() >= 2
     } else {
         path.two_keys_in_one_typed_record()
@@ -771,7 +771,7 @@ pub(crate) fn wide_placement_as_built_layout(
     scope: &DesignParameterScope,
 ) -> Option<(usize, usize)> {
     use crate::layout::assembly_as_built_scope_378 as layout;
-    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::AsBuilt {
+    if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt {
         return None;
     }
     let (count, shift) = match scope.canonical_name_frame_length()? {
@@ -793,7 +793,7 @@ pub(crate) fn wide_placement_as_built_layout(
 
 pub(crate) fn ownerless_as_built_owner_count(scope: &DesignParameterScope) -> Option<usize> {
     use crate::layout::assembly_ownerless_as_built_scope as layout;
-    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::AsBuilt {
+    if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt {
         return None;
     }
     let extra = scope
@@ -941,7 +941,7 @@ pub(crate) fn project_assembly_joints(
     scopes: &[DesignParameterScope],
     native_occurrences: &[DesignComponentOccurrence],
     inserts: &ComponentInserts,
-    motions: &[crate::records::feature::joint_motion::DesignJointMotion],
+    motions: &[cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion],
 ) -> AssemblyJointProjection {
     project_assembly_joints_with_paths(
         scopes,
@@ -975,7 +975,7 @@ pub(crate) fn project_assembly_joints_with_paths(
     scopes: &[DesignParameterScope],
     native_occurrences: &[DesignComponentOccurrence],
     inserts: &ComponentInserts,
-    motions: &[crate::records::feature::joint_motion::DesignJointMotion],
+    motions: &[cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion],
     paths: &super::components::paths::LocalOccurrencePaths,
     naming_spaces: &[DesignComponentNamingSpace],
 ) -> AssemblyJointProjection {
@@ -1021,7 +1021,7 @@ pub(crate) fn project_assembly_joints_with_paths(
         let motion = scope_joint_motion(scope, stream, motions);
         match project_assembly_joint(scope, stream, &occurrences, scopes, inserts, motion, paths) {
             Ok(Some(mut joint)) => {
-                if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble
+                if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble
                     && scope.assembly_alignment().is_some_and(|alignment| {
                         alignment.additional_owner_run.as_ref().is_some_and(|run| run.count.value != 0)
                     })
@@ -1132,7 +1132,7 @@ pub(crate) fn project_assembly_joints_with_paths(
                 }
             }
             Ok(None) => {
-                if scope.assembly_alignment().is_some_and(|alignment| alignment.frame_sense.is_some() && matches!(alignment.form, Some(crate::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { .. }))) {
+                if scope.assembly_alignment().is_some_and(|alignment| alignment.frame_sense.is_some() && matches!(alignment.form, Some(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { .. }))) {
                     partial_alignments += 1;
                 }
             }
@@ -1240,7 +1240,7 @@ pub(crate) fn project_assembly_joints_with_paths(
 }
 
 fn scope_limits(
-    limits: Option<&crate::records::feature::assembly::DesignAssemblyLimits>,
+    limits: Option<&cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyLimits>,
 ) -> Result<Option<ScopeLimits>, CodecError> {
     let Some(limits) = limits else {
         return Ok(None);
@@ -1268,8 +1268,8 @@ fn ordered_limits(minimum: f64, maximum: f64) -> Option<(FiniteReal, FiniteReal)
 
 pub(crate) fn assemble_joint_activation(
     scope: &DesignParameterScope,
-    motion: Option<&crate::records::feature::joint_motion::DesignJointMotion>,
-) -> Option<crate::records::feature::joint_motion::DesignJointActivation> {
+    motion: Option<&cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion>,
+) -> Option<cadmpeg_f3d_native::records::feature::joint_motion::DesignJointActivation> {
     motion.and_then(|motion| motion.activation).filter(|_| {
         super::design_feature_family(&scope.kind()) == Some(super::DesignFeatureFamily::Assemble)
     })
@@ -1278,8 +1278,8 @@ pub(crate) fn assemble_joint_activation(
 pub(crate) fn scope_joint_motion<'a>(
     scope: &DesignParameterScope,
     stream: &str,
-    motions: &'a [crate::records::feature::joint_motion::DesignJointMotion],
-) -> Option<&'a crate::records::feature::joint_motion::DesignJointMotion> {
+    motions: &'a [cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion],
+) -> Option<&'a cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion> {
     match scope_joint_motions(scope, stream, motions).as_slice() {
         [motion] => Some(motion),
         _ => None,
@@ -1289,8 +1289,8 @@ pub(crate) fn scope_joint_motion<'a>(
 pub(crate) fn scope_joint_motions<'a>(
     scope: &DesignParameterScope,
     stream: &str,
-    motions: &'a [crate::records::feature::joint_motion::DesignJointMotion],
-) -> Vec<&'a crate::records::feature::joint_motion::DesignJointMotion> {
+    motions: &'a [cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion],
+) -> Vec<&'a cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion> {
     let joint = separate_joint::joint_record(scope);
     motions
         .iter()
@@ -1301,7 +1301,7 @@ pub(crate) fn scope_joint_motions<'a>(
 }
 
 pub(crate) fn conflicting_rotation_limits(
-    motion: &crate::records::feature::joint_motion::DesignJointMotion,
+    motion: &cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
     match motion.freedoms.as_slice() {
         [freedom] => conflicting_rotation_lane(
@@ -1315,8 +1315,8 @@ pub(crate) fn conflicting_rotation_limits(
 
 pub(crate) fn conflicting_rotation_lane(
     code: u32,
-    entry: Option<&crate::records::feature::joint_motion::DesignJointFreedomWord>,
-    lanes: Option<&crate::records::feature::joint_motion::DesignJointLimitLanes>,
+    entry: Option<&cadmpeg_f3d_native::records::feature::joint_motion::DesignJointFreedomWord>,
+    lanes: Option<&cadmpeg_f3d_native::records::feature::joint_motion::DesignJointLimitLanes>,
 ) -> bool {
     matches!(code, 0..=2)
         && lanes.is_some_and(|lanes| {
@@ -1329,12 +1329,12 @@ pub(crate) fn conflicting_rotation_lane(
 }
 
 fn has_unqualified_assembly_connectors(scope: &DesignParameterScope) -> bool {
-    scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble
+    scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble
         && scope.assembly_alignment().is_some_and(|alignment| {
             alignment.frame_sense.is_some()
                 && matches!(
                     alignment.form,
-                    Some(crate::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { .. })
+                    Some(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { .. })
                 )
         })
 }
@@ -1345,7 +1345,7 @@ fn project_assembly_joint(
     occurrences: &BTreeMap<(&str, String), Option<&DesignComponentOccurrence>>,
     scopes: &[DesignParameterScope],
     inserts: &ComponentInserts,
-    motion: Option<&crate::records::feature::joint_motion::DesignJointMotion>,
+    motion: Option<&cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion>,
     paths: &super::components::paths::LocalOccurrencePaths,
 ) -> Result<Option<ScopeJoint>, CodecError> {
     let unresolved_rigid_group =
@@ -1353,7 +1353,9 @@ fn project_assembly_joint(
     let Some(alignment) = scope.assembly_alignment() else {
         return if rigid_as_built_scope(scope) {
             Err(unresolved_rigid_group())
-        } else if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble {
+        } else if scope.kind()
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble
+        {
             Err(CodecError::NotImplemented(
                 "Assemble scope tail is unresolved".into(),
             ))
@@ -1364,7 +1366,7 @@ fn project_assembly_joint(
     let compact_as_built = compact_placement_as_built_scope(scope);
     let kind = motion.map_or(
         JointMotion::Rigid,
-        crate::records::feature::joint_motion::DesignJointMotion::kind,
+        cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion::kind,
     );
     if compact_as_built
         && (motion.is_none_or(|motion| motion.limits.is_none())
@@ -1386,7 +1388,7 @@ fn project_assembly_joint(
     };
     let (frames, operands, limits) = match alignment.form.as_ref() {
         Some(
-            crate::records::feature::assembly::DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
+            cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
                 carriers,
                 solved_frame,
                 limits,
@@ -1407,7 +1409,7 @@ fn project_assembly_joint(
             },
             limits.as_ref(),
         ),
-        Some(crate::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(
+        Some(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(
             operands,
         )) => {
             let projected = project_qualified_operands(
@@ -1421,7 +1423,7 @@ fn project_assembly_joint(
             );
             let frames = operands.each_ref().map(|operand| operand.frame.clone());
             let skips_index = scope.kind()
-                == crate::records::feature::scope::DesignFeatureKind::Assemble
+                == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble
                 && operands.iter().any(|operand| {
                     operand
                         .qualifier
@@ -1445,12 +1447,12 @@ fn project_assembly_joint(
             };
             (frames, projected, None)
         }
-        Some(crate::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { frames })
+        Some(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { frames })
             if has_unqualified_assembly_connectors(scope) =>
         {
             (frames.clone(), native_connectors(frames), None)
         }
-        Some(crate::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { .. })
+        Some(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { .. })
             if AssemblyScopeGeneration::for_scope(scope)
                 .operand_frame_variant()
                 .is_some_and(AssemblyOperandFrameVariant::is_wide_family) =>
@@ -1530,8 +1532,11 @@ fn rigid_group_member_joints(
     let Some(alignment) = scope.assembly_alignment() else {
         return projected;
     };
-    let Some(crate::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified([first, _])) =
-        alignment.form.as_ref()
+    let Some(
+        cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(
+            [first, _],
+        ),
+    ) = alignment.form.as_ref()
     else {
         return projected;
     };
@@ -1605,9 +1610,11 @@ fn rigid_group_member_joints(
 
 fn projected_frame_sense(
     scope: &DesignParameterScope,
-) -> Option<crate::records::feature::assembly::DesignJointFrameSense> {
+) -> Option<cadmpeg_f3d_native::records::feature::assembly::DesignJointFrameSense> {
     if rigid_as_built_scope(scope) {
-        return Some(crate::records::feature::assembly::DesignJointFrameSense::Aligned);
+        return Some(
+            cadmpeg_f3d_native::records::feature::assembly::DesignJointFrameSense::Aligned,
+        );
     }
     scope
         .assembly_alignment()
@@ -1616,7 +1623,7 @@ fn projected_frame_sense(
 
 pub(super) fn compact_as_built_relation_only(
     scope: &DesignParameterScope,
-    alignment: &crate::records::feature::assembly::DesignAssemblyAlignment,
+    alignment: &cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignment,
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     let older_joint = scope
@@ -1629,13 +1636,13 @@ pub(super) fn compact_as_built_relation_only(
     older_joint
         || matches!(
             &alignment.form,
-            Some(crate::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(operands))
+            Some(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(operands))
                 if operands.iter().any(|operand| !null_construction_operand(operand))
         )
 }
 
 fn null_construction_operand(
-    operand: &crate::records::feature::assembly::DesignQualifiedAssemblyOperand,
+    operand: &cadmpeg_f3d_native::records::feature::assembly::DesignQualifiedAssemblyOperand,
 ) -> bool {
     operand.qualifier.occurrence_path().is_some_and(|path| {
         operand.frame.reference_record_index == path.link().locator_record_index
@@ -1655,93 +1662,94 @@ fn project_qualified_operands(
     inserts: &ComponentInserts,
     paths: &super::components::paths::LocalOccurrencePaths,
 ) -> Option<[Operand; 2]> {
-    let project =
-        |qualifier: &DesignAssemblyOperandQualifier, require_carrier: bool| -> Option<Operand> {
-            match qualifier {
-                DesignAssemblyOperandQualifier::OccurrencePath { path } => {
-                    let root_guid = &path.occurrence_guids().first()?.value;
-                    if path.is_root() {
-                        return Some(Operand::root(
-                            root_guid.as_str().to_owned(),
-                            path.occurrence_guids()[1..]
-                                .iter()
-                                .map(|key| key.value.as_str().to_owned())
-                                .collect(),
-                        ));
-                    }
-                    let object = root_guid.as_str().to_ascii_lowercase();
-                    let local_carrier = occurrences.get(&(stream, object.clone()));
-                    let occurrence = local_carrier.copied().flatten();
-                    let keys = path
-                        .occurrence_guids()
-                        .iter()
-                        .map(|guid| guid.value.as_str().to_ascii_lowercase())
-                        .collect::<Vec<_>>();
-                    let link = path.link();
-                    let require_complete_local_path = path_wrapper_skips_index(
-                        link.locator_record_index,
-                        path.record_index,
-                        link.wrapper_record_index,
-                    ) && path.two_keys_in_one_typed_record();
-                    if let Some((id, consumed)) = paths.resolve(stream, &keys) {
-                        if consumed != keys.len()
-                            && paths.refuses_residual_keys(stream, &id, require_complete_local_path)
-                        {
-                            return None;
-                        }
-                        return Some(Operand::occurrence(id, object, keys[consumed..].to_vec()));
-                    }
-                    if (require_complete_local_path && local_carrier.is_some())
-                        || paths.requires_external_binding(stream)
-                        || paths.ambiguous(stream, &keys)
-                        || require_carrier && occurrence.is_none()
-                        || occurrence.is_none()
-                            && !path.admitted_by_type()
-                            && !matches!(path.class_tag().as_str(), "330" | "359" | "386")
+    let project = |qualifier: &DesignAssemblyOperandQualifier,
+                   require_carrier: bool|
+     -> Option<Operand> {
+        match qualifier {
+            DesignAssemblyOperandQualifier::OccurrencePath { path } => {
+                let root_guid = &path.occurrence_guids().first()?.value;
+                if path.is_root() {
+                    return Some(Operand::root(
+                        root_guid.as_str().to_owned(),
+                        path.occurrence_guids()[1..]
+                            .iter()
+                            .map(|key| key.value.as_str().to_owned())
+                            .collect(),
+                    ));
+                }
+                let object = root_guid.as_str().to_ascii_lowercase();
+                let local_carrier = occurrences.get(&(stream, object.clone()));
+                let occurrence = local_carrier.copied().flatten();
+                let keys = path
+                    .occurrence_guids()
+                    .iter()
+                    .map(|guid| guid.value.as_str().to_ascii_lowercase())
+                    .collect::<Vec<_>>();
+                let link = path.link();
+                let require_complete_local_path = path_wrapper_skips_index(
+                    link.locator_record_index,
+                    path.record_index,
+                    link.wrapper_record_index,
+                ) && path.two_keys_in_one_typed_record();
+                if let Some((id, consumed)) = paths.resolve(stream, &keys) {
+                    if consumed != keys.len()
+                        && paths.refuses_residual_keys(stream, &id, require_complete_local_path)
                     {
                         return None;
                     }
-                    let subelements = keys[1..].to_vec();
-                    Some(match occurrence {
-                        Some(_) => Operand::occurrence(
-                            crate::record_ids::neutral_component_occurrence_id(root_guid),
-                            object,
-                            subelements,
-                        ),
-                        None => Operand::external(
-                            NonBlankString::new(path.identity_guids().first()?.value.as_str()),
-                            object,
-                            subelements,
-                        ),
-                    })
+                    return Some(Operand::occurrence(id, object, keys[consumed..].to_vec()));
                 }
-                DesignAssemblyOperandQualifier::AxialTarget { target } => match target {
-                    DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
-                        component_insert_scope_record_index,
-                        selectors,
-                        ..
-                    } => {
-                        let target_scope = unique_scope(
+                if (require_complete_local_path && local_carrier.is_some())
+                    || paths.requires_external_binding(stream)
+                    || paths.ambiguous(stream, &keys)
+                    || require_carrier && occurrence.is_none()
+                    || occurrence.is_none()
+                        && !path.admitted_by_type()
+                        && !matches!(path.class_tag().as_str(), "330" | "359" | "386")
+                {
+                    return None;
+                }
+                let subelements = keys[1..].to_vec();
+                Some(match occurrence {
+                    Some(_) => Operand::occurrence(
+                        crate::record_ids::neutral_component_occurrence_id(root_guid),
+                        object,
+                        subelements,
+                    ),
+                    None => Operand::external(
+                        NonBlankString::new(path.identity_guids().first()?.value.as_str()),
+                        object,
+                        subelements,
+                    ),
+                })
+            }
+            DesignAssemblyOperandQualifier::AxialTarget { target } => match target {
+                DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
+                    component_insert_scope_record_index,
+                    selectors,
+                    ..
+                } => {
+                    let target_scope = unique_scope(
                             scopes,
                             stream,
                             *component_insert_scope_record_index,
-                            &crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
+                            &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ComponentInsert,
                         )?;
-                        Some(Operand::occurrence(
-                            inserts.occurrence(&target_scope.id)?.clone(),
-                            crate::record_ids::neutral_assembly_axial_object_id(&selectors[0]),
-                            Vec::new(),
-                        ))
-                    }
-                    DesignAssemblyAxialOperandTarget::DocumentRootJointOrigin {
-                        scope_record_index,
-                    } => project_joint_origin_operand(*scope_record_index, stream, scopes),
-                },
-                DesignAssemblyOperandQualifier::JointOrigin {
-                    scope_record_index, ..
+                    Some(Operand::occurrence(
+                        inserts.occurrence(&target_scope.id)?.clone(),
+                        crate::record_ids::neutral_assembly_axial_object_id(&selectors[0]),
+                        Vec::new(),
+                    ))
+                }
+                DesignAssemblyAxialOperandTarget::DocumentRootJointOrigin {
+                    scope_record_index,
                 } => project_joint_origin_operand(*scope_record_index, stream, scopes),
-            }
-        };
+            },
+            DesignAssemblyOperandQualifier::JointOrigin {
+                scope_record_index, ..
+            } => project_joint_origin_operand(*scope_record_index, stream, scopes),
+        }
+    };
     Some([
         project(qualifiers[0], require_carriers[0])?,
         project(qualifiers[1], require_carriers[1])?,
@@ -1757,7 +1765,7 @@ fn project_joint_origin_operand(
         scopes,
         stream,
         scope_record_index,
-        &crate::records::feature::scope::DesignFeatureKind::JointOrigin,
+        &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::JointOrigin,
     )?;
     let frame = crate::design::datum::Frame::from(target_scope.joint_origin_transform()?);
     frame.origin()?;
@@ -1775,7 +1783,7 @@ fn unique_scope<'a>(
     scopes: &'a [DesignParameterScope],
     stream: &str,
     record_index: u32,
-    kind: &crate::records::feature::scope::DesignFeatureKind,
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
 ) -> Option<&'a DesignParameterScope> {
     let mut matches = scopes.iter().filter(|scope| {
         native_stream(&scope.id) == Some(stream)
@@ -1790,17 +1798,17 @@ fn unique_scope<'a>(
 mod tests {
     use cadmpeg_core::serde_erase::json;
 
-    use crate::records::feature::scope_joint::OperandContainer;
+    use cadmpeg_f3d_native::records::feature::scope_joint::OperandContainer;
 
     mod frame_conversion;
     mod joint_placed_count;
 
     use cadmpeg_core::decode::DecodeDepth;
 
-    use crate::records::feature::assembly::DesignAssemblyOperandQualifier;
+    use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandQualifier;
     use std::collections::BTreeMap;
 
-    use crate::records::feature::{
+    use cadmpeg_f3d_native::records::feature::{
         assembly::{DesignAssemblyAxialOperandTarget, DesignAssemblyAxialSelectorIdentity},
         scope::DesignParameterScope,
     };
@@ -1808,24 +1816,24 @@ mod tests {
     fn selector() -> DesignAssemblyAxialSelectorIdentity {
         DesignAssemblyAxialSelectorIdentity {
             axis_record_index: 10,
-            axis_class_tag: crate::records::references::DesignClassTag::try_from("316".to_owned())
-                .unwrap(),
-            axis_byte_offset: 100,
-            axis_paired_class_tag: crate::records::references::DesignClassTag::try_from(
-                "261".to_owned(),
+            axis_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "316".to_owned(),
             )
             .unwrap(),
+            axis_byte_offset: 100,
+            axis_paired_class_tag:
+                cadmpeg_f3d_native::records::references::DesignClassTag::try_from("261".to_owned())
+                    .unwrap(),
             axis_paired_byte_offset: 120,
             selector_record_index: 13,
-            selector_class_tag: crate::records::references::DesignClassTag::try_from(
+            selector_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "277".to_owned(),
             )
             .unwrap(),
             selector_byte_offset: 200,
-            selector_paired_class_tag: crate::records::references::DesignClassTag::try_from(
-                "261".to_owned(),
-            )
-            .unwrap(),
+            selector_paired_class_tag:
+                cadmpeg_f3d_native::records::references::DesignClassTag::try_from("261".to_owned())
+                    .unwrap(),
             selector_paired_byte_offset: 560,
             nested_record_index: 16,
             nested_record_index_offset: 223,
@@ -1854,8 +1862,10 @@ mod tests {
             external_link_name_offset: 511,
             external_version: None,
             role_record_index: 18,
-            role_class_tag: crate::records::references::DesignClassTag::try_from("298".to_owned())
-                .unwrap(),
+            role_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "298".to_owned(),
+            )
+            .unwrap(),
             role_byte_offset: 600,
             occurrence_role: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
                 .to_owned()
@@ -1867,7 +1877,7 @@ mod tests {
 
     #[test]
     fn a_joint_frame_translation_overflow_skips_the_joint_with_a_loss() {
-        use crate::records::feature::{
+        use cadmpeg_f3d_native::records::feature::{
             assembly::{
                 DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
             },
@@ -1882,7 +1892,7 @@ mod tests {
             )
             .unwrap();
             scope.with_joint_origin_transform(
-                crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+                cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
             );
             scopes.push(scope);
         }
@@ -1942,7 +1952,7 @@ mod tests {
 
     #[test]
     fn a_typed_path_with_no_local_occurrence_projects_an_external_operand() {
-        use crate::records::feature::{
+        use cadmpeg_f3d_native::records::feature::{
             assembly::{
                 DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
                 DesignAssemblyOperandPath, DesignAssemblyOperandPathLink,
@@ -1950,7 +1960,7 @@ mod tests {
             },
             scope::{DesignFeatureKind, DesignScopePayload},
         };
-        let guid = |text: &str, offset| crate::records::identity::Located {
+        let guid = |text: &str, offset| cadmpeg_f3d_native::records::identity::Located {
             value: text.to_owned().try_into().unwrap(),
             offset,
         };
@@ -1980,10 +1990,10 @@ mod tests {
                 typed_guid,
                 100,
                 vec![{
-                    let occurrence: crate::records::identity::Located<
-                        crate::records::mesh::DesignRelaxedGuidText,
+                    let occurrence: cadmpeg_f3d_native::records::identity::Located<
+                        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
                     > = guid("11111111-1111-1111-1111-11111111111a", 200);
-                    crate::records::identity::Located {
+                    cadmpeg_f3d_native::records::identity::Located {
                         value: occurrence.value.into(),
                         offset: occurrence.offset,
                     }
@@ -2008,11 +2018,11 @@ mod tests {
                 if paired {
                     path = path
                         .with_occurrence_lists(vec![vec![
-                            crate::records::identity::Located {
+                            cadmpeg_f3d_native::records::identity::Located {
                                 value: "43".to_owned().try_into().unwrap(),
                                 offset: 400,
                             },
-                            crate::records::identity::Located {
+                            cadmpeg_f3d_native::records::identity::Located {
                                 value: "33333333-3333-3333-3333-33333333333c"
                                     .to_owned()
                                     .try_into()
@@ -2053,7 +2063,7 @@ mod tests {
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
         );
 
-        let mut reference: crate::records::xref::XrefReference =
+        let mut reference: cadmpeg_f3d_native::records::xref::XrefReference =
             json::from_value(cadmpeg_core::json!({
                 "id":"f3d:xref:reference#0", "ordinal":0,
                 "from":"root.f3d", "relative_path":"part.f3d",
@@ -2068,12 +2078,12 @@ mod tests {
             references: vec![reference.clone()],
             ..Default::default()
         };
-        let instances = |references: &[crate::records::xref::XrefReference]| {
+        let instances = |references: &[cadmpeg_f3d_native::records::xref::XrefReference]| {
             references
                 .iter()
                 .map(|reference| {
                     let mut occurrence = cadmpeg_ir::products::Occurrence::new(
-                        crate::ids::neutral_xref_occurrence_id(reference.ordinal, 0),
+                        cadmpeg_f3d_native::ids::neutral_xref_occurrence_id(reference.ordinal, 0),
                         crate::xref::document_definition_id(reference.relative_path.as_str()),
                         Some(cadmpeg_ir::transform::Transform::identity()),
                     );
@@ -2187,15 +2197,16 @@ mod tests {
         let mut omitted = table.references[0].clone();
         omitted.placement_source = None;
         let omitted_scopes = scopes(true, false);
-        let native = crate::native::F3dNative {
+        let native = cadmpeg_f3d_native::native::F3dNative {
             xref_references: vec![omitted.clone()],
             design_parameter_scopes: omitted_scopes.clone(),
             ..Default::default()
         };
-        let restored: crate::native::F3dNative = crate::native::native_from_json_value(
-            crate::native::native_to_json_value(&native).unwrap(),
-        )
-        .unwrap();
+        let restored: cadmpeg_f3d_native::native::F3dNative =
+            cadmpeg_f3d_native::native::native_from_json_value(
+                cadmpeg_f3d_native::native::native_to_json_value(&native).unwrap(),
+            )
+            .unwrap();
         assert_eq!(restored.design_parameter_scopes, omitted_scopes);
         assert_eq!(restored.xref_references, [omitted]);
         let kept = instances(&restored.xref_references);
@@ -2256,7 +2267,7 @@ mod tests {
         );
         let original = path(11, true).unwrap();
         let mut keys = original.occurrence_guids().to_vec();
-        keys.push(crate::records::identity::Located {
+        keys.push(cadmpeg_f3d_native::records::identity::Located {
             value: "99999999-9999-4999-8999-999999999999"
                 .to_owned()
                 .try_into()
@@ -2376,7 +2387,7 @@ mod tests {
                     .unwrap(),
             ),
             100,
-            vec![crate::records::identity::Located {
+            vec![cadmpeg_f3d_native::records::identity::Located {
                 value: "00000000-0000-0000-0000-000000000000"
                     .to_owned()
                     .try_into()
@@ -2384,7 +2395,7 @@ mod tests {
                 offset: 200,
             }],
             vec![
-                crate::records::identity::Located {
+                cadmpeg_f3d_native::records::identity::Located {
                     value: "33333333-3333-4333-8333-333333333333"
                         .to_owned()
                         .try_into()
@@ -2432,14 +2443,16 @@ mod tests {
         let component = |stream: &str, uuid: &str| {
             let mut space = crate::design::test_support::component_naming_space(6, uuid);
             space.id = format!("{stream}:component-naming-space#6");
-            space.body_context = Some(crate::records::recipes::DesignComponentBodyContext {
-                uuid: uuid.to_owned().try_into().unwrap(),
-                uuid_offset: 0,
-                blob_names: Vec::new(),
-            });
+            space.body_context = Some(
+                cadmpeg_f3d_native::records::recipes::DesignComponentBodyContext {
+                    uuid: uuid.to_owned().try_into().unwrap(),
+                    uuid_offset: 0,
+                    blob_names: Vec::new(),
+                },
+            );
             space
         };
-        let stream = crate::ids::native_stream(&rooted[0].id).unwrap();
+        let stream = cadmpeg_f3d_native::ids::native_stream(&rooted[0].id).unwrap();
         let [asset, context] = [0, 1].map(|at| {
             qualifiers[0].occurrence_path().unwrap().identity_guids()[at]
                 .value
@@ -2490,7 +2503,7 @@ mod tests {
             .try_edit(|draft| {
                 if let DesignScopePayload::Assemble(Some(alignment)) = &mut draft.payload {
                     alignment.frame_sense =
-                        Some(crate::records::feature::assembly::DesignJointFrameSense::Opposed);
+                        Some(cadmpeg_f3d_native::records::feature::assembly::DesignJointFrameSense::Opposed);
                 }
             })
             .unwrap();
@@ -2498,15 +2511,15 @@ mod tests {
         assert_eq!(projection.joints.len(), 1);
         assert_eq!(
             projection.joints[0].sense,
-            Some(crate::records::feature::assembly::DesignJointFrameSense::Opposed)
+            Some(cadmpeg_f3d_native::records::feature::assembly::DesignJointFrameSense::Opposed)
         );
         assert_eq!(
             crate::test_support::loss_codes(&projection.losses),
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
         );
 
-        let member =
-            |qualifier| crate::records::feature::assembly::DesignQualifiedAssemblyOperand {
+        let member = |qualifier| {
+            cadmpeg_f3d_native::records::feature::assembly::DesignQualifiedAssemblyOperand {
                 frame: DesignAssemblyOperandFrame {
                     reference_record_index: 30,
                     reference_offset: 0,
@@ -2517,7 +2530,8 @@ mod tests {
                     transform_offset: 0,
                 },
                 qualifier,
-            };
+            }
+        };
         let grouped = |paired: bool, members: Vec<_>| {
             let mut group = scopes(true, paired);
             group[0]
@@ -2602,7 +2616,7 @@ mod tests {
                 crate::design::test_support::lengthen_scope_frame(draft, 279);
                 draft.reference_count_offset = 175;
                 draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated(Vec::new());
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new());
                 draft.layout_fixture_references();
                 draft.feature_ordinal_offset = 203;
                 let DesignScopePayload::Assemble(alignment) = &draft.payload else {
@@ -2667,8 +2681,8 @@ mod tests {
             };
             let mut scope = null_group[0].clone();
             let alignment = scope.assembly_alignment_mut().unwrap();
-            alignment.joint_code =
-                code.map(|value| crate::records::identity::Located { value, offset: 90 });
+            alignment.joint_code = code
+                .map(|value| cadmpeg_f3d_native::records::identity::Located { value, offset: 90 });
             assert!(super::joint_code_holds(&scope), "{code:?}");
             assert_eq!(kind(&scope), Some(group), "{code:?} {version}");
             let alignment = scope.assembly_alignment_mut().unwrap();
@@ -2679,7 +2693,7 @@ mod tests {
         let mut assemble = group[0].clone();
         assert!(super::joint_code_holds(&assemble));
         assemble.assembly_alignment_mut().unwrap().joint_code =
-            Some(crate::records::identity::Located {
+            Some(cadmpeg_f3d_native::records::identity::Located {
                 value: 0,
                 offset: 90,
             });
@@ -2744,7 +2758,9 @@ mod tests {
         for (ordinal, joint) in projection.joints.iter().enumerate() {
             assert_eq!(
                 joint.sense,
-                Some(crate::records::feature::assembly::DesignJointFrameSense::Aligned)
+                Some(
+                    cadmpeg_f3d_native::records::feature::assembly::DesignJointFrameSense::Aligned
+                )
             );
             let frames = joint
                 .connectors
@@ -2780,8 +2796,8 @@ mod tests {
                     OperandContainer::Occurrence { .. }
                 )
             })));
-        let local = crate::records::feature::assembly_features::DesignComponentOccurrence::try_new(
-            crate::records::feature::assembly_features::DesignComponentOccurrenceDraft {
+        let local = cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence::try_new(
+            cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrenceDraft {
                 id: "f3d:Design/BulkStream.dat:design-component-occurrence#100".into(),
                 class_tag: "380".to_owned().try_into().unwrap(),
                 record_index: 100,
@@ -2789,7 +2805,7 @@ mod tests {
                 component_record_index: 200,
                 component_guid: "22222222-2222-2222-2222-22222222222b".to_owned().try_into().unwrap(),
                 occurrence_guid: "11111111-1111-1111-1111-11111111111a".to_owned().try_into().unwrap(),
-                placement: crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base,
+                placement: cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base,
                 owner_entity: 0,
             },
         ).unwrap();
@@ -2805,7 +2821,7 @@ mod tests {
         use cadmpeg_ir::design::construction::FrameAxis;
         use cadmpeg_ir::design::ops::shared::JointMotion;
 
-        use crate::records::feature::{
+        use cadmpeg_f3d_native::records::feature::{
             assembly::{
                 DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
             },
@@ -2821,7 +2837,7 @@ mod tests {
             )
             .unwrap();
             scope.with_joint_origin_transform(
-                crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+                cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
             );
             scopes.push(scope);
         }
@@ -2878,7 +2894,7 @@ mod tests {
             motion_byte_offset: 900,
             freedoms: codes
                 .iter()
-                .map(|code| crate::records::identity::Located {
+                .map(|code| cadmpeg_f3d_native::records::identity::Located {
                     value: *code,
                     offset: 950,
                 })
@@ -2935,7 +2951,7 @@ mod tests {
         ] {
             let mut zero_lane = motion(&[code], [1, 1]);
             zero_lane.entry_words.push(
-                crate::records::feature::joint_motion::DesignJointFreedomWord {
+                cadmpeg_f3d_native::records::feature::joint_motion::DesignJointFreedomWord {
                     word: 1,
                     maximum: Some(0.0),
                     value: Some(0.0),
@@ -2979,10 +2995,11 @@ mod tests {
         );
 
         let stated = |suppressed: bool, locked: bool, light_bulb: bool| {
-            let flag = |value, offset| crate::records::identity::Located { value, offset };
+            let flag =
+                |value, offset| cadmpeg_f3d_native::records::identity::Located { value, offset };
             let mut stated = motion(&[2], [1, 1]);
             stated.activation = Some(
-                crate::records::feature::joint_motion::DesignJointActivation {
+                cadmpeg_f3d_native::records::feature::joint_motion::DesignJointActivation {
                     locked: Some(flag(locked, 933)),
                     suppressed: flag(suppressed, 974),
                     light_bulb: flag(light_bulb, 979),
@@ -3010,10 +3027,12 @@ mod tests {
         let resting = |flag: u8| {
             let mut resting = motion(&[1], [1, 1]);
             if let Some(lanes) = resting.limits.as_mut() {
-                lanes.rest = Some(crate::records::feature::joint_motion::DesignJointRest {
-                    flag,
-                    value: 0.25,
-                });
+                lanes.rest = Some(
+                    cadmpeg_f3d_native::records::feature::joint_motion::DesignJointRest {
+                        flag,
+                        value: 0.25,
+                    },
+                );
             }
             project(&[resting])
         };
@@ -3051,7 +3070,7 @@ mod tests {
                     crate::design::test_support::lengthen_scope_frame(draft, 257);
                     draft.reference_count_offset = draft.byte_offset + 153;
                     draft.reference_members =
-                        crate::records::identity::ReferenceRun::unlocated(Vec::new());
+                        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new());
                     draft.layout_fixture_references();
                     draft.feature_ordinal_offset = draft.paired_byte_offset - 76;
                 })

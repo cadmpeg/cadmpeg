@@ -2,9 +2,9 @@
 //! The plane of a Mirror in another component than the Mirror.
 
 use super::*;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::recipes::DesignComponentNamingSpace;
 use crate::test_support::origin_types::{component_row, origin_design_types};
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::ops::shared::MirrorLayout;
 use cadmpeg_ir::design::selection::{
@@ -19,7 +19,7 @@ fn plane_group(
     transform: Option<[[f64; 4]; 4]>,
     identity: Option<bool>,
 ) -> DesignConstructionOperandGroup {
-    use crate::records::topology::construction::{
+    use cadmpeg_f3d_native::records::topology::construction::{
         DesignConstructionOperandFlag, DesignConstructionOperandTransform,
         DesignConstructionOperandTransformDraft,
     };
@@ -114,8 +114,8 @@ fn mirror_witness(operation: &FeatureOperation) -> ([f64; 3], [f64; 3]) {
 
 fn construction(
     work_plane: Option<u32>,
-) -> crate::records::feature::mirror::DesignMirrorConstruction {
-    crate::records::feature::mirror::DesignMirrorConstruction {
+) -> cadmpeg_f3d_native::records::feature::mirror::DesignMirrorConstruction {
+    cadmpeg_f3d_native::records::feature::mirror::DesignMirrorConstruction {
         count_record_index: 11,
         count_offset: 0,
         stitch_tolerance: None,
@@ -127,7 +127,7 @@ fn construction(
         plane: work_plane
             .is_none()
             .then(|| {
-                crate::records::feature::patterns::DesignPlane::from_parts(
+                cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
                     FinitePoint3::ZERO,
                     cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
                 )
@@ -140,7 +140,7 @@ fn construction(
 }
 
 fn mirror_scope(
-    construction: crate::records::feature::mirror::DesignMirrorConstruction,
+    construction: cadmpeg_f3d_native::records::feature::mirror::DesignMirrorConstruction,
 ) -> DesignParameterScope {
     let mut scope = scope(DesignFeatureKind::Mirror);
     let DesignScopePayloadMut::Mirror(slot) = scope.payload_mut() else {

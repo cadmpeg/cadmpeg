@@ -19,7 +19,7 @@ use crate::design::sketches::{
     SketchConstraintDefinition, SketchEntity, SketchGeometry, SpatialSketchConstraintDefinition,
     SpatialSketchEntity, SpatialSketchGeometry,
 };
-use crate::records::sketch_relations::SketchConstraintKind;
+use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 const TEST_TOL: f64 = 1.0e-5;

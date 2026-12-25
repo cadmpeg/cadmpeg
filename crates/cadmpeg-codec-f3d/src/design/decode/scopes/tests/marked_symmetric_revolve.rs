@@ -3,15 +3,15 @@
 //! Symmetric flag and no Project Axis flag.
 
 use super::super::path_feature::exact_path_feature_construction;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::{
+use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::{
     DesignPathFeatureConstruction, DesignRevolveConstruction, DesignRevolveSecondSide,
     DesignRevolveTravel,
 };
-use crate::records::identity::Located;
-use crate::records::parameters::DesignParameterOwner;
-use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::PositiveAngle;
 use std::f64::consts::{FRAC_PI_3, TAU};
 

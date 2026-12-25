@@ -5,7 +5,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use super::super::Incidence;
 use super::*;
-use crate::records::sketch_geometry::SketchDerivation;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchDerivation;
 
 fn derivation(projected: bool, kind: u32, results: &[u32]) -> SketchDerivation {
     SketchDerivation {
@@ -131,11 +131,12 @@ fn an_entry_that_names_no_result_takes_no_piece() {
 fn a_resolved_source_names_its_member_record_instead_of_the_group_record() {
     let mut record = derivation(true, 1, &[10]);
     record.resolved_source = Some(
-        crate::records::sketch_geometry::SketchDerivationResolvedSource {
+        cadmpeg_f3d_native::records::sketch_geometry::SketchDerivationResolvedSource {
             member_record_index: 104,
             state_id: 15,
             brep_source: Some("f3d:brep/body.smbh".to_owned()),
-            entity_kind: crate::records::sketch_geometry::SketchDerivationEntityKind::Face,
+            entity_kind:
+                cadmpeg_f3d_native::records::sketch_geometry::SketchDerivationEntityKind::Face,
             slot: 6514,
             history_assumed: false,
             every_name: false,

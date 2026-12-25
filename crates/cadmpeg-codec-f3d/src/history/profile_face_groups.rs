@@ -4,15 +4,15 @@
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::historical_face_id;
 use super::topology_rows::surface_of_face;
-use crate::history_records::states::{histories_of_scope, scope_state_pair};
-use crate::history_records::{AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{HashMap, HashSet};
 
 pub(super) fn bind_profile_face_group_cardinality(
     decode: &cadmpeg_core::decode::DecodeContext<'_>,
-    operands: &mut [crate::records::topology::face::DesignFaceOperand],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
-    operand_groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+    operands: &mut [cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
+    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
     withdrawals: &mut super::fallback_face::Withdrawals,
@@ -133,7 +133,7 @@ pub(super) fn profile_face_group_cardinality_candidates(
     changed_faces: &HashSet<i64>,
     member_count: usize,
 ) -> Option<Vec<i64>> {
-    let preceding_faces = crate::history_records::FamilySlots::new(&topology.faces);
+    let preceding_faces = cadmpeg_f3d_native::history_records::FamilySlots::new(&topology.faces);
     let mut faces_by_carrier = HashMap::<i64, Vec<i64>>::new();
     for face in changed_faces
         .iter()

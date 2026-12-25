@@ -26,10 +26,12 @@ use super::body::{self, Source};
 use super::{read, selections};
 use crate::design::datum::{axis, position, Frame};
 use crate::loss::F3dLossCode;
-use crate::records::feature::datum_input::DesignDatumInput;
-use crate::records::feature::scope::{DesignJointOriginTransform, DesignParameterScope};
-use crate::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
-use crate::records::feature::work_geometry::{
+use cadmpeg_f3d_native::records::feature::datum_input::DesignDatumInput;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignJointOriginTransform, DesignParameterScope,
+};
+use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
+use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
 };
 
@@ -148,13 +150,14 @@ fn plane_offset(source: &Source<'_>) -> Option<Result<ScalarDimension, &'static 
     if placement.fields.ref_type.value != OFFSET_REF_TYPE {
         return None;
     }
-    let owned = |reference: &crate::records::placement_construction::PlacementReference,
-                 role: &str| {
-        let record = u32::try_from(reference.local_target()?).ok()?;
-        source
-            .owner(record, &length)
-            .filter(|parameter| super::pattern::has_role(parameter, role))
-    };
+    let owned =
+        |reference: &cadmpeg_f3d_native::records::placement_construction::PlacementReference,
+         role: &str| {
+            let record = u32::try_from(reference.local_target()?).ok()?;
+            source
+                .owner(record, &length)
+                .filter(|parameter| super::pattern::has_role(parameter, role))
+        };
     Some((|| {
         if crate::design::decode::placement_construction::checked_solved_frame(placement).is_none()
         {
@@ -248,7 +251,7 @@ fn offset_recipe_parent_record(source: &Source<'_>) -> Option<u32> {
     source
         .read
         .sole_type(&stream, path)
-        .is_some_and(crate::records::feature::path_features::pipe::is_recipe)
+        .is_some_and(cadmpeg_f3d_native::records::feature::path_features::pipe::is_recipe)
         .then_some(path)
 }
 
@@ -308,7 +311,7 @@ fn parent_origin_entity(
 /// normal). `None` otherwise.
 fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
     use crate::design::decode::meta::OriginEntity;
-    use crate::records::feature::scope::DesignWorkPlaneInput;
+    use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
     use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
     use cadmpeg_ir::math::portable::Portable;
     use cadmpeg_ir::math::{Point3, Vector3};
@@ -334,11 +337,9 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
     let frame_normal = Vector3::from(frame.normal);
     match input_selection {
         DesignWorkPlaneInput::Entity(selection) => {
-            if !source
-                .read
-                .sole_type(&stream, record)
-                .is_some_and(crate::records::feature::path_features::pipe::is_persistent)
-            {
+            if !source.read.sole_type(&stream, record).is_some_and(
+                cadmpeg_f3d_native::records::feature::path_features::pipe::is_persistent,
+            ) {
                 return None;
             }
             let (parent_origin, parent_normal, pick) =
@@ -443,7 +444,7 @@ fn evaluated(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> Opti
 
 fn extra_offset_zero(
     source: &Source<'_>,
-    placement: &crate::records::placement_construction::DesignPlacementConstruction,
+    placement: &cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction,
 ) -> Result<(), &'static str> {
     if source
         .held("ExtraOffset")
@@ -471,9 +472,9 @@ fn extra_offset_zero(
 }
 
 fn design_stream(source: &Source<'_>) -> Result<String, &'static str> {
-    crate::ids::native_stream(&source.scope.id)
+    cadmpeg_f3d_native::ids::native_stream(&source.scope.id)
         .and_then(|stream| stream.strip_prefix("f3d:"))
-        .and_then(crate::ids::decode_identity_key_component)
+        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
         .ok_or("its stream is not a Design stream")
 }
 
@@ -547,17 +548,16 @@ fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'sta
                 .extra_offset
                 .as_ref()
                 .filter(|extra| !extra.is_null())
-                .map(crate::records::placement_construction::PlacementReference::local_target);
+                .map(cadmpeg_f3d_native::records::placement_construction::PlacementReference::local_target);
             let table_owner = members.get(3).map(|owner| u64::from(*owner));
             if named_extra.is_some_and(|named| named.is_none() || named != table_owner) {
                 return Err("its extraOffset names no ExtraOffset owner of its reference table");
             }
             let stream = design_stream(source)?;
             let recipe = |input: u32| {
-                source
-                    .read
-                    .sole_type(&stream, input)
-                    .is_some_and(crate::records::feature::path_features::pipe::is_recipe)
+                source.read.sole_type(&stream, input).is_some_and(
+                    cadmpeg_f3d_native::records::feature::path_features::pipe::is_recipe,
+                )
             };
             if !(recipe(first) && recipe(second)) {
                 return Err("an input is not a recipe selection with one registered type");
@@ -573,8 +573,8 @@ fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'sta
 fn recorded_recipe_kind(
     source: &Source<'_>,
     input: u32,
-) -> Option<crate::records::recipes::ConstructionRecipeKind> {
-    use crate::records::feature::scope::DesignWorkPlaneInput;
+) -> Option<cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind> {
+    use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
     let recorded = source
         .scope
         .work_plane_frame()
@@ -590,7 +590,7 @@ fn recorded_recipe_kind(
 }
 
 fn tangent_order(source: &Source<'_>, inputs: [u32; 2]) -> Result<[u32; 2], &'static str> {
-    use crate::records::recipes::ConstructionRecipeKind::{Face, Vertex};
+    use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::{Face, Vertex};
     match (
         recorded_recipe_kind(source, inputs[0]),
         recorded_recipe_kind(source, inputs[1]),
@@ -646,7 +646,7 @@ fn compact_angle_axis(
     record: u32,
 ) -> Option<cadmpeg_ir::design::selection::Picked> {
     use crate::design::decode::meta::OriginEntity;
-    use crate::records::feature::scope::DesignWorkPlaneInput;
+    use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
     let mut named = source
         .scope
         .work_plane_frame()?
@@ -732,7 +732,7 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
         if !source
             .read
             .sole_type(&stream, *axis)
-            .is_some_and(crate::records::feature::path_features::pipe::is_persistent)
+            .is_some_and(cadmpeg_f3d_native::records::feature::path_features::pipe::is_persistent)
         {
             return Err("its compact angle input is not one persistent entity selection");
         }
@@ -834,18 +834,22 @@ fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static
             .unwrap_or_default();
         let kind = |input: u32| {
             let design_type = source.read.sole_type(&stream, input)?;
-            if crate::records::feature::path_features::pipe::is_recipe(design_type) {
+            if cadmpeg_f3d_native::records::feature::path_features::pipe::is_recipe(design_type) {
                 return Some(None);
             }
             let selection_type =
-                crate::records::feature::path_features::pipe::is_persistent(design_type);
+                cadmpeg_f3d_native::records::feature::path_features::pipe::is_persistent(
+                    design_type,
+                );
             let mut named = selections
                 .iter()
                 .filter(|selection| selection.record_index() == input);
             let selection = named
                 .next()
                 .filter(|_| named.next().is_none() && selection_type)?;
-            let crate::records::feature::scope::DesignWorkPlaneInput::Entity(selection) = selection
+            let cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::Entity(
+                selection,
+            ) = selection
             else {
                 return None;
             };
@@ -1006,7 +1010,7 @@ enum PathInput {
 fn path_rule_inputs(
     source: &Source<'_>,
 ) -> Option<Result<(Vec<PathInput>, cadmpeg_ir::design::ids::ParameterId), &'static str>> {
-    use crate::records::feature::scope::DesignWorkPlaneInput;
+    use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
     let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
         source.scope,
         source.read.index.placements,
@@ -1071,7 +1075,7 @@ fn path_rule_inputs(
                     && distance.local_target() == Some(u64::from(*owner))
                     && source.held("ExtraOffset").is_empty()
                     && fields.extra_offset.as_ref().is_none_or(
-                        crate::records::placement_construction::PlacementReference::is_null,
+                        cadmpeg_f3d_native::records::placement_construction::PlacementReference::is_null,
                     ) =>
             {
                 (*owner, std::slice::from_ref(path), false)
@@ -1101,7 +1105,7 @@ fn path_rule_inputs(
             let Some(design_type) = source.read.sole_type(&stream, path) else {
                 return Err("its input is not a recipe selection with one registered type");
             };
-            if crate::records::feature::path_features::pipe::is_recipe(design_type) {
+            if cadmpeg_f3d_native::records::feature::path_features::pipe::is_recipe(design_type) {
                 if !has_extra && path_records.len() != 1 {
                     return Err(TABLE);
                 }
@@ -1109,7 +1113,9 @@ fn path_rule_inputs(
                 continue;
             }
             if !has_extra
-                && crate::records::feature::path_features::pipe::is_persistent(design_type)
+                && cadmpeg_f3d_native::records::feature::path_features::pipe::is_persistent(
+                    design_type,
+                )
             {
                 let mut named = recorded.iter().filter(|entry| entry.record_index() == path);
                 let Some(DesignWorkPlaneInput::SketchCurve(curve)) = named.next() else {
@@ -1337,7 +1343,7 @@ pub(super) fn point(
     stored: &DesignWorkPointConstruction,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
-    use crate::records::feature::work_geometry::DesignWorkPointRuleForm as Form;
+    use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointRuleForm as Form;
     let position = position(stored)?;
     let relation = match stored.rule.form() {
         Form::CircleCenter { .. } => Some(Relation::Center),

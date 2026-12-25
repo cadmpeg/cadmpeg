@@ -9,7 +9,7 @@ use super::streams_fixture::{
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
 use super::{lp_ascii, lp_utf16};
-use crate::records::presentation::{
+use cadmpeg_f3d_native::records::presentation::{
     APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
     BODY_PRESENTATION_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
 };
