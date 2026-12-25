@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
-use cadmpeg_core::graph::{Descent, Refusal};
+use cadmpeg_core::graph::{reached, Descent, Refusal};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -276,6 +276,22 @@ pub(crate) fn occurrences(
         )
         .loss()
     }));
+    let placed = reached(roots.iter().copied(), |definition| {
+        children(definition).iter().map(|child| child.definition)
+    });
+    if !roots.is_empty() {
+        for definition in (0..definitions.len()).filter(|index| !placed.contains(index)) {
+            losses.extend((0..children(definition).len()).map(|occurrence| {
+                GivenUpRecord::new(
+                    child_occurrence(definition, occurrence),
+                    Cause::Unreadable,
+                    "no root definition reaches the child occurrence, whose definition lies in or \
+                     below a definition cycle",
+                )
+                .loss()
+            }));
+        }
+    }
     if unplaced > 0 {
         let loss = GivenUpRecord::new(
             crate::ids::occurrence(emitted),

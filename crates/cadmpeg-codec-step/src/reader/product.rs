@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{named_parameter, RecordExt, ValueExt};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
-use cadmpeg_core::graph::{Descent, Refusal};
+use cadmpeg_core::graph::{reached, Descent, Refusal};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::CadIr;
@@ -601,6 +601,30 @@ pub(super) fn decode(
                  product definition levels"
             ),
         );
+    }
+    let tops = definitions
+        .keys()
+        .copied()
+        .filter(|definition| !child_definitions.contains(definition));
+    let placed = reached(tops, |definition| {
+        children(definition)
+            .iter()
+            .map(|usage| usages[usage].child_definition)
+    });
+    if had_roots {
+        for (&usage_id, _) in usages
+            .iter()
+            .filter(|(_, usage)| !placed.contains(&usage.parent_definition))
+        {
+            exchange.lost().give_up_for(
+                usage_id,
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning.note(format!(
+                    "NAUO #{usage_id} lies in or below an assembly definition cycle that no \
+                     root product definition reaches"
+                )),
+            );
+        }
     }
     if !had_roots && !usages.is_empty() {
         losses.push(
