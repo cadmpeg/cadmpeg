@@ -326,6 +326,7 @@ fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Spatial>) {
         between: [(first, None), (second, None)],
         along: DistanceAxis::Aligned,
         doubled: false,
+        signed: false,
     };
     let other = |entities: Vec<_>| {
         Stated::Other(entities.into_iter().map(|entity| (entity, None)).collect())

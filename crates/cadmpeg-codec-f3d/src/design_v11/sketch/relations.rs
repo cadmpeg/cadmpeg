@@ -49,6 +49,7 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
             between,
             along,
             doubled: false,
+            signed: false,
         }
     }
     fn radial<'a>(
@@ -176,6 +177,7 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
                 between: pair(first, second),
                 along: DistanceAxis::Aligned,
                 doubled: true,
+                signed: false,
             },
         ),
         Kind::DistanceLoci { first, second, .. } => (

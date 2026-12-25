@@ -20,6 +20,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::stated_relation::{CurvePoint, EntityClass};
 use cadmpeg_ir::scalar::{Angle, Length};
 use serde_json::Value;
 
@@ -33,6 +34,21 @@ pub(super) struct Loci {
     pub(super) points: BTreeMap<u64, SketchEntityId>,
     /// The entity of each curve.
     pub(super) curves: BTreeMap<u64, SketchEntityId>,
+    /// The class of each curve.
+    pub(super) classes: BTreeMap<SketchEntityId, EntityClass>,
+    /// The point entity at each point of a curve.
+    pub(super) roles: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
+}
+
+impl Loci {
+    fn line_ends(&self, curve: &SketchEntityId) -> Option<[Operand<Planar>; 2]> {
+        if self.classes.get(curve) != Some(&EntityClass::Line) {
+            return None;
+        }
+        let end = |point| self.roles.get(&(curve.clone(), point)).cloned();
+        let (start, end) = (end(CurvePoint::Start)?, end(CurvePoint::End)?);
+        Some([start, end].map(Operand::Entity))
+    }
 }
 
 /// A parameter that a dimension of the sketch states for itself.
@@ -324,7 +340,7 @@ impl SketchScope<'_> {
             "distance" => SketchRelation::Distance {
                 a: point("p")?,
                 b: point("q")?,
-                along: None,
+                along: Some(DistanceAxis::Aligned),
                 doubled: None,
                 value: length()?,
             },
@@ -342,21 +358,33 @@ impl SketchScope<'_> {
             "point_line_distance" => SketchRelation::Distance {
                 a: point("p")?,
                 b: operand("l")?,
-                along: None,
+                along: Some(DistanceAxis::Aligned),
                 doubled: None,
                 value: length()?,
             },
             "linear_diameter" => SketchRelation::Distance {
                 a: point("p")?,
                 b: operand("l")?,
-                along: None,
+                along: Some(DistanceAxis::Aligned),
                 doubled: Some(true),
                 value: length()?,
             },
-            "length" => SketchRelation::Length {
-                of: vec![curve("l")?],
-                value: length()?,
-            },
+            "length" => {
+                let (of, value) = (curve("l")?, length()?);
+                match self.loci.line_ends(&of) {
+                    Some([a, b]) => SketchRelation::Distance {
+                        a,
+                        b,
+                        along: Some(DistanceAxis::Aligned),
+                        doubled: None,
+                        value,
+                    },
+                    None => SketchRelation::Length {
+                        of: vec![of],
+                        value,
+                    },
+                }
+            }
             "line_angle" => SketchRelation::Angle {
                 between: AngleOperands::Between([
                     Operand::Frame(PrincipalEntity::XAxis),

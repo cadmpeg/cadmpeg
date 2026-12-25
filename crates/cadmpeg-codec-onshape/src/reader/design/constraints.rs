@@ -322,7 +322,7 @@ fn relation(
                 SketchRelation::Distance {
                     a: points.operand(&end(LocusKind::Start))?,
                     b: points.operand(&end(LocusKind::End))?,
-                    along: None,
+                    along: Some(DistanceAxis::Aligned),
                     doubled: None,
                     value,
                 }
@@ -344,12 +344,10 @@ fn relation(
         } => SketchRelation::Distance {
             a: points.operand(first)?,
             b: points.operand(second)?,
-            along: axis.map(|horizontal| {
-                if horizontal {
-                    DistanceAxis::Horizontal
-                } else {
-                    DistanceAxis::Vertical
-                }
+            along: Some(match axis {
+                None => DistanceAxis::Aligned,
+                Some(true) => DistanceAxis::Horizontal,
+                Some(false) => DistanceAxis::Vertical,
             }),
             doubled: None,
             value: Dimension::Parameter(value.clone()),

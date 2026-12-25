@@ -882,6 +882,7 @@ impl<'a, S: SketchSpace> StatedRelation<'a, S> {
                 between,
                 along,
                 doubled,
+                ..
             } => {
                 let (a, b) = pair(*between)?;
                 a.at_distance(b, Some(along), *doubled, value?, tolerance)

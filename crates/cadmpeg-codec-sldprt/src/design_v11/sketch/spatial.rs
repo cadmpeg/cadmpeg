@@ -168,6 +168,7 @@ pub(super) fn restate(
                     between: [(point, None), (line, None)],
                     along: DistanceAxis::Aligned,
                     doubled: false,
+                    signed: false,
                 },
                 Vec::new(),
                 NativeOptions::new(),
