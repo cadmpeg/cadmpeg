@@ -115,14 +115,17 @@ impl EndFrames {
     /// Quantized poles turn the tangent of a short leg. When no direction of
     /// travel fits parallel tangents, tangents fit within the angle that
     /// `linear_tolerance` gives the shorter leg, up to the sine
-    /// `widest_tangent_sine`.
+    /// `widest_tangent_sine`. `None` for a bound that is negative or not finite.
     pub fn offset_to(
         &self,
         result: &Self,
         linear_tolerance: f64,
         widest_tangent_sine: f64,
     ) -> Option<FiniteReal> {
-        if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
+        if [linear_tolerance, widest_tangent_sine]
+            .iter()
+            .any(|bound| !bound.is_finite() || *bound < 0.0)
+        {
             return None;
         }
         // Both directions fit two closed curves with a smooth seam and give one
@@ -313,5 +316,8 @@ mod tests {
         assert_eq!(offset(&source, &line(2.0, 5.0e-9), 1.0e-5), Some(2.0));
         assert_eq!(offset(&source, &line(2.0, 5.0e-9), 0.0), None);
         assert_eq!(offset(&source, &line(2.0, 1.0e-4), 1.0e-5), None);
+        for sine in [f64::NAN, f64::INFINITY, -1.0] {
+            assert_eq!(source.offset_to(&line(2.0, 0.0), 1.0e-5, sine), None);
+        }
     }
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::super::own_rings::{resolve_group, Coincident};
+use super::super::super::own_rings::{group_regions, resolve_group, Coincident};
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_ir::scalar::Angle;
@@ -364,6 +364,29 @@ fn further_regions_state_the_area_when_they_name_every_curve_of_the_first_region
         Some(2)
     );
     assert_eq!(read_group(SIDES, None, &shapes, &first, &[left]), None);
+}
+
+#[test]
+fn a_composed_first_region_with_two_exterior_loops_has_no_reading() {
+    let sketch_id = neutral_sketch_id(&placement());
+    let read = |second_is_outer: bool| {
+        let rings = [vec![(1, [0, 1, 1])], vec![(2, [0, 1, 1])]];
+        let mut selections = [
+            loop_selection(10, 0, &[1], true),
+            loop_selection(11, 1, &[1], true),
+        ];
+        let mut cursor = 536;
+        let stored = &mut selections[0].groups[0];
+        stored.region = stored_region(&rings, &mut cursor);
+        stored.region[1].outer = second_is_outer;
+        stored.further = vec![stored_region(&rings, &mut cursor)];
+        let named = [1, 2, 1, 2, 1]
+            .map(|id| neutral_sketch_curve_id(&sketch_id, id, 0))
+            .to_vec();
+        group_regions(&group(), &selections, named).map(|regions| regions.len())
+    };
+    assert_eq!(read(false), Some(2));
+    assert_eq!(read(true), None);
 }
 
 #[test]

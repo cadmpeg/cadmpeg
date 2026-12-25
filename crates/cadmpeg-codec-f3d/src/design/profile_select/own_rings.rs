@@ -181,8 +181,9 @@ pub(super) fn resolve_group(
 
 /// The rings of each region that the profile curve selections of `group`
 /// store. `named` has the curve of each entry in stored order. `None` when a
-/// region has no reading, or its further regions leave out a curve of it.
-fn group_regions(
+/// region has no reading or two exteriors, or its further regions leave out a
+/// curve of it.
+pub(super) fn group_regions(
     group: &DesignConstructionOperandGroup,
     selections: &[DesignProfileCurveSelection],
     named: Vec<SketchEntityId>,
@@ -195,6 +196,9 @@ fn group_regions(
             if region.further.is_empty() {
                 regions.push(rings(&region.first, |_| named.next())?);
                 continue;
+            }
+            if region.first.iter().filter(|stored| stored.outer).count() > 1 {
+                return None;
             }
             let mut composed = region
                 .first
