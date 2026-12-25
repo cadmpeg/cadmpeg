@@ -67,8 +67,6 @@ use native::EntryFacts as _;
 
 const NATIVE_RECORDS: RuleName = cadmpeg_ir::rule_name!("freecad/lib.native-records");
 
-/// The decode note of a `Geometry` decode, which keeps of the `fcstd` native
-/// records only those the model names.
 const GEOMETRY_NATIVE_NOTE: &str = "a geometry-depth decode keeps of the fcstd native records \
      only the document, its objects, and the entries of the model's assets; the source archive \
      holds the others";
@@ -130,7 +128,6 @@ impl FcstdCodec {
     }
 }
 
-/// The identity and dependency findings over the application objects.
 fn object_findings(objects: &[native::ObjectRecord]) -> Vec<Finding> {
     let object_ids = objects
         .iter()
@@ -290,7 +287,6 @@ fn native_findings(
         .iter()
         .map(|provider| provider.id.as_str())
         .collect::<HashSet<_>>();
-    // The GUI document is read only beside the persistence document.
     let has_gui_entry =
         entry_names.contains("GuiDocument.xml") && entry_names.contains("Document.xml");
     if gui_documents.len() != usize::from(has_gui_entry) {
@@ -855,7 +851,6 @@ impl CodecBackend for FcstdCodec {
         let side = cadmpeg_core::decode::DecodeArena::new();
         let mut scan = container::scan(ctx, root, &side)?;
         let mut admitted_entities = 0_u64;
-        // The thumbnail is a product reference of the persistence document.
         let thumbnail = scan.persistence.as_ref().and_then(|_| {
             scan.data
                 .get("thumbnails/Thumbnail.png")
@@ -873,9 +868,6 @@ impl CodecBackend for FcstdCodec {
         let mut transfer_losses = Vec::new();
         let mut design_beyond_depth = false;
         let mut process_beyond_depth = false;
-        // One `classify` call feeds the report identity, loss, and notes. A
-        // given-up `Document.xml` declares no dialect, so the source is not
-        // stated.
         let dialects = scan
             .persistence
             .as_ref()
@@ -946,11 +938,7 @@ impl CodecBackend for FcstdCodec {
                 &scan.unreadable_names,
                 &mut scan.losses,
             )?;
-            // Side entries shared with another property keep their data.
-            // The GUI can also refer to an entry outside Document.xml.
             let gui = scan.data.get("GuiDocument.xml").map(|view| view.window());
-            // An XML character reference can spell any part of a member
-            // name. Keep the bytes when a literal search cannot rule it out.
             let escaped = gui.is_some_and(|xml| cadmpeg_core::bytes::contains(xml, b"&#"));
             let mut shapes = std::mem::take(&mut scan.shapes);
             let mut dedicated = HashSet::new();
@@ -1106,7 +1094,6 @@ impl CodecBackend for FcstdCodec {
                 shapes_read.install_topology(&mut ir, &mut transfer_losses);
             let (mut entry_records, mut archived) =
                 native::entry_read::Archived::split(entry_records, &scan, keeps_native);
-            // The appearance transfer compares the shape of a Body with that of its Tip.
             let compared = scan
                 .data
                 .get("GuiDocument.xml")
@@ -1200,8 +1187,6 @@ impl CodecBackend for FcstdCodec {
             ) {
                 Ok(products) => products,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                // The bodies keep their own placements; the document root
-                // definition places nothing.
                 Err(error) => {
                     let root = product::document_definition_id()?;
                     transfer_losses.push(
@@ -1419,8 +1404,6 @@ impl CodecBackend for FcstdCodec {
             if ctx.wants(Product::ModelingHistory) {
                 design::v11::omissions::charge(&ir, &read_features, &mut transfer_losses);
             }
-            // A persistent name binds the record of the current model it names;
-            // the records of other states are not bound.
             if keeps_native {
                 let stated = design::v11::states::record_ids(&ir.geometry);
                 element_map::bind_topology(
@@ -1500,8 +1483,6 @@ impl CodecBackend for FcstdCodec {
                 native.set_arena(ctx, "byte_coverage", std::slice::from_ref(&coverage))?;
                 native.set_arena(ctx, "element_maps", &element_maps)?;
             } else {
-                // A neutral record can name an individual property or entry
-                // even when the writer reads no archive.
                 let design = &ir.design;
                 let stubs = ir.native_unknowns("fcstd")?;
                 let mut referenced =
@@ -1519,8 +1500,6 @@ impl CodecBackend for FcstdCodec {
                             }
                         })),
                 );
-                // A selection and a source setting hold the identity of their
-                // property as text.
                 let property_ids = graph
                     .properties
                     .iter()
@@ -1586,9 +1565,6 @@ impl CodecBackend for FcstdCodec {
             gui_losses.extend(design_native_losses.into_iter().map(|loss| loss.note));
             gui_losses
         };
-        // Charged on both decode branches: a schema outside the declared rows
-        // is read with the schema-4 strategy on either path, so the charge is
-        // not conditioned on the branch.
         losses.extend(transfer_losses);
         let summary_notes = container::summary_notes(&scan);
         losses.extend(scan.losses);
@@ -1638,9 +1614,6 @@ impl CodecBackend for FcstdCodec {
         })
     }
 
-    /// Only this codec's writer reads this digest, and only a `Design`
-    /// document retains the archive entries it patches, so the serialization
-    /// and hash are not paid below that depth.
     fn record_codec_digests(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1661,8 +1634,6 @@ impl CodecBackend for FcstdCodec {
 impl EncoderBackend for FcstdCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "FCStd";
-    /// Reads design records for retained-document patches and uses neutral
-    /// topology when no `FCStd` graph is present.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
@@ -1687,8 +1658,6 @@ mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
 
-/// Whether `value` can name an `FCStd` object or element: a letter or `_`, then
-/// letters, digits, `_`, `-` and `.`.
 fn is_identifier(value: &str) -> bool {
     let mut characters = value.chars();
     characters

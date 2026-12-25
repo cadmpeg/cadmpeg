@@ -10,8 +10,6 @@ use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
-/// The sketch that `group` selects a profile in, and the curves of that sketch
-/// that the selection names, also where they bound no region.
 pub(crate) fn named_curves(
     group: &DesignConstructionOperandGroup,
     resolution: &SketchProfileResolution<'_>,
@@ -52,9 +50,6 @@ pub(crate) fn named_curves(
     Some((id, curves))
 }
 
-/// The sketch that the nested entity selections of `group` name, and the
-/// curves that they name in it, also where a curve bounds several profile
-/// loops.
 fn entity_selection_curves(
     group: &DesignConstructionOperandGroup,
     stream: &str,

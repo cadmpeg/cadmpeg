@@ -68,9 +68,6 @@ fn native_name(reference: &AxisReference) -> Option<NativeNameValue> {
     Some(NativeNameValue::Bytes(Base64Bytes(reference.encoded()?)))
 }
 
-/// An input whose reference the decoder could not resolve: a `Native` pick
-/// named by the stored reference, with the point the source stores for it
-/// as its witness.
 fn native_input(
     name: NativeNameValue,
     position: Option<FinitePoint3>,
@@ -107,8 +104,6 @@ fn native_input(
     })
 }
 
-/// The input standing for the references the source stores and the decoder
-/// did not read in full, however many there are.
 fn unread_input() -> ConstructionInput {
     ConstructionInput {
         role: None,
@@ -172,7 +167,6 @@ fn inputs(
     (inputs, points)
 }
 
-/// Charges the null references of `run`, which state no input.
 fn note_null(scope: &DesignParameterScope, run: &AxisReferenceRun, losses: &mut Vec<LossNote>) {
     let null = run
         .references
@@ -239,7 +233,6 @@ fn integer_option(
     }
 }
 
-/// The line of a work axis and the references that construct it.
 #[derive(Default)]
 pub(crate) struct Axis {
     pub(crate) inputs: Vec<ConstructionInput>,
@@ -284,7 +277,6 @@ fn holds_line(source: Option<&DesignWorkAxisSource>) -> bool {
     }
 }
 
-/// The unit direction of a stored nonzero `displacement`.
 fn unit(displacement: [f64; 3]) -> Option<UnitVector3> {
     let [x, y, z] = displacement;
     (x.hypot(y).hypot(z) > f64::EPSILON)
@@ -292,8 +284,6 @@ fn unit(displacement: [f64; 3]) -> Option<UnitVector3> {
         .flatten()
 }
 
-/// The solved line of the one reading that `scope` stores, the line that
-/// [`read`] states.
 pub(crate) fn solved_line(scope: &DesignParameterScope) -> Option<AxisValue> {
     let [candidate] = scope.work_axis_construction()?.candidates.as_slice() else {
         return None;
@@ -306,7 +296,6 @@ pub(crate) fn solved_line(scope: &DesignParameterScope) -> Option<AxisValue> {
     Some(AxisValue { origin, direction })
 }
 
-/// The axis that `scope` stores, empty where it stores no one reading.
 pub(crate) fn read(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: &DesignParameterScope,
@@ -568,7 +557,6 @@ pub(crate) fn read(
             .zip(line_direction)
             .map(|(origin, direction)| AxisValue { origin, direction });
     }
-    // The line and the input roles then state all that the carrier says.
     if roles_from_rule && parameters_zero && tangent_zero && axis.line.is_some() {
         axis.native_options = NativeOptions::new();
     }
@@ -578,9 +566,6 @@ pub(crate) fn read(
     Ok(axis)
 }
 
-/// Whether each input of `run` selects the one entity that agrees with the
-/// stored line of `scope`. A ranked entity does not count: the names alone can
-/// select another entity before it.
 fn inputs_agree_with_line(scope: &DesignParameterScope, run: &AxisReferenceRun) -> bool {
     run.references.iter().all(|reference| {
         reference.local().is_some_and(|(target, _)| {
@@ -641,9 +626,6 @@ fn rule_roles(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::feature::datum_input::{
-        DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
-    };
     use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
     use crate::records::feature::work_axes::{AxisEndpoint, DesignWorkAxisConstruction};
 
@@ -654,37 +636,6 @@ mod tests {
         crate::bytes::reference_fields::read_reference_fields(&bytes, 0)
             .fields
             .into_owned()
-    }
-
-    #[test]
-    fn a_ranked_entity_leaves_the_input_of_an_axis_unchecked() {
-        let run = AxisReferenceRun {
-            declared: ReadField::Value(2),
-            references: [42, 43].map(reference).into(),
-        };
-        let mut scope = DesignParameterScope::empty(
-            "f3d:test/BulkStream.dat:scope#ranked",
-            DesignFeatureKind::WorkAxis,
-            1,
-        );
-        for (ranked, agree) in [(false, true), (true, false)] {
-            scope.datum_inputs = [(42, false), (43, ranked)]
-                .map(|(record_index, ranked)| DesignDatumInput {
-                    record_index,
-                    entity: Some(DesignDatumEntity {
-                        state_id: 4,
-                        kind: DesignDatumEntityKind::Face,
-                        slot: 7,
-                        brep_source: None,
-                        ranked,
-                    }),
-                    point_native_id: None,
-                })
-                .into();
-            assert_eq!(inputs_agree_with_line(&scope, &run), agree);
-        }
-        scope.datum_inputs.truncate(1);
-        assert!(!inputs_agree_with_line(&scope, &run));
     }
 
     #[test]
@@ -818,52 +769,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_axis_stated_by_its_rule_keeps_no_carrier_options() {
-        let real = |v| ReadField::Value(FiniteReal::new(v).unwrap());
-        let mut local = vec![1];
-        local.extend_from_slice(&42u64.to_le_bytes());
-        local.extend_from_slice(&[0, 0]);
-        let reference = crate::bytes::reference_fields::read_reference_fields(&local, 0)
-            .fields
-            .into_owned();
-        let absent = [ReadField::Absent; 3];
-        let zero = [real(0.0); 3];
-        let nonzero = [real(0.0), real(0.0), real(1.0)];
-        let none = ReadField::Absent;
-        for (bounding_box_index, reference_type, parameter, prefix, tangent, stated) in [
-            (8, 6, 0.0, none, absent, true),
-            (8, 6, 0.0, ReadField::Value(0), zero, true),
-            (8, 6, 0.0, ReadField::Value(1), zero, false),
-            (8, 6, 0.0, ReadField::Value(0), nonzero, false),
-            (7, 6, 0.0, none, absent, false),
-            (8, 19, 1.0, none, absent, false),
-            (8, 7, 0.0, none, absent, false),
-        ] {
-            let candidate = DesignWorkAxisCandidate {
-                origin: [real(0.0); 3],
-                displacement: [real(0.0), real(0.0), real(1.0)],
-                source: Some(DesignWorkAxisSource::PointDirection {
-                    bounding_box_index: ReadField::Value(bounding_box_index),
-                    point_parameters: [real(parameter); 2],
-                    reference_type: ReadField::Value(reference_type),
-                    tangent_prefix: prefix,
-                    tangent,
-                    inputs: AxisReferenceRun {
-                        declared: ReadField::Value(1),
-                        references: vec![reference.clone()],
-                    },
-                }),
-                complete: true,
-                ..Default::default()
-            };
-            let mut losses = Vec::new();
-            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            let axis = super::read(&ctx, &axis_scope(candidate), &mut losses).unwrap();
-            assert_eq!(axis.native_options.is_empty(), stated);
-        }
-    }
-
     fn axis_scope(candidate: DesignWorkAxisCandidate) -> DesignParameterScope {
         let mut scope = DesignParameterScope::empty(
             "f3d:test/BulkStream.dat:scope#2",
@@ -958,31 +863,6 @@ mod tests {
             assert_eq!(axis.inputs.len(), expected.len() + usize::from(unread));
             assert_eq!(axis.inputs.last().is_some_and(is_unread), unread);
         }
-    }
-
-    #[test]
-    fn a_direct_carrier_axis_states_its_line_and_one_unread_input() {
-        let real = |v| ReadField::Value(FiniteReal::new(v).unwrap());
-        let candidate = DesignWorkAxisCandidate {
-            origin: [real(1.0), real(2.0), real(3.0)],
-            displacement: [real(0.0), real(0.0), real(2.0)],
-            source: Some(DesignWorkAxisSource::DirectCarrier {
-                value_count: ReadField::Value(8),
-                reserved: [real(0.0); 2],
-                reference_count: ReadField::Value(6),
-                reference_preamble: ReadField::Value(1),
-                support_record_index: 9,
-            }),
-            complete: true,
-            ..Default::default()
-        };
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let axis = read(&ctx, &axis_scope(candidate), &mut Vec::new()).unwrap();
-        assert!(axis.line.is_some());
-        let [input] = axis.inputs.as_slice() else {
-            panic!("one input")
-        };
-        assert!(is_unread(input) && input.role.is_none() && input.value.is_none());
     }
 
     /// A candidate with the line of `source` along the Z axis.

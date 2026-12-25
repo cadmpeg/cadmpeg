@@ -27,13 +27,10 @@ use crate::native::{
     ValueRecord,
 };
 
-/// One object's stored properties, and which of them its record stated.
 pub(crate) struct Facts<'a, 'ctx> {
     pub(crate) ctx: &'a DecodeContext<'ctx>,
     pub(crate) owned: &'a [&'a PropertyRecord],
-    /// The properties a typed member states, and those that state nothing.
     pub(crate) consumed: BTreeSet<&'a str>,
-    /// What the record cannot state.
     pub(crate) unstated: Vec<String>,
 }
 
@@ -47,12 +44,10 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         }
     }
 
-    /// Consumes those of `names` whose properties have the type `type_name`.
     pub(crate) fn consume_typed(&mut self, names: &[&'static str], type_name: &str) {
         self.consume_where(names, |stored| stored == type_name);
     }
 
-    /// Consumes those of `names` whose properties are links.
     pub(crate) fn consume_links(&mut self, names: &[&'static str]) {
         self.consume_where(names, is_link_type);
     }
@@ -69,7 +64,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         sole_named_property("object", self.owned, name)
     }
 
-    /// The `value` of the property's one value element `tag`.
     pub(crate) fn peek(&self, name: &str, tag: &str) -> Result<Option<&'a str>, CodecError> {
         Ok(self
             .stored(name)?
@@ -113,8 +107,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         Ok(flag)
     }
 
-    /// The selected entry of an enumeration, as one of the `built_in`
-    /// entries. The property stays unstated.
     pub(crate) fn peek_selection(
         &self,
         name: &str,
@@ -128,7 +120,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
             .find(|candidate| entry == Some(*candidate)))
     }
 
-    /// A string property, where it states a text. An empty one states none.
     pub(crate) fn text(
         &mut self,
         name: &'static str,
@@ -158,8 +149,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         Ok(vector)
     }
 
-    /// The files the object includes, each an asset. An empty file shows
-    /// nothing, and a file the archive does not hold stays unread.
     pub(crate) fn assets(
         &mut self,
         entries: &BTreeMap<String, View<'_>>,
@@ -266,14 +255,12 @@ pub(crate) fn codec_name(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), name)
 }
 
-/// A `Symbol` that holds markup is a picture, not a text.
 fn is_picture(property: &PropertyRecord) -> bool {
     property.name == "Symbol"
         && property.type_name == "App::PropertyString"
         && attribute(property, "String").is_some_and(|text| text.contains('<'))
 }
 
-/// An expression table with no expression.
 fn states_nothing(property: &PropertyRecord) -> bool {
     let PropertyBody::Persisted { values, .. } = &property.body else {
         return false;
@@ -296,7 +283,6 @@ pub(crate) fn vector_value(value: &ValueRecord) -> Option<FiniteVector<3>> {
     FiniteVector::new(vector)
 }
 
-/// The `value` attribute of a property's one value element `tag`, its first.
 pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a str> {
     let (value, others) = property.values().split_first()?;
     (value.tag == tag && others.iter().all(|other| other.tag != tag))
@@ -327,9 +313,6 @@ pub(crate) fn link_text(link: &LinkTarget) -> String {
     }
 }
 
-/// What a link to the model names: an object of a document that was not
-/// read, or the name of a local object, or of each sub-element the link
-/// selects. A sub-element of another document has no target.
 pub(crate) fn link_targets(link: &LinkTarget) -> Option<Vec<PmiTarget>> {
     let name = |text: String| NonBlankString::new(text);
     match (link.document_name(), link.object()) {
@@ -350,9 +333,6 @@ pub(crate) fn link_targets(link: &LinkTarget) -> Option<Vec<PmiTarget>> {
     }
 }
 
-/// The value of a property as an option, where its payload is read. A length
-/// is in millimetres and an angle, which the source stores in degrees, in
-/// radians. A link is a list of object names.
 pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
     let kind = property.type_name.as_str();
     if is_link_type(kind) {

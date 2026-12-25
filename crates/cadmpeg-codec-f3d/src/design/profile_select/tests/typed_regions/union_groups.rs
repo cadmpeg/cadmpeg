@@ -5,8 +5,6 @@
 use super::*;
 use crate::records::topology::entity_selection::DesignProfileRegionGroup;
 
-/// Concentric circles of curve primaries 11, 12 and 13 with radii 9, 4 and 1:
-/// profile 0 holds profile 1, and profile 1 holds profile 2.
 fn concentric_sketch(
     placement: &DesignSketchPlacement,
 ) -> (SketchId, Vec<SketchEntity>, [Sketch; 1]) {
@@ -32,8 +30,6 @@ fn concentric_sketch(
     (sketch_id, entities, sketches)
 }
 
-/// One stored region: an exterior loop of one entry, then hole loops of one
-/// entry each.
 fn stored_region(outer: u64, holes: &[u64]) -> Vec<DesignProfileCurveLoop> {
     std::iter::once((outer, true))
         .chain(holes.iter().map(|hole| (*hole, false)))
@@ -50,8 +46,6 @@ fn stored_region(outer: u64, holes: &[u64]) -> Vec<DesignProfileCurveLoop> {
         .collect()
 }
 
-/// A selection of region groups, with entry offsets in the typed-reference
-/// identity record layout.
 fn grouped_selection(
     record_index: u32,
     ordinal: u32,
@@ -120,7 +114,6 @@ fn group_of(region: Vec<DesignProfileCurveLoop>) -> DesignProfileRegionGroup {
 
 #[test]
 fn first_whole_loop_region_that_its_further_regions_compose_adds_no_region() {
-    // The first region is circle 0 minus circle 2; circle 1 lies between them.
     let union = DesignProfileRegionGroup {
         region: stored_region(11, &[13]),
         further: vec![stored_region(11, &[12]), stored_region(12, &[13])],
@@ -136,8 +129,6 @@ fn first_whole_loop_region_that_its_further_regions_compose_adds_no_region() {
         ]),
         expected
     );
-    // A later member that selects the union region on its own adds no region
-    // beyond the further regions that cover it.
     assert_eq!(
         resolve_groups(&[
             grouped_selection(10, 0, vec![union]),
@@ -149,7 +140,6 @@ fn first_whole_loop_region_that_its_further_regions_compose_adds_no_region() {
 
 #[test]
 fn first_whole_loop_region_that_its_further_regions_do_not_compose_is_kept() {
-    // Circle 0 minus circle 1 covers only part of circle 0 minus circle 2.
     let partial = DesignProfileRegionGroup {
         region: stored_region(11, &[13]),
         further: vec![stored_region(11, &[12])],

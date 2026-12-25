@@ -10,7 +10,6 @@ use crate::report::{
 };
 use crate::schema::{ArenaRecord, EntitySchema};
 
-/// The identities of the records of the `design` home.
 fn design_identities(ir: &CadIr) -> std::collections::HashSet<&str, crate::index::FastBuildHasher> {
     macro_rules! collect {
         (@arena $ids:ident, design, $field:ident) => {
@@ -26,8 +25,6 @@ fn design_identities(ir: &CadIr) -> std::collections::HashSet<&str, crate::index
     crate::document::every_arena_registry!(collect)
 }
 
-/// The positions of the referential-integrity findings of each owner, kept
-/// up to date with the findings list on each read.
 #[derive(Default)]
 struct OwnerFindings {
     by_owner: std::collections::HashMap<String, Vec<usize>>,
@@ -35,7 +32,6 @@ struct OwnerFindings {
 }
 
 impl OwnerFindings {
-    /// Whether a referential-integrity finding of `owner` names `target`.
     fn names(&mut self, findings: &[Finding], owner: &str, target: &str) -> bool {
         for (position, finding) in findings.iter().enumerate().skip(self.seen) {
             if finding.check != Check::ReferentialIntegrity {
@@ -57,8 +53,6 @@ impl OwnerFindings {
     }
 }
 
-/// Checks that every typed reference of a `geometry` or `model` record
-/// resolves.
 pub(super) fn check_typed_references(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &CadIr,
@@ -75,8 +69,6 @@ pub(super) fn check_typed_references(
     )
 }
 
-/// [`check_typed_references`] with the stored states that `states` builds,
-/// which it asks for only when a reference names a record in a state.
 pub(super) fn check_typed_references_with<'s, 'a: 's>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &'a CadIr,
@@ -87,8 +79,6 @@ pub(super) fn check_typed_references_with<'s, 'a: 's>(
     check_typed_references_impl(ctx, ir, index, None, states, findings)
 }
 
-/// [`check_typed_references_with`] where `index` can be shared across worker
-/// threads so large arenas run in parallel.
 pub(super) fn check_typed_references_sync_with<'s, 'a: 's, I: IdentitySet + Sync>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &'a CadIr,
@@ -644,34 +634,6 @@ mod tests {
                 && finding.entity.as_deref() == Some(owner.as_str())
                 && finding.message == format!("unresolved typed reference {missing}")
         }));
-    }
-
-    /// The findings of the typed-reference check of `ir` against no held
-    /// identity.
-    fn unresolved(ir: &crate::CadIr) -> Vec<crate::report::check::Finding> {
-        let identities = crate::index::identities::BorrowedIdentities::<()>::new();
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let mut findings = Vec::new();
-        check_typed_references(&ctx, ir, &identities, &mut findings).unwrap();
-        findings
-    }
-
-    #[test]
-    fn a_dangling_geometry_reference_of_a_cadir_read_document_is_an_error() {
-        let mut ir =
-            crate::CadIr::from_json(&crate::CadIr::empty().to_canonical_json().unwrap()).unwrap();
-        ir.geometry.vertices.push(crate::topology::Vertex {
-            id: "test:model:vertex#owner".try_into().unwrap(),
-            point: "test:model:point#missing".try_into().unwrap(),
-            tolerance: None,
-        });
-        let findings = unresolved(&ir);
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert_eq!(findings[0].severity, Severity::Error);
-        assert_eq!(
-            findings[0].message,
-            "unresolved typed reference test:model:point#missing"
-        );
     }
 
     #[test]

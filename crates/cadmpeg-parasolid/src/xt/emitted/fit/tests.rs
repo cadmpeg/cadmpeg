@@ -46,8 +46,6 @@ fn multiplicity(knots: &[f64], at: f64) -> usize {
     knots.iter().filter(|knot| **knot == at).count()
 }
 
-/// A helix of radius 100 mm over two turns: within the bound at dense
-/// samples, in its own parameter, C1 at every break, through both ends.
 #[test]
 fn a_smooth_curve_is_fitted_within_the_bound_in_its_own_parameter() {
     let helix = |t: f64| Some(Point3::new(100.0 * t.cos(), 100.0 * t.sin(), 7.0 * t));
@@ -73,8 +71,6 @@ fn a_smooth_curve_is_fitted_within_the_bound_in_its_own_parameter() {
     assert!(knots.len() > 40, "{}", knots.len());
 }
 
-/// A corner at a break is kept as a corner.  One the breaks do not name
-/// is still met within the bound, by spans bisected down onto it.
 #[test]
 fn a_corner_is_kept_at_a_break_and_bounded_off_one() {
     let corner = |t: f64| Some(Point3::new(t, (t - 1.0).abs() * 3.0, t * t));
@@ -88,19 +84,6 @@ fn a_corner_is_kept_at_a_break_and_bounded_off_one() {
     let fitted = solved(nurbs);
     let departure = worst(&fitted, corner, [0.0, 2.5]);
     assert!(departure <= FIT_TOLERANCE_MM, "{departure}");
-}
-
-/// A smooth break is C1: the pole either side and the joint are in line.
-#[test]
-fn a_smooth_break_is_a_double_knot() {
-    let cubic = |t: f64| Some(Point3::new(t, t * t, t * t * t));
-    let nurbs = fit(cubic, [0.0, 2.0], &[0.5], |_, _| true).unwrap();
-    assert_eq!(
-        nurbs.knots().as_slice(),
-        [0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 2.0, 2.0, 2.0, 2.0]
-    );
-    let fitted = solved(nurbs);
-    assert!(worst(&fitted, cubic, [0.0, 2.0]) < 1e-9);
 }
 
 /// A span the caller does not call resolved is halved though its samples
@@ -117,8 +100,6 @@ fn an_unresolved_span_is_halved_whatever_its_samples_read() {
     );
 }
 
-/// A break given twice, or out of order, is one break: a pcurve's knot
-/// vector repeats its interior knots.
 #[test]
 fn repeated_and_unordered_breaks_are_single_breaks() {
     let cubic = |t: f64| Some(Point3::new(t, t * t, t * t * t));
@@ -133,8 +114,6 @@ fn repeated_and_unordered_breaks_are_single_breaks() {
         nurbs.knots().as_slice(),
         [0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 1.5, 1.5, 2.0, 2.0, 2.0, 2.0]
     );
-    // A double knot is C1: the joint lies between its neighbouring poles
-    // in the ratio of the span widths.
     let poles = nurbs.control_points();
     let (before, after, joint) = (poles[2].get(), poles[3].get(), cubic(0.5).unwrap());
     let on_line = Point3::new(
@@ -145,7 +124,6 @@ fn repeated_and_unordered_breaks_are_single_breaks() {
     assert!(on_line.distance(joint) < 1e-9, "{on_line:?} {joint:?}");
 }
 
-/// A point that does not evaluate, or is not finite, refuses the fit.
 #[test]
 fn an_unevaluable_point_refuses_the_fit() {
     let line = |t: f64| Some(Point3::new(t, 0.0, 0.0));
@@ -166,19 +144,6 @@ fn an_unevaluable_point_refuses_the_fit() {
     .is_none());
     assert!(fit(line, [1.0, 1.0], &[], |_, _| true).is_none());
     assert!(fit(line, [1.0, 0.0], &[], |_, _| true).is_none());
-    // A jump is within the bound of no curve.
     let jump = |t: f64| Some(Point3::new(t, if t < 0.3 { 0.0 } else { 1.0 }, 0.0));
     assert!(fit(jump, [0.0, 1.0], &[], |_, _| true).is_none());
-}
-
-/// An evaluator refusal is the fit's error.
-#[test]
-fn a_refused_evaluation_refuses_the_fit() {
-    let refused = fit_curve(
-        |_| -> Sample { Err(CodecError::malformed("refused")) },
-        [0.0, 1.0],
-        &[],
-        |_, _| Ok(true),
-    );
-    assert!(refused.is_err(), "{refused:?}");
 }

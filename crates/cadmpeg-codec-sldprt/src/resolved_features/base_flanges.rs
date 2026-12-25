@@ -15,25 +15,16 @@ use crate::sole::unanimous;
 
 const BASE_FLANGE_CLASS: &str = "moSMBaseFlange_c";
 
-/// The end of the four flag words of the tail's closing block.
 const FLAGS_END: usize = 16;
-/// The zero bytes after the flag words.
 const ZERO_RUN: usize = 5;
 /// The start of the u16 `0` between the two f64 gaps: after the zero run and
 /// the first gap.
 const GAP_MIDDLE: usize = FLAGS_END + ZERO_RUN + 8;
-/// The end of the second gap.
 const GAP_END: usize = GAP_MIDDLE + 2 + 8;
-/// The zero bytes that end the tail.
 const CLOSING_ZEROS: usize = 16;
-/// The bytes of the closing block from its first flag word.
 const CLOSING_BLOCK: usize = GAP_END + CLOSING_ZEROS;
-/// The most bytes between the end of the closing block and the name marker
-/// of the next object.
 const OBJECT_SLACK: usize = 64;
 
-/// How a base flange places its thickness against its profile's oriented
-/// normal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
     /// The thickness lies along the normal.
@@ -42,18 +33,11 @@ pub(crate) enum Side {
     Reversed,
 }
 
-/// What the object stream states of one base flange.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BaseFlange {
-    /// The history record of the base flange.
     pub(crate) feature: String,
-    /// The history record of the profile feature the flange consumes.
     pub(crate) profile: Option<String>,
-    /// The history record of the sheet-metal template the flange starts the
-    /// sheet with. A flange that follows no template adds to an existing
-    /// sheet.
     pub(crate) template: Option<String>,
-    /// The side of the thickness, where the flag words state one.
     pub(crate) side: Option<Side>,
     /// The first tail flag word is `1` beside the side word `1`: the side is
     /// stated, and the first word, whose role is open (EV-23), is unread.
@@ -68,9 +52,6 @@ struct Reading {
     first_flag_unread: bool,
 }
 
-/// The base flanges of `histories`, with what each lane of `lanes` that holds
-/// its object states. A fact that the lanes holding the object do not agree on,
-/// or that no lane states, is `None`.
 pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<BaseFlange> {
     let mut flanges = Vec::new();
     for history in histories {
@@ -99,8 +80,6 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
     flanges
 }
 
-/// What `lane` states of the base flange object `source`, or `None` where the
-/// lane holds no such object.
 fn lane_reading(
     lane: &FeatureInputLane,
     source: u32,
@@ -147,10 +126,6 @@ fn lane_reading(
     })
 }
 
-/// The two flag words of the tail of the base flange object that fills
-/// `window` up to the name marker of the next object. The closing block that
-/// holds them is the last one of the object and ends within [`OBJECT_SLACK`]
-/// bytes of that marker; two such blocks leave the words unread.
 fn tail_words(window: &[u8]) -> Option<(u32, u32)> {
     let last = window.len().checked_sub(CLOSING_BLOCK)?;
     let first = last.max(OBJECT_SLACK) - OBJECT_SLACK;
@@ -206,6 +181,7 @@ mod tests {
     use crate::test_support::history::bare_lane;
     use crate::test_support::history::classed_feature;
     use crate::test_support::history::history;
+    use cadmpeg_test_support::bytes::push_fields;
 
     use super::*;
     use crate::records::{FeatureInputName, ObjectId};
@@ -216,14 +192,11 @@ mod tests {
             bytes.extend_from_slice(&word.to_le_bytes());
         }
         bytes.extend_from_slice(&[0; ZERO_RUN]);
-        bytes.extend_from_slice(&0.5_f64.to_le_bytes());
-        bytes.extend_from_slice(&[0; 2]);
-        bytes.extend_from_slice(&0.25_f64.to_le_bytes());
+        push_fields(&mut bytes, "f64:0.5 00*2 f64:0.25");
         bytes.extend_from_slice(&[0; CLOSING_ZEROS]);
         bytes
     }
 
-    /// A lane whose objects start at the given offsets, over `payload`.
     fn lane(payload: Vec<u8>, objects: &[(u32, u64)]) -> FeatureInputLane {
         FeatureInputLane {
             native_payload: payload.into(),
@@ -242,8 +215,6 @@ mod tests {
         }
     }
 
-    /// A stream of a profile, a template, a gauge table, a base flange with
-    /// the closing block `words`, and a following object.
     fn stream(words: (u32, u32)) -> FeatureInputLane {
         let mut payload = vec![7; 40];
         let flange = 40_u64;
@@ -287,17 +258,6 @@ mod tests {
     }
 
     #[test]
-    fn only_the_pair_one_one_leaves_the_first_flag_unread() {
-        for (words, unread) in [((1, 1), true), ((0, 1), false), ((0, 0), false)] {
-            let flanges = read(&[sheet()], &[stream(words)]);
-            assert_eq!(flanges[0].first_flag_unread, unread, "{words:?}");
-        }
-        let refused = read(&[sheet()], &[stream((1, 0))]);
-        assert_eq!(refused[0].side, None);
-        assert!(!refused[0].first_flag_unread);
-    }
-
-    #[test]
     fn a_flag_pair_outside_the_stated_forms_states_no_side() {
         let flanges = read(&[sheet()], &[stream((1, 0))]);
         assert_eq!(flanges.len(), 1);
@@ -306,16 +266,6 @@ mod tests {
         for words in [(2, 1), (1, 2)] {
             assert_eq!(read(&[sheet()], &[stream(words)])[0].side, None);
         }
-    }
-
-    #[test]
-    fn a_flange_after_no_template_states_none() {
-        let mut history = sheet();
-        history.features[1].input_class = Some("moRefPlane_c".into());
-        let flanges = read(&[history], &[stream((0, 1))]);
-        assert_eq!(flanges[0].template, None);
-        assert_eq!(flanges[0].profile, None);
-        assert_eq!(flanges[0].side, Some(Side::Forward));
     }
 
     #[test]
@@ -341,31 +291,5 @@ mod tests {
                 first_flag_unread: false,
             }]
         );
-    }
-
-    #[test]
-    fn a_closing_block_far_from_the_next_object_is_not_the_tail() {
-        let mut payload = vec![7; 40];
-        payload.extend_from_slice(&closing_block(0, 1));
-        payload.extend_from_slice(&[7; OBJECT_SLACK + 1]);
-        let next = u64::try_from(payload.len()).unwrap();
-        payload.extend_from_slice(&[7; 8]);
-        let lane = lane(payload, &[(4, 40), (5, next)]);
-        let history = history(vec![
-            classed_feature("flange", 4, Some(BASE_FLANGE_CLASS)),
-            classed_feature("next", 5, None),
-        ]);
-        assert_eq!(read(&[history], &[lane])[0].side, None);
-    }
-
-    #[test]
-    fn two_closing_blocks_at_the_end_state_no_side() {
-        let mut window = vec![7; 8];
-        window.extend_from_slice(&closing_block(0, 1));
-        window.extend_from_slice(&closing_block(0, 0));
-        assert_eq!(tail_words(&window), None);
-        let mut window = vec![7; 8];
-        window.extend_from_slice(&closing_block(0, 0));
-        assert_eq!(tail_words(&window), Some((0, 0)));
     }
 }

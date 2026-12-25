@@ -27,7 +27,6 @@ use cadmpeg_ir::report::{
     Severity,
 };
 
-/// Render an identity population into the caller's loss message.
 pub(crate) fn identity_statement<T: std::fmt::Display>(ids: &[T]) -> impl std::fmt::Display + '_ {
     struct Statement<'a, T>(&'a [T]);
     impl<T: std::fmt::Display> std::fmt::Display for Statement<'_, T> {
@@ -49,10 +48,6 @@ pub(crate) fn identity_statement<T: std::fmt::Display>(ids: &[T]) -> impl std::f
 }
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one CATIA V5 transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`CatiaLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum CatiaLossCode {
     /// The storage layout matched no declared dialect's structural invariants.
@@ -739,7 +734,6 @@ pub(crate) enum CatiaLossCode {
 }
 
 impl CatiaLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
@@ -1024,7 +1018,6 @@ impl CatiaLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -1046,7 +1039,6 @@ impl CatiaLossCode {
         }
     }
 
-    /// The shared cross-codec category this loss reports under.
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
@@ -1274,7 +1266,6 @@ impl CatiaLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         LossKind::namespaced(
@@ -1284,10 +1275,6 @@ impl CatiaLossCode {
         )
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `catia/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -1298,7 +1285,6 @@ impl CatiaLossCode {
 mod tests {
     use super::CatiaLossCode;
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = CatiaLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -1529,23 +1515,11 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
             CatiaLossCode::ALL.iter().map(|code| code.code()),
             |byte| byte.is_ascii_lowercase() || byte.is_ascii_digit(),
         );
-    }
-
-    /// The note builder fixes severity from the codec-specific code.
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in CatiaLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
     }
 }

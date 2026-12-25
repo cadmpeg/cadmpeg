@@ -24,10 +24,8 @@ use cadmpeg_test_support::golden::{
 
 use super::{StepCodec, StepSchema};
 
-/// Extension of the committed fixture inputs.
 const FIXTURE_EXTENSION: &str = "p21";
 
-/// Crate-relative regeneration hint used in every failure message.
 const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-step golden";
 
 fn harness() -> Harness {
@@ -35,7 +33,6 @@ fn harness() -> Harness {
         .with_fixture_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"))
 }
 
-/// The branches every fixture passes through, in golden-directory order.
 fn branches() -> [Branch; 2] {
     [
         Branch::named("inspect", |bytes| {
@@ -47,19 +44,10 @@ fn branches() -> [Branch; 2] {
     ]
 }
 
-/// The single encode branch, run over [`ENCODE_FIXTURES`].
 fn encode_branch() -> [Branch; 1] {
     [Branch::named("encode", encode_snapshot)]
 }
 
-/// Fixture stems the encode branch covers.
-///
-/// One per way `plan` can resolve a target from a source. `ap203_sheet`
-/// declares `CONFIG_CONTROL_DESIGN`, so `Inherit` reproduces a non-default row;
-/// `ap214_sheet` declares `AUTOMOTIVE_DESIGN`, so `Inherit` reproduces the
-/// catalog default; `ap242_minimal` carries an edition in its schema object
-/// identifier; and `ap242_geometry` declares `AP242_..._MIM_LF` with no
-/// edition, which names no catalog row and must refuse rather than guess one.
 const ENCODE_FIXTURES: [&str; 4] = [
     "ap203_sheet",
     "ap214_sheet",
@@ -67,7 +55,6 @@ const ENCODE_FIXTURES: [&str; 4] = [
     "ap242_geometry",
 ];
 
-/// The fixtures in [`ENCODE_FIXTURES`], as harness inputs.
 fn encode_inputs() -> Vec<(String, Vec<u8>)> {
     let all = harness().fixture_inputs();
     let selected: Vec<(String, Vec<u8>)> = all
@@ -120,7 +107,6 @@ fn encode_snapshot(bytes: &[u8]) -> String {
     snapshot_text(&value)
 }
 
-/// One encode arm: the export report and the bytes the writer produced.
 fn encode_arm(
     decoded: &cadmpeg_ir::codec::DecodeResult,
     request: TargetRequest<'_>,
@@ -143,14 +129,12 @@ fn encode_arm(
     }
 }
 
-/// Every committed golden still matches what the codec produces.
 #[test]
 fn golden_snapshots_hold() {
     harness().check(&branches());
     harness().check_inputs(&encode_inputs(), &encode_branch());
 }
 
-/// Putting the same bytes through a branch twice produces identical text.
 #[test]
 fn golden_output_is_deterministic() {
     harness().check_determinism(&branches());
@@ -167,8 +151,6 @@ fn each_depth_records_the_scope_it_requests() {
     cadmpeg_test_support::depth::assert_each_depth_records_its_scope(&StepCodec::default(), &bytes);
 }
 
-/// A geometry-depth decode agrees with the full decode outside the design
-/// arenas. This codec has no geometry-depth cut, so every input delivers full.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let summary = cadmpeg_test_support::depth::assert_geometry_agrees_with_full(

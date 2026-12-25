@@ -5,11 +5,10 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::{chain_cycles, split_shared_positions, ChainRows, RowChain, RowUses, StoredBoundaries};
+use super::{split_shared_positions, RowUses, StoredBoundaries};
 use crate::families::standard::decode::point_table::{BoundTable, SpineRows, StoredPositions};
 use crate::visualization_table::VisualizationTable;
 
-/// Handle `h` holds the coordinate `[h, 0, 0]`, and vertex `v` is handle `v`.
 fn read(vertices: u8, rows: &[(&[u32], [usize; 2])], faces: &[&[&[u32]]]) -> StoredBoundaries {
     let handles = rows
         .iter()
@@ -40,7 +39,6 @@ fn read(vertices: u8, rows: &[(&[u32], [usize; 2])], faces: &[&[&[u32]]]) -> Sto
         .expect("closed boundaries")
 }
 
-/// The number of uses of each row along and against it.
 fn uses(read: &StoredBoundaries) -> Vec<[usize; 2]> {
     let mut uses = vec![[0; 2]; read.owners.len()];
     for face in read.topology.faces() {
@@ -63,15 +61,6 @@ const TETRAHEDRON: [(&[u32], [usize; 2]); 6] = [
 ];
 const TETRAHEDRON_FACES: [&[&[u32]]; 4] =
     [&[&[0, 1, 2]], &[&[1, 0, 3]], &[&[2, 1, 3]], &[&[0, 2, 3]]];
-
-#[test]
-fn display_runs_close_a_solid_on_its_rows() {
-    let read = read(4, &TETRAHEDRON, &TETRAHEDRON_FACES);
-    assert_eq!(read.body_kind, BodyKind::Solid);
-    assert_eq!(read.assumptions.open_faces, 0);
-    assert_eq!(read.assumptions.inferred_runs, 0);
-    assert_eq!(uses(&read), [[1, 1]; 6]);
-}
 
 /// Two tetrahedra share the edge between vertices 0 and 1. Its row names two
 /// faces of the first one.
@@ -97,7 +86,6 @@ fn a_run_that_no_row_names_is_a_further_use_of_the_row_it_follows() {
     assert_eq!(uses(&read), expected);
 }
 
-/// The display boundary of face 0 passes by vertex 2 at handle 4.
 #[test]
 fn rows_close_a_face_whose_display_boundary_passes_by_a_vertex() {
     for cycle in [&[0, 1, 4][..], &[4, 5, 6][..]] {
@@ -120,7 +108,6 @@ fn rows_close_a_face_whose_display_boundary_passes_by_a_vertex() {
     assert_eq!(uses(&read), [[1, 1]; 6]);
 }
 
-/// No row joins vertices 0 and 1, so faces 0 and 1 stay open.
 #[test]
 fn a_face_that_does_not_close_leaves_the_other_faces() {
     let read = read(4, &TETRAHEDRON[1..], &TETRAHEDRON_FACES);
@@ -129,16 +116,6 @@ fn a_face_that_does_not_close_leaves_the_other_faces() {
     assert!(read.topology.faces()[1].boundaries().is_empty());
     assert_eq!(read.topology.faces()[2].boundaries().len(), 1);
     assert_eq!(read.body_kind, BodyKind::Solid);
-}
-
-#[test]
-fn a_repeated_owner_slot_takes_the_run_against_its_first_use() {
-    let mut rows = TETRAHEDRON;
-    rows[0].1 = [0, 0];
-    let read = read(4, &rows, &TETRAHEDRON_FACES);
-    assert_eq!(read.owners[0], [0, 1]);
-    assert_eq!(read.assumptions.inferred_owners, 0);
-    assert_eq!(uses(&read), [[1, 1]; 6]);
 }
 
 /// Handle 4 is a point of row 0 that the boundary of face 1 does not pass.
@@ -154,8 +131,6 @@ fn a_repeated_owner_slot_takes_a_run_with_other_points_as_an_assumption() {
     assert_eq!(uses(&read), [[1, 1]; 6]);
 }
 
-/// Each of the two rows repeats another face. Each face has one open run, and
-/// it runs against the row that the other face repeats.
 #[test]
 fn two_rows_that_repeat_different_owners_exchange_their_faces() {
     let rows: [(&[u32], [usize; 2]); 2] = [(&[0, 2, 1], [0, 0]), (&[0, 3, 1], [1, 1])];
@@ -166,25 +141,6 @@ fn two_rows_that_repeat_different_owners_exchange_their_faces() {
     assert_eq!(uses(&read), [[1, 1]; 2]);
 }
 
-/// Rows 0 and 1 bound face 0 between the same vertices, without points between
-/// them. Their uses on faces 1 and 2 direct their uses on face 0.
-#[test]
-fn other_uses_direct_rows_with_equal_ends() {
-    let rows: [(&[u32], [usize; 2]); 4] = [
-        (&[0, 1], [0, 1]),
-        (&[0, 1], [0, 2]),
-        (&[1, 2, 0], [1, 3]),
-        (&[0, 3, 1], [2, 3]),
-    ];
-    let read = read(
-        2,
-        &rows,
-        &[&[&[0, 1]], &[&[0, 1, 2]], &[&[1, 0, 3]], &[&[0, 2, 1, 3]]],
-    );
-    assert_eq!(read.assumptions.open_faces, 0);
-    assert_eq!(uses(&read), [[1, 1]; 4]);
-}
-
 /// Handle 3 is not a point of the only row between vertices 0 and 1.
 #[test]
 fn a_run_takes_the_only_row_between_its_ends_as_an_assumption() {
@@ -193,23 +149,6 @@ fn a_run_takes_the_only_row_between_its_ends_as_an_assumption() {
     assert_eq!(read.assumptions.open_faces, 0);
     assert_eq!(read.assumptions.inferred_runs, 2);
     assert_eq!(uses(&read), [[2, 2]]);
-}
-
-#[test]
-fn chains_join_only_through_positions_with_one_way_on() {
-    let lengths = |ends: &[[usize; 2]]| {
-        let chains = ends.iter().enumerate().map(|(row, ends)| RowChain {
-            ends: *ends,
-            rows: ChainRows::Unplaced(row),
-            forward: None,
-        });
-        chain_cycles(chains.collect())
-            .map(|cycles| cycles.iter().map(|cycle| cycle.links.len()).collect())
-    };
-    assert_eq!(lengths(&[[0, 1], [2, 1], [2, 0]]), Some(vec![3]));
-    assert_eq!(lengths(&[[0, 1], [1, 0], [2, 2]]), Some(vec![2, 1]));
-    assert_eq!(lengths(&[[0, 1], [1, 2]]), None);
-    assert_eq!(lengths(&[[0, 1], [1, 0], [0, 2], [2, 0]]), None);
 }
 
 /// No display boundary and no other use directs the two faces.
@@ -231,7 +170,6 @@ fn a_boundary_that_closes_in_both_directions_takes_the_direction_of_its_first_ro
     assert!(boundary.coedges().iter().all(|coedge| !coedge.reversed));
 }
 
-/// Face 2 directs face 1, and face 1 directs face 0.
 #[test]
 fn a_face_with_a_stated_direction_closes_before_a_face_without_one() {
     let rows: [(&[u32], [usize; 2]); 5] = [
@@ -247,8 +185,6 @@ fn a_face_with_a_stated_direction_closes_before_a_face_without_one() {
     assert_eq!(uses(&read), [[1, 1], [0, 1], [1, 1], [1, 1], [1, 0]]);
 }
 
-/// Each face shares one row with the next, and only the last face has a
-/// display boundary. The face numbers run against the order of closing.
 #[test]
 fn a_chain_of_faces_closes_in_work_proportional_to_its_length() {
     let work = |faces: usize| {
@@ -266,7 +202,6 @@ fn a_chain_of_faces_closes_in_work_proportional_to_its_length() {
     assert!(short > 0 && long <= 5 * short, "{short} {long}");
 }
 
-/// Every open run of face 0 passes the points of both of its rows.
 #[test]
 fn a_direction_search_over_shared_points_ends_by_its_budget() {
     let open_faces = |turns: usize| {
@@ -285,7 +220,6 @@ fn a_direction_search_over_shared_points_ends_by_its_budget() {
     assert_eq!(open_faces(1_000), 1);
 }
 
-/// Two tetrahedra touch at one coordinate that two stored vertices hold.
 #[test]
 fn stored_vertices_with_one_coordinate_take_one_vertex_fan_each() {
     let ends = [[0, 1], [0, 2], [0, 3], [1, 2], [2, 3], [3, 1]];

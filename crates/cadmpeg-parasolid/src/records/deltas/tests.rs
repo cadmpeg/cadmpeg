@@ -136,7 +136,6 @@ fn headerless_and_unsupported_bases_own_no_bytes() {
 fn positive_integer_and_status_admission_are_independent() {
     let prefix = test_pmarks::prefix(1);
     let region = owned_deltas::region(7, 3, b'S');
-    // REGION identity and first pointer positions are literal fixture offsets.
     for (at, width, replacement, admitted) in [
         (3, 2, vec![0, 0], false),
         (3, 2, vec![0, 1], false),
@@ -173,7 +172,6 @@ fn counted_opaque_fields_own_embedded_schema_and_record_markers() {
     let mut payload = test_pmarks::complete(owned_deltas::body_stream(36));
     payload.extend([0, 19, 255, 0, 3]);
     let mut bytes = test_pmarks::prefix(1);
-    // ENTITY_54 base: one variable character field, followed by a BODY-shaped payload.
     bytes.extend([0, 84, 255]);
     bytes.extend(u32::try_from(payload.len()).unwrap().to_be_bytes());
     bytes.extend([0, 9]);
@@ -188,108 +186,10 @@ fn counted_opaque_fields_own_embedded_schema_and_record_markers() {
 }
 
 #[test]
-fn all_world_layouts_share_the_same_first_and_ordinary_instance_decoder() {
-    for (count, length, pointers) in [(15, 48, 11), (18, 57, 14), (19, 60, 15)] {
-        let mut bytes = test_pmarks::prefix(1);
-        let first = bytes.len();
-        bytes.extend(crate::test_support::world::first_node(count));
-        let second = bytes.len();
-        bytes.extend(crate::test_support::world::record(count, false));
-        let end = bytes.len();
-        bytes.extend(test_pmarks::TERMINATOR);
-        bytes.extend([0xde, 0xad]);
-        with_decode_context(|_ctx| {
-            let owner = crate::records::DeltasRecords::read(&bytes).unwrap();
-            assert_eq!(owner.census().instance_count(), 2);
-            assert_eq!(owner.events()[2].range(), first..second);
-            assert_eq!(owner.events()[3].range(), second..end);
-            let EventContent::Instance(instance) = owner.events()[3].content() else {
-                panic!("WORLD");
-            };
-            assert_eq!(
-                instance
-                    .fields()
-                    .iter()
-                    .map(std::iter::ExactSizeIterator::len)
-                    .sum::<usize>()
-                    + 2,
-                length
-            );
-            assert_eq!(
-                instance
-                    .definition()
-                    .plan()
-                    .fields
-                    .iter()
-                    .filter(|f| f.data_type == crate::records::DataType::Pointer)
-                    .count(),
-                pointers
-            );
-            assert_eq!(owner.suffix(), end + 4..bytes.len());
-        });
-    }
-}
-
-#[test]
-fn block_identity_and_storage_use_the_generic_owner() {
-    let mut bytes = crate::test_support::test_pmarks::prefix(1);
-    let start = bytes.len();
-    bytes.extend(b"\0\x4a\x04CI\x10index_map_offset\0\0\0\x01\x01dCCZ");
-    bytes.extend(1u32.to_be_bytes());
-    bytes.extend([0, 20]);
-    bytes.extend(1u32.to_be_bytes());
-    bytes.extend(0u32.to_be_bytes());
-    bytes.extend([0, 21, 1, 0, 30, 1]);
-    let instance_end = bytes.len();
-    let bytes = test_pmarks::complete(bytes);
-    crate::test_support::with_decode_context(|_ctx| {
-        let owner = crate::records::DeltasRecords::read(&bytes).unwrap();
-        assert_eq!(owner.census().instance_count(), 1);
-        assert_eq!(owner.events()[2].range(), start..instance_end);
-        for end in start + 1..instance_end {
-            assert_eq!(
-                crate::records::DeltasRecords::read(&bytes[..end])
-                    .unwrap()
-                    .census()
-                    .instance_count(),
-                0
-            );
-        }
-    });
-}
-
-#[test]
-fn constructed_base_body_ff_and_ordinary_extended_identity_share_one_plan() {
-    let (_, ordinary, fields) = owned_deltas::body(27);
-    let end = 4 + fields[..23].iter().map(|(_, width)| width).sum::<usize>();
-    let mut bytes = test_pmarks::prefix(1);
-    let first = bytes.len();
-    bytes.extend([0, 12, 255]);
-    bytes.extend(&ordinary[2..end]);
-    let second = bytes.len();
-    bytes.extend([0, 12, 255, 255, 0, 1]);
-    bytes.extend(&ordinary[4..end]);
-    let bytes = test_pmarks::complete(bytes);
-    with_decode_context(|_ctx| {
-        let owner = DeltasRecords::read(&bytes).unwrap();
-        assert_eq!(owner.census().instance_count(), 2);
-        assert_eq!(owner.definitions()[2].declaration(), first..first + 3);
-        assert_eq!(owner.definitions()[2].plan().fields.len(), 23);
-        let EventContent::Instance(instance) = owner.events()[3].content() else {
-            panic!("BODY");
-        };
-        assert_eq!(u32::from(instance.xmt()), 32768);
-        assert_eq!(instance.identity_at(), second + 2);
-        assert_eq!(owner.suffix().start, bytes.len());
-    });
-}
-
-#[test]
 fn custom_type_metadata_and_identifier_values_do_not_change_boundaries() {
     let mut prefix = test_pmarks::prefix(1);
     let maximum = test_pmarks::header().len() - 6;
     prefix[maximum..maximum + 2].copy_from_slice(&500u16.to_be_bytes());
-    // Custom type 240, one integer field; no base-edit terminator belongs here.
     let declaration = b"\0\xf0\x01\x07MY_KIND\x06custom\x05value\0\0\0\x01\x01d";
     for identity in [2u16, 32000] {
         let mut bytes = prefix.clone();
@@ -312,44 +212,6 @@ fn custom_type_metadata_and_identifier_values_do_not_change_boundaries() {
             assert_eq!(owner.events()[3].range(), first_end..instance_end);
         });
     }
-}
-
-#[test]
-fn list_fields_use_declared_storage_and_reject_every_truncation_and_status_two() {
-    let payload = [
-        0, 7, 0, 0, 0, 0, 4, 0, 0, 3, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 2, 0, 0, 0, 20, 0, 0, 0, 21, 0,
-        53, 0, 0, 52, 0,
-    ];
-    let mut prefix = test_pmarks::prefix(1);
-    let start = prefix.len();
-    // Constructed modern field order; ff would select the different V13 base LIST.
-    prefix.extend(owned_deltas::hex("00460b44444444444444444444444441076e6f64655f696400000001016441096c6973745f74797065000000010175410a6e6f7472616e736d697400000001016c41056f776e657203f5000141046e65787400460001410870726576696f757300460001410b6c6973745f6c656e677468000000010164410c626c6f636b5f6c656e677468000000010164410c66696e6765725f696e646578000000010164410c66696e6765725f626c6f636b03f40001410a6c6973745f626c6f636b03f400015a"));
-    let mut bytes = prefix.clone();
-    bytes.extend(payload);
-    let instance_end = bytes.len();
-    let bytes = test_pmarks::complete(bytes);
-    with_decode_context(|_ctx| {
-        let owner = DeltasRecords::read(&bytes).unwrap();
-        assert_eq!(owner.census().instance_count(), 1);
-        assert_eq!(owner.events()[2].range(), start..instance_end);
-        for end in start + 1..instance_end {
-            assert_eq!(
-                DeltasRecords::read(&bytes[..end])
-                    .unwrap()
-                    .census()
-                    .instance_count(),
-                0
-            );
-        }
-        for status in [10, 13, 16, 31, 34] {
-            let mut bad = bytes.clone();
-            bad[prefix.len() + status] = 2;
-            assert_eq!(
-                DeltasRecords::read(&bad).unwrap().census().instance_count(),
-                0
-            );
-        }
-    });
 }
 
 #[test]

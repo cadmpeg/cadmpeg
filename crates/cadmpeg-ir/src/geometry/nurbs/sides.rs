@@ -199,7 +199,6 @@ mod tests {
         std::array::from_fn(|corner| boundary.corner(corner))
     }
 
-    /// Each use of the loop starts at the corner where the use before it ends.
     #[test]
     fn the_uses_of_a_natural_boundary_close_a_loop() {
         for counterclockwise in [true, false] {

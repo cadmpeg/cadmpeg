@@ -29,7 +29,6 @@ pub(super) fn named(archive: &mut Archive, name: Option<&str>, schema: Schema, i
     named_with(archive, name, schema, id, 0);
 }
 
-/// [`named`] with the u32 after the identifier.
 pub(super) fn named_with(
     archive: &mut Archive,
     name: Option<&str>,
@@ -45,7 +44,6 @@ pub(super) fn named_operation(archive: &mut Archive, name: &str, id: u32, family
     head(archive, Some(name), Schema::Plain, id, family, 0);
 }
 
-/// A named head with `family` and `after_id`.
 fn head(
     archive: &mut Archive,
     name: Option<&str>,
@@ -70,18 +68,13 @@ fn head(
     archive.cstring("");
 }
 
-/// The fields of a block's tail that differ between objects.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Tail {
-    /// The u32 at block +20.
     pub(super) block_word: u32,
     /// The byte at tail +5, `1` or `3`.
     pub(super) kind: u8,
-    /// The u32 at tail +30.
     pub(super) word30: u32,
-    /// The u32 at tail +56.
     pub(super) word56: u32,
-    /// The u32 at tail +60.
     pub(super) word60: u32,
     /// Whether the block states the version and date it was created in at
     /// +29 and +33.
@@ -90,7 +83,6 @@ pub(super) struct Tail {
     pub(super) word64: u32,
 }
 
-/// The tail of most folders and features.
 pub(super) const TAIL: Tail = Tail {
     block_word: 101,
     kind: 1,
@@ -101,8 +93,6 @@ pub(super) const TAIL: Tail = Tail {
     word64: 1,
 };
 
-/// The tail of the folders the version adds to a part's tree: selection sets,
-/// notes and markups.
 pub(super) const ADDED_FOLDER_TAIL: Tail = Tail {
     block_word: 101,
     kind: 3,
@@ -154,7 +144,6 @@ pub(super) fn block_close(archive: &mut Archive, tail: Tail) {
     archive.u32(tail.word64);
 }
 
-/// A block with no inputs.
 pub(super) fn block(archive: &mut Archive, tail: Tail) {
     block_open(archive, 0);
     block_close(archive, tail);

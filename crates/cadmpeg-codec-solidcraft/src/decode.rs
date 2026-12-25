@@ -31,13 +31,9 @@ use crate::loss::SolidcraftLossCode;
 use crate::package::{BlobKind, Marker, MemberRole, Package, DOCUMENT_MEMBER};
 use crate::source::Source;
 
-/// Source attribute: the document name.
 const ATTRIBUTE_DOCUMENT_NAME: &str = "document_name";
-/// Source attribute: the document length unit.
 const ATTRIBUTE_UNITS: &str = "units";
-/// Source attribute: the feature record count.
 const ATTRIBUTE_FEATURES: &str = "feature_records";
-/// Source attribute: the parameter record count.
 const ATTRIBUTE_PARAMS: &str = "parameter_records";
 
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
@@ -47,12 +43,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     let mut losses = source.opening_losses();
     losses.extend(dialect_loss);
     losses.extend(audit.losses);
-    // An earlier format is upgraded to the current one before its history
-    // decodes; a document whose format tag is not a design format keeps its
-    // history retained.
     let version = source.header().and_then(|header| header.tag.version());
-    // The model (product structure, notes, assets) decodes at geometry depth;
-    // the history needs design depth.
     let decodes_model = version.is_some() && !ctx.container_only();
     let decodes_history = version.is_some() && ctx.depth() >= DecodeDepth::Design;
     let mut attributes = BTreeMap::new();
@@ -151,8 +142,6 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     if !ctx.container_only() {
         let records = retained_records(ctx, &source)?;
         source_fidelity.attach_native_unknown_records(&mut ir, FORMAT, records, ctx)?;
-        // The whole file, so that an unedited design is written back byte for
-        // byte. Only the writer reads it, and it needs the whole document.
         if ctx.depth() == DecodeDepth::Design {
             let bytes = root.window();
             ctx.retain_bytes(
@@ -179,9 +168,6 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     })
 }
 
-/// The document sections that decode into neutral records with the history.
-/// Their content that has no neutral record stays in a retained section
-/// record, or is named by a loss of its own.
 const DECODED_SECTIONS: &[&str] = &[
     "components",
     "occurrences",
@@ -195,8 +181,6 @@ const DECODED_SECTIONS: &[&str] = &[
     "canvases",
 ];
 
-/// The document sections that have a retained record of their own, so that
-/// the application data keeps its identity through a rewrite.
 const SECTION_RECORDS: &[&str] = &[
     "metadata",
     "plugin_data",
@@ -226,11 +210,8 @@ const SECTION_RECORDS: &[&str] = &[
     "named_views",
 ];
 
-/// The losses for the document content that this decoder retains without
-/// decoding. The parameters decode with the history.
 fn document_losses(header: &Header, decodes_model: bool, decodes_history: bool) -> Vec<LossNote> {
     let mut losses = Vec::new();
-    // The changes a design lists as pending that this decoder does not read.
     let unread: Vec<&str> = header
         .pending
         .iter()
@@ -265,14 +246,11 @@ fn document_losses(header: &Header, decodes_model: bool, decodes_history: bool) 
     losses
 }
 
-/// Whether the container holds both members of a model cache.
 fn has_cache(package: &Package<'_>) -> bool {
     package.contains(crate::cache::MANIFEST_MEMBER)
         && package.contains(crate::cache::PAYLOAD_MEMBER)
 }
 
-/// The losses for the container members that this decoder retains without
-/// decoding.
 fn package_losses(package: &Package<'_>, has_document: bool) -> Vec<LossNote> {
     let mut losses = Vec::new();
     let mut payloads: BTreeMap<BlobKind, usize> = BTreeMap::new();
@@ -322,8 +300,6 @@ fn package_losses(package: &Package<'_>, has_document: bool) -> Vec<LossNote> {
     losses
 }
 
-/// One unknown record per container member, or one for the whole plain JSON
-/// document, each holding its expanded bytes.
 fn retained_records(
     ctx: &DecodeContext<'_>,
     source: &Source<'_>,

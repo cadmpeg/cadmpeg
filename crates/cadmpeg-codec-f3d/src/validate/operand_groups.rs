@@ -11,7 +11,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{HashMap, HashSet};
 
-/// Validate edge identity operands; returns their backing record set.
 pub(super) fn validate_edge_identity_operands<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -90,7 +89,6 @@ pub(super) fn validate_edge_identity_operands<'a>(
     Ok(edge_identity_records)
 }
 
-/// Validate whole-body recipe operands; returns their backing record set.
 pub(super) fn validate_body_recipe_operands<'a>(
     decode: &DecodeContext<'_>,
     ctx: &Ctx<'a, '_>,
@@ -226,7 +224,6 @@ pub(super) fn validate_body_recipe_operands<'a>(
     Ok(operand_records)
 }
 
-/// Report operand groups lacking a typed member carrier.
 pub(super) fn validate_operand_group_carriers<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -377,8 +374,6 @@ pub(super) fn validate_operand_group_carriers<'a>(
                                 .eq([profile.record_index])
                         })
                 });
-        // A profile group of several sketch-profile operands: each member is an
-        // operand that the scope retains as a native profile.
         let has_exact_native_profile_members = group.extrude_role()
             == Some(records::topology::extrude_selection::DesignExtrudeOperandRole::Profile)
             && ctx
@@ -459,10 +454,6 @@ pub(super) fn validate_operand_group_carriers<'a>(
     }
 }
 
-/// Bytes from a face recipe header to the recipe program, by recipe kind.
-///
-/// `None` states a recipe kind that carries no face operand: it states no
-/// program offset at all.
 pub(super) fn recipe_program_operand_length(
     kind: records::recipes::ConstructionRecipeKind,
 ) -> Option<u64> {

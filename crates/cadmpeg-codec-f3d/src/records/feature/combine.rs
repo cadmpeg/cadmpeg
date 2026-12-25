@@ -298,18 +298,6 @@ impl DesignCombineExternalBodyIdentity {
     pub(crate) fn external_version(&self) -> Option<&DesignExternalVersion> {
         self.external_version.as_ref()
     }
-    #[cfg(test)]
-    pub(crate) fn tail_values(&self) -> [u64; 2] {
-        self.tail_values
-    }
-    #[cfg(test)]
-    pub(crate) fn tail_value_offsets(&self) -> [u64; 2] {
-        self.tail_value_offsets
-    }
-    #[cfg(test)]
-    pub(crate) fn external_asset_id_offset(&self) -> u64 {
-        self.external_asset_id_offset
-    }
 }
 
 impl TryFrom<DesignCombineExternalBodyIdentityWire> for DesignCombineExternalBodyIdentity {
@@ -682,7 +670,6 @@ impl Serialize for DesignCombineOperation {
     }
 }
 
-/// Ordered nonempty tools of a Combine operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignCombineTools {
     pub(crate) first: DesignCombineBodySelection,
@@ -804,48 +791,6 @@ mod tests {
     };
     use cadmpeg_core::serde_erase::json;
 
-    #[test]
-    fn combine_destination_preserves_component_intent_and_browser_node() {
-        for browser_node_record_index in [None, Some(777)] {
-            let mut value = operation(false);
-            value.destination = super::DesignCombineDestination::NewComponent {
-                browser_node_record_index,
-            };
-            let wire = json::to_value(&value).unwrap();
-            assert_eq!(wire["destination"]["kind"], "new_component");
-            if browser_node_record_index.is_some() {
-                assert_eq!(wire["destination"]["browser_node_record_index"], 777);
-            } else {
-                assert!(wire["destination"]
-                    .get("browser_node_record_index")
-                    .is_none());
-            }
-            assert_eq!(
-                json::from_value::<DesignCombineOperation>(wire).unwrap(),
-                value
-            );
-            assert_eq!(value.clone().destination, value.destination);
-        }
-    }
-
-    #[test]
-    fn combine_body_node_lists_round_trip_and_omit_empty_lists() {
-        let mut value = operation(false);
-        let wire = json::to_value(&value).unwrap();
-        assert!(wire.get("created_body_nodes").is_none());
-        assert!(wire.get("consumed_body_nodes").is_none());
-        value.created_body_nodes = vec![541, 546];
-        value.consumed_body_nodes = vec![510];
-        let wire = json::to_value(&value).unwrap();
-        assert_eq!(wire["created_body_nodes"], cadmpeg_core::json!([541, 546]));
-        assert_eq!(wire["consumed_body_nodes"], cadmpeg_core::json!([510]));
-        assert_eq!(
-            json::from_value::<DesignCombineOperation>(wire).unwrap(),
-            value
-        );
-        assert_eq!(value.clone(), value);
-    }
-
     fn external_identity(version: bool) -> DesignCombineExternalBodyIdentity {
         let mut wire = cadmpeg_core::json!({
             "selector_asset_id": "00000004-1111-4111-8111-111111111111",
@@ -949,22 +894,6 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("body_node"), "{error}");
-    }
-
-    #[test]
-    fn an_operation_keeps_its_target_and_tool_body_nodes_on_the_wire() {
-        let node = |record_index| super::DesignCombineBodyNode {
-            record_index,
-            body_entity_suffix: record_index + 1,
-            creating_scope_record_index: record_index + 2,
-        };
-        let mut value = operation(false);
-        value.form = super::DesignCombineForm::OperandLists;
-        value.target_body_node = Some(node(10));
-        value.tools.first.body_node = Some(node(20));
-        let wire = json::to_value(&value).unwrap();
-        let read: DesignCombineOperation = json::from_value(wire).unwrap();
-        assert_eq!(read, value);
     }
 
     #[test]

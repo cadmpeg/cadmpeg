@@ -27,7 +27,6 @@ fn branches() -> [Branch; 2] {
     ]
 }
 
-/// Every committed scene, by its file stem.
 fn inputs() -> Vec<(String, Vec<u8>)> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/ironcad");
     let mut inputs: Vec<_> = std::fs::read_dir(&dir)
@@ -57,8 +56,6 @@ fn golden_output_is_deterministic() {
     harness().check_determinism_inputs(&inputs(), &branches());
 }
 
-/// A geometry-depth decode agrees with the full decode outside the design
-/// arenas, and every scene delivers the geometry depth it was asked for.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let inputs = inputs();

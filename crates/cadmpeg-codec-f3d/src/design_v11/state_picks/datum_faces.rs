@@ -21,7 +21,6 @@ use cadmpeg_ir::Exactness;
 
 use super::{integer_native_record, EntityKind, FeatureWalker, LiveState, Mark, MarkOwner};
 
-/// The number that each evaluated parameter holds.
 pub(super) fn evaluated(parameters: &[DesignParameter]) -> HashMap<&ParameterId, f64> {
     parameters
         .iter()
@@ -33,9 +32,6 @@ pub(super) fn evaluated(parameters: &[DesignParameter]) -> HashMap<&ParameterId,
 }
 
 impl FeatureWalker<'_, '_> {
-    /// The faces of the input state that the face recipe of the datum operand
-    /// `record` references. `None` where a referenced slot names no one face
-    /// of every stored state.
     pub(super) fn datum_recipe_faces(
         &self,
         stored: &[&LiveState],
@@ -72,9 +68,6 @@ impl FeatureWalker<'_, '_> {
         Some(faces)
     }
 
-    /// Resolves the face inputs of a work axis that its solved line states: a
-    /// plane face normal to the line at its origin, or a cylinder or cone face
-    /// about the line.
     pub(super) fn settle_axis_faces(&mut self, axis: &mut Construction<kinds::Axis>) {
         if let Some(solved) = axis.resolved.clone() {
             self.settle_faces(axis, |walker, input, faces| {
@@ -83,9 +76,6 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
-    /// Resolves the face inputs of a work plane that its solved frame states:
-    /// two plane faces that it lies midway between, or a plane face that it
-    /// meets at the evaluated angle.
     pub(super) fn settle_plane_faces(&mut self, plane: &mut Construction<kinds::Plane>) {
         if let Some(solved) = plane.resolved.clone() {
             self.settle_faces(plane, |walker, input, faces| {
@@ -94,8 +84,6 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
-    /// Resolves the picks of each input for which exactly one choice among the
-    /// referenced faces of the input state `fits`.
     fn settle_faces<K: ConstructionKind>(
         &mut self,
         construction: &mut Construction<K>,

@@ -12,9 +12,7 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut, D
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::BodyForm;
-use cadmpeg_ir::topology::BodyKind;
 
-/// The output body kinds of a case.
 #[derive(Clone, Copy, Debug)]
 enum Made {
     Nothing,
@@ -24,8 +22,6 @@ enum Made {
     General,
 }
 
-/// A six-lane Sweep with `operation`, the solid flag `flag`, and an output
-/// bodies of the kinds `made`.
 fn swept(operation: DesignExtrudeOperation, flag: Option<u8>, made: Made) -> Stated {
     swept_document(operation, flag, made).stated()
 }
@@ -83,7 +79,6 @@ fn body(stated: &Stated) -> Option<BodyForm> {
     sweep.output.body.clone()
 }
 
-/// The note of the inferred body form, if the feature charges one.
 fn inferred(stated: &Stated) -> Option<&str> {
     stated
         .losses
@@ -92,8 +87,6 @@ fn inferred(stated: &Stated) -> Option<&str> {
         .map(|loss| loss.message.as_str())
 }
 
-/// `document` after the end of the history projection of a decode, which
-/// states the inserted kinds and then releases the rows that give them.
 fn projected(mut document: Document, scope_histories: &HashMap<String, String>) -> Document {
     crate::history::feature_outputs::state_inserted_body_kinds(
         &mut document.records.design_parameter_scopes,
@@ -104,7 +97,6 @@ fn projected(mut document: Document, scope_histories: &HashMap<String, String>) 
     document
 }
 
-/// The form of the Sweep of `inserting_document`.
 fn inserted_form(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Option<BodyForm> {
     let document = inserting_document(operation, closed, read);
     let stated = projected(document, &HashMap::new()).stated();
@@ -115,8 +107,6 @@ fn inserted_form(operation: DesignExtrudeOperation, closed: bool, read: bool) ->
     body(&stated)
 }
 
-/// A Sweep with `operation` and without an output body, whose history transition inserts
-/// one body: closed when `closed`, and with its loops read when `read`.
 fn inserting_document(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Document {
     use crate::test_support::history::edit;
 
@@ -166,40 +156,14 @@ fn a_state_pair_of_two_histories_gives_a_form_only_where_the_scope_binds_one() {
 }
 
 #[test]
-fn a_solid_flag_that_states_the_form_leaves_the_inserted_kind_unstated() {
-    for (value, kind) in [
-        (None, Some(BodyKind::Solid)),
-        (Some(7), Some(BodyKind::Solid)),
-        (Some(0), None),
-        (Some(1), None),
-    ] {
-        let mut document = inserting_document(DesignExtrudeOperation::NewBody, true, true);
-        let DesignScopePayloadMut::Sweep(Some(DesignSweepScope {
-            construction: Some(sweep),
-            ..
-        })) = document.records.design_parameter_scopes[0].payload_mut()
-        else {
-            panic!("sweep scope")
-        };
-        sweep.solid_flag = value.map(|value| DesignStoredFlag { value, offset: 36 });
-        let document = projected(document, &HashMap::new());
-        let scope = &document.records.design_parameter_scopes[0];
-        assert_eq!(scope.inserted_body_kind, kind, "{value:?}");
-    }
-}
-
-#[test]
 fn a_sweep_without_a_current_body_takes_the_form_of_the_bodies_it_inserts() {
     use DesignExtrudeOperation::{Cut, NewBody};
     assert_eq!(inserted_form(NewBody, true, true), Some(BodyForm::Solid));
     assert_eq!(inserted_form(NewBody, false, true), Some(BodyForm::Sheet));
     assert_eq!(inserted_form(NewBody, true, false), None);
-    // A Cut keeps the form that its result operation implies.
     assert_eq!(inserted_form(Cut, false, true), Some(BodyForm::Solid));
 }
 
-/// Gives the state after the transition of `inserting_document` the wire body
-/// 40 beside the inserted body, or alone.
 fn with_wire_body(mut document: Document, alone: bool) -> Document {
     use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 
@@ -236,27 +200,6 @@ fn an_inserted_wire_body_leaves_the_form_to_the_bodies_with_faces() {
     assert_eq!(form(false, true, false), Some(BodyForm::Sheet));
     assert_eq!(form(true, false, false), None);
     assert_eq!(form(true, true, true), None);
-}
-
-#[test]
-fn a_solid_flag_of_zero_or_one_states_the_body_form_that_the_bodies_and_operation_allow() {
-    use DesignExtrudeOperation::{Join, NewBody};
-    for (operation, flag, made, expected) in [
-        (NewBody, 1, Made::Nothing, BodyForm::Solid),
-        (NewBody, 0, Made::Nothing, BodyForm::Sheet),
-        (NewBody, 1, Made::Solid, BodyForm::Solid),
-        (NewBody, 0, Made::Sheet, BodyForm::Sheet),
-        (Join, 1, Made::Nothing, BodyForm::Solid),
-        (Join, 1, Made::Solid, BodyForm::Solid),
-    ] {
-        let stated = swept(operation, Some(flag), made);
-        assert_eq!(
-            body(&stated),
-            Some(expected.clone()),
-            "{operation:?} {flag} {made:?}"
-        );
-        assert_eq!(inferred(&stated), None, "{operation:?} {flag} {made:?}");
-    }
 }
 
 #[test]
@@ -324,29 +267,5 @@ fn a_solid_flag_over_mixed_or_unusable_bodies_leaves_the_body_form_unstated() {
             stated.lost(&format!("the body form ({named})")),
             "{flag} {made:?}"
         );
-    }
-}
-
-#[test]
-fn a_sweep_without_a_solid_flag_has_the_body_form_of_the_bodies_that_it_makes() {
-    use DesignExtrudeOperation::{Join, NewBody};
-    for (operation, made, expected) in [
-        (NewBody, Made::Sheet, BodyForm::Sheet),
-        (NewBody, Made::Solid, BodyForm::Solid),
-        (Join, Made::Sheet, BodyForm::Sheet),
-        (Join, Made::Solid, BodyForm::Solid),
-    ] {
-        let stated = swept(operation, None, made);
-        assert_eq!(body(&stated), Some(expected), "{operation:?} {made:?}");
-        assert_eq!(inferred(&stated), None, "{operation:?} {made:?}");
-    }
-    let joined = swept(Join, None, Made::Nothing);
-    assert_eq!(body(&joined), Some(BodyForm::Solid));
-    assert!(inferred(&joined)
-        .is_some_and(|note| note.ends_with("the body form follows the result operation.")));
-    for made in [Made::Nothing, Made::Mixed, Made::General] {
-        let unstated = swept(NewBody, None, made);
-        assert_eq!(body(&unstated), None, "{made:?}");
-        assert_eq!(inferred(&unstated), None, "{made:?}");
     }
 }

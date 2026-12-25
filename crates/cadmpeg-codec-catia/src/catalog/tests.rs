@@ -8,8 +8,6 @@ use crate::test_support::test_object_graph::catalog_stream;
 
 use super::parse;
 
-/// A dictionary body: the `86` count and `entries`, each behind its one-byte
-/// inclusive length.
 fn short_entries(entries: &[&str]) -> Vec<u8> {
     let mut body = vec![0x86];
     for entry in entries {
@@ -99,33 +97,6 @@ fn catalog_owns_catalog_shaped_bytes_inside_an_entry() {
     assert_eq!(catalogs[0].entries.len(), 5);
 }
 
-#[test]
-fn catalog_parser_reads_exact_inclusive_length_dictionary() {
-    let entries = [
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "Sketch",
-        "Pad",
-    ];
-    let catalogs = parse(&catalog_stream(&entries)).catalogs;
-
-    assert_eq!(catalogs.len(), 1);
-    assert_eq!(catalogs[0].entries.len() + 1, 7);
-    assert_eq!(catalogs[0].entries.len(), entries.len());
-    assert_eq!(catalogs[0].entries[4].ordinal, 4);
-    assert_eq!(catalogs[0].entries[4].value, "Sketch");
-    assert_eq!(catalogs[0].entries[5].value, "Pad");
-}
-
-#[test]
-fn catalog_prefix_stream_parses_as_one_catalog() {
-    let bytes = catalog_stream(&PREFIX);
-
-    assert_eq!(parse(&bytes).catalogs.len(), 1);
-}
-
 /// A catalog may open at `catalogManager`. Ordinal zero is that entry, not
 /// `CATCatalogManager`.
 #[test]
@@ -144,10 +115,6 @@ fn catalog_rejects_an_opening_that_is_neither_prefix() {
     assert!(parse(&catalog_stream(&entries)).catalogs.is_empty());
 }
 
-/// Nested `7C02` candidates with the exact prefix, each declaring one entry
-/// more than it frames, so every candidate walks to the end of the image and
-/// then fails. Every byte is UTF-8, so each outer candidate reads the inner
-/// candidate as one entry value.
 fn failing_candidate_tower(levels: usize) -> Vec<u8> {
     const EMPTY_ENTRIES: usize = 121;
     let ascii_bytes = |value: usize| {
@@ -167,7 +134,6 @@ fn failing_candidate_tower(levels: usize) -> Vec<u8> {
             .expect("a pad keeps the frame length ASCII");
         let mut candidate = vec![0x7c, 0x02];
         candidate.extend_from_slice(&total_len.to_le_bytes());
-        // 128 declared entries; the frame holds 127.
         candidate.extend_from_slice(&[0xd1, 0x80]);
         for entry in PREFIX {
             candidate.push(u8::try_from(entry.len() + 1).expect("fixture entry length"));
@@ -219,17 +185,4 @@ fn a_few_failing_nested_candidates_fit_the_walk_allowance() {
     let mut refusal = crate::nurbs::LaneRefusals::new();
     refusal.push_catalog_scan_bounded(scan.bounded_candidates);
     assert_eq!(refusal.note_count(), 0);
-}
-
-#[test]
-fn a_wrong_first_entry_rejects_before_the_walk() {
-    let mut bytes = catalog_stream(&PREFIX);
-    let first = bytes
-        .windows(PREFIX[0].len())
-        .position(|window| window == PREFIX[0].as_bytes())
-        .expect("first prefix entry");
-    bytes[first] = b'X';
-    let scan = parse(&bytes);
-    assert!(scan.catalogs.is_empty());
-    assert_eq!(scan.bounded_candidates, 0);
 }

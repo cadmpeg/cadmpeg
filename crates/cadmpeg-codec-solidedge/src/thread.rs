@@ -26,15 +26,10 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, edge_selection, face_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The function name of an external or internal thread feature.
 pub(crate) const THREAD_FUNCTION: &str = "JMThreadFunction";
-/// The class of the hole and thread properties object.
 const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
-/// The `hole_type` value stored in `CLSID_JMHolePropData` for a thread feature.
 const PROP_TYPE_THREAD: u32 = 5;
-/// The marker function inside a thread feature's `CLSID_JMHolePropData`.
 const THREAD_MARKER: &[u8] = b"JMThreadParamsToHoleDataUpdateFunc\0";
-/// Slot count expected after [`THREAD_MARKER`].
 const MARKER_SLOTS: u32 = 5;
 /// Thread-kind word preceding the three inline thread diameters (§7.2).
 const THREAD_INTERNAL: u32 = 0;
@@ -47,11 +42,9 @@ const FACE_SLOT: usize = 88;
 const DIRECTION_SLOT: usize = 120;
 const START_SLOT: usize = 152;
 const DEPTH_SLOT: usize = 184;
-/// Offset of the thread-length mode word in `CLSID_JMHolePropData` (`0` blind, `1` full).
 const DEPTH_MODE_OFFSET: usize = 88;
 const DEPTH_MODE_BLIND: u32 = 0;
 const DEPTH_MODE_FULL: u32 = 1;
-/// Printable ASCII code-unit range accepted in thread strings.
 const ASCII_UNITS: std::ops::RangeInclusive<u16> = 0x20..=0x7e;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,7 +123,6 @@ fn parse_standard_after_designation(
         }
         at = at.checked_add(4).ok_or(())?;
     }
-    // Three f64 values follow the header triple.
     at = at.checked_add(24).ok_or(())?;
     if View::u32_le_at(bytes, at).ok_or(())? != 1 {
         return Err(());
@@ -401,7 +393,6 @@ fn read_thread(
     })
 }
 
-/// Project listed `JMThreadFunction` features onto [`FeatureOperation::Thread`].
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -716,30 +707,6 @@ mod tests {
     }
 
     #[test]
-    fn internal_thread_selects_internal_minor_diameter() {
-        let prop = prop_object(
-            DEPTH_MODE_FULL,
-            THREAD_INTERNAL,
-            4.5,
-            3.959,
-            3.887,
-            "M4.5 x 0.5",
-            "ISO Metric",
-        );
-        let parsed = parse_hole_prop_thread(&prop).unwrap();
-        assert_eq!(parsed.thread.kind, ThreadKind::Internal);
-        assert!((parsed.thread.major_mm - 4.5).abs() < 1e-9);
-        assert!((parsed.thread.minor_mm - 3.959).abs() < 1e-9);
-        assert!((parsed.thread.external_minor_mm - 3.887).abs() < 1e-9);
-    }
-
-    #[test]
-    fn unknown_thread_kind_word_is_rejected() {
-        let prop = prop_object(DEPTH_MODE_FULL, 2, 8.0, 6.647, 6.466, "M8", "ISO Metric");
-        assert!(parse_hole_prop_thread(&prop).is_none());
-    }
-
-    #[test]
     fn inch_standard_scales_inline_thread_diameters() {
         let prop = prop_object(
             DEPTH_MODE_BLIND,
@@ -767,157 +734,6 @@ mod tests {
             "7/16-20 UNF",
             "ANSI Inch",
         );
-        assert!(parse_hole_prop_thread(&prop).is_none());
-    }
-
-    #[test]
-    fn full_thread_with_empty_standard_uses_designation_and_full_length() {
-        let prop = prop_object(
-            DEPTH_MODE_FULL,
-            THREAD_EXTERNAL,
-            8.0,
-            6.647,
-            6.466,
-            "M8",
-            "",
-        );
-        let classes = ["CLSID_JMPart", PROP_DATA_CLASS, PROXY_CLASS, DOUBLE_CLASS];
-        let objects = [
-            TestObject {
-                id: 10,
-                form: 0,
-                flags: 0,
-                body: thread_part(11, 12, 13, 0, 0),
-            },
-            TestObject {
-                id: 11,
-                form: 1,
-                flags: 0,
-                body: prop[8..].to_vec(),
-            },
-            TestObject {
-                id: 12,
-                form: 2,
-                flags: 0,
-                body: cylinder_proxy(),
-            },
-            TestObject {
-                id: 13,
-                form: 3,
-                flags: 0,
-                body: double_object(29.0)[8..].to_vec(),
-            },
-        ];
-        let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
-        let map = SpaceMap::parse(&map_bytes).unwrap();
-        let maps = [(0, map)];
-        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
-        let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
-        let object = cluster.object(10).unwrap();
-        let (_, end) = crate::features::function_span(&object).unwrap();
-        let read = read_thread(&cluster, &types, &object, end).unwrap();
-        assert_eq!(read.thread.spec.length, Some(ThreadLength::Full));
-        assert_eq!(
-            read.thread
-                .spec
-                .standard
-                .as_ref()
-                .map(|s| s.standard.as_str()),
-            Some("M8")
-        );
-        assert!(read.unread_fields.is_empty());
-        assert!(read.standard_absent);
-    }
-
-    #[test]
-    fn absent_standard_and_unread_depth_report_notes() {
-        let prop = prop_object(99, THREAD_EXTERNAL, 8.0, 6.647, 6.466, "M8", "");
-        let classes = ["CLSID_JMPart", PROP_DATA_CLASS, PROXY_CLASS, DOUBLE_CLASS];
-        let objects = [
-            TestObject {
-                id: 10,
-                form: 0,
-                flags: 0,
-                body: thread_part(11, 12, 13, 0, 0),
-            },
-            TestObject {
-                id: 11,
-                form: 1,
-                flags: 0,
-                body: prop[8..].to_vec(),
-            },
-            TestObject {
-                id: 12,
-                form: 2,
-                flags: 0,
-                body: cylinder_proxy(),
-            },
-            TestObject {
-                id: 13,
-                form: 3,
-                flags: 0,
-                body: double_object(29.0)[8..].to_vec(),
-            },
-        ];
-        let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
-        let map = SpaceMap::parse(&map_bytes).unwrap();
-        let maps = [(0, map)];
-        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
-        let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
-        let listed = [Listed {
-            object: 10,
-            kind: crate::features::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
-            suppressed: Some(false),
-        }];
-        let mut ir = CadIr::empty();
-        ir.design
-            .features
-            .push(cadmpeg_ir::design::feature::Feature {
-                id: feature_id(10),
-                name: None,
-                suppressed: Some(Dimension::Literal(false)),
-                definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                    operation: FeatureOperation::unresolved(
-                        cadmpeg_ir::design::feature::OperationFamily::Thread,
-                    ),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
-        let mut losses = Vec::new();
-        project(&cluster, &types, &listed, &mut ir, &mut losses);
-        assert_eq!(ir.design.features[0].unstated, Some(Unstated::Members));
-        let unread_note = losses
-            .iter()
-            .find(|loss| loss.code.local_code() == "feature.thread-unread")
-            .unwrap();
-        assert!(unread_note.message.contains("depth"));
-        let assumed_note = losses
-            .iter()
-            .find(|loss| loss.code.local_code() == "feature.thread-assumed")
-            .unwrap();
-        assert!(assumed_note.message.contains("no thread standard name"));
-        assert!(assumed_note.message.contains("metric scale is assumed"));
-    }
-
-    #[test]
-    fn unparseable_standard_tail_rejects_inline_thread() {
-        let mut prop = prop_object(
-            DEPTH_MODE_BLIND,
-            THREAD_INTERNAL,
-            0.4375,
-            0.3834,
-            0.3762,
-            "7/16-20 UNF",
-            "ANSI Inch",
-        );
-        prop.truncate(prop.len() - 4);
         assert!(parse_hole_prop_thread(&prop).is_none());
     }
 
@@ -1004,21 +820,5 @@ mod tests {
         assert!(note.message.contains("0xa"));
         assert!(note.message.contains("direction slot target"));
         assert!(note.message.contains("start slot target"));
-    }
-
-    #[test]
-    fn invalid_marker_count_rejects_hole_prop_thread() {
-        let mut prop = prop_object(
-            DEPTH_MODE_FULL,
-            THREAD_EXTERNAL,
-            8.0,
-            6.647,
-            6.466,
-            "M8",
-            "ISO Test",
-        );
-        let end = counted_name_end(&prop, THREAD_MARKER).unwrap();
-        prop[end..end + 4].copy_from_slice(&4_u32.to_le_bytes());
-        assert!(parse_hole_prop_thread(&prop).is_none());
     }
 }

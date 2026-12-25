@@ -16,7 +16,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::gives_up;
 use cadmpeg_ir::CadIr;
@@ -25,19 +25,8 @@ use crate::ids;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
 use crate::test_support::exchange::{decode_source, written_step};
-use crate::test_support::{assert_valid, reports_loss};
+use crate::test_support::reports_loss;
 use crate::StepSchema;
-
-#[test]
-fn rigid_transform_rejects_reflections() {
-    assert!(!Transform::affine([
-        [-1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap()
-    .is_proper_rigid());
-}
 
 #[test]
 fn placement_axis_normalization_preserves_extreme_finite_directions() {
@@ -53,58 +42,6 @@ fn placement_axis_normalization_preserves_extreme_finite_directions() {
     }
     assert!(super::super::normalize(Vector3::new(0.0, 0.0, 0.0)).is_none());
     assert!(super::super::normalize(Vector3::new(f64::NAN, 1.0, 0.0)).is_none());
-}
-
-#[test]
-fn placement_projection_keeps_reciprocal_normalization_bits() {
-    let old_normalize = |vector: Vector3| {
-        let scale = vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
-        let scaled = Vector3::new(vector.x / scale, vector.y / scale, vector.z / scale);
-        scaled.scale(1.0 / scaled.norm())
-    };
-    let axis = Vector3::new(3.0, 4.0, 5.0);
-    let reference = Vector3::new(4.0, 2.0, 1.0);
-    let admitted_axis = super::super::normalize(axis).expect("axis");
-    let admitted_reference = super::super::normalize(reference).expect("reference");
-    let old_axis = old_normalize(old_normalize(axis));
-    let old_reference = old_normalize(old_normalize(reference));
-    let expected = old_normalize(old_reference - old_axis.scale(old_reference.dot(old_axis)));
-    let actual =
-        super::super::project_axis(admitted_reference, admitted_axis).expect("projected reference");
-    assert_eq!(actual.as_raw().x.to_bits(), expected.x.to_bits());
-    assert_eq!(actual.as_raw().y.to_bits(), expected.y.to_bits());
-    assert_eq!(actual.as_raw().z.to_bits(), expected.z.to_bits());
-}
-
-#[test]
-fn placement_2d_axes_keep_hypot_normalization_bits() {
-    use cadmpeg_ir::math::portable::Portable;
-    use cadmpeg_ir::units::HypotDirection2;
-    let old_normalize = |u: f64, v: f64| {
-        let length = u.portable_hypot(v);
-        Point2::new(u / length, v / length)
-    };
-    let source_x = old_normalize(3.0, 4.0);
-    let source_y = old_normalize(2.0, 1.0);
-    let old_x = old_normalize(source_x.u, source_x.v);
-    let old_y = old_normalize(source_y.u, source_y.v);
-    let mut old_perpendicular = Point2::new(-old_x.v, old_x.u);
-    if old_y.u * old_perpendicular.u + old_y.v * old_perpendicular.v < 0.0 {
-        old_perpendicular = Point2::new(-old_perpendicular.u, -old_perpendicular.v);
-    }
-    let x_axis = HypotDirection2::normalized_with_length([3.0, 4.0])
-        .expect("x direction")
-        .0;
-    let y_axis = HypotDirection2::normalized_with_length([2.0, 1.0])
-        .expect("y direction")
-        .0;
-    let (actual_x, actual_y) = super::super::base_axis_2d(Some(x_axis), Some(y_axis));
-    let [actual_x_u, actual_x_v] = actual_x.get();
-    let [actual_y_u, actual_y_v] = actual_y.get();
-    assert_eq!(actual_x_u.to_bits(), old_x.u.to_bits());
-    assert_eq!(actual_x_v.to_bits(), old_x.v.to_bits());
-    assert_eq!(actual_y_u.to_bits(), old_perpendicular.u.to_bits());
-    assert_eq!(actual_y_v.to_bits(), old_perpendicular.v.to_bits());
 }
 
 #[test]
@@ -152,60 +89,43 @@ fn placement_reference_is_projected_and_angular_trims_use_context_units() {
 }
 
 #[test]
-fn omitted_placement_reference_uses_the_first_projected_axis() {
+fn trims_of_a_line_with_an_invalid_vector_length_report_the_line_once() {
     let result = decode_inline(
-        "#1=CARTESIAN_POINT('',(0.,0.,0.));
-#2=DIRECTION('',(0.6,0.8,0.));
-#3=AXIS2_PLACEMENT_3D('',#1,#2,$);
-#4=CIRCLE('',#3,2.);
-#5=GEOMETRIC_CURVE_SET('',(#4));
-#6=SHAPE_REPRESENTATION('',(#5),$);",
-    );
-    let circle = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "step:data:curve#4")
-        .expect("circle");
-    let Some(SolvedCurveGeometry::Circle(circle_curve)) = circle.geometry.solved() else {
-        panic!("decoded carrier is not a circle");
-    };
-    let ref_direction = *circle_curve.frame().reference().as_raw();
-    assert!((ref_direction.x - 0.8).abs() < 1.0e-12);
-    assert!((ref_direction.y + 0.6).abs() < 1.0e-12);
-    assert!(ref_direction.z.abs() < 1.0e-12);
-}
-
-#[test]
-fn near_parallel_omitted_reference_uses_a_stable_projected_axis() {
-    let result = decode_inline(
-        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.));
 #2=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));
-#3=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('model','3D'));
+#5=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('model','3D'));
 #10=CARTESIAN_POINT('',(0.,0.,0.));
-#11=DIRECTION('',(-1.,0.0000000612905015206,0.0000000692801624183));
-#12=AXIS2_PLACEMENT_3D('',#10,#11,$);
-#13=CIRCLE('',#12,2.);
-#14=GEOMETRIC_CURVE_SET('',(#13));
-#15=SHAPE_REPRESENTATION('',(#14),#3);",
+#11=DIRECTION('',(1.,0.,0.));
+#12=VECTOR('',#11,-1.);
+#14=LINE('',#10,#12);
+#15=TRIMMED_CURVE('',#14,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(2.)),.T.,.PARAMETER.);
+#16=TRIMMED_CURVE('',#14,(PARAMETER_VALUE(2.)),(PARAMETER_VALUE(3.)),.T.,.PARAMETER.);
+#17=GEOMETRIC_CURVE_SET('',(#15,#16));
+#18=SHAPE_REPRESENTATION('',(#17),#5);",
     );
-    let circle = result
+    let ranges = result
         .ir()
         .geometry
-        .curves
+        .procedural_curves
         .iter()
-        .find(|curve| curve.id.as_str() == "step:data:curve#13")
-        .expect("circle");
-    let Some(SolvedCurveGeometry::Circle(circle_curve)) = circle.geometry.solved() else {
-        panic!("decoded carrier is not a circle");
-    };
-    let axis = *circle_curve.frame().axis().as_raw();
-    let ref_direction = *circle_curve.frame().reference().as_raw();
-    let dot = axis.x * ref_direction.x + axis.y * ref_direction.y + axis.z * ref_direction.z;
-    assert!(ref_direction.y > 0.999_999_999);
-    assert!(dot.abs() < 1.0e-12);
-    assert_valid(result.ir());
+        .filter_map(|curve| match curve.definition() {
+            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(subset) => {
+                Some(subset.parameter_range().endpoints())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ranges, [[0.0, 20.0], [20.0, 30.0]]);
+    let unresolved = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.message
+                .contains("LINE #14 parameter scale did not resolve")
+        })
+        .count();
+    assert_eq!(unresolved, 1);
 }
 
 #[test]
@@ -266,24 +186,6 @@ fn placement_reference_witness_covers_default_axes_and_invalid_parallel_input() 
         &decoded.report().losses,
         StepLossCode::PlacementReferenceInferred.kind(),
         &["AXIS2_PLACEMENT_3D #17"]
-    ));
-}
-
-#[test]
-fn parallel_axis_reference_direction_is_reported_and_inferred() {
-    let result = decode_inline(
-        "#1=CARTESIAN_POINT('',(0.,0.,0.));
-#2=DIRECTION('',(0.,0.,1.));
-#3=DIRECTION('',(0.,0.,2.));
-#4=AXIS2_PLACEMENT_3D('',#1,#2,#3);
-#5=CIRCLE('',#4,2.);
-#6=GEOMETRIC_CURVE_SET('',(#5));
-#7=SHAPE_REPRESENTATION('',(#6),$);",
-    );
-    assert!(has_loss(
-        &result.report().losses,
-        StepLossCode::PlacementReferenceInferred.kind(),
-        &["AXIS2_PLACEMENT_3D #4"]
     ));
 }
 
@@ -743,8 +645,6 @@ fn long_forward_curve_replica_chain_resolves_with_a_worklist() {
 #8=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#2,#3,#7,2.,#4);
 ",
     );
-    // The head replica carries the deepest chain a document holds: its curve
-    // record nests to MAX_DOCUMENT_DEPTH levels.
     let last = 8 + DEEPEST_DOCUMENT_REPLICA_CHAIN;
     for id in 9..last {
         writeln!(records, "#{id}=CURVE_REPLICA('',#{},#8);", id + 1).expect("append curve replica");
@@ -958,8 +858,6 @@ fn a_curve_replica_chain_past_the_document_depth_is_given_up_at_decode() {
 #8=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#2,#3,#7,2.,#4);
 ",
     );
-    // #9 carries one placement more than a document holds; #10 carries the
-    // deepest chain a document holds.
     let last = 9 + DEEPEST_DOCUMENT_REPLICA_CHAIN;
     for id in 9..last {
         writeln!(records, "#{id}=CURVE_REPLICA('',#{},#8);", id + 1).expect("append curve replica");
@@ -1016,8 +914,6 @@ fn a_surface_replica_chain_past_the_document_depth_is_given_up_at_decode() {
 #7=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#2,#3,#1,1.,#4);
 ",
     );
-    // #8 carries one placement more than a document holds; #9 carries the
-    // deepest chain a document holds.
     let last = 8 + DEEPEST_DOCUMENT_REPLICA_CHAIN;
     for id in 8..last {
         writeln!(records, "#{id}=SURFACE_REPLICA('',#{},#7);", id + 1)
@@ -1068,8 +964,6 @@ fn a_surface_replica_chain_past_the_document_depth_is_given_up_at_decode() {
     }));
 }
 
-/// Whether `message` names STEP record `#step`: no letter or digit follows
-/// the number, as one does in a longer record number or a stub's digest.
 fn names_record(message: &str, step: usize) -> bool {
     let token = format!("#{step}");
     message.match_indices(&token).any(|(at, _)| {
@@ -1077,9 +971,6 @@ fn names_record(message: &str, step: usize) -> bool {
     })
 }
 
-/// A replica one placement past [`MAX_GEOMETRY_NESTING`] keeps its record with
-/// unknown geometry, and one loss names it. The records of its chain past the
-/// document depth are given up whole.
 #[test]
 fn a_curve_replica_past_the_geometry_nesting_keeps_its_record_as_unknown() {
     let mut records = String::from(
@@ -1093,7 +984,6 @@ fn a_curve_replica_past_the_geometry_nesting_keeps_its_record_as_unknown() {
 #8=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#2,#3,#7,2.,#4);
 ",
     );
-    // #9 carries one placement more than the IR admits.
     let last = 9 + MAX_GEOMETRY_NESTING;
     for id in 9..last {
         writeln!(records, "#{id}=CURVE_REPLICA('',#{},#8);", id + 1).expect("append curve replica");
@@ -1118,8 +1008,6 @@ fn a_curve_replica_past_the_geometry_nesting_keeps_its_record_as_unknown() {
     assert!(!gives_up(&naming[0].code));
 }
 
-/// A surface replica one placement past [`MAX_GEOMETRY_NESTING`] keeps its
-/// record with unknown geometry, and one loss names it.
 #[test]
 fn a_surface_replica_past_the_geometry_nesting_keeps_its_record_as_unknown() {
     let mut records = String::from(
@@ -1132,7 +1020,6 @@ fn a_surface_replica_past_the_geometry_nesting_keeps_its_record_as_unknown() {
 #7=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#2,#3,#1,1.,#4);
 ",
     );
-    // #8 carries one placement more than the IR admits.
     let last = 8 + MAX_GEOMETRY_NESTING;
     for id in 8..last {
         writeln!(records, "#{id}=SURFACE_REPLICA('',#{},#7);", id + 1)

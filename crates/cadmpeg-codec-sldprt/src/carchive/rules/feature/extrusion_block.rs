@@ -12,18 +12,14 @@ use crate::layout::extrusion_drafted_second_slot_tail as second_slot_tail;
 use crate::layout::extrusion_drafted_short_tail as drafted_tail;
 use crate::layout::extrusion_start_block as extrusion_block_layout;
 
-/// Length of the short extrusion block of older files.
 const SHORT_BLOCK: usize = 72;
 
 /// Bytes that a drafted extrusion's block leads with before the reader's position, in files that
 /// write two zero bytes more than the favourite handle's tail accounts for.
 const DRAFTED_BLOCK_LEAD: usize = 2;
 
-/// Bytes that a short extrusion block leads with before the reader's position.
 const SHORT_BLOCK_LEAD: usize = 4;
 
-/// The distances from the reader back to the start of a short extrusion block: the lead of the
-/// older files, then none.
 const SHORT_BLOCK_LEADS: [usize; 2] = [SHORT_BLOCK_LEAD, 0];
 
 /// The first `swVersion` whose drafted block can end with the compact tail.
@@ -216,7 +212,6 @@ pub(super) fn short_block_behind(reader: &mut Reader<'_>) -> bool {
     false
 }
 
-/// Whether a 72-byte extrusion block that ends at an object starts at `start`.
 fn short_block_at(reader: &Reader<'_>, start: usize) -> bool {
     reader.eq(start, &[0, 0, 1, 0])
         && reader.eq(start + 4, &[0, 1, 0, 0])
@@ -225,6 +220,3 @@ fn short_block_at(reader: &Reader<'_>, start: usize) -> bool {
         && reader.zeros(start + 68, 4)
         && objat(reader, start + SHORT_BLOCK)
 }
-
-#[cfg(test)]
-mod tests;

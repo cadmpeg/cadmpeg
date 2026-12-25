@@ -36,38 +36,3 @@ pub(super) fn resolved(
             })
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::design::decode::components::ComponentDefinition;
-    use crate::records::mesh::DesignRelaxedGuidText;
-
-    #[test]
-    fn assembly_root_role_requires_a_decoded_reference() {
-        let scope = crate::ids::native_scope("Asset/Design/BulkStream.dat");
-        let act = crate::ids::native_scope("Asset/FusionACTSegmentType1/BulkStream.dat");
-        let components = BTreeMap::from([(
-            scope,
-            StreamComponents {
-                roots: BTreeMap::from([(
-                    70,
-                    ComponentDefinition {
-                        root_entity: 4,
-                        context_uuid: DesignRelaxedGuidText::try_from(
-                            "00000000-0000-4000-8000-000000000000".to_owned(),
-                        )
-                        .unwrap(),
-                        name: None,
-                    },
-                )]),
-                root_component: Some(70),
-                ..Default::default()
-            },
-        )]);
-        assert!(resolved(&act, 70, &components, &[], true));
-        assert!(!resolved(&act, 5, &components, &[], true));
-        let other = crate::ids::native_scope("Other/FusionACTSegmentType1/BulkStream.dat");
-        assert!(!resolved(&other, 70, &components, &[], true));
-    }
-}

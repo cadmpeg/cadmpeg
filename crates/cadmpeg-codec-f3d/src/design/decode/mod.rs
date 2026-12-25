@@ -47,8 +47,6 @@ pub(crate) mod timeline_group;
 pub(crate) mod units;
 pub(crate) mod up_axis;
 
-/// A cheap identity of a table: its length and up to five evenly spaced items,
-/// folded by `mix`.
 fn sampled_fingerprint<T>(items: &[T], mix: impl Fn(u64, &T) -> u64) -> u64 {
     let last = items.len().checked_sub(1);
     [

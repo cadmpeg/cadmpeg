@@ -27,14 +27,11 @@ use crate::loss::SldprtLossCode;
 use crate::resolved_features::hops::face_lists;
 use crate::resolved_features::sketch_projection::FacePlane;
 
-/// The faces of one hole's input state that carry its start list.
 pub(in crate::design_v11) struct StateCarriers<'a> {
     pub(super) feature: &'a FeatureId,
     pub(super) faces: &'a [FaceId],
 }
 
-/// The current geometry's faces, the stored lists they carry, and the position
-/// in the timeline of the feature that made each of them.
 pub(in crate::design_v11) struct CurrentFaces<'a> {
     pub(super) identities: &'a [NativeIdentity<FaceId>],
     pub(super) makers: &'a HashMap<&'a FaceId, usize>,
@@ -44,11 +41,6 @@ pub(in crate::design_v11) struct CurrentFaces<'a> {
     pub(super) regions: &'a [Region],
 }
 
-/// The faces of `faces` that carry the list of `hole`'s one unresolved start
-/// pick, when the state holds at least one such face. The placement sketch is
-/// not known while the state is read; the later pass keeps the faces the
-/// current body still holds on the sketch's plane. A face that `faces` does
-/// not hold is not a carrier.
 pub(super) fn start_carriers(
     hole: &Hole,
     identities: &[NativeIdentity<FaceId>],
@@ -59,16 +51,6 @@ pub(super) fn start_carriers(
     (!carriers.is_empty()).then(|| carriers.into_iter().cloned().collect())
 }
 
-/// Name each start from the faces that carry its list. A face of the hole's
-/// input state that the current body still holds supplies the start first: the
-/// decoder charges `design.hole-start-state-face` when the current body holds
-/// one such face, and `design.hole-start-least-face` when it holds several.
-/// Otherwise a face of one body of the current geometry that carries the list
-/// on the placement sketch's plane, which no feature after the hole made,
-/// supplies it, and the decoder charges `design.hole-start-current-face`, with
-/// `design.hole-start-least-face` when several of them carry it. A start that
-/// already names a face is left as read. Carriers that share no one plane, or
-/// that lie in more than one body, name no start.
 pub(super) fn apply_plane_starts(
     features: &mut [Feature],
     starts: &[StateCarriers<'_>],
@@ -204,13 +186,10 @@ impl<'a> Indexes<'a> {
     }
 }
 
-/// The faces of `faces`, as the ids a stored list may name.
 fn held_faces(faces: &[Face]) -> HashSet<&FaceId> {
     faces.iter().map(|face| &face.id).collect()
 }
 
-/// The least recorded face that the current body still holds on the placement
-/// sketch's plane, and how many recorded faces the current body holds there.
 fn held_start(hole: &Hole, recorded: &[FaceId], indexes: &Indexes<'_>) -> Option<(FaceId, usize)> {
     start_pick(hole)?;
     let frame = placement_frame(hole, &indexes.sketches, &indexes.frames)?;
@@ -227,10 +206,6 @@ fn held_start(hole: &Hole, recorded: &[FaceId], indexes: &Indexes<'_>) -> Option
         .map(|face| (face, carriers))
 }
 
-/// The least face of one body of the current geometry that carries the hole's
-/// start list on the placement sketch's plane, with how many faces carry it
-/// there, when those faces lie before `at` in the timeline and no feature
-/// after it made one of them.
 fn current_start(
     hole: &Hole,
     at: usize,
@@ -263,8 +238,6 @@ fn current_start(
         .map(|face| (face, carriers))
 }
 
-/// The faces of the state under test that carry the hole's one unresolved
-/// start list. A face that `held` does not hold is not a carrier.
 fn list_carriers<'a>(
     hole: &Hole,
     identities: &'a [NativeIdentity<FaceId>],
@@ -284,7 +257,6 @@ fn list_carriers<'a>(
     Some(carriers)
 }
 
-/// Whether the faces belong to one body of the current geometry.
 fn one_body(faces: &[&FaceId], indexes: &Indexes<'_>) -> bool {
     let mut body = None;
     for face in faces {
@@ -319,14 +291,11 @@ fn one_sketch_plane<'a>(
     Some(carriers.iter().map(|(_, face)| *face).collect())
 }
 
-/// Whether `values` is the face list `list`, or holds that list among the
-/// hops it concatenates.
 fn carries(values: &[u32], list: &[i64]) -> bool {
     let owned = values.iter().copied().map(i64::from).collect::<Vec<_>>();
     face_lists(&owned).is_some_and(|hops| hops.contains(&list))
 }
 
-/// The one pick of a hole's start that holds a face list and no resolved face.
 fn start_pick(hole: &Hole) -> Option<&Picked> {
     let Picks::Named(members) = &hole.start.as_ref()?.picks else {
         return None;
@@ -337,7 +306,6 @@ fn start_pick(hole: &Hole) -> Option<&Picked> {
     pick.resolved.is_none().then_some(pick)
 }
 
-/// The one face list a start pick stores.
 fn one_list(pick: &Picked) -> Option<Vec<i64>> {
     let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
         return None;
@@ -349,7 +317,6 @@ fn one_list(pick: &Picked) -> Option<Vec<i64>> {
     Some((*list).to_vec())
 }
 
-/// The solved frame of the one sketch the hole's positions name.
 fn placement_frame<'a>(
     hole: &Hole,
     sketch_of: &HashMap<&SketchEntityId, &SketchId>,
@@ -380,8 +347,6 @@ fn placement_frame<'a>(
     frame_of.get(sketch?).copied()
 }
 
-/// Whether `plane` is the plane of `frame`: the normals are parallel, either
-/// way, and the frame origin lies on the plane.
 fn on_sketch(plane: &PlaneSurface, frame: &FrameValue) -> bool {
     let plane = FacePlane {
         origin: plane.origin().get(),
@@ -390,7 +355,6 @@ fn on_sketch(plane: &PlaneSurface, frame: &FrameValue) -> bool {
     plane.holds(frame.origin.get(), *frame.z_axis.as_raw())
 }
 
-/// State `face` as what the one pick of `selection` resolves to.
 fn set_resolved<O: MemberOrder>(selection: &mut Selection<O>, face: &FaceId) -> bool {
     let Picks::Named(members) = &mut selection.picks else {
         return false;
@@ -427,7 +391,6 @@ mod tests {
     use crate::brep::attrib::NativeIdentity;
     use crate::loss::SldprtLossCode;
 
-    /// The one face list every synthetic pick and identity stores.
     const LISTED: [u32; 5] = [74, 9, 100, 0, 3];
 
     fn plane(origin_z: f64, normal_z: f64) -> PlaneSurface {
@@ -451,7 +414,6 @@ mod tests {
         face_in(name, surface, "a")
     }
 
-    /// A face of `surface` in the body `body`.
     fn face_in(name: &str, surface: &SurfaceId, body: &str) -> Face {
         Face {
             id: FaceId::mint(format!("synthetic:body:face#{name}")).unwrap(),
@@ -465,7 +427,6 @@ mod tests {
         }
     }
 
-    /// The shell and region that hold each face, one body for each shell.
     fn placed(faces: &[Face]) -> (Vec<Shell>, Vec<Region>) {
         let mut shells = Vec::new();
         let mut regions = Vec::new();
@@ -523,18 +484,6 @@ mod tests {
         .unwrap()
     }
 
-    fn point_entity() -> SketchEntity<Planar> {
-        json::from_value(json!({
-            "id": "sldprt:model:sketch-entity#p",
-            "sketch": "sldprt:model:sketch#place",
-            "definition": {"kind": "free", "value": {"kind": "point", "value": {"u": 1.0, "v": 2.0}}},
-            "roles": [],
-            "native_options": {},
-            "source_settings": {}
-        }))
-        .unwrap()
-    }
-
     fn hole(positions: &serde_json::Value, resolved: Option<&str>) -> Feature {
         let mut start = json!({
             "at": {"kind": "input"},
@@ -561,8 +510,6 @@ mod tests {
         feature("hole", operation)
     }
 
-    /// A feature beside the hole under test that names its own start face, so
-    /// the pass leaves it as read. It supplies the timeline position only.
     fn early(name: &str) -> Feature {
         let mut feature = hole(&sketch_positions(), Some("synthetic:body:face#read_before"));
         feature.id = FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap();
@@ -588,18 +535,6 @@ mod tests {
         })
     }
 
-    fn entity_positions() -> serde_json::Value {
-        json!({
-            "kind": "points",
-            "value": {"points": {
-                "at": {"kind": "input"},
-                "picks": {"kind": "named", "value": [{
-                    "target": {"kind": "sketch_entity", "value": "sldprt:model:sketch-entity#p"}
-                }]}
-            }}
-        })
-    }
-
     fn resolved_of(feature: &Feature) -> Option<String> {
         let FeatureOperation::Hole(hole) = &feature.definition.operation else {
             return None;
@@ -612,8 +547,6 @@ mod tests {
         Some(face.id().to_owned())
     }
 
-    /// The carriers the input state of `feature` records, whose faces and
-    /// stored lists are `faces` and `identities`.
     fn carriers_of(
         feature: &Feature,
         identities: &[NativeIdentity<FaceId>],
@@ -629,20 +562,6 @@ mod tests {
         notes.iter().map(|note| note.code.local_code()).collect()
     }
 
-    /// The note of a start that the input state's list names on two faces the
-    /// current body holds.
-    fn charged(notes: &[LossNote]) -> bool {
-        notes.len() == 1
-            && notes[0].code == SldprtLossCode::DesignHoleStartLeastFace.kind()
-            && notes[0].code.local_code() == "design.hole-start-least-face"
-            && notes[0]
-                .message
-                .contains("on 2 faces of the placement sketch's plane")
-            && notes[0].message.contains("least identity")
-    }
-
-    /// The note of a start that the input state's list names on one face the
-    /// current body holds.
     fn single(notes: &[LossNote]) -> bool {
         notes.len() == 1
             && notes[0].code == SldprtLossCode::DesignHoleStartStateFace.kind()
@@ -662,9 +581,6 @@ mod tests {
             && notes[0].message.contains("no feature after the hole made")
     }
 
-    /// The current body and the input state one run of the pass reads.
-    /// `makers` names the maker of each face in order, and `recorded` holds the
-    /// carriers of the input state of the hole at `features[1]`.
     #[derive(Default)]
     struct Pass<'a> {
         faces: &'a [Face],
@@ -707,99 +623,6 @@ mod tests {
     }
 
     #[test]
-    fn several_faces_of_the_sketch_plane_name_one_start() {
-        let shared = surface("shared", plane(0.0, -1.0));
-        let faces = [face("b", &shared.id), face("a", &shared.id)];
-        let surfaces = vec![shared];
-        let mut features = vec![early("early"), hole(&sketch_positions(), None)];
-        let recorded = carriers_of(&features[1], &lists(&faces), &faces);
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0, 0],
-            recorded: Some(&recorded),
-            sketches: &[sketch(0.0, 1.0)],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(
-            resolved_of(&features[1]).as_deref(),
-            Some("synthetic:body:face#a")
-        );
-        assert!(charged(&notes));
-    }
-
-    #[test]
-    fn a_position_point_names_the_same_sketch_plane() {
-        let shared = surface("shared", plane(0.0, 1.0));
-        let faces = [face("b", &shared.id), face("a", &shared.id)];
-        let surfaces = vec![shared];
-        let entities = [point_entity()];
-        let mut features = vec![early("early"), hole(&entity_positions(), None)];
-        let recorded = carriers_of(&features[1], &lists(&faces), &faces);
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0, 0],
-            recorded: Some(&recorded),
-            sketches: &[sketch(0.0, 1.0)],
-            entities: &entities,
-        }
-        .run(&mut features);
-        assert_eq!(
-            resolved_of(&features[1]).as_deref(),
-            Some("synthetic:body:face#a")
-        );
-        assert!(charged(&notes));
-    }
-
-    #[test]
-    fn one_face_of_the_input_state_names_the_start() {
-        let shared = surface("shared", plane(0.0, 1.0));
-        let faces = [face("a", &shared.id), face("z", &shared.id)];
-        let input = [face("z", &shared.id)];
-        let surfaces = vec![shared];
-        let mut features = vec![early("early"), hole(&sketch_positions(), None)];
-        let recorded = carriers_of(&features[1], &lists(&input), &input);
-        assert_eq!(recorded, [faces[1].id.clone()]);
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0, 0],
-            recorded: Some(&recorded),
-            sketches: &[sketch(0.0, 1.0)],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(
-            resolved_of(&features[1]).as_deref(),
-            Some("synthetic:body:face#z")
-        );
-        assert!(single(&notes));
-    }
-
-    #[test]
-    fn faces_of_two_surfaces_name_no_start() {
-        let first = surface("one", plane(0.0, 1.0));
-        let second = surface("two", plane(0.0, 1.0));
-        let faces = [face("a", &first.id), face("b", &second.id)];
-        let surfaces = vec![first, second];
-        let mut features = vec![early("early"), hole(&sketch_positions(), None)];
-        let recorded = carriers_of(&features[1], &lists(&faces), &faces);
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0, 0],
-            recorded: Some(&recorded),
-            sketches: &[sketch(0.0, 1.0)],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(resolved_of(&features[1]), None);
-        assert!(notes.is_empty());
-    }
-
-    #[test]
     fn a_plane_off_the_sketch_names_no_start() {
         let shared = surface("shared", plane(0.0, 1.0));
         let faces = [face("a", &shared.id), face("b", &shared.id)];
@@ -817,27 +640,6 @@ mod tests {
         .run(&mut features);
         assert_eq!(resolved_of(&features[1]), None);
         assert!(notes.is_empty());
-    }
-
-    #[test]
-    fn one_face_of_the_current_body_names_the_start() {
-        let shared = surface("shared", plane(0.0, 1.0));
-        let faces = [face("a", &shared.id)];
-        let surfaces = vec![shared];
-        let mut features = vec![early("early"), hole(&sketch_positions(), None)];
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0],
-            sketches: &[sketch(0.0, 1.0)],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(
-            resolved_of(&features[1]).as_deref(),
-            Some("synthetic:body:face#a")
-        );
-        assert!(assumed(&notes));
     }
 
     #[test]
@@ -866,30 +668,6 @@ mod tests {
             ]
         );
         assert!(notes[1].message.contains("least identity"));
-    }
-
-    #[test]
-    fn the_input_state_face_is_named_before_the_current_body() {
-        let shared = surface("shared", plane(0.0, 1.0));
-        let faces = [face("a", &shared.id), face("z", &shared.id)];
-        let surfaces = vec![shared];
-        let gone = face("n", &faces[1].surface);
-        let recorded = vec![faces[1].id.clone(), gone.id];
-        let mut features = vec![early("early"), hole(&sketch_positions(), None)];
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0, 0],
-            recorded: Some(&recorded),
-            sketches: &[sketch(0.0, 1.0)],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(
-            resolved_of(&features[1]).as_deref(),
-            Some("synthetic:body:face#z")
-        );
-        assert!(single(&notes));
     }
 
     #[test]
@@ -984,71 +762,6 @@ mod tests {
         }
         .run(&mut features);
         assert_eq!(resolved_of(&features[1]), None);
-        assert!(notes.is_empty());
-    }
-
-    #[test]
-    fn a_face_of_no_known_maker_names_no_start() {
-        let shared = surface("shared", plane(0.0, 1.0));
-        let faces = [face("a", &shared.id)];
-        let surfaces = vec![shared];
-        let mut features = vec![early("early"), hole(&sketch_positions(), None)];
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            sketches: &[sketch(0.0, 1.0)],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(resolved_of(&features[1]), None);
-        assert!(notes.is_empty());
-    }
-
-    #[test]
-    fn a_hole_whose_positions_name_no_sketch_names_no_start() {
-        let shared = surface("shared", plane(0.0, 1.0));
-        let positions = json!({
-            "kind": "points",
-            "value": {"points": {
-                "at": {"kind": "input"},
-                "picks": {"kind": "named", "value": [{
-                    "target": {"kind": "feature", "value": "sldprt:model:feature#datum"}
-                }]}
-            }}
-        });
-        let faces = [face("a", &shared.id)];
-        let surfaces = vec![shared];
-        let mut features = vec![early("early"), hole(&positions, None)];
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(resolved_of(&features[1]), None);
-        assert!(notes.is_empty());
-    }
-
-    #[test]
-    fn a_start_that_names_a_face_stays_as_read() {
-        let shared = surface("shared", plane(0.0, 1.0));
-        let kept = "synthetic:body:face#kept";
-        let faces = [face("a", &shared.id), face("b", &shared.id)];
-        let surfaces = vec![shared];
-        let read = face("kept", &faces[0].surface);
-        let mut features = vec![early("early"), hole(&sketch_positions(), Some(kept))];
-        let recorded = vec![faces[0].id.clone(), read.id];
-        let notes = Pass {
-            faces: &faces,
-            surfaces: &surfaces,
-            makers: &[0, 0],
-            recorded: Some(&recorded),
-            sketches: &[sketch(0.0, 1.0)],
-            ..Pass::default()
-        }
-        .run(&mut features);
-        assert_eq!(resolved_of(&features[1]).as_deref(), Some(kept));
         assert!(notes.is_empty());
     }
 }

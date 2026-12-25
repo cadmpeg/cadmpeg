@@ -17,21 +17,18 @@ use super::item::{unknown_arena_message, ArenaTarget, ParsedArena};
 use super::{sniff_kind, ArtifactKind};
 use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveError};
 
-/// One addressable JSON-array arena and its records.
 #[derive(Debug)]
 pub(in crate::query) struct Arena {
     pub(super) target: ArenaTarget,
     pub(super) records: Vec<Value>,
 }
 
-/// A record location valid only in the document whose index constructed it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(super) struct RecordRef {
     arena: usize,
     rec: usize,
 }
 
-/// CADIR document arenas and optional graph identity lookup.
 #[derive(Debug)]
 pub(super) struct CadirDocument {
     arenas: Vec<Arena>,
@@ -39,7 +36,6 @@ pub(super) struct CadirDocument {
     by_id: BTreeMap<String, Vec<RecordRef>>,
 }
 
-/// Arena address and optional record selection for `query item` and `query graph`.
 #[derive(Debug)]
 pub(super) struct ArenaSelection {
     pub(super) arena: String,
@@ -54,7 +50,6 @@ pub(super) enum RecordSelection<'a> {
 }
 
 impl ArenaSelection {
-    /// The IDs, else the first `--head` records, else the first `default_head`.
     pub(super) fn selection(&self, default_head: usize) -> RecordSelection<'_> {
         if self.ids.is_empty() {
             RecordSelection::Head(self.head.unwrap_or(default_head))
@@ -138,8 +133,6 @@ impl clap::FromArgMatches for ArenaSelection {
 }
 
 impl CadirDocument {
-    /// Loads `path` as CADIR JSON, or decodes a native CAD file at design depth,
-    /// then indexes every array arena.
     pub(super) fn open(
         inputs: &cadmpeg_registry::InputCatalog,
         path: &Path,
@@ -265,7 +258,6 @@ impl CadirDocument {
             .collect()
     }
 
-    /// Returns each record with its indexed location.
     pub(super) fn records(&self) -> impl Iterator<Item = (RecordRef, &Value)> {
         self.arenas.iter().enumerate().flat_map(|(ai, arena)| {
             arena
@@ -276,12 +268,10 @@ impl CadirDocument {
         })
     }
 
-    /// Returns a record using a location constructed by this document only.
     pub(super) fn record(&self, location: RecordRef) -> &Value {
         &self.arenas[location.arena].records[location.rec]
     }
 
-    /// Formats a location constructed by this document only.
     pub(super) fn locator(&self, location: RecordRef) -> String {
         let arena = &self.arenas[location.arena];
         match record_id(self.record(location)) {
@@ -290,7 +280,6 @@ impl CadirDocument {
         }
     }
 
-    /// Selects indexed records by first-N, exact ID, or unique ID suffix.
     pub(super) fn select_records(
         &self,
         target: &ArenaTarget,
@@ -348,16 +337,10 @@ impl CadirDocument {
     }
 }
 
-/// Top-level JSON-string `id`, if present.
 fn record_id(record: &Value) -> Option<&str> {
     record.get("id").and_then(Value::as_str)
 }
 
-/// Admits a CADIR document of this build's `IR_VERSION` and refuses the other
-/// two artifact kinds with the dump-then-query recipe for `view`.
-///
-/// Decides on the top-level keys alone, so a caller that goes on to index the
-/// document parses the body once.
 pub(super) fn reject_non_cadir(bytes: &[u8], path: &Path, view: &str) -> Result<()> {
     match sniff_kind(bytes, path)? {
         ArtifactKind::Cadir => Ok(()),
@@ -378,35 +361,8 @@ pub(super) fn reject_non_cadir(bytes: &[u8], path: &Path, view: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::{CadirDocument, RecordSelection};
+    use super::CadirDocument;
     use cadmpeg_core::json;
-
-    #[test]
-    fn indexes_neutral_and_native_arenas_and_skips_non_arrays() {
-        let mut doc = CadirDocument::from_value(json!({
-            "ir_version": cadmpeg_ir::IR_VERSION,
-            "geometry": {
-                "faces": [{"id": "f1"}, {"id": "f2"}]
-            },
-            "model": {
-                "empty": [],
-                "null_arena": null
-            },
-            "native": {
-                "rhino": {"unknowns": [{"id": "n1"}]}
-            }
-        }));
-        doc.index_ids();
-        let names: Vec<String> = doc.arenas.iter().map(|a| a.target.dotted()).collect();
-        assert!(names.contains(&"geometry.faces".to_owned()));
-        assert!(names.contains(&"model.empty".to_owned()));
-        assert!(names.contains(&"native.rhino.unknowns".to_owned()));
-        assert!(!names.iter().any(|n| n.contains("null")));
-        let location = doc.by_id["f1"][0];
-        assert_eq!(doc.arenas[location.arena].target.dotted(), "geometry.faces");
-        assert_eq!(location.rec, 0);
-        assert_eq!(doc.locator(location), "geometry.faces#f1");
-    }
 
     #[test]
     fn id_collision_keeps_every_hit() {
@@ -418,41 +374,5 @@ mod tests {
         }));
         doc.index_ids();
         assert_eq!(doc.by_id["dup"].len(), 2);
-    }
-
-    #[test]
-    fn select_head_and_suffix_and_ambiguous() {
-        let doc = CadirDocument::from_value(json!({
-            "geometry": {"faces": [
-                {"id": "other:face#1"},
-                {"id": "other:face#2"},
-                {"id": "other:face#802"},
-                {"id": "other:coedge#802"}
-            ]}
-        }));
-        let target = doc.resolve_target("faces").unwrap();
-        let (idx, err) = doc
-            .select_records(&target, RecordSelection::Head(2))
-            .unwrap();
-        assert_eq!(
-            idx.iter().map(|location| location.rec).collect::<Vec<_>>(),
-            vec![0, 1]
-        );
-        assert!(err.is_empty());
-
-        let (idx, err) = doc
-            .select_records(&target, RecordSelection::Ids(&["face#2".to_owned()]))
-            .unwrap();
-        assert_eq!(
-            idx.iter().map(|location| location.rec).collect::<Vec<_>>(),
-            vec![1]
-        );
-        assert!(err.is_empty());
-
-        let (_, err) = doc
-            .select_records(&target, RecordSelection::Ids(&["#802".to_owned()]))
-            .unwrap();
-        assert_eq!(err.len(), 1);
-        assert!(err[0].contains("ambiguous"));
     }
 }

@@ -10,7 +10,6 @@ use cadmpeg_core::decode::DecodeContext;
 
 type Ordered = Option<Vec<(ExtrusionProfile, f64)>>;
 
-/// The all-pairs validation every profile set ran before the sweep.
 fn all_pairs_ordered(ctx: &DecodeContext<'_>, profiles: Vec<ExtrusionProfile>) -> Ordered {
     if profiles.is_empty() || profiles.iter().any(Vec::is_empty) {
         return None;

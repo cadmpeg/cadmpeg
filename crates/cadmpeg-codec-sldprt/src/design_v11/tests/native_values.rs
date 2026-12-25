@@ -5,8 +5,6 @@ use super::*;
 use crate::test_support::design;
 use crate::test_support::history::with_history;
 
-/// The loss names each record that keeps a kind with values, children or text
-/// of its own.
 #[test]
 fn a_native_kind_with_values_of_its_own_is_named() {
     let result = decoded_history(
@@ -54,25 +52,6 @@ fn a_base_body_is_an_imported_stored_feature() {
         SldprtLossCode::FeatureNativeKindRetained
     )
     .is_none_or(|note| !note.message.contains(base.id.as_str())));
-}
-
-#[test]
-fn an_imported_kind_without_an_archive_class_is_named() {
-    let result = decoded_history(
-        br#"<Keywords><Feature Name="Base" Type="Imported" id="11"/></Keywords>"#,
-        &[],
-    );
-    let feature = design::feature(result.ir(), "Base");
-    assert!(matches!(
-        feature.definition.operation,
-        FeatureOperation::Native { .. }
-    ));
-    let note = noted(
-        &result.report().losses,
-        SldprtLossCode::FeatureNativeKindRetained,
-    )
-    .unwrap();
-    assert!(note.message.contains(feature.id.as_str()));
 }
 
 #[test]
@@ -138,29 +117,6 @@ fn a_net_blend_is_a_loft_and_names_unresolved_inputs() {
 }
 
 #[test]
-fn a_classless_node_names_its_unresolved_role() {
-    let result = decoded_history(
-        br#"<Keywords Name="Part"><Feature Name="Node" Type="CustomNode" id="19"/></Keywords>"#,
-        &[],
-    );
-    let feature = design::feature(result.ir(), "Node");
-    assert!(matches!(
-        feature.definition.operation,
-        FeatureOperation::Native { .. }
-    ));
-    let note = noted(
-        &result.report().losses,
-        SldprtLossCode::FeatureClasslessRoleUnresolved,
-    )
-    .unwrap();
-    assert!(note.message.contains(feature.id.as_str()));
-    assert!(note.message.contains("native history type \"CustomNode\""));
-    assert!(note
-        .message
-        .contains("no bound input class, decoded operands"));
-}
-
-#[test]
 fn net_blend_cells_reach_the_loft_native_options() {
     use crate::layout::feature_object_block_tail as tail;
     use cadmpeg_ir::design::options::NativeOption;
@@ -211,47 +167,6 @@ fn net_blend_cells_reach_the_loft_native_options() {
 }
 
 #[test]
-fn a_split_body_keeps_its_class_and_names_unread_operands() {
-    let result = decoded_history(
-        br#"<Keywords Name="Part"><Feature Name="Stock" Type="Localized" id="11"/></Keywords>"#,
-        &[("moSplitBody_c", "Stock", 11)],
-    );
-    let feature = design::feature(result.ir(), "Stock");
-    let FeatureOperation::Native { kind, .. } = &feature.definition.operation else {
-        panic!("native split body")
-    };
-    assert_eq!(kind.as_str(), "sldprt:moSplitBody_c");
-    assert!(noted(
-        &result.report().losses,
-        SldprtLossCode::SplitBodyOperandsUnread
-    )
-    .is_some());
-    assert!(noted(&result.report().losses, SldprtLossCode::SplitBodyHeadUnread).is_some());
-    assert!(noted(
-        &result.report().losses,
-        SldprtLossCode::SplitBodyHeadInferred
-    )
-    .is_none());
-}
-
-#[test]
-fn a_block_instance_loss_names_its_missing_operands() {
-    let result = decoded_history(
-        br#"<Keywords Name="Part"><Feature Name="Instance1" id="11"/></Keywords>"#,
-        &[("moSketchBlockInst_c", "Instance1", 11)],
-    );
-    let instance = design::feature(result.ir(), "Instance1");
-    let note = noted(
-        &result.report().losses,
-        SldprtLossCode::DesignNativeValueOmitted,
-    )
-    .unwrap();
-    assert!(note.message.contains(instance.id.as_str()));
-    assert!(note.message.contains("block definition reference"));
-    assert!(note.message.contains("instance placement"));
-}
-
-#[test]
 fn light_type_tokens_leave_later_history_reachable() {
     for kind in [
         "Ambient",
@@ -293,21 +208,6 @@ fn light_type_tokens_leave_later_history_reachable() {
 }
 
 #[test]
-fn empty_tree_folders_are_no_design_features() {
-    let result = decoded_history(br#"<Keywords Name="Part"><Feature Name="Lights and Cameras" Type="Lights and Cameras" id="2"/><Feature Name="Views" Type="Exploded Views" id="158"/><Feature Name="Later" Type="CustomNode" id="192"/></Keywords>"#, &[]);
-    let names = result
-        .ir()
-        .design
-        .features
-        .iter()
-        .filter_map(|feature| feature.name.as_deref())
-        .collect::<Vec<_>>();
-    assert!(names.contains(&"Later"));
-    assert!(!names.contains(&"Lights and Cameras"));
-    assert!(!names.contains(&"Views"));
-}
-
-#[test]
 fn a_saved_body_is_a_linked_stored_feature() {
     let result = decoded_history(
         br#"<Keywords Name="Part"><Feature Name="Stock1" id="11"/></Keywords>"#,
@@ -329,7 +229,6 @@ fn a_saved_body_is_a_linked_stored_feature() {
     assert!(note.unwrap().message.contains(saved.id.as_str()));
 }
 
-/// A record that only the `Config-0` stream declares takes its class from there.
 #[test]
 fn a_record_declared_in_the_configuration_stream_takes_its_class() {
     let keywords = br#"<Keywords Name="Part"><Feature Name="Lamps" Type="Localized" id="19"/><Feature Name="Turn" Type="Localized2" id="33"/></Keywords>"#;

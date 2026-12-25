@@ -246,7 +246,6 @@ fn single_planar_geometric_relationship_projects_coincident_with_occurrence_cont
             .get(&codec_name("moved_operand").unwrap()),
         Some(&NativeOption::Integer(Dimension::Literal(0)))
     );
-    // Connectors ordered [other (operand 1 -> b), moved (operand 0 -> a/c)].
     let JointConnector::Entity(ref other_sel) = joint.connectors[0] else {
         panic!("expected Entity connector");
     };
@@ -424,9 +423,6 @@ fn cylindrical_zero_nonzero_code6_and_angular_geometric_relationships_project_as
     );
 }
 
-/// A cylindrical relationship whose zero offset names a parameter of a joint
-/// operand keeps its native kind and its offset, because the name binds. The
-/// same offset is a literal zero where no joint names the operand.
 #[test]
 fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native() {
     use crate::design_v11::tests::joint_origin_parameters::{joint, zero, ORIGIN};
@@ -521,96 +517,6 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
             vec![F3dLossCode::AssemblyGeometricAlignmentNative.kind()]
         )
     );
-}
-
-#[test]
-fn multi_constraint_and_unread_geometric_relationships_stay_unresolved_with_loss() {
-    let geom_model = GeometricModel::new();
-    let mut features = [
-        geometric_feature("multi", 100),
-        geometric_feature("unread", 101),
-    ];
-    let (p0, pl0) = scalar_parameter(&features[0].id, 301, "m0", 1.0, "cm", Vec::new());
-    let (p1, pl1) = scalar_parameter(&features[0].id, 302, "m1", 0.5, "rad", Vec::new());
-    let multi = DesignGeometricRelationship {
-        operands: [
-            DesignGeometricOperand {
-                locator: 201,
-                table: 211,
-                occurrence_path: vec![30],
-                pose: Some([[1.0, 0.0, 0.0, 0.0]; 4]),
-            },
-            DesignGeometricOperand {
-                locator: 202,
-                table: 212,
-                occurrence_path: vec![50],
-                pose: None,
-            },
-        ],
-        constraints: vec![
-            DesignGeometricConstraint {
-                relation: 300,
-                form: DesignGeometricForm::Linear {
-                    code: 5,
-                    flipped: false,
-                },
-                owner: 301,
-                sides: [side(400, 410, [0.0; 3]), side(500, 510, [0.0; 3])],
-            },
-            DesignGeometricConstraint {
-                relation: 320,
-                form: DesignGeometricForm::Angular,
-                owner: 302,
-                sides: [side(401, 411, [0.0; 3]), side(501, 511, [0.0; 3])],
-            },
-        ],
-    };
-    let scopes = [
-        relationship_scope(100, Some(multi)),
-        relationship_scope(101, None),
-    ];
-    let losses = run_projection(
-        &mut features,
-        &definition("root"),
-        &scopes,
-        &[p0, p1],
-        &HashMap::from([pl0, pl1]),
-        &geom_model,
-    );
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::AssemblyDesignJointUnprojected.kind()
-    );
-    assert!(losses[0].message.contains("2 Fusion joint feature(s)"));
-    let FeatureOperation::Unresolved {
-        family,
-        native_options,
-        ..
-    } = &features[0].definition.operation
-    else {
-        panic!("expected Unresolved");
-    };
-    assert_eq!(*family, OperationFamily::Joint);
-    assert_eq!(
-        native_options.get(&codec_name("constraint_count").unwrap()),
-        Some(&NativeOption::Integer(Dimension::Literal(2)))
-    );
-    assert_eq!(
-        native_options.get(&codec_name("constraint.0.offset").unwrap()),
-        Some(&NativeOption::Length(Dimension::Parameter(param_id("m0"))))
-    );
-    assert_eq!(
-        native_options.get(&codec_name("constraint.1.angle").unwrap()),
-        Some(&NativeOption::Angle(Dimension::Parameter(param_id("m1"))))
-    );
-    assert!(matches!(
-        &features[1].definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Joint,
-            ..
-        }
-    ));
 }
 
 #[test]

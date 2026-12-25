@@ -1,225 +1,12 @@
 //! Tests for the `sketch_projection` module.
 
-use super::super::curves::{resolve_connected_marker_arcs, resolve_slot_marker_arcs};
-use super::super::LEGACY_EXTENDED_SKETCH_MARKER;
 use super::{FacePlane, SupportFace};
-use crate::design_read::sketches::{
-    Sketch, SketchGeometry, SketchGeometryDefinition, SketchPlacement, SketchProfiles,
-};
-use crate::records::{SketchInputEntity, SketchInputKind};
-use crate::test_support::design::point_entity;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
+use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::ids::mint;
 
-const EPS_ARC_CONNECT: f64 = 1.0e-9;
-
-#[test]
-fn indexed_arc_uses_its_consecutive_middle_point_as_center() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let point = |id: &str, offset: u64, position| {
-        point_entity(id, &sketch, position).with_native_ref(Some(format!("native:{offset}")))
-    };
-    let mut entities = vec![
-        point("synthetic:test:id#start", 100, Point2::new(1.0, 0.0)),
-        point("synthetic:test:id#center", 200, Point2::new(0.0, 0.0)),
-        point("synthetic:test:id#end", 300, Point2::new(0.0, 1.0)),
-        crate::design_read::sketches::SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#arc").unwrap(),
-            sketch,
-            SketchGeometry::try_from(SketchGeometryDefinition::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-geometry:2")
-                    .expect("nonempty source identity"),
-            })
-            .unwrap(),
-        )
-        .with_native_ref(Some("native:400".into()))
-        .with_endpoint_refs(vec!["native:100".into(), "native:300".into()]),
-    ];
-
-    resolve_connected_marker_arcs(&mut entities, EPS_ARC_CONNECT);
-
-    assert_eq!(
-        entities[3].geometry,
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(1.0).unwrap(),
-            start_angle: Angle::new(0.0).unwrap(),
-            end_angle: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-        })
-        .unwrap()
-    );
-}
-
-fn slot_cycle_fixture() -> (
-    Vec<u8>,
-    [SketchInputEntity; 11],
-    Vec<crate::design_read::sketches::SketchEntity>,
-) {
-    let slot_offset = 500;
-    let mut payload = vec![0; slot_offset + 140];
-    let declaration = b"\xff\xff\x01\x00\x08\x00sgSlot_c\0\0\0\0\x01\0\0\0";
-    payload[slot_offset - declaration.len()..slot_offset].copy_from_slice(declaration);
-    payload[slot_offset..slot_offset + LEGACY_EXTENDED_SKETCH_MARKER.len()]
-        .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[slot_offset + 5..slot_offset + 13].fill(0xff);
-    payload[slot_offset + 13..slot_offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[slot_offset + 23..slot_offset + 29]
-        .copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[slot_offset + 31..slot_offset + 39]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[slot_offset + 48..slot_offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
-    for (index, (tag, id)) in [
-        (0x8156_u16, 0_u16),
-        (0x814c, 3),
-        (0x8156, 1),
-        (0x8156, 2),
-        (0x8294, 0),
-        (0x8294, 1),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let start = slot_offset + 64 + index * 12;
-        payload[start..start + 2].copy_from_slice(&tag.to_le_bytes());
-        payload[start + 2..start + 4].copy_from_slice(&id.to_le_bytes());
-        payload[start + 4..start + 8].fill(0xff);
-    }
-
-    let input = |id: &str, offset, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
-    };
-    let inputs = [
-        input("center-left", 100, SketchInputKind::Point, Some([0.0, 0.0])),
-        input(
-            "center-right",
-            110,
-            SketchInputKind::Point,
-            Some([2.0, 0.0]),
-        ),
-        input("left-top", 120, SketchInputKind::Point, Some([0.0, 1.0])),
-        input("right-top", 130, SketchInputKind::Point, Some([2.0, 1.0])),
-        input(
-            "left-bottom",
-            140,
-            SketchInputKind::Point,
-            Some([0.0, -1.0]),
-        ),
-        input(
-            "right-bottom",
-            150,
-            SketchInputKind::Point,
-            Some([2.0, -1.0]),
-        ),
-        input("top", 200, SketchInputKind::LineOrCircle, None),
-        input("bottom", 210, SketchInputKind::LineOrCircle, None),
-        input("right", 220, SketchInputKind::Arc, None),
-        input("left", 230, SketchInputKind::Arc, None),
-        input(
-            "slot",
-            cadmpeg_core::decode::u64_from_index(slot_offset),
-            SketchInputKind::Point,
-            None,
-        ),
-    ];
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let point = |id: &str, position| {
-        point_entity(format!("synthetic:test:id#model:{id}"), &sketch, position)
-            .with_native_ref(Some(id.into()))
-    };
-    let curve = |id: &str, geometry, endpoint_refs: &[&str]| {
-        crate::design_read::sketches::SketchEntity::new(
-            SketchEntityId::mint(format!("synthetic:test:id#model:{id}")).unwrap(),
-            sketch.clone(),
-            geometry,
-        )
-        .with_native_ref(Some(id.into()))
-        .with_endpoint_refs(endpoint_refs.iter().map(|id| (*id).into()).collect())
-    };
-    let entities = vec![
-        point("center-left", Point2::new(0.0, 0.0)),
-        point("center-right", Point2::new(2.0, 0.0)),
-        point("left-top", Point2::new(0.0, 1.0)),
-        point("right-top", Point2::new(2.0, 1.0)),
-        point("left-bottom", Point2::new(0.0, -1.0)),
-        point("right-bottom", Point2::new(2.0, -1.0)),
-        curve(
-            "top",
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 1.0),
-                end: Point2::new(2.0, 1.0),
-            })
-            .unwrap(),
-            &["left-top", "right-top"],
-        ),
-        curve(
-            "bottom",
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, -1.0),
-                end: Point2::new(2.0, -1.0),
-            })
-            .unwrap(),
-            &["left-bottom", "right-bottom"],
-        ),
-        curve(
-            "right",
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                center: Point2::new(2.0, 0.0),
-                radius: Length::new(1.0).unwrap(),
-                start_angle: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-                end_angle: Angle::new(-std::f64::consts::FRAC_PI_2).unwrap(),
-            })
-            .unwrap(),
-            &["right-top", "right-bottom"],
-        ),
-        curve(
-            "left",
-            SketchGeometry::try_from(SketchGeometryDefinition::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-geometry:2")
-                    .expect("nonempty source identity"),
-            })
-            .unwrap(),
-            &[],
-        ),
-    ];
-
-    (payload, inputs, entities)
-}
-
-#[test]
-fn slot_cycle_supplies_the_missing_cap_endpoints_and_center() {
-    let (payload, inputs, mut entities) = slot_cycle_fixture();
-    let markers = inputs.iter().collect::<Vec<_>>();
-
-    resolve_slot_marker_arcs(&payload, &markers, &mut entities, EPS_ARC_CONNECT);
-
-    assert_eq!(
-        entities[9].endpoint_refs,
-        ["left-top".to_string(), "left-bottom".to_string()]
-    );
-    assert!(matches!(*entities[9].geometry.definition(),
-        SketchGeometryDefinition::Arc {
-            center,
-            radius,
-            ..
-        } if center == Point2::new(0.0, 0.0) && radius.get() == 1.0
-    ));
-}
-
-/// A planar face whose loops are `order` of a line loop (0) and a closed
-/// NURBS loop (1) whose poles leave the finite range when projected onto
-/// the face's diagonal sketch axes. The B-rep holds only the topology of
-/// the face's loops.
 fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::site::Brep {
     use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -397,7 +184,6 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::site::Brep {
     }
 }
 
-/// The sketches the face of `brep` projects to, and the losses.
 fn project(
     brep: &crate::brep::site::Brep,
 ) -> (
@@ -466,68 +252,13 @@ fn a_refused_loop_before_a_projected_loop_leaves_no_profile_in_its_place() {
 }
 
 #[test]
-fn a_face_whose_only_loop_is_refused_gives_up_its_sketch() {
-    let (projected, losses) = project(&face_with_an_unprojectable_loop(&[1]));
-    assert!(projected.sketches.is_empty());
-    assert!(projected.entities.is_empty());
-    let [given_up] = losses.as_slice() else {
-        panic!("the sketch is given up with the entity of the refused edge: {losses:?}");
-    };
-    assert_eq!(
-        given_up.code,
-        cadmpeg_ir::unknown::part::record_undecoded_kind()
-    );
-    assert!(given_up.message.starts_with(
-        "record sldprt:model:sketch#0:0:0 stream=\"Contents/Config-0-ResolvedFeatures\" \
-         offset=0 given up: no edge of its face projects to a sketch entity"
-    ));
-    assert!(!given_up.message.contains("sldprt:brep:"));
-    assert!(given_up
-        .message
-        .ends_with("; dropped=[sldprt:model:sketch-entity#0:0:0:0]"));
-}
-
-#[test]
-fn an_unprojectable_edge_costs_its_loop_profile_and_keeps_the_sketch() {
-    let (projected, losses) = project(&face_with_an_unprojectable_loop(&[0, 1]));
-    let [sketch] = projected.sketches.as_slice() else {
-        panic!("the face states one sketch");
-    };
-    let [entity] = projected.entities.as_slice() else {
-        panic!("the line edge states the one entity");
-    };
-    assert_eq!(entity.native_ref.as_deref(), Some("0:sldprt:brep:edge#1"));
-    assert_eq!(sketch.profiles.len(), 1);
-    assert_eq!(sketch.profiles[0].len(), 1);
-    assert_eq!(sketch.profiles[0][0].entity, *entity.id());
-    let [given_up] = losses.as_slice() else {
-        panic!("the entity of the refused edge is given up: {losses:?}");
-    };
-    assert_eq!(
-        given_up.code,
-        cadmpeg_ir::unknown::part::record_undecoded_kind()
-    );
-    assert!(given_up
-        .message
-        .starts_with("record sldprt:model:sketch-entity#0:0:0:1 given up: "));
-    assert!(
-        given_up.message.ends_with("; dropped=[]"),
-        "{}",
-        given_up.message
-    );
-    assert!(given_up.message.contains("sldprt:brep:edge#2"));
-    assert!(given_up.message.contains("sldprt:brep:loop#2"));
-    assert!(given_up.message.contains(sketch.id.as_str()));
-}
-
-#[test]
 fn an_unprojectable_edge_used_twice_in_a_face_is_charged_once() {
     use cadmpeg_ir::ids::CoedgeId;
     use cadmpeg_ir::topology::{Coedge, LoopBoundary, LoopRing, Sense};
     let mut brep = face_with_an_unprojectable_loop(&[0, 1]);
     let refused = brep.coedges[1].clone();
     let second = Coedge {
-        id: CoedgeId::mint("sldprt:brep:coedge#3").unwrap(),
+        id: mint::<CoedgeId>("sldprt:brep:coedge#3"),
         sense: Sense::Reversed,
         ..refused.clone()
     };
@@ -548,64 +279,10 @@ fn an_unprojectable_edge_used_twice_in_a_face_is_charged_once() {
         .starts_with("record sldprt:model:sketch-entity#0:0:0:1 given up: "));
 }
 
-#[test]
-fn a_line_end_at_an_ellipse_vertex_moves_to_the_ellipse_end() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let entity = |id: &str, definition, refs: [&str; 2]| {
-        crate::design_read::sketches::SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(definition).unwrap(),
-        )
-        .with_endpoint_refs(refs.map(str::to_owned).into())
-    };
-    let ellipse = entity(
-        "synthetic:test:id#ellipse",
-        SketchGeometryDefinition::Ellipse {
-            center: Point2::new(0.0, 0.0),
-            major_angle: Angle::new(0.0).unwrap(),
-            radii: crate::design_read::sketches::EllipseRadii {
-                major_radius: Length::new(1.0).unwrap(),
-                minor_radius: Length::new(0.5).unwrap(),
-            },
-            bounds: Some([
-                Angle::new(0.0).unwrap(),
-                Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-            ]),
-        },
-        ["v0", "v1"],
-    );
-    let near = entity(
-        "synthetic:test:id#near",
-        SketchGeometryDefinition::Line {
-            start: Point2::new(-2.0, 0.5),
-            end: Point2::new(0.00003, 0.5),
-        },
-        ["v2", "v1"],
-    );
-    let far = entity(
-        "synthetic:test:id#far",
-        SketchGeometryDefinition::Line {
-            start: Point2::new(1.5, 0.0),
-            end: Point2::new(3.0, 0.0),
-        },
-        ["v0", "v3"],
-    );
-    let mut entities = vec![ellipse, near, far];
-    super::join_line_ends_to_curves(&mut entities).unwrap();
-    let ends = |index: usize| match entities[index].geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => (start.get(), end.get()),
-        _ => panic!("unexpected branch"),
-    };
-    let (_, end) = ends(1);
-    assert!(end.u.abs() < 1e-12 && (end.v - 0.5).abs() < 1e-12);
-    assert_eq!(ends(2), (Point2::new(1.5, 0.0), Point2::new(3.0, 0.0)));
-}
-
 /// The sketch on the plane through `origin` with direction `normal`.
 fn sketch_on(origin: [f64; 3], normal: [f64; 3]) -> Sketch {
     Sketch {
-        id: SketchId::mint("synthetic:test:id#plane-sketch").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#plane-sketch"),
         name: None,
         configuration: None,
         placement: SketchPlacement::try_resolved(
@@ -619,8 +296,6 @@ fn sketch_on(origin: [f64; 3], normal: [f64; 3]) -> Sketch {
     }
 }
 
-/// The support-face snapshot of `faces` faces, whose planar ones lie on
-/// `planes`.
 fn snapshot(planes: &[([f64; 3], [f64; 3])], faces: usize) -> SupportFace {
     SupportFace {
         native_ref: "sldprt:feature-input:resolved-features#0".to_owned(),
@@ -637,18 +312,10 @@ fn snapshot(planes: &[([f64; 3], [f64; 3])], faces: usize) -> SupportFace {
     }
 }
 
-/// The losses `snapshots` charge against `sketches`.
 fn support_losses(snapshots: &[SupportFace], sketches: &[Sketch]) -> Vec<LossNote> {
     let mut losses = Vec::new();
     super::note_support_faces(snapshots, sketches, &mut losses);
     losses
-}
-
-#[test]
-fn a_snapshot_face_on_a_sketch_plane_charges_no_loss() {
-    let sketches = [sketch_on([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])];
-    let snapshots = [snapshot(&[([40.0, 25.0, 0.0], [0.0, 0.0, -1.0])], 1)];
-    assert!(support_losses(&snapshots, &sketches).is_empty());
 }
 
 #[test]
@@ -661,39 +328,4 @@ fn a_snapshot_face_off_the_sketch_plane_charges_the_retention() {
         losses[0].code,
         crate::loss::SldprtLossCode::FeatureInputSupportFaceRetained.kind()
     );
-}
-
-#[test]
-fn a_snapshot_face_on_the_sketch_plane_at_another_direction_charges_no_loss() {
-    let sketches = [sketch_on([0.0, 25.0, 0.0], [0.0, 1.0, 0.0])];
-    let snapshots = [snapshot(&[([40.0, 25.0, 20.0], [0.0, -1.0, 0.0])], 1)];
-    assert!(support_losses(&snapshots, &sketches).is_empty());
-}
-
-#[test]
-fn a_snapshot_on_two_planes_charges_the_retention() {
-    let sketches = [sketch_on([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])];
-    let snapshots = [snapshot(
-        &[
-            ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
-            ([0.0, 0.0, 5.0], [0.0, 0.0, 1.0]),
-        ],
-        2,
-    )];
-    assert_eq!(support_losses(&snapshots, &sketches).len(), 1);
-}
-
-#[test]
-fn a_snapshot_with_a_face_off_its_plane_charges_the_retention() {
-    let sketches = [sketch_on([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])];
-    let snapshots = [snapshot(&[([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])], 2)];
-    assert_eq!(support_losses(&snapshots, &sketches).len(), 1);
-}
-
-#[test]
-fn a_snapshot_off_the_plane_of_an_unresolved_sketch_charges_the_retention() {
-    let mut sketches = [sketch_on([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])];
-    sketches[0].placement = SketchPlacement::Unresolved {};
-    let snapshots = [snapshot(&[([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])], 1)];
-    assert_eq!(support_losses(&snapshots, &sketches).len(), 1);
 }

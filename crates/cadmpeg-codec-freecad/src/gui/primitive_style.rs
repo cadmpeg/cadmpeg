@@ -43,7 +43,6 @@ impl PrimitiveSize {
 pub(super) struct PrimitiveAppearanceSource<'a> {
     pub(super) provider_name: &'a str,
     pub(super) object_id: &'a str,
-    /// Absent where the provider stores a size and no color.
     pub(super) base_color: Option<Color>,
     pub(super) style: PrimitiveStyle,
     pub(super) payload_ids: &'a [&'a str],

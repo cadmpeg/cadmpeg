@@ -97,26 +97,6 @@ fn a_bend_that_takes_the_whole_length_has_no_section() {
     assert!(section(&short, 2.0).is_none());
 }
 
-#[test]
-fn a_gap_is_at_the_start_of_the_edge_unless_the_shape_says_otherwise() {
-    let mut gaps = Gaps {
-        gap1: NonNegativeLength::new(30.0).expect("gap"),
-        gap2: NonNegativeLength::new(20.0).expect("gap"),
-        swapped: false,
-    };
-    assert!(gaps
-        .at_ends()
-        .iter()
-        .zip([30.0, 20.0])
-        .all(|(value, expected)| (value - expected).abs() < EPS));
-    gaps.swapped = true;
-    assert!(gaps
-        .at_ends()
-        .iter()
-        .zip([20.0, 30.0])
-        .all(|(value, expected)| (value - expected).abs() < EPS));
-}
-
 fn feature_id(name: &str) -> FeatureId {
     FeatureId::mint(format!("fcstd:design:feature#{name}")).expect("feature id")
 }

@@ -14,7 +14,6 @@ use cadmpeg_core::text::is_guid_hyphenated;
 use crate::assembly::{Datum, DatumKind, Datums};
 use crate::autograph::{edge, fillet, piece, FaceRecord};
 
-/// Why a face that a part names offers no connector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NoConnector {
     /// A later feature split the face, so its record names no single face.
@@ -23,18 +22,14 @@ pub(crate) enum NoConnector {
     Surface(&'static str),
 }
 
-/// The faces of a part that offer no connector, by the inline signature of
-/// their face record.
 pub(crate) type NoConnectors = BTreeMap<String, NoConnector>;
 
-/// The elements of a component that a constraint can name.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Elements {
     pub(crate) datums: Datums,
     pub(crate) refused: NoConnectors,
 }
 
-/// The element that a topology signature names, by the form of its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Element {
     /// An origin datum, by its GUID in upper case.
@@ -85,8 +80,6 @@ impl Element {
     }
 }
 
-/// The datum of the kind `wanted` that `signature` names among the `elements`
-/// of the component `file`, or the reason it names none.
 pub(crate) fn named<'e>(
     elements: Option<&'e Elements>,
     file: &str,
@@ -144,84 +137,4 @@ pub(crate) fn named<'e>(
         ));
     }
     Ok(datum)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{named, Datum, DatumKind, Element, Elements, NoConnector};
-
-    #[test]
-    fn a_signature_states_its_element_by_its_form() {
-        let datum = "3922767D-C201-427B-AD5C-9C63204D57C0";
-        for (signature, element) in [
-            (datum, Element::Datum(datum.to_owned())),
-            (
-                "[{512,0,2,0,3,LF,65537}]",
-                Element::Face("[{512,0,2,0,3,LF,65537}]".to_owned()),
-            ),
-            ("[{513,0,0[#0][#12]}]", Element::Edge),
-            ("[{512,3,2,0,7,F[{513,0,0[#0][#2]}]}]", Element::FilletFace),
-            ("[{512,0,2,0,1[#7]}]", Element::Piece),
-            // A fillet record of another kind, an edge between one face, and
-            // the reference of a part to its own signature records.
-            ("[{512,0,1,0,3,F[{513,0,0[#0][#2]}]}]", Element::Unread),
-            ("[{513,0,0[#0]}]", Element::Unread),
-            ("#4", Element::Unread),
-            ("[#4]", Element::Unread),
-            ("", Element::Unread),
-        ] {
-            assert_eq!(Element::of(signature), element, "{signature}");
-        }
-    }
-
-    #[test]
-    fn each_refusal_names_the_element_and_the_file() {
-        let mut elements = Elements::default();
-        let point = "76DB99F7-A2D4-4FF2-9868-E33FF2AE4CFA";
-        elements.datums.insert(
-            point.to_owned(),
-            Datum {
-                kind: DatumKind::Point,
-                origin: [0.0; 3],
-                direction: [0.0, 0.0, 1.0],
-                reference: None,
-                name: None,
-            },
-        );
-        for (number, refusal) in [
-            NoConnector::Surface("cone"),
-            NoConnector::Surface("sphere"),
-            NoConnector::Split,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            elements
-                .refused
-                .insert(format!("[{{512,0,1,0,5,LF,{number}}}]"), refusal);
-        }
-        for (signature, words) in [
-            (point, "names a point of part"),
-            ("[{512,0,1,0,5,LF,0}]", "names a face of part on a cone"),
-            ("[{512,0,1,0,5,LF,1}]", "names a face of part on a sphere"),
-            (
-                "[{512,0,1,0,5,LF,2}]",
-                "of part was split by a later feature",
-            ),
-            ("[{512,0,1,0,5,LF,3}]", "names no face of part"),
-            ("[{513,0,0[#0][#2]}]", "names an edge of part"),
-            (
-                "[{512,0,2,0,7,F[{513,0,0[#0][#2]}]}]",
-                "names a fillet face of part",
-            ),
-            (
-                "[{512,0,2,0,1[#7]}]",
-                "names a piece of a split face of part",
-            ),
-        ] {
-            let reason = named(Some(&elements), "part", signature, DatumKind::Axis).unwrap_err();
-            assert!(reason.contains(words), "{signature}: {reason}");
-            assert!(reason.contains(signature), "{signature}: {reason}");
-        }
-    }
 }

@@ -14,7 +14,6 @@ use crate::document::CadIr;
 use crate::pmi::{PmiDimension, PmiQuantity};
 use crate::report::check::Finding;
 
-/// The parameters a bound nominal can name: the design root's.
 pub(super) struct BoundParameters<'a> {
     design: BTreeMap<&'a str, &'a DesignParameter>,
 }
@@ -31,14 +30,11 @@ impl<'a> BoundParameters<'a> {
         }
     }
 
-    /// The design parameter a nominal binds, where the design states it.
     pub(super) fn design(&self, id: &str) -> Option<&'a DesignParameter> {
         self.design.get(id).copied()
     }
 }
 
-/// The quantity a PMI nominal has that binds a parameter of `kind`: a
-/// length, an angle, an area, or a dimensionless ratio. `None` for any other kind.
 pub(super) fn bound_quantity(kind: &ValueKind) -> Option<PmiQuantity> {
     match kind {
         ValueKind::Quantity(Quantity::LENGTH) => Some(PmiQuantity::Length),
@@ -53,9 +49,6 @@ pub(super) fn bound_quantity(kind: &ValueKind) -> Option<PmiQuantity> {
     }
 }
 
-/// The quantity of a dimension's stated nominal: a literal's own, or that of
-/// the parameter it binds. `None` where no nominal is stated or its quantity
-/// is not known.
 pub(super) fn nominal_quantity(
     parameters: &BoundParameters<'_>,
     dimension: &PmiDimension,

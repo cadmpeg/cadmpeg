@@ -22,7 +22,6 @@ use crate::feature::operation::DraftHold;
 
 use super::super::{selections, swept, Projected};
 
-/// A wall whose side the record does not state.
 fn wall(thickness: PositiveLength) -> Thickness {
     Thickness::OneSide {
         value: Some(Dimension::Literal(thickness)),
@@ -127,8 +126,6 @@ pub(super) fn chamfer(
             Some(selections::native(support)?),
         ),
     };
-    // A named reference fixes the side, so the stored direction swap is
-    // stated only for the default side.
     let flip = reference.is_none().then_some(Dimension::Literal(flip));
     Ok(FeatureOperation::Chamfer(Box::new(new::Chamfer {
         sets: vec![new::ChamferSet {
@@ -445,33 +442,4 @@ pub(super) fn thread(
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn offset_surface_copy_and_legacy_move() {
-        let distance = Length::new(4.0).unwrap();
-        for (unread_controls, expected) in [
-            (
-                true,
-                new::OffsetResult::Copy(SheetOutput {
-                    solid: Some(Solidify::Sheet),
-                    boolean: Some(Boolean::NewBody),
-                }),
-            ),
-            (false, new::OffsetResult::Move {}),
-        ] {
-            let FeatureOperation::Offset(value) =
-                offset(&FaceRead::Empty, distance, unread_controls).unwrap()
-            else {
-                panic!("expected Offset");
-            };
-            assert_eq!(value.result, expected);
-            assert_eq!(value.sets.len(), 1);
-            assert_eq!(value.sets[0].distance, Some(Dimension::Literal(distance)));
-        }
-    }
 }

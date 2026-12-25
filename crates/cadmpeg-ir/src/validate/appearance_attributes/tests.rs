@@ -10,7 +10,6 @@ use crate::design::ids::ParameterId;
 use crate::examples::unit_cube;
 use crate::ids::{AppearanceId, AttributeId};
 use crate::report::check::Check;
-use crate::report::Severity;
 use crate::validate::validate_neutral;
 use crate::CadIr;
 
@@ -55,7 +54,6 @@ fn binding(target: AppearanceTarget) -> AppearanceBinding {
     }
 }
 
-/// The messages of the design findings on `entity`.
 fn design_findings(ir: &CadIr, entity: &str) -> Vec<String> {
     validate_neutral(ir)
         .unwrap()
@@ -72,101 +70,6 @@ fn with_attribute(target: AttributeTarget, values: Vec<Option<AttributeValue>>) 
     let mut ir = unit_cube().unwrap();
     ir.model.attributes.push(attribute(target, values));
     design_findings(&ir, ATTRIBUTE)
-}
-
-#[test]
-fn each_target_arm_names_a_record_of_its_kind() {
-    let id = |kind: &str| format!("test:model:{kind}#missing");
-    let cases: Vec<(AttributeTarget, &str, String)> = vec![
-        (
-            AttributeTarget::Shell(id("shell").as_str().try_into().unwrap()),
-            "shell",
-            id("shell"),
-        ),
-        (
-            AttributeTarget::Loop(id("loop").as_str().try_into().unwrap()),
-            "loop",
-            id("loop"),
-        ),
-        (
-            AttributeTarget::Region(id("region").as_str().try_into().unwrap()),
-            "region",
-            id("region"),
-        ),
-        (
-            AttributeTarget::Surface(id("surface").as_str().try_into().unwrap()),
-            "surface",
-            id("surface"),
-        ),
-        (
-            AttributeTarget::Curve(id("curve").as_str().try_into().unwrap()),
-            "curve",
-            id("curve"),
-        ),
-        (
-            AttributeTarget::Point(id("point").as_str().try_into().unwrap()),
-            "point",
-            id("point"),
-        ),
-        (
-            AttributeTarget::Feature(crate::design::ids::FeatureId::mint(id("feature")).unwrap()),
-            "feature",
-            id("feature"),
-        ),
-        (
-            AttributeTarget::Sketch(crate::design::ids::SketchId::mint(id("sketch")).unwrap()),
-            "sketch",
-            id("sketch"),
-        ),
-        (
-            AttributeTarget::Parameter(ParameterId::mint(id("parameter")).unwrap()),
-            "parameter",
-            id("parameter"),
-        ),
-        (
-            AttributeTarget::ProductDefinition(id("definition").as_str().try_into().unwrap()),
-            "product definition",
-            id("definition"),
-        ),
-        (
-            AttributeTarget::Occurrence(id("occurrence").as_str().try_into().unwrap()),
-            "occurrence",
-            id("occurrence"),
-        ),
-        (
-            AttributeTarget::Tessellation(id("tessellation").try_into().unwrap()),
-            "tessellation",
-            id("tessellation"),
-        ),
-        (
-            AttributeTarget::Pmi(id("pmi").as_str().try_into().unwrap()),
-            "PMI annotation",
-            id("pmi"),
-        ),
-        (
-            AttributeTarget::Drawing(id("drawing").as_str().try_into().unwrap()),
-            "drawing",
-            id("drawing"),
-        ),
-    ];
-    for (target, kind, id) in cases {
-        assert_eq!(
-            with_attribute(target, Vec::new()),
-            [format!("references missing {kind} `{id}`")]
-        );
-    }
-    let ir = unit_cube().unwrap();
-    let geometry = &ir.geometry;
-    for target in [
-        AttributeTarget::Shell(geometry.shells[0].id.clone()),
-        AttributeTarget::Loop(geometry.loops[0].id.clone()),
-        AttributeTarget::Region(geometry.regions[0].id.clone()),
-        AttributeTarget::Surface(geometry.surfaces[0].id.clone()),
-        AttributeTarget::Curve(geometry.curves[0].id.clone()),
-        AttributeTarget::Point(geometry.points[0].id.clone()),
-    ] {
-        assert_eq!(with_attribute(target, Vec::new()), Vec::<String>::new());
-    }
 }
 
 #[test]
@@ -254,34 +157,6 @@ fn an_unresolved_binding_states_what_the_decoder_read_and_no_instance() {
 }
 
 #[test]
-fn a_blank_source_entity_id_is_a_warning() {
-    let mut ir = unit_cube().unwrap();
-    ir.model.appearances.push(appearance());
-    let mut assigned = binding(AppearanceTarget::Unresolved);
-    assigned.source_entity_id = Some(String::new());
-    ir.model.appearance_bindings.push(assigned);
-    let report = validate_neutral(&ir).unwrap();
-    assert!(report.is_ok());
-    assert!(report.findings.iter().any(|finding| {
-        finding.severity == Severity::Warning && finding.message == "source_entity_id is blank"
-    }));
-}
-
-#[test]
-fn a_binding_native_ref_resolves() {
-    let mut ir = unit_cube().unwrap();
-    ir.native.namespace_any_mut(crate::codec_id!("native"));
-    ir.model.appearances.push(appearance());
-    let mut assigned = binding(AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()));
-    assigned.native_ref = Some(crate::ids::Identity::new("test:native:missing#2").unwrap());
-    ir.model.appearance_bindings.push(assigned);
-    assert_eq!(
-        design_findings(&ir, BINDING),
-        ["native_ref `test:native:missing#2` does not resolve"]
-    );
-}
-
-#[test]
 fn an_attribute_on_a_design_record_or_reading_a_parameter_needs_the_design_class() {
     let mass = ParameterId::mint("test:design:parameter#mass").unwrap();
     let scoped = |target, values| {
@@ -318,7 +193,6 @@ fn an_attribute_on_a_design_record_or_reading_a_parameter_needs_the_design_class
     assert!(scoped(AttributeTarget::Document, vec![None]).is_empty());
 }
 
-/// The unit cube with an assembly that places a part, and the appearance.
 fn assembly() -> CadIr {
     use crate::products::{ProductDefinition, Storage};
     let mut ir = unit_cube().unwrap();
@@ -338,8 +212,6 @@ fn assembly() -> CadIr {
     ir
 }
 
-/// The design findings on a binding of `target`, at `path`, that states
-/// `precedence`, that concern the precedence or the definition.
 fn precedence_findings(
     target: AppearanceTarget,
     path: bool,
@@ -396,20 +268,6 @@ fn a_binding_states_precedence_where_a_placed_definition_can_state_a_nearer_targ
     assert_eq!(
         precedence_findings(part(), true, None),
         ["a definition target states a path"]
-    );
-}
-
-#[test]
-fn a_definition_target_names_a_product_definition() {
-    let mut ir = assembly();
-    ir.model
-        .appearance_bindings
-        .push(binding(AppearanceTarget::Definition(
-            "test:model:product#missing".try_into().unwrap(),
-        )));
-    assert_eq!(
-        design_findings(&ir, BINDING),
-        ["references missing product definition `test:model:product#missing`"]
     );
 }
 

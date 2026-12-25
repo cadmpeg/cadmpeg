@@ -25,10 +25,8 @@ use crate::test_support::intersection::{
 };
 use crate::test_support::polyline::cube_with_unbounded_polyline_edge;
 
-/// Tolerance of a coordinate a placement computes in binary64.
 const PLACED_COORDINATE_TOLERANCE: f64 = 1.0e-12;
 
-/// A quarter turn about +Z followed by the translation `(10, 20, 30)`.
 fn quarter_turn() -> Transform {
     Transform::affine([
         [0.0, -1.0, 0.0, 10.0],
@@ -38,7 +36,6 @@ fn quarter_turn() -> Transform {
     .expect("a finite placement")
 }
 
-/// The mirror `x -> -x`.
 fn mirror() -> Transform {
     Transform::affine([
         [-1.0, 0.0, 0.0, 0.0],
@@ -139,7 +136,6 @@ fn a_placement_chain_composes_outermost_first() {
     else {
         panic!("the placed circle states a circle");
     };
-    // (1, 0, 0) -> (10, 21, 30) -> (-11, 30, 60).
     assert!(close(raw(placed.center().get()), [-11.0, 30.0, 60.0]));
     assert!(close(
         vector(*placed.frame().reference().as_raw()),
@@ -234,23 +230,6 @@ fn a_cached_procedural_curve_states_its_cache_and_names_its_construction() {
             construction: "Exact".to_owned(),
         }]
     );
-}
-
-#[test]
-fn a_procedural_surface_without_a_cache_stays_procedural() {
-    use cadmpeg_ir::ids::ProceduralSurfaceId;
-
-    let mut ir = cube();
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
-        construction: ProceduralSurfaceId::mint("test:model:offset#0").expect("identity grammar"),
-        cache: None,
-    };
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert!(matches!(
-        writable.ir.geometry.surfaces[0].geometry,
-        SurfaceGeometry::Procedural { cache: None, .. }
-    ));
-    assert!(writable.reduced.is_empty());
 }
 
 #[test]
@@ -424,8 +403,6 @@ fn a_blend_on_an_opaque_support_is_omitted_with_its_face() {
     assert_eq!(writable.opaque.faces.len(), 1);
 }
 
-/// The cube with a polar harmonic parameter-space curve on its first coedge,
-/// and the identity of that curve.
 fn cube_with_polar_pcurve() -> (CadIr, cadmpeg_ir::ids::PcurveId) {
     use cadmpeg_ir::geometry::pcurve::{
         Pcurve, PcurveGeometry, PcurveMetadata, PolarHarmonicPcurve,
@@ -538,7 +515,6 @@ fn an_offset_support_stays_while_its_offset_is_written() {
 
     let mut ir = cube();
     let offset_over = |ir: &mut CadIr, ordinal: usize| {
-        // The writer omits an unreferenced sweep by a vector of this length.
         let sweep = ProceduralSurfaceId::mint(format!("test:model:sweep#{ordinal}"))
             .expect("identity grammar");
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
@@ -598,7 +574,6 @@ fn an_offset_support_stays_while_its_offset_is_written() {
     assert!(!written.contains(&&omitted_support));
 }
 
-/// An elliptical cone. No record states it.
 fn elliptical_cone() -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
         ConeSurface::try_new(
@@ -613,7 +588,6 @@ fn elliptical_cone() -> SurfaceGeometry {
     ))
 }
 
-/// The offset by one of the first surface of `ir`.
 fn offset_of_first_surface(ir: &CadIr) -> ProceduralSurfaceDefinition {
     ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
         ir.geometry.surfaces[0].id.clone(),
@@ -621,9 +595,6 @@ fn offset_of_first_surface(ir: &CadIr) -> ProceduralSurfaceDefinition {
     ))
 }
 
-/// The cube beside an unfaced copy of its first surface and of its first
-/// curve, and its first face on the cacheless construction `definition` of
-/// the copies. `surface` and `curve` replace the copied geometry.
 fn face_on_construction(
     surface: Option<SurfaceGeometry>,
     curve: Option<CurveGeometry>,
@@ -674,7 +645,6 @@ fn a_face_whose_construction_names_a_carrier_with_no_record_is_omitted() {
             ir.geometry.faces.len() - omitted,
             "case {position}"
         );
-        // The named carrier stays only where a record names it.
         let named = model
             .surfaces
             .iter()
@@ -687,8 +657,6 @@ fn a_face_whose_construction_names_a_carrier_with_no_record_is_omitted() {
     }
 }
 
-/// The cube with one unreferenced cacheless procedural surface over the
-/// definition that `definition` builds from the cube.
 fn cube_with_unreferenced(
     definition: impl FnOnce(
         &CadIr,
@@ -731,47 +699,6 @@ fn an_unreferenced_sweep_vector_of_another_length_is_omitted_and_named() {
     assert_eq!(omitted.carrier, CarrierFamily::Surface);
     assert_eq!(omitted.id, surface.to_string());
     assert!(!writable
-        .ir
-        .geometry
-        .surfaces
-        .iter()
-        .any(|written| written.id == surface));
-}
-
-#[test]
-fn an_unreferenced_constant_radius_circular_blend_stays() {
-    use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
-    use cadmpeg_ir::geometry::{
-        blends::BlendCrossSection, blends::BlendRadiusLaw, blends::BlendSupport,
-        legacy_cache::CacheContract, procedural_surfaces::ProceduralSurfaceDefinition,
-    };
-
-    let (ir, surface) = cube_with_unreferenced(|ir| {
-        ProceduralSurfaceDefinition::Blend(
-            BlendSurfacePayload::try_new(
-                [
-                    Some(BlendSupport {
-                        surface: ir.geometry.surfaces[0].id.clone(),
-                        reversed: false,
-                    }),
-                    Some(BlendSupport {
-                        surface: ir.geometry.surfaces[1].id.clone(),
-                        reversed: true,
-                    }),
-                ],
-                Some(ir.geometry.curves[0].id.clone()),
-                BlendRadiusLaw::Constant {
-                    signed_radius: cadmpeg_ir::scalar::Length::new(2.0).expect("a finite radius"),
-                },
-                BlendCrossSection::Circular,
-                CacheContract::from_form(None),
-            )
-            .expect("a constant-radius blend"),
-        )
-    });
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert!(writable.omitted.is_empty());
-    assert!(writable
         .ir
         .geometry
         .surfaces

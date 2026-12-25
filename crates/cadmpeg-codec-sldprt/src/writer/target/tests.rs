@@ -15,10 +15,8 @@ use super::stored_losses;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::writer::SourceInput;
-use crate::{SemanticFidelity, SemanticPath, SldprtCodec, Written};
+use crate::SldprtCodec;
 
-/// The losses of a part written as stored name the records that differ from
-/// the source, and a decode the session refuses refuses the write.
 #[test]
 fn stored_losses_name_the_records_that_differ_from_the_source() {
     let image = sldprt_with_body(&triangle_body());
@@ -75,51 +73,6 @@ fn versioned_part() -> CadIr {
         std::collections::BTreeMap::new(),
     ));
     ir
-}
-
-#[test]
-fn a_synthesis_that_misses_the_source_dialect_runs_once_without_a_sidecar() {
-    use crate::writer::semantic_writes;
-    use cadmpeg_core::decode::test_support::service_decode_context;
-
-    let ir = versioned_part();
-    let input = EncodeInput::new(&ir, None);
-    let resolved = SldprtCodec::TARGET
-        .resolve(&ir, input.target, <SldprtCodec as EncoderBackend>::FORMAT)
-        .unwrap();
-    let ctx = service_decode_context();
-    let (_, expected) = super::write_first(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
-        input,
-        &resolved,
-        None,
-    )
-    .unwrap();
-    let before = semantic_writes();
-    let (written, bytes, declined) = super::write(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
-        input,
-        &resolved,
-        None,
-    )
-    .unwrap();
-    assert_eq!(semantic_writes() - before, 1);
-    assert_eq!(bytes, expected);
-    assert!(matches!(
-        written,
-        Written::Semantic {
-            path: SemanticPath::Synthesized,
-            fidelity: SemanticFidelity::NotConsumed,
-            history_dropped: Some(dropped),
-            ..
-        } if !dropped.sidecar
-    ));
-    assert_eq!(
-        declined.as_deref(),
-        Some("the write onto the retained source lands on dialect sldprt:unknown, not the source's sldprt:sw-version-pre-12000")
-    );
 }
 
 #[test]

@@ -1173,18 +1173,20 @@ folded feature. Its stored shape is the evaluation of its state and is no part o
 The decoder states the flat pattern only where the stored shape agrees (Rule H1), within `1e-6` mm.
 The fixed face is planar, and each of its vertices that is on no curved face is a vertex of the flat
 shape; the vertices on a bend line go when the flat state joins the planes. Each vertex of the flat
-shape lies in the plane of the fixed face or at one depth from it. At each bend that starts at
-the fixed face, that depth is the thickness, and each vertex of the wall beyond the bend that is on
-no curved face is in the flat shape: a vertex at height `d` above the end of the bend is at
-`a (r + KFactor t) + d` from the start line, with its position along the line kept. A bend further
-from the fixed face is not compared.
+shape lies in the plane of the fixed face or at one depth from it. The decoder follows each chain of
+bends from the fixed face. At each bend, that depth is the thickness, and each vertex of the wall
+beyond the bend that is on no curved face is in the flat shape: a vertex at height `d` above the end
+of the bend is at `a (r + KFactor t) + d` from the start line of the bend in the flat state, with its
+position along the line kept. A wall between two bends can have no such vertex; the walls beyond it
+are compared. `sheet-chains.FCStd` has two strips with two such bends in a row. With `KFactor` 0.44,
+`r` 1 and `t` 2, straight lengths of 50, 10 and 20 mm give a flat length of 85.9061942 mm.
 
 Each other flat pattern stays a native member of its Body with blocking loss
 `feature.sheet-metal-flat-pattern-not-transferred`, which names the object and the reason:
 `GenerateBendCuts` is set; `MaterialSheet` is not `_manual`; `KFactorStandard` is not `ansi`; no Body
 holds it, it is the `Tip`, or it unfolds no feature of its Body; another feature of its Body names it
 in `BaseFeature` or `baseObject`, so it is a step of the folded history; a surface other than a plane
-or a cylinder joins the fixed face; or the shape does not agree.
+or a cylinder joins the fixed face; a bend of a chain is not read; or the shape does not agree.
 
 ## 9. Product structure
 
@@ -3652,6 +3654,8 @@ rule, and the decoder reads past it:
 - `fcstd/metadata.persistence-side-entry-unresolved`: a property names an optional side entry that
   the archive directory does not list. A side entry that the decoder gives up records no such loss;
   its give-up states the loss.
+- `fcstd/container.directory-recovered`: the ZIP central directory does not read. The decoder reads
+  the members from their local headers.
 - `fcstd/element-map.string-reference-dangling`: a shape's `HasherIndex` names no document string
   table, or a mapped name names a persistent string id that its string table does not hold (§7).
 
@@ -3689,7 +3693,9 @@ container member, or a member, owner, sketch or parameter that a record names an
 does not hold. For a
 single-sketch history whose unread support has an identity frame and no plane
 modifiers, the writer assumes the origin XY plane and reports
-`fcstd/writer.plane-assumed`. Omitted metadata fields in the represented design arenas
+`fcstd/writer.plane-assumed`. An infinite sketch line becomes a construction line segment
+of 100 mm about its stated point, and `fcstd/writer.line-length-assumed` names it.
+Omitted metadata fields in the represented design arenas
 (`scopes`, `containers`, `spreadsheets`, `parameters`, `features`, `sketches`,
 `sketch_entities`, and `sketch_constraints`) are reported with
 `fcstd/writer.record-omitted`; unrepresented arenas are reported through the export

@@ -9,16 +9,13 @@ use cadmpeg_core::CodecError;
 use super::operand::{allow_multi, Links, ReadBoolean, ReadMultiFace, ReadProfile};
 use super::PropertyRecord;
 
-/// Closed, ruled, and linearized, as the loft properties store them.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct LoftCurve {
     pub(super) closed: bool,
     pub(super) ruled: bool,
-    /// `None` where `Linearize` is not stored.
     pub(super) linearize: Option<bool>,
 }
 
-/// One loft. Fewer than two sections is not a loft.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadLoft {
     pub(super) sections: Vec<ReadProfile>,

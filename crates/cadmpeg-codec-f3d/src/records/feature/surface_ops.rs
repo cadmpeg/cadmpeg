@@ -641,8 +641,6 @@ impl DesignRuledSurfaceOperation {
     }
 }
 
-/// Whether `group` has the role of an edge group and only members that `edge`
-/// gives an edge recipe.
 fn is_edge_group<'a>(
     group: &DesignConstructionOperandGroup,
     edge: impl Fn(u32) -> Option<&'a DesignEdgeOperand>,
@@ -655,7 +653,6 @@ fn is_edge_group<'a>(
             .all(|member| edge(member.value).is_some())
 }
 
-/// A selection-input run of a `SurfaceRuled` operation without its usual form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuledInputDeviation {
     /// No input stands in the place of the repeated first ruled edge.
@@ -706,8 +703,6 @@ pub(crate) struct DesignRuledSurfaceDirection {
 }
 
 impl DesignRuledSurfaceDirection {
-    /// Whether a registered type is that of a direction carrier: a version-4
-    /// point-direction record.
     pub(crate) fn carrier_type_holds(type_guid: &str, version: u32) -> bool {
         type_guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) && version == 4
     }
@@ -729,7 +724,6 @@ pub(crate) enum DesignPatchContinuity {
 }
 
 impl DesignPatchContinuity {
-    /// Decode the serialized continuity ordinal without discarding unknown values.
     #[must_use]
     pub(crate) fn from_code(code: u32) -> Self {
         match code {
@@ -751,7 +745,6 @@ pub(crate) enum DesignSurfacePatchNormalState {
     Unsupported,
 }
 
-/// Boundary settings and whole-surface normal state of one `SurfacePatch`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct DesignSurfacePatchScope {
     pub(crate) boundaries: Vec<DesignSurfacePatchBoundary>,
@@ -787,7 +780,6 @@ pub(crate) struct DesignSurfacePatchBoundary {
     pub(crate) model_reference: u32,
 }
 
-/// Geometric law used to extend a surface boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SurfaceExtension {
     Unresolved,

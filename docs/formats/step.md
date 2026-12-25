@@ -406,7 +406,7 @@ subsidiary. An internal relative address is resolved from the directory of its
 referencing member and cannot address a file outside the archive. Archive
 member paths use `/`. The Part 21 ZIP profile uses stored or Deflate compression and excludes Unicode filename support.
 
-CADIR decision: the default recovery route rejects unsafe paths and duplicate names, and requires a readable root with matching size and CRC. Ancillary Unicode names, unsupported compression, encryption, and damaged local frames do not prevent that root from being decoded. A safely readable root with nonprofile compression is also recoverable. Each such recovery carries `step/container.member-noncanonical` and retains the exact central declaration as a source record. That code has strict floor Warning (CADIR §3.2), so a full strict decode rejects the archive. Container metadata records central names, compression, CRC, sizes and offsets; an unreadable local frame has no admitted payload offset.
+CADIR decision: the default recovery route rejects unsafe paths and duplicate names, and requires a readable root with matching size and CRC. Ancillary Unicode names, unsupported compression, encryption, and damaged local frames do not prevent that root from being decoded. A safely readable root with nonprofile compression is also recoverable. Each such recovery carries `step/container.member-noncanonical` and retains the exact central declaration as a source record. That code has strict floor Warning (CADIR §3.2), so a full strict decode rejects the archive. When the central directory does not read, the decoder reads the members from their local headers and charges `step/container.directory-recovered`, with the same strict floor. Container metadata records central names, compression, CRC, sizes and offsets; an unreadable local frame has no admitted payload offset.
 
 The STEP detector uses a bounded prefix. A medium-confidence ZIP result
 requires the prefix to parse as a ZIP archive whose central directory has an
@@ -949,12 +949,15 @@ member and cannot leave the archive root. The codec normalizes `.` components,
 processes `..` only
 while a parent member remains, rejects an absolute path, an empty path
 component, or traversal above the root, and treats a URI scheme or network-path
-reference as external. It checks the resulting member name against the archive
-central directory. Root ANCHOR forwarding is resolved before this member
-check. A resolved URI must name an anchor with the same fragment; the anchor
+reference as external. It replaces each `%XX` escape of the resulting path by
+its byte and checks the member name against the archive central directory. When
+no member has that name, it checks the path as written. Root ANCHOR forwarding
+is resolved before this member check. A resolved URI must name an anchor with the same fragment; the anchor
 item is the referenced entity or value, and a URI-valued anchor forwards the
 resolution again. If the target does not meet these rules, the Part 21 result
-is `$`. Subsidiary members remain resources and are not read into the root
+is `$`. The root exchange decodes, and
+`step/container.reference-unresolved` names each root reference whose URI
+resolves to no archive member. Subsidiary members remain resources and are not read into the root
 graph by the codec.
 
 CADIR decision: ZIP composition uses the operand
@@ -3083,16 +3086,34 @@ founded items. The `style_context` reference is the branch discriminator;
 direct membership in a representation does not select a context-qualified
 style branch. Distinct contexts have no format-defined precedence.
 
-CADIR decision: the STEP decoder has no requested presentation context. It
-retains context-qualified style branches and their owning styled items as
-named opaque source data, and the styled item gives up with
-`record.undecoded`. The give-up names each context-qualified style and its
-context. The decoder emits no neutral
-appearance for an unavailable or unselected context and does not infer a
-selection from direct membership. An unscoped sibling style may transfer
-independently. An `ANNOTATION_PLANE` owns each
-referenced surface carrier. A native presentation carrier without a neutral
-geometry arena retains its carrier identity as the style target.
+CADIR decision: an `OVER_RIDING_STYLED_ITEM` suppresses its `over_ridden_style`
+only when it transfers and its context applies wherever the overridden style
+applies. An override that does not transfer, or that restricts an unscoped style
+to a placed occurrence, keeps the overridden style in place.
+
+When `PRESENTATION_STYLE_BY_CONTEXT.style_context` is a
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` whose `PRODUCT_DEFINITION_SHAPE` names
+an admitted occurrence (`NEXT_ASSEMBLY_USAGE_OCCURRENCE`,
+`SPECIFIED_HIGHER_USAGE_OCCURRENCE`, or `MULTI_LEVEL_REFERENCE_DESIGNATOR`), no
+presentation context choice is required because the neutral `InstanceTarget`
+states the occurrence path directly. For nested components, the path starts at
+the definition that holds the occurrence and descends to the target's owning
+definition when the context names an enclosing subassembly. Bindings on bodies
+and tessellations with an occurrence path carry `Nearest` precedence so a face
+colour keeps precedence under an occurrence colour.
+
+The STEP decoder has no requested presentation context for the remaining members
+of `style_context_select` (`GROUP`, `PRESENTATION_LAYER_ASSIGNMENT`,
+`PRESENTATION_SET`, `REPRESENTATION`, `REPRESENTATION_ITEM`, and
+`REPRESENTATION_RELATIONSHIP`) or for an unresolved occurrence context. It
+retains those context-qualified style branches and their owning styled items as
+named opaque source data, and the styled item gives up with `record.undecoded`.
+The give-up names each unsupported context-qualified style and its context. The
+decoder emits no neutral appearance for an unavailable or unselected context and
+does not infer a selection from direct membership. An unscoped sibling style may
+transfer independently. An `ANNOTATION_PLANE` owns each referenced surface
+carrier. A native presentation carrier without a neutral geometry arena retains
+its carrier identity as the style target.
 
 ### Shape aspects, datums, and semantic PMI
 

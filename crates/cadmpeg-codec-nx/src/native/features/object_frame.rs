@@ -82,9 +82,8 @@ impl TryFrom<ObjectFrameWire> for DataBlockObjectFrame {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::test_wire::assert_borrowed_matches_owned;
-    // Wire fixtures exercise both legal compact encodings and malformed input.
     use super::DataBlockObjectFrame;
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
     use cadmpeg_core::serde_erase::json;
 
     #[test]

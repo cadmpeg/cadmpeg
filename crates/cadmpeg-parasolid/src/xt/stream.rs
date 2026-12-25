@@ -33,25 +33,12 @@ pub struct TransmitHeader<'a> {
     pub schema: Option<SchemaToken<'a>>,
     /// Exclusive byte end of the schema token in the stream.
     pub schema_end: usize,
-    /// Whether the stream declares embedded schema edits.
-    ///
-    /// The [`TransmitForm::Transmit`] reading takes this from the token's
-    /// component count and carries the maximum-node-type word. The
-    /// [`TransmitForm::Windowed`] reading takes it from the token's component
-    /// count alone, since it frames no maximum.
     pub(crate) embedded: bool,
-    /// Embedded transmit maximum node type.
     pub(crate) maximum: Option<u16>,
-    /// User-field word, when the form reads it.
     pub(crate) user_fields: Option<u32>,
 }
 
 impl TransmitHeader<'_> {
-    /// Exclusive byte end of the header body.
-    ///
-    /// This is the first record byte for [`TransmitForm::Transmit`].
-    /// [`TransmitForm::Windowed`] ends at the schema token, and
-    /// [`TransmitForm::Signature`] does not frame a body.
     #[must_use]
     pub(crate) fn body_offset(self) -> usize {
         let maximum = if self.maximum.is_some() { 2 } else { 0 };
@@ -83,8 +70,6 @@ pub fn read(stream: &[u8], form: TransmitForm) -> Option<TransmitHeader<'_>> {
     }
 }
 
-/// The transmit reading: `PS`, `u32` description length, `u32` schema length
-/// with an exact token, optional embedded `u16` maximum, `u32` user fields.
 fn read_transmit(stream: &[u8]) -> Option<TransmitHeader<'_>> {
     stream.starts_with(b"PS").then_some(())?;
     let description_length = usize::try_from(View::u32_be_at(stream, 2)?).ok()?;
@@ -119,9 +104,6 @@ fn read_transmit(stream: &[u8]) -> Option<TransmitHeader<'_>> {
     })
 }
 
-/// The windowed reading: signature in the first 64 bytes, the low `u16` of
-/// the description length, and the token its low length byte prefixes within
-/// 64 bytes after the description.
 fn read_windowed(stream: &[u8]) -> Option<TransmitHeader<'_>> {
     let window = stream.get(..stream.len().min(64))?;
     let signature = cadmpeg_core::bytes::find(window, b"PS\0\0")?;
@@ -187,7 +169,6 @@ pub enum DescriptionKind {
     Unresolved,
 }
 
-/// The node-sequence terminator: node type `1` and the encoded null index `1`.
 pub(crate) const NODE_SEQUENCE_TERMINATOR: [u8; 4] = [0, 1, 0, 1];
 
 /// Whether `stream` is a neutral-binary transmit stream whose node sequence
@@ -249,8 +230,6 @@ mod tests {
     };
     use crate::test_support::transmit::transmit_header_of;
 
-    /// A transmit header with schema `SCH_999_13006` and zero user fields,
-    /// followed by `body`.
     fn transmit_stream(body: &[u8]) -> Vec<u8> {
         let mut stream =
             transmit_header_of(b": TRANSMIT FILE created by test", b"SCH_999_13006", None);

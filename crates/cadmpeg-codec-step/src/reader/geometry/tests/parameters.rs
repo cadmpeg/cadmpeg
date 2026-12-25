@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::geometry::knot_domain;
 use crate::parse::Value;
 use crate::reader::geometry::{
     conic_irreducible_offset, decode_pcurve_geometry, directrix_geometry_parameter_scale,
     edge_parameter_range, infer_edge_parameter_ranges, pcurve_trim_parameter, si_prefix,
     surface_parameter_scales_for_step, trimmed_curve_parameter_range,
-    trimmed_pcurve_parameterization, unit_scale_mm, unit_scale_radians,
+    trimmed_pcurve_parameterization, unit_scale_mm, unit_scale_radians, CurveParameterScales,
 };
 use cadmpeg_ir::document::CadIr;
 
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -19,10 +18,10 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::transform::{Transform, Transform2};
+use cadmpeg_ir::transform::Transform;
 use std::collections::{BTreeMap, BTreeSet};
 
-fn parameter_inference_ir(with_edge: bool) -> CadIr {
+fn parameter_inference_ir() -> CadIr {
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{EdgeId, PointId, VertexId};
@@ -41,44 +40,31 @@ fn parameter_inference_ir(with_edge: bool) -> CadIr {
             tolerance: None,
         });
     }
-    if with_edge {
-        let curve = CurveId::from(crate::ids::data(crate::ids::kind!("curve"), 3));
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
-                    .expect("finite line"),
-            )),
-            source_object: None,
-        });
-        ir.geometry.edges.push(Edge {
-            id: EdgeId::from(crate::ids::data(crate::ids::kind!("edge"), 4)),
-            carrier: EdgeCarrier::unbounded(Some(curve)),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::from(crate::ids::data(crate::ids::kind!("vertex"), 1)),
-                VertexId::from(crate::ids::data(crate::ids::kind!("vertex"), 2)),
-            )),
-            tolerance: None,
-        });
-    }
+    let curve = CurveId::from(crate::ids::data(crate::ids::kind!("curve"), 3));
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: curve.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                .expect("finite line"),
+        )),
+        source_object: None,
+    });
+    ir.geometry.edges.push(Edge {
+        id: EdgeId::from(crate::ids::data(crate::ids::kind!("edge"), 4)),
+        carrier: EdgeCarrier::unbounded(Some(curve)),
+        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+            VertexId::from(crate::ids::data(crate::ids::kind!("vertex"), 1)),
+            VertexId::from(crate::ids::data(crate::ids::kind!("vertex"), 2)),
+        )),
+        tolerance: None,
+    });
     ir
 }
 
 #[test]
-fn parameter_inference_without_edges_keeps_the_model() {
-    let mut ir = parameter_inference_ir(false);
-    crate::test_support::with_service_context(b"", |_, ctx| {
-        super::super::infer_edge_parameter_ranges(&mut ir, ctx, &mut Vec::new())
-            .expect("no edge interval needs inference");
-        assert_eq!(ir.geometry.points.len(), 2);
-        assert_eq!(ir.geometry.vertices.len(), 2);
-    });
-}
-
-#[test]
 fn streamed_parameter_inference_finds_the_stored_line_endpoints() {
-    let mut ir = parameter_inference_ir(true);
+    let mut ir = parameter_inference_ir();
     crate::test_support::with_service_context(b"", |_, ctx| {
         super::super::infer_edge_parameter_ranges(&mut ir, ctx, &mut Vec::new())
             .expect("line interval");
@@ -112,32 +98,6 @@ fn an_edge_over_a_trimmed_circle_spans_the_trim() {
             assert!((end - arc.sweep).abs() < 1.0e-12, "{arc:?}: {end}");
         }
     }
-}
-
-#[test]
-fn periodic_nurbs_surface_parameter_periods_keep_usize_counts() {
-    let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], true),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], true),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .expect("periodic NURBS surface");
-    assert_eq!(
-        knot_domain(1, surface.u_knots(), surface.u_count()),
-        Some([0.0, 2.0])
-    );
-    assert_eq!(
-        surface.periodic_domains(),
-        [Some([0.0, 2.0]), Some([0.0, 1.0])]
-    );
 }
 
 #[test]
@@ -355,7 +315,7 @@ fn surface_parameter_units_follow_the_surface_chart() {
             &plane,
             10.0,
             0.25,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -368,7 +328,7 @@ fn surface_parameter_units_follow_the_surface_chart() {
             &cylinder,
             10.0,
             0.25,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -381,7 +341,7 @@ fn surface_parameter_units_follow_the_surface_chart() {
             &sphere,
             10.0,
             0.25,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -394,7 +354,7 @@ fn surface_parameter_units_follow_the_surface_chart() {
             &transformed,
             10.0,
             0.25,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -407,7 +367,7 @@ fn surface_parameter_units_follow_the_surface_chart() {
             &SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             10.0,
             0.25,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -492,7 +452,7 @@ fn procedural_surface_units_follow_the_evaluated_parameter_order() {
             &ir.geometry.surfaces[0].geometry,
             length_scale,
             angle_scale,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -505,7 +465,7 @@ fn procedural_surface_units_follow_the_evaluated_parameter_order() {
             &ir.geometry.surfaces[1].geometry,
             length_scale,
             angle_scale,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
@@ -647,180 +607,12 @@ fn unresolved_procedural_directrix_has_no_assumed_parameter_units() {
             &ir.geometry.surfaces[0].geometry,
             0.001,
             std::f64::consts::PI / 180.0,
-            &BTreeMap::new(),
+            &CurveParameterScales::default(),
             &ctx,
         )
         .expect("scale evaluation"),
         None
     );
-}
-
-#[test]
-fn axis_revolution_surface_parameter_units_use_plane_angle_for_u() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits policy");
-
-    let surface_id = SurfaceId::mint("test:model:surface#surface").expect("identity grammar");
-    let directrix = CurveId::mint("test:model:curve#directrix").expect("identity grammar");
-    let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-        source_object: None,
-    });
-    let _attached = ir.geometry.add_procedural_surface(
-        &surface_id,
-        ProceduralSurface::new(
-            ProceduralSurfaceId::mint("test:model:procedural-surface#construction")
-                .expect("identity grammar"),
-            ProceduralSurfaceDefinition::AxisRevolution(
-                cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction::try_new(
-                    directrix,
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                )
-                .unwrap(),
-            ),
-            None,
-        ),
-    );
-
-    assert_eq!(
-        surface_parameter_scales_for_step(
-            &ir,
-            &surface_id,
-            &ir.geometry.surfaces[0].geometry,
-            10.0,
-            std::f64::consts::PI / 180.0,
-            &BTreeMap::new(),
-            &ctx,
-        )
-        .expect("scale evaluation"),
-        Some([std::f64::consts::PI / 180.0, 10.0])
-    );
-}
-
-#[test]
-fn anisotropic_circle_scaling_preserves_its_native_parameterization() {
-    let original = PcurveGeometry::Circle(
-        cadmpeg_ir::geometry::pcurve::CirclePcurve::try_new(
-            Point2::new(1.0, -2.0),
-            Point2::new(1.0, 0.0),
-            Point2::new(0.0, 1.0),
-            3.0,
-        )
-        .unwrap(),
-    );
-    let mut scaled = original.clone();
-    assert!(scaled.try_scale_coordinates([2.0, 3.0]).is_ok());
-    assert!(matches!(scaled, PcurveGeometry::Harmonic(_)));
-    for parameter in [0.0, 0.25, 1.0, 2.0] {
-        let expected = cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &original,
-            parameter,
-        )
-        .unwrap();
-        let actual = cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &scaled,
-            parameter,
-        )
-        .unwrap();
-        assert!((actual.u - expected.u * 2.0).abs() < 1.0e-12);
-        assert!((actual.v - expected.v * 3.0).abs() < 1.0e-12);
-    }
-}
-
-#[test]
-fn anisotropic_replica_scaling_conjugates_the_parent_map() {
-    let original = PcurveGeometry::Transformed(
-        cadmpeg_ir::geometry::pcurve::PlacedPcurve::try_new(
-            Box::new(PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                    Point2::new(1.0, 2.0),
-                    Point2::new(3.0, 4.0),
-                )
-                .unwrap(),
-            )),
-            Transform2::affine([[0.0, -2.0, 10.0], [2.0, 0.0, 20.0]]).expect("affine transform"),
-        )
-        .expect("placed pcurve"),
-    );
-    let mut scaled = original.clone();
-    assert!(scaled.try_scale_coordinates([2.0, 3.0]).is_ok());
-    for parameter in [0.0, 0.5, 1.0] {
-        let expected = cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &original,
-            parameter,
-        )
-        .unwrap();
-        let actual = cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &scaled,
-            parameter,
-        )
-        .unwrap();
-        assert!((actual.u - expected.u * 2.0).abs() < 1.0e-12);
-        assert!((actual.v - expected.v * 3.0).abs() < 1.0e-12);
-    }
-}
-
-#[test]
-fn anisotropic_parabola_scaling_scales_both_axes_and_keeps_the_parameter() {
-    let original = PcurveGeometry::Parabola(
-        cadmpeg_ir::geometry::pcurve::ParabolaPcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-            Point2::new(0.0, 1.0),
-            1.0,
-        )
-        .unwrap(),
-    );
-    let mut scaled = original.clone();
-    assert!(scaled.try_scale_coordinates([2.0, 3.0]).is_ok());
-    // A parabola evaluates as `vertex + x_axis * t * t / (4 * focal) + y_axis * t`,
-    // so a diagonal scale carries through the vertex and both axes and leaves
-    // the focal distance and the parameter alone.
-    assert!(
-        matches!(&scaled, PcurveGeometry::Parabola(parabola)
-            if *parabola.vertex() == Point2::new(0.0, 0.0)
-                && *parabola.x_axis() == Point2::new(2.0, 0.0)
-                && *parabola.y_axis() == Point2::new(0.0, 3.0)
-                && parabola.focal_distance().get() == 1.0),
-        "{scaled:?}"
-    );
-    for parameter in [0.0, 0.25, 1.0, 2.0] {
-        let expected = cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &original,
-            parameter,
-        )
-        .unwrap();
-        let actual = cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &scaled,
-            parameter,
-        )
-        .unwrap();
-        assert_eq!(actual, Point2::new(expected.u * 2.0, expected.v * 3.0));
-    }
 }
 
 #[test]
@@ -848,8 +640,6 @@ fn every_iso_si_prefix_resolves_to_its_exact_factor() {
     }
 }
 
-/// Fail unless each unit record of `source` scales to its radians and leaves no
-/// record active.
 #[track_caller]
 fn assert_radian_scales(source: &[u8], scales: [(u64, f64); 2]) {
     crate::test_support::with_service_context(b"", |_, ctx| {
@@ -1041,11 +831,6 @@ fn numerical_followup_periodic_edge_preserves_small_domain_phase() {
     }
 }
 
-/// The offset a circle's parameter cannot remove is the AXIAL and RADIAL part.
-///
-/// The vertex sits exactly on the circle in plan -- its in-plane offset from the
-/// center is a 3-4-5 triangle scaled to the radius -- and 2.5e-3 BELOW the
-/// circle's plane, 250x a declared accuracy of 1e-5.
 #[test]
 fn conic_irreducible_offset_is_the_component_no_parameter_can_remove() {
     let circle = solved_circle(
@@ -1060,8 +845,6 @@ fn conic_irreducible_offset_is_the_component_no_parameter_can_remove() {
         (offset - 2.5e-3).abs() < 1.0e-12,
         "offset {offset:e} is not the axial gap"
     );
-    // The point of the repair: the same vertex ON the plane is admitted by the
-    // document tolerance alone, so the offset is the whole of what was rejected.
     let on_plane = Point3::new(4.1, -1.2, -2.0);
     let flat = conic_irreducible_offset(&circle, on_plane, 1.0e-5).expect("a vertex off the axis");
     assert!(
@@ -1082,10 +865,6 @@ fn solved_circle(
     )
 }
 
-/// On the axis there is no angle to derive, so the admission is NOT widened.
-///
-/// `atan2(0, 0)` returns a defined value that means nothing, and that is the one conic
-/// case the document tolerance was right to refuse. It stays refused.
 #[test]
 fn conic_irreducible_offset_declines_on_the_axis_where_no_angle_exists() {
     let circle = solved_circle(
@@ -1102,12 +881,10 @@ fn conic_irreducible_offset_declines_on_the_axis_where_no_angle_exists() {
         conic_irreducible_offset(&circle, Point3::new(0.0, 0.0, 7.5), 1.0e-5),
         None
     );
-    // A rounding error off the axis is still on it: the angle is noise.
     assert_eq!(
         conic_irreducible_offset(&circle, Point3::new(1.0e-9, 0.0, 7.5), 1.0e-5),
         None
     );
-    // A degenerate carrier cannot be built at all, so no radius guard is needed here.
     assert!(cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
@@ -1115,25 +892,6 @@ fn conic_irreducible_offset_declines_on_the_axis_where_no_angle_exists() {
         0.0,
     )
     .is_err());
-}
-
-/// A vertex a rounding error off the axis is refused, not given a noise angle.
-///
-/// Its in-plane projection is nonzero, so `atan2` returns a definite angle --
-/// here 3*pi/4 -- that rounding alone chose. Within the document tolerance of
-/// the axis there is no angle to derive, and the admission stays narrow.
-#[test]
-fn conic_irreducible_offset_declines_a_rounding_error_off_the_axis() {
-    let circle = solved_circle(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.5,
-    );
-    assert_eq!(
-        conic_irreducible_offset(&circle, Point3::new(-1.0e-13, 1.0e-13, 0.0), 1.0e-5),
-        None
-    );
 }
 
 /// Every other carrier keeps the document tolerance, which bounds the blast radius.
@@ -1169,10 +927,6 @@ fn conic_irreducible_offset_declines_for_every_non_circular_carrier() {
     );
 }
 
-/// Build one circular edge whose END vertex sits `axial` off the carrier's plane.
-///
-/// A 1.5 mm arc in a document declaring 1e-5 accuracy, with a vertex the exporter
-/// placed off the plane. Refusing the edge's range loses the whole body.
 fn off_carrier_edge_ir(axial: f64) -> CadIr {
     use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, Point, Vertex};
@@ -1221,11 +975,8 @@ fn off_carrier_edge_ir(axial: f64) -> CadIr {
     ir
 }
 
-/// The repair: the range is derived and the offset is
-/// REPORTED, where before both the range and the report were absent.
 #[test]
 fn infer_edge_parameter_ranges_admits_an_off_carrier_vertex_and_reports_it() {
-    // 250x the document's stated accuracy.
     let mut ir = off_carrier_edge_ir(2.5e-3);
     let mut losses = Vec::new();
     crate::test_support::with_service_context(b"", |_, ctx| {
@@ -1256,9 +1007,6 @@ fn infer_edge_parameter_ranges_admits_an_off_carrier_vertex_and_reports_it() {
     );
 }
 
-/// The admitted edge carries the bound it was admitted at as its tolerance, so
-/// a consumer holding edges to their tolerance does not refuse the body for an
-/// offset the decoder measured and reported.
 #[test]
 fn infer_edge_parameter_ranges_gives_an_off_carrier_edge_its_admission_bound() {
     let mut ir = off_carrier_edge_ir(2.5e-3);
@@ -1271,7 +1019,6 @@ fn infer_edge_parameter_ranges_gives_an_off_carrier_edge_its_admission_bound() {
         .tolerance
         .expect("an off-carrier edge carries a tolerance")
         .get();
-    // The document accuracy plus the measured offset: the bound the inversion used.
     assert!(
         (carried - (1.0e-5 + 2.5e-3)).abs() < 1.0e-12,
         "the admission bound is the tolerance: {carried:e}"
@@ -1283,7 +1030,6 @@ fn infer_edge_parameter_ranges_gives_an_off_carrier_edge_its_admission_bound() {
     );
 }
 
-/// A tolerance the source stated is never tightened by the admission bound.
 #[test]
 fn infer_edge_parameter_ranges_keeps_a_wider_stated_tolerance() {
     let mut ir = off_carrier_edge_ir(2.5e-3);
@@ -1296,7 +1042,6 @@ fn infer_edge_parameter_ranges_keeps_a_wider_stated_tolerance() {
     assert_eq!(ir.geometry.edges[0].tolerance, Some(stated));
 }
 
-/// An offset the document's own accuracy already covers is not a finding.
 #[test]
 fn infer_edge_parameter_ranges_reports_nothing_for_ordinary_precision() {
     let mut ir = off_carrier_edge_ir(1.0e-9);

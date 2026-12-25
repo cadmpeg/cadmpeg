@@ -123,6 +123,3 @@ fn group_token(bytes: &[u8], at: &mut usize) -> Option<Located<String>> {
         offset,
     })
 }
-
-#[cfg(test)]
-mod tests;

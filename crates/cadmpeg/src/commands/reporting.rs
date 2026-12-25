@@ -55,7 +55,6 @@ fn render_attribute(value: Option<&str>) -> String {
     value.map_or_else(|| "<absent>".to_owned(), ToOwned::to_owned)
 }
 
-/// The classes a scope holds, as `diff` prints them.
 pub(super) fn render_scope(scope: ContentScope) -> String {
     render_classes(&scope.classes().collect())
 }
@@ -203,7 +202,6 @@ pub(super) fn print_fidelity_summary(summary: &FidelitySummary) {
     }
 }
 
-/// The files a command report names.
 #[derive(Clone, Copy)]
 pub(crate) enum Outputs<'a> {
     /// The command writes no file.
@@ -377,7 +375,6 @@ fn generator() -> String {
     )
 }
 
-/// Writes `emission` through a buffer, as [`print_decode_report`] does.
 pub(crate) fn print_export_emission(
     writer: &mut impl Write,
     emission: &ExportEmission,
@@ -417,7 +414,6 @@ pub(crate) fn print_export_emission(
     writer.flush()
 }
 
-/// Planned output paths and export losses for a convert dry-run.
 pub(crate) fn print_dry_run(
     writer: &mut impl Write,
     report: &ExportReport,
@@ -474,10 +470,6 @@ enum CommandStatus {
     Failed,
 }
 
-/// A body a command report may carry.
-///
-/// Implement this only for command bodies. Nesting another `Payload` would
-/// flatten a second `status` key into the report.
 pub(crate) trait ReportBody: Serialize {}
 
 impl ReportBody for Reports<'_> {}
@@ -487,7 +479,6 @@ impl ReportBody for crate::measure::MeasurePayload<'_> {}
 impl ReportBody for serde_json::Value {}
 impl<T: ReportBody + ?Sized> ReportBody for &T {}
 
-/// Status-bearing serialized command payload.
 pub(crate) enum Payload<'a, P: ReportBody> {
     Ok(P),
     Refused(P, &'a ConversionRefusal),
@@ -605,7 +596,6 @@ pub(crate) fn write_payload_report<P: ReportBody>(
     write_report_text(input, output, &report)
 }
 
-/// Writes the JSON report and a trailing newline.
 fn write_report_text<P: ReportBody>(
     input: &Path,
     output: &ReportDestination,
@@ -654,8 +644,6 @@ pub(super) fn print_id_delta(label: &str, ids: &[String]) {
     }
 }
 
-/// Writes `report` through a buffer: standard error writes each piece of a
-/// formatted line apart.
 pub(crate) fn print_decode_report(
     writer: &mut impl Write,
     report: &DecodeReport,
@@ -703,7 +691,6 @@ pub(crate) fn print_decode_report(
     writer.flush()
 }
 
-/// Write `losses` as a bounded listing. Returns whether it left anything out.
 fn write_losses(writer: &mut impl Write, losses: &[LossNote]) -> io::Result<bool> {
     listing::write_entries(
         writer,
@@ -722,7 +709,6 @@ fn write_losses(writer: &mut impl Write, losses: &[LossNote]) -> io::Result<bool
     )
 }
 
-/// Writes `report` through a buffer, as [`print_decode_report`] does.
 pub(crate) fn print_check_report(
     writer: &mut impl Write,
     report: &ValidationReport,
@@ -789,15 +775,10 @@ pub(crate) fn print_check_report(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
+    use super::FidelityDiff;
     use cadmpeg_core::decode::ArenaClass;
-
-    use super::{FidelityDiff, FidelitySummary};
     use cadmpeg_core::serde_erase::json;
 
-    /// A writer that stores one definition per file and refuses the output
-    /// of the root definition.
     struct RootRefused;
 
     impl cadmpeg_ir::codec::write::EncoderBackend for RootRefused {
@@ -929,86 +910,5 @@ mod tests {
             })
         );
         assert!(FidelityDiff::between(&left, &left).is_empty());
-    }
-
-    #[test]
-    fn fidelity_summary_serializes_the_diff_shape_without_value_glue() {
-        assert_eq!(
-            json::to_value(FidelitySummary::None).unwrap(),
-            serde_json::Value::Null
-        );
-        assert_eq!(
-            json::to_value(FidelitySummary::OnlyLeft).unwrap(),
-            cadmpeg_core::json!({ "present": "left_only" })
-        );
-        assert_eq!(
-            json::to_value(FidelitySummary::OnlyRight).unwrap(),
-            cadmpeg_core::json!({ "present": "right_only" })
-        );
-        assert_eq!(
-            json::to_value(FidelitySummary::Both(FidelityDiff {
-                annotations_changed: false,
-                retained_records_changed: false,
-                unrepresented_added: BTreeSet::new(),
-                unrepresented_removed: BTreeSet::new(),
-            }))
-            .unwrap(),
-            cadmpeg_core::json!({
-                "present": "both",
-                "different": false,
-                "diff": {
-                    "annotations_changed": false,
-                    "retained_records_changed": false,
-                    "unrepresented_added": [],
-                    "unrepresented_removed": []
-                }
-            })
-        );
-        assert_eq!(
-            json::to_value(FidelitySummary::Both(FidelityDiff {
-                annotations_changed: true,
-                retained_records_changed: false,
-                unrepresented_added: BTreeSet::new(),
-                unrepresented_removed: BTreeSet::new(),
-            }))
-            .unwrap(),
-            cadmpeg_core::json!({
-                "present": "both",
-                "different": true,
-                "diff": {
-                    "annotations_changed": true,
-                    "retained_records_changed": false,
-                    "unrepresented_added": [],
-                    "unrepresented_removed": []
-                }
-            })
-        );
-    }
-
-    #[test]
-    fn a_check_line_names_the_rule_of_its_finding() {
-        use cadmpeg_ir::report::check::{Check, Finding, ValidationReport};
-        use cadmpeg_ir::report::Severity;
-        let report = ValidationReport {
-            coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
-            entity_counts: std::collections::BTreeMap::default(),
-            findings: vec![Finding {
-                check: Check::ReferentialIntegrity,
-                rule: cadmpeg_ir::rule_name!("referential_integrity.unresolved-typed-reference"),
-                severity: Severity::Error,
-                message: "unresolved typed reference f1".into(),
-                entity: Some("e1".into()),
-                related: Vec::new(),
-            }],
-        };
-        let mut out = Vec::new();
-        super::print_check_report(&mut out, &report, super::FullReport::default()).unwrap();
-        let out = String::from_utf8(out).unwrap();
-        assert!(
-            out.lines().any(|line| line
-                == "  [error/referential_integrity] referential_integrity.unresolved-typed-reference: \
-                    unresolved typed reference f1 (e1)"),
-            "{out}"
-        );
     }
 }

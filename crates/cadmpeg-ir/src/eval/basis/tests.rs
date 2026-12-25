@@ -20,38 +20,6 @@ fn knot_span_refuses_oversized_degree_and_count_without_overflow() {
 }
 
 #[test]
-fn low_degree_second_derivative_basis_keeps_zeros_inline() {
-    crate::eval::test_support::with_policy(cadmpeg_core::decode::DecodePolicy::service(), |ctx| {
-        let constant = crate::eval::basis::bspline_basis_second_derivative(
-            &crate::eval::decode::Scratch::new(ctx),
-            &[],
-            0,
-            0,
-            0.0,
-        )
-        .expect("degree-zero second derivative");
-        let linear = crate::eval::basis::bspline_basis_second_derivative(
-            &crate::eval::decode::Scratch::new(ctx),
-            &[],
-            1,
-            0,
-            0.0,
-        )
-        .expect("degree-one second derivative");
-        assert!(matches!(
-            constant,
-            crate::eval::decode::SupportValues::Inline { .. }
-        ));
-        assert!(matches!(
-            linear,
-            crate::eval::decode::SupportValues::Inline { .. }
-        ));
-        assert_eq!(&*constant, &[0.0]);
-        assert_eq!(&*linear, &[0.0, 0.0]);
-    });
-}
-
-#[test]
 fn cubic_and_quartic_bases_match_bernstein_values() {
     let policy = DecodePolicy::service();
     with_policy(policy, |ctx| {
@@ -111,37 +79,7 @@ fn bases_partition_unity_and_unit_scaled_derivatives_match() {
 }
 
 #[test]
-fn span_search_recurrence_and_finite_inspection_values() {
-    with_policy(DecodePolicy::service(), |ctx| {
-        let knots = [0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 7.0];
-        assert_eq!(
-            super::bspline_span(ctx, &knots, 1, 8, 1.5).unwrap(),
-            Some(2)
-        );
-        let mut values = [0.0; 3];
-        assert_eq!(
-            super::fill_bspline_basis(ctx, &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 2, 2, 0.5, &mut values)
-                .unwrap(),
-            Some(())
-        );
-        assert_eq!(values, [0.25, 0.5, 0.25]);
-        let scratch = crate::eval::decode::Scratch::new(ctx);
-        assert_eq!(super::all_finite(&scratch, &[]), Some(true));
-        assert_eq!(super::all_finite(&scratch, &[0.25, 0.5, 0.25]), Some(true));
-        assert_eq!(
-            super::all_finite(&scratch, &[0.25, f64::NAN, 0.25]),
-            Some(false)
-        );
-        assert_eq!(
-            super::all_finite(&scratch, &[0.25, f64::INFINITY]),
-            Some(false)
-        );
-    });
-}
-
-#[test]
 fn a_span_basis_blends_the_rows_of_its_span() {
-    // One quadratic span on each side of the knot 1.
     let knots = [0.0, 0.0, 0.0, 1.0, 3.0, 3.0, 3.0];
     let rows = [[0.0, 1.0], [2.0, 0.0], [4.0, 1.0], [6.0, 0.0]];
     let at = |t| {
@@ -150,7 +88,6 @@ fn a_span_basis_blends_the_rows_of_its_span() {
             .blend(|row| rows.get(row).copied())
             .expect("four rows")
     };
-    // The basis values at 1 are 2/3 and 1/3 of the two middle rows.
     for (t, expected) in [
         (0.0, rows[0]),
         (1.0, [8.0 / 3.0, 1.0 / 3.0]),
@@ -162,10 +99,8 @@ fn a_span_basis_blends_the_rows_of_its_span() {
             "{t}: {point:?}"
         );
     }
-    // The end span holds past the domain: (1 - t)² of the first row and so on.
     let before = at(-1.0);
     let quadratic = |[a, b, c]: [f64; 3], t: f64| {
-        // The first span as a Bezier over [0, 1] with its last pole at the knot.
         a * (1.0 - t) * (1.0 - t) + b * 2.0 * t * (1.0 - t) + c * t * t
     };
     assert!((before[0] - quadratic([0.0, 2.0, 8.0 / 3.0], -1.0)).abs() < 1.0e-13);

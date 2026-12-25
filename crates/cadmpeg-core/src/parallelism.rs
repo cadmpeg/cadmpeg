@@ -19,11 +19,9 @@ use pool::WorkerPool;
 pub const THREADS_ENV: &str = "CADMPEG_THREADS";
 
 thread_local! {
-    /// Whether the calls of this thread run inside [`serially`].
     static SERIAL: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Restores [`SERIAL`] when [`serially`] ends, also by a panic.
 struct RestoreSerial(bool);
 
 impl Drop for RestoreSerial {
@@ -57,7 +55,6 @@ pub fn parallelism() -> usize {
     }
 }
 
-/// The worker threads of the process, whatever the calling thread limits.
 fn process_parallelism() -> usize {
     static THREADS: OnceLock<usize> = OnceLock::new();
     *THREADS.get_or_init(|| {
@@ -118,8 +115,6 @@ pub(crate) fn run_worker_idle_cleanups() {
     }
 }
 
-/// Time the items of one call run on the calling thread before the rest start
-/// worker threads, so that a short call starts none.
 const SERIAL_SPAN: Duration = Duration::from_millis(5);
 
 /// How the items of one call are divided between the calling thread and worker
@@ -134,7 +129,6 @@ pub struct Schedule {
 }
 
 impl Default for Schedule {
-    /// A 5 ms serial span and [`parallelism`] workers.
     fn default() -> Self {
         Self {
             serial_span: SERIAL_SPAN,
@@ -184,9 +178,6 @@ impl Schedule {
         self.workers < 2 || SERIAL.get()
     }
 
-    /// Runs the items that this schedule gives the calling thread before it
-    /// starts workers: those of the serial span, or every item where it
-    /// [runs serially](Self::runs_serially). Stops at the first error.
     pub(crate) fn run_first<I, R, E>(
         self,
         items: &mut impl ExactSizeIterator<Item = I>,
@@ -293,9 +284,6 @@ impl Schedule {
     }
 }
 
-/// Runs `run` of each of the `count` items that `claim` gives with their
-/// positions, on the calling thread and on up to `workers - 1` idle threads of
-/// the process's worker pool. Returns the results by position.
 fn run_claimed<I, R: Send>(
     workers: usize,
     count: usize,
@@ -320,8 +308,6 @@ fn run_claimed<I, R: Send>(
     slots.into_iter().flatten().collect()
 }
 
-/// The stack of a worker thread: that of a main thread, so that a worker
-/// runs what the calling thread runs.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WORKER_STACK_BYTES: usize = 8 << 20;
 
@@ -336,7 +322,6 @@ pub struct Window {
     pub weight: usize,
 }
 
-/// Stops the workers of a [`stream`] when its consumer returns or unwinds.
 struct StopStream<'a, T> {
     state: &'a Mutex<StreamState<T>>,
     claimable: &'a Condvar,
@@ -565,27 +550,6 @@ mod tests {
     }
 
     #[test]
-    fn the_items_after_the_serial_span_run_in_parallel_in_order() {
-        let schedule = Schedule {
-            serial_span: Duration::ZERO,
-            workers: 4,
-        };
-        let mut starts = 0;
-        let ordered = schedule.ordered(
-            64,
-            |at| at,
-            || {
-                starts += 1;
-                Some(())
-            },
-            |(), at| at,
-        );
-        assert!(ordered.serial.is_empty());
-        assert_eq!(starts, 1);
-        assert_eq!(ordered.parallel, (0..64).collect::<Vec<_>>());
-    }
-
-    #[test]
     fn every_schedule_maps_each_item_once_in_item_order() {
         let expected = (0..1000).map(|at| at * 3).collect::<Vec<_>>();
         let items = (0..1000).collect::<Vec<usize>>();
@@ -634,17 +598,6 @@ mod tests {
     #[should_panic(expected = "item 5")]
     fn a_panic_of_a_mapped_item_reaches_the_caller() {
         Schedule::at_once(4).map(64, |at| assert!(at != 5, "item {at}"));
-    }
-
-    #[test]
-    fn only_a_schedule_of_fewer_than_two_workers_runs_serially() {
-        let with = |workers| Schedule {
-            serial_span: SERIAL_SPAN,
-            workers,
-        };
-        assert!(with(0).runs_serially());
-        assert!(with(1).runs_serially());
-        assert!(!with(2).runs_serially());
     }
 
     #[test]

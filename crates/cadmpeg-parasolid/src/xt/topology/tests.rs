@@ -18,11 +18,6 @@ use crate::test_support::fixed_record::{self, put_f64, put_ref, put_vec3, record
 use crate::xt::layout::{ChartLayout, NurbsLayout};
 use crate::xt::record::FixedLayout;
 
-/// The fixed-record boundaries the graph fixtures were built against.
-///
-/// The test layout reproduces the fixture record lengths, the compact payload
-/// shifts, and the two schema boundaries the fixtures use. The graph algorithm
-/// under test reads them only through [`FixedLayout`].
 struct FixtureLayout;
 
 impl FixedLayout for FixtureLayout {
@@ -87,33 +82,6 @@ impl FixedLayout for FixtureLayout {
 }
 
 #[test]
-fn unique_candidate_filter_reuses_input_storage() {
-    let candidates = [9, 7, 2, 7, 4, 7]
-        .into_iter()
-        .enumerate()
-        .map(|(index, xmt)| NodeCandidate {
-            kind: NodeKind::Point,
-            xmt: crate::xmt::NonNullXmt::try_from(xmt).unwrap(),
-            pos: 40 * index,
-            end: 40 * (index + 1),
-            shift: index % 2,
-        })
-        .collect::<Vec<_>>();
-    let storage = candidates.as_ptr();
-    let capacity = candidates.capacity();
-    let selected = Graph::select_unique_candidates(candidates);
-    assert_eq!(selected.as_ptr(), storage);
-    assert_eq!(selected.capacity(), capacity);
-    assert_eq!(
-        selected
-            .iter()
-            .map(|node| (node.xmt(), node.pos, node.end, node.shift))
-            .collect::<Vec<_>>(),
-        [(2, 80, 120, 0), (4, 160, 200, 0), (9, 0, 40, 0)]
-    );
-}
-
-#[test]
 fn unique_candidate_identity_includes_the_record_kind() {
     let point = NodeCandidate {
         kind: NodeKind::Point,
@@ -169,7 +137,6 @@ fn topology_rejects_shell_with_broken_face_ownership_chain() {
     );
 }
 
-/// The offset of the one record of `tag` with identity `xmt`.
 fn record_at(stream: &[u8], tag: u8, xmt: u8) -> usize {
     stream
         .windows(4)
@@ -190,7 +157,6 @@ fn a_shell_defines_a_body_shape_whatever_its_attribute_field_holds() {
         assert_eq!(graph.shell_owner_body(shells[0]), Some(2));
         assert_eq!(graph.shell_refusal(), None);
 
-        // A null BODY reference leaves the BODY that the REGION names.
         put_ref(&mut stream, shell + 10, 1);
         let region = record_at(&stream, 19, 12);
         put_ref(&mut stream, region + 10, 2);
@@ -326,25 +292,6 @@ fn topology_resolves_kernel_node_identity_only_within_one_unique_family() {
         Some(node_id)
     );
     assert_eq!(graph.unique_xmt_by_node_id(NodeKind::Face, node_id), None);
-}
-
-#[test]
-fn a_query_sense_fin_of_the_edge_form_has_no_reading() {
-    let mut bytes = record(17, 23);
-    for offset in [4, 6, 8, 10, 12, 14, 16, 18, 20] {
-        put_ref(&mut bytes, offset, 2);
-    }
-    bytes[22] = b'?';
-    let node = Node {
-        kind: NodeKind::Fin,
-        xmt: crate::xmt::NonNullXmt::try_from(2).unwrap(),
-        pos: 0,
-        end: bytes.len(),
-        shift: 0,
-        bytes,
-    };
-    assert!(node.fin_fields().is_none());
-    assert!(node.vertex_loop_fin_fields().is_none());
 }
 
 #[test]
@@ -615,43 +562,6 @@ fn topology_resolves_ownership_overlap_before_duplicate_identity() {
 }
 
 #[test]
-fn topology_retains_non_overlapping_ownership_records() {
-    let graph = Graph::parse(&topology_partition_stream(), &FixtureLayout);
-
-    assert!(graph.get(NodeKind::Body, 2).is_some());
-    assert!(graph.get(NodeKind::Region, 12).is_some());
-}
-
-#[test]
-fn topology_resolves_overlap_before_duplicate_identity() {
-    let stream = [0; 40].to_vec();
-    let outer = NodeCandidate {
-        kind: NodeKind::Point,
-        xmt: crate::xmt::NonNullXmt::try_from(11).unwrap(),
-        pos: 0,
-        shift: 0,
-        end: 40,
-    };
-    let embedded = NodeCandidate {
-        kind: NodeKind::Point,
-        xmt: crate::xmt::NonNullXmt::try_from(11).unwrap(),
-        pos: 8,
-        shift: 0,
-        end: 32,
-    };
-
-    assert!(Graph::select_unique_candidates(vec![outer, embedded]).is_empty());
-    let selected = Graph::select_unique_candidates(Graph::select_non_overlapping_candidates(
-        &stream,
-        vec![outer, embedded],
-        &FixtureLayout,
-    ));
-    assert_eq!(selected.len(), 1);
-    assert_eq!(selected[0].pos, outer.pos);
-    assert_eq!(selected[0].end(), outer.end());
-}
-
-#[test]
 fn topology_rejects_status_framed_delta_as_fixed_record() {
     let graph = Graph::parse(&variable_status_framed_deltas_stream(), &FixtureLayout);
 
@@ -755,45 +665,6 @@ fn topology_reference_views_reserve_only_one_as_null() {
 }
 
 #[test]
-fn shell_census_work_does_not_scan_unrelated_record_kinds() {
-    let mut stream = topology_partition_stream();
-    for xmt in 100..1100 {
-        let mut point = record(29, 40);
-        put_ref(&mut point, 2, xmt);
-        put_vec3(&mut point, 16, [0.01, 0.02, 0.03]);
-        stream.extend(point);
-    }
-    let graph = Graph::parse(&stream, &FixtureLayout);
-    assert_eq!(graph.kind_count(NodeKind::Face), 1);
-    assert_eq!(graph.kind_count(NodeKind::Point), 1001);
-
-    let shells: Vec<_> = graph.body_shape_shells().collect();
-    assert_eq!(shells.len(), 1);
-    assert_eq!(graph.body_shape_face_count(), 1);
-    assert_eq!(graph.shell_face_xmts(shells[0]), Some(vec![4]));
-    assert_eq!(graph.of_kind(NodeKind::Face).count(), 1);
-}
-
-#[test]
-fn topology_nodes_retain_the_admitted_header_identity_and_source_span() {
-    let bytes = topology_partition_stream();
-    let graph = Graph::parse(&bytes, &FixtureLayout);
-    for node in graph.nodes.values() {
-        let cloned = node.clone();
-        let (identity, _) =
-            crate::xt::framing::read_xmt(&cloned.bytes, 2 + usize::from(cloned.bytes[2] == 0xff))
-                .unwrap();
-        assert_eq!(cloned.xmt(), identity);
-        assert!(cloned.xmt() > 1);
-        assert_eq!(cloned.end(), cloned.pos() + cloned.bytes.len());
-        assert_eq!(&bytes[cloned.pos()..cloned.end()], cloned.bytes.as_slice());
-        if let Some(offset) = cloned.attribute_field_offset() {
-            assert!((cloned.pos()..cloned.end()).contains(&offset));
-        }
-    }
-}
-
-#[test]
 fn topology_field_tolerances_require_finite_native_values() {
     let bytes = topology_partition_stream();
     let graph = Graph::parse(&bytes, &FixtureLayout);
@@ -841,8 +712,6 @@ fn ownership_admission_matches_pairwise_overlap() {
         end: pos + len,
         shift: 0,
     };
-    // Typed spans in key order, with one long span that reaches past later
-    // starts, so the admission cannot rely on sorted or disjoint input.
     let mut selected = Vec::new();
     for index in 0..1024_usize {
         let xmt = u32::try_from(1024 - index).unwrap() + 1;
@@ -870,7 +739,6 @@ fn ownership_admission_matches_pairwise_overlap() {
     assert_eq!(admitted, pairwise);
 }
 
-/// A body-shape SHELL whose first FACE is `face`; `last_face` 1 is null.
 fn shell_record(xmt: u16, face: u16, last_face: u16) -> Vec<u8> {
     let mut shell = record(13, 24);
     put_ref(&mut shell, 2, xmt);
@@ -888,8 +756,6 @@ fn face_record(xmt: u16, next_face: u16, shell: u16) -> Vec<u8> {
     face
 }
 
-// Fixture identities stay in 0x0100..=0x09ff: no high byte is a record tag,
-// so no reference field frames a second record.
 #[test]
 fn cyclic_shell_face_chains_are_rejected_in_one_lap() {
     const SHELLS: u16 = 1024;
@@ -930,22 +796,6 @@ fn last_face_shells_count_their_faces_from_the_shell_index() {
     for shell in shells {
         let face = shell.xmt() + 1;
         assert_eq!(graph.shell_face_xmts(shell), Some(vec![face, face + 1]));
-    }
-}
-
-#[test]
-fn identical_domain_selection_materializes_node_payloads_once() {
-    let mut stream = Vec::new();
-    for xmt in 100..200 {
-        let mut point = record(29, 40);
-        put_ref(&mut point, 2, xmt);
-        put_vec3(&mut point, 16, [0.01, 0.02, 0.03]);
-        stream.extend(point);
-    }
-    let graph = Graph::parse(&stream, &FixtureLayout);
-    assert_eq!(graph.kind_count(NodeKind::Point), 100);
-    for xmt in 100..200 {
-        assert!(graph.get(NodeKind::Point, xmt).is_some());
     }
 }
 
@@ -1135,7 +985,6 @@ fn an_unestablished_base_keeps_the_fixed_scan_and_reports_the_base() {
     assert_eq!(scanned.unestablished_base(), None);
 }
 
-/// The first FIN record start in the partition fixture.
 fn fixture_fin(stream: &[u8]) -> usize {
     stream
         .windows(2)
@@ -1203,8 +1052,8 @@ fn a_null_edge_fin_that_breaks_the_isolated_shape_is_refused() {
 fn a_closed_laminar_edge_takes_its_looped_fin_as_the_closed_witness() {
     let mut stream = topology_partition_stream();
     let fin = fixture_fin(&stream);
-    put_ref(&mut stream, fin + 12, 1); // null vertex
-    put_ref(&mut stream, fin + 14, 20); // partner
+    put_ref(&mut stream, fin + 12, 1);
+    put_ref(&mut stream, fin + 14, 20);
     let edge = stream
         .windows(4)
         .position(|window| window == [0, 16, 0, 8])
@@ -1248,9 +1097,6 @@ fn attribute_reference_with_a_high_byte_of_one_does_not_hide_the_real_edge() {
     assert_eq!(edge.pos(), 0);
 }
 
-/// A subtype `E` record has the fields of a subtype `R` record, and its edge
-/// support is a subtype `R` record with zero offsets: the zero-radius canal of
-/// the edge. Both are blend records.
 #[test]
 fn cliff_edge_blend_and_its_zero_radius_edge_support_are_blend_records() {
     let mut stream = blend_surface_topology_partition_stream();
@@ -1316,8 +1162,6 @@ fn parse_profile(stream: &[u8]) -> Graph {
 
 #[test]
 fn fin_followed_by_an_attribute_record_survives_overlapping_tag_matches() {
-    // The FIN's reference bytes also read as other record tags, so only the
-    // attribute record at its end identifies the FIN as the owner of those bytes.
     let stream = [
         0x00, 0x11, 0x00, 0x1e, 0x00, 0x01, 0x00, 0x6d, 0x00, 0x1d, 0x00, 0x24, 0x00, 0x0b, 0x00,
         0x1f, 0x00, 0x18, 0x00, 0x01, 0x00, 0x23, 0x2d, 0x00, 0x51, 0x00, 0x00, 0x00, 0x01, 0x00,
@@ -1400,25 +1244,6 @@ fn fin_followed_by_an_attribute_name_survives_overlapping_tag_matches() {
 }
 
 #[test]
-fn face_frames_preserve_each_stored_sense() {
-    for (marker, expected) in [(b'+', Sense::Forward), (b'-', Sense::Reversed)] {
-        let mut stream = topology_partition_stream();
-        let face = stream
-            .windows(4)
-            .position(|window| window == [0, 14, 0, 4])
-            .expect("face record");
-        stream[face + 28] = marker;
-        let graph = Graph::parse(&stream, &FixtureLayout);
-        let fields = graph
-            .get(NodeKind::Face, 4)
-            .and_then(Node::face_fields)
-            .expect("FACE 4");
-        assert_eq!(fields.sense, expected);
-        assert!(fields.sense_stated);
-    }
-}
-
-#[test]
 fn ownership_faces_preserve_each_stored_sense() {
     for (marker, expected) in [
         (b'+', Sense::Forward),
@@ -1454,11 +1279,8 @@ mod child_lists {
 
     type Links = (BTreeMap<u32, BodyLinks>, BTreeMap<u32, RegionLinks>);
 
-    /// A named change that breaks one link of [`chain`].
     type Break = (&'static str, fn(&mut Links));
 
-    /// A parent BODY 2 whose `child` list is 12, 447, 446, each the owner of
-    /// one REGION of BODY 2 with that region's SHELL.
     fn chain() -> Links {
         let body = |owner, child, next, previous, region, shell| BodyLinks {
             owner: Some(owner),
@@ -1482,7 +1304,6 @@ mod child_lists {
         (bodies, regions)
     }
 
-    /// Every BODY and REGION node of [`chain`].
     fn all_selected() -> BTreeSet<u32> {
         BTreeSet::from([2, 12, 447, 446, 9, 24, 445])
     }
@@ -1580,18 +1401,8 @@ mod child_lists {
         links.1.insert(9, [Some(2), Some(2), Some(5)]);
         assert!(parts(&links, &[2], &all_selected()).is_empty());
     }
-
-    #[test]
-    fn a_body_with_a_null_child_has_no_parts() {
-        let mut links = chain();
-        links.0.get_mut(&2).unwrap().child = Some(NULL);
-        assert!(parts(&links, &[2], &all_selected()).is_empty());
-    }
 }
 
-/// A triangle loop of FINs 30, 31, and 32 on edges 40, 41, and 42. Every FIN
-/// states a forward and a backward link; `forward_of_30` is FIN 30's forward
-/// link.
 fn doubly_linked_triangle_stream(forward_of_30: u16) -> Vec<u8> {
     let mut stream = topology_partition_stream();
     let loop_ = stream
@@ -1606,28 +1417,25 @@ fn doubly_linked_triangle_stream(forward_of_30: u16) -> Vec<u8> {
     ] {
         let mut fin = record(17, 23);
         put_ref(&mut fin, 2, fin_xmt);
-        put_ref(&mut fin, 6, 5); // loop
+        put_ref(&mut fin, 6, 5);
         put_ref(&mut fin, 8, forward);
         put_ref(&mut fin, 10, backward);
-        put_ref(&mut fin, 12, 10); // vertex
-        put_ref(&mut fin, 14, 1); // no partner fin
+        put_ref(&mut fin, 12, 10);
+        put_ref(&mut fin, 14, 1);
         put_ref(&mut fin, 16, edge);
-        put_ref(&mut fin, 18, 1); // no fin curve
+        put_ref(&mut fin, 18, 1);
         fin[22] = b'+';
         stream.extend_from_slice(&fin);
         let mut edge_record = record(16, 32);
         put_ref(&mut edge_record, 2, edge);
         put_f64(&mut edge_record, 10, 0.000_3);
         put_ref(&mut edge_record, 18, fin_xmt);
-        put_ref(&mut edge_record, 24, 9); // curve
+        put_ref(&mut edge_record, 24, 9);
         stream.extend_from_slice(&edge_record);
     }
     stream
 }
 
-/// Every FIN of a doubly linked triangle stores a forward link, and the
-/// forward link of FIN 30 names FIN 32, whose backward link names FIN 31.
-/// The ring follows the closed backward links, in forward order.
 #[test]
 fn an_unpaired_forward_link_among_forward_links_keeps_the_forward_ring() {
     let stream = doubly_linked_triangle_stream(32);

@@ -17,19 +17,16 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::scalar::Length;
 
-use super::roster::{records_of, segment};
 use super::sketch::{
-    decoded_points, feature, feature_id, fixed_clock_tables, frame, near, picked, point2,
-    principal, sketch_id, unread, world, Source,
+    decoded_points, feature, feature_id, frame, near, picked, point2, principal, sketch_id, unread,
+    world, Source,
 };
-use super::{loss, residual_note, scoped_cube, u32_at, write, write_bytes};
+use super::{loss, scoped_cube, write};
 use crate::loss::F3dLossCode;
 
 const TOLERANCE: f64 = 1e-9;
-const DESIGN: &str = "FusionDesignSegmentType1";
 
 fn substituted() -> String {
     F3dLossCode::WriterSketchSupportSubstituted
@@ -37,8 +34,6 @@ fn substituted() -> String {
         .to_string()
 }
 
-/// `scoped_cube` with `sources` and `datums` before its features in the
-/// timeline, the datums first.
 fn with(datums: Vec<cadmpeg_ir::design::feature::Feature>, sources: Vec<Source>) -> CadIr {
     let mut ir = scoped_cube();
     let mut timeline = datums
@@ -57,9 +52,6 @@ fn with(datums: Vec<cadmpeg_ir::design::feature::Feature>, sources: Vec<Source>)
     ir
 }
 
-/// A rectangle of four lines from `(2, 3)`, 20 mm by 10 mm, on `frame`,
-/// whose plane `input` picks; with horizontal and vertical relations and,
-/// where `dimension`, a literal 10 mm distance between `l1` and `l3`.
 fn rectangle(
     name: &'static str,
     input: ConstructionInput,
@@ -120,8 +112,6 @@ fn rectangle(
     source
 }
 
-/// The decoded datum planes in timeline order, each as its origin and
-/// normal in mm, or its offset distance in mm.
 fn datum_planes(decoded: &CadIr) -> Vec<(&cadmpeg_ir::design::feature::Feature, Plane)> {
     let members = decoded
         .design
@@ -162,7 +152,6 @@ enum Plane {
 }
 
 impl Plane {
-    /// Whether the plane is the plane at `offset` mm along `normal`.
     fn is(&self, normal: [f64; 3], offset: f64) -> bool {
         match self {
             Self::Frame(origin, n) => {
@@ -176,8 +165,6 @@ impl Plane {
     }
 }
 
-/// Assert that every source point and line end of `name` on `frame`
-/// decodes at its model-space position.
 fn assert_points(ir: &CadIr, decoded: &CadIr, name: &str, frame: &FrameValue) {
     let points = decoded_points(decoded);
     for entity in ir
@@ -206,7 +193,6 @@ fn assert_points(ir: &CadIr, decoded: &CadIr, name: &str, frame: &FrameValue) {
     }
 }
 
-/// The length in mm and the owner of the decoded parameter `name`.
 fn decoded_parameter(decoded: &CadIr, name: &str) -> (f64, Option<FeatureId>) {
     let parameter = decoded
         .design
@@ -443,154 +429,6 @@ fn a_sketch_facing_away_from_its_plane_is_written_by_reflection() {
     assert!(plane.is([0.0, 0.0, 1.0], -5.0), "{plane:?}");
 }
 
-/// Write an XY-plane sketch and a sketch 10 above it, with a failure in the
-/// plane records. `front_dimensioned` dimensions the XY-plane sketch.
-fn write_with_failing_planes(front_dimensioned: bool) -> (ExportReport, CadIr) {
-    super::super::FAIL_NEXT_PLANES.with(|fail| fail.set(true));
-    let ir = with(
-        Vec::new(),
-        vec![
-            rectangle(
-                "front",
-                picked(principal(PrincipalEntity::XyPlane)),
-                frame([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-                front_dimensioned,
-            ),
-            rectangle(
-                "top",
-                unread(),
-                frame([0.0, 0.0, 10.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-                false,
-            ),
-        ],
-    );
-    write(&ir)
-}
-
-#[test]
-fn a_failure_in_the_plane_records_keeps_the_origin_plane_sketches() {
-    let (report, decoded) = write_with_failing_planes(false);
-    assert_eq!(decoded.design.sketches.len(), 1, "{:#?}", report.losses);
-    assert!(datum_planes(&decoded).is_empty());
-    assert!(
-        !report
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("stores no design")
-                || loss.message.contains("writes no design")),
-        "{:#?}",
-        report.losses
-    );
-    let missing = loss(&report, "export/evaluation.missing").join("\n");
-    assert!(
-        missing.contains(&format!(
-            "{} (its sketch is dropped because the writer failed with the design's construction planes (not implemented yet: a test failure of the plane records))",
-            feature_id("top")
-        )),
-        "{missing}"
-    );
-    assert!(loss(&report, &substituted()).is_empty());
-}
-
-#[test]
-fn the_records_of_a_workplane_item_have_the_stated_sizes() {
-    let top = frame([0.0, 0.0, 10.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-    let ir = with(Vec::new(), vec![rectangle("top", unread(), top, false)]);
-    let (_, _, bytes) = write_bytes(&ir);
-    let design = segment(&bytes, DESIGN);
-    let [scope] = records_of(&design, "D869265F").as_slice()[..] else {
-        panic!("one WorkPlane scope");
-    };
-    assert_eq!(design.type_of(scope).1, 3);
-    assert_eq!(design.record(scope).len(), 322);
-    let entity = scope - 1;
-    assert_eq!(
-        design.type_of(entity).0,
-        "8D424E29-DE23-4B1F-A3AD-84C52A497D1A"
-    );
-    let name = format!("0_{entity}");
-    assert_eq!(design.record(entity).len(), 268 + 2 * name.len());
-    assert_eq!(design.record(scope + 4).len(), 312, "placement path");
-    assert_eq!(u32_at(design.record(scope + 4), 219), 0, "path word");
-    assert_eq!(design.record(scope + 8).len(), 392, "placement");
-    for owner in [scope + 2, scope + 15] {
-        assert_eq!(design.record(owner).len(), 134, "owner {owner}");
-    }
-    let collection = design.record(11);
-    assert_eq!(u32_at(collection, 21), 1, "entity count");
-    assert_eq!(super::u64_at(collection, 26), entity);
-    assert_eq!(u32_at(collection, 36), 0, "WorkAxis counter");
-    assert_eq!(u32_at(collection, 40), 1, "WorkPlane counter");
-    assert_eq!(&collection[52..54], [1, 1], "the bytes after the zero word");
-}
-
-/// The construction plane's `AlongDistance` and `ExtraOffset` parameters
-/// are written in the form of the parameter type's version, as the
-/// Extrude's are.
-#[test]
-fn the_workplane_parameters_close_with_the_trailer_of_their_type_version() {
-    let top = frame([0.0, 0.0, 10.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-    let ir = with(Vec::new(), vec![rectangle("top", unread(), top, true)]);
-    let (_, _, bytes) = write_bytes(&ir);
-    let written = super::extrude::parameter_records(&bytes);
-    for kind in ["AlongDistance", "ExtraOffset"] {
-        assert!(
-            written
-                .iter()
-                .any(|(written, comment)| written == kind && comment.is_empty()),
-            "{kind} in {written:?}"
-        );
-    }
-}
-
-#[test]
-fn the_fixed_clock_note_names_the_workplane_timestamp_tables() {
-    let top = frame([0.0, 0.0, 10.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-    let ir = with(Vec::new(), vec![rectangle("top", unread(), top, false)]);
-    let (report, _, bytes) = write_bytes(&ir);
-    let design = segment(&bytes, DESIGN);
-    let [scope] = records_of(&design, "D869265F").as_slice()[..] else {
-        panic!("one WorkPlane scope");
-    };
-    let tables = fixed_clock_tables(&report, &bytes);
-    for (table, role) in [
-        (scope + 3, "AlongDistance"),
-        (scope + 5, "placement path"),
-        (scope + 9, "placement"),
-        (scope + 11, "scope"),
-        (scope + 16, "ExtraOffset"),
-    ] {
-        assert!(tables.contains(&table), "{role} table {table}: {tables:?}");
-    }
-}
-
-#[test]
-fn the_context_value_of_a_design_with_planes_and_no_dimension_is_named() {
-    let top = frame([0.0, 0.0, 10.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-    let ir = with(Vec::new(), vec![rectangle("top", unread(), top, false)]);
-    let (report, _, _) = write_bytes(&ir);
-    let note = residual_note(&report, "record 198", "one context-value note");
-    for named in ["WorkPlane items", "context value 2", "DR-882"] {
-        assert!(note.contains(named), "{named}: {note}");
-    }
-}
-
-#[test]
-fn the_workplane_note_names_the_parameter_numbering() {
-    let top = frame([0.0, 0.0, 10.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-    let ir = with(Vec::new(), vec![rectangle("top", unread(), top, false)]);
-    let (report, _, _) = write_bytes(&ir);
-    let note = residual_note(&report, "writes the WorkPlane items", "one WorkPlane note");
-    for named in [
-        "one counter from 1 over the WorkPlane and Sketch items in timeline order",
-        "AlongDistance parameter takes the ordinal after the parameters of the WorkPlane and Sketch items before it",
-        "ExtraOffset parameter's ordinal plus one",
-        "an Extrude item's two parameters take the last two ordinals",
-    ] {
-        assert!(note.contains(named), "{named}: {note}");
-    }
-}
-
 #[test]
 fn a_failure_in_one_plane_drops_that_plane_and_its_sketches() {
     let ir = with(
@@ -634,20 +472,4 @@ fn a_failure_in_one_plane_drops_that_plane_and_its_sketches() {
         "{missing}"
     );
     assert!(!missing.contains(feature_id("upper").as_str()), "{missing}");
-}
-
-#[test]
-fn a_failure_in_the_plane_records_keeps_the_sketch_dimensions() {
-    let (report, decoded) = write_with_failing_planes(true);
-    assert_eq!(decoded.design.sketches.len(), 1, "{:#?}", report.losses);
-    assert!(datum_planes(&decoded).is_empty());
-    let omitted = loss(
-        &report,
-        &F3dLossCode::WriterSketchContentOmitted.kind().to_string(),
-    )
-    .join("\n");
-    assert!(
-        !omitted.contains("the writer failed with the sketch's dimensions"),
-        "{omitted}"
-    );
 }

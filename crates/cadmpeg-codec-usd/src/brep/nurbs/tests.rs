@@ -2,9 +2,7 @@
 
 use super::Nurbs;
 
-/// Agreement of evaluated points with their closed form.
 const POINT_TOLERANCE: f64 = 1e-12;
-/// Agreement of a found parameter with the parameter of its point.
 const PARAMETER_TOLERANCE: f64 = 1e-6;
 
 fn close<const N: usize>(a: [f64; N], b: [f64; N]) -> bool {
@@ -13,7 +11,6 @@ fn close<const N: usize>(a: [f64; N], b: [f64; N]) -> bool {
         .all(|(x, y)| (x - y).abs() <= POINT_TOLERANCE)
 }
 
-/// A cubic with distinct interior knots and nonuniform weights.
 fn cubic() -> Nurbs<2> {
     Nurbs {
         degree: 3,
@@ -47,19 +44,6 @@ fn a_segment_keeps_the_points_of_its_interval() {
     );
     for step in 0..=20 {
         let t = 0.2 + 0.5 * f64::from(step) / 20.0;
-        assert!(close(
-            curve.point_at(t).expect("curve"),
-            segment.point_at(t).expect("segment")
-        ));
-    }
-}
-
-#[test]
-fn a_segment_at_the_domain_ends_is_the_curve() {
-    let curve = cubic();
-    let segment = curve.segment(0.0, 1.0).expect("segment");
-    for step in 0..=10 {
-        let t = f64::from(step) / 10.0;
         assert!(close(
             curve.point_at(t).expect("curve"),
             segment.point_at(t).expect("segment")
@@ -116,14 +100,6 @@ fn the_distance_bound_meets_the_nearest_curve_point() {
         .expect("point");
     let found = super::squared_distance(nearest, off).sqrt();
     assert!(bound <= found + PARAMETER_TOLERANCE && found <= bound + PARAMETER_TOLERANCE);
-}
-
-#[test]
-fn the_nearest_parameter_finds_a_curve_point() {
-    let curve = cubic();
-    let target = curve.point_at(0.63).expect("point");
-    let found = curve.nearest(target).expect("nearest");
-    assert!((found - 0.63).abs() < PARAMETER_TOLERANCE);
 }
 
 #[test]

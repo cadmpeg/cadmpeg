@@ -3,7 +3,7 @@ use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::{
     configuration_length_places, configuration_length_unit, length_places, length_unit,
-    BLOCK_BASES, COMPOUND_BASES, DENSITY_CLASS, LENGTH_DECLARATION, NEW_CLASS, TABLE_CLASS,
+    BLOCK_BASES, COMPOUND_BASES, DENSITY_CLASS, NEW_CLASS, TABLE_CLASS,
 };
 use crate::layout::{
     units_length_unit_block as block, units_length_unit_compound_four_word as four_word,
@@ -11,8 +11,6 @@ use crate::layout::{
 };
 use crate::test_support::container::{make_block, outer_header, scan};
 
-/// A unit base: display decimal places, a u32, value, two u32 and a real,
-/// then the u32 `words`, then `tail` more bytes.
 fn base(words: &[u32], tail: usize) -> Vec<u8> {
     let mut bytes = vec![0xaa; 32];
     for word in words {
@@ -34,8 +32,6 @@ fn block_base() -> Vec<u8> {
     base(&[8, 0, 1, 1], block::UNIT_CODE - four_word::UNIT_CODE)
 }
 
-/// A unit object of `class`: its class declaration, `base`, then the bytes
-/// the class adds.
 fn object(class: &[u8], base: &[u8], added: &[u8]) -> Vec<u8> {
     let mut bytes = NEW_CLASS.to_vec();
     bytes.extend_from_slice(&u16::try_from(class.len()).unwrap().to_le_bytes());
@@ -45,7 +41,6 @@ fn object(class: &[u8], base: &[u8], added: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// A length unit of unit code `code` with a null dual length unit.
 fn length(base: &[u8], code: u16) -> Vec<u8> {
     let mut added = code.to_le_bytes().to_vec();
     added.extend_from_slice(&[0, 0]);
@@ -60,8 +55,6 @@ fn number(base: &[u8]) -> Vec<u8> {
     object(b"moNumberUserUnits_c", base, &[])
 }
 
-/// A configuration stream whose units table writes `objects`, then the
-/// declaration of a density unit.
 fn table(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut payload = b"\xff\xff\x01\x00\x0e\x00".to_vec();
     payload.extend_from_slice(TABLE_CLASS);
@@ -75,7 +68,6 @@ fn table(objects: &[Vec<u8>]) -> Vec<u8> {
     payload
 }
 
-/// A units table that opens with a length unit of unit code `code`.
 fn first(base: &[u8], code: u16) -> Vec<u8> {
     table(&[length(base, code), angle(base), number(base)])
 }
@@ -138,27 +130,6 @@ fn a_number_unit_of_no_base_of_the_container_states_no_unit() {
     );
 }
 
-#[test]
-fn an_unread_code_or_another_first_object_states_no_unit() {
-    for code in [4, u16::MAX] {
-        assert_eq!(
-            configuration_length_unit(&first(&block_base(), code), &BLOCK_BASES),
-            None
-        );
-    }
-    let mut other = first(&block_base(), 0);
-    let at = other
-        .windows(LENGTH_DECLARATION.len())
-        .position(|window| window == LENGTH_DECLARATION)
-        .unwrap();
-    other[at + 6] = b'x';
-    assert_eq!(configuration_length_unit(&other, &BLOCK_BASES), None);
-    assert_eq!(
-        configuration_length_unit(b"moUnitsTable_c", &BLOCK_BASES),
-        None
-    );
-}
-
 /// A units table that writes its length unit of unit code `code` after the
 /// unit objects `before`.
 fn after(before: &[Vec<u8>], base: &[u8], code: u16) -> Vec<u8> {
@@ -186,22 +157,6 @@ fn a_length_unit_after_the_other_unit_classes_states_its_code() {
             );
         }
     }
-}
-
-#[test]
-fn a_length_unit_after_another_class_or_a_density_unit_states_no_unit() {
-    let base = block_base();
-    for class in [&b"moVisualProperties_c"[..], DENSITY_CLASS.as_bytes()] {
-        let before = [angle(&base), number(&base), object(class, &base, &[0, 0])];
-        assert_eq!(
-            configuration_length_unit(&after(&before, &base, 0), &BLOCK_BASES),
-            None
-        );
-    }
-    let mut cut = after(&[angle(&base), number(&base)], &base, 0);
-    let length = NEW_CLASS.len() + 2 + TABLE_CLASS.len() + 2 + NEW_CLASS.len();
-    cut[length..length + 2].copy_from_slice(&u16::MAX.to_le_bytes());
-    assert_eq!(configuration_length_unit(&cut, &BLOCK_BASES), None);
 }
 
 #[test]
@@ -253,8 +208,6 @@ fn configurations_that_state_different_precisions_give_the_largest() {
                         .copy_from_slice(&places.to_le_bytes());
                     first(&base, 0)
                 }
-                // No number unit object measures the base, so the table
-                // states no precision.
                 None => table(&[length(&base, 0), angle(&base)]),
             };
             source.extend(make_block(

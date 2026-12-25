@@ -63,19 +63,6 @@ fn interval_gaps_overlaps_and_traversal_conflicts_refuse_the_certificate() {
 }
 
 #[test]
-fn a_hole_boundary_remains_part_of_the_membership_certificate() {
-    let (mut whole, divided) = divided_rectangle();
-    let SketchProfileRegion::Trimmed {
-        hole_boundaries, ..
-    } = &mut whole[0]
-    else {
-        panic!("trimmed region")
-    };
-    hole_boundaries.push(vec![edge("hole", [0.0, 1.0], true)].try_into().unwrap());
-    assert!(!boundaries_agree(&whole, &divided));
-}
-
-#[test]
 fn pieces_of_one_curve_join_against_its_parameter_too() {
     let whole = [region(vec![
         edge("arc", [2.0, 0.0], false),

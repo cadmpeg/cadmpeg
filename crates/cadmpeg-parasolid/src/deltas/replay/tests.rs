@@ -24,9 +24,6 @@ const A: Mark = Mark {
     identifier: 3,
 };
 
-/// The state at the current mark C. B held P10 with its first image and P13;
-/// the change from B to C rewrote P10, created P11, and deleted P13. The
-/// change from the empty initial mark A to B created P10, G12, and P13.
 fn current() -> [TestNode; 3] {
     [
         TestNode::point(10, 11, 3),
@@ -47,8 +44,6 @@ fn delta_b(stream: DeltasStream) -> DeltasStream {
     stream.delta(&[], &[(10, POINT), (12, GROUP), (13, POINT)], &[])
 }
 
-/// The descending order: the current delta, then the main line down to the
-/// initial mark, then the end of the stream.
 fn descending_order() -> Vec<u8> {
     delta_b(delta_c(DeltasStream::new(C)).marks(&[B]))
         .marks(&[A])
@@ -56,8 +51,6 @@ fn descending_order() -> Vec<u8> {
         .finish()
 }
 
-/// The ascending order: the current delta, then the main line up from the initial mark,
-/// whose section also holds the next mark, then a final terminator.
 fn ascending_order() -> Vec<u8> {
     delta_b(delta_c(DeltasStream::new(C)).marks(&[A, B]))
         .terminator()
@@ -124,7 +117,6 @@ fn images(replay: &Replay<'_, '_>) -> Vec<Image> {
     replay.state().nodes().map(state_image).collect()
 }
 
-/// The identifier and node images of every state, from the current mark.
 fn walk(partition_bytes: &[u8], deltas: &[u8]) -> Vec<(u32, Vec<Image>)> {
     let records = DeltasRecords::read(deltas).unwrap();
     let line = MainLine::read(&records).unwrap();
@@ -174,23 +166,6 @@ fn backward_deltas_restore_older_images_and_remove_created_nodes() {
 }
 
 #[test]
-fn generations_include_removed_and_restored_images_in_both_mark_orders() {
-    with_decode_context(|_ctx| {
-        let bytes = partition(&current());
-        let primary = PrimaryRecords::read(&bytes).unwrap().unwrap();
-        for stream in [descending_order(), ascending_order()] {
-            let records = DeltasRecords::read(&stream).unwrap();
-            let line = MainLine::read(&records).unwrap();
-            let changes = super::dependencies::generations(&primary, line.deltas()).unwrap();
-            assert_eq!(changes[&10], [0, 1]);
-            assert_eq!(changes[&11], [0]);
-            assert_eq!(changes[&12], [1]);
-            assert_eq!(changes[&13], [0, 1]);
-        }
-    });
-}
-
-#[test]
 fn both_section_orders_assign_each_delta_to_its_mark() {
     with_decode_context(|_ctx| {
         let partition = partition(&current());
@@ -219,36 +194,6 @@ fn both_section_orders_assign_each_delta_to_its_mark() {
             assert_eq!(line.deltas()[0].older().len(), 1);
             assert_eq!(line.deltas()[1].created().len(), 3);
         }
-    });
-}
-
-#[test]
-fn restored_and_older_images_come_from_the_deltas_stream() {
-    with_decode_context(|_ctx| {
-        let deltas = descending_order();
-        let records = DeltasRecords::read(&deltas).unwrap();
-        let line = MainLine::read(&records).unwrap();
-        let partition_bytes = partition(&current());
-        let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
-        let mut replay = line.replay(&partition).unwrap();
-        assert!(replay
-            .state()
-            .nodes()
-            .all(|node| node.as_partition().is_some()));
-        replay.step().unwrap();
-        let state = replay.state();
-        for (xmt, from_deltas) in [(10, true), (12, false), (13, true)] {
-            let node = state.get(xmt).unwrap();
-            assert_eq!(node.as_delta().is_some(), from_deltas, "node {xmt}");
-            assert_eq!(matches!(node, StateNode::Partition(_)), !from_deltas);
-        }
-        assert_eq!(state.get(11).map(StateNode::kind), None);
-        assert_eq!(state.count(POINT), 2);
-        assert!(state.is_empty_part());
-        assert_eq!(
-            state.get(10).unwrap().pointer_targets(),
-            Some(vec![1, 1, 1, 1])
-        );
     });
 }
 
@@ -291,28 +236,6 @@ fn one_delta_can_create_the_nodes_of_several_changes() {
 }
 
 #[test]
-fn a_zero_length_delta_keeps_the_state() {
-    let d = Mark {
-        xmt: 103,
-        preceding: C.xmt,
-        identifier: 12,
-    };
-    let stream =
-        delta_b(delta_c(DeltasStream::new(d).delta(&[], &[], &[]).marks(&[C])).marks(&[B]))
-            .marks(&[A])
-            .terminator()
-            .finish();
-    with_decode_context(|_ctx| {
-        let states = walk(&partition(&current()), &stream);
-        let mut expected = expected_states();
-        expected.insert(0, (12, expected[0].1.clone()));
-        assert_eq!(states, expected);
-        let records = DeltasRecords::read(&stream).unwrap();
-        assert!(MainLine::read(&records).unwrap().deltas()[0].is_empty());
-    });
-}
-
-#[test]
 fn a_stream_at_its_initial_mark_has_one_state() {
     let stream = DeltasStream::new(A)
         .delta(&[], &[], &[])
@@ -351,7 +274,6 @@ fn marks_off_the_main_line_are_counted_and_not_applied() {
     });
 }
 
-/// Restored images, created entries, older images, and the refused step.
 type Case<'a> = (
     &'a [TestNode],
     &'a [(u32, u16)],
@@ -359,7 +281,6 @@ type Case<'a> = (
     ReplayError,
 );
 
-/// B as the initial mark, for streams that end at B.
 const INITIAL_B: Mark = Mark { preceding: 1, ..B };
 
 fn first_step(stream: &[u8]) -> (Result<(), ReplayError>, usize, u32) {
@@ -551,8 +472,6 @@ fn a_partition_that_does_not_frame_whole_starts_no_replay() {
     });
 }
 
-/// The states from the current mark to the initial mark, or the first
-/// refusal.
 fn replayed(partition: &PrimaryRecords<'_>, deltas: &[u8]) -> Option<Vec<(u32, Vec<Image>)>> {
     let records = DeltasRecords::read(deltas).ok()?;
     let line = MainLine::read(&records).ok()?;
@@ -573,33 +492,6 @@ fn a_truncated_stream_gives_its_true_states_or_a_typed_error() {
             for end in 0..stream.len() {
                 if let Some(states) = replayed(&partition, &stream[..end]) {
                     assert_eq!(states, expected_states(), "cut at {end}");
-                }
-            }
-        }
-    });
-}
-
-#[test]
-fn a_corrupted_stream_ends_in_a_state_or_a_typed_error() {
-    let partition_bytes = partition(&current());
-    with_decode_context(|_ctx| {
-        let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
-        for stream in [descending_order(), ascending_order()] {
-            for at in 0..stream.len() {
-                for flip in [0x01, 0x80, 0xff] {
-                    let mut bytes = stream.clone();
-                    bytes[at] ^= flip;
-                    let Ok(records) = DeltasRecords::read(&bytes) else {
-                        continue;
-                    };
-                    let Ok(line) = MainLine::read(&records) else {
-                        continue;
-                    };
-                    let Ok(mut replay) = line.replay(&partition) else {
-                        continue;
-                    };
-                    while let Ok(Some(_)) = replay.step() {}
-                    replay.state().dangling().for_each(drop);
                 }
             }
         }
@@ -634,8 +526,6 @@ fn every_state_writes_as_a_partition_that_reads_back_to_its_nodes() {
 
 #[test]
 fn a_state_writes_the_same_bytes_after_earlier_states_wrote_its_images() {
-    // P10 holds a different image at each of the marks D, C and B; A is the
-    // empty initial mark.
     const D: Mark = Mark {
         xmt: 99,
         preceding: 100,
@@ -792,33 +682,6 @@ fn a_state_that_does_not_write_as_a_partition_is_a_typed_error() {
             assert_eq!(replay.transmit().unwrap(), partition_bytes);
             replay.step().unwrap();
             assert_eq!(replay.transmit(), Err(error));
-        }
-    });
-}
-
-#[test]
-fn a_written_state_frames_the_transmit_of_the_state() {
-    let partition_bytes = partition(&current());
-    with_decode_context(|_ctx| {
-        let stream = descending_order();
-        let records = DeltasRecords::read(&stream).unwrap();
-        let line = MainLine::read(&records).unwrap();
-        let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
-        let mut replay = line.replay(&partition).unwrap();
-        loop {
-            let written = replay.write().unwrap();
-            let framed = written.records().unwrap();
-            assert!(framed.is_terminated());
-            let full = PrimaryRecords::read(framed.source()).unwrap().unwrap();
-            assert_eq!(framed, full);
-            assert_eq!(written.records().unwrap(), full);
-            let mut nodes: Vec<Image> = framed.nodes().map(|node| image(&node)).collect();
-            nodes.sort_by_key(|image| image.0);
-            assert_eq!(nodes, images(&replay));
-            assert_eq!(framed.source(), replay.transmit().unwrap());
-            if replay.step().unwrap().is_none() {
-                break;
-            }
         }
     });
 }

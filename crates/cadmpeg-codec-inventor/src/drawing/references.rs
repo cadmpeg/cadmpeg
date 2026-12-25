@@ -244,10 +244,6 @@ fn read_external(
     })
 }
 
-/// The id of the given-up record that `record` fails its links for: for a
-/// sheet, the first local view it names that `refused` holds by its segment
-/// token and ordinal; for a cached view, the reference tables of its own
-/// segment whose required section gave up.
 pub(super) fn refused_link<'r>(
     record: &super::Record,
     refused: &'r std::collections::BTreeMap<(String, u32), String>,

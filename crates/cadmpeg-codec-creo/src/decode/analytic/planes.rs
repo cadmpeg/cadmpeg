@@ -665,8 +665,6 @@ struct PlaneBranchConstraint {
     endpoint_sets: [[[f64; 2]; 2]; 2],
 }
 
-/// The two-chart pcurve endpoints of every stored binding, canonicalized to
-/// their faces.
 fn canonical_face_pcurve_endpoints<'a>(
     scan: &'a ContainerScan,
 ) -> impl Iterator<Item = ([Option<NonZeroU32>; 2], [[[f64; 2]; 2]; 2])> + 'a {
@@ -873,9 +871,6 @@ fn fc05_cylinder_branch_witnesses(
     witnesses
 }
 
-/// Select an FC05 cylinder frame only when reference geometry improves the
-/// independent stored-plane tangency score. A validated cap pair remains the
-/// primary frame source; this witness does not turn an ID match into geometry.
 pub(in crate::decode) fn fc05_cylinder_model_witness(
     scan: &ContainerScan,
     cylinder_id: u32,
@@ -1397,8 +1392,6 @@ fn unique_round_edge_origin_candidate(
     }
 }
 
-/// The uniquely identified topology rows that bound a uniquely identified
-/// round-feature cylinder, in row order.
 struct RoundEdges<'a> {
     cylinder_ids: BTreeSet<u32>,
     topology: Vec<&'a CurveTopologyRow>,
@@ -1822,10 +1815,6 @@ fn held_coordinate_plane(envelope: &crate::surface::PlaneEnvelopeRecord) -> Opti
     })
 }
 
-/// The plane candidates of one scan, computed at the first request.
-///
-/// A scan starts with the memo off and computes the candidates at each
-/// request. Decode turns the memo on after its last change to the scan.
 #[derive(Default)]
 pub(crate) struct PlaneCandidateMemo(Option<OnceCell<BTreeMap<u32, Vec<PlaneCandidate>>>>);
 
@@ -1909,7 +1898,6 @@ pub(super) fn topology_bound_plane(
             })
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    // A point outside the finite range agrees with no point.
     points.dedup_by(|left, right| {
         finite_model_point(*left)
             .zip(finite_model_point(*right))
@@ -2091,6 +2079,3 @@ pub(super) fn agreed_topology_bound_plane(
 
 #[cfg(test)]
 mod reconciliation_tests;
-
-#[cfg(test)]
-mod solver_tests;

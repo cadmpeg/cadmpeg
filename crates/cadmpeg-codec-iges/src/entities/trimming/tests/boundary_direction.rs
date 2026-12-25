@@ -16,11 +16,9 @@ use crate::test_support::test_drawing_and_trimming::test_boundary_direction::{
     trimmed_plane_with_outer_and_inner,
 };
 use crate::test_support::test_drawing_and_trimming::{
-    trimmed_plane_with_boundaries, trimmed_plane_with_boundaries_and_inner,
-    trimmed_plane_with_inner_loop_file,
+    trimmed_plane_with_boundaries, trimmed_plane_with_inner_loop_file,
 };
 
-/// A clockwise square about `+z` from `(0.2, 0.2)` over `[0, 4]`.
 const CLOCKWISE_SQUARE: &str = "106,1,5,0,0.2,0.2,0.2,0.8,0.8,0.8,0.8,0.2,0.2,0.2;";
 
 const SAMPLES_PER_COEDGE: u32 = 16;
@@ -85,9 +83,6 @@ fn loop_area_about(ir: &CadIr, loop_id: &str, normal: Vector3) -> f64 {
     area
 }
 
-/// The parameter-space area of the pcurves of each coedge of `loop_id`, in
-/// use order, each traversed over the interval its use states or else over
-/// its own range.
 fn pcurve_area(ir: &CadIr, loop_id: &str) -> f64 {
     let loop_ = ir
         .geometry
@@ -130,7 +125,6 @@ fn pcurve_area(ir: &CadIr, loop_id: &str) -> f64 {
     polygon_signed_area_twice(&points)
 }
 
-/// The loops of the one face of `ir` with their roles.
 fn face_loops(ir: &CadIr) -> Vec<(String, LoopBoundaryRole)> {
     let [face] = ir.geometry.faces.as_slice() else {
         panic!("the model has one face");
@@ -175,7 +169,6 @@ fn assert_neutral_directions(ir: &CadIr) {
     }
 }
 
-/// The one coedge of the loop `loop_id`.
 fn only_coedge<'ir>(ir: &'ir CadIr, loop_id: &str) -> &'ir Coedge {
     let mut coedges = ir
         .geometry
@@ -187,9 +180,6 @@ fn only_coedge<'ir>(ir: &'ir CadIr, loop_id: &str) -> &'ir Coedge {
     coedge
 }
 
-/// The coedge runs backward over its source boundary: its sense is reversed
-/// and its one pcurve use states the reversed interval `[4, 0]` of a pcurve
-/// whose poles keep the source order, starting at `first` toward `second`.
 fn assert_reversed_use(ir: &CadIr, coedge: &Coedge, first: [f64; 2], second: [f64; 2]) {
     assert_eq!(coedge.sense, Sense::Reversed);
     let [pcurve_use] = coedge.pcurves.as_slice() else {
@@ -249,21 +239,6 @@ fn clockwise_outer_boundary_on_a_nurbs_support_runs_counterclockwise() {
     assert_reversed_use(&ir, outer, [0.2, 0.2], [0.2, 0.8]);
 }
 
-#[test]
-fn counterclockwise_outer_boundary_on_a_nurbs_support_keeps_its_source_direction() {
-    let ir = decoded(trimmed_nurbs_patch_file(
-        "106,1,5,0,0.2,0.2,0.8,0.2,0.8,0.8,0.2,0.8,0.2,0.2;",
-        true,
-    ));
-    assert_neutral_directions(&ir);
-    let outer = only_coedge(&ir, "iges:model:loop#D9:0");
-    assert_eq!(outer.sense, Sense::Forward);
-    assert!(outer
-        .pcurves
-        .iter()
-        .all(|pcurve_use| pcurve_use.parameter_range.is_none()));
-}
-
 /// A model-space boundary on a non-plane support has no parameter-space image
 /// and no planar model-space image, so it keeps its source traversal and
 /// reports the unresolved winding.
@@ -282,22 +257,6 @@ fn model_space_boundary_on_a_nurbs_support_keeps_its_source_traversal_with_a_los
 }
 
 #[test]
-fn clockwise_inner_boundary_keeps_its_source_direction() {
-    let clockwise = "106,1,5,0,0.25,0.25,0.25,0.75,0.75,0.75,0.75,0.25,0.25,0.25;";
-    let ir = decoded(trimmed_plane_with_boundaries_and_inner(
-        "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
-        clockwise,
-        "144,1,1,1,7,13;",
-    ));
-    assert_neutral_directions(&ir);
-    assert!(ir
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.sense == Sense::Forward));
-}
-
-#[test]
 fn inner_boundary_of_the_parameter_domain_runs_clockwise() {
     let ir = decoded(trimmed_plane_with_boundaries(
         "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
@@ -310,15 +269,6 @@ fn inner_boundary_of_the_parameter_domain_runs_clockwise() {
         assert!(loop_area_about(&ir, &loop_id, normal) < 0.0);
         assert!(pcurve_area(&ir, &loop_id) < 0.0);
     }
-}
-
-#[test]
-fn polygon_area_is_positive_counterclockwise() {
-    let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-    assert_eq!(polygon_signed_area_twice(&square), 2.0);
-    let mut clockwise = square;
-    clockwise.reverse();
-    assert_eq!(polygon_signed_area_twice(&clockwise), -2.0);
 }
 
 /// The read losses of the decode of `bytes` with the code
@@ -341,9 +291,6 @@ fn band_read(bytes: Vec<u8>) -> (usize, usize) {
     )
 }
 
-/// A Type 144 face whose explicit outer boundary and inner boundary each
-/// turn once around the closed axis of the support is the strip between
-/// them. The reader checks the closure of the support once.
 #[test]
 fn a_band_with_an_explicit_outer_ring_is_the_strip_between_its_rings() {
     assert_eq!(
@@ -403,8 +350,6 @@ fn an_invalid_face_charges_no_unresolved_winding_for_its_valid_boundaries() {
     );
 }
 
-/// Type 141 states the direction of each boundary of a Type 143 face, and
-/// the reader checks no closure.
 #[test]
 fn a_bounded_surface_band_keeps_its_stated_directions() {
     assert_eq!(

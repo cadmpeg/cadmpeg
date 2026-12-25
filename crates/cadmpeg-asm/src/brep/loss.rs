@@ -12,12 +12,25 @@ use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::ProceduralCurve;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// Record counts by native kind.
+/// The message of each support side of `curves` that keeps a native parameter
+/// curve without a neutral surface.
+pub fn unmapped_support_charts(curves: &[ProceduralCurve]) -> impl Iterator<Item = String> + '_ {
+    curves.iter().flat_map(|curve| {
+        curve.unmapped_support_sides().map(|side| {
+            format!(
+                "Curve {} support side {side} retains its native pcurve without a neutral surface chart",
+                curve.id
+            )
+        })
+    })
+}
+
 type Kinds = BTreeMap<String, usize>;
 
 /// Why the decode kept a source record beside the document.
@@ -150,7 +163,6 @@ impl fmt::Display for KindCounts<'_> {
     }
 }
 
-/// The identities of `edges`, sorted and distinct.
 fn edge_ids<'a>(edges: impl Iterator<Item = &'a cadmpeg_ir::ids::EdgeId>) -> Vec<&'a str> {
     let mut ids = edges
         .map(cadmpeg_ir::ids::EdgeId::as_str)
@@ -327,7 +339,6 @@ fn losses<'a>(
             stats::INVALID_USE_CURVE_INTERVAL => invalid_use_curves = count,
             stats::TCOEDGE_EXTENSION_UNSETTLED => unsettled_extensions = count,
             stats::TCOEDGE_EXTENSION_TAIL_UNREAD => unread_extension_tails = count,
-            // The retained record of each of these edges states the loss.
             stats::TEDGE_TOLERANCE_UNRESOLVED => {}
             _ => unread_records += count,
         }

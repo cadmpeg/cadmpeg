@@ -10,9 +10,6 @@ use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::design_facts::{operation, pick_records, resolved_bodies, rows, wire};
 
-/// The decode of a corpus file, after checking that the neutral model
-/// validates and that the paste resolves its sources and inserts its copies
-/// with a construction.
 fn decoded(bytes: &[u8]) -> cadmpeg_ir::DecodeResult {
     let result = crate::test_support::native_fixture::decode_full(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
@@ -31,11 +28,7 @@ fn charges(result: &cadmpeg_ir::DecodeResult, code: F3dLossCode) -> bool {
     result.report().losses.iter().any(|loss| loss.code == kind)
 }
 
-/// `archive` with the marker of the table of `copies` source GUID pairs
-/// cleared, so that the pairs do not read.
 fn without_source_pairs(archive: &[u8], copies: u8) -> Vec<u8> {
-    // Byte 1, four zero bytes, the u32 pair count, and the code-unit count of
-    // the first GUID.
     let table = [1, 0, 0, 0, 0, copies, 0, 0, 0, 36, 0, 0, 0];
     crate::test_support::zip_fixture::with_member(
         archive,
@@ -55,7 +48,6 @@ fn without_source_pairs(archive: &[u8], copies: u8) -> Vec<u8> {
     )
 }
 
-/// The one paste-owned scope of a decode.
 fn paste_scope(native: &crate::native::F3dNative) -> &DesignParameterScope {
     let mut scopes = native.design_parameter_scopes.iter().filter(|scope| {
         scope
@@ -67,8 +59,6 @@ fn paste_scope(native: &crate::native::F3dNative) -> &DesignParameterScope {
     scope
 }
 
-/// Checks that the tail of the one paste object of a decode links the scope
-/// that takes the position of the object.
 fn assert_the_paste_links(native: &crate::native::F3dNative, scope: &DesignParameterScope) {
     let pastes = native
         .design_feature_timelines
@@ -85,11 +75,8 @@ fn assert_the_paste_links(native: &crate::native::F3dNative, scope: &DesignParam
     assert_eq!(paste.scope_record_index, u64::from(scope.record_index));
 }
 
-/// Relative allowance on a volume, beyond the two measurements' numeric
-/// errors.
 const VOLUME_RELATIVE_TOLERANCE: f64 = 1e-9;
 
-/// The measured volume of each body that has one, by body id.
 fn volumes(ir: &cadmpeg_ir::document::CadIr) -> HashMap<String, (f64, f64)> {
     let report = cadmpeg_measure::test_support::round_trip::measured("copy paste", ir)
         .expect("measure the bodies");
@@ -110,8 +97,6 @@ fn same_volume((a, a_error): (f64, f64), (b, b_error): (f64, f64)) -> bool {
     (a - b).abs() <= a_error + b_error + VOLUME_RELATIVE_TOLERANCE * a.abs().max(b.abs())
 }
 
-/// The current body that the one Design body binding of `suffix` in the
-/// stream of `scope` names.
 fn bound_body(
     native: &crate::native::F3dNative,
     scope: &DesignParameterScope,
@@ -131,8 +116,6 @@ fn bound_body(
         .to_owned()
 }
 
-/// Each pasted copy has the volume of the source that the paste pairs it
-/// with, and no two sources have one volume, so no other pairing holds.
 fn assert_each_copy_has_its_source_volume(
     ir: &cadmpeg_ir::document::CadIr,
     native: &crate::native::F3dNative,
@@ -159,9 +142,6 @@ fn assert_each_copy_has_its_source_volume(
     }
 }
 
-/// The paste's one feature extracts a copy of each of its sources and inserts
-/// the bodies of its copies, and none of its sources. Each pick of a source
-/// resolves to the body of that source in the state before the paste.
 fn assert_paste_inserts_its_copies(
     ir: &cadmpeg_ir::document::CadIr,
     native: &crate::native::F3dNative,
@@ -198,12 +178,8 @@ fn assert_paste_inserts_its_copies(
     assert!(outputs.iter().all(|output| !sources.contains(output)));
 }
 
-/// Each corpus file decodes once for both checks.
 #[test]
 fn a_paste_inserts_its_copies_and_each_copy_names_its_source() {
-    // The three-body and two-component scopes store their GUID pairs in the
-    // reverse of body order. The one-body paste has no second source to
-    // tell apart by volume.
     for (bytes, copies, volumes_pair_sources) in [
         (
             &include_bytes!("../../../../corpus/f3d/copy_paste_one_body.f3d")[..],
@@ -236,8 +212,6 @@ fn a_paste_inserts_its_copies_and_each_copy_names_its_source() {
     }
 }
 
-/// The body groups of a paste object select the sources that the GUID pairs
-/// name, in the order of the pasted bodies.
 #[test]
 fn a_paste_without_source_pairs_names_the_same_sources() {
     let sources = |result: &cadmpeg_ir::DecodeResult| {
@@ -277,8 +251,6 @@ fn a_paste_without_source_pairs_names_the_same_sources() {
     }
 }
 
-/// A Cut/Paste Bodies that moves the box P2 of the root into the component K,
-/// whose occurrence stands 40 mm along y.
 #[test]
 fn a_cut_and_paste_links_the_moved_body_to_its_source() {
     let result = decoded(include_bytes!(

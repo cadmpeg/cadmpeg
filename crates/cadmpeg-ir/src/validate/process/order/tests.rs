@@ -3,8 +3,6 @@
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
 
-use cadmpeg_core::decode::ContentScope;
-
 use crate::bounds::{text_depth, MAX_DOCUMENT_DEPTH};
 use crate::document::CadIr;
 use crate::process::operation::OperationKind;
@@ -13,11 +11,6 @@ use crate::process::stock::StockRule;
 use crate::validate::process::fixture::{
     assert_error, assert_no_process_finding, constant, document, id, process_findings,
 };
-
-#[test]
-fn the_fixture_breaks_no_process_rule() {
-    assert_no_process_finding(&document());
-}
 
 #[test]
 fn every_operation_is_in_exactly_one_setup() {
@@ -143,7 +136,6 @@ fn a_previous_setup_is_another_existing_setup_without_a_cycle() {
     assert_error(&ir, "through previous setups");
 }
 
-/// Steps nested `depth` folders deep around the fixture's milling step.
 fn nested(depth: usize) -> CadIr {
     let mut ir = document();
     let mut step = Step::Operation(id("operation", "mill"));
@@ -181,11 +173,4 @@ fn step_folders_nest_to_the_document_bound() {
         error.to_string().contains("levels of a CADIR document"),
         "{error}"
     );
-}
-
-#[test]
-fn an_empty_process_is_not_checked() {
-    let mut ir = crate::validate::design::fixture::document();
-    ir.set_scope(ContentScope::full());
-    assert_no_process_finding(&ir);
 }

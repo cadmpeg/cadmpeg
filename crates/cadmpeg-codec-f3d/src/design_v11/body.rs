@@ -60,10 +60,8 @@ pub(super) mod tests;
 
 pub(super) const MM_PER_CM: f64 = 10.0;
 
-/// The operand of the bodies that an operation acts on.
 pub(super) const TARGET_BODIES: &str = "the target bodies";
 
-/// Whether the groups of `role` hold bodies.
 pub(super) fn names_bodies(role: DesignOperandRole) -> bool {
     matches!(
         role,
@@ -71,15 +69,12 @@ pub(super) fn names_bodies(role: DesignOperandRole) -> bool {
     )
 }
 
-/// What the operation of one feature is read from, and what of it the
-/// operation does not state.
 pub(super) struct Source<'a> {
     pub(super) feature: &'a FeatureId,
     pub(super) scope: &'a DesignParameterScope,
     pub(super) read: &'a Read<'a>,
     parameters: &'a [&'a DesignParameter],
     places: &'a HashMap<String, OwnerPlace>,
-    /// The component that the feature belongs to, where the feature names one.
     pub(super) component: Option<&'a ProductDefinitionId>,
     pub(super) cut_occurrence: Option<&'a cadmpeg_ir::ids::OccurrenceId>,
     pub(super) unread: Vec<&'static str>,
@@ -106,8 +101,6 @@ fn turned(
 }
 
 impl<'a> Source<'a> {
-    /// The source of a second reading of the feature, which takes each limit
-    /// face that lacks a name of its recipe as absent from the input state.
     pub(super) fn without_absent_limits(&self) -> Self {
         Source {
             feature: self.feature,
@@ -126,12 +119,10 @@ impl<'a> Source<'a> {
         }
     }
 
-    /// Whether the reading takes the face that `group` selects as absent.
     pub(super) fn lacks_limit(&self, group: &DesignConstructionOperandGroup) -> bool {
         self.absent_limits && self.names_partly(group)
     }
 
-    /// Whether a face that `group` selects lacks a name of its recipe.
     pub(super) fn names_partly(&self, group: &DesignConstructionOperandGroup) -> bool {
         group.members().iter().any(|member| {
             self.read
@@ -140,18 +131,15 @@ impl<'a> Source<'a> {
         })
     }
 
-    /// The source holds `operand` and the selection of it is unread.
     pub(super) fn unread<O: MemberOrder>(&mut self, operand: &'static str) -> Selection<O> {
         self.unread.push(operand);
         selections::unread()
     }
 
-    /// The source holds `operand` and the operation does not state it.
     pub(super) fn unstated(&mut self, operand: impl Into<std::borrow::Cow<'static, str>>) {
         self.unstated.push(operand.into());
     }
 
-    /// The operation states what the record does not settle.
     pub(super) fn assume(&mut self, code: F3dLossCode, text: impl std::fmt::Display) {
         self.assumed
             .push(code.note(format!("feature {}: {text}.", self.feature)));
@@ -207,7 +195,6 @@ impl<'a> Source<'a> {
         self.marks.push((field, exactness));
     }
 
-    /// The selection of `picks`, unread where there are none.
     pub(super) fn selection<O: MemberOrder>(
         &mut self,
         picks: Vec<Picked>,
@@ -219,7 +206,6 @@ impl<'a> Source<'a> {
         selections::selection(picks).unwrap_or_else(|_| self.unread(operand))
     }
 
-    /// The selection of the operands at `records`.
     pub(super) fn records<O: MemberOrder>(
         &mut self,
         records: impl IntoIterator<Item = u32>,
@@ -232,7 +218,6 @@ impl<'a> Source<'a> {
         self.selection(picks, operand)
     }
 
-    /// The selection of the members of `group`.
     pub(super) fn members<O: MemberOrder>(
         &mut self,
         group: Option<&DesignConstructionOperandGroup>,
@@ -242,8 +227,6 @@ impl<'a> Source<'a> {
         selection.unwrap_or_else(|| self.unread(operand))
     }
 
-    /// The selection of the members of the groups at `records`, in that order.
-    /// A record that is no group of the scope is a pick of its own.
     pub(super) fn listed<O: MemberOrder>(
         &mut self,
         records: impl IntoIterator<Item = u32>,
@@ -261,7 +244,6 @@ impl<'a> Source<'a> {
         self.selection(picks, operand)
     }
 
-    /// The selection of the members of every group whose role `admits`.
     pub(super) fn role_members<O: MemberOrder>(
         &mut self,
         admits: impl Fn(DesignOperandRole) -> bool,
@@ -277,15 +259,10 @@ impl<'a> Source<'a> {
         self.selection(picks, operand)
     }
 
-    /// The form of the bodies that the feature makes or changes.
     pub(super) fn form(&mut self, operation: DesignExtrudeOperation) -> Option<BodyForm> {
         self.inferred_form(operation, None)
     }
 
-    /// The form that the solid flag of the scope states, when it stores `0` or
-    /// `1`, a new body makes or a `1` names it, and every body that the
-    /// feature makes resolves and has that form; otherwise the inferred form,
-    /// with the disagreement named.
     pub(super) fn stored_form(
         &mut self,
         operation: DesignExtrudeOperation,
@@ -322,9 +299,6 @@ impl<'a> Source<'a> {
         self.inferred_form(operation, Some(disagreement))
     }
 
-    /// The form of the bodies that the feature makes, or else the one that its
-    /// result operation implies. The bodies state the form. A form against a
-    /// `disagreement`, or from the operation, is charged as an inference.
     fn inferred_form(
         &mut self,
         operation: DesignExtrudeOperation,
@@ -357,9 +331,6 @@ impl<'a> Source<'a> {
         Some(form)
     }
 
-    /// The bodies that `operation` acts on: the selection that `select` reads
-    /// where a group holds them. A new body acts on none, and an empty state
-    /// has none.
     pub(super) fn targets(
         &mut self,
         operation: DesignExtrudeOperation,
@@ -378,13 +349,11 @@ impl<'a> Source<'a> {
         Targets::unread(Anchor::Input)
     }
 
-    /// Whether a group of the scope has a role that names bodies.
     pub(super) fn holds_bodies(&self) -> bool {
         let mut groups = self.read.groups(self.scope).iter();
         groups.any(|group| names_bodies(group.role()))
     }
 
-    /// The one group of the scope that has members and `role`.
     pub(super) fn group(
         &self,
         role: DesignOperandRole,
@@ -392,7 +361,6 @@ impl<'a> Source<'a> {
         self.read.group(self.scope, role)
     }
 
-    /// The parameters that the feature owns.
     pub(super) fn own_parameters(&self) -> impl Iterator<Item = &'a DesignParameter> + '_ {
         let owner = ParameterOwner::Feature(self.feature.clone());
         self.parameters
@@ -401,22 +369,18 @@ impl<'a> Source<'a> {
             .filter(move |parameter| parameter.owner.as_ref() == Some(&owner))
     }
 
-    /// The parameters of `kind` that the feature owns.
     fn owned_parameters(&self, kind: &ValueKind) -> impl Iterator<Item = &'a DesignParameter> + '_ {
         let kind = Some(kind.clone());
         self.own_parameters()
             .filter(move |parameter| parameter.kind == kind)
     }
 
-    /// The parameters of any kind with the stored role `role`.
     pub(super) fn held(&self, role: &str) -> Vec<&'a DesignParameter> {
         self.own_parameters()
             .filter(|parameter| pattern::has_role(parameter, role))
             .collect()
     }
 
-    /// The one parameter of `kind` that the feature owns and that `at` holds
-    /// for.
     fn parameter(
         &self,
         kind: &ValueKind,
@@ -429,13 +393,10 @@ impl<'a> Source<'a> {
         found.next().is_none().then_some(parameter)
     }
 
-    /// The parameter of `kind` whose owner record is `record`.
     pub(super) fn owner(&self, record: u32, kind: &ValueKind) -> Option<&'a DesignParameter> {
         self.parameter(kind, |parameter| self.is_owned_by(parameter, record))
     }
 
-    /// Whether an owner record of the feature's own parameter scope lists
-    /// `parameter`.
     pub(super) fn is_listed_here(&self, parameter: &DesignParameter) -> bool {
         let stream = crate::ids::native_stream(&self.scope.id);
         parameter
@@ -451,8 +412,6 @@ impl<'a> Source<'a> {
         self.is_listed_by(parameter, self.scope.record_index, record)
     }
 
-    /// Whether the owner record `record` of the parameter scope `list` lists
-    /// `parameter`.
     fn is_listed_by(&self, parameter: &DesignParameter, list: u32, record: u32) -> bool {
         let stream = crate::ids::native_stream(&self.scope.id);
         parameter
@@ -466,8 +425,6 @@ impl<'a> Source<'a> {
             })
     }
 
-    /// The scalar whose owner record is `record`: its parameter, else the
-    /// value that the owner record stores.
     pub(super) fn scalar<T>(
         &mut self,
         record: u32,
@@ -483,7 +440,6 @@ impl<'a> Source<'a> {
         Some(Dimension::Literal(value))
     }
 
-    /// The operation states the value that owner record `record` stores.
     pub(super) fn cached(&mut self, record: u32) {
         let (missing, untyped) = match self.scope.kind() {
             DesignFeatureKind::EdgeFlange => (
@@ -520,13 +476,10 @@ impl<'a> Source<'a> {
         );
     }
 
-    /// The parameter of `kind` with the stored role `role`.
     pub(super) fn role(&self, role: &str, kind: &ValueKind) -> Option<&'a DesignParameter> {
         self.parameter(kind, |parameter| pattern::has_role(parameter, role))
     }
 
-    /// The parameters of `quantity` with a stored role of `roles`, in the order
-    /// of their owner records.
     pub(super) fn ordered(&self, roles: &[&str], quantity: Quantity) -> Vec<&'a DesignParameter> {
         let mut found = self
             .owned_parameters(&ValueKind::Quantity(quantity))
@@ -542,21 +495,17 @@ impl<'a> Source<'a> {
         found
     }
 
-    /// The record index of the owner record of `parameter`.
     pub(super) fn owner_record(&self, parameter: &DesignParameter) -> Option<u32> {
         let native = parameter.native_ref.as_ref()?;
         Some(self.places.get(native.as_str())?.owner_index)
     }
 
-    /// The parameters of `kind` with the stored role `role`.
     pub(super) fn roles(&self, role: &str, kind: &ValueKind) -> Vec<&'a DesignParameter> {
         self.owned_parameters(kind)
             .filter(|parameter| pattern::has_role(parameter, role))
             .collect()
     }
 
-    /// The parameter whose owner record is `record` and whose value is `value`
-    /// in either sign, else the literal.
     pub(super) fn owned<T>(
         &self,
         literal: T,
@@ -571,9 +520,6 @@ impl<'a> Source<'a> {
         )
     }
 
-    /// The parameter of `quantity` that the feature owns and that the owner
-    /// record `record` of the parameter scope `list` lists, where its value is
-    /// `value`, else the literal.
     pub(super) fn listed_in<T>(
         &self,
         literal: T,
@@ -592,7 +538,6 @@ impl<'a> Source<'a> {
     }
 }
 
-/// `parameter` where its value is `value` in either sign, else the literal.
 fn matched<T>(parameter: Option<&DesignParameter>, literal: T, value: f64) -> Dimension<T> {
     const EPS_PARAMETER_MATCH: f64 = 1e-9;
     let Some(parameter) = parameter else {
@@ -618,18 +563,11 @@ pub(super) struct Inputs<'a> {
     pub(super) transfers: &'a HashMap<FeatureId, cadmpeg_ir::ids::OccurrenceId>,
 }
 
-/// What [`project`] states beside the projected feature operations.
 pub(super) struct Projected {
     pub(super) marks: Vec<Mark>,
     pub(super) incomplete: BTreeSet<FeatureId>,
-    /// Features whose operation states some operand fields in native terms
-    /// alone; a later pick resolution can state them.
     pub(super) native: BTreeSet<FeatureId>,
-    /// Move Face / Offset Faces features whose `faces` picks carry ASM face
-    /// slots directly from history binding.
     pub(super) bound_move_faces: BTreeSet<FeatureId>,
-    /// The second readings of the extrusions with a limit face that the input
-    /// state can lack.
     pub(super) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
 }
 
@@ -711,6 +649,9 @@ pub(super) fn project(
             }
         }
         if let Some(operation) = &operation {
+            if !matches!(operation, FeatureOperation::Revolve(_)) {
+                super::extrude::profile_place::charge(&mut source);
+            }
             let mut selected = exactness::selected(operation, read.groups(scope))?;
             if let FeatureOperation::Extrude(extrude) = operation {
                 if source
@@ -845,7 +786,6 @@ pub(super) fn project(
     })
 }
 
-/// A join with the empty state makes a new body.
 fn first_body(operation: &mut FeatureOperation) {
     let boolean = match operation {
         FeatureOperation::BoundaryFill(fill) => &mut fill.boolean,
@@ -1028,7 +968,6 @@ fn operation(
     })
 }
 
-/// An input that `selection` fixes by `role`.
 pub(super) fn input(
     selection: OrderedSelection,
     role: Option<(Subject, Relation)>,
@@ -1041,7 +980,6 @@ pub(super) fn input(
     }
 }
 
-/// The selection of what `rule` takes from the picks of `selection`.
 pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRule) -> Selection<O> {
     let (terms, resolved) = match selection.picks {
         Picks::Unread => return selection,
@@ -1067,7 +1005,6 @@ pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRul
     }
 }
 
-/// `selection` with its tangent chain on or off.
 pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> Selection<O> {
     let propagation = Some(if chain {
         Propagation::Connected {
@@ -1108,9 +1045,6 @@ pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> S
     Selection { picks, ..selection }
 }
 
-/// `selection`, whose stored members hold the result of its tangent chain
-/// where the chain is on. One stored member is the seed. Of more members the
-/// source does not store the seeds, so the chain is an option.
 pub(super) fn expanded<O: MemberOrder + Clone>(
     selection: Selection<O>,
     chain: bool,
@@ -1149,7 +1083,6 @@ pub(super) fn expanded<O: MemberOrder + Clone>(
     selection
 }
 
-/// The corner law of a stored corner type.
 pub(super) fn offset_join(rounded: bool) -> OffsetJoin {
     if rounded {
         OffsetJoin::Round
@@ -1158,7 +1091,6 @@ pub(super) fn offset_join(rounded: bool) -> OffsetJoin {
     }
 }
 
-/// The result of a solid operation that stores `operation`.
 pub(super) fn output(
     operation: DesignExtrudeOperation,
     body: Option<BodyForm>,
@@ -1241,7 +1173,6 @@ fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<Featur
     })))
 }
 
-/// A split of `targets` that keeps every piece in `form`.
 fn split(
     targets: SetSelection,
     tools: SplitTool,
@@ -1261,10 +1192,6 @@ fn split(
     }))
 }
 
-/// The tool that `group` selects: the plane of its one datum or principal
-/// entity, else its members. The stored choice to extend the tool does not
-/// change a split by a plane, so there it is a source setting. `projected`
-/// states that the members are Sketch curves whose projection the split states.
 fn split_tool(
     group: &DesignConstructionOperandGroup,
     extend: Option<bool>,
@@ -1301,7 +1228,6 @@ fn split_tool(
     }
 }
 
-/// The plane of a tool that picks one datum or principal entity alone.
 pub(super) fn plane_tool(
     picks: &[Picked],
     source: &mut Source<'_>,
@@ -1356,8 +1282,6 @@ fn unresolved_split_tool(picks: &[Picked]) -> Option<String> {
     (unnamed > 0).then(|| format!("{unnamed} member(s) name no face, Work Plane or Sketch curve"))
 }
 
-/// Withdraw `feature.split-tool-face-unresolved` notes whose Split geometry
-/// tool picks now carry resolved entities or witnesses after state resolution.
 pub(crate) fn restate_split_tool_faces(
     design: &cadmpeg_ir::document::Design,
     losses: &mut Vec<LossNote>,
@@ -1419,9 +1343,6 @@ fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
     .then(|| SplitMethod::Project(Box::new(ProjectionDirection::SketchNormal)))
 }
 
-/// The projection of the curves `picks` of spatial Sketches along the one normal
-/// of the stored planes of these Sketches. A split of faces is assumed to cut
-/// with this sweep (DR-4065G).
 fn spatial_split_method(picks: &[Picked], read: &Read<'_>) -> Option<SplitMethod> {
     read.spatial_curves_normal(picks).map(|normal| {
         SplitMethod::Project(Box::new(ProjectionDirection::Along(Construction::<
@@ -1433,7 +1354,6 @@ fn spatial_split_method(picks: &[Picked], read: &Read<'_>) -> Option<SplitMethod
     })
 }
 
-/// A split of bodies stores its tool group before its target group.
 fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOperation> {
     let [tool, targets] = source.read.groups(source.scope) else {
         return None;
@@ -1641,8 +1561,6 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
     ))
 }
 
-/// Whether the references of a face split are its tool group, its target group
-/// and its direction records in this order.
 fn is_split_partition(
     scope: &DesignParameterScope,
     groups: &[&DesignConstructionOperandGroup],
@@ -1682,8 +1600,6 @@ fn is_split_partition(
             .eq(scope.reference_members().values().copied())
 }
 
-/// A face deletion stores its faces in its one group, at ordinal 0 of its
-/// reference table.
 fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
     let faces = match source.read.groups(source.scope) {
         [group]
@@ -1719,9 +1635,6 @@ fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
     }))
 }
 
-/// The reference table of a shell lists its body and removed-face groups, their
-/// members and its walls. The shell is read from them although the table
-/// differs.
 fn assume_table(
     stored: &crate::records::feature::direct_face::DesignShellOperation,
     source: &mut Source<'_>,
@@ -1810,8 +1723,6 @@ fn shell(
         !source.read.groups(source.scope).iter().any(|group| {
             group.role() == DesignOperandRole::ROLE_0X10 && !group.members().is_empty()
         });
-    // The frame names one group. Another group of the table that does not close
-    // leaves the operand that the named group states.
     let unclosed_groups = &source.scope.unclosed_construction_operand_groups;
     let unclosed = match stored.group_record_index {
         Some(group) => unclosed_groups.contains(&group),

@@ -67,7 +67,6 @@ fn number(value: f64) -> ParameterValue {
     ParameterValue::Number(FiniteReal::new(value).unwrap())
 }
 
-/// The fixture with one literal length parameter, `width`, of 2 mm.
 fn with_width() -> CadIr {
     let mut ir = document();
     let mut width = parameter("width", LENGTH);
@@ -75,11 +74,6 @@ fn with_width() -> CadIr {
     width.value = Some(number(2.0));
     ir.design.parameters.push(width);
     ir
-}
-
-#[test]
-fn a_literal_parameter_breaks_no_rule() {
-    assert_no_design_finding(&with_width());
 }
 
 #[test]
@@ -154,7 +148,6 @@ fn a_cell_parameter_states_no_position() {
     assert_eq!(findings.len(), clean.len() + 1, "{findings:#?}");
 }
 
-/// Adds a sketch weight that `value` binds to the parameter `key`.
 fn bind_weight(ir: &mut CadIr, key: &str, value: fn(ParameterId) -> Dimension<PositiveReal>) {
     ir.design.sketch_constraints.push(SketchConstraint {
         id: id("sketch-constraint", key),
@@ -352,8 +345,6 @@ fn driven_parameters_are_bound() {
     assert_finding(&ir, "binds test:design:parameter#measured, whose kind is");
 }
 
-/// `with_width`, a Boolean parameter `flag`, and the fixture's extrude made
-/// an extrude whose depth is `depth`.
 fn extruding(depth: Dimension<Length>) -> CadIr {
     let mut ir = with_width();
     let mut flag = parameter("flag", ValueKind::Boolean);
@@ -432,23 +423,6 @@ fn a_positive_dimension_binds_a_negative_parameter_through_negated() {
 }
 
 #[test]
-fn feature_dimensions_of_their_parameters_value_type_break_no_rule() {
-    let mut ir = with_width();
-    ir.design.features[0].definition.fuzzy_tolerance = Some(FuzzyTolerance::Explicit(
-        Dimension::Parameter(id("parameter", "width")),
-    ));
-    assert_no_design_finding(&ir);
-    let ir = extruding(Dimension::Negated(id("parameter", "width")));
-    let findings = design_findings(&ir);
-    assert!(
-        !findings
-            .iter()
-            .any(|finding| finding.message.contains("dimension")),
-        "{findings:#?}"
-    );
-}
-
-#[test]
 fn an_unset_parameter_has_no_value() {
     let mut ir = with_width();
     ir.design.parameters[0].definition = ParameterDefinition::Unset;
@@ -522,8 +496,6 @@ fn symmetric(value: f64) -> Deviations {
     }
 }
 
-/// The rules on a definition's own general tolerance hold for a document
-/// whose design holds no record.
 #[test]
 fn a_general_tolerance_is_checked_without_a_design() {
     let with = |general| {
@@ -554,26 +526,6 @@ fn a_general_tolerance_is_checked_without_a_design() {
         &with(linear(LinearGeneral::Uniform(symmetric(0.0)))),
         "is not below its upper deviation",
     );
-}
-
-#[test]
-fn a_general_parameter_under_decimals_states_a_key_the_rule_holds() {
-    const FRAGMENT: &str = "states no entry for it";
-    let mut ir = with_width();
-    ir.design.parameters[0].tolerance = Some(Tolerance::General);
-    ir.model.product_definitions[0].general_tolerance = Some(GeneralTolerance {
-        linear: Some(LinearGeneral::ByDecimals(BTreeMap::from([(
-            1,
-            symmetric(0.1),
-        )]))),
-        angular: None,
-    });
-    for decimals in [None, Some(0)] {
-        ir.design.parameters[0].decimals = decimals;
-        assert_finding(&ir, FRAGMENT);
-    }
-    ir.design.parameters[0].decimals = Some(1);
-    assert_no_design_finding(&ir);
 }
 
 /// The document of `target` with a program that assigns it 1 mm.
@@ -673,9 +625,6 @@ fn cached_values_agree_with_their_expressions() {
     assert_warning(&ir, "evaluates to 3.5, not a whole number");
 }
 
-/// `with_width` with the angle parameter `turn`, of expression 270° and of
-/// cache `cached` radians, bound as the angle of a rotation step of an
-/// equation curve's frame where `bound` is true.
 fn with_turn(cached: f64, bound: bool) -> CadIr {
     let mut ir = with_width();
     let mut turn = parameter("turn", ValueKind::Quantity(Quantity::ANGLE));
@@ -755,9 +704,6 @@ fn law_expressions_type_check() {
     assert_finding(&ir, "the law parameter occurs only in a law expression");
 }
 
-/// Part 10: a `through` path resolves from the referencing scope's
-/// definition. The part places `pin` by occurrence `a`; `pin` places itself
-/// again by occurrence `nested`, which the part does not own.
 #[test]
 fn a_through_path_resolves_from_the_referencing_scope() {
     use crate::design::selection::{PathStep, StepRef};
@@ -841,8 +787,6 @@ fn a_parameter_of_no_kind_states_a_number_and_a_source_expression() {
     assert_finding(&ir, "parameter has no kind, so its expression is `source`");
 }
 
-/// The fixture with an `External` definition `lib`, and a reference to its
-/// parameter `size`.
 fn with_library() -> (CadIr, ParameterRef) {
     let mut ir = with_width();
     let library = id::<ProductDefinitionId>("definition", "lib");

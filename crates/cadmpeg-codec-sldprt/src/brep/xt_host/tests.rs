@@ -65,8 +65,6 @@ fn two_body_streams_of_one_site_mint_distinct_identities() {
     }
 }
 
-/// A triangle sheet with a CONE whose half-angle sine is negative: the decode
-/// gives the CONE up as a `parasolid-record` part.
 fn triangle_with_refused_cone() -> Vec<u8> {
     let mut nodes = syn::triangle_nodes();
     nodes.cone(
@@ -85,8 +83,6 @@ fn triangle_with_refused_cone() -> Vec<u8> {
     )
 }
 
-/// Two streams of one section, each decoded as its own site, give up their
-/// records at one stream offset as two parts, which one model commits.
 #[test]
 fn records_at_one_offset_of_two_streams_of_one_section_are_two_parts() {
     use cadmpeg_ir::SourceFidelity;
@@ -131,9 +127,6 @@ fn records_at_one_offset_of_two_streams_of_one_section_are_two_parts() {
     }
 }
 
-/// A shell of one face per point on one torus, each bounded by its vertex.
-/// Multiple faces share a pole vertex on the torus of major radius magnitude 3 mm
-/// and minor radius 5 mm.
 fn spindle_torus_brep(major: f64, points: &[[f64; 3]]) -> crate::brep::site::Brep {
     use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
     const POLE: u16 = 100;

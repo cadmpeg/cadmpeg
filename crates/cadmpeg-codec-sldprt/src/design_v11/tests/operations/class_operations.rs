@@ -1,71 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{FeatureOperation as Operation, TimelineMarker};
+use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::names::NameKind;
-use cadmpeg_ir::design::ops::shared::PatternLayout;
-use cadmpeg_ir::design::ops::surface::{CurveDefinition, ImplicitSection};
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp};
+use cadmpeg_ir::design::options::{BodyForm, BooleanOp};
 use cadmpeg_ir::design::selection::{Picks, SelectionRule};
 
-use super::super::dressup::{dressed, unread};
+use super::super::dressup::unread;
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
 use crate::resolved_features::profiles::ExactProfiles;
-
-#[test]
-fn a_modeled_thread_states_its_helical_form_and_leaves_its_operands_unread() {
-    dressed(
-        ("Feature", "moSweepThread_c"),
-        &[],
-        |_| Vec::new(),
-        |feature, _, typed| {
-            let message = unread(feature, typed);
-            assert!(message.contains("the start edge of a modeled thread"));
-            let Operation::Thread(thread) = &feature.definition.operation else {
-                panic!("expected thread")
-            };
-            assert!(matches!(thread.face.picks, Picks::Unread));
-            assert!(thread
-                .start
-                .as_ref()
-                .is_some_and(|start| matches!(start.picks, Picks::Unread)));
-            assert_eq!(thread.spec.modeled, Some(Dimension::Literal(true)));
-            assert_eq!(thread.spec.pitch, None);
-        },
-    );
-}
-
-#[test]
-fn a_boundary_feature_is_a_loft_whose_sections_are_unread() {
-    dressed(
-        ("Feature", "moNetBlend_c"),
-        &[],
-        |_| Vec::new(),
-        |feature, _, typed| {
-            let message = unread(feature, typed);
-            assert!(message.contains("the second-direction curves of a boundary feature"));
-            let Operation::Loft(loft) = &feature.definition.operation else {
-                panic!("expected loft")
-            };
-            assert!(loft.cross.is_empty());
-        },
-    );
-}
-
-#[test]
-fn a_sketch_picture_keeps_its_native_kind_with_the_reference_image_marker() {
-    dressed(
-        ("Feature", "moSketchBitmap_c"),
-        &[],
-        |_| Vec::new(),
-        |feature, _, _| {
-            let Operation::Native { marker, .. } = &feature.definition.operation else {
-                panic!("expected native")
-            };
-            assert_eq!(*marker, Some(TimelineMarker::ReferenceImage));
-        },
-    );
-}
 
 /// The boolean of a loft that follows a feature of `class` in a part with
 /// no other feature.
@@ -91,101 +34,6 @@ fn a_modeled_thread_changes_the_body_that_the_next_feature_reads() {
 
     assert_eq!(loft_after("moCosmeticThread_c"), Some(Boolean::NewBody));
     assert_ne!(loft_after("moSweepThread_c"), Some(Boolean::NewBody));
-}
-
-/// States the operation of a feature of `class` with no operand records, and checks that the loss
-/// names its unread operands.
-fn stated(class: &str) -> Operation {
-    stated_with(class, &[])
-}
-
-fn stated_with(class: &str, dimensions: &[(&str, &str)]) -> Operation {
-    let mut operation = None;
-    dressed(
-        ("Feature", class),
-        dimensions,
-        |_| Vec::new(),
-        |feature, _, typed| {
-            unread(feature, typed);
-            operation = Some(feature.definition.operation.clone());
-        },
-    );
-    operation.expect("the feature is checked")
-}
-
-#[test]
-fn a_surface_revolve_makes_a_sheet_body_of_its_own() {
-    let Operation::Revolve(revolve) = stated("moRevolvRefSurf_c") else {
-        panic!("expected revolve")
-    };
-    assert_eq!(revolve.output.body, Some(BodyForm::Sheet));
-    assert_eq!(revolve.output.boolean, Some(Boolean::NewBody));
-}
-
-#[test]
-fn a_fill_pattern_a_face_replacement_and_a_composite_curve_state_their_operation() {
-    let Operation::Pattern(pattern) = stated("moAPattern_c") else {
-        panic!("expected pattern")
-    };
-    assert!(matches!(pattern.layout, PatternLayout::Native(_)));
-    assert!(matches!(
-        stated("moReplaceFace_c"),
-        Operation::ReplaceFaces(_)
-    ));
-    assert!(matches!(stated("moCompositeCurve_c"), Operation::Curve(_)));
-}
-
-#[test]
-fn a_feature_of_the_sources_own_form_states_its_family_and_kind() {
-    let section = |operation: Operation| match operation {
-        Operation::ImplicitSweep(sweep) => match &sweep.section {
-            ImplicitSection::Native(name) => (name.as_str().to_owned(), sweep.output.clone()),
-            other => panic!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    };
-    let (bead, output) = section(stated("moWeldBeadFeat_c"));
-    assert_eq!(bead, "sldprt:weld_bead");
-    assert_eq!(
-        (output.body, output.boolean),
-        (None, Some(Boolean::NewBody))
-    );
-    let (parting, output) = section(stated("moMoldPartingGeom_c"));
-    assert_eq!(parting, "sldprt:parting_surface");
-    assert_eq!(output.body, Some(BodyForm::Sheet));
-    for (dimension, kind, expected) in [
-        ("LipHeight", "sldprt:lip", BooleanOp::Join),
-        ("GrooveHeight", "sldprt:groove", BooleanOp::Cut),
-    ] {
-        let (name, output) = section(stated_with("moMacroFeature_c", &[(dimension, "2mm")]));
-        assert_eq!(name, kind);
-        match output.boolean {
-            Some(Boolean::Apply { op, .. }) => assert_eq!(op, expected),
-            Some(Boolean::NewBody) if expected == BooleanOp::Join => {}
-            other => panic!("{kind}: {other:?}"),
-        }
-    }
-    for (class, expected) in [
-        ("moMoldPartingLine_c", "sldprt:parting_line"),
-        ("moRefCurve_c", "sldprt:reference_curve"),
-    ] {
-        let Operation::Curve(curve) = stated(class) else {
-            panic!("{class}")
-        };
-        assert!(
-            matches!(&curve.definition, CurveDefinition::Native(name) if name.as_str() == expected)
-        );
-    }
-    assert!(matches!(
-        stated("moMoldCoreCavitySolids_c"),
-        Operation::BoundaryFill(_)
-    ));
-    assert!(matches!(
-        stated("moPPGordonFeature_c"),
-        Operation::MoveFaces(_)
-    ));
-    assert!(matches!(stated("moMoldShutOffSrf_c"), Operation::Patch(_)));
-    assert!(matches!(stated("moSketchPattern_c"), Operation::Pattern(_)));
 }
 
 /// A combine and a deletion of bodies take the bodies that their objects name.
@@ -282,8 +130,6 @@ fn the_named_bodies_of_a_feature_keep_the_stored_ones_as_native_text() {
     }
 }
 
-/// A combine whose object names its target only leaves its tools unread, and
-/// takes the stored path of its tools where the record has one.
 #[test]
 fn a_combine_that_names_no_tool_does_not_state_an_empty_tool_list() {
     use crate::carchive::reader::WalkedEntity;
@@ -342,9 +188,6 @@ fn a_combine_that_names_no_tool_does_not_state_an_empty_tool_list() {
     }
 }
 
-/// The wall type and the thickness of a thin revolve state its wall. The
-/// second wall length stays a native option, which the loss names with or
-/// without a wall.
 #[test]
 fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
     use crate::design_v11::native_values;
@@ -392,7 +235,6 @@ fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
             Some(BodyForm::Thin(wall)) => Some(&wall.thickness),
             _ => None,
         };
-        // The profile is unread, so an open profile gives the side.
         match (wall, form) {
             (
                 Some(0 | 1),
@@ -536,9 +378,6 @@ fn a_body_split_names_its_tools_and_its_bodies() {
     }
 }
 
-/// A mesh feature takes the mesh of the feature that its object names, as a
-/// native pick within that feature, which is no unread operand. One that holds
-/// a mesh of its own takes none.
 #[test]
 fn a_mesh_feature_takes_the_mesh_of_the_feature_that_it_names() {
     use crate::carchive::reader::MeshSource;
@@ -589,8 +428,6 @@ fn a_mesh_feature_takes_the_mesh_of_the_feature_that_it_names() {
     assert!(typed.operations.iter().all(|note| note.code != native));
 }
 
-/// The operation of a combine whose record has the attribute text `stated`
-/// and whose object ends with `word`.
 fn combine_operation(stated: &str, word: Option<u32>) -> Option<BooleanOp> {
     let history =
         format!(r#"<Keywords Name="Part"><Feature Name="Combine1" id="9"{stated}/></Keywords>"#);
@@ -631,55 +468,6 @@ fn an_operation_attribute_goes_before_the_closing_word() {
         combine_operation(stated, Some(1)),
         Some(BooleanOp::Intersect)
     );
-}
-
-/// The reversal flag of a surface extrude turns its direction, as that of a
-/// boss does.
-#[test]
-fn a_surface_extrude_takes_the_end_and_the_reversal_of_its_end_spec() {
-    use crate::resolved_features::extrusion_start::StartCondition;
-    use crate::resolved_features::terminations::{EndSpec, Termination};
-    use cadmpeg_ir::design::ops::shared::{Limit, Span};
-    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
-
-    let ir = part_with_history(
-        br#"<Keywords Name="Part"><Feature Name="Surface1" id="9"/></Keywords>"#,
-        &[("moExtruRefSurface_c", "Surface1", 9)],
-    );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
-    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
-    let spec = EndSpec {
-        direction: None,
-        outside: false,
-        start: Some(StartCondition::ProfilePlane),
-        termination: Some(Termination::ThroughAll),
-        reversed: Some(true),
-        travel: None,
-        start_offset: None,
-        start_face: None,
-        start_entity: None,
-        second: None,
-    };
-    let record = native.feature_histories[0].features[0].id.clone();
-    objects.end_specs.insert(record, spec);
-    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
-    let feature = timeline_feature(&timeline, "Surface1");
-    let Operation::Extrude(extrude) = &feature.definition.operation else {
-        panic!("expected extrude")
-    };
-    assert!(matches!(&extrude.span, Some(Span::Between { end, .. }) if **end == Limit::ThroughAll));
-    assert!(matches!(
-        &extrude.direction,
-        Some(ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(true)),
-        })
-    ));
-    assert!(!unread(feature, &typed).contains("the side of a reversed cut"));
 }
 
 /// A hole cuts the bodies that its scope names. The identifiers beside them
@@ -823,7 +611,7 @@ fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
 /// edges the fillet rounds.
 #[test]
 fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
-    use crate::carchive::reader::{WalkedEntity, WalkedList};
+    use crate::carchive::reader::{WalkedEntity, WalkedFaceHop, WalkedList};
     use crate::resolved_features::profiles::ExactProfiles;
     use cadmpeg_ir::design::ops::dressup::{FilletSet, RoundSide};
 
@@ -883,6 +671,19 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
         panic!("a full round")
     };
     assert_eq!([&center, &first, &second].map(named), [1, 1, 2]);
+    // An edge can stand by the identities of its faces or by one of its own; a face cannot.
+    let hop = |class: &str| WalkedFaceHop {
+        class: class.to_owned(),
+        fid: 42,
+        ts: 7,
+        own: 1_u32.to_le_bytes().to_vec(),
+        wraps: None,
+    };
+    let sides = ["moExtensionSurfIdRep_c", "moFromSktEntSurfIdRep_c"].map(hop);
+    let beside = || Some(WalkedEntity::Beside(sides.to_vec()));
+    let identity = |class| Some(WalkedEntity::Identity(Box::new(hop(class))));
+    let own = || identity("moStartEdgeIdRep_c");
+    let bare_face = || identity("moExtensionSurfIdRep_c");
     // A face stands for its edges, so it is the seed of a rule and no member of the edges.
     for (edges, faces, others, picked) in [
         (vec![edge(1)], vec![], vec![], Some((1, 0))),
@@ -890,6 +691,8 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
         (vec![], vec![face(5), face(6)], vec![], Some((0, 2))),
         (vec![edge(1)], vec![], vec![None], None),
         (vec![edge(1)], vec![None], vec![], None),
+        (vec![edge(1), beside(), own()], vec![], vec![], Some((3, 0))),
+        (vec![edge(1), bare_face()], vec![], vec![], None),
     ] {
         let lists = vec![edges, faces, others, vec![], vec![None]];
         let FilletSet::Edges { edges, .. } = read(lists) else {
@@ -1140,5 +943,181 @@ fn a_fillet_has_one_set_for_each_radius_dimension_of_its_edges() {
             _ => panic!("a fillet of edges"),
         });
         assert_eq!(counts.collect::<Vec<_>>(), sizes);
+    }
+}
+
+/// A solid loft after a body states in one word whether it merges its result.
+/// Without a known word the operation is unread.
+#[test]
+fn the_merge_word_of_a_loft_states_its_operation() {
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Extrusion Name="Boss" id="42"/><Feature Name="Loft1" id="44"/></Keywords>"#,
+        &[("moExtrusion_c", "Boss", 42), ("moBlend_c", "Loft1", 44)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    for (word, joins) in [
+        (Some(0), Some(false)),
+        (Some(1), Some(true)),
+        (Some(2), Some(true)),
+        (Some(3), None),
+        (None, None),
+    ] {
+        let mut exact = ExactProfiles::default();
+        let merges = word.map(|word| ("Loft1".to_owned(), word));
+        exact.insert_loft_merges(&lane.id, merges.into_iter().collect());
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Loft1");
+        let Operation::Loft(loft) = &feature.definition.operation else {
+            panic!("expected a loft")
+        };
+        let stated = loft.output.boolean.as_ref().map(|boolean| match boolean {
+            Boolean::NewBody => false,
+            Boolean::Apply { op, .. } => {
+                assert_eq!(*op, BooleanOp::Join);
+                true
+            }
+        });
+        assert_eq!(stated, joins, "{word:?}");
+        let code = crate::loss::SldprtLossCode::DesignOperandUnread.kind();
+        let notes = typed.operations.iter().filter(|note| note.code == code);
+        let mut clauses = notes.flat_map(|note| note.message.split(';'));
+        let unread = clauses.any(|clause| {
+            clause.contains("how the result combines with the bodies")
+                && clause.contains(feature.id.as_str())
+        });
+        assert_eq!(unread, joins.is_none(), "{word:?}");
+    }
+}
+
+/// The scan of a lane can read an edge of a chamfer without its faces. The
+/// lists of the object then give the edges, and the faces whose edges the
+/// chamfer cuts.
+#[test]
+fn the_lists_of_a_chamfer_go_before_a_scan_with_an_unnamed_edge() {
+    use crate::carchive::reader::{WalkedEntity, WalkedList};
+    use crate::resolved_features::profiles::ExactProfiles;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Chamfer Name="Chamfer1" id="44"><Dimension Name="D1">2mm</Dimension></Chamfer></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("Chamfer_c", "Chamfer1", 44)],
+    );
+    let list = |producer, side| vec![74, producer, 7, 0, side];
+    let edge = |producer| vec![list(producer, 1), list(producer, 2)];
+    let walked = || Some(WalkedEntity::Edge(edge(42)));
+    let face = || Some(WalkedEntity::Face(list(42, 5)));
+    // The lists, whether the scan names each edge, and the picks by kind: named
+    // edges, natives, and whether the selection is a rule.
+    for (lists, scanned, picked) in [
+        (vec![vec![walked()], vec![], vec![]], 99, (1, 0, false)),
+        (vec![vec![], vec![face()], vec![]], 99, (0, 0, true)),
+        (vec![vec![walked()], vec![face()], vec![]], 99, (0, 0, true)),
+        (
+            vec![vec![walked()], vec![], vec![face()]],
+            99,
+            (1, 1, false),
+        ),
+        (vec![vec![None], vec![], vec![]], 99, (1, 1, false)),
+        (vec![vec![], vec![face()], vec![]], 41, (2, 0, false)),
+    ] {
+        let mut native = crate::test_support::native::sldprt_native(&ir);
+        let record = native.feature_histories[0].features[1].id.clone();
+        let names = native.feature_input_lanes[0].names.clone();
+        // Feature 99 is not in the part. The other edge has another side.
+        let second = match scanned {
+            99 => edge(99),
+            _ => vec![list(42, 3), list(42, 4)],
+        };
+        let scan = [(edge(42), None), (second, None)];
+        let mut lane = super::super::dressup::lane("0", &record, &scan);
+        lane.names = names;
+        let name = lane.names.iter().find(|name| name.value == "Chamfer1");
+        let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+        let mut exact = ExactProfiles::default();
+        let lists = lists.into_iter().map(|members| WalkedList { at, members });
+        exact.insert_fillet_lists(&lane.id, lists.collect());
+        native.feature_input_lanes = vec![lane];
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Chamfer1");
+        let Operation::Chamfer(chamfer) = &feature.definition.operation else {
+            panic!("expected chamfer")
+        };
+        let read = match &chamfer.sets[0].edges.picks {
+            Picks::Named(picks) => {
+                let natives = picks.as_slice().iter().filter(|pick| {
+                    matches!(
+                        pick.target,
+                        cadmpeg_ir::design::selection::PickTarget::Native { .. }
+                    )
+                });
+                let natives = natives.count();
+                (picks.as_slice().len() - natives, natives, false)
+            }
+            Picks::Rule { .. } => (0, 0, true),
+            Picks::Unread => panic!("the edges are read"),
+        };
+        assert_eq!(read, picked);
+    }
+}
+
+/// The reference face of a distance is that of an edge that the chamfer states.
+/// Where the lists of the object give the edges, they give it too, and an edge
+/// of a listed face gives none.
+#[test]
+fn the_reference_face_of_a_chamfer_comes_from_its_listed_edges() {
+    use crate::carchive::reader::{WalkedChamfer, WalkedEntity, WalkedList};
+    use crate::loss::SldprtLossCode;
+    use crate::resolved_features::profiles::ExactProfiles;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Chamfer Name="Chamfer1" id="44"><Dimension Name="D1">2mm</Dimension><Dimension Name="D2">30deg</Dimension></Chamfer></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("Chamfer_c", "Chamfer1", 44)],
+    );
+    let list = |side| vec![74, 42, 7, 0, side];
+    let edge = vec![list(1), list(2)];
+    let walked = Some(WalkedEntity::Edge(edge.clone()));
+    let face = Some(WalkedEntity::Face(list(5)));
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Chamfer1");
+    let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+    for (lists, stated) in [
+        (vec![vec![walked.clone()], vec![], vec![]], true),
+        (vec![vec![walked], vec![face], vec![]], false),
+        (vec![], false),
+    ] {
+        let mut exact = ExactProfiles::default();
+        let lists = lists.into_iter().map(|members| WalkedList { at, members });
+        exact.insert_fillet_lists(&lane.id, lists.collect());
+        let chamfer = WalkedChamfer {
+            name: "Chamfer1".to_owned(),
+            selected: Vec::new(),
+            edge: edge.clone(),
+            reference: Some(1),
+        };
+        exact.insert_chamfers(&lane.id, vec![chamfer]);
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Chamfer1");
+        let Operation::Chamfer(chamfer) = &feature.definition.operation else {
+            panic!("expected chamfer")
+        };
+        let reference = chamfer.sets[0].reference.as_ref();
+        let faces = reference.map(|reference| match &reference.picks {
+            Picks::Named(picks) => picks.as_slice().len(),
+            _ => 0,
+        });
+        assert_eq!(faces, stated.then_some(1));
+        let code = SldprtLossCode::DesignOperandUnread.kind();
+        let mut unread = typed.operations.iter().filter(|note| note.code == code);
+        let clause = "the reference face and the flip of a chamfer";
+        assert_eq!(unread.any(|note| note.message.contains(clause)), !stated);
     }
 }

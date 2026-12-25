@@ -100,8 +100,6 @@ fn opaque_reference_and_preview_streams_are_preserved() {
     assert!(report.unchecked.iter().any(|item| item == "Payload"));
 }
 
-/// The summary-information stream of a fixture whose property 2 is `text` in
-/// `code_page`, after `edit`, and the audit of its scrubbed copy.
 fn scrubbed_set(
     code_page: u16,
     text: &[u8],
@@ -166,8 +164,6 @@ fn a_string_of_size_zero_has_nothing_to_blank() {
     }
 }
 
-/// A writer that states the size of UTF-16 text in code units states half of
-/// its bytes.
 #[test]
 fn text_after_a_size_that_is_too_small_is_blanked() {
     let text: Vec<u8> = "Private\0"

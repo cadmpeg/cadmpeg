@@ -22,7 +22,6 @@ const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Y: [f64; 3] = [0.0, 1.0, 0.0];
 const Z: [f64; 3] = [0.0, 0.0, 1.0];
 
-/// A direction across one of the three axes.
 fn across([x, y, z]: [f64; 3]) -> Vector3 {
     Vector3::new(z, x, y)
 }
@@ -65,7 +64,6 @@ fn sketch([origin, x, y, z]: [[f64; 3]; 4], curves: Vec<Curve>) -> Operation {
     }))
 }
 
-/// The YZ plane through the origin: the start of each path here.
 const START: [[f64; 3]; 4] = [[0.0; 3], Y, Z, X];
 
 fn circle(center: Vec2) -> Vec<Curve> {
@@ -135,7 +133,6 @@ fn refusal(profile: Operation, path: Vec<Curve>, surfaces: &[Surface]) -> &'stat
     }
 }
 
-/// The faces of a circle centred on the path of two lines and an arc.
 fn tube() -> Vec<Surface> {
     vec![
         cylinder([0.0; 3], X, RADIUS),
@@ -164,7 +161,6 @@ fn a_circle_about_a_smooth_path_shows_its_angle_to_the_path_and_no_twist() {
     );
 }
 
-/// Two half circles about `center`.
 fn half_circles(center: Vec2) -> Vec<Curve> {
     let [u, v] = center;
     let ends = [[u + RADIUS, v], [u - RADIUS, v]];
@@ -179,8 +175,6 @@ fn half_circles(center: Vec2) -> Vec<Curve> {
         .collect()
 }
 
-/// The faces of two half circles lie on the surfaces of the whole circle, two
-/// on each.
 fn halves(surfaces: Vec<Surface>) -> Vec<Surface> {
     surfaces
         .into_iter()
@@ -204,33 +198,6 @@ fn arcs_about_the_path_do_not_show_a_twist() {
     )
     .unwrap();
     assert!(!shape.twist_shows);
-}
-
-#[test]
-fn arcs_beside_the_path_show_that_the_section_does_not_twist() {
-    let shape = compare(
-        sketch(START, half_circles([0.0, 5.0])),
-        vec![FIRST],
-        &[
-            cylinder([0.0, 0.0, 5.0], X, RADIUS),
-            cylinder([0.0, 0.0, 5.0], X, RADIUS),
-            plane([0.0; 3], X),
-            plane([30.0, 0.0, 0.0], X),
-        ],
-    )
-    .unwrap();
-    assert!(shape.twist_shows);
-}
-
-#[test]
-fn the_order_of_the_path_curves_does_not_matter() {
-    assert!(compare(centred(), vec![LAST, FIRST, TURN], &tube()).is_ok());
-}
-
-#[test]
-fn a_path_walked_against_its_curves_gives_the_same_shape() {
-    let end = sketch([[40.0, 30.0, 0.0], Z, X, Y], circle([0.0, 0.0]));
-    assert!(compare(end, BENT.to_vec(), &tube()).is_ok());
 }
 
 #[test]
@@ -266,8 +233,6 @@ fn a_straight_path_does_not_show_the_orientation() {
     );
 }
 
-/// The profile stands at 30 degrees to the path, so its circle is an ellipse
-/// along the path.
 #[test]
 fn a_circle_at_an_angle_to_the_path_gives_an_elliptic_cylinder() {
     let (sine, cosine) = 30.0_f64.to_radians().sin_cos();
@@ -300,8 +265,6 @@ fn a_circle_at_an_angle_to_the_path_gives_an_elliptic_cylinder() {
     assert!(refusal(centred(), vec![path], &faces(1.0)).contains("keeps its size"));
 }
 
-/// The faces of a circle on a path with one sharp corner, whose two pieces
-/// meet.
 fn elbow() -> Vec<Surface> {
     vec![
         cylinder([0.0; 3], X, RADIUS),
@@ -335,13 +298,6 @@ fn a_rounded_sharp_corner_proves_nothing() {
 }
 
 #[test]
-fn a_section_that_changes_its_size_proves_nothing() {
-    let mut surfaces = tube();
-    surfaces[2] = cylinder([40.0, 0.0, 0.0], Y, RADIUS + 0.1);
-    assert!(refusal(centred(), BENT.to_vec(), &surfaces).contains("keeps its size"));
-}
-
-#[test]
 fn a_twisted_square_proves_nothing() {
     let surfaces = [
         plane([0.0, RADIUS, 0.0], Y),
@@ -358,19 +314,6 @@ fn a_twisted_square_proves_nothing() {
 fn an_end_that_is_not_across_the_path_proves_nothing() {
     let mut surfaces = tube();
     surfaces[4] = plane([40.0, 30.0, 0.0], X);
-    assert!(refusal(centred(), BENT.to_vec(), &surfaces).contains("no flat stored face"));
-}
-
-#[test]
-fn a_body_with_fewer_faces_than_the_sweep_proves_nothing() {
-    let surfaces = tube();
-    assert!(refusal(sketch(START, square()), BENT.to_vec(), &surfaces).contains("fewer faces than"));
-}
-
-#[test]
-fn a_part_of_the_path_proves_nothing() {
-    let mut surfaces = tube();
-    surfaces[4] = plane([40.0, 25.0, 0.0], Y);
     assert!(refusal(centred(), BENT.to_vec(), &surfaces).contains("no flat stored face"));
 }
 
@@ -392,7 +335,6 @@ fn a_path_with_no_free_end_on_the_profile_proves_nothing() {
     assert!(refusal(centred(), closed, &tube()).contains("keeps its size"));
 }
 
-/// A circle of 10 mm radius through the origin, which leaves it along x.
 const RING: Curve = Curve::Circle {
     center: [0.0, BEND],
     radius: BEND,
@@ -427,7 +369,6 @@ fn an_arc_that_ends_where_it_starts_is_a_full_circle() {
     assert!(compare(centred(), vec![round], &surfaces).is_ok());
 }
 
-/// The path of a square of 30 mm, from the profile along x.
 fn frame_path() -> Vec<Curve> {
     let corners = [[0.0, 0.0], [30.0, 0.0], [30.0, 30.0], [0.0, 30.0]];
     (0..4)

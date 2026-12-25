@@ -24,7 +24,6 @@ use super::{elements::Element, Tolerance};
 const DISPLAY_VALUE_MATCH_TOLERANCE: f64 = 1.0e-9;
 pub(super) const SURFACE_ATTACHMENT: u32 = 0x25;
 const CARRIER_COINCIDENCE_TOLERANCE_MM: f64 = 1.0e-6;
-/// The sine of the angle whose cosine is `1 - 1e-9`.
 const AXIS_PARALLEL_SINE: f64 = 4.472_135_953_881_546e-5;
 const VISIBLE_SURFACE_PREFIX: &str = "creo:visibgeom:surface#";
 const EDGE_ATTACHMENT: u32 = 1;
@@ -33,7 +32,6 @@ const SURFACE_PLACEMENT: u32 = 2;
 
 type Owner = (u32, u32);
 
-/// The geometric targets of one tolerance and the placement that selected them.
 #[derive(Debug, Clone)]
 pub(super) enum ToleranceTarget {
     /// The unique face of the attached surface of a type-2 placement.
@@ -154,7 +152,6 @@ pub(super) fn attached_face(
     }
 }
 
-/// Face targets of annotation dimensions keyed by section and `dim_array` slot.
 pub(super) fn dimension_targets<'a>(
     scan: &ContainerScan<'_>,
     element_tables: &[(&'a str, Vec<Option<Element>>)],
@@ -174,7 +171,6 @@ pub(super) fn dimension_targets<'a>(
             let (Some(8), Some(slot)) = (element.annotation_type, element.annotation) else {
                 continue;
             };
-            // Null slots are omitted, so slot numbers need not be contiguous.
             let Some(span) = usize::try_from(slot)
                 .ok()
                 .and_then(|i| spans.binary_search_by_key(&i, |span| span.slot).ok())
@@ -201,16 +197,12 @@ pub(super) fn dimension_targets<'a>(
     targets
 }
 
-/// The faces that a dimension's two attachment links select.
 #[derive(Debug, Clone)]
 pub(super) struct DimensionTarget {
     pub(super) faces: Vec<PmiTarget>,
-    /// The faces come from edge links and the shared-face exclusion.
     pub(super) from_edges: bool,
 }
 
-/// The target of a dimension's two attachment links, and the note for each
-/// surface link withheld because its identifier names both sections.
 fn resolve_dimension(
     attachments: &[(u32, u32)],
     index: &TargetIndex<'_>,
@@ -280,7 +272,6 @@ fn resolve_edge_dimension(
     }
 }
 
-/// The faces that a surface link selects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SurfaceFaces {
     Faces(Vec<FaceId>),
@@ -290,9 +281,6 @@ enum SurfaceFaces {
     Unresolved,
 }
 
-/// The bounded faces of surface `id`. A visible surface supplies its own
-/// faces. A datum cylinder supplies the visible faces whose cylinder carrier
-/// has its axis line and radius.
 fn surface_faces(index: &TargetIndex<'_>, id: u32) -> SurfaceFaces {
     let (Ok(visible), Ok(datum)) = (
         crate::identity::compose_checked::<SurfaceId>(&crate::identity::VISIBGEOM_SURFACE, id),
@@ -324,7 +312,6 @@ fn surface_faces(index: &TargetIndex<'_>, id: u32) -> SurfaceFaces {
     }
 }
 
-/// The loss note for a link whose surface identifier names both sections.
 fn ambiguous_link_note(link: &str, id: u32, outcome: &str) -> LossNote {
     CreoLossCode::PmiTargetNamespaceAmbiguous.note(format!(
         "{link} surface link {id} names a VisibGeom surface with faces and an ActDatums surface; {outcome}."
@@ -372,7 +359,6 @@ impl<'a> TargetIndex<'a> {
     }
 }
 
-/// Whether two cylinders share their axis line and radius.
 fn same_cylinder(first: &CylinderSurface, second: &CylinderSurface) -> bool {
     let axis_line =
         |cylinder: &CylinderSurface| (cylinder.origin().get(), *cylinder.frame().axis());
@@ -403,8 +389,6 @@ fn edge_faces(index: &TargetIndex<'_>, id: u32) -> Option<BTreeSet<FaceId>> {
     edges.get(&edge).cloned()
 }
 
-/// The faces of every dimension slot whose targets are the same in each section
-/// that defines the slot.
 pub(super) fn dimension_targets_by_slot(
     targets: &BTreeMap<(&str, u32), DimensionTarget>,
 ) -> BTreeMap<u32, Vec<PmiTarget>> {

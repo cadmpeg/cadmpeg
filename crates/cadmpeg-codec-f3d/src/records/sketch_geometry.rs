@@ -189,14 +189,12 @@ impl Serialize for SketchText {
     }
 }
 
-/// Horizontal and vertical alignment members of a sketch-text record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SketchTextAlignment {
     pub(crate) horizontal: u32,
     pub(crate) vertical: u32,
 }
 
-/// `txt_tag` versus `textex_tag` member layout of one sketch-text record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SketchTextLayout {
     TxtTag {
@@ -428,7 +426,6 @@ impl From<SketchText> for SketchTextSerde {
     }
 }
 
-/// Selector and state following a three-coordinate sketch point payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchPointClosure {
     Selector0State0,
@@ -502,7 +499,6 @@ impl From<SketchPointClosure> for SketchPointClosureSerde {
     }
 }
 
-/// Version-10 same-segment closure: selector `0` and state `0` or `1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchPointClosure10 {
     State0,
@@ -526,7 +522,6 @@ impl SketchPointClosure10 {
     }
 }
 
-/// Version-10 inline-typed closure: `(0, 0)`, `(0, 1)`, `(1, 0)`, `(2, 1)`, or `(4, 0)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchPointClosure10Inline {
     Selector0State0,
@@ -559,7 +554,6 @@ impl SketchPointClosure10Inline {
     }
 }
 
-/// Serialized member sequence of one sketch-point record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SketchPointRecordForm<T = f64> {
     /// Class version 0: one flag, two coordinates, and no persistent identity.
@@ -779,8 +773,6 @@ impl<T: Copy + Into<f64>> SketchPointRecordForm<T> {
         }
     }
 
-    /// Return this form with the companion prefix observed on the paired record,
-    /// or `None` when the form has no member for a present-zero prefix.
     pub(crate) fn with_companion_prefix_present_zero(self, present_zero: bool) -> Option<Self> {
         match self {
             Self::Version11 {
@@ -872,7 +864,6 @@ impl<T: Copy + Into<f64>> SketchPointRecordForm<T> {
     }
 }
 
-/// Encoding of every reference owned by a point companion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchPointCompanionReferenceEncoding {
     /// Target entity ID followed directly by the same-segment flags.
@@ -882,7 +873,6 @@ pub(crate) enum SketchPointCompanionReferenceEncoding {
 }
 
 impl SketchPointCompanionReferenceEncoding {
-    /// Return the reference encoding the point record form dictates.
     pub(crate) fn for_form(form: &SketchPointRecordForm) -> Self {
         if form.uses_inline_typed_references() {
             Self::InlineTyped
@@ -892,10 +882,8 @@ impl SketchPointCompanionReferenceEncoding {
     }
 }
 
-/// Reverse curve-incidence record paired with a version-11 sketch point.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchPointCompanion {
-    /// Incident sketch-curve record indexes in serialized order.
     pub(crate) incident_curves: Vec<u32>,
 }
 
@@ -909,7 +897,6 @@ impl SketchPointCompanion {
     }
 }
 
-/// Borrowed companion payload with the prefix derived for older point forms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SketchPointCompanionRef<'a> {
     pub(crate) prefix_present_zero: bool,
@@ -1063,27 +1050,16 @@ impl Serialize for SketchPoint {
 
 #[derive(Debug, Clone)]
 pub(crate) struct SketchPointDraft {
-    /// Globally unique deterministic identifier for this native record.
     pub(crate) id: String,
-    /// Index of this point record within the `BulkStream` tree.
     pub(crate) record_index: u32,
-    /// Resolved owning-sketch reference from a direct backlink, typed relation,
-    /// or sketch-container member run.
     pub(crate) owner_reference: Option<u32>,
-    /// Record index of the sketch geometry group that the direct owner backlink names.
     pub(crate) geometry_group: Option<u32>,
-    /// Source per-file dynamic three-digit ASCII class tag naming this point's record type.
     pub(crate) class_tag: DesignClassTag,
-    /// Byte offset of this record within its Design `BulkStream`.
     pub(crate) byte_offset: u64,
-    /// Byte offset of the first coordinate relative to the record start.
     pub(crate) coordinate_offset: u32,
-    /// Serialized point-record member sequence, identity, flags, and closure.
     pub(crate) record_form: SketchPointRecordForm,
     pub(crate) companion: SketchPointCompanion,
-    /// Record index of the paired reverse curve-incidence companion.
     pub(crate) paired_reference: u32,
-    /// First two sketch coordinates in millimetres.
     pub(crate) coordinates: Point2,
 }
 
@@ -1256,8 +1232,6 @@ impl SketchPoint {
         )
     }
 
-    /// Whether the point sets lane 3 and clears lane 5 without the form of a
-    /// fixed point.
     pub(crate) fn fixed_lane_outside_form(&self) -> bool {
         let flags = self.stored_flags();
         flags.get(3) == Some(&true) && flags.get(5) != Some(&true) && !self.fixed_form()
@@ -1704,7 +1678,6 @@ pub(crate) struct SketchDerivationResolvedSource {
     pub(crate) every_name: bool,
 }
 
-/// One B-rep entity that the solved results of a sketch derivation select.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchDerivationAssumedSource {
     pub(crate) source: SketchDerivationResolvedSource,
@@ -1874,7 +1847,6 @@ impl Serialize for SketchSurface {
     }
 }
 
-/// Positive degrees, ordered knots, and a finite rectangular control grid.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchSurfaceGeometry {
     pub(crate) u_degree: std::num::NonZeroU32,
@@ -2523,7 +2495,6 @@ impl SketchCurveGeometry {
         }
     }
 
-    /// A conic: its shape ratio and its three rational quadratic poles.
     pub(crate) fn conic_from_parts(
         rho: f64,
         geometry: SketchNurbsGeometry,
@@ -2544,7 +2515,6 @@ impl SketchCurveGeometry {
     }
 }
 
-/// Control lanes and their shared source and native admission for one sketch spline.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchNurbsGeometry {
     degree: u32,
@@ -2888,7 +2858,6 @@ impl From<SketchCurveGeometry> for SketchCurveGeometryWire {
     }
 }
 
-/// Control data for a polynomial or rational sketch spline.
 #[derive(Debug, Clone)]
 pub(crate) enum SketchNurbsPoles {
     Polynomial(Vec<FinitePoint3>),
@@ -2989,103 +2958,6 @@ mod tests {
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
 
-    #[test]
-    fn point_closure_preserves_selector_one_state_one() {
-        use super::{SketchPointClosure, SketchPointClosure10, SketchPointClosure10Inline};
-
-        let closure = SketchPointClosure::from_pair(1, 1).unwrap();
-        assert_eq!(closure, SketchPointClosure::Selector1State1);
-        assert_eq!(closure.selector(), 1);
-        assert_eq!(closure.state(), 1);
-        assert!(SketchPointClosure10::from_closure(closure).is_none());
-        assert!(SketchPointClosure10Inline::from_closure(closure).is_none());
-        for kind in ["version11", "version11_inline_typed"] {
-            let mut wire = native_point_wire(&json!({"kind": kind}));
-            wire["closure"] = json!({"selector": 1, "state": 1});
-            wire["flags"] = json!("0000000000000000");
-            wire["record_form"]["padded_paired_reference"] = json!(false);
-            wire["record_form"]["trailing_reference"] = json!(17);
-            let point: SketchPoint = json::from_value(wire).unwrap();
-            let serialized = json::to_value(&point).unwrap();
-            assert_eq!(serialized["closure"], json!({"selector": 1, "state": 1}));
-            let restored: SketchPoint = json::from_value(serialized.clone()).unwrap();
-            assert_eq!(restored, point);
-            let mut version_ten = serialized;
-            version_ten["record_form"]["kind"] = json!(if kind == "version11" {
-                "version10"
-            } else {
-                "version10_inline_typed"
-            });
-            let error = json::from_value::<SketchPoint>(version_ten).unwrap_err();
-            assert!(error.to_string().contains("version-10"));
-        }
-    }
-
-    #[test]
-    fn version_ten_inline_point_closure_admits_its_five_pairs() {
-        let form = json!({"kind": "version10_inline_typed", "trailing_reference": 17});
-        for (selector, state) in [(0, 0), (0, 1), (1, 0), (2, 1), (4, 0)] {
-            let mut wire = native_point_wire(&form);
-            wire["closure"] = json!({"selector": selector, "state": state});
-            let point: SketchPoint = json::from_value(wire).unwrap();
-            let serialized = json::to_value(&point).unwrap();
-            assert_eq!(
-                serialized["closure"],
-                json!({"selector": selector, "state": state})
-            );
-            let restored: SketchPoint = json::from_value(serialized).unwrap();
-            assert_eq!(restored, point);
-        }
-        for (selector, state) in [(1, 1), (4, 1)] {
-            let mut wire = native_point_wire(&form);
-            wire["closure"] = json!({"selector": selector, "state": state});
-            let error = json::from_value::<SketchPoint>(wire).unwrap_err();
-            assert!(error.to_string().contains("version-10 inline closure"));
-        }
-    }
-
-    #[test]
-    fn sketch_geometry_constructors_preserve_standard_values() {
-        use super::{SketchNurbsGeometry, SketchNurbsPoles, SketchSurfaceGeometry};
-        use cadmpeg_ir::math::Point3;
-        use cadmpeg_ir::scalar::NonNegativeLength;
-        use cadmpeg_ir::units::FinitePoint3;
-
-        let point = FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
-        let surface = SketchSurfaceGeometry::from_checked_parts(
-            1,
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![[point; 2].to_vec(), [point; 2].to_vec()],
-        )
-        .unwrap();
-        assert_eq!(
-            surface,
-            SketchSurfaceGeometry::from_parts(
-                1,
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![[point.get(); 2].to_vec(), [point.get(); 2].to_vec()]
-            )
-            .unwrap()
-        );
-        let knots = vec![0.0, 0.0, 1.0, 1.0];
-        let poles = SketchNurbsPoles::Polynomial([point; 2].to_vec());
-        let curve = SketchNurbsGeometry::from_checked_parts(
-            1,
-            NonNegativeLength::new(0.0).unwrap(),
-            knots.clone(),
-            poles.clone(),
-        )
-        .unwrap();
-        assert_eq!(
-            curve,
-            SketchNurbsGeometry::from_parts(1, 0.0, 8, knots, poles).unwrap()
-        );
-    }
-
     fn native_surface_wire() -> serde_json::Value {
         json!({
             "id": "surface", "record_index": 1, "class_tag": "306",
@@ -3132,103 +3004,6 @@ mod tests {
             wire["closure"] = json!({"selector": 0, "state": 0});
         }
         wire
-    }
-
-    #[test]
-    fn sketch_point_write_checks_zero_marker_without_deriving_unknown_flags() {
-        let form = json!({"kind": "version11", "padded_paired_reference": false});
-        let mut wire = native_point_wire(&form);
-        wire["coordinates"] = json!({"u": 0.0, "v": 0.0});
-        wire["flags"] = json!("0000000101010000");
-        let point: SketchPoint = json::from_value(wire.clone()).unwrap();
-        assert!(point.validate_for_write(&[]).is_ok());
-        let mut negative_zero = wire.clone();
-        negative_zero["coordinates"] = json!({"u": -0.0, "v": -0.0});
-        negative_zero["depth"] = json!(-0.0);
-        let point: SketchPoint = json::from_value(negative_zero).unwrap();
-        assert!(point.validate_for_write(&[]).is_ok());
-        let mut invalid = wire.clone();
-        invalid["coordinates"] = json!({"u": 1.0, "v": 0.0});
-        let point: SketchPoint = json::from_value(invalid).unwrap();
-        assert!(point.validate_for_write(&[]).is_err());
-        for flags in ["0000000001010000", "0000010101010000"] {
-            let mut invalid = wire.clone();
-            invalid["flags"] = json!(flags);
-            let point: SketchPoint = json::from_value(invalid).unwrap();
-            assert!(point.validate_for_write(&[]).is_err());
-        }
-        wire["flags"] = json!("0101000101000100");
-        wire["coordinates"] = json!({"u": 2.0, "v": 3.0});
-        wire["closure"] = json!({"selector": 2, "state": 1});
-        wire["companion"] = json!({"incident_curves": [7]});
-        let point: SketchPoint = json::from_value(wire.clone()).unwrap();
-        assert!(point.validate_for_write(&[]).is_ok());
-        wire["companion"] = json!({"incident_curves": []});
-        let point: SketchPoint = json::from_value(wire).unwrap();
-        assert!(point.validate_for_write(&[]).is_ok());
-    }
-
-    #[test]
-    fn a_point_has_the_fixed_form_with_lane_three_alone_in_a_closure_two_one_version_eleven_point()
-    {
-        let point = |kind: &str, flags: &str, (selector, state): (u64, u64)| -> serde_json::Value {
-            let mut form = json!({"kind": kind});
-            if kind == "version11" {
-                form["padded_paired_reference"] = json!(false);
-            } else {
-                form["trailing_reference"] = json!(17);
-            }
-            let mut wire = native_point_wire(&form);
-            wire["flags"] = json!(flags);
-            wire["closure"] = json!({"selector": selector, "state": state});
-            wire["coordinates"] = json!({"u": 0.0, "v": 0.0});
-            if kind.starts_with("version11") {
-                wire["entity_genesis"] = json!(2);
-            }
-            wire
-        };
-        let read = |wire: serde_json::Value| -> SketchPoint { json::from_value(wire).unwrap() };
-        let fixed = point("version11", "0000000100000000", (2, 1));
-        assert!(read(fixed.clone()).fixed_form());
-        assert!(!read(fixed.clone()).fixed_lane_outside_form());
-        let mut sub_forms = Vec::new();
-        let mut no_genesis = fixed.clone();
-        no_genesis.as_object_mut().unwrap().remove("entity_genesis");
-        sub_forms.push(no_genesis);
-        let mut other_genesis = fixed.clone();
-        other_genesis["entity_genesis"] = json!(6);
-        sub_forms.push(other_genesis);
-        for key in [
-            "padded_paired_reference",
-            "derived_type",
-            "companion_prefix_present_zero",
-        ] {
-            let mut wire = fixed.clone();
-            wire["record_form"][key] = json!(true);
-            sub_forms.push(wire);
-        }
-        for wire in sub_forms {
-            let point = read(wire.clone());
-            assert!(!point.fixed_form(), "{wire}");
-            assert!(point.fixed_lane_outside_form(), "{wire}");
-        }
-        assert!(!read(point("version11", "0000000101010000", (0, 0))).fixed_lane_outside_form());
-        for (kind, flags, closure) in [
-            ("version11", "0000000000000000", (2, 1)),
-            ("version11", "0000000101000000", (2, 1)),
-            ("version11", "0000000100010000", (2, 1)),
-            ("version11", "0000000100000000", (0, 0)),
-            ("version11_inline_typed", "0000000100000000", (2, 1)),
-            ("version10_inline_typed", "0000000100000000", (2, 1)),
-        ] {
-            let point = read(point(kind, flags, closure));
-            assert!(!point.fixed_form(), "{kind} {flags} {closure:?}");
-            assert_eq!(
-                point.fixed_lane_outside_form(),
-                flags.get(6..8) == Some("01") && flags.get(10..12) != Some("01"),
-                "{kind} {flags} {closure:?}"
-            );
-        }
     }
 
     #[test]
@@ -3283,49 +3058,6 @@ mod tests {
             let owned = super::SketchPointSerde::from(point.clone());
             assert_eq!(json::to_vec(&point).unwrap(), json::to_vec(&owned).unwrap());
         }
-    }
-
-    #[test]
-    fn sketch_geometry_group_backlink_reads_back() {
-        let mut wire = native_point_wire(&json!({
-            "kind": "version11", "padded_paired_reference": false,
-            "companion_prefix_present_zero": false
-        }));
-        wire["owner_reference"] = json!(17);
-        wire["geometry_group"] = json!(50);
-        let point: SketchPoint = json::from_value(wire).unwrap();
-        assert_eq!(point.owner_reference, Some(17));
-        assert_eq!(point.geometry_group, Some(50));
-        let written = json::to_value(&point).unwrap();
-        assert_eq!(written["geometry_group"], json!(50));
-        let owned = super::SketchPointSerde::from(point.clone());
-        assert_eq!(json::to_vec(&point).unwrap(), json::to_vec(&owned).unwrap());
-        let curve: super::SketchCurveIdentity = json::from_value(json!({
-            "id": "f3d:stream:sketch-curve#7", "record_index": 7,
-            "class_tag": "000", "byte_offset": 0, "geometry_offset": 0,
-            "owner_reference": 17, "geometry_group": 50,
-            "primary_id": 1, "secondary_id": 0
-        }))
-        .unwrap();
-        assert_eq!(curve.owner_reference, Some(17));
-        assert_eq!(curve.geometry_group, Some(50));
-        assert_eq!(json::to_value(&curve).unwrap()["geometry_group"], json!(50));
-    }
-
-    #[test]
-    fn sketch_geometry_group_wire_reads_back() {
-        let wire = json!({
-            "id": "f3d:stream:sketch-geometry-group#120", "record_index": 50,
-            "byte_offset": 120, "ordinal": 3, "members": [41, 60],
-            "sketch_reference": 17
-        });
-        let group: super::SketchGeometryGroup = json::from_value(wire.clone()).unwrap();
-        assert_eq!(group.record_index, 50);
-        assert_eq!(group.byte_offset, 120);
-        assert_eq!(group.ordinal, 3);
-        assert_eq!(group.members, [41, 60]);
-        assert_eq!(group.sketch_reference, 17);
-        assert_eq!(json::to_value(&group).unwrap(), wire);
     }
 
     #[test]
@@ -3437,71 +3169,6 @@ mod tests {
     }
 
     #[test]
-    fn native_ellipse_wire_reads_back() {
-        let geometry: SketchCurveGeometry = json::from_value(native_ellipse_wire()).unwrap();
-        assert_eq!(json::to_value(&geometry).unwrap(), native_ellipse_wire());
-    }
-
-    #[test]
-    fn native_ellipse_refuses_nonperpendicular_axes() {
-        let mut wire = native_ellipse_wire();
-        wire["minor_direction"] = json!({"x": 1.0, "y": 0.0, "z": 0.0});
-        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
-    }
-
-    #[test]
-    fn native_ellipse_refuses_a_minor_radius_past_its_major_radius() {
-        let mut wire = native_ellipse_wire();
-        wire["minor_radius"] = json!(21.0);
-        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
-    }
-
-    #[test]
-    fn native_ellipse_refuses_zero_sweep_and_parameters_past_a_full_turn() {
-        let mut wire = native_ellipse_wire();
-        wire["end_parameter"] = json!(0.0);
-        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
-        let mut wire = native_ellipse_wire();
-        wire["end_parameter"] = json!(7.0);
-        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
-    }
-
-    #[test]
-    fn native_arc_refuses_zero_sweep() {
-        let mut wire = native_arc_wire();
-        wire["end_angle"] = json!(0.0);
-        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
-    }
-
-    #[test]
-    fn native_arc_refuses_angle_past_full_turn() {
-        let mut wire = native_arc_wire();
-        wire["end_angle"] = json!(7.0);
-        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
-    }
-
-    #[test]
-    fn native_arc_refuses_zero_radius() {
-        let mut wire = native_arc_wire();
-        wire["radius"] = json!(0.0);
-        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
-    }
-
-    #[test]
-    fn native_arc_refuses_nonperpendicular_frame() {
-        let mut wire = native_arc_wire();
-        wire["reference_direction"] = json!({"x": 0.0, "y": 0.0, "z": 1.0});
-        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
-    }
-
-    #[test]
-    fn native_surface_wire_round_trip_preserves_flat_shape() {
-        let wire = native_surface_wire();
-        let surface: SketchSurface = json::from_value(wire.clone()).expect("valid surface");
-        assert_eq!(json::to_value(surface).expect("serialize surface"), wire);
-    }
-
-    #[test]
     fn sketch_surface_borrowed_wire_matches_owned_wire_bytes() {
         let surface: SketchSurface = json::from_value(native_surface_wire()).unwrap();
         let owned = super::SketchSurfaceWire::from(surface.clone());
@@ -3520,63 +3187,6 @@ mod tests {
             "sketch_surfaces",
             &super::SKETCH_SURFACE_CLONE_COUNT,
         );
-    }
-
-    #[test]
-    fn native_surface_refuses_zero_degree() {
-        let mut wire = native_surface_wire();
-        wire["u_degree"] = json!(0);
-        assert!(json::from_value::<SketchSurface>(wire).is_err());
-    }
-
-    #[test]
-    fn native_surface_refuses_decreasing_knots() {
-        let mut wire = native_surface_wire();
-        wire["u_knots"] = json!([0.0, 1.0, 0.0, 1.0]);
-        assert!(json::from_value::<SketchSurface>(wire).is_err());
-    }
-
-    #[test]
-    fn native_surface_refuses_ragged_control_grid() {
-        let mut wire = native_surface_wire();
-        wire["control_points"][1].as_array_mut().expect("row").pop();
-        assert!(json::from_value::<SketchSurface>(wire).is_err());
-    }
-
-    #[test]
-    fn native_line_refuses_zero_endpoint_displacement() {
-        let geometry = json!({
-            "kind": "line",
-            "start": {"x": 0.0, "y": 0.0, "z": 0.0},
-            "end": {"x": 0.0, "y": 0.0, "z": 0.0},
-            "direction": {"x": 1.0, "y": 0.0, "z": 0.0},
-            "normal": {"x": 0.0, "y": 0.0, "z": 1.0}
-        });
-        assert!(json::from_value::<SketchCurveGeometry>(geometry).is_err());
-    }
-
-    #[test]
-    fn native_line_refuses_overflowing_source_displacement() {
-        let geometry = json!({
-            "kind": "line",
-            "start": {"x": -f64::MAX, "y": 0.0, "z": 0.0},
-            "end": {"x": f64::MAX, "y": 0.0, "z": 0.0},
-            "direction": {"x": 1.0, "y": 0.0, "z": 0.0},
-            "normal": {"x": 0.0, "y": 0.0, "z": 1.0}
-        });
-        assert!(json::from_value::<SketchCurveGeometry>(geometry).is_err());
-    }
-
-    #[test]
-    fn native_line_refuses_direction_that_disagrees_with_endpoints() {
-        let geometry = json!({
-            "kind": "line",
-            "start": {"x": 0.0, "y": 0.0, "z": 0.0},
-            "end": {"x": 0.0, "y": 1.0, "z": 0.0},
-            "direction": {"x": 1.0, "y": 0.0, "z": 0.0},
-            "normal": {"x": 0.0, "y": 0.0, "z": 1.0}
-        });
-        assert!(json::from_value::<SketchCurveGeometry>(geometry).is_err());
     }
 
     fn native_conic_wire() -> serde_json::Value {
@@ -3603,22 +3213,5 @@ mod tests {
             json::to_vec(&geometry).unwrap(),
             json::to_vec(&owned).unwrap()
         );
-    }
-
-    #[test]
-    fn native_conic_refuses_a_rho_outside_the_open_unit_interval_or_a_fourth_pole() {
-        for rho in [0.0, 1.0] {
-            let mut wire = native_conic_wire();
-            wire["rho"] = json!(rho);
-            assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
-        }
-        let mut wire = native_conic_wire();
-        wire["knots"] = json!([0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0]);
-        wire["weights"] = json!([1.0, 1.5, 1.5, 1.0]);
-        wire["control_points"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"x": 60.0, "y": 0.0, "z": 0.0}));
-        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
     }
 }

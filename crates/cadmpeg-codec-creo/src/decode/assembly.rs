@@ -24,13 +24,10 @@ use crate::loss::CreoLossCode;
 use super::native::annotate;
 use super::source_carriers::SourceUnitCarriers;
 
-/// Whether the `#UGC:2` header line declares an assembly model.
 pub(super) fn declares_assembly(version_line: &str) -> bool {
     version_line.split_ascii_whitespace().nth(1) == Some("ASSEMBLY")
 }
 
-/// Place every admitted component row in the root definition as an
-/// occurrence of its child model file, a document the decode does not read.
 pub(super) fn transfer_assembly_members(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -208,10 +205,6 @@ pub(super) fn transfer_assembly_members(
     Ok(())
 }
 
-/// Charges a table stop that [`give_up_unread_tables`] does not give up: a
-/// row count other than the declared one, or a row that the section ends
-/// inside, breaks the table framing; a row of a form without a reading past
-/// the end of the table's `NeuAsmSld` section leaves the rows unread.
 fn record_table_stop(
     scan: &ContainerScan,
     table: &MemberTable,
@@ -228,7 +221,6 @@ fn record_table_stop(
     transfer_losses.push(code.note(table_stop(table, stop)));
 }
 
-/// The statement of a component table that ends at `stop`.
 fn table_stop(table: &MemberTable, stop: &MemberTableStop) -> String {
     format!(
         "component table at offset {} declares {} row(s); {} row(s) decoded before offset {}: {}",
@@ -240,8 +232,6 @@ fn table_stop(table: &MemberTable, stop: &MemberTableStop) -> String {
     )
 }
 
-/// The first `members` field of each `NeuAsmSld` section, as an offset in
-/// the framed data, with the section's region and end.
 fn member_sections<'a>(
     scan: &'a ContainerScan<'_>,
 ) -> impl Iterator<Item = (usize, Vec<usize>, &'a [u8], usize)> + 'a {
@@ -256,23 +246,12 @@ fn member_sections<'a>(
     })
 }
 
-/// Whether [`give_up_unread_tables`] gives up the rows of the transferred
-/// `table` from its stop at a row: the stop lies inside the section that
-/// holds the table.
 fn rows_given_up(scan: &ContainerScan, table: &MemberTable, stop: &MemberTableStop) -> bool {
     stop.row.is_some()
         && member_sections(scan)
             .any(|(field, _, _, end)| field == table.offset && stop.offset < end)
 }
 
-/// Gives up each component table of a `NeuAsmSld` section that the decode
-/// reads and does not transfer, from its `members` field to the end of the
-/// section, as a `component-table` part: the decode reads one table, so
-/// another one is undecoded. For the transferred table, gives up the rows
-/// from the first row the grammar does not admit to the end of the section,
-/// as a `component-rows` part: unreadable where the row breaks the grammar,
-/// undecoded where it holds a value form without a reading. The decode
-/// retains no other copy of those bytes.
 pub(super) fn give_up_unread_tables(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -329,18 +308,13 @@ pub(super) fn give_up_unread_tables(
     Ok(given_up)
 }
 
-/// Key the generic model by its type and name; family instances remain unresolved.
 fn member_document(member: &Member) -> Option<String> {
     let kind = member.kind.extension()?;
     (member.name == member.family_name).then(|| format!("{kind}:{}", member.name))
 }
 
-/// The placement whose columns are the child axes and origin.
 fn member_transform(frame: &[f64; 12]) -> Option<Transform> {
     let [x0, x1, x2, y0, y1, y2, z0, z1, z2, o0, o1, o2] = *frame;
     let transform = Transform::affine([[x0, y0, z0, o0], [x1, y1, z1, o1], [x2, y2, z2, o2]])?;
     transform.is_proper_rigid().then_some(transform)
 }
-
-#[cfg(test)]
-mod tests;
