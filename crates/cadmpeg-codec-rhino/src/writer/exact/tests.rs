@@ -4,20 +4,23 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{
     nurbs_curve_point_at, nurbs_surface_point, pcurve_uv, surface_point_solved,
 };
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, SphereSurface, TorusSurface};
-use cadmpeg_ir::geometry::pcurve::{CirclePcurve, PcurveGeometry, PlacedPcurve, TrimmedPcurve};
+use cadmpeg_ir::geometry::pcurve::{
+    CirclePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, PlacedPcurve, TrimmedPcurve,
+};
 use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::transform::Transform2;
 
 use super::{
-    analytic_patch, composed_pcurve, conic_arcs, pcurve_spline, HomogeneousSpline, ParameterMap,
-    RationalArc,
+    analytic_patch, composed_pcurve, conic_arcs, pcurve_geometry, pcurve_spline, HomogeneousSpline,
+    ParameterMap, RationalArc,
 };
 
 /// Relative distance within which an exact form and its source agree at a
@@ -164,11 +167,22 @@ fn uv(u: f64, v: f64) -> Point3 {
     Point3::new(u, v, 0.0)
 }
 
+fn composed(
+    spline: HomogeneousSpline,
+    u: &ParameterMap,
+    v: &ParameterMap,
+) -> Result<PcurveGeometry, String> {
+    let policy = DecodePolicy::default();
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Geometry);
+    composed_pcurve(&ctx, spline, u, v).expect("the fit is within the limits")
+}
+
 #[test]
 fn a_pcurve_along_one_angle_maps_to_the_segment_between_its_mapped_ends() {
     let around = conic_arcs([0.0, 3.0], false).expect("angular range");
     let u = ParameterMap::Arc(around);
-    let pcurve = composed_pcurve(
+    let pcurve = composed(
         HomogeneousSpline::line(uv(0.5, 1.25), uv(2.5, 1.25), [0.0, 1.0]),
         &u,
         &ParameterMap::Identity,
@@ -188,7 +202,7 @@ fn a_pcurve_along_one_angle_maps_to_the_segment_between_its_mapped_ends() {
 #[test]
 fn a_constant_angle_maps_to_its_nurbs_parameter() {
     let around = conic_arcs([0.0, 3.0], false).expect("angular range");
-    let pcurve = composed_pcurve(
+    let pcurve = composed(
         HomogeneousSpline::line(uv(FRAC_PI_2, -1.0), uv(FRAC_PI_2, 2.0), [0.0, 3.0]),
         &ParameterMap::Arc(around),
         &ParameterMap::Identity,
@@ -202,16 +216,40 @@ fn a_constant_angle_maps_to_its_nurbs_parameter() {
     }
 }
 
+/// A line that moves along both parameters of a cylinder or a torus, and a
+/// curve that turns back along the angle, have an image that is no spline.
 #[test]
-fn compositions_without_an_exact_form_are_refused() {
+fn a_composition_without_an_exact_form_follows_the_stated_curve() {
     let around = ParameterMap::Arc(conic_arcs([0.0, 3.0], false).expect("angular range"));
     let diagonal = HomogeneousSpline::line(uv(0.5, 0.0), uv(2.5, 1.0), [0.0, 1.0]);
-    let along_and_up = composed_pcurve(diagonal.clone(), &around, &ParameterMap::Identity)
-        .expect_err("a helix trace has no exact composed form");
-    assert!(along_and_up.contains("moves along both parameters"));
-    let twice = composed_pcurve(diagonal, &around, &around)
-        .expect_err("a diagonal on a torus has no exact composed form");
-    assert!(twice.contains("two angular parameters"));
+    let back = PcurveNurbs::new(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        PcurveNurbsPoles::Polynomial {
+            points: vec![
+                Point2::new(0.2, 1.0),
+                Point2::new(2.8, 1.0),
+                Point2::new(0.4, 1.0),
+            ],
+        },
+        false,
+    )
+    .expect("a parabola");
+    for (source, v) in [
+        (diagonal.clone(), &ParameterMap::Identity),
+        (diagonal, &around),
+        (HomogeneousSpline::from(&back), &ParameterMap::Identity),
+    ] {
+        let stated = pcurve_geometry(source.clone()).expect("the stated curve");
+        let written = composed(source, &around, v).expect("the image has a fit");
+        for parameter in samples([0.0, 1.0]) {
+            let [stated, written] = [&stated, &written].map(|curve| {
+                pcurve_uv(EvaluationAdmission::Standard, curve, parameter).expect("a point")
+            });
+            assert!((written.u - around.apply(stated.u)).abs() <= 1.0e-6);
+            assert!((written.v - v.apply(stated.v)).abs() <= 1.0e-6);
+        }
+    }
 }
 
 /// A trim below a placement gives the spline of the placed circle; a range

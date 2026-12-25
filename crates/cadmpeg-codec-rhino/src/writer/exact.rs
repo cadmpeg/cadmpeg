@@ -6,10 +6,14 @@
 //! each have a rational B-spline that equals it, which this module builds.
 //! A conic's rational form is not parameterized by angle: [`RationalArc`] maps
 //! between the analytic parameter and the NURBS one, and a pcurve on an
-//! analytic surface is carried through that map ([`composed_pcurve`]).
+//! analytic surface is carried through that map ([`composed_pcurve`]), exactly
+//! where the image has a NURBS form and as a fit where it has none.
 
 use std::cmp::Ordering;
 
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
@@ -109,6 +113,14 @@ impl ParameterMap {
             }
         }
     }
+
+    fn arcs(&self) -> CoordinateArcs {
+        match self {
+            Self::Identity => None,
+            Self::Arc(arcs) => Some(*arcs),
+        }
+        .into()
+    }
 }
 
 /// The rational NURBS patch that equals an analytic surface over a
@@ -205,12 +217,13 @@ pub(super) fn pcurve_spline(
 /// angular coordinate varies, monotonically, and the other coordinate is
 /// constant, the image is the straight segment between the mapped ends:
 /// the same image under another parameter over the same interval. Any other
-/// composition has no exact NURBS form.
+/// image has no exact NURBS form, and is the fit of [`ArcChart::restate`].
 pub(super) fn composed_pcurve(
+    ctx: &DecodeContext<'_>,
     mut spline: HomogeneousSpline,
     u: &ParameterMap,
     v: &ParameterMap,
-) -> Result<PcurveGeometry, String> {
+) -> Result<Result<PcurveGeometry, String>, ResourceLimit> {
     let points = spline.points().collect::<Vec<_>>();
     let lane = |point: &Point3, axis: usize| if axis == 0 { point.x } else { point.y };
     let constant = |axis: usize| {
@@ -226,6 +239,13 @@ pub(super) fn composed_pcurve(
     let varying_arcs = (0..2)
         .filter(|axis| matches!(maps[*axis], ParameterMap::Arc(_)) && constants[*axis].is_none())
         .collect::<Vec<_>>();
+    // Whether the values along `axis` rise or fall all the way.
+    let monotone = |axis: usize| {
+        let mut steps = points
+            .windows(2)
+            .map(|pair| (lane(&pair[0], axis), lane(&pair[1], axis)));
+        steps.clone().all(|(from, to)| to >= from) || steps.all(|(from, to)| to <= from)
+    };
     match varying_arcs.as_slice() {
         [] => {
             for axis in 0..2 {
@@ -237,42 +257,29 @@ pub(super) fn composed_pcurve(
                 }
             }
         }
-        [axis] => {
-            let other = 1 - axis;
-            if constants[other].is_none() {
-                return Err(
-                    "the pcurve moves along both parameters of a surface with an angular \
-                     parameter, and its image in the NURBS parameters has no exact NURBS form"
-                        .into(),
-                );
-            }
-            let values = points
-                .iter()
-                .map(|point| lane(point, *axis))
-                .collect::<Vec<_>>();
-            let rising = values.windows(2).all(|pair| pair[1] >= pair[0]);
-            let falling = values.windows(2).all(|pair| pair[1] <= pair[0]);
-            if !(rising || falling) {
-                return Err(
-                    "the pcurve turns back along an angular parameter, and its image in the \
-                     NURBS parameters has no exact NURBS form the writer builds"
-                        .into(),
-                );
-            }
+        [axis] if constants[1 - axis].is_some() && monotone(*axis) => {
             let (first, last) = (points[0], points[points.len() - 1]);
             let map =
                 |point: Point3| Point3::new(maps[0].apply(point.x), maps[1].apply(point.y), 0.0);
             spline = HomogeneousSpline::line(map(first), map(last), spline.domain());
         }
         _ => {
-            return Err(
-                "the pcurve moves along two angular parameters, and its image in the NURBS \
-                 parameters has no exact NURBS form"
-                    .into(),
-            )
+            let domain = spline.domain();
+            let source = match spline.into_pcurve() {
+                Ok(source) => source,
+                Err(error) => return Ok(Err(error.to_string())),
+            };
+            let restated = ArcChart::new(u.arcs(), v.arcs()).restate(
+                EvaluationAdmission::Write(ctx),
+                source,
+                domain,
+            )?;
+            return Ok(restated
+                .map(|nurbs| PcurveGeometry::Nurbs { nurbs })
+                .ok_or_else(|| "the pcurve has no image in the NURBS parameters".into()));
         }
     }
-    pcurve_geometry(spline)
+    Ok(pcurve_geometry(spline))
 }
 
 /// The pcurve `spline` as NURBS pcurve geometry, unchanged.

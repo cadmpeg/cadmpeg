@@ -2179,7 +2179,7 @@ pub(super) fn convert_scope(
             let written = match pcurve.form {
                 PcurveForm::AsIs => None,
                 PcurveForm::Stated(spline) => Some(match &maps {
-                    Some((u, v)) => exact::composed_pcurve(spline, u, v),
+                    Some((u, v)) => exact::composed_pcurve(ctx, spline, u, v)?,
                     None => exact::pcurve_geometry(spline),
                 }),
                 PcurveForm::Patch(spline) => match &maps {
