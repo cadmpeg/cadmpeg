@@ -88,3 +88,37 @@ fn a_folder_follows_its_members_or_reports_that_they_form_no_run() {
     assert_eq!(at([Some(1), Some(0), Some(2), Some(3)]), Remapped::Split);
     assert_eq!(at([Some(0), None, None, None]), Remapped::Empty);
 }
+
+#[test]
+fn a_folder_keeps_the_members_that_stay_and_is_named_when_none_does() {
+    let folder = |name: &str, first, last| Folder {
+        name: Some(name.to_owned()),
+        first,
+        last,
+    };
+    let folders = [
+        folder("part", 1, 3),
+        folder("gone", 2, 2),
+        folder("later", 4, 4),
+    ];
+    let (kept, emptied) = Folder::keep_members(&folders, [true, true, false, true, true]);
+    assert_eq!(kept, [folder("part", 1, 2), folder("later", 3, 3)]);
+    assert_eq!(emptied, ["gone"]);
+}
+
+#[test]
+fn a_folder_follows_an_inserted_member() {
+    let after = |at| {
+        let mut folder = Folder {
+            name: None,
+            first: 1,
+            last: 2,
+        };
+        folder.insert_member(at);
+        (folder.first, folder.last)
+    };
+    assert_eq!(
+        [after(0), after(1), after(2), after(3)],
+        [(2, 3), (2, 3), (1, 3), (1, 2)]
+    );
+}

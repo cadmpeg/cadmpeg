@@ -630,7 +630,7 @@
             "namespace": "sldprt"
           }
         },
-        "message": "4 shell edge(s) have other than two coedge uses; shell closure is not established.",
+        "message": "3 shell edge(s) have other than two coedge uses; shell closure is not established.",
         "severity": "warning"
       },
       {

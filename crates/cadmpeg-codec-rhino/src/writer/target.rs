@@ -53,6 +53,7 @@ pub(crate) fn plan(
     let source = input.ir;
     let unjoined = unjoined_regions(source);
     let (complete, partial_losses) = match cadmpeg_ir::codec::write::without_partial_topology(
+        ctx,
         source,
         "Rhino",
         "its faces are written as an open Brep",

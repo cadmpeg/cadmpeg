@@ -5,7 +5,7 @@ use super::{
     take_owner_positions, DesignDerivedBaseOwner, DesignDerivedBaseSnapshot,
     DesignDerivedBaseSource,
 };
-use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
+use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 
@@ -81,24 +81,7 @@ fn derived_base_scopes_group_by_owner_when_their_states_chain() {
 }
 
 fn timeline(items: &[u64]) -> DesignFeatureTimeline {
-    DesignFeatureTimeline::try_new(
-        format!("{STREAM}:design-feature-timeline#0"),
-        DesignTimelineFrame::test_items(
-            0,
-            items
-                .iter()
-                .map(|value| Located {
-                    value: *value,
-                    offset: 0,
-                })
-                .collect(),
-        ),
-        crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
-        std::num::NonZeroU64::new(1).unwrap(),
-        0,
-        std::num::NonZeroU64::new(1).unwrap(),
-    )
-    .unwrap()
+    crate::design::test_support::timeline_with(STREAM, 0, 1, 0, 1, items)
 }
 
 #[test]

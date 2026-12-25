@@ -306,6 +306,7 @@ fn constraints(
                 (sources.points, sources.curves, sources.texts),
                 sources.relations,
                 &out.entities,
+                sources.linear_tolerance,
             );
             let dims = crate::design::dimensions::project_dimension_constraints(
                 &inputs,
@@ -330,6 +331,7 @@ fn constraints(
                 (sources.points, sources.curves, sources.texts),
                 sources.relations,
                 &out.entities,
+                sources.linear_tolerance,
             ),
             crate::design::sketch_project::project_spatial_sketch_constraints(
                 sources.placements,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed settings of `PathPattern` scopes.
 
+use super::pattern::LAST_COMPUTE_OPTION;
 use super::shared_frames::{marked_record_reference, MARKED_REFERENCE_LEN};
 use crate::bytes::finite_reals_at;
 use crate::layout::{
@@ -18,7 +19,6 @@ const INSTANCE_ENTRY_LEN: usize = 16;
 const SETTINGS_TAIL_LEN: usize = 37;
 const FIXED_CONTROLS_LEN: usize = 267;
 const REORDERED_FIXED_CONTROLS_LEN: usize = 298;
-const LAST_COMPUTE_OPTION: u32 = 2;
 
 struct SettingsFrame {
     index: u32,

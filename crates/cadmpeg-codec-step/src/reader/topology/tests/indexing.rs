@@ -152,7 +152,7 @@ fn coedges_need_only_their_element_definition_until_used_as_wire_edges() {
             assert_eq!(edges.keys().copied().collect::<Vec<_>>(), keys);
             assert_eq!(edges[&3].vertices(), (1, 2));
             if !wire.is_empty() {
-                assert_eq!(edges[&1000].curve_vertices(), (2, 1));
+                assert_eq!(edges[&1000].vertices(), (2, 1));
             }
         });
     }
