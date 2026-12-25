@@ -680,6 +680,60 @@ fn unresolved_region_reason(
     }
 }
 
+/// A profile group whose members select curves of one spatial Sketch.
+struct SpatialCurveGroup<'a> {
+    sketch: &'a crate::design::sketches::SpatialSketch,
+    placement: &'a DesignSketchPlacement,
+    /// The record index of the Sketch.
+    owner: u32,
+    selections: Vec<&'a crate::records::topology::entity_selection::DesignProfileCurveSelection>,
+}
+
+/// The spatial Sketch and the curve selections of the solid profile `group`.
+/// `None` when a member selects no Sketch curves, or when the members do not
+/// name one placed spatial Sketch.
+fn spatial_curve_group<'a>(
+    group: &DesignConstructionOperandGroup,
+    resolution: &SketchCurveSelectionResolution<'a>,
+) -> Option<SpatialCurveGroup<'a>> {
+    if group.role() != DesignOperandRole::PROFILE {
+        return None;
+    }
+    let stream = native_stream(&group.id)?;
+    let selections = loft_curve_selections(group, stream, resolution.profile_curves)?;
+    let first = *selections.first()?;
+    if selections.iter().any(|selection| {
+        selection.owner_text != first.owner_text
+            || selection.sketch_scope_record_index != first.sketch_scope_record_index
+    }) {
+        return None;
+    }
+    let placement = sole(
+        selection_placements(
+            resolution.placements,
+            stream,
+            first.sketch_scope_record_index,
+            &selections,
+        )
+        .into_iter(),
+    )?;
+    let owner = u32::try_from(placement.entity_id.suffix()).ok()?;
+    if first.owner_text != owner.to_string() {
+        return None;
+    }
+    let id = crate::record_ids::neutral_spatial_sketch_id(placement);
+    let sketch = resolution
+        .spatial_sketches
+        .iter()
+        .find(|sketch| sketch.id == id)?;
+    Some(SpatialCurveGroup {
+        sketch,
+        placement,
+        owner,
+        selections,
+    })
+}
+
 fn spatial_sketch_of<'a>(
     sketch: &cadmpeg_ir::design::ids::SketchId,
     spatial_sketches: &'a [crate::design::sketches::SpatialSketch],
@@ -723,7 +777,7 @@ fn spatial_profile_reason(
     match profile {
         ProfileRef::SpatialSketchProfiles { sketch, profiles } if profiles.len() > 1 => {
             Some(format!(
-                "it selects the profiles {:?} of spatial Sketch {sketch}, and the curves of several profiles do not state their regions",
+                "it selects the profiles {:?} of spatial Sketch {sketch}, whose loops are not known to lie apart on one plane, so their curves do not state their regions",
                 profiles.as_slice()
             ))
         }
@@ -783,6 +837,8 @@ fn bind_one_extrude_profile_selection_indexed(
         let mut absent_curves_read = false;
         let mut planar_source = None;
         let mut turned_profile = false;
+        // Whether the curves of the profiles of the spatial Sketch state them.
+        let mut curves_state_profiles = false;
         let mut transition_refused = false;
         let mut transition_loss = None;
         let edit_result = (|| -> Result<(), CodecError> {
@@ -818,6 +874,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     });
                     matching_groups
                 };
+                let mut spatial_group = None;
                 if let ProfileRef::Planar(PlanarProfileRef::Native(native)) = profile {
                     let typed_group = if let Some(fast) = fast {
                         native_stream(&scope.id).and_then(|stream| {
@@ -998,6 +1055,8 @@ fn bind_one_extrude_profile_selection_indexed(
                                 break 'feature_edit;
                             }
                         }
+                        spatial_group = typed_group
+                            .and_then(|group| spatial_curve_group(group, curve_resolution));
                     }
                 }
                 if let ProfileRef::Planar(PlanarProfileRef::HistoricalFaces { slots, .. }) = profile
@@ -1038,42 +1097,30 @@ fn bind_one_extrude_profile_selection_indexed(
                         }
                     }
                 }
-                if let ProfileRef::SpatialSketchSelection {
-                    sketch: spatial_id, ..
-                } = profile
-                {
-                    let Some(spatial_sketch) = resolution
-                        .spatial_sketches
-                        .iter()
-                        .find(|candidate| candidate.id == *spatial_id)
-                    else {
-                        break 'feature_edit;
-                    };
-                    let Some((operand, stream)) =
-                        scope.extrude_profile().zip(native_stream(&scope.id))
-                    else {
-                        break 'feature_edit;
-                    };
-                    if spatial_sketch.profiles.is_empty() {
-                        break 'feature_edit;
-                    }
-                    let grouped = if matching_groups.is_empty() {
-                        None
-                    } else {
-                        let Some(grouped) = spatial_group_profiles(
-                            &matching_groups,
-                            members,
-                            spatial_sketch,
-                            curve_resolution.curve_identities,
-                            scoped_resolution,
-                            scope.history_state_id(),
-                            effective_previous_history_state_id,
-                        )?
+                let spatial_sketch = match (&spatial_group, &*profile) {
+                    (Some(group), _) => Some(group.sketch),
+                    (None, ProfileRef::SpatialSketchSelection { sketch, .. }) => {
+                        let Some(held) = resolution
+                            .spatial_sketches
+                            .iter()
+                            .find(|candidate| candidate.id == *sketch)
                         else {
                             break 'feature_edit;
                         };
-                        Some(grouped)
+                        Some(held)
+                    }
+                    _ => None,
+                };
+                if let Some(spatial_sketch) = spatial_sketch {
+                    let operand = scope.extrude_profile().filter(|_| spatial_group.is_none());
+                    let Some(stream) = native_stream(&scope.id) else {
+                        break 'feature_edit;
                     };
+                    if operand.is_none() && spatial_group.is_none()
+                        || spatial_sketch.profiles.is_empty()
+                    {
+                        break 'feature_edit;
+                    }
                     let frame = spatial_regions::SpatialFrame {
                         stream,
                         operand,
@@ -1087,8 +1134,38 @@ fn bind_one_extrude_profile_selection_indexed(
                         linear_tolerance: scoped_resolution.linear_tolerance,
                         angular_tolerance: scoped_resolution.angular_tolerance,
                     };
+                    // The stored rings name curves; the members of a selection
+                    // group can name selected regions instead.
+                    let mut named = match &spatial_group {
+                        Some(group) => {
+                            let named = spatial_regions::curve_selection_profiles(
+                                &frame,
+                                group.owner,
+                                &group.selections,
+                            );
+                            if named.is_none() {
+                                break 'feature_edit;
+                            }
+                            named
+                        }
+                        None => spatial_regions::stored_region_profiles(&frame),
+                    };
+                    if named.is_none() && !matching_groups.is_empty() {
+                        named = spatial_group_profiles(
+                            &matching_groups,
+                            members,
+                            spatial_sketch,
+                            curve_resolution.curve_identities,
+                            scoped_resolution,
+                            scope.history_state_id(),
+                            effective_previous_history_state_id,
+                        )?;
+                        if named.is_none() {
+                            break 'feature_edit;
+                        }
+                    }
                     let (profiles, assumed) =
-                        match spatial_regions::certified_profiles(&frame, grouped) {
+                        match spatial_regions::certified_profiles(&frame, named) {
                             Some(spatial_regions::SpatialFrameProfiles::Certified(profiles)) => {
                                 (profiles, false)
                             }
@@ -1097,25 +1174,44 @@ fn bind_one_extrude_profile_selection_indexed(
                             }
                             None => break 'feature_edit,
                         };
-                    let placement = DesignSketchPlacement::sole_of_sketch(
-                        curve_resolution.placements,
-                        stream,
-                        &operand.entity_id,
-                    );
+                    let placement = match &spatial_group {
+                        Some(group) => Some(group.placement),
+                        None => operand.and_then(|operand| {
+                            DesignSketchPlacement::sole_of_sketch(
+                                curve_resolution.placements,
+                                stream,
+                                &operand.entity_id,
+                            )
+                        }),
+                    };
                     turned_profile =
                         !parallel_to_sketch_plane(spatial_sketch, &profiles, placement);
                     if turned_profile {
                         break 'feature_edit;
                     }
-                    let stated = profiles.len() == 1;
+                    curves_state_profiles = profiles.len() == 1
+                        || cap_regions::spatial::profiles_lie_apart(
+                            spatial_sketch,
+                            scoped_resolution.spatial_entities,
+                            &profiles,
+                            scoped_resolution.linear_tolerance,
+                        );
+                    if spatial_group.is_some() && !curves_state_profiles {
+                        break 'feature_edit;
+                    }
+                    let selected = if profiles.len() == 1 {
+                        "a profile"
+                    } else {
+                        "several profiles"
+                    };
                     if let Ok(resolved) =
                         ProfileRef::spatial_sketch_profiles(spatial_sketch.id.clone(), profiles)
                     {
                         *profile = resolved;
-                        if assumed && stated {
+                        if assumed && curves_state_profiles {
                             *inferred = true;
                             losses.push(crate::loss::F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
-                                "Feature {feature_id} selects a profile of a spatial Sketch that its stored selection names, or the one profile of the Sketch; its stored transition does not certify the profile (DR-780)."
+                                "Feature {feature_id} selects {selected} of a spatial Sketch that its stored selection names, or the one profile of the Sketch; its stored transition does not certify the profile (DR-780)."
                             )));
                         }
                     }
@@ -1908,6 +2004,14 @@ fn bind_one_extrude_profile_selection_indexed(
                 )),
             );
         }
+        let undivided = match &*profile {
+            ProfileRef::SpatialSketchProfiles { sketch, profiles }
+                if profiles.len() > 1 && !curves_state_profiles =>
+            {
+                Some(sketch.clone())
+            }
+            _ => None,
+        };
         let reason = native_profile_reason(
             profile,
             scope,
@@ -1933,8 +2037,12 @@ fn bind_one_extrude_profile_selection_indexed(
         })
         .map(|reason| format!("a native pick within its Sketch: {reason}"))
         .or_else(|| {
-            spatial_profile_reason(profile, resolution.spatial_sketches, turned_profile)
-                .map(|reason| format!("a native pick within its spatial Sketch: {reason}"))
+            let reason = if curves_state_profiles {
+                None
+            } else {
+                spatial_profile_reason(profile, resolution.spatial_sketches, turned_profile)
+            };
+            reason.map(|reason| format!("a native pick within its spatial Sketch: {reason}"))
         })
         .or_else(|| {
             curve_group_reason(profile, scope, absent_curves, curve_resolution)
@@ -1946,6 +2054,13 @@ fn bind_one_extrude_profile_selection_indexed(
                     "Feature {feature_id} keeps its profile as {reason}."
                 )),
             );
+        }
+        if let Some(sketch) = undivided {
+            if let Ok(selection) =
+                ProfileRef::spatial_sketch_selection(sketch, vec![scope.id.clone()])
+            {
+                *profile = selection;
+            }
         }
         if let Some((sk_id, prof_indices)) = historical_face_sketch_info {
             properties
@@ -6329,7 +6444,22 @@ fn spatial_profile_member_entity<'a>(
     curve_identities: &[SketchCurveIdentity],
     spatial_entities: &'a [crate::design::sketches::SpatialSketchEntity],
 ) -> Option<&'a crate::design::sketches::SpatialSketchEntity> {
-    let curve = CurveName::of_member(stream, owner_reference, member).sole_of(curve_identities)?;
+    spatial_curve_entity(
+        CurveName::of_member(stream, owner_reference, member),
+        spatial_sketch,
+        curve_identities,
+        spatial_entities,
+    )
+}
+
+/// The entity of the only curve of `spatial_sketch` that has the `name`.
+fn spatial_curve_entity<'a>(
+    name: CurveName<'_>,
+    spatial_sketch: &crate::design::sketches::SpatialSketch,
+    curve_identities: &[SketchCurveIdentity],
+    spatial_entities: &'a [crate::design::sketches::SpatialSketchEntity],
+) -> Option<&'a crate::design::sketches::SpatialSketchEntity> {
+    let curve = name.sole_of(curve_identities)?;
     let entity_id = crate::ids::neutral_spatial_sketch_curve_id(
         &spatial_sketch.id,
         curve.primary_id.get(),
@@ -6623,7 +6753,7 @@ fn resolved_spatial_sketch_profile_regions(
 ) -> Option<Vec<u32>> {
     let frame = spatial_regions::SpatialFrame {
         stream,
-        operand: profile,
+        operand: Some(profile),
         sketch: spatial_sketch,
         curve_identities: resolution.curve_identities,
         entities: resolution.spatial_sketch_entities,
