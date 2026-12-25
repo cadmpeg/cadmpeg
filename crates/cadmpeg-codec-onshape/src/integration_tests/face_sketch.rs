@@ -360,15 +360,6 @@ fn face_sketch_without_producer_keeps_the_snapshot_plane() {
     }
 }
 
-#[test]
-fn face_sketch_without_producer_or_stored_plane_stays_unresolved() {
-    assert_native(
-        &without_face_producer(),
-        "attachment translation and rotation unresolved",
-    );
-}
-
-/// A sketch on a face whose points lie on a vertex and on the middle of an edge of the body.
 fn sketch_on_model(vertex: &str, edge: &str, corner_u: f64) -> Vec<u8> {
     let bytes = crate::test_support::review::edit(
         &face_sketch_bundle([0.0, 0.0, 1.0], true),
@@ -431,10 +422,8 @@ fn sketch_points_tied_to_the_model_name_its_vertex_and_edge() {
     assert_eq!(vertex["value"]["b"]["kind"], "model");
     let pick = &vertex["value"]["b"]["value"]["picks"]["value"][0];
     assert_eq!(pick["native"]["value"]["value"], "near");
-    // The pick lies within the feature that made the vertex's body.
     let maker = json!({"kind":"feature","value":id("feature", "raised-plate")});
     assert_eq!(pick["target"]["value"]["within"], maker);
-    // The vertex lies 5 mm under the sketch plane, and the relation is along its normal.
     assert_eq!(pick["witness"]["point"], json!({"x":10.0,"y":20.0,"z":0.0}));
     assert_eq!(middle["kind"], "midpoint");
     assert_eq!(middle["value"]["of"]["kind"], "model");
@@ -444,7 +433,6 @@ fn sketch_points_tied_to_the_model_name_its_vertex_and_edge() {
     assert_eq!(pick["witness"]["point"], json!({"x":30.0,"y":20.0,"z":0.0}));
     assert_eq!(pick["witness"]["endpoints"][1]["x"], 50.0);
 
-    // An id the model does not hold, a curved edge, and a point drawn elsewhere stay native.
     let [vertex, middle] = relations(&sketch_on_model("gone", "round", 0.01));
     assert_eq!(
         (&vertex["kind"], &middle["kind"]),

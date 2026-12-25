@@ -11,20 +11,14 @@ use crate::test_support::zip_fixture::with_member;
 const BULK: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
 const META: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/MetaStream.dat";
 
-/// The record index of the Emboss scope, and the starts of its primary and its
-/// secondary record in the `BulkStream`.
 const SCOPE: u64 = 304;
 const PRIMARY: u64 = 38_257;
 const SECONDARY: u64 = 38_689;
 
-/// The length of the scope head up to the end of its one control word.
 const HEAD: usize = 24;
 
-/// The role byte of the group that holds the embossed face.
 const FACE_ROLE: usize = 39_504;
 
-/// The save with the two control words of the fixed operand table. The second
-/// word is zero, and the record tables name the moved starts.
 fn two_control_words(archive: &[u8]) -> Vec<u8> {
     let archive = with_member(archive, BULK, |bulk| {
         let at = usize::try_from(PRIMARY).unwrap() + HEAD;
@@ -58,7 +52,6 @@ fn two_control_words(archive: &[u8]) -> Vec<u8> {
     })
 }
 
-/// The number of losses that count uninterpreted scopes.
 fn uninterpreted(archive: &[u8]) -> usize {
     let result = decode_full(archive);
     let kind = F3dLossCode::FeatureScopePayloadUninterpreted.kind();

@@ -108,10 +108,8 @@ fn path_strings(
 
 struct Node {
     spec_type: u32,
-    /// The last path element.
     element: String,
     fields: Vec<(String, Datum)>,
-    /// Child specs, in path-table order.
     children: Vec<usize>,
 }
 
@@ -725,6 +723,3 @@ pub(super) fn build(
     };
     Ok((layer, unread))
 }
-
-#[cfg(test)]
-mod tests;

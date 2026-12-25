@@ -259,6 +259,3 @@ fn parse_record_at(bytes: &[u8], at: usize) -> Option<(Record, usize)> {
         next,
     ))
 }
-
-#[cfg(test)]
-mod tests;

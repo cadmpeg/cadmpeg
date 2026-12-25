@@ -58,7 +58,6 @@ pub(super) struct SheetEdge {
     pub(super) start: Vec3,
     pub(super) end: Vec3,
     planes: [usize; 2],
-    /// The edge joins the two faces of the sheet's thickness.
     vertical: bool,
 }
 

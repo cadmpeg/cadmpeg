@@ -2,10 +2,8 @@
 //! The curves of its sketch that the path of a sweep names.
 
 use super::*;
+use cadmpeg_test_support::bytes::push_fields;
 
-/// The path that names curves of its sketch by their chain identifiers takes
-/// them in its order, also where the sketch holds other curves. An identifier
-/// of no curve leaves the path unread.
 #[test]
 fn a_walked_path_takes_the_curves_that_its_chain_names() {
     let ir = part_with_history(
@@ -34,9 +32,7 @@ fn a_walked_path_takes_the_curves_that_its_chain_names() {
         payload.extend([0; 4]);
         let offset = u64::try_from(payload.len()).unwrap();
         crate::test_support::sketch_records::sketch_record_head(&mut payload);
-        payload.extend([0, 0, 1, 0, 1, 0, 0, 0]);
-        payload.extend((-1.0f64).to_le_bytes());
-        payload.extend([0; 16]);
+        push_fields(&mut payload, "00 00 01 00 01 00 00 00 f64:-1.0 00*16");
         let kind = crate::records::SketchInputKind::LineOrCircle;
         let mut marker =
             crate::records::SketchInputEntity::new(curve, lane.id.as_str(), 0, offset, kind);

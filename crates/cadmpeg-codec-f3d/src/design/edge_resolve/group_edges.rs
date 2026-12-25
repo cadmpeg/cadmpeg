@@ -34,19 +34,13 @@ const MM_PER_CM: f64 = 10.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum GroupEdges {
-    /// The records show none.
     Unread,
-    /// The records name edges that no state is known to hold.
     Unresolved,
-    /// Edges of the current geometry.
     Current(Vec<EdgeId>),
-    /// Distinct edges of a history state.
     State {
         state_id: i64,
         slots: Vec<i64>,
-        /// The operand records whose edges are not among them.
         unresolved: Vec<String>,
-        /// Whether the reading assumes what the records do not show.
         inferred: bool,
     },
 }
@@ -105,7 +99,6 @@ pub(crate) struct TreatmentSet<'a> {
 pub(crate) enum TreatmentSize {
     Radius(f64),
     Setbacks([f64; 2]),
-    /// Another form, or a size that is not read.
     Other,
 }
 
@@ -135,7 +128,6 @@ struct Index<'a> {
     radius_groups: HashMap<ScopeKey<'a>, Vec<&'a DesignFilletRadiusGroup>>,
     owners: HashMap<ScopeKey<'a>, Vec<&'a DesignParameterOwner>>,
     operands: BTreeSet<(ScopeKey<'a>, u32)>,
-    /// The kinds of the parameters at each record.
     kinds: HashMap<ScopeKey<'a>, Vec<&'a str>>,
 }
 
@@ -676,10 +668,6 @@ pub(crate) fn bind(
     }
 }
 
-/// The edges of the members whose reading assumes the two-clause tail of a
-/// recipe. The members whose words match the tail alone set the history state,
-/// and with two such states there is no selection. A member of another state
-/// and a member without such an edge keep the edges of their operands.
 fn two_clause_selection(
     group: &DesignConstructionOperandGroup,
     operands: &OperandIndex<'_>,
@@ -926,9 +914,6 @@ fn member_slots(members: &[Option<i64>], slots: &[i64], whole: bool) -> Vec<Opti
         .collect()
 }
 
-/// The selected edge of each member of a set that leaves the `unresolved`
-/// operands out. The members that state no edge alone and are not left out take
-/// the edges that no member states, in member order, when there are as many.
 fn assigned_member_slots(
     group: &DesignConstructionOperandGroup,
     members: &[Option<i64>],
@@ -987,11 +972,6 @@ fn clause_allows(clause: &[i64], edge: i64) -> bool {
     clause.is_empty() || clause.contains(&edge)
 }
 
-/// Each member with an edge of its own, and whether no other assignment
-/// exists. In member order, a member without an edge takes the first free edge
-/// in slot order that its endpoint clauses allow, and earlier members exchange
-/// theirs where a later one has none left. `None` when the clauses allow no
-/// assignment.
 fn clause_member_slots(
     members: &[Option<i64>],
     clause_edges: &[&[i64]],

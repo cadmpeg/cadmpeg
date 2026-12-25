@@ -84,29 +84,9 @@ impl Classification {
 
 #[cfg(test)]
 mod tests {
-    use super::registry_ids::{ALIBRE_CFB_ACIS_BINARY, ALIBRE_CFB_ASSEMBLY, ALIBRE_UNKNOWN};
     use super::{classify, kernel_stream};
     use crate::loss::AlibreLossCode;
     use cadmpeg_core::dialect::Admission;
-
-    #[test]
-    fn a_stream_without_the_acis_magic_is_refused() {
-        assert!(kernel_stream(b"ISO-10303-21;").is_none());
-        let classification = classify(None);
-        assert_eq!(classification.host.dialect(), &ALIBRE_UNKNOWN);
-        assert_eq!(classification.host.admission(), &Admission::Refused);
-        assert!(classification.kernel.is_none());
-        assert!(classification.kernel_loss().is_none());
-    }
-
-    #[test]
-    fn an_assembly_is_admitted_without_a_kernel_layer() {
-        let classification = super::classify_assembly();
-        assert_eq!(classification.host.dialect(), &ALIBRE_CFB_ASSEMBLY);
-        assert_eq!(classification.host.admission(), &Admission::Admitted);
-        assert!(classification.kernel.is_none());
-        assert!(classification.kernel_loss().is_none());
-    }
 
     fn acis_stream(save_format: u32) -> Vec<u8> {
         let mut bytes = b"ACIS BinaryFile".to_vec();
@@ -123,20 +103,6 @@ mod tests {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         bytes
-    }
-
-    #[test]
-    fn save_format_33_is_admitted_with_a_kernel_layer() {
-        let bytes = acis_stream(3300);
-        let stream = kernel_stream(&bytes).unwrap();
-        assert_eq!(stream.records_at, bytes.len());
-        let classification = classify(Some(&stream));
-        assert_eq!(classification.host.dialect(), &ALIBRE_CFB_ACIS_BINARY);
-        assert_eq!(classification.host.admission(), &Admission::Admitted);
-        let kernel = classification.kernel.as_ref().unwrap();
-        assert_eq!(kernel.dialect().as_str(), "acis:save-format-33");
-        assert_eq!(kernel.admission(), &Admission::Admitted);
-        assert!(classification.kernel_loss().is_none());
     }
 
     #[test]

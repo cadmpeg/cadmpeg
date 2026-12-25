@@ -105,10 +105,7 @@ struct Derivation<'s, 'a, 'b, 'c, 'd> {
     sampler: &'s Sampler<'a, 'b>,
     carrier: &'s Carrier<'c, 'd>,
     curve: &'s CurveId,
-    /// The stored geometry the curve's points come from, when they come
-    /// from no procedural definition.
     solved: Option<&'s SolvedCurveGeometry>,
-    /// The edge-curve parameters the coedge spans.
     range: [f64; 2],
     tolerance: f64,
 }

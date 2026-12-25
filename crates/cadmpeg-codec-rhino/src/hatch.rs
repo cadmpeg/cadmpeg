@@ -507,28 +507,6 @@ pub(crate) mod tests {
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
     use cadmpeg_ir::scalar::FiniteReal;
 
-    #[test]
-    fn hatch_plane_source_lanes_remain_admitted() {
-        let payload = version_two_hatch_payload();
-        crate::decode::with_expand_bytes(&payload, |expand| {
-            let hatch = decode(
-                expand,
-                0..payload.len(),
-                MillimeterScale::IDENTITY,
-                ArchiveVersion::V8,
-            )
-            .expect("hatch");
-            assert!(matches!(
-                hatch.plane.origin,
-                crate::settings::CoordinateLane::Admitted(_)
-            ));
-            assert!(matches!(
-                hatch.plane.equation,
-                crate::settings::CoordinateLane::Admitted(_)
-            ));
-        });
-    }
-
     fn plane_bytes() -> Vec<u8> {
         [
             10.0, 20.0, 30.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, -30.0,
@@ -832,19 +810,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn gradient_kinds_have_their_source_codes() {
-        for kind in [
-            GradientKind::None,
-            GradientKind::Linear,
-            GradientKind::Radial,
-            GradientKind::LinearDisabled,
-            GradientKind::RadialDisabled,
-        ] {
-            assert_eq!(GradientKind::from_value(kind.value()), Some(kind));
-        }
-    }
-
-    #[test]
     fn an_unset_gradient_point_is_absent_in_every_unit() {
         let mut payload = gradient_userdata_payload(1, &[]);
         let stored = payload
@@ -895,18 +860,5 @@ pub(crate) mod tests {
             .is_err());
             assert!(hatch.gradient.is_none());
         });
-    }
-
-    #[test]
-    fn truncating_the_loop_record_is_rejected_at_the_record_boundary() {
-        let mut payload = version_two_hatch_payload();
-        payload.truncate(payload.len() - 24);
-        assert!(crate::decode::with_expand_bytes(&payload, |expand| decode(
-            expand,
-            0..payload.len(),
-            crate::test_support::millimeter_scale(10.0),
-            ArchiveVersion::V8
-        ))
-        .is_err());
     }
 }

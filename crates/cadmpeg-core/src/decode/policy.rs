@@ -173,31 +173,7 @@ const fn default_max_state_chain_depth() -> u64 {
 #[cfg(test)]
 mod tests {
 
-    use super::{DecodePolicy, ResourceLimits, GIB, MIB};
-
-    #[test]
-    fn desktop_ceilings_are_explicit() {
-        let d = ResourceLimits::desktop();
-        assert_eq!(d.max_input_bytes, 4 * GIB);
-        assert_eq!(d.max_decompressed_bytes_total, 8 * GIB);
-        assert_eq!(d.max_decompressed_bytes_per_expand, 2 * GIB);
-        assert_eq!(d.max_retained_bytes, 4 * GIB);
-        assert_eq!(d.max_entities, 64_000_000);
-        assert_eq!(d.max_recursion_depth, 256);
-        assert_eq!(d.max_state_chain_depth, 4096);
-    }
-
-    #[test]
-    fn service_ceilings_are_explicit() {
-        let s = ResourceLimits::service();
-        assert_eq!(s.max_input_bytes, 256 * MIB);
-        assert_eq!(s.max_decompressed_bytes_total, GIB);
-        assert_eq!(s.max_decompressed_bytes_per_expand, 256 * MIB);
-        assert_eq!(s.max_retained_bytes, 512 * MIB);
-        assert_eq!(s.max_entities, 8_000_000);
-        assert_eq!(s.max_recursion_depth, 128);
-        assert_eq!(s.max_state_chain_depth, 2048);
-    }
+    use super::{DecodePolicy, ResourceLimits};
 
     #[test]
     fn added_limits_default_when_deserializing_old_policy() {

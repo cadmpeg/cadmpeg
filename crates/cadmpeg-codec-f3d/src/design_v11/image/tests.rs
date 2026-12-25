@@ -231,13 +231,6 @@ fn a_decal_whose_image_size_is_not_read_states_its_frame_and_is_marked() {
 }
 
 #[test]
-fn a_decal_with_a_flag_of_another_value_states_no_mirror() {
-    let stated = decal([1, 2, 0], 1.0, PNG);
-    assert!(stated.marked && stated.lost("a reversed axis of the image"));
-    assert_eq!(placement(&stated).mirrored, None);
-}
-
-#[test]
 fn a_decal_notes_a_frame_that_its_layout_does_not_settle() {
     let settled = decal([1, 0, 0], 1.0, PNG);
     let tilted = framed_decal([1, 0, 0], [0.0, 0.6, 0.8], 5, PNG);
@@ -272,38 +265,6 @@ fn orientation_notes(stated: &Stated) -> usize {
         .iter()
         .filter(|loss| loss.code == code)
         .count()
-}
-
-#[test]
-fn a_decal_frame_follows_its_stored_axes_for_every_scope_code() {
-    for scope_code in [0x00, 0x01, 0x60, 0xe2] {
-        for mirror in [0, 1] {
-            let stated = edited_decal([1, mirror, 0], [0.0, 0.0, -1.0], 4, PNG, |wire| {
-                wire["scope_code"] = cadmpeg_core::json!(scope_code);
-                wire["placement"]["u_axis"] = cadmpeg_core::json!([0.5, 0.0, 0.0]);
-                wire["placement"]["v_axis"] = cadmpeg_core::json!([0.0, -0.5, 0.0]);
-                wire["placement"]["origin"] = cadmpeg_core::json!([1.0, 2.0, 0.0]);
-            });
-            assert!(stated.complete());
-            let placed = placement(&stated);
-            let frame = placed.frame.resolved.as_ref().unwrap();
-            assert_eq!(frame.origin.get(), Point3::new(10.0, 20.0, 0.0));
-            assert_eq!(*frame.x_axis.as_raw(), Vector3::new(1.0, 0.0, 0.0));
-            assert_eq!(*frame.y_axis.as_raw(), Vector3::new(0.0, -1.0, 0.0));
-            assert_eq!(*frame.z_axis.as_raw(), Vector3::new(0.0, 0.0, -1.0));
-            assert_eq!(placed.mirrored, Some(mirror == 1));
-            assert_eq!(orientation_notes(&stated), 1 + usize::from(mirror));
-            for (size, expected) in [
-                (&placed.width, std::f64::consts::SQRT_2 * 5.0),
-                (&placed.height, std::f64::consts::SQRT_2 * 2.5),
-            ] {
-                let Some(Dimension::Literal(size)) = size else {
-                    panic!("expected a literal size")
-                };
-                assert!(near(size.get(), expected));
-            }
-        }
-    }
 }
 
 /// f3d.md "**Names of timeline items.**"

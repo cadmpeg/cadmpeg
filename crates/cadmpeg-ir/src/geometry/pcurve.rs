@@ -2022,8 +2022,6 @@ impl PcurveNurbs {
         Some([self.end_pole(0)?, self.end_pole(1)?])
     }
 
-    /// The end `index` of [`Self::end_poles`]: the knots at that end have the
-    /// full multiplicity and no more.
     pub(crate) fn end_pole(&self, index: usize) -> Option<FinitePoint2> {
         let knots = self.knots().as_slice();
         let poles = self.pole_rows();

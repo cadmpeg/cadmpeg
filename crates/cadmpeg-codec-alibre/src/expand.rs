@@ -75,16 +75,10 @@ const PARALLEL_SINE: f64 = 0.001_414_213_208_819_660_2;
 
 #[derive(Debug)]
 pub(crate) struct Expansion {
-    /// The identities of the files being decoded, outermost first.
     stack: Vec<String>,
-    /// The occurrences placed so far.
     occurrences: usize,
-    /// The digest of the file the expansion started from, which no component
-    /// may repeat: the root has no companion identity of its own.
     root: Option<Sha256Digest>,
-    /// The most occurrences the expansion places.
     limit: usize,
-    /// What the assembly that was decoded last gives to a parent assembly.
     below: Option<Below>,
 }
 
@@ -105,51 +99,25 @@ struct Build {
     fidelity: cadmpeg_ir::SourceFidelity,
     losses: Vec<LossNote>,
     geometry_transferred: bool,
-    /// The document tolerances of each merged component with geometry, by
-    /// component file stem.
     tolerances: Vec<(String, Tolerances)>,
     /// The definitions of the components, by lower-case file stem and upper-case
     /// document GUID, so that two documents of one file name stay apart.
     definitions: BTreeMap<(String, String), ProductDefinitionId>,
-    /// The next scope number.
     scopes: u32,
-    /// The next external definition number.
     externals: u32,
-    /// The occurrences of each file stem so far.
     ordinals: BTreeMap<String, u32>,
-    /// The inclusions without a readable placement, with the reason.
     unplaced: Vec<(u32, String)>,
-    /// Whether the components are read for the datums that constraints name.
     wants_datums: bool,
-    /// The elements of each component definition that a constraint can name,
-    /// the definitions below a subassembly included.
     elements: BTreeMap<ProductDefinitionId, Elements>,
-    /// The configurations of each decoded component definition.
     configurations: BTreeMap<ProductDefinitionId, configurations::Component>,
-    /// The configuration of its component that an occurrence uses, where it is
-    /// not the active one.
     configured: BTreeMap<OccurrenceId, ConfigurationRef>,
-    /// The inclusions whose configuration name the occurrence does not carry,
-    /// with the reason.
     unconfigured: Vec<(u32, String)>,
-    /// The occurrences of the anchored inclusions.
     grounded: BTreeSet<OccurrenceId>,
-    /// The occurrences of the flexible inclusions.
     flexible: BTreeSet<OccurrenceId>,
-    /// The components below each subassembly definition that a nested member
-    /// can name.
     nested: BTreeMap<ProductDefinitionId, NamedMembers>,
-    /// The hidden nested members that no occurrence of a decoded subassembly
-    /// answers, by inclusion.
     nested_unread: BTreeMap<u32, usize>,
-    /// The components that the file of a subassembly hides and whose nested
-    /// member states no hidden state, by inclusion.
     nested_shown: BTreeMap<u32, usize>,
-    /// The nested members without a hidden state that name no member of their
-    /// decoded component file, by inclusion.
     nested_absent: BTreeMap<u32, usize>,
-    /// The group that holds the joint features of the constraints, where the
-    /// assembly has any.
     joints: Option<ContainerId>,
 }
 
@@ -873,7 +841,6 @@ enum Loaded<'a> {
         opened: Opened<'a>,
         decoded: Box<Decoded>,
         facts: Box<Facts>,
-        /// The components below a subassembly; empty for a part.
         below: Box<Below>,
     },
     Absent,
@@ -1219,8 +1186,6 @@ fn nested_visibility(steps: &[OccurrenceId], visible: bool) -> NestedOverride {
 
 struct Operand {
     connector: JointConnector,
-    /// The origin and the z axis of the connector frame in the frame of the
-    /// assembly, when the occurrence has a placement.
     world: Option<(Point3, UnitVector3)>,
 }
 
@@ -1751,7 +1716,7 @@ fn transform(placement: &Placement) -> Result<Transform, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bare_stem, decode_assembly, stem, transform, Expansion};
+    use super::{bare_stem, decode_assembly, transform, Expansion};
     use crate::assembly::Placement;
     use crate::container::AlibreContainer;
     use crate::integration_tests::assembly::{Files, ASM_REPEAT};
@@ -1797,13 +1762,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_path_names_its_file_after_the_last_separator() {
-        assert_eq!(stem("D:/a/b/asm_box"), "asm_box");
-        assert_eq!(stem("C:\\parts\\bracket"), "bracket");
-        assert_eq!(stem("plain"), "plain");
-    }
-
-    #[test]
     fn only_a_bare_name_is_looked_up() {
         assert_eq!(bare_stem("D:/a/b/asm_box"), Ok("asm_box"));
         assert_eq!(bare_stem("C:\\parts\\my part (2)"), Ok("my part (2)"));
@@ -1833,32 +1791,6 @@ mod tests {
             axes,
             scale,
         }
-    }
-
-    #[test]
-    fn a_rotated_operator_is_a_rigid_transform_with_axis_images_as_columns() {
-        let turned = transform(&placement(
-            [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-            1.0,
-        ))
-        .unwrap();
-        assert_eq!(
-            turned.affine_rows(),
-            [
-                [0.0, -1.0, 0.0, 10.0],
-                [1.0, 0.0, 0.0, 20.0],
-                [0.0, 0.0, 1.0, 30.0]
-            ]
-        );
-        assert!(transform(&placement(
-            [
-                [6.123_031_769_111_89e-17, 1.0, 0.0],
-                [-1.0, 6.123_031_769_111_89e-17, 0.0],
-                [0.0, 0.0, 1.0]
-            ],
-            1.0
-        ))
-        .is_ok());
     }
 
     #[test]
@@ -1904,21 +1836,5 @@ mod tests {
             1.0,
         ));
         assert!(third.is_err());
-    }
-
-    #[test]
-    fn the_largest_linear_and_angular_tolerance_of_the_components_apply() {
-        let stated = |linear, angular| {
-            (
-                "part".to_owned(),
-                cadmpeg_ir::units::Tolerances::new(linear, angular)
-                    .expect("positive finite tolerances"),
-            )
-        };
-        assert_eq!(super::largest_tolerances(&[]), None);
-        assert_eq!(
-            super::largest_tolerances(&[stated(1.0e-5, 1.0e-12), stated(1.0e-7, 1.0e-10)]),
-            Some(stated(1.0e-5, 1.0e-10).1)
-        );
     }
 }

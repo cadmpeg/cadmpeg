@@ -62,19 +62,12 @@ const NATIVE_PARAMETER_COLLECTION: u32 = 19;
 /// parameters": `d<n>`, with `n` its source ordinal).
 const OWNED_STEM: &str = "d";
 
-/// The parameters written as Fusion user parameters, and the losses taken.
 #[derive(Clone, Default)]
 pub(in crate::writer::generate) struct ParameterPlan {
     written: Vec<PlannedParameter>,
-    /// The parameters taken out of the user parameters by the feature that
-    /// owns them.
     claimed: Vec<PlannedParameter>,
-    /// The names of the new parameters written features own.
     owned: Vec<String>,
-    /// The names of all of these parameters.
     names: TakenNames,
-    /// The driven parameters, which only the dimension that binds them can
-    /// write.
     driven: Vec<DrivenParameter>,
     losses: Vec<LossNote>,
 }
@@ -85,12 +78,10 @@ struct DrivenParameter {
     name: String,
     form: Form,
     unit: Option<UnitSymbol>,
-    /// The cached value in Fusion's database units.
     evaluated: Option<f64>,
     literal: Option<RecordLiteral>,
     comment: Option<String>,
     unheld: Unheld,
-    /// Whether a written dimension owns it.
     taken: bool,
 }
 
@@ -186,19 +177,12 @@ struct PlannedParameter {
     /// radians for an angle.
     evaluated: f64,
     comment: Option<String>,
-    /// The parameters its definition names.
     references: BTreeSet<ParameterId>,
-    /// Whether the written expression names a parameter.
     names_parameter: bool,
 }
 
 pub(in crate::writer::generate) enum ParameterSource {
-    /// The native records with the names, values and comments their design
-    /// parameters state, and the records of the design parameters that name
-    /// none.
     Native(NativeParameters),
-    /// The design scope's parameters: the document holds no native parameter
-    /// record.
     Neutral(ParameterPlan),
 }
 
@@ -218,17 +202,11 @@ struct Placed {
 }
 
 pub(in crate::writer::generate) struct NativeParameters {
-    /// The native records in their user form, encoded.
     records: ParameterRecords,
-    /// The design parameters whose records are native.
     placed: BTreeMap<ParameterId, Placed>,
-    /// The design parameters that name no native record, with the record
-    /// index of each once [`encode`] allocates it.
     appended: ParameterPlan,
     indices: Vec<u32>,
-    /// The greatest source ordinal of the native records.
     last_ordinal: u32,
-    /// The losses of the user form.
     losses: Vec<LossNote>,
 }
 
@@ -373,16 +351,12 @@ struct Stated {
     form: Form,
     expression: String,
     unit: Option<UnitSymbol>,
-    /// The value in canonical units.
     canonical: f64,
 }
 
 enum Unstated {
-    /// The expression has no established Fusion form, or no value.
     NoForm,
-    /// The expression names a parameter that is no user parameter.
     ReadsUnwritten,
-    /// The value of the expression is no finite number.
     Unbounded,
 }
 
@@ -1457,8 +1431,6 @@ impl Names {
     }
 }
 
-/// `name` as a Fusion identifier: ASCII letters, digits and `_`, not
-/// starting with a digit.
 fn legal_name(name: &str) -> String {
     let mut legal = name
         .chars()

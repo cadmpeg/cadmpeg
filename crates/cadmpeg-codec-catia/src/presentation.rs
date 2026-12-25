@@ -28,7 +28,6 @@ pub(crate) struct Part<'n> {
     catalog: Option<&'n CatiaCatalog>,
     entities: BTreeMap<u32, &'n CatiaEntityRecord>,
     containers: BTreeMap<u32, &'n CatiaFeatureContainer>,
-    /// The container that lists each member.
     parents: BTreeMap<u32, u32>,
     root: Option<u32>,
     display: Option<&'n BlockDisplay<'n>>,
@@ -130,7 +129,6 @@ impl<'n> Part<'n> {
 pub(crate) struct Place {
     pub(crate) chain: Vec<SceneNode>,
     pub(crate) owner: Option<u32>,
-    /// The body or the set that the transferred body is.
     set: Option<u32>,
 }
 

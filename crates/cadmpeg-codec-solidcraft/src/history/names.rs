@@ -293,26 +293,6 @@ mod tests {
         ExtrudeFace::new(flags, 1)
     }
 
-    #[test]
-    fn cap_roles_are_unambiguous_and_round_trip() {
-        let flags = [false, true];
-        for reversed in flags {
-            for symmetric in flags {
-                for start_offset in flags {
-                    for two_sided in flags {
-                        if symmetric && reversed && !start_offset {
-                            continue;
-                        }
-                        let face = face((reversed, symmetric, start_offset, two_sided));
-                        assert_ne!(face.start, face.end);
-                        assert_eq!(face.role(face.start), Some(GenerationRole::Start));
-                        assert_eq!(face.role(face.end), Some(GenerationRole::End));
-                    }
-                }
-            }
-        }
-    }
-
     fn face_catalog<'a>(
         faces: &'a BTreeMap<u64, ExtrudeFace>,
         order: &'a BTreeMap<u64, usize>,

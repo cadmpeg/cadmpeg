@@ -14,24 +14,14 @@ use cadmpeg_ir::topology::Sense;
 
 const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-7;
 const SAME_CURVE_TOLERANCE_MM: f64 = 1.0e-7;
-/// The relative difference within which two knots are one knot.
 const SAME_KNOT_TOLERANCE: f64 = 1.0e-12;
 // resource-cap: MAX_SWEEP_PATH_CURVES = 4
 const MAX_SWEEP_PATH_CURVES: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Assumption {
-    /// An unframed spatial line with an identifier trailer, read by one-based
-    /// position in the primary-point roster.
     Roster,
-    /// The endpoint indices of a curve record of a curve list of a spatial
-    /// sketch, read as point-record positions by the basis that the curve
-    /// lists of a planar sketch establish. No stored result tests that basis
-    /// in a spatial sketch.
     PointBasis,
-    /// The selected curves form one chain or one cycle, but their stored
-    /// directions are not already one open chain. A path of one full circle
-    /// uses the same reading.
     Orientation,
 }
 
@@ -50,8 +40,6 @@ pub(super) struct Curve<G> {
     pub(super) assumed: Option<Assumption>,
 }
 
-/// Whether `left` and `right` are one curve, as two readings of the
-/// same record differ in the last digits of their coordinates.
 pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool {
     let near = |left: Point2, right: Point2| {
         (left.u - right.u).abs() <= SAME_CURVE_TOLERANCE_MM

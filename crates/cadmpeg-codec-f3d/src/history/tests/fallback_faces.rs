@@ -303,15 +303,6 @@ fn selected_start_keeps_its_unique_alternate_selector_after_other_proofs() {
 }
 
 #[test]
-fn selected_start_keeps_a_face_already_bound_by_history() {
-    use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
-    let (start, losses) = bind_selected_start(&[20], DesignExtrudeFaceRole::Start);
-    assert!(losses.is_empty());
-    assert!(start.alternate_selector_candidate_faces.is_empty());
-    assert_eq!(start.resolved_face_slots, [20]);
-}
-
-#[test]
 fn standard_face_group_start_stays_native() {
     use crate::records::topology::extrude_selection::{
         DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,

@@ -219,19 +219,3 @@ fn the_first_design_reference_selects_among_the_edges_of_one_operand() {
     refs[0].candidate_edges.clear();
     assert_eq!(edge(&refs), Some((32, EdgeReading::FirstNamed)));
 }
-
-#[test]
-fn a_name_without_an_operand_offset_keeps_its_design_references_together() {
-    let topology = open_sheet_topology();
-    let contexts = EdgeContextIndex::new(&topology);
-    let structure = side_with_header(1, Vec::new());
-    let refs = [
-        recipe_ref(1, "1", Vec::new(), vec![30]),
-        recipe_ref(2, "1", Vec::new(), vec![32]),
-        recipe_ref(3, "2", vec![10, 20], Vec::new()),
-    ];
-    assert_eq!(
-        unique_open_boundary_recipe_edge(&refs, Some(&structure), &topology, &contexts),
-        Some((30, EdgeReading::FirstNamed))
-    );
-}

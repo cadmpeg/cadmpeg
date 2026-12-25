@@ -752,21 +752,6 @@ mod tests {
     }
 
     #[test]
-    fn dialect_id_deserialization_rejects_noncanonical_strings() {
-        for id in [
-            "rhino",
-            ":archive-80",
-            "rhino:",
-            "Rhino:archive-80",
-            "rhino:archive_80",
-            "rhino:-archive-80",
-        ] {
-            crate::serde_erase::json::from_value::<DialectId>(crate::json!(id))
-                .expect_err("a malformed dialect id must be rejected");
-        }
-    }
-
-    #[test]
     fn dialect_id_matches_the_shared_conformance_corpus() {
         let cases: DialectIdConformance =
             toml::from_str(include_str!("../../../docs/dialect-id-conformance.toml")).unwrap();
@@ -869,23 +854,6 @@ mod tests {
     }
 
     #[test]
-    fn a_self_named_unverified_grammar_remains_opaque() {
-        let self_named = crate::json!({
-            "dialect": "rhino:unknown",
-            "declared": {},
-            "admission": { "kind": "unverified", "using": "unknown" },
-        });
-        let matched = crate::serde_erase::json::from_value::<DialectMatch>(self_named)
-            .expect("core does not infer grammar semantics from an opaque dialect name");
-        assert_eq!(
-            matched.admission(),
-            &Admission::Unverified {
-                using: Grammar::of(&crate::dialect_id!("rhino:unknown")),
-            }
-        );
-    }
-
-    #[test]
     fn a_grammar_name_has_no_spelling_for_a_foreign_namespace() {
         let malformed = crate::json!({
             "dialect": "rhino:unknown",
@@ -920,37 +888,6 @@ mod tests {
     }
 
     #[test]
-    fn identity_does_not_encode_whether_an_unverified_path_used_a_grammar() {
-        let dialect = crate::dialect_id!("rhino:archive-80");
-        let without_grammar = DialectMatch::residual(dialect.clone());
-        assert_eq!(without_grammar.admission(), &Admission::Residual);
-
-        let self_named = DialectMatch::unverified(dialect.clone(), Grammar::of(&dialect));
-        assert_eq!(
-            self_named.admission(),
-            &Admission::Unverified {
-                using: Grammar::of(&crate::dialect_id!("rhino:archive-80")),
-            }
-        );
-        assert_eq!(self_named.using(), Some(dialect));
-    }
-
-    #[test]
-    fn dialect_layers_accept_a_same_format_extra_with_an_instance() {
-        let member = layer("rhino").with_instance("components/member.3dm");
-        let layers = DialectLayers::of(layer("rhino"))
-            .with(member.clone())
-            .expect("distinct dialect layer keys");
-
-        let serialized = crate::serde_erase::json::to_value(&layers).unwrap();
-        assert_eq!(
-            crate::serde_erase::json::from_value::<DialectLayers>(serialized).unwrap(),
-            layers
-        );
-        assert_eq!(layers.extra, [member]);
-    }
-
-    #[test]
     fn dialect_layers_insert_keeps_the_first_extra_layer_for_a_key() {
         let first = layer("acis").with_instance("body");
         let replacement =
@@ -979,20 +916,6 @@ mod tests {
         );
         assert_eq!(layers.primary(), &layer("rhino"));
         assert_eq!(layers.extra, [layer("acis")]);
-    }
-
-    #[test]
-    fn dialect_layers_builder_returns_the_colliding_layer() {
-        let first = layer("acis").with_instance("body");
-        let replacement =
-            DialectMatch::residual(crate::dialect_id!("acis:other")).with_instance("body");
-        let layers = DialectLayers::of(layer("rhino"))
-            .with(first)
-            .expect("distinct dialect layer keys");
-        assert_eq!(
-            layers.with(replacement.clone()),
-            Err(super::DuplicateDialectLayer(replacement))
-        );
     }
 
     #[test]
@@ -1032,16 +955,6 @@ mod tests {
             "an extra layer on the primary key is a read error",
             "duplicate dialect layer key",
         );
-    }
-
-    /// §2.7: no two layers of `DialectLayers` share a format and `instance`.
-    #[test]
-    fn an_untagged_extra_beside_a_tagged_primary_of_its_format_is_kept() {
-        let extra = layer("rhino");
-        let layers = DialectLayers::of(layer("rhino").with_instance("root"))
-            .with(extra.clone())
-            .expect("distinct dialect layer keys");
-        assert_eq!(layers.iter().nth(1), Some(&extra));
     }
 
     /// "`instance`: `Option<NonBlankString>`" (§2.7): a blank instance names

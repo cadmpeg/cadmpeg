@@ -25,7 +25,3 @@ pub(crate) fn field_or_default<T: DeserializeOwned + Default>(
             json::from_value(field).unwrap_or_else(|error| panic!("field {key}: {error}"))
         })
 }
-
-pub(crate) fn coverage(report: &impl Serialize) -> std::collections::BTreeMap<String, usize> {
-    field_or_default(report, "coverage")
-}

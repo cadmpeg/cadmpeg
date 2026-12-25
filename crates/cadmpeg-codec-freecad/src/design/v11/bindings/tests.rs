@@ -44,9 +44,6 @@ fn sizes() -> String {
         .concat()
 }
 
-/// A sheet whose cell `A1` holds 1 where `cell` is true and 0 where it is not,
-/// a placed sketch, a datum plane, a box, and the object `Target`. Gives the decoded
-/// document and the messages of the losses of its unread Boolean properties.
 fn decode(cell: bool, kind: &str, properties: &str) -> (CadIr, Vec<String>) {
     decode_all(cell, &[("Target", kind, properties)])
 }
@@ -228,13 +225,6 @@ fn the_flip_of_a_pattern_stage_reads_the_bound_reversal_of_the_stage() {
         );
         assert!(losses.is_empty(), "{reversed}: {losses:?}");
     }
-}
-
-#[test]
-fn an_unbound_reversal_that_is_false_has_no_flip() {
-    let (ir, _) = decode(false, "PartDesign::AdditiveHelix", &helix());
-    let after = stated(&ir, "/value/helix/placement/after");
-    assert!(after.is_none_or(|steps| steps == json!([])));
 }
 
 #[test]

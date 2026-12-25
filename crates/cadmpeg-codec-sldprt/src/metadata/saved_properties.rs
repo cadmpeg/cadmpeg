@@ -31,9 +31,7 @@ pub(super) enum Stored {
         kind: &'static str,
         value: AttributeValue,
     },
-    /// The `empty` or `null` form, which states a property with no value.
     Nil(&'static str),
-    /// A form that is not read.
     Unread,
 }
 
@@ -49,7 +47,6 @@ impl Stored {
 struct SavedValue {
     pid: u32,
     stored: Stored,
-    /// Whether the value is the saved result of a formula.
     formula: bool,
 }
 
@@ -75,11 +72,8 @@ pub(super) struct Property<'a> {
 
 pub(super) enum Selection<'a> {
     Property(Property<'a>),
-    /// The name states this identifier, whose value is absent or not read.
     Unusable(u32),
-    /// The name states more than one identifier.
     SeveralIdentifiers,
-    /// The name states this identifier, which more than one record has.
     SeveralValues(u32),
 }
 

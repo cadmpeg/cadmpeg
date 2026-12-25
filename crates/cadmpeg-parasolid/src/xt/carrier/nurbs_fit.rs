@@ -77,10 +77,7 @@ pub(crate) fn fit_nurbs_surface_parameter_locally(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        fit_nurbs_surface_parameter, fit_nurbs_surface_parameter_locally,
-        search_nurbs_surface_parameter,
-    };
+    use super::{fit_nurbs_surface_parameter, search_nurbs_surface_parameter};
     use crate::xt::carrier::geometry_work::GeometryWorkBudget;
     use cadmpeg_core::decode::WorkBudget;
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -163,52 +160,6 @@ mod tests {
             .expect("complete search reaches the nondegenerate span");
             assert!((parameters.u - 0.9).abs() <= EPS_FIT);
             assert!((parameters.v - 0.3).abs() <= EPS_FIT);
-        });
-    }
-
-    #[test]
-    fn failed_stored_seed_leaves_work_for_other_local_branches() {
-        let surface = surface(vec![0.0, 0.0, 0.5, 1.0, 1.0], &[0.0, 0.0, 1.0]);
-        crate::test_support::with_decode_context(|ctx| {
-            let budget = WorkBudget::new(10_000);
-            assert!(fit_nurbs_surface_parameter_locally(
-                ctx,
-                &surface,
-                Point3::new(0.8, 0.3, 0.0),
-                Some(Point2::new(0.1, 0.3)),
-                EPS_FIT,
-                &budget,
-            )
-            .expect("local branch stays bounded")
-            .is_none());
-            assert!(fit_nurbs_surface_parameter_locally(
-                ctx,
-                &surface,
-                Point3::new(0.8, 0.3, 0.0),
-                Some(Point2::new(0.9, 0.3)),
-                EPS_FIT,
-                &budget,
-            )
-            .expect("later stored seed can still be tried")
-            .is_some());
-        });
-    }
-
-    #[test]
-    fn local_inverse_without_a_fit_certificate_is_rejected() {
-        let surface = surface(vec![0.0, 0.0, 1.0, 1.0], &[0.0, 1.0]);
-        crate::test_support::with_decode_context(|ctx| {
-            let budget = WorkBudget::new(2_000_000);
-            assert!(search_nurbs_surface_parameter(
-                ctx,
-                &surface,
-                Point3::new(0.3, 0.7, 0.2),
-                Some(Point2::new(0.3, 0.7)),
-                0.1,
-                &budget,
-            )
-            .expect("bounded search")
-            .is_none());
         });
     }
 

@@ -28,15 +28,12 @@ pub struct NurbsLayout {
     pub(crate) surface_dimension: usize,
     pub(crate) surface_short_probe: usize,
     pub(crate) surface_short_payload: usize,
-    /// Offset of the first surface descriptor reference.
     pub(crate) surface_references: usize,
     pub(crate) surface_u_multiplicity: usize,
     pub(crate) surface_v_multiplicity: usize,
     pub(crate) surface_u_knots: usize,
     pub(crate) surface_v_knots: usize,
-    /// Offset at which the surface descriptor reference lane ends.
     pub(crate) surface_reference_end: usize,
-    /// Length of the fixed curve descriptor prefix.
     pub(crate) curve_len: usize,
     pub(crate) curve_degree: usize,
     pub(crate) curve_pole_count: usize,

@@ -7,12 +7,6 @@ use serde::ser::{self, Serialize};
 
 const NATIVE_REF: &str = "native_ref";
 
-/// Calls `found` with each text value that `value` states under a field or
-/// a map key `native_ref`, at any depth.
-///
-/// # Errors
-///
-/// An error that the serialization of `value` raises.
 pub(crate) fn of_record<T: Serialize + ?Sized>(
     value: &T,
     found: &mut dyn FnMut(&str),
@@ -30,8 +24,6 @@ struct Walker<'a, 'f> {
 
 struct Members<'a, 'f> {
     found: &'a mut (dyn FnMut(&str) + 'f),
-    /// Whether the key of the map entry whose value comes next is
-    /// `native_ref`.
     keyed: bool,
 }
 

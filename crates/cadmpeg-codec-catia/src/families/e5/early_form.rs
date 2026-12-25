@@ -40,7 +40,6 @@ enum Integers {
 #[derive(Debug)]
 pub(crate) struct EarlyRecords {
     pub(crate) bytes: Vec<u8>,
-    /// The offset of each record in `bytes` and in the source stream.
     starts: Vec<(usize, usize)>,
     pub(crate) unread: usize,
     pub(crate) unread_tail: usize,
@@ -48,9 +47,7 @@ pub(crate) struct EarlyRecords {
 
 struct Header {
     order: ByteOrder,
-    /// The offset after the header text.
     text_end: usize,
-    /// The stream length that the header states.
     end: usize,
 }
 

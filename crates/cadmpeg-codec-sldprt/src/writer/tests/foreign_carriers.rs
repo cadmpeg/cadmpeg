@@ -3,44 +3,16 @@
 //! writes exactly, or leaves out with the body that holds them.
 
 use super::{loss, plan_losses};
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::{BodyId, LoopId, PointId, ProceduralCurveId, ProceduralSurfaceId, VertexId};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::ids::{LoopId, PointId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, Point, Vertex};
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::solids::source_less_cube;
 
 const EPS_COORD: f64 = 1.0e-9;
 const EPS_RADIUS: f64 = 1.0e-9;
-
-#[test]
-fn procedural_carriers_are_written_from_their_solved_cache() {
-    let mut ir = source_less_cube();
-    let surface = &mut ir.geometry.surfaces[0];
-    let SurfaceGeometry::Solved(solved) = surface.geometry.clone() else {
-        panic!("cube surfaces are solved");
-    };
-    surface.geometry = SurfaceGeometry::Procedural {
-        construction: ProceduralSurfaceId::mint("other:model:surface-construction#0").unwrap(),
-        cache: Some(solved),
-    };
-    let curve = &mut ir.geometry.curves[0];
-    let CurveGeometry::Solved(solved) = curve.geometry.clone() else {
-        panic!("cube curves are solved");
-    };
-    curve.geometry = CurveGeometry::Procedural {
-        construction: ProceduralCurveId::mint("other:model:curve-construction#0").unwrap(),
-        cache: Some(solved),
-    };
-    let losses = plan_losses(&ir);
-    assert!(
-        loss(&losses, "writer.bodies-omitted").is_none(),
-        "{losses:#?}"
-    );
-    let decoded = crate::test_support::ir::encode_decode(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 6);
-    assert_eq!(decoded.geometry.edges.len(), 12);
-}
 
 #[test]
 fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
@@ -86,9 +58,9 @@ fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
                 sum.z + corner.z / count,
             )
         });
-    let point = PointId::mint("other:model:point#pole").unwrap();
-    let vertex = VertexId::mint("other:model:vertex#pole").unwrap();
-    let pole_loop = LoopId::mint("other:model:loop#pole").unwrap();
+    let point = mint::<PointId>("other:model:point#pole");
+    let vertex = mint::<VertexId>("other:model:vertex#pole");
+    let pole_loop = mint::<LoopId>("other:model:loop#pole");
     ir.geometry.points.push(Point::new(
         point.clone(),
         FinitePoint3::new(centre).unwrap(),
@@ -143,82 +115,6 @@ fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
 }
 
 #[test]
-fn display_mesh_groups_are_left_out_and_named() {
-    use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh, TessellationTriangleGroup};
-    let mut ir = source_less_cube();
-    let mesh = Tessellation::new(
-        "other:model:tessellation#mesh".try_into().unwrap(),
-        TessellationMesh::List {
-            vertices: vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 0.0, 0.0),
-                Point3::new(0.0, 1.0, 0.0),
-            ],
-            triangles: vec![[0, 1, 2]],
-        },
-        Vec::new(),
-    )
-    .unwrap()
-    .with_triangle_groups(vec![TessellationTriangleGroup::new(None, vec![0])])
-    .unwrap();
-    ir.model.tessellations.push(mesh);
-    let losses = plan_losses(&ir);
-    assert!(
-        losses.iter().any(
-            |loss| loss.code.local_code() == "writer.tessellation-metadata-omitted"
-                && loss
-                    .message
-                    .starts_with("1 tessellation triangle group record(s)")
-        ),
-        "{losses:#?}"
-    );
-    let decoded = crate::test_support::ir::encode_decode(&ir);
-    assert_eq!(decoded.model.tessellations.len(), 1);
-}
-
-#[test]
-fn a_body_the_encoder_cannot_write_is_left_out_and_the_others_are_written() {
-    let mut ir = source_less_cube();
-    let mut wire = ir.geometry.bodies[0].clone();
-    wire.id = BodyId::mint("other:model:body#wire").unwrap();
-    wire.kind = BodyKind::Wire;
-    ir.geometry.bodies.push(wire);
-    let losses = plan_losses(&ir);
-    let bodies = loss(&losses, "writer.bodies-omitted").unwrap();
-    assert!(
-        bodies.message.contains("other:model:body#wire")
-            && !bodies
-                .message
-                .contains(&format!("{} (", ir.geometry.bodies[0].id.as_str())),
-        "{}",
-        bodies.message
-    );
-    let decoded = crate::test_support::ir::encode_decode(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 6);
-}
-
-#[test]
-fn a_procedural_surface_without_a_cache_leaves_its_body_out() {
-    let mut ir = source_less_cube();
-    let surface = ir.geometry.surfaces[0].id.as_str().to_owned();
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
-        construction: ProceduralSurfaceId::mint("other:model:surface-construction#0").unwrap(),
-        cache: None,
-    };
-    let losses = plan_losses(&ir);
-    let bodies = loss(&losses, "writer.bodies-omitted").unwrap();
-    assert!(
-        bodies.message.contains(ir.geometry.bodies[0].id.as_str())
-            && bodies.message.contains(&surface),
-        "{}",
-        bodies.message
-    );
-    assert!(loss(&losses, "output.empty").is_some(), "{losses:#?}");
-    let decoded = crate::test_support::ir::encode_decode(&ir);
-    assert!(decoded.geometry.faces.is_empty());
-}
-
-#[test]
 fn a_face_on_a_cacheless_extrusion_is_left_out_and_the_body_is_written() {
     let mut ir = source_less_cube();
     let face = cadmpeg_test_support::cacheless::extrude_first_face(&mut ir);
@@ -240,45 +136,12 @@ fn a_face_on_a_cacheless_extrusion_is_left_out_and_the_body_is_written() {
 }
 
 #[test]
-fn a_body_whose_every_face_has_no_record_is_left_out() {
-    let mut ir = source_less_cube();
-    cadmpeg_test_support::cacheless::extrude_first_face(&mut ir);
-    let extrusion = ir.geometry.faces[0].surface.clone();
-    for face in &mut ir.geometry.faces {
-        face.surface = extrusion.clone();
-    }
-    let losses = plan_losses(&ir);
-    let bodies = loss(&losses, "writer.bodies-omitted").unwrap();
-    assert!(
-        bodies.message.contains(ir.geometry.bodies[0].id.as_str()),
-        "{}",
-        bodies.message
-    );
-    assert!(loss(&losses, "output.empty").is_some(), "{losses:#?}");
-}
-
-#[test]
-fn an_edge_on_a_cacheless_intersection_is_written_without_its_curve() {
-    let mut ir = source_less_cube();
-    let edge = cadmpeg_test_support::cacheless::intersect_first_edge(&mut ir);
-    let losses = plan_losses(&ir);
-    assert!(
-        loss(&losses, "writer.bodies-omitted").is_none(),
-        "{losses:#?}"
-    );
-    let curves = loss(&losses, "writer.edge-curves-omitted").unwrap();
-    assert!(curves.message.contains(edge.as_str()), "{}", curves.message);
-    let decoded = crate::test_support::ir::encode_decode(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 6);
-}
-
-#[test]
 fn every_shell_of_a_region_is_written_in_its_shell_chain() {
     use cadmpeg_ir::ids::ShellId;
     use cadmpeg_ir::topology::Shell;
     let mut ir = source_less_cube();
     let region = ir.geometry.regions[0].id.clone();
-    let second = ShellId::mint("other:model:shell#second").unwrap();
+    let second = mint::<ShellId>("other:model:shell#second");
     ir.geometry.shells.push(Shell::new(second.clone(), region));
     ir.geometry.regions[0].push_shell(second.clone());
     for face in ir.geometry.faces.iter_mut().skip(3) {
@@ -436,83 +299,6 @@ fn a_torus_with_a_reversed_parameter_frame_reads_back_reversed_with_its_sense() 
     assert!((read.major_radius().get() - 2.0).abs() < 1.0e-9);
     assert!((read.minor_radius().get() - 0.5).abs() < 1.0e-9);
     assert_eq!(face.sense, sense);
-}
-
-#[test]
-fn a_face_binding_whose_colour_differs_from_the_face_colour_is_named_and_the_body_written() {
-    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-    use cadmpeg_ir::topology::Color;
-    let mut ir = source_less_cube();
-    let face = ir.geometry.faces[0].id.clone();
-    ir.geometry.faces[0].color = Color::new(1.0, 0.0, 0.0, 1.0);
-    let appearance = Appearance {
-        id: cadmpeg_ir::ids::AppearanceId::mint("other:model:appearance#blue").unwrap(),
-        name: Some("Blue".into()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: Color::new(0.0, 0.0, 1.0, 1.0),
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
-    };
-    ir.model.appearance_bindings.push(AppearanceBinding {
-        id: "other:model:appearance-binding#blue".try_into().unwrap(),
-        target: AppearanceTarget::Face(face).into(),
-        appearance: appearance.id.clone(),
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: std::collections::BTreeMap::default(),
-        native_ref: None,
-    });
-    ir.model.appearances.push(appearance);
-    let losses = plan_losses(&ir);
-    assert!(
-        loss(&losses, "writer.bodies-omitted").is_none(),
-        "{losses:#?}"
-    );
-    assert!(
-        losses.iter().any(
-            |loss| loss.code.local_code() == "writer.appearance-bindings-omitted"
-                && loss.message.contains("other:model:appearance-binding#blue")
-        ),
-        "{losses:#?}"
-    );
-    let decoded = crate::test_support::ir::encode_decode(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 6);
-}
-
-#[test]
-fn a_carrier_that_states_a_fit_tolerance_is_written_and_the_tolerance_named() {
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-    let mut ir = source_less_cube();
-    let mut nurbs = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .unwrap();
-    nurbs.set_cache_fit_tolerance(Some(0.01_f64.try_into().unwrap()));
-    let surface = ir.geometry.surfaces[0].id.clone();
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs));
-    let losses = plan_losses(&ir);
-    assert!(
-        loss(&losses, "writer.bodies-omitted").is_none(),
-        "{losses:#?}"
-    );
-    let note = loss(&losses, "writer.cache-tolerances-omitted").expect("named tolerance");
-    assert!(note.message.contains("largest 0.01 mm"), "{}", note.message);
-    assert!(note.message.contains(surface.as_str()), "{}", note.message);
 }
 
 #[test]

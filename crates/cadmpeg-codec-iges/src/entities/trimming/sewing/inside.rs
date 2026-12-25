@@ -36,10 +36,8 @@ struct Start {
 }
 
 struct Walk {
-    /// The point of the surface halfway in the parameters.
     middle: Point3,
     length: f64,
-    /// Whether the walk ends at a ring, and not at a side of the surface.
     at_ring: bool,
 }
 

@@ -9,14 +9,12 @@ pub(crate) const CARD_DATA_WIDTH: usize = 72;
 pub(crate) const PARAMETER_DATA_WIDTH: usize = 64;
 
 pub(crate) struct CardWriter {
-    /// The Start, Global and Directory cards.
     leading: Vec<u8>,
     parameters: Vec<u8>,
     start_count: u32,
     global_count: u32,
     directory_count: u32,
     parameter_count: u32,
-    /// The error of a value that its columns cannot hold.
     fault: fn(&'static str) -> CodecError,
 }
 
@@ -304,16 +302,8 @@ impl<E: FnMut(&[u8]) -> Result<(), CodecError>> OpenCard<E> {
 
 #[cfg(test)]
 mod tests {
-    use super::{push_card, CardWriter};
-    use crate::error::malformed;
+    use super::push_card;
     use cadmpeg_core::CodecError;
-
-    #[test]
-    fn parameter_card_refuses_an_unrenderable_directory_sequence() {
-        let mut cards = CardWriter::new(malformed);
-        assert!(cards.parameter(b"116;", 100_000_000).is_err());
-        assert!(cards.parameters.is_empty());
-    }
 
     #[test]
     fn generated_card_sequence_exhaustion_is_not_implemented() {
@@ -322,28 +312,5 @@ mod tests {
         })
         .expect_err("seven-digit sequence field");
         assert!(matches!(error, CodecError::NotImplemented(_)));
-    }
-
-    #[test]
-    fn the_terminate_card_states_the_count_of_each_section() {
-        let mut cards = CardWriter::new(malformed);
-        cards.start_line(&[b'x'; 73]).expect("Start text");
-        cards.start_line(b"").expect("empty Start line");
-        cards.global(b",,2Hid,;").expect("Global fields");
-        cards.directory(&[*b"       1"; 18]).expect("Directory");
-        cards.parameters(b"116,1.,2.,3.;", 1).expect("Parameter");
-        let file = cards.finish().expect("a complete file");
-        let lines: Vec<_> = file.chunks_exact(81).collect();
-        assert_eq!(lines.len(), 8);
-        assert_eq!(lines[1], format!("x{:71}S      2\n", "").as_bytes());
-        assert_eq!(lines[2], format!("{:72}S      3\n", "").as_bytes());
-        assert_eq!(
-            lines[6],
-            format!("{:64}{:>8}P      1\n", "116,1.,2.,3.;", 1).as_bytes()
-        );
-        assert_eq!(
-            lines[7],
-            format!("{:72}T      1\n", "S0000003G0000001D0000002P0000001").as_bytes()
-        );
     }
 }

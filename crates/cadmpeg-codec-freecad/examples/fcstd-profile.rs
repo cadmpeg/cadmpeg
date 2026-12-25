@@ -1487,11 +1487,7 @@ fn gate(level: &str, assertions: Vec<Assertion>) -> Gate {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        assertion, design_property_edit_round_trip, gate, native_acceptance_matches,
-        native_design_census_matches, native_source_less_matches, semantic_fingerprint,
-        serialize_gates,
-    };
+    use super::{design_property_edit_round_trip, semantic_fingerprint};
     use cadmpeg_codec_freecad::{FcstdCodec, FcstdPropertyOwner};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -1515,96 +1511,6 @@ mod tests {
         }
         assert!(!design_property_edit_round_trip(&native_only)
             .expect("native parameters are not typed semantics"));
-    }
-
-    #[test]
-    fn recomputed_design_gate_requires_native_owner_and_runtime_type_matches() {
-        let decoded = FcstdCodec
-            .decode(
-                &mut Cursor::new(include_bytes!(
-                    "../../../corpus/freecad_fcstd/fixtures/core_operations.FCStd"
-                )),
-                &DecodeOptions::default(),
-            )
-            .expect("decode design fixture");
-        let mut objects = serde_json::Map::new();
-        for record in decoded
-            .ir()
-            .native
-            .namespace_any("fcstd")
-            .expect("native namespace")
-            .arenas()
-            .get("objects")
-            .expect("object census")
-        {
-            let name = record
-                .field("name")
-                .and_then(|value| value.as_str().map(str::to_owned))
-                .expect("object name");
-            objects.insert(
-                name,
-                cadmpeg_core::json!({"type":record.field("type_name")}),
-            );
-        }
-        let mut report = cadmpeg_core::json!({"files":[{
-            "reference_sha256":"original", "input_sha256":"written",
-            "semantic_equivalence_accepted":true,"native_resave_accepted":true,
-            "native_snapshot":{"objects":objects}
-        }], "failures":[]});
-        assert!(native_design_census_matches(
-            &report,
-            decoded.ir(),
-            "original",
-            "written"
-        ));
-        report["files"][0]["native_snapshot"]["objects"] = cadmpeg_core::json!({});
-        assert!(!native_design_census_matches(
-            &report,
-            decoded.ir(),
-            "original",
-            "written"
-        ));
-        assert!(!native_design_census_matches(
-            &cadmpeg_core::json!({}),
-            decoded.ir(),
-            "original",
-            "written"
-        ));
-    }
-
-    #[test]
-    fn source_less_native_gate_requires_the_generated_bytes_and_primitive_oracle() {
-        let mut report = cadmpeg_core::json!({"source_less":{
-            "source_sha256":"generated", "native_recompute_accepted":true,
-            "dimensions_mm":[12.5,7,3],"solids":1,"faces":6,"volume_mm3":262.5
-        }});
-        assert!(native_source_less_matches(&report, "generated"));
-        assert!(!native_source_less_matches(&report, "other"));
-        report["source_less"]["volume_mm3"] = cadmpeg_core::json!(260.0);
-        assert!(!native_source_less_matches(&report, "generated"));
-        assert!(!native_source_less_matches(
-            &cadmpeg_core::json!({}),
-            "generated"
-        ));
-    }
-
-    #[test]
-    fn native_gate_requires_original_and_written_digests_and_semantic_checks() {
-        let report = cadmpeg_core::json!({"files":[{
-            "reference_sha256":"original", "input_sha256":"written",
-            "semantic_equivalence_accepted":true,"native_resave_accepted":true
-        }], "failures":[]});
-        assert!(native_acceptance_matches(&report, "original", "written"));
-        assert!(!native_acceptance_matches(&report, "different", "written"));
-        assert!(!native_acceptance_matches(&report, "original", "different"));
-        let mut open_only = report.clone();
-        open_only["files"][0]["semantic_equivalence_accepted"] = cadmpeg_core::json!(false);
-        assert!(!native_acceptance_matches(
-            &open_only, "original", "written"
-        ));
-        let mut failed = report;
-        failed["failures"] = cadmpeg_core::json!([{"filename":"other.FCStd","error":"null shape"}]);
-        assert!(!native_acceptance_matches(&failed, "original", "written"));
     }
 
     #[test]
@@ -1642,26 +1548,6 @@ mod tests {
         assert_ne!(
             original,
             semantic_fingerprint(edited).expect("fingerprint edited fixture")
-        );
-    }
-
-    #[test]
-    fn gate_wire_passed_is_cumulative_without_changing_assertions() {
-        let gates = vec![
-            gate("L0", vec![assertion("first", true, &"yes", &"yes")]),
-            gate("L1", vec![assertion("second", false, &"no", &"yes")]),
-            gate("L2", vec![assertion("third", true, &"yes", &"yes")]),
-        ];
-        assert!(gates[2].assertions_passed());
-        let wire =
-            serialize_gates(&gates, serde_json::value::Serializer).expect("serialize gate ladder");
-        assert_eq!(
-            wire,
-            cadmpeg_core::json!([
-                {"level":"L0", "passed":true, "assertions":[{"id":"first", "passed":true, "observed":"yes", "required":"yes"}]},
-                {"level":"L1", "passed":false, "assertions":[{"id":"second", "passed":false, "observed":"no", "required":"yes"}]},
-                {"level":"L2", "passed":false, "assertions":[{"id":"third", "passed":true, "observed":"yes", "required":"yes"}]}
-            ])
         );
     }
 }

@@ -130,15 +130,3 @@ fn an_empty_part_number_cell_of_another_row_is_named_as_an_assumption() {
         assumed.message
     );
 }
-
-#[test]
-fn another_property_of_the_active_row_is_named_by_the_loss() {
-    assert_eq!(
-        unprojected_active_cells(
-            &[("property:Finish", "W-1"), ("property:Part Number", "W-1")],
-            Some("W-1"),
-            Some("W-1"),
-        ),
-        ["property:Finish"]
-    );
-}

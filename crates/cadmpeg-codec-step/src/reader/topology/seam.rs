@@ -30,26 +30,18 @@ use super::{
     PcurveSeedCache, PcurveSelectionFailure, VertexDef,
 };
 
-/// The steps in which an edge is followed along a pcurve. A step of a full
-/// turn is an arc short enough for the search from the previous foot.
 const FOLLOW_STEPS: usize = 16;
 
-/// The largest difference, in distances between the two images, from the whole
-/// number of such distances that the displacement between two images is.
 const DISPLACEMENT_ALLOWANCE: f64 = 0.25;
 
-/// One use of an edge, in the order of its loop.
 pub(super) struct LoopUse<'a> {
     pub(super) edge_step: u64,
     pub(super) edge: &'a EdgeDef,
-    /// The loop runs from the start vertex of the edge to its end vertex.
     pub(super) forward: bool,
-    /// The pcurves of the edge curve on the surface of the face.
     pub(super) pcurves: Vec<PcurveId>,
 }
 
 impl LoopUse<'_> {
-    /// The vertices of the use in the direction of the loop.
     fn vertices(&self) -> (u64, u64) {
         let (start, end) = self.edge.vertices();
         if self.forward {
@@ -60,7 +52,6 @@ impl LoopUse<'_> {
     }
 }
 
-/// The ends of one use in parameter space, in the direction of the loop.
 #[derive(Clone, Copy)]
 struct Image {
     start: Point2,
@@ -78,9 +69,6 @@ pub(super) struct SeamReader<'a, 'i, 'c> {
 }
 
 impl SeamReader<'_, '_, '_> {
-    /// The pcurve of each use, by its position in `uses`, of an edge that the
-    /// loop uses once in each direction and that has two pcurves on the
-    /// surface. An edge whose loop does not tell the two apart has none.
     pub(super) fn associate(
         &self,
         uses: &[LoopUse<'_>],
@@ -117,9 +105,6 @@ impl SeamReader<'_, '_, '_> {
         Ok(associated)
     }
 
-    /// Whether the use at `first` has the image `one` and the use at `second`
-    /// the image `other`. `None` where the loop states neither this nor the
-    /// opposite.
     fn first_has_one(
         &self,
         uses: &[LoopUse<'_>],
@@ -132,7 +117,6 @@ impl SeamReader<'_, '_, '_> {
             return Ok(None);
         };
         let between = displacement(one.end, other.end);
-        // The loop leaves the first use at its end and returns to its start.
         let onward = self.turns(uses, [first, second], one.end, between)?;
         let back = self.turns(uses, [second, first], one.start, between)?;
         Ok(match (onward, back.map(|turns| -turns)) {
@@ -143,12 +127,6 @@ impl SeamReader<'_, '_, '_> {
         })
     }
 
-    /// The displacement of the loop from the end of the use at `from` to the
-    /// start of the use at `to`, as a whole number of the displacement
-    /// `between` the two images. `None` where a use on the way has no image,
-    /// where two uses do not meet at a vertex, or where a joint is a point of
-    /// the surface for more than one parameter pair between the images, such as
-    /// a pole, which states no displacement.
     fn turns(
         &self,
         uses: &[LoopUse<'_>],
@@ -192,8 +170,6 @@ impl SeamReader<'_, '_, '_> {
             .find(|&whole| (turns - f64::from(whole)).abs() <= DISPLACEMENT_ALLOWANCE))
     }
 
-    /// Whether the surface leaves the point of `vertex`, which it has at
-    /// `joint`, on the way along `between`.
     fn separates(&self, vertex: u64, joint: Point2, between: Point2) -> Result<bool, CodecError> {
         let Some(point) = self.vertex_point(vertex) else {
             return Ok(false);
@@ -228,8 +204,6 @@ impl SeamReader<'_, '_, '_> {
         COINCIDENCE_TOLERANCE.max(self.index.ir().tolerances.linear.get())
     }
 
-    /// The image of `edge_use` that `pcurve` gives. The edge is followed along
-    /// its curve, so that an edge that closes has the displacement of its turn.
     fn image(
         &self,
         edge_use: &LoopUse<'_>,
@@ -316,8 +290,6 @@ impl SeamReader<'_, '_, '_> {
         Ok(None)
     }
 
-    /// The parameters of `pcurve` at the first and the last of `points`, met in
-    /// their order from `start` without a turn.
     fn follow(
         &self,
         pcurve: &cadmpeg_ir::geometry::pcurve::Pcurve,
@@ -335,7 +307,6 @@ impl SeamReader<'_, '_, '_> {
                 &pcurve.geometry,
                 point,
                 parameter + step,
-                // A step of a small arc is within the coincidence tolerance.
                 0.0,
             )?
             else {

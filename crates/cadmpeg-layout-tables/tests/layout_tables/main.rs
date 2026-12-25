@@ -503,15 +503,6 @@ fn decode_field_value(raw: &toml::Value, ty: &str, width: Option<u64>) -> Result
     }
 }
 
-#[test]
-fn layout_field_refuses_inexact_real_integer() {
-    let inexact = toml::Value::Integer((1_i64 << 53) + 1);
-    assert_eq!(
-        decode_field_value(&inexact, "f64", None),
-        Err("float value required".to_string())
-    );
-}
-
 /// A part of a format that has no tabulatable layout, with the reason.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -627,7 +618,6 @@ fn section_bodies(markdown: &str) -> BTreeMap<String, String> {
 struct Context {
     code_files: BTreeMap<String, std::io::Result<String>>,
     root: PathBuf,
-    /// Spec path -> section number -> normalized body.
     specs: BTreeMap<String, BTreeMap<String, String>>,
     /// Every `id` declared by a `[[dialect]]` row in `crates/cadmpeg-registry/docs/dialects.toml`.
     dialects: Option<BTreeSet<String>>,
@@ -1251,14 +1241,6 @@ static LAYOUT_TABLES: LazyLock<Vec<(PathBuf, LayoutFile)>> = LazyLock::new(|| {
 });
 
 #[test]
-fn ascii_token_tags_keep_trailing_spaces() {
-    match parse_token_tag("FINJPL  ") {
-        Some(TokenConst::Bytes(bytes)) => assert_eq!(bytes, b"FINJPL  "),
-        other => panic!("expected eight-byte ASCII tag, got {other:?}"),
-    }
-}
-
-#[test]
 fn every_format_has_a_layout_table() {
     let root = repo_root();
     let found: BTreeSet<String> = layout_files(&root.join("docs/layouts"))
@@ -1352,29 +1334,6 @@ fn write_if_changed(path: &Path, rendered: &str) -> std::io::Result<()> {
         Err(error) => return Err(error),
     }
     std::fs::write(path, rendered)
-}
-
-#[test]
-fn unchanged_layout_outputs_keep_their_modified_time() {
-    let directory = tempfile::tempdir().unwrap();
-    let target = directory.path().join("generated.rs");
-    write_if_changed(&target, "first").unwrap();
-    let fixed_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .open(&target)
-        .unwrap();
-    file.set_times(std::fs::FileTimes::new().set_modified(fixed_time))
-        .unwrap();
-    let before = std::fs::metadata(&target).unwrap().modified().unwrap();
-    write_if_changed(&target, "first").unwrap();
-    assert_eq!(
-        std::fs::metadata(&target).unwrap().modified().unwrap(),
-        before
-    );
-    assert_eq!(std::fs::read(&target).unwrap(), b"first");
-    write_if_changed(&target, "second").unwrap();
-    assert_eq!(std::fs::read(&target).unwrap(), b"second");
 }
 
 #[test]
@@ -1518,4 +1477,36 @@ fn generated_layout_code_matches_the_tables() {
          regenerate with `UPDATE_LAYOUT_CODE=1 cargo test -p cadmpeg-layout-tables`",
         stale.join(", ")
     );
+}
+
+#[test]
+fn layout_field_refuses_inexact_real_integer() {
+    let inexact = toml::Value::Integer((1_i64 << 53) + 1);
+    assert_eq!(
+        decode_field_value(&inexact, "f64", None),
+        Err("float value required".to_string())
+    );
+}
+
+#[test]
+fn unchanged_layout_outputs_keep_their_modified_time() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("generated.rs");
+    write_if_changed(&target, "first").unwrap();
+    let fixed_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&target)
+        .unwrap();
+    file.set_times(std::fs::FileTimes::new().set_modified(fixed_time))
+        .unwrap();
+    let before = std::fs::metadata(&target).unwrap().modified().unwrap();
+    write_if_changed(&target, "first").unwrap();
+    assert_eq!(
+        std::fs::metadata(&target).unwrap().modified().unwrap(),
+        before
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"first");
+    write_if_changed(&target, "second").unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"second");
 }

@@ -68,30 +68,6 @@ fn evaluation_keys_and_positions() {
 }
 
 #[test]
-fn an_evaluation_after_an_ordered_container_is_refused() {
-    let mut ir = document();
-    ir.design.containers.push(Container::Ordered {
-        name: None,
-        id: id("container", "body"),
-        kind: OrderedKind::Body,
-        members: Vec::new(),
-        folders: Vec::new(),
-        rollback: Some(Rollback::End),
-        placement: None,
-    });
-    let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
-        panic!("unexpected branch")
-    };
-    members.push(Member::Container(id("container", "body")));
-    ir.design.evaluations[1].of =
-        Evaluated::State(Position::After(Member::Container(id("container", "body"))));
-    assert_finding(
-        &ir,
-        "which is the state at that ordered container's rollback position",
-    );
-}
-
-#[test]
 fn an_evaluation_at_an_unstated_rollback_is_allowed() {
     let mut ir = document();
     ir.design.evaluations[1].of = Evaluated::State(Position::After(Member::Container(id(

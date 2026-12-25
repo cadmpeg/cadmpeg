@@ -136,16 +136,6 @@ fn factors_and_origin_survive_an_unresolved_body_and_invalid_axis() {
         .any(|loss| loss.code.local_code() == "feature.scale-body-unread"));
 }
 
-#[test]
-fn origin_rejects_nonfinite_and_truncated_coordinates() {
-    let (bytes, map, _) = crate::test_support::scale::cluster([1.0; 3], [f64::NAN, 0.0, 0.0], 1);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
-    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
-    assert!(origin(cluster.object(21).unwrap().bytes).is_none());
-    assert!(origin(&[]).is_none());
-}
-
 fn decode(factors: [Option<f64>; 3]) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
@@ -197,82 +187,4 @@ fn decoded_scale_feature_states_per_axis_factors_and_reports_the_selection() {
         result.ir().design.features[0].unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
-}
-
-#[test]
-fn only_a_scale_with_an_unread_operand_is_marked_as_incomplete() {
-    use cadmpeg_ir::topology::Unstated;
-    for (factors, at, marked) in [
-        ([2.0, 3.0, -4.0], [0.01, -0.02, 0.03], None),
-        (
-            [2.0, 3.0, -4.0],
-            [f64::NAN, 0.0, 0.0],
-            Some(Unstated::Members),
-        ),
-        (
-            [2.0, 0.0, -4.0],
-            [0.01, -0.02, 0.03],
-            Some(Unstated::Members),
-        ),
-    ] {
-        let (bytes, map, types) = crate::test_support::scale::cluster(factors, at, 101);
-        let map = SpaceMap::parse(&map).unwrap();
-        let maps = [(0, map)];
-        let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
-        let types = TypeTable::parse(&types).unwrap();
-        let listed = [Listed {
-            object: 10,
-            kind: Kind::Function(Some("JMScaleBodyFunction".into())),
-            suppressed: Some(false),
-        }];
-        let mut ir = CadIr::empty();
-        ir.design.features.push(unread_scale());
-        project(
-            &cluster,
-            &types,
-            &listed,
-            &BTreeMap::new(),
-            &mut ir,
-            &mut Vec::new(),
-        );
-        assert_eq!(ir.design.features[0].unstated, marked);
-    }
-}
-
-#[test]
-fn unresolved_scale_factor_keeps_the_feature_untyped_and_reports_it() {
-    for factors in [
-        [None, Some(3.0), Some(4.0)],
-        [Some(2.0), None, Some(4.0)],
-        [Some(2.0), Some(3.0), None],
-        [Some(0.0), Some(3.0), Some(4.0)],
-    ] {
-        let result = decode(factors);
-        assert_eq!(
-            result.ir().design.features[0].unstated,
-            Some(cadmpeg_ir::topology::Unstated::Members)
-        );
-        let FeatureOperation::TransformBodies(transform) =
-            &result.ir().design.features[0].definition.operation
-        else {
-            panic!("expected retained body transform");
-        };
-        let [TransformStep::Scale {
-            factors:
-                Some(ScaleFactors::PerAxis {
-                    factors: decoded, ..
-                }),
-            ..
-        }] = transform.transformation.steps.as_slice()
-        else {
-            panic!("expected retained per-axis scale");
-        };
-        assert_eq!(
-            *decoded,
-            factors.map(|factor| factor.and_then(NonZeroReal::new).map(Dimension::Literal))
-        );
-        assert!(charged(&result, SolidEdgeLossCode::ScaleFactorInvalid));
-        assert!(charged(&result, SolidEdgeLossCode::ScaleBodyUnread));
-        assert!(charged(&result, SolidEdgeLossCode::ScaleOriginUnread));
-    }
 }

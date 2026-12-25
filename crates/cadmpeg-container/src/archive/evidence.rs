@@ -69,12 +69,9 @@ impl PackageEvidence {
     }
 }
 
-/// A member whose local header stands in the first bytes of a ZIP.
 struct LocalMember<'bytes> {
     name: Cow<'bytes, str>,
     compression: ZipCompression,
-    /// The stored bytes of the member, or all bytes after its header where the
-    /// header states no size or more than there are.
     payload: &'bytes [u8],
 }
 

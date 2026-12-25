@@ -8,13 +8,9 @@ use super::is_spreadsheet;
 use crate::native::{ObjectRecord, PropertyRecord};
 
 pub(crate) struct Names<'a> {
-    /// Each object by its id.
     by_id: HashMap<&'a str, &'a ObjectRecord>,
-    /// Each object by its name.
     by_name: HashMap<&'a str, &'a ObjectRecord>,
-    /// Each object by its label, where no other object has the label.
     by_label: HashMap<&'a str, Option<&'a ObjectRecord>>,
-    /// Each property by the id of its object and its name.
     properties: HashMap<(&'a str, &'a str), &'a PropertyRecord>,
 }
 

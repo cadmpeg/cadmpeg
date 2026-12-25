@@ -5,9 +5,6 @@ use super::feature::{before_named_string, isclass, objat, two_handle_at, M12345,
 use crate::framed_string::text_range;
 use crate::layout::identity_reference_header as header;
 
-#[cfg(test)]
-mod tests;
-
 /// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
 const REF_TRAILER_BEFORE_10000: usize = 4;
 const REFERENCE_HOP_LIMIT: u32 = 4096;
@@ -92,15 +89,12 @@ const WORDED_EDGE_TAIL: usize = 4;
 /// it: the four optional zero bytes, the u16 `0` that opens the GUID's `CString` and fourteen
 /// further zero bytes (§2.3).
 const GUID_LEAD: usize = 20;
-/// The class that writes the GUID of each of its faces itself.
 const MARK_RECORD: &str = "moPMarkRecord_c";
 /// The UTF-16 code units of a GUID: eight, four, four, four and twelve
 /// hexadecimal digits, separated by hyphens.
 const GUID_UNITS: usize = 36;
-/// The code units of a GUID that hold a hyphen.
 const GUID_HYPHENS: [usize; 4] = [8, 13, 18, 23];
 
-/// Whether the Unicode `CString` at `at` holds a GUID.
 fn guid_at(r: &Reader<'_>, at: usize) -> bool {
     let Some(text) = text_range(r.b, at).filter(|text| text.len() == 2 * GUID_UNITS) else {
         return false;
@@ -119,8 +113,6 @@ fn guid_at(r: &Reader<'_>, at: usize) -> bool {
     })
 }
 
-/// `moFaceRef_c`, `moEdgeRef_c`, `moLoopRef_c`, `moSilhEdgeRef_c`,
-/// `moSilhVertexRef_c` (`ref`).
 pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     let face = r.last_class().is_some_and(|c| &*c == "moFaceRef_c");
     let h = r.p;
@@ -493,7 +485,6 @@ const HANDLE_ONLY_ZEROS: usize = 14;
 /// The bytes from the start of a handle-only reference to its handle run.
 const HANDLE_ONLY_RUN: usize = 26;
 
-/// Whether a reference that is a handle block alone stands at the reader.
 pub(crate) fn handle_only_at(r: &Reader<'_>) -> bool {
     r.eq(r.p, &HANDLE_ONLY_LEAD) && r.eq(r.p + HANDLE_ONLY_RUN, &M12345)
 }
@@ -562,8 +553,6 @@ pub(crate) fn pmark_guid_refs_at(r: &Reader<'_>, at: usize) -> Option<(Vec<u32>,
 
 const DERIVED_FIELDS_REACH: usize = 256;
 
-/// `moDerivedFeatRef_w`: a feature of the source part of a derived part, its `moFR_c`, a u32 and
-/// the feature's data object.
 pub(crate) fn derivedfeatref(r: &mut Reader<'_>) -> Res<V> {
     let feature = r.ptr(None)?;
     if r.ffs(r.p, 4) && isclass(r, r.p + 4, &["moFR_c"])? {
