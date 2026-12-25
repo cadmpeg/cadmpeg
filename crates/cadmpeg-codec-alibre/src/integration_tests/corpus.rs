@@ -121,7 +121,53 @@ fn empty_auxiliary_streams_are_not_charged() {
             "{name}: {named:?}"
         );
         for stream in ["PROP_DATA", "VERSION", "LIGHT_CONFIGURATION_DATA"] {
-            assert!(named.iter().any(|n| n == stream), "{name}: {stream}");
+            assert!(!named.iter().any(|n| n == stream), "{name}: {stream}");
         }
     }
+}
+
+#[test]
+fn mutated_auxiliary_streams_fall_back_to_streams_undecoded() {
+    let patch_all = |bytes: &[u8], from: &[u8], to: &[u8]| -> Vec<u8> {
+        assert_eq!(from.len(), to.len());
+        let mut out = bytes.to_vec();
+        let mut hits = 0;
+        let mut start = 0;
+        while let Some(rel) = out[start..].windows(from.len()).position(|w| w == from) {
+            let at = start + rel;
+            out[at..at + to.len()].copy_from_slice(to);
+            hits += 1;
+            start = at + to.len();
+        }
+        assert!(hits > 0, "needle absent from fixture");
+        out
+    };
+    let check_listed = |bytes: &[u8], expected_stream: &str| {
+        let result = super::decode(bytes);
+        let named = undecoded_streams(&result);
+        assert!(
+            named.iter().any(|stream| stream == expected_stream),
+            "expected {expected_stream} in {named:?}"
+        );
+    };
+    // VERSION with non-1 trailing integer falls back to source.streams-undecoded.
+    check_listed(&patch_all(super::BOX, b"||1|1", b"||1|2"), "VERSION");
+    // LIGHT_CONFIGURATION_DATA with mutated RGBA byte falls back to source.streams-undecoded.
+    check_listed(
+        &patch_all(
+            super::BOX,
+            b"\x01\xe1\xe1\xe1\xff\x37\x37\x37\xff",
+            b"\x01\xe0\xe1\xe1\xff\x37\x37\x37\xff",
+        ),
+        "LIGHT_CONFIGURATION_DATA",
+    );
+    // PROP_DATA with mismatched TransferSize falls back to source.streams-undecoded.
+    check_listed(
+        &patch_all(
+            super::BOX,
+            b"TransferSize\x00\x00\x00\x00\x14\x00\x00\x00\x01\x00\x00\x00\x00\x0533071",
+            b"TransferSize\x00\x00\x00\x00\x14\x00\x00\x00\x01\x00\x00\x00\x00\x0533070",
+        ),
+        "PROP_DATA",
+    );
 }
