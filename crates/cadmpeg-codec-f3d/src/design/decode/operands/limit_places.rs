@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The components that the start, termination and profile groups of an Extrude name
+//! The components that the start, termination and profile groups of an Extrude,
+//! and the operand groups of the other features that sweep a profile, name
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
 use std::collections::hash_map::Entry;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
@@ -25,7 +26,9 @@ use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use crate::records::feature::extrude::limit_face::DesignOccurrencePlace;
 use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
 use crate::records::feature::geometric_relationship::{LOCATOR_TYPE, SELECTION_TYPE};
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use crate::records::feature::scope::{
+    DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
+};
 use crate::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -60,9 +63,10 @@ impl LimitPlaces {
         same(&self.own.context, &self.target.context)
     }
 
-    /// Whether the places are two components, or two occurrences of one.
+    /// Whether the places are two occurrences, of two components or of one. Two
+    /// equal occurrence paths name one place.
     fn apart(&self) -> bool {
-        !self.same_component() || !self.own.place.is_same_occurrence(&self.target.place)
+        !self.own.place.is_same_occurrence(&self.target.place)
     }
 }
 
@@ -72,41 +76,51 @@ impl LimitPlaces {
 pub(crate) struct GroupPlaces {
     /// The places of each start or termination group, by group.
     pub(crate) limits: HashMap<String, LimitPlaces>,
-    /// The components of each profile group, with the id of the group.
+    /// The components of each profile group and of each operand group of a
+    /// scope that [`places_operands`], with the id of the group.
     pub(crate) profiles: Vec<(String, DesignProfilePlaces)>,
 }
 
 /// The places of each start or termination group with one member whose two locators name
 /// different occurrences and whose member names the component of the second one,
-/// and the components of each profile group whose two locators name different
-/// components.
+/// and the components of each profile group and of each operand group of a scope
+/// that [`places_operands`], whose two locators name different components.
 pub(crate) fn read(
     scan: &ContainerScan<'_>,
+    scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
 ) -> Result<GroupPlaces, CodecError> {
+    let swept = scopes
+        .iter()
+        .filter(|scope| places_operands(scope))
+        .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
+        .collect::<HashSet<_>>();
     let mut readers = HashMap::new();
     let mut places = GroupPlaces::default();
     for group in groups {
-        if group.frame.auxiliary_records.len() != 2
-            || !(selects_limit(group) || selects_profile(group))
-        {
+        if group.frame.auxiliary_records.len() != 2 {
             continue;
         }
         let Some(stream) = native_stream(&group.id) else {
             continue;
         };
+        let operand = selects_operand(group) && swept.contains(&(stream, group.scope_record_index));
+        if !(operand || selects_limit(group) || selects_profile(group)) {
+            continue;
+        }
         let reader = match readers.entry(stream) {
             Entry::Occupied(held) => held.into_mut(),
             Entry::Vacant(slot) => slot.insert(Reader::open(scan, stream)?),
         };
         if let Some(reader) = reader {
-            reader.group(group, &mut places);
+            reader.group(group, operand, &mut places);
         }
     }
     Ok(places)
 }
 
-/// State `profiles` on the Extrude scopes that hold their groups.
+/// State `profiles` on the scopes that hold their groups, where these are
+/// Extrudes or scopes that [`places_operands`].
 pub(crate) fn state_profiles(
     scopes: &mut [DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
@@ -120,12 +134,36 @@ pub(crate) fn state_profiles(
             scope.record_index == group.scope_record_index
                 && native_stream(&scope.id) == native_stream(&id)
         });
-        if let Some(DesignScopePayloadMut::Extrude(Some(extrude))) =
-            holder.map(DesignParameterScope::payload_mut)
-        {
+        let Some(holder) = holder else {
+            continue;
+        };
+        if places_operands(holder) {
+            holder.operand_places.push(places);
+        } else if let DesignScopePayloadMut::Extrude(Some(extrude)) = holder.payload_mut() {
             extrude.extrude_profile_places.push(places);
         }
     }
+}
+
+/// Whether `scope` states the components of all its operand groups except the
+/// ones that select bodies: a Revolve, a Sweep, a Loft, or a sheet-metal feature
+/// that takes a profile.
+pub(crate) fn places_operands(scope: &DesignParameterScope) -> bool {
+    matches!(
+        scope.payload(),
+        DesignScopePayload::Revolve(_)
+            | DesignScopePayload::Sweep(_)
+            | DesignScopePayload::Loft(_)
+            | DesignScopePayload::BaseFlange(_)
+            | DesignScopePayload::ContourFlange(_)
+    )
+}
+
+pub(crate) fn selects_operand(group: &DesignConstructionOperandGroup) -> bool {
+    !matches!(
+        group.role(),
+        DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
+    ) && !group.members().is_empty()
 }
 
 fn selects_limit(group: &DesignConstructionOperandGroup) -> bool {
@@ -171,8 +209,14 @@ impl<'a> Reader<'a> {
 
     /// Add the places of `group` to `places`, where its two locators name
     /// different ones: two occurrences for a start or termination group, two
-    /// components for a profile group.
-    fn group(&self, group: &DesignConstructionOperandGroup, places: &mut GroupPlaces) {
+    /// components for the other groups. `operand` is whether a scope that
+    /// [`places_operands`] holds the group.
+    fn group(
+        &self,
+        group: &DesignConstructionOperandGroup,
+        operand: bool,
+        places: &mut GroupPlaces,
+    ) {
         let [own, target] = group.frame.auxiliary_records.as_slice() else {
             return;
         };
@@ -185,7 +229,7 @@ impl<'a> Reader<'a> {
         let Some(found) = named else {
             return;
         };
-        if selects_profile(group) {
+        if operand || selects_profile(group) {
             if found.same_component() {
                 return;
             }

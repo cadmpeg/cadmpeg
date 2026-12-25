@@ -4223,15 +4223,27 @@ The selected historical slots of an extent group can have zero or several model 
 
 A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
-### DR-4719. Context of an Extrude profile whose component did not move
+### DR-4719. Context of a profile whose component did not move
 
-**Question.** Which context does a profile pick state when its Sketch lies in another component than the `Extrude` and both components stand as at the pick?
+**Question.** Which context does a profile pick of an `Extrude`, or a profile or axis pick of a `Revolve`, state when its Sketch lies in another component than the feature and both components stand as at the pick?
 
-**Known.** `f3d.md` §3.1 "**Extrude profiles in another component.**" gives the locators of both components. The decoder states no context and no loss for such a pick.
+**Known.** `f3d.md` §3.1 "**Extrude profiles in another component.**" and "**Operands of a Revolve in another component.**" give the locators of both components. The decoder states no context and no loss for such a pick.
 
 **Need.** The context of the component of the Sketch in each such pick, together with readers that take a profile pick with a context.
 
-**Conflict.** `cadir-v11.md` §5.8 resolves a pick without a context in the component of the feature. The locators place the Sketch in its own component, which can stand away from the component of the `Extrude`.
+**Conflict.** `cadir-v11.md` §5.8 resolves a pick without a context in the component of the feature. The locators place the Sketch in its own component, which can stand away from the component of the feature.
+
+**Note.** None.
+
+### DR-4719A. Operands of a Sweep, a Loft or a sheet-metal feature in another component
+
+**Question.** Do the locators in the operand groups of a `Sweep`, a `Loft`, a `BaseFlange` and a `ContourFlange` place the profile, the sections, the path and the rails at the pick, and can the groups of one feature name different components?
+
+**Known.** `f3d.md` §3.1 "**Operands of a Revolve in another component.**" gives the locators of a `Revolve`. The decoder reads the same two locators in the operand groups of these features and keeps them on the native scope. A component that does not stand as its locators store it reports `feature.design-operand-omitted`.
+
+**Need.** A `Sweep`, a `Loft`, a `BaseFlange` and a `ContourFlange` in one component that take their operands from Sketches of the root component, saved after a captured position moves the component. A `Sweep` whose profile and path lie in Sketches of two components.
+
+**Conflict.** None.
 
 **Note.** None.
 
