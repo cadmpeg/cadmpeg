@@ -33,11 +33,8 @@ fn finish_transmit_stream(mut stream: Vec<u8>) -> Vec<u8> {
     stream
 }
 
-/// One transmit stream with a FIN, a `TRIMMED_CURVE`, and its LINE basis.
 fn local_curve_stream() -> Vec<u8> {
     let mut stream = transmit_header();
-    // FIN: attributes, loop, forward, backward, vertex, other, edge, curve,
-    // next-at-vertex, sense.
     stream.extend_from_slice(&17_u16.to_be_bytes());
     stream.push(0xff);
     tx_pointer(&mut stream, 7);
@@ -47,8 +44,6 @@ fn local_curve_stream() -> Vec<u8> {
     tx_pointer(&mut stream, 6);
     tx_pointer(&mut stream, 1);
     stream.push(b'+');
-    // TRIMMED_CURVE: node_id, five references, sense, basis, two points,
-    // two parameters.
     stream.extend_from_slice(&133_u16.to_be_bytes());
     stream.push(0xff);
     tx_pointer(&mut stream, 6);
@@ -63,7 +58,6 @@ fn local_curve_stream() -> Vec<u8> {
     }
     tx_real(&mut stream, 0.0);
     tx_real(&mut stream, 1.0);
-    // LINE: node_id, five references, sense, point vector, direction vector.
     stream.extend_from_slice(&30_u16.to_be_bytes());
     stream.push(0xff);
     tx_pointer(&mut stream, 3);

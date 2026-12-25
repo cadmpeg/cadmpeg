@@ -137,8 +137,6 @@ fn protein_rejections_preserve_valid_records_and_give_up_the_rejected_record() {
             .collect::<Vec<_>>(),
         [Some("first-guid"), Some("third-guid")]
     );
-    // The rejected record is given up over its bytes in the dechunked
-    // instance stream; no decoded record needs it.
     let head = "part protein-record stream=\"FusionAssetName[Active]/ProteinAssets.BlobParts/\
         ProteinAsset.0.protein/AssetData/InstanceProperties.bin\" offset=";
     let charge = crate::test_support::charged_part(
@@ -528,10 +526,6 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
     use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 
-    // One appearance attribute GUID reaches every face carrying it, so the
-    // assignment pair repeats across those faces. The face id has to enter the
-    // binding id, or the arena holds colliding ids and fails both the global
-    // identity check and the strict arena-order check.
     let face_guid = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb";
     let visual_family = "11111111-2222-3333-4444-555555555555";
     let visual_guid = "11111111-2222-3333-4444-555555555555_Post2015";
@@ -566,7 +560,6 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
     };
-    // Base record first so prefix-only selection cannot bind it.
     ir.model.appearances.extend([
         appearance("test:model:appearance#base", visual_family),
         appearance("test:model:appearance#revision", visual_guid),
@@ -615,8 +608,6 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
         ]
     );
 
-    // The decode path sorts by id after resolving; that sort is only a total
-    // order over the arena when the ids are distinct.
     ir.model.appearance_bindings.sort_by(|a, b| a.id.cmp(&b.id));
     assert!(ir
         .model
@@ -776,8 +767,6 @@ fn duplicate_face_assignments_with_conflicting_colors_state_none() {
 
 mod generated_appearance;
 
-/// The head of the `record.unreadable` loss that gives up the first Protein
-/// asset entry of a generated archive.
 const PROTEIN_ENTRY_HEAD: &str =
     "part archive-entry \"FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein\" ";
 
@@ -797,8 +786,6 @@ fn invalid_instance_property_page_framing_gives_up_the_protein_entry() {
         ),
         "",
     );
-    // A Design assignment still names its appearance; none of the entry's
-    // content reaches it.
     assert!(decoded.ir().model.appearances.iter().all(|appearance| {
         appearance.base_color.is_none()
             && appearance.properties.is_empty()
@@ -1058,8 +1045,6 @@ fn a_sketch_link_keeps_the_second_tuple_member_the_source_writes() {
         (link.sense.map(i64::from), link.role, link.closure),
         (Some(1), 2, 3)
     );
-    // The member reaches the full unsigned 64-bit range, so it does not fit the
-    // signed reading the other members take.
     let link = decoded_sketch_link(SketchLinkForm::Tagged("113 18446744073709551615 1 0 2 3"))
         .expect("a second member above i64::MAX does not refuse the link");
     assert_eq!(link.ref_b, u64::MAX);
@@ -1067,8 +1052,6 @@ fn a_sketch_link_keeps_the_second_tuple_member_the_source_writes() {
 
 #[test]
 fn a_sketch_link_decodes_in_every_payload_form() {
-    // Form 2 writes the five members as integers with a trailing `0`; form 0
-    // writes them with no trailing member at all.
     for form in [
         SketchLinkForm::Integers(2, &[113, 4550, 1, 2, 3, 0]),
         SketchLinkForm::Integers(0, &[113, 4550, 1, 2, 3]),
@@ -1160,13 +1143,11 @@ fn decode_mixed_analytic_and_unknown_faces_sharing_an_edge() {
             .collect::<Vec<_>>(),
         [cadmpeg_core::decode::ArenaClass::Model]
     );
-    // Two faces (one plane, one spline), sharing one edge; five edges total.
     assert_eq!(result.ir().geometry.faces.len(), 2);
     assert_eq!(result.ir().geometry.edges.len(), 5);
     assert_eq!(result.ir().geometry.vertices.len(), 4);
     assert_eq!(result.ir().geometry.coedges.len(), 6);
 
-    // Exactly one analytic (plane) and one unknown surface.
     let planes = result
         .ir()
         .geometry
@@ -1193,8 +1174,6 @@ fn decode_mixed_analytic_and_unknown_faces_sharing_an_edge() {
         .count();
     assert_eq!((planes, unknowns), (1, 1));
 
-    // The shared edge is used by two mutually-referencing coedges of opposite
-    // sense (the manifold invariant), which coedge-pairing validation enforces.
     let paired = result
         .ir()
         .geometry
@@ -1214,8 +1193,6 @@ fn decode_mixed_analytic_and_unknown_faces_sharing_an_edge() {
 fn body_visibility_maps_asm_keys_through_member_nodes() {
     let mut bulk = Vec::new();
     let mut primary_records = vec![(899u64, 0u64)];
-    // Typed body-map record: indexed header, ten zero bytes, pair count,
-    // (ASM key, member) pairs, the 12-byte tail, then the blob name.
     bulk.extend_from_slice(&3u32.to_le_bytes());
     bulk.extend_from_slice(b"256");
     bulk.extend_from_slice(&899u32.to_le_bytes());
@@ -1228,8 +1205,6 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
     bulk.extend_from_slice(&1793u64.to_le_bytes());
     bulk.extend_from_slice(&0u32.to_le_bytes());
     lp_utf16(&mut bulk, "BREP.synthetic.smbh");
-    // Typed browser-node records: indexed header, ten-byte base payload,
-    // GUID, hidden flag, `01 01` marker, and member id.
     for (record_index, guid, hidden, member) in [
         (900u32, "b412e170-dc0c-4932-b699-43fc72cc8b13", 0u8, 269u64),
         (901, "d4b1078c-43bf-4f6d-a50a-963f94273901", 1, 533),
@@ -1301,10 +1276,6 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
 
 #[test]
 fn a_protein_appearance_record_truncated_past_its_guid_is_refused() {
-    // The record states its schema and GUID and then declares a third string
-    // no remaining byte can carry. The two strings after the GUID are never
-    // read, but their width is what places the colour carrier, so the record
-    // states no writable offset and the patch is a refusal.
     let guid = "11111111-2222-3333-4444-555555555555";
     let mut logical = RECORD_MARKER.to_vec();
     super::push_lp(&mut logical, "GenericSchema").unwrap();

@@ -193,8 +193,6 @@ fn assembly_root_without_brep_is_not_a_blocking_loss() {
 
 #[test]
 fn part_without_brep_keeps_blocking_losses() {
-    // A leaf redirections table (no outgoing references) does not make a
-    // BREP-less part a valid assembly.
     let archive = f3d_without_brep("part-design", "part.f3d", &[]);
     let decoded = crate::test_support::native_fixture::decode_full(&archive);
     assert!(decoded

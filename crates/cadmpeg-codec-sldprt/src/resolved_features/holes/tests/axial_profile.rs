@@ -392,8 +392,6 @@ fn tapered_hole_feature() -> crate::records::Feature {
     profile
 }
 
-/// Asserts the plain, flat-tipped hole of diameter `12.2` and depth `42`
-/// whose wall goes from `entry_radius` to `terminal_radius`.
 #[track_caller]
 fn assert_tapered_hole(
     construction: &crate::resolved_features::hole_profile::HoleProfile,

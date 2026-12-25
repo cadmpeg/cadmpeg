@@ -227,7 +227,6 @@ fn limit_after(
     let mut charged = OwnNameFace::charge(&own_names, &operands);
     charged.extend(BoundFace::charge(&bound_faces, &operands));
     let [operand] = operands;
-    // A later rule can select another face.
     let mut replaced = operand.clone();
     replaced.resolved_face_slots = vec![107];
     assert!(BoundFace::charge(&bound_faces, &[replaced]).is_empty());
@@ -238,7 +237,6 @@ fn limit_after(
 type Found = ([i64; 1], Option<F3dLossCode>);
 const OWN: Found = ([100], Some(F3dLossCode::FeatureFaceRecipeOwnNameAssumed));
 const BOUND: Found = ([104], None);
-/// The bound face, which the states do not support alone.
 const ASSUMED: Found = (
     [104],
     Some(F3dLossCode::FeatureExtrudeFaceRecipeBoundFaceAssumed),
@@ -264,15 +262,10 @@ fn an_offset_end_across_the_travel_compares_the_cap_along_the_outward_normal() {
                 let other = limit(one(), [5.0, 20.0, cap], &[], Some(forward));
                 assert_limit(&other, ASSUMED);
             }
-            // The cap is no support for the bound face, and the Extrude changes
-            // the own face.
             let updated = limit(one(), [20.0, 5.0, opposite], &[100], Some(forward));
             assert_limit(&updated, OWN);
-            // The cap agrees with the bound face too.
             let both = limit(one(), [20.0, 5.0, cap], &[100], Some(forward));
             assert_limit(&both, ASSUMED);
-            // The end of one of two sides has the same direction. Its cap is no
-            // support for the own face.
             let updates: [(&[i64], Found); 2] = [(&[100], OWN), (&[], ASSUMED)];
             for (updated, expected) in updates {
                 let two = (
@@ -283,7 +276,6 @@ fn an_offset_end_across_the_travel_compares_the_cap_along_the_outward_normal() {
                 assert_limit(&found, expected);
             }
         }
-        // The outward normal is not known.
         let unsettled = limit(one(), [5.0, 20.0, 5.0 + offset], &[], None);
         assert_limit(&unsettled, ASSUMED);
     }
@@ -296,8 +288,6 @@ fn an_offset_end_at_an_inclined_face_takes_the_own_face_where_both_directions_do
     let normal = Vector3::new(0.0, 0.6, 0.8);
     let one = || TravelSides::One(to_face(2.0));
     let two = || TravelSides::Two(to_face(2.0), distance(1.0));
-    // The caps at 22.5 and 22 lie in the plane of the bound face, moved along
-    // its normal and along the travel.
     for (sides, cap, expected) in [
         (one(), 9.0, OWN),
         (one(), 22.5, ASSUMED),

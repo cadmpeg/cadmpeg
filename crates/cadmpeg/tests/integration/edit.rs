@@ -62,8 +62,6 @@ fn parameter(
     length_parameter(id, scope.clone(), name, definition, Some(value))
 }
 
-/// A cube whose width parameter `w` is 20 mm and whose driven parameter `d`
-/// is `w + 35 mm`. `cfg_current` stores the cube; `cfg2` and `cfg_stale` do not.
 fn parametric_cube() -> CadIr {
     let mut document = unit_cube().expect("unit cube fixture is admitted");
     let body = document
@@ -238,8 +236,6 @@ fn entry<'a>(entries: &'a serde_json::Value, field: &str, suffix: &str) -> &'a s
         .unwrap_or_else(|| panic!("no {field} ending in {suffix}: {entries}"))
 }
 
-/// Runs `edit CHANGE -o OUTPUT --report -` on the [`prepared`] document, which
-/// must refuse with `code`, state `message` and write nothing.
 #[track_caller]
 fn assert_edit_refused(change: &[&str], output: &str, code: &str, message: &str) {
     let dir = prepared();
@@ -525,8 +521,6 @@ fn selector_cube() -> CadIr {
     document
 }
 
-/// Applies `--set SET` to the selector cube: the command report and the edited
-/// document.
 fn set_on_selector_cube(set: &str) -> (serde_json::Value, CadIr) {
     let dir = tempdir().expect("temporary directory");
     fixture(dir.path(), "input.cadir.json", &selector_cube());
@@ -944,8 +938,6 @@ fn corpus(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
-/// `neg` is -6 mm in `extrude_sign_user_parameter.f3d`, and `d4` is the
-/// expression `neg`.
 #[cfg(feature = "f3d")]
 #[test]
 fn set_on_a_corpus_parameter_reports_names_units_and_the_dependent_parameter() {
@@ -992,7 +984,6 @@ fn set_on_a_corpus_parameter_reports_names_units_and_the_dependent_parameter() {
     );
 }
 
-/// `d9` is 3 mm in `join_absorbs_new_body.f3d`.
 #[cfg(feature = "f3d")]
 #[test]
 fn set_to_the_current_value_changes_nothing() {
@@ -1032,8 +1023,6 @@ fn set_to_the_current_value_changes_nothing() {
         .all(|state| state.status == EvaluationStatus::Current));
 }
 
-/// A bare number on the length `d9` names the parameter, its kind, and a
-/// value with a unit.
 #[cfg(feature = "f3d")]
 #[test]
 fn a_kind_mismatch_on_a_corpus_parameter_is_in_user_terms() {
@@ -1058,8 +1047,6 @@ fn a_kind_mismatch_on_a_corpus_parameter_is_in_user_terms() {
     assert!(!stderr.contains("Quantity {"), "{stderr}");
 }
 
-/// The f3d writer is not verified for cache-free edit reopen, so a CADIR
-/// that `edit` wrote from an f3d does not reach f3d through `convert`.
 #[cfg(feature = "f3d")]
 #[test]
 fn convert_refuses_an_edited_cadir_to_an_unverified_target() {
@@ -1103,7 +1090,6 @@ fn convert_refuses_an_edited_cadir_to_an_unverified_target() {
     .success();
 }
 
-/// An unedited dump of the same file still converts back to f3d.
 #[cfg(feature = "f3d")]
 #[test]
 fn convert_writes_an_unedited_cadir_to_f3d() {

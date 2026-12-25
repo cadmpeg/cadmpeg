@@ -526,7 +526,6 @@ fn fixture(options: Options) -> Vec<u8> {
     bytes
 }
 
-/// The tolerance counts of the valid fixture with one secondary in `case`.
 fn decode_one_secondary(case: FixtureCase) -> super::Transfer {
     decode(&fixture(Options {
         secondary: 1,
@@ -536,7 +535,6 @@ fn decode_one_secondary(case: FixtureCase) -> super::Transfer {
     .1
 }
 
-/// Some tolerance keeps its datum system and states no magnitude.
 #[track_caller]
 fn assert_system_without_magnitude(ir: &CadIr) {
     assert!(ir.model.pmi.iter().any(|p| matches!(
@@ -549,7 +547,6 @@ fn assert_system_without_magnitude(ir: &CadIr) {
     )));
 }
 
-/// Transfers `native` over `bytes` and checks that nothing becomes PMI.
 #[track_caller]
 fn assert_transfer_withholds_all(bytes: &[u8], native: &CatiaNative, scope: &ModelingGraphScope) {
     let mut ir = CadIr::empty();
@@ -593,7 +590,6 @@ fn stated(magnitude: Option<&cadmpeg_ir::pmi::PmiMagnitude>) -> Option<f64> {
     magnitude.map(|magnitude| magnitude.get().value.get())
 }
 
-/// The first geometric tolerance magnitude that `ir` states.
 fn first_magnitude(ir: &CadIr) -> Option<f64> {
     ir.model.pmi.iter().find_map(|p| match &p.definition {
         PmiDefinition::GeometricTolerance { magnitude, .. } => stated(magnitude.as_ref()),

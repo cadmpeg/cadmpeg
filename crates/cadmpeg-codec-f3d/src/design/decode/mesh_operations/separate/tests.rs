@@ -7,7 +7,6 @@ fn reference(target: u64) -> Vec<u8> {
     bytes
 }
 
-/// The bytes before the source group reference, with a nonzero last word.
 const SETTINGS: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
 
 fn scope() -> Vec<u8> {

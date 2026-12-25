@@ -498,7 +498,6 @@ fn region_selection_frame() -> (Vec<u8>, usize, usize, usize) {
 mod counted_frames;
 mod short_members;
 
-/// A loop of curves `ids` followed by its exterior byte.
 fn region_loop(bytes: &mut Vec<u8>, ids: &[u32], exterior: u8) {
     bytes.extend_from_slice(&u32::try_from(ids.len()).unwrap().to_le_bytes());
     for id in ids {
@@ -507,8 +506,6 @@ fn region_loop(bytes: &mut Vec<u8>, ids: &[u32], exterior: u8) {
     bytes.push(exterior);
 }
 
-/// A selection of two regions. The first is the union of two atomic
-/// regions split by curve 12; the second is one atomic region.
 fn atomic_region_frame(atomic_count: u32) -> (Vec<u8>, usize) {
     let profile_record_index = 100;
     let mut bytes = Vec::new();
@@ -607,8 +604,6 @@ fn sketch_profile_region_member_retains_its_secondary_curve_identity() {
     }
 }
 
-/// A nested entity-selection member 100 whose `N+3` identity record carries
-/// `identity` after its indexed header.
 fn nested_selection_with_identity(identity: &[u8]) -> Vec<u8> {
     nested_selection_with_context(identity, "2b40eee7-408c-429b-9216-8b6f7e9a62c9")
 }
@@ -808,17 +803,14 @@ fn compact_three_record_entity_selection_parses_round_trips_and_rejects_bad_tail
         json::from_slice(&wire).unwrap();
     assert_eq!(restored, operand);
 
-    // Reject a non-zero byte in the identity zero prefix.
     let mut bad_zero = bytes.clone();
     bad_zero[identity_at + 11] = 1;
     assert!(parse_entity_selection_operand(&bad_zero, &group, 0, &header).is_none());
 
-    // Reject a wrong successor record index.
     let mut bad_next = bytes[..next_at].to_vec();
     indexed_header(&mut bad_next, *b"267", 104);
     assert!(parse_entity_selection_operand(&bad_next, &group, 0, &header).is_none());
 
-    // Reject a nested pointer that disagrees with record_index + 2.
     let mut bad_ref = bytes;
     bad_ref[22..26].copy_from_slice(&103u32.to_le_bytes());
     assert!(parse_entity_selection_operand(&bad_ref, &group, 0, &header).is_none());

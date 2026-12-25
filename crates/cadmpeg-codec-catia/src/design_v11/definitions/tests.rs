@@ -14,12 +14,10 @@ use crate::test_support::test_e5::e5_point_groups;
 use crate::test_support::test_feature_tree::{named_part, NamedEntity, Property, Stored};
 use crate::test_support::test_naming_report;
 
-/// The element under test and its definition record.
 const ELEMENT: u8 = 5;
 const DEFINITION: u8 = 6;
 const XY_PLANE: u8 = 7;
 
-/// A part whose set lists `members`, with no design finding.
 fn part(members: &[u8], records: Vec<NamedEntity>) -> EditableDecodeResult {
     let stream = named_part(members, records);
     let result = decode(
@@ -30,8 +28,6 @@ fn part(members: &[u8], records: Vec<NamedEntity>) -> EditableDecodeResult {
     result
 }
 
-/// The definition of the feature `entity_id`, and whether it leaves a stored
-/// operand unread.
 fn feature(result: &EditableDecodeResult, entity_id: u8) -> (Value, bool) {
     let feature = result
         .ir()
@@ -73,8 +69,6 @@ fn near(actual: [f64; 3], expected: [f64; 3]) {
     }
 }
 
-/// The relation, the subject, and the kind of the value or of the dimension of
-/// each input.
 fn relations(construction: &Value) -> Vec<(String, String)> {
     construction["inputs"]
         .as_array()
@@ -120,8 +114,6 @@ fn offset(orientation: u8, reference: NamedEntity) -> Vec<NamedEntity> {
     ]
 }
 
-/// An offset plane lies at its distance from its reference plane, along the
-/// normal or against it.
 #[test]
 fn an_offset_plane_lies_at_its_distance() {
     for (orientation, dimension, z) in [(0, "parameter", 10.0), (1, "negated", -10.0)] {
@@ -140,8 +132,6 @@ fn an_offset_plane_lies_at_its_distance() {
     }
 }
 
-/// The normal of a plane offset from a face is against the outward normal of
-/// the face. A sketch on the plane gives its position.
 #[test]
 fn a_sketch_places_a_plane_offset_from_a_face() {
     let face = || NamedEntity::new(XY_PLANE, "FeatureRSUR");
@@ -175,10 +165,6 @@ fn a_sketch_places_a_plane_offset_from_a_face() {
     assert_eq!(pick["kind"], "datum");
 }
 
-/// The normal of a sketch with `SupportElts` can be opposite to that of its
-/// plane, so the sketch gives the position under an assumption, and only where
-/// no other source does. `GenerElts` puts the sketch on the plane with the same
-/// normal.
 #[test]
 fn a_sketch_with_either_normal_places_a_plane_last() {
     let sketch = |first: u8, field: &'static str, normal: f64| {
@@ -210,7 +196,6 @@ fn a_sketch_with_either_normal_places_a_plane_last() {
     near(vector(&placed["resolved"]["normal"]), [0.0, 0.0, 1.0]);
     assert!(!assumed(&both) && !unplaced(&both));
 
-    // The equation of the plane is a source before the sketch.
     let (ratios, mut records) = coordinates(20, "Real", &[0.0, 0.0, 1.0]);
     records.extend([
         element("GSMPlane"),
@@ -231,8 +216,6 @@ fn coordinates(first: u8, class: &'static str, values: &[f64]) -> (Vec<u8>, Vec<
         .unzip()
 }
 
-/// A point states its three stored coordinates, in the frame of the part or
-/// in the axis system that it selects.
 #[test]
 fn a_point_lies_at_its_coordinates() {
     let (ids, values) = coordinates(10, "LENGTH", &[1.0, 2.0, 3.0]);
@@ -268,9 +251,6 @@ fn a_point_lies_at_its_coordinates() {
     assert!(!assumed(&result));
 }
 
-/// An axis system has the origin and the directions that it stores. A
-/// direction can have any length. An element that it selects replaces the
-/// stored coordinates of that part.
 #[test]
 fn an_axis_system_has_its_stored_frame() {
     let (ids, mut records) = coordinates(
@@ -382,7 +362,6 @@ fn a_cycle_of_definitions_has_no_position() {
     assert!(unplaced(&result));
 }
 
-/// Point 40 at (1, 0, 0) and point 41 at (7, 0, 0).
 fn two_points() -> Vec<NamedEntity> {
     let mut records = Vec::new();
     for (point, definition, first, x) in [(40, 42, 20, 1.0), (41, 43, 30, 7.0)] {
@@ -394,8 +373,6 @@ fn two_points() -> Vec<NamedEntity> {
     records
 }
 
-/// A point between two points has a position where its definition stores no
-/// reversal and no support.
 #[test]
 fn a_point_between_two_points_has_no_position_under_an_unread_operand() {
     let definition = || {
@@ -431,8 +408,6 @@ fn a_point_between_two_points_has_no_position_under_an_unread_operand() {
     }
 }
 
-/// A line without two different ends has no position of its own. A plane
-/// normal to it uses its direction.
 #[test]
 fn a_line_without_two_ends_is_unplaced() {
     for (end, bounded) in [(5.0, true), (0.0, false)] {
@@ -466,8 +441,6 @@ fn a_line_without_two_ends_is_unplaced() {
     }
 }
 
-/// A part with a point group 20 at (1, 2, 3) and a point group 30 at (4, 5, 6).
-/// `tags` are the entity and the group of each result.
 fn stored_part(records: Vec<NamedEntity>, tags: &[(u8, u8)]) -> EditableDecodeResult {
     let mut stream = named_part(&[ELEMENT], records);
     stream.extend(test_naming_report::tagged(12, tags));
@@ -483,9 +456,6 @@ fn stored_part(records: Vec<NamedEntity>, tags: &[(u8, u8)]) -> EditableDecodeRe
     result
 }
 
-/// An element without a definition lies at its stored geometry. Two results
-/// with different geometry give no position, and neither does geometry of
-/// another kind.
 #[test]
 fn stored_geometry_places_an_element_without_a_definition() {
     let isolated = |class| vec![element(class), NamedEntity::new(DEFINITION, "GSMInternal")];
@@ -505,8 +475,6 @@ fn stored_geometry_places_an_element_without_a_definition() {
     }
 }
 
-/// The position of an assumed definition gives way to the stored geometry, and
-/// that of a settled definition does not.
 #[test]
 fn stored_geometry_ranks_between_a_settled_and_an_assumed_definition() {
     let (ids, _) = coordinates(50, "LENGTH", &[7.0, 8.0, 9.0]);
@@ -534,8 +502,6 @@ fn stored_geometry_ranks_between_a_settled_and_an_assumed_definition() {
     }
 }
 
-/// The mode of an axis system has one bit for each part that an element of the
-/// list defines: the origin, X, Y, and Z.
 #[test]
 fn an_axis_system_lists_the_elements_of_its_mode() {
     let frame = |mode: u8, elements: &[u8]| {

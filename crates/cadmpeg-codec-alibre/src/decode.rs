@@ -34,9 +34,6 @@ use crate::parameter_stream::is_carried;
 /// as its scale (`alibre.md` §2.1).
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM as HEADER_SCALE_TO_MM;
 
-/// How far a stored header scale may differ from the centimetre before it is
-/// charged: the scale is written as an exact double, so only a real
-/// difference passes this bound.
 const HEADER_SCALE_TOLERANCE: f64 = 1e-9;
 
 pub(crate) fn decode<'a>(
@@ -58,7 +55,6 @@ pub(crate) fn decode<'a>(
     }
 }
 
-/// Decodes a part: the ACIS body of `SAB_DATA`.
 pub(crate) fn decode_part<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
@@ -209,10 +205,6 @@ pub(crate) fn decode_kernel_stream(
     Ok((brep, solved.removed))
 }
 
-/// The one note of a stream whose extended entity base stores an integer other
-/// than the constant of its position. The decoder reads the shared entity
-/// fields and drops the integers the base adds; a constant integer loses
-/// nothing.
 fn extensions_loss(removed: sab::ExtendedBaseRemoval) -> Option<LossNote> {
     removed.deviates().then(|| {
         AlibreLossCode::SourceRecordExtensionsUnprojected.note(format!(
@@ -362,8 +354,6 @@ fn from_kernel(
     })
 }
 
-/// The loss that the report states for `loss`, if the format has a code for
-/// it.
 fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
     let code = match loss {
         AsmLoss::RecordRetained(kind) => match kind {
@@ -371,8 +361,6 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
             RetainedKind::Edge => AlibreLossCode::EdgeToleranceUnresolved,
             RetainedKind::Shell => AlibreLossCode::TopologyShellUnprojected,
             RetainedKind::Unnamed => AlibreLossCode::SourceRecordNameUnresolved,
-            // The loss of a carrier names the faces, edges, or coedges that
-            // rest on it.
             RetainedKind::Carrier => return None,
         },
         AsmLoss::FaceBoundaryUnstated(_) => AlibreLossCode::TopologyFaceBoundaryUnstated,
@@ -388,8 +376,6 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         AsmLoss::PcurveUndecoded { .. } => AlibreLossCode::GeometryPcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => AlibreLossCode::GeometryUseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => AlibreLossCode::GeometryHelixAxisAssumed,
-        // The solved surface of each blend and the interval of each coedge are
-        // in the document. No code of this format counts unread record kinds.
         AsmLoss::BlendSupportPartial { .. }
         | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }

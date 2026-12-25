@@ -229,7 +229,6 @@ fn fc05_cap_circle(curve_id: u32, ordinate: f64, offset: usize) -> Fc05Circle {
     }
 }
 
-/// The closed edge between cylinder face 10 and one cap plane.
 fn fc05_cap_topology(curve_id: u32, plane_id: u32, offset: usize) -> CurveTopologyRow {
     CurveTopologyRow {
         id: curve_id,

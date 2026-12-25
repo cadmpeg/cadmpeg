@@ -8,12 +8,10 @@ use super::{Store, StoredElement};
 use crate::test_support::test_b5::{b5_plane_payload, coordinates};
 use crate::test_support::test_e5::append_e5_record;
 
-/// A reference to the record `distance` allocations before.
 const fn back(distance: u8) -> u8 {
     4 * distance + 1
 }
 
-/// A reference to the record `distance` allocations after.
 const fn ahead(distance: u8) -> u8 {
     4 * (distance - 1) + 3
 }
@@ -34,7 +32,6 @@ const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Y: [f64; 3] = [0.0, 1.0, 0.0];
 const Z: [f64; 3] = [0.0, 0.0, 1.0];
 
-/// A line payload in the interval from 0 to 10.
 fn line(origin: [f64; 3], direction: [f64; 3]) -> Vec<u8> {
     [
         scalars(&origin),
@@ -44,7 +41,6 @@ fn line(origin: [f64; 3], direction: [f64; 3]) -> Vec<u8> {
     .concat()
 }
 
-/// The stream that states a journal of `frames`.
 fn stream(frames: &[u8]) -> Vec<u8> {
     let long = |value: usize| u32::try_from(value).expect("a u32 value").to_le_bytes();
     let mut body = vec![0; 8];
@@ -54,8 +50,6 @@ fn stream(frames: &[u8]) -> Vec<u8> {
     [&[1][..], &long(body.len()), &body].concat()
 }
 
-/// A stream of one-byte-token records. The address of a record is its ordinal
-/// from one.
 fn addressed(records: &[(u8, Vec<u8>)]) -> Vec<u8> {
     let mut frames = Vec::new();
     for (class, payload) in records {

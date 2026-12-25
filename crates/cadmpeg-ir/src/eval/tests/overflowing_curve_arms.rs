@@ -28,8 +28,6 @@ use crate::transform::Transform;
 use crate::units::FinitePoint3;
 use crate::CadIr;
 
-/// The line through `(MAX, 0, 0)` along `x`: its point at `t = MAX` has no
-/// finite `x`.
 fn edge_line() -> CurveGeometry {
     CurveGeometry::Solved(SolvedCurveGeometry::Line(
         LineCurve::try_new(Point3::new(f64::MAX, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
@@ -37,8 +35,6 @@ fn edge_line() -> CurveGeometry {
     ))
 }
 
-/// A model holding `curves` and the procedural surface `definition` builds
-/// from their ids, with the surface's geometry.
 fn curve_surface_model(
     curves: Vec<CurveGeometry>,
     definition: impl FnOnce(&[CurveId]) -> ProceduralSurfaceDefinition,
@@ -75,8 +71,6 @@ fn curve_surface_model(
     (ir, surface_id, geometry)
 }
 
-/// Every surface point route's result at `(u, v)`: the geometry route, and
-/// the arena route without and within a work budget.
 fn surface_routes(
     ir: &CadIr,
     surface: &SurfaceId,
@@ -109,8 +103,6 @@ fn surface_routes(
 
 #[test]
 fn an_extrusion_whose_directrix_point_overflows_reports_the_point_its_extrusion_reaches() {
-    // The directrix point at u = MAX has no finite x; its extrusion by v = 2
-    // along z reaches (NaN, 0, 2).
     let (ir, surface, geometry) = curve_surface_model(vec![edge_line()], |curves| {
         ProceduralSurfaceDefinition::Extrusion(
             ExtrusionSurfaceConstruction::try_new(
@@ -138,8 +130,6 @@ fn an_extrusion_whose_directrix_point_overflows_reports_the_point_its_extrusion_
     }
 }
 
-/// The line along `y` through the origin, placed by a transform that adds
-/// `f64::MAX` to `x` twice: every point it reaches has `x = +inf`.
 pub(super) fn overflowing_placed_line() -> CurveGeometry {
     CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
         PlacedCurve::try_new(
@@ -160,9 +150,6 @@ pub(super) fn overflowing_placed_line() -> CurveGeometry {
 
 #[test]
 fn a_nurbs_curve_whose_projection_overflows_reports_the_point_it_reached() {
-    // The weights 1 and -1 + 2^-40 nearly cancel at t = 0.5, so the
-    // projected x coordinate, about 2e300 over 2^-41, overflows; y and z stay
-    // zero.
     let curve = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         crate::geometry::nurbs::NurbsCurve::from_lanes(
             1,
@@ -198,8 +185,6 @@ fn a_nurbs_curve_whose_projection_overflows_reports_the_point_it_reached() {
     );
 }
 
-/// A model with `curves` and the procedural curve `definition` builds on
-/// them, attached to one more curve; the id of that curve.
 fn procedural_curve_model(
     curves: Vec<CurveGeometry>,
     definition: impl FnOnce(&[CurveId]) -> ProceduralCurveDefinition,
@@ -325,11 +310,6 @@ fn a_subset_curve_whose_span_overflows_keeps_its_finite_local_point() {
     );
 }
 
-/// A helix over the angles `[0, 1]` whose major and minor vectors reach
-/// `0.9 MAX` and whose `apex_factor` scales its radius: at angle 0 the point
-/// `(0.9 MAX, 0, 0)` is finite, the tangent's radial term is
-/// `apex_factor / TAU * 0.9 MAX` along `x` and the acceleration's
-/// `2 apex_factor / TAU * 0.9 MAX` along `y`.
 fn large_helix(apex_factor: f64) -> ProceduralCurveDefinition {
     ProceduralCurveDefinition::Helix(
         HelixCurveConstruction::try_new(
@@ -350,8 +330,6 @@ fn large_helix(apex_factor: f64) -> ProceduralCurveDefinition {
 
 #[test]
 fn a_helix_whose_tangent_overflows_has_its_finite_point() {
-    // The tangent at angle 0 leaves the finite range; the point reads no
-    // tangent.
     let (ir, helix) = procedural_curve_model(Vec::new(), |_| large_helix(10.0));
     let index = crate::index::ModelIndex::build(&ir);
     assert_eq!(
@@ -377,8 +355,6 @@ fn a_helix_whose_tangent_overflows_has_its_finite_point() {
 
 #[test]
 fn a_ruled_surface_whose_rail_point_overflows_reports_the_point_its_rule_reaches() {
-    // The first rail reaches x = +inf; the rule toward the finite second
-    // rail at v = 0.5 reaches no finite x.
     let second = CurveGeometry::Solved(SolvedCurveGeometry::Line(
         LineCurve::try_new(Point3::new(0.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0))
             .expect("line fixture"),
@@ -451,7 +427,6 @@ fn a_linear_sweep_whose_directrix_point_overflows_reports_the_point_its_sweep_re
             "{route:?}"
         );
     }
-    // A sweep distance that is not finite has no value.
     for route in surface_routes(&ir, &surface, &geometry, 0.0, f64::NAN) {
         assert_eq!(route, Err(EvaluationFailure::NoValue));
     }
@@ -459,8 +434,6 @@ fn a_linear_sweep_whose_directrix_point_overflows_reports_the_point_its_sweep_re
 
 #[test]
 fn a_revolution_whose_directrix_point_overflows_reports_the_point_its_revolution_reaches() {
-    // The directrix reaches x = +inf; its revolution by 0 about the z axis
-    // keeps no finite x.
     let (ir, surface, geometry) = curve_surface_model(vec![overflowing_placed_line()], |curves| {
         ProceduralSurfaceDefinition::Revolution(
             RevolutionSurfaceConstruction::try_new(
@@ -509,9 +482,6 @@ fn an_axis_revolution_whose_directrix_point_overflows_reports_the_point_its_revo
 #[test]
 fn an_offset_pcurve_whose_basis_acceleration_overflows_reports_its_tangent_as_left_the_finite_range(
 ) {
-    // The circle of radius MAX about (-MAX, 0) on the axes (1, 0) and (1, 1)
-    // has at t = pi / 4 the finite point (0.41 MAX, 0.71 MAX) and tangent
-    // (0, 0.71 MAX); its acceleration -0.71 MAX (2, 1) overflows in u.
     let basis = PcurveGeometry::Circle(
         CirclePcurve::try_new(
             Point2::new(-f64::MAX, 0.0),
@@ -545,8 +515,6 @@ fn an_offset_pcurve_whose_basis_acceleration_overflows_reports_its_tangent_as_le
 
 #[test]
 fn an_offset_pcurve_over_an_offset_basis_has_no_tangent() {
-    // An offset states no second derivative, so an offset over it forms no
-    // tangent.
     let inner = PcurveGeometry::Offset(
         OffsetPcurve::try_new(
             1.0,
@@ -580,11 +548,6 @@ fn an_offset_pcurve_over_an_offset_basis_has_no_tangent() {
 
 #[test]
 fn an_extrusion_whose_directrix_tangent_overflows_has_its_finite_point_on_every_route() {
-    // The line through the origin along (1, 1, 0) / sqrt(2), placed by rows
-    // whose first sums the two lanes at the largest finite scale: its point
-    // at t = 0 is the origin, and its tangent reaches x = MAX * sqrt(2),
-    // outside the finite range. The extrusion point by v = 2 along z reads no
-    // tangent.
     let directrix = CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
         PlacedCurve::try_new(
             Box::new(SolvedCurveGeometry::Line(
@@ -630,10 +593,6 @@ fn an_extrusion_whose_directrix_tangent_overflows_has_its_finite_point_on_every_
     }
 }
 
-/// The circle of radius 2 about `(-2, 0, 0)` in the `xy` plane, placed by a
-/// transform that scales `x` by `f64::MAX`: at `t = 0` its point is the
-/// origin and its tangent `(0, 2, 0)`, and its acceleration `(-2, 0, 0)`
-/// reaches `x = -inf`.
 fn overflowing_acceleration_circle() -> CurveGeometry {
     CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
         PlacedCurve::try_new(
@@ -657,16 +616,12 @@ fn overflowing_acceleration_circle() -> CurveGeometry {
     ))
 }
 
-/// The line through `origin` along `direction`.
 fn line(origin: Point3, direction: Vector3) -> CurveGeometry {
     CurveGeometry::Solved(SolvedCurveGeometry::Line(
         LineCurve::try_new(origin, direction).expect("line fixture"),
     ))
 }
 
-/// A surface over [`overflowing_acceleration_circle`] has its point on every
-/// route and its first partials `[du, dv]` there; its second partials leave
-/// the finite range at the point.
 fn assert_second_order_alone_overflows(
     (ir, surface, geometry): (CadIr, SurfaceId, SurfaceGeometry),
     (u, v): (f64, f64),
@@ -758,7 +713,6 @@ fn a_linear_sweep_whose_directrix_acceleration_overflows_keeps_its_point_and_fir
 
 #[test]
 fn a_ruled_surface_whose_rail_acceleration_overflows_keeps_its_point_and_first_partials() {
-    // Halfway from the circle's origin to the line's (0, 0, 2) along y.
     assert_second_order_alone_overflows(
         curve_surface_model(
             vec![
@@ -805,7 +759,6 @@ fn a_sum_surface_whose_curve_acceleration_overflows_keeps_its_point_and_first_pa
 
 #[test]
 fn a_revolution_whose_directrix_acceleration_overflows_keeps_its_point_and_first_partials() {
-    // The origin revolved by angle 0 about the z axis through (1, 0, 0).
     assert_second_order_alone_overflows(
         curve_surface_model(vec![overflowing_acceleration_circle()], |curves| {
             ProceduralSurfaceDefinition::Revolution(
@@ -833,7 +786,6 @@ fn a_revolution_whose_directrix_acceleration_overflows_keeps_its_point_and_first
 
 #[test]
 fn an_axis_revolution_whose_directrix_acceleration_overflows_keeps_its_point_and_first_partials() {
-    // The angle is u and the directrix parameter v.
     assert_second_order_alone_overflows(
         curve_surface_model(vec![overflowing_acceleration_circle()], |curves| {
             ProceduralSurfaceDefinition::AxisRevolution(
@@ -853,9 +805,6 @@ fn an_axis_revolution_whose_directrix_acceleration_overflows_keeps_its_point_and
 
 #[test]
 fn a_hyperbola_whose_scaled_cosh_alone_overflows_keeps_its_point_and_second_derivative() {
-    // With major radius 1 and minor radius MAX, the point and second
-    // derivative read cosh(t) and MAX sinh(t), both finite at t = 1e-7; the
-    // tangent reads MAX cosh(t), which overflows.
     let hyperbola = CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
         crate::geometry::analytic::HyperbolaCurve::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -903,8 +852,6 @@ fn a_hyperbola_whose_scaled_cosh_alone_overflows_keeps_its_point_and_second_deri
 
 #[test]
 fn an_extrusion_over_a_helix_whose_acceleration_overflows_keeps_its_first_partials() {
-    // With apex factor 5 the tangent's radial term 5 / TAU * 0.9 MAX is
-    // finite and the acceleration's 10 / TAU * 0.9 MAX overflows.
     let (mut ir, helix) = procedural_curve_model(Vec::new(), |_| large_helix(5.0));
     let surface = SurfaceId::mint("test:model:surface#extrusion").expect("valid identity");
     let construction =
@@ -963,8 +910,6 @@ fn an_extrusion_over_a_helix_whose_acceleration_overflows_keeps_its_first_partia
 
 #[test]
 fn a_helix_whose_axis_length_overflows_has_its_point() {
-    // The helix reads its pitch, not its axis; an axis whose length
-    // overflows leaves the point as it is.
     let (ir, helix) = procedural_curve_model(Vec::new(), |_| {
         ProceduralCurveDefinition::Helix(
             HelixCurveConstruction::try_new(

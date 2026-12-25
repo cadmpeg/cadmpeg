@@ -137,8 +137,6 @@ fn a_shell_with_several_removed_face_groups_leaves_its_removed_faces_unread() {
     }
 }
 
-/// A body shell with an inside and an outside wall, whose reference table holds
-/// `records`.
 fn two_wall_body_shell(records: &[u32]) -> Document {
     let mut document = body_shell();
     let scope = &mut document.records.design_parameter_scopes[0];

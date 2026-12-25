@@ -348,16 +348,11 @@ fn early_parse_drop_preserves_exact_loss_and_note_order() {
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
     use cadmpeg_ir::SourceGeometryRole;
 
-    // Includes:
-    // - D1: Point (support of D3 Line? No, Type 110 doesn't take pointer; Type 118 ruled takes curve D1, D3!)
-    // - D1, D3: Line curves (support of Type 118 ruled surface D5)
-    // - D5: Type 118 ruled surface with dangling transform pointer D99 (graph::losses + ProjectionInvalid or PointerUnresolved)
     let bytes = owned_test_file(&[
         OwnedTestEntity::new(110, 0, "L1", "00010000", "110,0,0,0,1,0,0;"),
         OwnedTestEntity::new(110, 0, "L2", "00010000", "110,0,1,0,1,1,0;"),
         OwnedTestEntity::new(118, 0, "RULED", "00000000", "118,1,3,0,0,0,0,0;"),
     ]);
-    // Patch D5's transform field (second card? No, first card cols 48..56) to dangling D99.
     let mut patched = bytes;
     let d5_start = patched
         .windows(8)
@@ -368,14 +363,12 @@ fn early_parse_drop_preserves_exact_loss_and_note_order() {
 
     let decoded = decode(patched);
 
-    // mark_supports ran before ir.finalize() and tagged L1/L2 as Support.
     assert!(decoded.ir().geometry.curves.iter().all(|curve| curve
         .source_object
         .as_ref()
         .and_then(|s| s.geometry_role)
         == Some(SourceGeometryRole::Support)));
 
-    // Exact loss ordering: projection/geometry losses precede graph::losses (PointerUnresolved).
     let loss_codes: Vec<_> = decoded
         .report()
         .losses
@@ -393,7 +386,6 @@ fn early_parse_drop_preserves_exact_loss_and_note_order() {
         .take(pointer_idx)
         .all(|loss| loss.code != IgesLossCode::PointerUnresolved.kind()));
 
-    // Summary notes keep directory -> parameter -> graph order.
     let notes = &decoded.report().notes;
     let entity_pos = notes
         .iter()

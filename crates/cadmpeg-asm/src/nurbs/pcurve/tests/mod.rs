@@ -4,7 +4,6 @@ use crate::kernel_header::RefWidth;
 use crate::nurbs::reader::NUBS_MARKER;
 use crate::test_support::carrier::put_int;
 
-/// The little-endian `f64` at `offset` of a record.
 fn f64_at(bytes: &[u8], offset: usize) -> f64 {
     f64::from_le_bytes(bytes[offset..offset + 8].try_into().expect("f64 payload"))
 }
@@ -31,7 +30,6 @@ fn push_vector(out: &mut Vec<u8>, values: [f64; 3]) {
     }
 }
 
-/// A degree-1 two-pole 3D `nubs` curve block over `[0, 1]`.
 fn curve_block_with_endpoint(int_width: RefWidth, endpoint: [f64; 3]) -> Vec<u8> {
     let mut b = NUBS_MARKER.to_vec();
     put_int(&mut b, int_width, 0x04, 1); // degree
@@ -51,7 +49,6 @@ fn curve_block(int_width: RefWidth) -> Vec<u8> {
     curve_block_with_endpoint(int_width, [1.0, 2.0, 3.0])
 }
 
-/// A degree-1 2×2-pole `nubs` surface block over `[0, 1]²`.
 fn surface_block_with_x_offset(int_width: RefWidth, x_offset: f64) -> Vec<u8> {
     let mut b = NUBS_MARKER.to_vec();
     put_int(&mut b, int_width, 0x04, 1); // u degree

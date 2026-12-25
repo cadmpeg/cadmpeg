@@ -22,7 +22,6 @@ fn has(result: &cadmpeg_ir::codec::DecodeResult, code: OnshapeLossCode, charge: 
         .count()
 }
 
-/// The give-ups of the archive entry `name` as a part.
 fn given_up_entries(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> usize {
     let head = format!("part archive-entry {name:?} stream=\"\" offset=");
     result
@@ -35,7 +34,6 @@ fn given_up_entries(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> usi
         .count()
 }
 
-/// The losses whose text names `subject`.
 fn naming(result: &cadmpeg_ir::codec::DecodeResult, subject: &str) -> usize {
     result
         .report()
@@ -45,7 +43,6 @@ fn naming(result: &cadmpeg_ir::codec::DecodeResult, subject: &str) -> usize {
         .count()
 }
 
-/// A pinned decode of `bytes` refuses through the part loss of entry `name`.
 fn assert_pinned_refusal(bytes: Vec<u8>, name: &str) {
     use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
     use cadmpeg_ir::unknown::part::record_unreadable_kind;
@@ -208,8 +205,6 @@ fn unsupported_method_omits_one_member() {
     retained(&bytes, Charge::GivenUp(Cause::Undecoded));
 }
 
-/// An encrypted member is a valid member that the decoder does not read: one
-/// `record.undecoded` gives it up, and a pinned decode admits it.
 #[test]
 fn encrypted_member_is_given_up_as_undecoded_and_a_pinned_decode_admits_it() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -365,7 +360,6 @@ fn oversized_step_is_omitted_before_or_after_history() {
             loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
                 && loss.message.contains("expanded member exceeds")
         }));
-        // The give-up of the member is the one entry for its final geometry.
         assert_eq!(
             has(&result, OnshapeLossCode::StepUnreadable, Charge::Any),
             0
@@ -425,7 +419,6 @@ fn malformed_features_retain_step() {
             }
         });
         let result = decode(&bytes);
-        // The give-up of the member is the one entry for the lost history.
         assert_eq!(has(&result, code, Charge::GivenUp(Cause::Unreadable)), 1);
         assert_eq!(naming(&result, history), 1);
         assert_eq!(given_up_entries(&result, history), 1);

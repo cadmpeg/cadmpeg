@@ -25,15 +25,10 @@
 pub(super) struct CoarseSampleCount(usize);
 
 impl CoarseSampleCount {
-    /// Two intervals: both domain ends and the midpoint.
     const FLOOR: usize = 3;
 
-    /// The count taken when the control-point count is unknown.
     const CEILING: usize = 9;
 
-    /// The count for a direction carrying `control_points` control points: one
-    /// sample per control point and one more, held inside the floor and the
-    /// ceiling.
     pub(super) fn for_control_points(control_points: usize) -> Self {
         match control_points {
             0 | 1 => Self(Self::FLOOR),
@@ -42,18 +37,14 @@ impl CoarseSampleCount {
         }
     }
 
-    /// The count taken where no control-point count is there to read.
     pub(super) const fn unknown() -> Self {
         Self(Self::CEILING)
     }
 
-    /// The number of samples, at least [`Self::FLOOR`].
     pub(super) fn get(self) -> usize {
         self.0
     }
 
-    /// The number of equal intervals the samples divide the domain into, at
-    /// least two.
     pub(super) fn intervals(self) -> usize {
         self.0 - 1
     }

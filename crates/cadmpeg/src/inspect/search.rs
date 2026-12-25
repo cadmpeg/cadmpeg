@@ -5,16 +5,6 @@ use std::num::NonZeroUsize;
 mod pattern;
 use pattern::{Pattern, PatternByte};
 
-/// Parses a hexadecimal search pattern.
-///
-/// Digits are read in pairs. `??` matches any byte. Whitespace between pairs is
-/// ignored, so `4d 5a ?? 00` and `4d5a??00` are the same pattern.
-///
-/// # Errors
-///
-/// Returns a message when the pattern is empty, holds a character that is
-/// neither a hexadecimal digit nor `?`, mixes a digit with `?` inside one pair,
-/// or ends on a half byte.
 pub(super) fn parse_pattern(text: &str) -> Result<Pattern, String> {
     let chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
     if !chars.len().is_multiple_of(2) {
@@ -50,11 +40,6 @@ fn hex_digit(c: char, text: &str) -> Result<u8, String> {
         .ok_or_else(|| format!("pattern `{text}`: `{c}` is not a hexadecimal digit or `?`"))
 }
 
-/// Encodes an ASCII search term, rejecting anything outside 7-bit ASCII.
-///
-/// # Errors
-///
-/// Returns a message when the term is empty or holds a non-ASCII character.
 pub(super) fn ascii_pattern(text: &str) -> Result<Pattern, String> {
     if !text.is_ascii() {
         return Err(format!(
@@ -64,11 +49,6 @@ pub(super) fn ascii_pattern(text: &str) -> Result<Pattern, String> {
     Pattern::new(text.bytes().map(Some).collect()).map_err(|_| "empty ASCII search term".into())
 }
 
-/// Encodes a search term as UTF-16LE code units.
-///
-/// # Errors
-///
-/// Returns a message when the term is empty.
 pub(super) fn utf16le_pattern(text: &str) -> Result<Pattern, String> {
     Pattern::new(
         text.encode_utf16()
@@ -79,10 +59,6 @@ pub(super) fn utf16le_pattern(text: &str) -> Result<Pattern, String> {
     .map_err(|_| "empty UTF-16LE search term".into())
 }
 
-/// Returns every offset in `haystack` where `pattern` matches, in order.
-///
-/// `limit` caps the number of reported offsets; `None` reports all of them. The
-/// match is byte exact except at wildcard positions.
 pub(super) fn find_all(
     haystack: &[u8],
     pattern: &Pattern,
@@ -92,8 +68,6 @@ pub(super) fn find_all(
     if haystack.len() < pattern.len() {
         return hits;
     }
-    // Anchoring on a fixed byte lets `memchr` skip most of the file when the
-    // pattern does not start with a wildcard.
     let anchor = pattern
         .bytes()
         .iter()
@@ -130,7 +104,6 @@ fn matches_at(haystack: &[u8], at: usize, pattern: &[PatternByte]) -> bool {
         .all(|(expected, actual)| expected.is_none_or(|byte| byte == *actual))
 }
 
-/// Concrete character encoding of one extracted string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::inspect) enum StringEncoding {
     /// A run of printable single-byte ASCII.
@@ -140,7 +113,6 @@ pub(in crate::inspect) enum StringEncoding {
 }
 
 impl StringEncoding {
-    /// Returns the label printed next to each extracted string.
     pub(super) const fn label(self) -> &'static str {
         match self {
             Self::Ascii => "ascii",
@@ -149,7 +121,6 @@ impl StringEncoding {
     }
 }
 
-/// Character encodings selected for one string-extraction scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub(super) enum StringScan {
     /// Runs of printable single-byte ASCII.
@@ -160,24 +131,13 @@ pub(super) enum StringScan {
     Both,
 }
 
-/// One printable run found in a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::inspect) struct FoundString {
-    /// Offset of the first byte of the run.
     pub(super) offset: u64,
-    /// Encoding the run was read in.
     pub(super) encoding: StringEncoding,
-    /// The decoded text.
     pub(super) text: String,
 }
 
-/// Extracts printable runs of at least `min_len` characters.
-///
-/// Runs are maximal: a longer run is never reported as several shorter ones. For
-/// [`StringScan::Both`] the ASCII and UTF-16LE passes run independently and
-/// the results are sorted by offset, so a UTF-16LE run is also visible as the
-/// ASCII characters interleaved with its zero bytes only when those characters
-/// themselves form a long enough ASCII run.
 pub(super) fn extract_strings(
     bytes: &[u8],
     min_len: NonZeroUsize,
@@ -202,7 +162,6 @@ const fn is_printable(byte: u8) -> bool {
 }
 
 fn encoded_runs(bytes: &[u8], min_len: usize, encoding: StringEncoding) -> Vec<FoundString> {
-    // A code unit is one ASCII byte, then zero bytes up to the unit width.
     let width = match encoding {
         StringEncoding::Ascii => 1,
         StringEncoding::Utf16le => 2,
@@ -244,12 +203,10 @@ fn encoded_runs(bytes: &[u8], min_len: usize, encoding: StringEncoding) -> Vec<F
     out
 }
 
-/// Reports whether the pending run is long enough to emit.
 fn long_enough(run: &str, min_len: usize) -> bool {
     run.chars().count() >= min_len
 }
 
-/// Escapes a decoded string for single-line output.
 pub(super) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     for c in text.chars() {

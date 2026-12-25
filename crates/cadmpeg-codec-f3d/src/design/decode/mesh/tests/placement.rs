@@ -70,7 +70,6 @@ fn a_reflected_mesh_placement_turns_each_triangle_and_its_corner_data() {
     );
     assert_eq!(body.triangles(), [[2, 1, 0]]);
     assert_eq!(body.feature_edges(), [[0, 2]]);
-    // The stored corners 0, 1 and 2 take the values 3, 0 and 4.
     assert_eq!(body.channels()[0].indices(), [3, 4, 0]);
 }
 

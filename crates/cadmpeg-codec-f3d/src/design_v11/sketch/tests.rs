@@ -121,7 +121,6 @@ fn native(
     }
 }
 
-/// The coincidence of `locus` and the entity `on`.
 fn coincident(locus: SketchLocus, on: &str) -> SketchConstraintDefinition {
     SketchConstraintDefinition::CoincidentLoci {
         loci: vec![locus, at(on)],
@@ -136,7 +135,6 @@ static SCOPE: std::sync::LazyLock<DesignParameterScope> = std::sync::LazyLock::n
     )
 });
 
-/// The planar and the spatial sketch that the Sketch feature [`OWNER`] places.
 static PLACES: std::sync::LazyLock<(SketchId, SpatialSketchId)> = std::sync::LazyLock::new(|| {
     (
         SketchId::mint(SKETCH).unwrap(),
@@ -150,7 +148,6 @@ static OWNER_ID: std::sync::LazyLock<FeatureId> =
 static PLACED: std::sync::LazyLock<super::Placed<'static>> =
     std::sync::LazyLock::new(|| HashMap::from([(&*OWNER_ID, &*PLACES)]));
 
-/// The Sketch feature [`OWNER`].
 fn sketch_feature() -> Stored<'static> {
     Stored {
         scope: &SCOPE,
@@ -170,8 +167,6 @@ fn work_point() -> DesignParameterScope {
     )
 }
 
-/// A length parameter `key` of the sketch feature that the source lists
-/// under a linear dimension.
 fn length(key: &str, value: f64) -> Parameter {
     Parameter {
         role: Some("Linear Dimension-3".to_owned()),
@@ -185,7 +180,6 @@ fn length(key: &str, value: f64) -> Parameter {
     }
 }
 
-/// The parameters that the records of [`model`] state, with `gap`.
 fn stated() -> [Parameter; 3] {
     [
         length("width", 30.0),
@@ -194,10 +188,6 @@ fn stated() -> [Parameter; 3] {
     ]
 }
 
-/// A sketch on the XY plane with two points 30 mm apart along `u`, a circle
-/// of radius 5 mm, and a text entity, constrained by a horizontal distance
-/// bound to `width`, a radius bound to `radius`, a distance bound to
-/// `absent`, which no record stores, and a horizontal relation.
 fn model() -> Sketches {
     let text = crate::test_support::sketch_text::neutral_text_record();
     Sketches {
@@ -262,7 +252,6 @@ fn model() -> Sketches {
     }
 }
 
-/// The line from the origin to `u` on the `u` axis.
 fn line_to(u: f64) -> Option<SketchGeometry> {
     SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(u, 0.0))
 }
@@ -283,8 +272,6 @@ static ROOT: std::sync::LazyLock<cadmpeg_ir::ids::ProductDefinitionId> =
 static NO_INCIDENCE: std::sync::LazyLock<super::Incidence> =
     std::sync::LazyLock::new(super::Incidence::default);
 
-/// The scope of the root definition, whose design parameters are
-/// `parameters` and whose unordered members are `unordered`.
 fn scope<'a>(
     model: &'a Sketches,
     unordered: &'a BTreeSet<FeatureId>,
@@ -293,8 +280,6 @@ fn scope<'a>(
     scope_with(model, &NO_INCIDENCE, unordered, parameters)
 }
 
-/// The scope of [`scope`] whose curve records name the point records
-/// `incidence` gives.
 fn scope_with<'a>(
     model: &'a Sketches,
     incidence: &'a super::Incidence,
@@ -660,8 +645,6 @@ fn in_scope(keys: &[&str]) -> Vec<cadmpeg_ir::design::parameter::DesignParameter
     in_scope_of(&stated(), keys)
 }
 
-/// The design parameters that `stated` gives the scope of `model`, of those
-/// whose ids are `keys`.
 fn in_scope_of(
     stated: &[Parameter],
     keys: &[&str],
@@ -1024,7 +1007,6 @@ fn restated(model: &Sketches, incidence: &super::Incidence) -> (super::Sketches,
     (out, losses)
 }
 
-/// The roles of the entity `key` of `out`.
 fn roles_of(
     out: &super::Sketches,
     key: &str,

@@ -29,8 +29,6 @@ use crate::design_read::sketches::{EllipseRadii, SketchEntity, SketchGeometryDef
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::scalar::{Angle, Length};
 
-/// Adds the sketch point `id` at (50, 0) of the record `native_ref` to the
-/// first sketch of `read`.
 fn push_corner_point(
     read: &mut crate::design_read::DesignRead,
     id: &cadmpeg_ir::design::ids::SketchEntityId,

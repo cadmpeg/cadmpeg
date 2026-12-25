@@ -26,7 +26,6 @@ use crate::bytes::property_block::PropertyBlock;
 
 const COLLECTION_GUID: &str = "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF";
 
-/// A collection frame that does not decode, or a decode-budget failure.
 #[derive(Debug)]
 enum OwnerError {
     Framing,
@@ -125,16 +124,12 @@ fn parse_collection(
     Ok(Collection { members, owner })
 }
 
-/// The components of a document, and the definitions that stand for them.
 pub(crate) struct Components<'a> {
     pub(crate) streams: &'a BTreeMap<String, super::components::StreamComponents>,
     pub(crate) definitions: &'a [ProductDefinition],
-    /// The components that the definition of the document stands for.
     pub(crate) implicit_roots: &'a BTreeSet<ProductDefinitionId>,
 }
 
-/// The definition of the component whose sketch collection lists each planar
-/// sketch of `sketches`: that of the document for a component it stands for.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -196,7 +191,6 @@ pub(crate) fn read(
                 }
                 Err(OwnerError::Codec(error)) => return Err(error),
             };
-            // A collection without an owner reference holds Design-root sketches.
             let Some(owner) = collection.owner else {
                 collection_owners.insert(
                     frame.entity_id,
@@ -248,8 +242,6 @@ pub(crate) fn read(
     Ok(listed(owners, &planar, components, losses))
 }
 
-/// The definition of the root component of a stream: that of the document where
-/// no record names one root component.
 fn design_root(stream: Option<&super::components::StreamComponents>) -> ProductDefinitionId {
     stream
         .and_then(super::components::StreamComponents::root)

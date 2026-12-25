@@ -297,7 +297,6 @@ fn input_flag_reaches_every_single_input_command() {
     let model = fixture(dir.path(), "cube.cadir.json", &ir);
     let path = model.to_str().unwrap();
 
-    // Byte-identical stdout under either input spelling.
     for args in [
         vec!["dump", "--input-format", "cadir"],
         vec!["check"],
@@ -312,12 +311,9 @@ fn input_flag_reaches_every_single_input_command() {
         assert_eq!(positional.stdout, via_flag.stdout, "{args:?}");
     }
 
-    // Both spellings at once are a clap conflict.
     assert_refused(&["check", path, "--input", path], &["cannot be used with"]);
 }
 
-/// The Fusion design carries one manifest and two ACIS BREP blobs of one
-/// dialect.
 #[cfg(feature = "f3d")]
 #[test]
 fn f3d_inspect_states_each_dialect_once_and_names_the_dump_command() {

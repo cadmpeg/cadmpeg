@@ -9,10 +9,7 @@ use crate::test_support::surface_row;
 
 #[test]
 fn rejects_duplicate_surface_ids() {
-    let duplicate_ids = [
-        7, 0x22, 4, 0x01, 0, 0, // first id 7
-        7, 0x24, 4, 0x01, 0, 0, // second id 7
-    ];
+    let duplicate_ids = [7, 0x22, 4, 0x01, 0, 0, 7, 0x24, 4, 0x01, 0, 0];
     assert!(rows(&duplicate_ids).is_empty());
 }
 
@@ -37,9 +34,6 @@ fn a_surface_array_frame_withholds_more_rows_than_the_slots_it_declares() {
     payload.extend_from_slice(&[8, 0x24, 5, 0x01, 0, 0]);
     payload.extend_from_slice(b"crv_array\0\xf8\x00");
 
-    // The frame declares one slot and two validated headers fall inside it.
-    // More headers than slots is structurally invalid, so the frame holds no
-    // row.
     assert!(rows(&payload).is_empty());
     assert!(counted_row_bounds(&payload).is_empty());
     assert!(complete_surface_array_bounds(&payload).is_empty());

@@ -11,8 +11,6 @@ use crate::test_support::local_reference;
 use crate::xref_compose::operation_pose::{bind, project, RootComponent};
 use cadmpeg_ir::products::Occurrence;
 
-/// An operation table through its placement path, with `prefix` zero bytes
-/// before the path count.
 fn table_head(prefix: usize, path: &[u64]) -> Vec<u8> {
     let mut body = 3_u32.to_le_bytes().to_vec();
     body.extend(b"318");
@@ -261,10 +259,6 @@ fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
     let mut own_rows = IDENTITY_ROWS;
     own_rows[0][3] = 6.0;
     let below = Some(12);
-    // The owner chains of own paths, whether an own path names the placement
-    // alone, the owner that holds occurrence 10, the entity that its placement
-    // states, whether it stands at the pose of its own path, the path of the
-    // one table, and whether the table poses it.
     for (chains, alone, holder, stated, posed, path, applies) in [
         (&[][..], false, below, None, false, &[10][..], false),
         (&[13], false, below, None, false, &[10], false),
@@ -273,12 +267,10 @@ fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
         (&[12], false, below, None, false, &[10], false),
         (&[], true, below, None, false, &[10], false),
         (&[], true, below, None, false, &[12, 10], true),
-        // At the document root. Entity 50 is the root component.
         (&[], true, None, Some(50), false, &[10], false),
         (&[12], false, None, Some(50), true, &[10], true),
         (&[12], false, None, Some(51), true, &[10], false),
         (&[12], false, None, None, true, &[10], false),
-        // No path is selected among these, and the placement matrix stays.
         (&[12], true, None, None, false, &[10], true),
         (&[12], true, None, None, true, &[10], true),
         (&[12, 13], false, None, Some(51), false, &[10], true),
@@ -362,7 +354,6 @@ fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
         .unwrap();
         assert_eq!(bound.contains_key(&records[0].id), applies, "{case}");
         let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
-        // The path of the table omits the containing occurrence.
         let refused = if holder.is_some() && path == [10] {
             F3dLossCode::OperationPoseSuperseded.kind()
         } else {
@@ -450,7 +441,6 @@ fn project_chain(
     project_table(chain, version, 2, [1, 0], world)
 }
 
-/// A table with `entries` equal entries, the last with `final_flags`.
 fn entry_frame(
     version: u32,
     path: &[u64],
@@ -511,7 +501,6 @@ fn project_table(
             *row = *stored;
             row[3] /= 10.0;
         }
-        // The record stores a proper transform; a mirrored placement has none.
         reference.transform = centimetres.try_into().ok();
         let mut occurrence = template.clone();
         occurrence.id = format!("f3d:model:occurrence#{at}").try_into().unwrap();
@@ -571,7 +560,6 @@ fn frame_assumed(losses: &[cadmpeg_ir::report::loss::LossNote]) -> usize {
         .count()
 }
 
-/// A quarter turn about Z, then a translation of (100, 0, 0) mm.
 const TURNED: [[f64; 4]; 3] = [
     [0.0, -1.0, 0.0, 100.0],
     [1.0, 0.0, 0.0, 0.0],
@@ -582,7 +570,6 @@ const fn shifted(x: f64, y: f64, z: f64) -> [[f64; 4]; 3] {
     [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]]
 }
 
-/// `TURNED` takes the point (0, 30, 0) to (70, 0, 0).
 const TURNED_30: [[f64; 4]; 4] = [
     [0.0, -1.0, 0.0, 7.0],
     [1.0, 0.0, 0.0, 0.0],
@@ -616,8 +603,6 @@ fn an_unsettled_table_form_keeps_its_losses() {
         (4, 4, 1, [1, 0], false, true),
         (4, 2, 2, [0, 0], false, true),
     ] {
-        // The stored placement (0, 5, 0) of the last occurrence differs from the one
-        // that the pose gives.
         let mut chain = vec![(12, TURNED)];
         chain.extend(
             (13..)
@@ -644,8 +629,6 @@ fn an_unsettled_table_form_keeps_its_losses() {
 
 #[test]
 fn a_mirrored_outer_occurrence_gives_its_mirrored_inner_placement() {
-    // The outer placement takes x to 100 - x and the inner one takes x to -x, so the
-    // inner occurrence stands unmirrored at (100, 30, 0).
     let mirror = |x: f64, y: f64| {
         [
             [-1.0, 0.0, 0.0, x],

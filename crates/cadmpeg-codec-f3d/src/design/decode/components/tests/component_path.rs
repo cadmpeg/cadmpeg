@@ -8,13 +8,10 @@ use crate::records::component_path::{
 use crate::test_support::local_reference;
 use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
 
-/// A `CommonData` component-path carrier with the given local path elements.
 fn path_carrier(entity_id: u64, elements: &[(u64, u32)], transform: [[f64; 4]; 4]) -> Vec<u8> {
     path_carrier_with_tail(entity_id, elements, transform, true)
 }
 
-/// A carrier whose closing reference run has the tagged u32 run, or the two
-/// closing references alone.
 fn path_carrier_with_tail(
     entity_id: u64,
     elements: &[(u64, u32)],
@@ -71,7 +68,6 @@ fn a_mirrored_matrix_is_a_valid_placement_and_a_skewed_one_is_not() {
     let bytes = path_carrier(11, &[(159, 0), (200, 0)], mirrored);
     let carrier = crate::xref::component_path_carrier(&bytes, magic).expect("mirrored");
     assert_eq!(carrier.transform, Some(mirrored));
-    // The strict two-element parser keeps its proper-rigid admission.
     assert!(crate::xref::local_component_path_pose(&bytes, magic).is_none());
     let mut skewed = translation(0.5);
     skewed[0][1] = 0.5;

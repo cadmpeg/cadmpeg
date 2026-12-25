@@ -168,10 +168,8 @@ fn a_pose_with_a_superseded_chain_of_numbers_is_marked_and_passes_validation() {
     };
     let mut numbered = |numbers: &[u32]| state(numbered_frame(path(900, &elements, rows), numbers));
     assert_eq!(numbered(&[MODULE_NUMBER, SECOND_NUMBER]), (true, true));
-    // The path does not show which occurrence a number names.
     assert_eq!(numbered(&[SECOND_NUMBER]), (false, true));
     assert_eq!(numbered(&[UNKNOWN_NUMBER]), (false, true));
-    // Neither an empty run nor a run to another occurrence is a chain of the pose.
     assert_eq!(numbered(&[]), (false, false));
     let referenced = closing_frame(path(900, &elements, rows), &[MODULE]).0;
     assert_eq!(state(referenced), (false, false));

@@ -2,7 +2,6 @@
 
 use super::UsdLossCode;
 
-/// Value-level golden: the stable string form of every code, pinned.
 #[test]
 fn code_strings_are_pinned() {
     let codes: Vec<&str> = UsdLossCode::ALL.iter().map(|code| code.code()).collect();

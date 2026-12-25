@@ -716,9 +716,6 @@ fn failed_instance_expansion_retains_inflated_member_mesh_budget() {
     });
 }
 
-/// Decodes a scan of the object `member`, named `name`, and one reference that
-/// places its definition by `rows`. The identities are those of the member, the
-/// definition and the reference.
 fn decode_single_instance(
     member: Vec<u8>,
     name: &str,
@@ -1121,8 +1118,6 @@ fn instance_copy_element_limit_retains_references_and_stays_exhausted() {
             expand,
         )
         .expect("transaction");
-        // Two small copies fit; the large definition does not. A restored
-        // count would let the second small reference expand.
         context.set_copy_element_limit(100);
         context
             .decode_geometry()
@@ -1142,8 +1137,6 @@ fn instance_copy_element_limit_retains_references_and_stays_exhausted() {
 
 #[test]
 fn nested_instance_copy_limit_stops_exponential_expansion() {
-    // Definition `level` holds two references to definition `level + 1`; the
-    // last holds one point, so the top reference would make 2^16 copies.
     const LEVELS: u8 = 16;
     let archive = ArchiveVersion::V5;
     let point_id = [0xf0; 16];

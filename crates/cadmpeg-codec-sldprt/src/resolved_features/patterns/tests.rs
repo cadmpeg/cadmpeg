@@ -15,7 +15,6 @@ use crate::records::{
 use crate::test_support::history::bare_lane;
 
 const PATTERN: u32 = 10;
-/// Where the pattern's object starts and where the next object starts.
 const START: usize = 250;
 const END: usize = 800;
 const FILLER: u8 = 0x11;
@@ -31,9 +30,6 @@ fn feature(source: u32, class: &str) -> Feature {
     }
 }
 
-/// A lane of one part: features of sources 5, 6, 7 and 8, the pattern of
-/// source 10 at `START`, and a feature of source 30 at `END`, which a feature
-/// of source 40 follows in the history.
 struct Part {
     class: &'static str,
     payload: Vec<u8>,
@@ -51,7 +47,6 @@ impl Part {
         }
     }
 
-    /// Write `bytes` at `offset` of the payload.
     fn at(mut self, offset: usize, bytes: &[u8]) -> Self {
         self.payload[offset..offset + bytes.len()].copy_from_slice(bytes);
         self
@@ -118,8 +113,6 @@ impl Part {
     }
 }
 
-/// A generated-surface identity at `offset` whose path holds a component of
-/// each of `sources` and ends at face `local` of the last.
 fn identity(offset: u64, sources: &[u32], local: u32) -> FeatureInputGeneratedSurfaceIdentity {
     let component = |source: u32| {
         let mut signature = [0; 12];
@@ -149,8 +142,6 @@ fn seed_sources(seeds: &[&Feature]) -> Vec<u32> {
         .collect()
 }
 
-/// Copies of faces of sources 6 and 5 and of the pattern of source 8, which
-/// itself copies source 6, out of their stream order.
 fn copies() -> Vec<FeatureInputGeneratedSurfaceIdentity> {
     vec![
         identity(900, &[PATTERN, 5], 1),
@@ -164,7 +155,6 @@ fn copies() -> Vec<FeatureInputGeneratedSurfaceIdentity> {
 #[test]
 fn copy_identities_name_the_seeds_of_linear_and_mirror_patterns() {
     let mut copies = copies();
-    // The last component of the copy of source 7 names another face.
     copies[4].local_identity = 4;
     for class in ["moLPattern_c", "moMirrorPattern_c"] {
         let mut part = Part::new(class);
@@ -189,9 +179,6 @@ fn a_feature_after_the_pattern_is_no_copied_seed() {
     part.operands(|operands, _| assert_eq!(seed_sources(&operands.copied_seeds), [5]));
 }
 
-/// The reverse-flag word, u16 `0`, and the head of the first direction's
-/// reference: its instance token, a declared entity class, a token, u32 `2`,
-/// three bytes and two equal u32 values.
 fn head(first: u8, second: u8) -> Vec<u8> {
     let mut bytes = vec![first, second, 0, 0, 0, 0, 0x10, 0x80];
     let entity = b"moCompSketchEntHandle_c";
@@ -229,8 +216,6 @@ fn direction(line: UnitVector3, reversed: Option<bool>) -> PatternDirection {
     }
 }
 
-/// The direction of a line block of [`block`], with the segment of its tail
-/// in millimetres.
 fn lined(line: UnitVector3, reversed: Option<bool>) -> PatternDirection {
     let point = |x: f64, y: f64, z: f64| FinitePoint3::new(Point3::new(x, y, z)).unwrap();
     let Vector3 { x, y, z } = *line.as_raw();

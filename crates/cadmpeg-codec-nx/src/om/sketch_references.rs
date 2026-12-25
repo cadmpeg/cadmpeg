@@ -29,7 +29,6 @@ pub(crate) enum SketchReferenceCount {
 }
 
 impl SketchReferenceCount {
-    /// References the field carries. The implicit form carries its terminal alone.
     pub(crate) fn effective(self) -> NonZeroU8 {
         match self {
             Self::Implicit => NonZeroU8::MIN,
@@ -37,7 +36,6 @@ impl SketchReferenceCount {
         }
     }
 
-    /// The count byte: `0` for the implicit form, the stated count otherwise.
     fn count_byte(self) -> u8 {
         match self {
             Self::Implicit => 0,
@@ -45,7 +43,6 @@ impl SketchReferenceCount {
         }
     }
 
-    /// Read a count byte. `0` is the implicit form, never a declared zero.
     pub(crate) fn from_count_byte(value: u8) -> Self {
         match NonZeroU8::new(value) {
             None => Self::Implicit,
@@ -54,7 +51,6 @@ impl SketchReferenceCount {
     }
 }
 
-/// One implicit terminal or one through 255 explicitly counted references.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchReferenceField(References);
 

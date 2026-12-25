@@ -86,11 +86,9 @@ fn a_document_marks_the_own_path_that_no_present_chain_equals() {
         (MODULE, &[402, PLACEMENT], true, true),
         (MODULE, &[404, 401, PLACEMENT], true, true),
         (MODULE, &[PLACEMENT], false, true),
-        // The record closes in another form, so its chain is not known.
         (MODULE, &[401, PLACEMENT, 21], false, false),
         (ROOT, &[401, PLACEMENT], true, true),
         (ROOT, &[PLACEMENT], false, false),
-        // No component has the owner entity.
         (999, &[401, PLACEMENT], true, false),
         (999, &[PLACEMENT], false, false),
     ] {

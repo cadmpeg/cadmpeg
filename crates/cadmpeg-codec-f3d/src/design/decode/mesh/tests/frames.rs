@@ -10,8 +10,6 @@ use cadmpeg_core::serde_erase::json;
 const INSTANCE: &str = "11111111-2222-4333-8444-555555555555";
 const LIBRARY: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
 
-/// The settled body frame with the references of the synthetic body `old`.
-/// With `compact`, both matrices are the identity.
 fn body_frame(old: &[u8], ordinal: u32, listed: bool, compact: bool) -> Vec<u8> {
     let mut body = old[..mesh_body::BODY_WORD].to_vec();
     body.extend_from_slice(&ordinal.to_le_bytes());
@@ -74,7 +72,6 @@ fn parse(graph: &SyntheticMeshGraph) -> DesignMeshFeature {
     feature
 }
 
-/// The received ordinals of the bodies of `feature`, listed bodies first.
 fn ordinals(feature: &DesignMeshFeature) -> Vec<Option<u32>> {
     feature
         .all_bodies()
@@ -87,7 +84,6 @@ fn ordinals(feature: &DesignMeshFeature) -> Vec<Option<u32>> {
 
 #[test]
 fn a_body_that_its_collection_contradicts_keeps_its_words() {
-    // Each case is the ordinal and the listed byte of the two listed bodies.
     for (places, expected) in [
         ([(1, true), (2, true)], [Some(1), Some(2)]),
         ([(2, true), (1, true)], [Some(2), Some(1)]),
@@ -181,7 +177,6 @@ fn aggregate(group: bool) -> Vec<u8> {
     bytes.push(1);
     reference(&mut bytes, 1);
     lp_utf16(&mut bytes, "22222222-3333-4444-8555-666666666666");
-    // A reference to another segment of this document.
     bytes.push(1);
     bytes.extend_from_slice(&10_u64.to_le_bytes());
     bytes.extend_from_slice(&[0, 1]);

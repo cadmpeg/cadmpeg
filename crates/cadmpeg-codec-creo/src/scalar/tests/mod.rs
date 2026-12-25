@@ -17,8 +17,6 @@ fn with_depth_limit<T>(
     )
 }
 
-/// `decode` finds nothing in `bytes` within two recursive steps, and a one-step
-/// limit refuses the second step as `operation`.
 #[track_caller]
 fn assert_depth_refusal(
     bytes: &[u8],
@@ -76,8 +74,6 @@ fn plane_support_variants_refuses_recursive_depth_before_absent_candidate() {
 fn plane_support_lane_visit_cap_skips_the_frame_with_one_loss() {
     use super::PlaneSupportLaneCap;
 
-    // The lead coordinate leaves the primary frame invalid, and each
-    // following 0x18 slot branches the lane search.
     let mut body = vec![0x46, 0xe0, 0, 0, 0, 0, 0, 0];
     body.extend([0x18; 11]);
     let cache = ScalarCache::default();
@@ -130,13 +126,8 @@ fn scalar_cache_keeps_first_image_order_and_refuses_a_tail_with_two_heads() {
     );
     assert_eq!(cache.paired_byte_1(&[1, 2, 3, 4, 5, 6]), None);
 }
-/// Every arm of the surface-row lane reads the bytes it reports: a decode
-/// that states a value advances the cursor and stops inside the body. The
-/// slot readers rest on that, so no caller tests the token for emptiness.
 #[test]
 fn a_surface_row_lane_decode_advances_inside_the_body() {
-    // The second byte selects several arms, so it varies over the bytes
-    // those arms name as well as over ordinary payload.
     const SECOND: [u8; 12] = [
         0x00, 0x01, 0x0e, 0x73, 0x92, 0xa0, 0xbb, 0xda, 0xe0, 0xe3, 0xf1, 0xf8,
     ];
@@ -274,16 +265,12 @@ fn compact_frames_carry_a_right_handed_orthonormal_basis() {
 fn a_scalar_body_whose_values_start_past_the_payload_is_refused() {
     let payload = [0x8au8, 0x02, 0x03, 0x10, 0x11, 0x12];
 
-    // One byte past the payload states no bytes at all. The record is
-    // refused rather than read as "zero bytes remain".
     assert_eq!(
         admitted_scalar_body(&payload, 2, payload.len() + 1, 1),
         None
     );
     assert_eq!(admitted_scalar_body(&payload, 2, usize::MAX, 1), None);
 
-    // The values start at the end of the payload: no bytes remain, and only
-    // a slot count the fixed positional table covers is admitted.
     assert_eq!(
         admitted_scalar_body(&payload, 2, payload.len(), 0),
         Some(&payload[payload.len()..])

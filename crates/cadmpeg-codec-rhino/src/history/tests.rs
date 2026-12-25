@@ -230,7 +230,6 @@ fn full_history_document_retains_geometry_without_a_physical_binding() {
     }
 }
 
-/// Scans a version 50 archive whose history table holds `records`.
 fn scan_history_table(
     records: &[Vec<u8>],
 ) -> Result<crate::container::Scan<'static>, cadmpeg_core::CodecError> {

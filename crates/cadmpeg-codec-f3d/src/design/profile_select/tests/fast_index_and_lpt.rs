@@ -14,8 +14,6 @@ fn bind_extrude_profile_selections_lpt_matches_single_thread_order() {
         let mut scopes = Vec::new();
         let mut extrusions = Vec::new();
 
-        // Varying entity counts per sketch force LPT reordering relative to input order,
-        // plus two intentionally unresolved items to assert deterministic loss commit order.
         for sketch_idx in 0..8_u32 {
             let sketch_id = SketchId::mint(format!("f3d:model:sketch#lpt_{sketch_idx}")).unwrap();
             let mut profile_uses = Vec::new();

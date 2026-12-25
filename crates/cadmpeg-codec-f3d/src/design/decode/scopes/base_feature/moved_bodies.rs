@@ -12,15 +12,10 @@ use crate::records::identity::Located;
 /// The zero bytes between the reference to the owned scope and the count of
 /// the moved bodies.
 const LEADING_ZEROS: usize = 12;
-/// The zero bytes between the counted record references and the removal key.
 const KEY_ZEROS: usize = 24;
-/// The first byte of a component locator.
 const LOCATOR_MARKER: u8 = 3;
 const MATRIX_LEN: usize = 16 * size_of::<f64>();
 
-/// The moved bodies of the paste object whose bytes after the owned-scope
-/// reference are `at..frame_end`. `None` when the bytes do not follow the
-/// grammar up to a removal key.
 pub(super) fn read(
     bytes: &[u8],
     owner: TimelineBodyOwner,
@@ -37,7 +32,6 @@ pub(super) fn read(
     for _ in 0..owner.body_count {
         moved.push(moved_body(bytes, &mut view)?);
     }
-    // One removal scope for each moved body, then a counted record run.
     if count(&mut view)? != owner.body_count {
         return None;
     }
@@ -79,8 +73,6 @@ fn moved_body(bytes: &[u8], view: &mut View<'_>) -> Option<DesignMovedBody> {
     Some(DesignMovedBody { source, transform })
 }
 
-/// The marker, a counted run of u32 occurrence numbers, the cross-segment
-/// reference, and the reference to a component definition.
 fn locator(bytes: &[u8], view: &mut View<'_>) -> Option<()> {
     if view.u8()? != LOCATOR_MARKER {
         return None;

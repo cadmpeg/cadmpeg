@@ -32,8 +32,6 @@ fn scope_face_findings(
     )
 }
 
-/// A construction-operand group with record index 1 and sole member 100 at
-/// scope reference `ordinal`.
 fn face_operand_group(
     role: crate::records::topology::extrude_selection::DesignOperandRole,
     ordinal: u32,
@@ -194,7 +192,6 @@ fn operand_ir(
     (ir, operand_id)
 }
 
-/// The invalid-frame findings of the operand `operand_id` in `ir`.
 fn frame_findings(
     (ir, operand_id): &(cadmpeg_ir::CadIr, String),
 ) -> Vec<cadmpeg_ir::report::check::Finding> {
@@ -207,7 +204,6 @@ fn frame_findings(
         .collect::<Vec<_>>()
 }
 
-/// The invalid-frame findings of the `operand_ir` fixture.
 fn operand_findings(
     scope_kind: crate::records::feature::scope::DesignFeatureKind,
     kind: crate::records::recipes::ConstructionRecipeKind,

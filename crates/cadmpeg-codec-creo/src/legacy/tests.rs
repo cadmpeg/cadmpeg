@@ -58,8 +58,6 @@ fn a_row_read_by_overlapping_scopes_keeps_the_parent_one_of_them_assigns() {
     let persistence = scan(data, [0..data.len(), 9..data.len()])
         .expect("the fixture states every scope inside its own bytes");
 
-    // The second scope declares no object, so only the first assigns the
-    // value row a parent, and both readings of that row keep it.
     let rows = &persistence.integer_values.rows;
     assert_eq!(rows.len(), 2);
     for row in rows {
@@ -183,7 +181,6 @@ fn array_completeness_wire_retains_continuation_failures() {
     let data = b"@names 1 10\n0 1 [1]\n$header\n1 1 value\n\
         @other 2 10\n0 2 [1]\n1 2 value\n$child\n";
     let persistence = crate::test_support::legacy_persistence(data);
-    // Continuation forms have no reading; they break no stated count.
     assert_eq!(persistence.incomplete_string_array_count, 0);
     assert_eq!(persistence.unresolved_string_value_count, 2);
     assert_eq!(
@@ -594,7 +591,6 @@ fn legacy_value_rows_split_by_the_rule_they_break() {
             .filter(|loss| loss.code == cause.kind() && loss.message.contains(text))
             .count()
     };
-    // The non-finite word is undecoded. The header-only array is empty.
     assert_eq!(given_up(Undecoded, "the legacy type-2 value row"), 1);
     assert_eq!(given_up(Unreadable, "the legacy type-2"), 1);
     assert_eq!(
@@ -611,7 +607,6 @@ fn legacy_value_rows_split_by_the_rule_they_break() {
         ),
         1
     );
-    // A one-element array with a continued child row gives one entry.
     assert_eq!(given_up(Undecoded, "the legacy type-1 value row"), 1);
     assert_eq!(
         given_up(Unreadable, "the legacy type-1 array's run counts"),
@@ -752,8 +747,6 @@ fn numeric_array_withholds_child_at_maximum_depth() {
     let data = b"@value 1 1\n4294967295 1 [1]\n4294967295 1 7\n";
     let persistence =
         scan(data, std::iter::once(0..data.len())).expect("maximum-depth fixture is admitted");
-    // The header has no element row one depth deeper, so it stores no
-    // elements; the row at its depth is a scalar of its own.
     assert_eq!(
         persistence
             .integer_values

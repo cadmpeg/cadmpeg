@@ -66,7 +66,6 @@ fn oblique_cylinder_section_gets_an_exact_polar_harmonic_pcurve() {
         .is_ok());
 }
 
-/// The origin and direction of the first pcurve of `result`, which must be a line.
 #[track_caller]
 fn first_line_pcurve(
     result: &EditableDecodeResult,
@@ -132,9 +131,6 @@ fn coaxial_torus_circle_gets_constant_minor_angle_pcurve() {
 
 #[test]
 fn a_great_circle_pcurve_keeps_its_latitude_within_the_poles() {
-    // An octant bounded by three great circles with one vertex on the pole.
-    // Each great circle's line pcurve keeps latitude within the poles over
-    // the edge's range and meets the edge's vertices.
     let mut cur = Cursor::new(sldprt_with_body(&sphere_patch_body()));
     let result = EditableDecodeResult::from(
         SldprtCodec
@@ -207,7 +203,6 @@ fn a_great_circle_pcurve_keeps_its_latitude_within_the_poles() {
             let binormal = circle.frame().axis().as_raw().cross(reference);
             offset.dot(binormal).atan2(offset.dot(reference))
         };
-        // Without a range an edge runs forward along its circle.
         let [first, last] = edge.param_range().map_or_else(
             || {
                 let start = angle(&edge.ends.as_ref().unwrap().start);
@@ -234,7 +229,6 @@ fn a_great_circle_pcurve_keeps_its_latitude_within_the_poles() {
     }
 }
 
-/// Decodes the sheet of `nodes`.
 fn decode_sheet(
     nodes: &cadmpeg_parasolid::test_support::xt_nodes::XtNodes,
 ) -> EditableDecodeResult {
@@ -249,7 +243,6 @@ fn decode_sheet(
     )
 }
 
-/// Whether `result` holds an isoparametric NURBS pcurve of geometry `shape` with no provenance.
 fn has_isoparametric_pcurve(
     result: &EditableDecodeResult,
     shape: impl Fn(&cadmpeg_ir::geometry::pcurve::PcurveGeometry) -> bool,
@@ -441,7 +434,6 @@ fn closed_cylinder_gets_derived_seam() {
     )));
 }
 
-/// The number of pcurves of each coedge, by loop, of the one face in `body`.
 fn pcurve_counts(body: &[u8]) -> Vec<Vec<usize>> {
     let result = SldprtCodec
         .decode(
@@ -487,8 +479,6 @@ fn a_band_of_a_cone_gets_a_seam_along_its_generator() {
     assert_eq!(pcurve_counts(&band), [[1; 4]]);
 }
 
-/// The material of a face lies to the left of its coedges, so the two rings of
-/// a band run in opposite directions around the axis.
 #[test]
 fn rings_that_run_the_same_way_get_no_seam() {
     let rings = two_ring_body(1.0, true, |nodes| {
@@ -545,8 +535,6 @@ fn sphere_patch_gets_degenerate_meridian_seam() {
         .iter()
         .find(|pcurve| pcurve.id.as_str().contains("sphere-seam"))
         .expect("sphere pole pcurve");
-    // The ring comes to the pole on the meridian through (0, 1, 0) and leaves
-    // it on the one through (1, 0, 0), with the octant on its left.
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line) = &pole.geometry else {
         panic!("a line at the pole");
     };

@@ -14,8 +14,6 @@ use cadmpeg_ir::report::Severity;
 
 use crate::loss::F3dLossCode;
 
-/// A report carrying the BREP-less geometry losses that `build_container_report`
-/// states before the design segment is classified.
 fn brep_less_geometry_report() -> cadmpeg_ir::codec::DecodeBody {
     {
         let mut body =
@@ -32,8 +30,6 @@ fn brep_less_geometry_report() -> cadmpeg_ir::codec::DecodeBody {
     }
 }
 
-/// A design whose content is sketch curves declares no body, so it has no
-/// B-rep to lose: the sketch entities are its complete geometry.
 #[test]
 fn sketch_only_design_is_not_a_geometry_loss() {
     let mut report = brep_less_geometry_report();
@@ -57,8 +53,6 @@ fn sketch_only_design_is_not_a_geometry_loss() {
         .any(|loss| loss.message.contains("13 sketch entity(s)")));
 }
 
-/// A reference-image timeline object is presentation content. A bodyless
-/// document that contains one does not require a BREP geometry carrier.
 #[test]
 fn presentation_only_design_is_not_a_geometry_loss() {
     let mut report = brep_less_geometry_report();
@@ -81,8 +75,6 @@ fn presentation_only_design_is_not_a_geometry_loss() {
         .contains("1 reference-image timeline object(s)")));
 }
 
-/// Assert that `carriers` leave the three geometry losses of the BREP-less
-/// report in place.
 #[track_caller]
 fn assert_keeps_geometry_losses(carriers: &crate::decode::DesignCarriers) {
     let mut report = brep_less_geometry_report();
@@ -91,8 +83,6 @@ fn assert_keeps_geometry_losses(carriers: &crate::decode::DesignCarriers) {
     assert_eq!(report.losses.len(), 3);
 }
 
-/// A declared body whose BREP stream is absent is a real missing carrier. Its
-/// sketches do not stand in for the solid the document says it has.
 #[test]
 fn a_declared_body_without_a_brep_stream_keeps_its_geometry_losses() {
     assert_keeps_geometry_losses(&bodyless_carriers(0, 0, 1, 13, 0));
@@ -172,7 +162,6 @@ fn bodyless_carriers(
     }
 }
 
-/// Carriers of a Design asset with one `.paramesh` entry and nothing else.
 fn mesh_only_carriers() -> crate::decode::DesignCarriers {
     crate::decode::DesignCarriers {
         decoded_meshes: 0,
@@ -214,8 +203,6 @@ fn classify(
     report
 }
 
-/// A mesh-only design whose mesh does not decode keeps its geometry losses and
-/// names its mesh containers, whatever sketches it also carries.
 #[test]
 fn an_undecoded_mesh_only_design_with_a_sketch_names_its_mesh_containers() {
     let mut report = brep_less_geometry_report();
@@ -283,8 +270,6 @@ fn a_decoded_mesh_only_design_transfers_its_geometry() {
     assert!(has_code(&report, F3dLossCode::MeshVertexPrecisionReduced));
 }
 
-/// Carriers of a part whose modern model-body maps are explicitly empty and
-/// whose snapshot BREP stream holds no model body.
 fn empty_design_carriers() -> crate::decode::DesignCarriers {
     crate::decode::DesignCarriers {
         paramesh_entries: 0,

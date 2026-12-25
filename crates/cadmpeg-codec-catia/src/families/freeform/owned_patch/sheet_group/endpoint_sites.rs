@@ -234,9 +234,6 @@ fn fit_boundary_vertex(point: Point3, ends: &[Point3]) -> Option<Point3> {
         .then_some(center)
 }
 
-// A pair of explicit stations can establish the point. When only one is
-// explicit, require the same station on both charts and another shared edge
-// that corroborates the position.
 fn corroborate(sites: &[Site]) -> Option<Point3> {
     let mut result = None::<Point3>;
     for site in sites.iter().filter(|site| site.primary) {
@@ -272,8 +269,6 @@ fn corroborate(sites: &[Site]) -> Option<Point3> {
     result
 }
 
-// Two affine-mapped edges must independently corroborate the station on
-// their opposite face charts before the station can resolve conflicting lifts.
 fn corroborate_affine(sites: &[Site]) -> Option<Point3> {
     let mut result: Option<Point3> = None;
     for site in sites.iter().filter(|site| site.affine) {
@@ -304,8 +299,6 @@ fn corroborate_affine(sites: &[Site]) -> Option<Point3> {
     result
 }
 
-// Keep the vertex within half the fit allowance of the mapped station and
-// inside the coincidence bound of each independently lifted edge endpoint.
 fn fit_affine_vertex(point: Point3, ends: &[Point3]) -> Option<Point3> {
     let (end, gap) = ends
         .iter()

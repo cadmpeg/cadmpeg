@@ -640,7 +640,6 @@ fn primary_terminal_support_references_resolve_one_shared_edge() {
 
     assert_eq!(resolved_edge_operand(&operand), Some(25));
 
-    // A side that names one of its two references again names the same faces.
     operand.recipe_structure.as_mut().unwrap().sides[0] = side(1, [2, 1]);
     assert_eq!(resolved_edge_operand(&operand), Some(25));
     operand.recipe_structure.as_mut().unwrap().sides[0] = side(0, [2, 1]);
@@ -648,7 +647,6 @@ fn primary_terminal_support_references_resolve_one_shared_edge() {
     operand.terminal_reference_edge_slots[0].push(69);
     assert_eq!(resolved_edge_operand(&operand), None);
 
-    // Only an edge on the boundary of the candidate faces competes.
     operand
         .terminal_boundary_edge_slots
         .retain(|edge| *edge != 69);
@@ -747,18 +745,14 @@ fn primary_side_changed_reference_edges_resolve_one_deleted_edge() {
     ];
     operand.transition_deleted_edge_slots = vec![11, 12, 30];
 
-    // Edge 20 is shared by sides[0] refs 0 and 1 but not deleted; only 11 is deleted.
     assert_eq!(resolved_edge_operand(&operand), Some(11));
 
-    // When the unique shared edge is absent from transition deletions, stay unresolved.
     operand.transition_deleted_edge_slots = vec![12, 30];
     assert_eq!(resolved_edge_operand(&operand), None);
 
-    // When transition deletions are empty, stay unresolved.
     operand.transition_deleted_edge_slots.clear();
     assert_eq!(resolved_edge_operand(&operand), None);
 
-    // When two deleted edges are shared, incidence or clause-triplet evidence may narrow to one.
     operand.transition_deleted_edge_slots = vec![11, 20];
     assert_eq!(resolved_edge_operand(&operand), None);
 
@@ -768,11 +762,9 @@ fn primary_side_changed_reference_edges_resolve_one_deleted_edge() {
     operand.recipe_selectors = vec![selector(&[], Some(([20, 99], [20, 88])))];
     assert_eq!(resolved_edge_operand(&operand), Some(20));
 
-    // Conflicting incidence and clause-triplet narrowing stays unresolved.
     operand.recipe_selectors = vec![selector(&[11, 99], Some(([20, 99], [20, 88])))];
     assert_eq!(resolved_edge_operand(&operand), None);
 
-    // Mismatched reference_ordinal or non-two-ordinal primary side stays unresolved.
     operand.recipe_selectors.clear();
     operand.recipe_reference_contexts[1] = context(5, &[11, 12]);
     assert_eq!(resolved_edge_operand(&operand), None);

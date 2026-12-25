@@ -39,7 +39,6 @@ fn structure(definitions: Vec<Definition>) -> Structure {
     }
 }
 
-/// Occurrence limit of the tests that reach it.
 const LIMIT: usize = 8;
 
 fn expand_within(structure: &Structure, max_occurrences: usize) -> (CadIr, Vec<LossNote>) {
@@ -55,7 +54,6 @@ fn codes(losses: &[LossNote]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
     losses.iter().map(|loss| loss.code.clone()).collect()
 }
 
-/// Expands `structure` with no occurrence limit.
 fn expand(structure: &Structure) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossKind>) {
     let (ir, losses) = expand_within(structure, usize::MAX);
     (ir, codes(&losses))
@@ -188,7 +186,6 @@ fn definitions_that_all_place_each_other_are_reported() {
     assert_eq!(losses, [PvzLossCode::StructureRootAmbiguous.kind()]);
 }
 
-/// A definition that places `count` occurrences of definition `child`.
 fn repeated(name: &str, child: usize, count: usize) -> Definition {
     let mut definition = definition(name, &[]);
     definition.occurrences = vec![
@@ -217,12 +214,9 @@ fn exponential_instancing_stops_at_the_occurrence_limit() {
         codes(&losses),
         [cadmpeg_ir::unknown::part::record_undecoded_kind()]
     );
-    // The walk stops at the last child of B, the occurrence that would hold
-    // id `LIMIT`; the later children of A would hold the ids after it.
     assert_given_up(&losses[0], LIMIT, LIMIT + 1..2 * LIMIT);
 }
 
-/// The occurrence ids `indices` name, sorted as the charge lists them.
 fn occurrence_ids(indices: impl IntoIterator<Item = usize>) -> Vec<String> {
     let mut ids = indices
         .into_iter()
@@ -232,8 +226,6 @@ fn occurrence_ids(indices: impl IntoIterator<Item = usize>) -> Vec<String> {
     ids
 }
 
-/// Asserts that `loss` gives up the occurrence at expansion index `head` and
-/// lists the occurrences at `dropped` as dropped.
 fn assert_given_up(loss: &LossNote, head: usize, dropped: std::ops::Range<usize>) {
     assert_eq!(
         loss.code,
@@ -309,10 +301,7 @@ fn cycle_closing_children_are_left_out_without_truncating_the_rest() {
         .all(|loss| loss.message.contains("closes a definition cycle")));
 }
 
-/// Bound on the expansion time of [`MANY_ROOTS`] root definitions.
 const EXPANSION_DEADLINE: Duration = Duration::from_secs(20);
-/// Root count at which attaching occurrences in quadratic time runs past
-/// [`EXPANSION_DEADLINE`].
 const MANY_ROOTS: usize = 100_001;
 
 #[test]
@@ -335,7 +324,6 @@ fn roots_count_toward_the_occurrence_limit() {
 #[test]
 fn the_document_root_over_several_leaf_tops_is_charged_once() {
     let tops = structure(vec![definition("A", &[]), definition("B", &[])]);
-    // Two definitions, the two occurrences placing them, and the document.
     let expand_within = |max_entities| {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let mut policy = cadmpeg_core::decode::DecodePolicy::service();
@@ -374,7 +362,6 @@ fn retained_refusal(result: &Result<(), CodecError>) -> bool {
 #[test]
 fn a_shared_name_is_charged_each_time_it_enters_the_model() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    // One charge of the name fits the retained allowance, and two do not.
     let length = usize::try_from(ctx.retained_bytes_available() / 2 + 1).unwrap();
     let name: Rc<str> = "N".repeat(length).into();
     let shared: Vec<_> = (0..2)

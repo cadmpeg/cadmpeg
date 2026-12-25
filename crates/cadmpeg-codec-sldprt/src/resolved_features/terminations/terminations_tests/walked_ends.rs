@@ -9,7 +9,6 @@ use crate::resolved_features::terminations::{
     FaceCondition, FaceReference, SecondEnd, Termination,
 };
 
-/// Where the end type of the lane's end spec stands.
 const KIND_AT: usize = 60;
 
 /// The history and the lane of an extrusion whose end spec has `directions`, the reversal word 1
@@ -119,7 +118,6 @@ fn the_reversal_of_a_walked_end_stands_in_its_header() {
             panic!("one end spec: {anchors:?}")
         };
         assert_eq!(anchor.offset + end_spec::REVERSAL, KIND_AT - 6);
-        // Without the walk, the writer finds no end spec to clear.
         let unwalked = WalkedStartTags::default();
         assert!(reversed_end_specs(&ctx, &histories, lanes, &unwalked)
             .unwrap()
@@ -159,7 +157,6 @@ fn two_walked_directions_take_their_references_in_order() {
             ],
             "ToFace",
         ),
-        // A reference that the walk does not resolve, and a missing one, leave the end unread.
         (4, 4, vec![Some(face(120)), None], "unread"),
         (4, 4, vec![Some(face(120))], "unread"),
     ] {

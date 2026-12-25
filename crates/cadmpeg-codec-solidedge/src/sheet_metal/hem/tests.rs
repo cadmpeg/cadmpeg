@@ -10,7 +10,6 @@ use cadmpeg_ir::design::selection::Picks;
 
 use crate::test_support::{kind_document, EdgeSpec, Operand, Slot};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 fn decode(operand: &Operand<'_>, slots: &[(usize, Slot)]) -> DecodeResult {
@@ -85,7 +84,6 @@ fn single_hem_states_its_edge_and_stored_lengths() {
         option(options, "hem_form_code"),
         Some(NativeOption::Integer(Dimension::Literal(208)))
     ));
-    // The side slot is absent; the second note states the native form.
     assert_eq!(codes(&result), ["sheet-metal.hem-field-unread"; 2]);
 }
 

@@ -17,7 +17,6 @@ use crate::test_support::records::{
 };
 use cadmpeg_ir::design::ids::FeatureId;
 
-/// An operand of `kind` on entity `entity_index`, with no reference.
 fn bare_operand(kind: FeatureInputOperandKind, entity_index: u16) -> FeatureInputOperand {
     FeatureInputOperand {
         offset: 0,
@@ -28,8 +27,6 @@ fn bare_operand(kind: FeatureInputOperandKind, entity_index: u16) -> FeatureInpu
     }
 }
 
-/// The driving scalar `"scalar"` of the lane `"lane"` and the feature `feature`
-/// at `offset`, of value `1`.
 fn binding_scalar(
     feature: &str,
     offset: u64,

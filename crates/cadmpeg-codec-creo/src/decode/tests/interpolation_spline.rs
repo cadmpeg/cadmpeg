@@ -76,7 +76,6 @@ fn local_system_scan(
 }
 
 #[test]
-// These checked constructors must accept the explicit test fixtures.
 fn interpolation_spline_remains_a_closed_extrusion_profile() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::service();

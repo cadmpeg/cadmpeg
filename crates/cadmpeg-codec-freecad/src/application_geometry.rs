@@ -86,7 +86,6 @@ pub(crate) fn transfer(
     Ok(transferred)
 }
 
-/// The side entry a mesh or point-cloud property names on its value root.
 pub(crate) fn payload_entry(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -204,7 +203,6 @@ fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, C
             reader.index(byte_order, point_count, "mesh facet point")?,
             reader.index(byte_order, point_count, "mesh facet point")?,
         ];
-        // The three facet padding words are skipped, not read.
         for _ in 0..3 {
             reader.skip(4)?;
         }
@@ -751,7 +749,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// One object `Geometry` of `object_type` whose property `Geometry` holds `values`.
     fn geometry_document(object_type: &str, property_type: &str, values: &str) -> String {
         format!(
             r#"<Document SchemaVersion="4" FileVersion="1">

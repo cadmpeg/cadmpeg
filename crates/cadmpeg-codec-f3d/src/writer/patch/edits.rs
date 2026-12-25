@@ -52,14 +52,11 @@ pub(in crate::writer) struct PatchNatives<'a> {
 }
 
 impl<'a> PatchNatives<'a> {
-    /// The baseline and target rows of one native arena. An absent side has none.
     fn rows<T>(self, arena: impl Fn(&'a F3dNative) -> &'a [T]) -> [&'a [T]; 2] {
         [self.baseline, self.target].map(|native| native.map_or(&[][..], &arena))
     }
 }
 
-/// Indexes both sides by the key of `entry`, and refuses with `changed_ids`
-/// unless the two sides hold the same keys.
 fn maps_by_id<'a, T, K: Ord, V>(
     baseline: &'a [T],
     target: &'a [T],
@@ -74,7 +71,6 @@ fn maps_by_id<'a, T, K: Ord, V>(
     Ok([baseline, target])
 }
 
-/// Pairs each baseline entry with the target entry of the same key, in key order.
 fn paired_by_id<'a, T, K: Ord, V>(
     baseline: &'a [T],
     target: &'a [T],
@@ -108,7 +104,6 @@ pub(super) fn edited<'a, T: Clone + PartialEq, K: Ord + Display>(
     })
 }
 
-/// The native record index that ends an entity id.
 fn record_index_of(id: &str) -> Option<i64> {
     id.rsplit_once('#')
         .and_then(|(_, index)| index.parse::<i64>().ok())
@@ -355,10 +350,6 @@ pub(super) fn validate_tolerant_vertex_edits(
             Ok(())
         },
     )? {
-        // A record changes width when its tolerant identity changes: a
-        // tolerance appearing on or leaving a plain vertex. A tolerant
-        // vertex whose tail marks the evaluated slot unset carries no
-        // neutral tolerance and keeps its width.
         if (before.tolerance.is_none() || after.tolerance.is_none())
             && !tolerant_vertices.contains(id)
         {
@@ -399,7 +390,6 @@ pub(super) fn validate_tolerant_vertex_edits(
         let tolerance = match (target_vertex.tolerance, after.evaluated_slot) {
             (Some(tolerance), EvaluatedToleranceSlot::Evaluated { .. }) => tolerance.get(),
             (None, EvaluatedToleranceSlot::Unset { .. }) => -1.0,
-            // The record ends before the slot; there is nothing to patch.
             (None, EvaluatedToleranceSlot::Absent {}) => continue,
             (Some(_), EvaluatedToleranceSlot::Absent {} | EvaluatedToleranceSlot::Unset { .. })
             | (None, EvaluatedToleranceSlot::Evaluated { .. }) => {
@@ -597,7 +587,6 @@ pub(super) enum PcurveEdit {
 }
 
 impl PcurveEdit {
-    /// The surface of the faces that use the pcurve.
     pub(super) fn support(&self) -> &str {
         match self {
             Self::Inline { support, .. } | Self::Ref { support, .. } => support,
@@ -615,7 +604,6 @@ impl PcurveEdit {
         }
     }
 
-    /// The edited pcurve in the writer's native support chart.
     pub(super) fn native_geometry(&self) -> &PcurveNurbs {
         match self {
             Self::Inline {
@@ -635,7 +623,6 @@ pub(super) struct ProceduralCurveEdit {
 }
 
 impl ProceduralCurveEdit {
-    /// An edit that changes at least one of the definition and the fit tolerance.
     fn new(
         definition: Option<cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition>,
         fit_tolerance: Option<f64>,
@@ -646,14 +633,12 @@ impl ProceduralCurveEdit {
         })
     }
 
-    /// Replacement procedural definition, when the edit changes it.
     pub(super) fn definition(
         &self,
     ) -> Option<&cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition> {
         self.definition.as_ref()
     }
 
-    /// Replacement cache fit tolerance, when the edit changes it.
     pub(super) fn fit_tolerance(&self) -> Option<f64> {
         self.fit_tolerance
     }
@@ -1429,17 +1414,12 @@ pub(super) fn validate_body_member_edits(
     Ok(edits)
 }
 
-/// The bytes that state whether one body is shown.
 pub(super) struct BodyVisibilityEdit {
-    /// Offset of the hidden flag of the browser node.
     pub(super) hidden_flag: u64,
-    /// The display members of the body-presentation record before the edit.
     pub(super) display: Option<crate::records::bodies::BodyDisplay>,
     pub(super) visible: bool,
 }
 
-/// The loss of the edits that change the display flag of a record version
-/// without settled display members.
 pub(super) fn assumed_body_display_loss(
     edits: &BTreeMap<String, Vec<BodyVisibilityEdit>>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
@@ -1701,9 +1681,6 @@ pub(super) fn validate_persistent_reference_edits(
     Ok(edits)
 }
 
-/// The three history-preamble fields a patch writes back, carried as
-/// non-optional values. [`validate_history_state_edits`] only builds one after
-/// it has confirmed both `stream_size` and `history_entry_count` are present.
 pub(in crate::writer::patch) struct PreambleEdit {
     pub(super) byte_offset: u64,
     pub(super) stream_size: i64,
@@ -1718,8 +1695,6 @@ pub(super) struct HistoryEdits {
     pub(super) changes: Vec<AsmEntityChange>,
 }
 
-/// `restore_children` fills the bulletin boards and history records of
-/// baseline histories that keep their state headers alone from the source.
 pub(super) fn validate_history_state_edits(
     native: PatchNatives<'_>,
     restore_children: impl Fn(&mut [AsmHistory]) -> Result<(), CodecError>,
@@ -1874,7 +1849,6 @@ pub(super) fn validate_history_state_edits(
     Ok(edits)
 }
 
-/// `history` without the bulletin boards and history records of its states.
 fn state_headers(history: &AsmHistory) -> AsmHistory {
     let mut headers = history.clone();
     for state in headers.states_mut() {
@@ -2004,7 +1978,6 @@ pub(super) fn encode_sketch_relation_state(
     }
 }
 
-/// The refusal of an edit of a sketch relation that the patch would lose.
 const SKETCH_RELATION_FIELDS: &str =
     "F3D sketch-relation edit changes fields outside its writable references and constraint mask";
 
@@ -2131,7 +2104,6 @@ fn collect_sketch_reference_edits(
     Ok(())
 }
 
-/// The bodies that the edit changed.
 pub(super) fn edited_bodies<'a>(
     baseline: &'a CadIr,
     target: &'a CadIr,
@@ -2171,7 +2143,6 @@ pub(super) fn validate_body_transform_edits(
     Ok(edits)
 }
 
-/// The new color of each edited body and face, by id.
 pub(super) fn validate_color_edits(
     bodies: &[(&str, &Body, &Body)],
     faces: &[(&str, &Face, &Face)],
@@ -2238,7 +2209,6 @@ pub(super) fn validate_edge_range_edits(
     Ok(edits)
 }
 
-/// The faces that the edit changed.
 pub(super) fn edited_faces<'a>(
     baseline: &'a CadIr,
     target: &'a CadIr,
@@ -2358,9 +2328,6 @@ pub(super) fn validate_curve_edits<'a>(
             ));
         }
         match (before, after) {
-            // A circle and an ellipse hold their two directions in one
-            // `OrthonormalFrame3`, which admits them, so a same-kind edit to
-            // either carries no condition this writer can still refuse.
             (
                 _,
                 Some(
@@ -2371,8 +2338,6 @@ pub(super) fn validate_curve_edits<'a>(
                 ),
             ) => {}
             (_, Some(SolvedCurveGeometry::Nurbs(_))) => {
-                // The record patcher refuses an edit that its spline block has
-                // no room for; here only the carrier decides.
                 if !(id.starts_with("f3d:brep:entity#")
                     || id.starts_with("f3d:brep:tolerant-coedge-curve#")
                     || (id.starts_with("f3d:brep:procedural_surface#")
@@ -2545,9 +2510,6 @@ pub(super) fn validate_surface_edits<'a>(
             ));
         }
         match (before, after) {
-            // A plane, sphere, torus and cylinder hold their two directions in
-            // one `OrthonormalFrame3`, which admits them, so a same-kind edit
-            // to any of them carries no condition this writer can still refuse.
             (
                 _,
                 Some(
@@ -2745,9 +2707,6 @@ pub(super) fn validate_procedural_curve_edits(
         |curve| (curve.id.as_str(), curve),
         "F3D procedural-curve regeneration requires the unchanged construction-id set",
     )? {
-        // The solved-cache contract travels inside the definition, and the
-        // fit tolerance is written through its own edit, so the definition
-        // comparison normalises that contract out of both sides.
         let before_definition = definition_without_legacy_cache(before.definition());
         let after_definition = definition_without_legacy_cache(after.definition());
         let definition = match (&before_definition, &after_definition) {
@@ -2953,8 +2912,6 @@ pub(super) fn validate_procedural_curve_edits(
     Ok(edits)
 }
 
-/// The definition with the solved-cache contract it states cleared, so two
-/// definitions compare on their construction fields alone.
 fn definition_without_legacy_cache(
     definition: &cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition,
 ) -> cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition {
@@ -3072,7 +3029,6 @@ mod tests {
         )
     }
 
-    /// The first `count` poles of a fixed degree-1 control polygon.
     fn poles(count: usize) -> Vec<Point3> {
         [
             Point3::new(0.0, 0.0, 0.0),

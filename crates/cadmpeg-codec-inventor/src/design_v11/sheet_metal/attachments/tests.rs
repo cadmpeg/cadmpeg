@@ -131,7 +131,6 @@ fn input_edge(source: u32) -> cadmpeg_ir::ids::HistoricalEdgeId {
         .expect("edge")
 }
 
-/// The stored sample of the input edge with selector source `source`.
 fn edge_geometry(source: u32) -> crate::feature::edge_selection::geometry::EdgeGeometry {
     use cadmpeg_core::serde_erase::json;
     let offset = f64::from(source - 900);
@@ -144,9 +143,6 @@ fn edge_geometry(source: u32) -> crate::feature::edge_selection::geometry::EdgeG
     }
 }
 
-/// A part whose contour plate attaches to the edges with selector sources
-/// 903 and 901 of its input state, which stores a sample of each, under
-/// the flange `parent`.
 fn attached_plate(parent: Flange) -> CadIr {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::design::ids::FeatureId;
@@ -215,7 +211,6 @@ fn attached_plate(parent: Flange) -> CadIr {
     ir
 }
 
-/// The witnesses of the attachment picks of the contour flange of `ir`.
 fn witnesses(ir: &CadIr) -> Vec<Option<cadmpeg_ir::design::selection::Witness>> {
     let FeatureOperation::SheetMetal(operation) = &ir.design.features[0].definition.operation
     else {
@@ -237,13 +232,10 @@ fn witnesses(ir: &CadIr) -> Vec<Option<cadmpeg_ir::design::selection::Witness>> 
         .collect()
 }
 
-/// Each attachment pick holds the interior point, tangent and end points of
-/// its edge in the plate's input state.
 #[test]
 fn attachment_picks_witness_their_input_edges() {
     let (parent, _, _) = fixture();
     let ir = attached_plate(parent);
-    // The plate's extent, thickness, and bend stay in its controls record.
     assert_eq!(
         ir.design.features[0].unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)

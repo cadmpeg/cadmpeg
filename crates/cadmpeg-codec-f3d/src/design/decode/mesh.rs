@@ -98,7 +98,6 @@ const MESH_SCOPE_BASE_RECORD_TYPE_VERSION: u32 = 1;
 const MESH_SCENE_STATE_TYPE_GUID: &str = "F85F2E62-7627-4922-A16D-53E1275D2AAC";
 const MESH_SCENE_STATE_BASE_TYPE_GUID: &str = "D0EDEF7C-5879-45A4-9651-900659CC4FDD";
 const MESH_SCENE_STATE_TYPE_VERSION: u32 = 0;
-/// The Scene state that a mesh body names without a Scene node.
 const MESH_BODY_SCENE_STATE_TYPE_GUID: &str = "4912A0EC-8A3D-4FE2-9F0F-A5C2CB493A07";
 const MESH_BODY_SCENE_STATE_BASE_TYPE_GUID: &str = "804A1AC8-DCA8-4204-AED5-1E64BE8B7CAB";
 const SCENE_NODE_TYPE_GUID: &str = "702B9CD2-537C-429E-8CC4-22BEEEB98C37";
@@ -118,11 +117,7 @@ const MESH_BODY_OWNER_BASE_TYPE_GUID: &str = "A7AEA631-985B-4DD1-8CE2-DE2C-14B54
 const MESH_BODY_OWNER_TYPE_VERSION: u32 = 4;
 const MESH_CUT_SCOPE_TYPE_GUID: &str = "E3EB3760-4362-48D6-ABF3-698B0C12C5A9";
 const MESH_CUT_SCOPE_BASE_TYPE_GUID: &str = "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF";
-/// The scope types and type versions of the mesh operations that store the GUID
-/// record of the geometry state that they make before that of the state that
-/// they take.
 const MESH_STATE_SCOPE_TYPES: [(&str, &[u32]); 8] = [
-    // MeshPlaneCut
     (MESH_CUT_SCOPE_TYPE_GUID, &[1]),
     // MeshCombine
     ("EE0E56E8-5894-4D65-BAF4-9DAAF811307F", &[1, 2]),
@@ -148,19 +143,14 @@ const MESH_BODY_OWNER_ALTERNATE_TYPE_GUID: &str = "3A8E00DC-E342-4C03-8521-846BD
 const MESH_BODY_OWNER_ALTERNATE_BASE_TYPE_GUID: &str = "A193F53F-86D7-4F45-A01C-51F5ECEEFC0E";
 const MESH_BODY_OWNER_ALTERNATE_TYPE_VERSION: u32 = 3;
 
-/// Row-major 4x4 f64 matrix byte length.
 #[cfg(test)]
 const MATRIX_BYTES: usize = 128;
 const SAME_SEGMENT_REFERENCE_BYTES: usize = indexed_header::LEN;
 const SCENE_FOOTER_BYTES: usize = scene_state::LEN - scene_state::FOOTER_MARKER;
 
-/// One mesh body's geometry, in model millimetres.
 pub(crate) struct MeshBody {
-    /// The placed mesh, with an identifier keyed by the mesh-body record.
     pub(crate) tessellation: Tessellation,
-    /// One texture-table selector per triangle, when authored.
     pub(crate) texture_ids: Option<Vec<u32>>,
-    /// The number of attributes in each domain that give no channel.
     pub(crate) unresolved_attributes: BTreeMap<MeshAttributeDomain, usize>,
 }
 
@@ -169,7 +159,6 @@ impl MeshAffineTransform {
         Self::new(View::f64s_le_at(bytes, at)?).ok()
     }
 
-    /// The map from container coordinates to model millimetres.
     fn placement(self) -> Option<Transform> {
         Transform::affine(
             self.transform().affine_rows().map(|row| {
@@ -179,14 +168,12 @@ impl MeshAffineTransform {
     }
 }
 
-/// The two equal affine maps stored by a mesh-body class record.
 fn mesh_body_transform(payload: &[u8], layout: MeshBodyLayout) -> Option<MeshAffineTransform> {
     let first = MeshAffineTransform::parse(payload, layout.first_transform)?;
     let second = MeshAffineTransform::parse(payload, layout.second_transform)?;
     (first == second).then_some(first)
 }
 
-/// Result of decoding and joining one `.paramesh` entry.
 pub(crate) enum MeshContainerOutcome {
     /// Geometry and its Design body record were decoded and joined.
     Joined(Box<MeshBody>),
@@ -219,7 +206,6 @@ pub(crate) enum MeshContainerOutcome {
     },
 }
 
-/// The mesh graph of one Design stream.
 struct MeshGraph {
     features: Vec<DesignMeshFeature>,
     /// Container entry names of the GUID records that no current body names.
@@ -229,10 +215,8 @@ struct MeshGraph {
     collections_joined: bool,
 }
 
-/// Complete mesh decode: per-container outcomes plus typed Design features.
 pub(crate) struct MeshDecode {
     pub(crate) body_count: Option<usize>,
-    /// Whether each body that a mesh collection lists joined its records.
     pub(crate) joined: bool,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) outcomes: Vec<MeshContainerOutcome>,
@@ -273,7 +257,6 @@ struct MeshCollectionRecord {
     owner_record_index: u32,
 }
 
-/// A mesh collection that lists bodies, or an empty `ParaMesh` registry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum MeshCollectionForm {
     Listed(MeshCollectionRecord),
@@ -335,7 +318,6 @@ fn mesh_body_id(entry_name: &str, body_byte_offset: u64) -> String {
 }
 
 impl MeshBody {
-    /// Project one decoded container through its joined Design body record.
     fn from_container(
         entry_name: &str,
         body_byte_offset: u64,
@@ -862,9 +844,6 @@ fn received_body(record: &[u8], frame: TypedPrimaryFrame<'_>) -> Option<frames::
         .flatten()
 }
 
-/// States the received ordinal of each of `bodies` whose frame agrees with
-/// `collection`: the collection received at least that many bodies, no other
-/// of its bodies has the ordinal, and it lists exactly the bodies that say so.
 fn settle_received_bodies(
     collection: &MeshCollectionRecord,
     bodies: &mut HashMap<u32, MeshBodyRecord>,
@@ -1045,8 +1024,6 @@ fn parse_variable_mesh_body_at(
     parsed.transpose()
 }
 
-/// Parse one mesh-collection record. `None` for an empty collection, an empty
-/// `ParaMesh` registry with no mesh graph.
 fn parse_mesh_collection_record(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -2002,8 +1979,6 @@ fn mesh_operation_relation(
     Ok(Some(relation))
 }
 
-/// The Fusion scopes that name mesh geometry states, by the GUID record of the
-/// state.
 #[derive(Default)]
 struct MeshStateScopes {
     /// The operation scope that made the state.
@@ -2069,13 +2044,10 @@ fn malformed_mesh_graph(stream: &str, invariant: &str) -> CodecError {
     ))
 }
 
-/// The mesh records of one Design stream that the decoder could not read.
 #[derive(Default)]
 struct UnreadMeshRecords(Vec<(&'static str, CodecError)>);
 
 impl UnreadMeshRecords {
-    /// Parse each frame. A frame that does not parse leaves the graph and
-    /// keeps its error here.
     fn parse<'a, T>(
         &mut self,
         frames: Vec<TypedPrimaryFrame<'a>>,
@@ -2094,8 +2066,6 @@ impl UnreadMeshRecords {
     }
 }
 
-/// The records that a mesh body names, each owned by one body except the GUID,
-/// entry-name and `Body` owner records.
 struct MeshBodyParts<'a> {
     bytes: &'a [u8],
     guids: HashMap<u32, MeshGuidRecord>,
@@ -2111,7 +2081,6 @@ struct MeshBodyParts<'a> {
 }
 
 impl MeshBodyParts<'_> {
-    /// The Scene state and the auxiliary record that a Scene node names.
     fn scene_link(
         &mut self,
         stream: &str,
@@ -2147,7 +2116,6 @@ impl MeshBodyParts<'_> {
         ))
     }
 
-    /// Join `body` to the records that it names.
     fn join(
         &mut self,
         stream: &str,
@@ -2186,8 +2154,6 @@ impl MeshBodyParts<'_> {
         let owner_record = parse_mesh_body_owner(self.bytes, body_owner_frame)?;
         let index = body.placement.record().record_index();
         let made_by = self.state_scopes.made.get(&body.guid_record_index).copied();
-        // A copy of the made state is newer than the operation, and so is the
-        // feature scope of the copy.
         let disordered = made_by.filter(|made_by| {
             index > *made_by
                 && body
@@ -2221,8 +2187,6 @@ impl MeshBodyParts<'_> {
     }
 }
 
-/// The record indices of the mesh records that no joined mesh collection uses
-/// and that no other loss names.
 #[derive(Default)]
 struct MeshLeftovers {
     entry_names: Vec<u32>,
@@ -2234,9 +2198,6 @@ struct MeshLeftovers {
 }
 
 impl MeshLeftovers {
-    /// The wrappers and scopes that do not belong to a parsed mesh body. The
-    /// mesh or the loss of a body stands for the wrapper and the scope that
-    /// the body names back. A scope without a body imports nothing.
     fn unowned(
         bodies: &HashMap<u32, MeshBodyRecord>,
         wrappers: &HashMap<u32, MeshWrapperRecord>,
@@ -2267,9 +2228,6 @@ impl MeshLeftovers {
         }
     }
 
-    /// Take the GUID and entry-name records that neither a joined body nor an
-    /// earlier geometry state uses. Returns the container names of the earlier
-    /// states, in ascending order.
     fn take_states(
         &mut self,
         parts: &MeshBodyParts<'_>,
@@ -2310,8 +2268,6 @@ impl MeshLeftovers {
         earlier
     }
 
-    /// One loss for each body and one for each other kind that has leftovers,
-    /// with the records in ascending order.
     fn losses(mut self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         for records in [
             &mut self.entry_names,
@@ -3177,7 +3133,6 @@ fn mesh_body_count(features: &[DesignMeshFeature]) -> usize {
         .sum()
 }
 
-/// Decode mesh containers and join each to its Design body records.
 pub(crate) fn decode_mesh_bodies(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -3364,7 +3319,6 @@ mod tests {
     use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::units::UnitVector3;
 
-    /// The first segment type that `meta` registers under `type_guid`.
     #[track_caller]
     fn registered_type<'a>(meta: &'a MetaStream, type_guid: &str) -> &'a SegmentTypeData {
         meta.types
@@ -3533,7 +3487,6 @@ mod tests {
         }
     }
 
-    /// Prefix and owner forms of a mesh collection.
     #[derive(Clone, Copy)]
     enum CollectionForm {
         Plain,
@@ -3624,7 +3577,6 @@ mod tests {
         bytes
     }
 
-    /// A scene-node record up to the end of its auxiliary reference.
     fn mesh_scene_node_head(
         class_tag: u32,
         record_index: u32,
@@ -3758,8 +3710,6 @@ mod tests {
     }
 
     impl SyntheticMeshGraph {
-        /// Replace `range` with a `replacement` that is not shorter, and move
-        /// the records that start at or after the end of `range`.
         fn splice(
             &mut self,
             range: std::ops::Range<usize>,

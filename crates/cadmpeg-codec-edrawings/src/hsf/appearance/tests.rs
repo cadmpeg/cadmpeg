@@ -83,7 +83,6 @@ fn shell_uv_attributes_dequantize_opcode_3_and_read_opcode_27() {
     }
     attrs.push(8);
     attrs.extend_from_slice(&4_u32.to_le_bytes());
-    // MSB-first LE u32 word: (0, 0) in high 16 bits, (255, 255) in low 16 bits.
     attrs.extend_from_slice(&0x0000_ffff_u32.to_le_bytes());
     attrs.push(0);
     let uvs = parse_shell_uvs(&attrs, 2, (19, 10)).expect("opcode 3 uvs");
@@ -105,7 +104,6 @@ fn shell_uv_attributes_dequantize_opcode_3_and_read_opcode_27() {
 
 #[test]
 fn shell_uv_opcode_3_uses_shared_byte_packing_rule() {
-    // width=2, bits=8, odd vertex count=3: packed MSB-first in two LE u32 words (8 bytes).
     let mut w2 = vec![3, 1, 2];
     for f in [0.0_f32, 0.0, 255.0, 255.0] {
         w2.extend_from_slice(&f.to_le_bytes());
@@ -124,7 +122,6 @@ fn shell_uv_opcode_3_uses_shared_byte_packing_rule() {
     assert_near(uvs2[2][0], f64::from(0x55_u8));
     assert_near(uvs2[2][1], f64::from(0x66_u8));
 
-    // width=3, bits=8, vertex count=2: sequential byte packing (6 bytes).
     let mut w3 = vec![3, 1, 3];
     for f in [0.0_f32, 0.0, 0.0, 255.0, 255.0, 255.0] {
         w3.extend_from_slice(&f.to_le_bytes());
@@ -364,7 +361,6 @@ fn transparency_only_override_uses_body_colour_and_compares_all_bodies() {
         .open("view0")
         .open("3dmodel")
         .open("includes");
-    // Multi-body occurrence matching body0's red colour but differing from body1's blue.
     s.open("assempart0").user_option("defaultcolor=1 0 0");
     s.open("part");
     s.open("/include library/shared/body0").colour([255, 0, 0]);
@@ -380,7 +376,6 @@ fn transparency_only_override_uses_body_colour_and_compares_all_bodies() {
     s.include("/include library/shared/body0");
     s.include("/include library/shared/body1");
     s.close().close();
-    // Single-body occurrence overriding only transparency.
     s.open("assempart1").user_option("defaulttransmission=0.5");
     s.open("part");
     s.include("/include library/shared/body0");
@@ -561,7 +556,6 @@ fn sub_segment_texture_and_material_property_override_body_with_texture() {
     image_record(&mut s, "img_a", &jpg_a);
     image_record(&mut s, "img_b", &jpg_b);
     s.material("diffuse texture=(tex_a)");
-    // Sub 0 keeps the same base colour but overrides texture to tex_b.
     s.open("body0sub0");
     s.colour([200, 200, 200]);
     texture_def(&mut s, "tex_b", "img_b");
@@ -570,7 +564,6 @@ fn sub_segment_texture_and_material_property_override_body_with_texture() {
         s.shell_placeholder().slot();
     }
     s.close();
-    // Sub 1 keeps the same base colour and texture but adds a distinct gloss value.
     s.open("body0sub1");
     s.colour([200, 200, 200]);
     s.raw(&[b'"', 1, 0x20]);
@@ -781,7 +774,6 @@ fn same_name_distinct_images_resolve_per_scope_and_global_conflict_reports_loss(
     let ir = decode_bytes(&part_package(&s.into_bytes()));
     assert_eq!(ir.model.assets.len(), 2);
 
-    // Conflicting global reopened images referenced without a local image report a loss.
     let mut s2 = Stream::new();
     s2.header(0).camera("default");
     s2.open("config0")
@@ -870,7 +862,6 @@ fn non_diffuse_material_channel_text_reports_texture_reduced() {
     s.open("instance0").open("part");
     s.open("/include library/shared/body0");
     s.colour([128, 128, 128]);
-    // Mask 0x01, channels bits 1..=4 (specular, mirror, transmission, emission).
     s.raw(&[b'"', 1, 0x1e]);
     for name in ["spec_tex", "mir_tex", "tr_tex", "em_tex"] {
         pstr(&mut s, name);
@@ -1020,7 +1011,6 @@ fn shell_uv_skips_extended_entity_attrs_and_prefers_27_over_28() {
     attrs.extend_from_slice(&2_u32.to_le_bytes());
     attrs.extend_from_slice(&[b'x', 0, b'y', 0]);
     attrs.push(0);
-    // Opaque attribute 28 precedes UV attribute 27.
     attrs.extend_from_slice(&[28, 2]);
     for f in [9.0_f32, 9.0, 9.0, 9.0] {
         attrs.extend_from_slice(&f.to_le_bytes());
@@ -1042,7 +1032,6 @@ fn shell_uv_skips_extended_entity_attrs_and_prefers_27_over_28() {
 fn inactive_config_skipped_and_colour_map_scoped_to_segment() {
     let mut s = Stream::new();
     s.header(0).camera("default");
-    // Inactive config0 carries an image and colour map.
     s.open("config0");
     s.raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00]);
     s.open("sheet0")
@@ -1056,7 +1045,6 @@ fn inactive_config_skipped_and_colour_map_scoped_to_segment() {
     s.close();
     s.include("/include library/shared/body0");
     s.close().close().close().close().close().close().close();
-    // Active config1 has sibling segment setting a colour map and body0 using ColourByIndex(0).
     s.open("config1");
     s.open("palette_holder");
     s.raw(&[0x0c, 0, 1, 0, 0, 0, 255, 0, 0]);
@@ -1211,7 +1199,6 @@ fn build_precedence_stream(case: PrecedenceCase) -> Vec<u8> {
     }
     s.open("part");
     s.open("/include library/shared/body0");
-    // Body colour green; sub0 red; sub1 has no own colour.
     s.colour([0, 255, 0]);
     s.open("body0sub0").colour([255, 0, 0]);
     for _ in 0..3 {
@@ -1349,7 +1336,6 @@ fn part_and_assembly_agree_across_node_ds_texture_and_lock_matrix() {
         }
     }
 
-    // Non-current display state respects face-colour lock just like the occurrence binding.
     for lock in [false, true] {
         let ir = decode_bytes(&build_precedence_stream(PrecedenceCase {
             as_assembly: true,
@@ -1486,7 +1472,6 @@ fn locked_node_without_colour_keeps_sub_transparency_over_body_colour() {
         s.open("part");
         s.open("/include library/shared/body0");
         s.colour([0, 255, 0]);
-        // sub0 sets only transmission (no colour); sub1 sets neither.
         s.open("body0sub0");
         s.raw(&[b'"', 1, 0x08, 0, 128, 128, 128]);
         for _ in 0..3 {

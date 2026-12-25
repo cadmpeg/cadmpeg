@@ -2,8 +2,6 @@
 
 use super::{ceil_count, exceeds_limit, SPLIT_RATIO};
 
-/// A whole number of eighth-turns must not gain a seed from last-place noise.
-/// A full circle is eight seeds, a semicircle four, a quarter two.
 #[test]
 fn an_exact_eighth_turn_multiple_is_stable_under_last_place_noise() {
     for (eighths, expected) in [(1.0_f64, 1), (2.0, 2), (4.0, 4), (8.0, 8)] {
@@ -21,7 +19,6 @@ fn an_exact_eighth_turn_multiple_is_stable_under_last_place_noise() {
     }
 }
 
-/// A sweep between two eighth-turn boundaries still rounds up.
 #[test]
 fn a_partial_eighth_turn_rounds_up() {
     for (eighths, expected) in [(0.5, 1), (1.5, 2), (3.5, 4), (7.5, 8)] {

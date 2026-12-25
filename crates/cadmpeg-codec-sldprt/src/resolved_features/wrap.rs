@@ -42,8 +42,6 @@ fn scalar(bytes: &[u8]) -> Option<f64> {
     candidates.next()
 }
 
-/// The scalar of the wrap object with the bytes `object`, which start with the
-/// name of its feature.
 fn object_scalar(object: &[u8]) -> Option<f64> {
     let count = usize::from(*object.get(5)?);
     if count == 0xff || object.get(2..5)? != [0xff, 0xfe, 0xff] {
@@ -52,7 +50,6 @@ fn object_scalar(object: &[u8]) -> Option<f64> {
     scalar(object.get(6 + count * 2..)?)
 }
 
-/// Retain the scalar that every lane which holds a wrap object states for it.
 pub(crate) fn enrich(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],

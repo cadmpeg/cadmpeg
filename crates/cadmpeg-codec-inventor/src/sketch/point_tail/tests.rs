@@ -284,16 +284,11 @@ fn a_point_on_a_circle_arc_uses_the_linear_tolerance_at_both_ends() {
     assert!(on_arc(radius, quarter, 0.0));
     assert!(on_arc(radius, quarter, quarter));
     assert!(on_arc(radius, quarter, quarter / 2.0));
-    // 1e-6 rad past a radius-5 end is 5e-6 cm of arc, outside the tolerance.
     assert!(!on_arc(radius, quarter, quarter + 1e-6));
-    // 1e-6 cm before the start is inside the tolerance.
     assert!(on_arc(radius, quarter, -1e-6 / radius));
-    // A radius of 0.01 cm needs 1e-4 rad of slack for 1e-6 cm of arc.
     assert!(on_arc(0.01, quarter, quarter + 1e-6 / 0.01));
     let gap = 1e-6;
     let sweep = std::f64::consts::TAU - gap;
-    // 5e-6 cm into a 1e-5 cm gap is outside both ends.
     assert!(!on_arc(10.0, sweep, sweep + 5e-6 / 10.0));
-    // 5e-7 cm into that gap is within 1e-6 cm of the end.
     assert!(on_arc(10.0, sweep, sweep + 5e-7 / 10.0));
 }

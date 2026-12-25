@@ -9,7 +9,6 @@ const SIDE: &str = "moFromSktEntSurfIdRep_c";
 const END: &str = "moEndFaceSurfIdRep_c";
 const FILLET: &str = "moFilletSurfIdRep_c";
 
-/// The hops of each vector of `lane`, in stream order.
 fn hops(
     lane: &FeatureInputLane,
     declared: &[&str],
@@ -46,8 +45,6 @@ fn a_tag_names_the_one_class_the_declaration_order_gives_it() {
         hops(&lane(&vectors), &[], &[])[1],
         Some(vec![vec![40, 9, 100, 0, 0, 0], vec![74, 9, 100, 0, 2]])
     );
-    // A class that `Config-N` declares precedes both, so one of the tags can
-    // name it.
     assert_eq!(hops(&lane(&vectors), &[FILLET], &[])[1], None);
 }
 
@@ -135,9 +132,6 @@ fn a_circular_hop_names_a_signed_instance() {
 
 #[test]
 fn tags_that_join_only_the_same_class_take_their_declaration_order() {
-    // The end-face hop's first word equals the one word of a side face, and
-    // no end face of its words survives, so both tags join the side class.
-    // One class takes one tag, so the declarations pair them.
     let vectors: [&[Option<Hop<'_>>]; 2] = [
         &[
             Some((Declared(END), [9, 100], &[1, 0])),

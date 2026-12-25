@@ -192,7 +192,6 @@ fn owned_sheet_reports_actual_rolling_ball_rail_movement() {
     assert!(adjusted.message.contains(&format!("{} mm", radius - 1.0)));
 }
 
-/// Appends the patches into an empty model and returns it with the refusal notes.
 #[track_caller]
 fn appended(patches: Vec<Patch>, roots: &BodyRoots) -> (CadIr, Vec<LossNote>) {
     let mut ir = CadIr::empty();
@@ -219,8 +218,6 @@ fn assert_valid_with_root(ir: &mut CadIr) {
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 
-/// Six planar faces of the axis-aligned box from `low` to `high`, wound outward.
-/// Face, edge and vertex numbers start at `base`.
 fn box_patches(low: Point3, high: Point3, base: usize, body_slot: usize) -> Vec<Patch> {
     let corners = [
         Point3::new(low.x, low.y, low.z),
@@ -345,8 +342,6 @@ fn transfer_fit_patches(patches: Vec<Patch>, faces: usize) -> Vec<LossNote> {
     notes
 }
 
-/// Each pcurve use runs from the vertex where its coedge starts to the vertex
-/// where the coedge ends.
 #[track_caller]
 fn assert_pcurve_uses_follow_their_coedges(ir: &CadIr) {
     let uses = test_geometry::assert_pcurve_uses_follow_their_coedges(&ir.geometry, 1.0e-9);
@@ -509,9 +504,6 @@ fn class_60_cavity_shell_stays_inward_on_same_region_while_distinct_lump_mints_n
         patches
     };
 
-    // Container 100 has outer shell (slot 20, order 0, positive) and cavity shell (slot 10, order 1, negative).
-    // Even with slot 10 < slot 20, shell order puts exterior 20 first and keeps cavity 10 inward on the same region.
-    // Container 200 is a second class-65 lump_ref (slot 30, order 0) and mints a second region.
     let mut patches = cube(0.0, 4.0, 100, 20);
     patches.extend(inward(cube(1.0, 3.0, 200, 10)));
     patches.extend(inward(cube(10.0, 12.0, 300, 30)));
@@ -559,8 +551,6 @@ fn class_60_cavity_shell_stays_inward_on_same_region_while_distinct_lump_mints_n
     assert_eq!(r0_shells.len(), 2);
     assert_eq!(r1_shells.len(), 1);
 
-    // Exterior shell (20) stays Forward; cavity shell (10) stays Reversed (inward, not flipped to lump);
-    // second lump shell (30) flips to Forward so its disjoint region has positive volume.
     let exterior_shell = r0_shells[0];
     let cavity_shell = r0_shells[1];
     let second_lump_shell = r1_shells[0];

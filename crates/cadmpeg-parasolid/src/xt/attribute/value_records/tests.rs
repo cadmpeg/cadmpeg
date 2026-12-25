@@ -3,8 +3,6 @@
 #[test]
 fn unowned_value_candidates_cannot_hide_referenced_values() {
     crate::test_support::with_decode_context(|_ctx| {
-        // These unowned bytes resemble a four-integer value and cover a
-        // complete referenced value. Ownership selects which frame may advance.
         let mut bytes = vec![0, 0x52];
         bytes.extend_from_slice(&4u32.to_be_bytes());
         bytes.extend_from_slice(&999u16.to_be_bytes());
@@ -32,8 +30,6 @@ fn unowned_value_candidates_cannot_hide_referenced_values() {
         assert_eq!(u32::from(records[0].xmt), 101);
         assert_eq!(records[0].value.as_slice(), [681]);
 
-        // A referenced enclosing value retains its complete frame; bytes in
-        // that payload do not become a nested independent record.
         let references = [999, 101].into_iter().collect();
         let candidates = super::value_record_candidates(&bytes, &references);
         assert_eq!(candidates.len(), 1);

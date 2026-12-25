@@ -21,7 +21,6 @@ impl Sha256Digest {
         Self::from_bytes(super::sha256(bytes))
     }
 
-    /// Hash borrowed extents in order and return their combined byte length.
     #[must_use]
     pub(crate) fn digest_chunks<'a>(chunks: impl IntoIterator<Item = &'a [u8]>) -> (u64, Self) {
         use sha2::{Digest, Sha256};

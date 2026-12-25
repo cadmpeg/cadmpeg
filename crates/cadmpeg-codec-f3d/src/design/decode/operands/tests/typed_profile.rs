@@ -69,9 +69,6 @@ fn entry(out: &mut Vec<u8>, primary_id: u64) {
     out.extend_from_slice(&[0; 8]);
 }
 
-/// Selection record 100, its paired header, the chain record 101 naming
-/// Sketch scope 77, record 102, and identity record 103 with one outer loop
-/// of three curves and one inner loop of one curve.
 fn chain(inner_loop: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     header(&mut bytes, b"264", 100);
@@ -360,8 +357,6 @@ fn sketchless_selection_of_another_asset_names_its_asset_guid() {
 
 const STATUS_REFERENCE: &str = "1ABFB679-C79B-4F24-AD6C-215A7DCE1AC4";
 
-/// `chain(false)` with status record 102 counting typed references to
-/// `targets` of type `guid`, followed by lost profile-reference record 120.
 fn chain_with_status(targets: &[u32], guid: &str, marker: &[u8]) -> Vec<u8> {
     let plain = chain(false);
     let status = plain
@@ -410,8 +405,6 @@ fn typed_profile_status_record_lists_lost_profile_references() {
     ))
     .expect("typed profile selection");
     assert!(!live.reference_lost());
-    // A reference of another type, or to a record without the marker, names
-    // no lost profile reference.
     for (guid, marker) in [
         (TYPE, &b"PROFILE_REFERENCE_LOST"[..]),
         (STATUS_REFERENCE, &b"EDGE_REFERENCE_LOST"[..]),
@@ -419,7 +412,6 @@ fn typed_profile_status_record_lists_lost_profile_references() {
         let selection = parse(&chain_with_status(&[120], guid, marker)).unwrap();
         assert!(selection.lost_reference_records.is_empty());
     }
-    // The plain chain has no status record fields.
     assert!(!parse(&chain(false)).unwrap().reference_lost());
 }
 
@@ -533,7 +525,6 @@ fn a_selection_of_sketch_curves_does_not_borrow_a_later_face_recipe() {
         DesignFeatureKind::Extrude,
         80,
     );
-    // The profile selection is the last reference, so no later one bounds it.
     scope
         .try_edit(|draft| {
             draft.frame_length = 192;

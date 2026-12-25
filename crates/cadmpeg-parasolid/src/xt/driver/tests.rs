@@ -5,8 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{XtLossFacts, XtStats};
 
-/// One `SP_CURVE` (xmt 538) on surface 226 whose pcurve is the B-curve 544, and
-/// the IR that holds that pcurve as the line from `(0.25, 0.5)` along `u`.
 fn surface_curve_fixture() -> (
     cadmpeg_ir::CadIr,
     crate::xt::graph::StreamView<'static>,
@@ -49,7 +47,6 @@ fn surface_curve_fixture() -> (
     (ir, view, BTreeMap::from([(544, pcurve_id)]))
 }
 
-/// The carrier maps that one stream's binding passes extend.
 #[derive(Default)]
 struct BindingMaps {
     surfaces: BTreeMap<u32, cadmpeg_ir::ids::SurfaceId>,

@@ -15,19 +15,15 @@ use crate::tolerance::EXTREMUM_PARAMETER_RESOLUTION;
 // resource-cap: MAX_EXTREMUM_REFINEMENT_STEPS = 4
 const MAX_EXTREMUM_REFINEMENT_STEPS: usize = 64;
 
-/// Equal panels each span between breaks is split into before sampling.
 const PANELS_PER_SPAN: u32 = 8;
 
-/// The extremes of a function on an interval.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Extrema {
     pub(crate) min: f64,
     pub(crate) max: f64,
-    /// `|f'|` times the final bracket width at each refined root.
     pub(crate) error: f64,
 }
 
-/// Sample abscissae of one panel: its ends and the Kronrod nodes.
 fn samples(a: f64, b: f64) -> impl Iterator<Item = f64> {
     const XGK: [f64; 7] = [
         0.991_455_371_120_812_6,
@@ -47,10 +43,6 @@ fn samples(a: f64, b: f64) -> impl Iterator<Item = f64> {
         .chain(std::iter::once(b))
 }
 
-/// The extremes of each of the `N` coordinates of `f` between `start` and
-/// `end`; `f` returns the coordinates and their derivatives. A bracket is
-/// bisected until it is below the parameter resolution or `|f'|` times its
-/// width is within `precision`. `charge` pays one unit per evaluation.
 pub(crate) fn extrema<const N: usize>(
     charge: &mut dyn FnMut(usize) -> Measure<()>,
     f: &mut dyn FnMut(f64) -> Measure<([f64; N], [f64; N])>,
@@ -199,7 +191,6 @@ mod tests {
 
     #[test]
     fn a_cubic_with_two_close_interior_extrema_is_found_within_resolution() {
-        // f(t) = (t − 0.5)³ − 1e-4·(t − 0.5) has extremes at 0.5 ± 0.00577…
         let c = 1.0e-4_f64;
         let mut f = |t: f64| -> Measure<([f64; 1], [f64; 1])> {
             let x = t - 0.5;
@@ -214,18 +205,12 @@ mod tests {
             let x = t - 0.5;
             Ok(([-(x * x * x - c * x)], [-(3.0 * x * x - c)]))
         };
-        // On [0.49, 0.51] both ends give g = 0 and the interior maximum at
-        // x = +root is positive.
         let [interior] = extrema(&mut free(), &mut g, 0.49, 0.51, &[], [0.0]).unwrap();
         assert!((interior.max - local_max.abs()).abs() <= 1.0e-15 + interior.error);
     }
 
     #[test]
     fn a_bracket_within_the_values_precision_is_not_refined() {
-        // A value known to 1e-12 with slope noise of 1e-11 changes slope sign
-        // between most samples, about 0.007 apart, so no bracket can move its
-        // extremes by more than the precision. A second coordinate shares the
-        // samples.
         let mut f = |t: f64| -> Measure<([f64; 2], [f64; 2])> {
             let noise = (1.0e4 * t).sin();
             Ok(([1.0e-15 * noise, t], [1.0e-11 * noise, 1.0]))

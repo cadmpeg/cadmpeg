@@ -8,7 +8,6 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use crate::loss::InventorLossCode;
 use crate::test_support::mirror::{pattern, refusal_cases, Fixture};
 
-/// The history projection of `source` among the records of `fixture`.
 fn history_of(fixture: &Fixture, source: PmDcPatternFeature) -> FeatureProjection {
     let arena = DecodeArena::new();
     let (ctx, _) =

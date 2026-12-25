@@ -260,8 +260,6 @@ fn feature_input_column_targets_join_many_inputs_through_sole_uses_and_rows() {
         }
     };
     let table = Some("column-table");
-    // By index % 5: no use, one use, two uses, a use outside a table, and a
-    // non-zero slot beside one slot-zero use.
     let mut uses = Vec::new();
     for (index, input) in inputs.iter().enumerate() {
         let row = index % 300;
@@ -452,7 +450,6 @@ fn column_row_uses_match_the_pairwise_join_over_many_rows_and_tables() {
             opening_block_offset: 8,
         })
         .collect::<Vec<_>>();
-    // Tables overlap, and every eighth lists one target row twice.
     let tables = (0..25_usize)
         .map(|table| DataBlockColumnIndexTable {
             id: format!("column-table#{table}"),

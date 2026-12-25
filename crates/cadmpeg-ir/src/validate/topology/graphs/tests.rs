@@ -27,8 +27,6 @@ fn radial_ring_crossing_keeps_error_order_and_owner() {
     assert_eq!(findings[1].message, "radial ring does not close");
 }
 
-/// A ring of two has opposite senses, where its shell states each use of the
-/// edge.
 #[test]
 fn a_ring_of_two_in_a_partial_shell_has_any_senses() {
     use crate::topology::{FaceLoops, Unstated};
@@ -52,8 +50,6 @@ fn a_ring_of_two_in_a_partial_shell_has_any_senses() {
     assert_eq!(findings(&ir), 0);
 }
 
-/// Faces with one vertex loop on each named vertex, each in the shell its
-/// index names.
 fn vertex_loop_model(faces: &[(&str, usize, &[&str])], shell_count: usize) -> crate::CadIr {
     use crate::ids::{FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId};
     use crate::topology::{Face, FaceLoops, Loop, LoopBoundary, Sense, Shell};
@@ -113,8 +109,6 @@ fn disconnected_shells(ir: &crate::CadIr) -> Vec<String> {
 
 #[test]
 fn shell_connectivity_joins_only_the_shells_own_faces() {
-    // Faces a and b share no vertex; c, in another shell, shares one with
-    // each. Faces d and e are joined by f in their own shell.
     let faces: [(&str, usize, &[&str]); 6] = [
         ("a", 0, &["1"]),
         ("b", 0, &["2"]),
@@ -129,7 +123,6 @@ fn shell_connectivity_joins_only_the_shells_own_faces() {
 
 #[test]
 fn shell_connectivity_through_one_vertex_shared_by_many_faces_is_linear() {
-    // Every ordered pair of faces on the shared vertex would be 2^32 steps.
     const FACES: usize = 1 << 16;
     let names: Vec<String> = (0..FACES).map(|index| index.to_string()).collect();
     let mut faces: Vec<(&str, usize, &[&str])> = names
@@ -224,8 +217,6 @@ fn a_region_mark_names_each_shell_once_and_none_its_shells_name() {
     assert_eq!(repeated(&ir), 1);
 }
 
-/// One body whose shells hold faces with no loops: each face is named, put in
-/// the shell its index names, and lies on a surface of its own of `kind`.
 fn loopless_model(faces: &[(&str, usize, &str)], shell_count: usize) -> crate::CadIr {
     use crate::geometry::analytic::{ConeSurface, CylinderSurface, PlaneSurface, SphereSurface};
     use crate::geometry::{PlacedSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -330,9 +321,6 @@ fn a_face_with_no_loops_is_the_only_face_of_its_shell_on_an_unbounded_surface() 
 
 #[test]
 fn a_marked_shell_is_checked_for_the_surface_alone() {
-    // A marked shell does not state how many faces it holds, so two faces in
-    // it may be the only ones stated of two shells; the plane face is still
-    // a face with no loops on a plane.
     let mut ir = loopless_model(&[("a", 0, "sphere"), ("b", 0, "plane")], 1);
     ir.geometry.shells[0].unstated = Some(crate::topology::Unstated::Members);
     assert_eq!(
@@ -378,7 +366,6 @@ fn a_partial_face_is_exempt_and_exempts_no_other_face() {
     let mut ir = loopless_model(&[("a", 0, "plane")], 1);
     partial(&mut ir, "test:model:face#a");
     assert!(loopless_findings(&ir).is_empty());
-    // A complete face beside the partial face in its shell.
     let mut ir = loopless_model(&[("a", 0, "plane"), ("b", 0, "cone")], 1);
     partial(&mut ir, "test:model:face#a");
     assert_eq!(
@@ -394,8 +381,6 @@ fn a_partial_face_is_exempt_and_exempts_no_other_face() {
             ),
         ]
     );
-    // A complete face in another shell of the region that holds the partial
-    // face.
     let mut ir = loopless_model(&[("a", 0, "plane"), ("b", 1, "cylinder")], 2);
     partial(&mut ir, "test:model:face#a");
     assert_eq!(
@@ -460,8 +445,6 @@ fn dense_graph_checks_match_expected_findings_above_parallel_threshold() {
 
     let base = crate::examples::unit_cube().unwrap();
     let mut ir = base.clone();
-    // Duplicate coedges in valid 2-rings up past PARALLEL_THRESHOLD (8192)
-    // plus one deliberately broken equal-sense ring and one unclosed ring.
     let template_a = base.geometry.coedges[0].clone();
     let template_b = base.geometry.coedges[1].clone();
     ir.geometry.coedges.clear();
@@ -509,7 +492,6 @@ fn dense_graph_checks_match_expected_findings_above_parallel_threshold() {
         .as_deref()
         .is_some_and(|e| e.ends_with("#p2000b")));
 
-    // Verify the other dense graph passes run cleanly and deterministically.
     let mut recip = Vec::new();
     check_child_list_reciprocity(&ir, &mut recip, None);
     let mut wire = Vec::new();
@@ -527,8 +509,6 @@ fn duplicate_ids_match_last_wins_and_reciprocity_by_id() {
     use crate::ids::{BodyId, CoedgeId, EdgeId};
     use crate::topology::BodyKind;
 
-    // 1. check_child_list_reciprocity: duplicate Shell/Loop/Coedge records with
-    // the same id and same owner must not emit spurious `topology.not-listed`.
     let mut dup_recip = crate::examples::unit_cube().unwrap();
     let dup_shell = dup_recip.geometry.shells[0].clone();
     let dup_loop = dup_recip.geometry.loops[0].clone();
@@ -543,7 +523,6 @@ fn duplicate_ids_match_last_wins_and_reciprocity_by_id() {
         "expected no spurious not-listed findings on duplicate ids, got {recip_findings:?}"
     );
 
-    // 2. check_coedge_pairing: duplicate coedge id resolves last-wins (`C2`).
     let mut dup_coedges = crate::examples::unit_cube().unwrap();
     let mut c1 = dup_coedges.geometry.coedges[0].clone();
     let mut d = dup_coedges.geometry.coedges[1].clone();
@@ -571,7 +550,6 @@ fn duplicate_ids_match_last_wins_and_reciprocity_by_id() {
         3
     );
 
-    // 3. check_wire_topology: duplicate region id resolves last-wins (`B2`).
     let mut dup_wire = crate::examples::unit_cube().unwrap();
     let wire_body_id = BodyId::mint("test:model:body#wire").unwrap();
     let solid_region = dup_wire.geometry.regions[0].clone();
@@ -581,7 +559,6 @@ fn duplicate_ids_match_last_wins_and_reciprocity_by_id() {
     dup_wire.geometry.bodies.push(wire_body);
     let mut wire_region = solid_region.clone();
     wire_region.body = wire_body_id.clone();
-    // First region points to Solid, second (last-wins) points to Wire -> warning emitted.
     dup_wire.geometry.regions = vec![solid_region.clone(), wire_region.clone()];
     let mut wire_findings = Vec::new();
     super::check_wire_topology(&dup_wire, &mut wire_findings, None);
@@ -590,7 +567,6 @@ fn duplicate_ids_match_last_wins_and_reciprocity_by_id() {
             && f.entity.as_deref() == Some(wire_body_id.as_str())
     }));
 
-    // Reverse order: Wire first, Solid last -> no wire-body-contains-faces warning.
     dup_wire.geometry.regions = vec![wire_region, solid_region];
     wire_findings.clear();
     super::check_wire_topology(&dup_wire, &mut wire_findings, None);

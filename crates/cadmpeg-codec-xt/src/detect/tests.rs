@@ -7,7 +7,6 @@ use cadmpeg_parasolid::xt::file::read;
 use super::preamble_metadata;
 use crate::loss::XtLossCode;
 
-/// The fixture preamble with `line` inserted after the section line `section`.
 fn preamble_with(section: &str, line: &str) -> Vec<u8> {
     let bytes = transmit_file_preamble("binary", "\n");
     let head = format!("{section}\n");

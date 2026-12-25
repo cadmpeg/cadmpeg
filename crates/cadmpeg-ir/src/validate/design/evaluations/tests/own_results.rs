@@ -12,8 +12,6 @@ use crate::validate::design::fixture::{
     assert_finding, assert_no_finding_containing, document, feature, id,
 };
 
-/// The fixture with its timeline an unordered group of the extrude and the
-/// fillet, each of which has a result of its own.
 fn grouped() -> CadIr {
     let mut ir = document();
     ir.design.containers[0] = Container::Unordered {

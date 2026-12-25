@@ -6,15 +6,8 @@ use cadmpeg_ir::design::regions::chains::path;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 
-/// How far the ends of two curves of a chain can lie apart, in millimetres.
 const EPS_CHAIN_END_MM: f64 = 1.0e-6;
 
-/// The order in which `curves` make one chain, open or closed, by their
-/// indices. The chain runs the way in which more of its curves run from their
-/// own start to their own end; the flag is whether the stored curves state that
-/// way and its start: all of them run it, and an end is free. A closed chain
-/// has no free end, so its start is the first curve. `None` where they make
-/// none, or where a curve has no known ends and is not alone.
 pub(super) fn order(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
     if let [curve] = curves {
         if curve.ends().is_none() {
@@ -32,7 +25,6 @@ pub(super) fn order(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
     Some((order, stated))
 }
 
-/// The curve of a sketch entity.
 pub(super) fn curve(definition: &EntityDefinition<Planar>) -> Option<&PlanarCurve> {
     match definition {
         EntityDefinition::Free(curve) => Some(curve),
@@ -68,7 +60,6 @@ mod tests {
     fn the_curves_of_a_chain_stand_in_its_order() {
         let first = line([0.0, 0.0], [0.0, -5.0]);
         let last = line([3.0, 0.0], [2.0, 0.0]);
-        // A quarter turn about (1, 0) from (2, 0) to (1, 1), and a line to the origin.
         let arc = PlanarCurve::Arc {
             center: point(1.0, 0.0),
             radius: PositiveLength::new(1.0).unwrap(),
@@ -86,7 +77,6 @@ mod tests {
         let down = line([0.0, 1.0], [0.0, 0.0]);
         assert_eq!(chain(&[down, oval, last.clone()]), Some(vec![2, 1, 0]));
         let curves = [bridge, first, arc, last];
-        // The last line, the arc and the bridge run towards the first line.
         assert_eq!(chain(&curves), Some(vec![3, 2, 0, 1]));
         assert_eq!(chain(&curves[..2]), Some(vec![0, 1]));
     }

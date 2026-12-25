@@ -15,12 +15,10 @@ pub(crate) fn to_value<T: Serialize>(value: &T) -> serde_json::Value {
     json::to_value(value).unwrap()
 }
 
-/// Reads `text` strictly under the desktop ceilings.
 pub(crate) fn read_desktop<T: DeserializeOwned>(text: &str) -> Result<T, CodecError> {
     read::from_str(text, &ResourceLimits::desktop())
 }
 
-/// Reads `text`, requires a refusal, and returns its message.
 #[track_caller]
 pub(crate) fn refuses<T: DeserializeOwned + Debug>(text: &str) -> String {
     match read_desktop::<T>(text) {
@@ -29,8 +27,6 @@ pub(crate) fn refuses<T: DeserializeOwned + Debug>(text: &str) -> String {
     }
 }
 
-/// Writes `value`, reads it back strictly, writes it again, and requires the
-/// same bytes. Returns the text and the value read from it.
 fn rewritten<T: Serialize + DeserializeOwned>(value: &T) -> Result<(String, T), String> {
     let first = json::to_string(value).map_err(|error| error.to_string())?;
     let back: T = read_desktop(&first).map_err(|error| format!("{first}: {error}"))?;
@@ -41,7 +37,6 @@ fn rewritten<T: Serialize + DeserializeOwned>(value: &T) -> Result<(String, T), 
     Ok((first, back))
 }
 
-/// A strict round trip that requires the same bytes and the same value.
 pub(crate) fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(
     value: &T,
 ) -> Result<(), String> {
@@ -52,20 +47,16 @@ pub(crate) fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(
     Ok(())
 }
 
-/// A strict round trip that requires the same bytes, for a type with no
-/// equality.
 pub(crate) fn round_trip_bytes<T: Serialize + DeserializeOwned>(value: &T) -> Result<(), String> {
     rewritten(value).map(drop)
 }
 
-/// The failures of a set of round trips.
 #[derive(Default)]
 pub(crate) struct Report {
     pub(crate) failures: Vec<String>,
 }
 
 impl Report {
-    /// Round-trips every sample of one type.
     #[track_caller]
     pub(crate) fn check<T: Serialize + DeserializeOwned + PartialEq + Debug>(
         &mut self,
@@ -75,7 +66,6 @@ impl Report {
         self.collect(name, samples, round_trip);
     }
 
-    /// Round-trips every sample of one type and compares the bytes only.
     #[track_caller]
     pub(crate) fn check_bytes<T: Serialize + DeserializeOwned>(
         &mut self,

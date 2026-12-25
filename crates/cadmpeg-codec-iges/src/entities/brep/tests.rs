@@ -205,8 +205,6 @@ fn topology_that_needs_a_quarantined_edge_list_is_dropped_with_its_part() {
         .unwrap()
         .split(", ")
         .collect::<Vec<_>>();
-    // The loop, face and shell entities mint no single id; the body names
-    // the solid.
     assert_eq!(dropped, bodies, "{}", edges.message);
     for record in &native.arenas()["entities"] {
         assert!(!dropped.contains(&record.id()), "{}", edges.message);
@@ -265,8 +263,6 @@ fn shared_composite_pcurve_loop_file(uses: usize) -> Vec<u8> {
 
 #[test]
 fn decode_resolves_a_pcurve_shared_by_many_edge_uses_like_a_single_reference() {
-    // Raising 64 spans to degree 127 needs 2^20 blends; resolving the
-    // composite per edge use would cost that once for each use.
     let decode = |uses| decode(shared_composite_pcurve_loop_file(uses));
     let use_pcurves = |result: &cadmpeg_ir::codec::DecodeResult| {
         let geometry = &result.ir().geometry;
@@ -518,11 +514,6 @@ fn reversed_face_use_lists_parameter_curves_in_traversal_order() {
 
 #[test]
 fn a_brep_input_read_only_by_a_dropped_loop_is_lost_with_its_give_up() {
-    // The second edge use of the loop D17 names the parameter curve D15,
-    // whose Parameter Data is quarantined. The loop and the face D19 that
-    // uses it are dropped with D15, and so are the edge list D11 and the
-    // vertex list D9 that only the loop reads: the give-up of D15 is the one
-    // entry for the lost face.
     let source = include_bytes!("../../../tests/golden/fixtures/explicit_cylinder_seam.igs");
     let result = IgesCodec
         .decode(&mut Cursor::new(source.to_vec()), &DecodeOptions::default())
@@ -810,7 +801,6 @@ fn type186_parallel_bodies_match_serial_and_refuse_deterministically() {
         result.report().losses
     );
 
-    // Trigger entity-limit refusal during the second Type 186 body.
     let mut options = DecodeOptions::default();
     options.policy.limits.max_entities = 175;
     let err = IgesCodec

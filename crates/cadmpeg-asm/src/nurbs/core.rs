@@ -27,13 +27,10 @@ macro_rules! propagate_resource {
     };
 }
 
-/// Read `count` control points in the marker-selected form, scaling positions to
-/// millimetres.
 fn control_points(cur: &mut Cur<'_>, count: usize, marker: BsplineMarker) -> Option<ReadPoles3> {
     collect_poles(count, marker, || cur.take_f64())
 }
 
-/// A surface block with the token positions of the fields that an edit writes.
 struct SurfaceBlock {
     surface: NurbsSurface,
     /// The U degree; the V degree follows it.
@@ -83,8 +80,6 @@ fn located_surface_block(toks: &[Token], marker_pos: usize) -> Option<SurfaceBlo
     let v_start = cur.pos();
     let (v_knots, n_poles_v) = knots(&mut cur, usize::try_from(n_uniq_v).ok()?, degree_v)?;
     let controls = cur.pos();
-    // A larger cached grid is not recovered; the surface keeps its native
-    // carrier.
     let pole_count = n_poles_u.checked_mul(n_poles_v)?;
     if cadmpeg_core::decode::u64_from_index(pole_count) > MAX_RECOVERY_SURFACE_POLES {
         return None;
@@ -118,7 +113,6 @@ fn located_surface_block(toks: &[Token], marker_pos: usize) -> Option<SurfaceBlo
     })
 }
 
-/// A curve block with the token positions of the fields that an edit writes.
 struct CurveBlock {
     curve: NurbsCurve,
     /// The degree; the closure follows it.
@@ -183,7 +177,6 @@ struct Opening<'a> {
 }
 
 impl<'a> Opening<'a> {
-    /// `None` when `scope` names no construction.
     fn read(scope: &'a [Token]) -> Option<Self> {
         let [Token::SubtypeOpen, Token::Ident(name) | Token::SubIdent(name), fields @ ..] = scope
         else {
@@ -204,9 +197,6 @@ impl<'a> Opening<'a> {
     }
 }
 
-/// The block of `scope` that is the solved surface itself: the surface that
-/// opens the construction, before its components and supports, and the last
-/// valid one of a scope that opens with another field.
 fn located_solved_surface(scope: &[Token]) -> Option<SurfaceBlock> {
     let markers = toks::owned_marker_positions(scope)?;
     let decode = |marker| located_surface_block(scope, marker);
@@ -221,11 +211,6 @@ pub(super) fn solved_surface_block(scope: &[Token]) -> Option<(NurbsSurface, usi
     located_solved_surface(scope).map(|block| (block.surface, block.controls.end))
 }
 
-/// The block of `scope` that is the solved curve itself. A cache-first
-/// construction opens with it, or stores none under another cache form. Every
-/// other construction stores it after its supports and source curves, as the
-/// last block. A `subset_int_cur` without a revision opens with its parent
-/// curve. An early-close projection holds its source curve only.
 fn located_solved_curve(scope: &[Token]) -> Option<CurveBlock> {
     if is_early_close_projection(scope) {
         return None;
@@ -252,9 +237,6 @@ fn located_solved_curve(scope: &[Token]) -> Option<CurveBlock> {
     }
 }
 
-/// Whether `scope` is a projection that closes directly after its source curve
-/// and one flag. Its solved curve follows the scope. The other forms end in the
-/// solved curve and its fit tolerance.
 fn is_early_close_projection(scope: &[Token]) -> bool {
     let opening = Opening::read(scope);
     matches!(
@@ -268,22 +250,16 @@ fn is_early_close_projection(scope: &[Token]) -> bool {
     ) && matches!(scope, [.., Token::True | Token::False, Token::SubtypeClose])
 }
 
-/// The scope of the early-close projection that `toks` owns, and the index of its
-/// first token. Such a scope can hold references only and no block.
 pub(super) fn located_early_close_projection(toks: &[Token]) -> Option<(usize, &[Token])> {
     let start = toks::find_owned_intcurve_subtype(toks, "proj_int_cur")?;
     let scope = toks::subtype_span(toks, start)?.tokens();
     is_early_close_projection(scope).then_some((start, scope))
 }
 
-/// The scope that the solved curve of `toks` belongs to, and the index of its first
-/// token.
 fn located_curve_scope(toks: &[Token]) -> Option<(usize, &[Token])> {
     located_early_close_projection(toks).or_else(|| toks::located_cache_scope(toks))
 }
 
-/// The solved curve of the construction whose scope is `place` in `record`,
-/// and the tokens that its positions count in. They start with the scope.
 fn placed_solved_curve<'t>(
     record: &'t [Token],
     place: (usize, &'t [Token]),
@@ -296,7 +272,6 @@ fn placed_solved_curve<'t>(
     Some((scope, located_solved_curve(scope)?))
 }
 
-/// The solved curve of [`placed_solved_curve`], and the token after its block.
 pub(super) fn solved_curve_and_next<'t>(
     record: &'t [Token],
     place: (usize, &'t [Token]),
@@ -305,19 +280,14 @@ pub(super) fn solved_curve_and_next<'t>(
     Some((block.curve, tokens.get(block.controls.end)))
 }
 
-/// The solved curve that `scope` itself holds.
 fn solved_curve(scope: &[Token]) -> Option<NurbsCurve> {
     located_solved_curve(scope).map(|block| block.curve)
 }
 
-/// Decode the face-surface cache of a spline surface record from its payload
-/// tokens.
 pub(super) fn surface_cache(toks: &[Token]) -> Option<NurbsSurface> {
     surface_cache_block(toks).map(|(surface, _)| surface)
 }
 
-/// The face-surface cache of [`surface_cache`] with the fit tolerance that
-/// every spline-surface subtype stores directly after its solved surface.
 fn surface_cache_with_stored_fit(toks: &[Token]) -> Option<NurbsSurface> {
     let (mut surface, fit) = surface_cache_block(toks)?;
     if let Some(value) = fit {
@@ -328,7 +298,6 @@ fn surface_cache_with_stored_fit(toks: &[Token]) -> Option<NurbsSurface> {
     Some(surface)
 }
 
-/// The face-surface cache and the double that follows its block.
 fn surface_cache_block(toks: &[Token]) -> Option<(NurbsSurface, Option<f64>)> {
     let scope = toks::cache_scope(toks)?;
     let (surface, end) = solved_surface_block(scope)?;
@@ -339,8 +308,6 @@ fn surface_cache_block(toks: &[Token]) -> Option<(NurbsSurface, Option<f64>)> {
     Some((surface, tolerance))
 }
 
-/// Decode a subtype's own surface cache. Variable blends select the cache
-/// clause read by their grammar; an inline support is a separate surface.
 pub(super) fn owned_surface_cache(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: toks::SubtypeScope<'_>,
@@ -366,7 +333,6 @@ fn surface_cache_with_fit(tokens: &[Token], marker: usize) -> Option<NurbsSurfac
     with_fit(surface_block(tokens, marker)?, tokens)
 }
 
-/// `surface` with the fit tolerance that follows its block at `end`.
 fn with_fit((mut surface, end): (NurbsSurface, usize), tokens: &[Token]) -> Option<NurbsSurface> {
     if let Some(Token::Double(value)) = tokens.get(end) {
         surface.set_cache_fit_tolerance(Some(
@@ -376,31 +342,20 @@ fn with_fit((mut surface, end): (NurbsSurface, usize), tokens: &[Token]) -> Opti
     Some(surface)
 }
 
-/// Decode the solved 3D curve of a procedural curve record from its payload
-/// tokens. Surface and 2D pcurve blocks do not parse as a 3D curve block.
 pub(super) fn curve_cache(toks: &[Token]) -> Option<NurbsCurve> {
     placed_solved_curve(toks, located_curve_scope(toks)?).map(|(_, block)| block.curve)
 }
 
-/// Decode the solved 3D curve a subtype scope itself owns.
 pub(super) fn owned_curve_cache(scope: toks::SubtypeScope<'_>) -> Option<NurbsCurve> {
     solved_curve(scope.tokens())
 }
 
-/// A scope either supplies a cache, allows a reference search, or rejects
-/// cache recovery. Rejection must not substitute one of its support caches.
 enum CacheLookup<T> {
     Found(T),
     Missing,
     Rejected,
 }
 
-/// Decode the cache of each scope the `{ref N}` references in `toks` reach,
-/// depth first in stream order. A visited set breaks reference cycles.
-///
-/// [`toks::SubtypeTable::span`] answers with the balanced scope the reference
-/// names, so `decode_scope` reads a proven scope and needs no walk of its own
-/// to establish one.
 fn cache_from_subtype_refs<T, E>(
     toks: &[Token],
     table: &toks::SubtypeTable,
@@ -417,16 +372,6 @@ fn cache_from_subtype_refs<T, E>(
         if !seen.insert(index) {
             continue;
         }
-        // The doc states what the index means. `docs/formats/asm.md`: "A named
-        // `ref N` scope or compact `0x0F LONG N 0x10` scope nested inside a
-        // surface, curve, or pcurve body indexes a per-file subtype table, not
-        // a byte offset. Each subtype definition -- a `0x0F` opening followed
-        // by a `0x0d`/`0x0e` name token other than `ref` -- contributes one
-        // table entry in stream order." An index at or beyond the table's
-        // length therefore names no definition the stream states. What the
-        // decoder does about it is the decoder's decision: the search refuses
-        // the stream rather than skipping the reference and reading the one
-        // behind it.
         let target = table.span(index)?;
         match decode_scope(target) {
             Ok(CacheLookup::Found(decoded)) => return Some(Ok(decoded)),
@@ -485,7 +430,6 @@ fn cache_resolving_refs(
     })
 }
 
-/// Read the owned cache, resolving a direct subtype-table alias.
 pub(super) fn owned_surface_cache_resolving_refs(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: toks::SubtypeScope<'_>,
@@ -494,9 +438,6 @@ pub(super) fn owned_surface_cache_resolving_refs(
     if let Some(cache) = owned_surface_cache(ctx, scope) {
         return Some(cache);
     }
-    // Only a reference scope aliases another construction. References inside
-    // a named construction are its supports or guides, whose caches use their
-    // own parameter charts and cannot stand in for the owner's missing cache.
     let index = match scope.interior() {
         [Token::Ident(name), Token::Long(index)] if name == "ref" => *index,
         [Token::Long(index)] => *index,
@@ -515,9 +456,6 @@ pub fn curve_cache_resolving_refs(
         .or_else(|| curve_from_subtype_refs(toks, table, |scope| curve_cache(scope.tokens())))
 }
 
-/// The curve that `decode_scope` reads in the first scope that has one, of those
-/// that the references in `toks` reach. An early-close projection ends the search:
-/// the curves that it refers to are its source and those of its supports.
 fn curve_from_subtype_refs(
     toks: &[Token],
     table: &toks::SubtypeTable,
@@ -536,7 +474,6 @@ fn curve_from_subtype_refs(
     Some(curve)
 }
 
-/// [`owned_curve_cache`], following subtype-table references.
 pub(super) fn owned_curve_cache_resolving_refs(
     scope: toks::SubtypeScope<'_>,
     table: &toks::SubtypeTable,
@@ -585,14 +522,12 @@ impl SurfacePatchLayout {
     }
 }
 
-/// The payload bytes of a run of tagged doubles.
 struct DoubleRun {
     start: usize,
     count: usize,
 }
 
 impl DoubleRun {
-    /// A tag byte and the value.
     const DOUBLE_LEN: usize = 9;
 
     fn new(payload: &LexedPayload, scope_start: usize, tokens: &Range<usize>) -> Option<Self> {
@@ -694,7 +629,6 @@ pub fn final_curve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<Cu
     CurvePatchLayout::new(&payload, start, block)
 }
 
-/// Read the surface block at the byte `position`, and move `position` past it.
 pub(super) fn take_surface_block(
     bytes: &[u8],
     position: &mut usize,
@@ -707,7 +641,6 @@ pub(super) fn take_surface_block(
     })
 }
 
-/// Read the 3D curve block at the byte `position`, and move `position` past it.
 pub(super) fn take_curve_block(
     bytes: &[u8],
     position: &mut usize,
@@ -1062,8 +995,6 @@ mod tests {
             }]
         }
         let mut policy = DecodePolicy::service();
-        // One procedural reference, one cache admission and one blend value;
-        // the cycle adds no depth.
         policy.limits.max_recursion_depth = 3;
         for name in crate::nurbs::blend::VARIABLE_BLEND_NAMES {
             for side in [3, 9] {

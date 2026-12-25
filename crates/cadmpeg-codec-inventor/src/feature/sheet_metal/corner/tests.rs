@@ -194,9 +194,6 @@ type Projected = (
     Vec<LossNote>,
 );
 
-/// Project corners at `records`. Each corner has its own flange over one plate
-/// and bend. With `bend_edges`, the plate and bend are active neutral history
-/// and the bend attaches that many edges.
 fn project_corners(
     records: &[u32],
     properties: &[PmDcFeatureProperty],
@@ -307,7 +304,6 @@ fn project_corners(
     (ids, added, options, operations, losses)
 }
 
-/// A paired bend that attaches `edges` generated edges.
 fn attached_bend(plate: cadmpeg_ir::design::ids::FeatureId, edges: usize) -> Operation {
     use crate::feature::operation::operands::{Bend, BendRelief, GeneratedEdge};
     use cadmpeg_core::text::NonBlankString;
@@ -419,7 +415,6 @@ fn project_treatment(
     (corner, codes)
 }
 
-/// Control, relief form, and secondary form.
 type Treatment = (bool, (i16, u16), (i16, u16));
 
 const ASSUMED_TREATMENTS: [Treatment; 3] = [
@@ -469,8 +464,6 @@ struct Seam {
     producer: u64,
 }
 
-/// A seam of two edges of a preceding feature with a gap of 2.5 mm and a
-/// relief size of 4.5 mm.
 fn seam(form: (i16, u16), relief: (i16, u16)) -> Seam {
     let mut slots = vec![0; 20];
     for (slot, value) in [(0, 15), (3, 20), (5, 7), (12, 21), (13, 16)] {
@@ -486,7 +479,6 @@ fn seam(form: (i16, u16), relief: (i16, u16)) -> Seam {
 }
 
 impl Seam {
-    /// The seam reading of the projection, and its losses.
     fn project(self) -> (Option<SeamRead>, Vec<LossNote>) {
         use crate::design::ParameterValue;
         use crate::feature::node::NodeKind;

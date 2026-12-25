@@ -91,14 +91,10 @@ fn occurrence(id: &str, reference: Option<&str>) -> cadmpeg_ir::products::Occurr
     occurrence
 }
 
-/// States the instance tree `parents` names, by position, as the decoder
-/// builds it.
 fn place(ir: &mut cadmpeg_ir::CadIr, parents: &[Option<usize>]) {
     ir.model.product_definitions = crate::tree::owned_by(&mut ir.model.occurrences, parents);
 }
 
-/// Stores `rows` in the native namespace, binds them to the occurrences of `ir`
-/// and returns the rows as bound.
 #[track_caller]
 fn bind_rows(
     ctx: &DecodeContext<'_>,
@@ -348,11 +344,8 @@ fn scene_rows_inside_an_unread_document_have_their_own_loss() {
         (record("twin-a"), [3, 21]),
         (record("twin-b"), [3, 21]),
     ]);
-    // Inside the link: one and two levels deeper.
     let mut world = encoded(&[3, 17, 3, 29]);
     world.extend(encoded(&[3, 17, 3, 29, 3, 31]));
-    // Not inside an unread document: under a read definition, under a shared path, under no
-    // occurrence, and in a mixed tagged path.
     world.extend(encoded(&[3, 19, 3, 29]));
     world.extend(encoded(&[3, 21, 3, 29]));
     world.extend(encoded(&[3, 23, 3, 29]));
@@ -501,7 +494,6 @@ fn scene_expansion_refusal_binds_children_listed_per_placement() {
         occurrence("f3d:test:occurrence#second:child", Some("second-child")),
     ];
     place(&mut ir, &[None, None, Some(0), Some(1)]);
-    // One definition placed twice lists the children of both placements.
     let shared = ir.model.occurrences[0].prototype.clone();
     let other = ir.model.occurrences[1].prototype.clone();
     ir.model.occurrences[1].prototype = shared.clone();

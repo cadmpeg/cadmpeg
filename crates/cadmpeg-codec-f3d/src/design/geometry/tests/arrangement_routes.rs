@@ -6,9 +6,6 @@ const ARRANGEMENT_FACE_TEST_TOLERANCE: f64 = 1.0e-7;
 
 #[test]
 fn every_curve_arrangement_joins_collinear_runs_and_t_junctions() {
-    // A 10 x 4 rectangle whose top runs as two collinear lines, split by a
-    // divider that ends on the one-piece bottom line, with a profile table
-    // that knows only the outline.
     let sketch_id = SketchId::mint("synthetic:test:id#collinear-plate").unwrap();
     let entities = vec![
         line_entity(

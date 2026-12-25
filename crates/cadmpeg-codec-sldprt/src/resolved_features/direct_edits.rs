@@ -143,7 +143,6 @@ pub(super) fn move_body_selection_at(payload: &[u8], offset: usize) -> Option<Ve
         .map(|record| record.local_body_ids)
 }
 
-/// Add translation laws carried by Move Face direction-spec children.
 pub(crate) fn enrich_history_move_face_translations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -171,9 +170,6 @@ pub(crate) fn enrich_history_move_face_translations(
     }
 }
 
-/// The direction of each Move Face whose direction spec is one line
-/// reference, by its history record. `part_version` selects the line-block
-/// form ([`line_blocks`]).
 pub(crate) fn move_face_directions(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -247,7 +243,6 @@ pub(crate) fn move_face_directions(
     directions
 }
 
-/// Add non-copy translations carried by Move/Copy Body data children.
 pub(crate) fn enrich_history_move_body_translations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -271,8 +266,6 @@ pub(crate) fn enrich_history_move_body_translations(
     }
 }
 
-/// The translation of each Move/Copy Body that moves without a copy, by its
-/// history record.
 pub(crate) fn move_body_translations(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],

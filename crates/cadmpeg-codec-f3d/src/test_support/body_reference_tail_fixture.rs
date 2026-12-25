@@ -63,7 +63,6 @@ pub(crate) fn metadata(frame: PrimaryRecordFrame, version: u32) -> Vec<u8> {
     metadata_of("9716F783-676D-42E0-93F9-EBF273E7C035", frame, version)
 }
 
-/// A type table that registers `frame` as a record of the type `guid`.
 pub(crate) fn metadata_of(guid: &str, frame: PrimaryRecordFrame, version: u32) -> Vec<u8> {
     super::placement_construction::metadata(
         frame,

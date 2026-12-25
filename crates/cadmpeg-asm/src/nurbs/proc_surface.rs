@@ -105,7 +105,6 @@ impl DecodedProceduralSurface {
         &self.definition
     }
 
-    /// Return the tolerance stored outside a legacy construction.
     #[cfg(test)]
     pub(crate) fn legacy_cache_fit_tolerance(&self) -> Option<f64> {
         match self.cache {
@@ -114,7 +113,6 @@ impl DecodedProceduralSurface {
         }
     }
 
-    /// Return the effective fit tolerance of the solved surface cache.
     pub(crate) fn cache_fit_tolerance(&self) -> Option<f64> {
         match self.cache {
             ProceduralSurfaceCache::Legacy(tolerance) => tolerance,
@@ -722,8 +720,6 @@ pub(super) fn decode_nullable_embedded_pcurve(
     })
 }
 
-/// Decode a `nullbs`-or-2D-block pcurve slot. Token-space counterpart of
-/// [`decode_nullable_embedded_pcurve`].
 pub(super) fn nullable_embedded_pcurve(cur: &mut Cur<'_>) -> Option<Nullable<PcurveNurbs>> {
     let saved = cur.pos();
     if cur.take_ident() == Some("nullbs") {
@@ -740,8 +736,6 @@ pub(super) fn g2_side(cur: &mut Cur<'_>) -> Option<EmbeddedG2Side> {
     let EmbeddedSupport { surface, chart, .. } = embedded_support(cur)?;
     let (curve, curve_end) = curve_block(cur.toks(), cur.pos())?;
     cur.set_pos(curve_end);
-    // The first pcurve is the contact track in the support chart, as the
-    // primary pcurve of a rolling-ball side is.
     let mut first = nullable_embedded_pcurve(cur)?.value();
     if let Some(pcurve) = &mut first {
         chart.normalize(pcurve)?;
@@ -788,11 +782,6 @@ fn g2_blend_spl_sur(
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // Revision-gated layout: revision integer, two scalars, two sides in
-        // the variable-blend side layout, center curve with endpoints, two
-        // radii, radius selector, optional U/V bounds, shape prologue,
-        // shared tail, and three trailing integers. The modern name uses this
-        // layout.
         (name == "g2_blend_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let leading_parameters = [cur.take_f64()?, cur.take_f64()?];
@@ -1930,7 +1919,6 @@ fn revision_loft_section(
     asm_extension_present: bool,
 ) -> Option<Result<Vec<EmbeddedLoftSectionEntry>, cadmpeg_core::CodecError>> {
     let count = usize::try_from(cur.take_long()?).ok()?;
-    // Each entry consumes at least one double token for its parameter.
     let count = bounded_len(
         cadmpeg_core::decode::u64_from_index(count),
         1,
@@ -1974,7 +1962,6 @@ fn loft_subdata_form(
     } else {
         usize::try_from(column_count).ok()?
     };
-    // Each row has one parameter pair, its column pairs, and a revision pair.
     let pairs_per_row = 1usize
         .checked_add(columns_to_read)?
         .checked_add(usize::from(revision && type_code != 211))?;
@@ -2055,7 +2042,6 @@ pub(super) fn loft_profile_data(
 
 fn loft_section(cur: &mut Cur<'_>) -> Option<Vec<EmbeddedLoftSectionEntry>> {
     let count = usize::try_from(cur.take_long()?).ok()?;
-    // Each entry consumes at least one double token for its parameter.
     let count = bounded_len(
         cadmpeg_core::decode::u64_from_index(count),
         1,
@@ -2065,7 +2051,6 @@ fn loft_section(cur: &mut Cur<'_>) -> Option<Vec<EmbeddedLoftSectionEntry>> {
     for _ in 0..count {
         let parameter = cur.take_f64()?;
         let member_count = usize::try_from(cur.take_long()?).ok()?;
-        // Each member consumes at least its type-code token.
         let member_count = bounded_len(
             cadmpeg_core::decode::u64_from_index(member_count),
             1,
@@ -2085,7 +2070,6 @@ fn loft_section(cur: &mut Cur<'_>) -> Option<Vec<EmbeddedLoftSectionEntry>> {
         let (curve, curve_end) = curve_block(cur.toks(), cur.pos())?;
         cur.set_pos(curve_end);
         let auxiliary_count = usize::try_from(cur.take_long()?).ok()?;
-        // Each auxiliary consumes at least its curve-block marker token.
         let auxiliary_count = bounded_len(
             cadmpeg_core::decode::u64_from_index(auxiliary_count),
             1,
@@ -2163,8 +2147,6 @@ fn revision_loft(
     )))
 }
 
-/// The closure a wrap interval of the revision loft states. A reversed pair is
-/// the empty interval of a direction that does not wrap.
 fn wrap_closure(cur: &mut Cur<'_>) -> Option<cadmpeg_ir::geometry::surface_payloads::LoftClosure> {
     use cadmpeg_ir::geometry::surface_payloads::LoftClosure;
     let interval = [
@@ -2179,7 +2161,6 @@ fn wrap_closure(cur: &mut Cur<'_>) -> Option<cadmpeg_ir::geometry::surface_paylo
     })
 }
 
-/// The closure a closure slot of the pre-revision loft states.
 fn legacy_loft_closure(code: i64) -> Option<cadmpeg_ir::geometry::surface_payloads::LoftClosure> {
     use cadmpeg_ir::geometry::surface_payloads::LoftClosure;
     match code {
@@ -2200,7 +2181,6 @@ fn loft_spl_sur(
     let (start, name) = toks::find_owned_subtype_marker(toks, &names)?;
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
-    // The modern name uses the revision-gated layout.
     if matches!(cur.peek(), Some(Token::Long(_))) && name == "loft_spl_sur" {
         if let Some(decoded) = revision_loft(ctx, span, cur.pos(), resolver) {
             return Some(decoded);
@@ -2252,9 +2232,6 @@ fn loft_spl_sur(
     )))
 }
 
-/// One revision-gated compound-loft scale block: counted profile members,
-/// nullable path curve with optional endpoints, counted auxiliary BS3
-/// curves, and one tail integer.
 fn revision_cl_scale(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -2262,7 +2239,6 @@ fn revision_cl_scale(
     asm_extension_present: bool,
 ) -> Option<Result<(Vec<EmbeddedLoftProfileMember>, EmbeddedLoftPath), cadmpeg_core::CodecError>> {
     let member_count = usize::try_from(cur.take_long()?).ok()?;
-    // Each member consumes at least its type-code token.
     let member_count = bounded_len(
         cadmpeg_core::decode::u64_from_index(member_count),
         1,
@@ -2305,7 +2281,6 @@ fn revision_cl_scale(
         })
     };
     let auxiliary_count = usize::try_from(cur.take_long()?).ok()?;
-    // Each auxiliary consumes at least its curve-block marker token.
     let auxiliary_count = bounded_len(
         cadmpeg_core::decode::u64_from_index(auxiliary_count),
         1,
@@ -2348,7 +2323,6 @@ fn revision_compound_loft(
             Err(error) => return Some(Err(error)),
         };
     let entry_count = usize::try_from(cur.take_long()?).ok()?;
-    // Each entry consumes at least its member-count token.
     let entry_count = bounded_len(
         cadmpeg_core::decode::u64_from_index(entry_count),
         1,
@@ -2370,7 +2344,6 @@ fn revision_compound_loft(
     }
     let flags = [cur.take_bool()?, cur.take_bool()?];
     let kind = cur.take_long()?;
-    // The revision layout defines the kind-zero payload.
     (kind == 0).then_some(())?;
     let kind_flags = [cur.take_bool()?, cur.take_bool()?];
     let selector = cur.take_long()?;
@@ -2645,7 +2618,6 @@ fn scaled_compound_loft_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurfa
     ))
 }
 
-/// Decode one recursive law expression.
 pub(super) fn law_expression(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -2654,10 +2626,6 @@ pub(super) fn law_expression(
     law_expression_resolving(ctx, cur, depth, None)
 }
 
-/// Decode a law slot of the sweep layout. Older sweep records use the
-/// recursive law grammar, while revision-gated records may store the whole
-/// expression as one serializer string. The text form is scoped to sweep
-/// law slots so an unknown operator in another law grammar remains a refusal.
 fn sweep_law_expression(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -2799,7 +2767,6 @@ fn law_expression_resolving(
     }
 }
 
-/// Decode one named law formula and its counted variables.
 pub(super) fn law_formula(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -2930,7 +2897,6 @@ fn revision_skin_entry(
     let flag = cur.take_long()?;
     let vector = cur.take_vector3()?;
     let scalar = cur.take_f64()?;
-    // Only `null_law` is admitted, so the formula is read and not kept.
     match law_formula(ctx, cur)? {
         Ok(EmbeddedLawFormula::Null) => {}
         Ok(_) => return None,
@@ -2951,12 +2917,6 @@ fn revision_skin_entry(
     }))
 }
 
-/// Revision-integer `skin_spl_sur`: the long after the name, three booleans,
-/// counted sections, one closing integer, and the shared surface tail.
-///
-/// A support other than `null_surface`, a member pcurve other than `nullbs`,
-/// a formula other than `null_law`, a trailing pcurve other than `null_pcurve`
-/// or `nullbs`, or a tail other than the solved-cache form stays unparsed.
 fn revision_skin_spl_sur(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -3295,7 +3255,6 @@ fn sweep_spl_sur(
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // The revision-gated layout belongs to `sweep_sur`.
         (name == "sweep_sur").then_some(())?;
         return revision_sweep_sur(ctx, span, cur.pos(), resolver?);
     }
@@ -3506,7 +3465,6 @@ fn sweep_spl_sur(
     )))
 }
 
-/// Revision-gated `sweep_sur` layouts.
 fn revision_sweep_sur(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     span: &[Token],
@@ -3662,7 +3620,6 @@ fn revision_sweep_sur(
     )))
 }
 
-/// The reference curve field of a revision-gated taper.
 fn taper_reference(cur: &mut Cur<'_>, table: &SubtypeTable) -> Option<TaperReference> {
     let start = cur.pos();
     if let Some(curve) = embedded_base_curve_resolving_refs(cur, table) {
@@ -3701,7 +3658,6 @@ fn taper_spl_sur(
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // Revision-gated form, stored by the orthogonal subtype's modern name.
         (name == "ortho_spl_sur").then_some(())?;
         let table = resolver?;
         let revision = PositiveI64::new(cur.take_long()?)?;
@@ -3866,7 +3822,6 @@ pub enum RevisionSurfaceCache {
 }
 
 impl RevisionSurfaceCache {
-    /// Convert cache metadata to its neutral representation.
     pub(super) fn into_form(self) -> Option<RevisionCacheForm> {
         Some(match self {
             Self::Solved { fit_tolerance, .. } => RevisionCacheForm::SolvedCache {
@@ -3959,7 +3914,6 @@ fn off_spl_sur(
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // The modern name uses the revision-gated layout.
         modern.then_some(())?;
         let table = resolver?;
         let revision = PositiveI64::new(cur.take_long()?)?;
@@ -4072,9 +4026,6 @@ fn rot_spl_sur(
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // Revision-gated layout: revision integer, profile curve with two
-        // optional endpoints, axis origin and direction, shared tail. The
-        // modern name uses this layout.
         (name == "rot_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
@@ -4165,9 +4116,6 @@ fn sum_spl_sur(
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // Revision-gated layout: revision integer, two curves each with two
-        // optional endpoints, model-space origin, shared tail. The modern name
-        // uses this layout.
         (name == "sum_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
@@ -4267,9 +4215,6 @@ fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // Revision-gated layout: revision integer, shared tail, four optional
-        // parameter values, and the extension as an enum. The modern name uses
-        // this layout.
         (name == "exact_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let RevisionSurfaceTail {
@@ -4355,9 +4300,6 @@ fn t_spl_sur(
     let mut cur = Cur::at(span, 2);
     let (layout, type_code);
     if matches!(cur.peek(), Some(Token::Long(_))) {
-        // Revision-gated layout: revision integer, shared tail, four optional
-        // parameter values, the type code as an enum, then the nested
-        // subtransform scope and trailing integer.
         let revision = PositiveI64::new(cur.take_long()?)?;
         let RevisionSurfaceTail {
             cache,
@@ -4445,8 +4387,6 @@ fn t_spl_sur(
         .iter()
         .any(|range| cadmpeg_ir::topology::ParameterInterval::new(*range).is_err())
     {
-        // Leave the construction untyped; face admission keeps its independent
-        // solved cache and retains the complete native record.
         return None;
     }
     Some(Ok(match layout {
@@ -5121,9 +5061,6 @@ fn procedural_resolving_refs(
             return Some(decoded);
         }
     }
-    // Follow references for records whose own construction is absent. A record
-    // with an undecoded construction keeps its native data; its references
-    // belong to that construction's supports.
     if has_non_ref {
         return None;
     }
@@ -5131,16 +5068,6 @@ fn procedural_resolving_refs(
         if !seen.insert(index) {
             continue;
         }
-        // The doc states what the index means. `docs/formats/asm.md`: "A named
-        // `ref N` scope or compact `0x0F LONG N 0x10` scope nested inside a
-        // surface, curve, or pcurve body indexes a per-file subtype table, not
-        // a byte offset. Each subtype definition -- a `0x0F` opening followed
-        // by a `0x0d`/`0x0e` name token other than `ref` -- contributes one
-        // table entry in stream order." An index at or beyond the table's
-        // length therefore names no definition the stream states. What the
-        // decoder does about it is the decoder's decision: the search refuses
-        // the stream rather than skipping the reference and reading the one
-        // behind it.
         let target = table.span(index)?.tokens();
         if let Some(decoded) = procedural_resolving_refs(ctx, target, table, seen) {
             return Some(decoded);

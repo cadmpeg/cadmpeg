@@ -12,23 +12,14 @@ use crate::layout::{
     parts_lite_older_body_entry as older,
 };
 
-/// The stream that holds the body entries.
 pub(crate) const STREAM: &str = "PartsLiteData";
 
-/// The flag-word bit that is set while a body is displayed.
 const DISPLAYED: u32 = 0x0800;
-/// The flag-word bit that is clear in the short entry of a body whose
-/// features are all suppressed.
 const FULL_ENTRY: u32 = 0x0010_0000;
-/// The entry kind of the first design body.
 const KIND_DESIGN: u32 = 1;
-/// The entry kind of a construction body.
 const KIND_CONSTRUCTION: u32 = 2;
-/// The entry kind of a design body added after the first.
 const KIND_ADDED_DESIGN: u32 = 15;
 
-/// The display state and body name that a body entry states, and the body
-/// role that an older body entry states by its kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Entry {
     pub(crate) displayed: bool,
@@ -36,14 +27,12 @@ pub(crate) struct Entry {
     pub(crate) older_role: Option<OlderRole>,
 }
 
-/// The body role that the kind of an older body entry states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OlderRole {
     Design,
     Construction,
 }
 
-/// The longest body name read, in UTF-16 code units.
 const NAME_LIMIT: usize = 255;
 
 /// The body entries by body identifier. A repeated identifier keeps its
@@ -63,7 +52,6 @@ pub(crate) fn entries(bytes: &[u8]) -> BTreeMap<u32, Entry> {
     states
 }
 
-/// What the body entries state about the design bodies of the document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DesignEntries {
     /// The stream holds no body entry.
@@ -74,7 +62,6 @@ pub(crate) enum DesignEntries {
     Unproved,
 }
 
-/// The design bodies that the marked body entries state.
 pub(crate) fn design_entries(bytes: &[u8]) -> DesignEntries {
     let mut found = DesignEntries::Absent;
     let mut from = 0;
@@ -99,14 +86,12 @@ pub(crate) fn design_entries(bytes: &[u8]) -> DesignEntries {
     found
 }
 
-/// The two layouts of a body entry, told apart by the word after `QQQQ`.
 #[derive(Debug, Clone, Copy)]
 enum Form {
     Current,
     Older,
 }
 
-/// The start and layout of the first entry marker at or after `from`.
 fn next_entry(bytes: &[u8], mut from: usize) -> Option<(usize, Form)> {
     loop {
         let start = find_from(bytes, &entry::MAGIC_VALUE, from)?;
@@ -118,12 +103,9 @@ fn next_entry(bytes: &[u8], mut from: usize) -> Option<(usize, Form)> {
     }
 }
 
-/// The body identifier and content of the entry at `start`, when the entry
-/// has the layout of `form`.
 fn body_entry(bytes: &[u8], start: usize, form: Form) -> Option<(u32, Entry)> {
     let word =
         |offset: usize| -> Option<u32> { View::u32_le_at(bytes, start.checked_add(offset)?) };
-    // The feature name, with its NUL code unit, that starts at `len`.
     let feature_name_end = |count_at: usize, len: usize| -> Option<usize> {
         let count = usize::try_from(word(count_at)?).ok()?;
         let name_at = start.checked_add(len)?;
@@ -167,7 +149,6 @@ fn body_entry(bytes: &[u8], start: usize, form: Form) -> Option<(u32, Entry)> {
     }
 }
 
-/// The body name that follows the feature name ending at `tail`.
 fn body_name_at(bytes: &[u8], tail: usize) -> Option<String> {
     let count =
         usize::try_from(View::u32_le_at(bytes, tail.checked_add(body_name::COUNT)?)?).ok()?;

@@ -306,7 +306,6 @@ mod tests {
     const SIMPLE_SCHEMA: &[u8] =
         br#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#;
 
-    /// One paged instance record of the `SimpleSchema` asset.
     fn simple_instance() -> Vec<u8> {
         let mut record = Vec::new();
         for value in ["SimpleSchema", "asset-guid", "Simple", ""] {
@@ -316,13 +315,10 @@ mod tests {
         paged_instance(&record)
     }
 
-    /// A Protein stream: the length of a ZIP package of `entries`, then the
-    /// package.
     fn package_stream(entries: &[(&str, &[u8])]) -> Vec<u8> {
         length_prefixed(&zip_fixture::stored_archive(entries))
     }
 
-    /// A Protein stream that holds the ZIP package `zip`.
     fn length_prefixed(zip: &[u8]) -> Vec<u8> {
         let mut bytes = (u32::try_from(zip.len()).expect("fixture value fits u32"))
             .to_le_bytes()
@@ -367,9 +363,6 @@ mod tests {
     #[test]
     fn protein_instance_past_the_zstd_window_allowance_is_an_issue_without_a_refusal() {
         let schema = br#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#;
-        // The instance stream is a streamed frame as a level-22 encoder writes it: a
-        // 128 MiB window and no content size. Laid out by `zip_fixture`: `zip` is built
-        // without its `zstd` feature.
         let zip = zip_fixture::archive(&[
             zip_fixture::RawEntry::stored("Schemas/SimpleSchema.xml", schema),
             zip_fixture::RawEntry::compressed(

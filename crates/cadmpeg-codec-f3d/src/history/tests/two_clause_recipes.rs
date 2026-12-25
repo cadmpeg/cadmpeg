@@ -10,17 +10,11 @@ use crate::history_records::{
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 
-/// The top face and the front face of a block. A notch cuts their common edge
-/// into two.
 const TOP: i64 = 21;
 const FRONT: i64 = 22;
-/// The end faces of the block.
 const ENDS: [i64; 2] = [23, 24];
-/// The walls of the notch that meet the front face.
 const WALLS: [i64; 2] = [27, 28];
 
-/// The loops of the notched block: the vertices of each face, counterclockwise
-/// as seen from outside.
 const BLOCK: [(i64, &[i64]); 10] = [
     (TOP, &[1, 5, 7, 8, 6, 4, 3, 2]),
     (FRONT, &[11, 14, 4, 6, 16, 15, 5, 1]),
@@ -33,13 +27,10 @@ const BLOCK: [(i64, &[i64]); 10] = [
     (29, &[7, 17, 18, 8]),
     (30, &[15, 16, 18, 17]),
 ];
-/// The two parts of the edge between the top face and the front face.
 const LEFT: i64 = edge(1, 5);
 const RIGHT: i64 = edge(6, 4);
-/// The edge between the top face and the first end face.
 const TOP_END: i64 = edge(1, 2);
 
-/// The edge between two vertices of the block.
 const fn edge(start: i64, end: i64) -> i64 {
     if start < end {
         100 * start + end
@@ -48,19 +39,15 @@ const fn edge(start: i64, end: i64) -> i64 {
     }
 }
 
-/// The start vertex and the end vertex of each side of a loop.
 fn sides(vertices: &[i64]) -> impl Iterator<Item = (i64, i64)> + '_ {
     let ends = vertices.iter().cycle().skip(1);
     vertices.iter().copied().zip(ends.copied())
 }
 
-/// The block without the edges `deleted`. `names` gives the token and the
-/// Design references of each named face.
 fn block(names: &[(i64, &str, &[i64])], deleted: &[i64]) -> AsmHistoricalTopology {
     solid(&BLOCK, names, deleted)
 }
 
-/// The solid of the face loops `faces` without the edges `deleted`.
 fn solid(
     faces: &[(i64, &[i64])],
     names: &[(i64, &str, &[i64])],
@@ -138,7 +125,6 @@ fn solid(
     topology
 }
 
-/// A recipe program of two endpoint clauses after `prelude`.
 fn program(prelude: &[i32], clauses: [&[i32]; 2]) -> Vec<i32> {
     let mut program = prelude.to_vec();
     program.extend([2, -1]);
@@ -152,11 +138,8 @@ fn program(prelude: &[i32], clauses: [&[i32]; 2]) -> Vec<i32> {
     program
 }
 
-/// The prelude of a recipe without a reference to the edge itself.
 const PLAIN: [i32; 7] = [-1, -1, 2, 0, -1, 1, -1];
 
-/// The edges that the clauses bind, the selected edge, and the notes, for a
-/// recipe over `references` across a transition that deletes `deleted`.
 fn read(
     program: &[i32],
     references: &[Names<'_>],
@@ -184,8 +167,6 @@ fn selects(edge: i64) -> (Vec<i64>, Option<i64>, Vec<String>) {
     (vec![edge], Some(edge), Vec::new())
 }
 
-/// The top face, the front face, the end faces and the notch walls, each with
-/// a prefix reference of its own.
 const REFERENCES: [Names<'static>; 4] = [
     &[("top", &[50])],
     &[("front", &[50])],
@@ -203,8 +184,6 @@ const NAMES: [(i64, &str, &[i64]); 6] = [
 
 #[test]
 fn a_clause_names_the_faces_around_an_end_by_zero_based_ordinals() {
-    // The first clause holds the values 1 and 3. As one-based ordinals they
-    // would name the top face and the end face, which share `TOP_END`.
     assert_eq!(
         read(
             &program(&PLAIN, [&[1, 3, 0], &[0, 2, 1]]),
@@ -218,7 +197,6 @@ fn a_clause_names_the_faces_around_an_end_by_zero_based_ordinals() {
 
 #[test]
 fn a_clause_runs_against_the_loops_of_its_faces() {
-    // The two edges have the same faces and mirrored ends.
     for (clauses, edge) in [
         ([[0, 2, 1], [1, 3, 0]], LEFT),
         ([[1, 2, 0], [0, 3, 1]], RIGHT),
@@ -283,8 +261,6 @@ fn faces_that_carry_every_design_reference_of_a_name_take_precedence() {
         ),
         selects(LEFT)
     );
-    // No edge has only faces that carry both references. The faces that carry
-    // one of them apply, and only the first edge has two.
     let mut names = names([&[60], &[50]]);
     names[5].1 = "other";
     assert_eq!(
@@ -317,8 +293,6 @@ const BEND_INSIDE: i64 = 45;
 const BEND_OUTSIDE: i64 = 46;
 const BEND_END: i64 = 47;
 
-/// The loops of the bent plate. The end face of the bend continues the side
-/// face of the plate, so four faces meet at vertex 5.
 const BENT_PLATE: [(i64, &[i64]); 9] = [
     (PLATE_TOP, &[16, 15, 5, 6]),
     (PLATE_SIDE, &[1, 6, 5, 2]),
@@ -339,13 +313,9 @@ const BENT_PLATE_NAMES: [(i64, &str, &[i64]); 7] = [
     (BEND_OUTSIDE, "2", &[304, 306]),
     (BEND_END, "11", &[304, 306]),
 ];
-/// The edge between the top face and the side face of the plate.
 const TOP_SIDE: i64 = edge(5, 6);
-/// The edge between the top face of the plate and the bend.
 const TOP_BEND: i64 = edge(5, 15);
 
-/// The clause edges, the selected edge and the notes of an `EdgeFlange` or `Hem`
-/// recipe across a transition that keeps every edge and updates `updated`.
 fn read_sheet_metal(
     kind: DesignFeatureKind,
     program: &[i32],
@@ -368,8 +338,6 @@ fn read_sheet_metal(
 
 #[test]
 fn a_flange_or_hem_beside_a_flange_takes_the_updated_edge_that_its_clauses_bind() {
-    // The first clause names four faces around one end, and one topology entry
-    // follows it.
     let program = [
         -1, -1, 2, 0, -1, 1, -1, 2, -1, 4, 3, -1, 0, -1, 1, -1, 2, -1, 0, 1, 3, 4, 2, 1, 2, 1, 0,
         1, -1, 3, 0, -1, 4, -1, 1, -1, 0, 0, -1,

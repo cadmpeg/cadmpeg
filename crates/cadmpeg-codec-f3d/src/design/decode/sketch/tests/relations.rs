@@ -16,8 +16,6 @@ fn tested_parse_classed_sketch_relation(
 
 #[test]
 fn variable_width_relation_uses_counted_runs_and_next_record_boundary() {
-    // The eleven-byte reference form puts each pair at fifteen bytes: the
-    // reference at `marker`, its relation ordinal four bytes later.
     let mut record = vec![0u8; 127];
     record[0..4].copy_from_slice(&3u32.to_le_bytes());
     record[4..7].copy_from_slice(b"286");
@@ -30,8 +28,6 @@ fn variable_width_relation_uses_counted_runs_and_next_record_boundary() {
     }
     record[35..39].copy_from_slice(&3u32.to_le_bytes());
     record[50..54].copy_from_slice(&1u32.to_le_bytes());
-    // Offset 69 is the base level's property-block presence byte; the
-    // `ParentNode` reference follows it.
     record[70] = 1;
     record[71..79].copy_from_slice(&1041u64.to_le_bytes());
     record[81..89].copy_from_slice(&4u64.to_le_bytes());

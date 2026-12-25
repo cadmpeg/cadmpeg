@@ -24,7 +24,6 @@ const MODELLER_DEFAULT_LINEAR_MM: f64 = 1.0e-5;
 const MODELLER_ANGULAR_RADIANS: f64 = 1.0e-11;
 const COMPARISON_SLACK: f64 = 1.0e-18;
 
-/// The body count and the stated linear and angular tolerances of `body`.
 fn tolerances(body: &[u8]) -> (usize, f64, f64) {
     let decoded = SldprtCodec
         .decode(
@@ -53,8 +52,6 @@ fn bodies_with_two_stored_resolutions_state_the_larger() {
     assert!((angular - MODELLER_ANGULAR_RADIANS).abs() <= COMPARISON_SLACK);
 }
 
-/// Asserts that the one body of the part `body` states the modeller default
-/// tolerances, and that its one loss of `code` names that body.
 #[track_caller]
 fn assert_modeller_default_with_loss(body: &[u8], code: SldprtLossCode) {
     let (bodies, linear, angular) = tolerances(body);
@@ -103,8 +100,6 @@ fn a_negative_stored_resolution_is_not_a_tolerance() {
     assert_modeller_default_with_loss(&body, SldprtLossCode::BodyResolutionInvalid);
 }
 
-/// The losses of a write of `ir` without a source, and the linear tolerance
-/// of the written part read back.
 fn written_linear_tolerance(ir: &CadIr) -> (Vec<LossNote>, f64) {
     let plan = SldprtCodec
         .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Inherit))
@@ -118,7 +113,6 @@ fn written_linear_tolerance(ir: &CadIr) -> (Vec<LossNote>, f64) {
     (losses, read_back.ir().tolerances.linear.get())
 }
 
-/// Whether `losses` charge the linear tolerance as a value the write cannot hold.
 fn charges_linear_tolerance(losses: &[LossNote]) -> bool {
     losses.iter().any(|loss| {
         loss.code.local_code() == "value.unwritable" && loss.message.contains("tolerances.linear")
@@ -141,7 +135,6 @@ fn a_written_part_keeps_the_resolution_its_bodies_store() {
     let mut ir = decoded.into_parts().0;
     assert_eq!(ir.geometry.bodies.len(), 2);
     assert!((ir.tolerances.linear.get() - 1.0e-4).abs() <= COMPARISON_SLACK);
-    // The writer refuses a body or face name without a material.
     for body in &mut ir.geometry.bodies {
         body.name = None;
     }
@@ -165,9 +158,6 @@ fn a_linear_tolerance_with_no_positive_value_in_metres_writes_the_modeller_defau
     );
 }
 
-/// A tolerance of 100 mm writes `res_linear` 0.1 m in every BODY. The part
-/// reads back with its body at that tolerance, and neither the write nor the
-/// read charges a loss for it.
 #[test]
 fn a_cube_written_at_a_100_mm_tolerance_reads_back_with_its_body() {
     const LINEAR_MM: f64 = 100.0;
@@ -204,8 +194,6 @@ fn a_cube_written_at_a_100_mm_tolerance_reads_back_with_its_body() {
     );
 }
 
-/// A linear tolerance that no `res_linear` value states reads back at the
-/// tolerance its nearest value states, with a charge.
 #[test]
 fn a_linear_tolerance_no_resolution_states_is_charged() {
     const LINEAR_MM: f64 = 6.1e-5;
@@ -217,9 +205,6 @@ fn a_linear_tolerance_no_resolution_states_is_charged() {
     assert!((linear - LINEAR_MM).abs() <= COMPARISON_SLACK, "{linear}");
 }
 
-/// A part regenerated from its source writes, in each BODY, a `res_linear`
-/// that states the decoded tolerance. The stored value is one that the
-/// millimetre tolerance divided by 1000 misses by one unit in the last place.
 #[test]
 fn a_regenerated_part_writes_a_resolution_that_states_its_tolerance() {
     const STORED_RESOLUTION_METRES: f64 = 1.0e-9;

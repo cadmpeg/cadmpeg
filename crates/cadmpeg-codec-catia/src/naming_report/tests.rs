@@ -55,7 +55,6 @@ fn unread() -> NamingReports {
     }
 }
 
-/// The fields that each version adds keep the rows closed.
 #[test]
 fn each_known_version_reads_the_same_rows() {
     for version in 7..=16 {
@@ -95,7 +94,6 @@ fn each_known_version_reads_the_same_rows() {
     }
 }
 
-/// A key of one word is an integer.
 #[test]
 fn an_integer_key_is_no_text() {
     let member = MemberRow {
@@ -139,8 +137,6 @@ fn only_versions_9_and_10_leave_out_the_last_byte_of_a_member() {
     }
 }
 
-/// A row that does not end at its stored length refuses the report, and so
-/// does a truncated one.
 #[test]
 fn a_row_that_does_not_close_refuses_the_report() {
     let whole = bytes(12);

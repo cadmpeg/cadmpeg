@@ -22,7 +22,6 @@ use crate::test_support::test_surface_fixtures::trimmed_circle_pcurve_file;
 
 const EPS_BOUNDARY_ENDPOINT_MATCH: f64 = 1.0e-9;
 
-/// Asserts that `face`, a vertex and an edge carry the sewing tolerance.
 #[track_caller]
 fn assert_sewn_with_tolerance(result: &DecodeResult, face: &Face, millimetres: f64) {
     let is_stated =

@@ -53,7 +53,6 @@ fn decode_preserves_offset_status_without_assigning_parameter_sense() {
             let support = definition_payload.support();
             let distance = definition_payload.distance();
             assert_eq!(distance.get(), 2.5);
-            // The Parasolid offset states a distance. It does not state an ASM record.
             assert_eq!(definition_payload.asm(), None);
             let owner = result
                 .ir()

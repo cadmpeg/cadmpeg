@@ -12,8 +12,6 @@ use crate::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta}
 use crate::design::read;
 use crate::document::CadIr;
 
-/// The desktop and service limits, with distinct state chain ceilings low
-/// enough to build chains past them cheaply.
 fn policies() -> [ResourceLimits; 2] {
     let mut desktop = ResourceLimits::desktop();
     desktop.max_state_chain_depth = 8;
@@ -26,7 +24,6 @@ fn key(at: u64) -> u32 {
     u32::try_from(at).unwrap()
 }
 
-/// Evaluation `at` without content.
 fn without_content(at: u64) -> Evaluation {
     let mut evaluation = root::evaluations().remove(0);
     evaluation.id = id("evaluation", key(at));
@@ -34,7 +31,6 @@ fn without_content(at: u64) -> Evaluation {
     evaluation
 }
 
-/// Evaluation `at` with content on `base`.
 fn evaluation(at: u64, base: StateBase) -> Evaluation {
     let mut evaluation = without_content(at);
     evaluation.content = Some(StateContent {
@@ -48,8 +44,6 @@ fn on(at: u64) -> StateBase {
     StateBase::Evaluation(id("evaluation", key(at)))
 }
 
-/// A chain of `depth` evaluations: evaluation 1 on `Empty`, each next on the
-/// one before.
 fn chain(depth: u64) -> Vec<Evaluation> {
     (1..=depth)
         .map(|at| {
@@ -110,9 +104,6 @@ fn a_chain_at_the_ceiling_reads_and_one_past_is_refused() {
     }
 }
 
-/// The walk does not depend on arena order: from the tip down, with a fork
-/// whose arms share the chain below them, and through a base without content
-/// or a base the arena does not hold, both of which end a chain.
 #[test]
 fn the_depth_is_the_longest_chain_in_any_arena_order() {
     for limits in policies() {

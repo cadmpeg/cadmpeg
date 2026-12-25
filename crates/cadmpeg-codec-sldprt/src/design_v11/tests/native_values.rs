@@ -5,8 +5,6 @@ use super::*;
 use crate::test_support::design;
 use crate::test_support::history::with_history;
 
-/// The loss names each record that keeps a kind with values, children or text
-/// of its own.
 #[test]
 fn a_native_kind_with_values_of_its_own_is_named() {
     let result = decoded_history(
@@ -231,7 +229,6 @@ fn a_saved_body_is_a_linked_stored_feature() {
     assert!(note.unwrap().message.contains(saved.id.as_str()));
 }
 
-/// A record that only the `Config-0` stream declares takes its class from there.
 #[test]
 fn a_record_declared_in_the_configuration_stream_takes_its_class() {
     let keywords = br#"<Keywords Name="Part"><Feature Name="Lamps" Type="Localized" id="19"/><Feature Name="Turn" Type="Localized2" id="33"/></Keywords>"#;

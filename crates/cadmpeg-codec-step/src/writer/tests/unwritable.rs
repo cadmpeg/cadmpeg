@@ -9,9 +9,6 @@ use cadmpeg_ir::transform::Transform;
 use crate::test_support::exchange::{decode_source, written_step};
 use crate::{StepSchema, StepWriteOptions};
 
-/// Gives the one linear sweep of `ir` a vector whose components are finite
-/// and whose length is past the largest finite `f64`, and returns the
-/// sweep's identity.
 fn overflow_linear_sweep(ir: &mut cadmpeg_ir::CadIr) -> String {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction;
@@ -99,9 +96,6 @@ fn unreferenced_types(text: &str) -> std::collections::BTreeMap<String, usize> {
     out
 }
 
-/// The instances a discarded sweep emitted before its vector overflowed
-/// are left out with it: the file written in its place holds no instance
-/// that nothing references beyond those the written sweep leaves.
 #[test]
 fn a_discarded_carrier_leaves_no_unreferenced_instance() {
     let ir = decode_fixture();
@@ -122,7 +116,6 @@ fn a_discarded_carrier_leaves_no_unreferenced_instance() {
     decode_source(text);
 }
 
-/// A sweep, its directrix circle and the representation that holds it.
 const SWEEP_EXCHANGE: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
 #2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
 #3=CARTESIAN_POINT('',(1.,2.,3.));
@@ -133,8 +126,6 @@ const SWEEP_EXCHANGE: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.M
 #8=SURFACE_OF_LINEAR_EXTRUSION('linear sweep',#7,#5);
 #9=SHAPE_REPRESENTATION('',(#8),#2);";
 
-/// A document whose one record of geometry is left out for a non-finite
-/// value is written empty: the file holds no record of the document.
 #[test]
 fn a_document_whose_geometry_is_all_left_out_is_written_empty() {
     let mut ir = crate::test_support::exchange::decode_inline(SWEEP_EXCHANGE)
@@ -171,9 +162,6 @@ fn a_document_whose_geometry_is_all_left_out_is_written_empty() {
     assert!(decoded.ir().geometry.surfaces.is_empty());
 }
 
-/// Of the instances a discarded carrier emitted, the section keeps only
-/// those another instance in it references: a point interned for the
-/// carrier and reused after it stays.
 #[test]
 fn a_discarded_carrier_keeps_only_the_instances_others_reference() {
     let mut emitter = crate::writer::Emitter::new();
@@ -204,8 +192,6 @@ fn a_discarded_carrier_keeps_only_the_instances_others_reference() {
     );
 }
 
-/// A finite real is its shortest round-tripping decimal with a decimal point,
-/// never in scientific notation, appended after what the buffer holds.
 #[test]
 fn a_finite_real_is_a_plain_decimal_with_a_point() {
     for (value, literal) in [
@@ -222,9 +208,6 @@ fn a_finite_real_is_a_plain_decimal_with_a_point() {
     }
 }
 
-/// The section leaves out an instance that holds a non-finite number and
-/// every instance that references it, where it wrote `0.` in its place, and
-/// keeps the others under their instance names.
 #[test]
 fn the_section_leaves_out_an_instance_with_a_non_finite_value() {
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -260,9 +243,6 @@ fn the_section_leaves_out_an_instance_with_a_non_finite_value() {
     }
 }
 
-/// An instance a representation lists that holds a non-finite number is
-/// left out of the list, and the representation keeps its other items: the
-/// drop reaches only the record that needs the number, and names it.
 #[test]
 fn a_representation_keeps_the_items_a_non_finite_number_does_not_reach() {
     let mut emitter = crate::writer::Emitter::new();
@@ -308,7 +288,6 @@ fn a_representation_keeps_the_items_a_non_finite_number_does_not_reach() {
     );
 }
 
-/// A model written by [`replica_written_with`].
 struct WrittenReplica {
     /// The STEP text.
     text: String,
@@ -318,8 +297,6 @@ struct WrittenReplica {
     replica: String,
 }
 
-/// Decodes `records`, gives each procedural replica `transform`, and writes
-/// the model.
 fn replica_written_with(records: &str, transform: Transform) -> WrittenReplica {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -394,9 +371,6 @@ const CURVE_REPLICA_EXCHANGE: &str = "#1=CARTESIAN_POINT('',(0.,0.,0.));
 #10=GEOMETRIC_CURVE_SET('',(#9));
 #11=SHAPE_REPRESENTATION('',(#10),$);";
 
-/// A procedural replica under `rows` is not written: the solved carrier
-/// stands in, `geometry.procedural-reduced-to-carrier` names the replica, and
-/// no replica of the file read back holds `rows`.
 fn assert_replica_is_left_out(exchange: &str, rows: [[f64; 4]; 3]) {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -449,8 +423,6 @@ const SHEAR: [[f64; 4]; 3] = [
     [0.0, 0.0, 1.0, 0.0],
 ];
 
-/// A procedural replica whose transform is a similarity is written as a
-/// replica.
 #[test]
 fn a_procedural_replica_with_a_similarity_is_written() {
     let similarity = Transform::affine([
@@ -468,15 +440,11 @@ fn a_procedural_replica_with_a_similarity_is_written() {
     }
 }
 
-/// A sheared surface replica is left out, where it was written as a
-/// different transform.
 #[test]
 fn a_sheared_surface_replica_is_left_out() {
     assert_replica_is_left_out(SURFACE_REPLICA_EXCHANGE, SHEAR);
 }
 
-/// A sheared curve replica is left out, where it was written as a
-/// different transform.
 #[test]
 fn a_sheared_curve_replica_is_left_out() {
     assert_replica_is_left_out(CURVE_REPLICA_EXCHANGE, SHEAR);

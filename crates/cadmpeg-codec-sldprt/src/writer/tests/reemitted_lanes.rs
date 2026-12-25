@@ -3,7 +3,6 @@
 
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 
-/// A lane holding one point marker at 150.
 fn lane(key: u64) -> FeatureInputLane {
     let id = format!("sldprt:feature-input:config-objects#{key}");
     let mut marker = SketchInputEntity::new(
@@ -14,7 +13,6 @@ fn lane(key: u64) -> FeatureInputLane {
         SketchInputKind::Point,
     );
     marker.feature_ref = None;
-    // The marker's bytes, as `SketchInputEntity::new` lays them out.
     let mut payload = vec![0; 512];
     payload[146..150].fill(0xff);
     payload[150..155].copy_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
@@ -38,9 +36,6 @@ fn lane(key: u64) -> FeatureInputLane {
     }
 }
 
-/// A re-emitted lane keeps a marker's own code where decode only reclassified
-/// the marker: a code-1 record that decode reads as a `Point` stays 1, so an
-/// edit elsewhere in the lane changes no other marker's bytes.
 #[test]
 fn a_reemitted_lane_keeps_a_reclassified_markers_code() {
     let mut lane = lane(4364);
@@ -59,12 +54,8 @@ fn a_reemitted_lane_keeps_a_reclassified_markers_code() {
     assert_eq!(&written[167..171], &1u32.to_le_bytes());
 }
 
-/// A re-emitted lane leaves a marker's unchanged coordinates where its layout
-/// keeps them. This point record keeps its pair at +58
-/// and +66; it is not rewritten at +66 and +74.
 #[test]
 fn a_reemitted_lane_keeps_unchanged_coordinates_in_their_layout() {
-    // From four bytes before the marker to past the next marker.
     const RECORD: &str = "01000000ffff1f0003ffffffffffffffff000080bf0200000000000400020001000000000080bf00000400000000000000000000000000000000f03f1e001904560e2db29dbff97e6abc7493883f00000200ffff01000c0073674c696e6548616e646c650100ffffffff0000000019810200ffffffff000000000000feffffff00000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000ffff1f0003ffffffffffffffff000080bf0000000000000400020001000000000080bf0000040000";
     let record = (0..RECORD.len())
         .step_by(2)
@@ -93,8 +84,6 @@ fn a_reemitted_lane_keeps_unchanged_coordinates_in_their_layout() {
     )
     .unwrap();
     assert_eq!(&written[150 + 48..150 + 170], &payload[150 + 48..150 + 170]);
-    // A change to coordinates this layout keeps elsewhere is refused, not
-    // written at +66 and +74.
     let mut edited = lane.clone();
     edited.sketch_entities[0].coordinates_m =
         cadmpeg_ir::units::FiniteVector::new([coordinates[0] + 0.001, coordinates[1]]);

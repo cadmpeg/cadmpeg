@@ -20,7 +20,6 @@ fn current_top_level_manifest_round_trips() {
     assert!(manifest.lineage_urn.is_none());
 }
 
-/// The words that open a top-level manifest, up to its first counted field.
 fn top_level_head() -> Vec<u8> {
     let mut bytes = Vec::new();
     push_ascii(&mut bytes, "3-2-0-0").unwrap();
@@ -134,9 +133,6 @@ fn two_folders_with_manifests_for_one_base_stay_ambiguous() {
     }
 }
 
-/// Resolve the Design folder of a document whose listed bases are Fusion
-/// assets with the given subtypes; an empty subtype is the plain Design asset.
-/// A `PCBAssetSubType` asset carries the Design manifest tail after its subtype.
 fn resolve_fusion_assets(assets: &[(&str, &str, &str)]) -> Result<DesignAssetFolder, CodecError> {
     let bases = assets.iter().map(|(base, _, _)| *base).collect::<Vec<_>>();
     let manifest = parse_top_level(&encode_top_level(OTHER_GUID, &bases).unwrap()).unwrap();
@@ -164,7 +160,6 @@ fn a_board_subtype_asset_is_the_design_folder_when_no_asset_has_an_empty_subtype
     assert_eq!(folder.folder, "Board");
     assert_eq!(folder.asset_guid, DESIGN_GUID);
 
-    // The empty-subtype asset stays the Design folder beside a board asset.
     let folder = resolve_fusion_assets(&[
         ("Board", OTHER_GUID, "PCBAssetSubType"),
         ("Design Base", DESIGN_GUID, ""),

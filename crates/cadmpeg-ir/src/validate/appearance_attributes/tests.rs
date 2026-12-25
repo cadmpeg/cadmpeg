@@ -54,7 +54,6 @@ fn binding(target: AppearanceTarget) -> AppearanceBinding {
     }
 }
 
-/// The messages of the design findings on `entity`.
 fn design_findings(ir: &CadIr, entity: &str) -> Vec<String> {
     validate_neutral(ir)
         .unwrap()
@@ -194,7 +193,6 @@ fn an_attribute_on_a_design_record_or_reading_a_parameter_needs_the_design_class
     assert!(scoped(AttributeTarget::Document, vec![None]).is_empty());
 }
 
-/// The unit cube with an assembly that places a part, and the appearance.
 fn assembly() -> CadIr {
     use crate::products::{ProductDefinition, Storage};
     let mut ir = unit_cube().unwrap();
@@ -214,8 +212,6 @@ fn assembly() -> CadIr {
     ir
 }
 
-/// The design findings on a binding of `target`, at `path`, that states
-/// `precedence`, that concern the precedence or the definition.
 fn precedence_findings(
     target: AppearanceTarget,
     path: bool,

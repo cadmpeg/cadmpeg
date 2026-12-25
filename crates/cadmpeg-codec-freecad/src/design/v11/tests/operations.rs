@@ -152,8 +152,6 @@ fn native_features_keep_their_values_and_charge_an_unheld_support() {
     crate::test_support::test_archive::assert_valid_document(ir);
 }
 
-/// The native options of a `PartDesign::FeatureBase` that stores
-/// `properties`, and the property names that its loss gives.
 fn native_values(properties: &[&str]) -> (cadmpeg_ir::design::options::NativeOptions, String) {
     use cadmpeg_ir::{Codec, DecodeOptions};
 
@@ -213,7 +211,6 @@ fn native_features_state_their_links() {
         NativeOption::List(vec![NativeOption::text("Other")])
     );
     assert_eq!(options["fcstd:Target"], NativeOption::List(Vec::new()));
-    // A link into another document, and two lists shorter than their count.
     assert_eq!(options.len(), 2);
     assert!(named.ends_with(": Support, Edges, Remote are not stated in the design operation."));
 }
@@ -252,7 +249,6 @@ fn native_features_name_each_value_no_option_holds() {
         ": Moved, Nodes, Proxy, Table, Twice, Weights are not stated in the design operation."
     ));
 
-    // `null` is the state of a proxy that keeps none.
     let (_, named) = native_values(&[
         r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="bnVsbA==" encoded="yes" module="Gear" class="Spur"/></Property>"#,
     ]);
@@ -456,8 +452,6 @@ fn multitransform_stage_keeps_typed_link_and_flip() {
     );
 }
 
-/// A mirror plane that a sketch or a coordinate system states is that
-/// frame's XY plane, also where the pick is the sketch normal.
 #[test]
 fn a_mirror_plane_of_a_frame_is_its_xy_plane() {
     use cadmpeg_ir::design::construction::{InputReference, InputRole, Relation, Subject};

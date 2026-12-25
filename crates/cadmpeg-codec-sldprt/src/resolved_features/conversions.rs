@@ -26,11 +26,8 @@ const LINE_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x0b\x00moLineRef_w";
 
 /// The four f64 that follow the fixed face.
 const FRAME: [f64; 4] = [-1.0, 1.0, 1.0, -1.0];
-/// The bytes of one f64.
 const F64_BYTES: usize = 8;
-/// The bytes of one u32.
 const U32_BYTES: usize = 4;
-/// The bytes of one class token.
 const TOKEN_BYTES: usize = 2;
 /// The bytes from the end of the four f64 to the relief ratio: two u32 `0`
 /// and one u32 whose meaning is not read.
@@ -38,16 +35,11 @@ const RATIO_AT: usize = 3 * U32_BYTES;
 /// The bytes from the relief ratio to the bend count: the ratio, the default
 /// radius, the default gap and a u32 `0`.
 const COUNT_AT: usize = 3 * F64_BYTES + U32_BYTES;
-/// The bytes of a bend element's radius and flag.
 const BEND_FIELDS: usize = F64_BYTES + U32_BYTES;
-/// The most bends one conversion holds.
 const BEND_CEILING: u32 = 1024;
-/// The greatest length, in metres, of a stored thickness, radius or gap.
 const LENGTH_CEILING: f64 = 1.0;
-/// The radius a bend stores where it takes the default radius.
 const DEFAULT_RADIUS: f64 = -1.0;
 
-/// The radius of one stored bend.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum BendRadius {
     /// Flag `1` with radius `-1.0`: the conversion's default radius.
@@ -56,32 +48,22 @@ pub(crate) enum BendRadius {
     Own(f64),
 }
 
-/// What the object stream states of one conversion.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Conversion {
-    /// The history record of the conversion.
     pub(crate) feature: String,
-    /// What the lanes holding the object agree on, or `None`.
     pub(crate) stated: Option<Stated>,
 }
 
-/// The parameters a conversion stores.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Stated {
-    /// The sheet thickness, in metres.
     pub(crate) thickness: f64,
-    /// The default inner bend radius, in metres.
     pub(crate) radius: f64,
     /// The relief ratio that follows the four f64.
     pub(crate) relief_ratio: f64,
-    /// The component path of the fixed face.
     pub(crate) fixed: Vec<FeatureInputComponentPathEntry>,
-    /// The bends, in stream order.
     pub(crate) bends: Vec<BendRadius>,
 }
 
-/// The conversions of `histories`, with what the lanes of `lanes` that hold
-/// each object agree on.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     histories: &[FeatureHistory],
@@ -108,8 +90,6 @@ pub(crate) fn read(
     Ok(conversions)
 }
 
-/// The reading of the lanes that hold the object `source`, where each reads
-/// it and they agree.
 fn agreed(
     ctx: &DecodeContext<'_>,
     lanes: &[FeatureInputLane],
@@ -126,9 +106,6 @@ fn agreed(
     Ok(unanimous(readings).flatten())
 }
 
-/// The bytes of `lane` from the object `source` to the next object of a
-/// feature that is neither a bend nor a profile feature: the conversion
-/// writes its parameters after its bends.
 fn window(
     lane: &FeatureInputLane,
     source: u32,
@@ -149,8 +126,6 @@ fn window(
     ))
 }
 
-/// The fixed face of the conversion `feature` in `lane`: the marker of its
-/// component path, and the path.
 pub(crate) fn fixed_face(
     ctx: &DecodeContext<'_>,
     histories: &[FeatureHistory],
@@ -172,9 +147,6 @@ pub(crate) fn fixed_face(
     Ok(stated(ctx, &lane.native_payload, window)?.map(|(stated, marker)| (marker, stated.fixed)))
 }
 
-/// The parameters of the one `moCompSheetmetalFeat_c` that `payload`
-/// declares between `start` and `end`, with the marker of the fixed face's
-/// component path.
 fn stated(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -268,8 +240,6 @@ fn bends(payload: &[u8], first: usize, end: usize, count: u32) -> Option<Vec<Ben
     (radii.len() == usize::try_from(count).ok()?).then_some(radii)
 }
 
-/// The end of the class at `at`: its declaration `declaration`, or a class
-/// token.
 fn class_end(payload: &[u8], at: usize, declaration: &[u8]) -> Option<usize> {
     if payload.get(at..at + declaration.len())? == declaration {
         return Some(at + declaration.len());
@@ -279,8 +249,6 @@ fn class_end(payload: &[u8], at: usize, declaration: &[u8]) -> Option<usize> {
         .map(|_| at + TOKEN_BYTES)
 }
 
-/// A later bend element at `at`: its two class tokens and its radius, where
-/// its line reference opens with `lead` as the first one does.
 fn element_at(payload: &[u8], at: usize, lead: &[u8]) -> Option<([u16; 2], BendRadius)> {
     let bend = View::u16_le_at(payload, at).filter(|token| is_class_token(*token))?;
     let line_at = at + TOKEN_BYTES + BEND_FIELDS;
@@ -292,7 +260,6 @@ fn element_at(payload: &[u8], at: usize, lead: &[u8]) -> Option<([u16; 2], BendR
     Some(([bend, line], radius_at(payload, at + TOKEN_BYTES)?))
 }
 
-/// The radius of the bend whose radius and flag start at `at`.
 fn radius_at(payload: &[u8], at: usize) -> Option<BendRadius> {
     let radius = View::f64_le_at(payload, at)?;
     match View::u32_le_at(payload, at + F64_BYTES)? {
@@ -302,12 +269,10 @@ fn radius_at(payload: &[u8], at: usize) -> Option<BendRadius> {
     }
 }
 
-/// Whether `value` is a positive length in metres a stored part can hold.
 fn length(value: f64) -> bool {
     value.is_finite() && value > 0.0 && value <= LENGTH_CEILING
 }
 
-/// The offset of the one occurrence of `needle` in `haystack`.
 fn only(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     let mut found = memchr::memmem::find_iter(haystack, needle);
     let at = found.next()?;

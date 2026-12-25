@@ -192,7 +192,6 @@ pub enum SourceOwner {
 }
 
 impl SourceOwner {
-    /// Return the retained-record wire spelling.
     #[must_use]
     pub(crate) fn as_str(&self) -> &str {
         match self {
@@ -277,7 +276,6 @@ impl Provenance<AnnotationLocation, Option<u64>> {
         self.location.stream.as_str()
     }
 
-    /// The shared source stream name, for a change of the name.
     pub(crate) fn stream_mut(&mut self) -> &mut Arc<StreamName> {
         &mut self.location.stream
     }
@@ -328,7 +326,6 @@ impl Provenance<SourceLocation> {
         self.location.stream.as_ref()
     }
 
-    /// Names the container stream.
     pub(crate) fn set_stream(&mut self, stream: StreamName) {
         self.location.stream = Some(stream);
     }
@@ -548,7 +545,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_geometry_role,
     SourceGeometryRole,

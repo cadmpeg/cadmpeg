@@ -349,7 +349,6 @@ fn malformed_pair_vectors_prevent_an_absence_proof() {
             "{suffix:?}"
         );
     }
-    // Index 8 is the count; index 11 is the second source, index 12 its name value.
     for position in [11, 12] {
         let mut malformed = attribute(1, -1, "INV_NMX_GEN_TAG", &[2, 71, -1, 72, -1]);
         let mut tokens = malformed.tokens.to_vec();
@@ -435,7 +434,6 @@ fn legacy_carriers_join_a_selector_to_the_same_name_as_a_schema_44_carrier() {
 #[test]
 fn sweep_names_outside_the_verified_tail_are_admitted_with_the_assumption_flag() {
     let sweep = "NMx_Sweep_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag";
-    // The verified form: role 10 or 18 with seven zero trailing integers.
     let verified = legacy_attribute(
         192,
         140,
@@ -446,8 +444,6 @@ fn sweep_names_outside_the_verified_tail_are_admitted_with_the_assumption_flag()
     let (owner, name, assumed) = generated(&verified, 38).expect("verified sweep tail");
     assert_eq!((owner, name.role), (140, 18));
     assert!(!assumed);
-    // A far-cap role and tails of another length or content are admitted and
-    // flagged, in the class-chain and the custom form alike.
     for suffix in [
         &[1, 115, -1, 3, 0, 4106, 0, 0, 0, 0, 0, 0, 0][..],
         &[1, 115, -1, 3, 0, 18, 0, 0, 0, 0, 0, 0][..],
@@ -463,7 +459,6 @@ fn sweep_names_outside_the_verified_tail_are_admitted_with_the_assumption_flag()
         assert!(assumed, "{suffix:?}");
         assert_eq!(name.associative_id, 3);
     }
-    // A role outside 10, 18, and 4106 is still refused.
     let record = legacy_attribute(
         192,
         140,
@@ -503,9 +498,7 @@ fn legacy_selectors_need_the_matching_key_generator_and_edge_owner() {
     let mut face_owner = legacy_records(38);
     face_owner[0].name = "face".into();
     assert!(names(&face_owner, &[LEGACY_SELECTOR], 38).0.is_empty());
-    // A carrier schema 44 does not read the class-chain form.
     assert!(names(&records, &[LEGACY_SELECTOR], 44).0.is_empty());
-    // A second generated name on the owner keeps the selection native.
     let mut conflicting = legacy_records(38);
     conflicting.push(legacy_attribute(
         200,
@@ -520,7 +513,6 @@ fn legacy_selectors_need_the_matching_key_generator_and_edge_owner() {
 /// The version-19 layout: no flags extension word and no qualifier word.
 fn selector_bytes_without_qualifier() -> Vec<u8> {
     let with = selector_bytes();
-    // The topology word is followed by the qualifier word and the naming form.
     let at = with
         .windows(8)
         .position(|window| window == [2, 0, 0, 0, 0, 0, 0, 0])
@@ -554,7 +546,6 @@ fn versions_16_17_and_19_to_21_omit_the_qualifier_word() {
     for version in [22, 23, 29, 31] {
         assert!(selector_has_qualifier(version));
     }
-    // The other version's layout does not parse as a selector.
     assert!(selector(View::over_retained(&selector_bytes()), 19)
         .map_or(true, |parsed| parsed.is_none()));
     assert!(selector(View::over_retained(&without), 29).map_or(true, |parsed| parsed.is_none()));

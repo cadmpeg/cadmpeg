@@ -47,7 +47,6 @@ fn id(row: &str) -> cadmpeg_ir::design::ids::ConfigurationId {
     crate::ids::neutral_configuration_id(TABLE, row)
 }
 
-/// Configured objects that name no record.
 fn columns() -> Columns<'static> {
     Columns::linked(
         crate::design::configurations::ConfigurationTargets {
@@ -61,25 +60,19 @@ fn columns() -> Columns<'static> {
     )
 }
 
-/// The configurations the decoder states for `documents`, and their table.
 fn projection(documents: &[DesignConfiguration]) -> TableRows {
     columns().decoded(documents).unwrap()
 }
 
-/// The configurations the decoder states for `documents`.
 fn decoded(documents: &[DesignConfiguration]) -> Vec<Configuration> {
     projection(documents).configurations
 }
 
-/// A document to write and the configurations to write into its tables.
 struct Target {
     ir: CadIr,
     rows: Vec<Configuration>,
 }
 
-/// The plan of the root record of `target` over `documents`, with the losses
-/// of the written configuration documents before its own, and the documents
-/// it writes.
 fn planning(
     target: &Target,
     documents: &[DesignConfiguration],
@@ -99,8 +92,6 @@ fn planning(
     (plan, written.documents.into_owned())
 }
 
-/// A document over `documents` whose stored table names `flagged` active
-/// and whose design scopes state each of `scopes` active.
 fn document(
     documents: &[DesignConfiguration],
     flagged: &[cadmpeg_ir::design::ids::ConfigurationId],
@@ -127,11 +118,8 @@ fn document(
     Target { ir, rows }
 }
 
-/// Two texts: a table id and a row id, or a loss code and its message.
 type Pair = (String, String);
 
-/// The table id and row id the root record of `target` names, and the code and
-/// message of each loss.
 fn planned(target: &Target, documents: &[DesignConfiguration]) -> (Option<Pair>, Vec<Pair>) {
     let (plan, _) = planning(target, documents);
     let losses = plan

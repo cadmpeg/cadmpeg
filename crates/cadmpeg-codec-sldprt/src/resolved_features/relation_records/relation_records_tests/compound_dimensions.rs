@@ -24,8 +24,6 @@ fn compound_refused_dimension_lane(display: f64, reach: f64) -> (FeatureInputLan
         .find(|name| name.id == lane.scalars[1].name)
         .unwrap()
         .offset;
-    // The declaration ends at prefix +2, where the relation-class token
-    // would end; it is the marker, the u16 length and the name.
     let prefix = crate::layout::feature_input_scalar_class_prefix::LEN
         - crate::layout::feature_input_scalar_class_prefix::ZERO;
     let end = name - u64::try_from(prefix).unwrap();
@@ -54,23 +52,16 @@ fn compound_refused_dimension_lane(display: f64, reach: f64) -> (FeatureInputLan
     (lane, angle.id)
 }
 
-/// The display value of the refused dimension in
-/// [`compound_refused_dimension_lane`] where it differs from the driving value.
 const DISPLAY_METRES: f64 = 0.0176;
 
-/// The driving value of the refused dimension in
-/// [`compound_refused_dimension_lane`].
 const DRIVING_METRES: f64 = 0.025;
 
-/// Whether a relation of `instances` holds `scalar`.
 fn holds(instances: &[crate::records::FeatureInputRelationInstance], scalar: &str) -> bool {
     instances
         .iter()
         .any(|relation| relation.scalar_refs().iter().any(|id| id == scalar))
 }
 
-/// The code of each note of `notes` and the identities it names in
-/// backticks.
 fn named_notes(
     notes: &[cadmpeg_ir::report::loss::LossNote],
 ) -> Vec<(cadmpeg_ir::report::loss::LossKind, BTreeSet<&str>)> {
@@ -85,7 +76,6 @@ fn named_notes(
         .collect()
 }
 
-/// The `sketch.dimension-class-unknown` note that names `ids`.
 fn unknown_class<'a>(ids: &[&'a str]) -> (cadmpeg_ir::report::loss::LossKind, BTreeSet<&'a str>) {
     (
         crate::loss::SldprtLossCode::SketchDimensionClassUnknown.kind(),
@@ -93,8 +83,6 @@ fn unknown_class<'a>(ids: &[&'a str]) -> (cadmpeg_ir::report::loss::LossKind, BT
     )
 }
 
-/// The `sketch.dimension-repeated` note that names the dropped scalars
-/// `ids` and the kept relation `relation`.
 fn repeated<'a>(
     ids: &[&'a str],
     relation: &'a str,

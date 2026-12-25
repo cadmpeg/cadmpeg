@@ -537,9 +537,6 @@ fn the_shared_ceiling_bounds_remaining_body_proofs() {
     );
 }
 
-/// Three states, and the slot revisions after each, oldest first. The middle
-/// state updates slot 2. The newest updates slot 1, deletes slot 2 and inserts
-/// slot 11.
 fn revision_history() -> (AsmHistory, [Vec<(i64, i64)>; 3]) {
     use crate::history_records::AsmEntityVersion;
 
@@ -578,7 +575,6 @@ fn revision_rows(found: StateRevisions<'_>) -> Vec<(i64, i64)> {
         .collect()
 }
 
-/// Every sequence of two comparisons of a state with the next one.
 #[test]
 fn state_revisions_do_not_depend_on_the_earlier_comparisons() {
     let (history, revisions) = revision_history();
@@ -739,9 +735,6 @@ fn compact_tail_comparisons_match_record_content_for_short_and_long_runs() {
     }
 }
 
-/// A two-state [`history`] with its records, where the later state gives each
-/// slot a new record. The record of face 10 of body 1 differs in geometry
-/// where `changed_geometry`.
 fn recorded_history(changed_geometry: bool) -> AsmHistory {
     use crate::history_records::{AsmEntityVersion, CachedRecordArchive};
     use cadmpeg_asm::sab::{Record, Token};

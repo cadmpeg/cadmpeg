@@ -369,9 +369,6 @@ mod f3d_corpus {
             .collect()
     }
 
-    /// The decode of this file charges warning losses; the dialect of its
-    /// source and of its decode is one Fusion manifest with two ACIS BREP
-    /// layers.
     #[test]
     fn native_summary_counts_decode_losses_and_states_dialects_once() {
         let path = combine_join();
@@ -427,8 +424,6 @@ mod f3d_corpus {
         );
     }
 
-    /// A dry-run edit of `d1` reports the edit section and no planned
-    /// outputs.
     #[test]
     fn an_edit_report_summary_shows_the_edit_and_dry_run_sections() {
         let edit = cadmpeg()

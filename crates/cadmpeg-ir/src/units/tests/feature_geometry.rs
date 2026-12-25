@@ -293,8 +293,6 @@ fn apply_point_hands_back_an_admitted_point_bit_for_bit() {
         assert_eq!(FinitePoint3::new(raw), Some(placed));
     }
 
-    // A finite translation added to a coordinate near the finite range
-    // overflows, and the transform hands back no point.
     let overflow = Transform::affine([
         [1.0, 0.0, 0.0, f64::MAX],
         [0.0, 1.0, 0.0, 0.0],
@@ -334,7 +332,6 @@ fn apply_vector_hands_back_an_admitted_vector_bit_for_bit() {
         assert_eq!(FiniteVector3::new(raw), Some(placed));
     }
 
-    // The translation does not act on a vector; a scale overflows it.
     let stretch = Transform::affine([
         [f64::MAX, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],

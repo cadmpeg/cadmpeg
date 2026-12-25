@@ -417,8 +417,6 @@ fn standalone_mesh_round_trips_across_archive_versions() {
     );
 }
 
-/// The mesh check refuses a triangle whose first vertex is at `x` on the x
-/// axis as not implemented.
 #[track_caller]
 fn assert_mesh_x_is_a_writer_limit(x: f64) {
     let mesh = Tessellation::new(
@@ -616,7 +614,6 @@ fn mesh_channel_bytes_cannot_impersonate_nested_chunk_framing() {
     );
 }
 
-/// A hidden body with a name and a color that holds two points and no more.
 fn point_cloud_body(kind: cadmpeg_ir::topology::BodyKind) -> CadIr {
     let mut ir = CadIr::empty();
     let body_id: cadmpeg_ir::ids::BodyId =
@@ -703,8 +700,6 @@ fn a_body_of_points_is_written_as_one_point_cloud() {
     }
 }
 
-/// The writer writes no layer, so the flag of the object states what a hidden
-/// layer hides.
 #[test]
 fn the_object_of_a_body_on_a_hidden_layer_is_written_hidden() {
     let mut ir = point_cloud_body(cadmpeg_ir::topology::BodyKind::Wire);
@@ -1035,8 +1030,6 @@ fn free_curve_decodes_with_its_layer_and_display_and_rewrites() {
     }
 }
 
-/// A document of free lines joined by one composite curve over `range`:
-/// each line is `(key, origin, direction, domain)`.
 fn free_composite_of_lines(
     lines: &[(&str, Point3, cadmpeg_ir::math::Vector3, [f64; 2])],
     range: [f64; 2],
@@ -1082,8 +1075,6 @@ fn free_composite_of_lines(
     ir
 }
 
-/// The one NURBS curve a written document decodes to, where no curve is
-/// omitted.
 fn written_joined_nurbs(ir: &CadIr) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     use cadmpeg_ir::geometry::CurveGeometry;
 
@@ -1107,8 +1098,6 @@ fn written_joined_nurbs(ir: &CadIr) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
 fn composite_segment_against_its_curve_is_written_reversed() {
     use cadmpeg_ir::geometry::{CompositeCurveSegments, CurveGeometry};
 
-    // The second line runs from (1, 1) to (1, 0); its segment runs it from
-    // (1, 0) to (1, 1).
     let mut ir = free_composite_of_lines(
         &[
             (
@@ -1186,8 +1175,6 @@ fn composite_with_abutting_domains_keeps_its_stated_range() {
 
 #[test]
 fn composite_breaks_off_by_rounding_take_the_stored_parameters() {
-    // Laid by length, the second piece would start at 6.0 and end short of
-    // the stated range end; its stored start lies a few ulps past 6.0.
     let stored = 6.0 + 4.0 * f64::EPSILON * 6.0;
     let ir = free_composite_of_lines(
         &[
@@ -1213,7 +1200,6 @@ fn composite_breaks_off_by_rounding_take_the_stored_parameters() {
         [5.0, 7.0]
     );
 
-    // Laid by length, the pieces end a few ulps short of the stated end.
     let end = 2.0 + 4.0 * f64::EPSILON * 2.0;
     let ir = free_composite_of_lines(
         &[
@@ -1258,7 +1244,6 @@ fn composite_whose_pieces_do_not_join_is_written_as_its_pieces() {
         ],
         [0.0, 2.0],
     );
-    // The source can state a piece as a support of the whole curve.
     ir.geometry.curves[1].source_object = Some(cadmpeg_ir::SourceObjectAssociation {
         format: cadmpeg_ir::codec_id!("iges"),
         object_id: cadmpeg_core::nonblank_literal!("D1"),
@@ -1312,8 +1297,6 @@ fn the_curve_of_a_coedge_is_named_and_is_no_curve_object() {
 fn polycurve_with_a_near_full_turn_circle_piece_is_written_over_its_stored_interval() {
     use crate::test_support::test_archive as support;
 
-    // The circle piece's interval is a full turn plus less than the circle
-    // tolerance, so its laid length would fall short of the stored break.
     let turn = std::f64::consts::TAU + 1.0e-11;
     let children = [
         (

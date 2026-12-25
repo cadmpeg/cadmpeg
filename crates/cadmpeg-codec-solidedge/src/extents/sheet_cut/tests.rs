@@ -37,7 +37,6 @@ fn cut(result: &DecodeResult) -> &Extrude {
         .unwrap()
 }
 
-/// The value of the native option that keeps an unstated cut option.
 fn kept(result: &DecodeResult) -> Option<f64> {
     cut(result)
         .native_options
@@ -49,7 +48,6 @@ fn kept(result: &DecodeResult) -> Option<f64> {
         })
 }
 
-/// The text of the one sheet-cutout loss.
 fn assumption(result: &DecodeResult) -> String {
     let notes: Vec<_> = result
         .report()

@@ -41,7 +41,6 @@ fn exchange(identifiers: &[&str], level: &str) -> crate::parse::Exchange {
         .0
 }
 
-/// One matrix row: a declaration and the row its discriminants match.
 struct Case {
     /// The `FILE_SCHEMA` identifiers, verbatim as written on the card.
     identifiers: &'static [&'static str],
@@ -116,28 +115,21 @@ const CASES: &[Case] = &[
         id: "step:ap242-e3",
         arcs: Some(" iso 0 10303 442 4 1 4 "),
     },
-    // The AP242 name with no object identifier: a complete declaration naming
-    // no edition. Its own row, not the totality row.
     Case {
         identifiers: &["AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF"],
         id: "step:ap242",
         arcs: None,
     },
-    // The AP242 name with arcs no edition declares: an edition claim matching
-    // nothing, which is unrecognized rather than unspecified.
     Case {
         identifiers: &["AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 9 1 4 }"],
         id: "step:unknown",
         arcs: Some(" 1 0 10303 442 9 1 4 "),
     },
-    // The AP242 name with arcs that do not read as a numeric object
-    // identifier. Same call, same answer as arcs naming no edition.
     Case {
         identifiers: &["AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 x 442 }"],
         id: "step:unknown",
         arcs: Some(" 1 0 x 442 "),
     },
-    // The literal string 'AP242' is not the AP242 schema name.
     Case {
         identifiers: &["AP242"],
         id: "step:unknown",
@@ -158,7 +150,6 @@ const CASES: &[Case] = &[
         id: "step:ap214",
         arcs: Some(" 1 2 10303 214 -1 1 5 4 "),
     },
-    // The identity is the first identifier of the list.
     Case {
         identifiers: &["AUTOMOTIVE_DESIGN", "CONFIG_CONTROL_DESIGN"],
         id: "step:ap214",
@@ -272,8 +263,6 @@ fn written_schema_declarations_classify_to_their_target_identity() {
 
 #[test]
 fn the_implementation_level_is_recorded_and_never_classified_on() {
-    // The five levels the parser admits select different section grammars.
-    // None of them moves the identity, and each is recorded verbatim.
     for level in ["1", "2", "2;1", "2;2", "3;1", "3;2", "4;1", "4;2", "4;3"] {
         let matched = StepDialect::classify(&exchange(&["AUTOMOTIVE_DESIGN"], level));
 

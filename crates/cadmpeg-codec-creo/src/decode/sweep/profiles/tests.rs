@@ -16,7 +16,6 @@ fn line_entity(id: &SketchEntityId, end: [f64; 2]) -> SectionEntity {
     )
 }
 
-/// A degree-1 NURBS section curve through `points`, with one unit span per side.
 pub(super) fn polyline_geometry(points: &[[f64; 2]]) -> SectionGeometry {
     let mut knots = vec![0.0, 0.0];
     for index in 1..points.len() - 1 {
@@ -59,7 +58,6 @@ fn linear_profile_polyline_with_policy(
     super::nurbs_profile_polyline(&ctx, &curve, 0.01)
 }
 
-/// Resolves the profiles of sketch `n`, whose only entity holds `geometry`.
 #[track_caller]
 fn single_entity_profiles(n: u32, geometry: SectionGeometry) -> Vec<super::ExtrusionProfile> {
     let sketch_id = SketchId::mint(format!("creo:model:sketch#{n}")).expect("identity grammar");
@@ -77,7 +75,6 @@ fn single_entity_profiles(n: u32, geometry: SectionGeometry) -> Vec<super::Extru
     .expect("closed source profile")
 }
 
-/// A closed quadratic section curve that returns to the origin.
 fn closed_quadratic(weights: Option<Vec<f64>>) -> PcurveNurbs {
     PcurveNurbs::from_lanes(
         2,
@@ -93,7 +90,6 @@ fn closed_quadratic(weights: Option<Vec<f64>>) -> PcurveNurbs {
     .expect("closed source NURBS")
 }
 
-/// Neither profile join accepts `sketch_id`.
 #[track_caller]
 fn assert_profile_joins_reject(
     carriers: &crate::decode::source_carriers::SourceUnitCarriers,
@@ -285,7 +281,6 @@ fn extrusion_cap_pcurve_wraps_an_arc_stored_beyond_one_turn() {
             &mut crate::lane_refusal::LaneRefusals::new(),
         )
         .expect("quarter-turn cap geometry");
-        // One quarter turn: the curve midpoint is the angular midpoint.
         for (parameter, expected) in [
             (0.0, start),
             (0.5, [FRAC_1_SQRT_2, FRAC_1_SQRT_2]),

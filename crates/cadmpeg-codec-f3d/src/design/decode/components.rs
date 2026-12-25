@@ -41,13 +41,11 @@ use crate::layout::root_instance_prefix as root_instance;
 
 const BASE_FRAME_LENGTH: usize = prefix::LEN + identity_tail::LEN;
 const PLACED_FRAME_LENGTH: usize = prefix::LEN + matrix_tail::LEN;
-/// Width of the row-major 4x4 f64 placement matrix.
 const MATRIX_BYTES: usize = 16 * 8;
 /// UTF-16 code units of a hyphenated GUID.
 const GUID_UNITS: u32 = 36;
 /// UTF-16 code units of a hyphenated GUID, as a length.
 const GUID_UNITS_USIZE: usize = 36;
-/// Width of a marked u64 reference: marker byte and value.
 const MARKED_U64: usize = 9;
 /// Longest role string of a typed local occurrence, in UTF-16 code units. The
 /// frame states the count, and the frame extent bounds it.
@@ -57,16 +55,11 @@ pub(crate) struct DecodedComponentOccurrences {
     pub(crate) occurrences: Vec<DesignComponentOccurrence>,
     pub(crate) superseded: usize,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// Occurrence frames the decode leaves out, for the caller to give up
-    /// as parts.
     pub(crate) given_up: Vec<GivenUpFrame>,
-    /// Occurrences that two or more component-path carriers name.
     pub(crate) ambiguous_current_poses: usize,
-    /// Component-path carriers whose elements are all local records.
     pub(crate) paths: Vec<crate::records::component_path::DesignComponentPath>,
 }
 
-/// Decode exact local component-occurrence records from every Design bulk stream.
 pub(crate) fn decode_component_occurrences(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -186,7 +179,6 @@ pub(crate) fn decode_component_occurrences(
     })
 }
 
-/// The `MetaStream.dat` entry paired with a Design `BulkStream.dat` entry.
 fn meta_stream_name(bulk_stream: &str) -> String {
     format!(
         "{}MetaStream.dat",
@@ -196,7 +188,6 @@ fn meta_stream_name(bulk_stream: &str) -> String {
     )
 }
 
-/// The admitted occurrences of one Design stream with their losses.
 struct AdmittedOccurrences {
     occurrences: Vec<DesignComponentOccurrence>,
     recognized: std::collections::BTreeSet<(u64, u64)>,
@@ -207,7 +198,6 @@ struct AdmittedOccurrences {
     superseded: usize,
 }
 
-/// Discover the occurrence frames of one Design stream and admit them.
 fn admitted_stream_occurrences(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -238,8 +228,6 @@ fn admitted_stream_occurrences(
     drop_class_256_first_matrices(&mut occurrences, &mut dropped)?;
     yield_to_registered(&mut occurrences, typed_primary, &mut dropped)?;
     drop_repeated_occurrence_keys(&mut occurrences, &mut dropped)?;
-    // A readable frame projects even when its source registration
-    // disagrees; the loss names that assumption.
     losses.extend(
         occurrences
             .iter()
@@ -255,7 +243,6 @@ fn admitted_stream_occurrences(
     })
 }
 
-/// The occurrence frames of one Design stream.
 struct DiscoveredOccurrences {
     /// Frames that state an occurrence.
     occurrences: Vec<DesignComponentOccurrence>,
@@ -263,8 +250,6 @@ struct DiscoveredOccurrences {
     ends: std::collections::BTreeMap<usize, usize>,
 }
 
-/// The occurrence frames of one Design stream. A leading-flag frame is read
-/// only at a record start that the primary index states.
 fn discover_occurrences(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -279,8 +264,6 @@ fn discover_occurrences(
             .get(&start)
             .copied()
             .or_else(|| next_indexed_record_offset(bytes, start.checked_add(1)?));
-        // A leading-flag frame is read only where the primary index states
-        // its end, which is then `end`.
         if let Some((occurrence, end)) = end.and_then(|end| {
             exact_component_occurrence_frame(bytes, start, end, scope)
                 .or_else(|| attributed_component_occurrence_frame(ctx, bytes, start, end, scope))
@@ -352,8 +335,6 @@ fn component_paths(
                                 } else {
                                     Kind::Other
                                 };
-                                // An inline type that names the other kind
-                                // leaves the element unclassified.
                                 if inline_kind.is_some_and(|inline| inline != kind) {
                                     Kind::Other
                                 } else {
@@ -387,8 +368,6 @@ fn occurrence_source_entities(
         .collect()
 }
 
-/// A refusal of an occurrence whose source reference names a record that the
-/// Design segment does not register to the occurrence source type.
 fn unregistered_source_loss(
     occurrence: &DesignComponentOccurrence,
     registered: &std::collections::BTreeSet<u64>,
@@ -402,9 +381,6 @@ fn unregistered_source_loss(
     })
 }
 
-/// Give each occurrence the pose of the one component-path carrier in its
-/// Design stream that names its component and carrier records; return how
-/// many occurrences two or more carriers name.
 pub(crate) fn bind_current_poses(
     occurrences: &mut [DesignComponentOccurrence],
     poses: &[crate::xref::LocalComponentPathPose],
@@ -443,7 +419,6 @@ pub(crate) fn bind_current_poses(
     ambiguous
 }
 
-/// The local occurrences that two or more component-path carriers name.
 pub(crate) fn ambiguous_current_poses_loss(
     count: usize,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
@@ -460,7 +435,6 @@ fn occurrence_frames(index: &RecordIndex<'_>) -> Vec<crate::metastream::PrimaryR
         .collect()
 }
 
-/// The primary-index key of an occurrence frame.
 fn occurrence_key(occurrence: &DesignComponentOccurrence) -> (u64, u64) {
     (u64::from(occurrence.record_index), occurrence.byte_offset())
 }
@@ -482,8 +456,6 @@ fn admit_occurrence_envelopes(
     before - occurrences.len()
 }
 
-/// The occurrence frames one admission pass leaves out, and where it
-/// reports them.
 struct DroppedFrames<'a, F> {
     /// The frame of an occurrence, where its end is known.
     frame: &'a F,
@@ -532,8 +504,6 @@ where
     }
 }
 
-/// The position of the occurrence frame at byte `offset` of the Design
-/// stream `stream`.
 fn frame_at(stream: &str, offset: u64) -> Option<cadmpeg_ir::SourceProvenance> {
     let stream = cadmpeg_ir::StreamName::try_from(stream.to_owned()).ok()?;
     Some(cadmpeg_ir::SourceProvenance::in_stream(
@@ -541,8 +511,6 @@ fn frame_at(stream: &str, offset: u64) -> Option<cadmpeg_ir::SourceProvenance> {
     ))
 }
 
-/// Moves the occurrences that `drop` selects out of `occurrences`, in
-/// order.
 fn take_where(
     occurrences: &mut Vec<DesignComponentOccurrence>,
     mut drop: impl FnMut(&DesignComponentOccurrence) -> bool,
@@ -606,8 +574,6 @@ where
     })
 }
 
-/// Drop every occurrence whose occurrence key another admitted frame of the
-/// stream also states. Keys compare without case.
 fn drop_repeated_occurrence_keys<'s, F>(
     occurrences: &mut Vec<DesignComponentOccurrence>,
     out: &mut DroppedFrames<'_, F>,
@@ -633,8 +599,6 @@ where
     })
 }
 
-/// The loss for admitted leading-flag frames that the occurrence-placement type
-/// row does not register: their frame grammar alone states the occurrence.
 fn unregistered_leading_flag_loss(
     occurrences: &[DesignComponentOccurrence],
     typed_primary: &std::collections::BTreeSet<(u64, u64)>,
@@ -663,10 +627,8 @@ pub(crate) fn superseded_occurrences_loss(
     )))
 }
 
-/// Most attributes an attributed occurrence frame can carry.
 // resource-cap: MAX_OCCURRENCE_ATTRIBUTES = 2
 const MAX_OCCURRENCE_ATTRIBUTES: usize = 16;
-/// Read stored local occurrence attributes and its occurrence key.
 #[cfg(test)]
 fn attributed_component_occurrence(
     bytes: &[u8],
@@ -734,8 +696,6 @@ fn parse_attributed_component_occurrence_frame(
     } else {
         attributed_prefix::ATTRIBUTES_MARKER_VALUE
     };
-    // An untyped frame with a one-byte ordinal prefix can store the path
-    // terminator in place of the attribute run.
     let unmarked = ordinal_prefix_bytes == 1
         && component.1.is_none()
         && frame.get(unmarked_prefix::PATH_TERMINATOR)
@@ -943,8 +903,6 @@ fn parse_attributed_component_occurrence_frame(
     Some(occurrence)
 }
 
-/// One leading-flag carrier frame: its identity flag and matrix precede the
-/// GUIDs, and a matrix frame stores the matrix a second time after the body.
 fn leading_flag_component_occurrence(
     bytes: &[u8],
     start: usize,
@@ -1072,7 +1030,6 @@ fn leading_flag_component_occurrence(
     Some(occurrence)
 }
 
-/// The object prelude of an attributed occurrence frame.
 struct PropertyPrelude {
     names: Vec<String>,
     /// The record that maps the names to GUIDs, when the prelude names one.
@@ -1138,7 +1095,6 @@ fn has_empty_attributes(frame: &[u8]) -> bool {
             == Some(empty_prefix::ATTRIBUTE_COUNT_VALUE)
 }
 
-/// The field widths of a fixed untyped frame that move its later fields.
 #[derive(Clone, Copy)]
 struct FixedFrameShape {
     /// Bytes the empty attribute list adds before the ordinal.
@@ -1150,12 +1106,10 @@ struct FixedFrameShape {
 }
 
 impl FixedFrameShape {
-    /// Bytes a key shorter than a GUID removes before the repeated reference.
     fn short_key_bytes(self) -> usize {
         (GUID_UNITS_USIZE - self.key_units) * 2
     }
 
-    /// The offset of the field at `at` of the GUID-keyed, unnamed frame.
     fn offset(self, at: usize) -> usize {
         let at_shifted = if at >= prefix::OCCURRENCE_ORDINAL {
             at + self.shift
@@ -1169,8 +1123,6 @@ impl FixedFrameShape {
         }
     }
 
-    /// The shape of `frame` when its key and instance-name lengths make the
-    /// frame end where an identity or a matrix frame of those lengths ends.
     fn of(frame: &[u8], shift: usize) -> Option<Self> {
         let key_units = usize::try_from(View::u32_le_at(frame, prefix::OCCURRENCE_GUID + shift)?)
             .ok()
@@ -1219,8 +1171,6 @@ fn exact_component_occurrence_frame(
     }
 }
 
-/// One fixed untyped frame, with or without the empty attribute list, with
-/// the key and instance-name lengths of `shape`.
 fn fixed_component_occurrence_frame(
     bytes: &[u8],
     start: usize,
@@ -1452,8 +1402,6 @@ fn typed_component_occurrence(
         ),
         _ => return None,
     };
-    // An instance name or a role only lengthens the tail, so the tail with an
-    // empty name and an empty role is the minimum.
     let prefix_len = if separated {
         typed_prefix::LEN
     } else {
@@ -1555,50 +1503,30 @@ fn typed_component_occurrence(
     Some(occurrence)
 }
 
-/// Naming space of one local component definition.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ComponentDefinition {
-    /// Root entity of the component naming space.
     pub(crate) root_entity: u64,
-    /// UUID that selects the component naming space.
     pub(crate) context_uuid: crate::records::mesh::DesignRelaxedGuidText,
-    /// The component's name, when its definition record stores one.
     pub(crate) name: Option<String>,
 }
 
-/// Local component definitions of one Design stream.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct StreamComponents {
     pub(crate) root_entities: std::collections::BTreeSet<u64>,
-    /// Component definition record to the naming space whose binding it stores.
     pub(crate) roots: std::collections::BTreeMap<u64, ComponentDefinition>,
-    /// Component definition placed by the root instance, when exactly one names it.
     pub(crate) root_component: Option<u64>,
     pub(crate) root_instances: std::collections::BTreeSet<u64>,
-    /// The occurrence record of each occurrence number.
     pub(crate) occurrence_numbers: std::collections::BTreeMap<u32, u64>,
-    /// Later revisions of a component definition record whose context binding
-    /// is not the one that defines the component.
     pub(crate) revised_definitions: usize,
-    /// Named empty-path root records without a decoded definition reference.
     pub(crate) unbound_root_instances: usize,
-    /// Component-path records of the stream that no local path form reads,
-    /// whatever their path elements are.
     pub(crate) unadmitted_paths: usize,
-    /// Component-path records of the stream, whatever their form.
     pub(crate) stored_paths: usize,
-    /// Component definition record to the properties it stores, where it
-    /// stores any.
     pub(crate) properties:
         std::collections::BTreeMap<u64, super::component_properties::ComponentProperties>,
-    /// Component definition records that do not have the specified form up to
-    /// the end of their property groups.
     pub(crate) unread_properties: usize,
 }
 
 impl StreamComponents {
-    /// The definition of the root component: the one that the root instance
-    /// names, or the only one where no root instance names a component.
     pub(crate) fn root(&self) -> Option<&ComponentDefinition> {
         match self.root_component {
             Some(root) => self.roots.get(&root),
@@ -1648,8 +1576,6 @@ impl StreamComponents {
             .collect();
     }
 
-    /// Bind each component definition record to the properties that its
-    /// primary member stores.
     fn bind_properties<'a>(
         &mut self,
         members: impl IntoIterator<Item = (u64, u32, Option<&'a [u8]>)>,
@@ -1666,9 +1592,6 @@ impl StreamComponents {
         }
     }
 
-    /// Bind each definition frame to the naming space of its earliest
-    /// binding. A later revision's binding selects the same naming space and
-    /// is counted in `revised_definitions`.
     fn bind_definitions<'a>(
         &mut self,
         definitions: impl IntoIterator<
@@ -1696,8 +1619,6 @@ impl StreamComponents {
     }
 }
 
-/// The loss note for later component definition revisions across every
-/// Design stream, when any stream has one.
 pub(crate) fn revised_definitions_loss(
     components: &std::collections::BTreeMap<String, StreamComponents>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
@@ -1712,8 +1633,6 @@ pub(crate) fn revised_definitions_loss(
     })
 }
 
-/// Registered component entities with no context-UUID binding in this
-/// document; the session reports the dropped naming spaces.
 pub(crate) fn unbound_naming_spaces_loss(
     count: usize,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
@@ -1734,9 +1653,6 @@ pub(crate) fn unbound_roots_loss(
     )))
 }
 
-/// Join every Design stream's component definition records to their naming
-/// spaces and identify the root component. The map key is the native stream
-/// scope of the Design `BulkStream`.
 pub(crate) fn decode_local_components(
     scan: &ContainerScan,
     naming_spaces: &[crate::records::recipes::DesignComponentNamingSpace],
@@ -1752,11 +1668,6 @@ pub(crate) fn decode_local_components(
             .iter()
             .filter(|space| crate::ids::native_stream(&space.id) == Some(scope.as_str()))
             .collect::<Vec<_>>();
-        // A stream with no bound naming space contributes no entry: an empty
-        // StreamComponents holds no definition and no root, so every lookup
-        // misses the same way with or without it. Occurrences that name its
-        // dropped components stay unplaced through the existing
-        // NoRootComponent and DefinitionUnbound counts.
         if spaces.is_empty() {
             continue;
         }
@@ -1840,12 +1751,10 @@ fn root_instance_path_count(bytes: &[u8], start: usize, end: usize) -> Option<u3
     View::u32_le_at(frame, root_instance::PATH_COUNT)
 }
 
-/// Whether `record` is the instance record of the root component.
 pub(crate) fn is_root_instance(record: &[u8]) -> bool {
     root_instance_path_count(record, 0, record.len()).is_some()
 }
 
-/// The component definition named by a root-instance placement record.
 fn root_instance_component(bytes: &[u8], start: usize, end: usize) -> Option<u64> {
     let count = root_instance_path_count(bytes, start, end)?;
     let frame = bytes.get(start..end)?;
@@ -1996,8 +1905,6 @@ mod tests {
         bytes.extend_from_slice(value.as_bytes());
     }
 
-    /// An attributed occurrence frame with a decimal occurrence key, its
-    /// second occurrence (index 1), and a matrix.
     fn attributed(key: &str, index: u32, ordinal: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, *b"373", 20);
@@ -2086,7 +1993,6 @@ mod tests {
             .get("source_record_index")
             .is_none());
 
-        // A serialized zero source target is not a reference.
         let mut zero = json::to_value(&occurrence).unwrap();
         zero["attributed"]["source_record_index"] = cadmpeg_core::json!(0);
         assert!(json::from_value::<
@@ -2094,13 +2000,11 @@ mod tests {
         >(zero)
         .is_err());
 
-        // A zero target is not a reference.
         let target = repeat;
         bytes[target..target + 8].fill(0);
         assert!(attributed_component_occurrence(&bytes, 0, "f3d:Design/BulkStream.dat").is_none());
     }
 
-    /// An attributed frame whose source reference names record 90.
     fn attributed_with_source_record() -> Vec<u8> {
         let plain = attributed("34", 1, 2);
         let marker = plain
@@ -2162,13 +2066,10 @@ mod tests {
             (admitted.occurrences, admitted.losses)
         };
 
-        // The source type row lists the target: the occurrence projects.
         let (kept, losses) = scan(&meta_with(&[90], &[]));
         assert_eq!(kept.len(), 1);
         assert!(losses.is_empty());
 
-        // Another type lists the target, or no row lists it: the readable
-        // occurrence still projects, with a loss naming the assumption.
         for meta in [
             meta_with(&[], &[90]),
             meta_with(&[91], &[90]),
@@ -2207,13 +2108,10 @@ mod tests {
         });
         assert_eq!(admitted.occurrences.len(), 1);
         assert_eq!(admitted.occurrences[0].byte_offset(), second);
-        // The yielded frame is given up whole, and its give-up is its one
-        // loss.
         assert!(admitted.losses.is_empty(), "{:#?}", admitted.losses);
         let [frame] = admitted.given_up.as_slice() else {
             panic!("one given-up frame: {:#?}", admitted.given_up);
         };
-        // The frame runs to the next indexed record header.
         let end = crate::metastream::next_indexed_record_offset(&bytes, 1).unwrap();
         assert_eq!(frame.span(), ("Design/BulkStream.dat", 0..end));
         let (cause, text) = frame.reason();

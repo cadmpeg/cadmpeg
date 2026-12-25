@@ -408,7 +408,6 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
     assert_eq!(ids, ["f3d:design:past-subentity-tag#3:0"]);
     assert!(past[0].is_past());
 
-    // A current tag with the same name takes the place of a past one.
     let mut shadowed = past.clone();
     shadowed[0].design_references = vec![1];
     brep.add_past_tags(shadowed);
@@ -455,7 +454,6 @@ fn source_curve_keys_retain_distinct_qualifiers_in_every_payload_form() {
     }
 }
 
-/// Topology of one body in a sketch-region fixture.
 #[derive(Clone, Copy)]
 struct RegionBody {
     edges: u32,

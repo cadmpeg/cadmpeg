@@ -10,8 +10,6 @@ use crate::test_support::real;
 
 const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
 
-/// An emboss whose profile group is 41 and whose face group is 48, where its
-/// construction is read.
 fn document(read: bool) -> Document {
     let mut scope = scope(DesignFeatureKind::Emboss);
     if read {
@@ -141,7 +139,6 @@ fn scalar_owner_links_resolve_duplicate_roles() {
     );
 }
 
-/// `document` where the last parameter is placed at owner record `record`.
 fn place(mut document: Document, record: u32) -> Document {
     use crate::design_v11::body::tests::{SCOPE, STREAM};
     use crate::design_v11::parameters::OwnerPlace;

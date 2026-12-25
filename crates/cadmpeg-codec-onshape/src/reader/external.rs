@@ -61,9 +61,6 @@ fn configuration(row: &Value) -> Option<BTreeMap<String, String>> {
     Some(map)
 }
 
-/// The document state and the element that a record names. The record is an
-/// instance, a part record, or an entry of `external`. An empty field is an
-/// omitted one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Reference<'a> {
     pub(super) document: Option<&'a str>,
@@ -88,7 +85,6 @@ impl<'a> Reference<'a> {
         }
     }
 
-    /// Whether both state one document and one element of it.
     pub(super) fn same_element(&self, other: &Reference<'_>) -> bool {
         self.document.is_some()
             && self.element.is_some()
@@ -96,8 +92,6 @@ impl<'a> Reference<'a> {
             && self.element == other.element
     }
 
-    /// Whether one document state can have the versions and the microversions
-    /// that both state.
     pub(super) fn same_state(&self, other: &Reference<'_>) -> bool {
         let same = |one: Option<&str>, other: Option<&str>| {
             one.zip(other).is_none_or(|(one, other)| one == other)
@@ -106,7 +100,6 @@ impl<'a> Reference<'a> {
     }
 }
 
-/// The one microversion that each of `stated` is.
 pub(super) fn sole_microversion<'a>(
     mut stated: impl Iterator<Item = Option<&'a str>>,
 ) -> Option<&'a str> {
@@ -114,9 +107,6 @@ pub(super) fn sole_microversion<'a>(
     stated.all(|other| other == Some(first)).then_some(first)
 }
 
-/// The member prefix of the fetched entry that `instance` names. An instance
-/// that omits its microversion takes the one that the entries of its element
-/// and version state.
 pub(super) fn resolve<'a>(manifest: &'a Value, instance: &Value) -> Option<&'a str> {
     let config = configuration(instance)?;
     let wanted = Reference::of(instance);

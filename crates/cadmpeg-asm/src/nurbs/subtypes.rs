@@ -5,7 +5,6 @@ use crate::kernel_header::RefWidth;
 use crate::sab::int_le_at;
 use cadmpeg_core::decode::View;
 
-/// Modern and legacy spellings of the same intcurve construction.
 pub(super) const INTCURVE_ALIASES: &[(&str, &str)] = &[
     ("blend_int_cur", "bldcur"),
     ("spring_int_cur", "blndsprngcur"),
@@ -37,8 +36,6 @@ pub(super) fn owned_subtype_defs(bytes: &[u8], int_width: RefWidth) -> Option<Ve
         match bytes[pos] {
             0x0f => {
                 if depth == 0 && matches!(bytes.get(pos + 1), Some(0x0d | 0x0e)) {
-                    // A stream that ends at the name-length byte states no
-                    // name at all, which is not a name of zero bytes.
                     if let Some(&len) = bytes.get(pos + 2) {
                         if let Some(name) = bytes.get(pos + 3..pos + 3 + usize::from(len)) {
                             owned.push((pos, name));
@@ -58,15 +55,6 @@ pub(super) fn owned_subtype_defs(bytes: &[u8], int_width: RefWidth) -> Option<Ve
     Some(owned)
 }
 
-/// Byte offset of the first subtype definition `bytes` owns whose name matches
-/// one of `names`, together with the matched name. Names are tried in order;
-/// the first name with a hit wins.
-///
-/// A construction claims a record only through the definition the record owns.
-/// Records nest complete constructions as supports — a rolling-ball blend
-/// embeds a variable blend, a variable blend embeds an extrusion — so a decoder
-/// that accepted any matching marker anywhere in the record would claim records
-/// belonging to the construction that encloses it.
 pub(super) fn find_owned_subtype_marker<'n>(
     bytes: &[u8],
     names: &[&'n [u8]],
@@ -81,9 +69,6 @@ pub(super) fn find_owned_subtype_marker<'n>(
     })
 }
 
-/// Byte offset and name length of the `intcurve` subtype definition `bytes`
-/// owns, given the subtype's modern name. The legacy spelling of the same
-/// construction is accepted as a second candidate.
 pub(super) fn find_owned_intcurve_subtype(
     bytes: &[u8],
     modern: &[u8],

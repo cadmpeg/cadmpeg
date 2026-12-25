@@ -7,8 +7,6 @@ use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
 const POLE: u16 = 100;
 
-/// A shell of one face per point on one torus, each bounded by its point.
-/// Two or more faces meet at a pole of the torus of major radius 3 mm.
 fn torus(major: f64, points: &[[f64; 3]]) -> cadmpeg_ir::codec::DecodeResult {
     let mut nodes = XtNodes::new();
     nodes.body(2, 3, 3, 1).shell(3, 2, 1, 10);

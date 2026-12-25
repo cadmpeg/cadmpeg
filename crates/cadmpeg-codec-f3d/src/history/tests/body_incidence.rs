@@ -75,8 +75,6 @@ fn repeated_coedge_incidence_visits_each_edge_and_vertex_once() {
     assert_eq!(bodies, BTreeSet::from([1]));
 }
 
-/// `bodies` wire bodies in a row, each sharing its end vertex with the next
-/// body's start vertex. Body `b` owns entities `100 * b + 1..=100 * b + 7`.
 fn wire_row_topology(bodies: i64) -> crate::history_records::AsmHistoricalTopology {
     use crate::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalRelation,
@@ -165,8 +163,6 @@ fn body_queries_over_many_bodies_find_every_owner_of_each_entity() {
     }
 }
 
-/// `wire_row_topology(bodies)` with the last body's end vertex on the point
-/// of its start vertex, which the previous body's end vertex also reaches.
 fn shared_point_topology(bodies: i64) -> crate::history_records::AsmHistoricalTopology {
     let mut topology = wire_row_topology(bodies);
     let start = 100 * bodies - 96;

@@ -263,9 +263,6 @@ fn solve_section_coordinates_with_derived_constraints(
     Ok(solved_coordinates)
 }
 
-/// [`resolved_section_coordinates_with_losses`] without its loss notes. The
-/// result depends only on `definition`, and source metadata resolves every
-/// definition once with the notes, so each skip is reported there.
 pub(in crate::decode) fn resolved_section_coordinates(
     ctx: &DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -852,9 +849,6 @@ pub(in crate::decode) fn section_linear_distance_coordinate(
     }
     (|| {
         let table = definition.segments.as_ref()?;
-        // Only decoded point-bearing families establish that a dimension operand
-        // is a section endpoint. Opaque rows retain native identity but do not
-        // prove an endpoint role.
         let has_unique_incident_entity = |point_id| {
             table.rows.ordinary().any(|segment| {
                 segment.point_ids().contains(&point_id)

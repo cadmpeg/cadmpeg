@@ -91,7 +91,6 @@ fn design_projection_gaps(native: &F3dNative) -> DesignProjectionGaps {
 
 #[test]
 fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
-    /// A relation kind, its returned members, and an auxiliary member.
     type Case<'a> = (&'a str, &'a [Option<&'a str>], Option<&'a str>);
     use crate::design::sketches::{
         NativeOperandField, SketchConstraint, SketchConstraintDefinition, SketchEntity,
@@ -227,8 +226,6 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
 
 #[test]
 fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_equal() {
-    /// A group's state, owner role, loci, and the relation the decoder emitted
-    /// for it.
     type Case = (u32, u32, [u32; 2], Option<bool>);
     use crate::design::sketches::{
         SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,

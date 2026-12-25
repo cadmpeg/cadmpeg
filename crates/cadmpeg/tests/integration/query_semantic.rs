@@ -1169,8 +1169,6 @@ fn length_measure(at: Position) -> Measure {
     }
 }
 
-/// A part with one literal length parameter for each `(key, name, text,
-/// value)`.
 fn part_lengths(rows: [(&str, &str, &str, f64); 2]) -> CadIr {
     let scope: ProductDefinitionId = id("product-definition", "part");
     let mut document = CadIr::empty();
@@ -1482,8 +1480,6 @@ fn a_semantic_view_refuses_an_unsupported_step_dialect() {
     }
 }
 
-/// A machine assembly whose `compact` configuration overrides the `target`
-/// occurrence with `change`. Its `default` configuration is active.
 fn compact_assembly(
     definitions: Vec<ProductDefinition>,
     target: OccurrenceId,

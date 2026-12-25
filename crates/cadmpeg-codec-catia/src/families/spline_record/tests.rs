@@ -194,10 +194,8 @@ fn a_space_spline_is_active_between_its_stored_limits() {
         (&[0x0c][..], &[][..], [1, 3], [0.0, 3.0], Some([0.0, 6.0])),
         (&[0x0c], &[], [1, 2], [0.25, 0.5], Some([0.25, 1.5])),
         (&[0x04], stored, [2, 3], [0.0, 1.0], Some([1.0, 4.0])),
-        // One leading knot: ordinal 1 selects the second knot.
         (&[0x08, 0x05], &[], [1, 1], [0.0, 2.0], Some([1.0, 3.0])),
         (&[0x00, 0x05], stored, [1, 2], [0.0, 1.0], Some([1.0, 4.0])),
-        // The limits pass the last knot, name no knot, or do not increase.
         (&[0x0c], &[], [1, 3], [0.0, 6.0], None),
         (&[0x08, 0x05], &[], [1, 4], [0.0, 0.0], None),
         (&[0x0c], &[], [2, 1], [0.0, 0.0], None),
@@ -245,7 +243,6 @@ fn u32_space_spline_refuses_a_knot_count_that_its_bytes_cannot_hold() {
     assert!(space_spline(&oversized).is_none());
 }
 
-/// The implicit interior multiplicity does not depend on the integer width.
 #[test]
 fn implicit_interior_knots_follow_the_degree_in_both_widths() {
     for (degree, multiplicity) in [(1_u32, 1_u32), (2, 1), (3, 1), (5, 3)] {

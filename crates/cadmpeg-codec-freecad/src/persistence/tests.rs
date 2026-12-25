@@ -14,7 +14,6 @@ use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
-/// Admit `bytes` as Document.xml and recover its persistence graph.
 fn parse(
     bytes: &[u8],
     schema_version: &str,
@@ -903,9 +902,6 @@ fn only_the_direct_part_entry_of_an_exact_shape_is_named_as_a_missing_shape() {
     }
 }
 
-/// An optional side entry the archive directory does not list breaks a
-/// reference into a table read in full: its note pins Warning. An entry the
-/// decode gave up adds no note beside its give-up.
 #[test]
 fn a_missing_optional_side_entry_is_noted_once_with_a_floor() {
     let property = r#"<Property name="Shape" type="Part::PropertyPartShape"><Part file="Box.Shape.brp"/><X file="Note.bin"/></Property>"#;

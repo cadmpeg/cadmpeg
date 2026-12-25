@@ -11,16 +11,12 @@ impl DesignParameterScopeDraft {
         self
     }
 
-    /// Places the paired header at the end of the frame, then lays out the
-    /// reference table and the fixed tail.
     pub(crate) fn layout_fixture_in_frame(&mut self) {
         self.paired_byte_offset = self.byte_offset + self.frame_length;
         self.layout_fixture_references();
         self.layout_fixture_tail();
     }
 
-    /// Lays out the reference table and the fixed tail, extending the frame to
-    /// hold both.
     pub(crate) fn layout_fixture_frame(&mut self) {
         self.layout_fixture_references();
         self.paired_byte_offset = self.paired_byte_offset.max(self.kind_offset + 96);

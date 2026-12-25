@@ -8,7 +8,6 @@ use crate::topology::{Region, Shell, ShellMember};
 use crate::validate::validate_neutral;
 use crate::CadIr;
 
-/// The unit cube with the cage of the directed `SubD` example, and its id.
 fn cube_with_cage() -> (CadIr, SubdId) {
     let mut ir = unit_cube().unwrap();
     let cage = directed_subd_sum().unwrap().geometry.subds.remove(0);
@@ -53,7 +52,6 @@ fn a_cage_is_the_only_member_of_its_bodys_only_shell() {
 #[test]
 fn a_shell_holding_a_cage_holds_nothing_else() {
     let (mut ir, cage) = cube_with_cage();
-    // The cube's shell holds faces and now shares its region.
     ir.geometry.shells[0]
         .members
         .push(ShellMember::Subd { id: cage.clone() });

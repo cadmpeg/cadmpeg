@@ -18,8 +18,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 const FIT_TOLERANCE: f64 = 1.0e-7;
 const OFFSET_DISTANCE: f64 = 0.2;
 
-/// A quadratic profile in the x-z half plane revolved about the z axis
-/// through (0, 0, 1), and the offset of that revolution.
 fn revolution_model() -> (CadIr, SurfaceId, SurfaceId) {
     revolution_model_with_profile(SolvedCurveGeometry::Nurbs(
         NurbsCurve::from_lanes(
@@ -38,8 +36,6 @@ fn revolution_model() -> (CadIr, SurfaceId, SurfaceId) {
     ))
 }
 
-/// `profile` revolved about the z axis through (0, 0, 1), and the offset of
-/// that revolution.
 fn revolution_model_with_profile(
     profile_geometry: SolvedCurveGeometry,
 ) -> (CadIr, SurfaceId, SurfaceId) {

@@ -19,7 +19,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_FULL_TURN: f64 = 1.0e-12;
 const EPS_DIRECTION_COMPONENT: f64 = 1.0e-12;
-/// The sine of the angle whose cosine is `1 - 1e-10`.
 const AXIS_ALIGNMENT_SINE: f64 = 1.414_213_562_337_74e-5;
 const EPS_AXIS_OFFSET: f64 = 1.0e-9;
 
@@ -333,10 +332,6 @@ pub(in super::super) fn geometry_generator_features(
     output
 }
 
-/// Return the feature identities that the scan can emit.
-///
-/// A generated face or edge can name a row-backed producer later in source
-/// order, so derive the complete identity set before building selections.
 pub(in super::super) fn model_feature_ids(
     scan: &ContainerScan,
 ) -> Result<BTreeSet<IrFeatureId>, CodecError> {

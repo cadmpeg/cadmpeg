@@ -12,12 +12,9 @@ use cadmpeg_ir::transform::Transform;
 use crate::loss::F3dLossCode;
 use crate::xref::XrefTable;
 
-/// The compact legacy placements of a model that place an occurrence at their
-/// insertion frame before the pose passes.
 #[derive(Debug, Default)]
 pub(crate) struct InsertionFrames(Vec<InsertionFrame>);
 
-/// One compact legacy placement.
 #[derive(Debug)]
 struct InsertionFrame {
     /// The native records of the references that it places.
@@ -28,12 +25,9 @@ struct InsertionFrame {
     named: bool,
 }
 
-/// The transform of each instance of the placements before the pose passes.
 pub(crate) type FrameTransforms = BTreeMap<OccurrenceId, Option<Transform>>;
 
 impl InsertionFrames {
-    /// The compact legacy placements of `table`. `at_current_pose` holds the
-    /// projected occurrences that already stand at a stored pose.
     pub(crate) fn collect(table: &XrefTable, at_current_pose: &BTreeSet<OccurrenceId>) -> Self {
         let mut frames = BTreeMap::<(&str, u64), InsertionFrame>::new();
         for reference in &table.references {
@@ -71,8 +65,6 @@ impl InsertionFrames {
         Self(frames.into_values().collect())
     }
 
-    /// The placements of an archive member. `label` names the member in the
-    /// losses, and `rescope` gives each record its identity in the archive.
     pub(crate) fn in_member(
         mut self,
         label: &str,
@@ -112,10 +104,6 @@ impl InsertionFrames {
             .collect()
     }
 
-    /// Charges each placement with an instance that keeps the insertion frame:
-    /// no pass added it to `posed`, and it has its transform of `before`. A
-    /// placement without an instance is charged when no direct operation table
-    /// and no two-element component path names it.
     pub(crate) fn charge(
         &self,
         model: &Model,
@@ -160,7 +148,6 @@ impl InsertionFrames {
         }
     }
 
-    /// The placement of the native record `reference` alone.
     #[cfg(test)]
     pub(crate) fn of_reference(reference: &str) -> Self {
         Self(
@@ -185,7 +172,6 @@ impl InsertionFrames {
     }
 }
 
-/// The loss of a compact legacy placement that places no occurrence.
 pub(crate) fn unplaced_loss(target: &str, record: Option<u64>, roles: &[String]) -> LossNote {
     let roles = roles.iter().map(String::as_str).collect::<Vec<_>>();
     unplaced(&subject(target, record, &roles))

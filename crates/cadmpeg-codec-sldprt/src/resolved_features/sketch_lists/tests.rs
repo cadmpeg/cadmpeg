@@ -3,15 +3,12 @@ use crate::test_support::records::feature_lane;
 use crate::test_support::sketch_records::coded_point_record;
 use crate::test_support::sketch_records::{sketch_record_head, spline_record};
 
-/// Agreement of computed lengths and angles.
 const EPS_TEST: f64 = 1.0e-12;
 
 fn point(out: &mut Vec<u8>, u: f64, v: f64) -> usize {
     coded_point_record(out, 1, u, v)
 }
 
-/// A curve record: endpoint indices, a u32, f64 `-1`, the sense word, and for
-/// an arc the centre index and four i32 `-2`.
 fn curve(out: &mut Vec<u8>, start: u16, end: u16, sense: i32, center: Option<u16>) -> usize {
     let at = out.len();
     sketch_record_head(out);
@@ -41,8 +38,6 @@ fn header(out: &mut Vec<u8>, count: u32) {
     out.extend_from_slice(&1u32.to_le_bytes());
 }
 
-/// Points 0 (the centre), 1 and 2, a line 1-2, an arc 1-2 about 0 and a full
-/// circle through 1 about 0.
 struct Sample {
     payload: Vec<u8>,
     points: [usize; 3],
@@ -72,7 +67,6 @@ fn sample() -> Sample {
     }
 }
 
-/// Metres to millimetres, no other change.
 fn millimetres(point: [f64; 2]) -> Option<Point2> {
     scaled(point, 1.0)
 }
@@ -84,8 +78,6 @@ fn scaled(point: [f64; 2], v_sign: f64) -> Option<Point2> {
     (u.is_finite() && v.is_finite()).then_some(Point2::new(u, v))
 }
 
-/// What [`listed_entity`] reads at `offset` when every point record belongs
-/// to the marker's feature object.
 fn read(
     payload: &[u8],
     offset: usize,
@@ -160,9 +152,6 @@ fn a_spline_ends_where_de_boor_evaluates_its_domain_ends() {
     assert!((start[0] - 0.5).abs() <= EPS_TEST && (start[1] - 1.0).abs() <= EPS_TEST);
 }
 
-/// De Boor's algorithm divides by the length of a knot interval; knots out
-/// of order give an empty interval there and no point, as does a pole that
-/// is not finite.
 #[test]
 fn a_spline_point_needs_ordered_knots_and_finite_poles() {
     let poles = [[0.0, 0.0], [1.0, 2.0], [3.0, 2.0], [4.0, 0.0]];
@@ -218,8 +207,6 @@ fn head_word(payload: &mut [u8], at: usize, word: u16) {
     payload[at + head::SCHEMA..at + head::SCHEMA + 2].copy_from_slice(&word.to_le_bytes());
 }
 
-/// Two point records and a u32, the point list and separator a sketch's curve
-/// records follow.
 fn point_list(payload: &mut Vec<u8>) {
     header(payload, 2);
     point(payload, 0.0, 0.0);

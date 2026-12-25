@@ -215,9 +215,6 @@ fn modern_linetype_scales_only_model_distance_segments() {
     assert_eq!(print_distance.taper_points, model_distance.taper_points);
 }
 
-/// Installs a document that stores `unit` and holds `record` in the table
-/// `typecode`. The `arena` takes a `typed` record. The install gives up any other
-/// record for its missing unit binding and keeps the source.
 #[track_caller]
 fn assert_install_follows_unit_binding(
     unit: Option<i32>,

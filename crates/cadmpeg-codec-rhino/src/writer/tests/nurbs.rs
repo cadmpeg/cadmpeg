@@ -96,9 +96,6 @@ fn a_pcurve_with_a_reversed_wrapper_is_written_along_its_use() {
     assert_explicit_nurbs_pcurves_round_trip(&explicit_nurbs_pcurve_sheet(true));
 }
 
-/// A sheet whose edge 1 has a NURBS pcurve on each of its coedges. Where
-/// `wrapped`, the pcurve of the reversed coedge runs along the edge, states
-/// a reversed wrapper, and its use runs it backwards.
 fn explicit_nurbs_pcurve_sheet(wrapped: bool) -> CadIr {
     let mut ir = adjacent_quad_sheet();
     ir.geometry.edges[1].carrier = cadmpeg_ir::topology::EdgeCarrier::new(
@@ -648,9 +645,6 @@ fn admitted_degree_zero_nurbs_are_writer_limits() {
     ));
 }
 
-/// The finding for a degree-one trim over `domain` on a unit bilinear surface.
-/// The edge runs through `control_points` and the pcurve through `uv`, from
-/// (1, 0, 0) back to the origin.
 fn large_domain_trim_finding(
     domain: [f64; 2],
     knots: Vec<f64>,

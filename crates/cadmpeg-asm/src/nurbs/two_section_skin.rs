@@ -14,27 +14,20 @@ use crate::sab::Token;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::math::Point3;
 
-/// Smallest distance, in millimetres, that separates two points when the
-/// stored fit tolerance is smaller.
 const COINCIDENT_MM: f64 = 1e-9;
 
-/// The two directrices of a ruled two-section skin and the fit tolerance of
-/// its solved surface in millimetres.
 pub(super) struct RuledSkin {
     pub(super) first: NurbsCurve,
     pub(super) second: NurbsCurve,
     pub(super) fit_tolerance: f64,
 }
 
-/// The end points that a section descriptor states, in millimetres.
 struct Section {
     start: Point3,
     end: Point3,
     line: bool,
 }
 
-/// Read `scope`, the tokens of one `skinsur` subtype from its opening to its
-/// close, as a ruled two-section skin.
 pub(super) fn ruled_two_section_skin(scope: &[Token]) -> Option<RuledSkin> {
     let mut cur = Cur::at(scope, 2);
     cur.take_long()?;
@@ -89,8 +82,6 @@ pub(super) fn ruled_two_section_skin(scope: &[Token]) -> Option<RuledSkin> {
     })
 }
 
-/// One section: four `-1`, its section parameter, a curve descriptor with both
-/// bounds, a zero vector, and no support, law, or parameter curve.
 fn section(cur: &mut Cur<'_>, parameter: f64) -> Option<Section> {
     for expected in [-1.0, -1.0, -1.0, -1.0, parameter] {
         if cur.take_f64()? != expected {
@@ -126,7 +117,6 @@ fn section(cur: &mut Cur<'_>, parameter: f64) -> Option<Section> {
                 return None;
             }
             let [low, high] = bounds(cur)?;
-            // The second axis is `normal x major` for a circle.
             let minor = Point3::new(
                 n[1] * major.z - n[2] * major.y,
                 n[2] * major.x - n[0] * major.z,
@@ -160,8 +150,6 @@ fn section(cur: &mut Cur<'_>, parameter: f64) -> Option<Section> {
     Some(section)
 }
 
-/// The rows of `surface` at the two ends of its v domain `[0, 1]`, when the
-/// surface is polynomial and linear in v within `tolerance`.
 fn boundary_rows(surface: &NurbsSurface, tolerance: f64) -> Option<[Vec<Point3>; 2]> {
     let v_degree = surface.v_degree();
     let degree = usize::try_from(v_degree).ok()?;
@@ -179,7 +167,6 @@ fn boundary_rows(surface: &NurbsSurface, tolerance: f64) -> Option<[Vec<Point3>;
         let first = surface.pole(u, 0)?.get();
         let last = surface.pole(u, degree)?.get();
         for (v, step) in (1..v_degree).zip(1..degree) {
-            // Equally spaced Bezier poles are a linear function of v.
             let t = f64::from(v) / f64::from(v_degree);
             let linear = Point3::new(
                 first.x + (last.x - first.x) * t,
@@ -207,7 +194,6 @@ fn bounds(cur: &mut Cur<'_>) -> Option<[f64; 2]> {
     Some(values)
 }
 
-/// The distance from `left`, in millimetres, to `right`, in millimetres.
 fn distance(left: Point3, right: Point3) -> f64 {
     (left.x - right.x)
         .hypot(left.y - right.y)

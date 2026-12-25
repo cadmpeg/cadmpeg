@@ -351,9 +351,6 @@ fn unsettled_scopes(feature: &crate::records::mesh::DesignMeshFeature) -> Vec<Op
         .collect()
 }
 
-/// An operation scope names the state that it makes before the state that it
-/// takes. A scope that names one state, once or twice, makes no mesh. A body
-/// that is newer than the scope holds a copy of the state.
 #[test]
 fn an_operation_scope_changes_the_older_bodies_to_the_first_state_that_it_names() {
     for (scope_index, states, made) in [
@@ -410,9 +407,7 @@ fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
         }
     }
     for other in [
-        // GenerateFaceGroups
         "CA2AE956-FD81-4EBD-A601-F93A0F335722",
-        // CombineFaceGroups
         "8136D47E-3955-4682-8BD7-B353B7B45624",
         "00000000-0000-4000-8000-000000000002",
     ] {

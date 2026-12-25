@@ -72,9 +72,6 @@ fn finalize_relations(
     Ok(relations)
 }
 
-/// Decode class-selected creation-display relations from `RMFastLoad` record
-/// areas. The compact indices remain uninterpreted until their object roles are
-/// established independently.
 pub(in crate::native) fn rm_creation_display_data_relations(
     container: &Container,
     object_ids: &[RmFastLoadObjectId],

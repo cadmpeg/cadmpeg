@@ -44,7 +44,6 @@ fn steel() -> Color {
 #[test]
 fn an_overlong_material_name_is_cut_before_a_surrogate_pair() {
     let mut ir = source_less_cube();
-    // 254 units, then a pair that would end at unit 256.
     let stem = "M".repeat(254);
     ir.geometry.bodies[0].name = Some(format!("{stem}\u{1f600}"));
     ir.geometry.bodies[0].color = Some(steel());

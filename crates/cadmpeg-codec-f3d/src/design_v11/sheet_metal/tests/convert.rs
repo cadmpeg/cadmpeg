@@ -4,7 +4,6 @@
 use super::*;
 use crate::records::feature::sheet_metal::convert::DesignConvertRule;
 
-/// A conversion of two face groups with the native operation `operation`.
 fn converted(operation: DesignConvertOperation) -> Document {
     let payload = DesignScopePayload::ConvertToSheetMetal(Some(operation));
     Document::new([scope(payload)]).groups([

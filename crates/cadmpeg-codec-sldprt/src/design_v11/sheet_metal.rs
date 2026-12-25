@@ -36,8 +36,6 @@ use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::resolved_features::template_dimensions::{same_length, TemplateDimensions};
 
-/// The position in `features` of the feature that the record `native_ref`
-/// names, when its operation is still native.
 pub(super) fn native_position(features: &[Feature], native_ref: &str) -> Option<usize> {
     features
         .iter()
@@ -56,8 +54,6 @@ pub(super) fn native_position(features: &[Feature], native_ref: &str) -> Option<
         })
 }
 
-/// Restate a native `operation` as a sheet-metal one of `kind` that keeps its
-/// native values. `false` for another operation.
 pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalKind) -> bool {
     let FeatureOperation::Native {
         native_options,
@@ -76,40 +72,28 @@ pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalK
     true
 }
 
-/// What the sheet-metal features are typed from besides the timeline.
 #[derive(Default)]
 pub(super) struct Inputs<'a> {
     pub(super) base_flanges: &'a [BaseFlange],
     pub(super) edge_flanges: &'a [EdgeFlange],
     pub(super) rules: &'a [SheetMetalRule],
     pub(super) conversions: &'a [Conversion],
-    /// The history records of the templates whose thickness a body's
-    /// sheet-metal feature restates as another value ([`overridden_templates`]).
     pub(super) overridden: &'a [String],
-    /// The body sheet-metal records that restate a template's values, each
-    /// with the template's history record ([`restatements`]).
     pub(super) restated: &'a [Restatement],
 }
 
-/// A body's sheet-metal record and the template record whose values it
-/// copies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Restatement {
     pub(super) body: String,
     pub(super) template: String,
 }
 
-/// What typing the base flanges states.
 #[derive(Default)]
 pub(super) struct Typed {
-    /// The quantity of each parameter a wall binds.
     pub(super) bound: Vec<(ParameterId, Quantity)>,
     pub(super) notes: Vec<LossNote>,
 }
 
-/// Type the base flanges that start a sheet, and name the base flange that
-/// each edge flange follows. The edge flanges themselves are typed once the
-/// design parameters exist ([`edge_flange::project`]).
 pub(super) fn project(
     features: &mut [Feature],
     context: &Context<'_>,
@@ -161,8 +145,6 @@ fn project_templates(features: &mut [Feature], rules: &[SheetMetalRule]) -> Vec<
     notes
 }
 
-/// Type each body sheet-metal record that restates its template as the
-/// template's rule applied to the state's sheet-metal bodies.
 fn project_restatements(
     features: &mut [Feature],
     rules: &[SheetMetalRule],
@@ -194,15 +176,10 @@ fn project_restatements(
     notes
 }
 
-/// The numbered dimensions that a body's sheet-metal record copies from its
-/// template.
 const COPIED_DIMENSIONS: [&str; 4] = ["D1", "D2", "D3", "D6"];
 
-/// The Keywords type token of a sheet-metal feature.
 const SHEET_METAL_TOKEN: &str = "Sheet-Metal";
 
-/// A body's sheet-metal record: one of class `moSheetMetal_c`, or one that
-/// names no class and has the sheet-metal type token.
 fn is_body_record(feature: &crate::records::Feature) -> bool {
     match feature.input_class.as_deref() {
         Some(class) => class == BODY_CLASS,
@@ -210,14 +187,6 @@ fn is_body_record(feature: &crate::records::Feature) -> bool {
     }
 }
 
-/// The body sheet-metal records that restate a template. A record restates a
-/// template of its history when every dimension it holds is a copy of the
-/// template's `D1`, `D2`, `D3` or `D6` with an equal value, and it holds at
-/// least one. Of several such templates it restates the nearest one before it,
-/// and where none lies before it, the only one. `dimensions` reads the name
-/// and the value of each dimension of a history record. A record with a
-/// thickness, a `D7`, another dimension or a differing value changes what the
-/// template set and stays native.
 pub(super) fn restatements(
     histories: &[FeatureHistory],
     dimensions: impl Fn(&str) -> Vec<(String, Option<f64>)>,
@@ -269,9 +238,6 @@ pub(super) fn restatements(
     found
 }
 
-/// The length in metres that the object stream states for the thickness and
-/// `D1` parameters of each sheet-metal template whose records state one, by
-/// parameter. The parameter's Keywords text rounds that length.
 pub(super) fn exact_lengths(
     histories: &[FeatureHistory],
     templates: &[TemplateDimensions],
@@ -287,9 +253,6 @@ pub(super) fn exact_lengths(
         .collect()
 }
 
-/// The history record, the parameter name and the length in metres of the
-/// thickness and of the bend radius `D1` that the object stream states for
-/// each template of `templates`.
 fn template_lengths<'a>(
     histories: &'a [FeatureHistory],
     templates: &[TemplateDimensions],
@@ -313,8 +276,6 @@ fn template_lengths<'a>(
     lengths
 }
 
-/// The template's thickness parameter: `Thickness`, else `Dicke`. A
-/// `Dicke` parameter beside `Thickness` is returned second, as unused.
 fn thickness_parameter<'a>(
     entries: &'a Entries<'_>,
     owner: &FeatureId,
@@ -341,9 +302,6 @@ pub(super) fn rules(
         .flat_map(|history| &history.features)
         .filter(|feature| match feature.input_class.as_deref() {
             Some(TEMPLATE_CLASS) => true,
-            // A body's sheet-metal feature after a template holds numbered
-            // copies only; one that names its own thickness holds the
-            // defaults of a part without a template.
             Some(BODY_CLASS) => sheet_thickness_name(feature).is_some(),
             _ => false,
         })
@@ -445,12 +403,8 @@ pub(super) fn overridden_templates(
     overridden
 }
 
-/// The Keywords name of the thickness that a body's sheet-metal feature
-/// states.
 const BODY_THICKNESS: &str = "D7";
 
-/// The sketches of each flat pattern, by sketch feature, with the flat
-/// pattern's feature ([`flat_sketches::pairs`] states the binding).
 pub(super) fn flat_sketches(
     histories: &[FeatureHistory],
     by_record: &HashMap<String, FeatureId>,
@@ -467,10 +421,6 @@ pub(super) fn flat_sketches(
         .collect()
 }
 
-/// State, on each sketch and each unresolved sketch operation that belongs to
-/// a flat pattern, that flat pattern's feature in the source setting
-/// `sldprt:flat_pattern`. The flat state regenerates these sketches, so the
-/// fact has no design meaning (Rule N case (b)) and is a source setting.
 pub(super) fn mark_flat_sketches(
     owners: &HashMap<FeatureId, FeatureId>,
     features: &mut [Feature],
@@ -515,10 +465,6 @@ pub(super) fn is_flat(feature: &Feature) -> bool {
         if matches!(sheet.kind, SheetMetalKind::FlatPattern { .. }))
 }
 
-/// States the fixed face of each flat pattern that its object names, a face of
-/// the folded state after the folded timeline, and gives a loss for each flat
-/// pattern without one. `named` gives the stored list of the face that the
-/// object of a flat pattern names.
 pub(super) fn fix_faces(
     timeline: &mut Timeline,
     named: impl Fn(&Feature) -> Option<Vec<u32>>,
@@ -579,8 +525,6 @@ pub(super) fn folded_count(timeline: &Timeline, built: usize) -> usize {
         .count()
 }
 
-/// The folders over the folded members. A folder that holds a flat-pattern
-/// member spans both timelines and is absent.
 pub(super) fn folded_folders(timeline: &Timeline) -> Vec<Folder> {
     let (folders, _) = keep_folders(
         timeline

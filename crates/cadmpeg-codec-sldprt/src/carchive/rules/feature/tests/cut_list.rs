@@ -6,7 +6,6 @@ use crate::carchive::rules::feature::{cut_item_properties, CutItemLead};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 
-/// A framed UTF-16 `CString` of `text`.
 fn cut_string(text: &str) -> Vec<u8> {
     let mut bytes = vec![
         0xff,
@@ -44,9 +43,6 @@ const COMPONENT: &[u8] = b"\xff\xff\x01\x00\x0f\x00moCompFeature_c";
 
 #[test]
 fn a_cut_list_item_property_probe_retains_no_property_text() {
-    // The probe reads the list of both lead forms from one position. Each of the forty properties
-    // writes five strings of at least one unit, more text than the retained-byte ceiling of this
-    // session, and the probe keeps none of it.
     let bytes = cut_item_with_last_word_lead(10, 40);
     let component = bytes.len() - COMPONENT.len();
     let mut padded = bytes.clone();

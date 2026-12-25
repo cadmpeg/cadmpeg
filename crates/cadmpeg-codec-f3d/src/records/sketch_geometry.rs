@@ -189,14 +189,12 @@ impl Serialize for SketchText {
     }
 }
 
-/// Horizontal and vertical alignment members of a sketch-text record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SketchTextAlignment {
     pub(crate) horizontal: u32,
     pub(crate) vertical: u32,
 }
 
-/// `txt_tag` versus `textex_tag` member layout of one sketch-text record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SketchTextLayout {
     TxtTag {
@@ -428,7 +426,6 @@ impl From<SketchText> for SketchTextSerde {
     }
 }
 
-/// Selector and state following a three-coordinate sketch point payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchPointClosure {
     Selector0State0,
@@ -502,7 +499,6 @@ impl From<SketchPointClosure> for SketchPointClosureSerde {
     }
 }
 
-/// Version-10 same-segment closure: selector `0` and state `0` or `1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchPointClosure10 {
     State0,
@@ -526,7 +522,6 @@ impl SketchPointClosure10 {
     }
 }
 
-/// Version-10 inline-typed closure: `(0, 0)`, `(0, 1)`, `(1, 0)`, `(2, 1)`, or `(4, 0)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchPointClosure10Inline {
     Selector0State0,
@@ -559,7 +554,6 @@ impl SketchPointClosure10Inline {
     }
 }
 
-/// Serialized member sequence of one sketch-point record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SketchPointRecordForm<T = f64> {
     /// Class version 0: one flag, two coordinates, and no persistent identity.
@@ -779,8 +773,6 @@ impl<T: Copy + Into<f64>> SketchPointRecordForm<T> {
         }
     }
 
-    /// Return this form with the companion prefix observed on the paired record,
-    /// or `None` when the form has no member for a present-zero prefix.
     pub(crate) fn with_companion_prefix_present_zero(self, present_zero: bool) -> Option<Self> {
         match self {
             Self::Version11 {
@@ -872,7 +864,6 @@ impl<T: Copy + Into<f64>> SketchPointRecordForm<T> {
     }
 }
 
-/// Encoding of every reference owned by a point companion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchPointCompanionReferenceEncoding {
     /// Target entity ID followed directly by the same-segment flags.
@@ -882,7 +873,6 @@ pub(crate) enum SketchPointCompanionReferenceEncoding {
 }
 
 impl SketchPointCompanionReferenceEncoding {
-    /// Return the reference encoding the point record form dictates.
     pub(crate) fn for_form(form: &SketchPointRecordForm) -> Self {
         if form.uses_inline_typed_references() {
             Self::InlineTyped
@@ -892,10 +882,8 @@ impl SketchPointCompanionReferenceEncoding {
     }
 }
 
-/// Reverse curve-incidence record paired with a version-11 sketch point.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchPointCompanion {
-    /// Incident sketch-curve record indexes in serialized order.
     pub(crate) incident_curves: Vec<u32>,
 }
 
@@ -909,7 +897,6 @@ impl SketchPointCompanion {
     }
 }
 
-/// Borrowed companion payload with the prefix derived for older point forms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SketchPointCompanionRef<'a> {
     pub(crate) prefix_present_zero: bool,
@@ -1063,27 +1050,16 @@ impl Serialize for SketchPoint {
 
 #[derive(Debug, Clone)]
 pub(crate) struct SketchPointDraft {
-    /// Globally unique deterministic identifier for this native record.
     pub(crate) id: String,
-    /// Index of this point record within the `BulkStream` tree.
     pub(crate) record_index: u32,
-    /// Resolved owning-sketch reference from a direct backlink, typed relation,
-    /// or sketch-container member run.
     pub(crate) owner_reference: Option<u32>,
-    /// Record index of the sketch geometry group that the direct owner backlink names.
     pub(crate) geometry_group: Option<u32>,
-    /// Source per-file dynamic three-digit ASCII class tag naming this point's record type.
     pub(crate) class_tag: DesignClassTag,
-    /// Byte offset of this record within its Design `BulkStream`.
     pub(crate) byte_offset: u64,
-    /// Byte offset of the first coordinate relative to the record start.
     pub(crate) coordinate_offset: u32,
-    /// Serialized point-record member sequence, identity, flags, and closure.
     pub(crate) record_form: SketchPointRecordForm,
     pub(crate) companion: SketchPointCompanion,
-    /// Record index of the paired reverse curve-incidence companion.
     pub(crate) paired_reference: u32,
-    /// First two sketch coordinates in millimetres.
     pub(crate) coordinates: Point2,
 }
 
@@ -1256,8 +1232,6 @@ impl SketchPoint {
         )
     }
 
-    /// Whether the point sets lane 3 and clears lane 5 without the form of a
-    /// fixed point.
     pub(crate) fn fixed_lane_outside_form(&self) -> bool {
         let flags = self.stored_flags();
         flags.get(3) == Some(&true) && flags.get(5) != Some(&true) && !self.fixed_form()
@@ -1704,7 +1678,6 @@ pub(crate) struct SketchDerivationResolvedSource {
     pub(crate) every_name: bool,
 }
 
-/// One B-rep entity that the solved results of a sketch derivation select.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchDerivationAssumedSource {
     pub(crate) source: SketchDerivationResolvedSource,
@@ -1874,7 +1847,6 @@ impl Serialize for SketchSurface {
     }
 }
 
-/// Positive degrees, ordered knots, and a finite rectangular control grid.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchSurfaceGeometry {
     pub(crate) u_degree: std::num::NonZeroU32,
@@ -2523,7 +2495,6 @@ impl SketchCurveGeometry {
         }
     }
 
-    /// A conic: its shape ratio and its three rational quadratic poles.
     pub(crate) fn conic_from_parts(
         rho: f64,
         geometry: SketchNurbsGeometry,
@@ -2544,7 +2515,6 @@ impl SketchCurveGeometry {
     }
 }
 
-/// Control lanes and their shared source and native admission for one sketch spline.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchNurbsGeometry {
     degree: u32,
@@ -2888,7 +2858,6 @@ impl From<SketchCurveGeometry> for SketchCurveGeometryWire {
     }
 }
 
-/// Control data for a polynomial or rational sketch spline.
 #[derive(Debug, Clone)]
 pub(crate) enum SketchNurbsPoles {
     Polynomial(Vec<FinitePoint3>),

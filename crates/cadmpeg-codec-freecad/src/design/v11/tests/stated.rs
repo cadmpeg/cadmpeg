@@ -17,17 +17,14 @@ mod helix_parameters;
 mod stage_parameters;
 mod tool_payload;
 
-/// A document of objects `(name, type, properties)`, decoded.
 fn document(objects: &[(&str, &str, &str)]) -> CadIr {
     document_with(objects, &[])
 }
 
-/// A document with side entries.
 fn document_with(objects: &[(&str, &str, &str)], lists: &[(&str, &[u8])]) -> CadIr {
     decode(&document_archive(objects, lists), DecodeDepth::Design)
 }
 
-/// The archive of a document of `objects` with the side entries `lists`.
 fn document_archive(objects: &[(&str, &str, &str)], lists: &[(&str, &[u8])]) -> Vec<u8> {
     let declared = objects
         .iter()
@@ -52,7 +49,6 @@ fn document_archive(objects: &[(&str, &str, &str)], lists: &[(&str, &[u8])]) -> 
     archive_entries(&entries)
 }
 
-/// The entry of a list of `count` members.
 fn list_entry(count: u32, values: &[f64]) -> Vec<u8> {
     let mut bytes = count.to_le_bytes().to_vec();
     bytes.extend(values.iter().flat_map(|value| value.to_le_bytes()));
@@ -67,7 +63,6 @@ fn feature<'a>(ir: &'a CadIr, name: &str) -> &'a Feature {
         .unwrap()
 }
 
-/// The operation of feature `name` as its CADIR form.
 fn operation(ir: &CadIr, name: &str) -> Value {
     serde_erase::json::to_value(&feature(ir, name).definition.operation).unwrap()
 }
@@ -345,7 +340,6 @@ fn placed(name: &str, [x, y, z]: [f64; 3]) -> String {
     )
 }
 
-/// An object placed by the attachment mode `mode` on `support`.
 fn attached(mode: i64, support: &str, offset: [f64; 3], place: [f64; 3]) -> String {
     [
         integer("MapMode", "Enumeration", mode),
@@ -360,7 +354,6 @@ fn attached(mode: i64, support: &str, offset: [f64; 3], place: [f64; 3]) -> Stri
     .concat()
 }
 
-/// The one object of class `kind` beside a box it may link, as a feature.
 fn alone(kind: &str, properties: &str) -> Value {
     let ir = document(&[
         ("Box", "Part::Box", &box_sizes()),
@@ -833,12 +826,10 @@ fn a_face_maker_kept_as_an_option_does_not_mark_the_feature() {
     }
 }
 
-/// The spacing of the run of a polar pattern in a Body.
 fn polar(mode: i64, occurrences: i64, spacings: &[f64]) -> Value {
     polar_pattern(mode, occurrences, spacings)["layout"]["value"]["angular"]["spacing"].clone()
 }
 
-/// A polar pattern in a Body with an `Angle` of 360 degrees and `Spacings`.
 fn polar_pattern(mode: i64, occurrences: i64, spacings: &[f64]) -> Value {
     let stored = [
         link_list_property("Originals", &["Seed"]),

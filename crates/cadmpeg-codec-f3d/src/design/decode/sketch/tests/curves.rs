@@ -115,10 +115,8 @@ pub(super) fn curve_record_head(class_tag: &str, record_index: u32, primary_id: 
     bytes
 }
 
-/// The twelve values of an arc payload that decodes as a circular arc.
 const ARC_VALUES: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0];
 
-/// A curve record whose primary id is `index`.
 fn curve_record(index: u32) -> Vec<u8> {
     let mut bytes = curve_record_head("256", index, u64::from(index));
     for value in [
@@ -135,8 +133,6 @@ type DecodedCurves = (
     Vec<crate::design::decode::record::GivenUpFrame>,
 );
 
-/// Decodes the curve records of one type at `records`, given as entity ids and
-/// record offsets, in a segment whose sketch-curve base type has `base_version`.
 pub(super) fn decode_curve_records(
     bytes: &[u8],
     (guid, version, module): (&str, u32, &str),
@@ -174,14 +170,11 @@ pub(super) fn decode_curve_records(
     (curves, losses, given_up)
 }
 
-/// The type row of the sketch-curve base type at `version`.
 fn curve_base_row(version: u32) -> crate::records::entity_header::SegmentTypeData {
     let (guid, module) = crate::design::decode::sketch::SKETCH_CURVE_BASE_TYPE;
     crate::design::test_support::design_type(guid, None, version, module, Vec::new())
 }
 
-/// Decodes two curve records stored back to back under the entity ids
-/// `first` and `second`.
 fn decode_two_curves(bytes: &[u8], sibling_start: usize, ids: [u64; 2]) -> DecodedCurves {
     decode_two_curves_in_version(bytes, sibling_start, ids, 9)
 }
@@ -668,7 +661,6 @@ fn decode_ellipse_record(
     decode_ellipse_record_in(EllipseForm::Fixed, tail)
 }
 
-/// The property and payload form of an ellipse record.
 #[derive(Clone, Copy, PartialEq)]
 enum EllipseForm {
     Fixed,

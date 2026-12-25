@@ -106,8 +106,6 @@ fn round_radius_requires_bit_identical_positive_values() {
     assert_eq!(round_radius(&rows, 11), RoundDimensionRadius::NotPresent);
 }
 
-/// The labeled first element of a `dim_array` whose elements start at `type`:
-/// angle 360.0 of feature 667.
 const BARE_PROTOTYPE: &[u8] = b"\xe3\xe0\x01type\x00\x08\xe0\x01dim_type\x00\x15\
 \xe0\x01feat_id\x00\x82\x9b\xe0\x01attr_arr\x00\xf8\x02\x81\x81\x20\
 \xe0\x00dim_dat_ptr\x00\xe3\xe0\x02value\x00\x2f\x76\x80\xe0\x02bck_value\x00\x2f\x76\x80";

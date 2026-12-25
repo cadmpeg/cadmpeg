@@ -3,7 +3,6 @@
 
 use super::*;
 
-/// The apex of the test cone.
 fn apex() -> Point3 {
     Point3::new(0.0, 0.0, -RADIUS / Support::cone().slope)
 }
@@ -56,15 +55,10 @@ fn cone_sector(support: Support, sense: Sense, angles: [f64; 2], first: usize) -
     ir
 }
 
-/// The quarter sector of the test cone from angle zero, listed from its
-/// line up from the apex.
 fn quarter_sector() -> CadIr {
     cone_sector(Support::cone(), Sense::Forward, [0.0, FRAC_PI_2], 0)
 }
 
-/// Moves the apex vertex of the quarter sector to `apex` and runs the two
-/// lines of the sector through that point, each with `tolerance` when one is
-/// stated.
 fn run_lines_through_apex(
     ir: &mut CadIr,
     apex: Point3,
@@ -98,9 +92,6 @@ fn run_lines_through_apex(
     }
 }
 
-/// Asserts that the test face is written, reads back with the measured
-/// geometry of the source, and is charged its apex trim at the vertex
-/// `test:band:vertex#apex`.
 fn assert_apex_trimmed(label: &str, ir: &CadIr) {
     assert_written_with_loss(
         label,
@@ -128,9 +119,6 @@ fn a_cone_sector_is_written_with_an_apex_trim() {
     assert_apex_trimmed("quarter sector", &quarter_sector());
 }
 
-/// A sector whose loop meets at the apex between its second and third
-/// coedges, or between its first and second, is written as one listed from
-/// its line up.
 #[test]
 fn a_cone_sector_listed_from_any_coedge_is_written_with_an_apex_trim() {
     for first in [1, 2] {
@@ -154,7 +142,6 @@ fn a_cone_sector_across_the_seam_is_written_with_an_apex_trim() {
     );
 }
 
-/// A sector whose normal points to the axis, as a drill point states it.
 #[test]
 fn a_reversed_cone_sector_is_written_with_an_apex_trim() {
     assert_apex_trimmed(
@@ -163,9 +150,6 @@ fn a_reversed_cone_sector_is_written_with_an_apex_trim() {
     );
 }
 
-/// A sector whose lines meet at a vertex off the apex beyond the joint
-/// tolerance keeps its loss, though each line lies within its own edge
-/// tolerance of the cone.
 #[test]
 fn a_cone_sector_whose_lines_meet_off_the_apex_keeps_its_loss() {
     let mut ir = quarter_sector();
@@ -175,8 +159,6 @@ fn a_cone_sector_whose_lines_meet_off_the_apex_keeps_its_loss() {
     assert_apex_kept_out("lines off the apex", &ir);
 }
 
-/// A sector with a hole keeps its loss: the apex trim closes only a face of
-/// one loop.
 #[test]
 fn a_cone_sector_with_a_hole_keeps_its_loss() {
     let mut ir = quarter_sector();
@@ -246,8 +228,6 @@ fn a_loop_that_meets_at_the_apex_on_one_generator_gets_no_apex_trim() {
     assert_eq!(decoded.geometry.faces.len(), 1, "{losses:#?}");
 }
 
-/// A sector whose line down ends at one vertex record at the apex and
-/// whose line up starts at another keeps its loss.
 #[test]
 fn a_cone_sector_whose_lines_meet_at_two_apex_vertices_keeps_its_loss() {
     let mut ir = quarter_sector();
@@ -263,8 +243,6 @@ fn a_cone_sector_whose_lines_meet_at_two_apex_vertices_keeps_its_loss() {
     assert_apex_kept_out("two apex vertices", &ir);
 }
 
-/// A loop of two sectors on the two sides of one generator, which meets
-/// at the apex twice, keeps its loss.
 #[test]
 fn a_loop_that_meets_at_the_apex_twice_keeps_its_loss() {
     let cone = Support::cone();
@@ -311,9 +289,6 @@ fn a_loop_that_meets_at_the_apex_twice_keeps_its_loss() {
     assert_apex_kept_out("two apex meetings", &ir);
 }
 
-/// An apex vertex off the apex within the document tolerance, on a face of
-/// a smaller tolerance, is written with its apex trim: the singular edge
-/// takes the vertex's distance from the apex as its tolerance.
 #[test]
 fn an_apex_vertex_within_the_document_tolerance_is_written_with_an_apex_trim() {
     let mut ir = quarter_sector();
@@ -339,9 +314,6 @@ fn an_apex_vertex_within_the_document_tolerance_is_written_with_an_apex_trim() {
     assert_eq!(decoded.geometry.faces.len(), 1, "{losses:#?}");
 }
 
-/// A sector whose two lines run along the axis past the apex, within the
-/// document tolerance, keeps its loss: its apex trim would lie inside the
-/// written patch.
 #[test]
 fn a_cone_sector_whose_lines_pass_the_apex_keeps_its_loss() {
     let mut ir = quarter_sector();
@@ -352,8 +324,6 @@ fn a_cone_sector_whose_lines_pass_the_apex_keeps_its_loss() {
     assert_apex_kept_out("lines past the apex", &ir);
 }
 
-/// A sector of a body that the writer omits after its apex trim is added is
-/// charged no apex trim.
 #[test]
 fn an_apex_trim_of_an_omitted_body_is_not_charged() {
     let mut ir = quarter_sector();
@@ -374,8 +344,6 @@ fn an_apex_trim_of_an_omitted_body_is_not_charged() {
     );
 }
 
-/// A taken identity of the apex edge, of its coedge, or of a pcurve of the
-/// loop with the apex coedge keeps the sector's loss.
 #[test]
 fn a_cone_sector_whose_apex_identity_is_taken_keeps_its_loss() {
     let sector = quarter_sector();
@@ -401,8 +369,6 @@ fn a_cone_sector_whose_apex_identity_is_taken_keeps_its_loss() {
     }
 }
 
-/// A sector whose loop states a use of its apex vertex keeps its loss: the
-/// loop with the apex trim would not state it.
 #[test]
 fn a_cone_sector_whose_loop_states_a_vertex_use_keeps_its_loss() {
     let mut ir = quarter_sector();

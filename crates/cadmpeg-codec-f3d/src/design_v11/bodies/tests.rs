@@ -33,7 +33,6 @@ const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 const SHEETS: DesignOperandRole = DesignOperandRole::ROLE_0X5;
 const SUPPORT: DesignOperandRole = DesignOperandRole::ROLE_0X21;
 
-/// The scope of `kind` whose payload `set` fills.
 fn holding(
     kind: DesignFeatureKind,
     set: impl FnOnce(DesignScopePayloadMut<'_>),
@@ -43,8 +42,6 @@ fn holding(
     scope
 }
 
-/// The record names of the seeds of a chained selection, and whether the chain
-/// is on.
 fn seeds<O: MemberOrder + Clone>(selection: &Selection<O>) -> (Vec<i64>, bool) {
     let Picks::Rule { terms, .. } = &selection.picks else {
         panic!("expected a rule")
@@ -145,7 +142,6 @@ fn a_one_sided_thicken_binds_its_parameter_on_the_side_of_its_sign() {
     assert_eq!(outside.get(), 0.0);
 }
 
-/// The stored set of `selection`, whose tangent chain states no seed.
 fn expanded<O: MemberOrder + Clone>(selection: &Selection<O>, options: &NativeOptions) -> Vec<i64> {
     let Picks::Rule {
         terms,

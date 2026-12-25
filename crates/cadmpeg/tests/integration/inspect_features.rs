@@ -98,8 +98,6 @@ fn query_operations(path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Each Fusion timeline entry is one `query features` row of the matching
-/// operation family, in timeline order.
 #[cfg(feature = "f3d")]
 #[test]
 fn f3d_scan_rows_agree_with_query_features() {

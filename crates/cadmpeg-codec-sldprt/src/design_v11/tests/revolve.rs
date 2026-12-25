@@ -44,7 +44,6 @@ fn entity(key: &str) -> String {
     format!("sldprt:model:sketch-entity#spin:{key}")
 }
 
-/// A sketch line from `start` to `end` in sketch coordinates.
 struct Line {
     key: &'static str,
     start: (f64, f64),
@@ -70,7 +69,6 @@ const fn centreline(key: &'static str, start: (f64, f64), end: (f64, f64)) -> Li
     }
 }
 
-/// A rectangle 20 wide and 20 high whose left side lies at `u = left`.
 fn rectangle(left: f64) -> Vec<Line> {
     let right = left + 20.0;
     vec![
@@ -81,7 +79,6 @@ fn rectangle(left: f64) -> Vec<Line> {
     ]
 }
 
-/// What the record and the lane objects of a revolve state.
 struct Turn {
     /// The origin and the direction of the stored axis.
     axis: Option<([f64; 3], [f64; 3])>,
@@ -99,7 +96,6 @@ struct Turn {
     end: Option<[f64; 3]>,
 }
 
-/// The join about the axis through `origin` along `direction`.
 fn about(origin: [f64; 3], direction: [f64; 3]) -> Turn {
     Turn {
         axis: Some((origin, direction)),
@@ -112,12 +108,10 @@ fn about(origin: [f64; 3], direction: [f64; 3]) -> Turn {
     }
 }
 
-/// The join about the model y axis, which lies on the sketch's `u = 0` line.
 fn about_y() -> Turn {
     about([0.0, 0.0, 0.0], [0.0, 1.0, 0.0])
 }
 
-/// `turn` about an axis that no record stores.
 fn derived(turn: Turn) -> Turn {
     Turn {
         derived: turn.axis.map(|(origin, _)| origin[0]),
@@ -126,7 +120,6 @@ fn derived(turn: Turn) -> Turn {
     }
 }
 
-/// `turn`, whose record stores the turn sense `sense`.
 fn sensed(turn: Turn, sense: TurnSense) -> Turn {
     Turn {
         sense: Some(sense),
@@ -141,8 +134,6 @@ fn axis_value((origin, direction): ([f64; 3], [f64; 3])) -> AxisValue {
     }
 }
 
-/// A part whose history holds the built-in planes, the origin, a sketch
-/// `Sketch1` on the XY plane, and the revolves `Revolve1` and `Revolve2`.
 struct Part {
     ir: CadIr,
     native: SldprtNative,
@@ -150,14 +141,10 @@ struct Part {
     turns: Vec<Turn>,
 }
 
-/// The part whose sketch holds `lines`, with one revolve per entry of
-/// `turns`, each with the dimensions `dimensions`.
 fn part(dimensions: &str, lines: &[Line], turns: Vec<Turn>) -> Part {
     part_in_order(dimensions, lines, turns, true)
 }
 
-/// [`part`], with `Sketch1` after the revolves where `sketch_first` is
-/// `false`.
 fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_first: bool) -> Part {
     use crate::design_read::nodes::Role;
     use crate::design_read::sketches::{
@@ -276,8 +263,6 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
     }
 }
 
-/// Draw in `lane` the construction line of `profile` along the model y axis
-/// at `x`.
 fn draw_axis(lane: &mut FeatureInputLane, profile: &str, x: f64) {
     let base = lane.native_payload.len();
     let mut payload = lane.native_payload.to_vec();
@@ -339,7 +324,6 @@ impl Part {
         objects
     }
 
-    /// The revolve `name`, and its unread operands.
     fn revolve(&self, name: &str) -> (Revolve, Vec<String>) {
         let (timeline, _, typed) = self.timeline();
         let feature = timeline_feature(&timeline, name);
@@ -363,14 +347,12 @@ impl Part {
     }
 }
 
-/// The revolve `name` of `part`, of which nothing is unread.
 fn read(part: &Part, name: &str) -> Revolve {
     let (revolve, unread) = part.revolve(name);
     assert!(unread.is_empty(), "{unread:?}");
     revolve
 }
 
-/// The revolve `name` of `part`, whose operand `operand` is unread.
 fn partly_read(part: &Part, name: &str, operand: &str) -> Revolve {
     let (revolve, unread) = part.revolve(name);
     assert!(
@@ -383,8 +365,6 @@ fn partly_read(part: &Part, name: &str, operand: &str) -> Revolve {
 const FULL: &str = r#"<Dimension Name="D1">360deg</Dimension>"#;
 const QUARTER: &str = r#"<Dimension Name="D1">90deg</Dimension>"#;
 
-/// The sketch entity the revolve's axis picks, and whether the axis runs
-/// against it.
 fn axis_pick(revolve: &Revolve) -> (Option<String>, Option<bool>) {
     let axis = revolve.axis.as_ref().unwrap();
     assert!(axis.after.is_empty(), "{:?}", axis.after);
@@ -422,7 +402,6 @@ fn with_centreline() -> Vec<Line> {
     lines
 }
 
-/// An axis that is the first of several different lines is an assumption.
 #[test]
 fn an_axis_that_is_the_first_of_several_lines_is_named() {
     let part = part(FULL, &with_centreline(), vec![about_y()]);
@@ -540,8 +519,6 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
     assert_no_design_findings(&ir);
 }
 
-/// A lane gives a profile whose record states no source id the source id that
-/// a revolve names.
 #[test]
 fn the_source_id_of_a_profile_names_one_record() {
     let named = |turn| Turn {
@@ -590,7 +567,6 @@ fn a_profile_line_on_the_axis_is_picked_where_no_centreline_lies_on_it() {
     );
 }
 
-/// `turn`, whose axis reference names the line at `position`.
 fn naming(turn: Turn, position: u16) -> Turn {
     Turn {
         line: Some(position),
@@ -598,7 +574,6 @@ fn naming(turn: Turn, position: u16) -> Turn {
     }
 }
 
-/// `part`, whose sketch lines have marker records in their order.
 fn stored_in_order(mut part: Part) -> Part {
     for (index, entity) in part.read.sketch_entities.iter_mut().enumerate() {
         let offset = 100 * (index + 1);
@@ -622,8 +597,6 @@ fn the_named_line_on_the_axis_is_picked_without_an_assumption() {
     }
 }
 
-/// A text in the sketch, placed or not, has no line record and leaves the
-/// named line's position known.
 #[test]
 fn a_text_in_the_sketch_leaves_the_named_line_read() {
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -654,9 +627,6 @@ fn a_text_in_the_sketch_leaves_the_named_line_read() {
     }
 }
 
-/// A named line whose record lies off the axis is charged; a position that
-/// names no line record falls back to the line on the axis as an inference,
-/// without the charge.
 #[test]
 fn a_named_line_off_the_axis_falls_back_to_the_line_on_it() {
     let named_off = stored_in_order(part(FULL, &with_centreline(), vec![naming(about_y(), 0)]));
@@ -681,8 +651,6 @@ fn a_named_line_off_the_axis_falls_back_to_the_line_on_it() {
     }
 }
 
-/// `turn`, whose axis reference states the axis line from the axis origin to
-/// `end`.
 fn ending(turn: Turn, end: [f64; 3]) -> Turn {
     Turn {
         end: Some(end),
@@ -690,17 +658,12 @@ fn ending(turn: Turn, end: [f64; 3]) -> Turn {
     }
 }
 
-/// A sketch whose `left` side and centreline `axis` from `v = -5` to
-/// `v = 25` both lie on the model y axis.
 fn left_and_centreline() -> Vec<Line> {
     let mut lines = rectangle(0.0);
     lines.push(centreline("axis", (0.0, -5.0), (0.0, 25.0)));
     lines
 }
 
-/// Of several lines on the axis, the one whose ends are the ends of the
-/// stored segment is picked without an assumption, in either order of its
-/// ends.
 #[test]
 fn the_one_line_with_the_segment_ends_is_picked_without_an_assumption() {
     let left = ending(about_y(), [0.0, 20.0, 0.0]);
@@ -723,8 +686,6 @@ fn the_one_line_with_the_segment_ends_is_picked_without_an_assumption() {
     }
 }
 
-/// Where no line or more than one line on the axis has the ends of the
-/// stored segment, a construction line is picked with an assumption.
 #[test]
 fn no_line_or_two_lines_with_the_segment_ends_keep_the_assumption() {
     let mut twice = rectangle(0.0);
@@ -748,8 +709,6 @@ fn no_line_or_two_lines_with_the_segment_ends_keep_the_assumption() {
     }
 }
 
-/// The named line on the axis stays picked where its ends are not the ends
-/// of the stored segment, with a charge.
 #[test]
 fn a_named_line_off_the_stored_segment_is_kept_with_a_charge() {
     let named_left = |end| {
@@ -861,7 +820,6 @@ fn the_drawn_part_of_each_profile_curve_decides_the_side_of_a_surface_axis() {
     use cadmpeg_ir::scalar::{Angle, Length};
     let angle = |degrees: f64| Angle::new(degrees.to_radians()).unwrap();
     let length = |value: f64| Length::new(value).unwrap();
-    // The whole circle passes 3 left of the axis `u = 0`.
     let arc = |start: f64, end: f64| {
         SketchGeometry::try_from(Geometry::Arc {
             center: Point2::new(2.0, 10.0),
@@ -959,9 +917,6 @@ fn a_revolve_that_adds_material_after_a_body_states_no_boolean() {
 
 #[test]
 fn a_revolve_after_only_planes_an_axis_an_origin_and_a_sketch_is_a_new_body() {
-    // The one revolve is the part's only member that can hold a body, so the
-    // design states it as a new body whatever its stored operation form, and
-    // names nothing unread.
     for sketch_first in [true, false] {
         let unstated = Turn {
             op: None,
@@ -1019,8 +974,6 @@ fn a_derived_axis_on_the_selected_construction_line_states_that_line_and_its_cho
     let origin = resolved.origin.get();
     let direction = *resolved.direction.as_raw();
     let at = |point: Vector3, other: Vector3| (point - other).norm() <= LINEAR_RESOLUTION_MM;
-    // The centreline of `with_centreline` runs from (0, -5) to (0, 25) in the
-    // sketch: the chord starts at one of its ends and runs along the line.
     let origin = Vector3::new(origin.x, origin.y, origin.z);
     let (start, end) = if at(origin, Vector3::new(0.0, -5.0, 0.0)) {
         (Vector3::new(0.0, -5.0, 0.0), Vector3::new(0.0, 25.0, 0.0))
@@ -1088,7 +1041,6 @@ fn a_partial_turn_whose_record_stores_its_sense_is_typed_with_a_warning() {
     }
 }
 
-/// Adds the `EndCondition` property `condition` to the record `Revolve1`.
 fn state_end_condition(part: &mut Part, condition: &str) {
     let record = part
         .native
@@ -1119,7 +1071,6 @@ fn an_angle_of_zero_is_the_extent_of_the_revolve() {
         .any(|note| note.contains("the angle of a revolve")));
 }
 
-/// A second angle without an end condition is an assumption.
 #[test]
 fn a_second_angle_alone_turns_the_revolve_both_ways() {
     let part = part(
@@ -1138,7 +1089,6 @@ fn a_second_angle_alone_turns_the_revolve_both_ways() {
     assert!(noted(&typed.operations, code).is_some());
 }
 
-/// Each side keeps its own dimension where one of them turns by zero.
 #[test]
 fn a_side_of_zero_does_not_take_the_angle_of_the_other_side() {
     for (first, second) in [(0.0_f64, 30.0_f64), (30.0, 0.0)] {
@@ -1169,7 +1119,6 @@ fn a_side_of_zero_does_not_take_the_angle_of_the_other_side() {
     }
 }
 
-/// An expression that the decoder does not evaluate stays the first side.
 #[test]
 fn a_two_sided_turn_keeps_a_first_side_whose_value_is_not_read() {
     let mut part = part(

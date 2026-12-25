@@ -13,7 +13,6 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::BodyForm;
 
-/// The output body kinds of a case.
 #[derive(Clone, Copy, Debug)]
 enum Made {
     Nothing,
@@ -23,8 +22,6 @@ enum Made {
     General,
 }
 
-/// A six-lane Sweep with `operation`, the solid flag `flag`, and an output
-/// bodies of the kinds `made`.
 fn swept(operation: DesignExtrudeOperation, flag: Option<u8>, made: Made) -> Stated {
     swept_document(operation, flag, made).stated()
 }
@@ -82,7 +79,6 @@ fn body(stated: &Stated) -> Option<BodyForm> {
     sweep.output.body.clone()
 }
 
-/// The note of the inferred body form, if the feature charges one.
 fn inferred(stated: &Stated) -> Option<&str> {
     stated
         .losses
@@ -91,8 +87,6 @@ fn inferred(stated: &Stated) -> Option<&str> {
         .map(|loss| loss.message.as_str())
 }
 
-/// `document` after the end of the history projection of a decode, which
-/// states the inserted kinds and then releases the rows that give them.
 fn projected(mut document: Document, scope_histories: &HashMap<String, String>) -> Document {
     crate::history::feature_outputs::state_inserted_body_kinds(
         &mut document.records.design_parameter_scopes,
@@ -103,7 +97,6 @@ fn projected(mut document: Document, scope_histories: &HashMap<String, String>) 
     document
 }
 
-/// The form of the Sweep of `inserting_document`.
 fn inserted_form(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Option<BodyForm> {
     let document = inserting_document(operation, closed, read);
     let stated = projected(document, &HashMap::new()).stated();
@@ -114,8 +107,6 @@ fn inserted_form(operation: DesignExtrudeOperation, closed: bool, read: bool) ->
     body(&stated)
 }
 
-/// A Sweep with `operation` and without an output body, whose history transition inserts
-/// one body: closed when `closed`, and with its loops read when `read`.
 fn inserting_document(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Document {
     use crate::test_support::history::edit;
 
@@ -170,12 +161,9 @@ fn a_sweep_without_a_current_body_takes_the_form_of_the_bodies_it_inserts() {
     assert_eq!(inserted_form(NewBody, true, true), Some(BodyForm::Solid));
     assert_eq!(inserted_form(NewBody, false, true), Some(BodyForm::Sheet));
     assert_eq!(inserted_form(NewBody, true, false), None);
-    // A Cut keeps the form that its result operation implies.
     assert_eq!(inserted_form(Cut, false, true), Some(BodyForm::Solid));
 }
 
-/// Gives the state after the transition of `inserting_document` the wire body
-/// 40 beside the inserted body, or alone.
 fn with_wire_body(mut document: Document, alone: bool) -> Document {
     use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 

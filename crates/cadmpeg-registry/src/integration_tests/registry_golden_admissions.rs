@@ -109,7 +109,6 @@ fn validate_snapshot(
     Ok(occurrences.len())
 }
 
-/// The objects of a snapshot, each with its pointer.
 type Objects<'a> = Vec<(String, &'a serde_json::Map<String, serde_json::Value>)>;
 
 fn collect_layer_sets<'a>(

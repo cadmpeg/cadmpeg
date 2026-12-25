@@ -254,7 +254,6 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
             cadmpeg_ir::design::dimension::Dimension::Literal(value),
         ))
     };
-    // The antecedent no record produces is the plain object.
     assert_eq!(
         selection(native_options, "rhino:antecedents"),
         (
@@ -340,7 +339,6 @@ fn body(key: u8) -> BodyId {
     BodyId::mint(format!("rhino:object:body#{key}")).expect("body id")
 }
 
-/// The design of `records` in a document whose unit is `scale`.
 fn design(
     records: &[HistoryRecord],
     objects: &ObjectBodies,
@@ -380,7 +378,6 @@ fn option<'o>(options: &'o NativeOptions, key: &str) -> Option<&'o NativeOption>
         .map(|(_, value)| value)
 }
 
-/// The options of one record that stores `value` under the value id 7.
 fn value_design(value: Value, scale: Option<MillimeterScale>) -> Design {
     let mut record = record(1, &[]);
     record.values = vec![HistoryValue { id: 7, value }];
@@ -399,7 +396,6 @@ fn unset() -> NativeOption {
     NativeOption::List(Vec::new())
 }
 
-/// `ON_UNSET_VALUE`, openNURBS `opennurbs_math.h`.
 const UNSET: f64 = -1.234_321_012_343_21e308;
 const INCHES: f64 = 25.4;
 const METRES: f64 = 1000.0;
@@ -434,7 +430,6 @@ fn an_object_two_records_list_is_in_neither_current_state() {
     assert_eq!(bodies, [vec![body(0x41)], Vec::new()]);
 }
 
-/// A pick's native name and its resolved entities.
 type PickSummary = (String, Option<Vec<EntityRef>>);
 
 fn selection(options: &NativeOptions, key: &str) -> (Anchor, Vec<PickSummary>) {
@@ -612,11 +607,9 @@ fn points_with_no_unit_are_stated_in_file_units_only() {
 
 #[test]
 fn a_transform_maps_millimetres() {
-    // The quarter turn about z and the translation (1, 2, 3) in file units.
     let rigid = [
         0.0, -1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 3.0, 0.0, 0.0, 0.0, 1.0,
     ];
-    // A uniform scale by two has no frame.
     let scaled = [
         2.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0,
     ];
@@ -748,7 +741,6 @@ fn an_opaque_value_states_its_type_and_marks_the_feature_unstated() {
     );
 }
 
-/// The design of one record that embeds one object of `class`.
 fn embedded(class: [u8; 16], payload: &[u8], scale: Option<MillimeterScale>) -> Design {
     let mut record = record(1, &[]);
     record.values = vec![HistoryValue {
@@ -853,7 +845,6 @@ fn boolean(value: bool) -> NativeOption {
     NativeOption::Bool(Dimension::Literal(value))
 }
 
-/// The keys of a NURBS curve of degree one under `prefix`.
 fn line_keys(
     prefix: &str,
     knots: NativeOption,
@@ -868,8 +859,6 @@ fn line_keys(
     ]
 }
 
-/// The payload of a rational NURBS curve of degree one, whose poles the file
-/// stores multiplied by their weights.
 fn rational_curve_payload() -> Vec<u8> {
     let mut payload = vec![0x10];
     for value in [3_i32, 1, 2, 2, 0, 0] {
@@ -887,8 +876,6 @@ fn rational_curve_payload() -> Vec<u8> {
     payload
 }
 
-/// A curve on a surface of `support`, with a parameter curve from (0, 0) to
-/// (1, 1) and a model curve.
 fn curve_on_surface_payload(support: [u8; 16], payload: &[u8]) -> Vec<u8> {
     use crate::test_support::test_archive as archive;
     let mut parameter_curve =
@@ -905,8 +892,6 @@ fn curve_on_surface_payload(support: [u8; 16], payload: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The keys of `surfaces::tests::plane_payload` in a file whose unit is ten
-/// millimetres.
 fn plane_keys(prefix: &str) -> Vec<(String, NativeOption)> {
     let length = crate::test_support::length_option;
     [

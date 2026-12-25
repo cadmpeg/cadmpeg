@@ -60,12 +60,10 @@ pub(crate) fn b2_plane_carrier_stream() -> Vec<u8> {
 }
 
 pub(crate) fn planar_two_edge_sheet(owner_token: u8) -> Vec<u8> {
-    // Class-27 spatial implicit-Y plane.
     let mut bytes = vec![0xb2, 0x03, 0x27, 0x3a, 0x05, 0xb4, 0xd8];
     for value in [0.0, 0.0, 0.0, 0.0, 1.0, -1.0, 1.0] {
         bytes.extend_from_slice(&le_f64(value));
     }
-    // Two parameter curves with v(t) = ±t(1 − t) and common endpoints.
     for bend in [1.0, -1.0] {
         bytes.extend(a5_pcurve_stream_with_jets(
             0x1234,
@@ -74,10 +72,8 @@ pub(crate) fn planar_two_edge_sheet(owner_token: u8) -> Vec<u8> {
             [[0.0; 2], [-2.0 * bend; 2]],
         ));
     }
-    // Class-61 singleton with a reversed occurrence, followed by its face.
     bytes.extend([0xb2, 0x03, 0x61, 0x05, 0x05, 0x81, 0x03, 0x00, 0x03, 0x03]);
     bytes.extend([0xb2, 0x03, 0x5f, 0x04, 0x05, 0x82, 0x03, 0x03, 0x05]);
-    // The owner token encodes the complement for the two edge rows.
     bytes.extend([
         0xb2,
         0x03,
@@ -90,7 +86,6 @@ pub(crate) fn planar_two_edge_sheet(owner_token: u8) -> Vec<u8> {
         0x0b,
         owner_token,
     ]);
-    // Vertex references [1, 2] and [4, 3] pair in the same order at sum 5.
     bytes.extend([
         0xb2, 0x03, 0x5e, 0x06, 0x05, 0x01, 0x05, 0x09, 0x01, 0x01, 0x01,
     ]);
@@ -554,10 +549,7 @@ pub(crate) fn b2_revolution_stream() -> Vec<u8> {
     payload[0] = 0x0a;
     payload[1..3].copy_from_slice(&0x1234u16.to_le_bytes());
     let frame = [
-        1.0f64, 2.0, 3.0, // origin
-        1.0, 0.0, 0.0, // first basis
-        0.0, 1.0, 0.0, // second basis
-        0.0, 0.0, 1.0, // axis
+        1.0f64, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
     ];
     for (index, value) in frame.into_iter().enumerate() {
         payload[3 + 8 * index..11 + 8 * index].copy_from_slice(&le_f64(value));

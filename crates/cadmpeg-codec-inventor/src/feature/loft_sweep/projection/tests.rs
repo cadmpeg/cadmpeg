@@ -98,7 +98,6 @@ mod surface {
     use crate::loss::InventorLossCode;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-    /// A surface loft at record 20 whose slot 6 names the wrapper record 5.
     fn loft() -> (PmDcFeature, PmDcFeatureLabel, Vec<PmDcFeatureProperty>) {
         let wrapper = test_property(
             5,
@@ -164,7 +163,6 @@ mod surface {
             .map(|feature| (key(feature), u64::from(feature.identity.record_ordinal)))
             .collect();
         let mut losses = Vec::new();
-        // A later feature only consumes the wrapper.
         assert!(!refuse_used_wrapper(
             &source,
             &[source.clone(), later],

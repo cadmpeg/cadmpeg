@@ -66,9 +66,6 @@ fn an_unreadable_name_entry_leaves_the_other_names() {
     assert_eq!(codes(&result.report), ["decode/record.undecoded"]);
 }
 
-/// A process home that states one arena is completed to the empty process.
-/// Each omitted arena is a spelling the reader normalizes, and the written
-/// document keeps the home.
 #[test]
 fn a_partial_process_is_completed() {
     let (ir, mut value) = wire();
@@ -374,7 +371,6 @@ fn a_given_up_part_retains_the_canonical_json_of_its_text() {
     assert_eq!(retained.data(), Some(text.as_bytes()));
 }
 
-/// The ids a give-up entry lists under `field`.
 fn listed<'m>(message: &'m str, field: &str) -> Vec<&'m str> {
     message
         .split(&format!("{field}=["))
@@ -519,8 +515,6 @@ fn a_release_that_stops_on_an_error_keeps_the_records_it_dropped() {
         .map(|vertex| vertex.id.clone())
         .collect();
     assert!(!needing.is_empty());
-    // The rewrite of the stubs after the release refuses an arena that
-    // states one stub id twice.
     let stub = NativeRecord::from_identity(
         crate::ids::Identity::new("cadir:record:unknown#0").unwrap(),
         [(
@@ -855,8 +849,6 @@ fn a_record_past_the_expression_bound_is_given_up() {
     assert_eq!(retained.data(), Some(text.as_bytes()));
 }
 
-/// The text of `ir` with the last character of the id of point 0, in that
-/// point's record, made an invalid UTF-8 byte.
 fn point_id_corrupted(ir: &CadIr) -> Vec<u8> {
     let text = json::to_string(ir).unwrap();
     let point = json::to_string(&ir.geometry.points[0]).unwrap();
@@ -979,7 +971,6 @@ fn a_key_restated_with_different_values_in_a_kept_record_is_given_up_as_parts() 
     assert_eq!(read.document.native_unknowns("cadir").unwrap().len(), 2);
 }
 
-/// A template whose `native_ref` is `native` and whose `assets` are `assets`.
 fn drawing(native: &str, assets: &[&str]) -> Value {
     json!({
         "id": "test:model:drawing#1",
@@ -991,7 +982,6 @@ fn drawing(native: &str, assets: &[&str]) -> Value {
     })
 }
 
-/// The drawings the read keeps, by id, with their `native_ref` and assets.
 fn drawings(read: &CadirRead) -> Vec<(String, Option<String>, Vec<String>)> {
     read.document
         .model

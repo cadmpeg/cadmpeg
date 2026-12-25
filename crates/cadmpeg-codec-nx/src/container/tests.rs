@@ -99,8 +99,6 @@ fn container_reads_rmfastload_table_from_product_boundary_without_range_floor() 
 
 #[test]
 fn fuzz_oom_splmsstr_header_is_rejected_without_count_allocation() {
-    // libFuzzer artifact: SPLMSSTR + HEADER with a footer offset past EOF and a
-    // directory count that would request >2 GiB if taken as a Vec capacity.
     let bytes: &[u8] = &[
         0x53, 0x50, 0x4c, 0x4d, 0x53, 0x53, 0x54, 0x52, 0x26, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
         0xff, 0xff, 0x0a, 0x00, 0x06, 0x00, 0xff, 0xff, 0x90, 0xff, 0x48, 0x45, 0x41, 0x44, 0x45,
@@ -128,8 +126,6 @@ fn container_bounds_rmfastload_table_at_its_first_product_record() {
 
 #[test]
 fn overlapping_extref_candidates_resolve_in_one_pass() {
-    // Every eighth byte starts a one-entry table whose string runs to the
-    // payload end, so the candidates declare about 2^28 string bytes.
     let mut bytes = vec![b'A'; 65_543];
     let mut last_marker = 0;
     for marker in (8..bytes.len() - 8).step_by(8) {
@@ -155,8 +151,6 @@ fn overlapping_extref_candidates_resolve_in_one_pass() {
         .any(|loss| loss.code == crate::loss::NxLossCode::SourceScanBounded.kind()));
 }
 
-/// The search the one-pass entry count replaced: walk the entries after each
-/// marker, last marker first.
 fn per_marker_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize)> {
     use cadmpeg_core::decode::{bounded_len, View};
 

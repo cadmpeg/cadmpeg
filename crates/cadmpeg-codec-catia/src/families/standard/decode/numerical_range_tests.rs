@@ -138,8 +138,6 @@ fn limit_curve_binding_keeps_a_finite_midpoint_on_large_same_sign_domains() {
 
 #[test]
 fn degenerate_bezier_search_stops_at_its_node_bound() {
-    // A span collapsed onto the point is never pruned, so a fine resolution
-    // expands a binary tree of 2^30 nodes.
     let point = Point3::new(0.0, 0.0, 0.0);
     let mut parameters = Vec::new();
     assert_eq!(

@@ -73,7 +73,6 @@ fn assembly(claim_first: bool) -> CadIr {
     ir
 }
 
-/// Removes every occurrence and every definition's list of them.
 fn clear_occurrences(ir: &mut CadIr) {
     ir.model.occurrences.clear();
     for product in &mut ir.model.product_definitions {

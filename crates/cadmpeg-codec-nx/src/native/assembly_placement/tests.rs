@@ -164,7 +164,6 @@ fn placement_wire_rejects_derived_field_and_source_identity_changes() {
     assert!(json::from_value::<AssemblyPlacement>(changed).is_err());
 }
 
-/// A placement of `raw` at `offset`, not yet bound to an object record.
 fn placement_at(raw: &[u8], offset: u64) -> AssemblyPlacement {
     json::from_value(cadmpeg_core::json!({
         "id":format!("nx:assembly:placement#{offset}"), "raw_frame":NativeBytes::new(raw),
@@ -175,7 +174,6 @@ fn placement_at(raw: &[u8], offset: u64) -> AssemblyPlacement {
     .unwrap()
 }
 
-/// An object record of `length` bytes at `offset`.
 fn object_at(id: &str, offset: u64, length: usize) -> ObjectRecord {
     json::from_value(cadmpeg_core::json!({
         "id":id, "object_id":17, "object_id_source_offset":16,

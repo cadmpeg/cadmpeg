@@ -10,7 +10,6 @@ const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssume
 const UNPARSED: F3dLossCode = F3dLossCode::FeatureExtrudeWallBlockUnparsed;
 const OWNER: u32 = 20;
 
-/// A one-sided distance with an opaque word and the wall block `thin`.
 fn opaque(thin: Option<bool>) -> DesignExtrudeScope {
     opaque_form(DISTANCE, thin)
 }
@@ -107,7 +106,6 @@ fn an_early_scope_with_an_opaque_word_charges_no_block() {
     }
 }
 
-/// A typed-reference scope stores no thin-wall block.
 #[test]
 fn a_typed_scope_with_an_opaque_word_charges_no_block() {
     let mut scope = parse(&typed_scope_frame(5, "Extrude")).expect("a typed scope");

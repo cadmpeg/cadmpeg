@@ -234,7 +234,6 @@ fn face_grouped(ir: &crate::document::CadIr, face: crate::ids::FaceId, body: boo
     }
 }
 
-/// `face_grouped` with `faces` as the faces its body arm lists.
 fn listing(mesh: Tessellation, faces: Vec<crate::ids::FaceId>) -> Tessellation {
     let Meshed::Body { body, .. } = mesh.of.clone() else {
         panic!("a face-grouped mesh displays a body");
@@ -303,7 +302,6 @@ fn a_triangle_group_face_is_one_of_the_tessellation_faces() {
     );
 }
 
-/// A one-triangle mesh `id` that is `of`.
 fn meshed(id: &str, of: Meshed) -> Tessellation {
     Tessellation::new(
         id.try_into().unwrap(),

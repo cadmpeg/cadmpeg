@@ -43,8 +43,6 @@ fn subdivision_count_skips_a_span_past_max_subdivisions() {
     assert_one_densification_loss(&work);
 }
 
-/// A triangle bounded by a NURBS with optional `weights` and a line, so its
-/// boundary is a certified loop, and optionally a circle inside it.
 fn spline_triangle_sketch(
     weights: Option<Vec<f64>>,
     with_circle: bool,
@@ -189,7 +187,6 @@ fn square_corners() -> [Point2; 4] {
     ]
 }
 
-/// A square of four lines in a sketch with no profile loops.
 fn square_sketch() -> (Sketch, Vec<SketchEntity>) {
     let sketch_id = SketchId::mint("synthetic:test:id#shared-square").unwrap();
     let corners = square_corners();
@@ -219,9 +216,6 @@ fn square_sketch() -> (Sketch, Vec<SketchEntity>) {
     (sketch, entities)
 }
 
-/// The region of each of three lookups of the square's corners, the
-/// arrangement work left, and the loss messages, with the lookups inside one
-/// shared arrangement when `shared` holds.
 fn square_lookups(
     limit: usize,
     shared: bool,
@@ -304,8 +298,6 @@ fn square_selections(
     (regions, work.arrangement.remaining(), losses)
 }
 
-/// Three lookups that share one build answer at every limit, charge the
-/// build once, and state what three builds state when the limit holds none.
 fn assert_shared_lookups_charge_one_build(
     shared: impl Fn(usize) -> (Vec<Option<SketchProfileRegion>>, usize, Vec<String>),
     own: impl Fn(usize) -> (Vec<Option<SketchProfileRegion>>, usize, Vec<String>),
@@ -403,8 +395,6 @@ fn entity_lookups_follow_the_entities_of_each_call() {
         found(&work, &entities),
         Some(std::ptr::from_ref(&entities[1]).addr())
     );
-    // A reordered slice at the same address, with the same length and the
-    // same first and last entities, answers from its own order.
     entities.swap(1, 2);
     assert_eq!(
         found(&work, &entities),
@@ -423,8 +413,6 @@ fn entity_lookups_follow_the_entities_of_each_call() {
     assert_eq!(shared, linear);
 }
 
-/// Two selections over one sketch inside one `sharing_arrangements` call,
-/// each testing whether `point` lies in a profile region.
 fn shared_region_selections(
     nurbs_weights: Option<Vec<f64>>,
     rational: bool,

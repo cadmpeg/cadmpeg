@@ -149,7 +149,6 @@ fn unstamped_legacy_text_style_charges_the_font_name_stamp_loss() {
     assert!(stamped_losses.is_empty(), "{stamped_losses:?}");
 }
 
-/// One legacy text style whose description carries a real font name.
 fn legacy_text_style_bytes() -> Vec<u8> {
     let mut bytes = vec![0x12];
     bytes.extend(7_i32.to_le_bytes());

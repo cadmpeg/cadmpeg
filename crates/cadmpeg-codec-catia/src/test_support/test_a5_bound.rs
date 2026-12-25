@@ -29,7 +29,6 @@ pub(crate) fn a5_cone_bound_edge_stream() -> Vec<u8> {
     bytes.extend_from_slice(&b2_cone_stream());
     for (u, v) in u.into_iter().zip(v) {
         let phi = u / 3.0;
-        // The rulings climb at 0.25 from a circle of radius 4.
         let radius = 4.0 + v * 0.25f64.cos();
         let point = [
             1.0 + radius * phi.cos(),
@@ -68,8 +67,6 @@ pub(crate) fn a5_torus_bound_edge_stream() -> Vec<u8> {
     bytes
 }
 
-/// Two sphere-bound jets on the radius-5 `b2_sphere_stream` carrier. Jet
-/// coordinates are azimuth and latitude multiplied by the sphere radius.
 pub(crate) fn a5_sphere_bound_edge_stream() -> Vec<u8> {
     const SPHERE_RADIUS: f64 = 5.0;
     let u = [0.0, SPHERE_RADIUS * std::f64::consts::FRAC_PI_2];
@@ -87,8 +84,6 @@ pub(crate) fn a5_offset_sphere_bound_edge_stream(chart_radius: f64) -> Vec<u8> {
     )
 }
 
-/// The same carrier with an equatorial arc of a sixth of a turn, whose end
-/// azimuth differs from the stored coordinate modulo a full turn.
 pub(crate) fn a5_sphere_bound_sixth_turn_stream() -> Vec<u8> {
     const SPHERE_RADIUS: f32 = 5.0;
     let azimuth = std::f32::consts::FRAC_PI_3;

@@ -23,10 +23,8 @@ use crate::records::sketch_placement::DesignSketchPlacement;
 
 const CONTAINER: u32 = 30;
 const POINT: u32 = 40;
-/// A companion with no parameter.
 const OTHER_COMPANION: u32 = 99;
 
-/// A 10 mm diameter dimension `d2`.
 fn parameter() -> DesignParameter {
     millimetre_parameter(2, "Diameter Dimension-2", "10 mm", "d2", 1.0)
 }
@@ -55,8 +53,6 @@ fn point() -> SketchPoint {
     .unwrap()
 }
 
-/// The diameter frame in the payload of companion `container` that governs
-/// `governed` and names the point `POINT`, which no diameter measures.
 fn frame(typed: bool, container: u32, governed: u32) -> DesignDimensionAnnotationFrame {
     annotation_frame(&AnnotationFrameSpec {
         stream: STREAM,
@@ -69,8 +65,6 @@ fn frame(typed: bool, container: u32, governed: u32) -> DesignDimensionAnnotatio
     })
 }
 
-/// The dimension `d2`, the point `POINT`, and a circle of radius `radius` mm
-/// in one sketch.
 struct Sketch {
     placement: DesignSketchPlacement,
     parameter: DesignParameter,
@@ -179,7 +173,6 @@ mod merge {
     const OTHER_TYPED: &str = "f3d:A:design-dimension-annotation-frame#200";
     const COMPANION: &str = "f3d:A:design-parameter-companion#22";
 
-    /// The frames `TYPED` and `OTHER_TYPED`, of which `searched` name one member.
     fn frames<'a>(searched: &[&'a str]) -> TypedFrames<'a> {
         TypedFrames {
             ids: HashSet::from([TYPED, OTHER_TYPED]),
@@ -239,13 +232,10 @@ mod merge {
         }
     }
 
-    /// The repeated measure `companion` with `members`, which each of `frames`
-    /// replaces.
     fn replaced(frames: &[&str], members: MeasuredMembers) -> TypedFrameConflicts {
         replaced_each(frames, &[("companion", members)])
     }
 
-    /// The repeated measures `measures`, which each of `frames` replaces.
     fn replaced_each(frames: &[&str], measures: &[(&str, MeasuredMembers)]) -> TypedFrameConflicts {
         TypedFrameConflicts {
             kept: Vec::new(),
@@ -265,7 +255,6 @@ mod merge {
         }
     }
 
-    /// The offset of `result` from `first` by the parameter `d2`.
     fn offset(result: &str) -> SketchConstraintDefinition {
         SketchConstraintDefinition::Offset {
             pairs: vec![SketchOffsetPair {
@@ -281,7 +270,6 @@ mod merge {
         }
     }
 
-    /// The two measures of `d2` that equal its value.
     fn repeated_length() -> SketchConstraintDefinition {
         SketchConstraintDefinition::RepeatedLength {
             entities: vec![entity("first"), entity("second")],
@@ -455,7 +443,6 @@ mod merge {
         );
     }
 
-    /// The other frame names one curve, and its offset comes from a search.
     #[test]
     fn a_searched_offset_that_differs_from_a_typed_constraint_keeps_the_repeated_measure() {
         let companion = constraint("companion", COMPANION, repeated_length());

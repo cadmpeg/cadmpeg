@@ -358,10 +358,6 @@ fn a_law_formula_names_its_variant_with_a_tag() {
     .to_string();
     assert!(error.contains("variables"), "{error}");
 
-    // The IR names no native sentinel. A named law whose name happens to be
-    // the native null token is an ordinary named law; the IR has no opinion
-    // about the text, and the decoder maps the native token to Null before the
-    // IR sees it.
     let named = json::from_value::<crate::geometry::laws::LawFormula>(cadmpeg_core::json!({
         "kind": "named",
         "name": "a_named_law",
@@ -568,9 +564,6 @@ fn procedural_carrier_serialization_preserves_checked_solved_cache() {
     assert!(json::from_value::<SolvedSurfaceGeometry>(surface_wire).is_err());
 }
 
-/// A solved cache holds `Solved*Geometry`, which has no procedural variant, so
-/// a procedural carrier below a transform chain is refused as an unknown
-/// variant rather than by a custom message.
 #[test]
 fn a_solved_cache_refuses_a_procedural_carrier_as_an_unknown_variant() {
     use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -629,8 +622,6 @@ fn a_solved_cache_refuses_a_procedural_carrier_as_an_unknown_variant() {
     );
 }
 
-/// A support context over `[0, 1]` whose sides state neither a surface nor a
-/// pcurve.
 fn unsupported_context() -> crate::geometry::intersection_curves::IntcurveSupportContext {
     use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     IntcurveSupportContext::try_new(

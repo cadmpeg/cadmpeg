@@ -19,13 +19,10 @@ const ABSENT: (u32, u32) = (0, 0);
 const ASSUMED_CONTROL: F3dLossCode = F3dLossCode::FeatureExtrudeSideControlAssumed;
 const ASSUMED_ORDINAL: F3dLossCode = F3dLossCode::FeatureExtrudeShapeTargetOrdinalAssumed;
 
-/// The operation of the one `Extrude` of the design.
 fn extrude(travel: Travel) -> Value {
     extrude_and_assumptions(travel).0
 }
 
-/// The operation of the one `Extrude` of the design, and the sorted codes and
-/// messages of the losses that name a reading of its side fields.
 fn extrude_and_assumptions(travel: Travel) -> (Value, Vec<(String, String)>) {
     let bytes = f3d_with_cut(&synthetic_geometry_smbh(), travel);
     let result = F3dCodec
@@ -87,7 +84,6 @@ fn option(extrude: &Value, name: &str) -> Option<i64> {
 
 #[test]
 fn a_one_sided_cut_keeps_its_control_word_and_charges_the_shape_target_assumption() {
-    // The body group is scope reference 5 with a taper and 4 without one.
     for (control, taper, charged) in [(0, false, false), (2, true, false), (2, false, true)] {
         let (extrude, assumptions) = extrude_and_assumptions(one_sided(control, taper));
         assert_ends(&extrude, "at_origin", "through_all");

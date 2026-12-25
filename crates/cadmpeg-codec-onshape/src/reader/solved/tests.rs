@@ -65,7 +65,6 @@ fn an_arc_takes_its_angles_from_the_solved_ends_in_both_senses() {
         let sense = if clockwise { -1.0 } else { 1.0 };
         let axis = FRAC_PI_2;
         let (center, radius) = ([0.01, 0.02], 0.005);
-        // Solved: from 200 degrees through 230 degrees, counted from the listed axis.
         let angles = [200.0_f64, 430.0].map(f64::to_radians);
         let end = |angle: f64| {
             let angle = axis + sense * angle;
@@ -85,7 +84,6 @@ fn an_arc_takes_its_angles_from_the_solved_ends_in_both_senses() {
             &[
                 point("curve.start", ax, ay),
                 point("curve.end", bx, by),
-                // The solved parameters count from another axis.
                 segment(
                     "skArc",
                     0.0,

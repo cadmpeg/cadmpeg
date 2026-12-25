@@ -358,8 +358,6 @@ fn decode_transfers_bspline_surface_and_curve() {
     assert!((curve.control_points()[1].x - 20.0).abs() < 1.0e-9);
 }
 
-/// Decoding `partition` with `deltas` yields the geometry and model of
-/// `partition` alone.
 #[track_caller]
 fn assert_unselected_deltas_keep_primary(partition: &[u8], deltas: &[u8]) {
     let result = decode_prt(prt_with_streams(&[partition, deltas]));
@@ -538,8 +536,6 @@ fn metadata_fallback_does_not_retain_discarded_geometry_unknown_copies() {
     let file = prt_with_partition(&stream);
     let one_copy = cadmpeg_core::decode::u64_from_index(stream.len());
     let mut options = DecodeOptions::default();
-    // The retained allowance holds the final metadata copy, with less than
-    // one further payload copy of slack.
     options.policy.limits.max_retained_bytes = 2 * one_copy - 1;
 
     let result = NxCodec
@@ -560,8 +556,6 @@ fn metadata_fallback_does_not_retain_discarded_geometry_unknown_copies() {
     ));
 }
 
-/// A retained-byte budget that stops the decode of `file` at `operation`
-/// refuses it there.
 #[track_caller]
 fn assert_retained_refusal(file: &[u8], operation: &str) {
     use cadmpeg_core::decode::ResourceDimension;
@@ -838,7 +832,6 @@ fn decode_retains_unsupported_named_stream_payloads() {
     assert_valid_ir(result.ir());
 }
 
-/// A saved toggle stream holding one member, then four trailing bytes.
 fn saved_toggle_payload(member: &[u8], trailer: [u8; 4]) -> Vec<u8> {
     let mut toggle = vec![1];
     toggle.extend_from_slice(&1_u32.to_le_bytes());

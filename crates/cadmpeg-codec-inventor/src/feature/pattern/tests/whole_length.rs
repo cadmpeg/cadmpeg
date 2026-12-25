@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// The fixture of `source` with the listed property slots replaced.
 fn with_slots(source: &PmDcPatternFeature, changes: &[(usize, u32)]) -> PmDcPatternFeature {
     let mut payload = (**source).clone();
     for (slot, index) in changes {
@@ -16,7 +15,6 @@ fn with_slots(source: &PmDcPatternFeature, changes: &[(usize, u32)]) -> PmDcPatt
     )
 }
 
-/// A true Boolean property at ordinal 94, which slot index 95 names.
 fn whole_length_control(properties: &mut Vec<PmDcFeatureProperty>) {
     properties.push(test_property(
         94,

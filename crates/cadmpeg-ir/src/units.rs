@@ -90,9 +90,6 @@ pub const COINCIDENCE_TOLERANCE: f64 = 0.01;
 /// the largest magnitude that enters the evaluation: 2⁻⁴⁴.
 pub(crate) const EVALUATION_RESOLUTION: f64 = 5.684_341_886_080_802e-14;
 
-/// The tolerance in force where a rule compares positions of faces, edges,
-/// and vertices: the largest of their `tolerances`, each that states none
-/// taking `linear`, and `linear` where the rule compares none.
 pub(crate) fn tolerance_in_force(
     linear: crate::scalar::PositiveLength,
     tolerances: &[Option<f64>],
@@ -187,8 +184,6 @@ impl<const N: usize> PartialEq<[f64; N]> for FiniteVector<N> {
 }
 
 impl<const N: usize> From<[crate::scalar::FiniteReal; N]> for FiniteVector<N> {
-    /// Carry finite scalars as coordinates. Every scalar is finite, so
-    /// nothing is checked.
     fn from(value: [crate::scalar::FiniteReal; N]) -> Self {
         Self(value.map(crate::scalar::FiniteReal::get))
     }
@@ -210,16 +205,12 @@ impl<const N: usize> IntoIterator for FiniteVector<N> {
 }
 
 impl From<crate::topology::ParameterInterval> for FiniteVector<2> {
-    /// Carry an interval's endpoints. The interval admits only finite
-    /// endpoints, so nothing is checked.
     fn from(value: crate::topology::ParameterInterval) -> Self {
         Self(value.endpoints())
     }
 }
 
 impl From<crate::topology::IncreasingParameterInterval> for FiniteVector<2> {
-    /// Carry an increasing interval's endpoints. The interval admits only
-    /// finite endpoints, so nothing is checked.
     fn from(value: crate::topology::IncreasingParameterInterval) -> Self {
         Self(value.endpoints())
     }
@@ -292,7 +283,6 @@ macro_rules! vector_wire {
     };
 }
 
-// `FiniteVector3` names the finite displacement of three coordinates.
 vector_wire!(
     FiniteVector,
     "FiniteCoordinates",
@@ -331,8 +321,6 @@ crate::units::named_field!(deserialize_angular, PositiveAngle, "angular");
 
 const EPS_DOCUMENT_LINEAR_MM: f64 = 1.0e-6;
 const EPS_DOCUMENT_ANGULAR_RADIANS: f64 = 1.0e-10;
-// Admission runs during constant evaluation. An invalid policy literal fails
-// compilation; these branches are not runtime panic paths.
 const DEFAULT_LINEAR_TOLERANCE: PositiveLength = match PositiveLength::new(EPS_DOCUMENT_LINEAR_MM) {
     Some(value) => value,
     None => panic!("the default linear tolerance must be positive and finite"),
@@ -496,7 +484,6 @@ impl UnitVector3 {
     pub fn perpendicular_direction(self, value: Vector3) -> Option<Self> {
         let first = Self::normalized(self.perpendicular_part(value))?;
         let second = self.perpendicular_part(first.0);
-        // A part that loses half of its length again was rounding only.
         if second.norm() <= 0.5 {
             return None;
         }
@@ -728,8 +715,6 @@ impl UnitVector3 {
         Self(Vector3::new(first, 0.0, second))
     }
 }
-/// Divide `value` by `largest`, its nonzero largest component magnitude, and
-/// then by the `hypot` length of the quotients.
 fn divided_by_largest_component(value: Vector3, largest: f64) -> Vector3 {
     let scaled = [value.x / largest, value.y / largest, value.z / largest];
     let length = scaled[0]
@@ -1282,15 +1267,12 @@ impl From<FinitePoint2> for Point2 {
     }
 }
 impl From<HypotDirection2> for FinitePoint2 {
-    /// Keep the finite coordinates of an admitted planar direction.
     fn from(value: HypotDirection2) -> Self {
         let [u, v] = value.get();
         Self(Point2::new(u, v))
     }
 }
 impl From<FinitePoint2> for FiniteVector<2> {
-    /// Carry a finite point's coordinates. Every coordinate is finite, so
-    /// nothing is checked.
     fn from(value: FinitePoint2) -> Self {
         Self([value.0.u, value.0.v])
     }
@@ -1342,8 +1324,6 @@ impl From<NonzeroPoint2> for Point2 {
     }
 }
 impl From<NonzeroPoint2> for FinitePoint2 {
-    /// Carry an admitted direction as a point. The nonzero admission
-    /// requires finite coordinates, so no admission can refuse it.
     fn from(value: NonzeroPoint2) -> Self {
         Self(value.0)
     }
@@ -1464,7 +1444,6 @@ impl FinitePoint3 {
         ))
     }
 
-    /// Admit every point, or none of them.
     pub(crate) fn array<const N: usize>(values: [Point3; N]) -> Option<[Self; N]> {
         values
             .iter()
@@ -1480,7 +1459,6 @@ impl FinitePoint3 {
 }
 
 impl From<FiniteVector<3>> for FinitePoint3 {
-    /// Carry three admitted finite coordinates into a model-space point.
     fn from(value: FiniteVector<3>) -> Self {
         let [x, y, z] = value.get();
         Self(Point3::new(x, y, z))
@@ -1528,7 +1506,6 @@ impl FiniteVector3 {
         Self(Vector3::new(-self.0.x, -self.0.y, -self.0.z))
     }
 
-    /// Admit every vector, or none of them.
     pub(crate) fn array<const N: usize>(values: [Vector3; N]) -> Option<[Self; N]> {
         values
             .iter()
@@ -1552,7 +1529,6 @@ checked_feature_geometry!(
 );
 
 impl From<UnitVector3> for FiniteVector3 {
-    /// Carry an admitted unit direction as a finite displacement. Its components are finite, so no admission can refuse it.
     fn from(value: UnitVector3) -> Self {
         Self(*value.as_raw())
     }
@@ -1596,8 +1572,6 @@ impl Transform {
 }
 
 impl From<NonzeroVector3> for FiniteVector3 {
-    /// Carry an admitted direction as a finite displacement. A finite squared
-    /// norm states finite components, so no admission can refuse it.
     fn from(value: NonzeroVector3) -> Self {
         Self(value.0)
     }
@@ -2493,8 +2467,6 @@ mod tests {
             OrthonormalFrame3::right_handed(UnitVector3::Z_AXIS, tilted, UnitVector3::Y_AXIS)
                 .is_none()
         );
-        // The cross product is +z exactly, but the reference and the binormal
-        // are not perpendicular to 1e-12.
         let skewed = unit(2.0e-12, 1.0, 0.0);
         assert_eq!(
             UnitVector3::X_AXIS.as_raw().cross(*skewed.as_raw()),
@@ -2555,13 +2527,10 @@ mod tests {
             UnitVector3::Y_AXIS,
         )
         .is_none());
-        // The cross product is +z exactly, but the reference and the binormal
-        // are not perpendicular to 1e-12.
         let skewed = UnitVector3::new(Vector3::new(2.0e-12, 1.0, 0.0)).expect("unit");
         assert!(route(UnitVector3::Z_AXIS, UnitVector3::X_AXIS, skewed).is_none());
     }
 
-    /// `route` keeps `axis` and the X reference, and `from_units` gives the same frame.
     #[track_caller]
     fn assert_admits_axis(route: RightHandedRoute, axis: UnitVector3, message: &str) {
         let frame = route(axis, UnitVector3::X_AXIS, UnitVector3::Y_AXIS).expect(message);
@@ -2602,8 +2571,6 @@ mod tests {
         let unit = |x: f64, y: f64, z: f64| UnitVector3::new(Vector3::new(x, y, z)).expect("unit");
         assert_euclidean_refusals(OrthonormalFrame3::right_handed_euclidean);
 
-        // One component 1.5e-12 from the cross product: the componentwise
-        // route refuses it and the euclidean route admits it.
         let axis = unit(0.0, 1.5e-12, 1.0);
         assert!(
             OrthonormalFrame3::right_handed(axis, UnitVector3::X_AXIS, UnitVector3::Y_AXIS)
@@ -2614,8 +2581,6 @@ mod tests {
             axis,
             "the cross product is within 2e-12 of the axis",
         );
-        // Two components 1.5e-12 from the cross product: the distance is
-        // about 2.1e-12.
         assert!(OrthonormalFrame3::right_handed_euclidean(
             unit(1.5e-12, 1.5e-12, 1.0),
             UnitVector3::X_AXIS,
@@ -2729,8 +2694,6 @@ mod tests {
         assert!(
             UnitVector3::normalized_by_square_sum_division(Vector3::new(0.0, 0.0, 0.0)).is_none()
         );
-        // The square of 3e-161 is subnormal and loses precision, so the
-        // square-sum length is short and the quotient is not a unit vector.
         assert!(
             UnitVector3::normalized_by_square_sum_division(Vector3::new(3.0e-161, 0.0, 0.0))
                 .is_none()
@@ -2764,8 +2727,6 @@ mod tests {
             Vector3::new(0.0, 0.0, 0.0),
             Vector3::new(f64::INFINITY, 1.0, 0.0),
             Vector3::new(f64::NAN, 1.0, 0.0),
-            // The norm of two smallest subnormals rounds to one of them, so the
-            // quotients are (1, 1, 0), which is not a unit vector.
             Vector3::new(f64::from_bits(1), f64::from_bits(1), 0.0),
         ] {
             assert_eq!(UnitVector3::normalized_with_length(value), None);
@@ -2779,15 +2740,12 @@ mod tests {
         let unit = |x: f64, y: f64, z: f64| UnitVector3::new(Vector3::new(x, y, z)).expect("unit");
         assert_euclidean_refusals(OrthonormalFrame3::right_handed_euclidean_1e12);
 
-        // One component 0.9e-12 from the cross product is inside the band.
         let near = unit(0.0, 0.9e-12, 1.0);
         assert_admits_axis(
             OrthonormalFrame3::right_handed_euclidean_1e12,
             near,
             "the cross product is within 1e-12 of the axis",
         );
-        // One component 1.5e-12 from the cross product: the 2e-12 route
-        // admits it and this route refuses it.
         let far = unit(0.0, 1.5e-12, 1.0);
         assert!(OrthonormalFrame3::right_handed_euclidean(
             far,
@@ -2851,7 +2809,6 @@ mod tests {
         assert_eq!(UnitVector3::new(*binormal.as_raw()), Some(binormal));
         assert!(binormal.as_raw().dot(*axis.as_raw()).abs() <= 4.0 * f64::EPSILON);
         assert!(binormal.as_raw().dot(*reference.as_raw()).abs() <= 4.0 * f64::EPSILON);
-        // A frame at the 1e-9 perpendicularity limit of from_units.
         let skewed = UnitVector3::new(Vector3::new(1.0e-9, 1.0, 0.0)).expect("unit");
         let binormal = OrthonormalFrame3::from_units(UnitVector3::X_AXIS, skewed)
             .expect("perpendicular to 1e-9")

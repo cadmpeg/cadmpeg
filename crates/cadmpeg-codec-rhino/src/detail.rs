@@ -17,11 +17,8 @@ pub(crate) const CLASS: Uuid = Uuid::from_canonical([
 
 #[derive(Debug, Clone)]
 pub(crate) struct Detail {
-    /// The children of the view record.
     pub(crate) view: Range<usize>,
-    /// The border of the detail on its page.
     pub(crate) boundary: NurbsCurve,
-    /// Page length per model length.
     pub(crate) page_per_model_ratio: Option<NonNegativeReal>,
 }
 
@@ -35,7 +32,6 @@ fn anonymous<'a>(
     let (reader, next, major, minor) = anonymous_record(data, offset, end, archive, family)?;
     if major != 1 {
         return Err(GeometryError::UnsupportedVersion {
-            // The version words open the chunk body.
             offset: reader.position() - 8,
             message: format!("unsupported {family} version {major}.{minor}"),
         });

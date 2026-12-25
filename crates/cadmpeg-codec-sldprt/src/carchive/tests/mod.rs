@@ -12,7 +12,6 @@ pub(super) fn known() -> BTreeMap<u32, String> {
     BTreeMap::from([(1, NODE_NAME.to_owned())])
 }
 
-/// The count u32, a u16, then `rest` as the object stream.
 pub(super) fn stream(count: u32, rest: &[u8]) -> Vec<u8> {
     let mut bytes = count.to_le_bytes().to_vec();
     bytes.extend_from_slice(&[0, 0]);

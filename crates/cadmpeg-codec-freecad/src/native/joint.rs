@@ -10,12 +10,10 @@ use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Open paired-joint label; `grounded` denotes a different payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PairedJointFamily(String);
 
 impl PairedJointFamily {
-    /// Retain the source label unless it denotes a grounded constraint.
     pub(crate) fn new(value: String) -> Result<Self, String> {
         if value.eq_ignore_ascii_case("grounded") {
             return Err("paired joint cannot use the grounded family".into());
@@ -23,13 +21,11 @@ impl PairedJointFamily {
         Ok(Self(value))
     }
 
-    /// Source label, including custom enumeration values.
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-/// A checked joint parameter value that retains its source spelling.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum JointParameter {
     Scalar { raw: String, value: FiniteReal },
@@ -80,7 +76,6 @@ impl JointParameter {
     }
 }
 
-/// Checked joint parameters with lossless source text.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct JointParameters(BTreeMap<String, JointParameter>);
 
@@ -102,7 +97,6 @@ impl JointParameters {
         self.0.get(name).map(JointParameter::raw)
     }
 
-    /// Each parameter with its name, in name order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &JointParameter)> {
         self.0
             .iter()
@@ -116,9 +110,6 @@ impl JointParameters {
         }
     }
 
-    /// The joint's suppression: the negation of `Activated`, the flag that
-    /// `Suppressed` replaces and that `FreeCAD`'s migration writes over it,
-    /// and `Suppressed` where the joint stores no `Activated`.
     pub(crate) fn suppressed(&self) -> Option<bool> {
         self.bool_value("Activated")
             .map(|activated| !activated)
@@ -147,7 +138,6 @@ pub(crate) struct JointRecord {
     parameters: JointParameters,
 }
 
-/// Joint payload discriminated by grounded vs paired connectors.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum JointBody {
     /// Object-to-ground constraint.
@@ -166,14 +156,10 @@ pub(crate) enum JointBody {
     },
 }
 
-/// One paired-joint connector.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct JointConnectorRecord {
-    /// Connector reference with subelement paths.
     pub(crate) reference: Option<LinkTarget>,
-    /// Connector-local coordinate frame.
     pub(crate) placement: FiniteFrame,
-    /// Connector attachment-offset frame.
     pub(crate) offset: FiniteFrame,
 }
 
@@ -196,7 +182,6 @@ impl JointRecord {
         body: JointBody,
         parameters: BTreeMap<String, String>,
     ) -> Result<Self, CodecError> {
-        // Identity admission scans separators, key bytes, whitespace and namespace.
         let (id, object) = admit_joint_identities(id, object).map_err(CodecError::Malformed)?;
         let parameters =
             JointParameters::from_raw(parameters, id.as_str()).map_err(CodecError::Malformed)?;
@@ -220,7 +205,6 @@ impl JointRecord {
         &self.parameters
     }
 
-    /// Persisted joint family code, or `grounded`.
     pub(crate) fn kind(&self) -> &str {
         match &self.body {
             JointBody::Grounded { .. } => "grounded",
@@ -228,7 +212,6 @@ impl JointRecord {
         }
     }
 
-    /// Ordered connector references.
     pub(crate) fn references(&self) -> impl Iterator<Item = &LinkTarget> {
         let grounded = match &self.body {
             JointBody::Grounded { reference, .. } => reference.as_ref(),
@@ -247,7 +230,6 @@ impl JointRecord {
             }))
     }
 
-    /// Connector-local coordinate frames in connector order.
     #[cfg(test)]
     pub(crate) fn placements(&self) -> Vec<[[f64; 4]; 4]> {
         match &self.body {
@@ -273,7 +255,6 @@ struct JointRecordWire {
     parameters: BTreeMap<String, String>,
 }
 
-/// Writes the connector references in connector order.
 struct JointReferencesOut<'a>(&'a JointBody);
 
 impl Serialize for JointReferencesOut<'_> {
@@ -291,7 +272,6 @@ impl Serialize for JointReferencesOut<'_> {
     }
 }
 
-/// Writes the connector-local frames in connector order.
 struct JointPlacementsOut<'a>(&'a JointBody);
 
 impl Serialize for JointPlacementsOut<'_> {
@@ -309,7 +289,6 @@ impl Serialize for JointPlacementsOut<'_> {
     }
 }
 
-/// Writes the connector attachment-offset frames; a grounded joint has none.
 struct JointOffsetsOut<'a>(&'a JointBody);
 
 impl Serialize for JointOffsetsOut<'_> {
@@ -325,7 +304,6 @@ impl Serialize for JointOffsetsOut<'_> {
     }
 }
 
-/// Writes each checked parameter under its source spelling.
 struct JointParametersOut<'a>(&'a JointParameters);
 
 impl Serialize for JointParametersOut<'_> {

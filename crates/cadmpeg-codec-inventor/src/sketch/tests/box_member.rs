@@ -11,7 +11,6 @@ use crate::sketch::{PmDcSketchEntityPayload, SketchInventory};
 use crate::test_support::test_fixtures::content;
 use cadmpeg_core::decode::View;
 
-/// Record type of a box frame.
 const FRAME: [u8; 16] = [
     0x08, 0xdb, 0x93, 0xdc, 0xc1, 0x49, 0xf2, 0x6f, 0xf2, 0x29, 0xec, 0xb1, 0x80, 0x4d, 0x97, 0x84,
 ];
@@ -22,8 +21,6 @@ fn reference(index: u32) -> [u8; 4] {
     (0x8000_0000 | index).to_le_bytes()
 }
 
-/// A box frame body: sketch reference, width, height, corner, a u32 value, a
-/// placement matrix with explicit cells 3 and 7, and the fixed tail.
 fn frame(width: f64, height: f64, sketch: u32) -> Vec<u8> {
     let mut bytes = content(0);
     bytes.extend_from_slice(&reference(sketch));
@@ -62,19 +59,12 @@ fn a_frame_that_breaks_the_grammar_is_refused() {
 
 /// Record ordinal of the frame in the synthetic sketch.
 const FRAME_ORDINAL: u32 = 20;
-/// Record ordinal of the group in the synthetic sketch.
 const GROUP_ORDINAL: u32 = 21;
-/// Reference index of the frame record.
 const FRAME_INDEX: u32 = FRAME_ORDINAL + 1;
-/// Reference index of the sketch record of the square.
 const SKETCH_INDEX: u32 = 3;
-/// Reference index that no record of the synthetic sketch holds.
 const OTHER_SKETCH_INDEX: u32 = 99;
-/// Reference indices of the four corner points of the square.
 const POINTS: [u32; 4] = [4, 5, 6, 7];
-/// Reference indices of the four lines of the square.
 const LINES: [u32; 4] = [8, 9, 10, 11];
-/// Entity-flag bit of a box line.
 const BOX_LINE_BIT: u32 = 0x8_0000;
 
 fn reference_to(index: u32) -> PmDcReference {
@@ -97,9 +87,6 @@ fn replace_entity(
     );
 }
 
-/// The square with box lines, a frame, and a group, all listed by the sketch.
-/// `frame_sketch` is the frame sketch reference and `group` the seven group
-/// references.
 fn box_inventory(frame_sketch: u32, group: [u32; 7]) -> SketchInventory {
     let (mut inventory, _) = closed_square_inventory();
     for index in 4..8 {
@@ -141,7 +128,6 @@ fn good_group() -> [u32; 7] {
     ]
 }
 
-/// The failed roles of the frame and of the group after the role check.
 fn failures(mut inventory: SketchInventory) -> (Vec<BoxRole>, Vec<BoxRole>) {
     check_roles(&mut inventory);
     assert_eq!(inventory.text_members.len(), 2);

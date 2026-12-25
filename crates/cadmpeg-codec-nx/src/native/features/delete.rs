@@ -53,7 +53,6 @@ struct DeleteReferenceFieldWire {
     object_index_source_offsets: Vec<u64>,
 }
 
-/// Borrowed sequence projection without retaining a second collection.
 struct Sequence<I>(I);
 impl<I: Iterator + Clone> Serialize for Sequence<I>
 where
@@ -196,8 +195,6 @@ impl TryFrom<DeleteReferenceFieldWire> for FeatureDeleteReferenceField {
     }
 }
 
-/// Decode exact `DELETE` payload reference fields and independently resolve
-/// their non-null slots without assigning a target object family.
 pub(in crate::native) fn feature_delete_reference_fields(
     container: &Container,
 ) -> Result<Vec<FeatureDeleteReferenceField>, cadmpeg_core::CodecError> {
@@ -233,8 +230,6 @@ pub(in crate::native) fn feature_delete_reference_fields(
     Ok(fields)
 }
 
-/// Reconstruct one ordered logical payload from each complete same-store
-/// non-null `DELETE` reference field.
 pub(in crate::native) fn feature_delete_construction_payloads(
     container: &Container,
     fields: &[FeatureDeleteReferenceField],

@@ -89,7 +89,6 @@ fn placed(offset: usize, start: [f64; 2], end: [f64; 2]) -> Curve<SketchGeometry
 
 #[test]
 fn a_path_that_meets_itself_has_no_order() {
-    // Each line starts where the line before it ends.
     let run = |points: &[[f64; 2]]| {
         ordered(
             points

@@ -27,9 +27,6 @@ use crate::records::{
 };
 use crate::test_support::hops::EdgeLane;
 
-/// The hole of a part whose position sketch has the dimensions of
-/// `position` and whose profile sketch those of `profile`, with the
-/// parameter of each dimension of the profile and the two sketches.
 fn hole(
     children: &str,
     position: &[(&str, &str)],
@@ -585,8 +582,6 @@ fn a_hole_follows_the_sketches_of_its_positions_and_its_profile() {
     assert!(position("Sketch2") < position("Hole1"));
 }
 
-/// A tapped hole beside the cosmetic thread of one of its faces, and the
-/// fields the projection read as inferred.
 struct ThreadedHole {
     hole: Hole,
     hole_id: FeatureId,
@@ -598,7 +593,6 @@ struct ThreadedHole {
 }
 
 impl ThreadedHole {
-    /// Whether the projection read the field `path` of `feature` as inferred.
     fn marked(&self, feature: &FeatureId, path: &str) -> bool {
         self.inferred
             .iter()
@@ -606,7 +600,6 @@ impl ThreadedHole {
     }
 }
 
-/// Which record the face component of a cosmetic thread terminates at.
 #[derive(Clone, Copy)]
 enum FacePath {
     /// The face component terminates at the hole.
@@ -615,9 +608,6 @@ enum FacePath {
     Traversed,
 }
 
-/// A hole of `family` whose data record states the designation of `hole_record`
-/// and the dimensions `hole_dimensions`, with the cosmetic thread of
-/// `thread_dimensions` on a face whose path `path` gives.
 fn hole_and_thread(
     family: u32,
     hole_dimensions: &[(&str, &str)],
@@ -627,8 +617,6 @@ fn hole_and_thread(
     hole_and_threads(family, hole_dimensions, &[thread_dimensions], path)
 }
 
-/// A hole of `family` with one cosmetic thread per entry of `threads`, each on
-/// a face whose path `path` gives.
 fn hole_and_threads(
     family: u32,
     hole_dimensions: &[(&str, &str)],
@@ -735,7 +723,6 @@ fn hole_and_threads(
     project_hole_and_thread(&ir, &native, lane)
 }
 
-/// The hole and the thread of the lane `lane` of a projection of `ir`.
 fn project_hole_and_thread(
     ir: &cadmpeg_ir::document::CadIr,
     native: &crate::native::SldprtNative,
@@ -775,7 +762,6 @@ fn project_hole_and_thread(
     }
 }
 
-/// Asserts that the cosmetic thread of `pair` states the ISO `Kind A` standard of size `M6x1.0`.
 #[track_caller]
 fn assert_m6_standard(pair: &ThreadedHole) {
     let standard = pair.thread.spec.standard.as_ref().expect("a standard");
@@ -903,9 +889,6 @@ fn a_tapped_hole_states_the_sizes_of_its_cosmetic_thread() {
     assert!(!pair.marked(&pair.hole_id, "definition.operation.value.thread.standard"));
 }
 
-/// A tapped hole at two positions has a cosmetic thread at each, on faces that
-/// it made. Threads of one size give the sizes of the hole; threads of two
-/// sizes leave them unread.
 #[test]
 fn a_tapped_hole_takes_the_one_size_of_the_threads_on_its_faces() {
     let size: &[(&str, &str)] = &[("D2", "&lt;MOD-DIAM&gt;6")];
@@ -1148,9 +1131,6 @@ fn a_thread_uses_the_face_of_its_active_configuration() {
     }
 }
 
-/// The faces of a thread that shows no diameter are of one hole, or of two
-/// whose profiles state threads of one diameter or of two. The profile of a
-/// hole of a counterbore family shows its counterbore in these dimensions.
 #[test]
 fn a_cosmetic_thread_takes_the_diameter_that_its_holes_agree_on() {
     const TAPPED: u32 = 3;
@@ -1447,9 +1427,6 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
     );
 }
 
-/// The picks of the hole position when the lane of the sketch `Position` holds
-/// the point marker `marker_id` of object index `object_index`, and the read
-/// sketch holds the entities `entities` writes. Also returns the sketch.
 fn marked_position_picks(
     marker_id: &str,
     object_index: Option<u32>,
@@ -1660,9 +1637,6 @@ fn a_hole_uses_only_one_face_of_its_position_sketch() {
     }
 }
 
-/// The hole of a part whose Hole Wizard element has `attributes` and whose
-/// lane holds `data` after the hole's object, with the message of its unread
-/// operands and whether its extent is inferred.
 fn hole_with_data(attributes: &str, data: &[u8]) -> (Hole, String, bool) {
     let keywords = format!(
         r#"<Keywords Name="Part">
@@ -1691,8 +1665,6 @@ fn hole_with_data(attributes: &str, data: &[u8]) -> (Hole, String, bool) {
     ((**hole).clone(), unread(feature, &typed), inferred)
 }
 
-/// A data record: the 18 bytes before the parameter names, the names, the
-/// hole type and family, and the designation.
 fn hole_record(before_names: &[u8], hole_type: u32, family: u32) -> Vec<u8> {
     let mut bytes = before_names.to_vec();
     put_cstring(&mut bytes, "Label A");
@@ -1706,7 +1678,6 @@ fn hole_record(before_names: &[u8], hole_type: u32, family: u32) -> Vec<u8> {
     bytes
 }
 
-/// The data header of end condition `end`.
 fn data_header(end: u32) -> Vec<u8> {
     let mut bytes = end.to_le_bytes().to_vec();
     bytes.extend(0u16.to_le_bytes());
@@ -1745,7 +1716,6 @@ fn the_hole_type_of_the_second_data_form_states_whether_a_hole_goes_through() {
     for value in [-1.0f64, 1.0, 1.0, -1.0] {
         second.extend(value.to_le_bytes());
     }
-    // The identifier bytes where the data header stands read as Through All.
     for value in [0u32, 1 << 16, 0] {
         second.extend(value.to_le_bytes());
     }

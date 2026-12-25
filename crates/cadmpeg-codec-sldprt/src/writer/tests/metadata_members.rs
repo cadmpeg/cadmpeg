@@ -683,9 +683,6 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
             .find(|block| block.section.name() == Some("swXmlContents/Features"))
             .unwrap();
         assert_eq!(original_xml.payload, xml);
-        // Source XML deliberately has no SourceIndex. An indexed active
-        // partition enriches the decoded native configuration to Some(0),
-        // while the untouched complete Keywords bytes must still replay.
         let source_native = sldprt_native(&source);
         assert_eq!(source_native.feature_histories.len(), 1);
         let native_configuration = &source_native.feature_histories[0].configurations[0];

@@ -73,8 +73,6 @@ fn a5_rolling_ball_extended_tail_admits_state_and_terminal() {
         .try_into()
         .expect("consistent non-owned tail kept");
     assert!(inferred.tail_flag_inferred);
-    // A disagreeing inner-limit flag on an 89-byte form-5 tail keeps the
-    // consistent tail on the owned path and marks flag_inferred.
     let mut owned_flag_mismatch = original.clone();
     owned_flag_mismatch[tail_start + 59] = 0;
     owned_flag_mismatch[tail_start + 60] = 1;
@@ -96,7 +94,6 @@ fn a5_rolling_ball_extended_tail_admits_state_and_terminal() {
         |note| note.code == crate::loss::CatiaLossCode::GeometryRollingTailFlagInferred.kind()
     ));
     bytes[tail_start + 60] = 1;
-    // A repeat scalar differing from current[4] on the 89-byte form-5 tail is rejected.
     let repeat_at = bytes.len() - 10;
     bytes[repeat_at..repeat_at + 8].copy_from_slice(&3.0f64.to_le_bytes());
     assert!(crate::families::a5a8::records::a5_freeform_curves(&bytes).is_empty());

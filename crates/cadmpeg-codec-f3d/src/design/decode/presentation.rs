@@ -36,7 +36,6 @@ use crate::records::presentation::{
 // resource-cap: MAX_ENVELOPE_GAP = 1
 const MAX_ENVELOPE_GAP: usize = 8;
 
-/// One typed browser-node record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BrowserNodeRecord {
     pub(super) record_index: u32,
@@ -46,7 +45,6 @@ pub(crate) struct BrowserNodeRecord {
     pub(super) hidden: bool,
 }
 
-/// Material members of one body-presentation envelope.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PresentationMaterial {
     node_guid: Option<String>,
@@ -60,7 +58,6 @@ pub(crate) struct PresentationMaterial {
     pub(crate) visual_preset: Option<crate::records::identity::Located<String>>,
 }
 
-/// One body record, its exact owner header, and its browser-node join.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BodyPresentation {
     pub(crate) byte_offset: u64,
@@ -71,7 +68,6 @@ pub(crate) struct BodyPresentation {
     pub(crate) material: Option<PresentationMaterial>,
 }
 
-/// Entity identity form stored by one body-presentation owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BodyPresentationOwner {
     /// The owner stores a component-qualified entity ID after its entity
@@ -96,7 +92,6 @@ pub(super) fn browser_node_records(
     browser_node_records_from_frames(bytes, &frames)
 }
 
-/// Cached `ContainerScan` counterpart of [`browser_node_records`].
 pub(super) fn scan_browser_node_records(
     scan: &ContainerScan,
     entry_name: &str,
@@ -223,22 +218,16 @@ fn presentation_scene_node_guids_from_frames(
 /// bytes.
 const LOCAL_REFERENCE_LEN: usize = 11;
 
-/// The non-null target of the plain same-segment reference at `at`. A body
-/// presentation refers to the Protein asset manager with it.
 fn asset_manager_reference(bytes: &[u8], at: usize) -> Option<u32> {
     local_reference_target(bytes, at, false).filter(|target| *target != 0)
 }
 
-/// Whether the type table lets `target` be the Protein asset manager: it
-/// registers that type to the entity, or no type.
 fn may_be_asset_manager(entity_types: &HashMap<u64, (&str, u32)>, target: u32) -> bool {
     entity_types
         .get(&u64::from(target))
         .is_none_or(|(guid, _)| guid.eq_ignore_ascii_case(PROTEIN_ASSET_MANAGER_TYPE_GUID))
 }
 
-/// Parsed envelope prefix immediately preceding the physical-material library
-/// marker.
 struct MaterialEnvelopePrefix {
     node_guid: Option<String>,
     rgba: Option<cadmpeg_ir::topology::Color>,
@@ -293,8 +282,6 @@ fn rgba_before(
     cadmpeg_ir::topology::Color::new(component(0)?, component(1)?, component(2)?, component(3)?)
 }
 
-/// The one scene-node GUID that a presentation frame stores before its
-/// physical material, or `None` when it stores none or several.
 fn scene_node_guid(bytes: &[u8], start: usize, end: usize) -> Result<Option<String>, CodecError> {
     let Some(bytes) = bytes.get(..end) else {
         return Ok(None);
@@ -366,7 +353,6 @@ fn browser_node_suffixes_from_frames(
         .collect())
 }
 
-/// Decode every typed body presentation in one Design stream.
 #[cfg(test)]
 pub(crate) fn body_presentations(
     bytes: &[u8],
@@ -382,7 +368,6 @@ pub(crate) fn body_presentations(
     body_presentations_from_frames(bytes, meta, &nodes, &frames)
 }
 
-/// Cached `ContainerScan` counterpart of [`body_presentations`].
 pub(crate) fn scan_body_presentations(
     scan: &ContainerScan,
     entry_name: &str,
@@ -548,8 +533,6 @@ fn matching_browser_node<'a>(
     }
 }
 
-/// Whether the bare material envelope of `entity_suffix` names a scene node of
-/// this body by the position of its record.
 fn valid_body_scene_node(
     entity_suffix: u64,
     node_guid: Option<&str>,
@@ -699,8 +682,6 @@ fn presentation_material(
     Ok(candidate)
 }
 
-/// Parse the material envelope of a body-presentation owner whose indexed
-/// head stores no component-qualified entity ID.
 fn bare_presentation_material(
     bytes: &[u8],
     start: usize,
@@ -816,8 +797,6 @@ fn bare_presentation_material(
     Ok(candidate)
 }
 
-/// The scene node and the display name that a body-presentation record stores
-/// after the reference to its B-rep container.
 struct StoredBodyName {
     scene_node: u64,
     name: String,
@@ -879,9 +858,6 @@ fn stored_body_name(
     })
 }
 
-/// The display names of the body-presentation records whose material members
-/// are not accepted, by entity suffix. A record that stores several names has
-/// none.
 pub(crate) fn scan_names_without_material(
     scan: &ContainerScan,
     entry_name: &str,
@@ -956,9 +932,6 @@ fn local_reference(bytes: &[u8], at: &mut usize) -> Option<u64> {
     }
 }
 
-/// The length of the `01` marker and the significant bytes of `target` that
-/// open a reference to it at `at`. The zero bytes of the reference belong to
-/// the padding after it.
 fn repeated_reference_len(bytes: &[u8], at: usize, target: u32) -> Option<usize> {
     let target_bytes = target.to_le_bytes();
     let significant = target_bytes.iter().rposition(|byte| *byte != 0)? + 1;
@@ -966,9 +939,6 @@ fn repeated_reference_len(bytes: &[u8], at: usize, target: u32) -> Option<usize>
     (*marker == 1 && stored == &target_bytes[..significant]).then_some(1 + significant)
 }
 
-/// The offset of the visual token after a record tail: padding that can end in
-/// f32 opacity `1`, the asset-manager reference that `reference_len` accepts,
-/// and zero bytes.
 fn record_tail_visual_offset(
     bytes: &[u8],
     name_end: usize,
@@ -1060,7 +1030,6 @@ pub(crate) fn is_default_body_name(name: &str) -> bool {
     name == "Body" || name.strip_prefix("Body").is_some_and(is_decimal_digits)
 }
 
-/// Whether `name` is a display name that a body takes from its record.
 fn is_custom_body_name(name: &str) -> bool {
     !name.trim().is_empty() && !name.chars().any(char::is_control) && !is_default_body_name(name)
 }
@@ -1111,7 +1080,6 @@ mod tests {
     };
     use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
 
-    /// A plain same-segment reference to asset-manager record 1.
     const SCENE_NODE_TAIL: [u8; 11] = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
     fn bare_presentation_material(
@@ -1124,7 +1092,6 @@ mod tests {
             .unwrap()
     }
 
-    /// The head of a body-presentation frame that names its body `0_<entity>`.
     fn named_frame(body_tag: u32, entity: u64) -> Vec<u8> {
         let mut bytes = Vec::new();
         lp_ascii(&mut bytes, &body_tag.to_string());
@@ -1134,7 +1101,6 @@ mod tests {
         bytes
     }
 
-    /// Append a physical material, its node reference, and the body name.
     fn push_material_tail(
         bytes: &mut Vec<u8>,
         physical_guid: &str,
@@ -1153,7 +1119,6 @@ mod tests {
         bytes.extend_from_slice(&[1, 1]);
     }
 
-    /// Append a scene-node GUID and the modern material run that follows it.
     fn push_node_material(
         bytes: &mut Vec<u8>,
         node_guid: &str,
@@ -1211,7 +1176,6 @@ mod tests {
         )
     }
 
-    /// One presentation of `entity` with its B-rep container and scene node.
     fn presentation_meta(entity: u64, scene_node: u64) -> MetaStream {
         meta_of(
             vec![
@@ -1235,8 +1199,6 @@ mod tests {
         )
     }
 
-    /// Append a browser-node record of class `class_tag` whose GUID is
-    /// followed by `tail` and the owning entity suffix.
     fn push_browser_node(
         bytes: &mut Vec<u8>,
         class_tag: &str,

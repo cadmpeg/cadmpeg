@@ -65,7 +65,6 @@ pub(in crate::writer::generate) struct TypeRow {
     pub(super) module: &'static str,
 }
 
-/// One type-table row after generated record types have been registered.
 pub(in crate::writer::generate) struct GeneratedDesignType {
     pub(super) type_guid: GeneratedGuidText,
     pub(super) base_type_guid: Option<GeneratedGuidText>,
@@ -75,7 +74,6 @@ pub(in crate::writer::generate) struct GeneratedDesignType {
 }
 
 impl GeneratedDesignType {
-    /// The row with only the records that `written` holds.
     pub(super) fn listing(&self, written: &BTreeSet<u64>) -> Self {
         Self {
             type_guid: self.type_guid.clone(),
@@ -115,7 +113,6 @@ impl TryFrom<&SegmentType> for GeneratedDesignType {
     }
 }
 
-/// One generated browser node joined to a body-map entity suffix.
 pub(super) struct GeneratedBrowserNode {
     pub(super) body: cadmpeg_ir::ids::BodyId,
     pub(super) entity_suffix: u64,
@@ -124,7 +121,6 @@ pub(super) struct GeneratedBrowserNode {
     pub(super) visible: bool,
 }
 
-/// A nonempty ordered map from ASM body keys to Design entity suffixes.
 pub(super) struct GeneratedBodyMapEntries(BTreeMap<u64, u64>);
 
 impl GeneratedBodyMapEntries {
@@ -132,26 +128,22 @@ impl GeneratedBodyMapEntries {
         (!entries.is_empty()).then_some(Self(entries))
     }
 
-    /// The ordered body-map entries.
     pub(super) fn as_map(&self) -> &BTreeMap<u64, u64> {
         &self.0
     }
 }
 
-/// A generated body map and its registered identity.
 pub(in crate::writer::generate) struct GeneratedBodyMap {
     pub(super) entries: GeneratedBodyMapEntries,
     pub(super) record_index: u32,
     pub(super) class_tag: crate::records::references::DesignClassTag,
 }
 
-/// Generated browser nodes and their registered class.
 pub(in crate::writer::generate) struct GeneratedBrowserNodes {
     pub(super) nodes: Vec<GeneratedBrowserNode>,
     pub(super) class_tag: crate::records::references::DesignClassTag,
 }
 
-/// Which bodies the body map and the browser nodes list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BodySelection {
     /// The bodies whose visibility the document states.
@@ -161,7 +153,6 @@ pub(super) enum BodySelection {
     Every,
 }
 
-/// The common registry consumed by both generated Design streams.
 pub(super) struct GeneratedDesignRegistry {
     pub(super) types: Vec<GeneratedDesignType>,
     pub(super) body_map: Option<GeneratedBodyMap>,
@@ -376,7 +367,6 @@ impl GeneratedDesignRegistry {
         })
     }
 
-    /// A registry of `types` alone, with no body map or browser node.
     pub(super) fn from_types(types: Vec<GeneratedDesignType>) -> Self {
         let used_record_indices = types
             .iter()
@@ -394,7 +384,6 @@ impl GeneratedDesignRegistry {
         }
     }
 
-    /// The version of the segment's sketch-curve base type, when registered uniquely.
     pub(super) fn sketch_curve_base_version(&self) -> Option<u32> {
         let mut rows = self.types.iter().filter(|row| {
             row.module == DESIGN_MODULE_GEOMETRY
@@ -407,14 +396,11 @@ impl GeneratedDesignRegistry {
         rows.next().is_none().then_some(version)
     }
 
-    /// A record index no record of the stream uses. Index `0` is never
-    /// allocated: a reference to it is the null reference.
     pub(super) fn allocate(&mut self) -> Result<u32, CodecError> {
         self.next_record_index = self.next_record_index.max(1);
         allocate_record_index(&mut self.used_record_indices, &mut self.next_record_index)
     }
 
-    /// The first of `count` consecutive record indices no record uses.
     pub(super) fn allocate_run(&mut self, count: u32) -> Result<u32, CodecError> {
         let full = || CodecError::NotImplemented("F3D Design record index space is full".into());
         let mut start = self.next_record_index.max(1);
@@ -431,8 +417,6 @@ impl GeneratedDesignRegistry {
         }
     }
 
-    /// Register `entity_ids` under the type `row` and return the type's
-    /// class tag, `256` plus its row.
     pub(super) fn register(
         &mut self,
         row: TypeRow,

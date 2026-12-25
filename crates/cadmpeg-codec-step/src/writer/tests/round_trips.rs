@@ -293,7 +293,6 @@ fn an_offset_states_the_side_that_the_record_of_its_basis_gives(
         assert!(record.contains(&format!(",{stated},.F.")), "{record}");
     }
 
-    // The record of the clockwise parabola runs with `-t / (2 F)`.
     let record = ParabolaPcurve::with_curve_parameter(
         Point2::new(2.0, 3.0),
         Point2::new(1.0, 0.0),
@@ -502,7 +501,6 @@ fn negative_cone_nested_trim_keeps_outer_local_ranges() {
 }
 
 fn buf_line_count(text: &str) -> usize {
-    // Count DATA-section instance lines: those starting with '#'.
     text.lines().filter(|l| l.starts_with('#')).count()
 }
 
@@ -640,7 +638,6 @@ fn writer_round_trips_every_exact_step_pcurve_family(
         ir.geometry.pcurves[0].geometry = geometry.clone();
         align_sheet_edge_to_pcurve(&mut ir, &geometry)?;
         let output_text = written_step(&ir, StepSchema::Ap214).0;
-        // A placed line is written as the line it places.
         let expected = if matches!(&geometry, PcurveGeometry::Transformed(_)) {
             assert!(!output_text.contains("CURVE_REPLICA"));
             PcurveGeometry::Line(
@@ -665,8 +662,6 @@ fn writer_round_trips_every_exact_step_pcurve_family(
     Ok(())
 }
 
-/// A parabola whose unit axes and focal distance are not the parameterization
-/// of a `PARABOLA` record.
 #[test]
 fn a_trimmed_parabola_keeps_its_points_through_the_parameter_of_its_record(
 ) -> Result<(), cadmpeg_ir::geometry::nurbs::NurbsError> {
@@ -923,8 +918,6 @@ pub(crate) fn analytic_conics_round_trip_through_step() {
 
 #[test]
 fn every_reference_resolves() {
-    // Collect declared instance ids (#n = ...) and every #n referenced anywhere;
-    // a valid Part 21 graph references only declared instances.
     let s = export(&unit_cube().expect("unit cube fixture is admitted"));
     let mut declared = std::collections::HashSet::new();
     for line in s.lines() {
@@ -937,8 +930,6 @@ fn every_reference_resolves() {
         }
     }
     assert!(!declared.is_empty());
-    // Scan referenced ids: '#' followed by digits, but skip the leading id of a
-    // declaration line (handled by only scanning after the first '=').
     for line in s.lines() {
         let Some(eq) = line.find('=') else { continue };
         let body = &line[eq + 1..];
@@ -1023,7 +1014,6 @@ fn reports_entity_counts_and_no_geometry_loss_for_cube() {
     assert_eq!(report.census.total(), buf_line_count(&buf));
     assert_eq!(report.census.counts.get("ADVANCED_FACE"), Some(&6));
     assert_eq!(report.census.counts.get("VERTEX_POINT"), Some(&8));
-    // The cube is fully representable: no error/blocking losses.
     assert_eq!(
         report
             .losses

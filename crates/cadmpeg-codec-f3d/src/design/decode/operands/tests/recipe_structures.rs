@@ -48,8 +48,6 @@ fn edge_recipe_side_search_skips_the_structure_past_its_work_cap() {
     assert!(budget.exhausted());
     assert_eq!(ctx.resource_refusal(), None);
 
-    // The same search on a resolvable program completes within the cap and
-    // keeps its structure; a cap too small for it skips the structure.
     let budget = WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
     assert!(edge_recipe_structure_within(&ctx, &budget, &EDGE_RECIPE)
         .unwrap()
@@ -76,8 +74,6 @@ fn face_recipe_retains_its_tag_delimiter_and_header_count_domain() {
     };
     let structure = with(1, -1);
     assert!(structure.is_some());
-    // The tags after the root, the first prelude word, and the header and the
-    // scalar of each side.
     for offset in [1, 3, 8, 10, 16, 18] {
         for tag in [-1, 0, 1] {
             assert_eq!(with(offset, tag), structure, "{offset} {tag}");
@@ -86,7 +82,6 @@ fn face_recipe_retains_its_tag_delimiter_and_header_count_domain() {
             assert!(with(offset, word).is_none(), "{offset} {word}");
         }
     }
-    // The delimiters after the second prelude word and after each side.
     for offset in [5, 13, 21] {
         assert_eq!(with(offset, 0), structure, "{offset}");
         assert!(with(offset, 1).is_none(), "{offset}");

@@ -33,13 +33,8 @@ use crate::records::FeatureHistory;
 /// carrier when the vertex states no larger tolerance (`sldprt.md`, B-rep
 /// edge ranges), in millimetres.
 const LINEAR_RESOLUTION_MM: f64 = 1.0e-5;
-/// Relative roundoff within which a range end equals a NURBS domain end.
 const DOMAIN_END_ROUNDOFF_RELATIVE: f64 = 1.0e-9;
 
-/// A generated partition bounds every edge by its vertices. A range the
-/// decode derives from those vertices is stated by them; any other range is
-/// not written. A line edge decodes with no range, so its range is not
-/// written either. Each range is evaluated in the encode session `ctx`.
 pub(super) fn edge_ranges_omitted(
     ir: &CadIr,
     annotations: &Annotations,
@@ -151,9 +146,6 @@ fn derived_range(annotations: &Annotations, edge: &Edge) -> bool {
         })
 }
 
-/// The curve at each range end lies within its vertex's bound. A NURBS
-/// carrier that closes on itself gives its closure vertex two parameters, so
-/// only its whole domain is stated, by a closed edge.
 fn range_stated_by_vertices(
     ctx: &DecodeContext<'_>,
     edge: &Edge,
@@ -170,7 +162,6 @@ fn range_stated_by_vertices(
     ) else {
         return Ok(false);
     };
-    // A point the carrier states no finite value for fixes no range end.
     let at = |parameter| match curve_point_solved(
         EvaluationAdmission::Write(ctx),
         geometry,
@@ -205,8 +196,6 @@ fn range_stated_by_vertices(
         && (end_t - high).abs() <= roundoff)
 }
 
-/// Remove the content the `SolidWorks` form has no field for from the document
-/// the writer writes, and name each record.
 pub(super) fn unwritable_content(
     ir: &mut CadIr,
     held: HeldPmi<'_>,
@@ -304,20 +293,13 @@ pub(super) fn unwritable_content(
     Ok(losses)
 }
 
-/// What of the source the output holds PMI in.
 #[derive(Clone, Copy)]
 pub(super) struct HeldPmi<'a> {
-    /// Whether the write keeps the retained source records.
     pub(super) retained: bool,
-    /// The digests the decode recorded.
     pub(super) digests: &'a CodecDigests,
-    /// The histories the Keywords members are written from.
     pub(super) histories: &'a [FeatureHistory],
 }
 
-/// The writer has no PMI encoder. The retained SWIFT block holds the PMI its
-/// baseline digests, and a written history holds its notes. Other PMI is not
-/// written; PMI that differs from what they hold is an edit of it.
 fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
     let baseline = crate::codec_digests::baseline(held.digests, super::PMI_LOCAL_DIGEST_ATTRIBUTE)
         .filter(|_| held.retained);
@@ -386,8 +368,6 @@ fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
     Ok(losses)
 }
 
-/// `SolidWorks` stores one active configuration. Where the document states none
-/// or several, the first by ordinal among the candidates is written active.
 pub(super) fn active_configuration(configurations: &mut [Configuration]) -> Option<LossNote> {
     let active = configurations
         .iter()
@@ -424,11 +404,6 @@ fn note(code: SldprtLossCode, reason: &str, ids: &[String]) -> Option<LossNote> 
     (!ids.is_empty()).then(|| code.note(format!("{} {reason}: {}", ids.len(), ids.join(", "))))
 }
 
-/// A generated partition writes each carrier as an exact curve or surface
-/// record, which states no fit tolerance. A procedural cache or NURBS carrier of
-/// a written face or edge that states one approximates its construction within
-/// it; the tolerance is not written. `placed` holds the tolerances of the
-/// carriers whose constructions a body placement left out.
 pub(super) fn cache_tolerances_omitted(
     ir: &CadIr,
     placed: &HashMap<String, FitTolerance>,
@@ -571,7 +546,6 @@ pub(super) fn unchained_face_loops(ir: &CadIr) -> Option<LossNote> {
     )
 }
 
-/// A generated partition of a document with no face holds no body.
 pub(super) fn faceless_bodies(ir: &CadIr) -> Option<LossNote> {
     note(
         SldprtLossCode::WriterBodiesOmitted,
@@ -584,9 +558,6 @@ pub(super) fn faceless_bodies(ir: &CadIr) -> Option<LossNote> {
     )
 }
 
-/// The written document holds no face and no tessellation: the geometry
-/// holds none, and no state the design stores for a configuration, which
-/// the writer writes as that configuration's partition, holds a face.
 pub(super) fn empty_output(ir: &CadIr, configurations: &[Configuration]) -> Option<LossNote> {
     let stored_face = configurations.iter().any(|configuration| {
         super::stored_state(ir, configuration)
@@ -684,8 +655,6 @@ pub(super) fn unwritable_carriers(
     .collect())
 }
 
-/// The faces and the edge curves of one partition that no record states. A
-/// solid body that loses a face is written as a sheet body.
 pub(super) fn opaque_carriers(opaque: &OpaqueOmission) -> impl Iterator<Item = LossNote> {
     let faces = opaque
         .faces
@@ -710,8 +679,6 @@ pub(super) fn opaque_carriers(opaque: &OpaqueOmission) -> impl Iterator<Item = L
     .flatten()
 }
 
-/// Faces whose topology names a record the document does not hold, and the
-/// record. The B-rep encoder resolves every such reference.
 fn dangling_references(geometry: &cadmpeg_ir::document::Topology) -> Vec<(&str, String)> {
     use std::collections::HashSet;
     let surfaces = geometry
@@ -836,8 +803,6 @@ mod tests {
     const START: &str = "test:model:entity#start-vertex";
     const END: &str = "test:model:entity#end-vertex";
 
-    /// The quarter of the unit circle from +x to +y, whose vertices lie at
-    /// both range ends, judged under `limits`.
     fn quarter_arc_stated(limits: ResourceLimits) -> Result<bool, CodecError> {
         let edge = Edge {
             id: EdgeId::mint("test:model:entity#edge").unwrap(),

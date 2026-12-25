@@ -107,8 +107,6 @@ fn a8_logical_source_reconstruction_retains_physical_offsets() {
     .is_empty());
 }
 
-/// A frame the pool path refuses leaves the document; the decode gives up
-/// the frame's bytes at the frame's offset in the `CATPart` image.
 #[test]
 fn a8_pool_refusal_gives_up_the_frame_at_its_image_offset() {
     use crate::wire::records::SourceExtent;
@@ -278,7 +276,6 @@ fn a5_surface_interior_knot_span_tail_charges_surface_parameters_not_transferred
         bytes.extend_from_slice(&0u32.to_le_bytes());
         bytes.push(0x05);
         for _ in 0..2 {
-            // degree=1, 3 distinct knots [0.0, 1.0, 3.0] => 3 control points per axis
             bytes.extend_from_slice(&[0x05, 0x0d, 0x0c]);
             bytes.extend([0.0_f64, 1.0, 3.0].into_iter().flat_map(le_f64));
         }
@@ -296,8 +293,6 @@ fn a5_surface_interior_knot_span_tail_charges_surface_parameters_not_transferred
         bytes
     };
 
-    // Fixed-suffix tail with interior-span limits [0, 1] on knots [0, 1, 3]
-    // must NOT be treated as an identity chart; it still charges parameters-not-transferred.
     let mut fixed_tail = a5_surface_tail();
     fixed_tail[layout::PARAMETERS..layout::PARAMETERS + 8].copy_from_slice(&le_f64(0.0));
     fixed_tail[layout::PARAMETERS + 8..layout::PARAMETERS + 16].copy_from_slice(&le_f64(1.0));
@@ -315,8 +310,6 @@ fn a5_surface_interior_knot_span_tail_charges_surface_parameters_not_transferred
         "expected surface-parameters-not-transferred for interior-span fixed tail: {fixed_notes:?}"
     );
 
-    // Non-fixed-suffix tail with interior-span limits [0, 1] on knots [0, 1, 3]
-    // is admitted with the same parameters-not-transferred loss note.
     let mut non_fixed_tail = a5_surface_extrapolated_tail();
     non_fixed_tail[layout::PARAMETERS..layout::PARAMETERS + 8].copy_from_slice(&le_f64(0.0));
     non_fixed_tail[layout::PARAMETERS + 8..layout::PARAMETERS + 16].copy_from_slice(&le_f64(1.0));

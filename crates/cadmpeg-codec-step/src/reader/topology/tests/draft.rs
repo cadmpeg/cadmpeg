@@ -99,9 +99,6 @@ fn bounded_pcurve_search_can_miss_an_unsampled_exact_point() {
         source_object: None,
     });
 
-    // The polar harmonic has a stationary chart tangent at seed 0. Its
-    // exact point at pi is outside the default seed set, so the bounded
-    // Newton loop cannot prove that the seed result is the global minimum.
     let pcurve = PcurveGeometry::PolarHarmonic(
         cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
             Point2::new(2.0, -1.0),
@@ -263,9 +260,6 @@ fn finite_pcurve_admission_marks_unsampled_global_divergence() {
     assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
 }
 
-/// Strict decode keeps a finitely admitted pcurve: the relation transfers the
-/// source data with its verification status, and strict decode refuses only
-/// CADIR-introduced substitution, salvage, and malformed structure.
 #[test]
 fn strict_decode_accepts_a_finitely_admitted_pcurve() {
     let mut options = DecodeOptions::default();
@@ -303,9 +297,6 @@ fn strict_decode_accepts_a_finitely_admitted_pcurve() {
     .refuses(admissions[0], false));
 }
 
-/// The document reports one admission warning for all admitted relations. The
-/// fixture has two edges whose surface curve carries one exact pcurve on the
-/// face plane, so the one warning counts two relations and names both.
 #[test]
 fn one_document_warning_counts_every_admitted_pcurve_relation() {
     let decoded = decode_source(include_bytes!("data/tp12_two_admissions.p21"));
@@ -345,11 +336,6 @@ fn one_document_warning_counts_every_admitted_pcurve_relation() {
     assert!(!message.contains("more"), "{message}");
 }
 
-/// The document counts an admitted relation only when the body that holds it
-/// reaches the document. The witness adds the edge loop as a second shell
-/// member of the two-admission fixture. The first face admits both relations,
-/// then the non-face member rejects the whole topology root, so the discarded
-/// relations report nothing.
 #[test]
 fn a_discarded_topology_root_counts_no_admitted_relation() {
     let source = include_str!("data/tp12_two_admissions.p21")
@@ -473,8 +459,6 @@ fn crossing_competing_same_surface_pcurves_remain_detached() {
     ));
 }
 
-/// Fail unless the decode of `source` keeps the trimmed pcurve #33 as the one
-/// pcurve of its family and omits it from the edge #45.
 #[track_caller]
 fn assert_shared_pcurve_mismatch(source: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     let decoded = decode_source(source);

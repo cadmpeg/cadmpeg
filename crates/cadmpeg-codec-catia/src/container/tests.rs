@@ -209,12 +209,10 @@ fn coherent_e5_stream_precedes_one_compact_table_of_the_second_kind() {
 #[test]
 fn multi_population_classifier_admits_standard_form_layout_in_non_largest_run() {
     let mut main = Vec::new();
-    // Larger 3-face FBB run without an edge table.
     for _ in 0..3 {
         main.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
     }
     main.push(0x00);
-    // Smaller 2-face FBB run with trim packets, standard edge tables, and vertices.
     main.extend_from_slice(&crate::test_support::test_container::main_stream());
 
     let fbb_ranges = super::fbb_run_ranges(&main);
@@ -606,7 +604,6 @@ fn truncated_uuid_without_metadata_does_not_assign_graph_ownership() {
     };
     data.push(0);
 
-    // Preserve the original truncated UUID and absent metadata table as a negative.
     let inventory = super::outer_container_inventory(&data, &outer);
     assert!(inventory.has_declarations);
     assert!(inventory.resolved.is_empty());
@@ -1103,8 +1100,6 @@ fn framed_declaration_payload(entries: &[(&str, &str, [u32; 4])]) -> Vec<u8> {
     data
 }
 
-/// A product declaration with a fourth block of the code `code`. The declared
-/// length exceeds the blocks by `excess` units.
 fn declaration_with_block(code: [u8; 2], excess: u32) -> Vec<u8> {
     let mut data = crate::test_support::test_container::framed_container_declaration(
         [0x01, 0x00, 0x04, 0x00],
@@ -1149,8 +1144,6 @@ fn classify_v5_document_distinguishes_part_product_cgr_and_shape() {
         outer_body_catpart(&external_reference_segment("subassembly.CATProduct"));
     assert!(super::looks_like_catia(&part_with_external_product_ref));
 
-    // Reference text containing `ASMPRODUCT` or `CATProdCont` must not classify
-    // an outer body as a `.CATProduct` or suppress detection.
     let e5_with_asmproduct_ref =
         outer_body_catpart(&external_reference_segment("ASMPRODUCT.CATPart"));
     assert_eq!(
@@ -1206,7 +1199,6 @@ fn classify_v5_document_distinguishes_part_product_cgr_and_shape() {
         .iter()
         .any(|loss| loss.code == crate::loss::CatiaLossCode::SourceNonPartDocumentKind.kind()));
 
-    // Incidental `Data` bytes in a `.cgr` payload do not defeat outer directory CGR detection.
     let cgr = synthetic_outer_v5(&[("Header", b"Data-hdr"), ("SceneGraph", b"sg-bytes")]);
     assert_eq!(
         crate::classify_v5_document(&cgr),
@@ -1271,7 +1263,6 @@ fn classify_v5_document_distinguishes_part_product_cgr_and_shape() {
     );
     assert!(super::looks_like_catia(&drawing));
 
-    // A declaration that holds the content of its container decides the kind.
     let geometry = framed_declaration_payload(&[("CGMGeom", "CATFeatCont", [5, 6, 7, 8])]);
     let inline_product = declaration_with_block([0xfc, 0x3f], 0);
     let with_inline = [inline_product.as_slice(), &geometry].concat();
@@ -1290,8 +1281,6 @@ fn classify_v5_document_distinguishes_part_product_cgr_and_shape() {
         );
     }
 
-    // Prefix above the 128 KiB detection window still admits V5_CFV2 and reads
-    // framed declarations from the prefix without the trailing outer directory.
     let large_padding = vec![0u8; 132 * 1024];
     let large_product = synthetic_outer_v5(&[("Data", &product_data), ("Body", &large_padding)]);
     let prefix_128k = &large_product[..128 * 1024];
@@ -1332,7 +1321,6 @@ fn outer_stream_view_reads_named_and_declared_streams() {
         Some("V5R27 SP2 HF0")
     );
 
-    // Trailing directory bytes outside [P, D) must not conflict with outer-body LastSaveVersion.
     let mut dir_bytes = super::DIR_MAGIC.to_vec();
     dir_bytes.extend_from_slice(
         b"FINJPL  \x01\x01\x00\x03\x00\x00\x00\x15\x00CATSummaryInformation\

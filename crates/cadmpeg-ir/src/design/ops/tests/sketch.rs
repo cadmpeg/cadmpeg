@@ -112,7 +112,6 @@ fn frame() -> Construction<kinds::Frame> {
     }))
 }
 
-/// A construction with no input, no step, and no resolved value.
 fn unbuilt<K: ConstructionKind>() -> Construction<K> {
     Construction {
         after: Vec::new(),
@@ -1035,8 +1034,6 @@ const SKETCH_ARENAS: [&str; 6] = [
     "spatial_sketch_constraints",
 ];
 
-/// A design whose sketch arenas each hold populated records and whose other
-/// arenas are empty.
 pub(in crate::design) fn sketch_arenas() -> Design {
     Design {
         sketches: sketches(),

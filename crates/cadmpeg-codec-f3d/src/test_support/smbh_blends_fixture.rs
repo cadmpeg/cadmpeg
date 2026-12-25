@@ -205,8 +205,6 @@ fn append_generated_variable_blend_value(
     }
 }
 
-/// An `edge_offset` radius law with no leading sub-discriminator: the
-/// law-domain parameter range and one offset length.
 fn append_generated_variable_blend_edge_offset_value(
     bytes: &mut Vec<u8>,
     parameters: [f64; 2],
@@ -220,9 +218,6 @@ fn append_generated_variable_blend_edge_offset_value(
     }
 }
 
-/// An `interp` radius law: the law-domain parameter range, a `(u,radius)` BS2
-/// function, the extension enum, the point count, and one radius point. The
-/// payload ends at that point — nothing gates a trailing scalar pair.
 fn append_generated_variable_blend_interp_value(bytes: &mut Vec<u8>) {
     push_u8_string(bytes, "interp");
     push_tagged_i64(bytes, 0x15, 0);
@@ -245,7 +240,6 @@ fn append_generated_variable_blend_interp_value(bytes: &mut Vec<u8>) {
     }
 }
 
-/// Which radius law the synthetic stream stores as its first blend value.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FirstRadiusLaw {
     TwoEnds,
@@ -288,8 +282,6 @@ pub(crate) fn synthetic_variable_blend_smbh_with_selector(
     )
 }
 
-/// The same stream whose shared revision-gated surface tail takes the given
-/// form.
 pub(crate) fn synthetic_variable_blend_smbh_with_tail_form(name: &str, tail_form: i64) -> Vec<u8> {
     synthetic_variable_blend_smbh_inner(
         name,
@@ -302,8 +294,6 @@ pub(crate) fn synthetic_variable_blend_smbh_with_tail_form(name: &str, tail_form
     )
 }
 
-/// The same stream with an `interp` first radius law, which places a radius
-/// point immediately before the cross-section enum.
 pub(crate) fn synthetic_variable_blend_smbh_with_interp_radius(
     name: &str,
     cross_section_selector: Option<i64>,
@@ -319,8 +309,6 @@ pub(crate) fn synthetic_variable_blend_smbh_with_interp_radius(
     )
 }
 
-/// The same stream with an `edge_offset` first radius law carrying no leading
-/// sub-discriminator.
 pub(crate) fn synthetic_variable_blend_smbh_with_edge_offset_radius(name: &str) -> Vec<u8> {
     synthetic_variable_blend_smbh_inner(
         name,
@@ -333,7 +321,6 @@ pub(crate) fn synthetic_variable_blend_smbh_with_edge_offset_radius(name: &str) 
     )
 }
 
-/// The same cache-bearing stream with an explicit approximation-current value.
 pub(crate) fn synthetic_variable_blend_smbh_with_cache_state(
     name: &str,
     shape_prefix: i64,
@@ -402,8 +389,6 @@ fn synthetic_variable_blend_smbh_inner(
             surface.push(0x0a);
             t_dbl(surface, value);
         }
-        // Second interval `(T lo, F)`: a lower bound with an unbounded-above
-        // marker, or both bounds absent when `v_range` is `[None, None]`.
         for bound in v_range {
             match bound {
                 Some(value) => {

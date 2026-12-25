@@ -23,8 +23,6 @@ use crate::CadIr;
 
 mod stored_history;
 
-/// The unit cube (side 10, each edge a line ranged from its start corner)
-/// with the point of `corner` moved to `position`.
 fn cube_with_corner_at(corner: usize, position: Point3) -> CadIr {
     let mut ir = unit_cube().unwrap();
     let suffix = format!("point#{corner}");
@@ -50,8 +48,6 @@ fn vertex_tolerance(geometry: &Topology, corner: usize) -> Option<f64> {
 
 #[test]
 fn a_vertex_off_the_ends_of_its_edges_states_its_largest_distance_marked_derived() {
-    // Corner 0 off each of its three edges' start by (0.02, 0.02, 0.02): a
-    // distance of 0.02·√3 from each end, 0.02·√2 from each line.
     let ir = cube_with_corner_at(0, Point3::new(-0.02, -0.02, -0.02));
     let decoded = Decoded {
         ir,
@@ -120,8 +116,6 @@ fn a_vertex_off_the_ends_of_its_edges_states_its_largest_distance_marked_derived
 
 #[test]
 fn a_vertex_on_a_carrier_far_from_its_end_keeps_its_tolerance() {
-    // Corner 1 moved to the middle of edge 0's line: 5 from that line's end
-    // and on the line itself, so the edge's range is off, not the vertex.
     let mut ir = cube_with_corner_at(1, Point3::new(5.0, 0.0, 0.0));
     let before = ir.clone();
     let mut annotations = Annotations::default();
@@ -154,9 +148,6 @@ fn a_vertex_whose_point_the_decoder_computed_keeps_its_tolerance() {
     assert_eq!(ir, before);
 }
 
-/// The unit cube with corner 0 off each of its three edges' start by
-/// (0.02, 0.02, 0.02), each curve's `curve_field` and each edge's
-/// `edge_field` marked derived.
 fn cube_with_derived_fields(curve_field: &str, edge_field: &str) -> (CadIr, Annotations) {
     let ir = cube_with_corner_at(0, Point3::new(-0.02, -0.02, -0.02));
     let mut builder = AnnotationBuilder::new();
@@ -171,9 +162,6 @@ fn cube_with_derived_fields(curve_field: &str, edge_field: &str) -> (CadIr, Anno
 
 #[test]
 fn a_converted_line_direction_and_edge_range_leave_their_records_measured() {
-    // The decoder normalized each line's stored direction and mapped each
-    // edge's range onto the line: both records were read, so corner 0 states
-    // its distance from its edges' ends.
     let (mut ir, mut annotations) =
         cube_with_derived_fields("geometry.value.direction", "carrier.param_range");
     let [widened] = &widen(&mut ir, &mut annotations, &DecodePolicy::default())[..] else {
@@ -194,8 +182,6 @@ fn a_converted_line_direction_and_edge_range_leave_their_records_measured() {
 
 #[test]
 fn a_curve_whose_geometry_the_decoder_computed_keeps_its_vertices_tolerances() {
-    // A derived whole geometry, or a derived line origin, states a carrier
-    // the decoder computed: no vertex is measured against it.
     for curve_field in ["geometry", "geometry.value.origin"] {
         let (mut ir, mut annotations) =
             cube_with_derived_fields(curve_field, "carrier.param_range");
@@ -209,10 +195,6 @@ fn a_curve_whose_geometry_the_decoder_computed_keeps_its_vertices_tolerances() {
     }
 }
 
-/// The unit cube with corner 0 at `position`, each edge's curve marked
-/// computed, and on the face in the plane through the origin normal to
-/// `axis` a line
-/// pcurve per coedge from the stored corner positions of its edge.
 fn cube_with_face_pcurves(position: Point3, axis: Vector3) -> (CadIr, Annotations) {
     let stored = unit_cube().unwrap();
     let mut ir = cube_with_corner_at(0, position);
@@ -232,8 +214,6 @@ fn cube_with_face_pcurves(position: Point3, axis: Vector3) -> (CadIr, Annotation
             .position()
             .get()
     };
-    // The face whose loop runs through corners on the plane through the
-    // origin normal to `axis`.
     let on_plane = |coedge: &crate::topology::Coedge| {
         let edge = stored
             .geometry
@@ -333,10 +313,6 @@ fn cube_with_face_pcurves(position: Point3, axis: Vector3) -> (CadIr, Annotation
 
 #[test]
 fn a_vertex_off_its_face_surface_states_its_distance_from_the_pcurve_images() {
-    // Corner 0 moved 0.03 off the bottom face: the bottom face's pcurve images
-    // end at the stored corner, 0.03 from the vertex, and the vertex lies
-    // 0.03 from that face's plane. The edge curves are computed, so only the
-    // pcurve images are compared.
     let (mut ir, mut annotations) =
         cube_with_face_pcurves(Point3::new(0.0, 0.0, -0.03), Vector3::new(0.0, 0.0, 1.0));
     let [widened] = &widen(&mut ir, &mut annotations, &DecodePolicy::default())[..] else {
@@ -356,8 +332,6 @@ fn a_vertex_off_its_face_surface_states_its_distance_from_the_pcurve_images() {
 
 #[test]
 fn a_vertex_on_its_face_surface_keeps_its_tolerance_against_the_pcurve_images() {
-    // Corner 0 moved 0.03 along the side face x = 0: the images miss it by
-    // 0.03, and the vertex lies on that face's plane, so the image is off.
     let (mut ir, mut annotations) =
         cube_with_face_pcurves(Point3::new(0.0, 0.0, -0.03), Vector3::new(1.0, 0.0, 0.0));
     let before = ir.clone();
@@ -387,7 +361,6 @@ fn a_session_refusal_widens_nothing_and_is_charged() {
     assert_eq!(annotations, Annotations::default());
 }
 
-/// The vertex-gap findings validation reports on `holder`.
 fn gaps_on(ir: &CadIr, holder: &str) -> usize {
     validate_neutral(ir)
         .unwrap()
@@ -401,9 +374,6 @@ fn gaps_on(ir: &CadIr, holder: &str) -> usize {
         .count()
 }
 
-/// Leaves `ir` to the pass, asserts that it charges one widening naming
-/// exactly the delta records `keys` (`<holder> <vertex>`) and marks each
-/// widened tolerance derived under its key, and returns the document.
 fn assert_widened_in_deltas(mut ir: CadIr, keys: &[String]) -> CadIr {
     let mut annotations = Annotations::default();
     let losses = widen(&mut ir, &mut annotations, &DecodePolicy::default());
@@ -440,12 +410,10 @@ fn assert_widened_in_deltas(mut ir: CadIr, keys: &[String]) -> CadIr {
     ir
 }
 
-/// The tolerance the delta `delta` states for the cube's vertex `corner`.
 fn delta_vertex_tolerance(delta: &crate::design::evaluation::StateDelta, corner: usize) -> f64 {
     vertex_tolerance(&delta.records, corner).unwrap()
 }
 
-/// The id of the cube's vertex `corner`.
 fn vertex_id(ir: &CadIr, corner: usize) -> String {
     let suffix = format!("vertex#{corner}");
     ir.geometry
@@ -458,13 +426,10 @@ fn vertex_id(ir: &CadIr, corner: usize) -> String {
         .to_owned()
 }
 
-/// The distance of the moved origin corner from the ends of its three edges.
 fn moved_corner_gap() -> f64 {
     0.02 * 3.0_f64.sqrt()
 }
 
-/// The cube's point at the origin, moved by (-0.02, -0.02, -0.02): off the
-/// ends of its three edges by 0.02·√3 and off their lines by 0.02·√2.
 fn moved_origin_corner(ir: &CadIr) -> crate::topology::Point {
     moved_point(
         ir,
@@ -482,11 +447,6 @@ fn assert_close(stated: f64, expected: f64) {
 
 #[test]
 fn an_evaluation_vertex_off_an_edge_its_delta_does_not_restate_is_widened_in_its_delta() {
-    // The evaluation is stored against the current state, and its delta
-    // restates only the corner's point: in the resolved state the corner's
-    // vertex lies off the ends of the current state's three edges. The
-    // delta restates the vertex with that tolerance; the current geometry
-    // keeps its own.
     let mut ir = crate::validate::design::fixture::document();
     let corner = moved_origin_corner(&ir);
     let evaluation = &mut ir.design.evaluations[0];
@@ -502,8 +462,6 @@ fn an_evaluation_vertex_off_an_edge_its_delta_does_not_restate_is_widened_in_its
     assert_eq!(gaps_on(&ir, &holder), 0);
 }
 
-/// The line of the cube's edge 0 (corner 0 to corner 1) moved `offset`
-/// along -z.
 fn moved_edge_line(ir: &CadIr, offset: f64) -> crate::geometry::Curve {
     let mut line = ir
         .geometry
@@ -525,10 +483,6 @@ fn moved_edge_line(ir: &CadIr, offset: f64) -> crate::geometry::Curve {
 
 #[test]
 fn a_base_vertex_copied_into_a_delta_is_annotated_as_the_base_record_with_a_derived_tolerance() {
-    // As below, with corner 0's vertex annotated as read from offset 11 of
-    // a stream, and a second evaluation, based on the first, that moves the
-    // line 0.08: it copies the vertex from the first evaluation's delta, which
-    // copied it from the current geometry.
     let mut ir = crate::validate::design::fixture::document();
     let first = ir.design.evaluations[0].id.clone();
     let line = moved_edge_line(&ir, 0.05);
@@ -584,10 +538,6 @@ fn a_base_vertex_copied_into_a_delta_is_annotated_as_the_base_record_with_a_deri
 
 #[test]
 fn a_ceiling_met_in_the_resolved_states_keeps_the_current_widening_and_is_charged() {
-    // Corner 0 of the current geometry lies off its three edges' ends, and
-    // the evaluation's delta moves the line of edge 0. The session admits
-    // the current geometry's measure and refuses the reading of the
-    // references of the resolved states' records.
     let mut ir = crate::validate::design::fixture::document();
     let corner = moved_origin_corner(&ir);
     for point in &mut ir.geometry.points {
@@ -642,10 +592,6 @@ fn a_ceiling_met_in_the_resolved_states_keeps_the_current_widening_and_is_charge
 
 #[test]
 fn a_base_vertex_that_a_delta_moves_an_edge_away_from_is_widened_in_that_delta() {
-    // The current geometry is the cube, whose vertices lie on their edges'
-    // ends. The evaluation's delta restates the line of edge 0 (corner 0 to
-    // corner 1) moved 0.05 along -z: in the resolved state both corners lie
-    // 0.05 from that line's ends, and the delta restates both vertices.
     let mut ir = crate::validate::design::fixture::document();
     let mut line = ir
         .geometry
@@ -679,10 +625,6 @@ fn a_base_vertex_that_a_delta_moves_an_edge_away_from_is_widened_in_that_delta()
 
 #[test]
 fn a_state_measured_after_its_base_restates_no_vertex_its_base_widens() {
-    // The evaluation `after-extrude` moves the corner's point and widens its
-    // vertex. A second evaluation, earlier in id order, is based on it and
-    // restates an unmoved point of another corner: its resolved state holds
-    // the widened vertex, so its delta gains no vertex.
     let mut ir = crate::validate::design::fixture::document();
     let corner = moved_origin_corner(&ir);
     let far = ir
@@ -721,7 +663,6 @@ fn a_state_measured_after_its_base_restates_no_vertex_its_base_widens() {
     );
 }
 
-/// The vertex-gap findings validation reports on any record.
 fn gaps(ir: &CadIr) -> usize {
     validate_neutral(ir)
         .unwrap()
@@ -731,7 +672,6 @@ fn gaps(ir: &CadIr) -> usize {
         .count()
 }
 
-/// The cube's point at `at`, moved to `to`.
 fn moved_point(ir: &CadIr, at: Point3, to: Point3) -> crate::topology::Point {
     let mut point = ir
         .geometry
@@ -744,14 +684,6 @@ fn moved_point(ir: &CadIr, at: Point3, to: Point3) -> crate::topology::Point {
     point
 }
 
-/// The cube's points at corners 0, 1 and 2, each but the first on the line
-/// of the edge from the corner before it, so that only the widening of that
-/// corner lets the measure state its distance from its other edges. Corner 0
-/// is moved by (-0.02, -0.02, -0.02), off the ends and lines of its three
-/// edges. Corner 1 is moved 0.015625 along edge 0 toward corner 0: 0.015625
-/// from the ends and lines of edges 1 and 9. Corner 2 is moved 0.01171875
-/// along edge 1 toward corner 1: 0.01171875 from the ends and lines of edges
-/// 2 and 10.
 fn chained_corner_points(ir: &CadIr) -> Vec<crate::topology::Point> {
     vec![
         moved_origin_corner(ir),
@@ -770,9 +702,6 @@ fn chained_corner_points(ir: &CadIr) -> Vec<crate::topology::Point> {
 
 #[test]
 fn a_chain_of_vertices_each_kept_by_a_miss_at_the_one_before_is_widened_in_turn() {
-    // A first measure widens corner 0 and keeps corners 1 and 2 as stored:
-    // each misses the end of the edge from the corner before it on that
-    // edge's line. Each widening covers the next corner's gap on that edge.
     let mut ir = unit_cube().unwrap();
     for moved in chained_corner_points(&ir) {
         for point in &mut ir.geometry.points {
@@ -818,8 +747,6 @@ fn a_chain_of_vertices_each_kept_by_a_miss_at_the_one_before_is_widened_in_turn(
 
 #[test]
 fn a_chain_of_state_vertices_each_kept_by_a_miss_at_the_one_before_is_widened_in_its_delta() {
-    // As above, with the three moved points in the delta of an evaluation on
-    // the current state.
     let mut ir = crate::validate::design::fixture::document();
     let points = chained_corner_points(&ir);
     let evaluation = &mut ir.design.evaluations[0];
@@ -835,7 +762,6 @@ fn a_chain_of_state_vertices_each_kept_by_a_miss_at_the_one_before_is_widened_in
     assert_eq!(gaps_on(&ir, &holder), 0);
 }
 
-/// The tolerances a measure widens.
 fn a_measure(widened: &[(&str, f64)]) -> BTreeMap<String, f64> {
     widened
         .iter()
@@ -845,7 +771,6 @@ fn a_measure(widened: &[(&str, f64)]) -> BTreeMap<String, f64> {
 
 #[test]
 fn settling_stops_unsettled_after_one_measure_more_than_the_geometry_holds_vertices() {
-    // Each measure widens `a` further.
     let mut again = 0;
     let settled = settle(2, a_measure(&[("a", 1.0)]), |_| {
         again += 1;

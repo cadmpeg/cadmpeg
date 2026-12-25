@@ -27,7 +27,6 @@ fn a_range_trims_a_plane_curve_exactly() {
         .expect("evaluate")
         .get()
     };
-    // A refit of a circle this large leaves an error that the test can see.
     let curve = quarter(1.0e4);
     let trimmed = apply_explicit_range_to_3d_curve(curve.clone(), Some([0.2, 0.7])).expect("trim");
     assert_eq!(trimmed.degree(), 2);
@@ -42,13 +41,8 @@ fn a_range_trims_a_plane_curve_exactly() {
 
 #[test]
 fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
-    // Build contiguous journal:
-    // [0] addr 1: b2 03 27 unbounded XY plane (08 ef 1d)
-    // [1] addr 2: b2 03 31 offset cache of addr 1 (backward dist 1 -> 0x05) with d=5.0
-    // [2] addr 3: b2 03 30 offset wrapper: result=0x05 (unresolved or addr+1), support=backward 2 (0x09)
-    // Test 1: result=0x05 is unresolved -> falls back to support=0x09 (addr 1), applies d=5.0 ONCE (z=5.0).
     let mut stream_no_cache = vec![0xb2, 0x03, 0x27, 3, 0x05, 0x08, 0xef, 0x1d];
-    let mut p30 = vec![0x05, 0x05]; // result=0x05 (unresolved), support=0x05 (backward 1 -> addr 1)
+    let mut p30 = vec![0x05, 0x05];
     p30.extend_from_slice(&5.0_f64.to_le_bytes());
     p30.push(0x01);
     for v in [0.0_f64, 1.0, 0.0, 1.0] {
@@ -62,9 +56,8 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
         .expect("b2 03 30 resolves plane skipping 0x05");
     assert!((plane1.origin().get().z - 5.0).abs() < 1.0e-9);
 
-    // Test 2: b2 03 30 followed by b2 03 31 cache (result=0x03 -> addr 3) must NOT double-offset to 10.0.
     let mut stream_with_cache = vec![0xb2, 0x03, 0x27, 3, 0x05, 0x08, 0xef, 0x1d];
-    let mut p30_with_cache = vec![0x03, 0x05]; // result=0x03 (owned child 0 -> addr 3), support=0x05 (addr 1)
+    let mut p30_with_cache = vec![0x03, 0x05];
     p30_with_cache.extend_from_slice(&5.0_f64.to_le_bytes());
     p30_with_cache.push(0x01);
     for v in [0.0_f64, 1.0, 0.0, 1.0] {
@@ -78,7 +71,7 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
         0x05,
     ]);
     stream_with_cache.extend_from_slice(&p30_with_cache);
-    let mut p31 = vec![0x09]; // base=backward 2 (addr 1)
+    let mut p31 = vec![0x09];
     p31.extend_from_slice(&5.0_f64.to_le_bytes());
     for v in [0.0_f64, 0.0, 1.0, 1.0] {
         p31.extend_from_slice(&v.to_le_bytes());
@@ -231,7 +224,6 @@ fn extract_isoparametric_nurbs_curve_matches_bicubic_rational_patch_exactly() {
     use cadmpeg_ir::scalar::NonZeroReal;
 
     const TOL: f64 = 1.0e-11;
-    // 4x4 bicubic rational Bezier patch on [0, 10] x [-6, 6]
     let u_knots = vec![0.0, 0.0, 0.0, 0.0, 10.0, 10.0, 10.0, 10.0];
     let v_knots = vec![-6.0, -6.0, -6.0, -6.0, 6.0, 6.0, 6.0, 6.0];
     let mut rows = Vec::new();
@@ -257,7 +249,6 @@ fn extract_isoparametric_nurbs_curve_matches_bicubic_rational_patch_exactly() {
     )
     .expect("bicubic rational patch");
 
-    // Constant-v trimmed isoparametric curve: v = -2.5, u in [2.0, 8.5]
     let iso_u = super::super::extract_isoparametric_nurbs_curve(&surface, [2.0, -2.5], [8.5, -2.5])
         .expect("trimmed u iso-curve");
     assert_eq!(iso_u.degree(), 3);
@@ -278,7 +269,6 @@ fn extract_isoparametric_nurbs_curve_matches_bicubic_rational_patch_exactly() {
         );
     }
 
-    // Constant-u trimmed isoparametric curve: u = 6.0, v in [-4.0, 3.0]
     let iso_v = super::super::extract_isoparametric_nurbs_curve(&surface, [6.0, -4.0], [6.0, 3.0])
         .expect("trimmed v iso-curve");
     assert_eq!(iso_v.degree(), 3);
@@ -308,7 +298,6 @@ fn decode_b2_spatial_circle_arc_and_revolve_into_hemisphere() {
     const TOL: f64 = 1.0e-11;
     let radius = 6.0_f64;
     let center = Point3::new(10.0, -4.0, 2.0);
-    // Semicircle in XZ plane from +Z through +X to -Z (arc-length [0, pi*R])
     let mut payload = Vec::with_capacity(112);
     for v in [
         center.x,
@@ -357,8 +346,6 @@ fn decode_b2_spatial_circle_arc_and_revolve_into_hemisphere() {
     assert!(apex.distance(Point3::new(center.x, center.y - radius, center.z)) < TOL);
 }
 
-/// A rolling ball with `count` stations along a winding spine. Its radius grows
-/// by `growth` for each unit of the spine parameter.
 fn winding_ball(
     count: u16,
     growth: f64,

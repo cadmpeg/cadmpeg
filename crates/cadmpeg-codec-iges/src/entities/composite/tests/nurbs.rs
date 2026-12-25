@@ -18,7 +18,6 @@ use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Vertex;
 use cadmpeg_ir::CadIr;
 
-/// A clamped polynomial curve of `degree` with one span along x from `start`.
 fn single_span_line(degree: usize, start: f64) -> NurbsCurve {
     let mut knots = vec![0.0; degree + 1];
     knots.extend(vec![1.0; degree + 1]);
@@ -42,7 +41,6 @@ fn composite_elevation_over_the_blend_limit_is_refused_by_name() {
         let low = NurbsCurve::from_lanes(1, knots, points, None, false).unwrap();
         let high = single_span_line(1024, f64::from(spans));
 
-        // 64 spans raised to degree 1024 need 64 * 1025² blends, over 2^26.
         let error = concatenate_nurbs(
             decode_ctx,
             vec![(low, [0.0, f64::from(spans)], ()), (high, [0.0, 1.0], ())],

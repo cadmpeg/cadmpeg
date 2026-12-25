@@ -17,7 +17,6 @@ fn entity(name: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("synthetic:test:id#{name}")).expect("identity grammar")
 }
 
-/// A record with the words `state` and `next`, and the line from `a` to `b`.
 fn record(state: u32, next: u32, line: Option<([f64; 2], [f64; 2])>) -> Record {
     Record {
         sides: LineSides {
@@ -32,8 +31,6 @@ fn ids(values: &[u32]) -> BTreeSet<u32> {
     values.iter().copied().collect()
 }
 
-/// The line from `start` to `end` as the entity `name` and its lane marker at
-/// `offset`.
 fn profile_line(
     sketch: &SketchId,
     name: &str,
@@ -61,8 +58,6 @@ fn profile_line(
     )
 }
 
-/// Puts the markers of `items` in the profile of `lane` and derives the side
-/// generators of extrusion 45 over their entities.
 fn extrusion_over(
     lane: &mut FeatureInputLane,
     items: &[(SketchInputEntity, SketchEntity)],
@@ -92,7 +87,6 @@ fn extrusion_over(
     generators
 }
 
-/// The four sides of a square, in contour order.
 fn square() -> [([f64; 2], [f64; 2]); 4] {
     [
         ([0.0, 0.0], [1.0, 0.0]),
@@ -104,8 +98,6 @@ fn square() -> [([f64; 2], [f64; 2]); 4] {
 
 #[test]
 fn a_record_names_the_face_of_the_next_line_and_the_first_line_takes_the_remaining_one() {
-    // Records 0 to 2 store the identifiers of lines 1 to 3; identifier 2 is
-    // the one no record names.
     let records = [
         record(0, 3, None),
         record(0, 1, None),
@@ -158,7 +150,6 @@ fn a_contour_that_closes_is_joined() {
 #[test]
 fn records_whose_lines_share_no_corner_state_nothing() {
     let lines = square();
-    // Lines 0 and 2 follow each other: they share no corner.
     let records = [
         record(0, 3, Some(lines[0])),
         record(0, 1, Some(lines[2])),
@@ -193,11 +184,8 @@ fn class(offset: u64, name: &str) -> FeatureInputClass {
     input_class(&format!("class-{offset}"), "lane", offset, name)
 }
 
-/// An end-face class declared at 100 and a side-face class at 200, each with
-/// its first identity inline, then identities that carry the classes' cells.
 fn surface_lane(side: u16, end: u16) -> FeatureInputLane {
     let mut lane = bare_lane("lane");
-    // A declaration is 6 bytes, its name, then 2 bytes before the identity.
     lane.classes = vec![
         class(100, "moEndFaceSurfIdRep_c"),
         class(200, "moFromSktEntSurfIdRep_c"),
@@ -222,8 +210,6 @@ fn tag_classes(classes: &[(u16, &str)]) -> HashMap<u16, String> {
 
 #[test]
 fn hop_tags_name_the_cells_where_the_declarations_do_not_pair() {
-    // A cell of a class that the lane does not declare defeats the
-    // declaration-order pairing.
     let mut lane = surface_lane(0x814e, 0x814b);
     lane.generated_surface_identities
         .push(identity(500, Some(0x8150), 3));
@@ -245,7 +231,6 @@ fn hop_tags_name_the_cells_where_the_declarations_do_not_pair() {
         .map(|identity| identity.local_identity)
         .collect::<BTreeSet<_>>();
     assert_eq!(sides, ids(&[2, 3, 4, 6]));
-    // A tag the hops do not name leaves its cell without a class.
     let tags = tag_classes(&[
         (0x14e, "moFromSktEntSurfIdRep_c"),
         (0x14b, "moEndFaceSurfIdRep_c"),
@@ -267,9 +252,6 @@ fn a_face_with_two_generators_has_none() {
 
 #[test]
 fn an_end_class_without_its_inline_identity_takes_the_one_unbound_cell_as_assumed() {
-    // Four classes declared before the last first use of a cell and two
-    // cells do not pair, so the end class, whose first identity the lane
-    // does not hold inline, takes the one cell no other class binds.
     let mut lane = surface_lane(0x814e, 0x814b);
     lane.classes.push(class(250, "moSimpleSurfIdRep_c"));
     lane.classes.push(class(350, "moFilletSurfIdRep_c"));

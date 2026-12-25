@@ -65,9 +65,6 @@ pub(super) fn profile_region_link(
     profile: &DesignSketchProfileOperand,
     selection: &DesignSketchProfileRegionSelection,
 ) -> bool {
-    /// The offset after `loops`, which start with their loop count at
-    /// `cursor`, have members of `member_len` bytes, and each end with an
-    /// exterior byte.
     fn loops_end(
         cursor: u64,
         loops: &[&DesignSketchProfileRegion],
@@ -103,8 +100,6 @@ pub(super) fn profile_region_link(
     else {
         return false;
     };
-    // The selection follows the tail marker, or takes its index when the marker
-    // is a separate record.
     let selection_index_matches = selection
         .record_index
         .checked_sub(profile.record_index)

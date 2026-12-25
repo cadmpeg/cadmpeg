@@ -315,7 +315,6 @@ fn bijective_prefix_validates_prefix_rewrites_and_falls_back() {
     );
     assert_eq!(fallback_calls.get(), 0);
 
-    // Source without format_prefix uses fallback and checked collision tracking.
     assert_eq!(
         map.identity("other:model:face#1").unwrap(),
         "f3d:fallback:other_model_face#1"
@@ -323,7 +322,6 @@ fn bijective_prefix_validates_prefix_rewrites_and_falls_back() {
     assert_eq!(fallback_calls.get(), 1);
     map.finish().unwrap();
 
-    // Invalid suffix after format_prefix is still refused.
     assert!(map.identity("f3d:bad").is_err());
     assert!(map.finish().is_err());
 }

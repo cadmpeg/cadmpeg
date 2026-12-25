@@ -334,8 +334,6 @@ impl DirectExtrusion {
     }
 }
 
-/// Decode an uncompressed `A_15` / `B_15` degree-5 3D C2 Hermite jet directrix
-/// curve into an exact quintic B-spline.
 pub(super) fn uncompressed_3d_jet(bytes: &[u8]) -> Option<NurbsCurve> {
     const DOMAIN_REL_TOL: f64 = 1.0e-6;
     let mut view = View::over_retained(bytes);

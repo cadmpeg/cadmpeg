@@ -256,7 +256,6 @@ fn ranges_overlap_orders_ends_past_usize_max_beyond_every_offset() {
     assert!(ranges_overlap(0, 4, 3, 4));
     assert!(!ranges_overlap(0, 3, 3, 4));
     assert!(!ranges_overlap(3, 4, 0, 3));
-    // [1, usize::MAX + 1) contains usize::MAX; a saturated end excluded it.
     assert!(ranges_overlap(usize::MAX, 1, 1, usize::MAX));
     assert!(ranges_overlap(1, usize::MAX, usize::MAX, 1));
     assert!(!ranges_overlap(0, usize::MAX, usize::MAX, 1));

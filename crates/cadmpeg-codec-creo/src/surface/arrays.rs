@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::scalar::FiniteReal;
 
-/// Scalar slots whose present coordinates are finite.
 #[derive(Debug, Clone, PartialEq)]
 struct FiniteScalarSlots(Vec<Option<f64>>);
 impl FiniteScalarSlots {
@@ -13,7 +12,6 @@ impl FiniteScalarSlots {
     }
 }
 
-/// A checked scalar extent, before any slot storage is constructed.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ScalarExtent<Shape> {
     shape: Shape,
@@ -25,16 +23,13 @@ impl<Shape> ScalarExtent<Shape> {
     }
 }
 
-/// Scalar slots and optional source tokens with a checked count or shape.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Scalars<Shape> {
     shape: Shape,
     values: FiniteScalarSlots,
     tokens: Option<Vec<cadmpeg_ir::native::bytes::NativeBytes>>,
 }
-/// An outer dimension and a scalar count per dimension.
 pub(crate) type DimensionedScalars = Scalars<[u32; 2]>;
-/// A scalar count without an outer dimension.
 pub(crate) type CountedScalars = Scalars<u32>;
 
 impl DimensionedScalars {

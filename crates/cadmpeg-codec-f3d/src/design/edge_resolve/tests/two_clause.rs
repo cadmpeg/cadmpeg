@@ -24,9 +24,6 @@ fn an_edge_of_the_tail_alone_is_stored_and_marked() {
     assert_eq!(loaded, operand);
 }
 
-/// The operands with the record indices 100, 101 and so on, and their group.
-/// Each entry gives the edge of the tail and the edge of another rule, with
-/// the state.
 fn group_of(
     members: &[(Option<i64>, Option<i64>, i64)],
 ) -> (DesignConstructionOperandGroup, Vec<DesignEdgeOperand>) {

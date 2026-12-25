@@ -34,8 +34,6 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// A `family` header declaring `save_format_version` and nothing else that
-/// classification reads.
 fn header(family: KernelFamily, save_format_version: Option<u32>) -> BinaryHeader {
     BinaryHeader {
         family,
@@ -69,8 +67,6 @@ fn acis_text(save_format_version: u32) -> Vec<u8> {
     .into_bytes()
 }
 
-/// One end-to-end case: real bytes, the row they must classify into, and
-/// whether semantic decode is admitted.
 struct Case {
     label: &'static str,
     bytes: Vec<u8>,
@@ -137,8 +133,6 @@ fn cases() -> Vec<Case> {
 
 #[test]
 fn decode_admission_matches_the_stream_and_carries_the_recovery_mark() {
-    // End to end on real bytes: the admission the decode reports, and the
-    // recovery loss charged exactly with it.
     let recovery = SatLossCode::SourceDialectUnverified.kind();
     for case in cases() {
         let result = SatCodec
@@ -202,7 +196,6 @@ fn decode_reports_exactly_one_primary_layer_match_and_mirrors_it_into_the_source
         assert_eq!(kernel.format(), "acis", "{}", case.label);
         assert_eq!(kernel.dialect().as_str(), case.kernel_id, "{}", case.label);
 
-        // Identity survives refusal: the empty-IR result carries the same row.
         let source = result.ir().source.as_ref().expect("source metadata");
         assert_eq!(source.dialect(), Some(matched), "{}", case.label);
         assert!(

@@ -22,7 +22,6 @@ use crate::feature::operation::DraftHold;
 
 use super::super::{selections, swept, Projected};
 
-/// A wall whose side the record does not state.
 fn wall(thickness: PositiveLength) -> Thickness {
     Thickness::OneSide {
         value: Some(Dimension::Literal(thickness)),
@@ -127,8 +126,6 @@ pub(super) fn chamfer(
             Some(selections::native(support)?),
         ),
     };
-    // A named reference fixes the side, so the stored direction swap is
-    // stated only for the default side.
     let flip = reference.is_none().then_some(Dimension::Literal(flip));
     Ok(FeatureOperation::Chamfer(Box::new(new::Chamfer {
         sets: vec![new::ChamferSet {

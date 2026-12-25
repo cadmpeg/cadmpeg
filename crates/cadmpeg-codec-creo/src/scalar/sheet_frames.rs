@@ -219,8 +219,6 @@ pub(crate) fn plane_with_envelope(
     selected.map(EnvelopeRotation::Unique)
 }
 
-/// The ten angular-stream scalars that open a plane envelope: the parameter
-/// rectangle `u0, v0, u1, v1`, then the XYZ minima and the XYZ maxima.
 pub(crate) fn envelope(body: &[u8], cache: &ScalarCache) -> Option<[f64; 10]> {
     let mut values = [0.0; 10];
     let mut cursor = 0;
@@ -244,9 +242,6 @@ pub(crate) fn envelope(body: &[u8], cache: &ScalarCache) -> Option<[f64; 10]> {
         .then_some(values)
 }
 
-/// Whether the parameter rectangle of a plane envelope, mapped through the
-/// chart `origin + u * first + v * second`, has exactly the XYZ minima and
-/// maxima the envelope stores.
 pub(crate) fn chart_reproduces_envelope(
     envelope: &[f64; 10],
     origin: [f64; 3],
@@ -280,8 +275,6 @@ pub(crate) fn chart_reproduces_envelope(
     })
 }
 
-/// Whether a complete angular-stream rotation (nine row-major direction slots,
-/// three origin slots) has a chart whose columns reproduce the envelope.
 pub(crate) fn plane_reproduces_envelope(slots: &FiniteVector<12>, envelope: &[f64; 10]) -> bool {
     let m = slots.as_raw();
     chart_reproduces_envelope(

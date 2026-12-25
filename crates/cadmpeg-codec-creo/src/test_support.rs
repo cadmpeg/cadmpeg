@@ -54,7 +54,6 @@ use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 use std::num::NonZeroU32;
 
-/// The unranged solved circle `creo:visibgeom:curve#id` about the axis +z.
 pub(crate) fn circle_curve(id: u32, center: [f64; 3], radius: f64, reference: [f64; 3]) -> Curve {
     Curve {
         id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
@@ -100,8 +99,6 @@ pub(crate) fn build_prt_raw(version: &str, sections: &[(&str, Vec<u8>)]) -> Vec<
     out.extend_from_slice(b"toc entry line\n");
     out.extend_from_slice(b"#END_OF_TOC_HEADER\n");
     for (name, payload) in sections {
-        // The previous payload's terminator `#` plus `\n` precede each header;
-        // for the first section the TOC's trailing newline serves as the `\n`.
         out.push(b'#');
         out.push(b'\n');
         out.push(b'#');
@@ -112,7 +109,6 @@ pub(crate) fn build_prt_raw(version: &str, sections: &[(&str, Vec<u8>)]) -> Vec<
     out
 }
 
-/// One slot of a synthetic `dim_array`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum DimSlot<'a> {
     /// The null slot `e1`.
@@ -124,10 +120,6 @@ pub(crate) enum DimSlot<'a> {
     Later(&'a [u8]),
 }
 
-/// A `dim_array` field with one slot for each of `slots`: `e0 00 dim_array\0`,
-/// `token`, `f8 <count> f7 02 fb`, then each slot. Each element ends with the
-/// `symbol` field that states its slot index. Returns the bytes and the offset
-/// of each slot.
 pub(crate) fn dim_array(token: &[u8], slots: &[DimSlot<'_>]) -> (Vec<u8>, Vec<usize>) {
     assert!(slots.len() < 0x80, "one-byte compact slot count");
     let mut bytes = b"\xe0\x00dim_array\0".to_vec();
@@ -158,18 +150,16 @@ pub(crate) fn dim_array(token: &[u8], slots: &[DimSlot<'_>]) -> (Vec<u8>, Vec<us
     (bytes, starts)
 }
 
-/// A `VisibGeom` payload with byte-backed `srf_array`/`crv_array` count headers.
 pub(crate) fn visibgeom_payload(srf: u8, crv: u8) -> Vec<u8> {
     let mut p = Vec::new();
     p.extend_from_slice(b"srf_array\0");
-    p.extend_from_slice(&[0xf8, srf]); // f8 <count>
-    p.extend_from_slice(&[0xe0, 0x22, b'p', 0]); // some noise resembling a row
+    p.extend_from_slice(&[0xf8, srf]);
+    p.extend_from_slice(&[0xe0, 0x22, b'p', 0]);
     p.extend_from_slice(b"crv_array\0");
-    p.extend_from_slice(&[0xf3, 0xf8, crv]); // [f3] f8 <count>
+    p.extend_from_slice(&[0xf3, 0xf8, crv]);
     p
 }
 
-/// A decoder transfer pass with its source-carrier sidecar `C`.
 type Transfer<C, T> = fn(
     &DecodeContext<'_>,
     &ContainerScan<'_>,
@@ -193,7 +183,6 @@ pub(crate) fn feature_entity_table(
     )
 }
 
-/// A section placement that names no plane, orientation or dimension.
 pub(crate) fn blank_section() -> FeatureSection3d {
     FeatureSection3d {
         sketch_plane_entity_id: None,
@@ -206,14 +195,12 @@ pub(crate) fn blank_section() -> FeatureSection3d {
     }
 }
 
-/// The persistence of `data` read as one whole segment.
 #[track_caller]
 pub(crate) fn legacy_persistence(data: &[u8]) -> Persistence {
     crate::legacy::scan(data, std::iter::once(0..data.len()))
         .expect("the fixture states every scope inside its own bytes")
 }
 
-/// A complete segment table of ordinary rows.
 pub(crate) fn segment_table(segments: Vec<FeatureSegment>) -> FeatureSegmentTable {
     FeatureSegmentTable {
         declared_count: u32::try_from(segments.len()).expect("segment count"),
@@ -224,7 +211,6 @@ pub(crate) fn segment_table(segments: Vec<FeatureSegment>) -> FeatureSegmentTabl
     }
 }
 
-/// A complete order table.
 pub(crate) fn order_table(rows: Vec<FeatureOrderRow>) -> FeatureOrderTable {
     FeatureOrderTable {
         declared_count: u32::try_from(rows.len()).expect("order row count"),
@@ -235,7 +221,6 @@ pub(crate) fn order_table(rows: Vec<FeatureOrderRow>) -> FeatureOrderTable {
     }
 }
 
-/// A positional cylinder frame from the values a test states.
 #[track_caller]
 pub(crate) fn positional_cylinder_frame(
     origin: [f64; 3],
@@ -248,7 +233,6 @@ pub(crate) fn positional_cylinder_frame(
         .expect("valid positional cylinder frame")
 }
 
-/// A legacy value row under the object at `parent`, outside any attribute scope.
 pub(crate) fn value_record<K: LegacyCode>(
     parent: usize,
     name: &str,
@@ -277,7 +261,6 @@ pub(crate) fn real_record(parent: &str, name: &str, value: f64, offset: usize) -
     value_record(fixture_offset(parent), name, payload, offset)
 }
 
-/// The geometry identities a feature row names as affected.
 pub(crate) fn geometry_affected_ids(feature_id: u32, ids: Vec<u32>) -> FeatureAffectedIds {
     FeatureAffectedIds {
         feature_id,
@@ -287,7 +270,6 @@ pub(crate) fn geometry_affected_ids(feature_id: u32, ids: Vec<u32>) -> FeatureAf
     }
 }
 
-/// Decodes a synthesized part with the default options.
 #[track_caller]
 pub(crate) fn decode_prt(data: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     cadmpeg_ir::codec::Codec::decode(
@@ -298,13 +280,11 @@ pub(crate) fn decode_prt(data: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     .expect("decode")
 }
 
-/// Decodes a part whose only section is `name`.
 #[track_caller]
 pub(crate) fn decode_section(name: &str, payload: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     decode_prt(&build_prt("c", &[(name, payload)]))
 }
 
-/// Runs one transfer pass under a service context with fresh sidecars.
 pub(crate) fn run_transfer<C: Default, T>(
     transfer: Transfer<C, T>,
     scan: &ContainerScan<'_>,
@@ -321,7 +301,6 @@ pub(crate) fn run_transfer<C: Default, T>(
     })
 }
 
-/// A forward surface row that ends the chain, with the plain boundary code.
 pub(crate) fn surface_row(
     id: u32,
     kind: SurfaceKind,
@@ -351,7 +330,6 @@ pub(crate) fn feature_row(feature_id: u32, root_schema_class: Option<SchemaClass
     }
 }
 
-/// A scan with one feature of `class` and its surface 7 of `kind`.
 pub(crate) fn one_surface_feature_scan(
     feature_id: u32,
     class: SchemaClass,
@@ -378,7 +356,6 @@ pub(crate) fn curve_topology_row(id: u32, feature_id: u32, faces: [u32; 2]) -> C
     }
 }
 
-/// An outline plane at `height` with its normal on Z and its U axis on X.
 pub(crate) fn z_outline_plane(surface_id: u32, height: f64, offset: usize) -> OutlinePlane {
     OutlinePlane {
         surface_id,
@@ -389,7 +366,6 @@ pub(crate) fn z_outline_plane(surface_id: u32, height: f64, offset: usize) -> Ou
     }
 }
 
-/// A parsed feature definition that holds no tables.
 pub(crate) fn blank_definition(schema_id: u32, owner_feature_id: Option<u32>) -> FeatureDefinition {
     FeatureDefinition {
         identity: DefinitionIdentity::Parsed {
@@ -432,7 +408,6 @@ pub(crate) fn feature_segment(
     }
 }
 
-/// Definition 40 whose section holds one line on the v axis, order entry 7.
 pub(crate) fn axis_line_section_definition() -> FeatureDefinition {
     FeatureDefinition {
         variables: Some(crate::feature::definitions::test_support::with_points(
@@ -482,8 +457,6 @@ pub(crate) fn axis_line_section_definition() -> FeatureDefinition {
     }
 }
 
-/// The volume that the face senses of the one body of `ir` enclose, where its
-/// loops agree with them.
 pub(crate) fn face_sense_volume(ir: &cadmpeg_ir::document::CadIr) -> f64 {
     let report = cadmpeg_measure::test_support::round_trip::measured("solid", ir)
         .expect("measure the solid");
@@ -496,7 +469,6 @@ pub(crate) fn face_sense_volume(ir: &cadmpeg_ir::document::CadIr) -> f64 {
     measured.value().value.get()
 }
 
-/// The placement, revolve operation and extent of feature 40.
 pub(crate) fn push_revolve_of_section_40(scan: &mut ContainerScan<'_>) {
     scan.features.section_transforms.push(
         crate::placement::FeatureSectionTransform::new(
@@ -547,8 +519,6 @@ pub(crate) fn with_duplicate_segment(
     definition
 }
 
-/// Definition `schema_id` whose segment table holds `segment` and whose one trim
-/// line names it between `vertices`.
 pub(crate) fn trimmed_line_definition(
     schema_id: u32,
     segment: &FeatureSegment,
@@ -631,8 +601,6 @@ pub(crate) fn resolved_dimension(
     }
 }
 
-/// A dimension table with prototype class 88 whose rows are
-/// `(dimension type, value, external identifier)`.
 pub(crate) fn dimension_table(rows: &[(u32, f64, u32)]) -> FeatureDimensionTable {
     FeatureDimensionTable {
         declared_count: u32::try_from(rows.len()).expect("fixture row count fits u32"),
@@ -661,7 +629,6 @@ pub(crate) fn subnormal_diameter_dimensions() -> FeatureDimensionTable {
     }
 }
 
-/// A relation table of one positive relation on dimension 0.
 pub(crate) fn diameter_relation_table(
     relation_type: u32,
     operand_vectors: [[Option<u32>; 4]; 3],
@@ -687,7 +654,6 @@ pub(crate) fn diameter_relation_table(
     }
 }
 
-/// A surface parameter record that holds only a resolved carrier.
 pub(crate) fn resolved_surface_parameters(
     surface_id: u32,
     offset: usize,
@@ -716,7 +682,6 @@ pub(crate) fn model_surface(id: u32, geometry: SolvedSurfaceGeometry) -> Surface
     }
 }
 
-/// The plane through the origin with its normal on +Z and its U axis on +X.
 pub(crate) fn xy_plane_surface(id: u32) -> Surface {
     model_surface(
         id,
@@ -724,7 +689,6 @@ pub(crate) fn xy_plane_surface(id: u32) -> Surface {
     )
 }
 
-/// The plane through `origin` with the unit vectors `normal` and `u_axis`.
 pub(crate) fn plane_geometry(
     origin: [f64; 3],
     normal: [f64; 3],
@@ -791,12 +755,10 @@ pub(crate) fn circle_geometry(
     )
 }
 
-/// Scans a part whose only section is `VisibGeom`.
 pub(crate) fn scan_visibgeom(payload: Vec<u8>) -> crate::container::ContainerScan<'static> {
     crate::container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]))
 }
 
-/// Build one `AllFeatur` row with the settled fixed root-schema prefix.
 pub(crate) fn allfeatur_row(
     feature_id: u8,
     header: [u8; 2],
@@ -894,7 +856,6 @@ pub(crate) fn push_generated_topology_row(
     payload.extend_from_slice(&[0, 0, 0xe3, 0xe1, 0xf5, 0x05, 0xf6, 0xe3]);
 }
 
-/// The `VisibGeom` payload of four planes that six shared edges close into a solid.
 pub(crate) fn closed_plane_visibgeom() -> Vec<u8> {
     let mut payload = b"srf_array\0\xf8\x04".to_vec();
     for (surface, reversed, u, v, origin) in [
@@ -957,7 +918,6 @@ pub(crate) fn jpeg_payload() -> Vec<u8> {
     vec![0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]
 }
 
-/// `values` packed least significant bit first in 9-bit codes.
 pub(crate) fn nine_bit_codes(values: &[u16]) -> Vec<u8> {
     let mut packed = vec![0; values.len().saturating_mul(9).div_ceil(8)];
     for (index, value) in values.iter().copied().enumerate() {
@@ -990,7 +950,6 @@ fn loop_array_prototype() -> Vec<u8> {
     bytes
 }
 
-/// A `lo_array` of `count` rows behind its prototype, closed by the next array.
 pub(crate) fn loop_array_frame(count: u8, rows: &[u8]) -> Vec<u8> {
     let mut bytes = b"lo_array\0\xf3\xf8".to_vec();
     bytes.extend_from_slice(&[count, 0xf7, 0x2a, 0xfb, 0xe3]);
@@ -1050,7 +1009,6 @@ pub(crate) fn assert_annotation(
     }
 }
 
-/// The visible surface `id` of a decoded model.
 #[track_caller]
 pub(crate) fn visible_surface(surfaces: &[Surface], id: u32) -> &Surface {
     surfaces
@@ -1069,7 +1027,6 @@ pub(crate) fn assert_unknown_visible_surface(surfaces: &[cadmpeg_ir::geometry::S
     ));
 }
 
-/// A complete legacy layout for tests of layout-dependent projection.
 pub(crate) fn legacy_layout() -> crate::container::Layout {
     crate::container::scan_bytes_ok(
         b"#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n#P_OBJECT 12\n#END_OF_P_OBJECT\n#Pro/ENGINEER\n"
@@ -1079,7 +1036,6 @@ pub(crate) fn legacy_layout() -> crate::container::Layout {
     .layout
 }
 
-/// Stable synthetic byte offset for a legacy object identifier.
 pub(crate) fn fixture_offset(id: &str) -> usize {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -1090,7 +1046,6 @@ pub(crate) fn fixture_offset(id: &str) -> usize {
     usize::try_from(word).expect("fixture offset word fits pointer width")
 }
 
-/// Legacy object record placed at [`fixture_offset`] of `id`.
 pub(crate) fn object(
     id: &str,
     name: &str,
@@ -1113,7 +1068,6 @@ pub(crate) fn object(
     }
 }
 
-/// Append an `FC05` world-token scalar to a generated payload.
 pub(crate) fn world(payload: &mut Vec<u8>, value: f64) {
     let raw = value.to_be_bytes();
     payload.push(match raw[0] {
@@ -1124,7 +1078,6 @@ pub(crate) fn world(payload: &mut Vec<u8>, value: f64) {
     payload.extend_from_slice(&raw[1..]);
 }
 
-/// Build a closed graph for the ring used by a synthetic geometry fixture.
 pub(crate) fn closed_loop(
     face_id: Option<std::num::NonZeroU32>,
     half_edges: Vec<crate::topology::HalfEdgeId>,
@@ -1141,24 +1094,18 @@ pub(crate) fn closed_loop(
     { crate::topology::Loop::new(face_id, half_edges, &graph) }.expect("ring admission")
 }
 
-/// An admitted empty container for owner tests that supply their own rows.
 pub(crate) fn empty_container_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::container::scan_bytes_ok(build_prt("test", &[]));
     scan.framing.data = Vec::new().into();
     scan
 }
 
-/// Decodes native payload strings for exact byte assertions.
 pub(crate) fn native_bytes(value: &serde_json::Value) -> Vec<u8> {
     json::from_value::<cadmpeg_ir::native::bytes::NativeBytes>(value.clone())
         .expect("native hexadecimal byte string")
         .into_inner()
 }
 
-/// A component table: a sub-assembly at the identity,
-/// part `BRACKET` with x along x, z along negative y, and origin
-/// `(340, 408, 0)`, and part `BRACKET` turned a quarter turn about z with
-/// origin `(-355, 2.5, 619)`.
 pub(crate) fn members_table() -> Vec<u8> {
     let mut table = b"\xe0\x00members\0\xf1\xf8\x03\xf7\x44\xfb\xe3".to_vec();
     table.extend_from_slice(b"\xe0\x01id\0\x2a\xe0\x01type\0\x01");
@@ -1178,7 +1125,6 @@ pub(crate) fn members_table() -> Vec<u8> {
     table
 }
 
-/// A `NeuAsmSld` payload holding `table`.
 pub(crate) fn neu_asm_payload(table: Vec<u8>) -> Vec<u8> {
     let mut payload = b"\xe0\x00Sld_NeutAssem\0\xe3".to_vec();
     payload.extend(table);
@@ -1186,18 +1132,14 @@ pub(crate) fn neu_asm_payload(table: Vec<u8>) -> Vec<u8> {
     payload
 }
 
-/// A minimal assembly file: an `ASSEMBLY` header, model name `TOP_ASSY`, and
-/// the [`members_table`] component table.
 pub(crate) fn build_asm() -> Vec<u8> {
     build_asm_with(members_table())
 }
 
-/// [`build_asm`] with `table` as its component table.
 pub(crate) fn build_asm_with(table: Vec<u8>) -> Vec<u8> {
     build_asm_sections(&[("NeuAsmSld", neu_asm_payload(table))])
 }
 
-/// An `ASSEMBLY` file with model name `TOP_ASSY` and `sections` after it.
 pub(crate) fn build_asm_sections(sections: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut all = vec![("BasBasData", b"\xe0\x0amodel_name\0TOP_ASSY\0".to_vec())];
     all.extend(sections.iter().cloned());

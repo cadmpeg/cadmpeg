@@ -3,7 +3,6 @@
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::{f64s, feature, list, objat};
 
-/// `moSketchBitmapData_c`.
 pub(crate) fn bitmapdata(r: &mut Reader<'_>) -> Res<V> {
     let v = f64s(r, 6)?;
     let w = r.u32()?;
@@ -21,11 +20,8 @@ pub(crate) fn bitmapdata(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// Frame values of a sketch picture.
 const BITMAP_FRAME_VALUES: usize = 7;
-/// Bytes between a sketch picture's frame values and its transparent colour.
 const BITMAP_GAP: usize = 15;
-/// The bytes of the u32 after a sketch picture's raster.
 const BITMAP_TAIL: usize = 4;
 
 /// Whether the little-endian u32 after a sketch picture's raster, `0` or `1`, stands at `at`.
@@ -33,7 +29,6 @@ fn tail_word_at(r: &Reader<'_>, at: usize) -> bool {
     r.pu32(at).is_ok_and(|word| word <= 1)
 }
 
-/// The signature that opens a GIF image.
 const GIF_SIGNATURE: &[u8] = b"GIF8";
 
 /// The bytes before an image's GIF signature: a little-endian u16 and the image's u16 length.
@@ -53,11 +48,8 @@ fn gif_end_at(r: &Reader<'_>, at: usize) -> Option<usize> {
 pub(crate) fn gif_image_end(r: &Reader<'_>) -> Option<usize> {
     gif_end_at(r, r.p).or_else(|| gif_end_at(r, r.p + GIF_LEAD))
 }
-/// Magnitude bound of a sketch picture's frame values.
 const BITMAP_VALUE_LIMIT: f64 = 1e6;
 
-/// The lead and frame-value count of the sketch picture body at `at`, and
-/// the raster length that its flag selects.
 fn bitmap_form(r: &Reader<'_>, at: usize, pixels: Option<usize>) -> Res<Option<(usize, usize)>> {
     let mut found = None;
     for (lead, values) in [(4, BITMAP_FRAME_VALUES), (0, BITMAP_FRAME_VALUES), (1, 0)] {
@@ -85,7 +77,6 @@ fn bitmap_form(r: &Reader<'_>, at: usize, pixels: Option<usize>) -> Res<Option<(
             continue;
         }
         if raster != 0 {
-            // A form whose raster fits takes precedence.
             return Ok(Some((lead, raster)));
         }
         found = found.or(Some((lead, raster)));
@@ -93,7 +84,6 @@ fn bitmap_form(r: &Reader<'_>, at: usize, pixels: Option<usize>) -> Res<Option<(
     Ok(found)
 }
 
-/// `moSketchBitmap_c`.
 pub(crate) fn sketchbitmap(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "moSketchBitmap_c")?;
     let data = r.ptr(Some(&["moSketchBitmapData_c"]))?;

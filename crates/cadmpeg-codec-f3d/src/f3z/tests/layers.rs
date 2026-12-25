@@ -12,11 +12,6 @@ use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
 use std::io::Cursor;
 
-/// The outer archive's row survives the inner member's decode.
-///
-/// [`crate::decode::decode`] runs on the root `.f3d` member and classifies that
-/// member. The file the codec was handed is the `.f3z`, so both the report and
-/// `SourceMeta` must name the F3Z row, at inspect and at decode.
 #[test]
 fn an_f3z_archive_reports_the_multi_document_row_at_inspect_and_decode() {
     let component = f3d_with_smbh(&synthetic_geometry_smbh());

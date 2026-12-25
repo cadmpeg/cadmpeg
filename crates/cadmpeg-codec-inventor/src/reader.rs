@@ -36,7 +36,6 @@ pub(crate) fn u64(view: &mut View<'_>, field: &'static str) -> Result<u64, Codec
     Ok(view.req_u64_le().map_err(|error| error.during(field))?)
 }
 
-/// Reads `N` bytes as one read, so a short window names the array's start.
 pub(crate) fn array<const N: usize>(
     view: &mut View<'_>,
     field: &'static str,
@@ -47,8 +46,6 @@ pub(crate) fn array<const N: usize>(
     }
 }
 
-/// Reads `N` elements, each declared on its own, so a short window names the
-/// element the read stopped in.
 pub(crate) fn u16_array<const N: usize>(
     view: &mut View<'_>,
     field: &'static str,
@@ -60,8 +57,6 @@ pub(crate) fn u16_array<const N: usize>(
     Ok(values)
 }
 
-/// Reads `N` elements, each declared on its own, so a short window names the
-/// element the read stopped in.
 pub(crate) fn u32_array<const N: usize>(
     view: &mut View<'_>,
     field: &'static str,
@@ -73,8 +68,6 @@ pub(crate) fn u32_array<const N: usize>(
     Ok(values)
 }
 
-/// Reads the packed reference word: the low 31 bits are the index and the top
-/// bit states whether the index is qualified.
 pub(crate) fn pmdc_reference(
     view: &mut View<'_>,
     field: &'static str,
@@ -91,10 +84,6 @@ pub(crate) fn take<'a>(
     Ok(view.req_take(len).map_err(|error| error.during(field))?)
 }
 
-/// Decodes a counted string whose code units may hold unpaired surrogates.
-///
-/// The text replaces each unpaired surrogate with U+FFFD. The exact code
-/// units come back only when the text replaced one.
 pub(crate) fn utf16_text_units(
     ctx: &DecodeContext<'_>,
     source: &mut View<'_>,
@@ -121,7 +110,6 @@ pub(crate) fn utf16_text_units(
     Ok(value)
 }
 
-/// Decodes a counted string and advances the source only after admission.
 pub(crate) fn utf16_text(
     ctx: &DecodeContext<'_>,
     source: &mut View<'_>,
@@ -139,11 +127,6 @@ pub(crate) fn utf16_text(
     Ok(value)
 }
 
-/// Takes `len` bytes as a bounded window over the same space.
-///
-/// The take is the whole bounds proof: a `len` the window does not hold is the
-/// located truncation this states, and the window it returns is exactly the
-/// bytes it advanced over, so no caller recomputes the range.
 pub(crate) fn take_child<'a>(
     view: &mut View<'a>,
     len: usize,
@@ -154,7 +137,6 @@ pub(crate) fn take_child<'a>(
         .map_err(|error| error.during(field))?)
 }
 
-/// Takes the bytes from the position of `view` to its end as a bounded window.
 pub(crate) fn take_rest<'a>(
     view: &mut View<'a>,
     field: &'static str,
@@ -167,11 +149,6 @@ pub(crate) fn take_rest<'a>(
     Ok(rest)
 }
 
-/// Returns a copy of `view` positioned at an absolute position in its space.
-///
-/// A position the window does not hold is the truncation the caller was about
-/// to report from the read itself, so it states the same field and the
-/// position it could not reach.
 pub(crate) fn at<'a>(
     view: View<'a>,
     position: usize,

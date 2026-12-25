@@ -80,8 +80,6 @@ fn solve_unresolved_losses(payload: Vec<u8>) -> Vec<String> {
 
 #[test]
 fn decode_names_no_cap_for_a_solve_block_another_seed_solved() {
-    // A stalled seed spends the line-search cap on the first block, which the
-    // declared value still solves. The second block's seeds reach both roots.
     let losses = solve_unresolved_losses(
         b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
         \xe0\x0aexpression\0\xf8\x08x=-2\0SOLVE\0x*x*x-3*x+3=0\0FOR x\0\

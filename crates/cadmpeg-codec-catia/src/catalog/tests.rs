@@ -8,8 +8,6 @@ use crate::test_support::test_object_graph::catalog_stream;
 
 use super::parse;
 
-/// A dictionary body: the `86` count and `entries`, each behind its one-byte
-/// inclusive length.
 fn short_entries(entries: &[&str]) -> Vec<u8> {
     let mut body = vec![0x86];
     for entry in entries {
@@ -117,10 +115,6 @@ fn catalog_rejects_an_opening_that_is_neither_prefix() {
     assert!(parse(&catalog_stream(&entries)).catalogs.is_empty());
 }
 
-/// Nested `7C02` candidates with the exact prefix, each declaring one entry
-/// more than it frames, so every candidate walks to the end of the image and
-/// then fails. Every byte is UTF-8, so each outer candidate reads the inner
-/// candidate as one entry value.
 fn failing_candidate_tower(levels: usize) -> Vec<u8> {
     const EMPTY_ENTRIES: usize = 121;
     let ascii_bytes = |value: usize| {
@@ -140,7 +134,6 @@ fn failing_candidate_tower(levels: usize) -> Vec<u8> {
             .expect("a pad keeps the frame length ASCII");
         let mut candidate = vec![0x7c, 0x02];
         candidate.extend_from_slice(&total_len.to_le_bytes());
-        // 128 declared entries; the frame holds 127.
         candidate.extend_from_slice(&[0xd1, 0x80]);
         for entry in PREFIX {
             candidate.push(u8::try_from(entry.len() + 1).expect("fixture entry length"));

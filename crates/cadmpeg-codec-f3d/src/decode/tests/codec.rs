@@ -74,7 +74,6 @@ fn asm_header_parses_binaryfile4_fields() {
     assert_eq!(h.metadata.scale, Some(50.0));
     assert_eq!(h.metadata.linear, Some(HEADER_LINEAR_TOLERANCE));
     assert_eq!(h.metadata.angular, Some(HEADER_ANGULAR_TOLERANCE));
-    // The record stream begins directly after the tolerance doubles.
     assert_eq!(asm_header::record_stream_start(&bytes), Some(bytes.len()));
 }
 
@@ -195,10 +194,6 @@ fn reversed_edge_sense_reverses_its_conic_carrier() {
         .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
         .unwrap();
 
-    // A reversed edge runs `E(t) = C(-t)`; the IR keeps edges forward on
-    // their curve, so the conic carrier is emitted with a negated plane
-    // normal. The stored parameters already live on the reversed
-    // parameterization and transform exactly like a forward edge's.
     let arc = result
         .ir()
         .geometry
@@ -343,7 +338,6 @@ fn detect_high_on_f3d_zip_low_on_bare_zip() {
         Confidence::High
     );
 
-    // A ZIP whose visible prefix has no f3d markers.
     let mut bare = zip::ZipWriter::new(Cursor::new(Vec::new()));
     bare.start_file(
         "readme.txt",
@@ -357,7 +351,6 @@ fn detect_high_on_f3d_zip_low_on_bare_zip() {
         Confidence::Low
     );
 
-    // A member that only mentions an f3d name.
     let mention = cadmpeg_test_support::zip_fixture::stored_archive(&[(
         "readme.txt",
         b"open part.f3d; see Manifest.json",
@@ -403,7 +396,6 @@ fn inspect_enumerates_and_reads_headers() {
     assert!(smbh.attributes.contains_key("history_partition_offset"));
     assert!(smbh.attributes.contains_key("sha256"));
 
-    // The header identifies the unique history-bearing stream.
     assert!(summary
         .notes
         .iter()
@@ -453,9 +445,6 @@ fn decode_yields_metadata_and_honest_report() {
         cadmpeg_ir::report::loss::LossCategory::Geometry
     )));
 
-    // The fixture's history partition stores zero bytes where the first
-    // `delta_state` header integer belongs, so the history is given up as a
-    // part: its stub joins the unknowns and keeps a retained record.
     let unknowns = result.ir().native_unknowns("f3d").unwrap();
     assert_eq!(unknowns.len(), 3);
     assert_eq!(result.source_fidelity().retained_records().len(), 4);
@@ -480,7 +469,6 @@ fn decode_yields_metadata_and_honest_report() {
         source.attributes.get("product_family").map(String::as_str),
         Some("Autodesk Neutron")
     );
-    // resabs/resnor were carried into tolerances.
     assert!(
         (result.ir().tolerances.linear.get() - EXPECTED_HEADER_LINEAR_TOLERANCE).abs()
             <= f64::EPSILON * EXPECTED_HEADER_LINEAR_TOLERANCE
@@ -583,8 +571,6 @@ fn smbh_header_string_region_starts_at_byte_47() {
     // header, so record_stream_start lands mid-header and framing fails.
     let prefix = smbh_header_prefix();
     assert_eq!(prefix[47], 0x07, "first string tag at offset 47");
-    // The header parses all three strings and both tolerances despite the
-    // overlap, and the record stream begins immediately after the last double.
     let h = asm_header::parse(&prefix).expect("magic present");
     assert_eq!(
         h.metadata.product_family.as_deref(),

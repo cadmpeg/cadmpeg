@@ -26,7 +26,6 @@ const MAX_STREAM_SIZE: usize = 2_097_152;
 // resource-cap: MAX_PROPERTIES = 2
 const MAX_PROPERTIES: usize = 65_536;
 
-/// The code page of the text of a section that states none.
 const DEFAULT_CODE_PAGE: u16 = 1252;
 
 #[derive(Debug)]
@@ -65,7 +64,6 @@ pub(crate) struct Property<'a> {
     pub(crate) id: u32,
     pub(crate) name: Option<String>,
     pub(crate) value: PropertyValue<'a>,
-    /// The text of a value that is one scalar.
     pub(crate) scalar: Option<String>,
     pub(crate) raw: View<'a>,
 }
@@ -77,7 +75,6 @@ pub(crate) enum PropertyValue<'a> {
 }
 
 impl Property<'_> {
-    /// The scalar value as a source attribute states it.
     pub(crate) fn attribute_value(&self) -> Option<AttributeValue> {
         let PropertyValue::Typed { value, .. } = self.value else {
             return None;
@@ -103,8 +100,6 @@ impl Property<'_> {
     }
 }
 
-/// Whether `path` names a root stream with the name of an OLE property-set
-/// stream, which starts with U+0005.
 pub(crate) fn is_property_set_name(path: &str) -> bool {
     path.starts_with('\u{5}') && !path.contains('/')
 }
@@ -384,8 +379,6 @@ fn parse_code_page(slot: View<'_>) -> Result<u16, CodecError> {
     Ok(page)
 }
 
-/// Code page 1252 on the two Windows summary sections stores each dictionary
-/// entry packed. Every other section pads the entry to four bytes.
 fn dictionary_padding(fmtid: [u8; 16], code_page: Option<u16>) -> NamePadding {
     if code_page == Some(1252)
         && matches!(fmtid, SUMMARY_INFORMATION | DOCUMENT_SUMMARY_INFORMATION)
@@ -445,7 +438,6 @@ fn parse_typed_value(slot: View<'_>, code_page: u16) -> Result<(u16, Value<'_>),
     Ok((type_code, value))
 }
 
-/// The text of `value`, or `None` when it is not one scalar.
 fn scalar_text(value: Value<'_>) -> Result<Option<String>, Fault> {
     Ok(Some(match value {
         Value::Signed(value) => value.to_string(),
@@ -463,7 +455,6 @@ fn scalar_text(value: Value<'_>) -> Result<Option<String>, Fault> {
     }))
 }
 
-/// The property kind selected by the OLE type code.
 pub(crate) fn property_kind_name(type_code: u16) -> &'static str {
     match Form::of(type_code) {
         Form::Empty => "empty",
@@ -566,7 +557,6 @@ mod tests {
             ));
         };
         reject([0; 16]);
-        // Code page 1252 on another FMTID still pads each entry.
         reject([
             0x05, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c,
             0xf9, 0xae,

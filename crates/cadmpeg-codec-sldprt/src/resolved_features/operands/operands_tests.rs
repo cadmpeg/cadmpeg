@@ -10,9 +10,6 @@ use crate::records::{
 };
 use crate::test_support::sketch_records::marker_links;
 
-/// The marker `id` of the feature `"feature"` whose ordinal and offset are both
-/// `position`, with the native `(object_index, local_id)` identity `identity` and
-/// no state value.
 fn operand_marker(
     id: &str,
     position: u32,

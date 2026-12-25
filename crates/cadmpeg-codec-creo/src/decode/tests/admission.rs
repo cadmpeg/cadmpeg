@@ -180,8 +180,6 @@ fn sketch_constraint_refuses_before_model_insertion() {
     assert_eq!(decoded.ir().design.sketches.len(), 1);
 
     let mut exact = DecodeOptions::default();
-    // The section of the file, and the records the design is stated from: one
-    // sketch section, its two curves and two relations, and one dimension.
     exact.policy.limits.max_entities =
         u64::try_from(1 + 6 + decoded.ir().entity_count()).expect("fixture count fits u64");
     CreoCodec

@@ -96,7 +96,6 @@ impl Fixture {
             dimension,
             value: ParameterValue::Angle(Angle::from_assigned_real(FiniteReal::ZERO)),
         };
-        // Major 19 is the lowest segment major with an evidenced orientation type.
         fixture.source = edited(&fixture.source, |s| s.save_version_major = 19);
         fixture
     }
@@ -169,8 +168,6 @@ fn projection_emits_the_first_refused_sweep_check() {
 #[test]
 fn versioned_extent_and_absent_dimension_keep_the_same_predicate() {
     let mut f = Fixture::new();
-    // Major 25 is the first major from major 22, where the extent type is 12, with an
-    // evidenced orientation type.
     f.source = edited(&f.source, |s| {
         s.save_version_major = 25;
     });
@@ -209,7 +206,6 @@ fn at_major(f: &mut Fixture, major: u8, orientation: (i16, u16)) {
         let PmDcFeaturePropertyKind::Enumeration { type_value, .. } = kind else {
             panic!("extent")
         };
-        // The extent type is 11 below major 22 and 12 from major 22.
         *type_value = if major >= 22 { 12 } else { 11 };
     });
     f.change_kind(6, |kind| {
@@ -225,7 +221,6 @@ fn at_major(f: &mut Fixture, major: u8, orientation: (i16, u16)) {
 
 #[test]
 fn orientation_type_follows_the_segment_major_and_value_zero() {
-    // Type 1 at majors 19 and 23, type 2 at majors 25 and 29 through 31; value 0 only.
     for (major, orientation, admitted) in [
         (19, (1, 0), true),
         (23, (1, 0), true),
@@ -241,7 +236,6 @@ fn orientation_type_follows_the_segment_major_and_value_zero() {
         (31, (1, 0), false),
         (24, (1, 0), false),
         (24, (2, 0), false),
-        // Majors without evidence stay native, whatever the type.
         (16, (1, 0), false),
         (16, (2, 0), false),
         (18, (1, 0), false),
@@ -280,10 +274,8 @@ mod proof {
     use crate::feature::profile::selection::{PathCurve, PathSpan, SectionWire, SweepCurve};
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    /// The generator of the synthetic circular sweep model.
     const GENERATOR: u32 = 17;
     const RADIUS: f64 = 2.0;
-    /// The associative name of the section circle and of the one path edge.
     const SECTION: i64 = 8;
     const EDGE: i64 = 9;
 
@@ -333,11 +325,9 @@ mod proof {
 
     #[test]
     fn a_circular_new_body_stays_typed_along_a_native_path() {
-        // The keyed wire joins no sketch curve, so the path has no spans.
         let native = path(false, false);
         assert!(native.spans.is_empty());
         assert_eq!(circular(BodyBoolean::NewBody, &native), Ok(()));
-        // The typed sweep keeps the native path and reports it.
         let operation = crate::feature::operation::Operation::Sweep {
             profile: crate::feature::maps::ProfileRead::Native("synthetic:profile#p".into()),
             path: crate::feature::operation::PathRead::Native("synthetic:path#p".into()),
@@ -349,7 +339,6 @@ mod proof {
             losses[0].code,
             crate::loss::InventorLossCode::FeatureSweepPathNative.kind()
         );
-        // The faces still decide: another radius refuses.
         assert_eq!(
             prove(
                 &model(),

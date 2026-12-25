@@ -14,8 +14,6 @@ use crate::xref::operation_pose::OperationPose;
 
 const OWNER: &str = "f3d:Design/BulkStream.dat:design-component-occurrence#9222";
 
-/// An own path of placement 8506 with `owners`, outermost first, in its
-/// closing chain.
 fn chained(record: u64, owners: &[u64], x_cm: f64) -> XrefOwnedPose {
     let chain = owners.iter().copied().chain([8506]).collect::<Vec<_>>();
     own_pose(record, ROLE, 8506, &chain, translation(x_cm, 4.0, 0.0))
@@ -27,8 +25,6 @@ fn x_of(transform: cadmpeg_ir::transform::Transform) -> f64 {
 
 #[test]
 fn a_complete_present_chain_places_its_instance_and_another_chain_does_not() {
-    // The instance is below owner 9222, which is below 9300. A world pose of
-    // 200 mm is 195 mm below the owner at 5 mm.
     for (owners, x, loss) in [
         (&[9300, 9222][..], 195.0, F3dLossCode::XrefOwnedPose),
         (&[9222], 10.0, F3dLossCode::XrefOwnedPoseNative),
@@ -52,7 +48,6 @@ fn a_chained_pose_is_placed_below_the_operation_pose_of_its_owner() {
     assert!(!super::super::super::places_before_operation_tables(&chain));
     assert!(super::super::super::places_before_operation_tables(&listed));
 
-    // The table of owner 9222 states 80 mm; its placement states 5 mm.
     let table = BTreeMap::from([(
         OWNER.to_owned(),
         OperationPose {
@@ -157,16 +152,12 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
     let instance = [occurrence("f3d:model:occurrence#inner", Some(OWNER), 0.0)];
     let listed = |owners: &[u64]| owned(11, owners, translation(20.0, 4.0, 0.0));
     for (pose, superseded) in [
-        // A path with three or more elements lists its owners innermost first
-        // and can omit outer ones.
         (listed(&[9222]), false),
         (listed(&[9222, 9300]), false),
         (listed(&[9300]), true),
         (chained(11, &[9300, 9222], 20.0), false),
         (chained(11, &[9222], 20.0), true),
-        // No decoded occurrence has record 7.
         (chained(11, &[7, 9222], 20.0), false),
-        // The component that occurrence 9400 places is not known.
         (chained(11, &[9300, 9400], 20.0), false),
     ] {
         for (local, superseded) in [(&instance[..], superseded), (&[], false)] {

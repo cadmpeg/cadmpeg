@@ -2,7 +2,6 @@
 use super::*;
 use cadmpeg_core::serde_erase::json;
 
-/// The redactions of a document that holds only the body binding `binding`.
 fn binding_redactions(binding: &serde_json::Value) -> BTreeMap<String, String> {
     let mut document = CadIr::empty();
     let arena = cadmpeg_core::decode::DecodeArena::new();

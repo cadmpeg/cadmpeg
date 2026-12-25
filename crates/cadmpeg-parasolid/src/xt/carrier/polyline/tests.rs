@@ -3,10 +3,8 @@
 
 use crate::test_support::polyline::polyline_cube_stream;
 
-/// The written length tolerance in millimetres.
 const POSITION_TOLERANCE: f64 = 1.0e-9;
 
-/// The byte range of field `name` in the first node of `kind`.
 fn field_range(stream: &[u8], kind: u16, name: &str) -> std::ops::Range<usize> {
     let records = crate::records::PrimaryRecords::read(stream)
         .unwrap()

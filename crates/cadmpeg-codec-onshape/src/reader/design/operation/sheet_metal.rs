@@ -12,7 +12,6 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 };
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 
-/// How far (rad) a bend may lie from a right angle and still state the outer-sharp datum.
 const RIGHT_ANGLE_TOLERANCE: f64 = 1e-9;
 
 fn owned(source: &Source<'_>, role: &str) -> Option<ParameterId> {
@@ -72,7 +71,6 @@ pub(super) fn assumption(source: &Source<'_>) -> Option<super::Assumption> {
         ))
 }
 
-/// The readings of a flange that place its faces and its height datum by assumption.
 pub(in crate::reader::design) fn flange_placement_assumed(
     kind: &SheetMetalKind,
 ) -> impl Iterator<Item = &'static str> {
@@ -267,7 +265,6 @@ pub(super) fn project<'a>(
     })))
 }
 
-/// A corner break of the circular fillet or the equal-offset chamfer form.
 fn corner_break(
     source: &Source<'_>,
     positive: &impl Fn(
@@ -342,8 +339,6 @@ fn corner_break(
     })
 }
 
-/// An unfold of every bend of the part about its held face. The part
-/// parameter `partToUnfold` has no IR field and stays a native option.
 fn unfold(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<SheetMetalKind> {
     if !required_flag(source, "unfoldAll")? {
         return Err("unfoldAll is false; no stored parameter names the bends to unfold".into());
@@ -519,8 +514,6 @@ fn minimal_gap(
     ))
 }
 
-/// The span of the extruded wall along its profile normal: a contour flange has no direction of
-/// its own that a turned travel could state.
 fn extrusion_span(source: &Source<'_>) -> Reading<cadmpeg_ir::design::ops::shared::Span<Length>> {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::options::SymmetricMeasure;

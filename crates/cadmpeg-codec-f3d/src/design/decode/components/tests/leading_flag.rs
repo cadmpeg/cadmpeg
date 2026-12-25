@@ -18,8 +18,6 @@ fn write_matrix(bytes: &mut [u8], at: usize) {
     }
 }
 
-/// A leading-flag frame for component record 202, record reference 11 and owner
-/// entity 6, with a matrix when `matrix` is set.
 fn frame(matrix: bool) -> Vec<u8> {
     let extra = if matrix { 128 } else { 0 };
     let mut bytes = Vec::new();
@@ -144,9 +142,6 @@ fn registered(rows: &[(&str, u32, u64)]) -> crate::metastream::MetaStream {
     }
 }
 
-/// Discover and admit the occurrences of one stream as the decoder does. The
-/// losses end with the give-up loss of each frame that the admission leaves
-/// out.
 fn discover(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -283,7 +278,6 @@ fn codes(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Vec<Refusal> {
     .collect()
 }
 
-/// `first` at offset 0 and `second` after it, with the offset of `second`.
 fn two_frames(first: Vec<u8>, second: &[u8]) -> (Vec<u8>, u64) {
     let mut bytes = first;
     let second_offset = u64::try_from(bytes.len()).unwrap();

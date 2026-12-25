@@ -80,7 +80,6 @@ fn bases_partition_unity_and_unit_scaled_derivatives_match() {
 
 #[test]
 fn a_span_basis_blends_the_rows_of_its_span() {
-    // One quadratic span on each side of the knot 1.
     let knots = [0.0, 0.0, 0.0, 1.0, 3.0, 3.0, 3.0];
     let rows = [[0.0, 1.0], [2.0, 0.0], [4.0, 1.0], [6.0, 0.0]];
     let at = |t| {
@@ -89,7 +88,6 @@ fn a_span_basis_blends_the_rows_of_its_span() {
             .blend(|row| rows.get(row).copied())
             .expect("four rows")
     };
-    // The basis values at 1 are 2/3 and 1/3 of the two middle rows.
     for (t, expected) in [
         (0.0, rows[0]),
         (1.0, [8.0 / 3.0, 1.0 / 3.0]),
@@ -101,10 +99,8 @@ fn a_span_basis_blends_the_rows_of_its_span() {
             "{t}: {point:?}"
         );
     }
-    // The end span holds past the domain: (1 - t)² of the first row and so on.
     let before = at(-1.0);
     let quadratic = |[a, b, c]: [f64; 3], t: f64| {
-        // The first span as a Bezier over [0, 1] with its last pole at the knot.
         a * (1.0 - t) * (1.0 - t) + b * 2.0 * t * (1.0 - t) + c * t * t
     };
     assert!((before[0] - quadratic([0.0, 2.0, 8.0 / 3.0], -1.0)).abs() < 1.0e-13);

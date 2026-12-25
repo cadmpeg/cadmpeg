@@ -127,7 +127,6 @@ fn unresolved(key: u32) -> Feature {
     operation(key, FeatureOperation::unresolved(OperationFamily::Extrude))
 }
 
-/// A native operation bound to a parameter.
 fn bound(key: u32, parameter: u32) -> Feature {
     operation(
         key,
@@ -233,10 +232,6 @@ fn product_definition(bodies: &[u32]) -> crate::products::ProductDefinition {
     definition
 }
 
-/// One scope whose timeline holds features 1 to 3, rolled to its end: 1 a
-/// stateless sheet, 2 bound to parameter 2, 3 unresolved. Parameter 1 is a
-/// literal 10 mm and parameter 2 is twice parameter 1. Feature 2 has a state
-/// and a failed tool body, and feature 3 a failed tool body.
 fn timeline() -> CadIr {
     let mut document = CadIr::empty();
     let container: crate::design::ids::ContainerId = id("container", 1);
@@ -300,8 +295,6 @@ fn timeline() -> CadIr {
     document
 }
 
-/// Gives the timeline's scope configuration 9, a base with no overrides,
-/// as its active configuration, and makes every evaluation one of it.
 fn with_base(document: &mut CadIr) {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(9),
@@ -771,7 +764,6 @@ fn an_edit_whose_result_holds_an_error_is_refused() {
     assert_eq!(document, before, "a refused edit changes nothing");
 }
 
-/// A bare number is dimensionless. A length parameter refuses it.
 #[test]
 fn set_dimension_refuses_a_bare_number_on_a_length() {
     let mut document = timeline();
@@ -791,7 +783,6 @@ fn set_dimension_refuses_a_bare_number_on_a_length() {
     );
 }
 
-/// Parameter 7, an integer whose expression is the literal 3.
 fn counted(document: &mut CadIr) {
     document.design.parameters.push(parameter(
         7,
@@ -915,7 +906,6 @@ fn a_value_through_a_marked_record_is_unknown_and_never_the_base_value() {
     );
 }
 
-/// The document of [`timeline`] with its container's record unread.
 fn with_an_unstated_container() -> CadIr {
     let mut document = timeline();
     let Container::Ordered { id, members, .. } = &document.design.containers[0] else {
@@ -1409,7 +1399,6 @@ fn inserting_a_member_marks_later_states_and_moves_folders() {
     ));
 }
 
-/// A design holding feature `key` and parameter `owned`, which it owns.
 fn owning(key: u32, owned: u32) -> crate::document::Design {
     crate::document::Design {
         features: vec![unresolved(key)],
@@ -1474,8 +1463,6 @@ fn insertion_takes_one_member_and_what_it_owns() {
     assert_eq!(members[1], Member::Container(id("container", 2)));
 }
 
-/// Rolls the timeline back before feature 2, with its current state after
-/// feature 1.
 fn rolled_back(document: &mut CadIr) {
     let Container::Ordered { rollback, .. } = &mut document.design.containers[0] else {
         panic!("ordered");
@@ -1729,11 +1716,6 @@ fn removal_keeps_a_pick_whose_name_mentions_the_deleted_feature() {
     );
 }
 
-/// A scope with configurations 1 (active) and 2, whose root is an unordered
-/// group of features 1 to 3. Each has its own result, a current state after
-/// it holding body `k`; body 2 has a region and a native name.
-/// Configuration 2's evaluation after feature 1 is based on the current
-/// state after feature 2, and adds body 4.
 fn grouped() -> CadIr {
     let mut document = configured();
     document.design.evaluations.clear();
@@ -1883,9 +1865,6 @@ fn unordered_removal_refuses_a_record_that_also_targets_kept_geometry() {
     assert_eq!(document, before);
 }
 
-/// A scope with configurations 1 (active) and 2. The current geometry holds
-/// body 1 and its region; configuration 2's evaluation at the current
-/// state's position holds body 2.
 fn configured() -> CadIr {
     let mut document = timeline();
     document.design.evaluations.clear();

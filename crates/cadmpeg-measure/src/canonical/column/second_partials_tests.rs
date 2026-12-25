@@ -50,7 +50,6 @@ fn nurbs_surface_second_partials_fast_matches_ir_within_1e12_for_no_more_work() 
         ] {
             type SurfaceCase = (Vec<f64>, Vec<f64>, Vec<(f64, f64)>);
             let knot_cases: Vec<SurfaceCase> = vec![
-                // Single-span clamped Bezier with non-unit interval width.
                 (
                     {
                         let mut k = vec![-1.5; du + 1];
@@ -64,7 +63,6 @@ fn nurbs_surface_second_partials_fast_matches_ir_within_1e12_for_no_more_work() 
                     },
                     vec![(-1.5, 0.0), (0.37, 1.4), (2.75, 3.5)],
                 ),
-                // Multi-span non-uniform clamped knots (exercises span-search steps and knot boundaries).
                 (
                     {
                         let mut k = vec![0.0; du + 1];
@@ -203,7 +201,6 @@ fn curve_span_power_second_derivative_matches_ir_within_1e12_for_no_more_work() 
     for rational in [false, true] {
         for deg in 1_usize..=3 {
             let knot_cases: Vec<(Vec<f64>, Vec<f64>)> = vec![
-                // Single-span clamped Bezier with non-unit width.
                 (
                     {
                         let mut k = vec![-2.0; deg + 1];
@@ -212,7 +209,6 @@ fn curve_span_power_second_derivative_matches_ir_within_1e12_for_no_more_work() 
                     },
                     vec![-2.0, -0.35, 1.5],
                 ),
-                // Multi-span non-uniform clamped knots (endpoints, interior knot boundaries, interior points).
                 (
                     {
                         let mut k = vec![0.0; deg + 1];

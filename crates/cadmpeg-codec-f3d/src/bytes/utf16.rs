@@ -15,15 +15,10 @@ impl<'a> Utf16View<'a> {
         Self::scan(raw, |_| false)
     }
 
-    /// Validate UTF-16LE bytes while rejecting any Unicode control character
-    /// immediately during the single scan (avoids allocating or scanning past
-    /// random binary prefixes in speculative scans).
     pub(crate) fn new_no_control(raw: &'a [u8]) -> Option<Self> {
         Self::scan(raw, char::is_control)
     }
 
-    /// Validate UTF-16LE bytes, stopping at the first character that `rejects`
-    /// matches.
     fn scan(raw: &'a [u8], rejects: impl Fn(char) -> bool) -> Option<Self> {
         if !raw.len().is_multiple_of(2) {
             return None;
@@ -70,7 +65,6 @@ impl<'a> Utf16View<'a> {
 
     pub(crate) fn chars(self) -> impl Iterator<Item = char> + 'a {
         let mut view = View::over_retained(self.raw);
-        // Construction validates every code unit before this iterator is available.
         char::decode_utf16(std::iter::from_fn(move || view.u16_le())).flatten()
     }
     pub(crate) fn is_empty(self) -> bool {

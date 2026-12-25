@@ -6,8 +6,6 @@ use crate::families::b5::graph::{
 use crate::families::object_frames::object_stream_frames;
 use std::collections::HashSet;
 
-/// `surfaces` isolated surface frames, then `runs` topology runs whose faces
-/// each reference every surface. Every run is separated from the next.
 fn runs_sharing_isolated_surfaces(surfaces: u32, runs: u32) -> (Vec<u8>, Vec<u8>) {
     const LOOP: u32 = 9;
     let mut bytes = Vec::new();
@@ -99,7 +97,6 @@ fn open_ended_triangle_stream() -> Vec<u8> {
     bytes
 }
 
-/// A counted payload of object references.
 fn counted_references(ids: &[u32]) -> Vec<u8> {
     let mut payload = vec![0x80 + u8::try_from(ids.len()).expect("few references")];
     for &id in ids {
@@ -108,7 +105,6 @@ fn counted_references(ids: &[u32]) -> Vec<u8> {
     payload
 }
 
-/// The payload of a face on `surface` that `bound` bounds.
 fn face_payload(surface: u32, bound: u32) -> Vec<u8> {
     let mut payload = counted_references(&[surface, bound]);
     payload.push(0x03);

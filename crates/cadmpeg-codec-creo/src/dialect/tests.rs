@@ -53,10 +53,6 @@ fn depdb_without_root_bytes() -> Vec<u8> {
     build_prt_raw("c", &[("DEPDB_DATA", b"not the root record".to_vec())])
 }
 
-/// A malformed DEPDB discriminator alongside an ND-decorated section.
-///
-/// DEPDB presence is exclusive, so the invalid root keeps this in the unknown
-/// row even though an ND decoration exists.
 fn depdb_without_root_and_nd_bytes() -> Vec<u8> {
     build_prt_raw(
         "c",
@@ -72,21 +68,18 @@ fn unknown_bytes() -> Vec<u8> {
     build_prt("c", &[("VisibGeom", b"payload".to_vec())])
 }
 
-/// A complete legacy ASCII `P_OBJECT` frame with a `Release` banner.
 fn legacy_ascii_bytes() -> Vec<u8> {
     b"#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n#P_OBJECT 12\n@root 1 0\n0 1 7\n\
       #END_OF_P_OBJECT\n#Pro/ENGINEER  TM  Release 16.0  All Rights Reserved\n"
         .to_vec()
 }
 
-/// The same frame with a banner declaring no `Version` or `Release` word.
 fn legacy_ascii_without_release_bytes() -> Vec<u8> {
     b"#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n#P_OBJECT 12\n@root 1 0\n0 1 7\n\
       #END_OF_P_OBJECT\n#Pro/ENGINEER  TM  All Rights Reserved\n"
         .to_vec()
 }
 
-/// One matrix row: a synthetic container and the row it must classify into.
 struct Case {
     /// What the bytes are, for failure messages.
     label: &'static str,
@@ -104,7 +97,6 @@ struct Case {
     legacy_release: Option<&'static str>,
 }
 
-/// Containers spanning every arm of `identify_layout`, including both unknown causes.
 fn cases() -> [Case; 7] {
     [
         Case {
@@ -227,8 +219,6 @@ fn each_container_classifies_into_the_row_its_discriminants_match() {
 
 #[test]
 fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
-    // Over the closed `Layout` enum, not only over the synthetic containers:
-    // the biconditional is a property of the predicate, and both facts read it.
     for layout in [
         Layout::Nd,
         Layout::Depdb,

@@ -87,7 +87,6 @@ fn step_zip(entries: &[(&str, &[u8], CompressionMethod)]) -> Vec<u8> {
 fn zstd_raw_frame(plain: &[u8]) -> Vec<u8> {
     const BLOCK: usize = 64 * 1024;
     let mut frame = vec![0x28, 0xB5, 0x2F, 0xFD];
-    // Frame_Content_Size flag 2 (four bytes), Single_Segment set, no checksum, no dictionary.
     frame.push(0b1010_0000);
     frame.extend_from_slice(
         &u32::try_from(plain.len())
@@ -852,8 +851,6 @@ fn repeated_root_anchor_forwarding_reaches_the_actual_member() {
 fn optional_archive_profile_defects_preserve_geometry_and_declarations() {
     let root = include_bytes!("../writer/tests/data/periodic_two_rims.p21");
     let baseline = decode_source(root);
-    // The Zstandard arm is laid out by `zip_fixture`: `zip` is built without its `zstd` feature,
-    // so `ZipWriter` cannot emit method 93 (see `zstd_raw_frame`).
     for bytes in [
         zip_fixture::archive(&[
             RawEntry::stored("ISO-10303.p21", root),
@@ -897,9 +894,6 @@ fn optional_archive_profile_defects_preserve_geometry_and_declarations() {
 #[test]
 fn zstd_window_past_the_allowance_skips_an_ancillary_member_and_leaves_the_root_unsupported() {
     let root = include_bytes!("../writer/tests/data/periodic_two_rims.p21");
-    // A streamed frame as a level-22 encoder writes it: a 128 MiB window and no
-    // content size. Laid out by `zip_fixture`: `zip` is built without its `zstd`
-    // feature.
     let streamed = |member: &str| {
         let entries = [ROOT_NAME, "preview.bin"].map(|name| {
             let bytes: &[u8] = if name == ROOT_NAME { root } else { b"preview" };
@@ -978,8 +972,6 @@ fn damaged_first_ancillary_local_frame_keeps_required_root_readable() {
         .any(|id| id.as_str().contains(":zip-declaration#")));
     let mut pinned = DecodeOptions::default();
     pinned.strictness.pinned = true;
-    // A damaged local frame breaks the Part 21 ZIP profile, so its recovery
-    // pins a strict floor that a pinned decode refuses.
     let failure = codec
         .decode(&mut Cursor::new(&bytes), &pinned)
         .expect_err("a noncanonical archive member pins a strict floor");

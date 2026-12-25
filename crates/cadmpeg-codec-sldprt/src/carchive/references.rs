@@ -3,19 +3,13 @@
 
 use super::reader::{Reader, WalkedEntity};
 
-/// What the class of an object that wraps one referenced component ends with.
 const WRAPPER_SUFFIX: &str = "Ref_w";
-/// The classes that end a list of references that holds fewer objects than it
-/// counts.
 const LIST_ENDS: &[&str] = &["moNodeName_c", "moPMarkRecord_c", "moPerBodyChooserData_c"];
 
 /// A little-endian u16 count and that many `*Ref_w` objects.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReferenceList {
-    /// Where the first object stands.
     pub(crate) at: usize,
-    /// What each object names, in order. `None` where the walk read fewer
-    /// objects than the list counts.
     pub(crate) items: Option<Vec<Option<WalkedEntity>>>,
 }
 
@@ -60,7 +54,6 @@ pub(super) fn lists(reader: &Reader<'_>) -> Vec<ReferenceList> {
     lists
 }
 
-/// `list` where the walk did not read all of its objects.
 fn cut(list: &ReferenceList) -> ReferenceList {
     ReferenceList {
         at: list.at,

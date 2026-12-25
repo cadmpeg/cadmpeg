@@ -77,7 +77,6 @@ fn construction_offsets(bytes: &[u8]) -> Option<ConstructionOffsets> {
     }
 }
 
-/// The plane of a `ReferencePlaneObject` as a construction, in millimetres.
 pub(crate) fn plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, String> {
     let point = vec3_at(object.bytes, reference_plane::POINT).ok_or_else(|| {
         "the reference-plane point slot 13 does not hold a finite value".to_owned()
@@ -336,8 +335,6 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
     options
 }
 
-/// The construction slots of a plane object that do not read: a slot that
-/// lies outside the object, or a stored selector object with no finite value.
 fn unread_construction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Vec<&'static str> {
     let Some(object) = cluster.object(id) else {
         return Vec::new();

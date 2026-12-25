@@ -8,8 +8,6 @@ pub(crate) fn requires_alpha_conversion(program_version: Option<&str>) -> bool {
     program_version.is_some_and(|version| version.starts_with('0') || version.starts_with("1.0"))
 }
 
-/// The color of a packed `0xRRGGBBAA` value. A stated `transparency` replaces
-/// the packed opacity.
 pub(super) fn decode_color(value: u32, transparency: Option<f32>) -> Result<Color, CodecError> {
     let [r, g, b, a] = value.to_be_bytes();
     let color = Color::from_rgba8(r, g, b, a);

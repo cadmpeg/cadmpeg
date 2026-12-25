@@ -93,8 +93,6 @@ fn two_population_brep() -> Vec<u8> {
     bytes
 }
 
-/// Binds the record colors of `stream` to `ir`, where the scene tree displays
-/// import 5 of body 3.
 fn record_bindings(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -122,7 +120,6 @@ fn record_bindings(
     )
 }
 
-/// Binds the face rows of `brep` to `ir`. The number of rows without a face.
 fn unbound_faces(ir: &mut CadIr, brep: &[u8]) -> usize {
     crate::test_support::with_service_context(|ctx| {
         bind_faces(ctx, ir, &mut Appearances::default(), brep)
@@ -131,7 +128,6 @@ fn unbound_faces(ir: &mut CadIr, brep: &[u8]) -> usize {
     .unbound
 }
 
-/// The target, the source entity and the color of each binding.
 fn stated(ir: &CadIr) -> Vec<(AppearanceTarget, Option<&str>, &str)> {
     ir.model
         .appearance_bindings
@@ -151,7 +147,6 @@ fn stated(ir: &CadIr) -> Vec<(AppearanceTarget, Option<&str>, &str)> {
         .collect()
 }
 
-/// A model with the one solid of the part and the design record of `entity`.
 fn part_model(stream: &[u8], entity: u32) -> (CadIr, Identity) {
     let native = CatiaNative::decode(stream);
     let id = Identity::new(format!(
@@ -338,7 +333,6 @@ fn effective_face_colors_are_independent_of_presentation_packets() {
     }
 }
 
-/// A point-run solid has the rows of the largest run.
 #[test]
 fn point_run_faces_take_the_colors_of_the_largest_run() {
     let mut brep = six_face_brep([1, 2, 3, 0xff])[..16].to_vec();

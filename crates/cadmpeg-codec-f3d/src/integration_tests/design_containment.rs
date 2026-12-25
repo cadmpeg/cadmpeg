@@ -176,9 +176,6 @@ fn native_findings(ir: &cadmpeg_ir::document::CadIr) -> Vec<String> {
     .collect()
 }
 
-/// A full decode whose design intent fails keeps the product scopes and
-/// owners that design intent binds. Its failure record tells native
-/// validation that the bindings are absent rather than broken.
 #[test]
 fn native_validation_skips_design_intent_links_after_a_contained_failure() {
     let source =
@@ -267,8 +264,6 @@ fn an_unread_configuration_keeps_timeline_sketches_and_geometry() {
 const SKETCH_CONSTRAINTS: &[u8] =
     include_bytes!("../../tests/golden/fixtures/design_sketch_constraints.f3d");
 
-/// The sketch-constraints archive plus a Design stream whose first primary
-/// record has an unreadable header and whose second is intact.
 fn with_unread_primary_header() -> Vec<u8> {
     use std::io::Write;
     let source = SKETCH_CONSTRAINTS.to_vec();

@@ -118,8 +118,6 @@ fn a_material_skipped_beside_retained_swobjects_is_named() {
     };
     assert_eq!(members(&written), members(&source));
 
-    // Clearing the colour of the retained material is an edit the retained
-    // records drop, named once as dropped and not as omitted.
     decoded.ir_mut().model.appearances[0].base_color = None;
     let report = SldprtCodec
         .plan(EncodeInput::new(
@@ -162,14 +160,11 @@ fn encoder_writes_authored_with_retained_native_envelope_ir() {
     )
     .and_then(|plan| plan.write_to(&mut encoded))
     .unwrap();
-    // Geometry is authored in the explicit retained envelope.
     assert!(matches!(
         report.write_path(),
         cadmpeg_ir::report::export::WritePath::Patched { .. }
     ));
     let scan = crate::test_support::container::scan(&encoded);
-    // The fixture's source image holds one token member, which the write
-    // carries as stored.
     assert_eq!(scan.blocks.len(), 2);
     assert_eq!(scan.directory.len(), 2);
     let names: std::collections::BTreeSet<_> = scan
@@ -243,8 +238,6 @@ fn semantic_writer_emits_face_records_deterministically() {
     }
 }
 
-/// A finite millimetre length whose product with the length scale is not
-/// finite has no source-unit value, so its record cannot hold it.
 #[test]
 fn the_metadata_projection_cannot_hold_a_length_that_overflows_in_source_units() {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -404,9 +397,6 @@ fn generated_metadata_skips_each_record_it_cannot_hold() {
     );
 }
 
-/// A decoded part whose metadata attributes state a null value writes a file:
-/// each record keeps its retained bytes, and the export names the attributes
-/// in one `export:edit.dropped` loss.
 #[test]
 fn a_null_metadata_value_keeps_the_retained_record_and_charges_a_loss() {
     use crate::test_support::container::{native_envelope_fixture, sldprt_with_body_and_envelope};
@@ -550,8 +540,6 @@ fn configuration_manager_edits_keep_the_retained_tuple_at_the_writer_entry() {
             &original[manager_at..manager_at + 145]
         );
     }
-    // With no retained record every metadata record is generated, and the
-    // manager tuple has no generator.
     let output = crate::test_support::write_records(
         &baseline,
         &fidelity,
@@ -572,8 +560,6 @@ fn configuration_manager_edits_keep_the_retained_tuple_at_the_writer_entry() {
     );
 }
 
-/// A decoded part whose `SWObjects` section holds its metadata records, its
-/// fidelity, and that section's bytes.
 fn retained_metadata_part() -> (cadmpeg_ir::CadIr, cadmpeg_ir::SourceFidelity, Vec<u8>) {
     use crate::test_support::container::{native_envelope_fixture, sldprt_with_body_and_envelope};
     let source = native_envelope_fixture(&sldprt_with_body_and_envelope(&triangle_body()));
@@ -594,8 +580,6 @@ fn swobjects_payload(bytes: &[u8]) -> Vec<u8> {
         .payload
 }
 
-/// The `SWObjects` bytes an inherited write of `ir` produces, and its
-/// unwritten-attribute losses.
 fn written_metadata(
     ir: &cadmpeg_ir::CadIr,
     fidelity: &cadmpeg_ir::SourceFidelity,

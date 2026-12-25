@@ -47,7 +47,6 @@ const V5_TEXT_EXTRA: Uuid = Uuid::from_canonical([
     0xd9, 0x04, 0x90, 0xa5, 0xdb, 0x86, 0x49, 0xf8, 0xbd, 0xa1, 0x90, 0x80, 0xb1, 0xf4, 0xe9, 0x76,
 ]);
 
-/// The supported source grammars, before coordinate-unit admission.
 enum AnnotationClass {
     Modern { leader: bool },
     Legacy { leader: bool },
@@ -202,7 +201,6 @@ impl From<FontSlant> for bool {
     }
 }
 
-/// The display word a V4 text dot carries, one bit per display property.
 #[derive(Debug, Clone, Copy)]
 struct DotDisplay(i32);
 
@@ -683,7 +681,6 @@ fn record_identity(identity: &crate::objects::SourceIdentity) -> (Vec<String>, &
     )
 }
 
-/// Gives up the annotation object `object` at `source_order` for `error`.
 fn annotation_record_dropped(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -707,15 +704,12 @@ fn annotation_record_dropped(
     )
 }
 
-/// What the annotation objects of a file state, and what reading them cost.
 pub(crate) struct Installed {
     pub(crate) losses: Vec<LossNote>,
     pub(crate) given_up: Vec<GivenUpPart>,
     pub(crate) notes: Vec<pmi::Note>,
 }
 
-/// Projects every supported general annotation into stable native records and
-/// into the presentation it states.
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -1074,11 +1068,7 @@ mod tests {
 
     fn plane() -> Vec<u8> {
         [
-            1.0, 2.0, 3.0, // origin
-            1.0, 0.0, 0.0, // x axis
-            0.0, 1.0, 0.0, // y axis
-            0.0, 0.0, 1.0, // z axis
-            0.0, 0.0, 1.0, -3.0, // equation
+            1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, -3.0,
         ]
         .into_iter()
         .flat_map(f64::to_le_bytes)
@@ -1227,7 +1217,6 @@ mod tests {
         for coordinate in [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
             arrow.extend(coordinate.to_le_bytes());
         }
-        // Enumerate source UUIDs independently of AnnotationClass::from_uuid.
         let fixtures = [
             (
                 super::TEXT,
@@ -1502,7 +1491,6 @@ mod tests {
             ("one line", 2, Some((Center, Baseline))),
             ("one line", 1 << 16 | 4, Some((Right, Baseline))),
             ("one line", 1 << 17, Some((Left, Middle))),
-            // No justification is top left.
             ("one line", 0, Some((Left, Top))),
             ("two\nlines", 1 << 18 | 1, Some((Left, Top))),
             ("two\nlines", 1 << 16 | 1, None),
@@ -1648,7 +1636,6 @@ mod tests {
         ));
     }
 
-    /// Decodes a legacy annotation whose file unit is ten millimeters.
     #[track_caller]
     fn decode_legacy(
         bytes: &[u8],

@@ -9,7 +9,6 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Thickness, WallSi
 
 use crate::test_support::{kind_document, variable_table, Member2d, Operand, ProfileFrame, Slot};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 const XZ: ProfileFrame = ProfileFrame {
@@ -292,10 +291,7 @@ fn an_elliptical_arc_joins_the_walk_in_its_stored_direction() {
     let arc = || Member2d::EllipticalArc([0.05, 0.01, 0.02, 0.0, 0.5, -quarter, 0.0], 1);
     for (members, expected) in [
         ([line(), arc()], WallSide::Left),
-        // The walk runs from the end of the counterclockwise arc to its start.
         ([arc(), line()], WallSide::Right),
-        // The sketch states this arc from the end of its stored travel, which
-        // is the start of the walk.
         (
             [
                 Member2d::EllipticalArc([0.05, -0.01, 0.02, 0.0, 0.5, quarter, 0.0], 0),

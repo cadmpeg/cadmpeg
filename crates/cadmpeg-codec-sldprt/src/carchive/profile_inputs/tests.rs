@@ -22,7 +22,6 @@ fn feature_input(reference: u16) -> Vec<u8> {
     bytes
 }
 
-/// A reader at `pos` of `bytes` whose class map names only the object names.
 fn node_name_reader<'a>(ctx: &'a DecodeContext<'a>, bytes: &'a [u8], pos: usize) -> Reader<'a> {
     Reader::new(
         ctx,
@@ -34,7 +33,6 @@ fn node_name_reader<'a>(ctx: &'a DecodeContext<'a>, bytes: &'a [u8], pos: usize)
     )
 }
 
-/// The input name of the feature `Revolve1`, object 34.
 fn revolve_name() -> FeatureInputName {
     FeatureInputName {
         id: "name".into(),

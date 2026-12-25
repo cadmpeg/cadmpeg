@@ -23,9 +23,6 @@ const FOLDER: &str = "FusionAssetName[Active]/FusionDesignSegmentType1";
 const SELECTION: u32 = 200;
 const POINT: u32 = 210;
 
-/// A recipe selection at record 200 whose standard prefix names the token `2`
-/// with Design reference 301, the offset of its recipe record, and the offset
-/// of its recipe.
 fn selection(name: &[u8], program: &[i32]) -> (Vec<u8>, usize, usize) {
     let mut bytes = Vec::new();
     for (class, record) in [
@@ -76,8 +73,6 @@ fn type_row(stream: &str, byte_offset: u64, guid: &str, record: u32) -> SegmentT
     .unwrap()
 }
 
-/// What the input record `input` of a `WorkAxis` with the rule
-/// `reference_type`, origin (1, 2, 3) cm and direction +y names.
 fn axis_input(
     reference_type: u32,
     input: u32,

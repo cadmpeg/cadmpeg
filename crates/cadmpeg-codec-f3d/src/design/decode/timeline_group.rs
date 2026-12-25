@@ -14,7 +14,6 @@ use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::timeline_group::DesignTimelineGroup;
 use cadmpeg_core::decode::View;
 
-/// The registered type of a timeline group record.
 pub(crate) const GROUP_TYPE: &str = "A917FE80-93D6-45AD-B741-93BB1ACA5E61";
 const GROUP_BASE: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
 const LABEL_CODE_UNITS: std::ops::RangeInclusive<usize> = 0..=256;
@@ -39,8 +38,6 @@ fn is_flag(byte: Option<&u8>) -> bool {
     matches!(byte, Some(0 | 1))
 }
 
-/// The ordinal, members, and label of the group record that is exactly
-/// `record`, whose version stores `flags` flag bytes before its label.
 fn parse(record: &[u8], flags: usize) -> Option<(u32, Vec<u32>, String)> {
     let ordinal_at = if record.get(plain::ZERO_RUN_10..plain::ORDINAL)? == [0; 10] {
         plain::ORDINAL
@@ -79,9 +76,6 @@ fn parse(record: &[u8], flags: usize) -> Option<(u32, Vec<u32>, String)> {
     (count > 0 && end == record.len()).then_some((ordinal, members, label))
 }
 
-/// Read every timeline group record of every Design stream. A registered
-/// group whose registration or primary record the group grammar does not
-/// cover charges a loss to `losses`.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,

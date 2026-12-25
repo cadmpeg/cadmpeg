@@ -60,8 +60,6 @@ pub(crate) mod split_face;
 pub(crate) mod two_clause_edge_recipe;
 pub(crate) mod verification;
 
-/// External reference `ordinal` to `part.f3d`, placed by the carrier record
-/// `carrier_record_index` of `stream`, with no pose.
 pub(crate) fn placed_xref_reference(
     ordinal: u32,
     stream: &str,
@@ -91,7 +89,6 @@ pub(crate) fn placed_xref_reference(
     }
 }
 
-/// External reference `ordinal` from `root.f3d` with no placement or pose.
 pub(crate) fn unplaced_xref_reference(
     ordinal: u32,
     relative_path: &str,
@@ -115,9 +112,6 @@ pub(crate) fn unplaced_xref_reference(
     }
 }
 
-/// A construction operand group frame with its member count at
-/// `member_count_offset`, opaque index 1 at `opaque_index_offset`, opaque scalar
-/// 0.0 in the next four bytes and no auxiliary or trailing lanes.
 pub(crate) fn operand_group_frame(
     member_count_offset: u64,
     opaque_index_offset: u64,
@@ -139,26 +133,21 @@ pub(crate) fn operand_group_frame(
     }
 }
 
-/// Whether `loss` gives up the external-reference table.
 pub(crate) fn xref_table_given_up(loss: &cadmpeg_ir::report::loss::LossNote) -> bool {
     cadmpeg_ir::unknown::part::gives_up(&loss.code)
         && loss.message.contains("F3D external-reference table")
 }
 
-/// Whether `loss` gives up a T-spline control cage.
 pub(crate) fn tspline_cage_given_up(loss: &cadmpeg_ir::report::loss::LossNote) -> bool {
     cadmpeg_ir::unknown::part::gives_up(&loss.code)
         && loss.message.contains("T-spline control cage not decoded")
 }
 
-/// Whether `loss` gives up a parameter frame that matches no parameter
-/// grammar.
 pub(crate) fn parameter_frame_given_up(loss: &cadmpeg_ir::report::loss::LossNote) -> bool {
     cadmpeg_ir::unknown::part::gives_up(&loss.code)
         && loss.message.contains("matches no parameter grammar")
 }
 
-/// A face of `shell` with no loop, on a surface id the fixture need not hold.
 pub(crate) fn bare_face(id: &str, shell: &str) -> cadmpeg_ir::topology::Face {
     cadmpeg_ir::topology::Face {
         id: cadmpeg_ir::ids::FaceId::mint(id).expect("identity grammar"),
@@ -173,8 +162,6 @@ pub(crate) fn bare_face(id: &str, shell: &str) -> cadmpeg_ir::topology::Face {
     }
 }
 
-/// The occurrence record `record_index` of the stream `stream`, which places
-/// the component record `component_record_index` under `occurrence_guid`.
 pub(crate) fn component_occurrence(
     stream: &str,
     record_index: u32,
@@ -216,7 +203,6 @@ pub(crate) fn component_occurrence(
     .unwrap()
 }
 
-/// A sketch curve identity that holds no geometry and no construction fact.
 pub(crate) fn sketch_curve_identity(
     id: String,
     record_index: u32,
@@ -244,7 +230,6 @@ pub(crate) fn sketch_curve_identity(
     }
 }
 
-/// The curve `stream:curve-{record_index}` of owner 42.
 pub(crate) fn stream_sketch_curve(
     record_index: u32,
     primary_id: u64,
@@ -273,8 +258,6 @@ pub(crate) fn with_decode_policy<T>(
     cadmpeg_core::decode::test_support::with_decode_context(&[], policy, f)
 }
 
-/// Plans a write that names no target, which inherits the dialect of a
-/// same-format source, through the sealed encoder and writes its bytes.
 pub(crate) fn plan_inherited_write(
     ir: &CadIr,
     fidelity: &SourceFidelity,
@@ -284,10 +267,6 @@ pub(crate) fn plan_inherited_write(
     Ok(plan.write_to(writer)?.write_path().clone())
 }
 
-/// Write `ir` under a request that names no target, with `fidelity` or
-/// source-less, and
-/// assert that the file is written, decodes again, and charges a loss whose
-/// code is `code` (`namespace/code`) and whose message holds `fragment`.
 pub(crate) fn assert_written_with_loss(
     ir: &CadIr,
     fidelity: Option<&SourceFidelity>,
@@ -306,9 +285,6 @@ pub(crate) fn assert_written_with_loss(
     report
 }
 
-/// Writes `ir` with `fidelity` as a synthesis whose cause states that the
-/// patch declined for a reason that contains `fragment`, and decodes the
-/// file back.
 pub(crate) fn assert_patch_declined(
     ir: &CadIr,
     fidelity: Option<&SourceFidelity>,
@@ -327,8 +303,6 @@ pub(crate) fn assert_patch_declined(
     report
 }
 
-/// The report of writing `ir` with `fidelity`, where the written file
-/// decodes back ([`assert_decodes_back`]).
 fn written_and_decoded(
     ir: &CadIr,
     fidelity: Option<&SourceFidelity>,
@@ -346,10 +320,6 @@ fn written_and_decoded(
     report
 }
 
-/// The written file's B-rep frames, and a write that charged no
-/// `export:output.empty` decodes with no blocking loss. A write that charged
-/// `writer.geometry-omitted` for a design with no body decodes with the
-/// blocking losses of empty body maps.
 pub(crate) fn assert_decodes_back(
     written: &cadmpeg_ir::report::export::ExportReport,
     decoded: &cadmpeg_ir::report::decode::DecodeReport,
@@ -387,12 +357,10 @@ pub(crate) fn assert_decodes_back(
     }
 }
 
-/// A finite test value as the checked scalar a record holds.
 pub(crate) fn real(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
     cadmpeg_ir::scalar::FiniteReal::new(value).expect("a finite test value")
 }
 
-/// Finite test values as the checked lane a record holds.
 pub(crate) fn reals<const N: usize>(values: [f64; N]) -> [cadmpeg_ir::scalar::FiniteReal; N] {
     values.map(real)
 }
@@ -408,8 +376,6 @@ pub(crate) fn lp_ascii(out: &mut Vec<u8>, value: &str) {
     out.extend_from_slice(value.as_bytes());
 }
 
-/// `record` with one more property, which no record section names, in the
-/// property block whose count is at `count_at`.
 pub(crate) fn with_another_property(record: &[u8], count_at: usize) -> Vec<u8> {
     let first = count_at + 4;
     let count = u32::from_le_bytes(record[count_at..first].try_into().unwrap());
@@ -422,15 +388,12 @@ pub(crate) fn with_another_property(record: &[u8], count_at: usize) -> Vec<u8> {
     extended
 }
 
-/// Write a same-document reference to a `u64` target: the presence byte, the
-/// target, then the two zero bytes that close the reference.
 pub(crate) fn push_reference_u64(out: &mut Vec<u8>, target: u64) {
     out.push(1);
     out.extend_from_slice(&target.to_le_bytes());
     out.extend_from_slice(&[0, 0]);
 }
 
-/// A same-document reference record to `target`.
 pub(crate) fn local_reference(target: u64) -> Vec<u8> {
     let mut bytes = Vec::new();
     push_reference_u64(&mut bytes, target);
@@ -450,15 +413,12 @@ pub(crate) fn occurrence_reference(target: u64, identity: u64, guid: &str) -> Ve
     bytes
 }
 
-/// One legacy target reference to `target` with source occurrence identity
-/// `identity`.
 pub(crate) fn legacy_occurrence_reference(target: u64, identity: u64) -> Vec<u8> {
     let mut bytes = occurrence_reference(target, identity, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
     bytes.push(0);
     bytes
 }
 
-/// One legacy typed placement envelope.
 pub(crate) fn legacy_occurrence_record(
     role: &str,
     entity_id: u64,
@@ -569,7 +529,6 @@ pub(crate) fn cross_document_reference(target: u64, link_name: &str) -> Vec<u8> 
     typed_cross_document_reference(target, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", link_name)
 }
 
-/// A cross-document reference whose target has type `type_guid`.
 pub(crate) fn typed_cross_document_reference(
     target: u64,
     type_guid: &str,
@@ -597,7 +556,6 @@ pub(crate) fn typed_local_reference(bytes: &mut Vec<u8>, target: u64, type_guid:
     bytes.extend_from_slice(&[0, 0]);
 }
 
-/// Append a local reference, inline-typed with `type_guid` when given.
 pub(crate) fn optional_reference(bytes: &mut Vec<u8>, target: u64, type_guid: Option<&str>) {
     match type_guid {
         Some(type_guid) => typed_local_reference(bytes, target, type_guid),
@@ -630,13 +588,11 @@ pub(crate) fn counted_reference_record(
     bytes
 }
 
-/// Write a present record reference at `at`: a one byte, then the record index.
 pub(crate) fn put_reference(bytes: &mut [u8], at: usize, record_index: u32) {
     bytes[at] = 1;
     bytes[at + 1..at + 5].copy_from_slice(&record_index.to_le_bytes());
 }
 
-/// Write an indexed record header over the first eleven bytes of `bytes`.
 pub(crate) fn write_indexed_header(bytes: &mut [u8], class_tag: [u8; 3], record_index: u32) {
     bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
     bytes[4..7].copy_from_slice(&class_tag);
@@ -658,7 +614,6 @@ pub(crate) fn push_marked_reference(bytes: &mut Vec<u8>, record_index: u32) {
     bytes.extend_from_slice(&[0; 6]);
 }
 
-/// The row-major rigid transform that translates by `(x, y, z)`.
 pub(crate) fn translation(x: f64, y: f64, z: f64) -> [[f64; 4]; 4] {
     [
         [1.0, 0.0, 0.0, x],
@@ -751,7 +706,6 @@ pub(crate) mod scan_counts;
 
 pub(crate) mod multiple_profiles;
 
-/// Asserts that `wire` reads as a `T` that writes the same text back.
 #[track_caller]
 pub(crate) fn assert_wire_preserved<T>(wire: &str) -> T
 where
@@ -765,8 +719,6 @@ where
     value
 }
 
-/// Asserts that `wire` does not read as a `T` and that the refusal names each
-/// of `fields`.
 #[track_caller]
 pub(crate) fn assert_wire_refused<T: serde::de::DeserializeOwned>(wire: &str, fields: &[&str]) {
     let Err(error) = serde_json::from_str::<T>(wire) else {
@@ -778,7 +730,6 @@ pub(crate) fn assert_wire_refused<T: serde::de::DeserializeOwned>(wire: &str, fi
     }
 }
 
-/// Reading `wire` as a `T` is refused with an error that contains `fragment`.
 #[track_caller]
 pub(crate) fn assert_value_refused<T: serde::de::DeserializeOwned>(
     wire: serde_json::Value,
@@ -794,8 +745,6 @@ pub(crate) fn assert_value_refused<T: serde::de::DeserializeOwned>(
     );
 }
 
-/// `native` keeps `entry`, its one row under `field`, through its JSON form
-/// and through the native arena of the same name.
 #[track_caller]
 pub(crate) fn assert_native_arena_preserves<Row>(
     native: &crate::native::F3dNative,
@@ -826,7 +775,6 @@ pub(crate) fn assert_native_arena_preserves<Row>(
     );
 }
 
-/// The loss codes of `losses`, in order.
 pub(crate) fn loss_codes(
     losses: &[cadmpeg_ir::report::loss::LossNote],
 ) -> Vec<cadmpeg_ir::report::loss::LossKind> {
@@ -837,9 +785,6 @@ pub(crate) mod move_face;
 
 pub(crate) mod typed_reference_scopes;
 
-/// The one give-up loss for `cause` of `losses` whose message starts with
-/// `head`, after checking that it names a stub of the F3D `unknowns` arena of
-/// `ir` and that its dropped list is `dropped`.
 pub(crate) fn charged_part<'a>(
     ir: &CadIr,
     losses: &'a [cadmpeg_ir::report::loss::LossNote],
@@ -868,8 +813,6 @@ pub(crate) fn charged_part<'a>(
     charge
 }
 
-/// Asserts that a pinned decode of `bytes` refuses through a
-/// `record.unreadable` loss whose message starts with `head`.
 #[track_caller]
 pub(crate) fn assert_pinned_refusal(bytes: Vec<u8>, head: &str) {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -892,7 +835,6 @@ pub(crate) fn assert_pinned_refusal(bytes: Vec<u8>, head: &str) {
     );
 }
 
-/// A pinned decode of `bytes` accepts its `record.undecoded` give-ups.
 pub(crate) fn assert_pinned_acceptance(bytes: Vec<u8>) {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     let mut options = DecodeOptions::default();
@@ -902,7 +844,6 @@ pub(crate) fn assert_pinned_acceptance(bytes: Vec<u8>) {
         .expect("a pinned decode accepts the undecoded give-ups");
 }
 
-/// The type-table row that registers `entities` under `type_guid`.
 pub(crate) fn design_type_row(
     type_guid: &str,
     version: u32,
@@ -935,8 +876,6 @@ pub(crate) fn design_type_row(
     .unwrap()
 }
 
-/// Gives an emboss `scope` its nine reference members and the construction that
-/// names them, with `control_words`.
 pub(crate) fn read_emboss_construction(
     scope: &mut crate::records::feature::scope::DesignParameterScope,
     control_words: [u32; 2],

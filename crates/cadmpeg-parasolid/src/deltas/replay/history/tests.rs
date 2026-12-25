@@ -26,9 +26,6 @@ const A: Mark = Mark {
     identifier: 3,
 };
 
-/// The partition at mark D. The change from A to B created face 20 with its
-/// GROUP 10 and membership 30; the change from B to C is empty; the change
-/// from C to D created face 21, GROUP 11, and a membership of each face.
 fn current() -> [TestNode; 7] {
     [
         TestNode::bare(FACE, 20),
@@ -82,8 +79,6 @@ fn a_node_is_created_by_the_change_whose_map_lists_it() {
     assert_eq!(history.created(99), None);
 }
 
-/// A membership holds since the mark that creates its node, for the GROUP
-/// and the entity that the node names at that mark.
 #[test]
 fn a_membership_names_its_group_and_entity_at_its_creation() {
     let history = read(&current(), &stream(&LATER, &EARLIER, &[])).unwrap();
@@ -94,8 +89,6 @@ fn a_membership_names_its_group_and_entity_at_its_creation() {
     assert_eq!(history.member_since(20, 11, 21), None);
 }
 
-/// A later change can give a membership node another GROUP. The node then
-/// states no membership in the current GROUP since its creation.
 #[test]
 fn a_rewritten_membership_does_not_hold_since_its_creation() {
     let older = [TestNode::member(30, 10, 20)];
@@ -106,8 +99,6 @@ fn a_rewritten_membership_does_not_hold_since_its_creation() {
     assert_eq!(history.member_since(30, 10, 20), history.created(20));
 }
 
-/// The current mark, each mark that empty deltas join to it, and each mark
-/// whose state holds no topology add no state to the partition.
 #[test]
 fn marks_of_the_partition_state_and_of_a_state_without_topology_are_redundant() {
     let history = read(&current(), &stream(&LATER, &EARLIER, &[])).unwrap();
@@ -139,7 +130,6 @@ fn marks_of_the_partition_state_and_of_a_state_without_topology_are_redundant() 
     );
 }
 
-/// The state at the initial mark holds no topology.
 #[test]
 fn an_initial_state_with_topology_states_no_history() {
     let without_face = [(10, GROUP), (30, MEMBER_OF_GROUP)];

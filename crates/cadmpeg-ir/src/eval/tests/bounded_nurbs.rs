@@ -158,7 +158,6 @@ fn pcurve_containment_leaves_an_exhausted_search_undecided() {
     use crate::eval::nurbs_pcurve_contains_point;
     use crate::math::Point2;
 
-    // The first span sets a speed bound too large to reject the constant tail.
     let origin = Point2::new(0.0, 0.0);
     let poles = [Point2::new(1.0e20, 0.0), origin, origin];
     assert_eq!(

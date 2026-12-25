@@ -94,8 +94,6 @@ fn an_unread_angle_unit_keeps_the_length_unit() {
 
 #[test]
 fn malformed_set_is_skipped_and_a_later_set_is_read() {
-    // A set whose second record has an unknown value type does not walk;
-    // the following set still yields the unit system.
     let mut bytes = property_set(
         1,
         &[
@@ -152,9 +150,9 @@ fn text_record(name: &str, raw_value: &[u8]) -> Vec<u8> {
         .collect();
     out.extend_from_slice(&u32::try_from(name_units.len()).unwrap().to_le_bytes());
     out.extend_from_slice(&name_units);
-    out.extend_from_slice(&0_u32.to_le_bytes()); // identifier
-    out.extend_from_slice(&0_u32.to_le_bytes()); // flag
-    out.extend_from_slice(&5_u32.to_le_bytes()); // type 5 string
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&5_u32.to_le_bytes());
     out.extend_from_slice(&u32::try_from(raw_value.len()).unwrap().to_le_bytes());
     out.extend_from_slice(raw_value);
     out
@@ -196,7 +194,6 @@ fn type_five_string_records_allow_walking_to_later_unit_records() {
             ("DefaultAnglePrimary", RecordValue::Word(2, 357)),
         ],
     );
-    // Append the two unit records after the three text records in one set.
     let mut set_bytes = property_set_raw(2, &records);
     let count = u32::try_from(records.len() + 2).unwrap();
     set_bytes[12..16].copy_from_slice(&count.to_le_bytes());

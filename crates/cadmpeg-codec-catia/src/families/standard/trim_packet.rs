@@ -8,12 +8,9 @@ use cadmpeg_ir::units::FiniteVector;
 use crate::families::standard::point_run::parse_count;
 use crate::families::standard::topology::TrimRecord;
 
-/// The kind byte of a trim packet. Its low nibble is the block mask.
 pub(crate) const TRIM_KINDS: std::ops::RangeInclusive<u8> = 0x40..=0x4f;
-/// The mask bits of the triangle, strip, and fan blocks.
 const DISPLAY_BLOCKS: u8 = 0x07;
 
-/// Packet items that a chain search may read per input byte.
 // resource-cap: MAX_TRIM_ITEMS_PER_INPUT_BYTE = 4
 const MAX_TRIM_ITEMS_PER_INPUT_BYTE: usize = 16;
 
@@ -47,8 +44,6 @@ impl PartialEq for TrimPacket {
 }
 
 impl TrimPacket {
-    /// Admits the lanes of one packet. `None` when the primitive lengths do not
-    /// consume the handles.
     pub(super) fn from_lanes(
         independent_count: usize,
         strip_lengths: Vec<usize>,
@@ -210,7 +205,6 @@ pub(super) fn trim_record_layout(
     position += 1;
     let handle_count = usize::try_from(View::u32_le_at(bytes, position)?).ok()?;
     position += 4;
-    // A packet without a triangle, strip, or fan block displays nothing.
     if (handle_count == 0) != (mask & DISPLAY_BLOCKS == 0) {
         return None;
     }
@@ -268,9 +262,6 @@ pub(super) fn trim_record_layout(
     };
     let end = handle_offset.checked_add(byte_count)?;
     bytes.get(handle_offset..end)?;
-    // Marker candidates become packet layouts only after both the partition
-    // and the complete handle lane close. Reject false headers without
-    // allocating their declared primitive count.
     let lane = if packed_two_strip_lengths {
         TrimLengthLane::PackedTwoStrip
     } else {
@@ -291,7 +282,6 @@ pub(super) fn trim_record_layout(
     })
 }
 
-/// The trim packet at `start` and the first byte after it.
 pub(super) fn trim_record(
     bytes: &[u8],
     start: usize,
@@ -351,7 +341,6 @@ pub(super) fn trim_record(
     Some((record, layout.end))
 }
 
-/// The work budget of one chain search over `bytes` input bytes.
 pub(super) fn chain_budget(bytes: usize) -> WorkBudget {
     WorkBudget::new(
         bytes
@@ -360,7 +349,6 @@ pub(super) fn chain_budget(bytes: usize) -> WorkBudget {
     )
 }
 
-/// Bytes per trim handle of a coordinate table with `entries` rows.
 pub(crate) const fn handle_width(entries: usize) -> usize {
     match entries {
         0..=0xff => 1,
@@ -369,11 +357,6 @@ pub(crate) const fn handle_width(entries: usize) -> usize {
     }
 }
 
-/// `count` consecutive trim packets from `start` whose handles all select one
-/// of `entries` rows, and the first byte after them.
-///
-/// One length grammar covers the complete chain. Two grammars that close on
-/// different packets admit no chain.
 pub(crate) fn trim_sequence(
     bytes: &[u8],
     start: usize,

@@ -237,8 +237,6 @@ impl CellAddress {
     }
 }
 
-/// Refuses repeated cells and dimension indices, a merged range whose start
-/// has no cell, and overlapping merged ranges.
 pub(crate) fn check_layout(
     cells: &[SpreadsheetCell],
     column_widths: &[SpreadsheetDimension],
@@ -292,7 +290,6 @@ fn ranges_overlap(left: &SpreadsheetRange, right: &SpreadsheetRange) -> bool {
         && right.start().col() <= left.end().col()
 }
 
-/// Reads column widths, each named by its column letters.
 pub(crate) fn column_widths(
     wires: Vec<SpreadsheetDimensionWire>,
 ) -> Result<Vec<SpreadsheetDimension>, String> {
@@ -301,7 +298,6 @@ pub(crate) fn column_widths(
     })
 }
 
-/// Reads row heights, each named by its row number.
 pub(crate) fn row_heights(
     wires: Vec<SpreadsheetDimensionWire>,
 ) -> Result<Vec<SpreadsheetDimension>, String> {

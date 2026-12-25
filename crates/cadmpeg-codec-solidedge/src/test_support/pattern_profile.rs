@@ -7,11 +7,8 @@ use super::{
     Object, ProfileFrame, DRESSUP_CLASSES,
 };
 
-/// The identifier of the first pattern profile of [`document`]; each later
-/// one has the next identifier.
 pub(crate) const PATTERN: u32 = 310;
 
-/// The size of the curve entry with tag `tag`; an unknown tag has a line size.
 fn entry_size(tag: u8) -> usize {
     match tag {
         b't' => 58,
@@ -20,12 +17,9 @@ fn entry_size(tag: u8) -> usize {
     }
 }
 
-/// A pattern profile: its frame and, for each member, the identifier and the
-/// tag of its curve entry.
 pub(crate) struct Pattern<'a> {
     pub(crate) frame: ProfileFrame,
     pub(crate) members: &'a [(u32, u8)],
-    /// The difference between the two stored member counts.
     pub(crate) count_error: u32,
 }
 
@@ -56,9 +50,6 @@ impl Pattern<'_> {
     }
 }
 
-/// A document with one feature of `function`, object 10. `words` and `slots`
-/// give the values after the function name. Source `k` is the profile group
-/// `100 + 1000 k` on the XY plane, with members from `200 + 1000 k`.
 pub(crate) fn document(
     function: &str,
     words: &[(usize, u32)],

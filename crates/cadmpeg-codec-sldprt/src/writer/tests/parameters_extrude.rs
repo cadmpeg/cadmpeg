@@ -51,9 +51,6 @@ fn decode_reads_parameter_dependencies() {
     );
 }
 
-/// The decoder orders a parameter after the parameters it depends on; the
-/// stored dimension order of an unedited parameter order is written as
-/// stored.
 #[test]
 fn semantic_writer_keeps_the_stored_order_of_a_forward_parameter_dependency() {
     use crate::records::FeatureContent;

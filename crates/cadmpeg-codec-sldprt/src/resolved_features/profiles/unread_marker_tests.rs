@@ -65,8 +65,6 @@ fn placeholder(kind: &str) -> SketchGeometry {
     SketchGeometry::native(cadmpeg_core::text::NonBlankString::new(kind).unwrap())
 }
 
-/// The entities and held marker geometry `project_marker_backed_sketches` emits
-/// for `markers` of one sketch feature whose lane holds `payload`.
 fn projected_entities(
     markers: Vec<SketchInputEntity>,
     payload: Vec<u8>,
@@ -75,9 +73,6 @@ fn projected_entities(
     (entities, held)
 }
 
-/// The sketches, entities and held marker geometry
-/// `project_marker_backed_sketches` emits for `markers` of one sketch feature
-/// whose lane holds `payload`.
 fn projection(
     markers: Vec<SketchInputEntity>,
     payload: Vec<u8>,
@@ -85,7 +80,6 @@ fn projection(
     charged_projection(markers, payload, &mut Vec::new())
 }
 
-/// [`projection`] with the losses the projection charges into `losses`.
 fn charged_projection(
     markers: Vec<SketchInputEntity>,
     payload: Vec<u8>,
@@ -94,7 +88,6 @@ fn charged_projection(
     lanes_projection(&[test_lane("lane", markers, payload)], losses)
 }
 
-/// A lane `id` that holds `payload` and `markers`.
 fn test_lane(id: &str, markers: Vec<SketchInputEntity>, payload: Vec<u8>) -> FeatureInputLane {
     FeatureInputLane {
         native_payload: payload.into(),
@@ -103,8 +96,6 @@ fn test_lane(id: &str, markers: Vec<SketchInputEntity>, payload: Vec<u8>) -> Fea
     }
 }
 
-/// What `project_marker_backed_sketches` emits for one sketch feature over
-/// `lanes`, with its losses into `losses`.
 fn lanes_projection(
     lanes: &[FeatureInputLane],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -221,8 +212,6 @@ fn each_placeholder_takes_its_marker_role_and_resolved_geometry_is_untouched() {
     assert!(losses[2].message.contains("marker-degenerate coincide"));
 }
 
-/// A geometry-locus arc record with its center, start and end stored inline
-/// (the direct-center layout), coordinates in metres.
 pub(super) fn inline_arc_record(center: [f64; 2], start: [f64; 2], end: [f64; 2]) -> Vec<u8> {
     let prefix = super::super::LEGACY_EXTENDED_SKETCH_MARKER;
     let mut payload = marker_payload(prefix, 138 + prefix.len());
@@ -268,8 +257,6 @@ fn an_inline_arc_whose_read_points_define_no_minor_arc_keeps_its_handle() {
         "the record reaches the inline-arc reader"
     );
 
-    // The end lies 1e-12 mm from the start: distinct when read, one point at
-    // the sketch quantum, so center and endpoints define no minor arc.
     let (entities, held) = projected_entities(
         markers(),
         inline_arc_record([0.0, 0.0], [0.001, 0.0], [0.001, 1.0e-15]),
@@ -286,17 +273,11 @@ fn an_inline_arc_whose_read_points_define_no_minor_arc_keeps_its_handle() {
     assert_eq!(held_arc.native_ref.as_deref(), Some("arc"));
     let id = held_arc.id().clone();
 
-    // The sketch's curve lists hold no curve at the handle's slot, so the
-    // handle states no curve of the sketch and its entity leaves with the
-    // helpers.
     assert_eq!(
         held.unresolved_reasons.get("arc").copied(),
         Some(CURVE_RECORD_NOT_LISTED)
     );
 
-    // A slot whose record is listed and whose points define no minor arc: the
-    // handle keeps its marker role and charges. The verdict is an input of
-    // `finalize_unread_marker_entities`.
     let (mut entities, mut held) = projected_entities(
         markers(),
         inline_arc_record([0.0, 0.0], [0.001, 0.0], [0.001, 1.0e-15]),
@@ -321,8 +302,6 @@ fn an_inline_arc_whose_read_points_define_no_minor_arc_keeps_its_handle() {
     assert!(losses[0].message.contains(id.as_str()));
 }
 
-/// A placeholder that takes held `sgSketch` record geometry charges the
-/// losses held with it.
 #[test]
 fn a_placeholder_with_held_record_geometry_charges_the_losses_held_with_it() {
     let arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {

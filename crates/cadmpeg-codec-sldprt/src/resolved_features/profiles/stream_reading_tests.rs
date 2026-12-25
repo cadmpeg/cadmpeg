@@ -29,7 +29,6 @@ use crate::test_support::sketch_records::framed_line_sketch;
 
 const LANE: &str = "lane";
 const NAME: &str = "generated-profile";
-/// The sides of the box the marker records draw, in millimetres.
 const BOX: [f64; 2] = [460.0, 60.0];
 
 fn marker_sketch_id() -> SketchId {
@@ -44,21 +43,14 @@ fn sketch_feature_id() -> FeatureId {
     FeatureId::mint("synthetic:test:id#feature").unwrap()
 }
 
-/// The point and curve markers of a framed `sgSketch` object that draws the
-/// box `BOX`.
 fn box_markers() -> (Vec<SketchInputEntity>, Vec<u8>) {
     box_markers_in(LANE)
 }
 
-/// `box_markers` of the lane `lane`, with marker ids prefixed by the lane
-/// where it is not `LANE`.
 fn box_markers_in(lane: &str) -> (Vec<SketchInputEntity>, Vec<u8>) {
     box_markers_with(lane, &[], &[])
 }
 
-/// `box_markers_in` with point records and point markers at `points`
-/// (metres) after the corners, and curve records `curves` after the edges
-/// with no marker on them.
 fn box_markers_with(
     lane: &str,
     points: &[[f64; 2]],
@@ -164,7 +156,6 @@ fn rectangle(sketch: &SketchId) -> Vec<SketchEntity> {
         .collect()
 }
 
-/// A profile-stream sketch of `entities`, one loop per group.
 fn stream_sketch(
     id: &SketchId,
     name: Option<&str>,
@@ -219,15 +210,10 @@ struct Decoded {
     rebound: Option<SketchId>,
 }
 
-/// Runs the marker pass, the finalize pass and the consumer binding over one
-/// sketch feature bound to the profile-stream sketch `bound`, whose marker
-/// records draw the box, and one revolve that consumes the sketch feature.
 fn decode(streams: Vec<(Sketch, Vec<SketchEntity>)>, bound: &SketchId) -> Decoded {
     decode_markers(streams, bound, box_markers(), true)
 }
 
-/// `decode` with the marker records `markers` in place of the box's, and a
-/// revolve that consumes the sketch feature only where `revolve` holds.
 fn decode_markers(
     streams: Vec<(Sketch, Vec<SketchEntity>)>,
     bound: &SketchId,
@@ -237,7 +223,6 @@ fn decode_markers(
     decode_on(streams, bound, markers, revolve, &SolidEdges::default())
 }
 
-/// `decode_markers` with a decoded solid whose edges are `solid`.
 fn decode_on(
     streams: Vec<(Sketch, Vec<SketchEntity>)>,
     bound: &SketchId,
@@ -250,8 +235,6 @@ fn decode_on(
 
 type LaneInput<'a> = (&'a str, Option<&'a str>, (Vec<SketchInputEntity>, Vec<u8>));
 
-/// `decode_on` over one lane per entry of `lanes`, each with its id, its
-/// configuration and its marker records.
 fn decode_lanes(
     streams: Vec<(Sketch, Vec<SketchEntity>)>,
     bound: &SketchId,
@@ -648,7 +631,6 @@ fn a_read_marker_sketch_off_the_solid_leaves_a_stream_circle_on_it_bound() {
     );
 }
 
-/// The marker sketches of `decoded`, from any lane.
 fn marker_sketches(decoded: &Decoded) -> Vec<&Sketch> {
     decoded
         .sketches

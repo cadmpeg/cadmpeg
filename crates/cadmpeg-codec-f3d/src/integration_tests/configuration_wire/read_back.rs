@@ -599,9 +599,6 @@ fn generator_spells_references_to_renamed_parameters_in_configuration_cells() {
     assert!((cache - 0.7).abs() < 1e-9, "{cache}");
 }
 
-/// A design parameter with no stored record takes a new record beside the
-/// stored ones, and the column of its override names that record: the same
-/// file from memory and from CADIR JSON.
 #[test]
 fn generator_writes_a_new_record_that_a_column_names() {
     let mut ir = seed(false);

@@ -9,7 +9,6 @@ pub(crate) struct ShiftedBinary64([u8; 8], FiniteReal);
 
 impl Eq for ShiftedBinary64 {}
 
-/// A checked scalar paired with its owning frame's offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LocatedBinary64 {
     pub(crate) scalar: ShiftedBinary64,
@@ -102,7 +101,6 @@ impl ShiftedBinary32 {
     }
 }
 
-/// One shifted binary32 or binary64 atom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShiftedScalar {
     Binary32(ShiftedBinary32),

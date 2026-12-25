@@ -110,16 +110,12 @@ fn positional_plane_frame_refuses_overflowed_cross_component() {
 fn a_counted_parameter_body_whose_values_start_past_the_body_is_refused() {
     let body = [0xf8u8, 0x03, 0xe6];
 
-    // One byte past the body states no value bytes at all. The record is
-    // refused rather than read as "zero bytes remain".
     assert_eq!(
         admitted_counted_parameter_body(&body, body.len() + 1, 0),
         None
     );
     assert_eq!(admitted_counted_parameter_body(&body, usize::MAX, 0), None);
 
-    // The values start on the last byte of the body, so one byte remains and
-    // states at most three slots.
     assert_eq!(
         admitted_counted_parameter_body(&body, body.len() - 1, 3),
         Some(&body[body.len() - 1..])

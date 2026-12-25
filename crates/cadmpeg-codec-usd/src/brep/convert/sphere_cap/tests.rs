@@ -7,18 +7,13 @@ use super::super::{elliptic_arc, face_box, LoopTrace};
 use super::pole_cap;
 use crate::brep::{AnalyticSurface, Brep, Form, NurbsCurveRecord, SurfaceKind};
 
-/// Latitude of the loop of the caps.
 const LATITUDE: f64 = -0.7;
-/// Agreement of a cap end with the angle it covers, over the slack of a
-/// parameter box.
 const SLACK: f64 = 1e-5;
 
 fn sphere(radius: f64) -> AnalyticSurface {
     about_z(SurfaceKind::Sphere, vec![radius])
 }
 
-/// A loop of one use whose traced pcurve runs from `start` to `end` in `u`
-/// at latitude `v`.
 fn parallel(use_: usize, v: f64, start: f64, end: f64) -> LoopTrace {
     LoopTrace {
         uses: vec![use_],
@@ -72,12 +67,10 @@ fn a_sphere_without_a_positive_radius_does_not_decide_the_cap() {
     assert!(error.contains("pole cap of sphere face 3"), "{error}");
 }
 
-/// The point of the unit sphere at `(u, v)`.
 fn on_sphere(u: f64, v: f64) -> [f64; 3] {
     [v.cos() * u.cos(), v.cos() * u.sin(), v.sin()]
 }
 
-/// The polyline through `points` with knots at equal steps.
 fn polyline<const N: usize>(points: Vec<[f64; N]>) -> NurbsCurveRecord<N> {
     let count = u32::try_from(points.len() - 1).unwrap();
     let knots = std::iter::once(0.0)
@@ -93,8 +86,6 @@ fn polyline<const N: usize>(points: Vec<[f64; N]>) -> NurbsCurveRecord<N> {
     }
 }
 
-/// The whole circle of the unit sphere at latitude `v`, run toward +u or
-/// toward −u, with the line pcurve of its parameter.
 fn rim(v: f64, toward_plus_u: bool) -> Piece {
     let radius = v.cos();
     let (curve, _) = elliptic_arc(
@@ -139,7 +130,6 @@ fn hole(u0: f64, v0: f64, r: f64) -> Piece {
     }
 }
 
-/// One face on the unit sphere whose loops are each one piece.
 fn face(same_sense: bool, loops: Vec<Piece>) -> Brep {
     pieces_face(
         same_sense,

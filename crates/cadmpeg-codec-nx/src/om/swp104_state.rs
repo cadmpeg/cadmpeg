@@ -22,7 +22,6 @@ impl Swp104StateLane {
         self.witnessed_count
     }
 
-    /// Encoded state bytes including the optional witness marker and count.
     pub(crate) fn byte_len(&self) -> usize {
         self.bytes().len() + if self.witnessed_bytes.is_some() { 2 } else { 0 }
     }

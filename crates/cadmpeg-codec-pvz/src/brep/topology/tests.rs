@@ -19,8 +19,6 @@ fn parse(stream: Stream) -> ExactModel {
     crate::brep::parse(&ctx, id, root).unwrap()
 }
 
-/// Every face normal of the resolved sides points away from the cube
-/// centre.
 fn assert_outward(model: &ExactModel, topology: &Topology) {
     let centre = [CUBE_SIZE / 2.0; 3];
     for (index, face) in topology.faces.iter().enumerate() {
@@ -119,7 +117,6 @@ fn one_unpaired_edge_keeps_the_outward_test() {
     assert_outward(&model, &topology);
 }
 
-/// A model with the edge curves `curves`, each used once by its own face.
 fn single_use_edges(curves: Vec<CurveGeometry<3>>) -> (ExactModel, Vec<Vec<(usize, bool)>>) {
     let uses = (0..curves.len()).map(|edge| vec![(edge, true)]).collect();
     let model = ExactModel {

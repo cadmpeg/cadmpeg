@@ -4,7 +4,6 @@ use super::*;
 use crate::families::a5a8::records::FreeformSurface;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// The default surface tail with its parameter block replaced.
 fn tail_with_parameters(parameters: [f64; 8]) -> Vec<u8> {
     use crate::layout::surface_terminal_span_tail as layout;
     let mut tail = a5_surface_tail();
@@ -33,8 +32,6 @@ fn read_owned_surfaces(bytes: &[u8]) -> (Vec<FreeformSurface>, Vec<LossNote>) {
 #[test]
 fn owned_surface_keeps_shifted_terminal_span_identity_parameters_without_a_loss() {
     let mut bytes = a5_surface_stream();
-    // Shift distinct U knots from [0.0, 1.0] to [10.0, 11.0]; the tail keeps
-    // local terminal-span limits [0.0, 1.0] with identity affine map.
     let u0_offset = bytes
         .windows(8)
         .position(|w| w == 0.0_f64.to_le_bytes())
@@ -49,7 +46,6 @@ fn owned_surface_keeps_shifted_terminal_span_identity_parameters_without_a_loss(
     );
     assert!(notes.is_empty());
 
-    // Genuine trimmed sub-domain inside the terminal span still reports a loss.
     let trimmed = tail_with_parameters([0.2, 0.8, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0]);
     let (_, trimmed_notes) = read_owned_surfaces(&a5_surface_stream_with_tail(&trimmed));
     assert_eq!(trimmed_notes.len(), 1);

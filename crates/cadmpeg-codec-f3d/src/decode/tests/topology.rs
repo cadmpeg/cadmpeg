@@ -102,7 +102,6 @@ fn decode_builds_valid_topology_and_geometry() {
         .provenance
         .contains_key(result.ir().geometry.bodies[0].id.as_str()));
 
-    // The plane decoded with its stored origin and complete parameter frame.
     match &result.ir().geometry.surfaces[0].geometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
             let origin = plane_surface.origin();
@@ -114,7 +113,6 @@ fn decode_builds_valid_topology_and_geometry() {
         }
         other => panic!("expected plane, got {other:?}"),
     }
-    // Point coordinates converted centimetre → millimetre (×10).
     let xs: Vec<f64> = result
         .ir()
         .geometry
@@ -124,20 +122,16 @@ fn decode_builds_valid_topology_and_geometry() {
         .collect();
     assert!(xs.contains(&10.0));
 
-    // The decoded document is internally valid: refs resolve, the loop ring
-    // closes, no bounds violations.
     let report =
         cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 
-    // Edges carry no analytic curve (their carriers were null), which is legal.
     assert!(result
         .ir()
         .geometry
         .edges
         .iter()
         .all(|e| e.curve().is_none()));
-    // The loop's coedge ring is the three coedges in order.
     assert_eq!(result.ir().geometry.loops[0].coedges().len(), 3);
 }
 
@@ -248,8 +242,6 @@ fn decode_transfers_generated_wire_body_topology() {
     );
 }
 
-/// The one wire body of `result` holds its one vertex, at the generated point,
-/// as a free vertex of its shell.
 #[track_caller]
 fn assert_free_vertex_wire(result: &cadmpeg_ir::codec::DecodeResult) {
     assert_eq!(result.ir().geometry.bodies.len(), 1);
@@ -463,7 +455,6 @@ fn generated_source_less_writes_isolated_vertex_wire() {
 fn decode_keeps_face_on_unknown_surface() {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
-    // Rename the plane so the face rests on an undecoded carrier.
     let mut smbh = synthetic_geometry_smbh();
     let needle = b"\x0e\x05plane";
     let pos = smbh
@@ -509,7 +500,6 @@ fn decode_keeps_face_on_unknown_surface() {
     assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
     assert!(note.message.contains("Native kinds: splne=1."));
 
-    // The decoded document still validates.
     let report =
         cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
@@ -594,9 +584,6 @@ fn faces_with_missing_surface_references_are_given_up() {
             .filter(|record| record.head() == "face")
             .nth(1)
             .expect("second generated face");
-        // The face, its loop and coedges, and the edges, vertex and point
-        // that only its coedges reach, in their sort order. The shell that
-        // keeps the other face states unstated members.
         let dropped = [13, 14, 15, 19, 20, 24, 28, 5, 7]
             .map(|index| format!("f3d:brep:entity#{index}"))
             .join(", ");

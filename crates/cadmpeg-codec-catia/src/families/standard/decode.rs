@@ -97,7 +97,6 @@ use crate::surface_distance::on_nurbs_surface;
 use crate::variant::Variant;
 use crate::wire::records::ConsolidatedRecord;
 
-/// Source tag of a standard carrier that takes a consolidated record's frame.
 const CONSOLIDATED_ANALYTIC_SURFACE_TAG: &str = "consolidated_exact_analytic_surface";
 
 const EPS_STANDARD_DECODE_COARSE_GEOMETRY: f64 = 1.0e-6;
@@ -118,7 +117,6 @@ const STANDARD_FACE_BOUNDS_TOLERANCE: f64 = 2e-3;
 const PLANE_AXIS_PARALLEL_MIN_COSINE: f64 = 0.999;
 const NURBS_SURFACE_MEMBERSHIP_TOLERANCE: f64 = 2e-3;
 
-/// Losses that the report of several populations states once for the file.
 const STANDARD_FILE_LOSSES: [CatiaLossCode; 4] = [
     CatiaLossCode::GeometryCarrierSummary,
     CatiaLossCode::GeometryRevolutionProfileUnbound,
@@ -692,7 +690,6 @@ fn refine_consolidated_analytic_surfaces(
     records: &[ConsolidatedRecord],
     surfaces: &mut [Option<SurfaceGeometry>],
 ) -> HashMap<usize, usize> {
-    /// Key each candidate; a key two candidates share maps to `None`.
     fn unique_by_key<K: Eq + std::hash::Hash, T>(
         candidates: impl Iterator<Item = T>,
         key: impl Fn(&T) -> Option<K>,
@@ -925,8 +922,6 @@ mod consolidated_analytic_refinement_tests {
     fn cylinder_and_cone_refinement_use_their_complete_exact_frames() {
         let mut bytes = crate::test_support::test_b2::b2_cylinder_stream();
         bytes.extend_from_slice(&crate::test_support::test_b2::b2_cone_stream());
-        // The record has the radius 4 at (1, 2, 3) and its rulings 0.25 above the
-        // radial plane.
         let half_angle = std::f64::consts::FRAC_PI_2 - 0.25;
         let apex_height = 3.0 - 4.0 * 0.25_f64.tan();
         let coarse = |value: f64| {
@@ -974,7 +969,6 @@ mod consolidated_analytic_refinement_tests {
     }
 }
 
-/// Materialize one exact object-stream support surface once.
 fn standard_extrusion_support_id(
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     surfaces: &mut Vec<Surface>,
@@ -1010,9 +1004,6 @@ fn standard_extrusion_support_id(
     Ok(id)
 }
 
-/// Emit one resolved object-stream extrusion construction in the standard
-/// family. Several surfaces can name one directrix, which `stated_directrices`
-/// holds after its first surface.
 fn emit_standard_extrusion_definition(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -1379,10 +1370,6 @@ fn associate_standard_freeform_e5_rolling_ball_jets(
     associated
 }
 
-/// Add the rolling-ball `jets` that faces join to the `procedures` of these
-/// faces. Two unequal non-assumed records of one face leave it without a
-/// procedure; a non-assumed jet replaces an assumed jet and clears its tag from
-/// `assumed_tags`.
 fn add_e5_rolling_ball_procedures(
     procedures: &mut HashMap<u32, StandardSurfaceProcedure>,
     assumed_tags: &mut HashSet<u32>,
@@ -1540,7 +1527,6 @@ impl<'a> StandardSharedConsolidated<'a> {
         }
     }
 
-    /// The object runs of the logical streams of `scan`.
     fn object_streams(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1587,7 +1573,6 @@ impl<'a> StandardSharedConsolidated<'a> {
     }
 }
 
-/// The stored surfaces that the freeform tags of `records` name.
 fn freeform_tag_surfaces(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -1635,8 +1620,6 @@ pub(in crate::families) fn try_decode_standard(
     if scan.brep.is_none() {
         return Ok(None);
     }
-    // A point-run solid is this route. The first post-FBB row byte
-    // rejects an ordinary edge table before any surface or trim work.
     if let (Some(brep), Some(main)) = (scan.brep.as_deref(), scan.main_data_stream()) {
         if let Some(model) = scan.point_run.model(brep, main)? {
             let mut model = model.clone();
@@ -1870,8 +1853,6 @@ fn retain_standard_population_model(ir: &mut CadIr, extra_retained: &HashSet<Str
     );
 }
 
-/// Move the losses of a population into the merged report under the
-/// population's scope, except the losses of the file.
 fn merge_population_losses(
     merged: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -1937,9 +1918,6 @@ fn merge_standard_population_annotations(
     remap: &HashMap<String, String>,
     extra_retained: &HashSet<String>,
 ) -> Result<Result<(), cadmpeg_ir::annotations::AnnotationIdentityCollision>, CodecError> {
-    // Only standard-owned entities and population-unique support surfaces
-    // survive retain_standard_population_model. The first population retains
-    // the shared payload and deduplicated carriers.
     let mut keep = |id: &str| is_standard_population_owned_id(id) || extra_retained.contains(id);
     source.retain_provenance(&mut keep);
     let mut annotations = AnnotationBuilder::resume(source);
@@ -2477,8 +2455,6 @@ fn try_decode_standard_population<'a>(
                 continue;
             }
         };
-        // A bridged plane parameter record contains the same `00 33 32`
-        // marker as its SurfacicReps carrier.  One carrier exists per tag.
         if prefix.kind == AnalyticSurfaceKind::Plane
             && !decoded_plane_targets.insert(prefix.target)
         {
@@ -2728,8 +2704,6 @@ fn try_decode_standard_population<'a>(
             .iter_mut()
             .find(|candidate| candidate.id == surface)
             .is_some_and(|carrier| {
-                // A rolling-ball jet states its whole surface; the geometry
-                // decoded beside it is not that surface's cache.
                 if matches!(procedural.definition(), ProceduralSurfaceDefinition::RollingBallJet(_)) {
                     carrier.geometry =
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
@@ -2749,8 +2723,6 @@ fn try_decode_standard_population<'a>(
             consolidated_records,
         );
     let resolved_revolution_count = resolved_consolidated_revolutions.len();
-    // The bindings this call returns are read below, through
-    // `bind_consolidated_revolution_faces_and_seams`.
     let consolidated_revolutions = match append_consolidated_revolutions(
         &mut ir,
         &mut annotations,
@@ -3283,12 +3255,10 @@ impl StandardTopologyFailure {
     }
 }
 
-/// Bounds the owner bindings of one face run.
 // resource-cap: MAX_BINDING_OPERATIONS = 4
 const MAX_BINDING_OPERATIONS: usize = 1_000_000;
 
 #[derive(Clone, PartialEq)]
-/// Exact two-sided construction evidence keyed by a standard edge identity.
 struct StandardEdgeSupport {
     /// Persistent support-surface identities in wrapper order.
     surface_object_ids: [u32; 2],
@@ -3813,7 +3783,6 @@ fn merge_standard_evidence_part<T: PartialEq>(
     }
 }
 
-/// Record each face whose known carrier is the copied surface of one of `tags`.
 fn record_copied_faces(ir: &CadIr, tags: &HashSet<u32>, families: &mut FaceFamilies) {
     if tags.is_empty() {
         return;
@@ -3845,8 +3814,6 @@ fn record_copied_faces(ir: &CadIr, tags: &HashSet<u32>, families: &mut FaceFamil
     }
 }
 
-/// Attach standard analytic carriers to faces only when every FBB face has a
-/// decoded carrier and its stored sense byte, and answer whether it did.
 fn attach_standard_faces(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -4075,20 +4042,14 @@ fn split_bezier_half(control: BezierSpan) -> (BezierSpan, BezierSpan) {
     (left, right)
 }
 
-/// A local search that stopped at its work bound before it settled an answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct SearchBounded;
 
-/// Bounds the best-first subdivision of one span. A span whose control polygon
-/// stays within tolerance of the point is never pruned, so its search would
-/// otherwise expand a full binary tree.
 // resource-cap: MAX_BEZIER_SEARCH_NODES = 4
 const MAX_BEZIER_SEARCH_NODES: usize = 1 << 16;
 
-/// The `(low, high)` range of each coordinate.
 type ControlBox = [(f64, f64); 3];
 
-/// The box of `control`.
 fn control_box(control: &[Point3]) -> ControlBox {
     let bounds = |coordinate: fn(Point3) -> f64| {
         control
@@ -4102,7 +4063,6 @@ fn control_box(control: &[Point3]) -> ControlBox {
     [bounds(|p| p.x), bounds(|p| p.y), bounds(|p| p.z)]
 }
 
-/// The distance from `point` to the box `[(x0, x1), (y0, y1), (z0, z1)]`.
 fn box_distance([(x0, x1), (y0, y1), (z0, z1)]: ControlBox, point: Point3) -> f64 {
     let axis_distance = |value: f64, low: f64, high: f64| {
         if value < low {
@@ -4118,10 +4078,6 @@ fn box_distance([(x0, x1), (y0, y1), (z0, z1)]: ControlBox, point: Point3) -> f6
         .hypot(axis_distance(point.z, z0, z1))
 }
 
-/// Collect the parameters of one quintic span within `tolerance` of `point`.
-///
-/// Returns [`SearchBounded`] when the subdivision search reaches
-/// [`MAX_BEZIER_SEARCH_NODES`]; the span then states no complete parameter set.
 fn collect_bezier_point_parameters(
     control: BezierSpan,
     range: [f64; 2],
@@ -4223,8 +4179,6 @@ fn collect_bezier_point_parameters(
     Ok(())
 }
 
-/// The one parameter at which a quintic limit curve passes within `tolerance`
-/// of `point`, or `None` when it passes nowhere or at separated parameters.
 #[cfg(test)]
 fn standard_limit_curve_point_parameter(
     curve: &NurbsCurve,
@@ -4240,7 +4194,6 @@ fn standard_limit_curve_point_parameter(
 /// a span box accepts.
 const LIMIT_CURVE_BOX_REJECT_MARGIN: f64 = 1.0e-9;
 
-/// One quintic limit curve prepared for point searches at one tolerance.
 struct LimitCurvePointSearch {
     /// Each span's controls, parameter range and control box.
     spans: Vec<(BezierSpan, [f64; 2], ControlBox)>,
@@ -4415,7 +4368,6 @@ fn standard_limit_curve_bindings(
             point_curves.entry(point).or_default().push((curve, index));
         }
     }
-    // `None`: a face whose surface is unknown holds every point.
     let mut face_points = HashMap::<usize, Option<Vec<usize>>>::new();
     for &(face, surface) in edge_faces.iter().flatten().flatten() {
         if face_points.contains_key(&face) {
@@ -4508,8 +4460,6 @@ fn standard_limit_curve_bindings(
     Ok(edge_curves)
 }
 
-/// The point of `curve` midway between two parameters, or `None` when the
-/// curve has no finite value there.
 fn limit_curve_midpoint(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
@@ -4559,8 +4509,6 @@ fn resolve_standard_limit_curve_binding(
     Some(binding)
 }
 
-/// The decoded faces and points of one face run and the stored evidence that
-/// bounds the faces.
 struct StandardTopologyInputs<'a, 'entities, 'budget, Storage> {
     ir: &'a mut CadIr,
     annotations: &'a mut AnnotationBuilder<Storage>,
@@ -4576,7 +4524,6 @@ struct StandardTopologyInputs<'a, 'entities, 'budget, Storage> {
     admission: &'a mut FamilyEntityAdmission<'entities, 'budget>,
 }
 
-/// What the attached boundaries report beside the model.
 #[derive(Default)]
 struct AttachedTopology {
     bound_limit_curves: usize,
@@ -4620,8 +4567,6 @@ fn select_journal_or_trim_plane(
     )))
 }
 
-/// Bounds the faces of the model with the stored boundaries of the face run in
-/// `spine`.
 fn attach_standard_topology(
     ctx: &DecodeContext<'_>,
     inputs: StandardTopologyInputs<'_, '_, '_, impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -4772,7 +4717,6 @@ fn charge_boundary_assumptions(
     }
 }
 
-/// Whether `topology` holds the faces and the vertex points of the model.
 fn topology_covers_model(ir: &CadIr, topology: &StandardTopology) -> bool {
     topology.faces().len() == ir.geometry.faces.len()
         && topology.vertex_points().iter().copied().eq(ir
@@ -4782,8 +4726,6 @@ fn topology_covers_model(ir: &CadIr, topology: &StandardTopology) -> bool {
             .map(Point::position))
 }
 
-/// Applies the kind of the body and gives each connected set of faces its
-/// shell.
 fn attach_standard_body(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -4799,7 +4741,6 @@ fn attach_standard_body(
     partition_standard_face_components(ir, annotations, face_components, admission)
 }
 
-/// Mint a `catia:standard:{kind}#{key}` identity.
 fn standard_id<T>(
     kind: &'static str,
     key: std::fmt::Arguments<'_>,
@@ -4809,7 +4750,6 @@ fn standard_id<T>(
     mint(id).map_err(CodecError::malformed)
 }
 
-/// The face's loop ids and their classification from its admitted boundaries.
 fn standard_face_loops(
     ir: &CadIr,
     surface: &SurfaceGeometry,
@@ -4836,7 +4776,6 @@ fn standard_face_loops(
     ))
 }
 
-/// The admitted boundaries of one face run and the carriers of their edge rows.
 struct EmitStandardTopologyInputs<'a, 'entities, 'budget, Storage> {
     ir: &'a mut CadIr,
     annotations: &'a mut AnnotationBuilder<Storage>,
@@ -4855,9 +4794,6 @@ struct EmitStandardTopologyInputs<'a, 'entities, 'budget, Storage> {
     admission: &'a mut FamilyEntityAdmission<'entities, 'budget>,
 }
 
-/// Refine `f32`-quantized standard vertices that sit at the exact `f64`
-/// intersection (or tangency) of two coplanar circular edges on a shared plane.
-/// Eliminates micro-nanometer arc crossings caused by `f32` vertex roundoff.
 fn refine_planar_circle_intersection_vertices(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -4949,7 +4885,6 @@ fn refine_planar_circle_intersection_vertices(
                 if c1.distance(c2) <= 1.0e-4 {
                     continue;
                 }
-                // Find a shared planar face containing both circle centers.
                 let shared_plane = f1
                     .into_iter()
                     .find(|face| f2.contains(face))
@@ -5001,10 +4936,6 @@ fn refine_planar_circle_intersection_vertices(
                     && ((r1 + r2 - dist) <= SHALLOW_TANGENCY_OVERLAP_MM
                         || (dist - (r1 - r2).abs()) <= SHALLOW_TANGENCY_OVERLAP_MM);
                 let (cand_2d, max_snap) = if is_shallow_tangency {
-                    // For a shallow tangent circle overlap lens, pick the exact
-                    // intersection point that lies on the approach side of BOTH
-                    // arcs (shortening both arcs so they meet cleanly without
-                    // crossing inside the micro-lens).
                     let mut cusp_pick = None;
                     if let (Some(o1), Some(o2)) = (other1, other2) {
                         let q1 = to_2d(o1);
@@ -5064,8 +4995,6 @@ fn refine_planar_circle_intersection_vertices(
                 {
                     continue;
                 }
-                // Guard: do not collapse any incident edge or degrade distance to
-                // any other incident analytic circle, plane, or revolution surface.
                 let mut ok = true;
                 for &edge_idx in incident {
                     if let Some(other_pt) = edge_vertices[edge_idx]
@@ -5151,9 +5080,6 @@ fn refine_planar_circle_intersection_vertices(
     Ok(())
 }
 
-/// Emit the edges, loops, coedges, and pcurves of the admitted topology.
-///
-/// Returns the edges whose interval the stored display samples select.
 fn emit_standard_topology(
     ctx: &DecodeContext<'_>,
     inputs: EmitStandardTopologyInputs<'_, '_, '_, impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -5634,8 +5560,6 @@ fn shell_of_face(ir: &mut CadIr, face: usize) -> Option<&mut Shell> {
     ir.geometry.shells.iter_mut().find(|item| item.id == *shell)
 }
 
-/// The points of `pcurve` at `parameters` on `surface`. `chart` maps the
-/// parameters that `pcurve` is drawn in to those of `surface`.
 fn lifted_standard_support_parameters<const N: usize>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -5668,8 +5592,6 @@ fn lifted_standard_support_parameters<const N: usize>(
 }
 
 impl StandardEdgeSupport {
-    /// The points of the support pcurve `side` at `parameters`, or `None` when
-    /// its carrier is procedural.
     fn lifted<const N: usize>(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -5692,8 +5614,6 @@ impl StandardEdgeSupport {
     }
 }
 
-/// The points of `ends` in the order in which the native support passes them,
-/// or `None` when its two lifts do not run between them.
 fn standard_native_support_endpoint_pair(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     support: &StandardEdgeSupport,
@@ -5753,7 +5673,6 @@ fn standard_native_support_endpoint_pair(
     })
 }
 
-/// Resolve native two-sided edge carriers by equal standard and native identities.
 pub(super) fn standard_native_support_edge_ids(
     supports: &[crate::families::standard::records::StandardCurveSupport],
     native_support_ids: &HashSet<u32>,
@@ -5775,9 +5694,6 @@ pub(super) fn standard_native_support_edge_ids(
     ids
 }
 
-/// Collect plane normals only from trim-packet frame vectors, which carry the
-/// stored normal's signed sense. A target with conflicting frame vectors stays
-/// unresolved.
 fn standard_plane_normals_from_face_frames(
     records: &[StandardSurfaceRecord],
     face_frame_vectors: &[Option<FiniteVector<3>>],
@@ -5861,12 +5777,9 @@ fn point_on_nurbs_surface(
     surface: &NurbsSurface,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
     let reach = NURBS_SURFACE_MEMBERSHIP_TOLERANCE.max(rounding_at(point, 1.0));
-    // Positive weights bound the surface by its control net.
     if point_outside_nurbs_control_bounds(point, surface, reach) {
         return Ok(false);
     }
-    // The search from the nearest pole finds most points on the surface before
-    // the complete search splits the surface into patches.
     let mut parameters = nearest_pole_parameters(surface, point);
     on_nurbs_surface(ctx, surface, point, reach, &mut parameters)
 }

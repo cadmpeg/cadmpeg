@@ -14,8 +14,6 @@ fn decode_bytes(bytes: &[u8]) -> DecodeResult {
         .unwrap()
 }
 
-/// The stub id of the unread remainder of a text stream that starts at
-/// `offset`.
 fn unread_part(offset: usize) -> String {
     cadmpeg_ir::unknown::part::Part::at(
         crate::registry_ids::FORMAT,
@@ -30,9 +28,6 @@ fn unread_part(offset: usize) -> String {
     .to_owned()
 }
 
-/// Asserts that one loss names the unread remainder of a text stream that
-/// starts at `offset`: the give-up of `cause`, whose text states `code`, and
-/// that no loss of `code` stands beside it.
 fn assert_unread_given_up(
     losses: &[cadmpeg_ir::report::loss::LossNote],
     offset: usize,
@@ -59,9 +54,6 @@ fn assert_unread_given_up(
     );
 }
 
-/// Decodes `first` followed by `tail`, which must keep the one body of `first`
-/// and retain `tail` under the loss of `cause` that states `code`. Returns the
-/// whole source.
 #[track_caller]
 fn assert_tail_is_unread(
     first: &[u8],
@@ -197,8 +189,6 @@ fn rejected_later_stream_retains_intervening_descriptive_lines() {
     }
 }
 
-/// A later stream whose header selects no native layout is undecoded: one
-/// `record.undecoded` names it, and a pinned decode accepts it.
 #[test]
 fn a_pinned_decode_accepts_an_undecoded_later_stream() {
     let mut source = crate::test_support::test_streams::text_sphere_stream(1.0);
@@ -221,9 +211,6 @@ fn a_pinned_decode_accepts_an_undecoded_later_stream() {
     assert_eq!(pinned.ir().geometry.faces.len(), 1);
 }
 
-/// A record that the end of input cuts before its `#` terminator is
-/// unreadable: one `record.unreadable` names it, and a pinned decode refuses
-/// it.
 #[test]
 fn a_pinned_decode_refuses_a_record_cut_by_the_end_of_input() {
     let mut source = String::from_utf8(crate::test_support::test_streams::text_sphere_stream(1.0))
@@ -306,8 +293,6 @@ End-of-ACIS-data\n";
     );
 }
 
-/// A closed cone whose apex vertex states no point: the shared ASM decode
-/// reads the vertex and leaves it out.
 const CONE_WITH_POINTLESS_APEX: &str = "23200 0 1 0 \n\
 14 cadmpeg-tests 4 ACIS 0 \n\
 1 1e-06 1e-10 \n\

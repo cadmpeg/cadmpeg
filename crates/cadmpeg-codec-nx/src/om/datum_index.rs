@@ -79,7 +79,6 @@ impl DatumIndexLane<usize> {
     }
 }
 
-/// Decode unique datum-plane index lanes ending at the logical payload boundary.
 pub(crate) fn scan(bytes: &[u8]) -> Vec<DatumIndexLane> {
     let mut lanes = Vec::new();
     for start in bytes

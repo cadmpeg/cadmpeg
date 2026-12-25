@@ -486,8 +486,6 @@ fn evaluation_fallback_uses_its_scope_and_preserves_explicit_entries() {
 fn each_wanted_evaluation_resolves_once_after_its_base() {
     let of = |key| StateBase::Evaluation(id("evaluation", key));
     let mut ir = current_document();
-    // The base of the first chain comes last, 4 and 5 name each other, and
-    // the document holds no base of 6.
     ir.design.evaluations = vec![
         evaluation(3, of(2)),
         evaluation(2, of(1)),

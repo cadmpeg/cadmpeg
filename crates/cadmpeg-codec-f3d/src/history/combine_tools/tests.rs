@@ -34,12 +34,8 @@ const CONTEXTS: [&str; 2] = [
 const TARGET: u32 = 101;
 const TOOL: u32 = 201;
 
-/// The last design link of each body: the body slot, the Design id and the
-/// Design reference.
 type Links<'a> = &'a [(i64, &'a str, i64)];
 
-/// The history of the BREP stream `source` with one state for each entry of
-/// `states`, newest first: the state id and the last design link of each body.
 fn history(source: &str, states: &[(i64, Links<'_>)]) -> AsmHistory {
     crate::test_support::history::history(
         format!("f3d:Design/Breps.BlobParts/BREP.{source}.smbh:asm-history#0"),
@@ -213,9 +209,6 @@ fn naming_space(record: u64, context: &str, blobs: &[&str]) -> DesignComponentNa
     }
 }
 
-/// The target and the tool of a `Combine` in the history `a`, after the tool
-/// with the context `context` took the slot `slot` of that history. The tool
-/// recipe stores the design link (1092, `selector`).
 fn bound(
     context: &str,
     slot: i64,
@@ -226,8 +219,6 @@ fn bound(
     charged(context, slot, selector, component_links, naming_spaces).0
 }
 
-/// `bound` with the losses after the binding, each with the position of its
-/// operand. Before it, the target and the tool have one loss each.
 fn charged(
     context: &str,
     slot: i64,
@@ -308,10 +299,6 @@ fn in_part(id: &str) -> String {
     crate::ids::qualify(id, "part").expect("a scoped identity")
 }
 
-/// The tools of one `Combine` in the root document and in the member `part`.
-/// Both documents name the same component histories `a` and `b`, and `slot` is
-/// the body of `b` that the recipe of the tool stores in each. The histories
-/// of `part` have released their projection rows when `finalized` is set.
 fn bound_in_two_documents(slots: [i64; 2], finalized: bool) -> [DesignBodyRecipeOperand; 2] {
     let mut histories = Vec::new();
     let mut operands = Vec::new();
@@ -380,7 +367,6 @@ fn a_tool_selects_the_body_of_the_component_in_its_own_document() {
     }
 }
 
-/// The first occurrence `record` of the component `component` in `stream`.
 fn carrier(stream: &str, record: u32, component: u64) -> DesignComponentOccurrence {
     DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
         id: format!("{stream}:design-component-occurrence#{record}"),
@@ -401,7 +387,6 @@ fn carrier(stream: &str, record: u32, component: u64) -> DesignComponentOccurren
     .unwrap()
 }
 
-/// `count` expanded instances of `carrier`.
 fn instances(
     carrier: &DesignComponentOccurrence,
     count: usize,

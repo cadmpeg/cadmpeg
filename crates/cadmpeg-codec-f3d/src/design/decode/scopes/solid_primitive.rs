@@ -32,15 +32,10 @@ use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
 
 mod cylinder;
 
-/// Type GUID of the support-face selection reference of the typed-reference box.
 const TYPE_GUID_SUPPORT_FACE: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
-/// Type GUID of the placement-construction reference of the typed-reference box.
 const TYPE_GUID_PLACEMENT: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
-/// Type GUID of the five parameter-owner references of the typed-reference box.
 const TYPE_GUID_OWNER: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
-/// Type GUID of the result-record reference of the typed-reference box.
 const TYPE_GUID_RESULT: &str = "CAA90BED-408E-4F03-A4E5-B1552D95C8EE";
-/// Ordered scope-reference roles of the typed-reference box.
 const TYPED_BOX_TABLE_GUIDS: [&str; 8] = [
     TYPE_GUID_SUPPORT_FACE,
     TYPE_GUID_PLACEMENT,
@@ -51,15 +46,12 @@ const TYPED_BOX_TABLE_GUIDS: [&str; 8] = [
     TYPE_GUID_OWNER,
     TYPE_GUID_RESULT,
 ];
-/// The support selection, placement, five parameter owners and result of a
-/// marked-reference box.
 const BOX_MEMBERS: usize = 8;
 /// The GUID count, 36 code units and three zero bytes before the reference
 /// count.
 const BOX_GUID_TO_REFERENCE_COUNT: usize =
     marked_box::REFERENCE_COUNT - marked_box::GUID_CODE_UNIT_COUNT;
 const MATRIX_LEN: usize = 16 * size_of::<f64>();
-/// Ordered-reference index named by each of the seven prefix references.
 const TYPED_BOX_PREFIX_MEMBERS: [usize; 7] = [7, 2, 3, 4, 1, 5, 6];
 
 pub(super) fn exact_solid_primitive(
@@ -73,7 +65,6 @@ pub(super) fn exact_solid_primitive(
         return super::torus::decode(bytes, records, scope).map(DesignSolidPrimitive::Torus);
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    // A frame that the shifted reader accepts keeps the shifted reading.
     let cylinder_prologue = (scope.kind_name() == "CylinderPrimitive"
         && exact_shifted_cylinder_primitive_prologue(bytes, scope, start).is_none())
     .then(|| cylinder::read_extended_prologue(bytes, scope, start))
@@ -336,7 +327,6 @@ fn exact_marked_reference_box_prologue(
         }
         _ => None,
     };
-    // The body runs before the GUID move it and the fields after it.
     let (guid, zeros) = match fixed {
         Some(offsets) => offsets,
         None => (
@@ -412,9 +402,6 @@ fn exact_marked_reference_box_prologue(
     })
 }
 
-/// The typed-reference `BoxPrimitive` prologue: operation, seven prefix
-/// references, rigid frame, null-GUID tail and the eight-entry typed
-/// reference table, each checked against the scope's decoded references.
 fn exact_typed_reference_box_prologue(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -722,7 +709,6 @@ fn cylinder_transform_preserves_projected_geometry(transform: &SketchPlacementMa
         && (transform[2][2] - 1.0).abs() <= EPS_CYLINDER_FRAME
 }
 
-/// The source kinds of the five box parameters, in the order of the box fields.
 const BOX_PARAMETER_KINDS: [&str; 5] = [
     "DistanceX",
     "DistanceY",
@@ -731,13 +717,8 @@ const BOX_PARAMETER_KINDS: [&str; 5] = [
     "OffsetDistanceY",
 ];
 
-/// The source kinds of the two cylinder parameters, in the order of the
-/// cylinder fields.
 const CYLINDER_PARAMETER_KINDS: [&str; 2] = ["Height", "Diameter"];
 
-/// The primitive owners in the order of `kinds`: by the source kind of the
-/// parameter that each owner holds, else by local ordinal; and whether the
-/// source kinds place them.
 fn primitive_owners<'a, const N: usize>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],
@@ -787,7 +768,6 @@ fn all_some<T: Copy, const N: usize>(values: [Option<T>; N]) -> Option<[T; N]> {
     Some(all)
 }
 
-/// The owners that `scope` lists and that name it as their scope.
 fn scope_owners<'a>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],

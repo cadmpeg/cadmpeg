@@ -31,7 +31,6 @@ use crate::feature::definitions::{
 use crate::feature::entity::FeatureEntityTableEntry;
 use crate::surface::SurfaceParameterRecord;
 
-/// Placement sources that hold nothing; a test states the lists it reads.
 const NO_SOURCES: PlacementSources<'static> = PlacementSources {
     datums: &[],
     surface_rows: &[],

@@ -21,12 +21,10 @@ use crate::test_support::test_parameters::text;
 mod withheld_sketches;
 
 pub(super) const PLANE: u8 = 4;
-/// The feature under test.
 pub(super) const USER: u8 = 5;
 pub(super) const SKETCH: u8 = 8;
 const PROFILE: u8 = 9;
 
-/// A decode with no design finding.
 pub(super) fn admit(stream: &[u8]) -> EditableDecodeResult {
     let result = decode(outer_container_catpart(stream).0, &DecodeOptions::default());
     assert_eq!(design_findings(&result), Vec::<String>::new());
@@ -38,7 +36,6 @@ pub(super) fn admit(stream: &[u8]) -> EditableDecodeResult {
     result
 }
 
-/// A part whose body lists the feature `user` alone.
 pub(super) fn user(user: NamedEntity, operands: Vec<NamedEntity>) -> EditableDecodeResult {
     let mut records = vec![user];
     records.extend(operands);
@@ -55,8 +52,6 @@ pub(super) fn operation(ir: &CadIr, entity_id: u8) -> Value {
     to_value(&feature.definition.operation).unwrap()["value"].clone()
 }
 
-/// The kind of a picked target, and the entity of a target that is no
-/// native record.
 fn target(pick: &Value) -> String {
     let target = &pick["target"];
     let kind = target["kind"].as_str().unwrap();
@@ -70,7 +65,6 @@ fn target(pick: &Value) -> String {
     }
 }
 
-/// The anchor kind and the targets of a selection.
 pub(super) fn picks(selection: &Value) -> (String, Vec<String>) {
     (
         selection["at"]["kind"].as_str().unwrap().to_owned(),
@@ -83,7 +77,6 @@ pub(super) fn picks(selection: &Value) -> (String, Vec<String>) {
     )
 }
 
-/// The selection of a construction with one input.
 pub(super) fn built(construction: &Value) -> (String, Vec<String>) {
     let inputs = construction["inputs"].as_array().unwrap();
     assert_eq!(inputs.len(), 1);
@@ -101,7 +94,6 @@ pub(super) fn at(anchor: &str, targets: &[&str]) -> (String, Vec<String>) {
     )
 }
 
-/// The stored expression of the parameter that a dimension names.
 pub(super) fn stored(result: &EditableDecodeResult, dimension: &Value) -> String {
     assert_eq!(dimension["kind"], "parameter", "{dimension}");
     let parameter = result
@@ -146,8 +138,6 @@ fn profile() -> NamedEntity {
     NamedEntity::new(PROFILE, "Profile").list("ProfileList", &[SKETCH])
 }
 
-/// The limit `entity_id` with its length and its kind in the next two
-/// entities.
 fn limit(entity_id: u8, value: f64, stored: u8) -> [NamedEntity; 3] {
     [
         NamedEntity::new(entity_id, "Limit")
@@ -189,8 +179,6 @@ fn body(ir: &CadIr) -> (Vec<(&'static str, u32)>, Option<Rollback>) {
     (members.iter().map(member).collect(), rollback.clone())
 }
 
-/// A pad sweeps the one sketch of its profile between its two lengths. The
-/// sketch that no list holds is a member right before the pad.
 #[test]
 fn a_pad_sweeps_its_sketch_between_its_limits() {
     let result = user(pad(), pad_operands(limit(10, 12.5, 0)));
@@ -226,9 +214,6 @@ fn a_pad_sweeps_its_sketch_between_its_limits() {
     }
 }
 
-/// Kind 2 ends at the next face, kinds 3 and 6 end at the last material, kinds
-/// 4 and 5 end at the element that `Init` selects, and any other kind is
-/// stated as stored.
 #[test]
 fn a_limit_kind_selects_the_end_of_a_pad() {
     for (stored, end, code) in [
@@ -253,8 +238,6 @@ fn a_limit_kind_selects_the_end_of_a_pad() {
     }
 }
 
-/// An extrude whose end lies before its start runs the other way, between the
-/// same two planes.
 #[test]
 fn a_pad_with_a_negative_depth_runs_the_other_way() {
     let result = user(pad(), pad_operands(limit(10, -12.5, 0)));
@@ -266,8 +249,6 @@ fn a_pad_with_a_negative_depth_runs_the_other_way() {
     }
 }
 
-/// A direction record without `Rev` leaves the sense unread, and a direction
-/// that selects an element is parallel to it.
 #[test]
 fn a_pad_runs_along_the_element_of_its_direction() {
     for (along, kind) in [(PROFILE, "profile_normal"), (PLANE, "along")] {
@@ -287,7 +268,6 @@ fn a_pad_runs_along_the_element_of_its_direction() {
     }
 }
 
-/// A direction with stored components has them, against `Rev`.
 #[test]
 fn a_pad_runs_along_stored_components() {
     for (reversed, z) in [(0, 1.0), (1, -1.0)] {
@@ -314,9 +294,6 @@ fn a_pad_runs_along_stored_components() {
     }
 }
 
-/// An axis of a sketch is a selected element of that sketch, also where the
-/// sketch is not the profile. A wireframe feature that no list holds is a
-/// member of the part's group. An element of another document stays native.
 #[test]
 fn a_pad_runs_along_an_element_that_no_list_holds() {
     let along = |record: NamedEntity| {
@@ -345,7 +322,6 @@ fn a_pad_runs_along_an_element_that_no_list_holds() {
 
 #[test]
 fn external_records_stay_native_skip_labels_and_nesting_and_deduplicate() {
-    // 1. External FeatureREDGE carrying an unread Label must stay native without charging DesignNamesUnstated.
     let mut operands = pad_operands(limit(10, 12.5, 0));
     operands[2] = NamedEntity::new(16, "Axis1").one("Direction", 17);
     operands.push(
@@ -371,7 +347,6 @@ fn external_records_stay_native_skip_labels_and_nesting_and_deduplicate() {
     ));
     assert!(!has_loss(&result, CatiaLossCode::DesignNamesUnstated, ""));
 
-    // 2. External unlisted GSMIntersect must not nest or charge DesignFeaturesUngrouped.
     let mut operands = pad_operands(limit(10, 12.5, 0));
     operands[2] = NamedEntity::new(16, "Axis1").one("Direction", 17);
     operands.push(NamedEntity::new(17, "GSMIntersect").one("FromExternalSpecification", 19));
@@ -396,7 +371,6 @@ fn external_records_stay_native_skip_labels_and_nesting_and_deduplicate() {
         "1 selected record(s)"
     ));
 
-    // 3. External GSMPlane listed in an unordered set stays native when picked, and repeated picks count once.
     let stream = named_stream(&[
         NamedEntity::new(2, "MechanicalPart")
             .named("Part1")
@@ -436,8 +410,6 @@ fn external_records_stay_native_skip_labels_and_nesting_and_deduplicate() {
     ));
 }
 
-/// A member of a set selects the result of a member of another set in the
-/// current state.
 #[test]
 fn a_member_of_a_set_selects_the_result_of_another_set() {
     let result = admit(&named_stream(&[
@@ -462,8 +434,6 @@ fn a_member_of_a_set_selects_the_result_of_another_set() {
     );
 }
 
-/// `Thin` one marks a thin wall, and `NeutralFiber` one centers it. The two
-/// thicknesses are stored without a wall also.
 #[test]
 fn a_thin_pad_has_a_wall_about_its_profile() {
     for (thin, neutral, thickness) in [
@@ -558,7 +528,6 @@ fn a_sketch_listed_after_its_user_moves_before_it() {
     assert_eq!(member(&next), ("feature", 20));
 }
 
-/// A feature of a second body picks the sketch in the state right after it.
 #[test]
 fn a_sketch_of_another_body_is_picked_after_its_feature() {
     let mut records = vec![
@@ -620,8 +589,6 @@ fn a_shaft_turns_about_an_axis_of_its_sketch() {
     }
 }
 
-/// A shaft without an `Axis`, or with one that has no direction, turns about
-/// the center line of its sketch. That line is marked as an axis.
 #[test]
 fn a_shaft_turns_about_the_center_line_of_its_sketch() {
     let shaft = || NamedEntity::new(USER, "Shaft").one("Profile", PROFILE);
@@ -666,8 +633,6 @@ fn turns_about_the_center_line(shaft: NamedEntity) {
     ));
 }
 
-/// An axis that selects an edge of a sketch line is that line. An edge without
-/// a sketch line stays a native pick.
 #[test]
 fn a_shaft_turns_about_a_selected_sketch_line() {
     let line = |entity_id, number| {
@@ -796,8 +761,6 @@ fn a_variable_ribbon_states_a_radius_at_each_point() {
     assert!(has_loss(&result, CatiaLossCode::DesignBlendSizeUnread, ""));
 }
 
-/// `Mode` 0 is two lengths. `Mode` 1 is a length and an angle, and so is a
-/// ribbon without a mode.
 #[test]
 fn a_chamfer_mode_selects_the_form_of_its_size() {
     for (mode, form) in [
@@ -837,8 +800,6 @@ fn a_chamfer_mode_selects_the_form_of_its_size() {
     }
 }
 
-/// A hole starts at the points of its sketch. `BottomType` 1 is a drill
-/// point, and `TypeObject` is the recess at its start.
 #[test]
 fn a_hole_states_its_points_its_depth_and_its_recess() {
     let result = user(
@@ -937,7 +898,6 @@ fn label(entity_id: u8, name: &'static str, value: &'static str) -> NamedEntity 
         .stores(Stored::Text(value))
 }
 
-/// The lengths of a thread, and its hand.
 fn thread_values(result: &EditableDecodeResult, thread: &Value) -> Vec<String> {
     let mut values = ["major_diameter", "minor_diameter", "pitch"]
         .into_iter()
@@ -949,8 +909,6 @@ fn thread_values(result: &EditableDecodeResult, thread: &Value) -> Vec<String> {
     values
 }
 
-/// A thread has its size from its standard, and a minor diameter that is less
-/// than its major one. A size without a standard is an option.
 #[test]
 fn a_thread_states_its_size_and_its_length() {
     for (minor, standard) in [(4.1, true), (0.0, false)] {
@@ -1062,10 +1020,6 @@ fn a_threaded_hole_without_size_keeps_standard_under_standard_table() {
     assert!(options["catia:StandardType"].is_null());
 }
 
-/// A counterdrill is a counterbore with a cone from its wall to the bore. Its
-/// `Angle` is the whole angle of the cone. The angle of a tapered hole is the
-/// whole angle of its wall, and the slope of the wall is half of it. The part
-/// names a recess without a reading.
 #[test]
 fn a_hole_states_a_counterdrill_and_a_taper() {
     let hole = |recess: NamedEntity| {
@@ -1117,8 +1071,6 @@ fn a_hole_states_a_counterdrill_and_a_taper() {
     }
 }
 
-/// A run exists for each `Line` that a rectangular pattern selects. The
-/// stored seed position starts at one.
 #[test]
 fn a_rectangular_pattern_has_a_run_for_each_line() {
     let result = admit(&named_part(
@@ -1171,7 +1123,6 @@ fn ends(result: &EditableDecodeResult) -> [String; 2] {
     ["start", "end"].map(|end| span[end]["kind"].as_str().expect("an end").to_owned())
 }
 
-/// A pad with one stored limit keeps it, and the other end is unread.
 #[test]
 fn a_pad_keeps_the_one_limit_that_it_stores() {
     for (field, expected) in [
@@ -1226,9 +1177,6 @@ fn blend_sets(
     )
 }
 
-/// A constant ribbon without a `Radius` field, and a variable one without a
-/// `FilletRadiusList`, has the radius of the last constant ribbon with the
-/// field. A size without a reading starts a set without a size.
 #[test]
 fn a_ribbon_with_an_unread_radius_is_a_set_without_a_size() {
     let ribbon = |class| NamedEntity::new(0, class);
@@ -1287,8 +1235,6 @@ fn a_first_variable_ribbon_without_radii_is_reported_once() {
     );
 }
 
-/// A chamfer ribbon with a part of its size keeps that part. A `Mode` other
-/// than 0 and 1 has no reading.
 #[test]
 fn a_chamfer_ribbon_with_an_unread_size_is_a_set_of_its_own() {
     let ribbon = || NamedEntity::new(0, "ChamferRibbon");
@@ -1311,10 +1257,6 @@ fn a_chamfer_ribbon_with_an_unread_size_is_a_set_of_its_own() {
     }
 }
 
-/// The parameters of a part whose body lists two features of `class`. Both
-/// select with `field` the first record of a chain of `link` records, each of
-/// which selects the next one with `next`. The chain is longer than a call
-/// stack holds, and it ends at a length.
 fn chained(
     [class, field, link, next]: [&'static str; 4],
 ) -> Vec<cadmpeg_ir::design::parameter::DesignParameter> {
@@ -1391,9 +1333,6 @@ fn chained(
     result.ir().design.parameters.clone()
 }
 
-/// The records of a chain of operand records each have one owner: the first
-/// feature that reaches the chain. A surface feature looks for the sketches of
-/// the whole chain.
 #[test]
 fn a_long_chain_of_records_belongs_to_the_first_feature_that_reaches_it() {
     for names in [
@@ -1411,7 +1350,6 @@ fn a_long_chain_of_records_belongs_to_the_first_feature_that_reaches_it() {
     }
 }
 
-/// The one term of a rule: the rule, the seeds, and the propagation.
 pub(super) fn term(selection: &Value) -> (String, Vec<String>, Value) {
     let terms = selection["picks"]["value"]["terms"].as_array().unwrap();
     assert_eq!(terms.len(), 1);
@@ -1427,8 +1365,6 @@ pub(super) fn term(selection: &Value) -> (String, Vec<String>, Value) {
     )
 }
 
-/// An extract and a boundary state the selected element and how the selection
-/// extends from it.
 #[test]
 fn an_extract_states_its_seed_and_its_propagation() {
     let source = || NamedEntity::new(10, "GSMExtrude");
@@ -1436,7 +1372,6 @@ fn an_extract_states_its_seed_and_its_propagation() {
         let record = NamedEntity::new(USER, class)
             .one(field, 10)
             .property(mode, Property::Integer(value));
-        // The body lists the seed only where it is a feature.
         let members: &[u8] = if seed.class.starts_with("Feature") {
             &[USER]
         } else {
@@ -1490,7 +1425,6 @@ fn an_extract_states_its_seed_and_its_propagation() {
     assert_eq!((vertex.2.as_str(), vertex.3), ("off", false));
 }
 
-/// The vertices that end a boundary are not stated.
 #[test]
 fn a_boundary_between_two_vertices_is_charged() {
     let record = NamedEntity::new(USER, "GSMBoundary")

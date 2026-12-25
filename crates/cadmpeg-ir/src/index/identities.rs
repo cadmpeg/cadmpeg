@@ -71,7 +71,6 @@ impl Hasher for IdentityHasher {
 /// Builds the fast deterministic hasher of identity tables.
 pub type FastBuildHasher = BuildHasherDefault<IdentityHasher>;
 
-/// Hash a string key directly with [`IdentityHasher`].
 #[inline]
 pub(crate) fn hash_str(key: &str) -> u64 {
     let mut hasher = IdentityHasher::default();
@@ -85,7 +84,6 @@ struct FlatStrSlot<'a, V> {
     value: V,
 }
 
-/// Append-only open-addressing map keyed by borrowed `&'a str`.
 pub(crate) struct FlatStrMap<'a, V> {
     slots: Vec<Option<FlatStrSlot<'a, V>>>,
     len: usize,
@@ -266,7 +264,6 @@ impl<'a, V> FlatStrMap<'a, V> {
     }
 }
 
-/// Membership query over a set of identities.
 pub(crate) trait IdentitySet {
     fn contains(&self, id: &str) -> bool;
 }
@@ -289,7 +286,6 @@ pub(crate) struct BorrowedIdentities<'ir, T = ()> {
     len: usize,
 }
 
-/// The values stored under one identity, in insertion order.
 struct Slots<T> {
     first: T,
     /// Duplicate slots after `first`; empty, and unallocated, for a unique identity.
@@ -343,12 +339,10 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
         self.slots.contains_key(id)
     }
 
-    /// Return the last inserted value with the complete identity.
     pub(crate) fn get(&self, id: &str) -> Option<&T> {
         self.slots.get(id).map(Slots::last)
     }
 
-    /// Return a value only when the complete identity occurs once.
     pub(crate) fn get_unique(&self, id: &str) -> Option<&T> {
         self.slots
             .get(id)
@@ -356,7 +350,6 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
             .map(|slots| &slots.first)
     }
 
-    /// Insert one absent identity.
     pub(crate) fn insert_unique(&mut self, id: &'ir str, value: T) -> bool {
         match self.slots.entry(id) {
             Entry::Occupied(_) => false,
@@ -368,7 +361,6 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
         }
     }
 
-    /// Replace the last matching value or admit a new identity slot.
     pub(crate) fn insert(&mut self, id: &'ir str, value: T) -> Option<T> {
         match self.slots.entry(id) {
             Entry::Occupied(mut entry) => {
@@ -405,7 +397,6 @@ mod tests {
         let slots: std::collections::BTreeSet<u64> = (0..COUNT)
             .map(|index| hasher.hash_one(format!("test:model:curve#D{index}").as_str()) & 0x1fff)
             .collect();
-        // 4096 keys over 8192 slots fill about 3200 when the hash is uniform.
         assert!(slots.len() > 3000, "{} distinct slots", slots.len());
     }
 

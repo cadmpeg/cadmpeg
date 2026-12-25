@@ -11,7 +11,6 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::CadIr;
 use serde_json::Value;
 
-/// Two placements of a component that one joint of `kind` joins.
 fn pair(kind: &str, flip: bool, values: &Value, limits: &Value) -> Value {
     let snap = json!({"type": "frame", "origin": [0.0, 0.0, 0.0], "x": [1.0, 0.0, 0.0],
         "z": [0.0, 0.0, 1.0]});
@@ -37,7 +36,6 @@ fn joint(ir: &CadIr) -> &Joint {
     joint
 }
 
-/// The first joint record of the document that `ir` gives.
 fn written(ir: &CadIr) -> Result<Value, EncodeError> {
     let plan = crate::test_support::encoder().plan(
         EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
@@ -78,8 +76,6 @@ fn a_joint_with_limits_is_written_as_it_was_read() {
     }
 }
 
-/// A record measures a limit from its offset and its angle, and a model from
-/// where the two frames meet. The ends of a range come in either order.
 #[test]
 fn the_limits_of_a_joint_start_where_its_frames_meet() {
     for flip in [false, true] {

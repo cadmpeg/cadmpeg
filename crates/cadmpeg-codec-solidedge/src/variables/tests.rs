@@ -88,7 +88,6 @@ fn jdim_payload(kind: u8, value: f64, comment: Option<&str>, zero_tail_len: usiz
 }
 
 fn assoc_payload(ports: &[(u16, u32)], formula: &str) -> Vec<u8> {
-    // 8-byte object frame + 62 header bytes place sig_len at object offset 70.
     let mut out = vec![0_u8; 62];
     let mut sig = String::new();
     for (idx, _) in ports.iter().enumerate() {
@@ -308,9 +307,7 @@ fn filters_system_groups_shadows_and_enums_and_emits_neutral_formulas() {
         (2, 22, jdim_payload(1, 0.08, Some("note"), 52)),
         (2, 23, jdim_payload(1, 0.13, None, 52)),
         (2, 24, jdim_payload(1, 0.04, None, 52)),
-        // Unnamed internal constant that must not be emitted.
         (1, 30, dvo_payload(13.0, 58, 0x0001)),
-        // Formulas: 0E$1+$2, 0E$1/2, and an ignored 0M link.
         (
             3,
             40,
@@ -435,7 +432,6 @@ fn non_neutral_formula_stays_source_and_charges_loss() {
 fn invalid_name_manager_charges_parameters_unread() {
     let classes = ["Name Manager object"];
     let mut bad = nm_payload(&[(20, "x", NmOwner::None)]);
-    // Replace owner tag 0 with unsupported tag 9.
     let len = bad.len();
     bad[len - 5..len - 1].copy_from_slice(&9_u32.to_le_bytes());
     let (ir, losses) = run_cluster_project(&classes, &[(0, 1, bad)]);
@@ -481,7 +477,6 @@ fn full_decode_links_extrude_depth_to_owned_parameter() {
     );
     let result: DecodeResult = decode(doc);
     assert_eq!(neutral_errors(result.ir()), Vec::<String>::new());
-    // Without a Name Manager object, no parameters are emitted.
     assert!(result.ir().design.parameters.is_empty());
 
     let classes = [
@@ -491,7 +486,7 @@ fn full_decode_links_extrude_depth_to_owned_parameter() {
         "CLSID_JProfile",
     ];
     let mut part = vec![0_u8; crate::layout::function_object::BLOCK_COUNT - 8];
-    part.extend_from_slice(&0_u32.to_le_bytes()); // block length = 0
+    part.extend_from_slice(&0_u32.to_le_bytes());
     let fn_name = b"JMProtrusionFunction\0";
     part.extend_from_slice(&u32::try_from(fn_name.len()).unwrap().to_le_bytes());
     part.extend_from_slice(fn_name);
@@ -751,7 +746,6 @@ fn round_links_multiple_edge_sets_and_ignores_neighbouring_slot() {
                 crate::layout::round_slots::PROXY + crate::dressup::ROUND_STRIDE,
                 51,
             ),
-            // Neighbouring slot holding a variable with the same value as set 0.
             (r0_at - 4, 32),
             (r0_at, 30),
             (r1_at, 31),
@@ -805,7 +799,7 @@ fn round_links_multiple_edge_sets_and_ignores_neighbouring_slot() {
         (1, 30, jdim_payload(2, 0.003, None, 52)),
         (1, 31, jdim_payload(2, 0.005, None, 52)),
         (1, 32, jdim_payload(2, 0.003, None, 52)),
-        (1, 99, jdim_payload(2, 0.004, None, 52)), // unnamed: normal, no loss
+        (1, 99, jdim_payload(2, 0.004, None, 52)),
         (2, 10, round_multi),
         (2, 11, round_plain),
         (3, 50, vec![0_u8; 8]),
@@ -1683,8 +1677,6 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
     );
 
     let classes = ["Name Manager object", "CLSID_JDim"];
-    // Build a kind=4 diameter JDim whose primary slot holds the radius (0.010 m)
-    // while its trailing displayed value holds the diameter (0.020 m).
     let mut diam = vec![0_u8; 202];
     diam[0] = 4;
     diam[136..140].copy_from_slice(&1_u32.to_le_bytes());

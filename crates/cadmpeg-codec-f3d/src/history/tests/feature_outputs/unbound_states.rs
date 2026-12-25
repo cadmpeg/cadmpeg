@@ -8,8 +8,6 @@ use std::collections::HashMap;
 
 type Bound = (Vec<cadmpeg_ir::ids::BodyId>, Vec<String>);
 
-/// A scope that stores state 1 and no previous state, its feature, the
-/// history that holds states 1 and 0, and the active body of its output.
 fn unstored_previous() -> (
     FeatureRow,
     crate::records::feature::scope::DesignParameterScope,
@@ -26,7 +24,6 @@ fn unstored_previous() -> (
     (feature, scope, history, body)
 }
 
-/// A second history that holds state 1 alone and links it to no state.
 fn abstaining_tail() -> AsmHistory {
     crate::test_support::history::history(
         "f3d:asm-history#2".into(),
@@ -37,7 +34,6 @@ fn abstaining_tail() -> AsmHistory {
     )
 }
 
-/// A second history that holds state 1 alone and links it to `previous`.
 fn linked_tail(previous: i64) -> AsmHistory {
     let mut tail = abstaining_tail();
     tail.states_mut()[0]
@@ -112,13 +108,6 @@ fn producers<'a>(
     )
 }
 
-/// The previous state of a scope that stores none is the state to which its
-/// bound history links its state, else the one state to which the histories
-/// that hold its state link it. A history that links the state to no state
-/// abstains. The feature binds its output through that pair. Histories that
-/// link the state to different states, a history that links it to two, and
-/// histories that link it to none charge the binding with that reason. When
-/// no history holds the state, nothing is charged.
 #[test]
 fn a_held_state_binds_through_the_previous_state_its_histories_link() {
     let (feature, scope, history, body) = unstored_previous();
@@ -502,9 +491,6 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
     }
 }
 
-/// A Base Feature whose stored bodies resolved takes those bodies as its
-/// outputs after the history pass, and a Base Feature projected as inserted
-/// copies takes the copies, so neither drops anything at an unlinked state.
 #[test]
 fn a_resolved_base_feature_with_an_unlinked_state_is_not_charged() {
     let (mut feature, scope, history, body) = unstored_previous();

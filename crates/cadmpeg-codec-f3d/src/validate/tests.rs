@@ -39,7 +39,6 @@ mod repro_fragments;
 mod subentity_tags;
 mod xref;
 
-/// The document decoded from the generated archive with its protein assets.
 #[track_caller]
 fn generated_ir() -> cadmpeg_ir::CadIr {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
@@ -49,14 +48,12 @@ fn generated_ir() -> cadmpeg_ir::CadIr {
     decoded.into_parts().0
 }
 
-/// The findings of native validation for `ir`.
 #[track_caller]
 pub(super) fn native_findings(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, ir))
         .expect("validate the native namespace")
 }
 
-/// The validation context of the F3D codec over `ir` and `native`.
 fn validation_ctx<'a, 'd>(
     ir: &'a cadmpeg_ir::CadIr,
     native: &'a crate::native::F3dNative,
@@ -65,7 +62,6 @@ fn validation_ctx<'a, 'd>(
     super::Ctx::new(ir, native, decode, F3dCodec.native_token())
 }
 
-/// The findings `validate` adds for `native` beside the unit cube.
 fn findings_of(
     native: &crate::native::F3dNative,
     validate: impl FnOnce(&super::Ctx<'_, '_>, &mut Vec<cadmpeg_ir::report::check::Finding>),
@@ -269,8 +265,6 @@ fn shared_sketch_identities(owners: [Option<u32>; 2]) -> (cadmpeg_ir::CadIr, Str
     (ir, point_id, curve_id)
 }
 
-/// A sketch point identity is unique within its Sketch. Distinct curve records
-/// of one Sketch can carry one `(primary, secondary)` identity pair.
 #[test]
 fn validation_rejects_shared_point_identities_and_accepts_shared_curve_identities() {
     let (ir, point_id, curve_id) = shared_sketch_identities([Some(100), Some(100)]);

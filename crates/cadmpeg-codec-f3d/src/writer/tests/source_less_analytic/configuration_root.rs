@@ -21,7 +21,6 @@ use crate::F3dCodec;
 
 const ENTRY: &str = "FusionAssetName[Active]/DesignConfigurationTable.123.dsgcfg";
 
-/// `archive` decoded, with no source and no unknown native records.
 fn source_less(archive: Vec<u8>) -> cadmpeg_ir::CadIr {
     let decoded = EditableDecodeResult::from(
         F3dCodec
@@ -31,14 +30,11 @@ fn source_less(archive: Vec<u8>) -> cadmpeg_ir::CadIr {
     unsourced(decoded.ir())
 }
 
-/// An archive that holds the generated configuration document.
 fn configured() -> Vec<u8> {
     let payload = serde_json::to_vec(&generated_configuration_document()).unwrap();
     f3d_with_configuration(&synthetic_geometry_smbh(), ENTRY, &payload)
 }
 
-/// [`configured`] with a root record of index [`ROOT_RECORD`] that names row
-/// `large`.
 fn rooted() -> Vec<u8> {
     with_root_segment(
         configured(),
@@ -46,7 +42,6 @@ fn rooted() -> Vec<u8> {
     )
 }
 
-/// Whether a type row of `ir`'s Design `MetaStream` lists record `index`.
 fn listed(ir: &cadmpeg_ir::CadIr, index: u32) -> bool {
     f3d_native(ir).design_types.iter().any(|design_type| {
         design_type
@@ -56,7 +51,6 @@ fn listed(ir: &cadmpeg_ir::CadIr, index: u32) -> bool {
     })
 }
 
-/// The losses of `report` that charge the generated root type row.
 fn generated_type_losses(report: &cadmpeg_ir::report::export::ExportReport) -> usize {
     report
         .losses
@@ -68,8 +62,6 @@ fn generated_type_losses(report: &cadmpeg_ir::report::export::ExportReport) -> u
         .count()
 }
 
-/// The report of `ir` written without a source, and the written file
-/// decoded again.
 pub(super) fn write_and_decode(
     ir: &cadmpeg_ir::CadIr,
 ) -> (
@@ -80,8 +72,6 @@ pub(super) fn write_and_decode(
     (report, decode(bytes, "source-less round trip"))
 }
 
-/// No `export:native.records-omitted` loss of `report` charges the
-/// configuration documents of `written`.
 fn assert_configuration_tables_not_omitted(
     report: &cadmpeg_ir::report::export::ExportReport,
     written: &cadmpeg_ir::CadIr,
@@ -96,8 +86,6 @@ fn assert_configuration_tables_not_omitted(
     }
 }
 
-/// `round_trip` holds the configuration documents and configurations of
-/// `written`, and its root record names row `row` of table `1`.
 pub(super) fn assert_active_row_written(
     round_trip: &cadmpeg_ir::codec::DecodeResult,
     written: &cadmpeg_ir::CadIr,
@@ -299,7 +287,6 @@ fn a_cleared_active_row_leaves_only_written_records_in_the_type_table() {
     );
 }
 
-/// A source-less design whose one table holds row `row`, active.
 fn active_row_document(row: &str) -> cadmpeg_ir::CadIr {
     let payload = serde_json::to_vec(&table_document(
         "1",
@@ -349,8 +336,6 @@ fn a_wide_row_id_is_cut_in_the_root_record_and_its_table() {
     assert_eq!(rows, [cut.as_str()]);
 }
 
-/// No `export:native.records-omitted` loss of `report` drops the Design
-/// stream.
 fn assert_design_stream_written(report: &cadmpeg_ir::report::export::ExportReport) {
     assert!(
         report.losses.iter().all(|loss| {
@@ -453,8 +438,6 @@ fn a_document_read_from_cadir_writes_its_tables_with_and_without_the_sidecar() {
 const DESIGN: &[u8] =
     include_bytes!("../../../../tests/golden/fixtures/design_sketch_constraints.f3d");
 
-/// A design with features and a table document whose one column is a
-/// property, so that no column names a feature.
 fn designed() -> Vec<u8> {
     use crate::test_support::configuration_table::{property_target, string_cell};
     designed_with(&table_document(
@@ -468,7 +451,6 @@ fn designed() -> Vec<u8> {
     ))
 }
 
-/// [`DESIGN`] with table document `document`.
 fn designed_with(document: &impl serde::Serialize) -> Vec<u8> {
     use std::io::Write;
     let mut zip = zip::ZipWriter::new_append(Cursor::new(DESIGN.to_vec())).unwrap();

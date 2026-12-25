@@ -22,10 +22,6 @@ const EPS_PLANAR_COORDINATE: f64 = 1.0e-12;
 const EPS_FILLET_ANGULAR_SWEEP: f64 = 1.0e-9;
 const EPS_FILLET_ARC_WEIGHT: f64 = 1.0e-6;
 
-/// Names one saved-section spline entity by its stored entity identifier and
-/// the byte offset of its entity label. A saved section states the entity
-/// identifier only for entities the solver kept, so the byte offset is the
-/// identity for the rest.
 fn saved_spline_record(
     spline: &crate::feature::definitions::FeatureSavedSpline,
 ) -> impl std::fmt::Display + '_ {
@@ -84,12 +80,6 @@ pub(in super::super) fn extruded_geometry_surface(
     }
 }
 
-/// The clamped cubic interpolation system of one parameter sequence, shared by
-/// every curve that interpolates samples at those parameters.
-///
-/// Each interior sample is a simple knot, where three cubic basis functions are
-/// nonzero, so the interior controls solve a tridiagonal system. Elimination of
-/// a B-spline collocation matrix needs no pivoting.
 #[derive(Debug)]
 struct InterpolationSystem {
     knots: Vec<f64>,
@@ -99,7 +89,6 @@ struct InterpolationSystem {
     interior: Vec<InteriorRow>,
 }
 
-/// One interior sample after forward elimination.
 #[derive(Debug)]
 struct InteriorRow {
     /// The basis value of the control before the sample's own.
@@ -152,8 +141,6 @@ impl InterpolationSystem {
         }))
     }
 
-    /// The control points of the curve through `points` with endpoint
-    /// tangents, or `None` when the system does not have one sample per point.
     fn controls(
         &self,
         points: &[[f64; 3]],
@@ -185,9 +172,6 @@ impl InterpolationSystem {
     }
 }
 
-/// Clamped cubic B-spline through `points` at `parameters` with endpoint
-/// tangents, reused by sampled intersection carriers that need a dense smooth
-/// model curve.
 pub(in crate::decode) fn interpolation_nurbs_curve(
     ctx: &DecodeContext<'_>,
     points: &[[f64; 3]],
@@ -250,15 +234,6 @@ pub(in super::super) fn saved_spline_nurbs(
     }
 }
 
-/// The first input of `spline` that states a `z` off the sketch plane, named as
-/// the record names it, with the `z` the record states.
-///
-/// The record's own inputs are the subject, not the fitted control points. The
-/// fit is a per-coordinate linear solve over the interpolation points and the
-/// two endpoint tangents, so a `z` column that is all zeros answers a control
-/// polygon whose `z` is all zeros: inputs on the sketch plane fit control
-/// points on it. A control point off the plane therefore states an input off
-/// the plane, and the input is the number the record's bytes carry.
 fn saved_spline_off_plane_input(
     spline: &crate::feature::definitions::FeatureSavedSpline,
 ) -> Option<(OffPlaneInput, f64)> {
@@ -636,8 +611,6 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     }
     let v_count = c_controls.len();
 
-    // The three carrier vector splines are linear, so every `u` row is a
-    // fixed linear combination of these three interpolated control lanes.
     let mut pole_rows = Vec::with_capacity(u_count);
     let mut weight_rows = Vec::with_capacity(u_count);
     for (weight, coeff_r, coeff_b) in u_profile {
@@ -1113,7 +1086,6 @@ mod tests {
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::math::{Point2, Point3};
 
-    /// A clamped cubic interpolant reproduces a cubic, between its samples too.
     #[test]
     fn interpolation_reproduces_a_cubic_on_uneven_parameters() {
         let cubic = |t: f64| [t, 2.0 - t * t, t * t * t - 4.0 * t];

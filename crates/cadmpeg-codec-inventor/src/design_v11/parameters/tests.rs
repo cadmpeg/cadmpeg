@@ -209,9 +209,6 @@ fn quantity_powers_keep_integral_exponents() {
     ));
 }
 
-/// A parameter takes its place in the member list of the one parameter
-/// table that names it, and the parameters of an owner that two tables name
-/// state no position.
 #[test]
 fn a_parameter_is_placed_by_its_table_member_list() {
     use crate::design::scope::PmDcParameterTablePayload;

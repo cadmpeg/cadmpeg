@@ -97,8 +97,6 @@ fn a_part_studio_without_a_thin_extrude_states_its_timeline() {
         json!({"kind":"generated","value":{"kind":"body","feature":id("feature", "Plate"),"role":{"kind":"body"}}})
     );
     assert_eq!(ir.design.sketches.len(), 1);
-    // The four lines, and the two ends of the line the length constraint
-    // dimensions.
     assert_eq!(ir.design.sketch_entities.len(), 6);
     assert_eq!(ir.design.sketch_constraints.len(), 2);
     validate(result);
@@ -303,8 +301,6 @@ fn a_clockwise_arc_end_keeps_the_stored_point_id_of_its_geometric_end() {
         .unwrap_or_else(|| panic!("{:?}", result.report().losses));
     assert_eq!(point["id"], format!("{arc}.end"));
     assert_eq!(point["roles"], json!([{"of":arc,"role":{"kind":"end"}}]));
-    // The arc runs clockwise from angle 0, so Onshape's start point is at
-    // (5, 0) and the counterclockwise curve ends there.
     let at = &point["definition"]["value"]["value"];
     assert!((at["u"].as_f64().unwrap() - 5.0).abs() < 1e-9, "{at}");
     assert!(at["v"].as_f64().unwrap().abs() < 1e-9, "{at}");
@@ -321,8 +317,6 @@ fn a_cadir_write_carries_the_restated_constraints() {
     );
 }
 
-/// The plate-fillet bundle with its fillet replaced by a chamfer of the
-/// parameters `parameters`.
 fn chamfer(parameters: &Value) -> Vec<u8> {
     crate::test_support::review::edit(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("/features.json") {
@@ -443,8 +437,6 @@ fn design_parameter(bytes: &[u8], native: &str) -> (Value, cadmpeg_ir::codec::De
     (parameter, result)
 }
 
-/// The plate-fillet bundle with the sketch length dimension stored as
-/// `expression`.
 fn sketch_length(expression: &str) -> Vec<u8> {
     crate::test_support::review::edit(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("/features.json") {
@@ -735,7 +727,6 @@ fn a_variable_value_no_parameter_drives_is_a_named_loss() {
                     p["expression"] = json!("#round");
                 }
             }
-            // No parameter of the fillet is owned for this key.
             parameters.push(json!({"parameterId":"spacing","expression":"#round","value":1.0}));
         },
     );

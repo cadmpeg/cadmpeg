@@ -14,7 +14,6 @@ use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_face_mat
 
 const VISUAL: &str = "00000000-2222-3333-4444-555555555555";
 const PROTEIN_ASSET_MANAGER: &str = "2C54F6D6-5C2B-4C4A-89A2-2AB486EF152D";
-/// The colour of the generated appearance.
 const SHOWN: [f32; 3] = [0.1, 0.2, 0.3];
 
 const PLAIN: FaceEntry = FaceEntry::new(VISUAL);
@@ -48,8 +47,6 @@ enum Reading {
     Unread,
 }
 
-/// What the generated face states for `entry` in a record of type version
-/// `version`.
 fn reading(entry: &FaceEntry, version: u32) -> Reading {
     let result = decode(f3d_with_painted_face(
         &synthetic_geometry_with_face_material_smbh(FACE_GUID),
@@ -218,8 +215,6 @@ fn a_face_takes_the_entry_in_the_record_of_its_body() {
     }
 }
 
-/// The visual token and the colour of the generated face, and the messages of
-/// its ambiguous appearance.
 fn painted(archive: Vec<u8>) -> (Option<String>, Option<[f64; 3]>, Vec<String>) {
     let result = decode(archive);
     let ir = result.ir();
@@ -242,7 +237,6 @@ fn painted(archive: Vec<u8>) -> (Option<String>, Option<[f64; 3]>, Vec<String>) 
 }
 
 const REPAINTED: &str = "22222222-2222-3333-4444-555555555555";
-/// A colour that the asset of its appearance does not have.
 const OTHER_COLOR: [f32; 3] = [0.5, 0.25, 0.75];
 const REPAINTED_PLAIN: FaceEntry = FaceEntry {
     visual: REPAINTED,
@@ -257,7 +251,6 @@ fn close(color: Option<[f64; 3]>, expected: [f32; 3]) -> bool {
     })
 }
 
-/// A copied body with one face painted again stores two colours for one GUID.
 #[test]
 fn a_copied_body_with_a_repainted_face_decodes_in_every_version() {
     let geometry = synthetic_geometry_with_face_material_smbh(FACE_GUID);

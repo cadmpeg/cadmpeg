@@ -8,8 +8,6 @@ use cadmpeg_ir::report::loss::LossNote;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
 
-/// A native user parameter record at `at` with the field offsets of a
-/// version-7 user parameter. `value` is in database units.
 fn user_parameter(
     at: u64,
     ordinal: u32,
@@ -47,13 +45,10 @@ fn text_parameter(at: u64, ordinal: u32, name: &str, text: &str) -> serde_json::
     record
 }
 
-/// The design and losses that the projection gives a document holding
-/// `records` and nothing else.
 fn project(records: Vec<serde_json::Value>) -> (cadmpeg_ir::CadIr, Vec<LossNote>) {
     project_in(Vec::new(), records)
 }
 
-/// [`project`] in a model with the product `definitions`.
 fn project_in(
     definitions: Vec<cadmpeg_ir::products::ProductDefinition>,
     records: Vec<serde_json::Value>,
@@ -89,7 +84,6 @@ fn name(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> &str {
     parameter.name.as_ref().map_or("", |name| name.as_str())
 }
 
-/// Asserts that `ir` passes neutral validation with no error finding.
 fn assert_valid(ir: &cadmpeg_ir::CadIr) {
     let report = cadmpeg_ir::validate::validate_neutral(ir).unwrap();
     assert!(report.is_ok(), "findings: {:?}", report.findings);

@@ -40,7 +40,6 @@ fn read_back(cage: &SubdCage, version: RhinoArchiveVersion) -> (SubdCage, Vec<Un
     )
 }
 
-/// `cage` with one reflection symmetry across the plane x = 1.
 fn reflected(cage: &SubdCage) -> SubdCage {
     let plane = SubdPlaneFrame::new(
         Point3::new(1.0, 0.5, 0.0),

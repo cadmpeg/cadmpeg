@@ -47,7 +47,6 @@ use crate::test_support::test_surface_fixtures::{
 use crate::writer::same_float;
 use crate::{IgesCodec, IgesVersion};
 
-/// Asserts that `plan` charges `code` with a message that contains `text`.
 fn assert_charged(plan: &cadmpeg_ir::codec::write::ExportPlan, code: &str, text: &str) {
     let losses = &plan.report().losses;
     assert!(
@@ -555,8 +554,6 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
         "{:#?}",
         report.losses
     );
-    // The Type 128 output has no rails, so the two composite rails and their
-    // four constituents have no written parent.
     assert_eq!(
         report
             .losses

@@ -48,13 +48,9 @@ use std::cmp::Ordering;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Endpoint clustering compares every endpoint pair of one boundary. A boundary
-/// with more endpoints than this is not projected and reports a geometry loss.
 // resource-cap: MAX_BOUNDARY_CLUSTER_ENDPOINTS = 4
 pub(super) const MAX_BOUNDARY_CLUSTER_ENDPOINTS: usize = 16_384;
 
-/// Fraction of a closed edge at which a point of its pcurve is compared with
-/// its model curve to tell the direction of the pcurve.
 const CLOSED_EDGE_PROBE: f64 = 1.0 / 64.0;
 
 /// The representation of a boundary segment that its preference field selects.
@@ -106,15 +102,11 @@ struct BoundaryItem {
 }
 
 impl BoundaryItem {
-    /// Whether the parameter-curve collection runs against the traversal of
-    /// this item.
     fn pcurves_run_backward(&self) -> bool {
         self.pcurve_direction == PcurveDirection::ModelCurve
     }
 }
 
-/// The direction in which a parameter-curve collection composes the
-/// model-space curve of its boundary item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PcurveDirection {
     /// The collection runs in the boundary traversal.
@@ -460,9 +452,6 @@ fn source_parameter_map_to_neutral(
     (u_factor, u_offset, v_factor, v_offset): (f64, f64, f64, f64),
     length_factor_mm: f64,
 ) -> Option<(f64, f64, f64, f64)> {
-    // A generic projected curve is length-scaled, but a procedural pcurve
-    // stores source surface parameters. Remove that conversion before the
-    // procedural map evaluates those parameters on the neutral surface.
     if !length_factor_mm.is_finite() || length_factor_mm <= 0.0 {
         return None;
     }
@@ -580,13 +569,11 @@ fn pcurve_geometry_for_curve_id(
     )))
 }
 
-/// The parameter curves that one boundary curve may compose.
 // resource-cap: MAX_PCURVE_PIECES = 4
 const MAX_PCURVE_PIECES: usize = 1 << 18;
 
 type CollectedPcurvePieces = Vec<((PcurveGeometry, [f64; 2]), CurveId)>;
 
-/// One reading of the parameter curves that a boundary curve composes.
 struct PcurveCollection<'a, 'ir, 'c> {
     index: &'a ModelIndex<'ir>,
     support: &'a PcurveSupport<'a>,
@@ -946,9 +933,6 @@ fn parameter_interval_reaches_bounds(
     lower: Option<DeclaredInterval>,
     upper: Option<DeclaredInterval>,
 ) -> bool {
-    // A source real that reaches a support bound can represent the boundary
-    // value. This is representation uncertainty, not a receiver tolerance;
-    // an interval separated from either finite bound remains invalid.
     value.is_finite()
         && lower.is_none_or(|bound| bound.is_finite() && value.upper_bound() >= bound.lower_bound())
         && upper.is_none_or(|bound| bound.is_finite() && value.lower_bound() <= bound.upper_bound())
@@ -1215,7 +1199,6 @@ fn linear_boundary_geometry(
     }
 }
 
-/// The stated interval of each parameter-curve use of each boundary item.
 type UseRanges = Vec<Vec<Option<cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange>>>;
 
 /// The use interval of each parameter curve of each item when the boundary
@@ -1297,8 +1280,6 @@ fn planar_point_is_strictly_inside(point: [f64; 2], ring: &SimpleRing) -> bool {
     encloses(ring.interior().iter().copied(), point)
 }
 
-/// The points that [`linear_boundary_rings`] validates in `space`: those of
-/// the leading candidates that lie in it.
 fn linear_boundary_ring_points(
     candidates: &[Option<LinearBoundaryGeometry>],
     space: BoundarySpace,
@@ -1435,7 +1416,6 @@ fn pcurve_within_declared_bounds(
     pcurve_declared_interval_bounds(geometry, range, bounds, periodic) == PcurveBounds::Within
 }
 
-/// Whether a boundary pcurve stays inside the declared support intervals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PcurveBounds {
     Within,
@@ -1444,16 +1424,8 @@ enum PcurveBounds {
     Unchecked,
 }
 
-/// A boundary pcurve resolved on its support, or the text of the
-/// non-resource refusal.
 type SharedPcurveGeometry = Result<Option<Vec<((PcurveGeometry, [f64; 2]), CurveId)>>, String>;
 
-/// Boundary pcurve results keyed by (pcurve curve ID, support surface
-/// sequence).
-///
-/// Both results depend only on the key, so a pcurve that many boundaries
-/// share is resolved and checked against the support parameter bounds once,
-/// and its [`MAX_BEZIER_BLENDS`] work is not repeated per reference.
 #[derive(Default)]
 struct SharedPcurves {
     geometry: BTreeMap<(CurveId, u32), SharedPcurveGeometry>,
@@ -1463,7 +1435,6 @@ struct SharedPcurves {
 
 #[cfg(test)]
 thread_local! {
-    /// Calls of [`pcurve_declared_interval_bounds`] on this thread.
     static SUPPORT_BOUNDS_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -1852,7 +1823,6 @@ fn select_boundary_edge_from_resolved(
             agreeing = agreeing_in(Sense::Forward);
             direction = PcurveDirection::ModelCurve;
         } else if let [(edge, start, end)] = agreeing.as_slice() {
-            // The ends of a closed edge agree with both directions.
             if order(*start, *end) == Some(EndOrder::Either)
                 && closed_pcurve_direction(edge, carrier_index, surface_id, pcurves, ctx)
                     .map_err(BoundaryEdgeSelectionError::Resource)?
@@ -1960,10 +1930,6 @@ fn synthesize_bounded_edge_for_curve(
     )))
 }
 
-/// The direction in which the one pcurve of a closed `edge` runs along its
-/// model curve, by a point [`CLOSED_EDGE_PROBE`] of its range from its start.
-/// `None` for a collection of several pcurves, a point that does not evaluate
-/// and a point as near both ends.
 fn closed_pcurve_direction(
     edge: &Edge,
     index: &ModelIndex<'_>,
@@ -1998,8 +1964,6 @@ fn closed_pcurve_direction(
     Ok(sense_from_inside(probe.get(), [early, late]))
 }
 
-/// The model point of a pcurve on the surface, or `None` when it does not
-/// evaluate.
 fn mapped_pcurve_point(
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
@@ -2024,8 +1988,6 @@ fn mapped_pcurve_point(
     )?)
 }
 
-/// The model points at both ends of a pcurve use on the surface, or `None`
-/// when an end does not evaluate.
 pub(super) fn mapped_pcurve_ends(
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
@@ -2038,8 +2000,6 @@ pub(super) fn mapped_pcurve_ends(
     Ok(mapped_pcurve_point(index, surface_id, pcurve, *end, ctx)?.map(|end| (start, end)))
 }
 
-/// The first and the last point of a chain of mapped pcurves, where each one
-/// ends within `tolerance` of the start of the next.
 pub(super) fn chain_ends(
     mapped: &[(FinitePoint3, FinitePoint3)],
     tolerance: f64,
@@ -2296,8 +2256,6 @@ fn stage_trimmed_entry<'entry>(
             });
         };
         let mut sequences = Vec::new();
-        // The outer boundary is stated in its own PTO field, so it travels
-        // as its own value and is never recovered from a list position.
         let mut explicit_outer_sequence = None;
         if has_explicit_outer {
             let Some(outer) = pointer(record, 4) else {
@@ -3255,8 +3213,6 @@ fn stage_trimmed_entry<'entry>(
             staged: None,
         });
     }
-    // At most one space has a leading candidate, so this sum counts the
-    // points of the one ring set `linear_boundary_rings` validates.
     let ring_points =
         linear_boundary_ring_points(&linear_boundary_candidates, BoundarySpace::Parameter)
             + linear_boundary_ring_points(&linear_boundary_candidates, BoundarySpace::Model);
@@ -3321,9 +3277,6 @@ fn stage_trimmed_entry<'entry>(
             staged: None,
         });
     }
-    // A face with no loop lies on the support itself; read its stated
-    // geometry, not the solved copy above, so a procedural support keeps
-    // the domain its construction gives it.
     let face_support = if implicit_outer_domain || !loop_ids.is_empty() {
         None
     } else {

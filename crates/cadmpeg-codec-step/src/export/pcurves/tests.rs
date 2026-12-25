@@ -152,7 +152,6 @@ fn a_use_that_already_runs_on_the_edge_range_or_states_no_range_is_kept() {
     }
 }
 
-/// The parameter-space point a reparameterized spline reaches at `t`.
 fn point_at(geometry: &PcurveGeometry, t: f64) -> Point2 {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         panic!("spline")
@@ -179,7 +178,6 @@ fn a_decreasing_use_reverses_the_spline_onto_the_increasing_edge_range() {
     for (actual, expected) in nurbs.knots().iter().zip([2.0, 2.0, 3.0, 3.0]) {
         assert!((actual - expected).abs() < EPS_KNOT);
     }
-    // The edge start maps to the use start `s = 0`, and the edge end to `s = -1`.
     for (t, s) in [(2.0, 0.0), (2.5, -0.5), (3.0, -1.0)] {
         let expected = point_at(&geometry, s);
         let actual = point_at(aligned.as_ref(), t);
@@ -307,8 +305,6 @@ fn normal_and_split_edges_keep_the_coedge_interval_until_spline_emission() {
     }
 }
 
-/// A cylinder strip of two lines and two arcs, as in #190: the first arc lies
-/// one period above the lines and the second one period below.
 fn strip_ends() -> Vec<([f64; 2], [f64; 2])> {
     let (first, second, height) = (5.6, 6.9, 8.15);
     vec![
@@ -329,8 +325,6 @@ fn loop_pcurves_in_other_periods_move_onto_the_previous_pcurve() {
     }
 }
 
-/// The two sides of the seam of a whole sphere meet at the poles a turn apart.
-/// A shift there would put both on one meridian.
 #[test]
 fn the_seam_sides_of_a_sphere_stay_a_turn_apart_at_its_poles() {
     use std::f64::consts::FRAC_PI_2;
@@ -352,7 +346,6 @@ fn the_seam_sides_of_a_sphere_stay_a_turn_apart_at_its_poles() {
     assert_eq!(shifts, [[0.0; 2]; 2]);
 }
 
-/// A placement keeps the parameters of its cylinder, and their period.
 #[test]
 fn loop_pcurves_on_a_placed_cylinder_move_onto_the_previous_pcurve() {
     let cylinder = SolvedSurfaceGeometry::Cylinder(
@@ -555,9 +548,6 @@ fn spline_pcurve_uses_the_active_edge_interval_at_a_tolerant_vertex() {
     }
 }
 
-/// A use of a closed edge is directed by a point inside its interval: a pcurve
-/// that runs around its circle against the edge curve takes the opposite
-/// interval, whichever way the use states it.
 #[test]
 fn a_closed_edge_directs_a_use_interval_by_a_point_inside_it() {
     use cadmpeg_ir::geometry::pcurve::CirclePcurve;
@@ -891,7 +881,6 @@ fn a_conic_pcurve_with_another_parameter_than_its_record_is_a_spline() {
     }
 }
 
-/// STEP has no record for `center + a cos t + b sin t` with skew axes.
 #[test]
 fn a_harmonic_pcurve_lowers_to_its_rational_spline() {
     use cadmpeg_ir::geometry::pcurve::HarmonicPcurve;

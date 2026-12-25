@@ -9,8 +9,6 @@ use cadmpeg_ir::math::Point3;
 const ENDPOINTS: [[f64; 2]; 2] = [[0.0, 0.0], [1.0, 0.0]];
 const POINTS: [[f64; 3]; 2] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
 
-/// Highest degree whose basis is evaluated in inline storage is 15; this
-/// degree evaluates its basis in heap storage.
 const DEGREE: u32 = 16;
 
 fn plane() -> SurfaceGeometry {

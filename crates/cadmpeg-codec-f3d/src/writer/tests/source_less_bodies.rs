@@ -57,7 +57,6 @@ fn generated_source_less_unit_cube_writes_body_and_face_colors() {
         .all(|(ordinal, face)| ordinal == 2 || face.color.is_none()));
 }
 
-/// The colour attributes state the colours that bindings alone state.
 #[test]
 fn generated_source_less_unit_cube_writes_bound_colors() {
     use cadmpeg_ir::appearance::AppearanceTarget;
@@ -485,8 +484,6 @@ fn generated_source_less_writes_two_independent_cube_bodies() {
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 }
 
-/// A decoded document keeps the state headers of its ASM history; the
-/// source image holds its bulletin boards and history records.
 fn source_less_with_history() -> (Vec<u8>, cadmpeg_ir::document::CadIr) {
     let source = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
     let decoded = crate::test_support::native_fixture::decode_full(&source);
@@ -494,8 +491,6 @@ fn source_less_with_history() -> (Vec<u8>, cadmpeg_ir::document::CadIr) {
     (source, source_less)
 }
 
-/// `ir` with the bulletin boards and history records the archive `source`
-/// holds for its ASM histories.
 fn with_supplied_children(source: &[u8], ir: &mut cadmpeg_ir::document::CadIr) {
     let histories = crate::test_support::history::with_state_children(source, ir);
     f3d_native_mut(ir).asm_histories = histories;

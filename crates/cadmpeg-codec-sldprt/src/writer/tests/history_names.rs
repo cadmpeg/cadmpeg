@@ -39,8 +39,6 @@ fn decoded(keywords: &[u8]) -> cadmpeg_test_support::EditableDecodeResult {
         .into()
 }
 
-/// Writes the part of `keywords` after `edit` of its native history and
-/// decodes the written file.
 fn write_edited(keywords: &[u8], edit: impl FnOnce(&mut SldprtNative)) -> Written {
     write_edited_under(
         keywords,
@@ -49,7 +47,6 @@ fn write_edited(keywords: &[u8], edit: impl FnOnce(&mut SldprtNative)) -> Writte
     )
 }
 
-/// [`write_edited`] in a write session under `limits`.
 fn write_edited_under(
     keywords: &[u8],
     limits: cadmpeg_core::decode::ResourceLimits,
@@ -90,7 +87,6 @@ fn charged(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
     cadmpeg_test_support::losses::charged_kind(losses, &code.kind())
 }
 
-/// Whether the reader gives up a Keywords history member.
 fn gives_up_history(losses: &[LossNote]) -> bool {
     losses.iter().any(|loss| {
         cadmpeg_ir::unknown::part::gives_up(&loss.code)
@@ -98,7 +94,6 @@ fn gives_up_history(losses: &[LossNote]) -> bool {
     })
 }
 
-/// The writer's charges against the Keywords text.
 fn history_charges(losses: &[LossNote]) -> Vec<&LossNote> {
     losses
         .iter()
@@ -112,7 +107,6 @@ fn history_charges(losses: &[LossNote]) -> Vec<&LossNote> {
         .collect()
 }
 
-/// The regenerated history was written and the reader reads it.
 fn assert_regenerated(written: &Written) {
     assert!(
         charged(
@@ -284,9 +278,6 @@ fn a_history_that_cannot_be_regenerated_writes_its_source_member() {
     assert_eq!(written.history.features[1].name, "Boss");
 }
 
-/// A Keywords text whose `Application` element holds 15 nested `Group`
-/// elements; the level-16 one holds text runs around two element chains of 3
-/// and 1 levels.
 fn branching_cut() -> String {
     format!(
         r#"<Keywords Name="Part"><Application Name="Simulation">{}lead<A><B><C/></B></A>mid<D/>tail{}</Application><Configuration Name="Default" SourceIndex="0"/><Extrusion Name="Boss" Type="BossExtrude" id="2"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#,
@@ -349,8 +340,6 @@ fn a_regenerated_member_keeps_the_lead_byte_and_declaration_of_its_source() {
     assert!(written.keywords.starts_with(b"<Keywords"));
 }
 
-/// `write_edited_under` of [`KEYWORDS`] with `elements` more empty elements
-/// in its `Application` element.
 fn wide(elements: usize, limits: cadmpeg_core::decode::ResourceLimits) -> Written {
     write_edited_under(KEYWORDS.as_bytes(), limits, |native| {
         let application = application(&mut native.feature_histories[0]);
@@ -367,9 +356,6 @@ fn wide(elements: usize, limits: cadmpeg_core::decode::ResourceLimits) -> Writte
     })
 }
 
-/// Under a 1 MiB per-expansion ceiling, the regenerated member with 60 000
-/// more elements of four bytes each is read back, and the one with 300 000
-/// more expands past what its decode admits.
 #[test]
 fn a_history_the_decoder_reads_from_the_written_file_is_written_and_one_it_does_not_is_not() {
     let mut limits = cadmpeg_core::decode::ResourceLimits::desktop();
@@ -398,8 +384,6 @@ fn a_history_the_decoder_reads_from_the_written_file_is_written_and_one_it_does_
 /// The attributes of the feature of [`wide_feature`] besides `id` and `Name`.
 const WIDE_FEATURE_ATTRIBUTES: usize = 2000;
 
-/// A Keywords text whose one feature holds [`WIDE_FEATURE_ATTRIBUTES`]
-/// attributes besides `id` and `Name`.
 fn wide_feature() -> String {
     let attributes = (0..WIDE_FEATURE_ATTRIBUTES)
         .map(|index| format!(" a{index}=\"{index}\""))
@@ -431,9 +415,6 @@ fn a_refused_history_keeps_the_stored_blocks_of_its_member_for_every_history_of_
     assert_eq!(sldprt_native(decoded.ir()).feature_histories.len(), 2);
     crate::test_support::make_source_image_unavailable(decoded.source_fidelity_mut());
     let mut bytes = Vec::new();
-    // Each stored block expands within the ceiling, and the regenerated member
-    // of the wide history, which adds a lead byte, a declaration and `Type`,
-    // expands past it.
     let mut limits = cadmpeg_core::decode::ResourceLimits::desktop();
     limits.max_decompressed_bytes_per_expand = cadmpeg_core::decode::u64_from_index(second.len());
     let output = SldprtCodec

@@ -257,7 +257,6 @@ fn pattern_signature(operation: &Operation) -> serde_json::Value {
         "spacing": spacing.get(), "count": count, "symmetric": symmetric, "second": second, "omitted": omitted })
 }
 
-/// The raw and read spacing parameters of the fixture, at ordinals 70 and 71.
 fn spacing_parameters(
     spacings: [f64; 2],
 ) -> [(crate::design::PmDcParameter, crate::design::ReadParameter); 2] {
@@ -951,8 +950,6 @@ fn computation_words(nominal: u32, model: u32) -> PmDcFeatureProperty {
     )
 }
 
-/// The slot-2 computation-mode variable of the fixture, with equal nominal and
-/// model words `mode`.
 fn computation_mode_property(mode: u32) -> PmDcFeatureProperty {
     computation_words(mode, mode)
 }

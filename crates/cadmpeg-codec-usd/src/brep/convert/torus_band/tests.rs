@@ -7,30 +7,20 @@ use super::super::{elliptic_arc, exact_points, Turns};
 use super::tube_band;
 use crate::brep::{AnalyticSurface, Brep, Form, NurbsCurveRecord, SurfaceKind};
 
-/// Distance from the torus center to the tube center.
 const MAJOR: f64 = 10.0;
-/// Tube radius.
 const MINOR: f64 = 2.0;
-/// Tolerance of the traced pcurves.
 const TOLERANCE: f64 = 1e-7;
-/// Agreement of a band end with the angle it covers, over the slack of a
-/// parameter box.
 const SLACK: f64 = 1e-5;
 
-/// The torus about `z` through the origin with major radius `major` and
-/// tube radius `minor`.
 fn torus(major: f64, minor: f64) -> AnalyticSurface {
     about_z(SurfaceKind::Torus, vec![major, minor])
 }
 
-/// The point of the standard torus at `(u, v)`.
 fn on_torus(u: f64, v: f64) -> [f64; 3] {
     let radius = MAJOR + MINOR * v.cos();
     [radius * u.cos(), radius * u.sin(), MINOR * v.sin()]
 }
 
-/// The arc of the circle at tube angle `v` over `u ∈ [start, end]`, run
-/// toward +u or toward −u, with the line pcurve from `guide_start` in `u`.
 fn arc(v: f64, start: f64, end: f64, toward_plus_u: bool, guide_start: f64) -> Piece {
     let radius = MAJOR + MINOR * v.cos();
     let (curve, _) = elliptic_arc(
@@ -55,14 +45,10 @@ fn arc(v: f64, start: f64, end: f64, toward_plus_u: bool, guide_start: f64) -> P
     }
 }
 
-/// The whole circle at tube angle `v`, run toward +u or toward −u.
 fn circle(v: f64, toward_plus_u: bool) -> Vec<Piece> {
     vec![arc(v, 0.0, TAU, toward_plus_u, 0.0)]
 }
 
-/// The polyline loop through the torus points `(u, middle + amplitude ·
-/// sin 3u)` at 64 equal steps of `u`, run toward +u or toward −u, with the
-/// polyline pcurve through the same `(u, v)`.
 fn wave(middle: f64, amplitude: f64, toward_plus_u: bool) -> Vec<Piece> {
     let count = 64;
     let samples: Vec<[f64; 2]> = (0..=count)
@@ -111,8 +97,6 @@ fn assert_band(band: Option<[f64; 2]>, low: f64, high: f64) {
     assert!((got_high - high).abs() <= SLACK, "{band:?}");
 }
 
-/// `turns` holds the shifts of `expected`, each oriented edge once, in any
-/// order.
 fn assert_turns(turns: &[(usize, [f64; 2])], expected: &[(usize, [f64; 2])]) {
     let mut turns = turns.to_vec();
     turns.sort_by_key(|(index, _)| *index);
@@ -168,8 +152,6 @@ fn two_loops_a_rounding_error_apart_bound_the_whole_tube() {
     }
 }
 
-/// Where the loops cross, the band still spans both loops, so their trim
-/// curves lie on the written surface.
 #[test]
 fn the_band_of_loops_that_cross_spans_both_loops() {
     let brep = pieces_face(true, vec![wave(0.0, 0.3, true), circle(-6.1, false)]);
@@ -179,8 +161,6 @@ fn the_band_of_loops_that_cross_spans_both_loops() {
     assert!(high >= -6.1 + TAU, "{band:?}");
 }
 
-/// A torus whose tube radius is not below its major radius has no outward
-/// normal to take the side of the loops from.
 #[test]
 fn a_torus_with_no_outward_normal_does_not_decide_the_band() {
     let brep = pieces_face(false, vec![circle(-FRAC_PI_2, true), circle(PI, false)]);

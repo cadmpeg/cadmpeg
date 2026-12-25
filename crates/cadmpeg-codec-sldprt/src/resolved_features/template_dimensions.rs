@@ -16,46 +16,30 @@ use super::sheet_classes::{BODY_CLASS, GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
 
 const RADIUS_NAME: &str = "D1";
-/// The name of the thickness scalar of a body's sheet-metal feature.
 const BODY_THICKNESS_NAME: &str = "D7";
 
 /// The class declaration of the thickness dimension object: the class marker
 /// `ff ff 01 00`, the u16 length of the name, and the name.
 const THICKNESS_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x1a\x00ParallelPlaneDistanceDim_c";
-/// The bytes of the thickness dimension object that hold its value cells,
-/// from the start of its class declaration.
 const OBJECT_SPAN: usize = 700;
-/// The distances from the first value cell to the four value cells.
 const CELL_GAPS: [usize; 4] = [0, 24, 170, 194];
-/// The relative difference within which the four cells state one value.
 const EPS_CELLS: f64 = 1.0e-9;
-/// The least thickness, in metres, a value cell states.
 const THICKNESS_FLOOR: f64 = 1.0e-5;
-/// The greatest thickness, in metres, a value cell states.
 const THICKNESS_CEILING: f64 = 0.1;
 
-/// What the object stream states exactly of one sheet-metal template.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TemplateDimensions {
-    /// The history record of the template.
     pub(crate) feature: String,
-    /// The thickness in metres, where its dimension object states one.
     pub(crate) thickness: Option<f64>,
-    /// The bend radius in metres, where the template holds one scalar `D1`.
     pub(crate) radius: Option<f64>,
 }
 
-/// One lane's reading, as the bits of each value, so that lanes compare
-/// exactly.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Reading {
     thickness: Option<u64>,
     radius: Option<u64>,
 }
 
-/// The sheet-metal templates of `histories`, with what each lane of `lanes`
-/// that holds the template's object states. A value that the lanes holding
-/// the object do not agree on, or that no lane states, is `None`.
 pub(crate) fn read(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -86,7 +70,6 @@ pub(crate) fn read(
     templates
 }
 
-/// The values that every reading states alike.
 fn agreed(readings: &[Reading]) -> Reading {
     let Some((first, rest)) = readings.split_first() else {
         return Reading::default();
@@ -101,8 +84,6 @@ fn agreed(readings: &[Reading]) -> Reading {
     }
 }
 
-/// What `lane` states of the template `feature` whose object identifier is
-/// `source`, or `None` where the lane holds no such object.
 fn lane_reading(
     lane: &FeatureInputLane,
     feature: &Feature,
@@ -139,15 +120,11 @@ fn lane_reading(
     })
 }
 
-/// Whether the object `id` is a sheet-metal gauge table, which the stream
-/// can write between a template and the objects that follow it.
 fn is_gauge_table(by_source: &HashMap<u32, Option<&Feature>>, id: u32) -> bool {
     matches!(by_source.get(&id), Some(Some(feature))
         if feature.input_class.as_deref() == Some(GAUGE_TABLE_CLASS))
 }
 
-/// The thickness the first thickness dimension object of `window` states: the
-/// value of its four value cells. Two readings that differ state none.
 fn thickness(window: &[u8]) -> Option<f64> {
     let declared = window
         .windows(THICKNESS_DECLARATION.len())
@@ -168,8 +145,6 @@ fn thickness(window: &[u8]) -> Option<f64> {
     found
 }
 
-/// The value that the four cells at `at` and the gaps after it state alike,
-/// where it is a plausible thickness.
 fn cells_at(object: &[u8], at: usize) -> Option<f64> {
     let value = View::f64_le_at(object, at)?;
     if !(THICKNESS_FLOOR..=THICKNESS_CEILING).contains(&value) {
@@ -181,14 +156,10 @@ fn cells_at(object: &[u8], at: usize) -> Option<f64> {
         .then_some(value)
 }
 
-/// Whether two lengths in metres are one value: equal up to the last bits.
 pub(crate) fn same_length(a: f64, b: f64) -> bool {
     (a - b).abs() <= EPS_CELLS * a.abs().max(b.abs())
 }
 
-/// The thickness in metres that the scalar `D7` of each body's sheet-metal
-/// feature (`moSheetMetal_c`) of `histories` states, by history record, where
-/// every lane that holds the scalar states one value.
 pub(crate) fn body_thicknesses(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -212,8 +183,6 @@ pub(crate) fn body_thicknesses(
     thicknesses
 }
 
-/// The value of the one scalar named `name` that `lane` holds for `feature`.
-/// Two such scalars with different values state none.
 fn scalar(lane: &FeatureInputLane, feature: &Feature, name: &str) -> Option<f64> {
     let names = lane
         .names
@@ -254,7 +223,6 @@ mod tests {
         ])
     }
 
-    /// The thickness dimension object with its four cells at the fixed gaps.
     fn dimension(cells: [f64; 4]) -> Vec<u8> {
         let mut bytes = THICKNESS_DECLARATION.to_vec();
         bytes.extend_from_slice(&[7; 40]);
@@ -311,8 +279,6 @@ mod tests {
         }
     }
 
-    /// A stream of a template, a gauge table whose own bytes precede the
-    /// dimension object, and a base flange.
     fn stream(cells: [f64; 4]) -> Vec<u8> {
         let mut payload = vec![7; 20];
         payload.extend_from_slice(&dimension(cells));

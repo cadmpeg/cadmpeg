@@ -38,8 +38,6 @@ fn document(state: Grounding) -> Vec<u8> {
     )
 }
 
-/// The stated grounding of the occurrence of each record 401 to 404, and the
-/// loss codes.
 fn grounding(state: Grounding) -> (BTreeMap<u32, Option<bool>>, Vec<String>) {
     let result = super::decode(document(state));
     super::assert_valid(&result);
@@ -112,14 +110,9 @@ fn names(step: Option<&StepRef>, record: u32) -> bool {
     matches!(step, Some(StepRef::Occurrence(id)) if named(id))
 }
 
-/// A pin grounds the occurrence it names, in the root component or in another
-/// one, and leaves the grounding of the others. Occurrences 401 and 404 place
-/// the component that holds 402 and 403.
 #[test]
 fn a_pin_grounds_the_occurrence_it_names() {
     const FIRST: &[&str] = &["00000000-0000-4000-8001-000000000404"];
-    // The first key picks the placement. A path that starts at the nested
-    // occurrence states none.
     const IN_401: &[&str] = &[
         "00000000-0000-4000-8001-000000000401",
         "00000000-0000-4000-8001-000000000403",
@@ -129,8 +122,6 @@ fn a_pin_grounds_the_occurrence_it_names() {
         "00000000-0000-4000-8001-000000000403",
     ];
     const NESTED: &[&str] = &["00000000-0000-4000-8001-000000000403"];
-    // An occurrence below another one is grounded in another frame than that
-    // of its parent, unless it is grounded to its parent too.
     for (keys, record, steps, to_parent, frame_losses) in [
         (FIRST, 404, &[404][..], &[401][..], 0),
         (IN_401, 403, &[401, 403], &[401], 1),
@@ -168,8 +159,6 @@ fn a_pin_grounds_the_occurrence_it_names() {
     }
 }
 
-/// A pin on an occurrence inside a linked design states its target, and the
-/// grounding that the linked design states stays. A pin in force is charged.
 #[test]
 fn a_pin_into_a_linked_design_is_charged() {
     const INNER: &[&str] = &[
@@ -337,9 +326,6 @@ fn a_pin_leaves_the_occurrences_of_another_archive_member_stated() {
     );
 }
 
-/// The saves differ in the grounding of one occurrence. `isGroundToParent` is
-/// the first prefix byte of a leading-flag frame. A pin leaves it, and names
-/// the occurrence it fixes.
 #[test]
 fn a_leading_flag_occurrence_of_a_save_states_its_grounding() {
     for (bytes, expected, pin) in [
@@ -422,9 +408,6 @@ fn a_leading_flag_occurrence_of_a_save_states_its_grounding() {
     }
 }
 
-/// Two pins of a save fix an occurrence of the root component and one inside
-/// `S:1`, and another occurrence inside `S:1` is grounded to its parent. The
-/// pin inside `S:1` holds against the whole design.
 #[test]
 fn a_nested_pin_of_a_save_names_the_frame_it_does_not_state() {
     let bytes = include_bytes!("../../../../corpus/f3d/occurrence_ground_pin_nested.f3d");
@@ -465,8 +448,6 @@ fn a_nested_pin_of_a_save_names_the_frame_it_does_not_state() {
     assert_eq!(codes, [PIN_FRAME_LOSS]);
 }
 
-/// `isGroundToParent` is also the first prefix byte of an attributed frame.
-/// Fusion grounds the first component and the first component inside it.
 #[test]
 fn an_attributed_frame_states_the_grounding_of_its_occurrence() {
     let result = super::decode(

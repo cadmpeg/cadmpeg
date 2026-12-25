@@ -118,9 +118,6 @@ fn adjacent_planar_faces_round_trip_shared_edge_and_domains() {
     }
 }
 
-/// `planar_tetrahedron` with its first face on a plane whose normal points
-/// into the solid and with the face reversed: the face keeps its outward
-/// side, and its Brep face stores `reversed surface` 1.
 fn tetrahedron_with_reversed_face() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
@@ -386,7 +383,6 @@ fn open_planar_solid_is_written_as_an_open_brep_and_named() {
     );
 }
 
-/// A stated tolerance finer than the Rhino Brep write route resolves.
 const EPS_BELOW_WRITE_BOUND: f64 = 1.0e-12;
 
 #[test]
@@ -418,8 +414,6 @@ fn planar_solid_orientation_is_translation_and_scale_invariant() {
             true,
         )
         .unwrap();
-        // The sign owner consumes the oriented vertex rings; other writer fields
-        // do not enter this calculation.
         for vertex in &mut model.vertices {
             vertex.point = Point3::new(
                 2.0 * scale * vertex.point.x + translation,
@@ -435,8 +429,6 @@ fn planar_solid_orientation_is_translation_and_scale_invariant() {
     }
 }
 
-/// `adjacent_quad_sheet` with its second face on a plane whose normal is
-/// `-z` and with the face reversed: the face keeps its `+z` side.
 fn adjacent_sheet_with_reversed_face() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
@@ -453,7 +445,6 @@ fn adjacent_sheet_with_reversed_face() -> cadmpeg_ir::document::CadIr {
     ir
 }
 
-/// The senses of the two uses of the edge two decoded faces share.
 fn shared_edge_senses(ir: &cadmpeg_ir::document::CadIr) -> Vec<cadmpeg_ir::topology::Sense> {
     let shared = ir
         .geometry
@@ -576,8 +567,6 @@ fn shared_edge_whose_uses_are_not_each_others_radial_next_is_written_as_two_edge
     );
 }
 
-/// `adjacent_quad_sheet` with a third face on the plane `x = 1` that uses
-/// the edge the two quads share.
 fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,

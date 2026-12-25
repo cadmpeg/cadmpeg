@@ -5,8 +5,6 @@ use crate::design::decode::operands::entity_selections::parse_work_point_sketch_
 use crate::design::test_support::selection_envelope_head;
 use crate::test_support::indexed_header;
 
-/// A direct sketch-point selection of input 100 whose identity record carries
-/// `identity` after its indexed header.
 fn sketch_point_selection(identity: &[u8]) -> Vec<u8> {
     let record_index = 100;
     let mut bytes = selection_envelope_head(

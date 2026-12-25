@@ -92,8 +92,6 @@ fn off_axis_first_directions_refuse_an_orthogonal_attachment_frame() {
     }
 }
 
-/// The plate of `fixture` whose direction slots 2, 33 and 34 hold
-/// `plate_slot`, `first` and `second`.
 fn plate_with_directions(
     fixture: &Fixture,
     plate_slot: cadmpeg_ir::units::UnitVector3,
@@ -121,7 +119,6 @@ fn an_oblique_second_direction_with_a_positive_v_component_keeps_the_forward_sid
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::units::UnitVector3;
     let fixture = Fixture::new();
-    // Normal Z and U axis X give V = Y.
     let run = |first: UnitVector3, second: Vector3| {
         plate_with_directions(
             &fixture,
@@ -150,8 +147,6 @@ fn an_oblique_second_direction_with_a_positive_v_component_keeps_the_forward_sid
 fn attachment_directions_admit_v_axis_bend_lines_with_in_plane_second_direction() {
     use cadmpeg_ir::{math::Vector3, units::UnitVector3};
     let fixture = Fixture::new();
-    // Normal Z and U axis X give V = Y. With first along -Y, normal x (-Y) = +X;
-    // with first along +Y, normal x (+Y) = -X.
     let run = |first: UnitVector3, second: Vector3| {
         plate_with_directions(
             &fixture,

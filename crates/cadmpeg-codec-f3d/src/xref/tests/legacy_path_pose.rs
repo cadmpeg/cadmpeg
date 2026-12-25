@@ -77,7 +77,6 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
         [0.0, 0.0, 0.0, 1.0],
     ];
 
-    // 1. Locals-first ordered contained path with owner (`[placement, owner, root, occ]`)
     let ordered = legacy_carrier_bytes(
         50645,
         &[
@@ -120,7 +119,6 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
     };
     assert!(!super::super::contained_pose_is_nested(&retained));
 
-    // 2. Xdoc-first ordered contained path (`[root, occ, placement, owner]`)
     let xdoc_first = legacy_carrier_bytes(
         50646,
         &[
@@ -153,7 +151,6 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
     assert_eq!(parsed_xfirst.placement_record_index, 10774);
     assert_eq!(parsed_xfirst.owner_record_indices, [50555]);
 
-    // 3. Locals-first nested contained path (`SID_NESTED != SID_TOWER`)
     let nested = legacy_carrier_bytes(
         29682,
         &[
@@ -197,7 +194,6 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
         None
     );
 
-    // 4. Multi-occurrence ordered legacy path (`[owner, placement, root, inner, outer]`)
     let deep = legacy_carrier_bytes(
         103_825,
         &[
@@ -240,8 +236,6 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
     assert_eq!(parsed_deep.owner_record_indices, [50827]);
     assert_eq!(parsed_deep.contained_record_index, 2224);
 
-    // Negative refusals:
-    // (a) Xdoc-first nested path (`SID_NESTED != SID_TOWER` with both xdocs first) is refused.
     let bad_nested = legacy_carrier_bytes(
         99,
         &[
@@ -262,7 +256,6 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
     );
     assert!(super::super::contained_component_path_pose(&bad_nested, None).is_none());
 
-    // (b) Multi-occurrence path with differing SID on outer element is refused.
     let bad_deep = legacy_carrier_bytes(
         100,
         &[
@@ -288,7 +281,6 @@ fn legacy_contained_component_path_decodes_ordered_nested_and_deep_forms() {
     );
     assert!(super::super::contained_component_path_pose(&bad_deep, None).is_none());
 
-    // (c) Closing chain whose local elements mismatch the path locals is refused.
     let bad_closing = legacy_carrier_bytes(
         101,
         &[

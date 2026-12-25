@@ -16,8 +16,6 @@ use crate::test_support::records::feature_lane;
 use crate::test_support::records::input_name;
 use std::collections::BTreeMap;
 
-/// Writes at `marker` a compact edge vector whose one entry has the token
-/// `token`, a signature of `fill` bytes and the identifier `local_id`.
 fn put_edge_vector(payload: &mut [u8], marker: usize, token: u8, fill: u8, local_id: u32) {
     payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
     payload[marker + 18..marker + 22].copy_from_slice(&[token, 0x80, 0, 0]);

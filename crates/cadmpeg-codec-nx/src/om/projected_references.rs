@@ -49,8 +49,6 @@ impl FieldReader<'_> {
         Some(atom)
     }
 
-    /// Walk the complete lane without allocating. The second pass emits only
-    /// after framing, count, repeated tokens and suffix have all been validated.
     fn projected(
         &mut self,
         mut emit: impl FnMut(PayloadObjectReference<PayloadIndexToken>),

@@ -353,8 +353,6 @@ mod tests {
         );
     }
 
-    /// Decodes `body` as the anonymous record of a version 5 cage, at ten
-    /// millimeters per unit and as a version 8 archive.
     fn decode_cage_body(body: &[u8]) -> Result<super::Cage, GeometryError> {
         let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, body);
         crate::decode::with_expand_bytes(&bytes, |expand| {

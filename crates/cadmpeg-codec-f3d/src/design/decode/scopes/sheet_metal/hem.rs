@@ -19,32 +19,24 @@ use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::scalar::PositiveReal;
 
-/// The registered type of a hem scope.
 pub(in crate::design::decode::scopes) const HEM_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
 
-/// Offset of the operation from the scope header, before the header shift.
 const OPERATION: usize = 85;
 
 /// The LP-UTF16 UUID and the three zero bytes between the operation and the
 /// reference count.
 const CLOSING_UUID_LEN: usize = 4 + 2 * 36 + 3;
 
-/// Bytes of a marked same-segment reference.
 const MARKED_REFERENCE_LEN: usize = 11;
 
-/// The owner slots, angle first, that a frame of fixed length fills, and its
-/// length up to the paired header, before the header shift.
 const FIXED_FRAMES: [([bool; 5], usize); 3] = [
     ([false, true, true, false, false], 494),
     ([true, false, false, true, false], 494),
     ([false, true, true, true, false], 515),
 ];
 
-/// The u32 count, one marked result with its u32 trailer, and the u32
-/// separator before the aggregate-group reference.
 const FIXED_RESULTS_LEN: usize = 4 + MARKED_REFERENCE_LEN + 4 + 4;
 
-/// The type version whose frame stores a control word after the thickness copy.
 const CONTROL_WORD_VERSION: u32 = 7;
 
 pub(in crate::design::decode::scopes) fn bind_hem_operation_from_parameters(
@@ -107,16 +99,12 @@ pub(in crate::design::decode::scopes) fn bind_hem_operation_from_parameters(
     }
 }
 
-/// Read the operation of the scope whose primary frame, from its indexed
-/// header to its reference count, is `frame`.
 fn exact_hem_operation(
     frame: View<'_>,
     version: Option<u32>,
     references: &[u32],
     has_kind: &impl Fn(u32, &str) -> bool,
 ) -> Option<DesignHemOperation> {
-    // The header shift is recovered by agreement, so a frame that reads under
-    // both shifts is refused.
     let mut resolved = SHEET_METAL_HEADER_SHIFTS.into_iter().filter_map(|shift| {
         let mut view = frame;
         view.skip(OPERATION.checked_add(shift)?)?;
@@ -142,7 +130,6 @@ fn parameter_kinds_match(
         .all(|(owner, kind)| owner.is_none_or(|owner| has_kind(owner, kind)))
 }
 
-/// A nullable marked reference.
 struct Slot(Option<u32>);
 
 fn nullable(view: &mut View<'_>) -> Option<Slot> {
@@ -156,7 +143,6 @@ fn nullable(view: &mut View<'_>) -> Option<Slot> {
 }
 
 impl Unclaimed {
-    /// The record that a reference which is not null names.
     fn required(&mut self, view: &mut View<'_>) -> Option<u32> {
         self.claim(nullable(view)?.0?)
     }
@@ -220,8 +206,6 @@ fn owners([angle, gap, length, radius, setback]: [Option<u32>; 5]) -> DesignHemP
     }
 }
 
-/// The form of a stored word. In an assumed frame the owners give the form
-/// where the word names none of theirs.
 fn form(word: u32, owners: &DesignHemParameterOwners, assumed: bool) -> Option<DesignHemForm> {
     match DesignHemForm::from_code(word) {
         form if form.admits(owners) => Some(form),
@@ -272,7 +256,6 @@ fn operation(
         return None;
     }
     let edge_group = unclaimed.required(&mut view)?;
-    // The scope's LP-UTF16 UUID and three zero bytes close the frame.
     if view.remaining() != CLOSING_UUID_LEN {
         return None;
     }
@@ -297,8 +280,6 @@ fn operation(
     })
 }
 
-/// Read the operation of the scope whose primary frame, from its indexed
-/// header to its paired header, is `frame`, by the length of the frame alone.
 fn fixed_hem_operation(
     frame: View<'_>,
     references: &[u32],
@@ -319,8 +300,6 @@ fn fixed_hem_operation(
     resolved.next().is_none().then_some(operation)
 }
 
-/// Read the operation whose owner slots are `present`. The null slots, the
-/// zero runs, the counts and the result record keep their places unchecked.
 fn fixed_operation(
     mut view: View<'_>,
     present: [bool; 5],

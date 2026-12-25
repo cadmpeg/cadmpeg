@@ -23,7 +23,6 @@ fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-/// The model-root words ahead of its value list.
 fn model_root_header() -> Vec<u8> {
     let mut bytes = Vec::new();
     push_u32(&mut bytes, 0);
@@ -38,7 +37,6 @@ fn model_root_header() -> Vec<u8> {
     bytes
 }
 
-/// A model-root payload whose parameter table is the one-based `table`.
 fn model_root_bytes(table: u32, repeat: u32, segment: &str) -> Vec<u8> {
     let mut bytes = model_root_header();
     for index in 0..15 {
@@ -141,15 +139,11 @@ fn tables_take_the_scope_of_the_model_root_that_owns_them() {
     let Some(ParameterScope::FlatPattern(owner)) = of(0x8000_000c, 15, "Thickness") else {
         panic!("flat-pattern table is owned by its model feature");
     };
-    // A table with a null context, or a parameter the table does not list under
-    // its own name and ordinal, has no established scope.
     assert_eq!(of(0x8000_0015, 15, "Thickness"), None);
     assert_eq!(of(0, 15, "Thickness"), None);
     assert_eq!(of(0x8000_0003, 15, "BendRadius"), None);
     assert_eq!(of(0x8000_0003, 16, "Thickness"), None);
 
-    // The flat-pattern root projects the native feature that owns its table,
-    // after the document features.
     with_view(&[], |ctx, _| {
         let features = project_model_nodes(ctx, &roots, &segments(), 7).expect("features project");
         assert_eq!(features.len(), 1);
@@ -166,7 +160,6 @@ fn tables_take_the_scope_of_the_model_root_that_owns_them() {
         );
     });
 
-    // Two document roots in one segment establish no scope and no feature.
     let ambiguous = vec![
         root(0, 0x8000_0003, DOCUMENT_SEGMENT),
         root(5, 0x8000_0003, DOCUMENT_SEGMENT),
@@ -200,9 +193,6 @@ fn assembly_table_nodes_name_the_browser_root_as_their_owner() {
         record_ordinal: ordinal,
         type_id: RecordTypeId::from_bytes(ASSEMBLY_ROOT_TYPE),
     };
-    // The table at ordinal 5 whose context is the one-based reference 1, so
-    // the browser root at ordinal 0; its name map lists the parameter at
-    // ordinal 15 under the name "Thickness".
     let tables = vec![table(5, 1)];
     let context = PmDcReference::new(6, true).expect("table reference");
     let mut scopes = ParameterScopes::default();
@@ -213,15 +203,12 @@ fn assembly_table_nodes_name_the_browser_root_as_their_owner() {
     );
     assert!(scopes.of("segment", context, 15, "Other").is_none());
     assert!(scopes.of("segment", context, 16, "Thickness").is_none());
-    // No browser root: no table resolves.
     let mut scopes = ParameterScopes::default();
     resolve_assembly_scopes(&[], &tables, &mut scopes);
     assert!(scopes.of("segment", context, 15, "Thickness").is_none());
-    // Two browser roots in one segment: no table resolves.
     let mut scopes = ParameterScopes::default();
     resolve_assembly_scopes(&[root(0), root(1)], &tables, &mut scopes);
     assert!(scopes.of("segment", context, 15, "Thickness").is_none());
-    // A table whose context names no browser root resolves no owner.
     let mut scopes = ParameterScopes::default();
     resolve_assembly_scopes(&[root(0)], &[table(5, 2)], &mut scopes);
     assert!(scopes.of("segment", context, 15, "Thickness").is_none());

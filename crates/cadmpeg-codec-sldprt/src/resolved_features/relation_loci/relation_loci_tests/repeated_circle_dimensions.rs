@@ -6,7 +6,6 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 
-/// The parameter of the diameter `5` that the native record `driver` drives.
 fn driver_diameter_parameter() -> Parameter {
     Parameter {
         native_ref: Some("driver".into()),

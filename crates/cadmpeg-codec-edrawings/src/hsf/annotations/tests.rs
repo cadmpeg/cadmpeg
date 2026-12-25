@@ -141,7 +141,7 @@ fn projects_dimensions_notes_and_hole_markers_with_units() {
             .close()
             .close();
     }
-    s.close(); // dim_annot
+    s.close();
 
     s.open("hole markers")
         .open("axis7")
@@ -149,14 +149,14 @@ fn projects_dimensions_notes_and_hole_markers_with_units() {
         .open("star")
         .marker(9)
         .close()
-        .slot() // 4: star marker
+        .slot()
         .close()
-        .slot() // 5: axis line
-        .close() // hole markers
-        .close() // 2dmodel
-        .close() // view0
-        .close() // sheet0
-        .close(); // config0
+        .slot()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close();
 
     s.separator();
     side_text_at(&mut s, 0, [0.01, 0.02, 0.03], "20.00");
@@ -473,8 +473,6 @@ fn reports_one_loss_per_unsupported_construct_kind() {
 #[test]
 fn uses_structure_node_numbering_and_active_config_over_prefix_order() {
     let mut s = Stream::new();
-    // Hidden config1 appears before visible config0: the old prefix rule would
-    // number config1/instance0 as 0 and pick config1 as primary.
     s.header(2)
         .open("config1")
         .raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00])
@@ -784,7 +782,6 @@ fn counts_undecodable_dim_and_reopened_texts_and_continues() {
         .close()
         .close()
         .separator();
-    // Slot 0: invalid UTF-8 followed by valid UTF-8.
     s.raw(b"s");
     s.raw(&0_u32.to_le_bytes());
     s.raw(b"x");
@@ -796,14 +793,12 @@ fn counts_undecodable_dim_and_reopened_texts_and_continues() {
     s.raw(b"Note");
     s.raw(&[0]);
     s.close();
-    // Slot 1: only invalid UTF-8.
     s.raw(b"s");
     s.raw(&1_u32.to_le_bytes());
     s.raw(b"x");
     push_f32s(&mut s, &[0.0, 0.0, 0.0]);
     s.raw(&[10, 2, 0xff, 0xfe, 0]);
     s.close();
-    // Unclaimed reopened slot 2: only invalid UTF-8.
     s.raw(b"s");
     s.raw(&2_u32.to_le_bytes());
     s.raw(b"x");
@@ -834,7 +829,6 @@ fn composes_full_dim_annot_matrix_onto_text_anchor() {
     flip_mat[9] = 0.010;
     let mut rt_mat = IDENTITY;
     rt_mat[9] = 0.005;
-    // Row-vector +90 deg rotation around Z: (x, y, z) -> (-y, x, z).
     let textseg_mat = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
     let mut s = Stream::new();
     s.header(2)
@@ -1131,7 +1125,6 @@ fn uses_first_matrix_per_segment_and_reports_extra_in_dim_annot() {
         }
         other => panic!("unexpected placement: {other:?}"),
     };
-    // First flip1 (10 mm) composed with first textseg0 (2 mm) + anchor (1 mm) = 13 mm.
     assert!(
         (origin[0] - 13.0).abs() < 1e-4,
         "expected first-matrix origin x=13.0, got {origin:?}"

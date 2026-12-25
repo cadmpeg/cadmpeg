@@ -3,8 +3,6 @@
 use super::*;
 use cadmpeg_ir::design::dimension::Dimension;
 
-/// A tail that names `history` binds its state in the second history, which
-/// the blob `blob` stores.
 #[track_caller]
 fn assert_member_history_binds(blob: &'static str, history: &str) {
     let histories = histories(&[

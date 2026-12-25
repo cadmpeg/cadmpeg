@@ -43,8 +43,6 @@ use crate::resolved_features::terminations::{
 
 const EPS_VALUE: f64 = 1.0e-12;
 
-/// `Boss` of a part, with its state, its notes, its dimensions by name, and
-/// the quantity of each dimension bound.
 struct Boss {
     extrude: Extrude,
     unstated: Option<Unstated>,
@@ -60,12 +58,10 @@ impl Boss {
                 .is_some_and(|note| note.message.contains(operand))
     }
 
-    /// Whether `amount` is the dimension `name`.
     fn is<T: PartialEq + Clone>(&self, amount: &Dimension<T>, name: &str) -> bool {
         *amount == Dimension::Parameter(self.dimensions[name].clone())
     }
 
-    /// Whether `limit` is the amount that the dimension `name` holds.
     fn holds(&self, limit: &Limit<Length>, name: &str) -> bool {
         matches!(limit, Limit::Amount(amount) if self.is(amount, name))
     }
@@ -75,15 +71,11 @@ impl Boss {
     }
 }
 
-/// A solid of which `Boss` is a part: a cube of side 10 along the normal of
-/// its profile, a square of side 6, which lies `start` above the cube's base.
-/// `faces` says how the cube's faces stand.
 struct Solid {
     start: f64,
     faces: Faces,
 }
 
-/// How the faces of the cube of a [`Solid`] stand.
 #[derive(Clone, Copy, Debug)]
 enum Faces {
     /// Every face whole and facing out of the cube.
@@ -179,8 +171,6 @@ fn boss_with_read(
     boss_with_faces(dimensions, solid, change, |_| Vec::new())
 }
 
-/// [`boss_with_read`], where `name` changes the solid and gives the stored
-/// lists of its faces.
 fn boss_with_faces(
     dimensions: &[(&'static str, &str)],
     solid: Option<Solid>,
@@ -244,8 +234,6 @@ fn boss_of(
     }
 }
 
-/// An end spec of `termination`, the reversal word `reversed` and the stored
-/// travel `travel`, with no start condition and `outside` unset.
 fn end_spec(
     termination: Option<Termination>,
     reversed: Option<bool>,
@@ -265,7 +253,6 @@ fn end_spec(
     }
 }
 
-/// `Boss` with `dimensions`, whose end spec states `termination`.
 fn ended(dimensions: &[(&'static str, &str)], termination: Option<Termination>) -> Boss {
     boss(dimensions, None, |objects, record| {
         objects
@@ -335,8 +322,6 @@ fn ends(boss: &Boss) -> (&Limit<Length>, &Limit<Length>) {
     (start, end)
 }
 
-/// An end at a body picks the body of the feature that its list names. A body
-/// of an unknown feature leaves the end unread.
 #[test]
 fn an_extrude_ends_at_the_body_that_its_end_names() {
     use cadmpeg_ir::design::names::{NameKind, TopoName};
@@ -359,8 +344,6 @@ fn an_extrude_ends_at_the_body_that_its_end_names() {
     }
 }
 
-/// The end spec of an end at a body can hold a depth dimension, which the end
-/// does not use: a native option keeps it.
 #[test]
 fn an_end_at_a_body_keeps_the_depth_that_it_does_not_use() {
     let body = Termination::Body {
@@ -654,7 +637,6 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
     assert!(boss.noted(SldprtLossCode::DesignInContextConfigurationAssumed));
     assert!(!boss.noted(SldprtLossCode::DesignOperandNative));
 
-    // With no place of the entity, the face is unread.
     let boss = to_face(None);
     assert!(boss.unread("the face an extrude ends at"));
 }
@@ -750,14 +732,11 @@ fn a_draft_whose_text_is_no_angle_is_unread_unless_it_holds_the_depth() {
     assert!(boss.unread("the draft of an extrude"));
 }
 
-/// The solid can show the draft of the second direction where the text of the
-/// first one is no angle. That one stays unread.
 #[test]
 fn a_first_draft_that_is_no_angle_is_unread_beside_a_second_one() {
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-    // The cube lies below the profile, on the side of the second direction.
     let solid = Solid {
         start: 10.0,
         faces: Faces::Whole,
@@ -1074,8 +1053,6 @@ fn a_cut_travels_by_its_face_its_caps_its_travel_and_its_flag() {
     }
 }
 
-/// On a sketch whose record marks its normal as pointing into the face it
-/// lies on, the reversal flag of a cut states the side the other way.
 #[test]
 fn the_flag_of_a_cut_on_an_inward_sketch_states_the_other_side() {
     for (reversed, expected) in [(false, None), (true, Some(Dimension::Literal(true)))] {
@@ -1116,10 +1093,8 @@ fn the_flag_of_a_cut_on_an_inward_sketch_states_the_other_side() {
 fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
     let one = Termination::Blind { depth_m: None };
     for (reversal, travel, start, expected, contradicted, assumed, differs) in [
-        // The solid lies along the normal, against the stored travel.
         (false, [0.0, 0.0, -1.0], Some(0.0), None, true, false, true),
         (true, [0.0, 0.0, -1.0], Some(0.0), None, true, false, false),
-        // The solid shows the side against the normal, over a stored travel along it.
         (
             false,
             [0.0, 0.0, 1.0],
@@ -1129,7 +1104,6 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
             false,
             false,
         ),
-        // The solid agrees with the stored travel.
         (
             false,
             [0.0, 0.0, -1.0],
@@ -1139,7 +1113,6 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
             false,
             true,
         ),
-        // The stored travel along the normal wins over flag 1 where the solid is silent.
         (true, [0.0, 0.0, 1.0], Some(5.0), None, false, false, true),
     ] {
         let boss = boss(
@@ -1210,8 +1183,6 @@ fn a_layer_index_does_not_hide_the_profile_that_an_extrude_names() {
     assert_eq!(profile("Feature"), None);
 }
 
-/// The solid is the active configuration's: the direction of an extrude in
-/// another is the one that its lane states.
 #[test]
 fn the_solid_settles_no_direction_of_a_configuration() {
     let (mut ir, native, mut stated) = fixture(

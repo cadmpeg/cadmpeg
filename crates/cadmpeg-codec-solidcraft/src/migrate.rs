@@ -18,11 +18,8 @@ use serde_json::{Map, Value};
 
 use crate::dialect::CURRENT_FORMAT;
 
-/// A step of the upgrade and the format that introduced it.
 type Step = (u32, fn(&mut Value));
 
-/// The document `object` of format `version` upgraded to the current
-/// format; `None` when it is current already.
 pub(crate) fn upgrade(version: u32, object: &Map<String, Value>) -> Option<Map<String, Value>> {
     if version >= CURRENT_FORMAT {
         return None;
@@ -70,7 +67,6 @@ fn through_all_by_direction(value: &mut Value) {
     }
 }
 
-/// Format 3: the appearances of a body are a look, not a bare colour.
 fn appearances(value: &mut Value) {
     let Some(Value::Object(old)) = value.get("appearances") else {
         return;
@@ -92,8 +88,6 @@ fn appearances(value: &mut Value) {
     }
 }
 
-/// Format 4: a joint mates the two origins as two faces meet, so the old
-/// `flip` is the opposite sense.
 fn joint_flips(value: &mut Value) {
     let Some(Value::Array(joints)) = value
         .get_mut("assembly")
@@ -109,8 +103,6 @@ fn joint_flips(value: &mut Value) {
     }
 }
 
-/// Format 5: a feature of a design with components names the components
-/// that take part in it; an older feature takes part everywhere.
 fn participants(value: &mut Value) {
     let has_components = value
         .get("components")
@@ -133,8 +125,6 @@ fn participants(value: &mut Value) {
     }
 }
 
-/// Format 6: the XZ origin plane has the normal +Y; an older reference keeps
-/// its frame, with the x axis along +X and the y axis along +Z.
 fn xz_frame(value: &mut Value) {
     match value {
         Value::Object(object) => {
@@ -146,7 +136,6 @@ fn xz_frame(value: &mut Value) {
                         name.eq_ignore_ascii_case("XZ") || name.eq_ignore_ascii_case("FRONT")
                     });
             if old {
-                // The marker says the frame came from the upgrade, not the document.
                 *value = json!({"type": "custom", "migrated": "XZ", "plane": {
                     "origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}});
             } else {
@@ -158,7 +147,6 @@ fn xz_frame(value: &mut Value) {
     }
 }
 
-/// The features of `value` as a list of mutable records.
 fn features(value: &mut Value) -> impl Iterator<Item = &mut Value> {
     value
         .get_mut("features")
@@ -167,7 +155,6 @@ fn features(value: &mut Value) -> impl Iterator<Item = &mut Value> {
         .flatten()
 }
 
-/// The extent record of each solid or surface extrude.
 fn extrude_extents(value: &mut Value) -> impl Iterator<Item = &mut Map<String, Value>> {
     features(value).filter_map(|feature| {
         if !matches!(
@@ -180,8 +167,6 @@ fn extrude_extents(value: &mut Value) -> impl Iterator<Item = &mut Map<String, V
     })
 }
 
-/// Format 28: a two-sided extrude follows its direction; an older one
-/// ignored a negative direction, so the step makes it positive.
 fn two_sided_direction(value: &mut Value) {
     for extent in extrude_extents(value) {
         if extent.get("distance2").is_some_and(|d| !d.is_null())
@@ -192,9 +177,6 @@ fn two_sided_direction(value: &mut Value) {
     }
 }
 
-/// Format 51: the second distance of a two-sided extrude with entered
-/// distances stays on its own side; an older one followed the first side
-/// across the sketch plane, which the step marks.
 fn second_follows_first(value: &mut Value) {
     for extent in extrude_extents(value) {
         let plain = extent.get("distance2").is_some_and(|d| !d.is_null())
@@ -213,8 +195,6 @@ struct FeatureIndex {
     seeds: std::collections::BTreeMap<String, u64>,
     names: std::collections::BTreeMap<String, u64>,
 }
-/// The id of the feature that `name` names: an id written as a number, then
-/// a case-insensitive name.
 fn find_feature(features: &FeatureIndex, name: &str) -> Option<u64> {
     name.parse::<u64>()
         .ok()
@@ -222,9 +202,6 @@ fn find_feature(features: &FeatureIndex, name: &str) -> Option<u64> {
         .or_else(|| features.names.get(&name.to_ascii_lowercase()).copied())
 }
 
-/// The feature that a pattern seed named: an exact name on a feature that
-/// is not a sketch or a construction plane, else [`find_feature`]; nothing is
-/// id 0, which no feature has.
 fn resolve_seed(features: &FeatureIndex, name: &str) -> u64 {
     features
         .seeds
@@ -234,8 +211,6 @@ fn resolve_seed(features: &FeatureIndex, name: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// Rewrites every construction plane reference by name in `value` to carry
-/// the feature's id. A revolve's axis has the same shape and names an axis.
 fn rewrite_planes(value: &mut Value, features: &FeatureIndex, skip_axis: bool) {
     match value {
         Value::Object(object) => {
@@ -260,8 +235,6 @@ fn rewrite_planes(value: &mut Value, features: &FeatureIndex, skip_axis: bool) {
     }
 }
 
-/// Format 40: the seeds of a pattern or mirror, and a construction plane
-/// reference, are feature ids; an older design names them.
 fn feature_ids(value: &mut Value) {
     let mut known = FeatureIndex::default();
     for (id, name, kind) in value
@@ -360,7 +333,6 @@ mod tests {
             json!({"type": "construction", "feature": 3})
         );
         assert_eq!(old["features"][4]["features"], json!([2, 0]));
-        // A design of format 45 only gets the later steps.
         let later = upgraded(45, &design);
         assert_eq!(later["features"][0]["plane"]["type"], "origin");
         assert_eq!(later["features"][1]["extent"]["direction"], "negative");

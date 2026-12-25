@@ -15,23 +15,15 @@ use cadmpeg_ir::tessellation::{ShadedTriangle, TessellationMesh};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde_json::Value;
 
-/// The signature of a mesh body slice.
 pub(super) const SIGNATURE: &[u8; 8] = b"SCMESH01";
-/// Most bytes of a mesh slice header.
 // resource-cap: MAX_HEADER = 2
 const MAX_HEADER: usize = 16 << 20;
-/// Bytes of one position.
 const POSITION_BYTES: usize = 24;
-/// Bytes of one triangle.
 const TRIANGLE_BYTES: usize = 12;
-/// Bytes of the corner normals of one triangle.
 const NORMALS_BYTES: usize = 72;
 
-/// A decoded mesh body.
 pub(super) struct MeshBody {
-    /// The triangles, with corner normals when the slice carries them.
     pub(super) mesh: TessellationMesh<FinitePoint3, FiniteVector3>,
-    /// The body colour, red, green, and blue in `[0, 1]`.
     pub(super) color: Option<[f64; 3]>,
 }
 
@@ -55,7 +47,6 @@ fn point(view: &mut View<'_>) -> Result<[f64; 3], CodecError> {
     Ok(point)
 }
 
-/// Reads a mesh body slice.
 pub(super) fn read(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<MeshBody, CodecError> {
     let mut view = slice;
     if view.take(SIGNATURE.len()) != Some(SIGNATURE.as_slice()) {
@@ -80,8 +71,6 @@ pub(super) fn read(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<MeshBody,
     if normals != 0 && normals != triangles {
         return Err(malformed("the corner normals do not cover the triangles"));
     }
-    // The counts must account for every byte, so nothing is allocated for
-    // data that is not there.
     let expected = positions
         .checked_mul(POSITION_BYTES)
         .and_then(|bytes| bytes.checked_add(triangles.checked_mul(TRIANGLE_BYTES)?))

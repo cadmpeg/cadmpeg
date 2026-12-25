@@ -92,8 +92,6 @@ fn distinct_face_material_revisions_report_loss_without_selecting_by_order() {
     }
 }
 
-/// Copied bodies share the GUIDs of their faces. The entry of the record of
-/// its own body gives the appearance of such a face.
 #[test]
 fn a_face_guid_of_several_bodies_takes_the_entry_of_its_own_body() {
     let other = cadmpeg_ir::ids::BodyId::mint("test:brep:body#other").expect("identity");
@@ -147,8 +145,6 @@ fn an_own_entry_holds_over_one_whose_token_differs_in_letter_case() {
     let lower = "abcdef01-2222-3333-4444-555555555555";
     let upper = "ABCDEF01-2222-3333-4444-555555555555";
     let blue = Color::new(0.0, 0.0, 1.0, 1.0);
-    // The other entry can store a colour that an own asset without one would
-    // take from an entry with its token.
     for (asset_color, other_color) in [(blue, None), (blue, red()), (None, red())] {
         for common_form in [true, false] {
             let mut entries = [
@@ -193,7 +189,6 @@ fn an_own_entry_holds_over_one_whose_token_differs_in_letter_case() {
     }
 }
 
-/// An attribute without one face GUID selects no appearance.
 #[test]
 fn a_malformed_face_material_attribute_charges_a_loss() {
     let text = |value: &str| Some(AttributeValue::String(value.into()));
@@ -241,8 +236,6 @@ fn repeated_complete_face_material_token_binds_once_without_loss() {
     );
 }
 
-/// Apply display members with opacity `0.5` to the first body of `ir`, and
-/// return the codes of the charged losses.
 fn halve_opacity(ir: &mut cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::loss::LossKind> {
     use crate::records::bodies::{BodyDisplay, BodyVisibility, BodyVisibilityWire};
 
@@ -270,8 +263,6 @@ fn halve_opacity(ir: &mut cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::loss::Lo
         .collect()
 }
 
-/// The opacity of a body reaches the colour of a painted face, and the
-/// assumption is charged.
 #[test]
 fn a_translucent_body_fades_its_painted_face_and_charges_the_assumption() {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
@@ -289,8 +280,6 @@ fn a_translucent_body_fades_its_painted_face_and_charges_the_assumption() {
     );
 }
 
-/// The opacity of a body reaches the colours that bindings alone state, and
-/// the bindings and the appearances keep theirs.
 #[test]
 fn a_translucent_body_fades_the_colours_of_its_bindings() {
     use cadmpeg_ir::appearance::AppearanceTarget;
@@ -429,8 +418,6 @@ fn synthetic_two_stream_presentation_archive(
     zip.finish().unwrap().into_inner()
 }
 
-/// Apply the presentation names of `archive` to the model, whose first body has
-/// `name` and `visible`. Each `(stream, offset)` binds that body to `entity`.
 #[track_caller]
 fn apply_to_first_body(
     archive: &[u8],

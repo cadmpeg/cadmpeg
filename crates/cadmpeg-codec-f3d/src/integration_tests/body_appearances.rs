@@ -18,7 +18,6 @@ use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 const OTHER_VISUAL: &str = "00000000-2222-3333-4444-555555555555";
 const ASSUMED: &str = "material.body-presentation-version-assumed";
 
-/// The visual tokens of the appearances that `bytes` binds to bodies.
 fn body_visuals(bytes: Vec<u8>) -> Vec<String> {
     let result = decode(bytes);
     let model = &result.ir().model;
@@ -46,8 +45,6 @@ fn body_visuals(bytes: Vec<u8>) -> Vec<String> {
 
 #[test]
 fn a_painted_face_leaves_the_appearance_of_its_body() {
-    // The appearance of the body is settled for versions 15, 16, 18, and 19.
-    // The face entry states that it has no colour of its own.
     for (version, assumed) in [
         (13, 1),
         (15, 0),
@@ -98,7 +95,6 @@ fn body_appearance(bytes: Vec<u8>) -> (Vec<String>, usize, usize) {
 
 #[test]
 fn a_body_entry_that_leads_to_the_end_of_its_record_states_the_appearance_of_the_body() {
-    /// The Body container of the generated design, and a record of another type.
     const CONTAINER: u64 = 7;
     const SCENE_NODE: u64 = 986;
     let after_flag = |container: u64| {
@@ -118,7 +114,6 @@ fn a_body_entry_that_leads_to_the_end_of_its_record_states_the_appearance_of_the
         (15, after_flag(CONTAINER), 0),
         (17, after_flag(CONTAINER), 0),
         (19, after_flag(CONTAINER), 0),
-        // The members of another version.
         (12, after_flag(CONTAINER), 1),
         (17, after_reference(CONTAINER), 1),
         (17, after_flag(SCENE_NODE), 1),
@@ -135,7 +130,6 @@ fn a_body_entry_that_leads_to_the_end_of_its_record_states_the_appearance_of_the
                 tail.len()
             );
         }
-        // The library of another entry has no settled meaning.
         for library in [
             "9A127FB1-0000-4000-8000-000000000000",
             "user/a/library.adsklib",
@@ -174,14 +168,10 @@ fn a_body_reads_a_visual_token_of_every_length() {
 
 const LOWER: &str = "abcdef01-2222-3333-4444-555555555555";
 const UPPER: &str = "ABCDEF01-2222-3333-4444-555555555555";
-/// The letter case of neither [`LOWER`] nor [`UPPER`].
 const MIXED: &str = "Abcdef01-2222-3333-4444-555555555555";
 const RED: [f64; 4] = [0.75, 0.25, 0.25, 1.0];
 const BLUE: [f64; 4] = [0.25, 0.25, 0.75, 1.0];
 
-/// The colours of the appearances bound to bodies, the number of losses for an
-/// appearance that a body does not state, and that of the losses for an
-/// assumed choice of one of several appearances.
 fn shown_colors(bytes: Vec<u8>) -> (Vec<Option<f64>>, usize, usize) {
     let result = decode(bytes);
     let unread = count_losses(&result, "material.body-appearance-unread");
@@ -201,9 +191,6 @@ fn shown_colors(bytes: Vec<u8>) -> (Vec<Option<f64>>, usize, usize) {
     (reds, unread, assumed)
 }
 
-/// Several appearances whose tokens differ in letter case yield to the one
-/// with the letter case of the record, and then to the first one when all show
-/// the same. Others select none, and a loss says so.
 #[test]
 fn a_body_whose_visual_token_several_appearances_have_takes_one_or_charges_a_loss() {
     for library in [APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID] {

@@ -55,7 +55,6 @@ const REPEAT_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/asm_repeat.
 const NESTED_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/asm_nested.stp");
 const ROTATED_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/asm_rotated.stp");
 
-/// The assemblies, by name.
 pub(crate) fn assembly_specimens() -> [(&'static str, &'static [u8]); 16] {
     [
         ("asm_two", ASM_TWO),
@@ -77,13 +76,10 @@ pub(crate) fn assembly_specimens() -> [(&'static str, &'static [u8]); 16] {
     ]
 }
 
-/// Component files by name, each with its identity.
 #[derive(Debug)]
 pub(crate) struct Files(Vec<(&'static str, std::borrow::Cow<'static, [u8]>)>);
 
 impl Files {
-    /// The committed files of the specimens: the parts and the assemblies that
-    /// other assemblies place.
     pub(crate) fn corpus() -> Self {
         Self(vec![
             ("asm_box.AD_PRT", ASM_BOX.into()),
@@ -98,7 +94,6 @@ impl Files {
         ])
     }
 
-    /// The same files with the file `name` replaced by `bytes`.
     pub(crate) fn replacing(mut self, name: &str, bytes: Vec<u8>) -> Self {
         let entry = self
             .0
@@ -128,8 +123,6 @@ impl Companions for Files {
     }
 }
 
-/// Serves the assembly `asm_two` for every box request, each under a new
-/// identity, so that an assembly nests below itself without a repeated file.
 #[derive(Debug)]
 struct Endless {
     served: Cell<usize>,
@@ -175,7 +168,6 @@ impl Companions for Endless {
     }
 }
 
-/// Decodes `bytes` with the companion files `files`.
 pub(crate) fn decode_with(bytes: &[u8], files: &dyn Companions) -> DecodeResult {
     with_companions(&AlibreCodec, bytes, files).unwrap()
 }
@@ -184,7 +176,6 @@ fn decode_assembly(bytes: &[u8]) -> DecodeResult {
     decode_with(bytes, &Files::corpus())
 }
 
-/// `bytes` with every `from` replaced by `to` of the same length.
 pub(super) fn swap(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
     assert_eq!(from.len(), to.len());
     let mut bytes = bytes.to_vec();
@@ -203,8 +194,6 @@ fn find(bytes: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-/// The occurrence of the assembly being decoded with `name`: a subassembly
-/// can place a component of the same name, whose occurrence is not wanted.
 pub(super) fn named<'a>(ir: &'a CadIr, name: &str) -> &'a Occurrence {
     let root = ir
         .model
@@ -268,8 +257,6 @@ pub(super) fn assert_valid(result: &DecodeResult, name: &str) {
 
 pub(super) type Extent = ([f64; 3], [f64; 3]);
 
-/// The box of the bodies one occurrence places, in the instance space of the
-/// occurrence.
 pub(super) fn occurrence_extent(ir: &CadIr, occurrence: &OccurrenceId) -> Option<Extent> {
     measured_extent(
         ir,
@@ -280,8 +267,6 @@ pub(super) fn occurrence_extent(ir: &CadIr, occurrence: &OccurrenceId) -> Option
     )
 }
 
-/// The box of every placed instance of the bodies, also of a body that an
-/// assembly below the top one places more than once.
 pub(super) fn instances_extent(ir: &CadIr) -> Extent {
     measured_extent(
         ir,
@@ -293,7 +278,6 @@ pub(super) fn instances_extent(ir: &CadIr) -> Extent {
     .expect("a placed body")
 }
 
-/// The box of the bodies that a pass over `selection` measures.
 fn measured_extent(ir: &CadIr, selection: &Selection) -> Option<Extent> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -323,8 +307,6 @@ fn measured_extent(ir: &CadIr, selection: &Selection) -> Option<Extent> {
     extent
 }
 
-/// The box of the placed components: the union of the extents of the
-/// occurrences of the top definition that `keep` admits.
 pub(super) fn assembled_extent(ir: &CadIr, keep: impl Fn(&Occurrence) -> bool) -> Extent {
     let placed: std::collections::BTreeSet<_> = ir
         .model
@@ -374,7 +356,6 @@ pub(super) fn twin_extent(bytes: &[u8], keep: impl Fn(&Occurrence) -> bool) -> E
     assembled_extent(twin(bytes).ir(), keep)
 }
 
-/// The decoded STEP export of an assembly.
 pub(super) fn twin(bytes: &[u8]) -> DecodeResult {
     cadmpeg_codec_step::StepCodec::default()
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -514,7 +495,6 @@ fn a_repeated_component_is_one_definition_with_two_occurrences() {
         named(ir, "asm_box<1>").prototype,
         named(ir, "asm_cylinder<1>").prototype
     );
-    // Two part definitions and one root: the box is decoded once.
     assert_eq!(ir.model.product_definitions.len(), 3);
     assert_eq!(ir.geometry.bodies.len(), 2);
 }
@@ -538,7 +518,6 @@ fn a_subassembly_is_decoded_below_its_occurrence() {
     let result = decode_assembly(ASM_NESTED);
     assert_valid(&result, "asm_nested");
     let ir = result.ir();
-    // The top assembly places two occurrences, the subassembly two more.
     assert_eq!(ir.model.occurrences.len(), 4);
     let records = &ir.native.namespace_any("alibre").unwrap().arenas()
         [&cadmpeg_core::nonblank_literal!("inclusions")];
@@ -585,21 +564,17 @@ fn a_subassembly_is_decoded_below_its_occurrence() {
         .unwrap();
     assert_eq!(translation(box_inside), [0.0, 0.0, 0.0]);
     assert_eq!(translation(cylinder_inside), [40.0, 0.0, 0.0]);
-    // The cylinder of the top assembly and the cylinder of the subassembly
-    // come from one file but are decoded in two scopes.
     assert_eq!(ir.geometry.bodies.len(), 3);
     assert!(result.report().geometry_transferred());
 }
 
 #[test]
 fn the_assembled_boxes_match_the_step_exports() {
-    // asm_two: the box and a cylinder 40 mm along x.
     let two = decode_assembly(ASM_TWO);
     let expected = ([-10.0, -15.0, 0.0], [50.0, 15.0, 15.0]);
     assert_extent(assembled_extent(two.ir(), |_| true), expected, "asm_two");
     assert_extent(twin_extent(TWO_TWIN, |_| true), expected, "asm_two twin");
 
-    // asm_nested: the cylinder at the origin and asm_two lifted by 50 mm.
     let nested = decode_assembly(ASM_NESTED);
     let expected = ([-10.0, -15.0, 0.0], [50.0, 15.0, 65.0]);
     assert_extent(
@@ -613,8 +588,6 @@ fn the_assembled_boxes_match_the_step_exports() {
         "asm_nested twin",
     );
 
-    // asm_repeat: the export keeps the hidden cylinder and leaves out the
-    // suppressed one.
     let repeat = decode_assembly(ASM_REPEAT);
     let expected = ([-50.0, -15.0, 0.0], [10.0, 55.0, 20.0]);
     assert_extent(
@@ -640,7 +613,6 @@ fn components_that_are_not_available_stay_external() {
     assert_at(ir, "asm_cylinder<2>", [0.0, -40.0, 0.0]);
     assert!(ir.geometry.bodies.is_empty());
     assert!(!result.report().geometry_transferred());
-    // One loss per distinct component, not per occurrence.
     assert_eq!(
         count_loss(&result, AlibreLossCode::AssemblyMemberUnavailable),
         2
@@ -713,7 +685,6 @@ fn a_component_brings_its_digest_and_its_new_ids_into_what_it_gives_up() {
 
 #[test]
 fn an_assembly_that_places_itself_is_cut_at_the_cycle() {
-    // The file of the box request is the assembly that requests it.
     #[derive(Debug)]
     struct Loop;
     impl Companions for Loop {
@@ -738,8 +709,6 @@ fn an_assembly_that_places_itself_is_cut_at_the_cycle() {
 
 #[test]
 fn nesting_is_cut_at_the_limit() {
-    // The root is not asm_two, whose bytes every box request serves: a
-    // component equal to the root would be cut as a cycle at once.
     let result = decode_with(ASM_REPEAT, &Endless::new());
     assert_valid(&result, "asm_repeat endless");
     let truncated: Vec<_> = result
@@ -749,7 +718,6 @@ fn nesting_is_cut_at_the_limit() {
         .filter(|loss| loss.code == AlibreLossCode::AssemblyExpansionTruncated.kind())
         .map(|loss| loss.message.clone())
         .collect();
-    // The box and the cylinder of the deepest assembly are both past the limit.
     assert_eq!(truncated.len(), 2, "{truncated:#?}");
 }
 
@@ -759,8 +727,6 @@ fn the_decode_is_deterministic_and_keeps_its_streams_in_the_loss_report() {
     let second = decode_assembly(ASM_TWO);
     assert_eq!(first.ir(), second.ir());
     assert!(loss_kinds(&first).contains(&AlibreLossCode::SourceStreamsUndecoded.kind()));
-    // The reader maps everything the specimens state: one configuration of
-    // the default name leaves nothing to report.
     for code in [
         AlibreLossCode::AssemblyConfigurationUnmapped,
         AlibreLossCode::AssemblyRecordUnreadable,
@@ -795,9 +761,6 @@ const ROTATED_BOX_2: [[f64; 4]; 4] = [
     [0.0, 0.0, 40.0, 1.0],
 ];
 
-/// Asserts the rotation to 1e-6 and the translation to 1e-6 mm. The IR
-/// transform maps a column vector, so its column `c` is the image of local
-/// axis `c`, which is row `c` of the API array.
 fn assert_world(ir: &CadIr, name: &str, array: [[f64; 4]; 4]) {
     let rows = named(ir, name).transform.unwrap().affine_rows();
     for (r, row) in rows.iter().enumerate() {
@@ -827,7 +790,6 @@ fn rotated_occurrences_carry_the_world_transform_of_the_api() {
     assert_world(ir, "asm_box<1>", ROTATED_BOX_1);
     assert_world(ir, "asm_cylinder<1>", ROTATED_CYLINDER_1);
     assert_world(ir, "asm_box<2>", ROTATED_BOX_2);
-    // The anchored box is grounded where its rotated frame places it.
     let scope = root_scope(ir);
     let box_1 = named(ir, "asm_box<1>");
     assert_eq!(scope.occurrences[&box_1.id].grounded, Some(true));
@@ -844,7 +806,6 @@ fn the_rotated_assembly_matches_the_step_export() {
     let actual = assembled_extent(result.ir(), |_| true);
     let twin = twin_extent(ROTATED_TWIN, |_| true);
     assert_extent(actual, twin, "asm_rotated against its twin");
-    // The first box alone: x 25..55, y -10..10, z 0..10.
     let first = named(result.ir(), "asm_box<1>").id.clone();
     let alone = occurrence_extent(result.ir(), &first).expect("the box has geometry");
     assert_extent(
@@ -854,7 +815,6 @@ fn the_rotated_assembly_matches_the_step_export() {
     );
 }
 
-/// The flexible state that the design scope states of an occurrence.
 fn flexible_of(ir: &CadIr, occurrence: &Occurrence) -> Option<bool> {
     let scope = root_scope(ir);
     scope.occurrences[&occurrence.id].flexible
@@ -882,7 +842,6 @@ fn only_the_flexible_instance_of_two_is_stated_flexible() {
     let ir = result.ir();
     assert_eq!(flexible_of(ir, named(ir, "sub3<1>")), None);
     assert_eq!(flexible_of(ir, named(ir, "sub3<2>")), Some(true));
-    // One definition places both instances.
     assert_eq!(
         named(ir, "sub3<1>").prototype,
         named(ir, "sub3<2>").prototype
@@ -924,7 +883,6 @@ fn a_hidden_nested_member_hides_its_nested_occurrence() {
         count_loss(&result, AlibreLossCode::AssemblyNestedStateUnread),
         0
     );
-    // The subassembly itself and the other nested occurrences state nothing.
     let plain = decode_assembly(TOP_FLEX);
     assert!(named(plain.ir(), "sub3<1>").overrides.is_empty());
 }
@@ -1004,8 +962,6 @@ fn corpus_component_designs_equal_their_standalone_decodes() {
             0
         );
         let actual = cadmpeg_core::serde_erase::json::to_value(&result.ir().design).unwrap();
-        // Codec names are no entity identities: a merged design keeps
-        // `alibre:guid` and `alibre:LF` as the standalone decode states them.
         let text = actual.to_string();
         for codec_name in ["guid", "LF"] {
             assert!(

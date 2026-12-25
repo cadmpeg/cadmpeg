@@ -20,8 +20,6 @@ fn body(key: &str) -> BodyId {
     BodyId::mint(format!("f3d:brep:entity#{key}")).unwrap()
 }
 
-/// `document` with the bodies `keys` in the current geometry, and a body map
-/// that binds the entity `suffix` of each pair to the body of its key.
 fn bound(mut document: Document, keys: &[&str], pairs: &[(u64, &str)]) -> Document {
     document.ir.geometry.bodies = keys
         .iter()
@@ -164,7 +162,6 @@ fn a_mesh_import_leaves_the_mesh_of_a_later_operation_to_that_operation() {
     assert!(unresolved(&import(&[0, 1])));
 }
 
-/// A listed body that joins no mesh leaves the import partial.
 #[test]
 fn a_mesh_import_that_lists_an_absent_body_is_partial() {
     let import = |absent: &[u32]| {
@@ -193,8 +190,6 @@ fn a_mesh_import_that_lists_an_absent_body_is_partial() {
     assert!(import(&[]).complete());
 }
 
-/// The import charges an assumption for the mesh that it states, and none for
-/// the mesh that it leaves to a later operation.
 #[test]
 fn a_mesh_import_assumes_the_state_that_an_unsettled_scope_names() {
     let import = |changed: Option<usize>, unsettled: &[usize]| {
@@ -293,7 +288,6 @@ fn a_captured_source_pair_beside_a_current_one_reports_the_other_components() {
     assert!(beside.lost("the bodies of the other components"));
 }
 
-/// A paste that moves the bodies `sources` with these maps to `suffixes`.
 fn moving(suffixes: &[u64], sources: &[(u64, Option<[[f64; 4]; 4]>)]) -> Document {
     let mut document = base(suffixes, &[]);
     let DesignScopePayloadMut::BaseFeature(Some(

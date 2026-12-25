@@ -38,10 +38,7 @@ use super::{
     STANDARD_FACE_BOUNDS_TOLERANCE, SUPPORT_AGREEMENT_TOLERANCE,
 };
 
-/// How far the stored center and radius of a circle can lie from the values that
-/// its curve and its surface give, in millimeters.
 const CIRCLE_TOLERANCE: f64 = 2e-3;
-/// Largest sine of the angle between two planes that have no common line.
 const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
 /// Largest sine of the angle between two cylinder axes that count as parallel.
 const EPS_PARALLEL_AXES_SINE: f64 = 1.0e-5;
@@ -138,8 +135,6 @@ pub(super) fn attach_free_vertices(
     Ok(())
 }
 
-/// Count the circular and elliptic edges that hold no interval between two
-/// distinct endpoints.
 pub(super) fn unresolved_conic_branches(ir: &CadIr) -> u64 {
     let conics = ir
         .geometry
@@ -339,8 +334,6 @@ pub(super) fn standard_pcurve_geometry(
     Ok(on_curve.then_some((PcurveGeometry::Line(line), [0.0, 1.0])))
 }
 
-/// Whether the circle about `center` on `torus` runs in u, about the axis. A
-/// circle of the tube runs in v.
 fn circle_runs_in_u(torus: &TorusSurface, center: Point3) -> bool {
     let offset = center.vector_from(torus.center().get());
     torus.frame().axis().as_raw().cross(offset).norm() <= CIRCLE_TOLERANCE
@@ -384,10 +377,6 @@ pub(super) fn witness_arc_end(start: f64, short_end: f64, witness: f64) -> Optio
     })
 }
 
-/// The end parameters of a circle arc on `surface` that runs from `uv[0]`
-/// through `witness`. `uv[1]` holds the end parameters of the shorter arc.
-///
-/// `None` where the parameters do not run evenly along the arc.
 fn witnessed_surface_circle_end(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -454,8 +443,6 @@ pub(super) fn unwrap_standard_uv(surface: &SurfaceGeometry, value: &mut Point2, 
 
 pub(super) const STANDARD_SURFACE_POINT_TOLERANCE: f64 = 1e-3;
 
-/// Whether `point` lies on `surface`. `false` when the membership of the
-/// surface form is not known.
 pub(super) fn point_on_surface(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     point: Point3,
@@ -735,7 +722,6 @@ pub(super) fn standard_spline_cylinder_plane(
             if !on_ellipse(start) || !on_ellipse(end) {
                 return Ok(None);
             }
-            // The ellipse starts on the side to which the normal of the plane leans.
             let lean = cylinder_axis.perpendicular_part(normal_vector);
             let reference = if major.dot(lean) < 0.0 {
                 major.scale(-1.0)
@@ -871,7 +857,6 @@ pub(super) fn standard_analytic_curve_parameter_range(
 ) -> Option<[f64; 2]> {
     let start_angle = standard_analytic_curve_angle(geometry, start)?;
     let end_angle = standard_analytic_curve_angle(geometry, end)?;
-    // A short chord does not establish a closed edge. The same source vertex does.
     if start == end {
         if let Some(witness) = witness {
             standard_analytic_curve_angle(geometry, witness)?;
@@ -982,11 +967,9 @@ pub(super) struct BuildStandardEdgeCurveInputs<'a, 'entities, 'budget, Storage> 
     pub(super) admission: &'a mut FamilyEntityAdmission<'entities, 'budget>,
 }
 
-/// One physical edge's carrier and interval.
 pub(super) struct StandardEdgeCurve {
     pub(super) curve: Option<CurveId>,
     pub(super) param_range: Option<[f64; 2]>,
-    /// The stored display samples selected the interval.
     pub(super) sampled: bool,
 }
 
@@ -1565,7 +1548,6 @@ pub(super) fn build_standard_edge_curve_with_deferred(
             };
             [side(support.faces[0])?, side(support.faces[1])?]
         };
-        // Arc recovery and sphere charts read a circular section as a solved carrier.
         let circular = matches!(
             ir.geometry.curves[curve_index].geometry,
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
@@ -1629,9 +1611,6 @@ pub(super) fn build_standard_edge_curve_with_deferred(
     })
 }
 
-/// Move `pcurve`, drawn on the construction of its support, to the spline
-/// parameters when the record `surface` has no construction. Returns `false`
-/// when the curve has no finite image.
 fn draw_on_surface(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -1886,7 +1865,6 @@ pub(super) fn native_support_circle_param_range(
             };
             let carrier_axis = standard_circle_axis_from_carrier(center, radius, surface)?;
             (carrier_axis.as_raw().dot(axis) >= 0.9999).then_some(())?;
-            // A non-finite lift is measured as a finite one is.
             support.lifted(ctx, side, parameters).transpose()
         };
         let [first_start, first_middle, first_end] = match lift(0)? {
@@ -2166,7 +2144,6 @@ pub(super) fn close_length(left: f64, right: f64) -> bool {
         && (left - right).abs() <= 1e-5 * (1.0 + left.abs().max(right.abs()))
 }
 
-// Preserve the squared-residual tolerance without forming unbounded squares.
 pub(super) fn close_squared_lengths(left: f64, right: f64) -> bool {
     if !left.is_finite() || !right.is_finite() {
         return false;
@@ -2247,8 +2224,6 @@ fn plane_for_face(
     }
 }
 
-/// The parameters of the two ends of an edge. The apex of a cone has no
-/// azimuth: an end there takes the azimuth of the other end.
 fn end_parameters(surface: &SurfaceGeometry, ends: [Point3; 2]) -> Option<[Point2; 2]> {
     let apex_height = |end: Point3| {
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) = surface else {
@@ -2338,8 +2313,6 @@ mod incidence_tests {
         assert!((uv_pole_start[0].u - 0.45).abs() < 1.0e-12);
         assert!((uv_pole_start[1].u - 0.45).abs() < 1.0e-12);
 
-        // Nonsingular points near the pole (0.5 deg away on radius 1e-2: distance ~8.7e-5 > 1e-8)
-        // must keep their distinct azimuths instead of snapping.
         let near_pole = Point3::new(1.0e-2 * 0.01_f64, 0.0, 1.0e-2 * (1.0 - 0.00005));
         let mut uv_nonsingular = [Point2::new(0.0, 1.56), Point2::new(1.1, 0.5)];
         super::snap_sphere_pole_azimuths(&sphere, near_pole, nonsingular, &mut uv_nonsingular);
@@ -2410,8 +2383,6 @@ mod edge_curve_miss_tests {
             .0
     }
 
-    /// The edge of a line that ends at `end`, after its misses are stated, and
-    /// the number of losses.
     fn stated_edge(end: Point3) -> (Edge, usize) {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();

@@ -69,12 +69,6 @@ fn first_solidworks_envelope_selects_the_written_dialect() {
     assert_eq!(dialect, crate::dialect::SldprtDialect::SwVersionPre12000);
 }
 
-/// A synthetic `.sldprt` whose `Contents/SolidWorks` block declares
-/// `swVersion`, verbatim as given.
-///
-/// `test_support::container::add_solidworks_version` takes a `u32`, so it
-/// cannot express the declarations the padding rule rejects. Those are the
-/// interesting half of the table.
 fn container_declaring(sw_version: &str) -> Vec<u8> {
     let mut bytes = outer_header();
     bytes.extend(make_block(
@@ -237,7 +231,6 @@ fn inspect_exposes_the_same_host_admission_loss_as_decode() {
         .any(|loss| loss.code == SldprtLossCode::SourceDialectUnverified.kind()));
 }
 
-/// One `swVersion` declaration and the row it selects.
 struct Case {
     /// The attribute text, or `None` when the document declares nothing.
     declaration: Option<&'static str>,
@@ -245,11 +238,6 @@ struct Case {
     id: &'static str,
 }
 
-/// Declarations spanning every arm of the padding rule.
-///
-/// [`SldprtDialect::form_code_padding`] owns the rule over
-/// `swVersion.parse::<u32>()`, so the arms are: a parse failure, zero, below
-/// 12000, and 12000 or above. 11999 and 12000 pin the boundary.
 const CASES: &[Case] = &[
     Case {
         declaration: None,
@@ -334,10 +322,6 @@ fn the_declaration_is_recorded_verbatim_and_only_when_the_source_makes_one() {
 
 #[test]
 fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
-    // The biconditional the decode policy requires. `host_loss` reads the
-    // admission the report carries rather than reclassifying, so this holds
-    // structurally; the test states the contract and fails if either side is
-    // ever given its own predicate.
     let charged = SldprtLossCode::SourceDialectUnverified
         .note(String::new())
         .code;
@@ -377,9 +361,6 @@ fn a_declaration_in_a_given_up_section_is_not_reported_absent() {
 
 #[test]
 fn the_scan_read_and_the_report_classify_the_same_declaration() {
-    // `classify_scan` reads through `container::declared_sw_version`.
-    // This checks the report wiring end to end over a real container rather
-    // than the identity of two expressions.
     for declaration in ["11999", "12000", "SW2019"] {
         let bytes = container_declaring(declaration);
         let scan = scan(&bytes);

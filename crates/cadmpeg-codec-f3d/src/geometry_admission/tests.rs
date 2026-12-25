@@ -188,8 +188,6 @@ fn assert_off_carrier(losses: &[cadmpeg_ir::report::loss::LossNote], ending: &st
 #[test]
 fn off_line_vertex_past_the_stored_end_takes_its_projection_and_reports() {
     crate::test_support::with_decode_context(|ctx| {
-        // The end vertex lies 1 off the line and 6 past the stored end: the
-        // stored point misses it by more than twice its distance from the line.
         let mut ir = line_state(Point3::new(20.0, 1.0, 0.0));
         let vertices = ir.geometry.vertices.clone();
         let mut losses = Vec::new();

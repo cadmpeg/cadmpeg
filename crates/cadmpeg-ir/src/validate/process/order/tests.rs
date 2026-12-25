@@ -136,7 +136,6 @@ fn a_previous_setup_is_another_existing_setup_without_a_cycle() {
     assert_error(&ir, "through previous setups");
 }
 
-/// Steps nested `depth` folders deep around the fixture's milling step.
 fn nested(depth: usize) -> CadIr {
     let mut ir = document();
     let mut step = Step::Operation(id("operation", "mill"));

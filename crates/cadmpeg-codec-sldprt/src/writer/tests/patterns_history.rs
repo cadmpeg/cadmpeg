@@ -346,8 +346,6 @@ fn semantic_writer_patch_declines_edited_feature_input_scalar_index() {
     );
 }
 
-/// Sets `D1` to `millimetres` in a document of `keywords` and the lane payload
-/// `lane`, then reads the value back from the model and from the lane scalar.
 #[track_caller]
 fn assert_d1_edit_reaches_the_lane(keywords: &[u8], lane: &[u8], millimetres: f64, metres: f64) {
     let mut source = sldprt_with_keywords(keywords);

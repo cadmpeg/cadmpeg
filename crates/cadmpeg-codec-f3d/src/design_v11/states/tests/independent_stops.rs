@@ -4,8 +4,6 @@ use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
 
 const BULK: &str = "f3d:Design/BulkStream.dat";
 
-/// A body-map pair of the blob `blob` with the entity suffix `suffix`, whose
-/// history-only body the scopes `consumers` consume.
 fn binding(at: u64, blob: &str, suffix: u64, consumers: &[u64]) -> DesignBodyBinding {
     DesignBodyBinding::try_from(DesignBodyBindingWire {
         component_owner: None,

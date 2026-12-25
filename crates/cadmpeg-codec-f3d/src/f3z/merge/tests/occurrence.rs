@@ -531,8 +531,6 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             Some("child"),
             vec!["missing"],
         ),
-        // A member root that has its own key is a keyed child, not a
-        // passthrough: its key is consumed.
         (
             vec![ROOT_KEY.into(), FIRST.into(), SECOND.into()],
             false,
@@ -743,8 +741,6 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             || placing.clone(),
             |name| OccurrenceId::mint(format!("f3d:{scope}@model:occurrence#{name}")).unwrap(),
         );
-        // A member joint's paths start below its member root, so the keyed
-        // root rows check only the placing document's joint.
         let checked_joints = if keyed_root { 1 } else { 2 };
         for joint in joints.iter().take(checked_joints) {
             let operand = &joint.connectors[0].operand;
@@ -772,8 +768,6 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
     }
 }
 
-/// A standalone model with one insertion occurrence, one `Assemble` feature
-/// and one joint of the same scope whose first operand descends by `keys`.
 fn standalone_joint_model(
     keys: Vec<String>,
 ) -> (Model, Vec<ScopeJoint>, cadmpeg_ir::ids::OccurrenceId) {

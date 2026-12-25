@@ -31,7 +31,6 @@ pub(super) fn changed(bytes: &[u8], mut edit: impl FnMut(&str, &mut Value)) -> V
     })
 }
 
-/// The design operation kind of each member of the root timeline, in order.
 pub(super) fn design_kinds(model: &Model) -> Vec<String> {
     use cadmpeg_ir::schema::ArenaRecord;
     let root = model
@@ -289,7 +288,6 @@ fn unresolved_edges_never_fall_back_to_final_topology_or_another_rollback() {
 
 #[test]
 fn consistency_flag_keeps_mixed_snapshots_and_legacy_v1() {
-    // The checked-in v1 fixtures predate the optional consistency/provenance fields.
     let legacy = fixture("revolve");
     let (original, _) = read(&legacy).unwrap();
     let consistent = changed(&legacy, |path, value| {
@@ -330,7 +328,6 @@ fn unsupported_sketch_constraints_keep_exact_curves_with_a_named_loss() {
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(design_kinds(&model), ["sketch", "revolve"]);
-    // Five source curves plus two point entities for the length constraint.
     assert_eq!(model.ir.design.sketch_entities.len(), 7);
     assert_eq!(model.ir.design.sketch_constraints.len(), 2);
     assert!(report.losses().iter().any(|loss| loss.code.as_deref()
@@ -734,7 +731,6 @@ fn hole_standards_and_drill_points_outside_the_mapping_name_their_loss() {
             report.losses()
         );
     }
-    // A flat-bottomed blind hole states a 180 degree tip.
     let bytes = changed(&fixture("hole-forms"), |path, value| {
         if path.ends_with("features.json") {
             let parameters = value["features"][5]["parameters"].as_array_mut().unwrap();
@@ -748,7 +744,6 @@ fn hole_standards_and_drill_points_outside_the_mapping_name_their_loss() {
     assert_eq!(hole["value"]["shape"]["bottom"]["kind"], "flat");
 }
 
-/// Replace the parameters of feature `index` in the `hole-forms` fixture.
 fn hole_with(index: usize, drop: &[&str], add: &[Value]) -> Vec<u8> {
     changed(&fixture("hole-forms"), |path, value| {
         if path.ends_with("features.json") {
@@ -1474,7 +1469,6 @@ fn filtered_refusal(report: &Report, detail: &str) -> bool {
 
 #[test]
 fn an_island_inside_a_filtered_hole_keeps_the_extrude_native() {
-    // The island lies inside the hole circle, so it has two containing loops.
     let bytes = filtered_region_bytes(|value| {
         value["features"][0]["entities"]
             .as_array_mut()

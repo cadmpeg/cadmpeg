@@ -37,8 +37,6 @@ mod sweep_paths;
 mod thin_cuts;
 mod thread_ends;
 
-/// The operation that a record of `class` alone, with the dimensions
-/// `dimensions`, states beside operands that the loss names.
 fn bare(
     class: &str,
     dimensions: &[(&str, &str)],
@@ -281,7 +279,6 @@ fn a_body_deletion_states_its_selected_bodies_and_retention() {
     }
 }
 
-/// Two lanes of one body deletion store its mode each.
 #[test]
 fn a_body_deletion_keeps_the_mode_of_its_lanes() {
     use crate::records::{BodyRetention, FeatureInputBodySelection};
@@ -682,8 +679,6 @@ fn a_size_of_the_wrong_kind_is_unread_and_binds_nothing() {
     );
 }
 
-/// The line along the axis of each `Revolve` of the part is the line that
-/// its axis reference names by its position: no revolve axis loss names it.
 #[test]
 fn the_line_that_the_axis_reference_names_is_read() {
     use cadmpeg_ir::design::construction::InputReference;
@@ -820,8 +815,6 @@ fn a_lane_sweep_path_does_not_claim_the_entire_sketch() {
     );
 }
 
-/// The path that the archive walk reads is a sketch. Its curves are the path
-/// where they make one chain.
 #[test]
 fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
     use crate::design_read::sketches::SketchGeometryDefinition;
@@ -846,7 +839,6 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
         chain: None,
     };
     exact.insert_sweeps(&native.feature_input_lanes[0].id, vec![sweep]);
-    // The sketch is a rectangle with a circle in it.
     let sides = read.sketch_entities.iter().filter(|entity| {
         matches!(
             entity.geometry.definition(),
@@ -869,7 +861,6 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
         else {
             panic!("sweep")
         };
-        // The rectangle is closed, so the sketch does not state the start of the path.
         let assumed = SldprtLossCode::FeatureSweepPathOrientationAssumed;
         assert_eq!(noted(&typed.operations, assumed).is_some(), chain);
         if !chain {
@@ -885,7 +876,6 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
             PickTarget::SketchEntity(entity) if sides.contains(entity)
         )));
 
-        // A path that the scans of the lane settle leaves the closed sketch without a loss.
         let settled = crate::design_read::SweepPath::Planar(vec![sides[0].clone()]);
         read.sweep_paths
             .insert(record_id(&native, "Sweep1"), settled);
@@ -920,8 +910,6 @@ fn loft_of(
     );
 }
 
-/// The loft of [`loft_of`] with the operands that `stored` gives from the
-/// records of the part.
 pub(super) fn loft_from(
     stored: impl FnOnce(&crate::native::SldprtNative) -> LoftOperands,
     check: impl FnOnce(
@@ -964,8 +952,6 @@ pub(super) fn loft_from(
     check(loft, feature, &typed);
 }
 
-/// The operands of a loft whose `sections` section records each name
-/// `sketch`.
 fn sketched(
     sketch: &str,
     sections: usize,
@@ -1103,13 +1089,10 @@ fn a_loft_with_unreadable_guides_keeps_its_sections() {
     );
 }
 
-/// The scale of a record of class `moScale_c` whose `ScaleFactors` property is `factors`, and the
-/// operands that the decoder says it leaves unread.
 fn scaled(factors: Option<&str>) -> (cadmpeg_ir::design::ops::body::TransformStep, String) {
     scaled_about(factors, None)
 }
 
-/// [`scaled`] for a record whose `ScaleCenter` property is `center`.
 fn scaled_about(
     factors: Option<&str>,
     center: Option<&str>,

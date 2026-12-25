@@ -67,8 +67,6 @@ fn scan_partition(stream: &[u8]) -> super::CurveScan {
     .unwrap()
 }
 
-/// The scan of `stream` under the host reading that keeps the chart endpoint
-/// of an absent LIMIT.
 fn scan_keeping_chart_ends(stream: &[u8]) -> super::CurveScan {
     let graph = crate::xt::topology::Graph::parse(stream, &FIXTURE_LAYOUT);
     super::scan_with_graph(
@@ -82,7 +80,6 @@ fn scan_keeping_chart_ends(stream: &[u8]) -> super::CurveScan {
     .unwrap()
 }
 
-/// Remove the `len`-byte record that starts with `marker`.
 fn remove_record(stream: &mut Vec<u8>, marker: &[u8], len: usize) {
     let start = stream
         .windows(marker.len())
@@ -91,7 +88,6 @@ fn remove_record(stream: &mut Vec<u8>, marker: &[u8], len: usize) {
     stream.drain(start..start + len);
 }
 
-/// `stream` without its two LIMIT records.
 fn without_limit_records(mut stream: Vec<u8>) -> Vec<u8> {
     remove_record(&mut stream, &[0, 41, 0, 0, 0, 1, 0, 21], 34);
     remove_record(&mut stream, &[0, 41, 0, 0, 0, 1, 0, 22], 34);
@@ -310,7 +306,6 @@ fn declared_construction(pos: usize) -> crate::xt::topology::CompositeCurve {
     }
 }
 
-/// The scan of `constructions` alone, with no auxiliary record and no graph.
 #[track_caller]
 fn scan_constructions(constructions: Vec<crate::xt::topology::CompositeCurve>) -> super::CurveScan {
     with_decode_context(|_ctx| {
@@ -412,8 +407,6 @@ fn intersection_chart_accepts_encoded_count_without_arbitrary_ceiling() {
     assert_eq!(chart.data.points().len(), count);
 }
 
-/// An `xyz3` chart record that holds `points` and whose preamble states
-/// `chart_count` rows, `chordal_error` and `angular_error`.
 fn chart_record(
     chart_count: u32,
     chordal_error: f64,
@@ -436,8 +429,6 @@ fn chart_record(
     chart
 }
 
-/// A three-row chart record whose preamble states `chart_count` rows and
-/// `chordal_error`.
 fn three_row_chart(chart_count: u32, chordal_error: f64) -> Vec<u8> {
     let points = [[0.0, 0.0, 0.0], [0.001, 0.0, 0.0], [0.5, 0.25, 0.125]];
     chart_record(chart_count, chordal_error, 0.0, &points)
@@ -751,7 +742,6 @@ fn a_limit_without_term_use_reads_its_point_after_the_limit_type() {
     });
 }
 
-/// A base-schema LIMIT: `type` and one Hvec row.
 fn limit(xmt: u16, point: [f64; 3]) -> Vec<u8> {
     let mut bytes = vec![0, 41];
     bytes.extend(1u32.to_be_bytes());
@@ -838,8 +828,6 @@ fn intersection_support_admits_swept_and_spun_surfaces() {
     }
 }
 
-/// The charted intersection with a `TF` terminator of `term` and `branch`
-/// points in place of its end `LIMIT`.
 fn stream_with_end_terminator(term: [f64; 3], branch: [f64; 3]) -> Vec<u8> {
     let mut stream = charted_intersection_curve_topology_partition_stream();
     let end = stream
@@ -930,8 +918,6 @@ fn blend_bound_in_the_first_support_slot_resolves_to_its_blend_surface() {
 
 #[test]
 fn declared_intersection_requires_its_own_complete_schema() {
-    // Compact first instance: XMT12, node7, five common references, sense,
-    // then six construction references. Z terminates the declaration.
     let mut instance = Vec::new();
     instance.extend_from_slice(&12u16.to_be_bytes());
     instance.extend_from_slice(&7u32.to_be_bytes());
@@ -944,7 +930,6 @@ fn declared_intersection_requires_its_own_complete_schema() {
     }
     let mut source = crate::xt::layout_profile::TYPE_38_SCHEMA_HEADER.to_vec();
     source.extend_from_slice(&instance);
-    // A later compact-shaped Z is not a second record.
     source.extend_from_slice(&[0xa5; 100]);
     source.push(b'Z');
     source.extend_from_slice(&instance);
@@ -1023,7 +1008,6 @@ fn a_declared_intersection_keeps_a_sixth_reference_that_reads_as_a_record_tag() 
         panic!("the fixture has one intersection");
     };
     let record = curve.pos;
-    // The sixth reference spells a REGION tag, and the bytes after the record start no record.
     stream[record + 29..record + 31].copy_from_slice(&[0, NodeKind::Region.code()]);
     stream.splice(record + 31..record + 31, [0, 0x2a]);
     let undeclared = profile_graph(&stream).composite_curves();

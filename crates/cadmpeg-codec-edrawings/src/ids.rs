@@ -13,7 +13,6 @@ use cadmpeg_ir::design::ids::{ArrangementId, ConfigurationId};
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::tessellation::TessellationId;
 
-/// The product definition at `index`.
 pub(crate) fn definition(index: usize) -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("edrawings", "model", "definition"),
@@ -21,7 +20,6 @@ pub(crate) fn definition(index: usize) -> ProductDefinitionId {
     )
 }
 
-/// The occurrence of the tree node at `index` in stream order.
 pub(crate) fn occurrence(index: usize) -> OccurrenceId {
     OccurrenceId::compose(
         &cadmpeg_ir::identity_namespace!("edrawings", "model", "occurrence"),
@@ -29,7 +27,6 @@ pub(crate) fn occurrence(index: usize) -> OccurrenceId {
     )
 }
 
-/// The configuration stored in segment `segment`.
 pub(crate) fn configuration(segment: &str) -> ConfigurationId {
     ConfigurationId::compose(
         &cadmpeg_ir::identity_namespace!("edrawings", "model", "configuration"),
@@ -37,14 +34,12 @@ pub(crate) fn configuration(segment: &str) -> ConfigurationId {
     )
 }
 
-/// The display-state arrangement stored in segment `segment`.
 pub(crate) fn arrangement(segment: &str) -> Result<ArrangementId, CodecError> {
     let key = IdentityKey::encode_segment(segment);
     ArrangementId::mint(format!("edrawings:model:arrangement#{key}"))
         .map_err(|error| CodecError::malformed(format_args!("invalid arrangement id: {error}")))
 }
 
-/// The display mesh of the body built under `scope`.
 pub(crate) fn tessellation(scope: &str) -> TessellationId {
     TessellationId::compose(
         &cadmpeg_ir::identity_namespace!("edrawings", "model", "tessellation"),

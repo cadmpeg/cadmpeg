@@ -81,8 +81,6 @@ fn text_row(name: &str, text: &[u8]) -> Vec<u8> {
     row
 }
 
-/// A part whose neutral section states the tolerance rows given, owned by
-/// the one annotation element of `ANNOTATION_ELEMENTS`.
 fn tolerance_part(rows: &[Vec<u8>]) -> EditableDecodeResult {
     let mut neutral = b"\xe0\x00attributes\0\xf4\x05\xf8".to_vec();
     neutral.push(u8::try_from(rows.len() + 1).expect("few rows"));

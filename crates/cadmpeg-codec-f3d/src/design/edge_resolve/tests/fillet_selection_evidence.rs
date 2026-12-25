@@ -56,7 +56,6 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
     let scope_histories =
         std::collections::HashMap::from([(scopes[0].id.clone(), histories[0].id.clone())]);
 
-    // 1. Alias case: two identity operands resolving to the same slot 17 -> complete selection [17] with Alias on member 1.
     let mut id0 = identity(10, &[]);
     id0.group_member_ordinal = 0;
     id0.resolved_edge_slot = Some(17);
@@ -102,7 +101,6 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
         [None, Some(DesignMemberEvidence::Alias)]
     );
 
-    // 2. Partial identity selection: member 0 resolves to 17, member 1 belongs to another evaluation (state 3 != 7).
     let mut diff_eval_id = identity(11, &[]);
     diff_eval_id.group_member_ordinal = 1;
     diff_eval_id.historical = Some(HistoricalBinding {
@@ -155,7 +153,6 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
         ]
     );
 
-    // 3. Conflicting (recipe, identity) on member 1 preserves member 0 (17) and marks ConflictingIdentities.
     let mut op0 = recipe_edge_operand(10, &[], &[]);
     op0.resolved_edge_slot = Some(17);
     let mut op1 = recipe_edge_operand(11, &[], &[]);
@@ -209,7 +206,6 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
         ]
     );
 
-    // 4. Multiple candidates on member 1 alongside NotFound on member 0 when 0 members resolve.
     let op0_missing = recipe_edge_operand(10, &[], &[]);
     let mut op1_ambig = recipe_edge_operand(11, &[], &[]);
     op1_ambig.recipe_selectors = vec![

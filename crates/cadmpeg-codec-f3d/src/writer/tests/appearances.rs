@@ -202,14 +202,10 @@ fn other_color() -> Option<cadmpeg_ir::topology::Color> {
     cadmpeg_ir::topology::Color::new(0.6, 0.7, 0.8, 1.0)
 }
 
-/// An edit of one of two appearances that a visual token or a preset selects
-/// can change which one a body shows.
 #[test]
 fn an_edit_of_one_of_several_selected_appearances_declines_the_patch() {
     for (guids, fragment) in [
         ([LOWER_CASE, UPPER_CASE], "shares its visual token"),
-        // No appearance has the token of the generated assignment, and both
-        // have its preset.
         (
             [LOWER_CASE, "99999999-2222-3333-4444-555555555555"],
             "changes the appearance that material assignment",
@@ -223,7 +219,6 @@ fn an_edit_of_one_of_several_selected_appearances_declines_the_patch() {
     }
 }
 
-/// Two appearances with one token do not decline the edit of a third one.
 #[test]
 fn an_edit_beside_appearances_with_one_visual_token_is_patched() {
     const EDITED: &str = "11111111-2222-3333-4444-555555555555";

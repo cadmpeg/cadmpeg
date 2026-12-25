@@ -33,7 +33,6 @@ fn groups_sharing_a_long_roster_chain_stop_at_the_read_budget() {
         append_b5_record(&mut bytes, 0x60, roster, &references(&[previous]));
         previous = roster;
     }
-    // Keep one shown group pointing at the shared chain and many more sharing it.
     let first_shown = 10_000;
     for offset in 0..200_u32 {
         append_b5_record(

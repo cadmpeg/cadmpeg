@@ -21,10 +21,8 @@ use super::item::{field_cell, unknown_arena, ParsedArena};
 use super::{cell, print_json};
 use crate::application::refusal::ApplicationError;
 
-/// Cap on the example cell so a byte array does not flood the table.
 const EXAMPLE_MAX: usize = 80;
 
-/// Infers a field table from a CADIR document or a native CAD file.
 pub(super) fn run(
     inputs: &InputCatalog,
     file: &Path,
@@ -237,7 +235,6 @@ fn ingest_node(
             }
         }
         Value::Array(items) => {
-            // Index-free nested paths, matching graph `--follow` (`pcurves.pcurve`).
             for item in items {
                 if let Value::Object(map) = item {
                     for (key, child) in map {

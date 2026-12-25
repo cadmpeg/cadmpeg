@@ -10,7 +10,6 @@ use crate::sketch::{SketchInventory, SKETCH_TYPE};
 /// Ordinal of the listed text record; the square uses ordinals below it.
 const TEXT_ORDINAL: u32 = 30;
 
-/// Lists a record of `ordinal` in the sketch.
 pub(super) fn list_member(inventory: &mut SketchInventory, ordinal: u32) {
     let sketch = &inventory.sketches[0];
     let (marker, metadata, mut references) = sketch.entities.clone().into_parts();

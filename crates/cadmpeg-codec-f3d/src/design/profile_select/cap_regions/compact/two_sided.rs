@@ -39,7 +39,6 @@ fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Optio
     if first.blind()? <= 0.0 || second.blind()? <= 0.0 {
         return None;
     }
-    // From the plane of the profile the second side can run either way.
     let [first, second] = sweep.heights()?;
     let mut matching = [second, -second]
         .into_iter()

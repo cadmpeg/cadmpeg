@@ -13,8 +13,6 @@ const CUBE: PartBody = PartBody::Solid {
     max: [10.0; 3],
 };
 
-/// A user-defined attribute `name` of `definition` at `#first`, whose
-/// representation holds `item`, with a general property named `general`.
 fn attribute(
     part: &Part,
     first: u64,
@@ -50,8 +48,6 @@ fn text(part: &Part, first: u64, name: &str, value: &str) -> String {
     )
 }
 
-/// An attribute validation property of `definition` at `#first` whose
-/// `part user attributes` item is `count`.
 fn part_count(part: &Part, first: u64, definition: u64, count: &str) -> String {
     format!(
         "#{first}=PROPERTY_DEFINITION('attribute validation property','',#{definition});\n\

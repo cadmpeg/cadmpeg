@@ -42,8 +42,6 @@ fn relation_unit_local_depth_ceiling_leaves_the_unit_unresolved() {
     .expect("nesting at the ceiling parses"));
 }
 
-/// Parse `source` with session depth above the local ceiling and assert
-/// the local ceiling leaves the expression unevaluated without a refusal.
 fn assert_local_nesting_ceiling_skips(source: &str, admitted: &str) {
     for (source, evaluated) in [(source, false), (admitted, true)] {
         let mut policy = DecodePolicy::service();

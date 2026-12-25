@@ -616,7 +616,6 @@ fn body_segment_joins_resolve_many_writes_through_sole_plain_aliases() {
     let writes = (0..4096_u32)
         .map(|index| indexed_body_write(index, u8::try_from(index % 256).unwrap(), 200))
         .collect::<Vec<_>>();
-    // Alias a has a % 3 plain bindings and one partition binding.
     let bindings = (0..256_u32)
         .flat_map(|alias| {
             (0..=alias % 3).map(move |copy| SegmentBodyBinding {
@@ -704,7 +703,6 @@ fn body_group_partition_uses_match_the_pairwise_join_over_many_writes() {
     let unlabeled = (2048..2560_u32)
         .map(|index| indexed_body_write(index, 12, 200 + index % 640))
         .collect::<Vec<_>>();
-    // Node n has n % 4 groups; a node with three groups disagrees on its partition.
     let groups = (0..768_u32)
         .flat_map(|node| {
             (0..node % 4).map(move |copy| {
@@ -776,8 +774,6 @@ fn body_group_partition_uses_match_the_pairwise_join_over_many_writes() {
     assert!(expected.len() > 1000);
 }
 
-/// The pairwise partition rule the indexed join replaced: each use rescans the
-/// writes, bindings, streams, groups and members.
 fn pairwise_body_partition_uses(
     writes: &[FeatureOperationBodyWrite],
     image_uses: &[crate::native::features::FeatureOperationBodyImageSegmentUse],
@@ -922,8 +918,6 @@ fn body_partition_uses_match_the_pairwise_join_over_many_streams() {
     let streams = (0..256)
         .map(|ordinal| stream(pattern[ordinal % pattern.len()]))
         .collect::<Vec<_>>();
-    // Plain streams carry zero, one or two plain bindings; the binding before
-    // each partition is usually terminal, and a few others are terminal too.
     let bindings = (0..256_u32)
         .flat_map(|ordinal| {
             let index = usize::try_from(ordinal).unwrap();

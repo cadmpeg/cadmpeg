@@ -16,7 +16,6 @@ use crate::test_support::test_object_graph::{
 };
 use crate::CatiaCodec;
 
-/// A bare `V5_CFV2` container that holds `stream`.
 fn inner_container(stream: &[u8]) -> Vec<u8> {
     [b"V5_CFV2\0".as_slice(), &[0; 8], stream].concat()
 }

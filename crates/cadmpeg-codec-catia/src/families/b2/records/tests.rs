@@ -308,7 +308,6 @@ fn b2_torus_parser_rejects_invalid_frames_and_nonpositive_scales() {
     assert!(crate::families::b2::records::b2_tori(&stream).is_empty());
 }
 
-/// Overwrite the `index`th f64 of a single consolidated record's payload.
 fn set_record_value(stream: &mut [u8], index: usize, value: f64) {
     stream[5 + index * 8..5 + (index + 1) * 8].copy_from_slice(&value.to_le_bytes());
 }
@@ -334,8 +333,6 @@ fn b2_torus_parser_gates_the_axis_by_the_componentwise_right_handed_cross_produc
         set_record_value(&mut stream, index, value);
         assert!(crate::families::b2::records::b2_tori(&stream).is_empty());
     }
-    // Each component is within 1e-12 of the axis; the euclidean deviation is
-    // about 1.3e-12.
     let mut stream = b2_torus_stream();
     set_record_value(&mut stream, 9, quarter);
     set_record_value(&mut stream, 10, quarter);

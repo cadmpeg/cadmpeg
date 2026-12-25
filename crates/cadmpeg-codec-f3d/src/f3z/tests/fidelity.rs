@@ -12,9 +12,6 @@ fn malformed_design() -> cadmpeg_core::CodecError {
     cadmpeg_core::CodecError::malformed("injected design-intent failure")
 }
 
-/// The archive image is marked with what it keeps undecoded: at container
-/// depth every class a member's parts can hold, at full depth what the root
-/// member's own image left undecoded.
 #[test]
 fn the_archive_image_carries_what_its_members_leave_undecoded() {
     use cadmpeg_core::decode::{ArenaClass, DecodeDepth};
@@ -180,10 +177,6 @@ fn part_member_with_states() -> EditableDecodeResult {
     composed
 }
 
-/// The items with an evaluation, and the messages of the unread states, of an
-/// archive whose member `part.f3d` has a timeline of a PCB item and a later
-/// feature. The component of the item has one scope, whose state follows the
-/// first state of its history. With `held`, that first state holds a body.
 fn member_with_created_component(held: bool) -> (Vec<String>, Vec<String>) {
     use crate::records::feature::component_item::{DesignComponentItem, COLLECTION_REFERENCE};
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};

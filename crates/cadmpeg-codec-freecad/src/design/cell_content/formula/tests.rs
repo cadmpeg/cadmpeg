@@ -13,8 +13,6 @@ const LENGTH: Kind = Kind::Quantity(Quantity::LENGTH);
 const ANGLE: Kind = Kind::Quantity(Quantity::ANGLE);
 const AREA: Kind = Kind::Quantity(Quantity::AREA);
 
-/// Properties by their components joined with `.`, one range, and whether a
-/// formula took a number of unstated value as an `int`.
 #[derive(Default)]
 struct Names {
     paths: HashMap<String, Value>,
@@ -95,8 +93,6 @@ fn text_times_a_number_of_unstated_value_takes_it_as_an_int() {
 #[test]
 fn an_aggregate_of_constants_is_its_value() {
     let mut scope = Names::default();
-    // `average(2; 3)` is 2.5, a `float`, and Python refuses text times a
-    // `float`.
     assert_eq!(kind_in("<<a>> * average(2; 3)", &mut scope), Kind::Unknown);
     for text in [
         "<<a>> * average(2; 4)",

@@ -599,8 +599,6 @@ fn bind_unbound_fillet(
 }
 #[test]
 fn an_unbound_fillet_takes_the_one_history_in_which_its_edges_resolve() {
-    // The second history holds the same state pair, but its transition adds
-    // no blend, so only the first resolves the fillet's edges.
     let (edges, bindings) = bind_unbound(&mut [
         named_history("f3d:history", output()),
         named_history("f3d:other-history", input(z())),
@@ -613,7 +611,6 @@ fn an_unbound_fillet_takes_the_one_history_in_which_its_edges_resolve() {
     assert!(bindings.notes.iter().any(|note| {
         note.code == crate::loss::F3dLossCode::HistoricalEdgeHistoryInferred.kind()
     }));
-    // When both histories resolve the edges, neither is taken.
     let (edges, bindings) = bind_unbound(&mut [
         named_history("f3d:history", output()),
         named_history("f3d:other-history", output()),

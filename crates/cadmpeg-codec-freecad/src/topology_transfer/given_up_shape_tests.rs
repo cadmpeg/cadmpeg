@@ -25,7 +25,6 @@ fn an_untransferable_shape_costs_only_itself() {
 <Objects Count="4"><Object type="Part::Feature" name="Overflow" id="1"/><Object type="Part::Feature" name="Good" id="2"/><Object type="Part::Feature" name="Garbled" id="3"/><Object type="Part::Feature" name="Twice" id="4"/></Objects>
 <ObjectData Count="4"><Object name="Overflow"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Overflow.brp"/></Property></Properties></Object><Object name="Good"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Good.brp"/></Property></Properties></Object><Object name="Garbled"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Garbled.brp"/></Property></Properties></Object><Object name="Twice"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Twice.brp"/><Part file="Twice.brp"/></Property></Properties></Object></ObjectData>
 </Document>"#;
-    // The location and both vertex points are finite; their sum is not.
     let overflow = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 1
 1 1 0 0 1.7e308 0 1 0 0 0 0 1 0
@@ -66,7 +65,6 @@ Locations many";
     ])
     .expect("one bad shape does not refuse the document");
 
-    // The element-map read also states its own loss for the two carriers.
     let mut given_up = given_up_shapes(&decoded);
     given_up.retain(|message| message.contains("states no shape"));
     assert_eq!(given_up.len(), 3, "{given_up:?}");

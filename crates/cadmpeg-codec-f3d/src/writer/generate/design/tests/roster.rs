@@ -8,7 +8,6 @@ use std::io::{Cursor, Read};
 
 use super::{loss, scoped_cube, u64_at, write_bytes};
 
-/// One segment's `MetaStream` fields and its `BulkStream`.
 pub(super) struct Segment {
     /// `(type GUID, base GUID, version, add-in, entity IDs)` in table order.
     types: Vec<(String, String, u32, String, Vec<u64>)>,
@@ -16,8 +15,6 @@ pub(super) struct Segment {
     bulk: Vec<u8>,
 }
 
-/// The indices of the records of `design` whose type GUID starts with
-/// `prefix`, in primary table order.
 pub(super) fn records_of(design: &Segment, prefix: &str) -> Vec<u64> {
     design
         .primary
@@ -113,7 +110,6 @@ pub(super) fn segment(archive: &[u8], folder: &str) -> Segment {
 }
 
 impl Segment {
-    /// The bytes of record `index`, bounded by the next primary entry.
     pub(super) fn record(&self, index: u64) -> &[u8] {
         let position = self
             .primary
@@ -130,7 +126,6 @@ impl Segment {
         &self.bulk[start..end]
     }
 
-    /// The type GUID and version of record `index`.
     pub(super) fn type_of(&self, index: u64) -> (&str, u32) {
         self.types
             .iter()
@@ -141,7 +136,6 @@ impl Segment {
             )
     }
 
-    /// The record indices of the type `guid`, each with the type's version.
     pub(super) fn records_of(&self, guid: &str) -> Vec<(u64, u32)> {
         self.types
             .iter()
@@ -177,8 +171,6 @@ fn an_unmodeled_or_unset_length_unit_falls_back_to_mm_with_a_loss() {
         ),
     ] {
         let mut ir = scoped_cube();
-        // The root definition the design scope names, so that the writer
-        // reads its units.
         let mut definition = ProductDefinition::root(super::root(), ExternalDocument::default());
         definition.bodies = ir
             .geometry
@@ -206,7 +198,6 @@ fn vector_at(record: &[u8], at: usize) -> [f64; 3] {
     [0, 1, 2].map(|axis| f64_at(record, at + 8 * axis))
 }
 
-/// The largest difference between a stored and an expected direction component.
 const EPS_DIRECTION: f64 = 1e-9;
 
 fn assert_vector(found: [f64; 3], expected: [f64; 3]) {
@@ -263,7 +254,6 @@ fn the_written_up_axis_reads_back_with_every_stored_direction_matching_it() {
         assert_vector(vector_at(settings_record, settings::UP_A), up);
         assert_vector(vector_at(settings_record, settings::FRONT_B), front);
         assert_vector(vector_at(settings_record, settings::UP_B), up);
-        // The named views: TOP, FRONT, RIGHT, HOME (cameras 164, 166, 168, 170).
         let view = |index: u64| design.record(index);
         assert_vector(vector_at(view(166), camera::TARGET), front);
         assert_vector(vector_at(view(166), camera::UP), up);
@@ -283,7 +273,6 @@ fn the_written_up_axis_reads_back_with_every_stored_direction_matching_it() {
         let distance = 2.5 * extents[0].max(extents[1]);
         let offset = [0, 1, 2].map(|axis| eye[axis] - target[axis]);
         assert_vector(offset, home_normal.map(|value| value * distance / sqrt3));
-        // The settings view blocks repeat the HOME camera.
         assert_vector(vector_at(settings_record, 126), up);
         assert_vector(vector_at(settings_record, 222), up);
     }
@@ -364,7 +353,6 @@ fn the_archive_holds_the_stated_members() {
     }
 }
 
-/// The flags word and the `scale` of a binary ASM stream.
 fn stream_header(stream: &[u8]) -> (u64, f64) {
     let mut at = 47;
     for _ in 0..3 {

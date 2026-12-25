@@ -28,7 +28,6 @@ fn point_list(bytes: &mut Vec<u8>, references: &[u32]) {
     }
 }
 
-/// How a fixture stores its auxiliary lists.
 #[derive(Clone, Copy)]
 pub(crate) enum Auxiliary {
     /// One empty type-2 list.
@@ -60,7 +59,6 @@ pub(crate) fn prefix(first: u32, second: u32, auxiliary: Auxiliary) -> Vec<u8> {
     bytes
 }
 
-/// A kind-5 record.
 pub(crate) fn reference_fixture(first: u32, second: u32, auxiliary: Auxiliary) -> Vec<u8> {
     let mut bytes = prefix(first, second, auxiliary);
     for value in [5, 0, 77] {
@@ -69,9 +67,6 @@ pub(crate) fn reference_fixture(first: u32, second: u32, auxiliary: Auxiliary) -
     bytes
 }
 
-/// A kind-4 record of degree 2 with three poles. A rational curve has
-/// `weights` of the pole count; a polynomial curve has none.
-/// Stored values that the record form does not fix.
 struct Unfixed {
     state: u32,
     form: u32,
@@ -165,17 +160,14 @@ fn an_unrecognised_shape_is_skipped_not_admitted() {
             .position(|window| window == header.as_slice())
             .expect("lane header")
     };
-    // A weight lane with another scalar width.
     let at = find([3, 3, 8]);
     let mut width = good.clone();
     width[at + 8..at + 12].copy_from_slice(&4u32.to_le_bytes());
     assert!(matches!(record(&width), Err(CodecError::NotImplemented(_))));
-    // A body kind other than 4 and 5.
     let at = find([4, 0, 0]);
     let mut kind = good;
     kind[at..at + 4].copy_from_slice(&6u32.to_le_bytes());
     assert!(matches!(record(&kind), Err(CodecError::NotImplemented(_))));
-    // A list gate other than 0, 0 and 1, 0.
     let mut gate = reference_fixture(4, 5, Auxiliary::None);
     let at = gate.len() - 20;
     gate[at..at + 4].copy_from_slice(&2u32.to_le_bytes());

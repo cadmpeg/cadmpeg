@@ -45,8 +45,6 @@ fn kinds(navigator: Navigator) -> Vec<Kind> {
     }
 }
 
-/// The result of `read` on the cluster that holds `objects`, with `classes`
-/// as its type table.
 fn with_cluster<T>(
     objects: &[Object],
     classes: &[&str],
@@ -60,14 +58,12 @@ fn with_cluster<T>(
     read(&cluster, &types)
 }
 
-/// The kinds that the navigator of such a cluster lists.
 fn kinds_of(objects: &[Object], classes: &[&str]) -> Vec<Kind> {
     with_cluster(objects, classes, |cluster, types| {
         kinds(navigator(cluster, types))
     })
 }
 
-/// A reference plane object, as a part stores its principal planes.
 fn plane(id: u32) -> Object {
     Object {
         id,
@@ -115,30 +111,21 @@ fn damaged(edit: impl FnOnce(&mut Vec<u8>)) -> Navigator {
 
 #[test]
 fn malformed_navigators_are_unread_not_absent() {
-    // The name differs at its grammar position: after the frame, the flag word,
-    // the GUID, two lists of 2 and 1 identifiers, the 147-byte block and the
-    // length word.
-    // An object with the navigator GUID and another name is not a part
-    // navigator.
     let name_at = 8 + 4 + 16 + (4 + 8) + (4 + 4) + 147 + 4;
     assert_eq!(damaged(|object| object[name_at] ^= 1), Navigator::Absent);
-    // The entry list runs past the object.
     assert_eq!(
         damaged(|object| object.truncate(object.len() - 12)),
         Navigator::Unread
     );
-    // An entry pair does not start with zero.
     let last = |object: &mut Vec<u8>| {
         let at = object.len() - 4 - 8;
         object[at] = 1;
     };
     assert_eq!(damaged(last), Navigator::Unread);
-    // More than one word after the final word.
     assert_eq!(
         damaged(|object| object.extend_from_slice(&[0; 8])),
         Navigator::Unread
     );
-    // One more word after the final word is admitted.
     assert!(matches!(
         damaged(|object| object.extend_from_slice(&[0; 4])),
         Navigator::Features { .. }
@@ -168,7 +155,6 @@ fn item_names_drops_an_object_that_two_records_name_differently() {
 
 #[test]
 fn folder_count_beyond_its_bytes_is_unread() {
-    // The count claims two pairs; one pair follows.
     let mut body = 2_u32.to_le_bytes().to_vec();
     body.extend_from_slice(&1_u32.to_le_bytes());
     body.extend_from_slice(&11_u32.to_le_bytes());
@@ -517,7 +503,6 @@ fn single_section_link_one_region_profile_is_skipped_and_moves_rollback() {
         assert_eq!(sections.built, None);
     });
 
-    // A base plane entry with link=1 stays unread.
     let mut bad_plane = base();
     let mut nav = single_nav(&[(0, 10)], 10, &[]);
     let first_pair = super::sections_offset(&[vec![0; 8], nav.clone()].concat()).unwrap() - 8 + 20;

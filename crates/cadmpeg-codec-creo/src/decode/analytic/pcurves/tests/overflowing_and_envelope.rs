@@ -14,8 +14,6 @@ fn overflowing_plane_surface(face_id: u32) -> Surface {
     )
 }
 
-/// The two-chart pcurve on faces 7 and 8 whose face-7 samples reach the ends
-/// of the finite range.
 fn map_overflowing_two_chart(face_7: Surface) -> TwoChartMapping {
     let scan = crate::test_support::empty_container_scan();
     let mut ir = CadIr::empty();
@@ -69,8 +67,6 @@ fn assert_face_11_path_withholds_curve_7(
     (scan, annotations)
 }
 
-/// A point outside the finite range aligns with no edge point, so neither
-/// pairing aligns: no midpoint is read, and no orientation is found.
 #[track_caller]
 fn assert_no_midpoint_and_no_orientation(surface: &SurfaceGeometry) {
     let endpoints = [[f64::MAX, 0.0], [-f64::MAX, 5.0]];
@@ -135,9 +131,6 @@ fn overflowing_placed_plane_surface(face_id: u32) -> Surface {
 
 #[test]
 fn a_two_chart_path_with_an_overflowing_placed_sample_is_a_surface_mismatch() {
-    // The placed sample reaches x = +inf. It is a mapped sample on both
-    // charts, and a point outside the finite range agrees with no point,
-    // so the charts do not agree.
     assert!(matches!(
         map_overflowing_two_chart(overflowing_placed_plane_surface(7)),
         TwoChartMapping::Mapped {
@@ -151,7 +144,6 @@ fn a_two_chart_path_with_an_overflowing_placed_sample_is_a_surface_mismatch() {
 
 #[test]
 fn a_native_pcurve_with_an_overflowing_placed_endpoint_has_no_midpoint_and_no_orientation() {
-    // The placed endpoint reaches x = +inf.
     assert_no_midpoint_and_no_orientation(&overflowing_placed_plane_surface(7).geometry);
 }
 #[test]

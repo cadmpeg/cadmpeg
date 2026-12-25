@@ -47,8 +47,6 @@ pub(crate) fn registered(scope: &DesignParameterScope, types: &StreamTypes<'_>) 
             })
 }
 
-/// The reference slot form of the unlabeled short closing tail of `scope`:
-/// the tail length gives the form, and the previous-history offset confirms it.
 pub(crate) fn short_closing_slot(scope: &DesignParameterScope) -> Option<OptionalTailReference> {
     let start = scope.feature_ordinal_offset();
     let tail = usize::try_from(scope.paired_byte_offset().checked_sub(start)?).ok()?;
@@ -58,9 +56,6 @@ pub(crate) fn short_closing_slot(scope: &DesignParameterScope) -> Option<Optiona
         .flatten()
 }
 
-/// The loss for a scope of the registered `Assemble` type whose short closing
-/// tail stores a reference in its slot, when the version-three grammar, which
-/// checks the type of that reference, does not read the scope.
 pub(crate) fn unverified_slot_reference(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -79,8 +74,6 @@ pub(crate) fn unverified_slot_reference(
     })
 }
 
-/// The losses for the readings of the tail state of a joint scope that its
-/// version is not known to store.
 pub(crate) fn assumed_tail_state(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -339,8 +332,6 @@ fn version_five(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
     version(scope, types) == Some(5)
 }
 
-/// Whether a scope's joint binds its feature only after archive merge, which
-/// can still refuse a joint whose occurrence path does not complete.
 pub(crate) fn joint_binds_after_merge(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
@@ -366,9 +357,7 @@ pub(crate) struct ScopeGrammar {
     pub(crate) stride: usize,
     pub(crate) facing: DesignJointFrameSense,
     pub(crate) joint: u32,
-    /// The no-result flag and the rolled-back flag of the feature.
     pub(crate) tail_state: [u8; 2],
-    /// The three state bytes of the feature.
     pub(crate) state: [u8; 3],
     /// The byte before the two flags, where the version stores one.
     tail_marker: Option<u8>,
@@ -380,13 +369,10 @@ impl ScopeGrammar {
         self.state[..2].contains(&1)
     }
 
-    /// Whether the joint record of the scope is the record before it.
     fn names_adjacent_joint(&self, scope: &DesignParameterScope) -> bool {
         self.joint.checked_add(1) == Some(scope.record_index)
     }
 
-    /// Whether the occurrence paths of a scope of `version` name the operands
-    /// of its connectors. A suppressed feature has no current result.
     fn paths_name_operands(&self, version: u32) -> bool {
         self.tail_state == [0, 0]
             || self.tail_state == [1, 0] && (self.suppressed() || version == 5)
@@ -628,8 +614,6 @@ fn parse_with_layout(
     {
         return None;
     }
-    // Eight zero bytes, a counted run of references (empty in most scopes) and
-    // the three state bytes of the feature precede the tail reference.
     fields.zero(8)?;
     let tail_link_count = Located {
         offset: u64_from_index(fields.view.position()),
@@ -709,8 +693,6 @@ fn parse_with_layout(
                     return None;
                 }
                 fields.reference()?;
-                // Two zero bytes, or a closing reference to the scope itself and
-                // one zero byte.
                 let closing = if fields.view.position().checked_add(2) == Some(end) {
                     fields.zero(2)?;
                     0
@@ -1029,8 +1011,6 @@ fn alignment_layout_with_layout(
     if scope.reference_count_offset() != start.checked_add(u64_from_index(reference_count))? {
         return None;
     }
-    // A closing reference to the scope replaces one of the two closing zero
-    // bytes; the tail length says whether it is there.
     let tail_length = usize::try_from(
         scope
             .paired_byte_offset()

@@ -201,9 +201,6 @@ fn shift_group(
     native.design_construction_operand_groups = vec![group];
 }
 
-/// Findings for the fixture group under a scope of `kind` with role `role`,
-/// its member count `prefix` bytes after the group header, and the scope
-/// payload set by `payload`.
 fn scoped_group_findings(
     kind: crate::records::feature::scope::DesignFeatureKind,
     role: crate::records::topology::extrude_selection::DesignOperandRole,

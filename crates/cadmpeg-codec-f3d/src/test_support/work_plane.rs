@@ -8,7 +8,6 @@ pub(crate) fn scope(
     scope_referencing(&[placement.record_index])
 }
 
-/// A `WorkPlane` scope whose member references name the given record indices.
 pub(crate) fn scope_referencing(
     record_indices: &[u64],
 ) -> crate::records::feature::scope::DesignParameterScope {
@@ -22,8 +21,6 @@ pub(crate) fn scope_referencing(
     )
 }
 
-/// The `WorkPlane` scope `id` of record `record_index` whose member references
-/// name `references`.
 pub(crate) fn scope_named(
     id: &str,
     record_index: u32,

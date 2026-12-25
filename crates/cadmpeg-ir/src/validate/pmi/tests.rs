@@ -616,8 +616,6 @@ fn a_bound_dimension_restating_its_parameters_tolerance_is_a_warning() {
     assert!(found[0].message.contains("(D61)"));
 }
 
-/// Under `Negated` the tolerance compares in the dimension's sign: the
-/// parameter's mirrored, its lower and upper exchanged and negated (D61).
 #[test]
 fn a_negated_dimension_compares_its_tolerance_with_the_parameters_mirrored() {
     let negated = |tolerance: Tolerance| {

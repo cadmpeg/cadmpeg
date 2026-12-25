@@ -4,8 +4,6 @@
 use super::{indexed_header, parse_sketch_profile_region_selection, region_member};
 use crate::records::topology::sketch_profile::DesignSketchProfileRegionSelection;
 
-/// A selection of the region of curves 70 and 71 with one atomic region of
-/// curve 72, whose members have `kind` and the sizes `lens`.
 fn frame(kind: u32, lens: [usize; 3]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for (class_tag, record) in [

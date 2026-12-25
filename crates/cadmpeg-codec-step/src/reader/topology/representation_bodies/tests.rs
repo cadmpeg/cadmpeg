@@ -16,8 +16,6 @@ fn body(number: u64) -> BodyId {
     BodyId::mint(format!("step:data:body#{number}")).expect("identity grammar")
 }
 
-/// Reads `records`, gives each root of `roots` the body of its number, and runs
-/// `use_bodies` with at most `max_entities` charged.
 fn with_bodies<T>(
     records: &str,
     roots: &[u64],
@@ -42,7 +40,6 @@ fn with_bodies<T>(
     with_policy_context(b"", &policy, |_, ctx| use_bodies(&exchange, &topology, ctx))
 }
 
-/// The bodies of each representation of `representations`, in that order.
 fn bodies_of(
     representations: impl IntoIterator<Item = u64>,
     exchange: &Exchange,
@@ -60,8 +57,6 @@ fn bodies_of(
         .collect()
 }
 
-/// `count` representations with the numbers from 1, where each one of `order`
-/// maps the one after it. The item of representation `n` is `n + 10,000`.
 fn mapped_chain(order: &[u64]) -> String {
     let mut records = String::new();
     for pair in order.windows(2) {
@@ -114,7 +109,6 @@ fn the_bodies_of_a_chain_are_charged() {
             bodies_of([1], exchange, topology, ctx)
         })
     };
-    // Representation `n` stands for `COUNT - n + 1` bodies.
     let bodies = walk(COUNT * COUNT).expect("within the limit");
     assert_eq!(bodies[0].len(), roots.len());
     assert!(matches!(
@@ -127,7 +121,6 @@ fn the_bodies_of_a_chain_are_charged() {
 
 #[test]
 fn representations_that_reach_each_other_have_the_same_bodies() {
-    // 1 and 2 name each other, 3 and 4 map each other, 2 maps 3, and 5 maps 1.
     let records = "#1=SHAPE_REPRESENTATION('',(#11),$);
 #2=SHAPE_REPRESENTATION('',(#12,#23),$);
 #3=SHAPE_REPRESENTATION('',(#24),$);

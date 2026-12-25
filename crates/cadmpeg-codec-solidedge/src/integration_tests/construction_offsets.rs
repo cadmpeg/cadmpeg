@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
-/// Decodes a part whose construction offset feature holds `kept` bytes after
-/// its function name; its slots fill 128.
 fn decode_construction_offset(kept: usize) -> cadmpeg_ir::codec::DecodeResult {
     use test_support::{cluster_and_map, document, navigator_body, part_body, type_table, Object};
     let mut offset = part_body("JMOffsetSurfaceAssocFunc");
@@ -63,7 +61,6 @@ fn decode_construction_offset(kept: usize) -> cadmpeg_ir::codec::DecodeResult {
     crate::test_support::decode(bytes)
 }
 
-/// The decoded model holds no validation error without its source.
 #[track_caller]
 fn assert_neutral_model_is_valid(result: &cadmpeg_ir::codec::DecodeResult) {
     let mut ir = result.ir().clone();

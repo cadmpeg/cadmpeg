@@ -29,12 +29,10 @@ fn reference(target: u64) -> Vec<u8> {
     bytes
 }
 
-/// A derive frame with `results` host entities and one source body.
 fn frame(index: u32, results: &[u64]) -> Vec<u8> {
     frame_of(index, results, "source")
 }
 
-/// [`frame`] with the source document `source`.
 fn frame_of(index: u32, results: &[u64], source: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());

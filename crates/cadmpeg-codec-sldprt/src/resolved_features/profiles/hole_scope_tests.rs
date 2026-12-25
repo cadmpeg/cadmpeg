@@ -43,7 +43,6 @@ fn a_span_gives_the_one_face_of_this_part_that_its_references_name() {
     exact.insert_contexts("lane", contexts);
     let list = exact.sole_face("lane", &(0..100)).expect("one face");
     assert_eq!(list[1..3], [5, 3]);
-    // Two faces, no face, and the face of another part.
     assert_eq!(exact.sole_face("lane", &(0..300)), None);
     assert_eq!(exact.sole_face("lane", &(100..180)), None);
     assert_eq!(exact.sole_face("lane", &(390..500)), None);
@@ -54,11 +53,9 @@ fn a_span_gives_the_one_face_of_this_part_that_its_references_name() {
     let foreign = foreign.foreign.expect("a place");
     assert_eq!(foreign.target.expect("a target").instances, ["Frame-1"]);
     assert_eq!(foreign.own.expect("the part").instances, ["Plate-1"]);
-    // A face of this part has no place.
     assert_eq!(exact.sole_foreign_face("lane", &(0..100)), None);
 }
 
-/// The bodies of a feature are the first run of body components in its object, each once.
 #[test]
 fn a_span_gives_the_first_run_of_its_bodies() {
     use crate::carchive::reader::WalkedEntity;
@@ -85,11 +82,9 @@ fn a_span_gives_the_first_run_of_its_bodies() {
     };
     assert_eq!(producers(10..100), Some(vec![5, 6]));
     assert_eq!(producers(50..100), Some(vec![8]));
-    // A span with no body, and one with a body that the walk does not name.
     assert_eq!(producers(10..29), None);
     assert_eq!(producers(100..200), None);
 
-    // A walk that stopped before the end of the span can lack bodies of it.
     let stop = |at| Some(crate::carchive::WalkStop { at, counter: 1 });
     exact.insert_walk_stop("lane", stop(48));
     assert!(exact.bodies("lane", &(10..100)).is_none());

@@ -13,7 +13,6 @@ const COMPANION: u32 = 72;
 const PREFIX: usize = 32;
 const GAP: usize = 16;
 
-/// A record of the stream that is not the owner of the dimension.
 #[derive(Clone, Copy, Debug)]
 enum Other {
     /// A document parameter at the start of the stream.
@@ -22,7 +21,6 @@ enum Other {
     PositionAfterFrame,
 }
 
-/// A Position scope at `byte_offset` with an empty ordered-reference table.
 fn position(byte_offset: u64) -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
         &format!(
@@ -44,10 +42,6 @@ fn position(byte_offset: u64) -> DesignParameterScope {
     scope
 }
 
-/// The containing companion, the governing owner, and the sketch of each
-/// annotation frame of a stream that stores one frame before the owner that
-/// `owner` gives at its offset, beside `others`, and the number of frames that
-/// are read past a Position.
 fn frames(
     owner: impl Fn(u64) -> DesignParameterOwner,
     others: &[Other],
@@ -135,7 +129,6 @@ fn a_frame_that_is_read_only_across_a_position_is_counted() {
         (&[PositionBeforeFrame][..], 0),
         (&[PositionAfterFrame], 1),
         (&[PositionBeforeFrame, PositionAfterFrame], 1),
-        // The interval after the parameter also holds the frame.
         (&[Parameter], 0),
         (&[Parameter, PositionBeforeFrame], 0),
         (&[Parameter, PositionAfterFrame], 0),

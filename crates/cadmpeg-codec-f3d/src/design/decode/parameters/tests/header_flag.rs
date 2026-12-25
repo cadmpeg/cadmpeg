@@ -3,8 +3,6 @@
 
 use super::*;
 
-/// A `Thickness` parameter with the null owner, family discriminator `6`,
-/// the ten-byte expression trailer of zero bytes, and header flag `flag`.
 fn thickness(flag: u8) -> Vec<u8> {
     let mut frame = parameter_record(None, "2.50 mm", "Thickness", Some("mm"), "d1", 0.25);
     frame[21] = flag;
@@ -32,7 +30,6 @@ fn a_set_header_flag_closes_no_compact_form() {
     assert!(parse_design_parameter_record(&frame).is_none());
 }
 
-/// The header flag of a parameter is set where a sheet-metal rule holds it.
 #[test]
 fn a_thickness_parameter_that_a_rule_holds_has_no_uninterpreted_header_flag() {
     use crate::test_support::sheet_metal_rule::{Rule, ALLOWANCE_GUID, RULE_GUID};

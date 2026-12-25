@@ -35,7 +35,6 @@ use super::super::trim_nurbs_to_interval;
 use super::test_nurbs;
 use crate::IgesCodec;
 
-/// Asserts that `source` and `result` agree at each of `parameters`.
 #[track_caller]
 fn assert_same_points<const N: usize>(
     source: &NurbsCurve,

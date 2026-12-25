@@ -31,7 +31,6 @@ fn matrix_rows(x: f64, normal: [f64; 3], rows: [[f64; 3]; 3]) -> [u8; matrix_pla
     frame
 }
 
-/// A matrix frame whose rows read in no other frame form.
 fn matrix_only(x: f64) -> [u8; matrix_plane::LEN] {
     matrix_rows(
         x,
@@ -75,7 +74,6 @@ fn plane_lane(id: &str, payload: Vec<u8>) -> FeatureInputLane {
     }
 }
 
-/// What a plane named `Plane3` stores in `lanes`.
 fn plane(lanes: &[FeatureInputLane]) -> Plane {
     let histories = vec![history(vec![Feature {
         source_id: FeatureSource::from_value(2080),
@@ -92,7 +90,6 @@ fn plane(lanes: &[FeatureInputLane]) -> Plane {
     .unwrap()
 }
 
-/// A tagged plane object whose interval also holds a second, different frame.
 fn ambiguous_tagged_plane() -> Vec<u8> {
     let (mut payload, _) = tagged_plane_object(0x816d, &matrix_only(0.0125));
     payload.extend([0xaa; 16]);
@@ -135,8 +132,6 @@ fn a_tagged_plane_frame_read_in_two_forms_that_differ_takes_the_matrix_frame() {
     ));
 }
 
-/// The interval of each plane also holds a second, different frame, so the
-/// plane takes the frame of its tagged plane-data object.
 #[test]
 fn a_plane_whose_tagged_frame_takes_the_matrix_form_charges_the_assumption() {
     let assumed = plane(&[plane_lane(

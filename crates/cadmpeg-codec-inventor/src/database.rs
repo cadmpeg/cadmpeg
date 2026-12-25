@@ -32,19 +32,14 @@ impl RseSchema {
         }
     }
 
-    /// Whether the `RSeDb` stream stores the band extension that holds the
-    /// segment registry.
     const fn database_holds_registry(self) -> bool {
         self.grammar().0 == Self::SCHEMA_26.0
     }
 
-    /// Whether the segment streams and the revision table are children of the
-    /// band storage that holds the `RSeDb` stream.
     pub(crate) const fn keeps_segments_in_band(self) -> bool {
         self.grammar().0 == Self::SCHEMA_26.0
     }
 
-    /// The count of `u16` values in one registry node record.
     const fn registry_node_values(self) -> usize {
         if self.grammar().0 == Self::SCHEMA_26.0 || self.grammar().0 == Self::SCHEMA_29.0 {
             4
@@ -81,24 +76,16 @@ pub(crate) struct RseDatabase {
     pub(crate) saved_by: VersionTuple,
     pub(crate) saved_filetime: u64,
     pub(crate) note: String,
-    /// The band extension after the note, where the schema stores one.
     pub(crate) extension: Option<Box<DatabaseExtension>>,
-    /// The band extension that did not frame. The database keeps its header
-    /// fields and has no extension.
     pub(crate) extension_failure: Option<ExtensionFailure>,
 }
 
-/// A band extension that its grammar did not frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExtensionFailure {
-    /// The offset of the extension in the `RSeDb` stream.
     pub(crate) offset: usize,
-    /// Where the extension grammar stopped.
     pub(crate) detail: String,
 }
 
-/// The `RSeDb` remainder after the note in a database that stores its segment
-/// registry in the database stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DatabaseExtension {
     pub(crate) first_version: VersionTuple,
@@ -112,25 +99,18 @@ pub(crate) struct DatabaseExtension {
     pub(crate) label_state: u64,
     pub(crate) path: String,
     pub(crate) path_state: [u32; 2],
-    /// The external databases that the document references, in stored order.
     pub(crate) references: Vec<DatabaseReference>,
     pub(crate) closing_value: u32,
     pub(crate) registry: SegmentRegistry,
 }
 
-/// One entry of the reference table in the band extension: an external
-/// database that the document references.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DatabaseReference {
-    /// The one-based index that component reference records select.
     pub(crate) index: u32,
-    /// The database identifier of the referenced document.
     pub(crate) database_id: [u8; 16],
     pub(crate) path: String,
-    /// The decimal storage-band number of the referenced database.
     pub(crate) label: String,
     pub(crate) state: [u8; 16],
-    /// The file name of the referenced document.
     pub(crate) name: String,
     pub(crate) values: [u32; 3],
 }
@@ -152,7 +132,6 @@ pub(crate) struct SegmentNode {
     number: u16,
 }
 
-/// The two key lists after the registry entries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RegistryKeys {
     Ids(Vec<[u8; 16]>),
@@ -230,7 +209,6 @@ pub(crate) enum DatabaseHeader {
 }
 
 impl DatabaseHeader {
-    /// The detail an unframed schema reports as a database issue.
     pub(crate) fn unframed_detail(schema: RseSchema, detail: &str) -> String {
         format!(
             "RSe database schema {} was read with the schema {} grammar, which did not frame it: \
@@ -298,8 +276,6 @@ fn schema_31_body(
         match database_extension(ctx, &mut cursor, schema) {
             Ok(extension) => database.extension = Some(Box::new(extension)),
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            // The header fields stay. The extension bytes are given up, so
-            // the bytes after the failure are not trailing bytes.
             Err(error) => {
                 database.extension_failure = Some(ExtensionFailure {
                     offset,
@@ -352,9 +328,6 @@ fn database_extension(
     })
 }
 
-/// The reference table of the band extension. Each entry starts with its
-/// nonzero one-based index; a zero index ends the table. Each entry stores at
-/// least 60 bytes, so the stream length bounds the table.
 fn database_references(
     ctx: &DecodeContext<'_>,
     cursor: &mut Cursor<'_>,
@@ -400,8 +373,6 @@ pub(crate) fn parse_registry(
     Ok(registry)
 }
 
-/// The registry grammar of `schema`, from a cursor at the segment count, leaving
-/// the cursor after the secondary key list.
 fn registry_body(
     ctx: &DecodeContext<'_>,
     cursor: &mut Cursor<'_>,
@@ -558,9 +529,6 @@ impl Cursor<'_> {
         Ok(ids)
     }
 
-    /// A u32-counted list of u32-counted UTF-16LE names. Each name takes at
-    /// least its four-byte count, which bounds the list by the remaining
-    /// payload.
     fn name_list(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -647,8 +615,6 @@ mod tests {
             else {
                 panic!("the schema-31 grammar frames this body");
             };
-            // Read, and still labelled: the declaration is what the dialect
-            // classifier keys the unverified admission on.
             assert_eq!(database.schema, RseSchema(12));
             assert_eq!(database.note, "synthetic database");
         });
@@ -714,8 +680,6 @@ mod tests {
                 registry.secondary_keys,
                 RegistryKeys::Names(vec!["SyntheticClassC".to_owned()])
             );
-            // The identifier form reads the first name as identifier bytes
-            // and does not reach the end of the stream.
             assert!(parse_registry(ctx, &bytes, RseSchema::SCHEMA_31).is_err());
         });
     }
@@ -757,7 +721,6 @@ mod tests {
         push_utf16(&mut extension, "synthetic path");
         push_u32(&mut extension, 1);
         push_u32(&mut extension, 0);
-        // An empty reference table: the zero index ends it.
         push_u32(&mut extension, 0);
         push_u32(&mut extension, 0);
         extension.extend_from_slice(&band_registry_fixture(4));
@@ -782,7 +745,6 @@ mod tests {
                 RegistryKeys::Names(ref names) if names.len() == 2
             ));
         });
-        // A schema-31 stream ends after its note, so the same bytes do not frame.
         bytes[16..20].copy_from_slice(&31_u32.to_le_bytes());
         with_context(&bytes, |ctx| {
             assert!(matches!(
@@ -848,7 +810,6 @@ mod tests {
         bytes
     }
 
-    /// A registry of one `PmBRepSegment` entry up to its first object.
     fn registry_entry_head(object_count: u32, type_name: &str, version: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 1);
@@ -877,8 +838,6 @@ mod tests {
         push_u32(bytes, node_count);
     }
 
-    /// The node that follows the objects, with `node_values` values, and the
-    /// three words after it.
     fn push_registry_node(bytes: &mut Vec<u8>, node_values: u16) {
         push_u32(bytes, 14);
         bytes.extend_from_slice(&(-1_i16).to_le_bytes());

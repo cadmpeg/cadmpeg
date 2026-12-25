@@ -94,8 +94,6 @@ fn a_regular_polygon_projects_equal_edge_lengths_and_keeps_the_sketch_closed() {
     assert!(native[0].message.contains("polygon control value"));
 }
 
-/// The step between vertices is compared as arc length: on a radius of about
-/// `0.007` cm, a vertex `3e-7` cm off its ideal angle is about `4e-5` rad off.
 #[test]
 fn a_small_regular_polygon_compares_its_vertex_angles_as_arc_length() {
     let inventory = square_polygon_inventory(
@@ -112,9 +110,6 @@ fn a_small_regular_polygon_compares_its_vertex_angles_as_arc_length() {
     }));
 }
 
-/// A polygon control record after the constraint header: `value:u32`, the
-/// reference entity, the vertex reference twice, the vertex position as two
-/// f64 values, and three flag bytes.
 fn polygon_control_bytes(ordinal: u32, references: [u32; 3], flags: [u8; 3]) -> Vec<u8> {
     let mut bytes = constraint_header(ordinal, 0);
     bytes.extend_from_slice(&7_u32.to_le_bytes());

@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Node types of the topology, point, B-spline, and procedural surface, curve, and attribute nodes.
 
-/// The type of the node-sequence terminator.
 pub(crate) const TERMINATOR: u16 = 1;
-/// An assembly of placed parts, `ASSEMBLY`.
 pub(crate) const ASSEMBLY: u16 = 10;
-/// One placement of a part in an assembly, `INSTANCE`.
 pub(crate) const INSTANCE: u16 = 11;
 /// A body, `BODY`.
 pub const BODY: u16 = 12;
-/// A shell, `SHELL`.
 pub(crate) const SHELL: u16 = 13;
 /// A face, `FACE`.
 pub const FACE: u16 = 14;
-/// A loop of fins, `LOOP`.
 pub(crate) const LOOP: u16 = 15;
 /// An edge, `EDGE`.
 pub const EDGE: u16 = 16;
@@ -35,9 +30,7 @@ pub const ELLIPSE: u16 = 32;
 pub const INTERSECTION: u16 = 38;
 /// The solved point chart of an intersection curve, `CHART`.
 pub const CHART: u16 = 40;
-/// An end point of an intersection curve, `LIMIT`.
 pub(crate) const LIMIT: u16 = 41;
-/// The control-point values of a B-spline, `BSPLINE_VERTICES`.
 pub(crate) const BSPLINE_VERTICES: u16 = 45;
 /// A plane, `PLANE`.
 pub const PLANE: u16 = 50;
@@ -71,47 +64,31 @@ pub const INT_VALUES: u16 = 82;
 pub const REAL_VALUES: u16 = 83;
 /// Character attribute values, `CHAR_VALUES`.
 pub const CHAR_VALUES: u16 = 84;
-/// Point attribute values, `POINT_VALUES`.
 pub(crate) const POINT_VALUES: u16 = 85;
-/// Vector attribute values, `VECTOR_VALUES`.
 pub(crate) const VECTOR_VALUES: u16 = 86;
-/// Axis attribute values, `AXIS_VALUES`.
 pub(crate) const AXIS_VALUES: u16 = 87;
-/// Tag attribute values, `TAG_VALUES`.
 pub(crate) const TAG_VALUES: u16 = 88;
-/// Direction attribute values, `DIRECTION_VALUES`.
 pub(crate) const DIRECTION_VALUES: u16 = 89;
 /// A group of entities, `GROUP`.
 pub const GROUP: u16 = 90;
-/// Unicode attribute values, `UNICODE_VALUES`.
 pub(crate) const UNICODE_VALUES: u16 = 98;
-/// The field names of an attribute definition, `FIELD_NAMES`.
 pub(crate) const FIELD_NAMES: u16 = 99;
-/// A placement of an assembly instance, `TRANSFORM`.
 pub(crate) const TRANSFORM: u16 = 100;
-/// The membership of one entity in a group, `MEMBER_OF_GROUP`.
 pub(crate) const MEMBER_OF_GROUP: u16 = 91;
 /// A B-spline surface, `B_SURFACE`.
 pub const B_SURFACE: u16 = 124;
-/// B-surface data, `SURFACE_DATA`.
 pub(crate) const SURFACE_DATA: u16 = 125;
-/// The NURBS definition of a B-spline surface, `NURBS_SURF`.
 pub(crate) const NURBS_SURF: u16 = 126;
-/// Knot multiplicities, `KNOT_MULT`.
 pub(crate) const KNOT_MULT: u16 = 127;
-/// Distinct knot values, `KNOT_SET`.
 pub(crate) const KNOT_SET: u16 = 128;
 /// A bounded use of a basis curve, `TRIMMED_CURVE`.
 pub const TRIMMED_CURVE: u16 = 133;
 /// A B-spline curve, `B_CURVE`.
 pub const B_CURVE: u16 = 134;
-/// B-curve data, `CURVE_DATA`.
 pub(crate) const CURVE_DATA: u16 = 135;
-/// The NURBS definition of a B-spline curve, `NURBS_CURVE`.
 pub(crate) const NURBS_CURVE: u16 = 136;
 /// A curve given by a parameter-space B-curve on a surface, `SP_CURVE`.
 pub const SP_CURVE: u16 = 137;
-/// The support-UV data of an intersection curve, `INTERSECTION_DATA`.
 pub(crate) const INTERSECTION_DATA: u16 = 204;
 
 /// The node name of the base schema for one primary node type.

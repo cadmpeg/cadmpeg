@@ -3,7 +3,6 @@
 use super::*;
 use std::f64::consts::PI;
 
-/// The angular tolerance of these pieces.
 const EPS_SAME_POINT: f64 = 1.0e-7;
 
 fn circle_piece(angles: &[f64], ordinal: u32, count: u32, tolerance: f64) -> Option<[f64; 2]> {

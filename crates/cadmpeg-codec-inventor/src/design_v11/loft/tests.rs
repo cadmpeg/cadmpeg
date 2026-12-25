@@ -242,7 +242,6 @@ fn loft_admits_sections_beyond_two_in_list_order() {
             .collect::<Vec<_>>(),
         [6, 7, 11]
     );
-    // A single section and a repeated section keep the loft native.
     prop_mut(&mut properties, 0).edit(|record| {
         record.kind = PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::LoftSections,
@@ -262,7 +261,6 @@ fn loft_admits_sections_beyond_two_in_list_order() {
 #[test]
 fn loft_guide_rails_and_centre_line_follow_the_construction_value() {
     let (_, mut properties) = loft_fixture();
-    // Two guide rails under construction value 0.
     properties.push(test_property(
         20,
         PmDcFeaturePropertyKind::References {
@@ -292,7 +290,6 @@ fn loft_guide_rails_and_centre_line_follow_the_construction_value() {
         [21, 22]
     );
     assert!(partial.centerline.is_none());
-    // Construction value 1 takes one entry as the centre line.
     set_enum(
         &mut properties,
         4,
@@ -315,10 +312,8 @@ fn loft_guide_rails_and_centre_line_follow_the_construction_value() {
             .map(|record| record.identity.record_ordinal),
         Some(21)
     );
-    // A centre-line value without an auxiliary list keeps the loft native.
     let plain = test_feature(20, 14, &[(0, 0), (1, 1), (2, 2), (9, 3), (10, 4), (13, 5)]);
     assert!(loft_sections(&plain, lookup(&properties)).is_none());
-    // Construction value 2 keeps the loft native.
     set_enum(
         &mut properties,
         4,
@@ -372,7 +367,6 @@ fn loft_point_map_members_decode_and_project_as_retained_options() {
     assert_eq!(partial.point_map[0].endpoint.get(), 0.0);
     assert_eq!(partial.point_map[1].endpoint.get(), 1.0);
 
-    // A slot-8 record that is not a point-map list stays native.
     prop_mut(&mut properties, 30).edit(|record| {
         record.kind = PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::LoftSections,
@@ -423,7 +417,6 @@ fn resolved_sections_rails_and_centre_line_emit_sketch_picks() {
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
     let (_, mut properties) = loft_fixture();
-    // One centre-line entry under construction value 1.
     properties.push(test_property(
         20,
         PmDcFeaturePropertyKind::References {

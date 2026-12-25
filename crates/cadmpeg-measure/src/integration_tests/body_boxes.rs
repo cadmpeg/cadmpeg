@@ -24,7 +24,6 @@ fn json<T: serde::Serialize>(value: &T) -> serde_json::Value {
     json::to_value(value).expect("a quantity serializes")
 }
 
-/// The agreement of each body of `ir`.
 fn agreement_of(ir: &CadIr) -> Vec<Agreement> {
     agreements(ir)
         .expect("both passes complete")
@@ -33,8 +32,6 @@ fn agreement_of(ir: &CadIr) -> Vec<Agreement> {
         .collect()
 }
 
-/// The full pass gives the one body of `ir` no box, and the box pass gives
-/// the same unavailable box; the full pass's message.
 fn no_box_in_either_pass(ir: &CadIr, label: &str) -> String {
     let report = measure(ir, &Selection::default());
     let [row] = report.bodies().as_slice() else {
@@ -52,8 +49,6 @@ fn no_box_in_either_pass(ir: &CadIr, label: &str) -> String {
     missing.message().to_owned()
 }
 
-/// `ir` with the loops of its first face replaced by `loops`, unclassified;
-/// every loop record stays.
 fn listing(ir: &CadIr, loops: Vec<LoopId>) -> CadIr {
     let mut ir = ir.clone();
     ir.geometry.faces[0].loops = FaceLoops::unspecified(loops);
@@ -110,8 +105,6 @@ fn the_box_pass_reports_the_body_boxes_of_a_full_pass() {
     }
 }
 
-/// Two side-by-side squares as the loops of one plane face: no loop
-/// encloses the other, so the region does not classify.
 fn side_by_side_squares() -> CadIr {
     let mut builder = Builder::new();
     let mut rings = Vec::new();
@@ -144,9 +137,6 @@ fn the_box_pass_gives_no_box_for_a_plane_face_whose_loops_do_not_nest() {
     assert!(message.ends_with("boundary.nesting-invalid"), "{message}");
 }
 
-/// The second square's loop, its first coedge or that coedge's edge is
-/// missing: the box pass gives no box, as the full pass does, rather than
-/// the box of the pieces that remain.
 #[test]
 fn the_box_pass_gives_no_box_for_a_face_with_a_missing_boundary_record() {
     let squares = side_by_side_squares();
@@ -199,10 +189,6 @@ fn the_box_pass_gives_no_box_for_a_face_with_a_missing_boundary_record() {
     }
 }
 
-/// The cylinder face's ring leaves out the last of its four coedges, every
-/// record still present: the ring does not close by vertex identity. The
-/// box pass gives no box, as the full pass does, rather than the box of the
-/// three coedges that remain.
 #[test]
 fn the_box_pass_gives_no_box_for_a_ring_that_leaves_out_a_coedge() {
     let mut ir = cylinder_solid(5.0, 10.0);
@@ -233,10 +219,6 @@ fn the_box_pass_gives_no_box_for_a_ring_that_leaves_out_a_coedge() {
     assert!(message.ends_with("boundary.ring-chain-failed"), "{message}");
 }
 
-/// The first square's first side states half its length: its piece ends
-/// 5 mm short of the next side's start, so the ring closes by vertex
-/// identity but not in space. The box pass gives no box, as the full pass
-/// does.
 #[test]
 fn the_box_pass_gives_no_box_for_a_ring_that_does_not_close() {
     let mut ir = side_by_side_squares();
@@ -306,9 +288,6 @@ fn the_box_pass_gives_no_box_for_a_face_bounded_by_a_vertex_loop() {
     assert!(message.ends_with("boundary.unbounded-face"), "{message}");
 }
 
-/// The NURBS rectangle whose loop record is missing has no region, and the
-/// full pass gives no box. The box pass bounds it by its control hull,
-/// which contains the whole carrier whatever the boundary says.
 #[test]
 fn the_box_pass_bounds_a_nurbs_face_without_a_region_by_its_control_hull() {
     let mut ir = nurbs_rectangle(None);

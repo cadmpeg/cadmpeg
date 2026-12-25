@@ -26,8 +26,6 @@ const KINDS: [DesignFeatureKind; 2] = [
     DesignFeatureKind::SurfaceExtend,
 ];
 
-/// One face whose loop uses `edges`, one persistent name per prefix
-/// reference, and the target edge, on the face or off it.
 fn topology(edges: [i64; 4]) -> AsmHistoricalTopology {
     let coedge = |place: usize| 30 + i64::try_from(place % 4).unwrap();
     let tag = |name: usize, entity_kind, entity_ref| AsmHistoricalPersistentSubentityTag {
@@ -201,8 +199,6 @@ fn a_common_edge_off_the_common_face_binds_nothing() {
     }
 }
 
-/// `topology` with a second face whose loop also uses the target edge. The
-/// first name has the first face and the second name has the second face.
 fn two_face_topology() -> AsmHistoricalTopology {
     let mut topology = topology([21, TARGET, 23, 24]);
     topology.faces.push(12);
@@ -265,15 +261,10 @@ fn an_extension_without_a_common_edge_takes_the_standard_reading() {
     }
 }
 
-/// The two-clause and the standard reading of one program select edge 25 and
-/// the target edge, or both select the target edge. A `SurfaceExtend` operand
-/// keeps what the standard rules give.
 #[test]
 fn an_extension_keeps_the_standard_edge_and_its_losses() {
     let mut program = TWO_FACE_PROGRAM.to_vec();
-    // The second clause names faces 1 and 3, so face 1 alone is common.
     program[28] = 3;
-    // One topology entry in the first clause.
     program.splice(23..24, [1, 0, 4, 2, 1, 2, 3, 2, 3]);
     let names = ["8", "6", "-3", "3", "4", "5"].map(|name| (name, &[DESIGN_REFERENCE][..]));
     for (tail_edge, executed) in [(25, true), (25, false), (TARGET, true), (TARGET, false)] {
@@ -300,7 +291,6 @@ fn an_extension_keeps_the_standard_edge_and_its_losses() {
             references[1].candidate_faces = vec![face(12)];
             references[3].candidate_edges =
                 vec![EdgeId::mint(format!("f3d:brep:entity#{tail_edge}")).unwrap()];
-            // The prologue names the shared edge reference of the clauses.
             records.operand.recipe_program[0] = 3;
             let structure = records.operand.surface_patch_recipe_structure.take();
             assert!(structure.is_some());
@@ -322,9 +312,6 @@ fn an_extension_keeps_the_standard_edge_and_its_losses() {
     }
 }
 
-/// The edge name has two Design references that list different edges of the
-/// face, or edges that share only the target. A `SurfaceExtend` operand with
-/// such a name takes no edge from the tail.
 #[test]
 fn a_patch_keeps_the_edge_of_the_first_design_reference() {
     let topology = topology([21, TARGET, 23, 24]);
@@ -361,7 +348,6 @@ fn a_patch_keeps_the_edge_of_the_first_design_reference() {
                 .map(|slot| EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap())
                 .collect::<Vec<_>>()
         };
-        // The face name comes first, so ordinal one names the edge.
         let structure = records
             .operand
             .surface_patch_recipe_structure
@@ -514,7 +500,6 @@ fn the_terminal_fields_of_an_extension_and_its_edge_describe_one_state() {
     assert_eq!(bound.terminal_candidate_faces, [face(FACE)]);
     assert_eq!(bound.terminal_boundary_edge_slots, [21, TARGET, 23, 24]);
 
-    // State numbers are local to a history, so two histories can share one.
     let (shared, reading) = bind(FACE, &[(1, &first), (1, &second)]);
     assert_eq!(reading, EdgeReading::Plain);
     assert_eq!(shared.recipe_state_id, None);
@@ -540,8 +525,6 @@ fn a_second_bind_drops_an_edge_of_the_tail() {
     assert_eq!(operand.two_clause_edge_slot.0, None);
 }
 
-/// `count` operands of one design with two histories. The tail selects its
-/// edge in the terminal state of the second history alone.
 #[test]
 fn an_edge_of_one_of_several_histories_charges_the_history_assumption() {
     let histories = [

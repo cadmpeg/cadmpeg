@@ -66,7 +66,6 @@ pub(crate) enum LegacySurfaceGeometry {
     Spline(crate::interpolation_grid::InterpolationGrid),
 }
 
-/// The legacy namespace that owns one analytic surface carrier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LegacySurfaceNamespace {
     /// The active model geometry namespace.
@@ -88,30 +87,19 @@ impl LegacySurfaceNamespace {
     }
 }
 
-/// One complete legacy surface carrier associated with a namespace surface row.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LegacySurfaceCarrier {
-    /// The namespace that owns the `srf_array` surface identifier.
     pub(crate) namespace: LegacySurfaceNamespace,
-    /// Native `srf_array` surface identifier.
     pub(crate) surface_id: u32,
-    /// Complete surface geometry or interpolation data.
     pub(crate) geometry: LegacySurfaceGeometry,
-    /// Byte offset of the `srf_prim_ptr` object.
     pub(crate) offset: usize,
 }
 
-/// Legacy geometry rows and complete analytic carriers from both namespaces.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct LegacyGeometryScan {
-    /// Rows under `Sld_VisGeom.active_geom.srf_array`.
     pub(crate) rows: Vec<SurfaceRow>,
-    /// Rows under `Sld_NonVisGeom.inactive_geom.srf_array`.
     pub(crate) nonvisible_rows: Vec<SurfaceRow>,
-    /// Complete surface carriers from both surface namespaces.
     pub(crate) carriers: Vec<LegacySurfaceCarrier>,
-    /// Complete visible curve topology rows from the legacy `crv_array`
-    /// namespace.
     pub(crate) topology_rows: Vec<CurveTopologyRow>,
     /// The endpoints of every `crv_pnt_arr` path, as the record stores them.
     pub(crate) pcurves: Vec<PcurveEndpoints>,
@@ -125,7 +113,6 @@ const PRIMITIVE_PREFIX: &str = "srf_prim_ptr(";
 type IntegerFieldIndex<'a> = legacy::ValueIndex<'a, legacy::IntegerCode>;
 type RealFieldIndex<'a> = legacy::ValueIndex<'a, legacy::RealCode>;
 
-/// Decode the surface portions of one legacy persistence object graph.
 pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, CodecError> {
     let objects = ObjectTree::new(persistence.objects.iter().filter(|object| {
         matches!(
@@ -264,7 +251,6 @@ fn geometry_array_elements<'a>(
 ) -> Option<Vec<&'a ObjectRecord>> {
     let root = objects.child(None, root_name)?;
     let branch = objects.child(Some(root.offset), branch_name)?;
-    // An incomplete array of the same name is no second candidate.
     let mut arrays = objects
         .children(Some(branch.offset), array_name)
         .iter()
@@ -367,7 +353,6 @@ fn legacy_direction(value: i32) -> Option<u8> {
     }
 }
 
-/// Object and scalar indexes for a legacy geometry graph.
 struct LegacyGeometryIndex<'a> {
     objects: &'a ObjectTree<'a>,
     integer_fields: &'a IntegerFieldIndex<'a>,
@@ -556,8 +541,6 @@ fn surface_carrier(
     let third = [slots[2], slots[5], slots[8]];
     valid_right_handed_local_system(first, second, third).then_some(())?;
     let origin = [slots[9], slots[10], slots[11]];
-    // The matrix admission above states the finite origin and the unit-length orthogonal
-    // pair the frame holds, so this construction is the one the carrier keeps.
     let frame = surface::PositionalFrame::new(origin, third, first)?;
     let geometry = match family {
         AnalyticFamily::Plane => LegacySurfaceGeometry::Plane { frame },
@@ -689,10 +672,6 @@ fn real_scalar_array(records: &RealFieldIndex<'_>, parent: usize, name: &str) ->
     real_array_values(record)
 }
 
-/// Expand one real array's runs into its elements, in element order.
-///
-/// The array states a run-count sum equal to its extent product, so the result
-/// holds one element per declared array element.
 fn real_array_values(record: &RealRecord) -> Option<Vec<f64>> {
     let NumericPayload::Array(array) = &record.payload else {
         return None;
@@ -720,10 +699,6 @@ fn integer_field(records: &IntegerFieldIndex<'_>, parent: usize, name: &str) -> 
     record.payload.scalar().copied()
 }
 
-/// Expand one integer array's runs into its elements, in element order.
-///
-/// The array states a run-count sum equal to its extent product, so the result
-/// holds one element per declared array element.
 fn integer_pair(records: &IntegerFieldIndex<'_>, parent: usize, name: &str) -> Option<[i32; 2]> {
     let record = integer_record(records, parent, name)?;
     let NumericPayload::Array(array) = &record.payload else {
@@ -791,7 +766,6 @@ mod tests {
         format!("{:016X}", value.to_bits())
     }
 
-    /// The frame a carrier holds, from the origin, axis and ref direction a test states.
     fn frame(
         origin: [f64; 3],
         axis: [f64; 3],
@@ -874,8 +848,6 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         }
     }
 
-    /// A visible surface array of one row, typed `geom_type`, whose `prefix`-named primitive
-    /// owns the records `real_values` builds under it.
     fn surface_persistence(
         prefix: &str,
         primitive_name: &str,

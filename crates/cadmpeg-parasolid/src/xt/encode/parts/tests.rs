@@ -16,8 +16,6 @@ fn definition(name: &str, bodies: Vec<BodyId>) -> ProductDefinition {
     part_definition(&format!("test:model:product#{name}"), bodies)
 }
 
-/// One occurrence with the occurrence whose prototype owns it, `None` for
-/// a root occurrence, and its position among the owner's occurrences.
 type Placed = (Occurrence, Option<OccurrenceId>, u32);
 
 fn occurrence(
@@ -34,9 +32,6 @@ fn occurrence(
     )
 }
 
-/// States `rows` in `ir`: a root occurrence belongs to the root definition,
-/// and a child occurrence to the prototype of its parent occurrence. A child
-/// whose parent the model does not hold belongs to no definition.
 fn state(ir: &mut CadIr, mut rows: Vec<Placed>) {
     rows.sort_by_key(|(_, _, ordinal)| *ordinal);
     if rows.iter().any(|(_, parent, _)| parent.is_none()) {
@@ -88,7 +83,6 @@ fn shifted(x: f64) -> Transform {
     .unwrap()
 }
 
-/// The unit cube with its one body and the cube part definition.
 fn cube() -> (CadIr, ProductDefinition) {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let body = ir.geometry.bodies[0].id.clone();
@@ -162,7 +156,6 @@ fn a_placed_root_part_states_one_assembly_that_places_it() {
     assert_eq!(instance.placement.unwrap().translation, [2.0, 0.0, 0.0]);
 }
 
-/// `occurrence` of a definition stored in the external `document`.
 fn external(
     ir: &mut CadIr,
     name: &str,

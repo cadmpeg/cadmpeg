@@ -161,9 +161,6 @@ fn inherit_writes_ap214_from_the_committee_draft_schema_name() {
     assert!(written_text(plan).contains(StepSchema::Ap214.file_schema()));
 }
 
-/// A declaration the registry does not name lands on `step:unknown`, the
-/// totality row, which is also read-side only. `Inherit` writes it as the
-/// catalog default for the same reason.
 #[test]
 fn inherit_writes_an_unrecognized_source_declaration_as_the_default() {
     let decoded = source_declaring("NOT_A_DECLARED_SCHEMA");
@@ -184,9 +181,6 @@ fn inherit_writes_an_unrecognized_source_declaration_as_the_default() {
     assert!(message.contains("step:ap214"), "{message}");
 }
 
-/// A STEP source that records no dialect is written as the catalog default,
-/// and the displacement loss says the source recorded none. It quotes no
-/// source dialect id, because none exists.
 #[test]
 fn inherit_writes_a_step_source_that_records_no_dialect_as_the_default() {
     let mut ir = CadIr::empty();
@@ -203,8 +197,6 @@ fn inherit_writes_a_step_source_that_records_no_dialect_as_the_default() {
     assert!(message.contains("step:ap214"), "{message}");
 }
 
-/// An explicit request is how an edition gets chosen for an
-/// edition-unspecified file.
 #[test]
 fn an_explicit_target_writes_a_source_the_catalog_cannot_inherit() {
     let decoded = source_declaring("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF");
@@ -254,7 +246,6 @@ fn nothing_to_inherit_falls_to_the_catalog_default() {
     assert_eq!(target_of(&plan), Some("step:ap214".to_owned()));
 }
 
-/// An explicit target that is not the source schema charges a displacement loss.
 #[test]
 fn a_dialect_changing_explicit_write_charges_displacement_by_name() {
     let decoded = source_declaring(StepSchema::Ap203Edition1.file_schema());

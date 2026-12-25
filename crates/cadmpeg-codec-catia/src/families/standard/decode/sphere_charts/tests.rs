@@ -38,7 +38,6 @@ fn surface() -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere()))
 }
 
-/// Section of the sphere by the plane at `offset` along `axis`.
 fn section(axis: Vector3, offset: f64) -> CircleCurve {
     let axis = axis.unit().expect("nonzero axis");
     CircleCurve::try_new(

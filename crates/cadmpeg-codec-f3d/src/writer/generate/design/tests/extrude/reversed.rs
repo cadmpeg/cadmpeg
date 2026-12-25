@@ -17,16 +17,12 @@ use super::arcs::{extruded_between, slot_loop, slot_strokes};
 use super::faces::{corners, flat, lines, sides_follow_curves};
 use super::{decoded_extrude, kinds, EVALUATION_MISSING, SIDE, TOLERANCE};
 
-/// The square of the prism's section, counterclockwise.
 const SQUARE: [[f64; 2]; 4] = [[0.0, 0.0], [SIDE, 0.0], [SIDE, SIDE], [0.0, SIDE]];
 
-/// The square drawn as `c0` to `c3` over a prism from `z = levels[0]` to
-/// `z = levels[1]`, extruded `D1 = 10 mm` from the sketch on `XY`.
 fn square_prism(levels: [f64; 2]) -> CadIr {
     extruded_between(&lines(&SQUARE), &[flat(&SQUARE)], levels)
 }
 
-/// The source extrude.
 fn source_extrude(ir: &mut CadIr) -> &mut cadmpeg_ir::design::ops::swept::Extrude {
     ir.design
         .features
@@ -44,8 +40,6 @@ fn reverse(ir: &mut CadIr) {
     });
 }
 
-/// The one-sided blind length of the decoded extrude, which travels against
-/// the profile normal.
 fn travel(decoded: &CadIr) -> f64 {
     let FeatureOperation::Extrude(extrude) = &decoded_extrude(decoded).definition.operation else {
         panic!("unexpected branch")
@@ -59,8 +53,6 @@ fn travel(decoded: &CadIr) -> f64 {
     super::decoded_depth(decoded)
 }
 
-/// The expression and length in mm of the decoded extrude's owned length
-/// parameter.
 fn owned_length(decoded: &CadIr) -> (String, f64) {
     let extrude = decoded_extrude(decoded).id.clone();
     let native = super::super::f3d_native(decoded);
@@ -78,10 +70,6 @@ fn owned_length(decoded: &CadIr) -> (String, f64) {
     length.clone()
 }
 
-/// A prism below its sketch plane, extruded against the sketch normal, is
-/// a reversed one-sided blind Extrude of the source depth. Its distance
-/// parameter is `-D1`, `D1` stays a user parameter, and the side tokens
-/// run against the ring from the same token `3`.
 #[test]
 fn a_prism_against_its_sketch_normal_is_a_reversed_extrude() {
     let mut ir = square_prism([-SIDE, 0.0]);
@@ -105,8 +93,6 @@ fn a_prism_against_its_sketch_normal_is_a_reversed_extrude() {
         .as_ref()
         .is_some_and(|name| name.as_str() == "D1")
         && parameter.owner.is_none()));
-    // The walk starts on c3, the curve written last, as for travel along
-    // the normal, and then runs clockwise.
     sides_follow_curves(
         &decoded,
         &[
@@ -140,7 +126,6 @@ fn a_reversed_extrude_over_a_solid_along_the_normal_stays_in_the_base_feature() 
     );
 }
 
-/// Sets the source sketch's frame to the `XY` frame at `origin`.
 fn place(ir: &mut CadIr, origin: [f64; 3]) {
     let sketch = ir
         .design
@@ -154,9 +139,6 @@ fn place(ir: &mut CadIr, origin: [f64; 3]) {
     construction.resolved = Some(frame(origin, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
 }
 
-/// A sketch frame whose origin lies on `XY` away from the model origin
-/// writes its points moved by that origin, and the faces match the curves
-/// at their model positions, along and against the normal.
 #[test]
 fn a_sketch_origin_off_the_model_origin_moves_the_profile() {
     let offset = [5.0, 3.0];
@@ -189,9 +171,6 @@ fn a_sketch_origin_off_the_model_origin_moves_the_profile() {
 /// arcs.
 const REVERSED_RESIDUAL: &str = "hole loops and loops with arcs under its negative AlongDistance";
 
-/// A slot below its sketch plane, extruded against the sketch normal, is a
-/// reversed Extrude of the source depth; its side tokens follow the walk
-/// inferred for a loop with arcs, which the residual note names.
 #[test]
 fn a_slot_against_its_sketch_normal_is_a_reversed_extrude_with_the_residual_note() {
     let mut ir = extruded_between(

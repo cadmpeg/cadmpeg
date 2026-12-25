@@ -20,7 +20,6 @@ fn real(value: f64) -> Option<ParameterReading> {
     FiniteReal::new(value).map(ParameterReading::Real)
 }
 
-/// A section dimension of a type with a reading.
 fn read(key: u32, dimension_type: u32, reading: Option<ParameterReading>) -> Parameter {
     let mut parameter = dimension(key, DimensionValue::Undefined);
     parameter.reading = reading;
@@ -30,7 +29,6 @@ fn read(key: u32, dimension_type: u32, reading: Option<ParameterReading>) -> Par
     parameter
 }
 
-/// An assignment whose dependencies are `targets`.
 fn depends(mut parameter: Parameter, targets: &[&Parameter]) -> Parameter {
     parameter.dependencies = targets.iter().map(|target| target.id.clone()).collect();
     parameter
@@ -82,7 +80,6 @@ fn project_in(parameter: &Parameter, length_unit: UnitSymbol) -> DesignParameter
     projected.into_iter().next().expect("one parameter")
 }
 
-/// The design parameter of the last of `parameters`.
 fn project_last(parameters: &[&Parameter]) -> DesignParameter {
     let owned = parameters
         .iter()

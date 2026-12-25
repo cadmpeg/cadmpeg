@@ -106,7 +106,6 @@ fn a_hole_in_the_footprint_defeats_coverage_wherever_it_lies() {
         square([0.0, 0.0], [20.0, 10.0]),
         vec![square([9.0, 4.0], [11.0, 6.0])],
     );
-    // The hole sits inside the profile, on its boundary, or around it.
     assert!(!face.covers(&square([0.0, 0.0], [20.0, 10.0])).unwrap());
     assert!(!face.covers(&square([10.0, 5.0], [15.0, 8.0])).unwrap());
     assert!(!face.covers(&square([9.5, 4.5], [10.5, 5.5])).unwrap());
@@ -120,7 +119,6 @@ fn profile_work_is_charged_to_the_shared_budget() {
     let mut work = WORK_LIMIT;
     charge(&mut work, profile_cost(700)).unwrap();
     assert_eq!(work, WORK_LIMIT - 2 * 700 * 700);
-    // A second charge from the same budget runs out before a profile of this size would.
     charge(&mut work, profile_cost(700)).unwrap_err();
     let mut fresh = WORK_LIMIT;
     charge(&mut fresh, profile_cost(1_100)).unwrap_err();
@@ -149,7 +147,6 @@ fn a_concave_face_and_a_hole_bound_a_disk() {
         square([0.0, 0.0], [20.0, 10.0]),
         vec![square([9.0, 4.0], [11.0, 6.0])],
     );
-    // The hole lies inside, on the rim of, or around the disk.
     assert!(!holed.covers_disk([10.0, 5.0], 3.0));
     assert!(!holed.covers_disk([10.0, 5.0], 0.5));
     assert!(holed.covers_disk([15.0, 5.0], 3.0));
@@ -271,13 +268,11 @@ mod circular_profile {
             regions: vec![trimmed(&sketch, &full), trimmed(&sketch, &[(1, full[0].1)])],
         };
         assert!(read(&siblings, sketch.clone()).is_err());
-        // A whole sketch of two circles is no single boundary.
         assert!(read(&Profile::Sketch(sketch.id.clone()), sketch).is_err());
     }
 
     #[test]
     fn a_region_of_full_lines_is_the_polygon_of_those_lines() {
-        // The unused fourth line shows that only the region's curves bound the profile.
         let sketch = sketch(vec![
             line("a", [0.0, 0.0], [4.0, 0.0]),
             line("b", [4.0, 0.0], [4.0, 3.0]),

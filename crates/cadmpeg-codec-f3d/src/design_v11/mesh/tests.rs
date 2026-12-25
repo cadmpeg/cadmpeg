@@ -13,7 +13,6 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 
 const BODY: u32 = 80;
 
-/// A mesh operation whose source group lists `bodies`.
 fn document(settings: DesignMeshSettings, bodies: &[u32]) -> Document {
     let mut scope = scope(DesignFeatureKind::native(settings.scope_kind()));
     scope.mesh_operation = Some(DesignMeshOperation {
@@ -35,13 +34,10 @@ fn document(settings: DesignMeshSettings, bodies: &[u32]) -> Document {
     Document::new([scope])
 }
 
-/// Give the last parameter of `document` the owner record `record`.
 fn place(document: Document, record: u32) -> Document {
     place_last_parameter(document, record, 0.0)
 }
 
-/// A reduce that selects `target`. Its tolerance is 0.1 mm, its proportion
-/// 25 percent and its face count 100.
 fn reduce(target: u32) -> Document {
     let settings = DesignMeshSettings::Reduce {
         tolerance_owner: Some(11),
@@ -163,7 +159,6 @@ fn a_source_member_of_another_selection_form_keeps_the_feature_native() {
     }
 }
 
-/// The native parameter stores its count as a number.
 #[test]
 fn a_face_count_target_states_an_integer_parameter() {
     let mut document = reduce(2);

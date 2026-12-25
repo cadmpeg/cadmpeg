@@ -7,8 +7,6 @@ use crate::sketch::SketchProjection as Projected;
 use crate::sketch::{PmDcSketchConstraint, PERPENDICULAR_TYPE};
 use crate::test_support::sketch_relations::rewired;
 
-/// The same record read as a perpendicular relation whose second operand is
-/// the reference `second`.
 fn as_perpendicular(relation: &PmDcSketchConstraint, second: u32) -> PmDcSketchConstraint {
     rewired(relation, "perpendicular wire", |wire| {
         wire["kind"] = cadmpeg_core::json!({
@@ -43,7 +41,6 @@ fn a_perpendicular_relation_with_an_unknown_hint_code_transfers_as_a_native_rela
     assert_eq!(kind.as_str(), "inventor:perpendicular");
 }
 
-/// The same record read as a perpendicular relation with the same operands.
 fn with_perpendicular_kind(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
     rewired(relation, "perpendicular wire", |wire| {
         wire["kind"] = cadmpeg_core::json!({

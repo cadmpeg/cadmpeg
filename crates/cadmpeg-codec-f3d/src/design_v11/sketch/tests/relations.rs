@@ -3,9 +3,6 @@
 use super::super::{project, Sketches};
 use super::*;
 
-/// The relations that [`model`] with the offsets `offsets` of the lines
-/// `a` and `b` to the lines `c` and `d` states, and its losses, where
-/// `width` is a design parameter of the scope.
 fn offsets(offsets: Vec<(&str, [bool; 2], Option<bool>)>) -> (Vec<Stated<Planar>>, Vec<LossNote>) {
     let mut model = model();
     for (key, v) in [("a", 0.0), ("b", 4.0), ("c", 2.0), ("d", 6.0)] {

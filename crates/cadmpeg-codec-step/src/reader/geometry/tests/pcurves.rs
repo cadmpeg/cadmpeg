@@ -155,8 +155,6 @@ fn pcurve_trimmed_opposed_sense_has_an_ordered_parameter_range() {
     assert_valid(decoded.ir());
 }
 
-/// The trim runs from the end of its line to the start, so the left side of the
-/// offset is the right side of the line.
 #[test]
 fn an_offset_pcurve_follows_the_direction_of_its_trimmed_basis() {
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -211,8 +209,6 @@ fn assert_interval_of_the_first_edge(decoded: &DecodeResult, expected: Option<[f
     }
 }
 
-/// Fail unless `uses` uses of the pcurve `id` in the plane z = 0 state an
-/// interval, and each interval runs from the start of its use to its end.
 #[track_caller]
 fn assert_intervals_run_with_their_uses(decoded: &DecodeResult, id: &str, uses: usize) {
     let topology = &decoded.ir().geometry;
@@ -275,9 +271,6 @@ fn assert_intervals_run_with_their_uses(decoded: &DecodeResult, id: &str, uses: 
     assert_eq!(stated, uses);
 }
 
-/// An edge can run against its curve, a loop against its edge and a face bound
-/// against its loop. The pcurve is a spline past the edge, or a line with a
-/// trim that is not the edge.
 #[test]
 fn a_stated_pcurve_interval_runs_in_the_direction_of_its_use() {
     let sheet = include_str!("../../../../tests/fixtures/ap214_sheet.p21");
@@ -314,7 +307,6 @@ fn a_stated_pcurve_interval_runs_in_the_direction_of_its_use() {
     }
 }
 
-/// The curve and its pcurve run from the end of the edge to its start.
 #[test]
 fn a_pcurve_interval_on_an_edge_against_its_curve_runs_in_the_direction_of_its_use() {
     for bound in [".T.", ".F."] {
@@ -342,8 +334,6 @@ fn a_pcurve_interval_on_an_edge_against_its_curve_runs_in_the_direction_of_its_u
     }
 }
 
-/// The boundary of the sheet runs along the seam to a point inside the sheet
-/// and back.
 #[test]
 fn both_uses_of_a_seam_state_the_interval_in_their_own_direction() {
     let decoded = decode_source(
@@ -361,8 +351,6 @@ fn both_uses_of_a_seam_state_the_interval_in_their_own_direction() {
     assert_valid(decoded.ir());
 }
 
-/// The knot domain of an untrimmed carrier is no edge trim: the vertices give
-/// the interval, and the coedge use states it.
 #[test]
 fn a_spline_pcurve_past_its_edge_states_the_interval_of_the_edge() {
     let sheet = include_str!("../../../../tests/fixtures/ap214_sheet.p21");
@@ -387,9 +375,6 @@ fn a_spline_pcurve_past_its_edge_states_the_interval_of_the_edge() {
     }
 }
 
-/// An edge that is one half of a circle, on a pcurve that states the whole
-/// circle and closes at the start of the edge, at its end, inside it or outside
-/// it.
 #[test]
 fn a_closed_spline_pcurve_states_the_half_that_the_edge_uses() {
     const AROUND: [[f64; 2]; 8] = [
@@ -719,8 +704,6 @@ fn seam_source_with_one_endpoint_continuous_candidate() -> String {
     )
 }
 
-/// Assert that no coedge has a pcurve and that two candidates are reported as
-/// ambiguous.
 #[track_caller]
 fn assert_two_candidates_detached(decoded: &DecodeResult) {
     assert!(decoded

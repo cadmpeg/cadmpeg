@@ -31,7 +31,6 @@ fn thicken_losses(feature: &Feature) -> Vec<cadmpeg_ir::report::loss::LossNote> 
         operations: &operations,
     })
 }
-/// Join the face records and return the historical selections read.
 fn project(
     ctx: &DecodeContext<'_>,
     features: &mut [Feature],
@@ -68,7 +67,6 @@ fn selected_count(selection: &FaceRead) -> usize {
     }
 }
 
-/// Fields of a synthetic face selector.
 struct Fields {
     state: u32,
     form: u8,
@@ -202,15 +200,12 @@ fn a_matched_face_owner_with_the_face_qualifier_and_a_shared_generator_is_select
     for schema in [38, 40, 42, 44] {
         let selected = run(&archive(schema), schema).expect("selected face");
         assert_eq!((selected.owner, selected.item), (1, 7));
-        // A face without a generated name is selected by the join alone.
         let mut bare = archive(schema);
         bare.pop();
         assert_eq!(run(&bare, schema).expect("selected").owner, 1);
-        // The second generator also names the face.
         let mut second = archive(schema);
         second[2] = generated(11, 1, schema, 37);
         assert!(run(&second, schema).is_some());
-        // A history snapshot of a face is a face revision.
         let mut snapshot = archive(schema);
         snapshot[0] = record(
             1,
@@ -241,7 +236,6 @@ fn a_repeated_attribute_on_one_owner_selects_it_and_states_the_repeat() {
         let face = run(&copies, schema).expect("selected");
         assert_eq!(face.owner, 1);
         assert!(face.repeated_attribute && !face.unshared_family);
-        // A copy on a second owner still selects nothing.
         let mut owners = archive(schema);
         owners.push(face_record_with_attribute(schema));
         assert!(run(&owners, schema).is_none());
@@ -260,7 +254,6 @@ fn a_family_that_shares_no_generator_selects_through_another_and_states_it() {
         let face = run(&mixed, schema).expect("selected");
         assert_eq!(face.owner, 1);
         assert!(face.unshared_family && !face.repeated_attribute);
-        // No family shares a generator: nothing is selected.
         let mut none = archive(schema);
         none[2] = generated(11, 1, schema, 98);
         none.push(blend(12, 1, schema, 99));
@@ -282,7 +275,6 @@ fn assumption_losses_count_the_features_that_use_the_face() {
         face.repeated_attribute = true;
         face.unshared_family = true;
     }
-    // A native selection uses no face, so no assumption applies.
     assert!(assumption_losses(std::slice::from_ref(&feature), &inventory).is_empty());
     project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
     let notes = assumption_losses(std::slice::from_ref(&feature), &inventory);
@@ -323,7 +315,6 @@ fn a_face_join_refuses_other_owners_keys_names_and_schemas() {
         for (name, records) in cases {
             assert!(run(&records, schema).is_none(), "{name} at schema {schema}");
         }
-        // The attribute of another carrier schema does not join.
         let other = if schema == 44 { 38 } else { 44 };
         assert!(run(&base, other).is_none(), "carrier schema {other}");
     }
@@ -339,14 +330,10 @@ fn a_face_join_reads_any_qualifier_and_states_the_assumption() {
             assert_eq!(face.owner, 1);
             assert!(face.qualifier_assumed && !face.repeated_attribute);
         }
-        // The same owner with two qualifiers is one owner with a repeated
-        // attribute.
         let mut mixed = archive(schema);
         mixed.push(matched(12, 1, schema, 9, 7, 0));
         let face = run(&mixed, schema).expect("selected");
         assert!(face.qualifier_assumed && face.repeated_attribute);
-        // A second owner of identical geometry with another qualifier still
-        // joins and states the assumption.
         let mut owners = two_owners(schema, cone(4, 0.0, 0.25), false);
         owners.pop();
         owners.push(matched(12, 2, schema, 9, 7, 0));
@@ -389,8 +376,6 @@ fn face_item(ordinal: u32, sources: &[u32]) -> PmDcFeatureProperty {
     )
 }
 
-/// A Move Face feature with a collection of items 21 and 22, selecting
-/// selector sources 41 and 43.
 fn fixture(
     _ctx: &DecodeContext<'_>,
     sources: [&[u32]; 2],
@@ -539,7 +524,6 @@ fn shell_removed_faces_join_like_a_face_collection_and_keep_no_partial_selection
         faces(&feature),
         FaceRead::Historical { native, .. } if native.as_str() == inventory.properties[0].id()
     ));
-    // One unresolved removed face leaves the whole selection native.
     let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
     retarget(&mut feature, "shell", shell(inventory.properties[0].id()));
     inventory.edge_inputs.faces.remove(&(TOKEN.to_owned(), 43));
@@ -556,7 +540,6 @@ fn thread(native: String, diameter: Option<f64>) -> Operation {
     }
 }
 
-/// A thread annotation that selects the face of selector 41 on a surface.
 fn thread_fixture(
     ctx: &DecodeContext<'_>,
     surface: Surface,
@@ -608,7 +591,6 @@ fn a_thread_face_within_a_tolerance_states_the_assumption() {
 
 #[test]
 fn a_thread_face_with_a_non_finite_cone_ratio_names_it() {
-    // The record keeps the surface a cone.
     let mut records = archive(44);
     records[0] = face_on(1, 3, false);
     let mut nan_cone = cone(3, 0.0, 0.25);
@@ -618,7 +600,6 @@ fn a_thread_face_with_a_non_finite_cone_ratio_names_it() {
     records.push(nan_cone);
     let selected = run(&records, 44).expect("selected");
     assert!(matches!(selected.surface, Surface::Cone { ratio, .. } if ratio.is_nan()));
-    // A finite ratio outside the tolerance is not a cone.
     let mut far = records.clone();
     let mut wide = cone(3, 0.0, 0.25);
     let mut tokens = wide.tokens.to_vec();
@@ -627,7 +608,6 @@ fn a_thread_face_with_a_non_finite_cone_ratio_names_it() {
     let last = far.len() - 1;
     far[last] = wide;
     assert_eq!(run(&far, 44).expect("selected").surface, Surface::Other);
-    // The note names the value, and the tolerance note does not claim it.
     let ctx = context();
     for ratio in [f64::NAN, f64::INFINITY] {
         let surface = Surface::Cone {
@@ -650,7 +630,6 @@ fn a_thread_face_with_a_non_finite_cone_ratio_names_it() {
 #[test]
 fn a_thread_joins_one_cylinder_or_cone_of_the_stated_size() {
     let ctx = context();
-    // The cylinder radius is in archive length units; the diameter is in millimetres.
     let cylinder = Surface::Cone {
         ratio: 1.0,
         sine: 0.0,
@@ -746,8 +725,6 @@ fn thicken_fixture(_ctx: &DecodeContext<'_>) -> (crate::feature::FeatureInventor
     (inventory, feature)
 }
 
-/// Asserts that `feature` reads the input faces 41 and 43 through its first
-/// property.
 #[track_caller]
 fn assert_joined_faces(inventory: &crate::feature::FeatureInventory, feature: &Feature) {
     let FaceRead::Historical {
@@ -772,8 +749,6 @@ fn assert_joined_faces(inventory: &crate::feature::FeatureInventory, feature: &F
     );
 }
 
-/// Asserts that the projection joins no state and leaves the faces of
-/// `feature` native.
 #[track_caller]
 fn assert_faces_stay_native(
     ctx: &DecodeContext<'_>,
@@ -809,18 +784,14 @@ fn a_thicken_face_offset_joins_the_faces_of_every_wrapper_and_keeps_no_partial_s
     let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
     assert_eq!(states.len(), 1);
     assert_joined_faces(&inventory, &feature);
-    // The joined selection no longer counts as a native Thicken operand, and
-    // it states the input-revision assumption like every joined face.
     assert!(thicken_losses(&feature).is_empty());
     assert_eq!(
         assumption_losses(std::slice::from_ref(&feature), &inventory).len(),
         1
     );
-    // One unresolved face leaves the list native: only Move Face keeps a partial selection.
     let (mut inventory, mut feature) = offset_thicken_fixture(&ctx);
     inventory.edge_inputs.faces.remove(&(TOKEN.to_owned(), 43));
     assert_faces_stay_native(&ctx, &inventory, &mut feature);
-    // A repeated owner is a collision and leaves the list native.
     let (mut inventory, mut feature) = offset_thicken_fixture(&ctx);
     inventory
         .edge_inputs
@@ -865,7 +836,6 @@ fn plane(index: usize) -> Record {
     )
 }
 
-/// A face whose surface is record `surface`; field 8 is its sense.
 fn face_on(index: usize, surface: usize, reversed: bool) -> Record {
     let mut tokens = vec![Token::Ref(-1), Token::Long(-1)];
     tokens.extend(std::iter::repeat_n(Token::Ref(-1), 5));
@@ -891,12 +861,10 @@ fn several_owners_of_identical_surface_geometry_select_the_lowest_entity_index()
         let face = run(&two_owners(schema, cone(4, 0.0, 0.25), false), schema).expect("selected");
         assert_eq!(face.owner, 1);
         assert!(face.owners.len() > 1);
-        // Record order does not choose the owner.
         let mut reordered = two_owners(schema, cone(4, 0.0, 0.25), false);
         reordered.reverse();
         let face = run(&reordered, schema).expect("selected");
         assert_eq!(face.owner, 1);
-        // A single owner states no such assumption.
         assert_eq!(
             run(&archive(schema), schema)
                 .expect("selected")
@@ -1020,8 +988,6 @@ fn only_an_exact_circular_cylinder_among_cones_has_a_sample() {
 #[test]
 fn a_shell_that_joins_a_state_two_face_states_the_assumption() {
     let ctx = context();
-    // The state-2 face is a removed face, or a face with its own thickness
-    // beside an empty removed set.
     for (state, override_only) in [(0, false), (2, false), (0, true), (2, true)] {
         let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
         let native = inventory.properties[0].id();

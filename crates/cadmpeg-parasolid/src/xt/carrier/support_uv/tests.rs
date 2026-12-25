@@ -290,9 +290,6 @@ fn a_spun_surf_lane_states_the_profile_parameter_then_the_angle() {
             source_object: None,
         });
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-        // `(0.002 m, π/2)` is the profile point 2 mm along the line turned a
-        // quarter about `z`; `(0.004 m, π)` turns the point 4 mm along it a
-        // half turn.
         let points = vec![Point3::new(0.0, 10.0, 2.0), Point3::new(-10.0, 0.0, 4.0)];
         let values = SupportUvLane::new(
             vec![
@@ -406,8 +403,6 @@ fn unseeded_nurbs_completion_accepts_only_a_tolerance_certified_coarse_fit() {
                 &fit_budget,
             );
             if work_limit == GEOMETRY_WORK {
-                // The original slice cannot admit the complete grid: the
-                // fit is skipped and the session continues.
                 assert_eq!(parameters, Ok(None));
                 assert!(fit_budget.exhausted());
                 assert!(geometry_ctx.resource_refusal().is_none());
@@ -524,7 +519,6 @@ fn rail_on_offset_spine_blend(
     };
     let origin = plane.origin().get();
     let normal = *plane.frame().axis().as_raw();
-    // The ball centre projects onto the support plane at its contact.
     let rail: Vec<Point3> = spine_chart
         .pole_rows()
         .raw_points()
@@ -626,9 +620,6 @@ fn a_coupled_blend_lane_admits_the_tolerance_of_its_spine_cache() {
 fn a_lane_reproduces_its_chart_within_the_modeller_linear_precision() {
     use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
-    // A chart that states a chordal error below binary64 resolution, with
-    // its middle point off the first support plane by a tenth of the
-    // modeller linear precision.
     const CHORDAL_ERROR: f64 = 1.0e-14;
     let mut ir = crate::test_support::intersection::intersection_cube(1.0, CHORDAL_ERROR)
         .expect("the intersection fixture");
@@ -750,7 +741,6 @@ fn a_chart_sample_is_off_edge_outside_every_edge_interval_and_vertex() {
         )
         .expect("the query charges no session limit")
     };
-    // The sample at `3 + 1e-12` lies past the interval and on the end vertex.
     assert_eq!(off_edge(&ir), [true, false, false, false, true]);
 
     ir.geometry.edges[0].set_param_range(None);

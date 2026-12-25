@@ -21,7 +21,6 @@ const fn row(
     }
 }
 
-/// `(record index, type row)` of each record, in ascending record index.
 pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
     (
         0,
@@ -1951,7 +1950,6 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
     ),
 ];
 
-/// The rows the Design type table lists with an empty entity-ID run.
 pub(super) const EMPTY_ROWS: [TypeRow; 49] = [
     row(
         "03bc52c5-f13f-4f61-9e9f-e5c1e876c3ef",
@@ -2174,7 +2172,6 @@ pub(super) const EMPTY_ROWS: [TypeRow; 49] = [
     row("FCFA11CB-9D87-41D6-9FD8-92E23427386D", None, 1, ""),
 ];
 
-/// The row of a sheet result body's type table that lists no record.
 pub(super) const SHEET_ROW: TypeRow = row(
     "A193F53F-86D7-4F45-A01C-51F5ECEEFC0E",
     Some("834C9DEF-4C39-4587-A08D-A5BD1267B7B4"),

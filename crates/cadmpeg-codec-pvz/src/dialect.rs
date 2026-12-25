@@ -26,13 +26,9 @@ use self::registry_ids::{
     PVZ_PVS_0301, PVZ_PVS_0302, PVZ_PVS_0303, PVZ_PVS_0304, PVZ_PVS_0305, PVZ_UNKNOWN,
 };
 
-/// Key of the binary structure-member signature in
-/// [`DialectMatch::declared`].
 const DECLARED_PVS_SIGNATURE: &str = "pvs_signature";
-/// Key of the XML structure-member version in [`DialectMatch::declared`].
 const DECLARED_PVS_XML_VERSION: &str = "pvs_xml_version";
 
-/// The registry row of one structure-member generation.
 const fn id(generation: Generation) -> DialectId {
     match generation {
         Generation::Pvs0301 => PVZ_PVS_0301,
@@ -43,9 +39,6 @@ const fn id(generation: Generation) -> DialectId {
     }
 }
 
-/// Classifies a package from its opened structure member, with the loss of a
-/// member that declares no known generation. The single construction path for a
-/// [`DialectMatch`] in this codec.
 pub(crate) fn classify(structure: View<'_>) -> (DialectMatch, Option<LossNote>) {
     let Some(declared) = pvs::declared(structure) else {
         return (

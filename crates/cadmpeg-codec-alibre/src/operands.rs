@@ -14,7 +14,6 @@ use cadmpeg_core::text::is_guid_hyphenated;
 use crate::assembly::{Datum, DatumKind, Datums};
 use crate::autograph::{edge, fillet, piece, FaceRecord};
 
-/// Why a face that a part names offers no connector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NoConnector {
     /// A later feature split the face, so its record names no single face.
@@ -23,18 +22,14 @@ pub(crate) enum NoConnector {
     Surface(&'static str),
 }
 
-/// The faces of a part that offer no connector, by the inline signature of
-/// their face record.
 pub(crate) type NoConnectors = BTreeMap<String, NoConnector>;
 
-/// The elements of a component that a constraint can name.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Elements {
     pub(crate) datums: Datums,
     pub(crate) refused: NoConnectors,
 }
 
-/// The element that a topology signature names, by the form of its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Element {
     /// An origin datum, by its GUID in upper case.
@@ -85,8 +80,6 @@ impl Element {
     }
 }
 
-/// The datum of the kind `wanted` that `signature` names among the `elements`
-/// of the component `file`, or the reason it names none.
 pub(crate) fn named<'e>(
     elements: Option<&'e Elements>,
     file: &str,

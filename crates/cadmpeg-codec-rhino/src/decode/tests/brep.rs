@@ -127,8 +127,6 @@ fn source_shaped_plane_brep_stages_complete_scaled_valid_ir() {
     let PcurveGeometry::Nurbs { nurbs } = &geometry.pcurves[0].geometry else {
         panic!("line C2 must be a NURBS pcurve");
     };
-    // Plane parameters are lengths: the native `u = 1.0` trim endpoint
-    // scales with the document (inches -> millimeters).
     assert_eq!(nurbs.control_points()[1].u, 25.4);
     assert_eq!(geometry.coedges[0].radial_next, geometry.coedges[0].id);
     let links = staged.links.clone();
@@ -563,8 +561,6 @@ fn a_trim_on_a_revolution_keeps_its_source_angle() {
     let model = cadmpeg_ir::index::ModelIndex::build(&ir);
     let geometry = &ir.geometry;
     assert_eq!(geometry.pcurves.len(), 3, "{:?}", staged.warnings);
-    // The profile runs from x = 2 to x = 3 over [6, 8] and turns about the
-    // z direction through (1, 2, 3) from 0.25 to 1.25 over [4, 9].
     let source_point = |[u, v]: [f64; 2]| {
         let (sin, cos) = (0.25 + (u - 4.0) / 5.0).sin_cos();
         let (x, y) = (2.0 + (v - 6.0) / 2.0 - 1.0, -2.0);

@@ -26,8 +26,6 @@ impl Document {
         self.operand(scope, owner, Some(slot));
     }
 
-    /// Give the feature `scope` an operand that resolves to the body `slot`,
-    /// and whose recipe names the body 3 of the input state.
     fn operand(&mut self, scope: u32, owner: DesignOperandOwner, slot: Option<i64>) {
         let record_index = scope + 4000;
         let operand = DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
@@ -66,8 +64,6 @@ impl Document {
             .push(operand.unwrap());
     }
 
-    /// Add a history of `states`, the newest first, each with the bodies that
-    /// it holds and their versions.
     fn record(&mut self, name: &str, states: &[(i64, &[(i64, i64)])]) {
         let rows = states.iter().map(|&(state_id, bodies)| {
             let state = AsmDeltaState {

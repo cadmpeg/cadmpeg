@@ -25,8 +25,6 @@ fn every_text_fixture_reads_the_same_as_its_crate_form() {
     }
 }
 
-/// Statements the IR writer does not use: variants, payloads, sublayers,
-/// time samples, dictionaries, and list operations of each kind.
 #[test]
 fn composition_and_animation_statements_survive_the_crate_form() {
     let text = r#"#usda 1.0
@@ -113,8 +111,6 @@ def Xform "World" (
     assert_eq!(from_text.ir().model, from_crate.ir().model);
 }
 
-/// A `.default` relationship target is written as the target path the reader
-/// takes it as, and no field is left out.
 #[test]
 fn a_default_relationship_target_is_written_as_its_target_path() {
     use crate::text::syntax::{PathList, PropertySpec, RelationshipField};
@@ -148,7 +144,6 @@ fn a_default_relationship_target_is_written_as_its_target_path() {
     );
 }
 
-/// The empty path names nothing, and `<.>` names the prim that states it.
 #[test]
 fn empty_and_reflexive_targets_are_written_as_the_paths_they_name() {
     use crate::text::syntax::{PathList, PropertySpec, RelationshipField};

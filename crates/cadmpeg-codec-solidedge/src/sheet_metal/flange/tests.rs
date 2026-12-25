@@ -13,8 +13,6 @@ use cadmpeg_ir::design::selection::Picks;
 
 use crate::test_support::{flange_document, variable_table, FlangeSpec};
 
-/// Agreement of a computed millimetre or radian value with the hand-computed
-/// one.
 const EPS_VALUE: f64 = 1e-9;
 
 fn decode(specs: &[FlangeSpec]) -> DecodeResult {
@@ -121,7 +119,6 @@ fn setbacks(result: &DecodeResult) -> (f64, f64) {
 
 #[test]
 fn offset_from_the_start_leaves_the_rest_of_the_edge_at_the_end() {
-    // Edge 40 mm, offset 5 mm, width 12 mm: 23 mm remain at the end.
     let result = decode(&[FlangeSpec {
         extent: 138.0,
         offset: 0.005,
@@ -284,7 +281,6 @@ fn values_bound_to_document_variables_follow_the_rule() {
     assert!((radius_millimetres(flange(&own, 0).bend.radius.as_ref()) - 2.0).abs() <= EPS_VALUE);
 }
 
-/// A document whose rule states a neutral factor of 0.33.
 fn decode_with_rule(spec: FlangeSpec) -> DecodeResult {
     let records: Vec<(u32, f64)> = (2..=13)
         .map(|index| {

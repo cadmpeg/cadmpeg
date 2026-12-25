@@ -235,7 +235,6 @@ fn persistent_identity_native_retained_limit_refuses_before_clone() {
     );
 }
 
-/// A top-level optional key on a topology record names itself in its refusal.
 #[test]
 fn a_top_level_topology_key_names_itself_in_its_refusal() {
     for key in ["transform", "transform_offset", "compact_variant"] {

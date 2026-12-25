@@ -15,7 +15,6 @@ use crate::records::feature::{
 use crate::records::mesh::{DesignRelaxedGuidText, OccurrenceIdentity};
 use crate::records::{parameters::DesignParameter, sketch_placement::DesignSketchPlacement};
 
-/// Neutral local component definition projected from its stable Design GUID.
 pub(crate) fn neutral_component_id(
     guid: &DesignRelaxedGuidText,
 ) -> cadmpeg_ir::ids::ProductDefinitionId {
@@ -25,14 +24,12 @@ pub(crate) fn neutral_component_id(
     )
 }
 
-/// Neutral local occurrence projected from its stable Design occurrence key.
 pub(crate) fn neutral_component_occurrence_id(
     guid: &impl OccurrenceIdentity,
 ) -> cadmpeg_ir::ids::OccurrenceId {
     occurrence_id(guid.occurrence_identity_key())
 }
 
-/// Neutral occurrence whose native key also occurs in another Design stream.
 pub(crate) fn stream_component_occurrence_id(
     stream: &str,
     key: &impl OccurrenceIdentity,
@@ -40,7 +37,6 @@ pub(crate) fn stream_component_occurrence_id(
     occurrence_id(stream_scoped_key(stream, key.occurrence_identity_key()))
 }
 
-/// Neutral root occurrence for a context shared by several Design streams.
 pub(crate) fn stream_root_occurrence_id(
     stream: &str,
     context: &DesignRelaxedGuidText,
@@ -51,16 +47,12 @@ pub(crate) fn stream_root_occurrence_id(
     ))
 }
 
-/// Neutral root occurrence of a Design stream, keyed by the root component's
-/// naming-space UUID.
 pub(crate) fn neutral_root_occurrence_id(
     context_uuid: &DesignRelaxedGuidText,
 ) -> cadmpeg_ir::ids::OccurrenceId {
     occurrence_id(cadmpeg_ir::identity_key!("root").dash(context_uuid.identity_key()))
 }
 
-/// Neutral occurrence identity for an external component-insert scope whose
-/// target document is not present in the container.
 pub(crate) fn neutral_component_insert_occurrence_id(
     scope: &DesignParameterScope,
 ) -> cadmpeg_ir::ids::OccurrenceId {
@@ -73,7 +65,6 @@ pub(crate) fn neutral_component_insert_occurrence_id(
     occurrence_id(key)
 }
 
-/// The joint namespace and the key of the joint that `scope` states.
 fn assembly_joint_key(
     scope: &DesignParameterScope,
 ) -> (
@@ -87,7 +78,6 @@ fn assembly_joint_key(
     (namespace, length_prefixed(&stream).then(scope.record_index))
 }
 
-/// Neutral assembly-joint key projected from one Design parameter scope.
 pub(crate) fn neutral_assembly_joint_id(
     scope: &DesignParameterScope,
 ) -> cadmpeg_ir::products::JointId {
@@ -95,8 +85,6 @@ pub(crate) fn neutral_assembly_joint_id(
     cadmpeg_ir::products::JointId::compose(&namespace, key)
 }
 
-/// The joint that ties rigid-group member `member` (2 or more) to the group's
-/// first member.
 pub(crate) fn neutral_assembly_group_joint_id(
     scope: &DesignParameterScope,
     member: usize,
@@ -108,7 +96,6 @@ pub(crate) fn neutral_assembly_group_joint_id(
     )
 }
 
-/// The neutral feature key for a parameter `scope`.
 pub(crate) fn neutral_feature_id(
     scope: &DesignParameterScope,
 ) -> cadmpeg_ir::design::ids::FeatureId {
@@ -120,7 +107,6 @@ pub(crate) fn neutral_feature_id(
     )
 }
 
-/// Feature-input-local body key for one complete external `Combine` selector path.
 pub(crate) fn neutral_combine_external_body_id(
     identity: &DesignCombineExternalBodyIdentity,
 ) -> String {
@@ -147,8 +133,6 @@ pub(crate) fn neutral_combine_external_body_id(
         )
 }
 
-/// Feature-input-local body key for one complete legacy external `Combine`
-/// selector path.
 pub(crate) fn neutral_combine_legacy_external_body_id(
     identity: &DesignCombineLegacyExternalBodyIdentity,
 ) -> String {
@@ -166,7 +150,6 @@ pub(crate) fn neutral_combine_legacy_external_body_id(
     )
 }
 
-/// Feature-input-local connector key for one pathless axial assembly selector.
 pub(crate) fn neutral_assembly_axial_object_id(
     identity: &DesignAssemblyAxialSelectorIdentity,
 ) -> String {
@@ -210,8 +193,6 @@ pub(crate) fn neutral_assembly_axial_object_id(
     )
 }
 
-/// Feature-input-local connector key for one direct legacy `As-built` face
-/// selection.
 pub(crate) fn neutral_assembly_legacy_object_id(
     selection: &DesignAssemblyLegacySelection,
 ) -> String {
@@ -231,14 +212,12 @@ pub(crate) fn neutral_assembly_legacy_object_id(
     )
 }
 
-/// The neutral parameter key for a design `parameter`.
 pub(crate) fn neutral_parameter_id(
     parameter: &DesignParameter,
 ) -> cadmpeg_ir::design::ids::ParameterId {
     neutral_parameter_id_of(&parameter.id, parameter.record_index)
 }
 
-/// The neutral planar-sketch key for a sketch `placement`.
 pub(crate) fn neutral_sketch_id(
     placement: &DesignSketchPlacement,
 ) -> cadmpeg_ir::design::ids::SketchId {
@@ -249,7 +228,6 @@ pub(crate) fn neutral_sketch_id(
     cadmpeg_ir::design::ids::SketchId::compose(&namespace, key)
 }
 
-/// The neutral spatial-sketch key for a sketch `placement`.
 pub(crate) fn neutral_spatial_sketch_id(
     placement: &DesignSketchPlacement,
 ) -> cadmpeg_ir::design::ids::SpatialSketchId {
@@ -260,8 +238,6 @@ pub(crate) fn neutral_spatial_sketch_id(
     cadmpeg_ir::design::ids::SpatialSketchId::compose(&namespace, key)
 }
 
-/// The namespace and key of a sketch or spatial-sketch placement: the
-/// placement's stream, escaped, joined to its entity suffix by `@`.
 fn sketch_placement_parts(
     placement: &DesignSketchPlacement,
     namespace: cadmpeg_ir::ids::IdentityNamespace,

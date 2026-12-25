@@ -417,7 +417,6 @@ fn decode_fixture(
     )
 }
 
-/// The surface that a fixture decodes to.
 #[track_caller]
 fn decode_surface(fixture: Fixture, scale: MillimeterScale) -> subd::SubdSurface {
     let Some(DecodedSubd { surface, .. }) =
@@ -767,7 +766,6 @@ fn subd_decode_commits_association_link_exactness_status_and_report() {
             .x,
         25.4
     );
-    // The SubD object is a body of its own whose only shell holds the cage.
     let [body] = result.ir().geometry.bodies.as_slice() else {
         panic!("one cage body: {:#?}", result.ir().geometry.bodies);
     };

@@ -9,7 +9,6 @@ fn record(index: u32, length: usize) -> Vec<u8> {
     bytes
 }
 
-/// The mesh-operation records of the stream `bytes` that `meta` frames.
 pub(super) fn index_records(
     bytes: &[u8],
     meta: std::sync::Arc<crate::metastream::MetaStream>,
@@ -89,7 +88,6 @@ fn scope_framing_failures_name_the_field() {
     );
 }
 
-/// The tail of a source member after its body reference.
 fn selection_tail(words: [u32; 2]) -> Vec<u8> {
     let mut bytes = reference(395).to_vec();
     bytes.extend_from_slice(&words[0].to_le_bytes());

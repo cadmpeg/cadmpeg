@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/// One fixed byte or wildcard position.
 pub(super) type PatternByte = Option<u8>;
 
-/// A nonempty byte pattern with optional wildcard positions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::inspect) struct Pattern(Vec<PatternByte>);
 
@@ -15,7 +13,6 @@ impl Pattern {
         Ok(Self(bytes))
     }
 
-    /// Returns the number of byte positions.
     pub(in crate::inspect) fn len(&self) -> usize {
         self.0.len()
     }

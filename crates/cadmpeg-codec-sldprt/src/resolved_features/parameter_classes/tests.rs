@@ -10,24 +10,17 @@ use crate::records::FeatureInputLane;
 use crate::test_support::carchive::config_object_stream_declaring;
 use crate::test_support::container::{make_block, outer_header, scan};
 
-/// The map count the synthetic `Config-0` stream of
-/// [`config_object_stream_declaring`] ends at; it declares its class at 7.
 const CONFIGURATION_MAP_COUNT: u32 = 9;
 
-/// The class index the name records of these streams take.
 const NAME_CLASS: u16 = 0x72;
 
-/// A `ResolvedFeatures` stream assembled from named parts.
 struct Stream(Vec<u8>);
 
 impl Stream {
-    /// A compound-file stream, which opens with a u16 and states no map
-    /// count; `counted` opens with the map count `count` instead.
     fn compound() -> Self {
         Self(vec![0x20, 0x00])
     }
 
-    /// A stream that opens with its first class declaration.
     fn declared() -> Self {
         Self(Vec::new())
     }
@@ -68,8 +61,6 @@ impl Stream {
         self
     }
 
-    /// The name record and the primary-layout scalar of `role` (`0`
-    /// driving, `1` display) holding the cell `value`.
     fn scalar(&mut self, name: &str, value: &[u8], role: u8, object: u32) -> &mut Self {
         self.name_record(name);
         self.0.extend_from_slice(SCALAR_HEADER);
@@ -82,9 +73,6 @@ impl Stream {
         self
     }
 
-    /// The name record and a count scalar behind `header`: the i32 `count`,
-    /// then its trailer of three zero bytes and the scalar's object
-    /// identifier.
     fn count(&mut self, name: &str, header: &[u8], count: i32, object: u32) -> &mut Self {
         self.name_record(name);
         self.0.extend_from_slice(header);
@@ -107,7 +95,6 @@ impl Stream {
             .scalar("N9", &3i32.to_le_bytes(), 0, 20)
     }
 
-    /// The lane the decoder's own readers make of the stream.
     fn lane(&self) -> FeatureInputLane {
         let payload = self.0.as_slice();
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -136,9 +123,6 @@ impl Stream {
     }
 }
 
-/// The lane the decoder reads from a part whose `Config-0` stream is
-/// `config` and whose `Config-0-ResolvedFeatures` stream is `stream`, and the
-/// `Config-N` class map the decoder gives that lane.
 fn continued_lane(config: &[u8], stream: &Stream) -> (FeatureInputLane, Option<ConfigurationMap>) {
     let mut file = outer_header();
     file.extend_from_slice(&make_block(0x20, "Contents/Config-0", config));
@@ -167,8 +151,6 @@ fn metres(value: f64) -> [u8; 8] {
     value.to_le_bytes()
 }
 
-/// What each scalar states of its parameter, by scalar name in stream
-/// order, where the lane continues `configuration`.
 fn statements_in(
     lane: &FeatureInputLane,
     configuration: Option<&ConfigurationMap>,
@@ -190,9 +172,6 @@ fn statements_in(
         .collect()
 }
 
-/// The parameter each scalar states, in a class read or assumed, by scalar
-/// name in stream order, where the lane continues `configuration`; a
-/// contested scalar states none.
 fn stated_in(
     lane: &FeatureInputLane,
     configuration: Option<&ConfigurationMap>,
@@ -203,8 +182,6 @@ fn stated_in(
         .collect()
 }
 
-/// The names of the scalars whose class token the sources name differently,
-/// in stream order.
 fn contested_in(lane: &FeatureInputLane, configuration: Option<&ConfigurationMap>) -> Vec<String> {
     statements_in(lane, configuration)
         .into_iter()
@@ -213,8 +190,6 @@ fn contested_in(lane: &FeatureInputLane, configuration: Option<&ConfigurationMap
         .collect()
 }
 
-/// The parameter each scalar of a lane that continues no `Config-N` map
-/// states, by scalar name in stream order.
 fn stated_by_name(lane: &FeatureInputLane) -> Vec<(String, Option<StatedParameter>)> {
     stated_in(lane, None)
 }
@@ -254,8 +229,6 @@ fn a_class_proven_ambiguous_scalar_keeps_a_valid_native_index() {
 
 #[test]
 fn a_relation_class_the_config_n_map_contradicts_names_no_class() {
-    // `Config-0` holds the angle class at 7, and a length relation is
-    // declared beside token 7: the scalar is contested.
     let mut stream = Stream::counted(CONFIGURATION_MAP_COUNT);
     stream
         .declare("sgPntPntDist")
@@ -275,7 +248,6 @@ fn a_relation_class_the_config_n_map_contradicts_names_no_class() {
         ]
     );
     assert_eq!(contested_in(&lane, configuration.as_ref()), vec!["D1"]);
-    // A class that is no parameter class at 7 contradicts it too.
     let (lane, configuration) =
         continued_lane(&config_object_stream_declaring("moNoteData_c"), &stream);
     assert_eq!(contested_in(&lane, configuration.as_ref()), vec!["D1"]);
@@ -283,10 +255,6 @@ fn a_relation_class_the_config_n_map_contradicts_names_no_class() {
 
 #[test]
 fn a_compound_lane_token_only_its_declarations_name_is_assumed() {
-    // A compound-file stream does not state the index at which `Config-0`
-    // ends, so token 302 has the length class from the lane's declarations
-    // alone. Token 402 also has the angle relation declared beside it. A
-    // stream that opens with its own map states both tokens' classes.
     let body = |stream: &mut Stream| {
         stream
             .declare("sgPntPntDist")
@@ -350,8 +318,6 @@ fn a_token_takes_the_one_declaration_every_ordered_assignment_gives_it() {
             taken == slot && offset < first_use
         })
     };
-    // Token 10, first used at 100, can take only the declaration at 50;
-    // token 12, used at 200, then takes the declaration at 150.
     assert_eq!(
         assigned(
             &[(10, 100, Relation), (12, 200, Relation)],
@@ -359,12 +325,10 @@ fn a_token_takes_the_one_declaration_every_ordered_assignment_gives_it() {
         ),
         vec![Some(0), Some(1)]
     );
-    // Two declarations precede the one token's first use.
     assert_eq!(
         assigned(&[(10, 300, Relation)], &[(50, Relation), (150, Relation)]),
         vec![None]
     );
-    // No assignment gives the second token a declaration before its use.
     assert_eq!(
         assigned(
             &[(10, 100, Relation), (12, 120, Relation)],
@@ -372,10 +336,6 @@ fn a_token_takes_the_one_declaration_every_ordered_assignment_gives_it() {
         ),
         vec![None, None]
     );
-    // A parameter token after a relation token takes a parameter declaration
-    // after the relation token's: of the two relation declarations before
-    // the first use, only the one before the parameter declaration leaves
-    // the parameter token one.
     assert_eq!(
         assigned(
             &[(10, 300, Relation), (12, 300, Parameter)],

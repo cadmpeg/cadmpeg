@@ -180,8 +180,6 @@ fn offset_plane_lane(point: [f64; 3], stored: Option<f64>) -> FeatureInputLane {
     }
 }
 
-/// The plane that `lane` stores for one `Plane9` record whose `D1` displays
-/// `display`, and the distance that the record's `D1` states after it.
 fn stored_offset_plane(
     lane: FeatureInputLane,
     display: &str,

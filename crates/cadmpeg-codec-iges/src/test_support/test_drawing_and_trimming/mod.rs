@@ -191,8 +191,6 @@ pub(crate) fn legacy_perforated_plane_file(global: &[u8]) -> Vec<u8> {
     )
 }
 
-/// [`legacy_perforated_plane_file`] with a second Form 9 child, a Type 116
-/// point at DE 11, beside its Type 108 hole.
 pub(crate) fn legacy_mixed_single_parent_file(global: &[u8]) -> Vec<u8> {
     let mut entities = legacy_perforated_plane_entities();
     entities[4].parameters = "402,1,2,1,3,11;".into();
@@ -732,7 +730,6 @@ pub(crate) fn explicit_multi_pcurve_loop_file_with_first_edge(first_edge: &str) 
     )
 }
 
-/// The multi-pcurve loop face used through a false Type 514 `OF` logical.
 pub(crate) fn reversed_face_use_multi_pcurve_loop_file() -> Vec<u8> {
     explicit_multi_pcurve_loop_file_with_carriers(
         "126,1,1,1,0,1,0,0,0,1,1,1,1,0,0,0,0.5,0,0,0,1,0,0,1;",

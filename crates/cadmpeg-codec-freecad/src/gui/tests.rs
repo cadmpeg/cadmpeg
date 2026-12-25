@@ -11,10 +11,8 @@ use crate::FcstdCodec;
 use cadmpeg_ir::{codec::DecodeResult, Codec, DecodeFailure, DecodeOptions};
 use std::io::Cursor;
 
-/// A persistence document of one `Part::Feature` object named `Model`.
 const MODEL_DOCUMENT: &[u8] = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="Part::Feature" name="Model"/></Objects><ObjectData Count="1"><Object name="Model"><Properties Count="0"/></Object></ObjectData></Document>"#;
 
-/// Decodes `document` with `gui` as its `GuiDocument.xml`.
 fn decode_gui(document: &[u8], gui: &[u8]) -> Result<DecodeResult, DecodeFailure> {
     decode_entries(&[("Document.xml", document), ("GuiDocument.xml", gui)])
 }
@@ -26,15 +24,12 @@ fn model_gui(property: impl std::fmt::Display) -> String {
     )
 }
 
-/// Asserts that the decode keeps the persistence document and gives up
-/// `GuiDocument.xml`.
 #[track_caller]
 fn assert_gui_given_up(decoded: Result<DecodeResult, DecodeFailure>) {
     let recovered = decoded.expect("independent persistence survives malformed GUI metadata");
     assert_gui_metadata_recovery(&recovered);
 }
 
-/// The loss that reports an unverified GUI schema.
 #[track_caller]
 fn gui_schema_warning(result: &DecodeResult) -> &cadmpeg_ir::report::loss::LossNote {
     result
@@ -1287,9 +1282,6 @@ fn a_blank_gui_property_name_is_retained_with_other_properties() {
         .any(|property| property.name == "Visibility"));
 }
 
-/// Decodes one shape whose view provider states `shininess` as its
-/// `ShapeMaterial` shininess and checks that the refusal is reported while
-/// retaining the GUI source. The invalid material never enters appearance.
 fn assert_material_shininess_remains_source_only(shininess: &str, expected: &str) {
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Part::Feature" name="A"/></Objects>
@@ -1340,7 +1332,6 @@ fn assert_gui_metadata_recovery(
     gui_document_given_up(result).expect("GUI document give-up")
 }
 
-/// The give-up loss of `GuiDocument.xml`, where the decode gave it up.
 fn gui_document_given_up(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> Option<&cadmpeg_ir::report::loss::LossNote> {

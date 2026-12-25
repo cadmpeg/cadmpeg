@@ -291,7 +291,6 @@ fn clause_edges(index: &FaceRecipeIndex, clauses: &[&[i32]], edges: &[i64]) -> V
 }
 #[test]
 fn a_one_clause_fan_counts_a_face_twice_where_its_seam_meets_the_closed_edge() {
-    // Face 100 is a cylinder with the seam 2 between the circles 1 and 3.
     let index = index_of_loops(
         &[(1, 5, 5), (2, 5, 6), (3, 6, 6)],
         &[(100, &[1, 2, 3, 2]), (101, &[1]), (102, &[3])],
@@ -478,7 +477,6 @@ fn mixed_edge_pair_operand(edge_10_ref: i64, edge_12_ref: i64) -> DesignFaceOper
     operand.recipe_references.push(edge_ref(4, edge_10_ref));
     operand.recipe_references.push(edge_ref(5, edge_12_ref));
     let mut program = vec![0, -1, 3];
-    // EdgePair node for edge 10 (lane 4) between faces 0 and 1, with explicit edge back-ref 4 on each side.
     program.extend([4, -1, 2, 0, -1, 1, -1, 2, -1]);
     for fan in [[0, 1, 3], [0, 1, 2]] {
         program.extend([
@@ -486,12 +484,10 @@ fn mixed_edge_pair_operand(edge_10_ref: i64, edge_12_ref: i64) -> DesignFaceOper
             -1,
         ]);
     }
-    // Pair node between faces 0 and 2.
     program.extend([-1, -1, 2, 0, -1, 2, -1, 2, -1]);
     for fan in [[0, 1, 2], [0, 2, 3]] {
         program.extend([3, fan[0], -1, fan[1], -1, fan[2], -1, 0, 0, -1]);
     }
-    // Bare edge back-ref node for edge 12 (lane 5).
     program.extend([5, -1, 0, 0, -1]);
     operand.recipe_program = program;
     operand.recipe_nodes.clear();
@@ -515,7 +511,6 @@ fn mixed_edge_pair_and_bare_edge_nodes_bind_unique_face_and_reject_mismatches() 
         .resolve_boundary_program(&valid, &cadmpeg_core::decode::WorkBudget::new(0))
         .is_err());
 
-    // Contradictory edge id (edge 15 is not on face 100).
     let wrong_edge = mixed_edge_pair_operand(10, 15);
     assert_eq!(
         index
@@ -527,7 +522,6 @@ fn mixed_edge_pair_and_bare_edge_nodes_bind_unique_face_and_reject_mismatches() 
         None
     );
 
-    // Extra trailing word breaks exact program consumption.
     let mut trailing = mixed_edge_pair_operand(10, 12);
     trailing.recipe_program.push(99);
     assert_eq!(
@@ -540,7 +534,6 @@ fn mixed_edge_pair_and_bare_edge_nodes_bind_unique_face_and_reject_mismatches() 
         None
     );
 
-    // Negative design_reference on the edge lane removes its edge evidence.
     let mut negative = mixed_edge_pair_operand(10, 12);
     negative.recipe_references[4].design_reference = -1;
     assert_eq!(

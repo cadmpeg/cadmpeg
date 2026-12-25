@@ -187,7 +187,6 @@ fn assert_checks(result: &DecodeResult) {
 
 #[test]
 fn keypoint_joins_raw_end_of_clockwise_arc_to_line_start() {
-    // Clockwise arc runs from stored 0 to pi/2, so CADIR swaps start and end.
     let mut kp = vec![0_u8; 46 - 8];
     put_u32(&mut kp, 8, 200);
     put_u32(&mut kp, 12, 201);

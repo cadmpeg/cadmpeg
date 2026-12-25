@@ -19,12 +19,8 @@ use crate::test_support::{
 
 mod elliptical_arc;
 
-/// Agreement of a computed millimetre coordinate with the hand-computed one.
 const EPS_MM: f64 = 1e-9;
-/// The profile group's set object.
 const SET: u32 = 100;
-/// The extrusion function, whose profile identifier stands 72 bytes after the
-/// function name.
 const EXTRUDE: &str = "JMProtrusionFunction";
 
 const XY: ProfileFrame = ProfileFrame {
@@ -72,8 +68,6 @@ fn curves(result: &DecodeResult) -> Vec<PlanarCurve> {
         .collect()
 }
 
-/// The model point (millimetres) of a sketch point on `frame`: origin + u·x +
-/// v·y.
 fn model(frame: &FrameValue, point: FinitePoint2) -> [f64; 3] {
     let at = point.get();
     let origin = frame.origin.get();
@@ -100,7 +94,6 @@ fn line_ends(frame: &FrameValue, curve: &PlanarCurve) -> [[f64; 3]; 2] {
 
 #[test]
 fn rectangle_of_four_lines_on_the_xy_frame() {
-    // A 40 mm by 20 mm rectangle, stored in metres.
     let result = with_members(
         &XY,
         &[
@@ -172,7 +165,6 @@ fn front_plane_frame_places_local_y_on_model_z() {
         normal: [0.0, -1.0, 0.0],
         x_axis: [1.0, 0.0, 0.0],
     };
-    // Local (5, 20) mm lies at model (5, 0, 20) mm.
     let result = with_members(&front, &[Member2d::Line([0.005, 0.02, 0.01, 0.03])]);
     let frame = frame_of(&result);
     let found = line_ends(&frame, &curves(&result)[0]);
@@ -412,7 +404,6 @@ fn each_older_operand_class_reports_its_assumed_layout_without_older_parts() {
             "{older}"
         );
     }
-    // A declaration that no object uses assumes no layout.
     let classes = SKETCH_CLASSES.map(|class| {
         if class == "CLSID_JCircle2d" {
             "Circle Object"
@@ -466,8 +457,6 @@ fn with_marked_tables(
     decode(sketch_document(EXTRUDE, 72, SET + 1, vec![group]))
 }
 
-/// Two sides of a triangle, its third side, and a deleted object: the
-/// identifiers 200 to 203.
 const TRIANGLE: [Member2d; 4] = [
     Member2d::Line([0.0, 0.0, 0.01, 0.0]),
     Member2d::Line([0.01, 0.0, 0.0, 0.01]),
@@ -478,13 +467,10 @@ const CURRENT: &str = "sketch.current-member-assumed";
 
 #[test]
 fn the_second_table_is_the_current_member_list() {
-    // Two equal tables emit each curve once without any loss.
     let equal = with_tables(&TRIANGLE, &[200, 201, 202], &[200, 201, 202]);
     assert_eq!(curves(&equal).len(), 3);
     assert!(messages(&equal, CURRENT).is_empty());
 
-    // Stale first-table entries (deleted, absent, non-profile) are ignored when
-    // table 2 names the current curves.
     for stale in [203, 999, SET] {
         let result = with_tables(&TRIANGLE, &[200, stale, 202], &[200, 201, 202]);
         assert_eq!(curves(&result).len(), 3);
@@ -513,8 +499,6 @@ fn curve_role_word_sets_construction_and_centerline_without_loss() {
         let obj = group.iter_mut().find(|object| object.id == id).unwrap();
         obj.body.extend_from_slice(&flag.to_le_bytes());
     }
-    // A 55-byte circle stores its role word at object offset 51 after 17 bytes
-    // following the radius.
     let circle = group.iter_mut().find(|object| object.id == 203).unwrap();
     circle.body.resize(51 - 8, 0);
     circle
@@ -548,7 +532,6 @@ fn curve_role_word_sets_construction_and_centerline_without_loss() {
     assert_eq!(find("#204").centerline, None);
     assert!(messages(&result, CURRENT).is_empty());
 
-    // A construction-flagged line paired with 0xFFFF_FFFF is also a centerline.
     let mut axis_group = profile_group(SET, &XY, 1, 200, &TRIANGLE[..2]);
     axis_group
         .iter_mut()
@@ -583,7 +566,6 @@ fn second_group(members: &[Member2d]) -> Vec<crate::test_support::Object> {
 
 const SHARED_LINK: &str = "sketch.shared-curve-link-not-transferred";
 
-/// The key, sketch and curve of each stated sketch entity.
 fn stated(result: &DecodeResult) -> Vec<(String, String, PlanarCurve)> {
     let key = |id: &str| id.rsplit('#').next().unwrap().to_owned();
     let design = &result.ir().design;
@@ -656,7 +638,6 @@ fn legacy_named_profile_reads_members_at_extended_offset_without_plane_ref() {
     use crate::test_support::{feature_with_groups, part_body_with_profile, Object};
     let make = |with_name: bool| {
         let mut prof = vec![0_u8; 312 - 8];
-        // Frame: origin (0,0,0), normal (0,0,1), x_axis (1,0,0).
         prof[50 - 8 + 16..50 - 8 + 24].copy_from_slice(&1.0_f64.to_le_bytes());
         prof[74 - 8..74 - 8 + 8].copy_from_slice(&1.0_f64.to_le_bytes());
         if with_name {
@@ -666,7 +647,6 @@ fn legacy_named_profile_reads_members_at_extended_offset_without_plane_ref() {
             ]);
         }
         prof[148 - 8..152 - 8].copy_from_slice(&102_u32.to_le_bytes());
-        // Write ASCII bytes at offset 300 to confirm they are not read as a plane ref.
         prof[300 - 8..308 - 8].copy_from_slice(b"computeE");
         let mut p2d = crate::test_support::profile_2d_body(&[103]);
         p2d.extend(crate::test_support::second_member_table(&[103], 1));

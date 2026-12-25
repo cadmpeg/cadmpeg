@@ -97,7 +97,6 @@ fn container_only_stops_before_geometry() {
     let result = EditableDecodeResult::from(CatiaCodec.decode(&mut cur, &opts).unwrap());
     assert!(!result.report().geometry_transferred());
     assert!(result.report().container_only());
-    // The reconstructed BREP stream is preserved as an unknown passthrough.
     let unknowns = result.ir().native_unknowns("catia").unwrap();
     assert_eq!(unknowns.len(), 1);
     let retained = &result
@@ -371,7 +370,6 @@ fn every_transferred_vertex_needs_a_stored_row_and_not_the_reverse() {
         cadmpeg_ir::math::Point3::new(10.0, 0.0, 5.001)
     ]));
     assert!(!points_lie_on_rows(rows.iter().copied(), &[], 1.0e-5));
-    // Two steps that stay in an adjacent grid cell and miss the row.
     for miss in [
         cadmpeg_ir::math::Point3::new(1.9e-5, 0.0, 0.0),
         cadmpeg_ir::math::Point3::new(7.0e-6, 7.0e-6, 7.0e-6),

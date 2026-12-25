@@ -48,8 +48,6 @@ fn a_companion_dimension_lies_between_its_sketch_and_the_next_record() {
     let holders = Holders::new(&histories);
     assert_eq!(holders.of(27, "D1"), Some("Sketch26"));
     assert_eq!(holders.of(40, "D1"), Some("Sketch26"));
-    // No sketch of that name, no sketch, no record before it, the number of a
-    // record, and two records of one number.
     for (object, name) in [(27, "D2"), (42, "D1"), (20, "D1"), (41, "D1"), (57, "D2")] {
         assert_eq!(holders.of(object, name), None, "{object} {name}");
     }

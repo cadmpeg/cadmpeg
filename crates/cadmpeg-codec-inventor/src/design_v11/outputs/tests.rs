@@ -9,8 +9,6 @@ use cadmpeg_ir::CadIr;
 
 use super::*;
 
-/// A part whose features `first` and `second` hold the operations given, and
-/// whose current state holds one body.
 fn part(first: Boolean, second: Boolean) -> (CadIr, BodyId) {
     let (mut ir, body) = crate::design_v11::tests::body_results::part(first, second);
     crate::design_v11::place_current_bodies(&mut ir).expect("placement");

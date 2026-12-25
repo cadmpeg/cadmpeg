@@ -207,7 +207,6 @@ fn offset_from_planar_face_is_proved_by_the_stored_attachment_of_a_sketch_on_it(
     );
 }
 
-/// The plane resolves, and its only ONSHAPE-009 charge names the assumed in-plane axis.
 fn assert_axis_assumed_only(report: &Report) {
     let charged = |code: &str| {
         report
@@ -229,8 +228,6 @@ fn assert_axis_assumed_only(report: &Report) {
 
 #[test]
 fn offset_from_planar_face_with_a_rotated_sketch_axis_charges_the_assumed_axis() {
-    // A sketch's stored x axis keeps its in-plane rotation, so it cannot prove the
-    // datum plane's own in-plane axis.
     let rotated = json!({"origin":{"x":0.002,"y":-0.001,"z":0.010},
         "normal":{"x":0.0,"y":0.0,"z":1.0},
         "x":{"x":std::f64::consts::FRAC_1_SQRT_2,"y":std::f64::consts::FRAC_1_SQRT_2,"z":0.0}});
@@ -247,7 +244,6 @@ fn offset_from_planar_face_with_a_rotated_sketch_axis_charges_the_assumed_axis()
 
 #[test]
 fn offset_from_planar_face_with_a_contradicting_attachment_stays_unproved() {
-    // The stored normal and the signed offset place the plane on the other side.
     let contradicting = json!({"origin":{"x":0.0,"y":0.0,"z":0.010},
         "normal":{"x":0.0,"y":0.0,"z":-1.0}, "x":{"x":1.0,"y":0.0,"z":0.0}});
     let (_, report) = read(&face_datum_bundle(false, &contradicting)).unwrap();
@@ -329,7 +325,6 @@ fn compressed_created_plane_query_retains_stored_sketch_attachment() {
     );
 }
 
-/// The offset bundle with `response` as its stored sketch response.
 fn sketch_response_bundle(response: &[u8]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new_append(Cursor::new(offset_bundle(false, "OFFSET"))).unwrap();
     zip.start_file(
@@ -537,7 +532,6 @@ fn unreadable_and_stale_sketch_responses_are_given_up_and_duplicates_kept() {
     }
 }
 
-/// The support plane's frame that an unusable stored matrix leaves in place.
 fn assert_support_frame_kept(model: &Model, case: &str) {
     assert_eq!(
         design_kinds(model),
@@ -552,7 +546,6 @@ fn assert_support_frame_kept(model: &Model, case: &str) {
     );
 }
 
-/// Whether `report` states `code` as `charge` with `detail`.
 fn has_loss(report: &Report, code: &str, detail: &str, charge: Charge) -> bool {
     report
         .losses()
@@ -642,7 +635,6 @@ fn optional_sketch_response_preserves_existing_default_plane_output() {
             );
         });
     let updated = crate::test_support::review::decode(&bytes);
-    // The response member itself is retained as an asset; everything else is unchanged.
     let mut expected = crate::test_support::review::wire(&baseline);
     let mut actual = crate::test_support::review::wire(&updated);
     expected["model"]["assets"] = json!([]);

@@ -18,7 +18,6 @@ use serde::{
     Deserialize, Serialize,
 };
 
-/// A retained common header with an optional decoded construction branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::native) struct FeatureDatumPlaneHeader {
     pub(in crate::native) id: String,
@@ -61,7 +60,6 @@ impl FeatureDatumPlaneHeader {
     }
 }
 
-/// Decode common datum-plane payload headers from feature-history records.
 pub(in crate::native) fn feature_datum_plane_headers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,

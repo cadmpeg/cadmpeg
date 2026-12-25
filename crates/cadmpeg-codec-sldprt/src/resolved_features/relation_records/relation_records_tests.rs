@@ -159,7 +159,6 @@ fn relation_operand_index_matches_the_linear_lookups() {
     }
 }
 
-/// The per-class linear search the declaration index replaces.
 fn linear_declaration_candidates(
     classes: &[FeatureInputClass],
     scalars: &[FeatureInputScalar],

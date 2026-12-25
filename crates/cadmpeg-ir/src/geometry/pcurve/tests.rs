@@ -225,8 +225,6 @@ fn line_pcurve_direction_uses_the_shared_nonzero_vector_contract() {
     assert_eq!(json::from_value::<LinePcurve>(wire).unwrap(), line);
 }
 
-/// One-pcurve document built on the unit cube, used to drive the pcurve
-/// carriers over the same route a checked-in document takes.
 fn document_with_pcurve(geometry: &serde_json::Value) -> serde_json::Value {
     let mut document = json::to_value(unit_cube().expect("valid unit cube fixture")).unwrap();
     document["geometry"]["pcurves"] = cadmpeg_core::json!([{

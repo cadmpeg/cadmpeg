@@ -25,7 +25,6 @@ use crate::layout::bulk_envelope as envelope;
 use crate::reader::Cursor;
 use crate::records::{frame_bulk_records, parse_meta_tables, MetaTables, RseRecordTable};
 
-/// A validated `V<n>` storage-band number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct StorageBand(u32);
 
@@ -46,11 +45,9 @@ impl StorageBand {
     }
 }
 
-/// Exact suffix shared by one `RSe` metadata and bulk stream.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SegmentToken(IdentityKey);
 
-/// Which of the two `RSe` streams a segment name introduces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SegmentPrefix {
     Metadata,
@@ -76,13 +73,11 @@ impl SegmentToken {
         self.0.as_str()
     }
 
-    /// This token as an identity key.
     pub(crate) fn key(&self) -> &IdentityKey {
         &self.0
     }
 }
 
-/// One exact M/B stream pair.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SegmentPair {
     pub(crate) token: SegmentToken,
@@ -103,11 +98,8 @@ pub(crate) struct MetaStreamDeclaration {
 }
 
 impl MetaStreamDeclaration {
-    /// The one marker this codec implements a segment metadata grammar for.
     pub(crate) const VERIFIED_MARKER: &'static str = "RSe Meta Stream Version 8";
-    /// The one version word this codec implements a segment metadata grammar for.
     pub(crate) const VERIFIED_VERSION: u16 = 8;
-    /// The versions whose header stores a `u32` value before each timestamp.
     pub(crate) const STAMPED_TIMESTAMP_VERSIONS: [u16; 2] = [5, 6];
 
     pub(crate) fn is_verified(&self) -> bool {
@@ -274,7 +266,6 @@ pub(crate) struct SegmentDescriptor<'a, B = SegmentBulk<'a>> {
 }
 
 impl<'a> SegmentDescriptor<'a> {
-    /// The record table, when the bulk stream and its records are framed.
     pub(crate) fn record_table(&self) -> Option<&RseRecordTable<'a>> {
         match &self.bulk {
             SegmentBulkState::Framed(SegmentBulk {
@@ -285,15 +276,10 @@ impl<'a> SegmentDescriptor<'a> {
         }
     }
 
-    /// The segment major version that the registry entry states.
     pub(crate) fn version_major(&self) -> Option<u8> {
         self.registry.map(|join| join.version_major)
     }
 
-    /// The segment major version, when the record grammar covers this
-    /// segment's records at it. The record framing removes the class-offset
-    /// words of `PmDc` and `PmBRep` records only; other segments of the
-    /// versions that store them keep their stored bytes and are not read.
     pub(crate) fn readable_version(&self) -> Option<u8> {
         self.version_major().filter(|&version| {
             crate::pmdc::record_version_supported(version)
@@ -386,16 +372,13 @@ impl DatabaseDescriptor {
     }
 }
 
-/// `RSe` paths established from the compound directory.
 #[derive(Debug)]
 pub(crate) struct RseInventory<'a> {
     pub(crate) databases: Vec<DatabaseDescriptor>,
     pub(crate) registry: ParsedState<SegmentRegistry>,
     pub(crate) revisions: ParsedState<RevisionTable>,
     pub(crate) segments: Vec<SegmentDescriptor<'a>>,
-    /// The metadata streams without a bulk stream, by token.
     pub(crate) unpaired_metadata: Vec<(SegmentToken, CompoundStreamId)>,
-    /// The bulk streams without a metadata stream, by token.
     pub(crate) unpaired_bulk: Vec<(SegmentToken, CompoundStreamId)>,
     pub(crate) active_carrier: ActiveCarrierState<'a>,
 }
@@ -491,12 +474,6 @@ impl<'a> RseInventory<'a> {
                 streams.inventory(snapshot, entry, stream_part(entry, kind), unread.as_ref())?;
             }
         }
-        // The registry takes the grammar of the schema the `RSeDb` streams
-        // declared, and the schema-31 grammar when they declared nothing or
-        // disagreed. What the grammar cannot frame degrades here, which is a
-        // structural outcome; the declarations decide the admission, not
-        // whether the attempt is made. A database that holds the registry in
-        // its band extension supplies it when the registry stream is absent.
         let schema = registry_schema(&database_descriptors);
         let registry = match snapshot.stream("RSeStorage/RSeSegInfo") {
             None => database_descriptors
@@ -674,13 +651,10 @@ impl<'a> RseInventory<'a> {
         document_kind_for_segments(&self.segments)
     }
 
-    /// The bands whose storage holds segment streams and the revision table.
     pub(crate) fn segment_bands(&self) -> Vec<StorageBand> {
         segment_bands(&self.databases)
     }
 
-    /// The segment major version of each segment that joins one registry
-    /// entry, by segment token.
     pub(crate) fn segment_majors(&self) -> HashMap<&str, u8> {
         self.segments
             .iter()
@@ -917,14 +891,6 @@ fn frame_segment_records<'a>(
         .collect()
 }
 
-/// Reads one `RSe` metadata stream, keeping its declaration through failure.
-///
-/// The marker and version are read first and then never lost: a body that
-/// fails after them is [`SegmentMetaState::Malformed`] carrying the
-/// declaration, and only a failure inside those two fields leaves the stream
-/// with no declaration to report. Charging the dialect from the declaration a
-/// failed parse actually read is what keeps the loss and the report from
-/// disagreeing about the same bytes.
 #[cfg(test)]
 fn parse_meta_stream<'a>(
     ctx: &DecodeContext<'a>,
@@ -1058,8 +1024,6 @@ fn registry_schema(databases: &[DatabaseDescriptor]) -> RseSchema {
     }
 }
 
-/// The give-up of a band extension that did not frame, over the extension
-/// bytes of the `RSeDb` stream `entry`.
 fn extension_give_up<'a>(
     entry: &CompoundStreamEntry,
     window: &'a [u8],
@@ -1084,8 +1048,6 @@ fn extension_give_up<'a>(
     )
 }
 
-/// A stream at a segment stream position: its storage, its name prefix and
-/// token, and its stream.
 type SegmentCandidate = (
     SegmentStorage,
     SegmentPrefix,
@@ -1093,7 +1055,6 @@ type SegmentCandidate = (
     CompoundStreamId,
 );
 
-/// The segment streams of a container, by token.
 #[derive(Debug, Default)]
 struct SegmentStreams {
     metadata: BTreeMap<SegmentToken, (SegmentStorage, CompoundStreamId)>,
@@ -1104,11 +1065,6 @@ struct SegmentStreams {
 }
 
 impl SegmentStreams {
-    /// Sorts the `(storage, prefix, token, stream)` candidates in container
-    /// order. A band storage holds segment streams only when it is one of
-    /// `segment_bands`, and another stream in a band storage is not a segment
-    /// stream. The first stream of a token and kind is the segment stream; a
-    /// later stream of the same token and kind is repeated.
     fn admit(
         candidates: impl IntoIterator<Item = SegmentCandidate>,
         segment_bands: &[StorageBand],
@@ -1135,7 +1091,6 @@ impl SegmentStreams {
     }
 }
 
-/// Whether `other` holds a stream with `token` in `storage`.
 fn has_partner(
     token: &SegmentToken,
     storage: SegmentStorage,
@@ -1146,7 +1101,6 @@ fn has_partner(
         .is_some_and(|(other_storage, _)| *other_storage == storage)
 }
 
-/// The storage that holds a segment stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SegmentStorage {
     /// `RSeStorage` itself.
@@ -1156,8 +1110,6 @@ pub(crate) enum SegmentStorage {
 }
 
 impl SegmentStorage {
-    /// Whether this storage holds segment streams: `RSeStorage` always, and a
-    /// band storage only when it is one of `segment_bands`.
     pub(crate) fn holds_segments(self, segment_bands: &[StorageBand]) -> bool {
         match self {
             Self::Root => true,
@@ -1166,8 +1118,6 @@ impl SegmentStorage {
     }
 }
 
-/// The bands whose `RSeDb` stream declares a schema that keeps the segment
-/// streams and the revision table in the band storage.
 pub(crate) fn segment_bands(databases: &[DatabaseDescriptor]) -> Vec<StorageBand> {
     databases
         .iter()
@@ -1180,9 +1130,6 @@ pub(crate) fn segment_bands(databases: &[DatabaseDescriptor]) -> Vec<StorageBand
         .collect()
 }
 
-/// The storage and child name of a stream at a segment stream position: a
-/// direct child of `RSeStorage`, or a child of an `RSeStorage/V<n>` band
-/// storage.
 pub(crate) fn segment_stream_child(path: &str) -> Option<(SegmentStorage, &str)> {
     if let Some(name) = direct_rse_child(path) {
         return Some((SegmentStorage::Root, name));
@@ -1191,7 +1138,6 @@ pub(crate) fn segment_stream_child(path: &str) -> Option<(SegmentStorage, &str)>
     Some((SegmentStorage::Band(band_storage(parent)?), name))
 }
 
-/// The band of an `RSeStorage/V<n>` storage path.
 pub(crate) fn band_storage(path: &str) -> Option<StorageBand> {
     direct_rse_child(path).and_then(StorageBand::parse)
 }
@@ -1215,8 +1161,6 @@ pub(crate) fn database_band(path: &str) -> Option<StorageBand> {
     .flatten()
 }
 
-/// The last segment major version whose record references count stored
-/// records.
 const LAST_STORED_POSITION_REFERENCE_MAJOR: u8 = 15;
 
 /// Whether one-based record references of a segment count the stored records
@@ -1231,11 +1175,6 @@ pub(crate) const fn references_count_stored_records(version_major: u8) -> bool {
     version_major <= LAST_STORED_POSITION_REFERENCE_MAJOR
 }
 
-/// The record ordinals that one-based same-segment record references select.
-///
-/// A segment whose references count stored records keeps its stored-record
-/// ordinals in block order. A block that its descriptor does not mark as
-/// stored takes no position.
 #[derive(Debug, Default)]
 pub(crate) struct RecordReferenceTargets {
     /// The stored-record ordinals, in block order, of each segment whose
@@ -1245,15 +1184,6 @@ pub(crate) struct RecordReferenceTargets {
 }
 
 impl RecordReferenceTargets {
-    /// The targets of the segments in `majors`, keyed by segment token with
-    /// their segment major versions, from the `(segment_token, block_ordinal)`
-    /// pairs of the stored records, in any order.
-    ///
-    /// A segment whose major version counts stored records resolves its
-    /// references by stored-record position, and a segment of that kind with
-    /// no stored record has no target. A segment of a later major version, or
-    /// a segment absent from `majors`, resolves index `n` to block ordinal
-    /// `n - 1`.
     pub(crate) fn from_records<'a>(
         records: impl IntoIterator<Item = (&'a str, u32)>,
         majors: &HashMap<&'a str, u8>,
@@ -1273,8 +1203,6 @@ impl RecordReferenceTargets {
         targets
     }
 
-    /// Adds the stored-record ordinals of a segment of major version
-    /// `version_major` when its references count stored records.
     pub(crate) fn add_segment(
         &mut self,
         token: &str,
@@ -1286,8 +1214,6 @@ impl RecordReferenceTargets {
         }
     }
 
-    /// Resolves the references of segment `token` by stored-record position
-    /// among `ordinals`, in any order.
     pub(crate) fn count_segment(&mut self, token: &str, ordinals: impl IntoIterator<Item = u32>) {
         let mut segment = ordinals.into_iter().collect::<Vec<_>>();
         segment.sort_unstable();
@@ -1295,12 +1221,6 @@ impl RecordReferenceTargets {
         self.counted.insert(token.to_owned(), segment);
     }
 
-    /// The block ordinal that the one-based record reference `reference`
-    /// selects in segment `token`.
-    ///
-    /// Bit 31 is a reference qualifier and does not change the index
-    /// arithmetic. A zero index is null. A position past the last stored record
-    /// selects nothing.
     pub(crate) fn resolve(&self, token: &str, reference: u32) -> Option<u32> {
         let position = (reference & 0x7fff_ffff).checked_sub(1)?;
         match self.counted.get(token) {
@@ -1310,9 +1230,6 @@ impl RecordReferenceTargets {
     }
 }
 
-/// A part of `kind` holding content of the class `holds`, whose `bytes`
-/// start at `offset` in the expanded bulk stream of the segment `token`, and
-/// whose stub links to the `RSe` record `ordinal` of that segment.
 pub(crate) fn bulk_record_part<'b>(
     kind: &'static str,
     (token, ordinal): (&IdentityKey, u32),
@@ -1438,8 +1355,6 @@ mod tests {
             0x21, 0x75, 0x0f, 0xcc, 0xd1, 0x11, 0x27, 0x80, 0xe3, 0x86, 0x19, 0x96, 0x22, 0x59,
             0x01, 0x7a,
         ];
-        // A kernel-entity link of 23 bytes, and the same record with its
-        // class-offset word at offset 6.
         let mut plain = Vec::new();
         plain.extend_from_slice(&1u32.to_le_bytes());
         plain.extend_from_slice(&2u16.to_le_bytes());
@@ -1478,8 +1393,6 @@ mod tests {
             let super::RecordFrameState::Framed(table) = &bulk.records else {
                 panic!("framed records")
             };
-            // The carrier keeps its stored bytes; the kernel-entity link
-            // reads through its derived payload.
             assert_eq!(table.records.len(), 2, "major {major}");
             assert_eq!(
                 table.records[0].type_id,

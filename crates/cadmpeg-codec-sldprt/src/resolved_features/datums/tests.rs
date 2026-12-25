@@ -9,7 +9,6 @@ use crate::test_support::records::{feature_lane, input_name};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 
-/// The datums of the planes `records` that store `planes`.
 fn read<const N: usize>(records: Vec<Feature>, planes: [(&str, Plane); N]) -> Datums {
     placed(&[history(records)], planes)
 }
@@ -42,8 +41,6 @@ fn offset_plane_frame_resolves_one_preceding_parallel_plane() {
     assert_eq!(datums.offsets["offset"], offset_from("reference", 6.0));
 }
 
-/// A plane at 6 mm whose object names a plane that the part does not hold and
-/// stores the frame of that plane beside its own.
 fn offset_with_support() -> Plane {
     Plane {
         source: Some("missing".into()),
@@ -144,8 +141,6 @@ fn incompatible_later_principal_falls_back_to_the_serialized_face_frame() {
     );
 }
 
-/// The datums of a plane at 5 mm from the Front plane, whose object stores
-/// `plane`.
 fn front_and_offset(plane: Plane) -> Datums {
     read(
         vec![
@@ -162,7 +157,6 @@ fn front_and_offset(plane: Plane) -> Datums {
     )
 }
 
-/// A plane parallel to the Front plane whose frame lies at `z` from it.
 fn at(z: f64) -> Plane {
     storing(frame([0.0, 0.0, z], Z, X))
 }
@@ -228,8 +222,6 @@ fn offset_planes_listed_before_their_references_bind_along_the_chain() {
     assert_eq!(datums.offsets["top"], offset_from("middle", 14.0));
 }
 
-/// The unnamed plane lies 5 mm from the base and 5 mm from the end of a chain
-/// of offsets on the base, so its stored frame shows no one plane.
 #[test]
 fn an_offset_plane_between_two_planes_binds_neither_in_any_listing_order() {
     let base = || plane_record("base", 30, 0, None);

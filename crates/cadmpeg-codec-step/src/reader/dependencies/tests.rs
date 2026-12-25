@@ -13,7 +13,6 @@ use crate::test_support::exchange::decode_inline;
 use crate::test_support::exchange::decode_source;
 use crate::StepCodec;
 
-/// The attributes of the `name` entry of the container inventory of `bytes`.
 #[track_caller]
 fn inventory(bytes: &[u8], name: &str) -> BTreeMap<String, String> {
     StepCodec::default()

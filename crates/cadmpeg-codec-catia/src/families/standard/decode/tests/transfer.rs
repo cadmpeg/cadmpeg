@@ -70,8 +70,6 @@ fn assert_pcurve_ends(
     }
 }
 
-/// Decode a standard part that carries the A5 surface and the construction
-/// `stream_for` builds over its parameter domain.
 fn decode_over_a5_surface_domain(
     stream_for: fn([f64; 4]) -> Vec<u8>,
 ) -> (cadmpeg_ir::codec::DecodeResult, [f64; 4]) {
@@ -213,7 +211,6 @@ fn decode_standard_retains_unresolved_roster_carrier_without_fabricating_a_face(
         .windows(plane.len())
         .position(|bytes| bytes == plane)
         .expect("complete plane record");
-    // Zero bounds retain the framed carrier but provide no valid plane parameters.
     surf[plane_start + plane.len()..plane_start + plane.len() + 40].fill(0);
     let decoded = CatiaCodec
         .decode(
@@ -491,7 +488,6 @@ fn decode_standard_transfers_exact_offset_construction() {
         .iter()
         .any(|surface| surface.id == *support));
     assert_eq!(distance.get(), 2.5);
-    // The standard offset states a distance. It does not state an ASM record.
     assert_eq!(definition_payload.asm(), None);
     assert_record_bounds(procedural, domain);
 }

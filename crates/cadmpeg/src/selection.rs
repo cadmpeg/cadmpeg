@@ -10,25 +10,18 @@
 //! an ambiguity print one wording that names the flag, lists at most
 //! [`SHOWN`] candidates, and gives the next step.
 
-/// Candidates a message lists at most.
 pub(crate) const SHOWN: usize = 10;
 
-/// A test that one matching step applies to a candidate.
 type CandidateTest<'a> = dyn Fn(&Candidate) -> bool + 'a;
 
-/// One record a token can select.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Candidate {
-    /// The record id.
     pub(crate) id: String,
-    /// The record's own name.
     pub(crate) label: Option<String>,
-    /// Other names that select the record.
     pub(crate) aliases: Vec<String>,
 }
 
 impl Candidate {
-    /// A record with an id only.
     pub(crate) fn id(id: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -36,7 +29,6 @@ impl Candidate {
         }
     }
 
-    /// A record with an id and a label.
     pub(crate) fn labeled(id: impl Into<String>, label: Option<String>) -> Self {
         Self {
             id: id.into(),
@@ -45,7 +37,6 @@ impl Candidate {
         }
     }
 
-    /// Adds aliases.
     #[must_use]
     pub(crate) fn with_aliases(mut self, aliases: impl IntoIterator<Item = String>) -> Self {
         self.aliases.extend(
@@ -64,18 +55,13 @@ impl Candidate {
     }
 }
 
-/// What a token selects, for messages.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Selector<'a> {
-    /// The record kind, such as `configuration`.
     pub(crate) kind: &'a str,
-    /// The flag that carries the token, such as `--config`.
     pub(crate) flag: &'a str,
-    /// A command that lists the candidates, where one does.
     pub(crate) listing: Option<&'a str>,
 }
 
-/// The result of matching a token.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Match {
     /// The index of the one record the token selects.
@@ -86,7 +72,6 @@ pub(crate) enum Match {
     Missing,
 }
 
-/// Matches `request` against `candidates` by the rule of this module.
 pub(crate) fn find(request: &str, candidates: &[Candidate]) -> Match {
     if request.is_empty() {
         return Match::Missing;
@@ -122,7 +107,6 @@ pub(crate) fn find(request: &str, candidates: &[Candidate]) -> Match {
     Match::Missing
 }
 
-/// Selects one of `candidates`, or returns the miss or ambiguity message.
 pub(crate) fn select(
     selector: &Selector<'_>,
     request: &str,
@@ -229,13 +213,11 @@ pub(crate) fn suggestions<T: Copy>(
     format!("{label}: {}", listed(&shown, |item| text(*item)))
 }
 
-/// Failure to select one record by ID.
 pub(crate) enum ResolveError {
     Missing,
     Ambiguous(Vec<String>),
 }
 
-/// Resolves a record by id: the first exact id, else one unique id suffix.
 pub(crate) fn resolve_one<'a, T: Copy>(
     request: &str,
     indexed: impl Iterator<Item = (Option<&'a str>, T)> + Clone,
@@ -258,7 +240,6 @@ pub(crate) fn resolve_one<'a, T: Copy>(
     }
 }
 
-/// The miss message of a record id: the arena, its entry count and close IDs.
 pub(crate) fn miss_id_message(
     arena: &str,
     request: &str,
@@ -285,7 +266,6 @@ pub(crate) fn miss_id_message(
     }
 }
 
-/// The ambiguity message of a record id: the suffix and the IDs it matches.
 pub(crate) fn ambiguous_message(request: &str, arena: &str, matches: &[String]) -> String {
     format!(
         "ambiguous id suffix {request:?} in {arena}; matches: {}; pass a longer \

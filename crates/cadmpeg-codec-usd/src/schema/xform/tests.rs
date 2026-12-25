@@ -9,7 +9,6 @@ fn apply(matrix: &Affine, [x, y, z]: [f64; 3]) -> [f64; 3] {
     matrix.map(|row| row[0] * x + row[1] * y + row[2] * z + row[3])
 }
 
-/// The local transform of a prim with `attributes` maps `from` to `to`.
 #[track_caller]
 fn assert_maps(attributes: &str, from: [f64; 3], to: [f64; 3]) {
     with_prim(attributes, |prim, issues| {

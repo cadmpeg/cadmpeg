@@ -16,146 +16,97 @@ const THICKENING_ROOT: &str = "thickening-object-data";
 const CURVE_PIPING_ROOT: &str = "curve-piping-object-data";
 const SHUT_LINING_ROOT: &str = "shut-lining-object-data";
 
-/// The class UUID registered by `ON_DisplacementUserData`.
 pub(crate) const DISPLACEMENT_CLASS: Uuid = Uuid::from_canonical([
     0xb8, 0xc0, 0x46, 0x04, 0xb4, 0xef, 0x43, 0xb7, 0x8c, 0x26, 0x1a, 0xfb, 0x8f, 0x1c, 0x54, 0xeb,
 ]);
 
-/// The item UUID returned by `ON_DisplacementUserData::Uuid`.
 pub(crate) const DISPLACEMENT_ITEM: Uuid = Uuid::from_canonical([
     0x82, 0x24, 0xa7, 0xc4, 0x55, 0x90, 0x4a, 0xc4, 0xa3, 0x2c, 0xde, 0x85, 0xdc, 0x2f, 0xfd, 0xae,
 ]);
 
-/// The class UUID registered by `ON_EdgeSofteningUserData`.
 pub(crate) const EDGE_SOFTENING_CLASS: Uuid = Uuid::from_canonical([
     0xcb, 0x5e, 0xb3, 0x95, 0xbf, 0x1b, 0x41, 0x12, 0x8f, 0x2f, 0xf7, 0x28, 0xfc, 0xe8, 0x16, 0x9c,
 ]);
 
-/// The item UUID returned by `ON_EdgeSofteningUserData::Uuid`.
 pub(crate) const EDGE_SOFTENING_ITEM: Uuid = Uuid::from_canonical([
     0x8c, 0xbe, 0x61, 0x60, 0x5c, 0xbd, 0x4b, 0x4d, 0x8c, 0xd2, 0x7c, 0xe0, 0xa7, 0xc8, 0xc2, 0xd8,
 ]);
 
-/// The class UUID registered by `ON_ThickeningUserData`.
 pub(crate) const THICKENING_CLASS: Uuid = Uuid::from_canonical([
     0xaa, 0x03, 0xd9, 0xc3, 0x4c, 0xcf, 0x44, 0x31, 0xa0, 0x6e, 0x25, 0xf3, 0x8c, 0xf3, 0x91, 0x3f,
 ]);
 
-/// The item UUID returned by `ON_ThickeningUserData::Uuid`.
 pub(crate) const THICKENING_ITEM: Uuid = Uuid::from_canonical([
     0x6a, 0xa7, 0xcc, 0xc3, 0x27, 0x21, 0x41, 0x0f, 0xaa, 0x56, 0xe8, 0xab, 0x4f, 0x3e, 0xce, 0x67,
 ]);
 
-/// The class UUID registered by `ON_CurvePipingUserData`.
 pub(crate) const CURVE_PIPING_CLASS: Uuid = Uuid::from_canonical([
     0x2d, 0x5a, 0xfe, 0xa9, 0xf4, 0x58, 0x40, 0x79, 0x99, 0x2f, 0xc2, 0xd4, 0x05, 0xd9, 0x38, 0x3b,
 ]);
 
-/// The item UUID returned by `ON_CurvePipingUserData::Uuid`.
 pub(crate) const CURVE_PIPING_ITEM: Uuid = Uuid::from_canonical([
     0x2b, 0x1a, 0x75, 0x8e, 0x7c, 0xb1, 0x45, 0xab, 0xa5, 0xbf, 0xdf, 0xcd, 0x6d, 0x3d, 0x13, 0x6d,
 ]);
 
-/// The class UUID registered by `ON_ShutLiningUserData`.
 pub(crate) const SHUT_LINING_CLASS: Uuid = Uuid::from_canonical([
     0x42, 0x9d, 0xcd, 0x06, 0x56, 0x43, 0x42, 0x54, 0xbd, 0xe8, 0xc0, 0x55, 0x7f, 0x8f, 0xd0, 0x83,
 ]);
 
-/// The item UUID returned by `ON_ShutLiningUserData::Uuid`.
 pub(crate) const SHUT_LINING_ITEM: Uuid = Uuid::from_canonical([
     0x07, 0x50, 0x6e, 0xbe, 0x1d, 0x69, 0x43, 0x45, 0x9f, 0x0d, 0x2b, 0x9a, 0xa1, 0x90, 0x6e, 0xef,
 ]);
 
-/// The application UUID registered by `ON_MeshModifier::PlugInId`.
 pub(crate) const MESH_MODIFIER_PLUGIN: Uuid = Uuid::from_canonical([
     0xf2, 0x93, 0xde, 0x5c, 0xd1, 0xff, 0x46, 0x7a, 0x9b, 0xd1, 0xca, 0xc8, 0xec, 0x4b, 0x2e, 0x6b,
 ]);
 
-/// Typed mesh modifiers recovered from object-attributes userdata.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MeshModifiers {
-    /// The displacement modifier, when the object carries one.
     pub(crate) displacement: Option<DisplacementModifier>,
-    /// The edge-softening modifier, when the object carries one.
     pub(crate) edge_softening: Option<EdgeSofteningModifier>,
-    /// The thickening modifier, when the object carries one.
     pub(crate) thickening: Option<ThickeningModifier>,
-    /// The curve-piping modifier, when the object carries one.
     pub(crate) curve_piping: Option<CurvePipingModifier>,
-    /// The shut-lining modifier, when the object carries one.
     pub(crate) shut_lining: Option<ShutLiningModifier>,
 }
 
-/// The XML parameters written by `ON_DisplacementUserData`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DisplacementModifier {
-    /// `ON_XMLUserData` payload version.
     pub(crate) xml_version: i32,
-    /// Whether displacement is enabled.
     pub(crate) on: bool,
-    /// Displacement texture UUID; nil XML UUIDs are represented as `None`.
     pub(crate) texture: Option<Uuid>,
-    /// Texture mapping channel.
     pub(crate) channel: i32,
-    /// Black-point remapping value.
     pub(crate) black_point: FiniteReal,
-    /// White-point remapping value.
     pub(crate) white_point: FiniteReal,
-    /// Initial sweep quality (`sweep-pitch`).
     pub(crate) sweep_pitch: i32,
-    /// Number of refinement steps.
     pub(crate) refine_steps: i32,
-    /// Refinement sensitivity.
     pub(crate) refine_sensitivity: FiniteReal,
-    /// Whether the final face-count limit is enabled.
     pub(crate) face_count_limit_enabled: bool,
-    /// Final face-count limit.
     pub(crate) face_count_limit: i32,
-    /// Post-weld angle in degrees.
     pub(crate) post_weld_angle: FiniteReal,
-    /// Mesh memory limit in megabytes.
     pub(crate) mesh_memory_limit: i32,
-    /// Whether fairing is enabled.
     pub(crate) fairing_enabled: bool,
-    /// Fairing amount.
     pub(crate) fairing_amount: i32,
-    /// Serialized sub-object count, when present.
     pub(crate) sub_object_count: Option<i32>,
-    /// Sweep-resolution formula enum value.
     pub(crate) sweep_resolution_formula: i32,
-    /// Ordered per-sub-object displacement overrides.
     pub(crate) sub_items: Vec<DisplacementSubItem>,
 }
 
-/// A displacement override for one sub-object face index.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DisplacementSubItem {
-    /// Sub-object face index.
     pub(crate) face_index: i32,
-    /// Whether the sub-object displacement is enabled.
     pub(crate) on: bool,
-    /// Sub-object texture UUID; nil XML UUIDs are represented as `None`.
     pub(crate) texture: Option<Uuid>,
-    /// Sub-object texture mapping channel.
     pub(crate) channel: i32,
-    /// Sub-object black-point remapping value.
     pub(crate) black_point: FiniteReal,
-    /// Sub-object white-point remapping value.
     pub(crate) white_point: FiniteReal,
 }
 
-/// The XML parameters written by `ON_EdgeSofteningUserData`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EdgeSofteningModifier {
-    /// `ON_XMLUserData` payload version.
     pub(crate) xml_version: i32,
-    /// Whether edge softening is enabled.
     pub(crate) on: bool,
-    /// Edge-softening radius.
     pub(crate) softening: FiniteReal,
-    /// Edge treatment switches.
     pub(crate) options: EdgeSofteningOptions,
-    /// Adjacent-face angle threshold in degrees.
     pub(crate) edge_angle_threshold: FiniteReal,
 }
 
@@ -167,16 +118,11 @@ pub(crate) struct EdgeSofteningOptions {
     pub(crate) force_softening: bool,
 }
 
-/// The XML parameters written by `ON_ThickeningUserData`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ThickeningModifier {
-    /// `ON_XMLUserData` payload version.
     pub(crate) xml_version: i32,
-    /// Whether thickening is enabled.
     pub(crate) on: bool,
-    /// Thickening side and surface switches.
     pub(crate) options: ThickeningOptions,
-    /// Thickening distance.
     pub(crate) distance: FiniteReal,
 }
 
@@ -188,26 +134,17 @@ pub(crate) struct ThickeningOptions {
     pub(crate) offset_only: bool,
 }
 
-/// The XML parameters written by `ON_CurvePipingUserData`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CurvePipingModifier {
-    /// `ON_XMLUserData` payload version.
     pub(crate) xml_version: i32,
-    /// Whether curve piping is enabled.
     pub(crate) on: bool,
-    /// Pipe radius.
     pub(crate) radius: FiniteReal,
-    /// Number of pipe segments.
     pub(crate) segments: i32,
-    /// Whether the pipe is faceted; serialized as the inverse `weld` value.
     pub(crate) faceted: bool,
-    /// Pipe accuracy from 0 through 100.
     pub(crate) accuracy: i32,
-    /// Pipe end cap.
     pub(crate) cap_type: CapType,
 }
 
-/// Curve-piping end cap written by `ON_CurvePipingUserData`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CapType {
     /// No cap.
@@ -237,33 +174,21 @@ impl CapType {
     }
 }
 
-/// One ordered curve entry written by `ON_ShutLining`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShutLiningCurve {
-    /// Curve object UUID; nil UUIDs are represented as `None`.
     pub(crate) uuid: Option<Uuid>,
-    /// Shut-line radius.
     pub(crate) radius: FiniteReal,
-    /// Shut-line profile.
     pub(crate) profile: i32,
-    /// Whether this curve creates a shut-line.
     pub(crate) enabled: bool,
-    /// Whether the curve is pulled to the surface.
     pub(crate) pull: bool,
-    /// Whether the curve creates a bump instead of a dent.
     pub(crate) is_bump: bool,
 }
 
-/// The XML parameters and ordered curves written by `ON_ShutLiningUserData`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShutLiningModifier {
-    /// `ON_XMLUserData` payload version.
     pub(crate) xml_version: i32,
-    /// Whether shut lining is enabled.
     pub(crate) on: bool,
-    /// Shut-lining update and facet switches.
     pub(crate) options: ShutLiningOptions,
-    /// Direct curve children, including empty entries, in serialized order.
     pub(crate) curves: Vec<ShutLiningCurve>,
 }
 
@@ -275,7 +200,6 @@ pub(crate) struct ShutLiningOptions {
     pub(crate) force_update: bool,
 }
 
-/// Reads the first matching mesh-modifier items from an object-attributes userdata stream.
 pub(crate) fn parse_attribute_userdata(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -424,7 +348,6 @@ fn first_matching_descriptor(
         })
 }
 
-/// Reads one modifier's XML userdata and parses the document with `parse`.
 fn parse_modifier<T>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -491,8 +414,6 @@ fn parse_xml_userdata(
     Ok((xml_version, xml))
 }
 
-/// Reads the `element` child of one modifier XML document with `read`. A
-/// refusal calls the modifier `label`.
 fn parse_modifier_xml<T>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     xml: &str,

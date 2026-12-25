@@ -55,7 +55,6 @@ fn decoded_nurbs(curve: NurbsCurve) -> crate::curves::DecodedCurve {
     )
 }
 
-/// Runs `f` under the service policy after `configure` changes its limits.
 fn with_service_policy<R>(
     scan: &crate::container::Scan<'_>,
     configure: impl FnOnce(&mut cadmpeg_core::decode::DecodePolicy),
@@ -90,8 +89,6 @@ fn assert_refused(error: &cadmpeg_core::CodecError, operation: &str) {
     );
 }
 
-/// The decode of `scan` refuses an entity limit of `refused` and admits one
-/// more entity, where `check` reads the decoded document. Returns the refusal.
 #[track_caller]
 fn entity_limit_boundary(
     scan: &crate::container::Scan<'_>,
@@ -314,11 +311,7 @@ fn append_plane_payload(data: &mut Vec<u8>) -> std::ops::Range<usize> {
     let start = data.len();
     data.push(0x11);
     for value in [
-        0.0_f64, 0.0, 0.0, // origin
-        1.0, 0.0, 0.0, // x
-        0.0, 1.0, 0.0, // y
-        0.0, 0.0, 1.0, // z
-        0.0, 0.0, 1.0, 0.0, // equation
+        0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
     ] {
         data.extend_from_slice(&value.to_le_bytes());
     }
@@ -484,7 +477,6 @@ fn group_region_shells(
     })
 }
 
-/// The shells of `grouping` have the regions `regions` and the faces `faces`.
 #[track_caller]
 fn assert_shells(grouping: &ShellGrouping, regions: &[usize], faces: &[Vec<usize>]) {
     assert_eq!(
@@ -1138,9 +1130,6 @@ fn scaled_coordinate_overflow_gives_up_the_object_undecoded_and_repeats_determin
     assert!(first.ir().geometry.points.is_empty());
     assert_eq!(first.ir(), second.ir());
     assert_eq!(first.report(), second.report());
-    // A finite coordinate whose millimetre product passes the f64 range
-    // breaks no format rule: the give-up is undecoded, and no loss is an
-    // error.
     let losses = &first.report().losses;
     assert!(
         losses
@@ -1154,8 +1143,6 @@ fn scaled_coordinate_overflow_gives_up_the_object_undecoded_and_repeats_determin
     );
 }
 
-/// A reference whose payload does not parse is given up once: the object
-/// family count and the expansion warnings do not restate it.
 #[test]
 fn an_unparsed_reference_is_one_give_up() {
     let scan = scan_with_objects(&[object_record_with_payload(
@@ -1185,10 +1172,6 @@ fn an_unparsed_reference_is_one_give_up() {
     );
 }
 
-/// The body-kind and B-rep domain charges reach the report as typed codes.
-///
-/// Both are produced as typed losses at their parse sites. This asserts the
-/// loss codes that survive the decode pipeline.
 #[test]
 fn missing_stamp_carries_brep_typed_loss_codes() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -1208,7 +1191,6 @@ fn missing_stamp_carries_brep_typed_loss_codes() {
         std::slice::from_ref(&solid_brep),
     ));
     assert_eq!(unstamped.ir().geometry.bodies.len(), 1);
-    // The stored flag is trusted, though the three edges carry one trim each.
     assert_eq!(unstamped.ir().geometry.bodies[0].kind, BodyKind::Solid);
     assert!(
         unstamped
@@ -1227,9 +1209,6 @@ fn missing_stamp_carries_brep_typed_loss_codes() {
         unstamped.report().losses
     );
 
-    // A stamp older than both cutoffs keeps the same record layout readable and
-    // vouches for the reading, so the body is gauged as a sheet and nothing is
-    // charged. Any newer stamp would also change the edge and trim layout.
     let stamped = decode_archive(crate::test_support::test_archive::archive_writer(
         "50",
         200_206_170,
@@ -1319,7 +1298,6 @@ fn rigid_placement_moves_revolution_axes() {
     use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
     use cadmpeg_ir::transform::Transform;
 
-    // A quarter turn about z, then a shift of (10, 0, 5).
     let rigid = Transform::affine([
         [0.0, -1.0, 0.0, 10.0],
         [1.0, 0.0, 0.0, 0.0],

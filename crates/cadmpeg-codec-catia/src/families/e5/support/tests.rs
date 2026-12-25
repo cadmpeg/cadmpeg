@@ -103,7 +103,6 @@ fn a_correspondence_maps_a_parameter_to_the_other_facet() {
     assert_eq!(support.other_facet(1), Some(2));
     assert_eq!(support.other_facet(2), Some(1));
     assert_eq!(support.other_facet(3), None);
-    // reference = -2 * co + 8
     assert_eq!(support.corresponding_parameter(1, 3.0), Some(2.0));
     assert_eq!(support.corresponding_parameter(2, 2.0), Some(3.0));
 

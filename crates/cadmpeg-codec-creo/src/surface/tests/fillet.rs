@@ -111,7 +111,6 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
         &params,
     );
 
-    // Every strict prefix truncation must fail cleanly without emitting a fillet carrier.
     for cut in [8, 25, valid.len() / 2, valid.len() - 2, valid.len() - 1] {
         let truncated = &valid[..cut];
         let records = parameter_records(truncated);
@@ -123,12 +122,10 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
         );
     }
 
-    // Degenerate / invalid geometric and envelope variants must be rejected.
     let mut bad_offset_type = valid.clone();
     let last_idx = bad_offset_type.len() - 2;
     bad_offset_type[last_idx] = 0x01;
     let bad_rows = vec![
-        // Inverted angular bounds: u_max <= u_min.
         build_synthetic_positional_fillet_row(
             &[FRAC_PI_2, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 10.0, 2.0, 2.0],
             None,
@@ -137,7 +134,6 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
             &tan_points,
             &params,
         ),
-        // Non-finite envelope bound.
         build_synthetic_positional_fillet_row(
             &[0.0, 0.0, f64::NAN, 1.0, 0.0, 0.0, 0.0, 10.0, 2.0, 2.0],
             None,
@@ -146,7 +142,6 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
             &tan_points,
             &params,
         ),
-        // Collapsed radial vector (pnt == ctr).
         build_synthetic_positional_fillet_row(
             &envelope,
             None,
@@ -155,7 +150,6 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
             &tan_points,
             &params,
         ),
-        // Non-orthogonal tangent vector.
         build_synthetic_positional_fillet_row(
             &envelope,
             None,
@@ -164,7 +158,6 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
             &[[0.0, 1.0, 0.0]; 3],
             &params,
         ),
-        // Non-increasing parameters.
         build_synthetic_positional_fillet_row(
             &envelope,
             None,
@@ -173,7 +166,6 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
             &tan_points,
             &[0.0, 0.5, 0.5],
         ),
-        // Non-zero offset_type.
         bad_offset_type,
     ];
 

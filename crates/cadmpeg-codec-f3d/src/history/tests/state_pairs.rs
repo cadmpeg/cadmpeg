@@ -1497,7 +1497,6 @@ fn edge_recipe_scope_binding(
     edge_recipe_scope_binding_with_peer(sources, false)
 }
 
-/// A scope with the same state pair and no edge recipes of its own.
 fn state_pair_peer() -> crate::records::feature::scope::DesignParameterScope {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let mut peer = DesignParameterScope::empty(

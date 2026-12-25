@@ -20,9 +20,6 @@ use crate::brep::resolve::ENDPOINT_TOLERANCE;
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("pvz");
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one `.pvz` transfer loss.
-///
-/// The string form (via [`PvzLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum PvzLossCode {
     /// The structure member carries no signature of a declared dialect row.
@@ -116,7 +113,6 @@ pub(crate) enum PvzLossCode {
 }
 
 impl PvzLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
@@ -160,7 +156,6 @@ impl PvzLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -253,8 +248,6 @@ impl PvzLossCode {
         }
     }
 
-    /// The message of a note that counts `count` instances of this code in
-    /// the exact-geometry stream of geometry member `member`.
     pub(crate) fn tally_message(self, member: &str, count: usize) -> String {
         let what = match self {
             Self::ExactRecordUninterpreted => {
@@ -303,7 +296,6 @@ impl PvzLossCode {
         format!("geometry member {member:?}: {count} {what}")
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(NAMESPACE, self.code(), self.shared_taxonomy())
@@ -320,10 +312,6 @@ impl PvzLossCode {
         }
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `pvz/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -334,7 +322,6 @@ impl PvzLossCode {
 mod tests {
     use super::PvzLossCode;
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = PvzLossCode::ALL.iter().map(|c| c.code()).collect();

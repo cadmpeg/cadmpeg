@@ -54,7 +54,6 @@ fn bind_face(stream: &[u8], face_address: u64) -> Bound {
     }
 }
 
-/// A loop record whose last reference is `surface` addresses back.
 fn loop_frame(surface: u32) -> Vec<u8> {
     b2_frame(
         0x62,
@@ -63,8 +62,6 @@ fn loop_frame(surface: u32) -> Vec<u8> {
     )
 }
 
-/// `surface_records` ends with the face surface. Append its face node, whose
-/// address is `face_address`, and one loop.
 fn face_stream(surface_records: &[Vec<u8>], terminal: &[u8]) -> Vec<u8> {
     let mut node = vec![0x82, 0x05, 0x03];
     node.extend_from_slice(terminal);
@@ -99,7 +96,6 @@ fn line_curve_payload() -> Vec<u8> {
     curve_pl
 }
 
-/// Two guides over `[0, 1]`. `guides` holds their V values.
 fn u32_guide_payload(guides: [f64; 2]) -> Vec<u8> {
     let mut payload = Vec::new();
     payload.extend_from_slice(&2_u32.to_le_bytes());
@@ -143,7 +139,6 @@ fn nurbs_point(bound: &Bound, u: f64, v: f64) -> Point3 {
 
 #[test]
 fn counted_wrappers_bind_a_guide_jet_as_a_ruled_surface() {
-    // The first guide lies at V = -1 and the second at V = 3.
     let guide = a5_frame(0x39, 0x05, &u32_guide_payload([-1.0, 3.0]));
     for (class, payload) in [
         (0x37, vec![0x81, compact_ref(1)]),
@@ -153,9 +148,6 @@ fn counted_wrappers_bind_a_guide_jet_as_a_ruled_surface() {
         let wrapper = b2_frame(class, 0x05, &payload);
         let bound = bind_face(&face_stream(&[guide.clone(), wrapper], &[0x05]), 3);
         assert_eq!(bound.count, 1);
-        // The guides are quintic with zero end derivatives, so the middle of
-        // the interval is the mean of the end points: P = (1, 1.5, 2) and
-        // Q = (1.5, 2, 2). The rail there is shorter than at the ends.
         for (u, v, expected) in [
             (0.0, -1.0, Point3::new(0.0, 0.0, 0.0)),
             (0.0, 1.0, Point3::new(0.5, 0.0, 0.0)),
@@ -214,7 +206,6 @@ fn near(a: Point3, b: [f64; 3]) -> bool {
 
 #[test]
 fn revolution_limits_are_offsets_from_the_profile_knots() {
-    // A degree-1 curve on the X axis with knots 0, 4, and 10.
     let mut curve = vec![0x05, 0x0d, 0x0c];
     for v in [0.0_f64, 4.0, 10.0] {
         curve.extend_from_slice(&v.to_le_bytes());
@@ -243,7 +234,6 @@ fn revolution_limits_are_offsets_from_the_profile_knots() {
         let [start, end] = nurbs_corners(&bound);
         assert!(near(start, [3.0, 0.0, 0.0]) && near(end, [0.0, 6.5, 0.0]));
     }
-    // Knot four does not exist.
     assert!(is_unbound(&bind(&quarter_revolution_payload(
         [1.0, 0.5],
         &[0x05, 0x11]
@@ -256,7 +246,6 @@ fn revolution_angle_counts_from_the_profile_and_covers_the_loops() {
     let mut revolution = quarter_revolution_payload([1.0, 4.0], &[0x05, 0x05]);
     let angles = 1 + 12 * 8;
     revolution[angles..angles + 8].copy_from_slice(&(0.5 * quarter).to_le_bytes());
-    // The offset is half a unit along the normal, over the stored limits.
     let mut offset = vec![0x05];
     for v in [0.5_f64, 1.0, 0.5 * quarter, 4.0, quarter] {
         offset.extend_from_slice(&v.to_le_bytes());
@@ -311,7 +300,6 @@ fn xz_plane_payload() -> Vec<u8> {
 
 #[test]
 fn revolution_sweeps_the_target_curve_of_a_sampled_map() {
-    // The target is the line U = 7 of the plane over V from 0 to 4.
     let mut line = vec![0x05, 0x01, 0x00];
     for v in [7.0_f64, 0.0, 4.0] {
         line.extend_from_slice(&v.to_le_bytes());
@@ -359,8 +347,6 @@ fn revolution_sweeps_the_target_curve_of_a_sampled_map() {
 fn an_offset_cone_has_the_parameters_of_its_support() {
     use std::f64::consts::{FRAC_PI_3, FRAC_PI_6, TAU};
 
-    // The support has its apex at the origin and opens along Z by 30 degrees.
-    // The record states the angle of its rulings from the radial plane.
     let bind = |slant: [f64; 2], distance: f64| {
         let doubles = |values: &[f64]| -> Vec<u8> {
             values
@@ -383,7 +369,6 @@ fn an_offset_cone_has_the_parameters_of_its_support() {
         bound.geometry
     };
     let (sine, cosine) = FRAC_PI_6.sin_cos();
-    // The support has the radius 1 where its parameters start.
     let SurfaceGeometry::Procedural {
         cache: Some(SolvedSurfaceGeometry::Cone(offset)),
         ..
@@ -394,7 +379,6 @@ fn an_offset_cone_has_the_parameters_of_its_support() {
     assert!((offset.radius().get() - (1.0 + cosine)).abs() < 1.0e-12);
     assert!((offset.origin().get().z - (2.0 * cosine - sine)).abs() < 1.0e-12);
 
-    // An inward offset of the whole nappe passes through the apex.
     assert!(matches!(
         bind([0.0, 10.0], -1.0),
         SurfaceGeometry::Procedural { cache: None, .. }

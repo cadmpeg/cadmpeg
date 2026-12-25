@@ -5,8 +5,6 @@ use crate::brep::{
     LoopRecord, NurbsCurveRecord, OrientedEdgeRecord, SurfaceKind,
 };
 
-/// One face on a cylinder of radius 2 about Z, bounded by a line edge with
-/// a NURBS pcurve.
 fn cylinder() -> Brep {
     let frame = Frame {
         position: [0.0, 0.0, 0.0],
@@ -77,7 +75,6 @@ fn lengths_divide_and_angles_keep_their_values() {
     for (before, after) in original.vertices.iter().zip(&scaled.vertices) {
         assert_eq!(after.map(|value| value * 2.0), *before);
     }
-    // On a cylinder, u is an angle and v a length.
     let pcurve = scaled
         .faces
         .iter()

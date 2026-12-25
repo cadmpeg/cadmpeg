@@ -192,12 +192,9 @@ fn surface_loft_admits_one_sketch_section_and_one_face_loop_in_either_order() {
 
 #[test]
 fn a_section_with_source_index_1_is_refused_in_either_surface_form() {
-    // A sketch section with source index 1 stores source_value 1, which is
-    // also its own index: it would read as a face loop.
     let mut sketch = surface_fixture();
     sketch.properties[7] = edited(&sketch.properties[7], |p| p.header.source_index = 1);
     assert_eq!(sketch.admitted_surface(), Err(NativeReason::SectionRecord));
-    // A face-loop section with source index 1 stores the same value.
     let mut face_loop = surface_fixture();
     face_loop.properties[6] = edited(&face_loop.properties[6], |p| {
         p.header.source_index = 1;
@@ -261,7 +258,6 @@ fn solid_loft_admits_one_sketch_and_one_face_loop_section_in_either_order() {
         assert_eq!(pair.sketch.entity_link, reference(101));
     }
 
-    // Double face-loop sections remain native.
     let mut double_loop = Fixture::new();
     section_at(&mut double_loop, 6, 652, 652);
     section_at(&mut double_loop, 7, 653, 653);
@@ -270,12 +266,10 @@ fn solid_loft_admits_one_sketch_and_one_face_loop_section_in_either_order() {
         Err(NativeReason::SectionRecord)
     );
 
-    // A face-loop section whose header source index is 1 is ambiguous and refused.
     let mut index_one = Fixture::new();
     section_at(&mut index_one, 7, 1, 1);
     assert_eq!(index_one.admitted_solid(), Err(NativeReason::SectionRecord));
 
-    // A mismatched source_value is refused.
     let mut mismatched = Fixture::new();
     section_at(&mut mismatched, 7, 653, 654);
     assert_eq!(

@@ -10,8 +10,6 @@ fn streams(bodies: usize) -> Vec<(String, Vec<u8>)> {
     streams_of_kinds(&vec![false; bodies])
 }
 
-/// The skeleton of a part with one body per entry, a sheet body where the
-/// entry is `true`.
 fn streams_of_kinds(sheets: &[bool]) -> Vec<(String, Vec<u8>)> {
     let numbering = Numbering::new(sheets.len(), &[]).expect("the part numbers");
     let bodies = sheets
@@ -123,9 +121,6 @@ fn the_default_tree_takes_the_native_identifiers_and_user_objects_follow_it() {
     ]
     .map(|(name, id)| (name.to_owned(), id));
     assert_eq!(ids, std::collections::BTreeMap::from(expected));
-    // The sketch's two dimensions and the extrusion's depth take the three
-    // identifiers between the user features and the notes folders; each
-    // writes its identifier eleven bytes after its value.
     let resolved = stream(&streams, "Contents/Config-0-ResolvedFeatures");
     let parameters = walk
         .parameters
@@ -234,9 +229,6 @@ fn a_user_sketch_walks_to_the_end_without_a_profile_body() {
     assert_eq!(marks.collect::<Vec<_>>(), ["Imported1"]);
 }
 
-/// The streams of a part holding `top_sketch` and a 5 mm blind extrusion of
-/// it, numbered as the history summary numbers them, and the decoder's exact
-/// walk of its `ResolvedFeatures` stream.
 fn extruded_top_sketch_streams() -> (Vec<(String, Vec<u8>)>, crate::carchive::Walk) {
     let features = [
         super::Feature::Sketch(top_sketch()),
@@ -273,8 +265,6 @@ fn extruded_top_sketch_streams() -> (Vec<(String, Vec<u8>)>, crate::carchive::Wa
     (streams, walk)
 }
 
-/// The `ResolvedFeatures` stream of [`extruded_top_sketch_streams`] and the
-/// walk of it.
 fn extruded_top_sketch() -> (Vec<u8>, crate::carchive::Walk) {
     let (streams, walk) = extruded_top_sketch_streams();
     let resolved = stream(&streams, "Contents/Config-0-ResolvedFeatures").to_vec();
@@ -284,9 +274,6 @@ fn extruded_top_sketch() -> (Vec<u8>, crate::carchive::Walk) {
 #[test]
 fn chains_name_curves_by_the_chain_identifiers_their_records_store() {
     let (resolved, walk) = extruded_top_sketch();
-    // A record head: `ff ff`, schema `1f 00`, slot `3`, eight `ff` bytes and
-    // f32 `-1`; the ten bytes before a curve record hold its chain
-    // identifier at -8.
     let mut head = vec![0xff, 0xff, 0x1f, 0x00, 0x03];
     head.extend([0xff; 8]);
     head.extend((-1.0_f32).to_le_bytes());
@@ -327,7 +314,6 @@ fn chains_name_curves_by_the_chain_identifiers_their_records_store() {
     assert!(!stored.contains(&0), "{stored:?}");
 }
 
-/// The class map of the written `Config-0`, read with the decoder.
 fn class_map(streams: &[(String, Vec<u8>)]) -> std::collections::BTreeMap<u32, String> {
     let config = stream(streams, "Contents/Config-0");
     let resolved = stream(streams, "Contents/Config-0-ResolvedFeatures");
@@ -363,7 +349,6 @@ fn a_sheet_body_takes_the_surface_body_class() {
     assert_eq!(walk.status, crate::carchive::Status::End);
 }
 
-/// The offset of the first `CString` holding `text` in `bytes`.
 fn cstring_at(bytes: &[u8], text: &str) -> usize {
     let needle = cstring(text);
     bytes

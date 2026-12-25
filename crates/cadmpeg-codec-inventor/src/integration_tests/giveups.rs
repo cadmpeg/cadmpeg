@@ -20,8 +20,6 @@ fn charges(losses: &[LossNote]) -> Vec<&str> {
     cadmpeg_test_support::losses::charged_kind(losses, &record_unreadable_kind())
 }
 
-/// A design envelope whose design metadata stream is renamed `Mde`, so that
-/// its bulk stream `Bdc` and the renamed stream each have no partner.
 fn unpaired_envelope() -> Vec<u8> {
     let mut bytes = primary_envelope_fixture_with_design(
         &acis_sphere_kernel_stream(21_800),
@@ -44,9 +42,6 @@ fn unpaired_envelope() -> Vec<u8> {
     bytes
 }
 
-/// The primary envelope with a root stream `U+0005Broken` of 64 bytes, the
-/// left sibling of `RSeStorage`, whose start sector is outside the mini
-/// allocation table, so that its chain breaks.
 fn envelope_with_broken_property_set_stream() -> Vec<u8> {
     const DIRECTORY: usize = 512;
     const RSE_STORAGE: usize = 1;
@@ -142,8 +137,6 @@ fn assert_part_loss<'a>(
     loss
 }
 
-/// Asserts one `part` charge for `detail` when `bytes` is decoded at each depth
-/// and when it is inspected.
 #[track_caller]
 fn assert_part_loss_at_each_depth(bytes: &[u8], part: &str, detail: &str, cause: Cause) {
     for depth in [DecodeDepth::Design, DecodeDepth::Container] {
@@ -799,8 +792,6 @@ fn kernel_with_a_face_without_surface() -> Vec<u8> {
     let [at] = found.as_slice() else {
         panic!("one face record: {found:?}");
     };
-    // The identifier, the attribute reference, and the long precede the
-    // references; the second reference is the next face.
     let next_face = at + face.len() + 5 + 5 + 5 + 1;
     kernel[next_face..next_face + 4].copy_from_slice(&6_i32.to_le_bytes());
     kernel.extend_from_slice(&face);

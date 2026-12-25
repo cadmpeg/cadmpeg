@@ -209,7 +209,6 @@ impl Clone for DesignFixedFilletGroup {
 }
 
 impl DesignFixedFilletGroup {
-    /// Admit a fillet radius law and optional tangency weight.
     pub(crate) fn try_new(
         tangency_weight: Option<DesignFixedFilletScalar>,
         law: DesignFixedFilletLaw,
@@ -246,12 +245,10 @@ impl DesignFixedFilletGroup {
         })
     }
 
-    /// The admitted radius law.
     pub(crate) fn law(&self) -> &DesignFixedFilletLaw {
         &self.law
     }
 
-    /// The optional positive tangency weight.
     pub(crate) fn tangency_weight(&self) -> Option<&DesignFixedFilletScalar> {
         self.tangency_weight.as_ref()
     }

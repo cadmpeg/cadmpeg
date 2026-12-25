@@ -228,7 +228,6 @@ fn a_circle_about_the_axis_of_a_torus_passes_its_witness() {
             2.0 * latitude.sin(),
         )
     };
-    // The stored points lie beside the circle by less than the tolerance of a point.
     for noise in [1e-9, -1e-9] {
         let (pcurve, range) = standard_pcurve_geometry(
             &surface,

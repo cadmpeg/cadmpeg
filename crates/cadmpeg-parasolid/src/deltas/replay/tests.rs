@@ -24,9 +24,6 @@ const A: Mark = Mark {
     identifier: 3,
 };
 
-/// The state at the current mark C. B held P10 with its first image and P13;
-/// the change from B to C rewrote P10, created P11, and deleted P13. The
-/// change from the empty initial mark A to B created P10, G12, and P13.
 fn current() -> [TestNode; 3] {
     [
         TestNode::point(10, 11, 3),
@@ -47,8 +44,6 @@ fn delta_b(stream: DeltasStream) -> DeltasStream {
     stream.delta(&[], &[(10, POINT), (12, GROUP), (13, POINT)], &[])
 }
 
-/// The descending order: the current delta, then the main line down to the
-/// initial mark, then the end of the stream.
 fn descending_order() -> Vec<u8> {
     delta_b(delta_c(DeltasStream::new(C)).marks(&[B]))
         .marks(&[A])
@@ -56,8 +51,6 @@ fn descending_order() -> Vec<u8> {
         .finish()
 }
 
-/// The ascending order: the current delta, then the main line up from the initial mark,
-/// whose section also holds the next mark, then a final terminator.
 fn ascending_order() -> Vec<u8> {
     delta_b(delta_c(DeltasStream::new(C)).marks(&[A, B]))
         .terminator()
@@ -124,7 +117,6 @@ fn images(replay: &Replay<'_, '_>) -> Vec<Image> {
     replay.state().nodes().map(state_image).collect()
 }
 
-/// The identifier and node images of every state, from the current mark.
 fn walk(partition_bytes: &[u8], deltas: &[u8]) -> Vec<(u32, Vec<Image>)> {
     let records = DeltasRecords::read(deltas).unwrap();
     let line = MainLine::read(&records).unwrap();
@@ -282,7 +274,6 @@ fn marks_off_the_main_line_are_counted_and_not_applied() {
     });
 }
 
-/// Restored images, created entries, older images, and the refused step.
 type Case<'a> = (
     &'a [TestNode],
     &'a [(u32, u16)],
@@ -290,7 +281,6 @@ type Case<'a> = (
     ReplayError,
 );
 
-/// B as the initial mark, for streams that end at B.
 const INITIAL_B: Mark = Mark { preceding: 1, ..B };
 
 fn first_step(stream: &[u8]) -> (Result<(), ReplayError>, usize, u32) {
@@ -482,8 +472,6 @@ fn a_partition_that_does_not_frame_whole_starts_no_replay() {
     });
 }
 
-/// The states from the current mark to the initial mark, or the first
-/// refusal.
 fn replayed(partition: &PrimaryRecords<'_>, deltas: &[u8]) -> Option<Vec<(u32, Vec<Image>)>> {
     let records = DeltasRecords::read(deltas).ok()?;
     let line = MainLine::read(&records).ok()?;
@@ -538,8 +526,6 @@ fn every_state_writes_as_a_partition_that_reads_back_to_its_nodes() {
 
 #[test]
 fn a_state_writes_the_same_bytes_after_earlier_states_wrote_its_images() {
-    // P10 holds a different image at each of the marks D, C and B; A is the
-    // empty initial mark.
     const D: Mark = Mark {
         xmt: 99,
         preceding: 100,

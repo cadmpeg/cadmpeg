@@ -147,7 +147,6 @@ fn a_body_link_in_the_history_of_the_candidate_faces_proves_that_history() {
         !inferred_history_losses(&operands, recipes, &scopes, &histories).is_empty()
     };
     assert!(!charged(&[], &link(false)));
-    // The link names a body of the other history, or of both of them.
     assert!(charged(&link(false), &[]));
     assert!(charged(&link(false), &link(false)));
     assert!(charged(&[], &link(true)));

@@ -109,8 +109,6 @@ fn parser_resolves_cyclic_local_references_to_null_values() {
     );
 }
 
-/// The anchor values and the parameters of instance `#1` of an exchange with
-/// the given ANCHOR entries and instance parameters.
 fn resolved_anchors(
     anchors: &str,
     parameters: &str,
@@ -294,8 +292,6 @@ fn parser_resolves_anchor_and_reference_chain_before_name_recovery() {
         crate::test_support::with_service_context(source, crate::parse::parse_inner)
             .expect("resolve name branches");
 
-    // The numeric anchor is not a name. The missing local anchor resolves to
-    // an omitted value, which keeps its slot without a type diagnostic.
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics[0].offset, exchange.records()[&4].span.start);
     assert!(diagnostics.iter().all(

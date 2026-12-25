@@ -47,7 +47,6 @@ fn losses(ir: &CadIr) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The codes of the losses that name `record`.
 fn codes_naming(ir: &CadIr, record: &str) -> Vec<String> {
     losses(ir)
         .into_iter()
@@ -56,8 +55,6 @@ fn codes_naming(ir: &CadIr, record: &str) -> Vec<String> {
         .collect()
 }
 
-/// The plan writes the sketches of `ir`, leaves out its extrusion `Boss` and
-/// says why.
 #[track_caller]
 fn assert_boss_left_out_because(ir: &CadIr, reason: &str) {
     let plan = Plan::of(ir);
@@ -201,8 +198,6 @@ fn picked(target: PickTarget) -> Picked {
     Picked::new(target)
 }
 
-/// Regions that are all of a sketch's regions are the whole sketch; part of
-/// them is not.
 #[test]
 fn the_regions_of_a_whole_sketch_extrude_as_the_sketch() {
     let mut single = cube_with_extrusion();

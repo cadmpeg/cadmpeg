@@ -104,8 +104,6 @@ fn decode_uses_the_cylinder_normal_at_the_designated_parameters() {
     }
 }
 
-/// The support of the second offset is the first offset, 2 outside a cylinder
-/// of radius 10. The second one lies 5 inside it.
 #[test]
 fn decode_solves_an_offset_of_an_offset_surface() {
     let result = decode(owned_test_file(&[

@@ -18,24 +18,19 @@ const VALUE_REAL: &str = "value(d_val)";
 const VALUE_INTEGER: &str = "value(i_val)";
 const VALUE_STRING: &str = "value(s_val)";
 
-/// One complete legacy family-table root and its ordered rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FamilyTable {
     /// Direct owning model object identity.
     root_parent_id: String,
     /// Direct owning model object name.
     root_parent_name: String,
-    /// Source offset of the root object row.
     pub(crate) offset: usize,
     /// Optional root generic-name field.
     generic_name: Option<legacy::StringValue>,
-    /// Ordered table-column descriptors.
     pub(crate) items: Vec<FamilyTableItem>,
-    /// Ordered instance rows.
     pub(crate) instances: Vec<FamilyTableInstance>,
 }
 
-/// One ordered family-table column descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FamilyTableItem {
     /// Source offset of the item object row.
@@ -50,7 +45,6 @@ pub(crate) struct FamilyTableItem {
     name: legacy::StringValue,
 }
 
-/// One ordered family-table instance row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FamilyTableInstance {
     /// Source offset of the instance object row.
@@ -65,7 +59,6 @@ pub(crate) struct FamilyTableInstance {
     values: Vec<FamilyTableValue>,
 }
 
-/// One typed family-table cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FamilyTableValue {
     /// Legacy value-row object identity.
@@ -369,12 +362,6 @@ fn typed_value(
     }
 }
 
-/// Parse one complete legacy family-table object graph.
-///
-/// The root is selected only from a unique direct `drv_tbl_ptr` child of
-/// `Solid` or `Sld_FamilyInfo`. Nested `drv_tbl_ptr` objects are instance
-/// targets and are never competing roots. Every admitted array is one
-/// dimensional and complete; instance values join item columns by ordinal.
 pub(crate) fn parse(persistence: &Persistence) -> Option<FamilyTable> {
     if !persistence
         .objects
@@ -534,7 +521,6 @@ impl Serialize for FamilyTable {
 }
 
 impl FamilyTable {
-    /// Native identity derived from the root offset.
     pub(crate) fn id(&self) -> legacy::SerializedOffsetId {
         legacy::SerializedOffsetId {
             namespace: "legacy_family",

@@ -57,11 +57,9 @@ fn a_sketch_takes_the_display_name_of_the_placement_that_names_its_scope() {
     assert_ne!(other.name, "Mounting holes");
 }
 
-/// A stream that states no order leaves the features of the other streams.
 #[test]
 fn a_stream_without_an_order_states_no_feature() {
     let other = STREAM.replace("Design1", "Design2");
-    // Two scopes of one record state no order.
     let scopes = [
         scope(STREAM, DesignFeatureKind::Extrude, 20),
         scope(&other, DesignFeatureKind::Extrude, 30),
@@ -139,10 +137,8 @@ fn an_item_whose_shown_words_are_not_stored_takes_a_composed_name_with_a_loss() 
         (Kind::WorkPoint, "Point1", true),
         (Kind::JointOrigin, "Joint Origin1", true),
         (Kind::CoordinateSystem, "User Coordinate System1", true),
-        // A relation whose record is not read.
         (Kind::Assemble, "Assemble1", true),
         (Kind::MotionLink, "MotionLink1", true),
-        // The images are bound where their records are known.
         (Kind::Canvas, "Canvas1", false),
     ] {
         assert_eq!(named(scope(STREAM, kind, 20)), (name.to_owned(), composed));

@@ -6,8 +6,6 @@ use crate::resolved_features::curves::SketchPlaneFrame;
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashMap;
 
-/// The plane table of a lane whose principal planes have the feature numbers
-/// `first`, `first + 1` and `first + 2`.
 fn principal_table(first: u32) -> HashMap<u32, SketchPlaneFrame> {
     HashMap::from([
         (first, SketchPlaneFrame::principal(PrincipalPlane::Front)),

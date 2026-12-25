@@ -587,8 +587,6 @@ fn hole_circle_intervals_require_owned_paired_samples() {
     .expect("sampled hole interval proof");
 }
 
-/// A protrusion edge, curve 9, between a cylinder (face 7) and a plane
-/// (face 8) that share one circle, with the paired chart samples given.
 fn sampled_circle_fixture(
     samples: Vec<[[f64; 2]; 2]>,
 ) -> (crate::container::ContainerScan<'static>, CadIr) {
@@ -668,8 +666,6 @@ fn sampled_circle_fixture(
     (scan, ir)
 }
 
-/// The sample at angle `theta` on the radius-3 circle, one chart point on the
-/// cylinder and one on the plane.
 fn circle_sample(theta: f64) -> [[f64; 2]; 2] {
     [[theta, 0.], [3. * theta.cos(), 3. * theta.sin()]]
 }
@@ -773,9 +769,6 @@ const CYLINDER_ENVELOPE_BODY: [u8; 18] = [
     0x10, 0x00,
 ];
 
-/// A new-layout part whose protrusion feature 3 states cylinder rows at the
-/// given offsets from its section start, one cylinder prototype record at
-/// each of `prototypes`, and an envelope body for the last row.
 fn envelope_replay_scan(
     rows: &[(u32, usize)],
     prototypes: &[usize],

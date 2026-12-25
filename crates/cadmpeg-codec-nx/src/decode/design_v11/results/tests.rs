@@ -30,10 +30,6 @@ fn result(feature: &str, faces: &[&str], edges: &[&str], vertices: &[&str]) -> R
     }
 }
 
-/// A tetrahedron whose faces, edges, and vertices are the members of the
-/// results of two extrudes. Feature `a` holds faces 0 and 1, edge 0, vertex
-/// 0, and a face that is not current; feature `b` holds faces 1 and 2, and a
-/// a second result with face 2.
 fn part() -> (CadIr, History) {
     let ir = polyhedron(
         &[
@@ -127,8 +123,6 @@ fn a_result_member_is_generated_by_its_feature_or_merged_from_its_features() {
     );
 }
 
-/// The name and the merge losses of the face that the results of both
-/// features hold, where the main line states `lineage` for it.
 fn shared_face(lineage: EntityLineage) -> (Option<TopoName>, usize) {
     let (mut ir, mut history) = part();
     let face = EntityRef::Face(ir.geometry.faces[1].id.clone());
@@ -141,8 +135,6 @@ fn shared_face(lineage: EntityLineage) -> (Option<TopoName>, usize) {
     (name_of(&ir, &face), merged)
 }
 
-/// The maker of an entity generates it, and each later feature modifies it
-/// in main-line order.
 #[test]
 fn a_lineage_names_the_maker_and_each_later_modification() {
     let (a, b) = (FeatureId::mint(A).unwrap(), FeatureId::mint(B).unwrap());
@@ -167,8 +159,6 @@ fn a_lineage_names_the_maker_and_each_later_modification() {
     );
 }
 
-/// A lineage that omits a feature whose result holds the entity, or that is
-/// longer than the longest stated name, leaves the entity merged.
 #[test]
 fn a_partial_or_overlong_lineage_stays_merged() {
     let (a, b) = (FeatureId::mint(A).unwrap(), FeatureId::mint(B).unwrap());

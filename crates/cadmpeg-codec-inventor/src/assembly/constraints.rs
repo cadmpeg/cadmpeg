@@ -29,152 +29,100 @@ use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::records::RseRecordTable;
 use crate::rse::{DatabaseState, RecordReferenceTargets, RseInventory, SegmentKind};
 
-/// The constraint node that any kind uses.
 pub(crate) const CONSTRAINT_NODE_TYPE: [u8; 16] = [
     0x47, 0xf0, 0x86, 0x4e, 0xd1, 0x11, 0xc3, 0x6c, 0x00, 0x08, 0x5c, 0xbb, 0x0f, 0xed, 0xdc, 0x09,
 ];
-/// The constraint node of an angle.
 pub(crate) const CONSTRAINT_ANGLE_NODE_TYPE: [u8; 16] = [
     0x4b, 0xf0, 0x86, 0x4e, 0xd1, 0x11, 0xc3, 0x6c, 0x00, 0x08, 0x5c, 0xbb, 0x0f, 0xed, 0xdc, 0x09,
 ];
-/// The constraint node of an insert.
 pub(crate) const CONSTRAINT_INSERT_NODE_TYPE: [u8; 16] = [
     0x0f, 0x29, 0xd4, 0xb2, 0xd3, 0x11, 0xa5, 0x12, 0x60, 0x00, 0x1a, 0x9b, 0xf1, 0xbc, 0x87, 0xb0,
 ];
-/// The group record that lists the constraints of the assembly.
 pub(crate) const CONSTRAINT_GROUP_TYPE: [u8; 16] = [
     0x7c, 0xbc, 0x2d, 0x57, 0xd1, 0x11, 0xbe, 0x6c, 0x00, 0x08, 0x5c, 0xbb, 0x0f, 0xed, 0xdc, 0x09,
 ];
-/// The folder record that owns the constraint records.
 pub(crate) const CONSTRAINT_FOLDER_TYPE: [u8; 16] = [
     0x63, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
-/// A constraint side.
 pub(crate) const CONSTRAINT_SIDE_TYPE: [u8; 16] = [
     0x52, 0xce, 0x1f, 0xb9, 0x51, 0x4f, 0x50, 0x91, 0xde, 0x31, 0xed, 0xb4, 0x20, 0xf0, 0x4d, 0x7f,
 ];
-/// The side of a tangent or transitional constraint.
 pub(crate) const CONSTRAINT_SIDE_TANGENT_TYPE: [u8; 16] = [
     0xb8, 0x61, 0xc7, 0xf2, 0xfd, 0x49, 0x79, 0x18, 0x6a, 0x13, 0xdc, 0x91, 0xf4, 0xbc, 0x31, 0x24,
 ];
-/// The side of a constraint made from iMates.
 pub(crate) const CONSTRAINT_SIDE_IMATE_TYPE: [u8; 16] = [
     0x09, 0xfc, 0xae, 0x1c, 0xe6, 0x40, 0x10, 0xd0, 0x4d, 0x85, 0xb8, 0xae, 0xfb, 0x05, 0xd6, 0xf1,
 ];
-/// A parameter holder.
 pub(crate) const PARAMETER_HOLDER_TYPE: [u8; 16] = [
     0xe1, 0xc6, 0x8e, 0x25, 0x3d, 0x4f, 0x53, 0x30, 0xcc, 0x06, 0x27, 0xaf, 0x50, 0x9e, 0xe4, 0x44,
 ];
-/// An assembly parameter.
 pub(crate) const ASSEMBLY_PARAMETER_TYPE: [u8; 16] = [
     0x26, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
-/// The unit record a parameter reference selects.
 pub(crate) const PARAMETER_UNIT_TYPE: [u8; 16] = [
     0xfd, 0x79, 0xa7, 0xf8, 0xd2, 0x11, 0x8f, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
 ];
-/// A context record: the occurrence path of a geometry copy.
 pub(crate) const CONTEXT_TYPE: [u8; 16] = [
     0xe5, 0xae, 0x5e, 0x37, 0xd1, 0x11, 0xe6, 0xf4, 0x60, 0x00, 0xe5, 0xb1, 0xf1, 0xbc, 0x87, 0xb0,
 ];
-/// A plane geometry copy.
 pub(crate) const COPY_PLANE_TYPE: [u8; 16] = [
     0x42, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
-/// A line geometry copy.
 pub(crate) const COPY_LINE_TYPE: [u8; 16] = [
     0x89, 0x6c, 0xf0, 0x8e, 0xd1, 0x11, 0x3c, 0x04, 0x60, 0x00, 0x7c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
 ];
-/// A direction geometry copy.
 pub(crate) const COPY_DIRECTION_TYPE: [u8; 16] = [
     0x40, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
-/// A point geometry copy.
 pub(crate) const COPY_POINT_TYPE: [u8; 16] = [
     0x3e, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
-/// A circle geometry copy.
 pub(crate) const COPY_CIRCLE_TYPE: [u8; 16] = [
     0x6a, 0x71, 0x43, 0x9e, 0xd2, 0x11, 0xa5, 0x0f, 0x60, 0x00, 0x84, 0xb7, 0xb0, 0x35, 0xc3, 0xb0,
 ];
-/// A cylinder geometry copy.
 pub(crate) const COPY_CYLINDER_TYPE: [u8; 16] = [
     0x9e, 0xda, 0x16, 0x41, 0xd1, 0x11, 0x97, 0xbf, 0x60, 0x00, 0xb2, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
 ];
-/// A frame geometry copy: a compact matrix at the copy data offset.
 pub(crate) const COPY_FRAME_TYPE: [u8; 16] = [
     0x23, 0x9b, 0xce, 0x55, 0x0b, 0x4e, 0x7d, 0x04, 0x6d, 0x6d, 0x94, 0x95, 0xb2, 0x04, 0x88, 0x22,
 ];
 
-/// Flag bit: the constraint is suppressed.
 pub(crate) const SUPPRESSED_FLAG: u32 = 0x0000_0100;
-/// Flag bit: side 1 is turned (its normal or direction is reversed).
 pub(crate) const TURNED_FIRST_FLAG: u32 = 0x0040_0000;
-/// Flag bit: side 2 is turned.
 pub(crate) const TURNED_SECOND_FLAG: u32 = 0x0080_0000;
-/// Flag bit: an insert is opposed, or an angle is undirected.
 pub(crate) const OPPOSED_OR_UNDIRECTED_FLAG: u32 = 0x0100_0000;
-/// Flag bit: an angle stores an explicit reference vector as its third side.
 pub(crate) const EXPLICIT_REFERENCE_FLAG: u32 = 0x0200_0000;
-/// Bit of the node option bits: a joint's frame z axes are opposed.
 pub(crate) const JOINT_OPPOSED_BIT: u32 = 0x0000_0200;
 
-/// The kind byte of a mate.
 pub(crate) const KIND_MATE: u8 = 1;
-/// The kind byte of a projected reference. It is not a placement joint.
 pub(crate) const KIND_PROJECTED: u8 = 11;
-/// The kind byte of a flush.
 pub(crate) const KIND_FLUSH: u8 = 2;
-/// The kind byte of an angle.
 pub(crate) const KIND_ANGLE: u8 = 3;
-/// The kind byte of an insert.
 pub(crate) const KIND_INSERT: u8 = 5;
-/// The kind byte of a rotational joint.
 pub(crate) const KIND_ROTATIONAL: u8 = 14;
-/// The kind byte of a rigid joint.
 pub(crate) const KIND_RIGID: u8 = 16;
-/// The kind byte of a cylindrical joint.
 pub(crate) const KIND_CYLINDRICAL: u8 = 18;
 
-/// The role low byte of a length parameter.
 pub(crate) const ROLE_LENGTH: u16 = 3;
-/// The role low byte of an angle parameter.
 pub(crate) const ROLE_ANGLE: u16 = 4;
-/// The role high byte of the value parameter.
 pub(crate) const ROLE_VALUE: u16 = 0;
-/// The role high byte of the lower limit parameter.
 pub(crate) const ROLE_LOWER: u16 = 1;
-/// The role high byte of the upper limit parameter.
 pub(crate) const ROLE_UPPER: u16 = 2;
 
-/// Millimetres per stored centimetre.
 pub(crate) const MM_PER_CM: f64 = 10.0;
 
-/// The most units a counted text of these records stores.
 // resource-cap: MAX_TEXT_UNITS = 2
 const MAX_TEXT_UNITS: usize = 256;
 
-/// The field offsets of the constraint records of one save major version.
-///
-/// The offsets hold for documents saved by major versions 15 through 31. A
-/// document whose save major version is not known stores no epoch and keeps
-/// its constraint records unread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Epoch {
-    /// The byte offset of the context reference in a geometry copy.
     pub(crate) copy_context_offset: usize,
-    /// The byte offset of the kind byte in a constraint node.
     pub(crate) node_kind_offset: usize,
-    /// The byte offset of the name count in a parameter record.
     pub(crate) parameter_name_offset: usize,
-    /// The u32 words between the context reference and the type-specific data
-    /// of a geometry copy.
     pub(crate) copy_trailing_words: usize,
 }
 
 impl Epoch {
-    /// The epoch of a document saved by `save_major`, or `None` when the save
-    /// major version is unknown.
     pub(crate) fn of(save_major: Option<u8>) -> Option<Self> {
         let major = save_major?;
         if !(15..=31).contains(&major) {
@@ -194,20 +142,17 @@ impl Epoch {
         })
     }
 
-    /// The byte offset of the type-specific data of a geometry copy.
     fn copy_data_offset(&self) -> usize {
         self.copy_context_offset + 4 + 4 * self.copy_trailing_words
     }
 }
 
-/// The records of the assembly constraints of one document.
 #[derive(Debug, Default)]
 pub(crate) struct ConstraintInventory<'a> {
     pub(crate) constraints: Vec<ConstraintNode<'a>>,
     pub(crate) issues: Vec<RecordIssue>,
 }
 
-/// One constraint or joint node.
 #[derive(Debug)]
 pub(crate) struct ConstraintNode<'a> {
     pub(crate) segment_token: String,
@@ -227,17 +172,14 @@ pub(crate) struct ConstraintNode<'a> {
     pub(crate) status: u8,
     pub(crate) number: u32,
     pub(crate) bits: u32,
-    /// The bytes after the option bits, retained.
     pub(crate) suffix: View<'a>,
 }
 
 impl ConstraintNode<'_> {
-    /// Whether the node is suppressed.
     pub(crate) fn suppressed(&self) -> bool {
         self.flags & SUPPRESSED_FLAG != 0
     }
 
-    /// Whether side `index` (0 or 1) is turned.
     pub(crate) fn turned(&self, index: usize) -> bool {
         let flag = if index == 0 {
             TURNED_FIRST_FLAG
@@ -247,8 +189,6 @@ impl ConstraintNode<'_> {
         self.flags & flag != 0
     }
 
-    /// The value parameter of the node: the holder whose role high byte is
-    /// the value and whose low byte is `unit`.
     pub(crate) fn value(&self, unit: u16) -> Option<&AssemblyParameter> {
         self.holders
             .iter()
@@ -256,7 +196,6 @@ impl ConstraintNode<'_> {
             .map(|holder| &holder.parameter)
     }
 
-    /// Whether the node stores limit parameters.
     pub(crate) fn has_limits(&self) -> bool {
         self.holders
             .iter()
@@ -264,38 +203,24 @@ impl ConstraintNode<'_> {
     }
 }
 
-/// One side of a constraint.
 #[derive(Debug, Clone)]
 pub(crate) struct ConstraintSide<'a> {
     pub(crate) segment_token: String,
     pub(crate) type_id: [u8; 16],
     pub(crate) header_value: u32,
     pub(crate) header_id: u16,
-    /// The reference to the occurrence state record of the side's occurrence;
-    /// zero when the side names no occurrence.
     pub(crate) occurrence_reference: u32,
-    /// The block ordinal of the occurrence state record, when read.
     pub(crate) occurrence_ordinal: Option<u32>,
-    /// The reference to the geometry copy record.
     pub(crate) copy_reference: u32,
-    /// The block ordinal of the geometry copy record.
     pub(crate) copy_ordinal: u32,
     pub(crate) copy_type_id: [u8; 16],
-    /// The payload of the geometry copy record, retained.
     pub(crate) copy_payload: View<'a>,
-    /// The occurrence path of the copy, from its context record; empty when
-    /// the copy stores no context reference (the assembly's own geometry).
     pub(crate) path: Vec<u32>,
-    /// One compact matrix per path step after the first, in path order.
-    /// `None` when the context stores no tail the reader accepts. A one-step
-    /// path does not use these matrices.
     pub(crate) levels: Option<Vec<CompactMatrix>>,
     pub(crate) geometry: GeometryCopy,
-    /// The bytes after the copy reference, retained.
     pub(crate) suffix: View<'a>,
 }
 
-/// The geometry copy a side uses, in the owner's coordinates, in centimetres.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GeometryCopy {
     /// A plane: origin, u axis, v axis; the normal is u x v.
@@ -337,31 +262,21 @@ pub(crate) enum GeometryCopy {
     Unread,
 }
 
-/// A parameter holder: a role and the parameter it binds.
 #[derive(Debug, Clone)]
 pub(crate) struct ParameterHolder {
     pub(crate) role: u16,
     pub(crate) parameter: AssemblyParameter,
 }
 
-/// An assembly parameter.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AssemblyParameter {
     pub(crate) name: String,
     pub(crate) nominal: f64,
-    /// The stored value: centimetres for a length, radians for an angle.
     pub(crate) value: f64,
     pub(crate) unit_reference: u32,
     pub(crate) formula_reference: u32,
 }
 
-/// Reads the constraint records of the `AmDc` segments of `document`.
-///
-/// `save_major` is the major version of the save that wrote the document; it
-/// selects the field offsets of the records. A document whose save major
-/// version is unknown keeps its constraint records unread. A record that does
-/// not match its layout produces an issue and stays unread; the records that
-/// parse are joined through the record references of their segment.
 pub(crate) fn inventory<'a>(
     ctx: &DecodeContext<'a>,
     document: &RseInventory<'a>,
@@ -391,7 +306,6 @@ pub(crate) fn inventory<'a>(
     Ok(inventory)
 }
 
-/// The save major version of the document, from its parsed database records.
 pub(crate) fn save_major(document: &RseInventory<'_>) -> Option<u8> {
     document.databases.iter().find_map(|descriptor| {
         let DatabaseState::Parsed(database) = &descriptor.state else {
@@ -401,8 +315,6 @@ pub(crate) fn save_major(document: &RseInventory<'_>) -> Option<u8> {
     })
 }
 
-/// A constraint node whose header is parsed, with its side and holder
-/// references resolved to block ordinals.
 struct PartialNode<'a> {
     record: RecordRef<'a>,
     header_value: u32,
@@ -422,7 +334,6 @@ struct PartialNode<'a> {
     suffix: View<'a>,
 }
 
-/// The fields of one record frame the reader copies out of the table.
 #[derive(Debug, Clone, Copy)]
 struct RecordRef<'a> {
     ordinal: u32,
@@ -430,8 +341,6 @@ struct RecordRef<'a> {
     payload: View<'a>,
 }
 
-/// The joined records of one segment: its token, its reference targets, and
-/// its records by block ordinal.
 struct Segment<'a> {
     token: String,
     targets: RecordReferenceTargets,
@@ -439,12 +348,6 @@ struct Segment<'a> {
 }
 
 impl<'a> Segment<'a> {
-    /// The segment of `token` and major version `version` over `records`.
-    ///
-    /// A segment with no registry join stores no major version; its references
-    /// resolve as a current segment, index `n` to block ordinal `n - 1`, like
-    /// a segment absent from the major-version map of
-    /// [`RecordReferenceTargets::from_records`].
     fn new(token: &str, version: Option<u8>, records: Vec<RecordRef<'a>>) -> Self {
         let mut targets = RecordReferenceTargets::default();
         if let Some(version) = version {
@@ -461,7 +364,6 @@ impl<'a> Segment<'a> {
         }
     }
 
-    /// The record reference `reference` resolved in this segment.
     fn resolve(&self, reference: u32) -> Option<u32> {
         self.targets.resolve(&self.token, reference)
     }
@@ -489,7 +391,6 @@ fn read_segment<'a>(
             })
             .collect(),
     );
-    // Pass 1: the node headers, with their references resolved.
     let mut partials = Vec::new();
     for record in &table.records {
         let frame = RecordRef {
@@ -515,7 +416,6 @@ fn read_segment<'a>(
             }
         }
     }
-    // Pass 2: join the sides and holders each node references.
     let mut sides: HashMap<u32, ConstraintSide<'a>> = HashMap::new();
     let mut holders: HashMap<u32, ParameterHolder> = HashMap::new();
     for partial in &partials {
@@ -543,15 +443,12 @@ fn read_segment<'a>(
     Ok(())
 }
 
-/// The failure of a node join: the record that failed to parse, or a resource
-/// limit that stops the decode.
 #[derive(Debug)]
 enum JoinError {
     Record(u32, CodecError),
     Resource(CodecError),
 }
 
-/// The join failure of the node `ordinal` for the parse error `error`.
 fn join_error(ordinal: u32, error: CodecError) -> JoinError {
     if matches!(error, CodecError::ResourceLimit(_) | CodecError::Io(_)) {
         JoinError::Resource(error)
@@ -560,14 +457,12 @@ fn join_error(ordinal: u32, error: CodecError) -> JoinError {
     }
 }
 
-/// Whether a type identifier is a constraint node type.
 fn is_node_type(type_id: [u8; 16]) -> bool {
     type_id == CONSTRAINT_NODE_TYPE
         || type_id == CONSTRAINT_ANGLE_NODE_TYPE
         || type_id == CONSTRAINT_INSERT_NODE_TYPE
 }
 
-/// Whether a type identifier is a constraint side type.
 fn is_side_type(type_id: [u8; 16]) -> bool {
     type_id == CONSTRAINT_SIDE_TYPE
         || type_id == CONSTRAINT_SIDE_TANGENT_TYPE
@@ -584,8 +479,6 @@ fn cursor_at<'a>(
     Ok(Cursor::scoped("Inventor", view))
 }
 
-/// Resolves a record reference in the segment and requires the selected
-/// record to have `type_id`. A zero reference is null.
 fn resolve_typed(
     segment: &Segment<'_>,
     reference: u32,
@@ -613,8 +506,6 @@ fn resolve_typed(
     Ok(Some(ordinal))
 }
 
-/// Parses the header of a constraint node and resolves its side and holder
-/// references.
 fn parse_node_header<'a>(
     segment: &Segment<'a>,
     record: RecordRef<'a>,
@@ -795,8 +686,6 @@ fn join_node<'a>(
     })
 }
 
-/// Parses a constraint side record: its occurrence state reference, its
-/// geometry copy, and the occurrence path of the copy.
 fn parse_side<'a>(
     ctx: &DecodeContext<'a>,
     segment: &Segment<'a>,
@@ -825,7 +714,6 @@ fn parse_side<'a>(
         super::OCCURRENCE_GROUNDING_TYPE,
         "constraint side occurrence",
     )?;
-    // The geometry copy and its context path.
     let copy_ordinal = segment.resolve(copy_reference).ok_or_else(|| {
         CodecError::malformed(format_args!(
             "Inventor constraint side copy reference {copy_reference:#010x} selects no record"
@@ -882,9 +770,6 @@ fn parse_side<'a>(
     })
 }
 
-/// Reads the occurrence path text of a context record: the counted UTF-16LE
-/// label `DCx` and the counted UTF-16LE path that follows it, whose
-/// occurrence ids are joined by `:`.
 pub(crate) fn read_context_path(
     ctx: &DecodeContext<'_>,
     payload: View<'_>,
@@ -892,8 +777,6 @@ pub(crate) fn read_context_path(
     Ok(read_context(ctx, payload)?.0)
 }
 
-/// The occurrence path of a context record and, when the tail matches, the
-/// level matrices that place each step after the first.
 fn read_context(
     ctx: &DecodeContext<'_>,
     payload: View<'_>,
@@ -983,7 +866,6 @@ fn is_identity(matrix: &CompactMatrix) -> bool {
         ]
 }
 
-/// Parses a parameter holder record and the parameter record it binds.
 fn parse_holder<'a>(
     ctx: &DecodeContext<'a>,
     segment: &Segment<'a>,
@@ -1019,8 +901,6 @@ fn parse_holder<'a>(
     Ok(ParameterHolder { role, parameter })
 }
 
-/// Parses an assembly parameter record: its name, its unit and formula
-/// references, and its nominal and stored values.
 fn parse_parameter(
     ctx: &DecodeContext<'_>,
     segment: &Segment<'_>,
@@ -1059,11 +939,6 @@ fn parse_parameter(
     })
 }
 
-/// Parses the geometry of a copy record. A copy whose type the reader does
-/// not decode stays unread. A tail-anchored copy stores its geometry in the
-/// last bytes of the record; the tail starts at or after the copy data
-/// offset, so a short record cannot overlap the header words with its
-/// geometry.
 fn parse_copy(
     type_id: [u8; 16],
     payload: View<'_>,
@@ -1181,7 +1056,6 @@ mod tests {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
 
-    /// The reference that selects the record at `position` of the segment.
     fn reference(position: u32) -> u32 {
         0x8000_0000 | (position + 1)
     }
@@ -1193,8 +1067,6 @@ mod tests {
         bytes
     }
 
-    /// A plane copy of `len` bytes whose context reference selects
-    /// `context_ordinal` and whose last 72 bytes are origin, u, v.
     fn plane_copy(
         len: usize,
         context_ordinal: u32,
@@ -1217,17 +1089,15 @@ mod tests {
     #[test]
     fn a_mate_node_joins_its_sides_copy_paths_and_value_parameter() {
         let epoch = Epoch::of(Some(22)).expect("epoch");
-        // The records of one segment, by block ordinal.
         let mut records: Vec<([u8; 16], Vec<u8>)> = Vec::new();
-        records.push((CONSTRAINT_FOLDER_TYPE, Vec::new())); // 0 owner folder
-        records.push((CONSTRAINT_GROUP_TYPE, Vec::new())); // 1 group
-        records.push((super::super::OCCURRENCE_GROUNDING_TYPE, vec![0u8; 12])); // 2 state
-        records.push((super::super::OCCURRENCE_GROUNDING_TYPE, vec![0u8; 12])); // 3 state
-        records.push((CONTEXT_TYPE, context("1"))); // 4 context of side 1
-        records.push((CONTEXT_TYPE, context("2"))); // 5 context of side 2
-        records.push((PARAMETER_UNIT_TYPE, Vec::new())); // 6 unit
+        records.push((CONSTRAINT_FOLDER_TYPE, Vec::new()));
+        records.push((CONSTRAINT_GROUP_TYPE, Vec::new()));
+        records.push((super::super::OCCURRENCE_GROUNDING_TYPE, vec![0u8; 12]));
+        records.push((super::super::OCCURRENCE_GROUNDING_TYPE, vec![0u8; 12]));
+        records.push((CONTEXT_TYPE, context("1")));
+        records.push((CONTEXT_TYPE, context("2")));
+        records.push((PARAMETER_UNIT_TYPE, Vec::new()));
         records.push((ASSEMBLY_PARAMETER_TYPE, {
-            // 7 parameter: name at offset 22, then the value fields
             let mut bytes = vec![0u8; 22];
             push_utf16(&mut bytes, "V");
             push_u32(&mut bytes, 0);
@@ -1238,7 +1108,6 @@ mod tests {
             bytes
         }));
         records.push((PARAMETER_HOLDER_TYPE, {
-            // 8 holder: role value-length, parameter reference
             let mut bytes = Vec::new();
             push_u32(&mut bytes, 0);
             push_u16(&mut bytes, 3);
@@ -1248,7 +1117,6 @@ mod tests {
             bytes
         }));
         records.push((CONSTRAINT_SIDE_TYPE, {
-            // 9 side 1: occurrence state 2, plane copy 11
             let mut bytes = Vec::new();
             push_u32(&mut bytes, 0);
             push_u16(&mut bytes, 7);
@@ -1258,7 +1126,6 @@ mod tests {
             bytes
         }));
         records.push((CONSTRAINT_SIDE_TYPE, {
-            // 10 side 2: occurrence state 3, plane copy 12
             let mut bytes = Vec::new();
             push_u32(&mut bytes, 0);
             push_u16(&mut bytes, 7);
@@ -1277,7 +1144,7 @@ mod tests {
                 [0.0, 1.0, 0.0],
                 epoch,
             ),
-        )); // 11
+        ));
         records.push((
             COPY_PLANE_TYPE,
             plane_copy(
@@ -1288,9 +1155,8 @@ mod tests {
                 [0.0, 1.0, 0.0],
                 epoch,
             ),
-        )); // 12
+        ));
         records.push((CONSTRAINT_NODE_TYPE, {
-            // 13 node: mate, sides 9 and 10, holder 8
             let mut bytes = Vec::new();
             push_u32(&mut bytes, 0);
             push_u16(&mut bytes, 9);
@@ -1384,9 +1250,6 @@ mod tests {
     #[test]
     fn a_tail_anchored_copy_overlapping_its_header_is_refused() {
         let epoch = Epoch::of(Some(22)).expect("epoch");
-        // The header of a major-22 copy ends at byte 38. A plane copy shorter
-        // than 38 + 72 would read its context word and trailing words as
-        // geometry.
         let short = vec![0u8; 100];
         assert!(parse_copy(COPY_PLANE_TYPE, View::over_retained(&short), epoch).is_err());
         let short = vec![0u8; 60];
@@ -1395,15 +1258,12 @@ mod tests {
         assert!(parse_copy(COPY_CIRCLE_TYPE, View::over_retained(&short), epoch).is_err());
         let short = vec![0u8; 160];
         assert!(parse_copy(COPY_CYLINDER_TYPE, View::over_retained(&short), epoch).is_err());
-        // A copy whose tail starts exactly at the copy data offset is read.
         let exact = vec![0u8; 38 + 24];
         assert!(parse_copy(COPY_DIRECTION_TYPE, View::over_retained(&exact), epoch).is_ok());
     }
 
     #[test]
     fn a_segment_without_a_registry_join_resolves_references_as_current() {
-        // Records at block ordinals 2, 5, and 9: the stored positions differ
-        // from the block ordinals.
         let records = [2u32, 5, 9]
             .map(|ordinal| RecordRef {
                 ordinal,
@@ -1411,11 +1271,8 @@ mod tests {
                 payload: View::over_retained(&[]),
             })
             .to_vec();
-        // A segment with no registry join resolves index 3 to block ordinal 2.
         let segment = Segment::new("t", None, records.clone());
         assert_eq!(segment.resolve(0x8000_0003), Some(2));
-        // A segment of major version 15 counts stored records: index 3 selects
-        // the third stored record, at block ordinal 9.
         let counted = Segment::new("t", Some(15), records);
         assert_eq!(counted.resolve(0x8000_0003), Some(9));
     }

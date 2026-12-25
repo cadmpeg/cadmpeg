@@ -31,9 +31,6 @@ pub(super) fn exact_same_segment_record_reference(bytes: &[u8], at: usize) -> Op
     (cursor == at.checked_add(11)?).then_some((target, u64::try_from(at.checked_add(1)?).ok()?))
 }
 
-/// The start and the paired header of the one record `record_index` that has
-/// `class_tag`, spans `frame_length` bytes and ends at a header with
-/// `paired_class_tag`.
 pub(super) fn exact_record_frame(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -68,8 +65,6 @@ pub(in crate::design) struct FixedScalarFrame<T = FiniteReal> {
     pub(in crate::design) value_offset: u64,
 }
 
-/// The type GUIDs of the scopes that own a typed fixed scalar frame: `Extrude`,
-/// `Shell`, `SurfaceStitch` and `OffsetFaces`.
 const TYPED_SCALAR_OWNER_TYPES: [&str; 4] = [
     "DD405BC2-D673-44F0-8833-5CB2A1C186C7",
     "E8063467-BC05-4688-8196-AECB90F0EFEE",
@@ -188,10 +183,8 @@ pub(in crate::design::decode) fn marked_record_reference(bytes: &[u8], at: usize
     View::u32_le_at(bytes, at + 1)
 }
 
-/// Width of a field that the writer of a set leaves unset.
 pub(super) const UNSET_LEN: usize = 4;
 
-/// A nullable reference of a treatment set frame.
 #[derive(Clone, Copy)]
 pub(super) enum Nullable {
     Absent,
@@ -207,7 +200,6 @@ impl Nullable {
     }
 }
 
-/// Reads the members of a treatment set frame in stored order.
 pub(super) struct Members<'a>(pub(super) View<'a>);
 
 impl Members<'_> {
@@ -215,7 +207,6 @@ impl Members<'_> {
         zeros(&mut self.0, len)
     }
 
-    /// A byte that is zero or one.
     pub(super) fn flag(&mut self) -> Option<bool> {
         match self.0.u8()? {
             0 => Some(false),
@@ -224,7 +215,6 @@ impl Members<'_> {
         }
     }
 
-    /// A marked reference, or the zero byte of an absent one.
     pub(super) fn reference(&mut self) -> Option<Nullable> {
         match self.0.u8()? {
             0 => return Some(Nullable::Absent),
@@ -245,7 +235,6 @@ impl Members<'_> {
         (0..count).map(|_| self.reference()?.record()).collect()
     }
 
-    /// Passes a field that the writer leaves unset.
     pub(super) fn unset(&mut self) -> Option<()> {
         self.0.take(UNSET_LEN).map(|_| ())
     }
@@ -264,7 +253,6 @@ pub(in crate::design) fn extrude_operation_at(
     }
 }
 
-/// The boolean that the byte at `at` stores as 0 or 1.
 pub(super) fn located_flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
     Some(Located {
         value: super::prologue_fields::flag_byte_at(bytes, at)?,
@@ -272,7 +260,6 @@ pub(super) fn located_flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
     })
 }
 
-/// Take `count` bytes that are all zero.
 pub(in crate::design::decode) fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
     view.take(count)?
         .iter()
@@ -280,11 +267,8 @@ pub(in crate::design::decode) fn zeros(view: &mut View<'_>, count: usize) -> Opt
         .then_some(())
 }
 
-/// Byte length of a marked record reference.
 pub(in crate::design::decode) const MARKED_REFERENCE_LEN: usize = 11;
 
-/// Read `count` distinct marked record references and advance `cursor` past
-/// them.
 pub(super) fn distinct_marked_references(
     frame: &[u8],
     cursor: &mut usize,
@@ -307,8 +291,6 @@ pub(super) fn distinct_marked_references(
     Some(out)
 }
 
-/// Read the occurrence and identity GUID texts of an identity record. The
-/// occurrence text ends where the identity text starts.
 pub(super) fn identity_guid_pair(
     bytes: &[u8],
     start: usize,

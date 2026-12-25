@@ -13,7 +13,6 @@ fn translated(x: f64) -> [[f64; 4]; 4] {
     transform
 }
 
-/// The occurrence transfer scope at record 348, which names record 346.
 fn transfer_scope(
     kind: crate::records::feature::scope::DesignFeatureKind,
     intent: crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent,
@@ -117,8 +116,6 @@ fn a_copy_joins_the_occurrence_of_its_relation_alone() {
         (copied.clone(), false)
     );
 
-    // A placement that the occurrence does not store, or that does not read,
-    // is named by a loss.
     assert_eq!(
         joined(copy_scope(translated(1.0)), &[], &carriers, occurrences),
         (copied.clone(), true)
@@ -149,8 +146,6 @@ fn a_copy_joins_the_occurrence_of_its_relation_alone() {
         (None, false)
     );
 
-    // Two carriers of one record index name no occurrence, also where one of
-    // them alone has a neutral occurrence.
     let mut second = copy();
     second.id = format!("{STREAM}:design-component-occurrence#999");
     assert_eq!(
@@ -198,7 +193,6 @@ fn a_copy_of_an_external_component_joins_the_placement_of_its_document() {
         );
     }
 
-    // A reference without a matrix stores the identity.
     let mut unplaced = reference(STREAM, 6.0);
     unplaced.transform = None;
     assert!(!joined(copy_scope(identity_matrix()), &[unplaced], &[], occurrences).1);

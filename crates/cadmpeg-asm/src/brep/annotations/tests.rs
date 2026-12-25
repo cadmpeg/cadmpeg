@@ -10,8 +10,6 @@ use crate::brep::{AsmBrep, Carriers};
 use crate::sab::Record;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 
-/// Annotate `records`, whose decode set `bits` and stored the carrier of the
-/// record at each position under `carrier_out_idx`.
 fn emit(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,

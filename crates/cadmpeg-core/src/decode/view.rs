@@ -26,8 +26,6 @@ pub fn bounded_len(count: u64, element_size: usize, remaining: usize) -> Option<
     (bytes <= remaining).then_some(count)
 }
 
-// The proof `index_from_u32` rests on. It justifies that one widening and
-// nothing else.
 const _: () = assert!(
     usize::BITS >= 32,
     "a target whose usize is narrower than 32 bits cannot hold a u32 index"
@@ -58,8 +56,6 @@ pub const fn index_from_u32(value: u32) -> usize {
     }
 }
 
-// The proof `u64_from_index` rests on. It justifies that one widening and
-// nothing else.
 const _: () = assert!(
     usize::BITS <= 64,
     "a target whose usize is wider than 64 bits cannot hold every index in a u64"
@@ -179,7 +175,6 @@ pub struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    /// Creates a full-window view over an entire space buffer.
     pub(crate) fn over_space(bytes: &'a [u8], space: SpaceId) -> View<'a> {
         View {
             window: bytes,
@@ -199,16 +194,12 @@ impl<'a> View<'a> {
         Self::over_space(bytes, SpaceId::ROOT)
     }
 
-    /// Returns the space this view navigates.
     pub(super) fn space(self) -> SpaceId {
         self.space
     }
 
     /// Returns the absolute position within the space.
     pub fn position(self) -> usize {
-        // The unread bytes are the window suffix at or after the position, so
-        // their count is the distance from the position to `end` and never
-        // passes it. `abs_diff` is total at that distance.
         self.end.abs_diff(self.remaining())
     }
 
@@ -231,11 +222,6 @@ impl<'a> View<'a> {
         self.end
     }
 
-    /// Returns the window offset of an absolute position in this space.
-    ///
-    /// `None` is the lower-bound refusal [`View::child`] and [`View::seek`]
-    /// state: a position under this window's own start names no byte of the
-    /// window.
     fn offset_of(self, position: usize) -> Option<usize> {
         position.checked_sub(self.start)
     }
@@ -346,17 +332,6 @@ impl<'a> View<'a> {
         })
     }
 
-    /// Takes `count` bytes as an exactly contained child window, advancing only
-    /// on success.
-    ///
-    /// This is [`View::take`] for a reader that needs the taken bytes as a
-    /// bounded window rather than a slice: the same `split_at_checked` states
-    /// the one refusal, and the cursor moves only when the split holds. The
-    /// child window is those bytes in this view's own space, so
-    /// [`View::start`] of the result is the position the take began at,
-    /// [`View::end`] is the position it reached, and [`View::location`] of the
-    /// result is that beginning. No bound is recomputed against the parent and
-    /// no sum is formed, so the operation is total wherever the take is.
     fn take_child(&mut self, count: usize) -> Option<View<'a>> {
         let start = self.position();
         let window = self.take(count)?;
@@ -374,7 +349,6 @@ impl<'a> View<'a> {
         bounded_count(count, min_element_size, self.remaining())
     }
 
-    /// Builds an unexpected-eof error from the view's current state.
     fn eof(self, needed: u64) -> ParseError {
         ParseError {
             location: self.location(),
@@ -546,8 +520,6 @@ mod tests {
         assert_eq!(bounded_count(u64::MAX, 20, usize::MAX), None);
     }
 
-    /// The window is the slice the constructor proved, not a range recomputed
-    /// against a wider buffer: `window()` reads the field a constructor stored.
     #[test]
     fn the_window_is_the_slice_the_constructor_proved() {
         let payload = [1u8, 2, 3, 4, 5, 6, 7, 8];
@@ -574,8 +546,6 @@ mod tests {
         assert_eq!(inner.child(3, 5).map(View::window), payload.get(3..5));
     }
 
-    /// The cursor is the split of the window: the unread bytes are the suffix
-    /// the reader has not passed, and the bytes already read are the rest.
     #[test]
     fn the_unread_bytes_are_the_window_suffix_the_cursor_has_not_passed() {
         let payload = [1u8, 2, 3, 4, 5, 6, 7, 8];
@@ -609,14 +579,10 @@ mod tests {
         assert_eq!(view.window(), payload.get(2..7).expect("fixture range"));
     }
 
-    /// The window's placement and its cursor, as one comparable value: start,
-    /// end, position and remaining.
     fn bounds(view: View<'_>) -> (usize, usize, usize, usize) {
         (view.start(), view.end(), view.position(), view.remaining())
     }
 
-    /// The taken bytes are the child window, placed at the positions the take
-    /// moved between, and a zero-length take states the empty window there.
     #[test]
     fn take_child_states_the_taken_range_as_a_window() {
         let payload = [1u8, 2, 3, 4, 5, 6, 7, 8];
@@ -676,8 +642,6 @@ mod tests {
         );
     }
 
-    /// The count is bounded by the unread bytes, exactly as in `take`, and the
-    /// required mirror states the located truncation `req_take` states.
     #[test]
     fn a_take_child_past_the_window_leaves_the_view_unmoved() {
         let payload = [0u8; 8];

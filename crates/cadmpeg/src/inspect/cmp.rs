@@ -24,7 +24,6 @@ use super::container::{self, shell_quote, ContainerKind};
 use super::diff::{self, DiffSummary};
 use super::CountLimit;
 
-/// One compared input.
 #[derive(Clone, Copy)]
 pub(super) struct Input<'a> {
     pub(super) path: &'a Path,
@@ -51,7 +50,6 @@ pub(super) fn shared_container(a: &[u8], b: &[u8]) -> Option<ContainerKind> {
     }
 }
 
-/// Text and JSON for a byte comparison.
 pub(super) struct ByteComparison<'a> {
     pub(super) a: Input<'a>,
     pub(super) b: Input<'a>,
@@ -133,8 +131,6 @@ fn verdict(identical: bool) -> &'static str {
     }
 }
 
-/// One run per line as `0x<start>..0x<end>  <len> bytes`, then the count of
-/// runs left out.
 fn push_runs(out: &mut String, indent: &str, summary: &DiffSummary) -> std::fmt::Result {
     for run in summary.runs() {
         writeln!(
@@ -180,12 +176,10 @@ fn report(payload: &serde_json::Value) -> Result<String> {
     Ok(rendered)
 }
 
-/// One logical member borrowing its payload from a decode arena.
 struct Member<'a> {
     kind: MemberKind,
     bytes: Option<&'a [u8]>,
 }
-/// Which container record a member came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MemberKind {
     /// ZIP entry, including a directory entry.
@@ -206,7 +200,6 @@ impl MemberKind {
     }
 }
 
-/// A member present on only one side.
 #[derive(Debug)]
 struct Side {
     path: String,
@@ -215,7 +208,6 @@ struct Side {
     sha256: Option<String>,
 }
 
-/// A member whose bytes or record kind differ.
 #[derive(Debug)]
 struct Changed {
     path: String,
@@ -230,7 +222,6 @@ struct Changed {
     context: Option<String>,
 }
 
-/// Member comparison of two containers of one kind.
 #[derive(Debug)]
 pub(super) struct Comparison {
     container_kind: &'static str,
@@ -244,7 +235,6 @@ pub(super) struct Comparison {
     changed: Vec<Changed>,
 }
 
-/// Run selection for a member comparison.
 #[derive(Clone, Copy)]
 pub(super) struct RunOptions {
     pub(super) gap: u64,
@@ -253,14 +243,10 @@ pub(super) struct RunOptions {
 }
 
 impl Comparison {
-    /// Returns true when every member name, kind, and payload matches.
     pub(super) const fn is_identical(&self) -> bool {
         self.identical
     }
 
-    /// Formats the comparison as a text summary.
-    ///
-    /// Unchanged members are counted and not listed.
     pub(super) fn render(&self) -> Result<String> {
         let mut lines = vec![
             format!("container: {}", self.container_kind),
@@ -294,7 +280,6 @@ impl Comparison {
         Ok(out)
     }
 
-    /// Formats the comparison as the JSON command-report envelope.
     pub(super) fn render_json(&self) -> Result<String> {
         let payload = cadmpeg_core::json!({
             "subcommand": "cmp",
@@ -313,12 +298,6 @@ impl Comparison {
     }
 }
 
-/// Compares the logical members of two containers of kind `kind`.
-///
-/// # Errors
-///
-/// Returns an error that names the file when a container does not parse, a
-/// member does not open, or a name is duplicated.
 pub(super) fn compare(
     a: Input<'_>,
     b: Input<'_>,
@@ -498,8 +477,6 @@ fn insert_member<'a>(
     }
 }
 
-/// Prefers a resource-limit charge that `finish_session` reports over a
-/// member error, so the inspect refusal report names the limit.
 fn prefer_resource_limit<T>(loaded: Result<T>, finished: Result<(), CodecError>) -> Result<T> {
     match (loaded, finished) {
         (Err(error), _) if is_resource_limit(&error) => Err(error),
@@ -819,7 +796,6 @@ mod tests {
         cfb_with_notes_entry(1)
     }
 
-    /// Adds a zero-byte `Notes` stream as the left sibling of `Payload`.
     fn cfb_with_empty_notes_stream() -> Vec<u8> {
         cfb_with_notes_entry(2)
     }

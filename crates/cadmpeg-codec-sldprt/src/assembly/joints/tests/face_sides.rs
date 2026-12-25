@@ -17,7 +17,6 @@ fn face_side(class: &str, instance: &str, surface: &str) -> MateSide {
     }
 }
 
-/// A mate of a face of `Shaft-1` and a face of `Bush-1`.
 fn record(class: &str) -> MateRecord {
     MateRecord {
         sides: vec![

@@ -3,11 +3,8 @@
 use super::super::super::reader::{bad, Ptr, Reader, Res};
 use super::isclass;
 
-/// The zero bytes before the face count.
 const FACE_LIST_LEAD: usize = 40;
-/// The zero bytes after the faces, before the body block.
 const FACE_LIST_TAIL: usize = 18;
-/// The most faces in the list.
 const FACE_LIST_LIMIT: u32 = 64;
 
 /// The face count of a face list at the reader's position: 40 zero bytes, a little-endian u32
@@ -20,7 +17,6 @@ fn face_count_at(r: &Reader<'_>) -> Option<u32> {
         .filter(|_| isclass(r, r.p + FACE_LIST_LEAD + 4, &["moCompFace_c"]).unwrap_or(false))
 }
 
-/// Whether eighteen zero bytes and `block` stand at the reader's position.
 fn face_list_tail_at(r: &Reader<'_>, block: &[u8]) -> bool {
     r.zeros(r.p, FACE_LIST_TAIL) && r.eq(r.p + FACE_LIST_TAIL, block)
 }

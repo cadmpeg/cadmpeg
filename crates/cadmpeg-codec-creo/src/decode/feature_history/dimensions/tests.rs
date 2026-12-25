@@ -13,7 +13,6 @@ use crate::decode::source_carriers::SourceUnitCarriers;
 
 use super::super::dimensions::transfer_feature_dimensions;
 
-/// The records of features with `ids`.
 fn features(ids: &[&str]) -> SourceUnitCarriers {
     let mut carriers = SourceUnitCarriers::default();
     for id in ids {
@@ -29,7 +28,6 @@ fn features(ids: &[&str]) -> SourceUnitCarriers {
     carriers
 }
 
-/// Definition 917 with one resolved linear dimension.
 fn one_dimension_definition(owner: Option<u32>) -> crate::feature::definitions::FeatureDefinition {
     crate::feature::definitions::FeatureDefinition {
         dimensions: Some(crate::feature::definitions::FeatureDimensionTable {
@@ -70,7 +68,6 @@ fn transfer(
     })
 }
 
-/// Transfers the one-dimension scan with its row changed to a diameter of `value`.
 fn diameter_transfer(value: f64) -> (crate::container::ContainerScan<'static>, SourceUnitCarriers) {
     let (mut scan, mut carriers) = one_dimension_transfer();
     let row = &mut scan.features.definitions[0]

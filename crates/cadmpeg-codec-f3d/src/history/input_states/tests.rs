@@ -463,9 +463,7 @@ fn a_hole_starts_on_the_plane_face_that_its_transition_replaces() {
     let top = || HistoricalFaceSurface::Plane(plane());
     let start = |carrier, updated| start_of_a_replaced_face(top(), carrier, updated, false);
     assert_eq!(start(40, false), Some((110, PLACED)));
-    // The inserted face lies on another surface slot.
     assert_eq!(start(42, false), None);
-    // An updated face keeps precedence.
     let updated = DesignPlacementFace { slot: 9, ..PLACED };
     assert_eq!(start(40, true), Some((110, updated)));
 }

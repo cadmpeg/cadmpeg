@@ -73,7 +73,6 @@ pub(super) fn termination(
     }
 }
 
-/// The centers of the hole in model space.
 pub(super) fn centers(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,

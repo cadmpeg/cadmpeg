@@ -159,8 +159,6 @@ fn codes_charged_to(report: &DecodeReport, sequence: u32) -> Vec<String> {
         .losses
         .iter()
         .filter_map(|loss| {
-            // The give-up of the entity's part carries the codec code of its
-            // cause in its text.
             if cadmpeg_ir::unknown::part::gives_up(&loss.code) && loss.message.starts_with(&part) {
                 let (_, text) = loss.message.split_once(": iges/")?;
                 return text.split_once(':').map(|(code, _)| code.to_owned());
@@ -175,10 +173,6 @@ fn codes_charged_to(report: &DecodeReport, sequence: u32) -> Vec<String> {
         .collect()
 }
 
-/// Run the overdeclared-count contract for one defective Directory Entry: the
-/// loss is charged once in both decode modes, it is the entry's only loss when
-/// no projection runs, a full decode also refuses that entry's projection, and
-/// a strict decode refuses the document on the count or on the entry given up.
 fn assert_overdeclared_contract(bytes: &[u8], sequence: u32) {
     let overdeclared = IgesLossCode::ParameterCountOverdeclared.kind();
     for depth in [
@@ -438,7 +432,6 @@ fn directory_id_serializes_identically_to_string_uri() {
         cadmpeg_core::json!(["iges:entity:directory#9", "iges:entity:directory#11"])
     );
 
-    // Also exercise parallel NativeEntity + NativeDisplayAttributes (>= 512 entries).
     let mut entities = Vec::with_capacity(600);
     entities.push(OwnedTestEntity::new(
         406,

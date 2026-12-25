@@ -16,7 +16,6 @@ use crate::test_support::occurrence_appearance_fixture::{
 
 const RED: &str = "11111111-2222-3333-4444-555555555555";
 const BLUE: &str = "00000000-2222-3333-4444-555555555555";
-/// The library of an appearance that a user stores.
 const USER_LIBRARY: &str = "9A127FB1-0000-4000-8000-000000000000";
 const NATIVE: &str = "appearance.occurrence-appearance-native";
 const ASSUMED: &str = "appearance.occurrence-appearance-assumed";
@@ -28,8 +27,6 @@ fn design(own: Option<BodyRecord>, appearances: &[Record]) -> EditableDecodeResu
     result
 }
 
-/// Each binding of the body: the last characters of the occurrence keys of
-/// its path, and its visual token.
 fn bound(result: &EditableDecodeResult) -> Vec<(Vec<String>, String)> {
     let model = &result.ir().model;
     let mut bound = model
@@ -153,7 +150,6 @@ fn the_nearest_occurrence_gives_the_appearance() {
 /// body is that of its material or set on it.
 #[test]
 fn a_body_with_an_appearance_of_the_material_library_charges_the_assumption() {
-    // A user library can store a name in place of a numbered material.
     for material in ["PrismMaterial-018", "Acrylic black mat"] {
         let own = BodyRecord {
             material,
@@ -172,21 +168,17 @@ fn a_body_with_an_appearance_of_the_material_library_charges_the_assumption() {
 fn an_unread_occurrence_appearance_charges_a_loss() {
     let set = Record::set(&[401], RED);
     let unread = [
-        // An appearance of a component that is not the root component.
         Record::set(&[], RED),
         Record {
             library: USER_LIBRARY,
             ..set.clone()
         },
-        // A member that is neither an occurrence nor a component.
         Record {
             component: 900,
             ..set.clone()
         },
-        // Occurrences that form no path.
         Record::set(&[401, 404], RED),
         Record::set(&[401, 404], RED).stored(StoredPath::Numbers),
-        // No occurrence of the design.
         Record::set(&[409], RED),
     ];
     for record in unread {

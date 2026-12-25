@@ -123,9 +123,6 @@ fn charted_blend_with_native(lift: f64) -> (ProjectedBrep, PcurveNurbs) {
     (brep, native)
 }
 
-/// [`charted_blend`] with a face on the blend whose one coedge runs along the
-/// intersection from `(0, 5, 0)` to `(10, 5, 0)` and holds the support
-/// pcurve as its FIN pcurve.
 fn charted_blend_face(lift: f64) -> ProjectedBrep {
     let (mut brep, native) = charted_blend_with_native(lift);
     let face = FaceId::mint(key("face")).unwrap();

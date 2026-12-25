@@ -238,8 +238,6 @@ fn parasolid_entity_51_definition_uses_extended_xmt_framing() {
 
 #[test]
 fn parasolid_entity_51_reference_count_is_five_plus_flags() {
-    // No two bytes of these references are the tag of a node type, so a lane
-    // read in the wrong form does not end where a record starts.
     let reference_xmt = |reference: u32| {
         (u16::try_from(reference).expect("fixture value fits u16") + 0x0503).to_be_bytes()
     };
@@ -444,8 +442,6 @@ fn extraction_rejects_zlib_members_with_invalid_integrity_trailers() {
     );
 }
 
-/// A segment index whose one wrapper holds `wrapped` and follows the `leading`
-/// members, which no index row addresses.
 fn indexed_wrapper_payload(leading: &[&[u8]], wrapped: &[u8]) -> Vec<u8> {
     let mut payload = Vec::new();
     for word in [0_u32, 9, 11, 1, 1, 24] {
@@ -969,8 +965,6 @@ fn unresolved_index_targets_do_not_probe_for_nonstructural_members() {
 
 #[test]
 fn overlapping_attribute_identifiers_are_rejected_in_one_pass() {
-    // Every sixteenth byte starts a type-79 identifier whose name runs to the
-    // stream end, so the candidates declare about 2^31 name bytes.
     let header = b"PS\0\0 (partition) SCH_TEST_1_9999";
     let first = header.len();
     let mut stream = b".".repeat(1 << 18);
@@ -1009,7 +1003,6 @@ fn overlapping_attribute_identifiers_are_rejected_in_one_pass() {
         .any(|loss| loss.code == crate::loss::NxLossCode::SourceScanBounded.kind()));
 }
 
-/// A text header ending in `**END_OF_HEADER` and `terminator_tail`.
 fn text_header(terminator_tail: &[u8]) -> Vec<u8> {
     let mut bytes = b"**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz****\n".to_vec();
     bytes.extend_from_slice(b"**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789****\n");
@@ -1105,8 +1098,6 @@ fn text_wrapped_terminators_without_a_complete_member_are_skipped() {
 
 #[test]
 fn text_wrapped_search_resumes_after_each_member() {
-    // A stored-block member carries a second envelope verbatim; that inner
-    // envelope lies inside the first member and is not a section.
     let mut inner = text_header(b"\n");
     inner.extend(zlib_compress(&partition_stream()));
     let mut bytes = text_header(b"\n");

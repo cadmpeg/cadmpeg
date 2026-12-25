@@ -21,8 +21,6 @@ fn relation(owner_ref: i64, member_refs: &[i64]) -> AsmHistoricalRelation {
     }
 }
 
-/// A triangular face `face` on the plane through the origin with the normal
-/// `normal`. Its vertices are `corners`; vertex `n` is point `n + 100`.
 fn add_face(
     topology: &mut AsmHistoricalTopology,
     face: i64,
@@ -102,7 +100,6 @@ fn topology(normal: Vector3, forward: bool, corners: [Point3; 3]) -> AsmHistoric
 
 #[test]
 fn a_face_on_the_positive_side_is_turned_by_the_axis_as_stored() {
-    // A right-handed turn about +x carries +y toward +z, the outward normal.
     let topology = topology(plane_z(), true, above_axis());
     assert_eq!(
         against(&topology, &[10], along_x(), false, TOLERANCES),

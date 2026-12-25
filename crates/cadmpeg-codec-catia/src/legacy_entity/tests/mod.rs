@@ -277,7 +277,6 @@ fn a_record_lead_depends_on_the_stream_version() {
     }
 }
 
-/// The native record of a run states a lead for each identity.
 #[test]
 fn an_early_version_stores_no_record_lead() {
     let mut run = Run::in_form(5, false, &[]);
@@ -299,7 +298,6 @@ fn an_early_version_stores_no_record_lead() {
         .is_empty());
 }
 
-/// The lead counts the names before the type token.
 #[test]
 fn a_record_lead_counts_the_names_that_follow_it() {
     let mut run = Run::new(&[]);
@@ -321,8 +319,6 @@ fn a_record_lead_counts_the_names_that_follow_it() {
     assert!(runs[0].records().expect("records").resolved);
 }
 
-/// The bytes `EA … 83` are a stamp and a head tail. The length `12` before them
-/// is no name, because its bytes are not printable.
 #[test]
 fn a_stamp_after_a_length_byte_of_a_value_is_no_identity() {
     let mut run = Run::new(&[]);

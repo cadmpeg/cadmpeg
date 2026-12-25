@@ -8,9 +8,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 const QUANTUM: f64 = 1.0e-8;
 const TOLERANCE: f64 = 1.0e-7;
-/// A marker sketch, placed on the stored frame of its support plane.
 const MARKER_SKETCH: &str = "sldprt:model:sketch#markers:1:30";
-/// A sketch projected from a B-rep face, on a frame the decoder computes.
 const FACE_SKETCH: &str = "sldprt:model:sketch#38:0:0";
 
 struct Frame {
@@ -33,7 +31,6 @@ impl Frame {
         sketch_frame_marker_transform(&sketch, QUANTUM).expect("frame")
     }
 
-    /// The model point at which `transform` places the marker pair `(a, b)`.
     fn place(&self, transform: MarkerTransform, (a, b): (f64, f64)) -> Point3 {
         let (u, v) = transform.apply(cells(a, b)).expect("placed");
         self.origin
@@ -44,9 +41,6 @@ impl Frame {
             )
     }
 
-    /// Whether every marker pair lands on the model point whose `x` and `y`
-    /// are the pair: the model-component reading of a plane whose normal is
-    /// mostly `z`.
     fn reads_model_components(&self, transform: MarkerTransform) -> bool {
         [(10.0, 20.0), (-4.0, 3.5)].into_iter().all(|(a, b)| {
             let placed = self.place(transform, (a, b));

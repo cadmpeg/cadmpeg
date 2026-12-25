@@ -123,9 +123,6 @@ pub(crate) fn append_locator_path(
     );
 }
 
-/// A Position record without ordered references. A joint is its references,
-/// its selector, and one freedom per entry; a freedom is its optional
-/// reference, its reference word, its code, and its value.
 pub(crate) struct Record<'a> {
     pub(crate) version: u32,
     pub(crate) flag: bool,
@@ -134,12 +131,10 @@ pub(crate) struct Record<'a> {
     pub(crate) rows: &'a [(u8, u32, Option<Matrix>)],
 }
 
-/// Row-major coefficients.
 type Matrix = [[f64; 4]; 4];
 
 pub(crate) type Freedom = (Option<u32>, u32, u32, f64);
 
-/// The bytes of the reference to `target` in one of its two spellings.
 pub(crate) fn reference(target: u32, typed: bool) -> Vec<u8> {
     let mut bytes = vec![1];
     bytes.extend_from_slice(&u64::from(target).to_le_bytes());
@@ -179,7 +174,6 @@ impl Record<'_> {
         }
     }
 
-    /// The scope frame of record 500, and the offset of its joint count.
     pub(crate) fn bytes(&self) -> (Vec<u8>, usize) {
         let mut bytes = Vec::new();
         super::indexed_header(&mut bytes, *b"257", 500);
@@ -240,8 +234,6 @@ impl Record<'_> {
     }
 }
 
-/// The record 500, a version-6 Position without rows and ordered references,
-/// whose two headers have the class tag `class`.
 pub(crate) fn without_references(class: [u8; 3]) -> Vec<u8> {
     let (mut bytes, _) = Record {
         version: 6,

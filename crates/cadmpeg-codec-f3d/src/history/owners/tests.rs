@@ -59,13 +59,10 @@ impl Document {
         }
     }
 
-    /// An extrusion in each component.
     fn extrusions() -> Self {
         Self::new([20, 40].map(|record| (record, DesignFeatureKind::Extrude)))
     }
 
-    /// The sketch that the Sketch scope `scope` places, whose entity is
-    /// `suffix`.
     fn place(&mut self, scope: u32, suffix: u64) -> SketchId {
         let (placement, sketch) = placed_sketch(scope + 1000, scope, suffix);
         let id = sketch.id.clone();
@@ -84,7 +81,6 @@ impl Document {
             .unwrap()
     }
 
-    /// Make the extrusion `record` one of a profile of `sketch`.
     fn extrude(&mut self, record: u32, sketch: &SketchId) {
         self.scope(record).swept_selection = Some(DesignSweptSelection {
             profile: Some(DesignSelectedProfile::Sketch(sketch.clone())),
@@ -92,7 +88,6 @@ impl Document {
         });
     }
 
-    /// Give the feature `record` a result body of the component at `definition`.
     fn result(&mut self, record: u32, definition: usize) {
         let body = body(&record.to_string());
         self.definitions[definition].bodies.push(body.clone());
@@ -144,7 +139,6 @@ impl Document {
         (owned, losses)
     }
 
-    /// The position of the component that owns the feature `record`.
     fn owner(&self, record: u32) -> Option<usize> {
         let (owned, _) = self.read();
         let owner = self.feature(&owned, record).owner.clone()?;
@@ -684,9 +678,6 @@ fn a_feature_of_consumed_bodies_belongs_to_the_definition_that_owns_their_histor
     assert_eq!(document.owner(20), Some(1));
     assert!(document.read().1.is_empty());
 
-    // A pair without an owner, a history that no scope binds, a scope that
-    // the body history gives no inactive body, and a body of another
-    // definition leave the naming space in force.
     assert!(changed(&document, &[20], &[20], &[]).is_empty());
     assert!(changed(&document, &[], &[20], HOLDER).is_empty());
     assert!(changed(&document, &[20], &[], HOLDER).is_empty());
@@ -699,7 +690,6 @@ fn a_feature_of_consumed_bodies_belongs_to_the_definition_that_owns_their_histor
     document.definitions[1].bodies.push(current.clone());
     assert_eq!(changed(&document, &[20], &[20], HOLDER), owned);
 
-    // The blob of the feature has no history-only pair, and another blob has.
     let elsewhere = pair_of("BREP.b.smbh", None, 1000);
     let same = std::mem::replace(&mut document.native.design_body_bindings[0], elsewhere);
     assert!(changed(&document, &[20], &[20], HOLDER).is_empty());
@@ -709,12 +699,10 @@ fn a_feature_of_consumed_bodies_belongs_to_the_definition_that_owns_their_histor
     document.definitions[0].bodies.push(current);
     assert!(changed(&document, &[20], &[20], HOLDER).is_empty());
 
-    // The outputs of a feature decide where it has some.
     document.definitions[0].bodies.clear();
     document.result(20, 0);
     assert_eq!(document.owner(20), Some(0));
 
-    // A feature that keeps the state changes no body.
     let mut document = Document::extrusions();
     history(&mut document, 20, 8, 8);
     document.native.design_body_bindings = vec![blob_pair(None, 1000)];
@@ -773,12 +761,6 @@ fn history_state(history: &str, state_id: i64, node: i64) -> crate::test_support
 }
 #[test]
 fn product_history_owner_follows_the_component_that_creates_the_edited_body() {
-    // Component 0's naming space precedes record 20, which creates its body
-    // in history "a" (state 2). Component 1's naming space follows at 30, and
-    // record 40 edits the body of component 0 again (state 2 to 3) after it;
-    // record 50 creates component 1's own body in history "b". The
-    // naming-space position puts record 40 in component 1; the body history
-    // it continues puts it in component 0.
     let mut document =
         Document::new([20, 40, 50].map(|record| (record, DesignFeatureKind::Extrude)));
     for (record, previous, state) in [(20, 1, 2), (40, 2, 3), (50, 1, 5)] {

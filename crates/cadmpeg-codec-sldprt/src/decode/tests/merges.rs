@@ -20,8 +20,6 @@ fn brep_merge_moves_arena_records_without_copying_identities() {
     assert_eq!(target.points[0].id.as_str().as_ptr(), identity_storage);
 }
 
-/// The derived-hierarchy note of merged sites whose derived bodies take
-/// their kind as `kinds` say.
 fn merged_derived_note(kinds: [crate::brep::site::DerivedKind; 2]) -> String {
     let [first, second] = kinds.map(|kind| {
         let mut brep = Brep::default();
@@ -56,8 +54,6 @@ const ABSENT: crate::brep::site::DerivedKind = crate::brep::site::DerivedKind {
     absent: true,
 };
 
-/// Sites whose derived bodies take a stated kind in one and the kind of
-/// their faces in another say both.
 #[test]
 fn merged_derived_hierarchies_name_both_kind_sources() {
     assert_eq!(

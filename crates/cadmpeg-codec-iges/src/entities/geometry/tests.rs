@@ -15,7 +15,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{classify_control_point_plane, ControlPointPlane, PlanarPairBudget};
 
-/// The circle carrier of the first curve of `result`.
 #[track_caller]
 fn first_circle(
     result: &cadmpeg_ir::codec::DecodeResult,
@@ -818,8 +817,6 @@ fn decode_accepts_rounded_transformed_circular_arc_frame() {
 
 #[test]
 fn decode_gives_up_transform_roundoff_beyond_its_declared_precision_as_undecoded() {
-    // IGES states no receiver tolerance for orthonormality, so the decoder's
-    // interval admission is its own bound: a pinned decode accepts the file.
     let mut pinned = DecodeOptions::default();
     pinned.strictness.pinned = true;
     let result = IgesCodec
@@ -975,8 +972,6 @@ fn type126_parallel_staging_matches_serial_and_refuses_deterministically() {
     assert_eq!(result.ir().geometry.edges.len(), 72);
     assert_lossless(&result);
 
-    // Hit max_entities inside the parallel Type 126 pass (past chunk 0 of 32 curves).
-    // Directory parse charges 72 entities; each Type 126 curve charges 6 entities.
     let mut options = DecodeOptions::default();
     options.policy.limits.max_entities = 72 + 40 * 6 + 3;
     let err = IgesCodec

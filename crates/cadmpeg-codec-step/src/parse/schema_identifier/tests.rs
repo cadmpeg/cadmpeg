@@ -7,7 +7,6 @@
 
 use super::AdmittedSchemaIdentifier;
 
-/// The admitted form of one identifier, as one comparable value.
 #[derive(Debug, PartialEq, Eq)]
 enum Admitted {
     /// The classifier rejects the identifier.
@@ -47,24 +46,13 @@ fn admitted_identifiers_keep_numeric_components_with_named_roots() {
 #[test]
 fn classifier_rejects_identifiers_that_do_not_parse() {
     let cases = [
-        // A negative number has no leading zero either, so `-01` is not a
-        // component number and the component has no form.
         "AP242 { 1 0 10303 442 -01 1 4 }",
-        // An ASN.1 identifier uses letters, digits, and hyphens only.
         "AP242 { 1 0 10303 442 invalid_ 1 4 }",
-        // An ASN.1 identifier starts with a lowercase letter, so an uppercase
-        // spelling of a registered identifier has no component form. The
-        // identifier does not parse, so the range rule does not apply to it.
         "AP242 { ISO 40 }",
         "AP242 { Iso 40 }",
-        // A numeric component has no leading zero.
         "AP242 { 01 0 }",
-        // An object identifier has at least two components.
         "AP242 { 1 }",
-        // An identifier that opens a brace closes it at the end.
         "AP242 { 1 40",
-        // A schema name is an EXPRESS simple_id: a letter, then letters,
-        // digits, or underscores.
         "9AP242",
         "_AP242",
         "",

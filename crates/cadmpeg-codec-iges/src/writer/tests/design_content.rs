@@ -10,7 +10,6 @@ use cadmpeg_test_support::design::with_design_content;
 
 use crate::IgesVersion;
 
-/// The tetrahedron without entity labels or levels.
 fn tetrahedron_without_design_content() -> CadIr {
     let mut ir = tetrahedron();
     ir.model.attributes.clear();

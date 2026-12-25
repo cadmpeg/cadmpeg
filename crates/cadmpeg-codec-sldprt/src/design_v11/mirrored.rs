@@ -6,14 +6,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
-/// The class of a mirrored part: a mirrored copy of another part's bodies.
 const MIRRORED_PART_CLASS: &str = "moMirrorStock_c";
-/// The class of a saved body: a copy of a body of another part.
 const SAVED_BODY_CLASS: &str = "moSavedExtBody_c";
-/// The class of an inserted part: a copy of the bodies of another part.
 const INSERTED_PART_CLASS: &str = "moStock_c";
 
-/// The loss and the unread link fields of a copy of a body of another part, by its `class`.
 fn link_unread(class: Option<&str>) -> Option<(SldprtLossCode, &'static str)> {
     match class? {
         MIRRORED_PART_CLASS => Some((
@@ -33,8 +29,6 @@ fn link_unread(class: Option<&str>) -> Option<(SldprtLossCode, &'static str)> {
     }
 }
 
-/// States each mirrored part, inserted part and saved body as a stored copy that keeps its link to
-/// the source part.
 pub(super) fn project(
     features: &mut [Feature],
     histories: &[FeatureHistory],

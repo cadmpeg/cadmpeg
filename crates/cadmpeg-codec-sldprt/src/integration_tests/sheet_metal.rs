@@ -21,8 +21,6 @@ fn source_kind(operation: &FeatureOperation) -> Option<&str> {
     }
 }
 
-/// The parameter that states the thickness of the one sheet-metal rule of
-/// `ir`, which `case` decodes.
 #[track_caller]
 fn rule_thickness<'a>(
     ir: &'a cadmpeg_ir::document::CadIr,
@@ -95,13 +93,11 @@ fn template_defaults_reference_the_projected_parameters_and_apply_the_rule() {
         cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind::ApplyRule { rule: id, bodies: None }
         if id == &rule.id
     ));
-    // The rule states both values, so the operation does not repeat them.
     assert!(
         sheet.native_options.is_empty(),
         "{:?}",
         sheet.native_options
     );
-    // `D2` has no unit without a readable allowance form.
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.code == crate::loss::SldprtLossCode::DesignNativeValueOmitted.kind()
             && loss.message.contains("native parameter D2")
@@ -364,7 +360,6 @@ fn is_length(ir: &cadmpeg_ir::document::CadIr, id: &cadmpeg_ir::design::ids::Par
     })
 }
 
-/// The one rule of a part whose template states the Keywords `dimensions`.
 fn rule_of(dimensions: &str) -> Vec<cadmpeg_ir::design::ops::sheet_metal::SheetMetalRule> {
     let keywords = format!(
         r#"<Keywords><Feature Name="Rule" Type="Label A" id="31">{dimensions}</Feature></Keywords>"#
@@ -616,7 +611,6 @@ fn a_template_value_the_rule_does_not_state_stays_an_option() {
         .map(cadmpeg_ir::design::names::CodecName::as_str)
         .collect::<Vec<_>>();
     assert_eq!(options, ["sldprt:D9"]);
-    // Every dimension is still a parameter of the design.
     assert_eq!(ir.design.parameters.len(), 3);
 }
 

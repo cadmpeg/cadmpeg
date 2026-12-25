@@ -61,9 +61,6 @@ impl From<DesignPositionVersion> for u32 {
     }
 }
 
-/// The numbers of zero bytes that can end the Position suffix, the more likely
-/// first, by the version of the operation base type in the type table of the
-/// segment.
 pub(crate) fn suffix_zero_counts(operation_base: Option<u32>) -> &'static [usize] {
     const LONG: usize = suffix::ZERO_TAIL_VALUE.len();
     if operation_base == Some(1) {
@@ -107,7 +104,6 @@ pub(crate) struct DesignCapturedFreedom {
 
 impl DesignCapturedJoint {
     fn encoded_len(&self) -> Option<usize> {
-        // The selector and the freedom count.
         let mut length = 4 + 4;
         for reference in &self.references {
             length += reference_len(reference)?;
@@ -119,8 +115,6 @@ impl DesignCapturedJoint {
     }
 }
 
-/// The bytes of a freedom beside its reference: the leading word and value, two
-/// words, the value, and the trailing byte.
 pub(crate) const FREEDOM_FIXED_LEN: usize = 4 + 8 + 4 + 4 + 8 + 1;
 
 fn reference_len(reference: &ReferenceFields<String, String>) -> Option<usize> {

@@ -9,8 +9,6 @@ use crate::design_v11::tests::has_loss;
 use crate::loss::CatiaLossCode;
 use crate::test_support::test_feature_tree::{named_part, NamedEntity, Property};
 
-/// A part whose body lists the sketch and `user`, and whose profile record
-/// states the sketch with the identity of the body or with a different one.
 fn stating(user: NamedEntity, same: bool, operands: Vec<NamedEntity>) -> EditableDecodeResult {
     let listed = 0x1000 + u32::from(SKETCH);
     let identity = if same { listed } else { listed ^ 1 };
@@ -38,7 +36,6 @@ fn stating(user: NamedEntity, same: bool, operands: Vec<NamedEntity>) -> Editabl
     result
 }
 
-/// The records that select a line of the sketch, from the record `edge`.
 fn sketch_edge(edge: u8) -> [NamedEntity; 3] {
     [
         NamedEntity::new(edge, "FeatureWIREREDGE").one("Label", edge + 1),
@@ -49,8 +46,6 @@ fn sketch_edge(edge: u8) -> [NamedEntity; 3] {
     ]
 }
 
-/// A revolve whose profile states another identity for its sketch than the
-/// body takes no axis and no line of that sketch.
 #[test]
 fn a_revolve_takes_no_axis_of_a_sketch_that_its_profile_withholds() {
     let principal = |class| vec![NamedEntity::new(21, class).one("PlanarSupport", 41)];
@@ -76,7 +71,6 @@ fn a_revolve_takes_no_axis_of_a_sketch_that_its_profile_withholds() {
     }
 }
 
-/// An axis of a sketch that the profile does not withhold stays a pick.
 #[test]
 fn a_revolve_keeps_the_axis_of_another_sketch() {
     let shaft = NamedEntity::new(USER, "Shaft")

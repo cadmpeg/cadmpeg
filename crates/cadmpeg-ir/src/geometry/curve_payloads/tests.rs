@@ -316,8 +316,6 @@ fn the_cache_first_curve_admissions_refuse_every_non_finite_form_scalar() {
         wire["cache"]["form"]["solved_range"],
         cadmpeg_core::json!([1.0, null])
     );
-    // `RevisionCacheForm` is internally tagged and its parameterization is a
-    // newtype variant, so the interval is one level up from the variant name.
     assert_eq!(
         wire["cache"]["form"]["cache"]["interval"],
         cadmpeg_core::json!([2.0, null])

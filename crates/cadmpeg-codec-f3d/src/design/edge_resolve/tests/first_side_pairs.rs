@@ -19,9 +19,6 @@ fn side(header_value: i32, scalars: &[i32]) -> DesignTopologyRecipeSide {
     }
 }
 
-/// A member whose first side names references 1, 3, and 2, with the shared
-/// edge lanes listed in reference order and local topology order 3, 1, 2.
-/// The context of one recipe reference. `face_slot` is its preceding face.
 fn reference_context(
     ordinal: usize,
     face_slot: Option<usize>,
@@ -71,8 +68,6 @@ fn proven_operand(record_index: u32, edge: i64) -> DesignEdgeOperand {
     operand
 }
 
-/// A proven member on edge 10, a member with candidates 11 and 12, and a
-/// member whose only candidate is 12.
 fn members() -> Vec<DesignEdgeOperand> {
     vec![
         proven_operand(10, 10),

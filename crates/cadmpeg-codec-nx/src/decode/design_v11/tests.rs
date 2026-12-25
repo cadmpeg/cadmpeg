@@ -18,7 +18,6 @@ use crate::native::operation::{
     ArrangementRecord, BodyOperand, Operation, ParameterUse, SketchRecord,
 };
 
-/// The operation `key` of a feature history.
 pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Operation {
     Operation {
         id: FeatureId::mint(format!("nx:feature-history:feature#{key}")).expect("id"),
@@ -57,7 +56,6 @@ fn stated_root(ir: &mut CadIr) -> (ProductDefinitionId, bool) {
         .expect("root definition")
 }
 
-/// States `history` in `ir`, and returns the losses it charges.
 pub(super) fn project_history(ir: &mut CadIr, history: &History) -> Vec<LossNote> {
     let (definition, _) = stated_root(ir);
     let mut losses = Vec::new();
@@ -100,7 +98,6 @@ pub(super) fn project_history(ir: &mut CadIr, history: &History) -> Vec<LossNote
     losses
 }
 
-/// The design of one operation.
 fn stated(operation: Operation) -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.bodies = vec![body("1"), body("2")];
@@ -130,7 +127,6 @@ fn body(key: &str) -> Body {
     }
 }
 
-/// A model of `bodies` whose native namespace binds segment stream 1 to a body.
 fn ir_with_bound_segment(bodies: Vec<Body>) -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.bodies = bodies;
@@ -409,9 +405,6 @@ fn parameter_of(key: &str) -> Dimension<cadmpeg_ir::scalar::Length> {
     Dimension::Parameter(ParameterId::mint(format!("nx:om-entry-0:parameter#{key}")).unwrap())
 }
 
-/// A use whose operand role is unread is an option of the operation under the
-/// use's own id. A use of no stated parameter charges a loss that names the
-/// feature.
 #[test]
 fn an_operation_binds_each_consumed_expression_and_charges_the_rest() {
     let mut source = operation("blend", "BLEND", Definition::EdgeBlend);
@@ -657,8 +650,6 @@ fn a_body_operand_is_of_the_state_that_enters_its_operation() {
     assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
 
-/// A hole whose axis line is read and whose entry is not lies on that line,
-/// with no drilling direction.
 #[test]
 fn a_hole_axis_is_a_coincidence_and_no_direction() {
     use cadmpeg_ir::design::ops::dressup::HolePositions;
@@ -702,7 +693,6 @@ fn a_hole_axis_is_a_coincidence_and_no_direction() {
     assert!(directed.direction.is_some());
 }
 
-/// The expression tree and the native evaluation survive a CADIR write.
 #[test]
 fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
     use cadmpeg_ir::design::edit::{evaluate, Value};

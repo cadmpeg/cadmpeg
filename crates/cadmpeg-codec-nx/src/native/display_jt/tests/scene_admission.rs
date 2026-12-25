@@ -19,7 +19,6 @@ fn base_node(
     }
 }
 
-/// A scene graph that holds only `base`, as object 7.
 fn single_node_scene(
     base: &crate::native::display_jt::DisplayJtBaseNodeData,
 ) -> crate::native::display_jt::JtSceneGraph<'_> {

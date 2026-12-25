@@ -93,9 +93,6 @@ fn feature(id: &str, family: OperationFamily) -> Feature {
     )
 }
 
-/// The unit cube with a timeline of an unresolved sketch and extrude, and
-/// four parameters: `Width = 60 mm`, `Half = Width / 2`, `Wall` in another
-/// dialect, and the extrude's `D1 = 2 mm`.
 fn scoped_cube() -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let timeline = ContainerId::mint("test:design:container#timeline").expect("identity grammar");
@@ -178,7 +175,6 @@ fn write_bytes(ir: &CadIr) -> (ExportReport, CadIr, Vec<u8>) {
     write_bytes_as(ir, MissingStateForm::GeometryTrue)
 }
 
-/// [`write_bytes`] in the form `missing_states`.
 fn write_bytes_as(ir: &CadIr, missing_states: MissingStateForm) -> (ExportReport, CadIr, Vec<u8>) {
     let mut bytes = Vec::new();
     let report = F3dCodec
@@ -190,11 +186,8 @@ fn write_bytes_as(ir: &CadIr, missing_states: MissingStateForm) -> (ExportReport
     (report, decoded.into_parts().0, bytes)
 }
 
-/// The item tail of a decoded scope: its family, state bytes, `s0`, `s1`,
-/// and current and preceding history-state identities.
 type Tail = (String, [u8; 3], bool, bool, Option<i64>, Option<i64>);
 
-/// The item tails of the decoded scopes that store one, in record order.
 fn tails(decoded: &CadIr) -> Vec<Tail> {
     let mut scopes = f3d_native(decoded).design_parameter_scopes;
     scopes.sort_by_key(|scope| scope.record_index);
@@ -214,8 +207,6 @@ fn tails(decoded: &CadIr) -> Vec<Tail> {
         .collect()
 }
 
-/// Makes the records of each of `ids` fail to write in every attempt on
-/// this thread while the returned guard lives.
 #[must_use]
 fn fail_records<'a>(ids: impl IntoIterator<Item = &'a str>) -> FailingRecords {
     super::FAIL_RECORDS.with(|fail| {
@@ -224,7 +215,6 @@ fn fail_records<'a>(ids: impl IntoIterator<Item = &'a str>) -> FailingRecords {
     FailingRecords
 }
 
-/// Clears the identities [`fail_records`] made fail when it drops.
 struct FailingRecords;
 
 impl Drop for FailingRecords {
@@ -733,7 +723,6 @@ fn edited_design_parameters_replace_the_native_records() {
     ir.design.parameters[0].definition = neutral(number(70.0, Some(UnitSymbol::Mm)));
     ir.design.parameters[0].value = Some(ParameterValue::Number(crate::test_support::real(70.0)));
     let record = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#0";
-    // The design parameter restates the native record.
     ir.design.parameters[0].id = crate::ids::neutral_parameter_id_of(record, 700);
     f3d_native_mut(&mut ir).design_parameters.push(
         crate::records::parameters::DesignParameter::try_from(
@@ -1170,9 +1159,6 @@ fn an_integer_parameter_is_written_as_a_real_with_a_note() {
 }
 
 mod configurations;
-/// A Base Feature design written beside native B-rep records checks a body
-/// visibility against the key its body has before the history stream keys
-/// the bodies from `0`.
 #[test]
 fn a_base_feature_design_checks_a_body_visibility_before_it_rekeys_the_bodies() {
     let mut ir = scoped_cube();

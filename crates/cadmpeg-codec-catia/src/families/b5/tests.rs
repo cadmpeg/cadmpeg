@@ -69,7 +69,6 @@ fn revolution_profile_resolves_through_a_wrapped_plane_pcurve() {
     )
     .expect("point on the revolution")
     .get();
-    // The scale halves the angle, which starts at the reference axis.
     let (sin, cos) = (0.5 + std::f64::consts::FRAC_PI_4).sin_cos();
     let expected = cadmpeg_ir::math::Point3::new(cos, 4.0, -sin);
     assert!(point.distance(expected) < 1.0e-12, "{point:?}");

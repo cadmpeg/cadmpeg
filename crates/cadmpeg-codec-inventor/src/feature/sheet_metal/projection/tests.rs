@@ -82,7 +82,6 @@ fn item(feature: &TestFeature, record: u32, neutral: bool) -> HistoryItem<'stati
     }
 }
 
-/// The losses of the plates that `nodes` and `operations` leave native.
 fn plate_notes(
     refusals: &Refusals,
     nodes: &[Node],
@@ -200,7 +199,6 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
                 .expect("pair"),
             1
         );
-        // Only a plate carries a refusal; a refused bend is counted by its own loss.
         let notes = plate_notes(&refusals, &nodes(&items), &operations);
         assert_eq!(notes.len(), missing);
         if missing == 1 {
@@ -315,13 +313,11 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
         refusal(attachment(&fixture.plate, &index, &inventory)),
         Err(PlateRefusal::EdgeName)
     );
-    // Edge item 53 has record ordinal 52 and names selector source 61.
     let key = ("fixture".to_owned(), 61);
     inventory
         .edge_inputs
         .historical_generators
         .insert(key.clone(), vec![5]);
-    // A revision selected through another edge item does not select this item.
     inventory
         .edge_inputs
         .historical
@@ -334,7 +330,6 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
         .edge_inputs
         .historical
         .insert(key.clone(), straight_edge(52, 2.0));
-    // A revision without its selector generators has no producer.
     inventory.edge_inputs.historical_generators.remove(&key);
     assert_eq!(
         refusal(attachment(&fixture.plate, &index, &inventory)),
@@ -358,7 +353,6 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
         }]
     );
     assert_eq!(native, "inventor:pmdc:feature-property#fixture-10");
-    // A generated name, when present, proves the edge first.
     let mut index = index;
     index
         .edge_names
@@ -422,7 +416,6 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    // The generating feature is a preceding neutral producer.
     let mut accepted = items(true);
     let mut refusals = Refusals::default();
     assert_eq!(
@@ -437,7 +430,6 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
         0
     );
     assert!(accepted[1].neutral);
-    // A native generator leaves the plate native.
     let mut rejected = items(false);
     assert_eq!(
         reject_unresolved_inputs(
@@ -476,7 +468,6 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
     ))
     .expect("notes");
     assert!(wire.contains("input-producer"));
-    // A generator that names no feature record of the segment leaves it native.
     inventory
         .edge_inputs
         .historical_generators
@@ -495,7 +486,6 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
     );
 }
 
-/// A pattern feature record at `ordinal`, with the header of a feature record.
 fn pattern_record(ordinal: u32, source_index: Option<u32>) -> crate::feature::PmDcPatternFeature {
     let base = crate::test_support::sheet_metal::feature(ordinal, &[]);
     let mut payload = cadmpeg_core::serde_erase::json::to_value(&*base).expect("payload");
@@ -562,8 +552,6 @@ fn a_pattern_feature_generates_a_historical_attachment_edge() {
             crate::feature::history_feature_id(&pattern.identity).expect("id")
         ])
     );
-    // A source index shared by a feature record and a pattern feature record
-    // names no unique generator.
     inventory.edge_inputs.historical_generators.insert(
         ("fixture".to_owned(), 61),
         vec![feature.header.source_index],

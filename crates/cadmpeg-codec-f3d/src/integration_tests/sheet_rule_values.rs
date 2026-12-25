@@ -22,8 +22,6 @@ const VALUES_ASSUMED: &str = "feature.sheet-metal-rule-values-assumed";
 const MASK_ORDER_ASSUMED: &str = "feature.sheet-metal-settings-mask-order-assumed";
 const SLOT_ROLE_ASSUMED: &str = "feature.sheet-metal-settings-slot-role-assumed";
 
-/// The design of `bytes`, its one sheet-metal operation, and the codes of its
-/// losses.
 fn sheet(bytes: &[u8]) -> (Value, Value, Vec<String>) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -43,7 +41,6 @@ fn charged(codes: &[String], detail: &str) -> bool {
     codes.iter().any(|code| code.ends_with(detail))
 }
 
-/// The one rule of the design.
 fn rule(ir: &Value) -> &Value {
     let rules = rows(&ir["design"]["sheet_metal_rules"]);
     assert_eq!(rules.len(), 1, "{rules:#?}");

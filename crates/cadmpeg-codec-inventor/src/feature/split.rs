@@ -28,15 +28,10 @@ pub(crate) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0xba, 0xa8, 0x71, 0x83, 0xd3, 0x11, 0x34, 0x7b, 0xc0, 0x00, 0xe3, 0x95, 0x45, 0xdf, 0x72, 0x4f,
 ]));
 
-/// Slot-0 mode that splits a solid into every resulting side.
 const SPLIT_SOLID: u16 = 3;
-/// Slot-3 tool value that selects the slot-4 sketch profile selections.
 const TOOL_SKETCH: u16 = 1;
-/// Slot-3 tool value that selects the slot-5 work plane.
 const TOOL_WORK_PLANE: u16 = 2;
-/// Slot-3 tool value that selects the slot-8 surface-body wrapper.
 const TOOL_SURFACE: u16 = 3;
-/// Slot of the solid-split result collection.
 const RESULT_SLOT: usize = 9;
 
 pub(crate) const SPLIT_ENUM_TYPE: [u8; 16] = [
@@ -72,7 +67,6 @@ fn slots(source: &PmDcFeature) -> Option<&[PmDcReference; 10]> {
 struct Operands<R>(R);
 
 impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
-    /// The record a qualified `reference` names, when it has `type_id`.
     fn record(
         &self,
         reference: PmDcReference,
@@ -85,7 +79,6 @@ impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
         (property.identity.type_id == RecordTypeId::from_bytes(type_id)).then_some(property)
     }
 
-    /// The value of an auxiliary enumeration that states `expected_type`.
     fn enumeration(
         &self,
         reference: PmDcReference,
@@ -102,7 +95,6 @@ impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
         }
     }
 
-    /// The value of a Boolean with no name and a zero name value.
     fn unnamed_boolean(&self, reference: PmDcReference, type_id: [u8; 16]) -> Option<bool> {
         match &self.record(reference, type_id)?.kind {
             PmDcFeaturePropertyKind::Boolean {
@@ -114,7 +106,6 @@ impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
         }
     }
 
-    /// The entries of a type-2 reference list of `expected` family.
     fn references(
         &self,
         reference: PmDcReference,
@@ -188,7 +179,6 @@ impl NativeReason {
     }
 }
 
-/// The operation of a split feature in one of the decoded operand forms.
 pub(crate) fn noted<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
@@ -316,8 +306,6 @@ pub(crate) fn noted<'a>(
     })
 }
 
-/// The sketch tool that the slot-4 boundary patch selects: its record id and
-/// the sketch curves of its distinct profile selections.
 fn sketch_selection<'a>(
     patches: PmDcReference,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
@@ -368,8 +356,6 @@ pub(crate) fn output_slot(operation: &Operation) -> usize {
     }
 }
 
-/// The datum-plane feature of a work plane whose frame admits and whose
-/// history position precedes the split at `split`.
 fn plane_feature(
     token: &str,
     ordinal: u32,
@@ -494,8 +480,6 @@ pub(super) fn project(
     Some(Ok(result))
 }
 
-/// The losses of an admitted split: each assumed reading and each operand that
-/// stays native.
 fn charge_assumptions(
     source: &PmDcFeature,
     operation: &Operation,
@@ -572,8 +556,6 @@ fn parse_split_boolean(
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     parse_property(source, version, "split Boolean", |cursor| {
-        // Segment major versions with class-offset words store no name and no
-        // name value.
         let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
             0
         } else {
@@ -686,10 +668,6 @@ pub(crate) mod tests {
             properties_at(0, tool)
         }
 
-        /// Ordinals `base` + 1 to 10: mode, solid control, tool kind,
-        /// patches, side control, input selection, result collection, target
-        /// body, and the two result bodies. Ordinal `base` + 11 is a surface
-        /// tool.
         pub(crate) fn properties_at(base: u32, tool: u16) -> Vec<PmDcFeatureProperty> {
             let packed = |values: &[u32]| {
                 packed_list(
@@ -734,8 +712,6 @@ pub(crate) mod tests {
             plane_split_at(0, 0, PLANE)
         }
 
-        /// A solid split at `ordinal` over [`properties_at`] with `base`,
-        /// using the work plane at ordinal `plane`.
         pub(crate) fn plane_split_at(ordinal: u32, base: u32, plane: u32) -> PmDcFeature {
             test_feature(
                 ordinal,

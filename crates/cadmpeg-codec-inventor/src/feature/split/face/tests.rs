@@ -170,7 +170,6 @@ fn face_split_reads_several_items_and_charges_the_count() {
     );
 }
 
-/// The face fixture with a second face item that lists `selectors`.
 fn several_face_items(selectors: &[u32]) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     let (source, mut properties) = fixture(false);
     let mut second = crate::feature::tests::test_property(75, face_item(selectors));
@@ -528,7 +527,6 @@ fn sketch_face_split_resolves_its_profile_wire_curves_and_keeps_result_body() {
             .code
     );
 
-    // Unresolved sketch history or missing label retains the feature natively.
     let mut losses = Vec::new();
     assert!(split::project(&ctx, &source, None, &index, &history, &mut losses).is_none());
     assert_eq!(
@@ -702,7 +700,6 @@ fn solid_split_reads_a_sketch_tool_and_more_than_two_results() {
         let (source, properties) = sketch_body_split(3, results);
         assert!(admit_sketch(&source, &properties).is_err(), "{results:?}");
     }
-    // A sketch tool beside a work plane or a surface is refused.
     for slot in [5, 8] {
         for stored in [
             reference(70),
@@ -713,7 +710,6 @@ fn solid_split_reads_a_sketch_tool_and_more_than_two_results() {
             assert!(admit_sketch(&source, &properties).is_err(), "slot {slot}");
         }
     }
-    // Sketch curves that do not resolve keep the record native.
     let (source, properties) = sketch_body_split(3, &[70, 71]);
     assert!(admit(&source, &properties).is_err());
 }
@@ -752,7 +748,6 @@ fn body_trim_reads_a_sketch_tool_and_keeps_its_side_native() {
             "qualifier {slot}"
         );
     }
-    // Sketch curves that do not resolve keep the record native.
     let (source, properties) = sketch_body_split(1, &[]);
     assert!(admit(&source, &properties).is_err());
 }

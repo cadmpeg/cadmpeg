@@ -291,8 +291,6 @@ fn duplicate_model_surface_ids_remove_native_carrier() {
 
 #[test]
 fn placed_carriers_resolve_each_row_namespace_once() {
-    // Selecting the row namespace again for every candidate surface would
-    // visit about ROWS * ROWS * ROWS / 2 = 4e9 surface rows here.
     const ROWS: u32 = 2_000;
     let mut scan = crate::test_support::empty_container_scan();
     scan.surfaces

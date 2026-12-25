@@ -323,7 +323,6 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
     );
 }
 
-/// A base name of a Design asset folder that a record id escapes.
 const ESCAPED_ASSET_BASE: &str = "Fusion Asset: 100%";
 
 #[test]

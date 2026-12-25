@@ -191,7 +191,6 @@ pub(crate) fn decode_compact_rotation_frame_prefix(
     Some((slots, view.read_len()))
 }
 
-/// Expand a compact plane rotation and origin into two support directions.
 pub(crate) fn decode_compact_plane_rotation(
     body: &[u8],
     cache: &ScalarCache,
@@ -337,8 +336,6 @@ impl ScalarCache {
     }
 }
 
-// Only prefixes decoded by the generic row/f9 lane belong here. Other scalar
-// lanes must classify their own prefixes before delegating to this lane.
 const GENERIC_LANE_OPENERS: &[u8] = &[
     0x0d, 0x0f, 0x18, 0x29, 0x2a, 0x2d, 0x2e, 0x2f, 0x41, 0x42, 0x43, 0x46, 0x47, 0x48, 0x4b, 0x5e,
     0x66, 0x67, 0x68, 0x6a, 0x71, 0x76, 0x77, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a,
@@ -346,7 +343,6 @@ const GENERIC_LANE_OPENERS: &[u8] = &[
     0xdf, 0xe4, 0xe6, 0xe8,
 ];
 
-/// Decode one scalar in a row or `f9` scalar lane using its section cache.
 pub(crate) fn decode_in_lane(
     data: &[u8],
     offset: usize,
@@ -412,11 +408,6 @@ pub(crate) fn decode_in_row_lane(
     decode_in_lane(data, offset, cache)
 }
 
-/// Decode one scalar in a complete positional pcurve parameter lane.
-///
-/// Pcurve rows use the generic row forms first. Their remaining seven-byte
-/// positive DICT forms are selected by the pcurve grammar, so they are tried
-/// only after the generic lane declines the prefix.
 pub(crate) fn decode_in_pcurve_lane(
     data: &[u8],
     offset: usize,
@@ -425,7 +416,6 @@ pub(crate) fn decode_in_pcurve_lane(
     decode_in_row_lane(data, offset, cache).or_else(|| decode_positive_dict(data, offset))
 }
 
-/// Decode one scalar in a positional surface-row lane.
 pub(crate) fn decode_in_surface_row_lane(
     data: &[u8],
     offset: usize,
@@ -507,10 +497,6 @@ pub(crate) fn decode_in_torus_row_lane(
     decode_in_surface_row_lane(data, offset, cache)
 }
 
-/// Decode the first coordinate of a tabulated-cylinder directrix control point.
-///
-/// This lane has its own signed DICT lattices and fixed-width forms. They take
-/// precedence over the same prefix bytes in positional surface-row lanes.
 pub(crate) fn decode_tabulated_cylinder_first_coordinate(
     data: &[u8],
     offset: usize,
@@ -700,8 +686,6 @@ fn decode_second_coordinate_lane(
     decode_in_surface_row_lane(data, offset, cache)
 }
 
-/// Whether `byte` opens a dedicated scalar form in the second
-/// directrix-coordinate lane.
 pub(crate) fn is_tabulated_cylinder_second_coordinate_opener(byte: u8) -> bool {
     matches!(
         byte,
@@ -812,8 +796,6 @@ pub(crate) fn decode_named_positive_dict_scalar(
     decode_in_lane(data, offset, cache)
 }
 
-/// Whether a byte opens a dedicated coordinate form in the named-local-system
-/// lane rather than a generic compact scalar or cache reference.
 pub(crate) fn is_named_local_system_coordinate_opener(byte: u8) -> bool {
     matches!(
         byte,
@@ -821,7 +803,6 @@ pub(crate) fn is_named_local_system_coordinate_opener(byte: u8) -> bool {
     )
 }
 
-/// Read a complete full-width section scalar image.
 pub(crate) fn decode_section_full_width_scalar(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     use crate::layout::section_full_width_scalar;
     let end = offset.checked_add(section_full_width_scalar::LEN)?;
@@ -854,8 +835,6 @@ pub(crate) fn decode_model_reference_coordinate(
     decode_tabulated_cylinder_second_coordinate(data, offset, cache)
 }
 
-/// Decode a complete twelve-slot support frame using the local-system macro
-/// language shared by feature definitions and curve-equation entities.
 pub(crate) fn decode_explicit_local_system_slots(
     body: &[u8],
     cache: &ScalarCache,
@@ -863,7 +842,6 @@ pub(crate) fn decode_explicit_local_system_slots(
     decode_local_system_slots(body, cache, LocalSystemVariant::Explicit)
 }
 
-/// Decode the feature-definition variant of the twelve-slot support frame.
 pub(crate) fn decode_feature_local_system_slots(
     body: &[u8],
     cache: &ScalarCache,
@@ -871,10 +849,6 @@ pub(crate) fn decode_feature_local_system_slots(
     decode_local_system_slots(body, cache, LocalSystemVariant::Feature)
 }
 
-/// Decode the leading `f9 4 3` planar frame of a saved section conic.
-///
-/// Saved conic records may store additional fields after the frame, so the
-/// consumed byte count is returned with the expanded frame.
 pub(crate) fn decode_saved_conic_local_system_prefix(
     body: &[u8],
     cache: &ScalarCache,
@@ -902,7 +876,6 @@ pub(crate) fn decode_saved_conic_local_system_prefix(
     Some((cadmpeg_ir::units::FiniteVector::new(values)?, cursor))
 }
 
-/// Decode a positional plane local system, including its terminal-zero macro.
 pub(crate) fn decode_positional_plane_local_system_slots(
     body: &[u8],
     cache: &ScalarCache,
@@ -910,8 +883,6 @@ pub(crate) fn decode_positional_plane_local_system_slots(
     decode_local_system_slots(body, cache, LocalSystemVariant::PositionalPlane)
 }
 
-/// Decode a positional cylinder local system whose origin uses the cylinder
-/// first-coordinate lane.
 pub(crate) fn decode_positional_cylinder_local_system_slots(
     body: &[u8],
     cache: &ScalarCache,
@@ -919,9 +890,6 @@ pub(crate) fn decode_positional_cylinder_local_system_slots(
     decode_local_system_slots(body, cache, LocalSystemVariant::PositionalCylinder)
 }
 
-/// Decode the twelve-slot local-system prefix in a positional torus body.
-///
-/// The returned byte count leaves the following radius suffix unconsumed.
 pub(crate) fn decode_positional_torus_local_system_prefix(
     body: &[u8],
     cache: &ScalarCache,
@@ -930,22 +898,12 @@ pub(crate) fn decode_positional_torus_local_system_prefix(
     Some((finite_local_system_slots(prefix.values)?, prefix.cursor))
 }
 
-/// Expanded local-system slots and the cursor after the image that carried
-/// them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct InlineLocalSystemFrame {
-    /// Expanded twelve-slot local-system values.
     pub(crate) values: FiniteVector<12>,
-    /// First byte after the local-system image.
     pub(crate) cursor: usize,
 }
 
-/// A local system in an inline non-plane surface row.
-///
-/// The two image forms take different follow-on parses, so they are separate
-/// variants. A compact image states the three direction triples only, and its
-/// origin slots stay zero until the separate origin operand at `cursor` is
-/// decoded. An explicit image states all twelve slots.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum InlineNonPlaneLocalSystemPrefix {
     /// Compact image. The origin operand follows at the frame cursor.
@@ -959,11 +917,6 @@ pub(crate) const MAX_INLINE_EXPLICIT_FRAME_CANDIDATES: usize = 16;
 // resource-cap: MAX_INLINE_ORIGIN_CANDIDATES = 4
 pub(crate) const MAX_INLINE_ORIGIN_CANDIDATES: usize = 8;
 
-/// Decode the bounded local-system prefix used by inline non-plane rows.
-///
-/// This lane is separate from the older positional-cylinder grammars. Compact
-/// images name only an axis coordinate; explicit frames use the three
-/// component lanes and the four-slot `18 e5 0f` fill.
 pub(crate) fn decode_inline_non_plane_local_system_prefix(
     ctx: &DecodeContext<'_>,
     body: &[u8],
@@ -1002,9 +955,6 @@ pub(crate) fn decode_inline_non_plane_local_system_prefix(
         })))
 }
 
-/// Decode the three origin slots that follow a compact inline local-system
-/// image. `carried` is the image's final direction slot, the value an opening
-/// repeat token copies.
 pub(crate) fn decode_inline_non_plane_origin_prefix(
     ctx: &DecodeContext<'_>,
     body: &[u8],
@@ -1043,10 +993,6 @@ pub(crate) fn decode_inline_surface_suffix_scalar(
     }
 }
 
-/// Decode one type-26 `radius1` or `radius2` slot of an inline family suffix.
-///
-/// The slot extends the suffix lane with `0d` for one quarter and the
-/// eight-byte `2d <tail7>` form, which reconstructs `40 <tail7>`.
 pub(crate) fn decode_type26_radius_slot(
     body: &[u8],
     offset: usize,
@@ -1059,12 +1005,6 @@ pub(crate) fn decode_type26_radius_slot(
     }
 }
 
-/// The ordered axis pair a compact inline local-system image states: the frame
-/// axis and the reference coordinate.
-///
-/// The two axes are always distinct, so the six variants are the complete
-/// domain of the pair and the distinctness carries no run-time check. Each
-/// variant names the frame axis first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CompactFrameAxes {
     XY,
@@ -1076,7 +1016,6 @@ enum CompactFrameAxes {
 }
 
 impl CompactFrameAxes {
-    /// The frame axis.
     const fn axis(self) -> Axis {
         match self {
             Self::XY | Self::XZ => Axis::X,
@@ -1085,7 +1024,6 @@ impl CompactFrameAxes {
         }
     }
 
-    /// The reference coordinate.
     const fn reference(self) -> Axis {
         match self {
             Self::YX | Self::ZX => Axis::X,
@@ -1150,11 +1088,6 @@ fn decode_inline_compact_image(body: &[u8]) -> Option<(CompactFrameAxes, f64, f6
     ))
 }
 
-/// Expand a compact image to the twelve local-system slots.
-///
-/// The reference direction takes the reference coordinate, the frame axis
-/// takes the axis coordinate, and the second direction is their cross product,
-/// which is a unit vector because the two axes are distinct model axes.
 fn compact_inline_frame(axes: CompactFrameAxes, reference_sign: f64, axis_sign: f64) -> [f64; 12] {
     let axis = axes.axis().index();
     let reference = axes.reference().index();
@@ -1309,7 +1242,6 @@ fn walk_inline_origin(
     Ok(())
 }
 
-/// The three-byte `1b X Y` or `34 X Y` scalar of a compact inline origin.
 fn three_byte_tiny_scalar(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     let mut view = View::over_retained(body);
     view.seek(cursor)?;
@@ -1328,7 +1260,6 @@ fn decode_inline_local_system_coordinates(
     slot: usize,
     cache: &ScalarCache,
 ) -> impl Iterator<Item = (f64, usize)> {
-    // Four special forms and three scalar lanes are the complete candidate set.
     let mut candidates = [None; 7];
     let mut count = 0;
     // The inline local-system lane assigns the signed IEEE form to `0x28`.
@@ -1383,7 +1314,6 @@ fn decode_inline_local_system_coordinates(
     candidates.into_iter().flatten()
 }
 
-/// Storage layout of a complete positional plane support frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlaneSupportFrameLayout {
     CompactRotation,
@@ -1445,7 +1375,6 @@ fn plane_support_layout(values: &[f64; 12], saw_zero_slot_prefix: bool) -> Plane
     }
 }
 
-/// Loss note when plane-support lane search stops at `cap`.
 fn plane_support_variants_capped_loss(
     cap: PlaneSupportLaneCap,
 ) -> cadmpeg_ir::report::loss::LossNote {
@@ -1464,7 +1393,6 @@ fn plane_support_variants_capped_loss(
     ))
 }
 
-/// Decode a positional plane support frame and retain its storage layout.
 pub(crate) fn decode_plane_support_local_system(
     ctx: &DecodeContext<'_>,
     body: &[u8],
@@ -1474,10 +1402,6 @@ pub(crate) fn decode_plane_support_local_system(
     if let Some(frame) = decode_support_frame_productions(ctx, body, cache, losses)? {
         return Ok(Some(frame));
     }
-    // A complete angular-stream rotation is read here only when no support-frame
-    // production admits the body. Where a production does admit it, the plane
-    // row's own envelope arbitrates (`surface::plane_local_systems_for_rows`);
-    // the caller attributes an incomplete rotation.
     Ok(match sheet_frames::plane(body, cache) {
         Some(Ok(slots)) => Some((slots, PlaneSupportFrameLayout::RotationColumns)),
         _ => None,
@@ -1521,8 +1445,6 @@ fn decode_support_frame_productions(
         return Ok(finite_local_system_slots(values)
             .map(|slots| (slots, PlaneSupportFrameLayout::RotationColumns)));
     }
-    // An orthogonal-rank image whose rank triple is the signed unit row of a
-    // complete angular-stream rotation is that rotation.
     if decode_prefixed_orthogonal_plane_support(body, cache)
         .or_else(|| decode_trailing_rank_orthogonal_plane_support(body, cache))
         .is_some_and(|(_, cursor)| cursor == body.len())
@@ -1562,9 +1484,6 @@ fn decode_support_frame_productions(
     let primary = decode_local_system_slot_prefix(body, cache, LocalSystemVariant::PlaneSupport)
         .map(|prefix| {
             let layout = if matches!(body.first(), Some(0x0e | 0x0f | 0x10 | 0x18)) {
-                // Compact support prefixes use the same numeric shape as a
-                // direct frame. Their field grammar, not the values alone,
-                // identifies the two in-plane support directions.
                 PlaneSupportFrameLayout::SupportTriples
             } else {
                 plane_support_layout(&prefix.values, prefix.saw_zero_slot_prefix)
@@ -1579,12 +1498,6 @@ fn decode_support_frame_productions(
     if let Some(frame) = primary_frame {
         return Ok((cursor == body.len()).then_some((frame, layout)));
     }
-    // Compact image bodies have a distinct token grammar.  Their numeric
-    // values can accidentally form another orthogonal frame when replayed as
-    // coordinate-lane scalars, but that is not an alternate interpretation of
-    // the stored body.  Lane arbitration applies only to the raw generic
-    // support-frame form; the compact forms remain governed by their primary
-    // grammar above.
     if matches!(body.first(), Some(0x0e | 0x0f | 0x10 | 0x18)) {
         if cursor != body.len() {
             return Ok(None);
@@ -1627,14 +1540,9 @@ fn decode_support_frame_productions(
 // resource-cap: MAX_PLANE_SUPPORT_LANE_VARIANTS = 4
 const MAX_PLANE_SUPPORT_LANE_VARIANTS: usize = 64;
 
-/// Search steps one plane-support lane search may take. A stored slot can
-/// branch up to four ways, so the walk is exponential in the number of
-/// ambiguous slots, and the frames it keeps depend on every value taken on
-/// the way, so steps from the same body position cannot share results.
 // resource-cap: MAX_PLANE_SUPPORT_LANE_VISITS = 4
 const MAX_PLANE_SUPPORT_LANE_VISITS: usize = 4096;
 
-/// The bound that stopped a plane-support lane search early.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PlaneSupportLaneCap {
     Variants,
@@ -2196,8 +2104,6 @@ pub(crate) fn axis_unit_matrix_slots(body: &[u8], cache: &ScalarCache) -> Option
     support_slots_to_local_system(slots)
 }
 
-/// Expand a leading compact unit-axis frame and origin into a column-major
-/// twelve-slot local system, returning the byte count consumed.
 pub(crate) fn axis_unit_matrix_slots_prefix(
     body: &[u8],
     cache: &ScalarCache,
@@ -2271,7 +2177,6 @@ fn signed_unit_token(token: u8) -> Option<f64> {
     }
 }
 
-/// Read the support origin at `prefix_end` and append it to the direction slots.
 fn plane_support_with_origin(
     body: &[u8],
     prefix_end: usize,
@@ -2286,7 +2191,6 @@ fn plane_support_with_origin(
     Some((values, cursor))
 }
 
-/// Decode `N` consecutive support slots and advance `cursor` past them.
 fn plane_support_run<const N: usize>(
     body: &[u8],
     cursor: &mut usize,
@@ -2300,8 +2204,6 @@ fn plane_support_run<const N: usize>(
     Some(values)
 }
 
-/// Require a finite unit direction `(first, second)` with finite stored copies,
-/// and return the scale that bounds the agreement of those copies.
 fn unit_support_scale(first: f64, second: f64, stored: &[f64]) -> Option<f64> {
     [first, second]
         .iter()
@@ -2329,7 +2231,6 @@ fn reflected_xz_plane_support(
     )
 }
 
-/// An XZ reflection whose third stored rank repeats the magnitude of `first_x`.
 fn ranked_xz_plane_support(
     body: &[u8],
     cursor: usize,
@@ -2747,9 +2648,6 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     Some((value, view.read_len()))
 }
 
-/// Decode a grouped lattice scalar `19..4a`: leading byte and form from
-/// `(head - base) / 5` and `% 5`. Form 3 carries the same eight-byte shape as
-/// form 0 in the observed pcurve streams.
 fn grouped_lattice_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     let head = *data.get(offset)?;
     if !(0x19..=0x4a).contains(&head) {
@@ -2796,8 +2694,6 @@ fn grouped_lattice_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     value.is_finite().then_some((value, end))
 }
 
-/// One expanded constant-replacement literal in a two-chart scalar stream:
-/// heads `00..=02` select a constant and replace their `n + 1` low bytes.
 pub(crate) fn two_chart_constant_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     let mut view = View::over_retained(body);
     view.seek(cursor)?;
@@ -2841,7 +2737,6 @@ pub(crate) fn decode_cylinder_rotation_prefix(
     Some((values, end))
 }
 
-/// Near-zero tokens shared by positional surface-row frame lanes.
 fn surface_row_tiny_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     let mut view = View::over_retained(data);
     view.seek(offset)?;
@@ -2875,8 +2770,6 @@ fn surface_row_tiny_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> 
     Some((be_f64(image), view.read_len()))
 }
 
-/// A tiny-magnitude literal of the stateful plane lane: a surface-row
-/// near-zero form, the eight-byte `3c` form, or a constant-replacement image.
 fn plane_tiny_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     if let Some(replaced) = plane_constant_replacement(body, cursor) {
         return Some(replaced);
@@ -2921,9 +2814,6 @@ fn plane_constant_replacement(body: &[u8], cursor: usize) -> Option<(f64, usize)
     Some((value, cursor + 2 + width))
 }
 
-/// Fill `values` from `slot` until it reaches `filled`. `run` reads the value
-/// at a cursor, given the preceding slot value, and returns that value, its
-/// repeat count and the next cursor.
 pub(crate) fn fill_scalar_runs(
     values: &mut [f64],
     slot: &mut usize,
@@ -3094,8 +2984,6 @@ pub(crate) fn decode_stateful_scalar_run(
     (run.0.is_finite() && run.2 > cursor && run.2 <= body.len()).then_some(run)
 }
 
-/// A pcurve chart coordinate whose form differs from the signed
-/// first-coordinate lane.
 pub(crate) fn pcurve_chart_coordinate(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     match *body.get(cursor)? {
         0x41 => ieee8(body, cursor, 0xbf),
@@ -3216,10 +3104,6 @@ pub(crate) fn decode_tabulated_cylinder_first_frame_coordinate(
     decode_tabulated_cylinder_first_coordinate(data, offset, cache)
 }
 
-/// Decode one scalar in the positive seven-byte DICT lane.
-///
-/// The enclosing record grammar must establish this lane. Several prefix
-/// bytes have different meanings in positional row and generic scalar lanes.
 pub(crate) fn decode_positive_dict(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     let prefix = *data.get(offset)?;
     let (byte_0, byte_1) = if prefix == 0xb7 {

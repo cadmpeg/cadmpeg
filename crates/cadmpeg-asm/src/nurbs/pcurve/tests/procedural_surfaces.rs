@@ -10,8 +10,6 @@ use crate::nurbs::proc_curve::intersection_patch_layout;
 use crate::nurbs::toks::lex_test_span;
 use crate::test_support::carrier::put_int;
 
-/// An open subtype scope `name` with two surface supports, their pcurves, the
-/// range `[-2, 3]`, and discontinuity lists of one, no, and two values.
 fn curve_context_record(name: &str, int_width: RefWidth) -> Vec<u8> {
     let mut bytes = vec![0x0f];
     push_ident(&mut bytes, name);
@@ -79,8 +77,6 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
             surface: None,
             pcurve: None,
         };
-        // The edit moves the last discontinuity, stated on `-t` when the
-        // cache is reversed once.
         let reversed_once = record_reversed != edge_reversed;
         let context = if reversed_once {
             IntcurveSupportContext::try_new(

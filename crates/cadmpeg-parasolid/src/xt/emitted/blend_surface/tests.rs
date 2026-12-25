@@ -16,7 +16,6 @@ use cadmpeg_core::CodecError;
 const FIT_TOLERANCE: f64 = 1.0e-6;
 const STEP: f64 = 1.0e-4;
 
-/// The cache when every face vertex lies on it.
 fn solve_holding(
     ctx: &DecodeContext<'_>,
     inputs: &BlendInputs<'_>,
@@ -39,7 +38,6 @@ fn point(ctx: &DecodeContext<'_>, surface: &NurbsSurface, u: f64, v: f64) -> Poi
         .get()
 }
 
-/// The oriented normal of the cache by central differences.
 fn normal(ctx: &DecodeContext<'_>, surface: &NurbsSurface, u: f64, v: f64) -> [f64; 3] {
     let difference =
         |left: Point3, right: Point3| [right.x - left.x, right.y - left.y, right.z - left.z];
@@ -95,7 +93,6 @@ fn fillet_between_two_planes_is_a_quarter_cylinder_facing_its_spine() {
     assert!(cache.fit_tolerance <= FIT_TOLERANCE);
     let [low, high] = u_range(&cache.surface);
     assert!(!cache.surface.u_periodic());
-    // The face spans x from 0 to 10; the cache covers it with a 5% margin.
     assert!((low + 0.5).abs() <= FIT_TOLERANCE && (high - 10.5).abs() <= FIT_TOLERANCE);
     for u in [0.5, 3.0, 7.5] {
         for v in [0.1, 0.5, 0.9] {
@@ -119,9 +116,6 @@ fn a_cache_runs_from_its_first_support_and_faces_away_from_its_spine() {
         Point3::new(0.0, 0.0, 2.0),
         Point3::new(10.0, 0.0, 2.0),
     ];
-    // Each spine direction and support order: the arc from the first
-    // support to the second turns against the spine tangent in two of the
-    // four, and with it in the other two.
     for direction in [1.0, -1.0] {
         let spine = CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(
@@ -376,7 +370,6 @@ fn a_vertex_miss_is_the_largest_vertex_distance_from_the_cache() {
             .unwrap()
     };
     assert!(miss(&boundary) <= FIT_TOLERANCE);
-    // A point 0.01 mm outside the quarter cylinder, half way round it.
     let out = 2.0 + 0.01;
     let half = std::f64::consts::FRAC_1_SQRT_2;
     let mut vertices = boundary.to_vec();
@@ -386,10 +379,6 @@ fn a_vertex_miss_is_the_largest_vertex_distance_from_the_cache() {
 
 #[test]
 fn a_spine_knot_beside_a_stretch_end_cuts_no_patch() {
-    // A fillet of radius 2 between the floor and the wall rolls along x on a
-    // degree-one spine whose knot lies 1e-6 inside the widened stretch end
-    // 10.5. The knot merges with that end, and every cache span is wider
-    // than a millionth of the stretch.
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
     let floor = plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));

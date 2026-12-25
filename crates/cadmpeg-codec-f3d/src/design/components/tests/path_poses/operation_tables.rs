@@ -23,7 +23,6 @@ fn tabled() -> [[f64; 4]; 4] {
     pose(EYE, [2.0, 3.0, 4.0])
 }
 
-/// A three-element path of the leaf that closes with `chain`.
 fn leaf_path(record: u64, chain: &[u64], rows: [[f64; 4]; 4]) -> DesignComponentPath {
     closing_frame(
         path(
@@ -76,8 +75,6 @@ impl Decided {
     }
 }
 
-/// Place the occurrences from `paths` and from one operation table for each of
-/// `tables`, a path with its final pose.
 fn decide(
     carriers: &[DesignComponentOccurrence],
     components: &BTreeMap<String, StreamComponents>,
@@ -87,7 +84,6 @@ fn decide(
     decide_beside_unread(carriers, components, paths, tables, &[])
 }
 
-/// [`decide`] beside one operation table without a pose for each path of `unread`.
 fn decide_beside_unread(
     carriers: &[DesignComponentOccurrence],
     components: &BTreeMap<String, StreamComponents>,
@@ -304,8 +300,6 @@ fn a_container_at_its_record_moves_no_occurrence_away_from_a_record() {
         module_record(&mut carriers, moved_module()),
         leaf_path(901, &LEAF_CHAIN, recorded()),
     ];
-    // The sub-module stands at (9, 9, 9) in the module. Its table states that
-    // placement in the captured module, another one, or is absent.
     for (sub, moves) in [
         (None, false),
         (Some(pose(EYE, [11.0, 12.0, 13.0])), false),
@@ -346,7 +340,6 @@ fn a_record_that_agrees_with_the_table_holds_against_a_later_move_of_the_contain
             .any(|note| note.contains("stands at its component-path record"))
     };
     assert!(!carried(&decided));
-    // Without the record, the later move of the module carries the leaf.
     let decided = decide(&carriers, &components, &[module], &tables);
     let mut expected = recorded();
     for row in &mut expected[..3] {

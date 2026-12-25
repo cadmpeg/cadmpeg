@@ -85,9 +85,7 @@ impl GradientKind {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Gradient {
     pub(crate) kind: GradientKind,
-    /// `None` where the point is unset.
     pub(crate) start: Option<[FiniteReal; 3]>,
-    /// `None` where the point is unset.
     pub(crate) end: Option<[FiniteReal; 3]>,
     pub(crate) repeat: FiniteReal,
     pub(crate) colors: Vec<GradientColorStop>,
@@ -100,7 +98,6 @@ pub(crate) struct Hatch {
     pub(crate) pattern_rotation: FiniteReal,
     pub(crate) pattern_index: i32,
     pub(crate) loops: Vec<HatchLoop>,
-    /// The base point in the hatch plane. `None` where the record stores none.
     pub(crate) basepoint: Option<[FiniteReal; 2]>,
     pub(crate) gradient: Option<Gradient>,
     pub(crate) warnings: Diagnostics,
@@ -187,9 +184,6 @@ pub(crate) fn decode(
             "hatch loop count exceeds cap",
         ));
     }
-    // A loop contributes at least a five-byte header (`u8` version + `i32`
-    // type) before its curve wrapper, so the count is proven against the
-    // remaining window at that minimum element size.
     let loop_bound = body
         .counted(cadmpeg_core::decode::u64_from_index(count), 5)
         .ok_or_else(|| {
@@ -515,11 +509,7 @@ pub(crate) mod tests {
 
     fn plane_bytes() -> Vec<u8> {
         [
-            10.0, 20.0, 30.0, // origin
-            0.0, 1.0, 0.0, // x axis
-            -1.0, 0.0, 0.0, // y axis
-            0.0, 0.0, 1.0, // z axis
-            0.0, 0.0, 1.0, -30.0, // equation
+            10.0, 20.0, 30.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, -30.0,
         ]
         .into_iter()
         .flat_map(f64::to_le_bytes)
@@ -553,7 +543,6 @@ pub(crate) mod tests {
         payload
     }
 
-    /// An object record of [`version_two_hatch_payload`].
     pub(crate) fn hatch_record(archive: ArchiveVersion) -> Vec<u8> {
         crate::test_support::test_dump::object_record_with_payload(
             archive,
@@ -563,7 +552,6 @@ pub(crate) mod tests {
         )
     }
 
-    /// `plane` is a frame with the axes of [`plane_bytes`] at `origin`.
     pub(crate) fn assert_stored_frame(
         plane: Option<&cadmpeg_ir::design::options::NativeOption>,
         origin: [f64; 3],

@@ -18,7 +18,6 @@ use super::{
     BOUNDARY_AREA_DEGENERATE_FRACTION, PARAMETER_RING_CLOSURE_FRACTION,
 };
 
-/// The counterclockwise unit square, closed at `(0, 0)`.
 const SQUARE: [[f64; 2]; 5] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]];
 
 fn bilinear_patch(u_periodic: bool, normal_reversed: bool) -> SolvedSurfaceGeometry {
@@ -40,7 +39,6 @@ fn bilinear_patch(u_periodic: bool, normal_reversed: bool) -> SolvedSurfaceGeome
     )
 }
 
-/// `SQUARE` with its last point moved by `gap` along `axis`.
 fn square_with_gap(axis: usize, gap: f64) -> Vec<[f64; 2]> {
     let mut points = SQUARE.to_vec();
     points[4][axis] += gap;
@@ -68,9 +66,6 @@ fn an_ordinary_gap_closes_the_image_and_a_larger_one_does_not() {
     assert!(closed_parameter_area(&square_with_gap(0, above * TAU), periods).is_none());
 }
 
-/// A boundary that winds once about a cylinder axis while it rises 1000 in
-/// `v` and returns along the seam ends one period from its start. Against its extent the gap is small;
-/// against the period it is not, so the image does not close.
 #[test]
 fn a_seam_crossing_image_does_not_close_on_a_periodic_axis() {
     let mut boundary: Vec<[f64; 2]> = (0..=64)
@@ -130,8 +125,6 @@ fn a_reversed_nurbs_normal_inverts_the_parameter_area() {
     );
 }
 
-/// The image of a parameter line at `level` on the axis other than `axis`
-/// over `turns` periods of `axis`, in 64 equal steps.
 fn turning_line(axis: usize, level: f64, turns: f64) -> Vec<[f64; 2]> {
     (0..=64)
         .map(|step| {
@@ -142,9 +135,6 @@ fn turning_line(axis: usize, level: f64, turns: f64) -> Vec<[f64; 2]> {
         .collect()
 }
 
-/// The turn at `position` of a boundary that is the outer boundary where
-/// `outer`, around `axis`, between the exact coordinates `extremes` on the
-/// other axis.
 fn turning(
     position: usize,
     outer: bool,
@@ -163,13 +153,8 @@ fn turning(
     }
 }
 
-/// Bound on the distance between the two end rows of a NURBS support at
-/// which [`support_turn`] reads it closed.
 const SUPPORT_RESOLUTION: f64 = 1.0e-6;
 
-/// The degree-1 ring of three points about `+z` swept along `+z` over one
-/// unit, closed over its `u` knot domain `[0, 3]` and open in `v`. Over the
-/// `u` range `[0, 2]` it is open.
 fn closed_ring_patch() -> SolvedSurfaceGeometry {
     let ring = [[1.0, 0.0], [-0.5, 1.0], [-0.5, -1.0], [1.0, 0.0]];
     SolvedSurfaceGeometry::Nurbs(
@@ -270,8 +255,6 @@ fn a_boundary_split_at_the_seam_does_not_turn() {
     assert!(turn_of(&seam_split_hole_from_its_upper_edge(), 0, TAU).is_none());
 }
 
-/// The degree-1 parameter curve through `vertices` at the knots
-/// `parameters`, over its whole range.
 fn degree_one(vertices: &[[f64; 2]], parameters: &[f64]) -> (PcurveGeometry, [f64; 2]) {
     let (first, last) = (parameters[0], parameters[parameters.len() - 1]);
     let mut knots = vec![first];
@@ -280,8 +263,6 @@ fn degree_one(vertices: &[[f64; 2]], parameters: &[f64]) -> (PcurveGeometry, [f6
     curve(1, knots, vertices, None, [first, last])
 }
 
-/// The parameter curve of `degree` with `knots`, `vertices`, and `weights`,
-/// over `range`.
 fn curve(
     degree: u32,
     knots: Vec<f64>,
@@ -303,13 +284,10 @@ fn curve(
     (PcurveGeometry::Nurbs { nurbs }, range)
 }
 
-/// The extremes on `axis` of the parameter curve `(geometry, range)`.
 fn extremes_of((geometry, range): &(PcurveGeometry, [f64; 2]), axis: usize) -> Extremes {
     pcurve_extremes(geometry, *range, axis).expect("the curve has extremes")
 }
 
-/// The points at eight equal steps of each side of the polyline through
-/// `corners`, closed at the first corner moved by `closing` along `u`.
 fn sampled(corners: &[[f64; 2]], closing: f64) -> Vec<[f64; 2]> {
     let mut ends = corners.to_vec();
     ends.push([corners[0][0] + closing, corners[0][1]]);
@@ -326,12 +304,6 @@ fn sampled(corners: &[[f64; 2]], closing: f64) -> Vec<[f64; 2]> {
     points
 }
 
-/// Of two disjoint rings that turn around a cylinder, the lower has the
-/// lower lowest point and the lower highest point. The lower ring here runs
-/// at `v = 0` with a tab to 4 over `u` in `[1, 2.4]` that carries twelve
-/// fingers to 7. The upper ring runs back at 8 with a slot to 4 over `u` in
-/// `[3.8, 5.2]` that carries twelve slots to 1. Each keeps the strip
-/// between them on its left.
 #[test]
 fn two_disjoint_rings_are_ordered_by_their_lowest_and_highest_points() {
     let mut lower = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 4.0]];
@@ -436,11 +408,6 @@ fn rings_that_are_not_both_lower_and_higher_have_no_winding() {
     assert!(strip_windings(&touching, false).is_empty());
 }
 
-/// A degree-1 span has its extremes at its control points, also where they
-/// fall between the reader's samples. The lower ring runs at 5 with a notch
-/// to 0 between two samples and a tab to 15 at a sample. The upper ring runs
-/// at 6 with a dip to 1 at a sample and a tab to 20 between two samples. The
-/// rings are ordered by `[0, 15]` below `[1, 20]`.
 #[test]
 fn ring_extremes_include_the_spans_between_samples() {
     let knot = |sample: f64| sample / 64.0;
@@ -510,14 +477,8 @@ fn ring_extremes_include_the_spans_between_samples() {
     );
 }
 
-/// Bound on the difference between a computed extreme of a circular arc and
-/// its exact value.
 const ARC_EXTREME_AGREEMENT: f64 = 1.0e-12;
 
-/// A degree-2 span has its extremes at its ends or where its derivative is
-/// zero. The unit circle arc from `-π/4` to `π/4`, a rational quadratic with
-/// middle weight `cos(π/4)`, reaches `u = 1` at its middle, inside the hull
-/// bound `√2`.
 #[test]
 fn a_circular_arc_has_its_exact_extremes() {
     let half = std::f64::consts::FRAC_1_SQRT_2;
@@ -594,32 +555,12 @@ fn a_ring_of_degree_three_is_ordered_only_beyond_its_control_hull() {
 /// Points sampled on each parameter curve to check its stated extremes.
 const SHAPE_SAMPLES: u32 = 1024;
 
-/// Bound on how far the lowest or highest of [`SHAPE_SAMPLES`] points of a
-/// curve in the knot-shape table lies from its exact extreme.
 const SHAPE_SAMPLE_AGREEMENT: f64 = 1.0e-5;
 
-/// Bound on the rounding of a stated extreme against an evaluated point.
 const SHAPE_ROUNDING: f64 = 1.0e-12;
 
-/// For each row of a table of knot shapes, without and with weights, the
-/// stated interval of the lowest `v` contains the lowest evaluated point of
-/// the curve over its range, and the stated interval of the highest `v` the
-/// highest. Both ends of each interval are checked, as `strip_windings`
-/// reads both. Where the degree is two or less both ends are the exact
-/// extreme.
-///
-/// Each row of the table is a parameter curve over its range. The rows are of
-/// degree two: clamped; unclamped at the end, at the start, and at both
-/// ends; with an interior knot above the degree; with both range ends on
-/// knots, one of them interior; with both range ends inside one span. The
-/// row of degree one has both range ends inside spans. The rows of degree
-/// three are unclamped at both ends; with an interior knot above the
-/// degree, where the curve is continuous; with one range end on an interior
-/// knot and the other inside a span.
 #[test]
 fn the_extremes_of_each_knot_shape_with_and_without_weights_contain_the_curve() {
-    /// A row: its name, degree, knots, `v` poles at `u` = 0, 1, 2, …,
-    /// positive weights, and range.
     type KnotShape = (&'static str, u32, Vec<f64>, Vec<f64>, Vec<f64>, [f64; 2]);
     let shapes: Vec<KnotShape> = vec![
         (

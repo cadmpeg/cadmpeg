@@ -560,7 +560,6 @@ fn edit_to_usd_refuses_a_parameter_edit() {
     refuse_parameter_edit("out.usd");
 }
 
-/// The ids of `w` and `d` in `source`, and the dependents table of `w`.
 fn width_and_dependents(dir: &std::path::Path, source: &str) -> ([String; 2], String) {
     let params = query(dir, &["query", "params", source]);
     let (header, rows) = table(&params);
@@ -570,9 +569,6 @@ fn width_and_dependents(dir: &std::path::Path, source: &str) -> ([String; 2], St
     (ids, dependents)
 }
 
-/// Sets `w` of `source` to 30 mm, writing `edited.sc`. The command report must
-/// state the edit, the recompute of `d`, `feature_ids` among the affected
-/// features and a stale state.
 #[track_caller]
 fn set_width_30mm(
     dir: &std::path::Path,
@@ -626,7 +622,6 @@ fn set_width_30mm(
     );
 }
 
-/// `file` states these values of `w` and `d`.
 #[track_caller]
 fn assert_w_and_d(dir: &std::path::Path, file: &str, w: &str, d: &str) {
     let written = query(dir, &["query", "params", file]);
@@ -845,13 +840,10 @@ fn emit_edit_reopen_fixtures() {
 const JOIN_ABSORBS_NEW_BODY: &[u8] =
     include_bytes!("../../../../corpus/f3d/join_absorbs_new_body.f3d");
 
-/// The JSON document of a `solidcraft:json-v87` file.
 fn json_design(path: &Path) -> serde_json::Value {
     cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(path).unwrap()).unwrap()
 }
 
-/// Converts `source` in `dir` to `solidcraft:json-v87` as `plain.sc`, and
-/// edits it with `set` to the same target as `edited.sc`.
 fn convert_and_edit(dir: &Path, source: &str, set: &str) {
     run_in(
         dir,
@@ -881,9 +873,6 @@ fn convert_and_edit(dir: &Path, source: &str, set: &str) {
     .success();
 }
 
-/// Extrude3 joins its profile into the bodies of Extrude2 and Extrude1, and
-/// `d9` drives its distance. An edit of `d9` changes the distance and keeps
-/// both target bodies.
 #[test]
 fn edit_of_a_join_distance_keeps_both_target_bodies() {
     let (dir, _) = write_bytes("join.f3d", JOIN_ABSORBS_NEW_BODY);
@@ -900,8 +889,6 @@ fn edit_of_a_join_distance_keeps_both_target_bodies() {
     assert_eq!(solidcraft::parameter(&edited, "d9")["expr"], "4 mm");
 }
 
-/// The rebuilt edit output has the volume of the plain conversion rebuilt
-/// with `d9` set to the same value.
 #[test]
 #[ignore = "runs solidcraft-cli"]
 fn edit_of_a_join_distance_rebuilds_as_a_hand_edit() {
@@ -931,8 +918,6 @@ const BOUND_BOX: &[u8] = include_bytes!(
     "../../../../crates/cadmpeg-codec-solidcraft/tests/golden/fixtures/design-container-v57.sc"
 );
 
-/// The box length of the fixture is the expression `w`. The decode binds it
-/// to `w`, and the generated file keeps the expression after an edit of `w`.
 #[test]
 fn edit_of_a_bound_box_length_writes_the_expression() {
     let (dir, _) = write_bytes("block.sc", BOUND_BOX);
@@ -963,8 +948,6 @@ fn edit_of_a_bound_box_length_writes_the_expression() {
     }
 }
 
-/// A same-format write keeps each feature as the source stores it, and its
-/// report lowers each feature to itself.
 #[test]
 fn a_same_format_write_reports_each_feature_editable() {
     let (dir, _) = write_bytes("block.sc", BOUND_BOX);
@@ -1005,9 +988,6 @@ fn a_same_format_write_reports_each_feature_editable() {
     }
 }
 
-/// The active configuration overrides `w` with its own expression, so a set
-/// of `w` does not change the value the design evaluates. The edit refuses
-/// and writes no file.
 #[test]
 fn edit_of_an_overridden_parameter_is_refused() {
     let mut ir = multi_config_ir();

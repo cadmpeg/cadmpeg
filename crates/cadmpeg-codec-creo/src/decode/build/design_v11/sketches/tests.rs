@@ -49,8 +49,6 @@ fn section_of(curves: Vec<SectionEntity>) -> Section {
     }
 }
 
-/// A line from (0, 0) to (10, 0), a quarter arc about (10, 5) from (10, 0)
-/// to (15, 5), and the point record that both share.
 fn section() -> Section {
     section_of(vec![
         curve(

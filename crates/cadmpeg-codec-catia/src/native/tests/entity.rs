@@ -59,8 +59,6 @@ fn native_namespace_retains_and_validates_definition_schema_selections() {
     ));
 }
 
-/// Store `native`, rewrite its first object record with `tamper`, and return
-/// the message of the load failure the rewritten namespace produces.
 fn load_tampered_object_record(
     native: &crate::native::CatiaNative,
     tamper: impl FnOnce(&mut serde_json::Value),
@@ -377,8 +375,6 @@ fn entity_value_selection_packets_match_a_pairwise_window_filter() {
             })
             .collect(),
     };
-    // One field per byte. The selector at 24 names no catalog entry, so the
-    // window opened at 12 runs on to the selector at 36.
     let fields = (0..48)
         .map(|offset| match offset {
             0 | 12 | 36 => ValueField::SchemaSelector { ordinal: 1, offset },

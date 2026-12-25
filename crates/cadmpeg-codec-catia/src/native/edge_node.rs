@@ -15,41 +15,24 @@ use super::{
 /// One structurally complete width-coded class-`0x5e` edge node.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CatiaConsolidatedEdgeNode {
-    /// Stable native-record identity.
     pub(super) id: String,
-    /// Record byte offset.
     pub(super) byte_offset: u64,
-    /// Zero-based bounded record-source ordinal.
     pub(super) source_index: usize,
-    /// Header token with its checked encoded width.
     pub(super) token: WidthCodedToken,
-    /// Independent framing flag.
     pub(super) flag: ConsolidatedFrameFlag,
     /// Owning compact class-`0x62` packet and frame ordinal.
     pub(super) allocation: Option<(String, u32)>,
-    /// Allocation-local curve-support reference.
     pub(super) curve_ref: u32,
-    /// Middle reference pair. These are endpoint addresses only when an
-    /// allocation walk or complete edge-use run proves that layout.
     pub(super) vertex_refs: [u32; 2],
-    /// Resolved structural endpoint records in edge direction.
     pub(super) endpoint_records: Option<[u64; 2]>,
-    /// Final reference pair. Complete edge-use runs interpret these as
-    /// allocation-local side selectors; other layouts retain them untyped.
     pub(super) parameter_selectors: [u32; 2],
-    /// Wire addressing forms of curve, vertex, and parameter references.
     pub(super) reference_encodings: [CatiaAllocationReferenceEncoding; 5],
-    /// Decoded value of the one-byte terminal allocation reference.
     pub(super) terminal_value: u32,
-    /// Wire addressing form of the terminal allocation reference.
     pub(super) terminal_encoding: CatiaAllocationReferenceEncoding,
-    /// Terminal layout byte.
     pub(super) tail: u8,
     /// Adjacent class-`0x23..=0x25` edge-definition frame.
     pub(crate) definition: Option<CatiaConsolidatedEdgeDefinition>,
-    /// Adjacent oriented uses whose references close on this edge node.
     pub(super) uses: Option<CatiaConsolidatedEdgeUses>,
-    /// Analytic circle carrier structurally bound by an adjacent six-record run.
     pub(crate) analytic_circle: Option<CatiaConsolidatedAnalyticCircleBinding>,
     /// Typed class-`0x18` descriptor bound to a class-`0x25` edge run.
     pub(crate) class25_descriptor: Option<CatiaConsolidatedClass25Descriptor>,
@@ -394,7 +377,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_allocation_owner, String, "allocation_owner");
 cadmpeg_core::named_optional_field!(deserialize_allocation_ordinal, u32, "allocation_ordinal");
 cadmpeg_core::named_optional_field!(deserialize_endpoint_records, [u64; 2], "endpoint_records");

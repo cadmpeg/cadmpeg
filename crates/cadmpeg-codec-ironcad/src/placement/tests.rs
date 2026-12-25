@@ -14,7 +14,6 @@ fn feature(text: &str) -> Vec<u8> {
     out
 }
 
-/// A record name and the scene object header of `version` and `class`.
 fn object(text: &str, version: u32, class: u32) -> Vec<u8> {
     let mut out = name(text);
     out.extend_from_slice(&version.to_le_bytes());
@@ -30,7 +29,6 @@ fn utf16(text: &str) -> Vec<u8> {
         .collect()
 }
 
-/// The marker, name, and value type of one property.
 fn property_head(name: &str, kind: u16) -> Vec<u8> {
     let name = utf16(name);
     let mut out = PROPERTY_MARKER.to_vec();
@@ -40,7 +38,6 @@ fn property_head(name: &str, kind: u16) -> Vec<u8> {
     out
 }
 
-/// One string property.
 fn property(name: &str, value: &str) -> Vec<u8> {
     let value = utf16(value);
     let mut out = property_head(name, STRING_PROPERTY);
@@ -49,8 +46,6 @@ fn property(name: &str, value: &str) -> Vec<u8> {
     out
 }
 
-/// The 128 bytes of a row-vector matrix with rotation `rows` and
-/// translation `t`.
 fn matrix(rows: [[f64; 3]; 3], t: [f64; 3]) -> Vec<u8> {
     let mut out = Vec::new();
     for row in rows {
@@ -66,15 +61,12 @@ fn matrix(rows: [[f64; 3]; 3], t: [f64; 3]) -> Vec<u8> {
     out
 }
 
-/// The long-form bytes between the `ModelGUID` text and the matrix.
 fn long_gap() -> Vec<u8> {
     let mut out = vec![0; scene_record_matrix::MATRIX];
     out[scene_record_matrix::FLAG] = scene_record_matrix::FLAG_VALUE;
     out
 }
 
-/// A part or assembly record of version 2 whose long-form matrix holds
-/// `rows` and translation `t`.
 fn scene_record(text: &str, rows: [[f64; 3]; 3], t: [f64; 3]) -> Vec<u8> {
     let mut out = object(text, 2, PART_CLASS);
     out.extend_from_slice(&[1, 0]);

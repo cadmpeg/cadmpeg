@@ -3,8 +3,6 @@
 use super::*;
 use std::collections::HashSet;
 
-/// The regions that rings of fixture entities select, where `later` and
-/// `ignored` list fixture entity indices.
 fn selected(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -54,9 +52,6 @@ fn lines(sketch: &Sketch, specs: &[LineSpec<'_>]) -> Vec<SketchEntity> {
         .collect()
 }
 
-/// A square whose right side stops at height one and is closed by two curves
-/// the Sketch gained afterwards (entities 4 and 5), beside a second square
-/// (entities 6 to 9) that no selection names.
 fn closed_by_later_curves() -> (Sketch, Vec<SketchEntity>) {
     let (sketch, _) = divided_circle(false);
     let entities = lines(
@@ -135,7 +130,6 @@ fn two_rings_on_one_face_define_no_selection() {
 #[test]
 fn several_qualifying_faces_define_no_selection() {
     let (sketch, _) = divided_circle(false);
-    // Two squares share their bottom edge; every other curve is later.
     let entities = lines(
         &sketch,
         &[
@@ -171,9 +165,6 @@ fn a_face_with_an_island_defines_no_selection() {
     assert!(selected(&sketch, &entities, &[&[0, 1, 2, 3]], &[4], &[]).is_none());
 }
 
-/// A later chord cuts a corner off the named square. The ring names the
-/// whole square, so the face beyond the chord is part of the selected region
-/// and both faces are selected.
 #[test]
 fn a_later_curve_that_split_the_named_region_selects_both_faces() {
     let (sketch, _) = divided_circle(false);
@@ -191,8 +182,6 @@ fn a_later_curve_that_split_the_named_region_selects_both_faces() {
     assert_eq!(regions.len(), 2);
 }
 
-/// The face beyond the later chord is bounded by a curve that is neither of
-/// the ring, later nor ignored, so it is not part of the named region.
 #[test]
 fn a_neighbour_bounded_by_an_unlisted_curve_defines_no_selection() {
     let (sketch, _) = divided_circle(false);

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The closed trim loops of a face lie within one period of its other trims.
 
-/// A stated spline from `from` to `to` in the surface parameters.
 fn segment(from: [f64; 2], to: [f64; 2]) -> super::CoedgePcurve {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
     use cadmpeg_ir::math::Point2;
@@ -31,9 +30,6 @@ fn splines(trims: &[([f64; 2], [f64; 2])]) -> Vec<super::HomogeneousSpline> {
         .collect()
 }
 
-/// A full-turn loop closed over `[-2π, 0]` moves one period up to hold an
-/// inner loop over `[1, 1.5]`, and stays out where the inner loop over
-/// `[-1, 1.5]` leaves no period that holds both.
 #[test]
 fn closed_loops_move_by_whole_periods_into_the_face() {
     use std::f64::consts::TAU;

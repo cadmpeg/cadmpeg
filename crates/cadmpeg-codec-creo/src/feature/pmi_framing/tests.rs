@@ -200,8 +200,6 @@ fn compact(bytes: &mut Vec<u8>, value: u32) {
     }
 }
 
-/// A positional dimension element whose `p_sld_info` names owner `(3886, 219)`
-/// and whose `attach_ptr` chain holds two edge links.
 fn dimension_element(owner_references: usize, class: &[u8]) -> Vec<u8> {
     let mut bytes = b"\xe3\xe2\xe2\xe1\x08\x05\xf6".to_vec();
     for _ in 0..owner_references {

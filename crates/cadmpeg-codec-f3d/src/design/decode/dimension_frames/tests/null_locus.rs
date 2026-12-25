@@ -7,7 +7,6 @@ use std::collections::{HashMap, HashSet};
 
 const REGISTERED: NullLocus = NullLocus(AssetSettingsRegistration::Record(4));
 const OTHER: NullLocus = NullLocus(AssetSettingsRegistration::Record(5));
-/// A registration that names a record the stream also types as sketch geometry.
 const GEOMETRY: NullLocus = NullLocus(AssetSettingsRegistration::Record(360));
 
 /// An annotated three-operand frame whose first operand stores `null_slot`.

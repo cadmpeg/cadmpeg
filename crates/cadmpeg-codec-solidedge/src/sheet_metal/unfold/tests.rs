@@ -11,7 +11,6 @@ use cadmpeg_ir::design::options::NativeOption;
 use super::bends::bend_faces;
 use crate::test_support::{bends_proxy, kind_document, BendSpec, Operand};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 /// Bytes after the function name of the bends proxy of an unfold (§15.6).
 const UNFOLD_BENDS: usize = 96;

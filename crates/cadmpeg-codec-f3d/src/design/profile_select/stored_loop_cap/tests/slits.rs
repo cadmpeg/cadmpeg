@@ -38,10 +38,6 @@ fn full_turn(entity: &SketchEntity, reversed: bool) -> SketchProfileBoundaryUse 
     }
 }
 
-/// The losses the stored entries `stored` charge against the two atomic
-/// regions of two concentric circles of radius 3 and 1.75: the inner disk
-/// and the ring between the circles, which has the inner circle as its hole.
-/// `entities` holds the outer circle, the inner circle, and a line.
 fn concentric_entry_losses(
     entities: &[SketchEntity],
     stored: &[usize],
@@ -74,9 +70,6 @@ fn concentric_entry_losses(
     .unwrap()
 }
 
-/// The stored loops of a selection of the whole outer disk: the outer circle
-/// with the line, the inner circle, and the outer circle, the inner circle,
-/// and the line.
 const WHOLE_DISK_LOOPS: [usize; 6] = [0, 2, 1, 0, 1, 2];
 
 #[test]

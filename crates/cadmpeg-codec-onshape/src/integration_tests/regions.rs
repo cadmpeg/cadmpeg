@@ -187,10 +187,6 @@ fn an_arc_whose_end_angle_is_below_its_start_bounds_a_region() {
     review::validate(result);
 }
 
-// Two overlapping squares of 4 mm side. The second is offset by 2 mm along both axes. The
-// faces are the square where they overlap and the part of the first square outside it. Each
-// boundary edge on a line that the other square cuts carries `INTERSECT` vertices; `reach` is
-// the length of the first square's right side.
 fn overlap_faces(response: &mut Value, reach: f64) -> [Value; 2] {
     let line = |name: &str, point: [f64; 2], direction: [f64; 2], length: f64| {
         json!({"btType":"BTMSketchCurveSegment-155","entityId":name,"startParam":0.0,"endParam":length,
@@ -359,8 +355,6 @@ fn a_line_trim_vertex_that_does_not_name_its_boundary_line_refuses_the_region() 
     review::validate(result);
 }
 
-// A square plate with a round hole. One query unions the plate face, which keeps the hole, and
-// the face of the disc that fills it.
 #[test]
 fn one_query_that_unions_a_holed_region_and_its_island_selects_both() {
     let bytes = changed(|response| {
@@ -523,8 +517,6 @@ fn plain_picks_of_one_region_under_two_ids_refuse() {
     review::validate(result);
 }
 
-// A square plate with a round hole; gives the face query of the plate that lists the one edge
-// `listed` on `side`. The stored ids of the response query stay as they are.
 fn plate_face(response: &mut Value, listed: &Value, side: i64) -> Value {
     let line = |name: &str, point: [f64; 2], direction: [f64; 2]| {
         json!({"btType":"BTMSketchCurveSegment-155","entityId":name,"startParam":0.0,"endParam":0.01,
@@ -571,8 +563,6 @@ fn has_loss(result: &DecodeResult, code: OnshapeLossCode) -> bool {
     result.report().losses.iter().any(|loss| code.matches(loss))
 }
 
-// The query lists one whole edge of the plate outline. The face on the inner side of that edge
-// is the plate with the hole; the outer side is no face.
 #[test]
 fn a_region_query_that_lists_one_whole_loop_edge_selects_the_face_inside_the_loop() {
     for side in [1_i64, -1] {
@@ -605,9 +595,6 @@ fn a_region_query_that_lists_one_whole_loop_edge_selects_the_face_inside_the_loo
     }
 }
 
-// The plate with a hole and two curves that touch nothing: a partial arc and a line, both inside
-// the face. Isolated curves do not partition the face, so the whole-loop-edge query still names
-// the plate with its hole.
 #[test]
 fn isolated_curves_inside_the_face_of_a_whole_loop_edge_query_do_not_refuse_it() {
     let bytes = changed(|response| {
@@ -638,8 +625,6 @@ fn isolated_curves_inside_the_face_of_a_whole_loop_edge_query_do_not_refuse_it()
     review::validate(result);
 }
 
-// Two queries of one selection: the first names the plate face by its ids, the second stores no
-// id.
 #[test]
 fn a_region_query_without_deterministic_ids_selects_no_region() {
     for named in [true, false] {
@@ -678,8 +663,6 @@ fn a_region_query_without_deterministic_ids_selects_no_region() {
     }
 }
 
-// Two queries of one selection give the same id. The second is a script that this reader cannot
-// state.
 #[test]
 fn a_second_description_of_a_decoded_id_that_cannot_be_read_is_not_checked() {
     for same_id in [true, false] {
@@ -717,11 +700,6 @@ fn a_second_description_of_a_decoded_id_that_cannot_be_read_is_not_checked() {
     }
 }
 
-// A disc with an inner circle and a stub line that ends on the disc outline. The query lists the
-// disc outline with the one vertex where the stub meets it. The disc outline is the whole source
-// loop, so the face is the disc with the inner circle as a hole when the stub lies outside the
-// disc. A stub inside the disc divides the face, and a vertex that stores order data names more
-// than one crossing; both keep a refusal.
 #[test]
 fn a_circle_listed_with_one_intersection_vertex_names_the_face_inside_its_loop() {
     for case in ["outside", "inside", "ordered"] {
@@ -795,8 +773,6 @@ fn a_circle_listed_with_one_intersection_vertex_names_the_face_inside_its_loop()
     }
 }
 
-// The listed edge lies on an open chain, so the rest of the face boundary is not among the sketch
-// curves.
 #[test]
 fn a_region_query_that_lists_one_edge_of_no_closed_loop_refuses_with_its_reason() {
     let bytes = changed(|response| {

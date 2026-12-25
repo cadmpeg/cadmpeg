@@ -135,9 +135,6 @@ fn a_root_appearance_beside_occurrences_of_another_stream_is_counted() {
     }
 }
 
-/// A root appearance that one occurrence takes, and that the bodies directly
-/// in the root component do not, because another occurrence is a record of
-/// another stream, is counted.
 #[test]
 fn a_root_appearance_that_only_an_occurrence_takes_is_counted() {
     const OTHER: &str = "f3d:Other/BulkStream.dat:design-component-occurrence#2";

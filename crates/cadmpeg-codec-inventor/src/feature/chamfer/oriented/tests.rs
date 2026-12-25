@@ -13,10 +13,8 @@ use crate::test_support::context;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::UnitVector3;
 
-/// Lengths of slots 2 and 3; the first is the larger one.
 const SLOT_FIRST: f64 = 3.0;
 const SLOT_SECOND: f64 = 2.0;
-/// The slot-10 angle of a distance-angle chamfer.
 const SLOT_ANGLE: f64 = 0.5;
 const EDGE_SOURCE: u32 = 9;
 const EDGE_SOURCE_TWO: u32 = 10;
@@ -35,8 +33,6 @@ fn token(inventory: &FeatureInventory) -> String {
         .to_owned()
 }
 
-/// An unequal two-distance chamfer of form 2 with one edge selector and one
-/// support-face selector, both joined, and the native oriented group.
 #[derive(Clone)]
 struct TestFeature {
     node: Node,
@@ -63,7 +59,6 @@ fn fixture() -> (FeatureInventory, TestFeature) {
             },
         ));
     }
-    // The result-body collection of slot 11 holds one surface body.
     slots.push((11, 90));
     properties.push(test_property(
         90,

@@ -54,13 +54,9 @@ fn marked_named_scope(
 }
 #[test]
 fn a_scanned_count_whose_table_overflows_is_rejected_not_fatal() {
-    // An exact table: four count bytes, then two 11-byte entries.
     assert!(reference_table_ends_at(100, 2, 11, 126));
     assert!(!reference_table_ends_at(100, 3, 11, 126));
     assert!(!reference_table_ends_at(100, 0, 11, 104));
-    // Arbitrary bytes read as a count overflow `count * stride` (on a 32-bit
-    // target, any u32 above `usize::MAX / stride`): that offset is not the
-    // table, so the scan goes on instead of abandoning the scope.
     assert!(!reference_table_ends_at(100, usize::MAX, 11, 126));
     assert!(!reference_table_ends_at(usize::MAX - 2, 1, 11, 126));
     let wide = usize::MAX / 11 + 1;

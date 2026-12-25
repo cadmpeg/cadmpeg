@@ -22,8 +22,6 @@ use cadmpeg_ir::{
     cadir_json_schema, CadIr, Exactness, SourceObjectAssociation, StreamName, IR_VERSION,
 };
 
-/// No committed schema reaches these types. The sidecar schema leaves
-/// `report` open.
 #[test]
 fn every_part_of_the_uncommitted_schemas_has_a_description() {
     macro_rules! check {
@@ -52,7 +50,6 @@ fn exactness_schemas_preserve_field_and_population_admission() {
     assert_eq!(schema["type"], "string");
     assert_eq!(schema["minLength"], 1);
 
-    // Whitespace and line breaks are legal field text; only absence is refused.
     for field in [" ", "\n", "geometry.radius"] {
         let key = FieldName::try_from(field.to_owned()).unwrap();
         let map = NonEmptyMap::try_from(BTreeMap::from([(key, Exactness::Derived)])).unwrap();

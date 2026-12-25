@@ -165,7 +165,6 @@ impl TryFrom<HeaderReferencesWire> for HeaderReferences {
     }
 }
 
-/// Complete header location with all positions derived from its token widths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OperationHeader<O = usize> {
     offset: O,

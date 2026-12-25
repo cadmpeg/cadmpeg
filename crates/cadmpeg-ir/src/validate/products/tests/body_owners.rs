@@ -11,7 +11,6 @@ use crate::report::check::Finding;
 use crate::report::Severity;
 use crate::test_support::root_file_source;
 
-/// The unit cube, decoded, with a root definition that lists no body.
 fn cube() -> (CadIr, BodyId) {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.source = Some(root_file_source());

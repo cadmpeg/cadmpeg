@@ -181,8 +181,6 @@ fn a_given_up_conic_is_the_part_of_its_directory_entry_pair() {
     assert!(native.arenas()["unknowns"]
         .iter()
         .any(|record| record.id() == stub));
-    // The native entity record keeps the pair's fields, so the part keeps
-    // only the digest of its bytes.
     assert!(native.arenas()["entities"]
         .iter()
         .any(|record| record.id() == "iges:entity:directory#1"));

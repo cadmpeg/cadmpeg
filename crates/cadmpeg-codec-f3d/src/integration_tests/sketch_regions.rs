@@ -21,8 +21,6 @@ fn decoded(bodies: &[TriangleBody], pairs: &[(u64, u64)]) -> EditableDecodeResul
     super::decode(f3d_with_breps_and_design(&[(BLOB, &smbh)], &bulk, &meta))
 }
 
-/// The source ordinal of each model face's plane, in ascending order. Body `i`
-/// of a stream lies at height `i` centimetres.
 fn kept_source_ordinals(result: &EditableDecodeResult) -> Vec<u32> {
     let mut ordinals = result
         .ir()

@@ -29,7 +29,6 @@ pub(super) fn annotation_frame(bytes: &mut Vec<u8>) {
     annotation_frame_with_null_slot(bytes, 0);
 }
 
-/// A one-operand annotation frame whose null operand stores `null_slot`.
 fn annotation_frame_with_null_slot(bytes: &mut Vec<u8>, null_slot: u32) {
     crate::test_support::indexed_header(bytes, *b"298", 388);
     bytes.extend_from_slice(&[0; 8]);

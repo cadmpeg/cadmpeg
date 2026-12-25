@@ -27,7 +27,6 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
-/// A temporary directory that holds the unit cube as `input.cadir.json`.
 fn cube_dir() -> TempDir {
     let dir = tempdir().expect("temporary directory");
     cube_fixture(dir.path(), "input.cadir.json");

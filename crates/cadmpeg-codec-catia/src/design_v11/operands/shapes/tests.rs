@@ -17,15 +17,12 @@ use crate::test_support::test_feature_tree::{
     named_part, named_stream, NamedEntity, Property, Stored,
 };
 
-/// A surface before the feature under test.
 const SURFACE: u8 = 20;
-/// A second surface.
 const OTHER: u8 = 21;
 const SIDE: CatiaLossCode = CatiaLossCode::DesignSurfaceSideAssumed;
 const READING: CatiaLossCode = CatiaLossCode::DesignSurfaceReadingAssumed;
 const SENSE: CatiaLossCode = CatiaLossCode::DesignOperandSenseAssumed;
 
-/// A part whose body lists two surfaces and then `user`.
 fn after_surfaces(user: NamedEntity, operands: Vec<NamedEntity>) -> EditableDecodeResult {
     let mut records = vec![
         NamedEntity::new(SURFACE, "GSMFill"),
@@ -50,7 +47,6 @@ fn losses(result: &EditableDecodeResult) -> [bool; 3] {
     [SIDE, READING, SENSE].map(|code| has_loss(result, code, ""))
 }
 
-/// The subject, the relation, and the selection of an input.
 fn related(input: &Value) -> (String, String, (String, Vec<String>)) {
     (
         input["role"]["subject"].as_str().unwrap().to_owned(),
@@ -66,8 +62,6 @@ fn whole(relation: &str, picks: (String, Vec<String>)) -> (String, String, (Stri
     ("whole".to_owned(), relation.to_owned(), picks)
 }
 
-/// A symmetry about a plane is a mirror pattern of its element, one about a
-/// line a half turn, and one about a point a scale by minus one.
 #[test]
 fn a_symmetry_acts_by_the_kind_of_its_reference() {
     let about = |reference, records| {
@@ -156,9 +150,6 @@ fn a_surface_split_keeps_the_side_of_its_orientation() {
     }
 }
 
-/// A trim stores the side of each element against the next one and against the
-/// one before. An element whose two neighbors store different numbers states no
-/// side.
 #[test]
 fn a_trim_keeps_the_side_of_each_element() {
     for (previous, next, sides) in [
@@ -290,8 +281,6 @@ fn an_element_that_two_records_select_is_one_element() {
     }
 }
 
-/// Transforms of one another are no element, so a symmetry about one has no
-/// motion. The two transforms are features that depend on each other.
 #[test]
 fn a_symmetry_about_a_cycle_of_transforms_has_no_motion() {
     let stream = named_part(
@@ -319,7 +308,6 @@ fn a_symmetry_about_a_cycle_of_transforms_has_no_motion() {
     );
 }
 
-/// A field with a blank name states no option.
 #[test]
 fn a_blank_field_name_states_no_option() {
     let result = after_surfaces(
@@ -375,8 +363,6 @@ fn a_user_feature_states_its_inputs_and_its_parameters() {
     assert_eq!(losses(&result), [false, true, false]);
 }
 
-/// The results that a list feature selects and that no set lists are members
-/// right before it.
 #[test]
 fn a_list_of_results_places_them_before_itself() {
     let records = vec![
@@ -396,8 +382,6 @@ fn a_list_of_results_places_them_before_itself() {
     assert_eq!(order(&[OTHER, USER]), [21, 20, 5]);
 }
 
-/// A user feature states no result, so a selection of it in a set without an
-/// order names no state after it.
 #[test]
 fn a_selection_of_a_user_feature_names_no_state() {
     let result = admit(&named_stream(&[

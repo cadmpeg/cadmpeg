@@ -13,14 +13,10 @@ use crate::brep::patch::distance;
 use crate::loss::UsdLossCode;
 use crate::test_support::{decode, encode};
 
-/// Agreement of an edge point with its expected position.
 const ON_CURVE: f64 = 1e-9;
-/// Agreement after a round trip that stores control points as `point3f`.
 const ROUNDED: f64 = 1e-5;
-/// Fractions of an edge range where points are compared.
 const FRACTIONS: [f64; 5] = [0.0, 0.2, 0.5, 0.7, 1.0];
 
-/// A layer in millimetres holding `body` as the prim `P`.
 fn layer(body: &str) -> String {
     format!("#usda 1.0\n(\n    metersPerUnit = 0.001\n)\ndef NurbsPatch \"P\"\n{{\n{body}}}\n")
 }
@@ -51,7 +47,6 @@ fn de_boor(degree: usize, knots: &[f64], points: &[[f64; 4]], t: f64) -> [f64; 3
     [row[0] / row[3], row[1] / row[3], row[2] / row[3]]
 }
 
-/// The point at `s` of the Bézier curve with control points `points`.
 fn bezier(points: &[[f64; 3]], s: f64) -> [f64; 3] {
     let homogeneous: Vec<[f64; 4]> = points.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect();
     let degree = points.len() - 1;
@@ -60,7 +55,6 @@ fn bezier(points: &[[f64; 3]], s: f64) -> [f64; 3] {
     de_boor(degree, &knots, &homogeneous, s)
 }
 
-/// The points at `FRACTIONS` of the range of each edge.
 fn edge_samples(ir: &CadIr) -> Vec<Vec<[f64; 3]>> {
     ir.geometry
         .edges
@@ -107,7 +101,6 @@ fn edge_samples(ir: &CadIr) -> Vec<Vec<[f64; 3]>> {
         .collect()
 }
 
-/// Whether `samples` lie on `curve` at `FRACTIONS`, in either direction.
 fn follows(samples: &[[f64; 3]], curve: impl Fn(f64) -> [f64; 3]) -> bool {
     let along = |forward: bool| {
         FRACTIONS.iter().zip(samples).all(|(fraction, sample)| {
@@ -143,7 +136,6 @@ fn rings(ir: &CadIr) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// `z[i][j]` of the bicubic net, `i` along u and `j` along v.
 const Z: [[f64; 4]; 4] = [
     [0.0, 1.0, 0.0, 2.0],
     [1.0, 3.0, 2.0, 0.0],
@@ -151,7 +143,6 @@ const Z: [[f64; 4]; 4] = [
     [2.0, 0.0, 1.0, 3.0],
 ];
 
-/// The control point at U index `i` and V index `j` of the bicubic net.
 fn net(i: usize, j: usize) -> [f64; 3] {
     let [x, y] = [i, j].map(|index| f64::from(u8::try_from(index).unwrap()));
     [x, y + 0.25 * x, Z[i][j]]
@@ -206,7 +197,6 @@ fn an_untrimmed_bicubic_patch_is_bounded_by_its_four_sides() {
     }
 }
 
-/// A bilinear plane patch over `[0, 10]²` on the domain `[0, 1]²`.
 const PLANE: &str = "    int uVertexCount = 2\n    int vVertexCount = 2\n    int uOrder = 2\n    int vOrder = 2\n    double[] uKnots = [0, 0, 1, 1]\n    double[] vKnots = [0, 0, 1, 1]\n    point3f[] points = [(0, 0, 0), (10, 0, 0), (0, 10, 0), (10, 10, 0)]\n";
 
 /// The trim attributes of the square `[0.1, 0.9]²`, counterclockwise, and
@@ -244,7 +234,6 @@ fn square_with_hole(hole_cw: bool) -> String {
     )
 }
 
-/// Checks the face of the plane patch trimmed by `square_with_hole`.
 fn assert_square_with_hole(result: &DecodeResult, tolerance: f64) {
     assert_valid(result);
     let ir = result.ir();
@@ -282,7 +271,6 @@ fn a_hole_authored_counterclockwise_is_a_hole_by_its_nesting() {
     assert!(has_loss(&result, UsdLossCode::NurbsTrimRegionAssumed));
 }
 
-/// A rational cylinder of radius 1 and height 2, closed in u.
 fn closed_in_u() -> String {
     let h = std::f64::consts::FRAC_1_SQRT_2;
     let circle = [
@@ -345,8 +333,6 @@ fn a_patch_closed_in_u_shares_its_seam_edge() {
 const APEX: [f64; 3] = [0.0, 0.0, 1.0];
 const RIM: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
 
-/// A patch whose side `u = 0` meets in `APEX` and whose side `u = 1` is the
-/// quadratic `RIM`.
 fn pole_patch() -> String {
     let mut points = Vec::new();
     for corner in RIM {
@@ -447,37 +433,22 @@ fn trim_counts_that_sum_to_zero_leave_the_natural_boundary_without_a_loss() {
 #[test]
 fn malformed_trims_leave_the_natural_boundary_and_a_loss() {
     let cases = [
-        // Knots that decrease.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [4]\n    double[] trimCurve:knots = [0, 0, 2, 1, 3, 3]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (0.9, 0.1, 1), (0.9, 0.9, 1), (0.1, 0.1, 1)]\n",
-        // A point count that disagrees with the vertex counts.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [5]\n    double[] trimCurve:knots = [0, 0, 1, 2, 3, 4, 4]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (0.9, 0.1, 1)]\n",
-        // A loop that does not close.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [3]\n    double[] trimCurve:knots = [0, 0, 1, 2, 2]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (0.9, 0.1, 1), (0.9, 0.9, 1)]\n",
-        // A point that is not a number.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [4]\n    double[] trimCurve:knots = [0, 0, 1, 2, 3, 3]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (nan, 0.1, 1), (0.9, 0.9, 1), (0.1, 0.1, 1)]\n",
-        // A knot that is not finite.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [4]\n    double[] trimCurve:knots = [0, 0, 1, 2, inf, inf]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (0.9, 0.1, 1), (0.9, 0.9, 1), (0.1, 0.1, 1)]\n",
-        // A negative weight.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [4]\n    double[] trimCurve:knots = [0, 0, 1, 2, 3, 3]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (0.9, 0.1, -1), (0.9, 0.9, 1), (0.1, 0.1, 1)]\n",
-        // A curve outside the parameter range.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [4]\n    double[] trimCurve:knots = [0, 0, 1, 2, 3, 3]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (1.9, 0.1, 1), (0.9, 0.9, 1), (0.1, 0.1, 1)]\n",
-        // A range outside the curve domain.
         "    int[] trimCurve:counts = [1]\n    int[] trimCurve:orders = [2]\n    int[] trimCurve:vertexCounts = [4]\n    double[] trimCurve:knots = [0, 0, 1, 2, 3, 3]\n    double2[] trimCurve:ranges = [(-1, 7)]\n    double3[] trimCurve:points = [(0.1, 0.1, 1), (0.9, 0.1, 1), (0.9, 0.9, 1), (0.1, 0.1, 1)]\n",
     ];
     let mismatched = [
-        // Fewer ranges than trim curves.
         two_triangles("    double2[] trimCurve:ranges = [(0, 3)]\n"),
-        // More ranges than trim curves.
         two_triangles("    double2[] trimCurve:ranges = [(0, 3), (0, 3), (0, 3)]\n"),
-        // Ranges that are not pairs.
         two_triangles("    double[] trimCurve:ranges = [0, 3, 0, 3]\n"),
-        // More orders than trim curves.
         two_triangles("").replace("orders = [2, 2]", "orders = [2, 2, 2]"),
-        // More vertex counts than trim curves.
         two_triangles("").replace("vertexCounts = [4, 4]", "vertexCounts = [4, 4, 4]"),
-        // Knots after the last trim curve.
         two_triangles("").replace("3, 3]\n    double3", "3, 3, 3]\n    double3"),
-        // Points after the last trim curve.
         two_triangles("").replace("(0.5, 0.2, 1)]", "(0.5, 0.2, 1), (0.5, 0.2, 1)]"),
     ];
     for trims in cases.into_iter().map(str::to_owned).chain(mismatched) {
@@ -551,7 +522,6 @@ fn an_authored_range_bounds_the_face() {
     assert!(!has_loss(&result, UsdLossCode::NurbsRangeNotTransferred));
 }
 
-/// `text` without its `BrepArray` prim, so the reader reads its patches.
 fn without_brep_array(text: &str) -> String {
     let start = text.find("def BrepArray").expect("a BrepArray prim");
     let mut depth = 0_usize;
@@ -572,8 +542,6 @@ fn without_brep_array(text: &str) -> String {
     format!("{}{}", &text[..start], &text[end..])
 }
 
-/// A trimmed face is written as a trimmed patch when its body has no
-/// `BrepArray` prim: here an edge curve with no geometry refuses the prim.
 #[test]
 fn a_trimmed_patch_round_trips_through_its_trim_curves() {
     let first = decode(&layer(&format!("{PLANE}{}", square_with_hole(true))));
@@ -599,7 +567,6 @@ fn an_untrimmed_patch_round_trips_without_trim_curves() {
     assert_eq!(rings(second.ir()), vec![(4, 0)]);
 }
 
-/// The faces, loop rings, and edges of a decoded model, in a stable order.
 fn shape(ir: &CadIr) -> (usize, Vec<(usize, usize)>, usize) {
     let mut rings = rings(ir);
     rings.sort_unstable();
@@ -635,8 +602,6 @@ fn bounded_patches_round_trip_through_a_brep_array() {
 
 #[test]
 fn a_pole_with_no_trim_curve_leaves_the_other_trims_of_its_brep_array() {
-    // A pole with no pcurve, and a pole whose pcurve is a line with no range,
-    // have no trim curve to write.
     for line in [false, true] {
         let (mut ir, _, _) = decode(&pole_patch()).into_parts();
         let mut poles = 0;
@@ -685,7 +650,6 @@ fn a_pole_with_no_trim_curve_leaves_the_other_trims_of_its_brep_array() {
     }
 }
 
-/// Whether the triangle `[a, b, c]` of the XY plane holds `point`.
 fn triangle_holds(triangle: [[f64; 2]; 3], point: [f64; 2]) -> bool {
     let side = |a: [f64; 2], b: [f64; 2]| {
         (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0])
@@ -695,8 +659,6 @@ fn triangle_holds(triangle: [[f64; 2]; 3], point: [f64; 2]) -> bool {
     sides.iter().all(|value| *value >= 0.0) || sides.iter().all(|value| *value <= 0.0)
 }
 
-/// A face that does not classify its loops, listed hole first, writes no
-/// trim curves: the writer meshes it, and the hole stays a hole.
 #[test]
 fn unclassified_loops_listing_the_hole_first_keep_the_hole() {
     let first = decode(&layer(&format!("{PLANE}{}", square_with_hole(true))));
@@ -742,9 +704,6 @@ fn unclassified_loops_listing_the_hole_first_keep_the_hole() {
     );
 }
 
-/// A body with no `BrepArray` prim writes no trim curves for a face that
-/// does not classify its loops: an edge curve with no geometry refuses the
-/// prim, where a classified face is written as a trimmed patch.
 #[test]
 fn unclassified_loops_write_no_trim_curves_without_a_brep_array() {
     let first = decode(&layer(&format!("{PLANE}{}", square_with_hole(true))));

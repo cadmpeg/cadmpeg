@@ -13,7 +13,6 @@ const LENGTH: u8 = 0x37;
 const INTEGER: u8 = 0x39;
 const NAME: u8 = 0x3a;
 
-/// A record whose class is the entry `class` and whose suffix is `suffix`.
 fn native(lead: u8, class: u8, suffix: &[u8]) -> CatiaNative {
     native_with_definition(lead, &[0x00, 0x08, class, NAME], suffix)
 }
@@ -85,7 +84,6 @@ fn catalog(count: usize) -> CatiaCatalog {
     })
 }
 
-/// The type token selects the form of the value.
 #[test]
 fn a_text_value_with_the_tag_of_a_real_opcode_is_text() {
     let catalog = catalog(181);

@@ -340,7 +340,6 @@ fn a_driven_dimension_keeps_its_configuration_binding_when_the_timeline_is_gener
     assert_no_parameter_value_loss(&report, &decoded, "gap", "Gap");
 }
 
-/// The sketch feature of `ir`.
 fn sketch_feature(ir: &CadIr) -> Option<FeatureId> {
     ir.design
         .features
@@ -349,8 +348,6 @@ fn sketch_feature(ir: &CadIr) -> Option<FeatureId> {
         .map(|feature| feature.id.clone())
 }
 
-/// The decode, without its source, of a design whose active configuration
-/// `A` computes the sketch and whose configuration `B` suppresses it.
 fn decoded_with_a_sketch_column() -> CadIr {
     let mut ir = configured(super::dimensions::on_xy(), "gap", 20.0, 30.0);
     let sketch = sketch_feature(&ir).unwrap();
@@ -407,7 +404,6 @@ fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
             .any(|state| state.suppressed == Some(true))));
 }
 
-/// State in the active configuration of `ir` whether `sketch` is suppressed.
 fn state_in_active(ir: &mut CadIr, sketch: FeatureId, suppressed: bool) {
     let active = ir.design.scopes[0].active_configuration.clone();
     let row = ir

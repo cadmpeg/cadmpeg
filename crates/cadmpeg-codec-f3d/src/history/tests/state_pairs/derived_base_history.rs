@@ -12,7 +12,6 @@ use crate::records::identity::Located;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-/// A history of the BREP `source` that stores the states 2 and 3.
 fn history(source: &str) -> AsmHistory {
     let id = format!("f3d:asset/Breps.BlobParts/BREP.{source}.smbh:asm-history#1");
     let state = |state_id: i64, previous: Option<i64>| {
@@ -41,7 +40,6 @@ fn history(source: &str) -> AsmHistory {
     crate::test_support::history::history(id.clone(), 0, None, false, states)
 }
 
-/// The body-map pair of the entity `entity_suffix` with the BREP `source`.
 fn binding(entity_suffix: u64, source: &str) -> DesignBodyBinding {
     DesignBodyBinding::try_from(DesignBodyBindingWire {
         component_owner: None,
@@ -68,7 +66,6 @@ fn located<T>(value: T) -> Located<T> {
     Located { value, offset: 0 }
 }
 
-/// A derived base scope on the states 2 and 3, with the changes of `edit`.
 fn scope(record: u32, edit: impl FnOnce(&mut DesignParameterScope)) -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
@@ -96,16 +93,12 @@ fn mirrored(record: u32, result: u32) -> DesignParameterScope {
     })
 }
 
-/// The BREP whose history each of `scopes` binds, where the BREPs `a`, `b`
-/// and `c` store the same states.
 fn bound(scopes: &[DesignParameterScope], bindings: &[DesignBodyBinding]) -> Vec<Option<char>> {
     let (found, assumed) = bound_among(&['a', 'b', 'c'], scopes, bindings);
     assert_eq!(assumed, 0);
     found
 }
 
-/// The BREP of `sources` whose history each of `scopes` binds, and how many
-/// of these histories a loss calls assumed.
 fn bound_among(
     sources: &[char],
     scopes: &[DesignParameterScope],
@@ -138,8 +131,6 @@ fn bound_among(
     (found, assumed)
 }
 
-/// The entities of both result bodies follow both scopes in record order, so
-/// no record range joins one of them to one scope.
 #[test]
 fn a_mirrored_component_reads_the_history_of_its_saved_result_body() {
     let bindings = [binding(89, "b"), binding(92, "a")];

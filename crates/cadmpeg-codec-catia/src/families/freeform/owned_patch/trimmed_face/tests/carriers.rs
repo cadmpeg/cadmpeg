@@ -52,20 +52,16 @@ fn a_directrix_on_a_cylinder_turns_by_its_arc_length_over_the_radius() {
             .collect::<Vec<_>>()
     };
     let mut bytes = Vec::new();
-    // Record 0 sweeps the curve of record 1 along Z.
     let mut extrusion = vec![0x03];
     extrusion.extend(numbers(&[0.0, 0.0, 1.0, 0.0, 3.0, 1.0, 0.0, 0.0, 2.0]));
     extrusion.extend([0x05, 0x05]);
     frame(&mut bytes, 0x2c, &extrusion);
-    // Record 1 is the curve of record 2 over `0..2`.
     let mut wrapper = vec![0x81, 0x03, 0x0f];
     wrapper.extend(numbers(&[0.0, 2.0]));
     frame(&mut bytes, 0x24, &wrapper);
-    // Record 2 is the line `V = 1` over `0..3` on the surface of record 3.
     let mut line = vec![0x03, 0x02, 0x00];
     line.extend(numbers(&[1.0, 0.0, 3.0]));
     frame(&mut bytes, 0x18, &line);
-    // Record 3 is a cylinder of radius 2 about Z.
     let mut cylinder = numbers(&[0.0, 0.0, 0.0]);
     cylinder.push(0);
     cylinder.extend(numbers(&[
@@ -83,26 +79,22 @@ fn a_directrix_on_a_cylinder_turns_by_its_arc_length_over_the_radius() {
 #[test]
 fn cyclic_extrusion_and_surface_copy_returns_none_without_overflow() {
     let mut bytes = Vec::new();
-    // Record 0: b2 03 2c extrusion referencing wrapper 1.
-    let mut ext = vec![0x03]; // OwnedChild(0) -> record 1
+    let mut ext = vec![0x03];
     for value in [0.0_f64, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0] {
         ext.extend(value.to_le_bytes());
     }
     ext.extend([0x05, 0x05]);
     frame(&mut bytes, 0x2c, &ext);
-    // Record 1: b2 03 24 wrapper referencing pcurve 2 over [0, 1].
     let mut wrapper = vec![0x81, 0x03, 0x0f];
     wrapper.extend(0.0_f64.to_le_bytes());
     wrapper.extend(1.0_f64.to_le_bytes());
     frame(&mut bytes, 0x24, &wrapper);
-    // Record 2: b2 03 18 line pcurve referencing surface copy 3.
     let mut line = vec![0x03, 0x01, 0x00];
     for value in [0.0_f64, 0.0, 1.0] {
         line.extend(value.to_le_bytes());
     }
     frame(&mut bytes, 0x18, &line);
-    // Record 3: b2 03 3d surface copy referencing extrusion 0.
-    let mut copy = vec![0x0d]; // BackwardDistance(3) -> record 0
+    let mut copy = vec![0x0d];
     for value in [0.0_f64, 0.0, 1.0, 1.0] {
         copy.extend(value.to_le_bytes());
     }

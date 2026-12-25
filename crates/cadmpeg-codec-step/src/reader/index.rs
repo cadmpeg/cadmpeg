@@ -21,7 +21,6 @@ pub(super) struct PointCarrier {
     position: Point3,
 }
 
-/// Decode-local lookup tables for STEP carrier instance ids.
 pub(super) struct CarrierIndex {
     pub(super) curves: HashMap<u64, CurveIndex>,
     pub(super) points: HashMap<u64, PointCarrier>,
@@ -29,7 +28,6 @@ pub(super) struct CarrierIndex {
 }
 
 impl CarrierIndex {
-    /// Index newly admitted surfaces without copying existing carrier maps.
     pub(super) fn refresh_surfaces(&mut self, ir: &CadIr) {
         for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
             if let Some(id) = step_instance_id(surface.id.as_str()) {

@@ -8,13 +8,9 @@ use cadmpeg_ir::topology::loop_order::{loop_order, loop_order_within, LoopOrderE
 
 use crate::report::ListedOrder;
 
-/// One closed traversal of a ring.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Traversal {
-    /// Listed indices in traversal order, starting at the first listed
-    /// coedge.
     pub(crate) order: Vec<usize>,
-    /// The listed order against the traversal.
     pub(crate) listed: ListedOrder,
 }
 
@@ -32,14 +28,10 @@ impl From<Vec<usize>> for Traversal {
     }
 }
 
-/// The traversal of a ring whose coedges run from `ends[i].0` to `ends[i].1`.
 pub(crate) fn traverse(ends: &[(&str, &str)]) -> Result<Traversal, LoopOrderError> {
     loop_order(ends).map(Traversal::from)
 }
 
-/// The traversal of a ring with a search of at most `steps` steps, and the
-/// work it took: one unit per listed coedge for the continuity test plus
-/// one per search step.
 pub(crate) fn traverse_counted(
     ends: &[(&str, &str)],
     steps: usize,
@@ -56,7 +48,6 @@ mod tests {
 
     #[test]
     fn a_ring_listed_out_of_order_is_reported() {
-        // The coedges run a→b, d→a, b→c, c→d, listed in that order.
         let ends = [("a", "b"), ("d", "a"), ("b", "c"), ("c", "d")];
         let traversal = traverse(&ends).unwrap();
         assert_eq!(traversal.order, [0, 2, 3, 1]);

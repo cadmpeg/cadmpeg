@@ -88,7 +88,6 @@ pub(in crate::decode) fn service_feature_plane_equations(
         })
 }
 
-/// The radius a round feature holds constant, under a service context and default unit carriers.
 #[track_caller]
 pub(in crate::decode) fn service_constant_radius(
     scan: &crate::container::ContainerScan<'_>,
@@ -107,7 +106,6 @@ pub(in crate::decode) fn service_constant_radius(
     .expect("round constant radius")
 }
 
-/// The operation a feature schema resolves to under a service context and default unit carriers.
 #[track_caller]
 pub(in crate::decode) fn service_schema_operation(
     scan: &crate::container::ContainerScan<'_>,

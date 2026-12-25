@@ -61,9 +61,6 @@ fn scalar(class: u8, value: f64) -> Vec<u8> {
     [&[0x85, 0x96, 0x82, class, 0xe6][..], &value.to_le_bytes()].concat()
 }
 
-/// A material container with one material of the label `Steel` for each of
-/// `densities`: feature, its isotropic description, and the two values that
-/// this lists.
 fn container(densities: &[f64]) -> (CatiaNative, Vec<u8>) {
     let mut records = Vec::new();
     for (first, density) in (1..).step_by(4).zip(densities) {
@@ -108,7 +105,6 @@ fn material_container(records: &[ValuedEntity], groups: &[u8]) -> (CatiaNative, 
     (native, bytes)
 }
 
-/// The property `key` with the counted reals `values`.
 fn reals(key: u8, values: &[f64]) -> Vec<u8> {
     let count = 0x81 + u8::try_from(values.len()).expect("a small count");
     let mut bytes = vec![key, 0x81, 0xe8, 0xe4, 0x07, 0x37, count, 0x81];
@@ -120,8 +116,6 @@ fn reals(key: u8, values: &[f64]) -> Vec<u8> {
     bytes
 }
 
-/// What the container states for `Steel`, whose one description is a rendering
-/// with `properties`.
 fn rendering(properties: &[Vec<u8>]) -> StoredRendering {
     let mut feature = record(1, [FEATURE, NEW], &[SPEC_LIST, 0x82, 0x81, 0x83, 0x83], &[]);
     feature.value = vec![LABEL, 0x81, 0xe8, 0xc0, 0x12, 0x37, STEEL, 0xfe, 0xfe];

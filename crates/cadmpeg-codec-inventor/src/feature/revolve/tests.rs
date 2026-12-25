@@ -72,8 +72,6 @@ mod axis_side {
         FinitePoint2::new(Point2::new(u, v)).expect("point")
     }
 
-    /// A square loop in the plane whose u axis is -X and whose v axis is +Z,
-    /// with u in `[left, 4]` and v in `[0, 5]`.
     fn square(left: f64) -> (ReadSketch, Vec<ReadEntity>) {
         let corners = [[left, 0.0], [4.0, 0.0], [4.0, 5.0], [left, 5.0]];
         let entities = (0..4)
@@ -109,8 +107,6 @@ mod axis_side {
         }
     }
 
-    /// The whole-loop region over the curves of `entities`. The arena index
-    /// names no loop of the sketch, as for a loop that the read appends.
     fn profile(entities: &[ReadEntity]) -> ProfileRead {
         ProfileRead::Regions {
             sketch: cadmpeg_ir::design::ids::SketchId::mint("inventor:test:sketch#1")
@@ -142,7 +138,6 @@ mod axis_side {
     #[test]
     fn a_profile_on_both_sides_of_the_axis_crosses_it() {
         assert_eq!(verdict(-1.0, &axis([0.0; 3], [0.0, 0.0, -1.0])), Some(true));
-        // Within the side tolerance the axis edge stays on the axis.
         assert_eq!(
             verdict(-EPS_AXIS_SIDE / 2.0, &axis([0.0; 3], [0.0, 0.0, 1.0])),
             Some(false)
@@ -160,7 +155,6 @@ mod axis_side {
         loop_verdict(std::slice::from_ref(geometry), axis)
     }
 
-    /// The curves in the same plane as [`square`], as one profile loop.
     fn loop_verdict(curves: &[PlanarCurve], axis: &Axis) -> Option<bool> {
         let entities: Vec<_> = (0..)
             .zip(curves)
@@ -183,23 +177,18 @@ mod axis_side {
 
     #[test]
     fn a_circle_crosses_a_diagonal_axis_exactly_when_the_axis_is_within_one_radius() {
-        // In-plane direction (0.707, 0.707): side = 0.707 * (v - u).
         let diagonal = axis([0.0; 3], [-1.0, 0.0, 1.0]);
         let circle = |offset: f64| PlanarCurve::Circle {
             center: point(0.0, offset / std::f64::consts::FRAC_1_SQRT_2),
             radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius"),
         };
-        // The center is 0.8 radius from the axis: every cardinal point is on
-        // one side, but the circle crosses.
         assert_eq!(single_verdict(&circle(0.8), &diagonal), Some(true));
         assert_eq!(single_verdict(&circle(1.2), &diagonal), Some(false));
-        // Tangent to the axis: the touching point is on the axis.
         assert_eq!(single_verdict(&circle(1.0), &diagonal), Some(false));
     }
 
     #[test]
     fn an_arc_that_dips_across_the_axis_between_its_endpoints_crosses_it() {
-        // Axis along u: side = v.
         let along_u = axis([0.0; 3], [-1.0, 0.0, 0.0]);
         let arc = |start: f64, end: f64| PlanarCurve::Arc {
             center: point(0.0, 0.95),
@@ -207,15 +196,10 @@ mod axis_side {
             start: cadmpeg_ir::scalar::Angle::new(start.to_radians()).expect("start"),
             end: cadmpeg_ir::scalar::Angle::new(end.to_radians()).expect("end"),
         };
-        // Both endpoints are above the axis; the lowest point, at 270 degrees,
-        // lies 0.05 below it.
         assert_eq!(single_verdict(&arc(250.0, 290.0), &along_u), Some(true));
         assert_eq!(single_verdict(&arc(200.0, 340.0), &along_u), Some(true));
-        // A short arc around 270 degrees lies wholly below the axis.
         assert_eq!(single_verdict(&arc(269.0, 271.0), &along_u), Some(false));
-        // The upper arc never reaches the axis.
         assert_eq!(single_verdict(&arc(20.0, 160.0), &along_u), Some(false));
-        // Arcs that wrap through zero degrees and miss 270 degrees stay above.
         assert_eq!(single_verdict(&arc(300.0, 240.0), &along_u), Some(false));
         assert_eq!(single_verdict(&arc(290.0, 250.0), &along_u), Some(false));
         assert_eq!(single_verdict(&arc(-10.0, 190.0), &along_u), Some(false));
@@ -223,7 +207,6 @@ mod axis_side {
 
     #[test]
     fn an_ellipse_crosses_the_axis_by_its_drawn_part() {
-        // Axis along u: side = v. The minor radius of 1 lies across the axis.
         let along_u = axis([0.0; 3], [-1.0, 0.0, 0.0]);
         let angle = |degrees: f64| cadmpeg_ir::scalar::Angle::new(degrees.to_radians());
         let ellipse = |height: f64, range: Option<[f64; 2]>| PlanarCurve::Ellipse {
@@ -268,7 +251,6 @@ mod axis_side {
             Some(false)
         );
         assert_eq!(loop_verdict(&[above, line(-1.0)], &along_u), Some(true));
-        // Poles on both sides do not show on which side the curve runs.
         assert_eq!(
             loop_verdict(&[spline([1.0, -1.0, 1.0]), line(1.0)], &along_u),
             None
@@ -442,7 +424,6 @@ mod body_form {
         let mut records = properties(REVOLVE_EXTENT_FULL);
         records[5] = flag(9, BOOLEAN_TYPE, true);
         assert_eq!(read(&source, &records).err(), Some(NativeReason::Slot(5)));
-        // Segment major version 16 keeps the 20-slot form.
         let current = test_feature_at(16, 101, 13, &SLOTS);
         assert_eq!(
             read(&current, &properties(REVOLVE_EXTENT_FULL)).err(),

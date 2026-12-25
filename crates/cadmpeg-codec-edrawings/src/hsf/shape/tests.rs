@@ -64,11 +64,9 @@ fn an_instance_applies_its_affine_to_the_source_points() {
     ]);
     let tree = collect_tree(&bytes);
     let mut mesh = MeshData::default();
-    // Object ids 0 to 3 are the document and part names and paths; shells follow.
     append_shell(&tree, 5, None, MILLIMETRES_PER_METRE, LIMITS, &mut mesh).unwrap();
     assert_eq!(mesh.positions.first().unwrap()[0], 2000.0);
     assert_eq!(mesh.positions.get(1).unwrap()[0], 1000.0);
-    // The strips are reused without a winding flip.
     assert_eq!(mesh.triangles, [[0, 1, 3], [3, 1, 2]]);
 }
 
@@ -100,7 +98,6 @@ fn bad_shells_report_their_reason() {
         append_shell(&tree, 99, None, MILLIMETRES_PER_METRE, LIMITS, &mut mesh),
         Err(ShellError::Missing)
     );
-    // The instance names object 0, which is a text object and not in the store.
     assert_eq!(
         append_shell(&tree, 6, None, MILLIMETRES_PER_METRE, LIMITS, &mut mesh),
         Err(ShellError::Missing)
@@ -110,7 +107,6 @@ fn bad_shells_report_their_reason() {
         Err(ShellError::TooLarge)
     );
     assert!(mesh.positions.is_empty());
-    // A face list whose count overruns the section.
     if let Some(StoredObject {
         object: Object::Shell(stored),
         ..

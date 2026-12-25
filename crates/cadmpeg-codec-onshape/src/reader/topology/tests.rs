@@ -100,7 +100,6 @@ fn ellipse_tangent_follows_a_rotated_frame_and_a_flipped_normal() {
         [major_radius, minor_radius],
         angle,
     );
-    // The minor axis is normal x major = (diagonal, -diagonal, 0) for normal (0, 0, -1).
     let major = [diagonal, diagonal, 0.0];
     let minor = [diagonal, -diagonal, 0.0];
     let derivative: [f64; 3] = [0, 1, 2]

@@ -651,9 +651,6 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
 
 const EPS_ORIGIN_AXIS: f64 = 1.0e-12;
 
-/// An `App::Line` lies along its placement's local X axis. The Origin's
-/// X, Y, and Z axis lines carry the identity and the two 120-degree rotations
-/// that carry X onto Y and Z.
 #[test]
 fn polar_pattern_about_origin_axis_lines_uses_local_x_of_the_line() {
     let h = 0.5;
@@ -740,10 +737,6 @@ fn polar_pattern_about_origin_axis_lines_uses_local_x_of_the_line() {
     }
 }
 
-/// Each form of direction reference resolves to the axis the file states, or
-/// the report names the direction. The cases without an axis name a line of a
-/// sketch with no geometry or an edge of an object with no shape. Two bodies hold their own origin lines under
-/// numbered names.
 #[test]
 fn direction_references_resolve_the_stated_axis_or_are_reported() {
     use cadmpeg_ir::design::feature::FeatureOperation as Operation;
@@ -847,7 +840,6 @@ fn direction_references_resolve_the_stated_axis_or_are_reported() {
             );
         }
 
-        // The plane through a sketch's H axis is normal to its V axis.
         let mirror = result
             .ir()
             .design

@@ -9,9 +9,6 @@ use self::registry_ids::{ONSHAPE_BUNDLE_1, ONSHAPE_UNKNOWN};
 fn schema_key() -> cadmpeg_core::text::NonBlankString {
     cadmpeg_core::nonblank_const!("schema")
 }
-/// Classifies a format 1 bundle. `schema` is the manifest's stored schema
-/// string; it enters the declared entries verbatim, and no entry is declared
-/// without one.
 pub(super) fn layers(schema: Option<&str>) -> DialectLayers {
     let matched = DialectMatch::admitted(ONSHAPE_BUNDLE_1);
     DialectLayers::of(match schema {
@@ -19,8 +16,6 @@ pub(super) fn layers(schema: Option<&str>) -> DialectLayers {
         None => matched,
     })
 }
-/// The identification of an intact format 1 bundle that the reader refuses.
-/// `schema` is the manifest's stored schema string, when the manifest was read.
 pub(super) fn refused(schema: Option<&str>) -> DialectLayers {
     let refused = DialectMatch::refused(ONSHAPE_BUNDLE_1);
     DialectLayers::of(match schema {

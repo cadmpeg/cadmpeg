@@ -28,7 +28,6 @@ const ZONES: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
 #42=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1);
 #99=UNRESOLVED_PRODUCT();";
 
-/// The zone fields of one named geometric tolerance.
 #[derive(Debug)]
 struct Constraints<'a> {
     displacement: Option<Length>,
@@ -219,8 +218,6 @@ fn a_projection_boundary_must_reference_a_shape_aspect() {
             && loss.message.contains("pmi.zone-unresolved")));
 }
 
-/// A zone whose defining-tolerance list is unset names no owner: it is
-/// given up for that, not reported as shared.
 #[test]
 fn a_zone_that_names_no_defining_tolerance_is_given_up() {
     let source = ZONES.replace("(#10),#21", "$,#21");

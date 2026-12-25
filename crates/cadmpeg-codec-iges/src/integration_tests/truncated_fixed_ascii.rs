@@ -572,8 +572,6 @@ fn unmarked_line_before_the_final_line_is_malformed() {
     let file = synthetic();
     let complete = file.bytes();
     let without_terminate = file.without_terminate();
-    // After the Start card and the first Global card, so classification still
-    // accepts the stream and the refusal comes from section framing.
     let after_two_cards = 81 * 2;
     let after_global = (1 + file.global_card_count) * 81;
     for (label, bytes) in [

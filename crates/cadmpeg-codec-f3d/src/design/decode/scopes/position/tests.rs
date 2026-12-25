@@ -202,7 +202,6 @@ fn a_version_four_position_keeps_its_fixed_row_when_a_budget_refuses_its_joint_l
             }));
         });
     }
-    // A larger budget never reads less.
     readings.dedup();
     assert_eq!(readings, [None, Some(false), Some(true)]);
 }

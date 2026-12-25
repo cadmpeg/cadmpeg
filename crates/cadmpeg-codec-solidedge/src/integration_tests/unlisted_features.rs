@@ -28,7 +28,6 @@ fn named_group_results(function: &[u8], count: u32, seeds: u32, results: &[u32])
         flags: 0,
         body,
     };
-    // The frame takes the first 8 bytes of each object.
     let put = |body: &mut Vec<u8>, at: usize, value: u32| {
         body[at - 8..at - 4].copy_from_slice(&value.to_le_bytes());
     };
@@ -91,7 +90,6 @@ fn a_group_of_another_form_states_no_result_group() {
     }
 }
 
-/// A list of form 3 of the objects `entries`, each with its name.
 fn named_list(entries: &[(u32, &str)]) -> Vec<u8> {
     let mut list = vec![3];
     list.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
@@ -392,7 +390,6 @@ fn sectioned(sections: &[NavigatorSection<'_>], bodies: u32) -> Vec<u8> {
         body,
     };
     let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
-    // The entry count stands at owner offset 33, after the 8-byte frame.
     let mut owner = vec![0; 40];
     owner[25..29].copy_from_slice(&bodies.to_le_bytes());
     objects.push(object(7, 3, owner));
@@ -429,7 +426,6 @@ const FLAT: NavigatorSection<'_> = NavigatorSection {
     entries: &[(1, 20), (0, 21)],
 };
 
-/// The timeline members and the rollback position of a decoded document.
 fn timeline(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> (

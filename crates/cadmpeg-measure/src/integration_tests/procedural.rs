@@ -46,7 +46,6 @@ fn faces() -> Selection {
     }
 }
 
-/// Replace the geometry of `surface` by the procedural `definition`.
 fn make_procedural(
     ir: &mut CadIr,
     surface: &SurfaceId,
@@ -71,9 +70,6 @@ fn make_procedural(
     };
 }
 
-/// A seam-cut band about `+z` between the circle of radius `bottom` at
-/// `z = 0` and the circle of radius `top` at `z = HEIGHT`, on a plane the
-/// caller replaces.
 fn seam_cut_band(bottom: f64, top: f64) -> (CadIr, SurfaceId) {
     let mut builder = Builder::new();
     let low = builder.vertex([bottom, 0.0, 0.0]);
@@ -177,16 +173,10 @@ fn a_linear_sweep_of_a_circle_measures_the_cylinder_side() {
     assert_measured(only_face(&report).measures().area(), expected, expected);
 }
 
-/// The fillet of radius `BALL` and length `LENGTH` along `+y` between the
-/// planes `z = 0` and `x = 0`: rails on both planes and quarter arcs about
-/// the spine `(BALL, y, BALL)` at its two ends.
 fn plane_fillet() -> CadIr {
     fillet_on_floor(|builder| builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]))
 }
 
-/// [`plane_fillet`] with its floor the bilinear NURBS patch of `z = 0` over
-/// `[−BALL, 3·BALL] × [−BALL, LENGTH + BALL]`, whose foot points start from
-/// the patch's parameter grid.
 fn nurbs_floor_fillet() -> CadIr {
     fillet_on_floor(|builder| {
         let knots = vec![0.0, 0.0, 1.0, 1.0];
@@ -199,8 +189,6 @@ fn nurbs_floor_fillet() -> CadIr {
     })
 }
 
-/// The fillet of radius `BALL` along `+y` between the floor `floor` makes
-/// on `z = 0` and the wall `x = 0`.
 fn fillet_on_floor(floor: impl FnOnce(&mut Builder) -> SurfaceId) -> CadIr {
     let mut builder = Builder::new();
     let start_floor = builder.vertex([BALL, 0.0, 0.0]);
@@ -301,7 +289,6 @@ fn a_rolling_ball_blend_on_a_nurbs_floor_measures_a_quarter_cylinder() {
     assert_measured(only_face(&report).measures().area(), expected, expected);
 }
 
-/// The canal chart of the only face of `ir`.
 fn only_canal<'ir>(
     owners: &crate::owners::Owners<'_, 'ir>,
 ) -> crate::canonical::surface::canal::CanalChart<'ir> {
@@ -345,8 +332,6 @@ fn canal_quadrilateral<'ir>() -> crate::boundary::ResolvedLoop<'ir> {
     }
 }
 
-/// [`nurbs_floor_fillet`] with a rational cubic spine and a degree-20
-/// rational curve on the fillet with oscillating `y` as its last curve.
 fn fillet_with_wavy_curve() -> CadIr {
     let mut ir = nurbs_floor_fillet();
     let spine = ir
@@ -415,8 +400,6 @@ fn fillet_with_wavy_curve() -> CadIr {
     ir
 }
 
-/// The last curve of `owners`' document inverted onto `chart` over
-/// `[0, π/2]`, as a loop.
 fn last_curve_loop<'ir>(
     owners: &crate::owners::Owners<'_, 'ir>,
     chart: &crate::canonical::surface::Chart<'ir>,
@@ -459,11 +442,6 @@ fn last_curve_loop<'ir>(
     }
 }
 
-/// Assert that the loop integral over `boundary()` on `chart`, to the
-/// target of `scale`, reads, charges, refuses and keeps the same with
-/// nodes evaluated ahead as in order: at every allowance where `scale` is
-/// `converging`, and where it is `failing`, at which the integral fails
-/// after nodes evaluated ahead.
 fn assert_ahead_matches_in_order<'ir>(
     owners: &crate::owners::Owners<'_, 'ir>,
     chart: &crate::canonical::surface::Chart<'ir>,
@@ -769,8 +747,6 @@ fn a_round_whose_section_angle_changes_sign_along_its_spine_takes_the_sense_of_i
     assert_eq!(*face.orientation().consistent(), Some(true));
 }
 
-/// The integral of `|B_t × B_s|` of the closed-form chart of the round between
-/// crossed rods, to 30 digits.
 const CROSSED_ROD_AREA: f64 = 50.458_607_706_934_24;
 
 #[test]
@@ -787,9 +763,6 @@ fn the_area_of_a_round_between_crossed_rods_is_its_closed_form_quadrature() {
 #[test]
 fn a_round_whose_spine_lies_off_its_ball_centres_where_its_contacts_turn_parallel_measures_its_closed_form_area(
 ) {
-    // The ball centres, and so the surface and the edges, do not depend on
-    // the spine. Toward the apex the contact directions turn parallel while
-    // the spine point stays off the ball centre.
     let ir = crossed_rod_round(1.0e-3);
     let report = measure(&ir, &faces());
     assert_measured(
@@ -877,7 +850,6 @@ fn a_missing_ruled_directrix_keeps_the_member_unavailable() {
     assert!(report.faces().iter().any(|face| matches!(face.measures().area(), crate::value::Quantity::Unavailable(value) if value.reason() == crate::reason::UnavailableReason::CarrierProceduralUnevaluated)));
 }
 
-/// The canal chart of the one face of `ir`.
 fn with_canal(
     ir: &CadIr,
     check: impl FnOnce(&crate::canonical::surface::canal::CanalChart<'_>, &crate::context::Eval<'_, '_>),
@@ -908,8 +880,6 @@ fn with_canal(
     ctx.finish_session().expect("session stays unrefused");
 }
 
-/// The largest relative gap between the spine partial `B_t` and the
-/// central difference of the chart point with step `h`, over `(t, s)`.
 fn spine_partial_gap(ir: &CadIr, spine: &[f64], h: f64) -> f64 {
     let mut worst = 0.0_f64;
     with_canal(ir, |canal, eval| {
@@ -929,9 +899,6 @@ fn spine_partial_gap(ir: &CadIr, spine: &[f64], h: f64) -> f64 {
 
 #[test]
 fn the_spine_partial_of_a_canal_is_the_derivative_of_its_point() {
-    // A central difference with step `h` is within `h²·|B_ttt|/6` of the
-    // derivative; the points it differences are exact to the centre
-    // resolution.
     let quarter = std::f64::consts::FRAC_PI_2;
     for (ir, spine, h) in [
         (plane_fillet(), vec![0.1, 0.5, 0.9], 1.0e-4),

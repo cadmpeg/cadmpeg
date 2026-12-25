@@ -25,7 +25,6 @@ use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::placement_construction::placement;
 
-/// A frame with its z axis along -y and its origin at (10, 20, 30) mm.
 fn matrix() -> SketchPlacementMatrix {
     [
         [1.0, 0.0, 0.0, 1.0],
@@ -125,7 +124,6 @@ fn a_cylinder_at_the_origin_without_a_placement_record_has_no_placement() {
     assert_eq!(primitive(&stated).placement, None);
 }
 
-/// A 2 by 3 box of `height` whose frame is offset by `offset_x` and `offset_y`.
 fn stated_box(height: f64, offset_x: f64, offset_y: f64) -> Stated {
     let stored: DesignBoxPrimitive = json::from_value(cadmpeg_core::json!({
         "length":2.0,"length_record_index":61,"length_offset":0,
@@ -299,8 +297,6 @@ fn a_box_reads_its_placement_before_its_owners_whatever_the_target_group_positio
     }))
     .unwrap();
     stored.transform = Some(matrix());
-    // The owner members need not follow the box fields: the length owner
-    // is the third of them here.
     let box_members = [10, 11, 62, 64, 61, 63, 65, 66];
     let mut leading = vec![70, 71];
     leading.extend(box_members);

@@ -177,8 +177,6 @@ fn a_body_that_terminal_lineage_prunes_does_not_set_the_part_tolerance() {
             source_offset: binding.source_offset,
         })
         .collect::<Vec<_>>();
-    // The held body stores a value off the modeller default; the pruned body
-    // stores a coarser one.
     let stored =
         std::collections::BTreeMap::from([(body(1), Some(1.0e-7)), (body(2), Some(1.0e-6))]);
     assert!(select_terminal_feature_bodies(

@@ -26,12 +26,10 @@ use super::FileArg;
 use crate::query::cell;
 use crate::LimitProfile;
 
-/// Arguments for `cadmpeg inspect features`.
 #[derive(Debug, Args)]
 pub(crate) struct FeaturesArgs {
     #[command(flatten)]
     pub(super) file: FileArg,
-    /// Write the JSON command report to standard output.
     #[arg(long)]
     pub(super) json: bool,
     /// Resource-limit profile of the read and of the scan.
@@ -53,13 +51,6 @@ struct FeaturesReport<'a> {
 
 impl crate::commands::reporting::ReportBody for FeaturesReport<'_> {}
 
-/// Runs `inspect features`.
-///
-/// # Errors
-///
-/// Returns an operational error when the file cannot be read, when the file
-/// exceeds the input cap, when the scan selects no reader, or when the
-/// selected reader has no feature scan.
 pub(super) fn run(args: &FeaturesArgs) -> Result<()> {
     let path = args.file.path();
     let admission = args.limits.limits(args.max_input_bytes);
@@ -92,10 +83,6 @@ pub(super) fn run(args: &FeaturesArgs) -> Result<()> {
     Ok(())
 }
 
-/// The scan ceilings of a limit profile: its expansion, retention, entity,
-/// and recursion ceilings, and the default elapsed-time ceiling. A nested
-/// document is read again from expanded bytes, so the read ceiling is the
-/// input ceiling plus the expansion ceiling.
 fn scan_limits(limits: ResourceLimits) -> Result<ScanLimits> {
     let source_bytes = limits
         .max_input_bytes
@@ -111,7 +98,6 @@ fn scan_limits(limits: ResourceLimits) -> Result<ScanLimits> {
     })
 }
 
-/// The format that full detection selects, for a file the scan cannot name.
 fn detected_format(policy: &DecodePolicy, bytes: &[u8]) -> Option<String> {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, policy, DecodeDepth::Container);
@@ -139,9 +125,6 @@ fn input_error(path: &Path, error: CodecError) -> anyhow::Error {
     }
 }
 
-/// Why the scan lists nothing, or `None` when it lists the admitted rows.
-///
-/// `detect` names the format of a file the scan did not select a reader for.
 fn unavailable(
     scan: &DesignScan,
     path: &Path,

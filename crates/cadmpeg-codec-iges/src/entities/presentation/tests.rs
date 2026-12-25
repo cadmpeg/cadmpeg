@@ -403,7 +403,6 @@ fn decode_reports_conflicting_body_name_properties() {
     );
 }
 
-/// IGES 4.0 admits every ASCII character in a string.
 #[test]
 fn a_v4_body_name_keeps_its_control_character() {
     let square = "106,1,5,0,0,0,1,0,1,1,0,1,0,0;";
@@ -526,8 +525,6 @@ fn free_carriers_state_color_blank_status_label_and_level() {
     );
 }
 
-/// The description of each layer and the messages of the
-/// `presentation.level-function-not-projected` losses of `bytes`.
 fn level_functions(bytes: Vec<u8>) -> (Vec<(String, Option<String>)>, Vec<String>) {
     let result = decode(bytes);
     let layers = result
@@ -571,8 +568,6 @@ fn a_level_function_of_a_level_without_geometry_is_charged() {
     );
 }
 
-/// The message of the level-function loss of property D`sequence` whose
-/// description differs on level 5 from that of D`other`.
 fn differs(sequence: u32, other: u32) -> String {
     format!(
         "level function D{sequence}: on level 5 its description differs from that of \

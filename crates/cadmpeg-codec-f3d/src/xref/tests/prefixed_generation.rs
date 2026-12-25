@@ -21,18 +21,14 @@ const MATRIX: [[f64; 4]; 4] = [
     [0.0, 0.0, 1.0, 4.0],
     [0.0, 0.0, 0.0, 1.0],
 ];
-/// The pose of [`MATRIX`] below the placements 401 and 404 of
-/// [`placement_below_a_repeated_component`].
 const AT_INSERTION: [[f64; 4]; 4] = [
     [-1.0, 0.0, 0.0, 0.0],
     [0.0, -1.0, 0.0, 6.0],
     [0.0, 0.0, 1.0, 4.0],
     [0.0, 0.0, 0.0, 1.0],
 ];
-/// The record index that [`carrier`] stores.
 const RECORD: u64 = 10;
 
-/// The parts of an object prelude.
 #[derive(Clone)]
 struct Prelude {
     object: Vec<u8>,
@@ -43,7 +39,6 @@ struct Prelude {
     entity: u64,
 }
 
-/// A prelude whose object reference names record 34 of segment 3.
 fn cross_segment() -> Prelude {
     let mut object = vec![1];
     object.extend_from_slice(&34_u64.to_le_bytes());
@@ -90,9 +85,6 @@ impl Prelude {
     }
 }
 
-/// [`carrier`] with `ordinal_prefix` before its ordinal, and the offset of the
-/// prefix. `attributes` stores the empty property block, which `prelude`
-/// follows.
 fn prefixed(
     attributes: bool,
     prelude: Option<&Prelude>,
@@ -157,7 +149,6 @@ fn prefixed_legacy_placements_keep_their_owner_key_and_insertion_frame() {
                 assert_eq!(count(F3dLossCode::XrefPlacementUndecoded), 0);
                 assert_eq!(count(F3dLossCode::XrefPlacementIdentityAssumed), 0);
                 assert_eq!(count(F3dLossCode::XrefPlacementMetadataNative), 1);
-                // No operation table and no component path states the pose.
                 assert_eq!(count(F3dLossCode::XrefPlacementPoseUnstated), 1);
                 assert_eq!(
                     count(F3dLossCode::XrefPlacementOrdinalPrefixOneAssumed),
@@ -194,7 +185,6 @@ fn occurrences_by_reference(decoded: &DecodeResult) -> Vec<String> {
     counts
 }
 
-/// The `Properties.dat` of an assembly document.
 fn framed_properties() -> Vec<u8> {
     let properties = br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     let mut framed = u32::try_from(properties.len())
@@ -205,15 +195,10 @@ fn framed_properties() -> Vec<u8> {
     framed
 }
 
-/// A document whose component `200`, with the owner record 201, has two
-/// instances, the placements 401 and 404, and holds a prefixed placement of
-/// `part.f3d`. Each of `own_poses` adds a component path that places the
-/// instance below one of these two at a pose in the root component.
 fn placement_below_a_repeated_component(own_poses: &[(u64, [[f64; 4]; 4])]) -> Vec<u8> {
     let (mut frame, _) = prefixed(false, None, 0, Some(MATRIX));
     let owner = frame.len() - 10;
     frame[owner..owner + 8].copy_from_slice(&201_u64.to_le_bytes());
-    // The payload follows the class tag and the low half of the record index.
     let mut records = vec![ExtraRecord {
         type_guid: super::super::OCCURRENCE_PLACEMENT_TYPE_GUID,
         version: 2,
@@ -241,7 +226,6 @@ fn placement_below_a_repeated_component(own_poses: &[(u64, [[f64; 4]; 4])]) -> V
     let (bulk, meta) = nested_local_component_design_with(&[], &[], &records);
     let redirections =
         crate::test_support::assembly_fixture::redirections_json("root.f3d", &[("part.f3d", ROLE)]);
-    // The body map of the design names this body.
     crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets(
         &[(
             "BREP.module.smbh",
@@ -261,8 +245,6 @@ fn charged(decoded: &DecodeResult, code: F3dLossCode) -> bool {
     losses.iter().any(|loss| loss.code == code.kind())
 }
 
-/// A `Component Insert` scope adds an occurrence of its own only while the
-/// carrier of its relation does not read.
 #[test]
 fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
     for (ordinal_prefix, joined) in [(0, true), (1, true), (2, false)] {
@@ -321,7 +303,6 @@ fn decode(document: Vec<u8>) -> DecodeResult {
         .unwrap()
 }
 
-/// The messages of `xref.placement-pose-unstated`.
 fn unstated_poses(decoded: &DecodeResult) -> Vec<String> {
     assert!(!charged(decoded, F3dLossCode::XrefOwnedPoseNative));
     let losses = decoded.report().losses.iter();
@@ -382,8 +363,6 @@ fn a_placement_is_charged_while_one_of_its_instances_keeps_the_insertion_frame()
     }
 }
 
-/// The poses do not move the instances, so only the paths show that they are
-/// placed.
 #[test]
 fn an_own_path_that_repeats_the_insertion_frame_places_its_instance() {
     let decoded = decode(placement_below_a_repeated_component(&[
@@ -414,8 +393,6 @@ fn an_own_path_that_repeats_the_insertion_frame_places_its_instance() {
     );
 }
 
-/// The form of a component path that names the placement [`RECORD`] inside the
-/// inserted design.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ContainedPath {
     /// The path states no inline type.
@@ -426,9 +403,6 @@ enum ContainedPath {
     Nested,
 }
 
-/// The component path `entity` of class `class`: a root component, the
-/// placement [`RECORD`] of the document, then the placement [`RECORD`] of the
-/// design that it inserts.
 fn contained_path(form: ContainedPath, class: u32, entity: u64, pose: [[f64; 4]; 4]) -> Vec<u8> {
     let root = if form == ContainedPath::Nested {
         "ccccdddd-eeee-ffff-0000-111122223333"
@@ -476,8 +450,6 @@ fn contained_path(form: ContainedPath, class: u32, entity: u64, pose: [[f64; 4];
     bytes
 }
 
-/// A path that names the contained placement and places the insertion, or
-/// places nothing, leaves the contained placement at its insertion frame.
 #[test]
 fn a_contained_path_states_the_pose_of_the_placement_that_it_places() {
     use crate::test_support::assembly_fixture::{
@@ -490,8 +462,6 @@ fn a_contained_path_states_the_pose_of_the_placement_that_it_places() {
     let part = crate::test_support::zip_fixture::f3d_with_smbh(
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
     );
-    // Each path states the insertion frame, moved along x by its distance in
-    // centimetres. The insertion stands at the identity.
     for (form, moved, insertion_x, contained_x, kept, disagree) in [
         (Untagged, &[5.0][..], 50.0, 20.0, true, false),
         (Untagged, &[5.0, 6.0][..], 0.0, 20.0, true, true),
@@ -568,7 +538,6 @@ fn a_contained_path_states_the_pose_of_the_placement_that_it_places() {
     }
 }
 
-/// A document that derives from `root.f3d` and places nothing.
 fn deriving_document() -> Vec<u8> {
     const ENTITY: u64 = 20;
     let mut bulk = Vec::new();
@@ -578,7 +547,6 @@ fn deriving_document() -> Vec<u8> {
     bulk.push(1);
     bulk.extend_from_slice(&0_u32.to_le_bytes());
     lp_utf16(&mut bulk, crate::manifest::GENERATED_ASSET_FOLDER_GUID);
-    // The root component of the source.
     bulk.push(1);
     bulk.extend_from_slice(&3_u64.to_le_bytes());
     bulk.push(1);
@@ -638,7 +606,6 @@ fn a_derive_source_with_a_given_up_part_of_a_scope_is_merged_with_its_losses() {
     );
     let stream = given_up_stream(unreadable[0], decoded.source_fidelity());
     assert!(crate::ids::member_key(stream).is_some(), "{stream}");
-    // The derive names the merged document, not an external one beside it.
     assert!(decoded
         .ir()
         .model

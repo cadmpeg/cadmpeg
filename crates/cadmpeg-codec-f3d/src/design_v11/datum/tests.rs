@@ -11,7 +11,6 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::math::{Point3, Vector3};
 mod offset_work_plane;
-/// A quarter turn about z at (1, -2, 3) cm.
 const ROWS: [[f64; 4]; 4] = [
     [0.0, -1.0, 0.0, 1.0],
     [1.0, 0.0, 0.0, -2.0],
@@ -44,8 +43,6 @@ fn with_members(mut scope: DesignParameterScope, members: Vec<u32>) -> DesignPar
     scope
 }
 
-/// The codes of `losses` but for that of the operands in the terms of the
-/// source.
 fn codes(losses: &[LossNote]) -> Vec<&str> {
     let native = F3dLossCode::FeatureDesignOperandNative.kind();
     let losses = losses.iter().filter(|loss| loss.code != native);
@@ -163,17 +160,12 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
     use cadmpeg_ir::scalar::FiniteReal;
 
-    /// Each input's relation, the record its pick names, and whether it
-    /// carries the angle.
     type Roles = &'static [(Relation, i64, bool)];
-    /// The roles, and a part of the unchecked note where the plane does not
-    /// prove them from its solved frame; or why the roles are not stated.
     enum Expect {
         Compact,
         Roles(Roles, Option<&'static str>),
         Reason(&'static str),
     }
-    /// The solved frame that a case's placement stores.
     #[derive(Clone, Copy, PartialEq)]
     enum Stored {
         /// The origin plane turned by the signed `RotateAngle` about the axis.
@@ -193,7 +185,6 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         /// The fixture placement's frame.
         Fixture,
     }
-    /// The one stored fact a case changes from the rule's form.
     #[derive(Clone, Copy, PartialEq)]
     enum Alter {
         Compact,

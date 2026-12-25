@@ -4,7 +4,6 @@
 use cadmpeg_ir::ids::Identity;
 use serde::{Deserialize, Serialize};
 
-/// Native arena holding the document's STEP length-unit resolution.
 pub(crate) const LENGTH_UNITS_ARENA: &str = "length_units";
 
 /// Resolution status of a STEP length-unit declaration or document fallback.

@@ -115,7 +115,6 @@ fn a_member_whose_boundary_binds_a_kept_copy_takes_its_deleted_own_face() {
         bind_between(operand.clone(), previous.clone(), result.clone()),
         (vec![100], vec![own_name.clone()])
     );
-    // Healing deletes the neighbour face 101 too.
     let healed = without_face(&result, 101);
     assert_eq!(
         bind_between(operand, previous, healed),
@@ -140,11 +139,9 @@ fn a_move_selects_no_bound_face_that_it_leaves_unchanged() {
             )
         };
         assert_eq!(bind(&[100]), (vec![], vec![]), "{kind:?}");
-        // The operation changes the bound face, its edge 20 or its surface.
         for updated in [&[104][..], &[20, 100], &[50, 100]] {
             assert_eq!(bind(updated), (vec![104], vec![]), "{kind:?} {updated:?}");
         }
-        // No face changes, so the state change states nothing.
         assert_eq!(bind(&[]), (vec![104], vec![]), "{kind:?}");
     }
 }

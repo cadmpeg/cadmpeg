@@ -131,7 +131,6 @@ pub enum XtExactness {
 }
 
 impl XtExactness {
-    /// The IR exactness this policy value states.
     #[must_use]
     pub(crate) const fn into_ir(self) -> Exactness {
         match self {
@@ -146,9 +145,7 @@ impl XtExactness {
 /// One retained stream record a policy admits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XtRetainedRecord {
-    /// Ordinal of the retained stream.
     pub(crate) stream: usize,
-    /// Unconsumed byte range of the stream.
     pub(crate) range: std::ops::Range<usize>,
 }
 
@@ -160,15 +157,11 @@ pub struct XtRetainedRecord {
 /// `crate::xt::emitted::project::mint` reads the value.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IdentityCandidate<'a> {
-    /// The XMT of the node the identity names.
     pub(crate) node: Option<NonNullXmt>,
-    /// The XMT of the record that owns the carrier.
     pub(crate) owner: Option<NonNullXmt>,
-    /// The record's ordinal in its stream.
     pub(crate) ordinal: usize,
     /// The composite key a host-composed identity names.
     pub composite: Option<&'a str>,
-    /// The site key a site-local identity carries after its `@`, when selected.
     pub(crate) site_key: Option<&'a str>,
 }
 
@@ -294,7 +287,6 @@ impl<'a> ParasolidProjectionPolicy<'a> {
     }
 }
 
-/// The labels the shared projection writes before any policy.
 const fn default_label(site: XtProjectionSite) -> Option<&'static str> {
     match site {
         XtProjectionSite::Body => Some("BODY"),
@@ -309,7 +301,6 @@ const fn default_label(site: XtProjectionSite) -> Option<&'static str> {
     }
 }
 
-/// The entity exactness the shared projection writes before any policy.
 const fn default_exactness(site: XtProjectionSite) -> Option<XtExactness> {
     match site {
         XtProjectionSite::UnresolvedSurface
@@ -324,7 +315,6 @@ const fn default_exactness(site: XtProjectionSite) -> Option<XtExactness> {
     }
 }
 
-/// The field exactness the shared projection writes before any policy.
 const fn default_fields(site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
     match site {
         XtProjectionSite::Region => &[("body", XtExactness::Derived)],
@@ -392,7 +382,6 @@ impl EmittedProjectionHost for ParasolidProjectionPolicy<'_> {
     }
 }
 
-/// Write one site's entity exactness through the policy.
 pub(crate) fn write_exactness(
     annotations: &mut AnnotationBuilder,
     projection: &dyn EmittedProjectionHost,
@@ -404,11 +393,6 @@ pub(crate) fn write_exactness(
     }
 }
 
-/// Write one site's field exactness through the policy.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when the annotation field does not admit.
 pub(crate) fn write_fields(
     annotations: &mut AnnotationBuilder,
     projection: &dyn EmittedProjectionHost,
@@ -424,7 +408,6 @@ pub(crate) fn write_fields(
     Ok(())
 }
 
-/// The annotation label of one site: the policy's fixed label, else `fallback`.
 #[must_use]
 pub(crate) fn label_for(
     projection: &dyn EmittedProjectionHost,
@@ -434,7 +417,6 @@ pub(crate) fn label_for(
     projection.annotation_label(site).unwrap_or(fallback)
 }
 
-/// The entity exactness of one site: the policy's value, else `fallback`.
 #[must_use]
 pub(crate) fn exactness_for(
     projection: &dyn EmittedProjectionHost,

@@ -14,9 +14,7 @@ use crate::layout::net_blend_reference_prefix as prefix;
 use crate::loss::SldprtLossCode;
 use crate::records::{indexed_features, FeatureHistory, FeatureInputLane};
 
-/// Bytes by which the accepted block-tail lengths differ.
 const TAIL_STEP: usize = 4;
-/// Block-tail lengths the reader accepts, after the version-preferred one.
 const TAIL_LENGTHS: [usize; 3] = [tail::LEN - TAIL_STEP, tail::LEN, tail::LEN + TAIL_STEP];
 /// First `swVersion` whose block tail is longer than the shortest one.
 const FULL_TAIL_VERSION: u32 = 10000;
@@ -66,8 +64,6 @@ fn inputs(bytes: &[u8]) -> Option<Inputs> {
     })
 }
 
-/// The inputs behind a tail starting at `end`: the preferred length first,
-/// then each accepted length whose follower reads as the reference prefix.
 fn inputs_after_tail(bytes: &[u8], end: usize, preferred: usize) -> Option<(Inputs, usize)> {
     std::iter::once(preferred)
         .chain(TAIL_LENGTHS)
@@ -77,8 +73,6 @@ fn inputs_after_tail(bytes: &[u8], end: usize, preferred: usize) -> Option<(Inpu
         })
 }
 
-/// Find the inputs after one framed block tail, with the tail length that
-/// carried them.
 fn object_inputs(bytes: &[u8], preferred: usize) -> Option<(Inputs, usize)> {
     let mut found = None;
     for at in memchr::memmem::find_iter(bytes, &[0xff, 0xfe, 0xff]) {

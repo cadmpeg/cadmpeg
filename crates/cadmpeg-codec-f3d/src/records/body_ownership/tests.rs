@@ -95,26 +95,21 @@ fn back_reference_proof_accepts_matching_local_and_typed_forms_and_rejects_inval
     assert_eq!(typed.byte_end, 121);
     assert_eq!(typed.component_for(900), Some(3));
 
-    // Form mismatch: typed body ref to local container ref is rejected.
     assert!(back_reference_proof(&typed_body, 0, |id| {
         (id == 7).then_some(local_container.as_slice())
     })
     .is_none());
-    // Form mismatch: local body ref to typed container ref is rejected.
     assert!(back_reference_proof(&local_body, 0, |id| {
         (id == 7).then_some(typed_container.as_slice())
     })
     .is_none());
-    // Dangling container ref is rejected.
     assert!(back_reference_proof(&local_body, 0, |_| None).is_none());
-    // Zero owner target is rejected.
     let mut zero_owner = [0xbb; 12].to_vec();
     zero_owner.extend_from_slice(&local_ref(0));
     assert!(back_reference_proof(&local_body, 0, |id| {
         (id == 7).then_some(zero_owner.as_slice())
     })
     .is_none());
-    // Wrong typed GUID on body ref is rejected.
     let mut wrong_guid = [0xcc; 8].to_vec();
     typed_local_reference(&mut wrong_guid, 7, COMPONENT_GUID);
     assert!(back_reference_proof(&wrong_guid, 0, |id| {

@@ -254,10 +254,6 @@ mod validated {
         feature
     }
 
-    /// A Base Feature followed by a Thread whose input pick carries the
-    /// surface witness of a cylinder face of the base body. The state after
-    /// the Base Feature stores that body when `stored`, and only its status
-    /// otherwise.
     fn document(stored: Option<bool>) -> (CadIr, Scope) {
         let (topology, body) = state(1);
         let base = FeatureId::mint("f3d:model:feature#base").unwrap();

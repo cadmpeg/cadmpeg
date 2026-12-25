@@ -9,8 +9,6 @@ use crate::test_support::real;
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 
-/// `document` with a parameter of `role` and `quantity` that owner record
-/// `record` holds.
 fn placed(
     mut document: Document,
     role: &str,
@@ -105,7 +103,6 @@ fn finished(draft: Option<f64>, fillet: Option<f64>) -> Document {
         .owners(owners)
 }
 
-/// The note of the wall finish that the native options keep.
 fn finish_note(stated: &crate::design_v11::body::tests::Stated) -> Option<&str> {
     let code = F3dLossCode::FeatureRibWallFinishNative.kind();
     stated

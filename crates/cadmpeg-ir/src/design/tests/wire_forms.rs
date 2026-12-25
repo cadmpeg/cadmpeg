@@ -86,11 +86,9 @@ fn an_omitted_optional_field_refuses_null_and_unknown_fields_are_refused() {
     assert_eq!(to_value(&state), json!({"of": tool}));
     refuses::<StateRef>(&json!({"configuration": null, "of": tool}).to_string());
     refuses::<StateRef>(&json!({"of": tool, "colour": 3}).to_string());
-    // An internally tagged enum.
     refuses::<Boolean>(r#"{"kind": "apply", "op": {"kind": "cut"}, "targets": null}"#);
     refuses::<Boolean>(r#"{"kind": "apply", "op": {"kind": "cut"}, "extra": 1}"#);
     refuses::<Boolean>(r#"{"kind": "new_body", "extra": 1}"#);
-    // An adjacently tagged enum.
     refuses::<TopoName>(
         r#"{"kind": "root", "value": {"container": "test:design:container#1"}, "extra": 1}"#,
     );
@@ -207,8 +205,6 @@ fn a_split_states_side_and_piece_as_separate_keys() {
     );
 }
 
-/// "A number has one zero: −0 equals 0, a float zero is written `0.0`, and a
-/// writer never writes −0."
 #[test]
 fn negative_zero_is_never_written() {
     for zero in [0.0, -0.0] {
@@ -221,8 +217,6 @@ fn negative_zero_is_never_written() {
     assert_eq!(json::to_string(&read_back).unwrap(), "0.0");
 }
 
-/// "A `symbol` is the wire name of a `UnitSymbol` variant". Every variant's
-/// wire name has no underscore and is the symbol the text prints.
 #[test]
 fn a_unit_symbol_has_one_spelling() {
     for &symbol in UnitSymbol::ALL {
@@ -235,10 +229,6 @@ fn a_unit_symbol_has_one_spelling() {
     }
 }
 
-/// Members are distinct by identity, `(target, context, native, domain)`; two
-/// picks that differ only in their witness are one member. Equality reads the
-/// whole pick and order reads only its key, so a pick has no order of its own
-/// and every sort and set of picks goes through the key.
 #[test]
 fn members_are_distinct_by_identity_not_by_witness() {
     let pick = fixtures::picks_full().remove(1);
@@ -382,8 +372,6 @@ fn a_native_pick_with_no_name_is_identified_by_its_witness() {
     );
 }
 
-/// A carrier written through another form orders as written: a circle
-/// compares its `axis` before its `radius`, the order of its wire fields.
 #[test]
 fn a_witness_carrier_orders_by_its_written_fields() {
     let circle = |axis_z: f64, radius: f64| Witness {
@@ -408,8 +396,6 @@ fn a_witness_carrier_orders_by_its_written_fields() {
     assert_eq!(set.as_slice()[0].witness.as_ref(), Some(&down));
 }
 
-/// An unordered member list sorts by `(target, context, native, domain)` and
-/// reads only in that order; an ordered one keeps source order.
 #[test]
 fn unordered_members_sort_by_identity_and_ordered_members_keep_order() {
     let mut late = picked(1);
@@ -441,8 +427,6 @@ fn unordered_members_sort_by_identity_and_ordered_members_keep_order() {
     assert!(refuses::<Members<Picked, Ordered>>(&doubled).contains("twice"));
 }
 
-/// A witness body is the document's `Topology`: it writes the document's
-/// form, and reading it attaches each procedural carrier to its owner.
 #[test]
 fn a_witness_body_is_the_document_topology() {
     let body = fixtures::witness_body();

@@ -576,7 +576,6 @@ fn limit_curve_point_search_bound_skips_the_curve_with_a_loss() {
             .map(|index| Point3::new(-1.0 + 0.8 * f64::from(index), 0.0, 0.0))
             .collect(),
     );
-    // Every pole sits on point 0, so no subdivision is ever pruned.
     let collapsed = quintic((0..6).map(|_| Point3::new(0.0, 0.0, 0.0)).collect());
     assert_eq!(
         standard_limit_curve_point_parameter(&collapsed, Point3::new(0.0, 0.0, 0.0), 2e-3),

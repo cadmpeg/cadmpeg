@@ -223,8 +223,6 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         Some(&occurrence_id)
     );
 
-    // A cut-and-paste after the rollback names its occurrence, also where
-    // the item that creates the occurrence is unread.
     let groups = records.design_new_components.clone();
     for read in [true, false] {
         if !read {
@@ -496,9 +494,6 @@ fn a_wide_cut_paste_retains_the_earlier_world_frame_without_a_placement_loss() {
     }
 }
 
-/// An insert of a linked design takes the display name of the design, over the
-/// name that its root component stores, and the ordinal of the placement record. Each name is charged, also the kind
-/// spelling that stands in where the design has neither name.
 #[test]
 fn an_insert_of_a_linked_design_is_named_after_its_occurrence() {
     use crate::records::xref::{XrefPlacementSource, XrefReference};
@@ -511,7 +506,6 @@ fn an_insert_of_a_linked_design_is_named_after_its_occurrence() {
         ordinal: 0,
         occurrence_ordinal: 0,
         placement_source: Some(XrefPlacementSource {
-            // The frame stores ordinal 2.
             frame_bytes: crate::test_support::legacy_attributed_external_placement(
                 ROLE, false, None,
             )

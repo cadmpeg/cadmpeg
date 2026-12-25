@@ -68,9 +68,6 @@ fn an_explicit_replay_row_is_written_as_the_default_and_flagged() {
     .is_err());
 }
 
-/// A catalog that declares no default resolves an explicit replay row to its
-/// newest row. A file the writer states as the requested row charges nothing;
-/// a file of any other row charges `target.request-displaced`.
 #[test]
 fn an_explicit_replay_row_of_a_catalog_with_no_default_takes_the_newest_row() {
     const REPLAY: &[DialectId] = &[cadmpeg_core::dialect_id!("test:archive")];
@@ -189,10 +186,6 @@ fn write_request_inherit_with_no_default_takes_the_newest_row() {
     }
 }
 
-/// An `Inherit` request names no row, so it charges only
-/// `target.source-dialect-displaced`: for a source that records no dialect,
-/// a source of another format, and no source, each naming the written row,
-/// and the resolved row where the writer states another.
 #[test]
 fn an_inherit_write_of_another_row_charges_only_the_source_code() {
     let row = Some(WrittenRow {
@@ -288,8 +281,6 @@ fn the_target_codes_pin_no_strict_floor() {
     }
 }
 
-/// A replay-only request written as a row the writer states names the
-/// request and the written row.
 #[test]
 fn a_displaced_request_written_as_a_stated_row_names_the_written_row() {
     const REPLAY: &[DialectId] = &[cadmpeg_core::dialect_id!("test:archive")];
@@ -449,11 +440,6 @@ fn catalog_write_explicit_difference_returns_the_displaced_dialect() {
     );
 }
 
-/// A request that names no target takes the catalog default without a loss
-/// where the source is of another format or absent, and inherits where it is
-/// of this format: a recorded catalog dialect writes as itself, a row the
-/// writer states in its place is charged, and a source that records no
-/// dialect is charged.
 #[test]
 fn an_unnamed_request_inherits_only_from_a_source_of_this_format() {
     for ir in [
@@ -505,9 +491,6 @@ fn an_unnamed_request_inherits_only_from_a_source_of_this_format() {
     );
 }
 
-/// A request that names no target, on a document whose source is of another
-/// format or absent, charges nothing whatever row the writer states: no source
-/// dialect exists to lose.
 #[test]
 fn an_unnamed_request_without_a_same_format_source_charges_no_stated_row() {
     for ir in [

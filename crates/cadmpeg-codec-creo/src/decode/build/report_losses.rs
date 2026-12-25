@@ -300,9 +300,6 @@ fn legacy_type_count(
         .unwrap_or(0)
 }
 
-/// The coverage notes of the legacy value rows. A row that forms no record
-/// is charged by [`push_unread_legacy_rows`]; `unresolved_string_array_rows`
-/// counts the type-10 array rows of an undefined continuation form.
 pub(super) fn push_legacy_value_losses(
     losses: &mut Vec<LossNote>,
     coverage: &cadmpeg_ir::report::decode::Coverage,
@@ -413,10 +410,6 @@ pub(super) fn push_unread_legacy_rows(
     scan: &ContainerScan,
 ) -> Result<(), cadmpeg_core::CodecError> {
     use crate::legacy::{RowFault, SerializedOffsetId};
-    /// How one group of legacy value types states a row that forms no
-    /// record: the type names, the text for a form without a reading, and
-    /// the scalar grammar a malformed scalar breaks, where the types state
-    /// one.
     struct Rows<'a> {
         types: &'a str,
         unread: &'a str,
@@ -980,12 +973,6 @@ pub(super) fn push_carrier_transfer_notes(
     }
 }
 
-/// The refusal for half-edge orbits past the one-based topological vertex
-/// identifier width.
-///
-/// The note names the lane and the instance: `orbits` carries the seed
-/// half-edge of every orbit that stated no vertex, and the first of them is
-/// what a report reader needs to find the dropped orbit.
 fn unstatable_vertex_orbit_note(orbits: &[crate::topology::HalfEdgeId]) -> Option<LossNote> {
     let first = orbits.first()?;
     let count = orbits.len();
@@ -1025,9 +1012,6 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
     if let Some(note) = unstatable_vertex_orbit_note(&scan.topology.unstatable_vertex_orbits) {
         losses.push(note);
     }
-    // Named prototype fields whose bounded scalar body the decoder refused.
-    // The field bytes are retained opaque; the note states which record and
-    // field, and the slot and byte the refusal stands at.
     for refusal in scan
         .surfaces
         .prototype_field_refusals
@@ -1042,7 +1026,6 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
         push_report_loss(losses, code, refusal);
     }
 
-    // The specific undecoded PSB layers that gate per-instance geometry.
     push_report_loss(
         losses,
         CreoLossCode::GeometryInstanceCarriersGated,
@@ -1053,7 +1036,6 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
          vertices.",
     );
 
-    // Topology.
     push_report_loss(
         losses,
         CreoLossCode::TopologyIncompleteComponents,
@@ -1092,7 +1074,6 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
     let curve_expression_transfer =
         CurveExpressionTransfer(unevaluated_curve_expression_record_count);
 
-    // Features, history, materials.
     push_report_loss(
         losses,
         CreoLossCode::FeatureNeutralSemanticsIncomplete,
@@ -1112,10 +1093,6 @@ mod tests {
     use super::push_brep_transfer_note;
     use crate::decode::surfaces::brep::BrepTransferDiagnostics;
 
-    /// The admission gate withholds a face that reaches two curves. One of
-    /// them has no solved carrier, and the finished document keeps it as an
-    /// unknown carrier record. The charge of the face lists the other curve
-    /// alone.
     #[test]
     fn a_withheld_face_lists_no_record_that_the_finished_document_keeps() {
         use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -1170,9 +1147,6 @@ mod tests {
         coverage
     }
 
-    /// A transferred-carrier counter charges its summary code, and the same
-    /// counter charges nothing for a container-only decode, which transfers no
-    /// carrier.
     #[test]
     fn each_carrier_counter_charges_only_its_code() {
         use crate::loss::CreoLossCode;

@@ -37,8 +37,6 @@ use super::{kinds, SIDE};
 
 const SKETCH_OBJECT: &str = "test:native:object#profile";
 
-/// `ir` with the hole circle of its sketch also stored as a wire body, whose
-/// curve is read from the source object `object`.
 fn with_stored_wire(mut ir: CadIr, object: &str) -> CadIr {
     ir.design.sketches[0].native_ref =
         Some(Identity::new(SKETCH_OBJECT).expect("identity grammar"));
@@ -98,7 +96,6 @@ fn with_stored_wire(mut ir: CadIr, object: &str) -> CadIr {
     ir
 }
 
-/// `ir` with each face on an extrusion surface with no solved form.
 fn with_no_writable_face(mut ir: CadIr) -> CadIr {
     let construction = id(ProceduralSurfaceId::mint, "extrusion", "swept");
     let geometry = &mut ir.geometry;
@@ -122,7 +119,6 @@ fn with_no_writable_face(mut ir: CadIr) -> CadIr {
     ir
 }
 
-/// The kinds of the decoded bodies, in arena order.
 fn body_kinds(decoded: &CadIr) -> Vec<BodyKind> {
     decoded
         .geometry
@@ -132,7 +128,6 @@ fn body_kinds(decoded: &CadIr) -> Vec<BodyKind> {
         .collect()
 }
 
-/// `ir` with the members of its timeline in a group.
 fn in_a_group(mut ir: CadIr) -> CadIr {
     let container = &mut ir.design.containers[0];
     let Container::Ordered { id, members, .. } = container else {

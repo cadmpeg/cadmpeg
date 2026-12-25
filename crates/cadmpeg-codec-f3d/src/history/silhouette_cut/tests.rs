@@ -13,8 +13,6 @@ use cadmpeg_ir::geometry::analytic::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// A state of `bodies` bodies whose faces are given by the slot, the token and
-/// Design reference of the name, and the height of a plane normal to z.
 fn state(bodies: i64, faces: &[(i64, &str, i64, Option<f64>)]) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
         bodies: (1..=bodies).collect(),
@@ -80,7 +78,6 @@ fn rod() -> HistoricalFaceSurface {
     HistoricalFaceSurface::Cylinder(CylinderSurface::try_new(CENTER, Z, X, 8.0).unwrap())
 }
 
-/// A whole ring around `axis`.
 fn ring(axis: Vector3, reference: Vector3) -> HistoricalFaceSurface {
     HistoricalFaceSurface::Torus(TorusSurface::try_new(CENTER, axis, reference, 10.0, 2.0).unwrap())
 }
@@ -93,8 +90,6 @@ fn sample(face: i64, surface: HistoricalFaceSurface) -> AsmHistoricalFaceSample 
     }
 }
 
-/// Two faces of `surface`, each bounded by the edge of a cap at one of
-/// `heights`, in a state of `bodies` bodies.
 fn capped(
     surface: &HistoricalFaceSurface,
     bodies: i64,
@@ -144,8 +139,6 @@ fn an_inclined_flat_face_neither_fixes_nor_blocks_the_plane() {
     assert!(is_planar_cut(&before, &cut, Z));
 }
 
-/// `surface` has an outline along `direction` in the plane through `through`
-/// with a normal along `along`.
 fn assert_outline(
     surface: &HistoricalFaceSurface,
     direction: Vector3,
@@ -177,10 +170,6 @@ fn an_outline_lies_where_the_normal_is_perpendicular_to_the_direction() {
     assert_eq!(outline(&rod(), Z), Outline::Everywhere);
     assert_outline(&rod(), slanted, CENTER, X);
 
-    // Half angle 30 degrees, apex 1 below the origin of the frame. Along
-    // (2, 0, 1) the normals (cos u, sin u, -tan 30) of the outline have
-    // cos u = tan 30 / 2, so the plane goes through the apex with
-    // x = z / 6 above it.
     let slope = 1.0 / 3.0_f64.sqrt();
     let cone = |ratio| {
         HistoricalFaceSurface::Cone(

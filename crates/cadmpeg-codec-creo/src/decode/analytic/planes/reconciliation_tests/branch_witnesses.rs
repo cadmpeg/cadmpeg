@@ -325,8 +325,6 @@ fn stored_parameter_normal_branch_uses_unique_pcurve_endpoint_witness() {
 
 #[test]
 fn rotation_frames_keep_their_column_normal_under_a_pcurve_witness() {
-    // A compact rotation stores columns zero and one as [u, 0, v]; its normal
-    // is u x v, so slots six to eight are a parameter direction.
     const EPS_ROTATION_NORMAL_TEST: f64 = 1e-12;
     for layout in [
         crate::scalar::PlaneSupportFrameLayout::CompactRotation,

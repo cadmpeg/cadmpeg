@@ -21,23 +21,16 @@ use crate::test_support::history_carrier::{
     carrier_bytes, carrier_bytes_with_name, framed_carrier, CURRENT_BODY_KEY,
 };
 
-/// Source index that a naming tag first lists in the older state of the
-/// carrier, and in its head state.
 const OLDER: u32 = 5;
 const HEAD: u32 = 6;
-/// Second source index that the older state first lists.
 const ALIAS: u32 = 7;
 
-/// Runs `check` on the two-state carrier: the older state holds a sphere
-/// solid, and the head state holds a different solid body.
 fn with_chain<R>(
     check: impl FnOnce(&DecodeContext<'_>, &ActiveCarrier<'_>, &Closed<'_>) -> R,
 ) -> R {
     with_edited_index(|_| {}, check)
 }
 
-/// Runs `check` on the two-state carrier after `edit` changed its state
-/// index.
 fn with_edited_index<R>(
     edit: impl FnOnce(&mut StateIndex),
     check: impl FnOnce(&DecodeContext<'_>, &ActiveCarrier<'_>, &Closed<'_>) -> R,
@@ -66,7 +59,6 @@ fn with_carrier<R>(
     else {
         panic!("the chain closes");
     };
-    // The index of a closed chain lists the oldest state of each source.
     let Reading::Read(mut index) = index_chain(&chain, carrier.schema, 1 << 20) else {
         panic!("the chain reads");
     };
@@ -76,7 +68,6 @@ fn with_carrier<R>(
     check(&ctx, &carrier, &closed)
 }
 
-/// Runs `check` on views over the carrier with a work cap of `limit`.
 fn with_views<R>(
     limit: usize,
     check: impl FnOnce(&DecodeContext<'_>, &StateViews<'_, '_>) -> R,
@@ -84,8 +75,6 @@ fn with_views<R>(
     with_chain(|ctx, carrier, closed| check(ctx, &StateViews::new(carrier, closed, limit)))
 }
 
-/// Work of the view of each state, head state first: the changes of the states
-/// that the walk passes, and the records of the state it stops at.
 fn view_costs(closed: &Closed<'_>) -> Vec<usize> {
     let mut passed = 0;
     let mut costs = Vec::new();
@@ -239,7 +228,6 @@ fn the_walk_stops_at_the_requested_state_and_views_share_one_budget() {
     with_chain(|ctx, carrier, closed| {
         let costs = view_costs(closed);
         let views = StateViews::new(carrier, closed, costs[0]);
-        // The head state is the first state of the walk.
         assert!(matches!(
             &*model(views.after(ctx, HEAD)),
             StateModel::Model(_)
@@ -255,7 +243,6 @@ fn the_walk_stops_at_the_requested_state_and_views_share_one_budget() {
 fn two_sources_of_one_state_decode_it_once() {
     with_chain(|ctx, carrier, closed| {
         let costs = view_costs(closed);
-        // The cap pays for one walk to the older state only.
         let views = StateViews::new(carrier, closed, costs[1]);
         let first = model(views.after(ctx, OLDER));
         assert!(matches!(&*first, StateModel::Model(_)));
@@ -268,8 +255,6 @@ fn two_sources_of_one_state_decode_it_once() {
 fn the_state_before_is_the_next_older_state() {
     with_chain(|ctx, carrier, closed| {
         let views = StateViews::new(carrier, closed, 1 << 20);
-        // The head state lists HEAD first, so the state before it is the
-        // older state, which `after` of OLDER decodes.
         let before = decoded(views.before(ctx, HEAD));
         let older = decoded(views.after(ctx, OLDER));
         assert_eq!(before.faces.len(), older.faces.len());

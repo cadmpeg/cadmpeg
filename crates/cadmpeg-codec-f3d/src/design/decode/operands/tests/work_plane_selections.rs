@@ -10,8 +10,6 @@ const INPUT: u32 = 100;
 const SELECTION: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 const IDENTITY: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9C";
 
-/// The entity selection `INPUT` with `identity` after the header of its
-/// identity record `INPUT + 3`, closed by the header of record `next`.
 fn selection(identity: &[u8], next: u32) -> Vec<u8> {
     let mut bytes = selection_envelope_head(
         *b"369",
@@ -30,14 +28,12 @@ fn selection(identity: &[u8], next: u32) -> Vec<u8> {
     bytes
 }
 
-/// One primary identity after the ten zero bytes of the identity record.
 fn single(primary: u64) -> Vec<u8> {
     let mut identity = vec![0; 10];
     identity.extend_from_slice(&primary.to_le_bytes());
     identity
 }
 
-/// A curve identity, a primary identity, and a secondary identity.
 fn expanded(primary: u64) -> Vec<u8> {
     let mut identity = vec![0; 10];
     identity.extend_from_slice(&7u64.to_le_bytes());
@@ -95,10 +91,6 @@ fn a_line_plane_input_reads_the_selection_that_its_identity_type_states() {
     assert!(read(&named_twice, CURVE_IDENTITY).is_none());
 }
 
-/// A recipe selection 200 whose envelope holds one recipe of each family in
-/// `families`, in record 203 or, with `later_record`, in a record 204 after
-/// it, closed by the header of record `next`, with the recipe records it
-/// names.
 fn recipe_selection(
     families: &[(&[u8], crate::records::recipes::ConstructionRecipeKind)],
     next: u32,
@@ -139,8 +131,6 @@ fn recipe_selection(
     (bytes, recipes, next_at)
 }
 
-/// The registrations of a recipe selection 200 of type `selection` and of
-/// its three nested records.
 fn envelope(selection: (&'static str, u32)) -> HashMap<u64, Vec<(&'static str, u32)>> {
     HashMap::from([
         (200, vec![selection]),

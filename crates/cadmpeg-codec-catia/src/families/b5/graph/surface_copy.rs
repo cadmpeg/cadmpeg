@@ -13,20 +13,15 @@ use crate::layout::b5_surface_copy_tail as tail;
 use crate::wire;
 use crate::wire::bytes::{compact_int, read_f64_array};
 
-/// Relative departure of the images of a copy from orthogonal vectors of one
-/// length.
 const IMAGE_TOLERANCE: f64 = 1.0e-9;
 
-/// The copy of a surface under a rotation, a uniform scale, and a translation.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct SurfaceCopy {
     pub(in crate::families) base: CopiedBase,
     pub(in crate::families) scale: PositiveReal,
-    /// The rotation and the translation, applied after the scale.
     pub(in crate::families) placement: Transform,
 }
 
-/// The surface that a copy maps.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) enum CopiedBase {
     /// The object id of a surface record.
@@ -69,12 +64,9 @@ pub(in crate::families) fn surface_copies_from_frames(
 /// The fields of a class-`3d` record.
 pub(super) struct CopyRecord {
     pub(super) base: u32,
-    /// Bounds of U and V. Each counts from the knot that its ordinal selects.
     pub(super) bounds: [[f64; 2]; 2],
     pub(super) ordinals: [[u32; 2]; 2],
-    /// Images of the model axes.
     pub(super) images: [[f64; 3]; 3],
-    /// Image of the model origin.
     pub(super) translation: [f64; 3],
 }
 

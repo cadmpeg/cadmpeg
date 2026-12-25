@@ -19,15 +19,12 @@ use cadmpeg_core::decode::WorkBudget;
 type AxisBasis = super::AxisBasis<{ decode::INLINE_SUPPORT }>;
 
 thread_local! {
-    /// While set, every NURBS surface evaluation takes the exact path.
     pub(in crate::eval) static EXACT_ONLY: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
 
-/// The relative difference the fast path may keep from the exact path.
 const EPS_FAST_RELATIVE: f64 = 1.0e-12;
 
-/// A deterministic generator of test surfaces and parameters.
 struct Lcg(u64);
 
 impl Lcg {
@@ -39,7 +36,6 @@ impl Lcg {
         self.0 >> 11
     }
 
-    /// A value in `[0, 1)`.
     fn unit(&mut self) -> f64 {
         f64::from(u32::try_from(self.next() >> 21).unwrap()) / 4_294_967_296.0
     }
@@ -53,8 +49,6 @@ impl Lcg {
     }
 }
 
-/// A clamped knot vector for `count` poles of `degree`, with repeated
-/// interior knots where `repeat` draws them.
 fn clamped_knots(random: &mut Lcg, degree: usize, count: usize) -> Vec<f64> {
     let interior = count - degree - 1;
     let mut knots = vec![0.0; degree + 1];
@@ -75,8 +69,6 @@ fn clamped_knots(random: &mut Lcg, degree: usize, count: usize) -> Vec<f64> {
     knots
 }
 
-/// A random surface of degrees in `1..=7`, polynomial or rational, whose
-/// poles sit in a box of side `extent` at `offset` from the origin.
 fn random_surface(random: &mut Lcg, extent: f64, offset: f64) -> NurbsSurface {
     let degree = |random: &mut Lcg| 1 + random.below(7);
     let [u_degree, v_degree] = [degree(random), degree(random)];
@@ -113,7 +105,6 @@ fn random_surface(random: &mut Lcg, extent: f64, offset: f64) -> NurbsSurface {
     .unwrap()
 }
 
-/// A parameter of `knots`: inside the domain, at a knot, or past an end.
 fn random_parameter(random: &mut Lcg, knots: &[f64]) -> f64 {
     let (start, end) = (knots[0], *knots.last().unwrap());
     match random.below(8) {
@@ -123,7 +114,6 @@ fn random_parameter(random: &mut Lcg, knots: &[f64]) -> f64 {
     }
 }
 
-/// A double-double value: an unevaluated sum of two binary64 values.
 #[derive(Clone, Copy)]
 struct Dd(f64, f64);
 
@@ -183,8 +173,6 @@ impl Dd {
     }
 }
 
-/// The point and the partials `u`, `v`, `uu`, `uv` and `vv` of `surface`
-/// over the supplied bases, in double-double arithmetic.
 fn truth(surface: &NurbsSurface, bases: &[AxisBasis; 2]) -> [[f64; 3]; 6] {
     let [u_basis, v_basis] = bases;
     let mut sums = [[Dd::new(0.0); 4]; 6];
@@ -209,7 +197,6 @@ fn truth(surface: &NurbsSurface, bases: &[AxisBasis; 2]) -> [[f64; 3]; 6] {
         let point = lane(0).div(weight(0));
         let du = lane(1).sub(weight(1).mul(point)).div(weight(0));
         let dv = lane(2).sub(weight(2).mul(point)).div(weight(0));
-        // Each correction is a weight derivative and the partial it scales.
         let second = |sum: usize, corrections: [(usize, Dd); 2]| {
             corrections
                 .into_iter()
@@ -229,7 +216,6 @@ fn truth(surface: &NurbsSurface, bases: &[AxisBasis; 2]) -> [[f64; 3]; 6] {
     result
 }
 
-/// The exact path's point and partials, unsliced.
 fn exact_jet(surface: &NurbsSurface, at: [f64; 2]) -> Option<[[f64; 3]; 6]> {
     EXACT_ONLY.set(true);
     let jet = crate::eval::nurbs_surface_second_partials(
@@ -253,7 +239,6 @@ fn jet_values(jet: &SurfaceSecondPartials<FinitePoint3, FiniteVector3>) -> [[f64
     ]
 }
 
-/// The point and the partials the fast path accepted, by order.
 fn fast_jet(lanes: &SurfaceJetLanes) -> Vec<[f64; 3]> {
     let mut jet = vec![lanes.point];
     if let Some(([du, dv], _)) = lanes.first {
@@ -267,7 +252,6 @@ fn fast_jet(lanes: &SurfaceJetLanes) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// Whether every pole in the support of `bases` has one coordinate on `axis`.
 fn constant_axis(surface: &NurbsSurface, bases: &[AxisBasis; 2], axis: usize) -> bool {
     let [u_basis, v_basis] = bases;
     let coordinate = |i, j| {
@@ -279,16 +263,12 @@ fn constant_axis(surface: &NurbsSurface, bases: &[AxisBasis; 2], axis: usize) ->
         .all(|i| (v_basis.first()..=v_basis.span).all(|j| coordinate(i, j) == first))
 }
 
-/// The largest coordinate magnitude of a vector.
 fn largest(vector: [f64; 3]) -> f64 {
     vector
         .iter()
         .fold(0.0, |largest, value| largest.max(value.abs()))
 }
 
-/// The difference of vector `order` of a jet from that vector of the
-/// reference jet, relative to the largest coordinate of that reference
-/// vector, or of any reference second partial for a second partial.
 fn relative(jet: &[[f64; 3]], reference: &[[f64; 3]], order: usize) -> f64 {
     let offsets = [0, 1, 2].map(|axis| jet[order][axis] - reference[order][axis]);
     if largest(offsets) == 0.0 {
@@ -304,7 +284,6 @@ fn relative(jet: &[[f64; 3]], reference: &[[f64; 3]], order: usize) -> f64 {
     largest(offsets) / norm
 }
 
-/// The differences and shares of [`compare`].
 #[derive(Debug, Default)]
 struct Comparison {
     /// The largest relative difference of an accepted vector from the
@@ -318,8 +297,6 @@ struct Comparison {
     accepted: [f64; 3],
 }
 
-/// Compare `count` random fast evaluations with the double-double
-/// evaluation and with the exact path.
 fn compare(seed: u64, count: usize, extent: f64, offset: f64) -> Comparison {
     let mut random = Lcg(seed);
     let mut comparison = Comparison::default();
@@ -432,8 +409,6 @@ fn fast_surface_stays_within_the_relative_bound() {
     assert!(comparison.accepted[2] > 0.5, "{comparison:?}");
 }
 
-/// The exact path's partials of a small patch far from the origin keep a
-/// rounding error of that distance, so only its points are compared.
 #[test]
 fn fast_surface_far_from_the_origin_stays_within_the_relative_bound() {
     let comparison = compare(13, 4000, 1.0, 500.0);
@@ -481,7 +456,6 @@ fn fast_surface_is_the_same_on_every_thread() {
     }
 }
 
-/// A bicubic patch with the poles of `pole` and one weight.
 fn bicubic(pole: impl Fn(f64, f64) -> Point3, weight: Option<f64>) -> NurbsSurface {
     let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
     let points = (0..4)
@@ -540,7 +514,6 @@ fn fast_surface_accepts_the_second_partials_of_a_ruled_patch() {
 
 #[test]
 fn fast_surface_refuses_cancellation_and_extreme_scales() {
-    // A point that cancels to the origin at the parameter.
     let centred = bicubic(|i, j| Point3::new(i - 1.5, j - 1.5, 0.0), None);
     assert!(surface_point_lanes_hinted(&centred, [0.5, 0.5], None, true).is_none());
     assert!(surface_point_lanes_hinted(&centred, [0.3, 0.5], None, true).is_some());
@@ -561,9 +534,6 @@ fn fast_surface_refuses_cancellation_and_extreme_scales() {
     }
 }
 
-/// The outcome of `nurbs_surface_partials`, or of
-/// `nurbs_surface_second_partials` for a `jet`, under a slice of `budget`
-/// steps, and the budget it leaves.
 fn sliced(
     surface: &NurbsSurface,
     at: [f64; 2],
@@ -642,8 +612,6 @@ fn fast_surface_charges_its_work_and_refuses_as_the_exact_path() {
     }
 }
 
-/// A random curve of degree in `1..=7`, polynomial or rational, whose poles
-/// sit in a box of side `extent` at `offset` from the origin.
 fn random_curve(random: &mut Lcg, extent: f64, offset: f64) -> NurbsCurve {
     let degree = 1 + random.below(7);
     let count = degree + 1 + random.below(5);
@@ -665,7 +633,6 @@ fn random_curve(random: &mut Lcg, extent: f64, offset: f64) -> NurbsCurve {
     .unwrap()
 }
 
-/// The fast point and tangent of `curve` at `t`, through `ORDER`.
 fn fast_curve<const ORDER: usize>(curve: &NurbsCurve, t: f64) -> Option<CurveLanes> {
     let poles = curve.pole_rows();
     if matches!(poles, crate::geometry::nurbs::NurbsPoles3::Rational { .. }) {
@@ -691,8 +658,6 @@ fn fast_curve<const ORDER: usize>(curve: &NurbsCurve, t: f64) -> Option<CurveLan
     }
 }
 
-/// The point and tangent of `curve` at `t` over the basis of the fast
-/// path, in double-double arithmetic.
 fn curve_truth(curve: &NurbsCurve, t: f64) -> [[f64; 3]; 2] {
     let degree = usize::try_from(curve.degree()).unwrap();
     let count = curve.pole_rows().count();
@@ -723,7 +688,6 @@ fn curve_truth(curve: &NurbsCurve, t: f64) -> [[f64; 3]; 2] {
     result
 }
 
-/// The point, or the `tangent`, of `curve` at `t` under `admission`.
 fn exact_curve(
     admission: EvaluationAdmission<'_, '_>,
     curve: &NurbsCurve,
@@ -740,7 +704,6 @@ fn exact_curve(
     Ok([point.x, point.y, point.z])
 }
 
-/// A parameter of `knots` inside the domain or at a knot.
 fn curve_parameter(random: &mut Lcg, knots: &[f64]) -> f64 {
     match random.below(4) {
         0 => knots[random.below(knots.len())],
@@ -788,8 +751,6 @@ fn fast_curve_stays_within_the_relative_bound() {
                 .all(|difference| *difference < EPS_FAST_RELATIVE),
             "{from_truth:?}"
         );
-        // The exact path's tangent far from the origin keeps a rounding error
-        // of that distance.
         assert!(from_exact[0] < EPS_FAST_RELATIVE, "{from_exact:?}");
         if offset == 0.0 {
             assert!(from_exact[1] < EPS_FAST_RELATIVE, "{from_exact:?}");
@@ -1351,7 +1312,6 @@ fn foot_jet_with_hint_matches_exact_first_order_and_bounds_second() {
             }
         }
     }
-    // Also verify a planar bilinear patch accepts zero second partials cleanly.
     let planar = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),

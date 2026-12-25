@@ -421,7 +421,6 @@ fn a_bounded_nurbs_edge_states_its_interval_as_a_trimmed_curve() {
     assert!(graph.get(NodeKind::BCurve, trimmed.state.basis()).is_some());
 }
 
-/// The points of the curve `id` of `ir` at `parameters`.
 fn curve_points(
     ir: &cadmpeg_ir::document::CadIr,
     id: &cadmpeg_ir::ids::CurveId,
@@ -444,8 +443,6 @@ fn curve_points(
     })
 }
 
-/// Asserts that the ends of `trimmed` are `points` within the linear
-/// resolution of the format.
 fn assert_trim_points(
     points: &[cadmpeg_ir::math::Point3; 2],
     trimmed: &crate::xt::topology::TrimmedCurve,
@@ -459,8 +456,6 @@ fn assert_trim_points(
     }
 }
 
-/// The trimmed curve that the first edge of `ir` states when it bounds the
-/// curve `curve` over `interval`.
 fn bounded_edge_trim(
     mut ir: cadmpeg_ir::document::CadIr,
     curve: cadmpeg_ir::ids::CurveId,
@@ -580,12 +575,8 @@ fn every_written_node_frames_under_the_base_schema() {
     );
 }
 
-/// Tolerance of a parameter-space coordinate evaluated on a written circle.
 const CIRCLE_UV_TOLERANCE: f64 = 1.0e-12;
 
-/// Check that the written B-spline of `geometry`, the harmonic curve
-/// `center + cos t axes[0] + sin t axes[1]`, has four quarter arcs from `start`
-/// and the point of the curve at each mapped angle of the turn.
 fn assert_written_turn(
     geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
     center: [f64; 2],
@@ -683,7 +674,6 @@ fn a_harmonic_curve_is_written_from_the_quarter_angle_below_its_use() {
     assert_eq!(super::quarter_range([0.1, 8.0 * quarter + 0.1]), None);
 }
 
-/// A placed line and a placed circle are B-splines as their bases are.
 #[test]
 fn a_placed_pcurve_is_written_through_its_placement() {
     use cadmpeg_ir::geometry::pcurve::{CirclePcurve, LinePcurve, PcurveGeometry, PlacedPcurve};
@@ -737,9 +727,6 @@ fn a_placed_pcurve_is_written_through_its_placement() {
     }
 }
 
-/// The unit cube with one rolling-ball blend of signed radius `radius` on its
-/// first two plane surfaces about its first curve, the second support offset
-/// on the reversed side, and `supports` replacing the support pair when given.
 fn blend_model(
     radius: f64,
     supports: Option<[Option<cadmpeg_ir::geometry::blends::BlendSupport>; 2]>,
@@ -909,14 +896,10 @@ fn a_blend_whose_radius_sign_disagrees_with_its_first_support_states_the_side_si
     );
 }
 
-/// The unit cube with its first edge on a parametric surface curve whose
-/// degree-1 pcurve spans `[0, 2]` and whose construction states `range`.
 fn surface_curve_model(range: [f64; 2]) -> cadmpeg_ir::document::CadIr {
     surface_curve_model_with(range, false, 1)
 }
 
-/// [`surface_curve_model`] with a periodic or open pcurve of `degree` 1 or 2
-/// on the parameter domain `[0, 2]`.
 fn surface_curve_model_with(
     range: [f64; 2],
     periodic: bool,
@@ -1064,7 +1047,6 @@ fn a_trimmed_surface_curve_states_its_end_points_on_the_support() {
 /// Tolerance of a unit direction length the writer derives in binary64.
 const DERIVED_UNIT_LENGTH_TOLERANCE: f64 = 1.0e-12;
 
-/// Tolerance of a millimetre distance after the metre round trip.
 const METRE_ROUND_TRIP_TOLERANCE: f64 = 1.0e-12;
 
 fn example_cube() -> cadmpeg_ir::document::CadIr {
@@ -1079,7 +1061,6 @@ fn framed(stream: &[u8]) -> PrimaryRecords<'_> {
     }
 }
 
-/// The decoder's topology graph of a written stream.
 fn read_back(stream: &[u8]) -> crate::xt::topology::Graph {
     crate::xt::topology::Graph::parse_source(
         stream,
@@ -1088,7 +1069,6 @@ fn read_back(stream: &[u8]) -> crate::xt::topology::Graph {
     .expect("the written stream parses")
 }
 
-/// The indices of the written nodes of `kind`, in stream order.
 fn indices_of(records: &PrimaryRecords<'_>, kind: u16) -> Vec<u32> {
     records
         .nodes()

@@ -28,7 +28,6 @@ fn link(time: u32) -> DocumentLink {
     }
 }
 
-/// Entity identity of each definition and of the instances it owns.
 fn tree(structure: &Structure) -> Vec<(u32, Vec<u32>)> {
     structure
         .definitions
@@ -72,8 +71,6 @@ fn a_position_belongs_to_the_instance_that_lists_its_record() {
     assert_eq!(heights, [Some(1.0), Some(0.0)]);
 }
 
-/// An owner-less record that lists components is a definition without a
-/// reference-product field.
 #[test]
 fn an_owner_less_component_list_is_a_definition() {
     let mut root = definition(2, "Frame", &[3]);
@@ -84,7 +81,6 @@ fn an_owner_less_component_list_is_a_definition() {
     assert_eq!(tree(&structure(records)), [(2, vec![3])]);
 }
 
-/// A definition that no instance places is not part of the structure.
 #[test]
 fn an_unplaced_definition_is_not_reached() {
     let structure = structure(vec![
@@ -113,8 +109,6 @@ fn a_definition_placed_inside_itself_is_unread() {
     assert!(structure.unread_instances);
 }
 
-/// The head of an instance without a prototype slot names its class and its
-/// owner only.
 #[test]
 fn instances_without_a_prototype_share_a_component_by_class_and_part_number() {
     let structure = structure(vec![
@@ -140,7 +134,6 @@ fn instances_without_a_prototype_share_a_component_by_class_and_part_number() {
     );
 }
 
-/// The component of an instance with `head` beside the definition of entity 8.
 fn component(head: Vec<u8>) -> Component {
     let structure = structure(vec![
         definition(2, "Frame", &[3]),
@@ -167,7 +160,6 @@ fn each_head_form_gives_the_persistent_identity() {
     assert_eq!(component(vec![0x15, 0x89, 0x83, 0xfe]), embedded);
 }
 
-/// An identity without the time of its document does not name one document.
 #[test]
 fn an_identity_of_another_form_is_an_unread_link() {
     let identity = &external_identity(9)[5..34];
@@ -213,7 +205,6 @@ fn a_component_list_behind_an_uncovered_byte_states_unread_instances() {
     assert!(structure.unread_instances);
 }
 
-/// The placement of an instance whose representation record is `record`.
 fn placement(record: Option<ProductRecord>) -> Placement {
     let mut records = vec![
         definition(2, "Frame", &[3]),
@@ -316,8 +307,6 @@ fn the_parameter_sets_of_a_record_list_its_user_values() {
     assert_eq!(of_instance.external_instance_values(), 1);
 }
 
-/// A component field that holds one entity in place of a list names one
-/// instance, and the entity zero names none.
 #[test]
 fn a_component_field_can_hold_one_entity() {
     for (stored, instances) in [(entity(3), vec![3]), (entity(0), vec![])] {
@@ -352,8 +341,6 @@ fn a_component_field_can_hold_one_entity() {
     assert_eq!(inner.path, [Step::Stored(7), Step::Stored(10)]);
 }
 
-/// Each instance lists the set 40, whose 20 values are read again for each of
-/// the 20 instances. One reading is below both limits.
 #[test]
 fn the_user_values_of_each_instance_are_charged() {
     let instances = (3..23).collect::<Vec<_>>();
@@ -409,7 +396,6 @@ fn the_user_values_of_each_instance_are_charged() {
     );
 }
 
-/// Two component fields select no one list.
 #[test]
 fn a_component_field_without_a_reading_states_unread_instances() {
     let mut root = definition(2, "Frame", &[3]);
@@ -456,8 +442,6 @@ fn legacy_entities(
     legacy_structure(&product(19, false, entities)).expect("product structure")
 }
 
-/// The slot bits and the item identities depend on the version, and the
-/// lengths on the byte order.
 #[test]
 fn each_legacy_stream_version_states_the_same_structure() {
     use crate::test_support::test_legacy_product::{
@@ -482,8 +466,6 @@ fn each_legacy_stream_version_states_the_same_structure() {
     assert_eq!(big.definitions, little.definitions);
 }
 
-/// The type is the component of an instance without a prototype. The document
-/// that types the root definition types the catalog classes.
 #[test]
 fn a_legacy_instance_without_a_prototype_places_its_type() {
     use crate::test_support::test_legacy_product::{
@@ -524,8 +506,6 @@ fn a_legacy_instance_without_a_prototype_places_its_type() {
     );
 }
 
-/// A record that no entity owns and that lists nothing is a definition when an
-/// instance places it.
 #[test]
 fn an_unowned_legacy_component_is_a_definition() {
     use crate::test_support::test_legacy_product::{
@@ -552,7 +532,6 @@ fn an_unowned_legacy_component_is_a_definition() {
     assert_eq!(tree(&structure), [(2, vec![3, 7]), (5, vec![])]);
 }
 
-/// The stored coefficients are the three axes and the origin of the component.
 #[test]
 fn a_legacy_position_places_the_component_by_its_axes() {
     use crate::test_support::test_legacy_product::{
@@ -591,7 +570,6 @@ fn a_legacy_position_places_the_component_by_its_axes() {
     }
 }
 
-/// The representation of an assembly has the `_Reps` role and stores no shape.
 #[test]
 fn a_legacy_stored_shape_list_makes_a_component_a_part() {
     use crate::test_support::test_legacy_product::{
@@ -625,7 +603,6 @@ fn a_legacy_stored_shape_list_makes_a_component_a_part() {
     );
 }
 
-/// The run and its object records state one type for each entity.
 #[test]
 fn legacy_object_records_of_another_type_order_state_no_structure() {
     use crate::test_support::test_legacy_product::legacy_frame;
@@ -688,7 +665,6 @@ fn a_legacy_representation_with_non_real_or_truncated_position_is_unread() {
     let rep_payload = &base_restated[last_7c07 + 6..last_7c07 + total_len];
     let pos_token = &rep_payload[..5];
 
-    // Replace `_Position` with a valid text property of the same name.
     let mut non_real_payload = Vec::new();
     non_real_payload.extend_from_slice(pos_token);
     non_real_payload.extend_from_slice(&[0x81, 0xe8, 0xc4, 0x12, 0x34]);

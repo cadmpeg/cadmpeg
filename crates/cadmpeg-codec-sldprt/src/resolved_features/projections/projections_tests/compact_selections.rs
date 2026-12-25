@@ -3,8 +3,6 @@
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
 use crate::test_support::history::bare_lane;
 
-/// A path of four local ids, as an edge vector of `fillet` whose terminal
-/// feature is `extrude`.
 fn blend_edge_vector(
     ordinal: u32,
     path: [u32; 4],
@@ -33,14 +31,12 @@ fn blend_edge_vector(
     }
 }
 
-/// A fillet over an extrusion, and the lane holding `vectors`.
 fn blend_edge_fixture(vectors: Vec<crate::records::FeatureInputEdgeSelection>) -> FeatureInputLane {
     let mut lane = bare_lane("lane");
     lane.edge_selections = vectors;
     lane
 }
 
-/// The design's fillet, with edges that it names or leaves unread.
 fn design_fillet(names: bool) -> cadmpeg_ir::design::feature::Feature {
     let picks = if names {
         cadmpeg_core::json!({"kind": "named", "value": [{"target": {"kind": "native", "value": {}}}]})

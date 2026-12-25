@@ -298,10 +298,6 @@ impl<'ir> Measurer<'ir> {
         self.0.measure_reading(ctx, selection, None)
     }
 
-    /// [`Self::measure`] for a reader of body rows that reads only `reads`
-    /// of each body it names: the faces of such a body are measured in ID
-    /// order up to the last one those quantities read. The other values of
-    /// its row are not those of a full pass.
     #[cfg(test)]
     pub(crate) fn measure_reading(
         &self,
@@ -345,10 +341,6 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         }
     }
 
-    /// [`Measurer::measure`] for a reader of body rows that reads only `reads`
-    /// of each body it names: the faces of such a body are measured in ID
-    /// order up to the last one those quantities read. The other values of
-    /// its row are not those of a full pass.
     pub(crate) fn measure_reading(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1334,8 +1326,6 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         }
     }
 
-    /// One pass allowance of the options' work profile for every face and
-    /// edge of the document; `operation` names it in the limit.
     fn pass(&self, operation: &'static str) -> Result<PassAllowance, ResourceLimit> {
         let geometry = &self.input.ir.geometry;
         let items = geometry.faces.len() + geometry.edges.len();
@@ -1359,7 +1349,6 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         Ok(PassAllowance::new(allowance))
     }
 
-    /// The placement of each body from its own transform.
     fn body_placements(&self) -> Result<FastMap<&'ir str, Outcome<Placement>>, ResourceLimit> {
         let mut placements = crate::fast_map_with_capacity(self.input.ir.geometry.bodies.len());
         for body in &self.input.ir.geometry.bodies {
@@ -1372,7 +1361,6 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         Ok(placements)
     }
 
-    /// A face whose region may rest on its declared orientation needs witnesses from its whole shell.
     fn witness_shell(&self, face: &str) -> Option<&'ir cadmpeg_ir::ids::ShellId> {
         let face = self.owners.face(face)?;
         let settled = self
@@ -1391,10 +1379,6 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         (!settled).then_some(&face.shell)
     }
 
-    /// The reference point of a body's fluxes: the centre of the box of its
-    /// edges and vertices, else of its faces' whole carriers, else the
-    /// origin. No orientation reading enters it, so every reading of the
-    /// body uses the same point.
     fn flux_origin(
         &self,
         body: &str,
@@ -1431,9 +1415,6 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         })
     }
 
-    /// The box of a face's whole carrier: the critical points of a sphere
-    /// or torus, the control net of a NURBS carrier, the vertices of a
-    /// polygonal carrier.
     fn carrier_box(&self, face: &str, placement: Placement) -> Option<Aabb> {
         let face = self.owners.face(face)?;
         let surface = self.owners.surface(face.surface.as_str())?;
@@ -1452,9 +1433,6 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         }
     }
 
-    /// The body scope, or `None` for every body. With an occurrence, the
-    /// scope is the bodies of its subtree, and empty when its space has no
-    /// rows.
     fn scope(
         &self,
         selection: &Selection,
@@ -1757,7 +1735,6 @@ fn stamp_placement(
     }
 }
 
-/// The rows one pass emits.
 #[derive(Clone, Copy)]
 struct Rows<'a> {
     bodies: &'a [BodyMeasures],
@@ -1769,7 +1746,6 @@ struct Rows<'a> {
     unplaced: Option<&'a Unavailable<()>>,
 }
 
-/// Whether a face row passes the kind and radius filters.
 fn filter_matches(selection: &Selection, result: &FaceResult<'_>) -> bool {
     let filter = &selection.face_filter;
     if !filter.kinds.is_empty() && !filter.kinds.contains(&result.row.carrier.kind) {
@@ -1801,8 +1777,6 @@ fn total_volume(bodies: &[BodyMeasures]) -> Quantity<Scalar> {
     )
 }
 
-/// The curve poles of a face's coedges that have no pcurve and must invert
-/// onto its NURBS surface. Zero for a face on an analytic carrier.
 fn inverted_boundary_poles(owners: &Owners<'_, '_>, face: &cadmpeg_ir::topology::Face) -> usize {
     let on_nurbs = owners
         .surface(face.surface.as_str())
@@ -1830,8 +1804,6 @@ fn inverted_boundary_poles(owners: &Owners<'_, '_>, face: &cadmpeg_ir::topology:
         .sum()
 }
 
-/// The order faces draw their slices: fewest inverted boundary poles first,
-/// so that the costliest boundaries cannot take the allowance of the others.
 fn faces_by_inverted_boundary<'ir>(
     owners: &Owners<'_, 'ir>,
     faces: &BTreeSet<&'ir str>,
@@ -1845,9 +1817,6 @@ fn faces_by_inverted_boundary<'ir>(
     order
 }
 
-/// `measure` of every item in order, each under the slice of `kind` it
-/// draws from `pass`, with whether that slice ran out
-/// ([`measured_until`]).
 fn measured_in_order<'i, I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
     pass: &PassAllowance,
@@ -1859,8 +1828,6 @@ fn measured_in_order<'i, I: Sync, T: Send>(
     measured_until(ctx, pass, kind, workers, items, measure, Every)
 }
 
-/// [`measured_in_order`] for faces, prioritizing heavier carriers within
-/// guaranteed-safe prefix waves.
 pub(super) fn measured_faces_in_order<'i, I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
     pass: &PassAllowance,
@@ -1964,7 +1931,6 @@ fn try_face_weight(owners: &Owners<'_, '_>, face: &Face) -> Option<u64> {
     }
 }
 
-/// The sum of one member quantity over the bodies that have it.
 fn total(
     bodies: &[BodyMeasures],
     member: impl Fn(&BodyMeasures) -> Option<&Quantity<Scalar>>,
@@ -2056,7 +2022,6 @@ mod tests {
         let carriers = |selection: Selection| {
             let mut rows = measurer.resolve_rows(&selection).unwrap();
             if selection.face_level() {
-                // Test carrier selection without shell witness expansion.
                 rows.needed_faces = rows.face_rows.clone();
             }
             measurer.procedural_carriers(&rows, &selection).unwrap()
@@ -2089,7 +2054,6 @@ mod tests {
         assert_eq!(carriers(Selection::default()), expected);
     }
 
-    /// A square ring of line edges around `[0, 2]²` at `z`.
     fn ring(builder: &mut Builder, z: f64) -> Vec<(EdgeId, Sense)> {
         let vertices: Vec<VertexId> = [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]
             .map(|[x, y]| builder.vertex([x, y, z]))

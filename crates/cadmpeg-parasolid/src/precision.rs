@@ -13,14 +13,12 @@ const MM_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 /// The modeller's default `res_linear`, in metres.
 pub const DEFAULT_LINEAR_RESOLUTION: f64 = 1.0e-8;
 
-/// The modeller's default linear precision in millimetres.
 const DEFAULT_LINEAR_PRECISION: PositiveLength =
     match PositiveLength::new(DEFAULT_LINEAR_RESOLUTION * MM_PER_METRE) {
         Some(value) => value,
         None => panic!("the default linear precision must be positive and finite"),
     };
 
-/// The modeller's angular precision in radians.
 const ANGULAR_PRECISION: f64 = 1.0e-11;
 
 const ANGULAR_PRECISION_RADIANS: PositiveAngle = match PositiveAngle::new(ANGULAR_PRECISION) {
@@ -88,7 +86,6 @@ mod tests {
     use super::{linear_precision, part_tolerances, written_linear_resolution};
     use cadmpeg_ir::scalar::PositiveLength;
 
-    /// The precisions of the `res_linear` values in `stored` that state one.
     fn precisions(stored: &[f64]) -> Vec<PositiveLength> {
         stored
             .iter()

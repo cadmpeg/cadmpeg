@@ -29,12 +29,10 @@ mod width;
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
 const SETTINGS: u32 = 150;
 
-/// The settings record 150 of the scope, with rule record 160.
 fn settings(thickness: Option<f64>) -> DesignSheetMetalSettings {
     settings_in(STREAM, thickness)
 }
 
-/// The settings record 150 of the scope in `stream`, with rule record 160.
 fn settings_in(stream: &str, thickness: Option<f64>) -> DesignSheetMetalSettings {
     let mut value = cadmpeg_core::json!({
         "id": format!("{stream}:design-sheet-metal-settings#300"),
@@ -111,8 +109,6 @@ fn each_rule_record_of_a_definition_is_one_rule() {
     }
 }
 
-/// The settings of [`settings`] whose rule states a bend radius of 5 mm and a
-/// K factor of 0.3.
 fn settings_with_rule_values() -> DesignSheetMetalSettings {
     let mut settings = settings(Some(0.2));
     settings.rule_bend_radius = Some(Located {
@@ -171,7 +167,6 @@ fn base_flange_document(read: bool) -> Document {
     base_flange_document_in(STREAM, read)
 }
 
-/// A base flange scope in `stream` whose stored thickness copy is 0.3 cm.
 fn base_flange_document_in(stream: &str, read: bool) -> Document {
     let mut scope = DesignParameterScope::empty(
         &format!("{stream}:design-parameter-scope#{SCOPE}"),
@@ -439,8 +434,6 @@ fn flange_scope(value: serde_json::Value) -> DesignScopePayload {
     ))
 }
 
-/// Two edge groups, and owners 20 of 40 mm, 30 of 1.5 rad, and 40, 50, 60 and
-/// 70 of 1, 2, 3 and 4 mm.
 fn flange_document(payload: DesignScopePayload) -> Document {
     ruled(Document::new([scope(payload)]))
         .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], EDGES)])
@@ -642,7 +635,6 @@ fn an_unread_flange_with_an_object_offset_states_no_height() {
 
 #[test]
 fn a_flange_or_hem_scalar_that_is_not_the_rule_thickness_is_charged() {
-    // The scopes store 2.5 mm.
     for (thickness, differs) in [(0.25, false), (0.2, true)] {
         for mut document in [
             flange_document(flange_scope(flange_operation("full_edge", 1, &[]))),
@@ -1545,7 +1537,6 @@ fn a_face_deduplicates_repeated_resolved_sketch_regions() {
     );
 }
 
-/// The selection at `record` of the curve `curve_id` of sketch 42.
 fn curve_selection(
     ordinal: u32,
     record: u32,
@@ -1631,8 +1622,6 @@ fn a_contour_flange_with_profile_entity_group_resolves_sketch_entities() {
     );
 }
 
-/// Put a point of a spatial sketch in the place of the one planar line of
-/// `sketches`, with the same native record.
 fn move_to_spatial_sketch(sketches: &mut crate::design_v11::sketch::Sketches) -> PickTarget {
     use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchEntity, SpatialCurve};
@@ -1661,7 +1650,6 @@ fn a_bend_line_carries_no_witness_of_an_edge_with_an_equal_identity() {
     let interior =
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0))
             .unwrap();
-    // The line is on a planar sketch, on a spatial sketch, or not read.
     for (curve, spatial) in [(100, false), (100, true), (999, false)] {
         let mut bend = scope(DesignFeatureKind::Bend);
         bend.try_edit(|draft| {

@@ -11,15 +11,10 @@ use cadmpeg_ir::CadIr;
 
 use super::{placed_bodies, restated_placed_surface};
 
-/// The largest stretch of the shear `(x, y, z) ↦ (x + y, y, z)`, the golden
-/// ratio.
 const SHEAR_STRETCH: f64 = 1.618_033_988_749_895;
-/// Bound on the error of a placed vertex or deflection.
 const PLACED: f64 = 1.0e-12;
 const DEFLECTION: f64 = 0.1;
 
-/// A sheet body under `transform` whose one face lies on a polygonal
-/// surface of two triangles.
 fn polygonal_sheet(transform: Option<Transform>) -> CadIr {
     let mut ir = CadIr::empty();
     let geometry = &mut ir.geometry;
@@ -123,8 +118,6 @@ fn a_polygonal_surface_maps_its_vertices_and_scales_its_deflection_by_the_larges
     );
 }
 
-/// The rotation by a quarter turn about Z followed by the translation
-/// `(1, 2, 3)`.
 fn quarter_turn() -> Transform {
     Transform::affine([
         [0.0, -1.0, 0.0, 1.0],
@@ -215,8 +208,6 @@ fn a_scaled_sphere_keeps_its_parameters() {
     assert!((placed.radius().get() - 6.0).abs() <= PLACED);
 }
 
-/// A plane stretched along its normal keeps its parameters: the stretch
-/// moves no point of the plane.
 #[test]
 fn a_plane_stretched_along_its_normal_keeps_its_parameters() {
     let stretched = Transform::affine([
@@ -232,7 +223,6 @@ fn a_plane_stretched_along_its_normal_keeps_its_parameters() {
     assert!(close(coordinates(plane.frame().axis()), [0.0, 0.0, 1.0]));
 }
 
-/// A surface under a singular transform has no image of its dimension.
 #[test]
 fn a_surface_under_a_singular_transform_is_not_placed() {
     let flattened = Transform::affine([
@@ -251,8 +241,6 @@ fn a_surface_under_a_singular_transform_is_not_placed() {
     );
 }
 
-/// A placed surface whose basis is itself placed is placed by the composed
-/// transform, which here flattens the plane, so it is not restated.
 #[test]
 fn a_nested_placement_is_tested_as_composed() {
     let flattened = Transform::affine([
@@ -279,8 +267,6 @@ fn a_nested_placement_is_tested_as_composed() {
     ));
 }
 
-/// The cache of a procedural surface that is a placed surface is restated as
-/// a solved surface is, and the construction stays.
 #[test]
 fn a_placed_procedural_cache_is_restated() {
     let mut ir = CadIr::empty();

@@ -50,8 +50,6 @@ fn doubling_relation_string_stops_at_the_expression_text_cap() {
     let mut source = vec!["s=\"aaaaaaaa\""];
     source.extend((0..10).map(|_| "s=s+s"));
     let evaluation = evaluate_source(&source);
-    // `s=s+s` reads `s` twice and builds the sum, so it materializes four
-    // times the length of `s`: 1024 bytes fit the 4096-byte cap, 2048 do not.
     let mut expected = (0..9)
         .map(|doublings| Some(8 << doublings))
         .collect::<Vec<_>>();

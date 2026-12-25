@@ -6,7 +6,6 @@ use serde::{ser::SerializeMap, Deserialize, Deserializer, Serialize, Serializer}
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-/// Nonempty, distinct, nonblank scalar identities with disjoint selected roles.
 pub(crate) struct RelationScalars {
     refs: Vec<String>,
     parameter: Option<usize>,
@@ -119,7 +118,6 @@ impl RelationScalars {
     }
 }
 
-/// Admits `id` into `seen`, refusing a blank or repeated identity.
 fn admit_distinct<'a>(seen: &mut HashSet<&'a str>, id: &'a str) -> Result<(), &'static str> {
     if id.trim().is_empty() {
         return Err("scalar_refs identities must be nonblank");
@@ -256,7 +254,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_parameter_scalar_ref,
     String,

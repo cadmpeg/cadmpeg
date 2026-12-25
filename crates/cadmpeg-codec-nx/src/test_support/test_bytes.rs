@@ -21,14 +21,12 @@ pub(crate) const JPEG_PREVIEW: [u8; 29] = [
 
 pub(crate) const MAGIC: &[u8; 8] = b"SPLMSSTR";
 
-/// `bytes` with the byte at `offset` replaced by `value`.
 pub(crate) fn with_byte(bytes: &[u8], offset: usize, value: u8) -> Vec<u8> {
     let mut bytes = bytes.to_vec();
     bytes[offset] = value;
     bytes
 }
 
-/// Build the counted description and schema fields of a transmit header.
 pub(crate) fn transmit_preamble(description: &str, schema: &str) -> Vec<u8> {
     let mut bytes = transmit_prefix(description.as_bytes(), schema.as_bytes());
     bytes.push(0);
@@ -86,8 +84,6 @@ pub(crate) fn attach_test_body_surface(
     });
 }
 
-/// The fields every base-schema record starts with: the type `code`, the XMT,
-/// the node id, then `references`.
 pub(crate) fn base_record(code: u8, xmt: u32, node_id: u32, references: &[u32]) -> Vec<u8> {
     let mut bytes = u16::from(code).to_be_bytes().to_vec();
     bytes.extend(encoded_xmt(xmt));
@@ -98,8 +94,6 @@ pub(crate) fn base_record(code: u8, xmt: u32, node_id: u32, references: &[u32]) 
     bytes
 }
 
-/// Rewrite the two-byte pointer cell at each site offset to the cell of its
-/// value. Offsets index `stream` before the rewrite.
 pub(crate) fn rewrite_cells(stream: &mut Vec<u8>, sites: &[(usize, u32)]) {
     let mut sites = sites.to_vec();
     sites.sort_unstable_by_key(|&(at, _)| std::cmp::Reverse(at));
@@ -108,13 +102,11 @@ pub(crate) fn rewrite_cells(stream: &mut Vec<u8>, sites: &[(usize, u32)]) {
     }
 }
 
-/// The offset of the fixed record with type `tag` and two-byte identity `xmt`.
 pub(crate) fn record_offset(stream: &[u8], tag: u8, xmt: u8) -> usize {
     find(stream, &[0, tag, 0, xmt]).expect("fixed record")
 }
 
 pub(crate) fn zlib_compress(raw: &[u8]) -> Vec<u8> {
-    // Level 1 emits the `78 01` zlib header NX/Parasolid streams use.
     zlib_compress_at_level(raw, 1)
 }
 

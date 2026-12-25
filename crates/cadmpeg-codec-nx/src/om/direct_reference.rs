@@ -93,7 +93,6 @@ macro_rules! positioned_frame {
 positioned_frame!(usize);
 positioned_frame!(u64);
 
-/// Retain fields with their exact suffix; assign no endpoint or operation role.
 pub(crate) fn operation_reference_fields(
     record: OperationPayload<'_>,
     kind: ReferenceFieldKind,

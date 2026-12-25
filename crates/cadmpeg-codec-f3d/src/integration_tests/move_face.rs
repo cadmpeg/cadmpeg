@@ -118,9 +118,6 @@ fn project(fixture: &MoveFaceFixture) -> Projection {
     })
 }
 
-/// The design states the stored matrix, its translation in millimetres, as
-/// the motion, and, where `resolved`, the members of the marked face group as
-/// the moved faces.
 fn assert_projected(result: &Projection, source: [[f64; 4]; 4], resolved: bool) {
     const EPS_RECONSTRUCTION: f64 = 1.0e-12;
     let FeatureOperation::MoveFaces(moved) = &result.operation else {
@@ -210,7 +207,6 @@ fn typed_move_face_prologue_requires_registered_reference_types() {
     });
     assert!(result.scope.move_operation().is_none());
     assert!(!matches!(result.operation, FeatureOperation::MoveFaces(_)));
-    // A group reference of another type marks no face group.
     let result = project(&MoveFaceFixture {
         typed: Some((TRANSFORM_GUID, OTHER_GUID)),
         ..Default::default()

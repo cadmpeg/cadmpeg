@@ -334,8 +334,6 @@ fn feature(id: &str) -> Member {
 
 const GROUP: &str = "fcstd:design:container#document:group";
 
-/// The CADIR write of `ir` read back, and each record id an `arena.omitted`
-/// loss of the write names.
 pub(super) fn cadir_round_trip(ir: &CadIr) -> (CadIr, BTreeSet<String>) {
     use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
     let plan = CadirEncoder.plan(EncodeInput::new(ir, None)).unwrap();
@@ -353,7 +351,6 @@ pub(super) fn cadir_round_trip(ir: &CadIr) -> (CadIr, BTreeSet<String>) {
     (written, omitted)
 }
 
-/// The members of the scope's root `Group`.
 fn group_members(ir: &CadIr) -> BTreeSet<Member> {
     let Some(Container::Unordered {
         kind: UnorderedKind::Group,
@@ -700,7 +697,6 @@ fn a_body_placement_is_its_container_placement() {
         };
         placement.clone()
     };
-    // A quarter turn about z: x maps to y, y to -x.
     let turned = decode(
         &archive(&document.replace("ROTATION", &std::f64::consts::FRAC_1_SQRT_2.to_string())),
         DecodeDepth::Design,
@@ -737,7 +733,6 @@ fn a_body_placement_is_its_container_placement() {
         ),
         DecodeDepth::Design,
     );
-    // A stored identity with no binding is absent (§2.4).
     assert_eq!(body_placement(&identity), None);
 }
 
@@ -769,7 +764,6 @@ fn a_part_feature_states_its_placement() {
     assert_eq!([origin.x, origin.y, origin.z], [4.0, 0.0, 0.0]);
     let (written, _) = cadir_round_trip(&moved);
     assert_eq!(written.design.features, moved.design.features);
-    // A stored identity with no binding is absent (§2.4).
     let identity = decode(&archive(&document.replace("PX", "0")), DecodeDepth::Design);
     assert_eq!(placement(&identity), None);
 }
@@ -902,9 +896,6 @@ fn a_scoped_root_owns_its_current_states_and_unproduced_shapes_at_every_depth() 
     assert!(current.is_disjoint(&unproduced));
     let owned = document_bodies(&design);
     assert_eq!(owned, &current | &unproduced);
-    // A Body member's shape is a state of its Body, which an evaluation
-    // states, or the `Tip`'s repeat of the current state: no body of the
-    // geometry (§5.4).
     assert!(design
         .geometry
         .bodies
@@ -1094,7 +1085,6 @@ fn a_spreadsheet_is_a_feature_naming_its_sheet_record() {
     assert_eq!(written.design.parameters, ir.design.parameters);
 }
 
-/// The `Place` feature of link `Instance`, a member of the root `Group`.
 fn instance_place(ir: &CadIr) -> Place {
     let instance = feature("fcstd:design:feature#Instance");
     assert!(group_members(ir).contains(&instance));
@@ -1169,7 +1159,6 @@ fn an_app_link_is_a_place_feature_of_the_group() {
         [2.0, 3.0, 4.0]
     );
     assert!(place.constraints.is_empty());
-    // A Place has no result of its own (§5.3).
     assert!(parent.design.scopes[0]
         .current
         .iter()
@@ -1177,7 +1166,6 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     let (written, _) = cadir_round_trip(&parent);
     assert_eq!(written.design.features, parent.design.features);
 
-    // The object `Prototype` has an occurrence of its own in `Product`.
     let follows = decode(
         &archive(&document.replace("FOLLOWS", "true")),
         DecodeDepth::Design,
@@ -1186,9 +1174,6 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     assert_eq!(place.base, Some(PlacementBase::OwnOccurrence));
     assert!(place.placement.is_some());
 
-    // At the identity with no scale, a placement under the parent is
-    // absent (§2.4); one after the object's own occurrence is stated
-    // (§6.7).
     let at_identity = document
         .replace(r#"Px="5" Py="6" Pz="7""#, r#"Px="0" Py="0" Pz="0""#)
         .replace(
@@ -1210,8 +1195,6 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     assert_eq!(place.base, Some(PlacementBase::OwnOccurrence));
     assert!(place.placement.is_some());
     assert_eq!(place.scale, None);
-    // A stated scale keeps the identity placement under the parent: `scale`
-    // is stated only with a `placement` (§6.7).
     let place = instance_place(&decode(
         &archive(
             &document
@@ -1247,7 +1230,6 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     );
 }
 
-/// Asserts that a loss of `code` names `object`.
 #[track_caller]
 fn assert_loss_names(
     decoded: &cadmpeg_ir::DecodeResult,
@@ -1383,8 +1365,6 @@ fn an_app_link_array_places_its_elements_in_one_feature() {
     let (written, _) = cadir_round_trip(&ir);
     assert_eq!(written.design.features, ir.design.features);
 
-    // An array of one element is a `Place` that states only its occurrence
-    // (§6.7).
     let mut placement = 1_u32.to_le_bytes().to_vec();
     placement.extend(
         [1.0_f64, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]

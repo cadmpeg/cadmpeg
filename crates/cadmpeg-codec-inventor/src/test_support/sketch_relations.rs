@@ -15,8 +15,6 @@ pub(crate) fn rewired(
     json::from_value(wire).expect(expected)
 }
 
-/// The same record read as a distance dimension driven by parameter
-/// reference 5.
 pub(crate) fn as_distance(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
     rewired(relation, "distance wire", |wire| {
         wire["kind"] = cadmpeg_core::json!({

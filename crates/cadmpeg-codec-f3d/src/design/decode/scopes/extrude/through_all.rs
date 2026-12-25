@@ -12,13 +12,10 @@ use crate::records::feature::extrude::{
 };
 use crate::records::feature::scope::DesignParameterScope;
 
-/// The fixed content of one two-sided through-all frame, as frame offsets with
-/// the value that each holds.
 pub(super) struct FixedFrame<'a> {
     pub(super) words: &'a [(usize, u32)],
     pub(super) flags: &'a [(usize, u8)],
     pub(super) runs: &'a [(usize, &'a [u8])],
-    /// Each marked reference with the ordinal of the member that it names.
     pub(super) references: &'a [(usize, usize)],
     pub(super) profile_normal: usize,
 }
@@ -52,8 +49,6 @@ impl FixedFrame<'_> {
     }
 }
 
-/// The prologue that an admitted through-all frame states: a solid Cut from the
-/// profile plane whose direction is not reversed.
 pub(super) fn fixed_prologue(
     start: usize,
     operation: usize,
@@ -77,8 +72,6 @@ pub(super) fn fixed_prologue(
     ))
 }
 
-/// Whether `scope` holds a through-all prologue with its operation at
-/// `operation` in a frame that `matches_frame` admits.
 pub(super) fn states_fixed_prologue(
     scope: &DesignParameterScope,
     operation: usize,

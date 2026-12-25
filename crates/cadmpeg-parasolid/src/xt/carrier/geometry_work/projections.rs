@@ -151,7 +151,6 @@ impl Projections {
         CURRENT.with(|current| current.borrow().clone())
     }
 
-    /// Carry both projection caches across a decode fork, if the host installed them.
     pub(crate) fn scoped<T>(shared: Option<&Arc<Self>>, run: impl FnOnce() -> T) -> T {
         match shared {
             Some(projections) => projections.scope(run),

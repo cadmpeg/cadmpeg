@@ -28,114 +28,68 @@ use cadmpeg_core::decode::{index_from_u32, u64_from_index};
 pub(crate) const MAGIC: [u8; 12] = [
     0x89, 0x55, 0x44, 0x50, 0x4D, 0x45, 0x53, 0x48, 0x0D, 0x0A, 0x1A, 0x0A,
 ];
-/// Container version accepted by this decoder.
 const VERSION: u32 = 2;
 /// Byte offset of the u64 protobuf byte count.
 const PROTOBUF_COUNT_AT: usize = 0x30;
 /// Byte offset of the protobuf message.
 const PROTOBUF_AT: usize = 0x3C;
-/// Chunk kind holding the `MessagePack` stream-name table.
 const CHUNK_NAME_TABLE: u32 = 3;
-/// Chunk kind holding one compressed stream.
 const CHUNK_STREAM: u32 = 4;
-/// LZMA1 properties byte: `lc` 3, `lp` 0, `pb` 2.
 const LZMA_PROPERTIES: u8 = 0x5D;
-/// Second byte of the LZMA1 stream encoding.
 const LZMA_ENCODING_TAG: u8 = 0x14;
-/// Second byte of the second LZMA1 stream encoding.
 const LZMA_ENCODING_TAG_SIXTEEN: u8 = 0x10;
-/// Smallest LZMA1 history window the decoder allocates.
 const LZMA_DICTIONARY_BYTES: u32 = 1 << 22;
-/// Raw-stream selector following the common properties byte.
 const RAW_STREAM_MODE: u8 = 0xfe;
-/// Largest stream this decoder inflates.
 // resource-cap: MAX_STREAM_BYTES = 2
 const MAX_STREAM_BYTES: u32 = 64 * 1024 * 1024;
-/// Registry field that declares one vertex-domain attribute channel.
 const REGISTRY_VERTEX_CHANNEL: u64 = 4;
-/// Registry field that declares one triangle-domain attribute channel.
 const REGISTRY_TRIANGLE_CHANNEL: u64 = 5;
-/// Registry field that names the stream of classified feature-edge endpoints.
 const REGISTRY_FEATURE_EDGES: u64 = 7;
-/// Registry field holding one key/value property entry.
 const REGISTRY_PROPERTY: u64 = 8;
-/// Registry field storing the number of face-group records.
 const REGISTRY_FACE_GROUP_COUNT: u64 = 9;
-/// Registry field storing the container-local mesh UUID.
 const REGISTRY_MESH_UUID: u64 = 12;
-/// Registry field naming the vertex-position stream.
 const REGISTRY_VERTICES: u64 = 21;
-/// Registry field naming the triangle-corner stream.
 const REGISTRY_TRIANGLES: u64 = 22;
-/// Nested feature-edge field holding the stream name.
 const FEATURE_EDGE_STREAM: u64 = 4;
-/// Property-entry field holding the property key.
 const PROPERTY_KEY: u64 = 1;
-/// Property-entry field holding a text value.
 const PROPERTY_TEXT: u64 = 3;
-/// Property-entry field holding a stream name.
 const PROPERTY_STREAM: u64 = 4;
-/// Channel field holding the role the attribute plays.
 const CHANNEL_ROLE: u64 = 2;
-/// Channel field holding the attribute resource GUID.
 const CHANNEL_RESOURCE: u64 = 3;
-/// Channel field holding the stream names and the element code.
 const CHANNEL_STREAMS: u64 = 5;
-/// Channel field mapping one face-group key to its GUID.
 const CHANNEL_GROUP: u64 = 6;
-/// Face-group entry field holding the numeric group key.
 const GROUP_KEY: u64 = 1;
-/// Face-group entry field holding the group GUID.
 const GROUP_GUID: u64 = 2;
-/// Stream-entry field holding the element code.
 const STREAM_ELEMENT_CODE: u64 = 1;
-/// Stream-entry field holding the value-stream name.
 const STREAM_VALUES: u64 = 2;
-/// Stream-entry field holding the index-stream name.
 const STREAM_INDEX: u64 = 3;
-/// Element code of a two-component `f32` element.
 const ELEMENT_PAIR: u64 = 2;
 const ELEMENT_PAIR_CODE: u32 = 2;
-/// Element code of a four-component `f32` element.
 const ELEMENT_QUAD: u64 = 4;
 const ELEMENT_QUAD_CODE: u32 = 4;
-/// Element code of a three-component direction packed into two `f32` values.
 const ELEMENT_PACKED_DIRECTION: u64 = 5;
 const ELEMENT_PACKED_DIRECTION_CODE: u32 = 5;
-/// Element code of one delta-coded value per triangle.
 const ELEMENT_TRIANGLE_DELTA: u64 = 7;
 const ELEMENT_TRIANGLE_DELTA_CODE: u32 = 7;
-/// Role of the triangle channel that joins triangles into quads.
 const ROLE_QUADS: u32 = 3;
-/// Bytes of one [`ELEMENT_PACKED_DIRECTION`] element.
 const PACKED_DIRECTION_BYTES: u32 = 8;
 
-/// One mesh body's decoded geometry.
 pub(crate) struct MeshContainer {
     pub(crate) split_streams: Vec<crate::records::mesh::DesignMeshSplitStream>,
     pub(crate) face_group_metadata: Option<crate::records::mesh::DesignMeshFaceGroups>,
     /// The ASCII GUID the protobuf message carries as `fusion_uuid`, which the
     /// container's Design-segment GUID record repeats.
     pub(crate) fusion_uuid: String,
-    /// Container-local version-4 UUID stored in registry field 12.
     pub(crate) mesh_uuid: DesignMeshUuid,
-    /// One coordinate triple per vertex, in container coordinates.
     pub(crate) vertices: Vec<FinitePoint3>,
-    /// Triangle corner indices into `vertices`.
     pub(crate) triangles: Vec<[u32; 3]>,
-    /// Source-classified feature edges as ascending vertex-index pairs.
     pub(crate) feature_edges: Vec<[u32; 2]>,
-    /// One decoded unit normal per flattened triangle corner.
     pub(crate) corner_normals: Option<Vec<UnitVector3>>,
-    /// Source face groups as an ordered partition of triangle ordinals.
     pub(crate) triangle_groups: Vec<MeshTriangleGroup>,
-    /// One texture-table selector per triangle, when the `tid` channel exists.
     pub(crate) texture_ids: Option<Vec<u32>>,
-    /// The attribute channels the registry declares, in registry order.
     pub(crate) attributes: Vec<MeshAttribute>,
 }
 
-/// The domain over which an attribute channel's values are addressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum MeshAttributeDomain {
     /// One value per vertex. The registry declares no index stream, and the
@@ -148,25 +102,15 @@ pub(crate) enum MeshAttributeDomain {
     Triangle,
 }
 
-/// One attribute channel a container's registry declares.
 pub(crate) struct MeshAttribute {
-    /// The role the registry records for the attribute.
     pub(crate) role: u32,
-    /// Registry field-3 resource GUID, when the channel has one.
     pub(crate) resource_guid: Option<String>,
-    /// Authored attribute name resolved through `attname.amt.autodesk`.
     pub(crate) authored_name: Option<String>,
-    /// Face-group key/GUID records carried by repeated field 6 entries.
     pub(crate) groups: UniqueFaceGroups,
-    /// The channel's encoded elements.
     pub(crate) elements: MeshElements,
-    /// Which entities the values address, with the corner positions the
-    /// addressing carries.
     pub(crate) addressing: MeshAttributeAddressing,
 }
 
-/// How an attribute channel's values are addressed, with the data that form
-/// carries.
 pub(crate) enum MeshAttributeAddressing {
     /// One value per vertex.
     Vertex,
@@ -181,7 +125,6 @@ pub(crate) enum MeshAttributeAddressing {
 }
 
 impl MeshAttributeAddressing {
-    /// The domain the addressing belongs to.
     pub(crate) fn domain(&self) -> MeshAttributeDomain {
         match self {
             Self::Vertex => MeshAttributeDomain::Vertex,
@@ -191,7 +134,6 @@ impl MeshAttributeAddressing {
     }
 }
 
-/// The width of a floating-point element.
 #[derive(Clone, Copy)]
 pub(crate) enum FloatWidth {
     /// Two components.
@@ -200,7 +142,6 @@ pub(crate) enum FloatWidth {
     Quad,
 }
 
-/// A terminal-delta byte stream and its decoded values.
 pub(crate) struct TriangleDeltaStream {
     values: Vec<u8>,
     decoded: Vec<u32>,
@@ -221,7 +162,6 @@ impl TriangleDeltaStream {
     }
 }
 
-/// Encoded elements and their code-specific decoded data.
 pub(crate) enum MeshElements {
     /// Floating-point elements.
     Float { width: FloatWidth, values: Vec<u8> },
@@ -279,31 +219,24 @@ impl MeshElements {
     }
 }
 
-/// One source face group and its triangle membership.
 pub(crate) struct MeshTriangleGroup {
-    /// Container-local group GUID.
     pub(crate) source_id: String,
-    /// Strictly increasing triangle ordinals in the group.
     pub(crate) triangles: Vec<u32>,
 }
 
 impl MeshAttribute {
-    /// The encoded element width in bytes.
     pub(crate) fn item_size(&self) -> Option<u32> {
         self.elements.item_size()
     }
 
-    /// The registry element code.
     pub(crate) fn element_code(&self) -> u32 {
         self.elements.code()
     }
 
-    /// The encoded value stream.
     pub(crate) fn values(&self) -> &[u8] {
         self.elements.values()
     }
 
-    /// The element count, when the element width is settled.
     pub(crate) fn count(&self) -> Option<u32> {
         let item_size = usize::try_from(self.item_size()?).ok()?;
         self.values()
@@ -313,8 +246,6 @@ impl MeshAttribute {
             .and_then(|count| u32::try_from(count).ok())
     }
 
-    /// Expand a vertex- or corner-domain value table to one table selector per
-    /// flattened triangle corner.
     pub(crate) fn corner_selectors(
         &self,
         vertices: usize,
@@ -462,14 +393,12 @@ fn protobuf_fields(message: &[u8]) -> Result<Vec<(u64, ProtobufValue<'_>)>, Code
     Ok(fields)
 }
 
-/// One channel's declared element code and stream names.
 struct ChannelStreams<'a> {
     element_code: u64,
     values: &'a str,
     index: Option<&'a str>,
 }
 
-/// Complete registry declaration of one attribute channel.
 struct RegisteredChannel<'a> {
     streams: ChannelStreams<'a>,
     role: u32,
@@ -478,7 +407,6 @@ struct RegisteredChannel<'a> {
     groups: UniqueFaceGroups,
 }
 
-/// Face-group keys and case-insensitive GUIDs admitted as distinct pairs.
 #[derive(Default)]
 pub(crate) struct UniqueFaceGroups(Vec<(u32, String)>);
 
@@ -513,7 +441,6 @@ impl std::ops::Deref for UniqueFaceGroups {
     }
 }
 
-/// Stream names and IDs admitted as distinct pairs.
 #[derive(Debug)]
 struct UniqueStreamNames {
     entries: Vec<(String, u64)>,
@@ -549,7 +476,6 @@ impl UniqueStreamNames {
     }
 }
 
-/// One registry property value.
 enum RegistryProperty {
     Text(String),
     Stream(String),
@@ -567,7 +493,6 @@ struct RegisteredAttributeName {
     authored_name: String,
 }
 
-/// Singleton metadata and properties carried by the top-level registry.
 struct MeshRegistry {
     fusion_uuid: String,
     mesh_uuid: DesignMeshUuid,
@@ -599,7 +524,6 @@ fn utf8(bytes: &[u8], context: &str) -> Result<String, CodecError> {
     Ok(value.to_owned())
 }
 
-/// Read the stream entry of one channel.
 fn channel_streams(entry: &[u8]) -> Result<ChannelStreams<'_>, CodecError> {
     let mut element_code = None;
     let mut values = None;
@@ -654,7 +578,6 @@ fn channel_streams(entry: &[u8]) -> Result<ChannelStreams<'_>, CodecError> {
     })
 }
 
-/// Read one face-group key/GUID map entry.
 fn channel_group(entry: &[u8]) -> Result<(u32, String), CodecError> {
     let mut key = None;
     let mut group_guid = None;
@@ -696,7 +619,6 @@ fn channel_group(entry: &[u8]) -> Result<(u32, String), CodecError> {
     ))
 }
 
-/// Read one channel entry of the registry.
 fn registry_channel(
     entry: &[u8],
     domain: MeshAttributeDomain,
@@ -749,8 +671,6 @@ fn registry_channel(
     }
     let streams =
         streams.ok_or_else(|| CodecError::malformed("paramesh channel has no stream entry"))?;
-    // A vertex-domain channel that carries an index stream addresses triangle
-    // corners; without one it stores exactly one value per vertex.
     let domain = match (domain, streams.index) {
         (MeshAttributeDomain::Vertex, Some(_)) => MeshAttributeDomain::Corner,
         (domain, _) => domain,
@@ -805,7 +725,6 @@ fn registry_property(entry: &[u8]) -> Result<(String, RegistryProperty), CodecEr
     ))
 }
 
-/// Decode every singleton and property in the version-2 top-level registry.
 fn mesh_registry(message: &[u8]) -> Result<MeshRegistry, CodecError> {
     let mut properties = std::collections::BTreeMap::new();
     let mut face_group_count = None;
@@ -918,8 +837,6 @@ fn mesh_registry(message: &[u8]) -> Result<MeshRegistry, CodecError> {
     })
 }
 
-/// Read one `MessagePack` value from a stream-name table. The table uses string
-/// keys and integer values.
 fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError> {
     fn take_integer(bytes: &[u8], at: &mut usize) -> Result<u64, CodecError> {
         let tag = *bytes
@@ -1018,7 +935,6 @@ fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError
     UniqueStreamNames::new(entries)
 }
 
-/// Descriptor and decompressed bytes of one named stream.
 struct MeshStream {
     descriptor: Vec<(String, StreamDescriptorValue)>,
     /// The stored descriptor map of a split stream or of a stream that stores
@@ -1039,7 +955,6 @@ enum StreamDescriptorValue {
     Array4([u64; 4]),
 }
 
-/// Read the scalar-valued `MessagePack` descriptor map of one kind-4 chunk.
 fn stream_descriptor(bytes: &[u8]) -> Result<Vec<(String, StreamDescriptorValue)>, CodecError> {
     fn value(
         bytes: &[u8],
@@ -1141,8 +1056,6 @@ fn stream_descriptor(bytes: &[u8]) -> Result<Vec<(String, StreamDescriptorValue)
     Ok(entries)
 }
 
-/// Inflate one kind-4 chunk body: the descriptor map, the uncompressed byte
-/// count, the two LZMA1 property bytes, and the raw LZMA1 stream.
 fn inflate_stream(ctx: &DecodeContext<'_>, body: &[u8]) -> Result<MeshStream, CodecError> {
     let mut stream = inflate_stream_inner(ctx, body, true)?;
     if stream.split_descriptor.is_none() {
@@ -1371,9 +1284,6 @@ fn inflate_stream_inner(
     })
 }
 
-/// A split component stores f32 values under `{T: 3}`. A component of a
-/// packed-direction split stream can also store `{T: 3, Z: true}` with the
-/// same payload layout.
 fn split_component_descriptor(
     descriptor: &[(String, StreamDescriptorValue)],
     packed: bool,
@@ -1392,7 +1302,6 @@ fn split_component_descriptor(
     }
 }
 
-/// Keeps the typed expansion error across the LZMA library's I/O boundary.
 struct LzmaOutput<'ctx, 'arena> {
     expansion: ExpandWriter<'ctx, 'arena>,
     failure: Option<CodecError>,
@@ -1412,7 +1321,6 @@ impl std::io::Write for LzmaOutput<'_, '_> {
     }
 }
 
-/// A stream layout whose byte semantics this decoder implements.
 #[derive(Clone, Copy)]
 enum StreamLayout {
     /// One byte per element.
@@ -1475,8 +1383,6 @@ fn require_layout(stream: &MeshStream, layout: StreamLayout) -> Result<(), Codec
     Ok(())
 }
 
-/// The decoder reads six exact version-2 stream descriptors. Another
-/// descriptor is a form it has no reading for.
 fn require_version_2_descriptor(stream: &MeshStream) -> Result<(), CodecError> {
     for layout in [
         StreamLayout::Byte,
@@ -1495,7 +1401,6 @@ fn require_version_2_descriptor(stream: &MeshStream) -> Result<(), CodecError> {
     ))
 }
 
-/// Decode the concatenated `<Attrib>` XML fragments named by the registry.
 fn attribute_names(
     ctx: &DecodeContext<'_>,
     stream: Option<&MeshStream>,
@@ -1621,7 +1526,6 @@ fn attribute_names(
     Ok(names)
 }
 
-/// One f32 coordinate triple per vertex.
 fn decode_vertices(stream: &[u8]) -> Result<Vec<FinitePoint3>, CodecError> {
     let mut view = View::over_retained(stream);
     let mut vertices = Vec::new();
@@ -1641,11 +1545,6 @@ fn decode_vertices(stream: &[u8]) -> Result<Vec<FinitePoint3>, CodecError> {
     Ok(vertices)
 }
 
-/// Resolve the delta-coded corner indices into triangles. The first corner is
-/// implicit and is the unique starting index that keeps the complete corner
-/// sequence inside the vertex domain. Every value before the last is the
-/// two's-complement difference to the next corner. The final stored value does
-/// not continue the sequence.
 fn decode_triangles(stream: &[u8], vertices: usize) -> Result<Vec<[u32; 3]>, CodecError> {
     let mut view = View::over_retained(stream);
     let mut words = Vec::new();
@@ -1715,11 +1614,6 @@ fn decode_triangles(stream: &[u8], vertices: usize) -> Result<Vec<[u32; 3]>, Cod
     Ok(triangles)
 }
 
-/// Decode terminal-delta framing into its complete value sequence.
-///
-/// Every word except the last is an i32 difference to the next value. The
-/// final word is the absolute u32 value of the final element. The first value
-/// is therefore the terminal minus the sum of the differences.
 fn decode_terminal_delta_values(stream: &[u8]) -> Result<Vec<u32>, CodecError> {
     let mut view = View::over_retained(stream);
     let mut words = Vec::new();
@@ -1733,7 +1627,6 @@ fn decode_terminal_delta_values(stream: &[u8]) -> Result<Vec<u32>, CodecError> {
     };
     let mut delta_total = 0i64;
     for word in deltas.iter() {
-        // Delta words use the same bits as signed two's-complement values.
         let delta = i64::from(word.cast_signed());
         delta_total = delta_total.checked_add(delta).ok_or_else(|| {
             CodecError::malformed("paramesh terminal-delta accumulation overflows")
@@ -1755,13 +1648,6 @@ fn decode_terminal_delta_values(stream: &[u8]) -> Result<Vec<u32>, CodecError> {
     Ok(words)
 }
 
-/// Resolve an indexed channel's delta-coded corner positions.
-///
-/// The value stream starts with one default value for every vertex. The
-/// remaining values are corner overrides in the order selected by this stream.
-/// The first position is implicit. Each value before the final one is a
-/// two's-complement difference from the previous position. The final value is
-/// the absolute terminal position and does not continue the difference run.
 fn decode_index_positions(
     stream: &[u8],
     value_count: u32,
@@ -1815,7 +1701,6 @@ fn decode_index_positions(
     Ok(positions)
 }
 
-/// Decode one octahedrally packed unit direction.
 fn decode_packed_direction(packed: [f32; 2]) -> Result<UnitVector3, CodecError> {
     let [encoded_x, encoded_y] = packed.map(f64::from);
     if !encoded_x.is_finite()
@@ -1846,13 +1731,6 @@ fn decode_packed_direction(packed: [f32; 2]) -> Result<UnitVector3, CodecError> 
         .ok_or_else(|| CodecError::malformed("paramesh packed direction is degenerate"))
 }
 
-/// Expand the role-0 packed-direction channel to one normal per triangle
-/// corner. Indexed channels use their per-vertex defaults and corner overrides.
-///
-/// The registry states an unshaded mesh by carrying no role-0
-/// packed-direction channel at all, so absence is `None` here. A channel that
-/// is present states one normal per corner and is never empty in place of
-/// absent.
 fn decode_corner_normals(
     attributes: &[MeshAttribute],
     vertices: usize,
@@ -1910,7 +1788,6 @@ fn decode_corner_normals(
     Ok(Some(normals))
 }
 
-/// Decode registry field 7 as source-classified mesh edges.
 fn registry_feature_edges(
     message: &[u8],
     name_table: &[(String, u64)],
@@ -2009,7 +1886,6 @@ fn registry_feature_edges(
     Ok(feature_edges)
 }
 
-/// A version-2 header with its complete registry extent inside the entry.
 struct ParamMeshHeader {
     protobuf: std::ops::Range<usize>,
 }
@@ -2063,7 +1939,6 @@ enum MeshChunkState {
     Streams(UniqueStreamNames),
 }
 
-/// Decode one `.paramesh` container entry.
 pub(crate) fn decode_mesh_container(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -2239,10 +2114,6 @@ pub(crate) fn decode_mesh_container(
     })
 }
 
-/// Collect registry-declared attribute channels in registry order.
-///
-/// The registry declares the channel; its named value and index streams supply
-/// the data. Every declared stream must exist.
 fn registry_attributes(
     message: &[u8],
     name_table: &[(String, u64)],
@@ -2433,7 +2304,6 @@ fn registry_attributes(
     Ok(attributes)
 }
 
-/// Project a role-0 code-7 channel as a triangle-group partition.
 fn registry_triangle_groups(
     attributes: &[MeshAttribute],
     declared_count: u32,
@@ -2494,7 +2364,6 @@ fn registry_triangle_groups(
     Ok(memberships)
 }
 
-/// Decode the authored `tid` channel without resolving its Design texture table.
 fn registry_texture_ids(attributes: &[MeshAttribute]) -> Result<Option<Vec<u32>>, CodecError> {
     let mut named = attributes
         .iter()
@@ -2593,30 +2462,19 @@ mod tests {
 
     use cadmpeg_ir::units::UnitVector3;
 
-    /// The implicit starting index is the one that keeps the whole corner
-    /// sequence inside the vertex domain, and a domain too small for the
-    /// sequence determines no starting index at all. The per-corner domain
-    /// test that follows reads the index widened exactly, and this pins the
-    /// values it reads.
     #[test]
     fn corner_deltas_resolve_against_the_vertex_domain() {
         fn stream(deltas: &[i32]) -> Vec<u8> {
             deltas.iter().flat_map(|d| d.to_le_bytes()).collect()
         }
 
-        // Three corners plus the unused terminal word. The deltas keep the
-        // sequence in `0..=2`, so the implicit start is 0.
         let triangles = decode_triangles(&stream(&[1, 1, 0]), 3).expect("a corner triple");
         assert_eq!(triangles, vec![[0, 1, 2]]);
 
-        // The same sequence needs three vertices; two leave the last corner
-        // outside the domain, so the stream states no starting index at all.
         let error = decode_triangles(&stream(&[1, 1, 0]), 2).expect_err("a refusal");
         assert!(error.to_string().contains("paramesh corner"), "{error}");
     }
 
-    /// One kind-4 chunk: the descriptor map, the uncompressed byte count, the
-    /// two LZMA1 property bytes, and the raw LZMA1 stream.
     fn stream_chunk(descriptor: &[u8], payload: &[u8]) -> Vec<u8> {
         let mut compressed = Vec::new();
         lzma_rs::lzma_compress(&mut std::io::Cursor::new(payload), &mut compressed)
@@ -2653,7 +2511,6 @@ mod tests {
         body
     }
 
-    /// One container holding `v` and `t` in that stream-id order.
     fn container(guid: &str, vertices: &[f32], corners: &[i32]) -> Vec<u8> {
         let protobuf = registry_header(guid, 0);
 
@@ -2664,7 +2521,6 @@ mod tests {
         bytes.extend_from_slice(&1u32.to_le_bytes());
         bytes.extend_from_slice(&protobuf);
 
-        // The name table: a two-entry MessagePack map.
         let mut table = vec![0x82, 0xa1, b'v', 2, 0xa1, b't', 3];
         let mut name_chunk = (u64_from_index(table.len())).to_le_bytes().to_vec();
         name_chunk.extend_from_slice(&CHUNK_NAME_TABLE.to_le_bytes());
@@ -2720,8 +2576,6 @@ mod tests {
         registry
     }
 
-    /// One registry channel entry: its role, element code, value-stream name,
-    /// and index-stream name.
     fn channel_entry(
         field: u64,
         role: Option<u64>,
@@ -2775,7 +2629,6 @@ mod tests {
         bytes_field(REGISTRY_TRIANGLE_CHANNEL, &entry)
     }
 
-    /// A descriptor map for a `count`-component `f32` element stream.
     fn float_descriptor(count: u8) -> Vec<u8> {
         vec![0x82, 0xa1, b'D', count, 0xa1, b'T', 3]
     }
@@ -2784,12 +2637,10 @@ mod tests {
         vec![0x81, 0xa1, b'T', 0]
     }
 
-    /// A descriptor map for a delta-coded `i32` stream.
     fn delta_descriptor() -> Vec<u8> {
         vec![0x82, 0xa1, b'T', 1, 0xa1, b'd', 1]
     }
 
-    /// A descriptor map for one octahedrally packed direction.
     fn packed_direction_descriptor() -> Vec<u8> {
         vec![0x83, 0xa1, b'D', 3, 0xa1, b'T', 3, 0xa1, b'U', 0xc3]
     }
@@ -2801,7 +2652,6 @@ mod tests {
         )
     }
 
-    /// Encode a complete value sequence with terminal-delta framing.
     fn terminal_delta_values(values: &[i32]) -> Vec<u8> {
         if values.is_empty() {
             return Vec::new();
@@ -2858,7 +2708,6 @@ mod tests {
         container_with_registry_and_groups(vertices, corners, registry, extra, 0)
     }
 
-    /// [`container_with_registry`] of the one-triangle mesh, decoded.
     fn decode_triangle(
         registry: &[u8],
         extra: &[(&str, Vec<u8>, Vec<u8>)],
@@ -2931,8 +2780,6 @@ mod tests {
         bytes
     }
 
-    /// Three vertices and one triangle, the smallest mesh a channel can
-    /// address.
     const TRIANGLE_VERTICES: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0];
     const TRIANGLE_CORNERS: [i32; 3] = [1, 1, 7];
     const TWO_TRIANGLE_VERTICES: [f32; 12] =
@@ -3181,7 +3028,6 @@ mod tests {
         )));
     }
 
-    /// The first two triangles make quad 1 and the third is in no quad.
     #[test]
     fn a_quad_channel_with_a_triangle_outside_every_quad_keeps_the_mesh() {
         const RESOURCE: &str = "2060d08b-7434-4786-9506-b0ee951bb9dc";
@@ -3192,7 +3038,6 @@ mod tests {
             ELEMENT_TRIANGLE_DELTA,
             "r0",
         );
-        // Quad numbers 1, 1, -1.
         let numbers = [0i32, -2, -1]
             .into_iter()
             .flat_map(i32::to_le_bytes)
@@ -3200,7 +3045,6 @@ mod tests {
         let vertices = [
             0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.5, 2.0, 0.0,
         ];
-        // Corners 0 1 2, 0 2 3, 3 2 4.
         let corners = [1, 1, -2, 2, 1, 0, -1, 2, 4];
         let mesh = decode_mesh_container(&container_with_registry(
             &vertices,

@@ -24,9 +24,6 @@ fn owned_coverage_record_preserves_declared_key() {
 
 #[test]
 fn transfer_record_wire_rejects_disposition_target_disagreement() {
-    // The disposition is the tag, so a target and a note exist only on the
-    // dispositions that carry them: each disagreement is a missing or an
-    // unknown field, not a value a reader has to refuse.
     for wire in [
         cadmpeg_core::json!({
             "source": "D1",

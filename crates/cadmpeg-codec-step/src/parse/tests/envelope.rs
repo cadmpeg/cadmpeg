@@ -33,7 +33,6 @@ fn assert_unsupported_dialect(
     assert_eq!(message, expected_message);
 }
 
-/// Fail unless the parse refuses `source` with an error that states `message`.
 #[track_caller]
 fn assert_refused(source: &str, message: &str) {
     let error =
@@ -242,13 +241,6 @@ fn parser_selects_usable_schema_identifiers() {
 
 #[test]
 fn parser_recovers_every_out_of_range_schema_object_identifier_component() {
-    // A component outside the range that its position permits is recoverable,
-    // and the diagnostic names the first such component in source order. The
-    // root component states a root number as `0`, `1`, or `2`, or as a
-    // registered ASN.1 identifier for one of those numbers; every other root
-    // component is out of range. Under root `0` or `1` the second number is in
-    // `0..=39`. Every other position permits every non-negative number. A root
-    // component that states no root number constrains no second component.
     let cases = [
         ("AP242 { -1 40 }", Some("-1")),
         ("AP242 { 1 40 }", Some("40")),
@@ -304,12 +296,6 @@ fn parser_admits_the_ap214_committee_draft_identifier() {
 
 #[test]
 fn parser_does_not_admit_a_recovered_object_identifier_as_an_identifier() {
-    // Each identifier holds one out-of-range component: a negative number
-    // after the root, a root number that is not `0`, `1`, or `2`, and a root
-    // ASN.1 identifier that is not a registered root. All three take the one
-    // disposition: the header keeps the schema name, charges one diagnostic,
-    // and admits the identifier neither as a DATA section schema name nor as a
-    // `FILE_POPULATION` governing schema.
     for identifier in [
         "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -2 1 5 4 }",
         "AUTOMOTIVE_DESIGN_CC2 { 3 40 }",

@@ -150,7 +150,6 @@ fn both_streams_reject_expansion_limit_violations() {
                 DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
             let result = parse_meta_stream(&ctx, root);
             if method == 2 && limit == 1 {
-                // Window admission rejects this stream before allocating a decoder.
                 assert!(matches!(result, Ok(SegmentMetaState::Malformed { .. })));
             } else {
                 assert!(

@@ -7,8 +7,6 @@ use crate::sketch::read::ReadSketch;
 use super::ProfileIndex;
 
 impl ProfileIndex<'_> {
-    /// Every associative curve name of `sketch` that `profile` selects,
-    /// ascending.
     pub(in crate::feature) fn curve_names(
         &self,
         token: &str,

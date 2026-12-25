@@ -30,7 +30,6 @@ mod thicken_reference;
 mod unbakeable_placements;
 mod vertex_records;
 
-/// The losses that planning a write of `ir` reports.
 fn plan_losses(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     SldprtCodec
         .plan(EncodeInput::new(ir, None))
@@ -40,7 +39,6 @@ fn plan_losses(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::loss::LossNote
         .clone()
 }
 
-/// The first loss of the local code `code`.
 fn loss<'a>(
     losses: &'a [cadmpeg_ir::report::loss::LossNote],
     code: &str,

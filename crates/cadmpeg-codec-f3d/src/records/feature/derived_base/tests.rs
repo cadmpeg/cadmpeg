@@ -11,8 +11,6 @@ use crate::records::identity::Located;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-/// A scope of `kind` at `record_index` on history states `previous -> state`
-/// whose frame names `owner` at its reference offsets.
 fn scope(
     kind: DesignFeatureKind,
     record_index: u32,
@@ -82,7 +80,6 @@ fn derived_base_scopes_group_by_owner_when_their_states_chain() {
     assert_eq!(grouped(&chained), [vec![10], vec![70, 79, 88]]);
 }
 
-/// A timeline of [`STREAM`] whose items are the records `items`.
 fn timeline(items: &[u64]) -> DesignFeatureTimeline {
     DesignFeatureTimeline::try_new(
         format!("{STREAM}:design-feature-timeline#0"),
@@ -161,8 +158,6 @@ fn a_derived_base_group_beside_an_unreadable_sibling_does_not_hold() {
     );
 }
 
-/// A source-pair scope at `record_index` that names `owner` once, with or
-/// without a result body captured from its history.
 fn source_pair(
     record_index: u32,
     (previous, state): (i64, i64),
@@ -182,7 +177,6 @@ fn source_pair(
     scope
 }
 
-/// The positions that `scopes` take from the owners at `items`.
 fn positions(scopes: &[DesignParameterScope], items: &[(u64, u64)]) -> Vec<(u32, u64)> {
     let mut ordinals = std::collections::HashMap::new();
     take_owner_positions(

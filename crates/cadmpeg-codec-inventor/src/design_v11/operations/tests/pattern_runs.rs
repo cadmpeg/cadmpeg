@@ -2,8 +2,6 @@
 
 use super::*;
 
-/// A whole-length direction states the distance from its first instance to its
-/// last, and a bound count states its parameter.
 #[test]
 fn a_whole_length_direction_states_one_span_and_bound_counts() {
     let bound =

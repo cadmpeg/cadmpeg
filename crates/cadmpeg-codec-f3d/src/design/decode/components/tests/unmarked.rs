@@ -5,8 +5,6 @@ use crate::records::feature::assembly_features::DesignComponentOccurrence;
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const OWNER: u64 = 7;
 
-/// The fixed untyped frame of the matrix or identity form with one zero
-/// ordinal-prefix byte after the path terminator.
 fn unmarked_frame(matrix: bool, ordinal: u32) -> Vec<u8> {
     let mut frame = common(if matrix { 357 } else { 229 }, ordinal);
     let owner_marker = if matrix { 346 } else { 218 };

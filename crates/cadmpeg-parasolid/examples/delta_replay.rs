@@ -10,7 +10,6 @@ use cadmpeg_parasolid::deltas::replay::{MainLine, Replay};
 use cadmpeg_parasolid::records::{DeltasRecords, PrimaryRecords};
 use serde_json::Value;
 
-/// The variant name of an error's `Debug` form.
 fn kind(error: &impl std::fmt::Debug) -> String {
     let debug = format!("{error:?}");
     debug
@@ -20,7 +19,6 @@ fn kind(error: &impl std::fmt::Debug) -> String {
         .to_owned()
 }
 
-/// Write the state as a partition and record the outcome.
 fn transmit(replay: &Replay<'_, '_>, outcomes: &mut BTreeMap<String, usize>) -> Option<Vec<u8>> {
     match replay.transmit() {
         Ok(bytes) => {

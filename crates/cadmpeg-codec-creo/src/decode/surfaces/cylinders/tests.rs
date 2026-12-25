@@ -177,7 +177,6 @@ fn model_cylinder(id: u32, radius: f64) -> cadmpeg_ir::geometry::Surface {
     )
 }
 
-/// A positional cylinder carrier with its reference direction on X.
 fn cylinder_carrier(
     origin: [f64; 3],
     axis: [f64; 3],

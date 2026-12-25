@@ -437,9 +437,6 @@ fn a_reference_dimension_on_several_circles_states_no_equality() {
     assert_eq!(held.definition, ParameterDefinition::Driven);
 }
 
-/// A reference-dimension parameter that no sketch dimension binds is a
-/// `Driven` parameter of its owner with its stored value and display; one
-/// whose owner is no design feature is named in a note.
 #[test]
 fn a_reference_dimension_parameter_no_sketch_dimension_binds_is_driven() {
     const BOUND: &str = "sldprt:model:parameter#reference:1:2";

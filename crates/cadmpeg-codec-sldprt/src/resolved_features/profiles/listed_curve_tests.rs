@@ -29,8 +29,6 @@ fn point(out: &mut Vec<u8>, u: f64, v: f64) -> usize {
     coded_point_record(out, 0, u, v)
 }
 
-/// A 92-byte line record with the given +17 code, selector, endpoint indices,
-/// trailer u32 at +84 and identity at +88.
 fn line(
     out: &mut Vec<u8>,
     code: u32,
@@ -52,7 +50,6 @@ fn line(
     at
 }
 
-/// A payload of a sketch with two point records and one line record.
 fn sketch_with_line(
     code: u32,
     selector: u16,

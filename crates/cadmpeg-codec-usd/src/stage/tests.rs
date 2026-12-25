@@ -136,7 +136,6 @@ fn arcs_that_meet_again_add_their_sites_once() {
 fn a_variant_reached_by_two_arcs_counts_once_for_the_prim() {
     let text = "#usda 1.0\nclass \"Base\"\n{\n    variantSet \"v\" = {\n        \"a\" {\n        }\n    }\n}\nclass \"L\" (\n    inherits = </Base>\n)\n{\n}\nclass \"R\" (\n    inherits = </Base>\n)\n{\n}\ndef \"A\" (\n    inherits = [</L>, </R>]\n)\n{\n}\n";
     with_stage(text, |stage| {
-        // One each for `Base`, `L`, `R` and `A`.
         assert_eq!(stage.tally.unselected_variants, 4);
     });
 }
@@ -159,7 +158,6 @@ fn cyclic_inheritance_adds_each_class_once() {
     });
 }
 
-/// A cycle at the end of a ladder of diamonds cuts every path through it.
 #[test]
 fn a_cycle_below_arcs_that_meet_again_adds_each_site_once() {
     const RUNGS: usize = 40;
@@ -189,8 +187,6 @@ fn a_cycle_below_arcs_that_meet_again_adds_each_site_once() {
     });
 }
 
-/// A missing target that an inherit arc reaches first is still missing for the
-/// reference arc that reaches it next.
 #[test]
 fn a_missing_reference_target_is_tallied_after_an_inherit_arc() {
     let text =

@@ -26,7 +26,6 @@ fn recipe_side(
     }
 }
 
-/// A reference context that states its shared edge slots alone.
 fn shared_edge_context(
     reference_ordinal: u32,
     shared_edge_slots: Vec<i64>,
@@ -206,7 +205,6 @@ fn side_one_common_edge_requires_one_shared_candidate_without_incidence_fallback
         root: 2,
         sides: vec![recipe_side(0, vec![2, 1]), recipe_side(0, vec![1, 3])],
     };
-    // The first side names references 2 and 1; reference 3 is in a later side.
     let contexts = vec![
         shared_edge_context(0, vec![139, 255, 737, 757]),
         shared_edge_context(1, vec![737, 739, 741]),
@@ -216,12 +214,10 @@ fn side_one_common_edge_requires_one_shared_candidate_without_incidence_fallback
         side_one_common_edge(Some(&structure), &contexts, &[737, 739, 741, 757]),
         Some(737)
     );
-    // The shared edge must be a candidate edge.
     assert_eq!(
         side_one_common_edge(Some(&structure), &contexts, &[739, 741]),
         None
     );
-    // Two shared candidates stay unresolved.
     let ambiguous = vec![
         shared_edge_context(0, vec![139, 737]),
         shared_edge_context(1, vec![139, 737]),
@@ -231,7 +227,6 @@ fn side_one_common_edge_requires_one_shared_candidate_without_incidence_fallback
         side_one_common_edge(Some(&structure), &ambiguous, &[139, 737]),
         None
     );
-    // Disjoint reference sets select nothing.
     let disjoint = vec![
         shared_edge_context(0, vec![5423]),
         shared_edge_context(1, vec![5396]),

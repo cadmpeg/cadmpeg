@@ -40,11 +40,8 @@ fn put_u32(payload: &mut [u8], at: usize, value: u32) {
     payload[at..at + WORD_BYTES].copy_from_slice(&value.to_le_bytes());
 }
 
-/// The u32 words that a written bend block clears.
 const BLOCK_WORD_COUNT: usize = 16;
 
-/// Write a bend block with the stated angle, length and words; the other
-/// words are zero.
 fn put_block(payload: &mut [u8], at: usize, angle: f64, length: f64, words: &[(usize, u32)]) {
     let words_at = at + BLOCK_WORDS_AT;
     payload[words_at..words_at + BLOCK_WORD_COUNT * WORD_BYTES].fill(0);
@@ -61,8 +58,6 @@ fn put_mark(payload: &mut [u8], at: usize) {
     payload[at..at + REFERENCE_MARK.len()].copy_from_slice(&REFERENCE_MARK);
 }
 
-/// A lane of an edge flange, a bend child and a following object, with one
-/// bend block of the given position and datum words and one edge record.
 fn lane(position: u32, datum: u32) -> FeatureInputLane {
     let mut payload = vec![7; END + 200];
     put_block(
@@ -165,8 +160,6 @@ fn lanes_that_disagree_on_the_bend_block_keep_the_shared_child_and_the_picks() {
     assert!(!flange.children_disagree);
 }
 
-/// Reads lanes whose bend children differ: no bend is chosen, and the bend
-/// block and pick points stand.
 #[track_caller]
 fn assert_disputed_children(history: FeatureHistory, lanes: &[FeatureInputLane], bends: &[&str]) {
     let flanges = read(&[history], lanes);

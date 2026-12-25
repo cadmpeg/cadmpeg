@@ -25,10 +25,6 @@ use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 
 use super::expr::{self, Names, Rendered};
 
-/// The frame `SolidCraft` builds for an emitted plane: origin, in-plane x, normal.
-///
-/// `flipped` keeps `x_axis` and negates the normal. An offset moves the origin
-/// along the base normal and leaves both axes alone.
 #[derive(Clone, Copy)]
 pub(super) struct PlaneFrame {
     pub origin: [f64; 3],
@@ -152,7 +148,6 @@ impl Lineage {
         Err(refuse(message))
     }
 
-    /// The body and every feature that produces or modifies it are unavailable.
     pub(super) fn seal_body(&mut self, body: &str) {
         if !self.unavailable_bodies.insert(body.to_owned()) {
             return;
@@ -184,9 +179,6 @@ impl Lineage {
         self.unavailable_features.extend(marked);
     }
 
-    /// The one active body, when the active set is exactly that body and it
-    /// can still be referenced. A mixed set is not one body. Copies a pattern
-    /// allocated without recording them are not that body either.
     pub(super) fn sole_active_body(&self) -> Result<Option<&String>, CodecError> {
         if self.has_untracked_bodies {
             return Err(refuse(
@@ -201,7 +193,6 @@ impl Lineage {
         Ok(Some(body))
     }
 
-    /// An unread body can be one that the writer left out.
     pub(super) fn refuse_omitted_candidate(&self) -> Result<(), CodecError> {
         if self.omits_bodies {
             return Err(refuse(
@@ -211,9 +202,6 @@ impl Lineage {
         Ok(())
     }
 
-    /// An emitted feature that does not name its bodies. `SolidCraft` then
-    /// applies it to every overlapping body, including one this writer has
-    /// sealed or has not counted.
     pub(super) fn refuse_untargeted(&self) -> Result<(), CodecError> {
         if self.unavailable_bodies.is_empty() && !self.has_untracked_bodies {
             return Ok(());
@@ -271,7 +259,6 @@ fn identifier(name: &str) -> String {
     result
 }
 
-/// The written name of each parameter, and the name its source gives it.
 fn parameter_names(parameters: &[&DesignParameter]) -> (Names, Names) {
     let mut names = Names::new();
     let mut original_names = Names::new();
@@ -310,8 +297,6 @@ fn cached_literal(
     expr::literal(&value, super::parameter_unit(parameter))
 }
 
-/// Resolve the full set of names before translating forward references.
-/// A measure inside a base expression is not a configured parameter cache.
 pub(super) fn lower_parameters(
     mut parameters: Vec<&DesignParameter>,
     configured: &BTreeMap<ParameterId, ConfiguredParameter>,
@@ -430,16 +415,12 @@ pub(super) fn lower_parameters(
     lowered
 }
 
-/// A feature at its place in the one `SolidCraft` timeline.
 struct Placed<'a> {
     feature: &'a Feature,
     rolled_back: bool,
     in_placed_container: bool,
 }
 
-/// The features of the timeline of `scope`, with the definitions of `states`.
-/// An unordered container gives an order only to features whose order changes
-/// nothing.
 fn placed_features<'a>(
     ir: &'a CadIr,
     timelines: &Timelines<'a>,
@@ -622,9 +603,6 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
     })
 }
 
-/// The stored state at `position`, whatever its status, for the identity of
-/// its bodies: a parameter edit marks the state stale and leaves the body
-/// that each record names, and the picks resolved against it, unchanged.
 pub(super) fn identity_state(
     ir: &CadIr,
     scope: &ProductDefinitionId,

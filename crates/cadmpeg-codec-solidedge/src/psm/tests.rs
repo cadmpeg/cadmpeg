@@ -31,17 +31,12 @@ fn objects() -> Vec<Object> {
 fn class_rule_has_three_declaration_branches() {
     let names = ["A", "B", "C", "D", "E", "F"];
     let table = TypeTable::parse(&type_table(&names, &[2, 0xFFFF, 1])).unwrap();
-    // A compact record links the form to its declaration.
     assert_eq!(table.class_name(0, 0), Some("C"));
     assert_eq!(table.class_name(2, 0), Some("B"));
-    // A compact value of 0xFFFF names declaration `f` itself.
     assert_eq!(table.class_name(1, 0), Some("B"));
-    // A form at or above the compact count names declaration `f`.
     assert_eq!(table.class_name(5, 0), Some("F"));
-    // Bit 0x2000 of the flags names declaration `f` despite the link.
     assert_eq!(table.class_name(0, 0x2000), Some("A"));
     assert_eq!(table.class_name(0, 0x2001), Some("A"));
-    // A declaration that does not exist has no class.
     assert_eq!(table.class_name(9, 0), None);
     assert_eq!(table.class_name(0, 0x4000), Some("C"));
 }
@@ -65,8 +60,6 @@ fn space_map_rejects_what_does_not_walk() {
     let mut free_list = map.clone();
     free_list[10..12].copy_from_slice(&u16::MAX.to_le_bytes());
     assert!(SpaceMap::parse(&free_list).is_none());
-    // No prefix of the stream other than the whole of it parses, and none
-    // panics.
     for len in 0..map.len() {
         assert!(SpaceMap::parse(&map[..len]).is_none());
     }
@@ -83,7 +76,6 @@ fn cluster_must_match_its_map_and_a_bad_frame_loses_only_its_object() {
     let mut wrong_magic = cluster_bytes.clone();
     wrong_magic[0] ^= 1;
     assert!(Cluster::parse_many(&wrong_magic, &maps).is_none());
-    // The second object's frame carries another identifier.
     let second = map.items()[1].offset;
     let mut damaged = cluster_bytes.clone();
     damaged[second + 4] ^= 0xff;
@@ -91,7 +83,6 @@ fn cluster_must_match_its_map_and_a_bad_frame_loses_only_its_object() {
     assert!(cluster.object(2).is_none());
     assert_eq!(cluster.objects().count(), 2);
     assert!(cluster.object(3).is_some());
-    // A truncated stream loses the objects past the cut.
     let cut = Cluster::parse_many(&cluster_bytes[..second + 3], &maps).unwrap();
     assert_eq!(cut.objects().count(), 1);
 }
@@ -117,7 +108,6 @@ fn type_table_rejects_what_does_not_walk() {
     huge[14..16].copy_from_slice(&u16::MAX.to_le_bytes());
     assert!(TypeTable::parse(&huge).is_none());
     let mut no_terminator = bytes.clone();
-    // The first name ends at declaration offset 30 + 6.
     no_terminator[20 + 30 + 5] = b'!';
     assert!(TypeTable::parse(&no_terminator).is_none());
 }

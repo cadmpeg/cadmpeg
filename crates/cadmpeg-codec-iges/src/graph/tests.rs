@@ -269,7 +269,6 @@ fn graph_build_parallel_matches_serial() {
         };
         directory.push(entry);
     }
-    // Introduce a 2-node transform cycle at entries 0 and 10 (sequences 1 and 21).
     directory[0].transform = 21;
     directory[10].transform = 1;
 

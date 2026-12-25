@@ -230,8 +230,6 @@ pub(super) struct MemberWire {
     current_member_xmt: Option<u32>,
 }
 
-// The family and the node identity are stated together, so the refusal names
-// which half the document left unstated.
 cadmpeg_core::named_optional_field!(deserialize_member_node_id, u32, "member_node_id");
 
 #[derive(Serialize)]
@@ -386,5 +384,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_current_member_xmt, u32, "current_member_xmt");

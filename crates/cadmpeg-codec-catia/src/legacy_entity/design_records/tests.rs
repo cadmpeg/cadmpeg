@@ -16,7 +16,6 @@ fn value<'r, 'a>(record: &'r DesignRecord<'a>, role: &str) -> Option<&'r FieldVa
     record.field(role).map(|field| &field.value)
 }
 
-/// A body, a pad, and a fillet of the pad's result.
 fn filleted_pad() -> Run {
     let mut run = Run::new(&[]);
     run.identity(1).head("MechanicalTool", 30);

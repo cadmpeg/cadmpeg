@@ -44,17 +44,14 @@ fn test_nurbs(
     NurbsCurve::from_lanes(degree, knots, control_points, weights, false).expect("valid test NURBS")
 }
 
-/// A physically dependent Type 116 point.
 fn point(label: &str, parameters: &str) -> OwnedTestEntity {
     OwnedTestEntity::new(116, 0, label, "00010000", parameters)
 }
 
-/// A physically dependent Type 110 line.
 fn line(label: &str, parameters: &str) -> OwnedTestEntity {
     OwnedTestEntity::new(110, 0, label, "00010000", parameters)
 }
 
-/// Two dependent unit lines on the x axis that join at x = 1.
 fn joined_lines() -> [OwnedTestEntity; 2] {
     [
         line("CHILD1", "110,0,0,0,1,0,0;"),
@@ -62,7 +59,6 @@ fn joined_lines() -> [OwnedTestEntity; 2] {
     ]
 }
 
-/// An independent Type 102 composite.
 fn composite(parameters: &str) -> OwnedTestEntity {
     OwnedTestEntity::new(102, 0, "COMPOSIT", "00000000", parameters)
 }
@@ -85,7 +81,6 @@ fn decode_v4_with_line_fonts(entities: &[OwnedTestEntity], font: i64) -> DecodeR
     ))
 }
 
-/// The curves that the Type 102 neutral carrier of the curve `owner` compounds.
 #[track_caller]
 fn compound_components(result: &DecodeResult, owner: &str) -> Vec<CurveId> {
     let owner = CurveId::mint(owner).expect("identity grammar");
@@ -439,8 +434,6 @@ fn composite_flattening_over_its_depth_limit_is_refused_without_fusing_the_sessi
 
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &DecodePolicy::default()).unwrap();
-    // The depth refusal is the reader's answer, not an absent carrier: it names
-    // the limit it exceeds, and the caller reports it as a geometry loss.
     let error = bounded_nurbs_for_curve(&ir, &child_id, &ctx, None)
         .expect_err("a composite deeper than the limit is refused");
     assert!(matches!(
@@ -655,7 +648,6 @@ fn repeated_nested_composites_flatten_up_to_the_composite_pole_limit() {
     assert_eq!(nurbs.pole_count(), 2 * 64 + 1);
     assert_eq!(range, [0.0, 128.0]);
 
-    // The last level states 2^50 repeated children.
     let refusal = bounded_nurbs_for_curve(&ir, &levels[50], &ctx, None)
         .expect_err("the children hold more poles than one composite admits")
         .non_resource()

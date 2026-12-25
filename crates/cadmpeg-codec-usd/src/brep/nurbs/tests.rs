@@ -2,9 +2,7 @@
 
 use super::Nurbs;
 
-/// Agreement of evaluated points with their closed form.
 const POINT_TOLERANCE: f64 = 1e-12;
-/// Agreement of a found parameter with the parameter of its point.
 const PARAMETER_TOLERANCE: f64 = 1e-6;
 
 fn close<const N: usize>(a: [f64; N], b: [f64; N]) -> bool {
@@ -13,7 +11,6 @@ fn close<const N: usize>(a: [f64; N], b: [f64; N]) -> bool {
         .all(|(x, y)| (x - y).abs() <= POINT_TOLERANCE)
 }
 
-/// A cubic with distinct interior knots and nonuniform weights.
 fn cubic() -> Nurbs<2> {
     Nurbs {
         degree: 3,

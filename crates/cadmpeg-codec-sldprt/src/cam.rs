@@ -7,11 +7,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::container::ContainerScan;
 use crate::loss::SldprtLossCode;
 
-/// The classes a member declares that hold a setup frame.
 const SETUP_FRAME_CLASSES: &[&str] = &["MWOpSetupOrigin", "MWOpSetupAxis"];
-/// The classes a member declares that hold post data.
 const POST_CLASSES: &[&str] = &["MWPost"];
-/// The classes a member declares that hold tool data.
 const TOOL_CLASSES: &[&str] = &[
     "MWActiveToolSet",
     "MWToolStation",
@@ -25,7 +22,6 @@ const TOOL_CLASSES: &[&str] = &[
     "MWTlProbeTool",
     "MWTlBarrelc",
 ];
-/// The classes a member declares that hold operations.
 const OPERATION_CLASSES: &[&str] = &[
     "MWFaceMillOp",
     "MWMillRoughOp",
@@ -33,9 +29,7 @@ const OPERATION_CLASSES: &[&str] = &[
     "MWCenterDrillOp",
     "MWDrillOp",
 ];
-/// The classes a member declares that hold toolpaths.
 const TOOLPATH_CLASSES: &[&str] = &["MWToolPath"];
-/// The classes a member declares whose records the decoder reads.
 const READ_CLASSES: &[&str] = &[
     "MWSetup",
     "MWWorkpieceOffset",
@@ -47,7 +41,6 @@ const READ_CLASSES: &[&str] = &[
     "CMillcStruct",
 ];
 
-/// The charge for one CAM member, naming what its payload leaves native.
 fn member_loss(name: &str, declarations: &records::Declarations<'_>) -> Option<LossNote> {
     let unread = match name {
         "ThirdPty/GSSLCAMWorksPDM" => {

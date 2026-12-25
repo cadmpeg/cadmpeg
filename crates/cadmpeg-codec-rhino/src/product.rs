@@ -18,7 +18,6 @@ use crate::objects::ObjectRecord;
 use crate::settings::UnitBinding;
 use crate::wire::Uuid;
 
-/// The root definition: the model the file holds at its top.
 pub(crate) fn root_definition_id() -> cadmpeg_ir::ids::ProductDefinitionId {
     cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("rhino", "model", "product-definition"),
@@ -172,8 +171,6 @@ fn external_record(definition_uuid: Uuid, link: &LinkSource) -> Option<ExternalR
     })
 }
 
-/// Installs the source product graph without requiring occurrence expansion,
-/// and returns the given-up occurrence objects.
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -417,7 +414,6 @@ mod tests {
                     .data(),
                 Some(record.as_slice())
             );
-            // An unresolved definition is legal in the retained native graph.
             assert!(ir.geometry.bodies.is_empty());
         }
     }
@@ -498,8 +494,6 @@ mod tests {
                 ("object-record", source.range.start),
                 Some(&record),
                 &record,
-                // The empty payload breaks the reference grammar; a singular or
-                // non-finite transform has no typed reading.
                 if index == 0 {
                     cadmpeg_ir::unknown::part::Cause::Unreadable
                 } else {

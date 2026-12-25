@@ -9,7 +9,6 @@ use crate::records::feature::scope::{
 };
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 
-/// A scope of each kind that holds a sketch profile operand.
 fn scopes(operand: &DesignSketchProfileOperand) -> [DesignParameterScope; 4] {
     let scope =
         |payload: DesignScopePayload| DesignParameterScope::empty("stream:scope", payload, 7);
@@ -483,8 +482,6 @@ type ScopeProfileBinder =
         &SketchProfileResolution<'_>,
     ) -> Result<super::super::BoundSketchSelections, cadmpeg_core::CodecError>;
 
-/// Bind a square whose sides cross past its corners as the profile of the scope
-/// at `scope_index`, and check that it resolves to one trimmed region.
 #[track_caller]
 fn assert_trimmed_square_region(scope_index: usize, bind: ScopeProfileBinder, feature: &str) {
     let placement = placement();

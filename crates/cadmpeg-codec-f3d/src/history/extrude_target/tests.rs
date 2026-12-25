@@ -25,7 +25,6 @@ const ANGULAR_TOLERANCE: f64 = 1.0e-9;
 
 const GROUP: &str = "f3d:test:group#1448";
 
-/// An extrusion to the faces of the group, at `offset` from them.
 fn to_face(offset: f64) -> TravelSides {
     TravelSides::One(TravelEnd::Faces {
         group: GROUP.into(),
@@ -178,8 +177,6 @@ fn run_configured(
     (target.unwrap(), slots, losses)
 }
 
-/// Run the target step, after the history binding of the operand where
-/// `history_binding`. The losses are those of both steps.
 fn run_steps(
     ambiguous: bool,
     (cap, terminal_cap): (f64, Option<f64>),
@@ -267,7 +264,6 @@ fn run_steps(
     (face, operand.resolved_face_slots, losses)
 }
 
-/// The group keeps no target face, and one loss states it.
 #[track_caller]
 fn assert_unresolved_target(face: &Target, slots: &[i64], losses: &[LossNote]) {
     assert_eq!(

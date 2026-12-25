@@ -352,7 +352,6 @@ fn generated_law_intcurve_decodes_and_writes_recursive_formulas() {
         }));
 }
 
-/// The degree-one NURBS curve from `start` to `end` over `[first, last]`.
 #[track_caller]
 fn linear_nurbs(
     [first, last]: [f64; 2],
@@ -368,7 +367,6 @@ fn linear_nurbs(
     .expect("valid linear curve")
 }
 
-/// Replace the geometry of the curve `id` with `segment`.
 #[track_caller]
 fn set_nurbs(
     ir: &mut cadmpeg_ir::CadIr,

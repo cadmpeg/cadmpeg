@@ -7,25 +7,18 @@ use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::HashMap;
 
-/// A helix fitted to the one control-vertex stream owned by its record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Fit {
     pub(crate) origin: Point3,
     pub(crate) axis: Vector3,
     pub(crate) first: Point3,
     pub(crate) radius: cadmpeg_ir::scalar::PositiveLength,
-    /// The signed advance per turn along `axis`.
     pub(crate) pitch: cadmpeg_ir::scalar::NonZeroLength,
     pub(crate) start_angle: cadmpeg_ir::scalar::Angle,
-    /// The turn sense about the direction in which the fitted curve advances.
     pub(crate) clockwise: bool,
-    /// The signed half-angle of the cone the curve lies on, positive where the
-    /// radius grows along the direction in which the curve advances. `None` for
-    /// a cylindrical helix.
     pub(crate) taper: Option<cadmpeg_ir::scalar::Angle>,
 }
 
-/// Fit the native-axis helices whose owning lane holds one control stream.
 pub(crate) fn fitted(
     ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
@@ -173,7 +166,6 @@ pub(crate) fn fitted(
     Ok(fitted)
 }
 
-/// Points taken on the stated curve in each knot span before the circular fit.
 const SAMPLES_PER_SPAN: u32 = 8;
 
 // Mesh coordinates are an approximation of the analytic helix. This fixed
@@ -181,8 +173,6 @@ const SAMPLES_PER_SPAN: u32 = 8;
 // the mesh spacing.
 const HELIX_MAX_RELATIVE_RESIDUAL: f64 = 5.0e-4;
 
-/// The linear model of a helix in the chord-length fraction `t` of its points:
-/// a constant, a term in `t`, and the cosine and sine of the stated sweep.
 struct LinearModel {
     coefficients: [[f64; 3]; 4],
     axis: Vector3,
@@ -295,34 +285,18 @@ pub(super) fn fit_helix_polyline(
     })())
 }
 
-/// A helix on a cone, fitted to points on its stated curve.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ConeFit {
-    /// On the axis, in the plane of the first point.
     pub(super) origin: Point3,
-    /// The axis direction along which the displacement from the first to the
-    /// last point has the sign of the stated rise.
     pub(super) axis: Vector3,
-    /// The distance of the first point from the axis.
     pub(super) radius: f64,
-    /// The turn sense about the direction in which the curve advances.
     pub(super) clockwise: bool,
-    /// The signed half-angle of the cone, positive where the radius grows
-    /// along the direction in which the curve advances.
     pub(super) taper: cadmpeg_ir::scalar::Angle,
 }
 
-/// Gauss-Newton iterations that refine one cone hypothesis.
 const CONE_ITERATIONS: usize = 40;
-/// The finite-difference step of the refinement, relative to the seed radius.
 const CONE_STEP: f64 = 1.0e-6;
 
-/// Fit the helix whose radius is `radius + height * tan(stated)` about an axis
-/// to `points`, the stated half-angle being known. The linear model of the
-/// cylindrical fit seeds the axis. Each sign of the slope is refined by least
-/// squares of the radial distance to the cone; the points are accepted where
-/// exactly one sign meets the bound of the cylindrical fit and the points sweep
-/// the stated number of revolutions about the axis.
 pub(super) fn fit_conical_polyline(
     ctx: &DecodeContext<'_>,
     points: &[Point3],
@@ -388,9 +362,6 @@ struct RefinedCone {
     mean_radius: f64,
 }
 
-/// The radial residuals of `points` against the cone `x` selects: `x[0..2]` tilt
-/// the seed axis along its frame, `x[2..4]` shift the seed centre along it, and
-/// `x[4]` is the radius at the plane of the first point.
 fn cone_residuals(
     points: &[Point3],
     seed: Vector3,
@@ -740,8 +711,6 @@ mod tests {
             }
         }
 
-        // Points of the helix `radius + growth * height` about the axis, from
-        // the plane of the centre, with 24 points in each turn.
         fn points(&self) -> Vec<cadmpeg_ir::math::Point3> {
             use cadmpeg_ir::math::{Point3, Vector3};
             let helper = Vector3::new(0.0, 0.0, 1.0);

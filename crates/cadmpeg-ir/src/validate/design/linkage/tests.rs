@@ -29,7 +29,6 @@ const SCOPE_RULES: [&str; 3] = [
     "design.scope-excluded-class-referenced-another-arena",
 ];
 
-/// The scope findings of `ir`, as rule and message.
 fn scope_findings(ir: &CadIr) -> Vec<(String, String)> {
     design_findings(ir)
         .into_iter()
@@ -39,7 +38,6 @@ fn scope_findings(ir: &CadIr) -> Vec<(String, String)> {
         .collect()
 }
 
-/// One finding per violation, under the rule of its variant.
 fn reported(violations: &[ScopeViolation]) -> Vec<(String, String)> {
     violations
         .iter()
@@ -115,7 +113,6 @@ fn each_breach_of_the_scope_is_its_own_finding() {
     assert_eq!(scope_findings(&ir), reported(&violations));
 }
 
-/// A `Populated` violation for each of `arenas`.
 fn populated(arenas: &[&str]) -> Vec<ScopeViolation> {
     arenas
         .iter()
@@ -125,7 +122,6 @@ fn populated(arenas: &[&str]) -> Vec<ScopeViolation> {
         .collect()
 }
 
-/// A `Referenced` violation of `class` for each of `arenas`.
 fn referenced(class: ArenaClass, arenas: &[&str]) -> Vec<ScopeViolation> {
     arenas
         .iter()
@@ -157,7 +153,6 @@ fn a_design_record_shares_no_id_with_a_model_record() {
     );
 }
 
-/// A datum axis feature whose record and link name native records.
 fn linked_datum(record: &str, link: &str) -> Feature {
     let mut datum = unresolved("datum", OperationFamily::Datum);
     datum.native_ref = Some(crate::ids::Identity::new(record).unwrap());

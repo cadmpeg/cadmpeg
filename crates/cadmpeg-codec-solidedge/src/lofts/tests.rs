@@ -21,7 +21,6 @@ use crate::test_support::loft::LOFT_SET;
 use crate::test_support::picked_sketch;
 use crate::test_support::{Member2d, ProfileFrame};
 
-/// A section on the plane z = `height` metres, normal +Z.
 fn frame(height: f64) -> ProfileFrame {
     ProfileFrame {
         origin: [0.0, 0.0, height],
@@ -30,7 +29,6 @@ fn frame(height: f64) -> ProfileFrame {
     }
 }
 
-/// A circle section of radius `radius` metres, centre (`x`, 0).
 fn circle(x: f64, radius: f64) -> Vec<Member2d> {
     vec![Member2d::Circle([x, 0.0, radius])]
 }
@@ -55,7 +53,6 @@ fn loft(result: &DecodeResult) -> &Loft {
     }
 }
 
-/// The sketch each section names, in loft order.
 fn section_sketches(loft: &Loft) -> Vec<PickTarget> {
     loft.sections
         .iter()
@@ -108,7 +105,6 @@ fn guide_frame() -> ProfileFrame {
     }
 }
 
-/// A quarter arc of radius `radius` metres.
 fn guide_arc(radius: f64) -> Vec<Member2d> {
     vec![Member2d::Arc([0.0, 0.0, radius, 0.0, FRAC_PI_2])]
 }

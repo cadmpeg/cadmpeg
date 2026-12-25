@@ -8,8 +8,6 @@ const BACKGROUND_TYPES: [&str; 4] = [
     "CLSID_JTextBox",
 ];
 
-/// The annotations of one text box "Note" of object form `form` under
-/// `owners`, the direct and the background sheets of each object.
 fn note_annotations(
     form: u16,
     types: &[&str],

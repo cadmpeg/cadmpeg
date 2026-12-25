@@ -26,7 +26,6 @@ use crate::test_support::origin_types::{component_row, origin_design_types};
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 const ANCHOR: DesignOperandRole = DesignOperandRole::ROLE_0X21;
 
-/// The identity of the XZ plane of the origin of `document`.
 const XZ: u64 = 44;
 
 fn stored(flags: Option<DesignDraftFlags>) -> DesignDraftOperation {
@@ -41,7 +40,6 @@ fn stored(flags: Option<DesignDraftFlags>) -> DesignDraftOperation {
     }
 }
 
-/// A draft whose anchor member is the XZ origin plane.
 fn document(stored: Option<DesignDraftOperation>) -> Document {
     let mut scope = scope(DesignFeatureKind::Draft);
     if let DesignScopePayloadMut::Draft(slot) = scope.payload_mut() {
@@ -266,7 +264,6 @@ fn an_angle_outside_the_slope_domain_is_not_stated() {
     assert_eq!(angle(&stated), None);
 }
 
-/// A draft whose anchor member is the face at height 5 of the state before it.
 fn face_document(flags: Option<DesignDraftFlags>, reversed: bool) -> Document {
     let mut document = document(Some(stored(flags)));
     document.records.design_entity_selection_operands.clear();

@@ -89,7 +89,6 @@ fn unstamped_legacy_material_charges_the_transparency_stamp_loss() {
     assert_eq!(stamped.transparent, [128, 128, 128, 24]);
     assert!(stamped_losses.is_empty(), "{stamped_losses:?}");
 
-    // Both readings give the same color, so no color was substituted.
     let agreeing = legacy_material_bytes([128, 128, 128, 24]);
     let mut agreeing_losses = Vec::new();
     let material = parse_material(

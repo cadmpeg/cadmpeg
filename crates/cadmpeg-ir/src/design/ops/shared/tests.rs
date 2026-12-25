@@ -480,8 +480,6 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
     assert_units_refuse_value(&[file], &BTreeMap::from(readers));
 }
 
-/// An internally tagged unit variant is its `kind` alone; a key beside it
-/// refuses.
 #[test]
 fn internal_unit_variants_are_their_kind_alone() {
     for extra in [r#""value": null"#, r#""value": {}"#, r#""x": 1"#] {

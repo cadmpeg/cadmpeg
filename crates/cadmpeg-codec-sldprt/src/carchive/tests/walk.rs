@@ -171,7 +171,6 @@ fn jump_reader<'b>(ctx: &'b DecodeContext<'b>, bytes: &'b [u8]) -> Reader<'b> {
     Reader::new(ctx, bytes, 0, known, START_COUNTER, None)
 }
 
-/// The class tag word of [`TAGGED_INDEX`].
 fn tagged_word() -> [u8; 2] {
     (0x8000 | TAGGED_INDEX).to_le_bytes()
 }

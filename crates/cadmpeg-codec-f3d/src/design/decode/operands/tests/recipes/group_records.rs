@@ -461,13 +461,9 @@ fn a_terminal_member_past_a_position_without_references_reports_the_assumption()
     assert!(loss.starts_with("1 edge operand(s)"), "{loss}");
     assert!(loss.contains("DR-4471"), "{loss}");
     for (before, after, operands) in [
-        // No Position lies between the records.
         (&[100, 100, 101, 102, 103][..], &[120][..], 1),
-        // The Position is the next record.
         (&[100, 100, 101, 102, 103], &[500], 1),
-        // The fixed record distance reads the operand without the limit.
         (&[100, 100, 101, 500, 102, 103], &[104], 1),
-        // Another record ends the operand.
         (&[100, 100, 101, 600, 102, 103], &[120], 0),
     ] {
         assert_eq!(

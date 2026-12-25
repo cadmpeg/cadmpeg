@@ -197,8 +197,6 @@ fn nx_simple_hole_construction_groups_require_shared_four_block_identity() {
         reference("operation#1-3", "block-4"),
         reference("operation#1-2", "block-4"),
     ];
-    // The native label arena is newest-first. The group must reverse that
-    // source order, rather than infer history from operation-label text.
     let labels = [
         label("operation#1-2", 0),
         label("operation#1-3", 1),

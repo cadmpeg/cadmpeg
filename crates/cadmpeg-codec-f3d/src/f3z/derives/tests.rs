@@ -103,8 +103,6 @@ struct Label {
     offset: u64,
 }
 
-/// A document with the derived base scopes [`SCOPE`] and [`OTHER`], each with
-/// one stored feature, where the tail of [`SCOPE`] stores `label`.
 fn derived_document(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     label: Option<&'static str>,
@@ -130,8 +128,6 @@ fn derived_document(
     ir
 }
 
-/// The followed derive record of [`SCOPE`] with the source elements
-/// `elements`, two of which are bodies.
 fn followed(elements: Vec<u64>) -> Followed {
     let derive = DesignExternalDerive {
         record_index: 5,

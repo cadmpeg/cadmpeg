@@ -37,7 +37,6 @@ fn operation_records_with_labels_and_ordinals<'a>(
     }
 }
 
-/// `admits` refuses `classes` when any one definition in `required` is renamed.
 #[track_caller]
 pub(super) fn assert_classes_required(
     classes: &mut [crate::om::TypeDefinition<'_>],
@@ -52,7 +51,6 @@ pub(super) fn assert_classes_required(
     }
 }
 
-/// The registry budget the container gives one payload's section search.
 pub(super) fn section_budget() -> cadmpeg_core::decode::WorkBudget {
     cadmpeg_core::decode::WorkBudget::new(super::MAX_INDEXED_SECTION_REGISTRY_WORK)
 }

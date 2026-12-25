@@ -8,7 +8,6 @@ use std::f64::consts::FRAC_PI_2;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
-/// The selection records of `group` are 10 and 11.
 const OLDER: u32 = 3;
 const LATER: u32 = 40;
 
@@ -20,7 +19,6 @@ enum Shape {
     Arc((f64, f64), f64, [f64; 2]),
 }
 
-/// The four sides of a rectangle, with identities 1 to 4.
 const SIDES: [Shape; 4] = [
     Shape::Line((0.0, 0.0), (20.0, 0.0)),
     Shape::Line((20.0, 0.0), (20.0, 10.0)),
@@ -38,15 +36,10 @@ fn entry(primary_id: u64, at: u64, entry_fields: [u32; 3]) -> DesignProfileCurve
     }
 }
 
-/// Read a selection of `sides`, given as identity and stored fields, and the
-/// `hole` circle of identity 9, in a Sketch of the rectangle and `extra`
-/// shapes with identities from 5 and the given record indices.
 fn read(sides: [(u64, [u32; 3]); 4], hole: Option<Shape>, extra: &[(Shape, u32)]) -> Option<usize> {
     read_sketch(SIDES, sides, hole.map(|shape| (shape, [1, 1, 1])), extra)
 }
 
-/// [`read`] in a Sketch whose curves 1 to 4 are `outline`, with the stored
-/// fields of the hole.
 fn read_sketch(
     outline: [Shape; 4],
     sides: [(u64, [u32; 3]); 4],
@@ -58,11 +51,8 @@ fn read_sketch(
     read_group(outline, hole.map(|(shape, _)| shape), extra, &rings, &[])
 }
 
-/// The entries of a ring, each given as identity and stored fields.
 type Ring = Vec<(u64, [u32; 3])>;
 
-/// The loops of `rings`, the exterior one first. Their region starts at
-/// `cursor`, which moves to its end.
 fn stored_region(rings: &[Ring], cursor: &mut u64) -> Vec<DesignProfileCurveLoop> {
     *cursor += 4;
     (0..)
@@ -86,8 +76,6 @@ fn stored_region(rings: &[Ring], cursor: &mut u64) -> Vec<DesignProfileCurveLoop
         .collect()
 }
 
-/// Read a region group of `first` and its `further` regions in a Sketch of
-/// `outline`, the `hole` circle, and the `extra` shapes.
 fn read_group(
     outline: [Shape; 4],
     hole: Option<Shape>,
@@ -98,8 +86,6 @@ fn read_group(
     read_group_with(outline, hole, extra, (first, further), Coincident::Refused).0
 }
 
-/// [`read_group`] with a reading of coincident curves, and whether the reading
-/// depends on the flags of such curves.
 fn read_group_with(
     outline: [Shape; 4],
     hole: Option<Shape>,
@@ -111,7 +97,6 @@ fn read_group_with(
     (regions.map(|regions| regions.len()), assumed)
 }
 
-/// The regions that [`read_group_with`] counts.
 fn read_regions(
     outline: [Shape; 4],
     hole: Option<Shape>,

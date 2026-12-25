@@ -123,9 +123,6 @@ fn verify_delta_marks(records: &DeltasRecords<'_>) -> Result<(), String> {
     )
 }
 
-/// Verify that `marks` forms one rooted ordered tree reachable from its unique
-/// initial mark via `first_following` and `next_sibling`, with matching
-/// `preceding` and `prev_sibling` back-links and no detached nodes or cycles.
 fn check_pmark_tree(marks: &BTreeMap<u32, PmarkState>) -> Result<(), String> {
     let mut root: Option<u32> = None;
     for (&xmt, &mark) in marks {
@@ -175,7 +172,6 @@ fn check_pmark_tree(marks: &BTreeMap<u32, PmarkState>) -> Result<(), String> {
     Ok(())
 }
 
-/// What the bodies of a saved partition or transmit are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Content {
     /// `STREAM<n>`: the body state of the document.
@@ -184,7 +180,6 @@ pub(crate) enum Content {
     Construction,
 }
 
-/// The framing kind of a saved kernel body stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// A `.P_B` partition stream.
@@ -193,7 +188,6 @@ pub(crate) enum Kind {
     Transmit,
 }
 
-/// One classified kernel body stream under `PARASOLID/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stream<'a> {
     pub(crate) content: Content,
@@ -201,7 +195,6 @@ pub(crate) struct Stream<'a> {
     pub(crate) index: &'a str,
 }
 
-/// Classify the saved partition or transmit stream at `path`.
 pub(crate) fn classify(path: &str) -> Option<Stream<'_>> {
     let (storage, name) = path.split_once('/')?;
     if !storage.eq_ignore_ascii_case("PARASOLID") {
@@ -242,7 +235,6 @@ pub(crate) fn classify(path: &str) -> Option<Stream<'_>> {
     None
 }
 
-/// The content of the saved partition or transmit at `path`, or `None` for another stream.
 pub(crate) fn content(path: &str) -> Option<Content> {
     classify(path).map(|stream| stream.content)
 }
@@ -280,7 +272,6 @@ fn has_stream_subindex(stem: &str, marker: &str) -> bool {
         && second.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// Classify a non-primary partition or transmit stream under `PARASOLID/`.
 pub(crate) fn classify_other(path: &str) -> Option<OtherKind> {
     let upper = path.to_ascii_uppercase();
     let rest = upper.strip_prefix("PARASOLID/")?;
@@ -359,13 +350,11 @@ mod tests {
         bytes.extend_from_slice(&4_u16.to_be_bytes());
         bytes.push(0xff);
         write_linked_mark(&mut bytes, current);
-        // Leading section terminator + empty map section + map terminator.
         write_empty_map(&mut bytes);
         for &mark in others {
             bytes.extend_from_slice(&4_u16.to_be_bytes());
             write_linked_mark(&mut bytes, mark);
             if mark.preceding == 1 {
-                // Close final PMARK section at EOF.
                 bytes.extend_from_slice(&[0, 1, 0, 1]);
             } else {
                 write_empty_map(&mut bytes);

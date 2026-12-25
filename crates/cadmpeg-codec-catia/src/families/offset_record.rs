@@ -27,27 +27,19 @@ const RESULT_CLASSES: [(ConsolidatedFamily, u8); 9] = [
 /// A class-`30` construction use or a class-`31` offset of a surface.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct OffsetRecord {
-    /// The record that states the offset surface itself. Class `31` has none.
     pub(in crate::families) result: Option<AllocationReference>,
     pub(in crate::families) support: AllocationReference,
-    /// `None` when the bytes after the references have another form. The
-    /// references do not need them.
     pub(in crate::families) scalars: Option<OffsetScalars>,
 }
 
-/// The fields of an offset record after its references.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct OffsetScalars {
-    /// Signed distance from the support along its normal.
     pub(in crate::families) distance: FiniteReal,
-    /// The family and class of the result record. Class `31` has none.
     pub(in crate::families) result_class: Option<(ConsolidatedFamily, u8)>,
-    /// The U and V limits in the chart of the support.
     pub(in crate::families) limits: [IncreasingParameterInterval; 2],
 }
 
 impl OffsetRecord {
-    /// Read the payload of a record of `class` `30` or `31`.
     pub(in crate::families) fn read(class: u8, payload: &[u8]) -> Option<Self> {
         let mut at = 0;
         let result = match class {
@@ -98,7 +90,6 @@ impl OffsetScalars {
         })
     }
 
-    /// The limits as end points.
     pub(in crate::families) fn bounds(&self) -> [[f64; 2]; 2] {
         self.limits.map(IncreasingParameterInterval::endpoints)
     }

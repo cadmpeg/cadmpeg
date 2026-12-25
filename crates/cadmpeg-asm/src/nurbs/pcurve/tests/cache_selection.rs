@@ -290,8 +290,6 @@ fn an_unresolvable_subtype_reference_refuses_the_search_behind_it() {
         ];
         let table = crate::nurbs::toks::SubtypeTable::from_records(&records);
 
-        // Entry zero is the cache-bearing definition, and the record states
-        // `{ref 99}` before `{ref 0}`.
         assert!(table.span(0).is_some());
         assert!(table.span(99).is_none());
         assert!(

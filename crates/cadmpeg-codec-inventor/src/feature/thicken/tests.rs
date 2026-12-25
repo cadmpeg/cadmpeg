@@ -67,7 +67,6 @@ impl Operands {
         }
     }
 
-    /// The distance of the offset read from the record.
     fn operation(&self) -> Result<f64, NativeReason> {
         self.raw_operation().map(|operation| match operation {
             Operation::OffsetFaces { distance, .. } => distance.get(),

@@ -23,8 +23,6 @@ fn operation(feature_id: u32) -> crate::feature::operations::FeatureOperation {
     }
 }
 
-/// The operations keep their stored order, and a feature with rows alone
-/// follows the last operation whose row precedes it.
 #[test]
 fn a_feature_with_rows_alone_follows_the_operations_whose_rows_precede_it() {
     let mut scan = crate::test_support::empty_container_scan();

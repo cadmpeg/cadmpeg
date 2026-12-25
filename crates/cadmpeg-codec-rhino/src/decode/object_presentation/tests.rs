@@ -8,7 +8,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::*;
 
-/// A document holding one free circle decoded from the object `circle`.
 fn free_circle() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.curves.push(Curve {
@@ -33,7 +32,6 @@ fn free_circle() -> CadIr {
     ir
 }
 
-/// The losses and bindings stated for the free circle decoded with `display`.
 fn state_with(display: ObjectDisplay) -> (Vec<LossNote>, Vec<AppearanceBinding>) {
     let mut ir = free_circle();
     let mut objects = ObjectPresentations::new();

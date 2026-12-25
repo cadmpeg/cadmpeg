@@ -24,7 +24,6 @@ fn assumed(result: &EditableDecodeResult) -> bool {
     has_loss(result, CatiaLossCode::DesignSheetMetalReadingAssumed, "")
 }
 
-/// The kind of a sheet-metal operation and its fields.
 fn sheet(result: &EditableDecodeResult) -> (String, Value) {
     let kind = operation(result.ir(), USER)["kind"].clone();
     (
@@ -39,8 +38,6 @@ fn number(entity_id: u8, name: &'static str, value: f64) -> NamedEntity {
         .stores(Stored::Real(value))
 }
 
-/// A sheet-metal part states the defaults of its features as a rule, and the
-/// record applies it. A factor that is not positive is no K factor.
 #[test]
 fn a_sheet_metal_part_states_its_rule() {
     for (factor, stated) in [(0.4, true), (0.0, false)] {
@@ -93,8 +90,6 @@ fn wall_on_edge(records: Vec<NamedEntity>) -> EditableDecodeResult {
     )
 }
 
-/// The stored angle is between the walls, so the bend turns by its supplement.
-/// Zero offsets give the whole width of the edge.
 #[test]
 fn a_wall_on_an_edge_turns_by_the_supplement_of_its_angle() {
     let result = wall_on_edge(vec![angle(34, "Angle", 120.0), length(37, "Offset2", 0.0)]);

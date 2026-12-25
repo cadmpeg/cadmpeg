@@ -13,14 +13,10 @@ fn name(value: &str, offset: u64) -> FeatureInputName {
     input_name(&format!("name-{offset}"), "lane", offset, value)
 }
 
-/// Forty zero bytes and the tail of a scale with `identifiers` whose center
-/// word is `0`.
 fn stream(factors: [f64; 3], identifiers: &[u32]) -> Vec<u8> {
     centered(factors, 0, identifiers)
 }
 
-/// Forty zero bytes and the tail of a scale with the center word `center` and
-/// `identifiers`.
 fn centered(factors: [f64; 3], center: u32, identifiers: &[u32]) -> Vec<u8> {
     let mut bytes = vec![0; 40];
     for factor in factors {

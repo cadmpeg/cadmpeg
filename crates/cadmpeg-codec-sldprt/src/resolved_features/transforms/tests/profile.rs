@@ -353,9 +353,6 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         .iter()
         .all(|entity| entity.sketch == expected_sketch));
 
-    // A text placed in the replaced compact sketch moves to the marker
-    // sketch, anchored in its frame, and its off-plane position is charged
-    // once.
     let compact_id = SketchId::mint("sldprt:model:sketch#compact:lane:7").unwrap();
     let mut compact_sketch = sketches[0].clone();
     compact_sketch.id = compact_id.clone();

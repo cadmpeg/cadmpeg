@@ -4,13 +4,11 @@
 use crate::test_support::test_a5a8::{a8_surface_stream, a8_surface_tail};
 use crate::test_support::test_bytes::{le_f32, le_f64, surface_line_payload};
 
-/// Admit a finite fixture point.
 pub(crate) fn point(coordinates: [f64; 3]) -> cadmpeg_ir::units::FinitePoint3 {
     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::from(coordinates))
         .expect("finite fixture point")
 }
 
-/// Admit a fixture unit direction.
 pub(crate) fn unit(direction: [f64; 3]) -> cadmpeg_ir::units::UnitVector3 {
     cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::from(direction))
         .expect("unit fixture direction")
@@ -34,17 +32,14 @@ pub(crate) fn positive(value: f64) -> cadmpeg_ir::scalar::PositiveReal {
     cadmpeg_ir::scalar::PositiveReal::new(value).expect("positive fixture scalar")
 }
 
-/// Admit a finite fixture scalar.
 pub(crate) fn finite(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
     cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite fixture scalar")
 }
 
-/// Admit a pair of finite fixture points.
 pub(crate) fn points(coordinates: [[f64; 3]; 2]) -> [cadmpeg_ir::units::FinitePoint3; 2] {
     coordinates.map(point)
 }
 
-/// Parses the topology graph of a generated stream.
 #[track_caller]
 pub(crate) fn parsed_graph(bytes: &[u8]) -> crate::families::b5::graph::B5Graph {
     crate::test_support::with_service_context(|ctx| {
@@ -54,7 +49,6 @@ pub(crate) fn parsed_graph(bytes: &[u8]) -> crate::families::b5::graph::B5Graph 
     .expect("generated topology")
 }
 
-/// Asserts the identities and positions of the generated native vertex chain.
 #[track_caller]
 pub(crate) fn assert_native_vertex_chain(
     vertices: impl Iterator<Item = (u32, cadmpeg_ir::units::FinitePoint3)>,
@@ -69,7 +63,6 @@ pub(crate) fn assert_native_vertex_chain(
     );
 }
 
-/// The coordinates of an admitted fixture point.
 pub(crate) fn coordinates(point: cadmpeg_ir::units::FinitePoint3) -> [f64; 3] {
     point.get().into()
 }
@@ -79,12 +72,10 @@ pub(crate) fn finite_pair(values: [f64; 2]) -> [cadmpeg_ir::scalar::FiniteReal; 
     values.map(finite)
 }
 
-/// Admit a finite fixture lane.
 pub(crate) fn finite_lane(values: &[f64]) -> Vec<cadmpeg_ir::scalar::FiniteReal> {
     values.iter().copied().map(finite).collect()
 }
 
-/// Admit finite fixture coordinates.
 pub(crate) fn finite_vector<const N: usize>(
     values: [f64; N],
 ) -> cadmpeg_ir::units::FiniteVector<N> {
@@ -101,7 +92,6 @@ pub(crate) fn nonnegative_length(value: f64) -> cadmpeg_ir::scalar::NonNegativeL
     cadmpeg_ir::scalar::NonNegativeLength::new(value).expect("nonnegative fixture length")
 }
 
-/// Admit an increasing fixture interval.
 pub(crate) fn increasing(endpoints: [f64; 2]) -> cadmpeg_ir::topology::IncreasingParameterInterval {
     cadmpeg_ir::topology::IncreasingParameterInterval::new(endpoints)
         .expect("increasing fixture interval")
@@ -199,11 +189,6 @@ pub(crate) fn b5_closed_triangle_stream() -> Vec<u8> {
     b5_closed_triangle_stream_over_edges([300, 301, 302])
 }
 
-/// Build the closed-triangle object stream over caller-chosen edge object ids.
-///
-/// The `62` loop payload interleaves one pcurve reference and one edge reference
-/// per member and closes with the support-surface reference, so an edge id
-/// appears both in its `5e` allocation and in the loop member that uses it.
 pub(crate) fn b5_closed_triangle_stream_over_edges(edges: [u32; 3]) -> Vec<u8> {
     const SURFACE: u32 = 100;
     const LOOP: u32 = 400;
@@ -261,9 +246,6 @@ pub(crate) fn b5_closed_triangle_stream_over_edges(edges: [u32; 3]) -> Vec<u8> {
     bytes
 }
 
-/// Build the closed-triangle object stream with the complete native endpoint
-/// chain: `5e` edges reference `5d` vertices and `06` endpoint incidences;
-/// each `5d` points through one `05` roster to its vertex-local `06` record.
 pub(crate) fn b5_closed_triangle_stream_with_native_vertex_chain() -> Vec<u8> {
     const SURFACE: u32 = 100;
     let pcurves = [
@@ -294,8 +276,6 @@ pub(crate) fn b5_closed_triangle_stream_with_native_vertex_chain() -> Vec<u8> {
     bytes
 }
 
-/// Append the native endpoint and face chain shared by analytic and freeform
-/// support carriers in the object-stream topology fixtures.
 fn append_b5_closed_triangle_native_vertex_chain(
     bytes: &mut Vec<u8>,
     surface: u32,
@@ -407,8 +387,6 @@ fn append_b5_closed_triangle_native_vertex_chain(
     }
 }
 
-/// Build an inline-pole freeform surface with its structured tail and
-/// the complete native endpoint chain required to transfer its face.
 pub(crate) fn a8_inline_surface_stream_with_native_vertex_chain() -> Vec<u8> {
     const SURFACE: u32 = 100;
 

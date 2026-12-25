@@ -62,10 +62,6 @@ fn referenced<'a>(nodes: &Nodes<'a>, node: Node<'_>, field: &str) -> Option<Node
     nodes.get(&node.pointer(field)?).copied()
 }
 
-/// The curve a trimmed-curve chain restricts: follows `basis_curve` links
-/// through nested trimmed curves and returns the first other node. A node that
-/// is not a trimmed curve is its own basis. A dangling link or a cycle ends at
-/// the last resolved node.
 pub(crate) fn trim_basis<'a>(nodes: &Nodes<'a>, node: Node<'a>) -> Node<'a> {
     let mut current = node;
     let mut seen = std::collections::BTreeSet::new();
@@ -78,8 +74,6 @@ pub(crate) fn trim_basis<'a>(nodes: &Nodes<'a>, node: Node<'a>) -> Node<'a> {
     current
 }
 
-/// Whether a curve runs against its carrier. A trimmed curve runs along its
-/// basis, so each sense `-` of the chain reverses the direction once.
 pub(crate) fn runs_against_carrier(nodes: &Nodes<'_>, node: Node<'_>) -> bool {
     let mut current = node;
     let mut reversed = false;
@@ -179,7 +173,6 @@ mod tests {
 
     #[test]
     fn each_negative_sense_of_a_trimmed_chain_reverses_the_direction_once() {
-        // Node 9 trims node 8, which trims the intersection node 2.
         for (negative, expected) in [
             (vec![], [false, false, false]),
             (vec![2], [true, true, true]),

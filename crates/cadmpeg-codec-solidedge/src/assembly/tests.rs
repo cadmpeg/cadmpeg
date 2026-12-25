@@ -16,7 +16,6 @@ use crate::test_support::{
     structure_stream, words_bytes, MemberSpec, OccurrenceSpec, RecordSpec, SiteSpec,
 };
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 const ABSOLUTE: &str = "C:\\x\\a.par";
@@ -56,7 +55,6 @@ fn path<'a>(result: &'a DecodeResult, occurrence: &Occurrence) -> Option<&'a str
     }
 }
 
-/// A part point `p` mapped by the occurrence's transform as a column vector.
 fn place(occurrence: &Occurrence, p: [f64; 3]) -> [f64; 3] {
     let rows = occurrence.transform.unwrap().affine_rows();
     std::array::from_fn(|j| rows[j][0] * p[0] + rows[j][1] * p[1] + rows[j][2] * p[2] + rows[j][3])
@@ -79,7 +77,6 @@ fn site() -> SiteSpec<'static> {
     }
 }
 
-/// A document with one occurrence, object 20, of the site.
 fn single(change: impl FnOnce(&mut OccurrenceSpec)) -> DecodeResult {
     let mut spec = OccurrenceSpec::at_identity(20, SITE);
     change(&mut spec);
@@ -147,7 +144,6 @@ fn occurrences_of_one_site_share_a_definition() {
     assert_eq!(found.len(), 3);
     assert_eq!(found[0].prototype, found[1].prototype);
     assert_ne!(found[0].prototype, found[2].prototype);
-    // The root and one external definition per site.
     assert_eq!(result.ir().model.product_definitions.len(), 3);
     assert_eq!(path(&result, &found[2]), Some("C:\\x\\b.par"));
     assert_eq!(count(&result, "assembly.visibility-unread"), 1);
@@ -155,7 +151,6 @@ fn occurrences_of_one_site_share_a_definition() {
 
 #[test]
 fn a_rotation_within_the_limit_gives_a_rigid_placement() {
-    // A made-up rotation with one entry off by `4e-8`.
     let result = single(|spec| {
         spec.rotation = [0.6, 0.8, 0.0, -0.800_000_04, 0.6, 0.0, 0.0, 0.0, 1.0];
     });
@@ -306,7 +301,6 @@ fn a_name_that_is_not_ascii_keeps_the_occurrence_without_a_name() {
 const SHOWN: u32 = 0x4000_0001;
 const HIDDEN: u32 = 0x4000_0003;
 
-/// Two occurrences, objects 20 and 22, with the structure list `structure`.
 fn pair(structure: Option<Vec<u8>>) -> DecodeResult {
     decode(assembly_document_with_structure(
         &[20, 22],
@@ -352,7 +346,6 @@ fn structure_list_with_a_truncated_node_states_nothing() {
         assert_eq!(occurrence.suppressed, None);
     }
     assert_eq!(count(&result, "assembly.visibility-unread"), 1);
-    // A member count the stream cannot hold is not read.
     let mut huge = structure_items(&[structure_node(20, None, &[])]);
     let at = huge.len() - 4;
     huge[at..].copy_from_slice(&u32::MAX.to_le_bytes());
@@ -404,8 +397,6 @@ fn family_places_the_occurrences_the_active_member_lists() {
     assert_eq!(occurrences(&result).len(), 2);
 }
 
-/// The notes of the occurrences on which the member record and the member
-/// storage disagree.
 fn mismatches(result: &DecodeResult) -> Vec<String> {
     cadmpeg_test_support::losses::charged_local(
         &result.report().losses,
@@ -448,8 +439,6 @@ fn family_without_a_member_record_keeps_every_occurrence() {
 /// Occurrence identifiers of a family of four, in insertion order.
 const FOUR: [u32; 4] = [20, 21, 22, 23];
 
-/// The suppression of each occurrence of a family of four whose second member
-/// excludes `excluded`, with the first record's last word `word`.
 fn suppression(word: u32, excluded: &[u32]) -> Vec<Option<bool>> {
     let table = member_table_of(&[
         RecordSpec {
@@ -481,13 +470,9 @@ fn suppression(word: u32, excluded: &[u32]) -> Vec<Option<bool>> {
 
 #[test]
 fn family_member_state_suppresses_the_excluded_occurrences_it_keeps() {
-    // The family documents hold no structure list, so only an excluded
-    // occurrence states its suppression.
     let off = None;
     let on = Some(true);
-    // The first member is active: nothing is excluded.
     assert_eq!(suppression(3, &[21]), [off; 4]);
-    // The second member is active.
     assert_eq!(suppression(1, &[]), [off; 4]);
     assert_eq!(suppression(1, &[20]), [on, off, off, off]);
     assert_eq!(suppression(1, &[23]), [off, off, off, on]);
@@ -514,8 +499,6 @@ fn three_with_visibility_words(words: &[u32]) -> DecodeResult {
 
 #[test]
 fn a_visibility_record_without_the_hidden_flag_is_a_shown_occurrence() {
-    // Two properties, then an entry with one more word, a hidden node with
-    // one property and one member, and a hidden entry with two more words.
     let words = [
         2,
         0x9000_0000,
@@ -528,11 +511,11 @@ fn a_visibility_record_without_the_hidden_flag_is_a_shown_occurrence() {
         0x25,
         4,
         0,
-        3, //
+        3,
         0x4000_0001,
         0,
         20,
-        0x8000_000D, //
+        0x8000_000D,
         0x9000_0002,
         0,
         21,
@@ -543,12 +526,12 @@ fn a_visibility_record_without_the_hidden_flag_is_a_shown_occurrence() {
         1,
         0x4000_0002,
         0,
-        20, //
+        20,
         0x4008_0003,
         0,
         22,
         0x8000_0074,
-        0x8000_0018, //
+        0x8000_0018,
         0x155,
     ];
     let result = three_with_visibility_words(&words);
@@ -566,17 +549,17 @@ fn the_short_visibility_form_reads_with_an_assumption() {
         1,
         0x8000_0000,
         0,
-        3, //
+        3,
         0x4000_0001,
         20,
-        3, //
+        3,
         0x8000_0000,
         21,
         2,
         0x4000_0002,
         22,
         0x4000_0000,
-        9, //
+        9,
         0x4001_00C2,
         22,
     ];
@@ -606,7 +589,6 @@ fn a_visibility_node_past_the_stream_states_no_visibility() {
 
 #[test]
 fn a_path_count_past_the_stream_reads_no_path() {
-    // A moniker extension that claims a 2 GiB path in a 32-byte stream.
     use crate::layout::file_moniker_extension;
     let count: u32 = 0x8000_0000;
     let mut bytes = 0xDEAD_u16.to_le_bytes().to_vec();
@@ -728,7 +710,6 @@ fn moniker_accepts_non_ascii_ansi_with_unicode_extension_and_unc_end_word() {
         Some(("\\\\srv\\share\\a.par".to_owned(), false))
     );
 
-    // Non-UNC paths require PATH_END (0xFFFF).
     let mut bad_end = vec![0_u8; 12];
     bad_end.extend_from_slice(&file_moniker::CLSID_VALUE);
     bad_end.extend_from_slice(&0_u16.to_le_bytes());
@@ -738,8 +719,6 @@ fn moniker_accepts_non_ascii_ansi_with_unicode_extension_and_unc_end_word() {
     bad_end.extend_from_slice(&5_u16.to_le_bytes());
     assert!(link_path(&bad_end).is_none());
 
-    // A truncated or invalid 0xDEAD extension falls back to an ASCII ANSI path,
-    // while a non-ASCII ANSI path with a broken extension stays refused.
     let make_moniker = |up_level: u16, ansi: &[u8], tail: &[u8]| {
         let mut out = Vec::new();
         out.extend_from_slice(&file_moniker::CLSID_VALUE);
@@ -811,8 +790,6 @@ fn moniker_accepts_non_ascii_ansi_with_unicode_extension_and_unc_end_word() {
     non_ascii_broken.extend_from_slice(&make_moniker(0, ansi, &trunc_tail));
     assert!(link_path(&non_ascii_broken).is_none());
 
-    // An assembly site with a broken 0xDEAD extension keeps the ANSI path and
-    // charges assembly.reference-unread noting it may be the short form.
     let mut bad_link = vec![0_u8; 12];
     bad_link.extend_from_slice(&make_moniker(0, b"C:\\x\\SHORT~1.PAR\0", &trunc_tail));
     let mut streams = crate::test_support::assembly_with_embedded_files(

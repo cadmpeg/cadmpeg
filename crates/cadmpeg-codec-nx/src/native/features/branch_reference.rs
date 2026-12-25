@@ -4,7 +4,6 @@
 use crate::om::reference_index::PayloadIndexToken;
 use serde::{Deserialize, Serialize};
 
-/// A reference token and the data block that it resolves to.
 pub(super) type Target = (PayloadIndexToken, Option<String>);
 
 /// One numbered and located reference of a branch.
@@ -30,11 +29,6 @@ impl BranchReference {
     }
 }
 
-/// Check the count, the numbers and the locations of the stored references of
-/// a branch against the locations that its frame derives. `declared_count` is
-/// the number of members plus one. The members are numbered from zero, and the
-/// reference after them, which the record calls `last.0`, takes the next
-/// number.
 pub(super) fn check_references(
     declared_count: u8,
     members: &[BranchReference],
@@ -63,5 +57,4 @@ pub(super) fn check_references(
     Ok(())
 }
 
-// The optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_data_block, String, "data_block");

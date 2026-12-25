@@ -137,8 +137,6 @@ fn recipe_side_search_past_its_work_cap_reports_a_loss() {
             "next_byte_offset": 469
         }))
         .expect("face operand");
-    // Two counted sides branching across 950 repeated valid payload fields
-    // still exceed the side-sequence search work cap.
     let mut program = vec![-1, -1, 2, 1, -1, 0, -1, 2, -1, 2, 5, -1, 7, -1];
     for _ in 0..950 {
         program.extend_from_slice(&[1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 2, -1, 0, 0, -1]);
@@ -334,7 +332,6 @@ fn a_paste_object_whose_owned_scope_names_its_sources_has_no_scope_loss() {
             .iter()
             .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind())
     };
-    // The owned scope of the fixture names object 9.
     assert!(!uninterpreted(&[20], 9));
     assert!(uninterpreted(&[], 9));
     assert!(uninterpreted(&[20], 10));

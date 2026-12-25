@@ -26,8 +26,6 @@ use super::{
     Selection, Stating, Transform,
 };
 
-/// The design copy of `source`, the feature of another body a
-/// `PartDesign::FeatureBase` takes over.
 pub(super) fn base(
     source: &FeatureId,
     stating: &Stating<'_>,
@@ -36,7 +34,6 @@ pub(super) fn base(
     extract(Some(source), "BaseFeature", None, stating, losses)
 }
 
-/// The design copy of `source` whose seams a refinement removes.
 pub(super) fn refine(
     source: &ReadSelection,
     stating: &Stating<'_>,
@@ -45,7 +42,6 @@ pub(super) fn refine(
     extract(whole(source), "Source", None, stating, losses)
 }
 
-/// The design copy of `source` with its faces turned.
 pub(super) fn reverse(
     source: &ReadSelection,
     stating: &Stating<'_>,
@@ -54,7 +50,6 @@ pub(super) fn reverse(
     extract(whole(source), "Source", Some(true), stating, losses)
 }
 
-/// The feature that `selection` links whole.
 fn whole(selection: &ReadSelection) -> Option<&FeatureId> {
     match selection.links.as_slice() {
         [Some(link)] if link.subelements.is_empty() => {
@@ -93,8 +88,6 @@ fn extract(
     (operation, false)
 }
 
-/// The state that holds the results of `sources`. A Body's result is read in
-/// the current state.
 fn anchor(sources: &[&FeatureId], stating: &Stating<'_>) -> Option<Anchor> {
     let mut links = Vec::new();
     let mut bodies = false;
@@ -115,7 +108,6 @@ fn anchor(sources: &[&FeatureId], stating: &Stating<'_>) -> Option<Anchor> {
         .filter(|at| !bodies || *at == Anchor::Current)
 }
 
-/// The design import of the shape of `feature`.
 pub(super) fn import(read: &ReadImport, feature: &ReadFeature) -> (FeatureOperation, bool) {
     let format = match read.format {
         ReadImportFormat::Step => "step",
@@ -141,9 +133,6 @@ pub(super) fn import(read: &ReadImport, feature: &ReadFeature) -> (FeatureOperat
     (operation, false)
 }
 
-/// The design link that `read` holds, and whether a stored operand that shapes
-/// the copy is not in it. What a binder does to the shapes it copies is an
-/// option of the stored form.
 pub(super) fn binder(
     read: &ReadBinder,
     feature: &ReadFeature,
@@ -236,7 +225,6 @@ fn property_name(key: &CodecName) -> &str {
     key.as_str().trim_start_matches("fcstd:")
 }
 
-/// What a binder does to the shapes it copies.
 #[derive(Default)]
 struct Controls {
     native_options: NativeOptions,
@@ -247,7 +235,6 @@ struct Controls {
     omitted: Vec<&'static str>,
 }
 
-/// The controls of `read`. One that the file does not store is not stated.
 fn controls(read: &ReadBinder, stating: &Stating<'_>) -> Controls {
     let source = stating.context.source;
     let stored = |name: &str| source.property(stating.object, name).is_some();
@@ -299,8 +286,6 @@ fn controls(read: &ReadBinder, stating: &Stating<'_>) -> Controls {
         ReadCopyOnChange::Mutated => 2,
     };
     let join = i64::try_from(form.offset.join).ok();
-    // A detached binder with no source is a snapshot. The link tells the other
-    // modes apart.
     let detached = (form.mode == ReadBindMode::Detached && !read.sources.is_empty()).then_some(2);
     for (key, value) in [
         (
@@ -333,7 +318,6 @@ fn controls(read: &ReadBinder, stating: &Stating<'_>) -> Controls {
             None => omitted.push("binder context"),
         }
     }
-    // Only a shape with no face of its own gets one.
     let makes_face = form.result.make_face
         && stored("MakeFace")
         && !read.sources.iter().all(|source| {
@@ -364,8 +348,6 @@ fn controls(read: &ReadBinder, stating: &Stating<'_>) -> Controls {
     }
 }
 
-/// The object that a binder is placed in and the path to the binder, by name.
-/// It is not an operand: the binder is in it.
 fn binder_context(context: &ReadBinderContext) -> Option<SetSelection> {
     if matches!(context.target, ReadBinderTarget::External { .. }) {
         return None;
@@ -375,7 +357,6 @@ fn binder_context(context: &ReadBinderContext) -> Option<SetSelection> {
     Selection::named(Anchor::Current, vec![named]).ok()
 }
 
-/// The linked entities of `read`, and whether the design holds each of them.
 fn binder_sources(read: &ReadBinder, stating: &Stating<'_>) -> Option<(SetSelection, bool)> {
     let held = |target: &ReadBinderTarget| match target {
         ReadBinderTarget::Feature(feature) => Some((feature.clone(), stating.result(feature)?)),
@@ -414,7 +395,6 @@ fn binder_sources(read: &ReadBinder, stating: &Stating<'_>) -> Option<(SetSelect
     Some((Selection::named(at, picks).ok()?, complete))
 }
 
-/// The picks of an object the design does not hold, by name.
 fn unheld(
     target: &ReadBinderTarget,
     subelements: &[NonBlankString],
@@ -449,7 +429,6 @@ fn stored(
     }
 }
 
-/// The loss of the values `names`, which the operation has no place for.
 fn omit(names: &[&str], stating: &Stating<'_>, losses: &mut Vec<LossNote>) {
     losses.push(FreecadLossCode::FeatureNativeValueOmitted.note(format!(
         "feature {}: {} are not stated in the design operation.",

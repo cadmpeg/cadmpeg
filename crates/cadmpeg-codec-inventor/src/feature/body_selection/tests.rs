@@ -171,8 +171,6 @@ fn body_scope_requires_one_document_root_and_one_named_carrier_segment() {
     }
     .admits(&wrapper, "other"));
 
-    // A root that names a repeated segment name selects no segment, so it is
-    // no second document root.
     let repeated = |token: &str, segment_id: &str| {
         let mut other = meta.clone();
         other.token = token.into();
@@ -504,8 +502,6 @@ fn names(ir: &CadIr) -> Vec<Option<&str>> {
         .collect()
 }
 
-/// A label owned by the wrapper record `owner`; its stored name is
-/// `Feature {index}`.
 fn name_label(owner: u32, index: u32) -> crate::feature::PmDcFeatureLabel {
     crate::feature::tests::test_label(owner, index, crate::feature::FILLET_CLASS_ID, &[])
 }
@@ -576,7 +572,6 @@ fn every_decoded_history_state_names_its_joined_bodies() {
 #[test]
 fn ambiguous_label_or_wrapper_joins_leave_the_body_unnamed() {
     let (first, second) = (wrapper_at(7), wrapper_at(9));
-    // Two labels own one wrapper.
     let mut ir = model_with_bodies(&[("body:a", None)]);
     named(
         &mut ir,
@@ -585,7 +580,6 @@ fn ambiguous_label_or_wrapper_joins_leave_the_body_unnamed() {
         &[(&first, "body:a")],
     );
     assert_eq!(names(&ir), [None]);
-    // Two wrappers join one body.
     let mut ir = model_with_bodies(&[("body:a", None)]);
     named(
         &mut ir,

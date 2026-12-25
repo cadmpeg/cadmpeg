@@ -14,7 +14,6 @@ const CLASSES: [&str; 4] = [
     "JMPartOwner",
     "ReferencePlaneObject",
 ];
-/// The mirror plane of [`mirror_group`].
 const PLANE: u32 = 600;
 
 fn put(body: &mut Vec<u8>, at: usize, value: u32) {
@@ -24,7 +23,6 @@ fn put(body: &mut Vec<u8>, at: usize, value: u32) {
     body[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-/// A part with the function `function` after the item `previous`.
 fn part(id: u32, function: &str, previous: u32) -> Object {
     let mut body = part_body(function);
     let end = body.len();
@@ -37,7 +35,6 @@ fn part(id: u32, function: &str, previous: u32) -> Object {
     }
 }
 
-/// A pattern group that lists `members` after the item `previous`.
 fn pattern_group(id: u32, members: &[u32], previous: u32) -> Object {
     const NAME: &[u8] = b"JMUserDefinedPatternFunction\0";
     let mut body = vec![0; 239];
@@ -64,8 +61,6 @@ fn pattern_group(id: u32, members: &[u32], previous: u32) -> Object {
     }
 }
 
-/// A result list in the form of `count_before` and `stride` bytes, with
-/// `front` bytes before its count.
 fn result_list(front: usize, (first, stride): (usize, usize), ids: &[u32]) -> Vec<u8> {
     let mut body = vec![0; front];
     put(&mut body, front, u32::try_from(ids.len()).unwrap());
@@ -75,8 +70,6 @@ fn result_list(front: usize, (first, stride): (usize, usize), ids: &[u32]) -> Ve
     body
 }
 
-/// A mirror group with the result list `results`, which copies `seeds` after
-/// the part `previous`.
 fn mirror_group(id: u32, results: Vec<u8>, seeds: &[u32], previous: u32) -> Object {
     const NAME: &[u8] = b"JMMirrorCopyFunction\0";
     let mut body = results;
@@ -104,7 +97,6 @@ fn mirror_group(id: u32, results: Vec<u8>, seeds: &[u32], previous: u32) -> Obje
     }
 }
 
-/// A group with no function name that lists `ids`.
 fn result_group(id: u32, form: (usize, usize), ids: &[u32]) -> Object {
     Object {
         id,
@@ -114,7 +106,6 @@ fn result_group(id: u32, form: (usize, usize), ids: &[u32]) -> Object {
     }
 }
 
-/// The plane x = 20 mm.
 fn plane() -> Object {
     let mut body = vec![0; reference_plane::NORMAL + 24 - 8];
     body[reference_plane::POINT - 8..reference_plane::POINT]
@@ -129,7 +120,6 @@ fn plane() -> Object {
     }
 }
 
-/// A part owner that states the last built feature `last`.
 fn owner(last: u32) -> Object {
     use crate::layout::part_owner_rollback as rollback;
     let mut body = b"JMTransmigrateAssocFunction\0".to_vec();
@@ -154,11 +144,8 @@ fn read<T>(objects: &[Object], with: impl Fn(&Cluster<'_>, &TypeTable) -> T) -> 
     with(&cluster, &types)
 }
 
-/// Each listed object with the members of its group, if it is a group.
 type Order = Vec<(u32, Option<Vec<u32>>)>;
 
-/// The objects in the feature order, each with the members of a folder, and
-/// the last built feature.
 fn order(objects: &[Object]) -> (Order, u32) {
     let Navigator::Features { listed, last, .. } = read(objects, navigator) else {
         panic!("expected chain order");
@@ -180,7 +167,6 @@ fn ids(objects: &[Object]) -> Vec<u32> {
     order(objects).0.into_iter().map(|(id, _)| id).collect()
 }
 
-/// A protrusion and three holes, in the chain 90, 40, 10, 20.
 fn holes() -> Vec<Object> {
     vec![
         part(10, "JMHoleFunction", 40),

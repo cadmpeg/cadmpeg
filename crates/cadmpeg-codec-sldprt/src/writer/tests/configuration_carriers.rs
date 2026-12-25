@@ -50,8 +50,6 @@ fn unnamed_cube() -> cadmpeg_ir::CadIr {
     ir
 }
 
-/// A part with two configurations, each with its own partition, the second
-/// active.
 fn two_configuration_part() -> Vec<u8> {
     let mut source = outer_header();
     source.extend(make_block(
@@ -185,9 +183,6 @@ fn semantic_writer_round_trips_active_configuration() {
     }
 }
 
-/// Makes the configuration `name`, `stored` in the Keywords text, active, and
-/// reads it back from the written part. The source `attribute` holds the name
-/// without its control characters.
 fn round_trip_active_configuration(stored: &str, name: &str, attribute: &str) {
     let mut source = sldprt_with_keywords(
         format!(
@@ -731,7 +726,6 @@ fn the_stale_mark_sets_needs_update_on_the_named_configuration_rows() {
     );
 }
 
-/// Runs `run` in a decode session under the default policy.
 fn with_ctx<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();

@@ -168,7 +168,6 @@ fn one_pass_refuses_every_face_whose_pcurve_has_no_position() {
     for record_id in [3, 5] {
         let mut face = topology.faces[0].clone();
         face.record_id = record_id;
-        // No record has the identity of this p-curve.
         face.loops[0].members = e5_loop_members(&[90 + record_id], &[10], &[false]);
         topology.faces.push(face);
     }
@@ -309,7 +308,6 @@ fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
             }],
         });
     };
-    // Face 1 (bad, y=0) vs face 2 (y=5): tie refuses both symmetrically.
     add_face(&mut topology, 2, 11, 21, [32, 33], 5.0);
     let carriers = super::super::E5Carriers::new(&[], vec![xy_plane()]);
     let tie = crate::test_support::with_service_context(|ctx| {
@@ -328,7 +326,6 @@ fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
         ))
     );
 
-    // Adding face 3 (y=5) makes faces 2 and 3 a strict majority, refusing only face 1.
     add_face(&mut topology, 3, 12, 22, [34, 35], 5.0);
     let majority = crate::test_support::with_service_context(|ctx| {
         super::super::derive_e5_vertices(
@@ -447,7 +444,6 @@ fn e5_plane_carrier_keeps_the_stored_frame() {
     assert_eq!([uv.u, uv.v], [2.0, 3.0]);
 }
 
-/// A result reads its loops again after each refused face, up to a limit.
 #[test]
 fn a_refused_face_charges_one_more_reading_of_the_loops() {
     use super::super::{place_e5_vertices, E5Carriers, MEMBER_REREADS_FLOOR};

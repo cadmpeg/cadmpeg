@@ -56,9 +56,6 @@ fn carrier_chart_reversed(graph: &B5Graph, face: &B5Face) -> Option<bool> {
     }
 }
 
-/// Return the sense of `face` relative to its neutral carrier. The first
-/// framing control of a loop gives its traversal sense in the native chart, and
-/// `loop_orientation` gives its traversal sense in the shell.
 pub(super) fn native_carrier_face_sense(
     graph: &B5Graph,
     face: &B5Face,
@@ -138,9 +135,6 @@ pub(super) fn ownership_plan(
     }))
 }
 
-/// Select the traversal of each loop of the shell. The two uses of an edge are
-/// opposite. The loops of one face wind about one normal, and the signed shell
-/// roster selects that normal when it names the face.
 pub(super) fn orient_loop_members(
     ctx: &DecodeContext<'_>,
     graph: &B5Graph,
@@ -228,8 +222,6 @@ pub(super) fn orient_loop_members(
     Ok(Some(oriented))
 }
 
-/// Use each loop's native location control. Face-to-carrier orientation is
-/// independent of the outer/inner classification.
 fn b5_face_loops(
     _ctx: &DecodeContext<'_>,
     graph: &B5Graph,
@@ -273,15 +265,12 @@ fn b5_face_loops(
     })
 }
 
-/// References to the records emitted by the preceding B5 passes.
 pub(super) struct EmittedFaceInputs<'a> {
     pub(super) surface_ids: &'a HashMap<u32, SurfaceId>,
     pub(super) pcurve_uses: &'a PcurveUses,
     pub(super) edge_ids: &'a HashMap<u32, EdgeId>,
 }
 
-/// Emit the bodies, their ownership-derived regions and shells, and every
-/// face with its loops and coedges, closing radial-next rings by shared edge.
 pub(super) fn emit_faces(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,

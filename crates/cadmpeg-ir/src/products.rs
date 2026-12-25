@@ -259,7 +259,6 @@ pub fn stated_definitions(
         .filter(|definition| !definition.is_document_root())
 }
 
-/// The definitions that an occurrence of `model` places.
 pub(crate) fn placed_definitions(
     model: &crate::document::Model,
 ) -> std::collections::BTreeSet<&ProductDefinitionId> {

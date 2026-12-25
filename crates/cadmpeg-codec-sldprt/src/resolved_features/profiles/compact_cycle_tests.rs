@@ -5,8 +5,6 @@ use crate::design_read::nodes::Node;
 use crate::design_read::sketches::Sketch;
 use crate::records::{FeatureHistory, FeatureInputLane};
 
-/// The compact rectangle fixture with a sketch region whose chain cells name
-/// `addresses`, and the line class of those edges.
 fn region_cycle_fixture(addresses: [u16; 4]) -> (FeatureHistory, FeatureInputLane, Node) {
     let (history, mut lane, feature) =
         super::detached_legacy_sketch_tests::compact_profile_projection_fixture();
@@ -45,8 +43,6 @@ fn compact_cycle_projection_keeps_a_crossing_profile_and_notes_it() {
     let expected = project_compact(&history, &lane, &feature);
     assert_eq!(expected.1.len(), 1);
     assert_eq!(expected.2.len(), 4);
-    // The record states the segments and their join order; the crossing is a
-    // property of the stored coordinates, so the profile is kept with a note.
     assert_eq!(expected.1[0].profiles.len(), 1);
     assert_eq!(expected.1[0].profiles[0].len(), 4);
     assert_eq!(expected.3.len(), 1);
@@ -243,8 +239,6 @@ fn a_compact_sketch_places_its_walked_texts_once() {
         "{anchor:?}"
     );
 
-    // The marker pass that follows places no second copy and charges no
-    // drop for it.
     super::project_marker_backed_sketches_with_cache(
         context,
         &ctx,
@@ -266,7 +260,6 @@ fn a_compact_sketch_places_its_walked_texts_once() {
     let [text] = texts.as_slice() else {
         panic!("one placed text: {texts:#?}")
     };
-    // The marker sketch reads no profile, so the compact sketch stays.
     assert_eq!(text.sketch.as_str(), "sldprt:model:sketch#compact:1:30");
     assert!(
         sketches.iter().any(|sketch| sketch.id == text.sketch),

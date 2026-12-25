@@ -17,21 +17,14 @@ use cadmpeg_core::CodecError;
 use super::{SelectedEdge, StoredSelector};
 use crate::feature::history_states::{Closed, Cut, Stream, Walked};
 
-/// Cap of history states in which a part resolves treatment edges.
 // resource-cap: MAX_INPUT_STATES = 4
 const MAX_INPUT_STATES: usize = 8;
 
-/// Cap of the live records of the states in which a part resolves treatment
-/// edges, and of the named slots it looks up in the states after them.
 // resource-cap: MAX_INPUT_STATE_WORK = 4
 const MAX_INPUT_STATE_WORK: usize = 1 << 22;
 
-/// Depth of the record window of one input edge: the edge, its vertices and
-/// carrier, the points of the vertices, and the coedges, loops, and faces that
-/// use the edge.
 const WINDOW_DEPTH: usize = 4;
 
-/// One matched attribute of the archive.
 struct Attribute {
     /// Entity slot of the attribute record.
     slot: i64,
@@ -45,7 +38,6 @@ struct Attribute {
     qualifier: i64,
 }
 
-/// Whether a record of `kind` belongs to the window of an input edge.
 fn windowed(kind: &str) -> bool {
     matches!(
         kind,
@@ -62,10 +54,6 @@ fn windowed(kind: &str) -> bool {
     )
 }
 
-/// The matching attributes of every revision of `archive`, with their
-/// qualifiers. The join reads the attributes whose owner is an edge record
-/// whatever the qualifier; the owner check happens where a state selects the
-/// owner's live record.
 fn attributes(archive: &HashMap<i64, Record>, schema: u32) -> Vec<Attribute> {
     let mut attributes = Vec::new();
     for (&revision, record) in archive {
@@ -88,7 +76,6 @@ fn attributes(archive: &HashMap<i64, Record>, schema: u32) -> Vec<Attribute> {
     attributes
 }
 
-/// The entity slots that the attributes name, as records or as owners.
 fn named_slots(attributes: &[Attribute]) -> Vec<i64> {
     let mut slots = BTreeSet::new();
     for attribute in attributes {
@@ -98,12 +85,6 @@ fn named_slots(attributes: &[Attribute]) -> Vec<i64> {
     slots.into_iter().collect()
 }
 
-/// The edge slots that `pair` names in the state whose live revisions are
-/// `before`, that the state after it no longer holds at that revision, each
-/// with whether one of its kept attributes carries a qualifier other than
-/// zero. `after` holds the revision of each named slot in the later state. An
-/// attribute whose owner is not an edge record in the before state names no
-/// piece.
 fn pieces(
     attributes: &[Attribute],
     pair: (u32, u32),
@@ -137,7 +118,6 @@ fn pieces(
     pieces
 }
 
-/// The record of the revision that a state selects for `slot`.
 fn at<'a>(
     archive: &'a HashMap<i64, Record>,
     versions: &BTreeMap<i64, i64>,
@@ -146,9 +126,6 @@ fn at<'a>(
     archive.get(versions.get(&slot)?)
 }
 
-/// The records that `roots` reach through references in a state, by entity
-/// slot. The walk stops at [`WINDOW_DEPTH`] and at records outside
-/// [`windowed`].
 fn window<'a>(
     archive: &'a HashMap<i64, Record>,
     versions: &BTreeMap<i64, i64>,
@@ -189,9 +166,6 @@ fn window<'a>(
     records
 }
 
-/// The input-state edge of each listed selector, by selector source index. A
-/// selector with no piece that the treatment's step removes or changes, or
-/// with no resolvable geometry, has no input-state edge.
 fn resolve(
     ctx: &DecodeContext<'_>,
     stream: Stream<'_>,
@@ -262,10 +236,6 @@ fn resolve(
     Ok(edges)
 }
 
-/// The input-state edge of each selector of `wanted`, by selector source
-/// index. A feature resolves the state one older than the state that first
-/// names it, and `wanted` lists the selectors that each feature's edge items
-/// name.
 pub(super) fn selected(
     ctx: &DecodeContext<'_>,
     closed: &Closed<'_>,

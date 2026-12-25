@@ -34,7 +34,6 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// One matrix row: a document's declarations and what they must classify as.
 struct Case {
     /// What the test is about, for assertion context.
     label: &'static str,
@@ -50,10 +49,6 @@ struct Case {
     meta_version: Option<&'static str>,
 }
 
-/// Declarations spanning both gates, in both directions.
-///
-/// Both gates degrade rather than refuse, so every row here decodes; only the
-/// classification and the loss differ.
 const CASES: &[Case] = &[
     Case {
         label: "no RSeDb and no segment: nothing is declared",
@@ -138,15 +133,11 @@ impl Case {
     }
 }
 
-/// The one match a decode of `bytes` reports, with the losses beside it.
 fn decoded(bytes: &[u8]) -> (DialectMatch, Vec<LossNote>) {
     let decoded = InventorCodec
         .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
         .expect("both version gates degrade rather than refuse");
     let report = decoded.report();
-    // The report also carries the non-primary `acis:` kernel layer. These
-    // fixtures carry an ASM carrier, which is admitted at every save format, so
-    // the only dialect-unverified charge they can raise is the host's.
     let primary = report
         .dialects()
         .as_ref()
@@ -155,7 +146,6 @@ fn decoded(bytes: &[u8]) -> (DialectMatch, Vec<LossNote>) {
     (primary.clone(), report.losses.clone())
 }
 
-/// Whether `losses` charges [`InventorLossCode::SourceDialectUnverified`].
 fn charges_dialect_unverified(losses: &[LossNote]) -> bool {
     let expected = InventorLossCode::SourceDialectUnverified.kind();
     losses.iter().any(|loss| loss.code == expected)
@@ -339,11 +329,6 @@ fn coverage(bytes: &[u8]) -> std::collections::BTreeMap<String, usize> {
 
 #[test]
 fn a_foreign_declaration_is_read_with_the_verified_grammar_not_declined() {
-    // The unverified label is earned by the declaration, and the streams are
-    // still read: every foreign-declaration document covers exactly what the
-    // verified one covers, because the schema-31 and version-8 grammars are
-    // applied to it rather than withheld. A decline would show up here as an
-    // empty registry, empty metadata, or both.
     let verified = coverage(&primary_envelope_fixture_with(
         EnvelopeDeclarations::default(),
     ));

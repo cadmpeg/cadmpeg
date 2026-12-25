@@ -165,8 +165,6 @@ pub(crate) fn trim_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     trim_fixture_with(false)
 }
 
-/// Work-plane trim over the work plane at ordinal 42; `side` is the slot-6
-/// Boolean.
 pub(crate) fn plane_trim_fixture(side: bool) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     let (mut source, mut properties) = trim_fixture_with(side);
     set_kind(

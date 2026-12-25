@@ -11,7 +11,6 @@ use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBR
 
 const TYPE_GUID: &str = "10506394-5BEB-4090-9B33-CF4AC5EBF26D";
 
-/// How a record stores its path.
 #[derive(Clone, Copy)]
 pub(crate) enum StoredPath {
     /// References, outermost first.
@@ -22,19 +21,14 @@ pub(crate) enum StoredPath {
     Numbers,
 }
 
-/// One occurrence-appearance record.
 #[derive(Clone)]
 pub(crate) struct Record {
-    /// The occurrence records of the path, outermost first. The map of the
-    /// record lists them innermost first.
     pub(crate) path: Vec<u64>,
-    /// An occurrence record in the map that is not in the path.
     pub(crate) beside: Option<u64>,
     pub(crate) stored: StoredPath,
     pub(crate) visual: &'static str,
     pub(crate) library: &'static str,
     pub(crate) version: u32,
-    /// The first member of the record.
     pub(crate) component: u32,
 }
 
@@ -55,9 +49,7 @@ impl Record {
         Self { stored, ..self }
     }
 
-    /// The bytes after the indexed header.
     pub(crate) fn payload(&self) -> Vec<u8> {
-        // The indexed header ends with eight zero bytes.
         let mut out = vec![0; 8];
         out.push(1);
         let members = std::iter::once(u64::from(self.component))
@@ -102,7 +94,6 @@ impl Record {
                 numbers(&mut out, 2);
             }
         }
-        // The root component and the attribute container.
         push_reference_u64(&mut out, 100);
         push_reference_u64(&mut out, 991);
         out
@@ -112,15 +103,11 @@ impl Record {
 /// The strings of the body-presentation record of the generated body.
 #[derive(Clone, Copy)]
 pub(crate) struct BodyRecord {
-    /// The token of the physical material.
     pub(crate) material: &'static str,
     pub(crate) visual: &'static str,
-    /// The library id after the visual token.
     pub(crate) library: &'static str,
 }
 
-/// The nested module design, whose body belongs to component `300`, with
-/// `appearances` and with the strings `own` in the record of the body.
 pub(crate) fn f3d_with_occurrence_appearances(
     own: Option<BodyRecord>,
     appearances: &[Record],

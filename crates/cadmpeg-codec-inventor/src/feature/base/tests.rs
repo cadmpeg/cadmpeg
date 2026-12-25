@@ -193,13 +193,10 @@ fn holding(model: &CadIr) -> StateModel {
     StateModel::Model(crate::test_support::history_carrier::state_evidence(model))
 }
 
-/// Projects the two Base features of the fixture with a final model that
-/// holds no body key, and returns the transferred count and the losses.
 fn project_without_final_body(states: &Fixed) -> (usize, Vec<LossKind>) {
     project_records_without_final_body(fixtures(), states)
 }
 
-/// As `project_without_final_body`, for the given synthetic records.
 fn project_records_without_final_body(
     (design_recs, base_recs): (SyntheticRecords, BaseEnvelopeRecords),
     states: &Fixed,

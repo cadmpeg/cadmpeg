@@ -9,8 +9,6 @@ use cadmpeg_ir::topology::{FaceLoops, LoopBoundary, LoopRing, RegionUnstated};
 use crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file;
 use crate::IgesVersion;
 
-/// A tetrahedron solid as a document of another codec states it: with no
-/// IGES native records.
 pub(super) fn tetrahedron() -> cadmpeg_ir::CadIr {
     let mut ir = decode(explicit_tetrahedron_solid_file()).ir().clone();
     ir.native = cadmpeg_ir::native::Native::default();

@@ -437,8 +437,6 @@ fn sketch_records_use_the_primary_index_live_copy() {
     assert_eq!(points[0].owner_reference, None);
 }
 
-/// The sketch fixture with the bytes `at` replaced by `tail`, and the record
-/// offsets behind them moved by the change in length.
 fn with_replaced_tail(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -581,8 +579,6 @@ fn a_planar_tail_that_marks_a_fixed_line_reads_the_fixed_state() {
 fn frame_sketch_text_record_refuses_a_transform_that_is_not_a_planar_rotation() {
     let bytes = sketch_text_record(&[("textex_tag", 109)], [None, None], Some((1.0, 2.0, 0.25)));
     let at = bytes.len() - 128 - 30 - 11;
-    // A scaled basis, a third row that is not the identity's, and a bottom row
-    // that is not `(0, 0, 0, 1)` each leave the placement.
     for (element, value) in [(0usize, 2.0f64), (10, 0.5), (15, 2.0)] {
         let mut broken = bytes.clone();
         broken[at + element * 8..at + element * 8 + 8].copy_from_slice(&value.to_le_bytes());
@@ -605,7 +601,6 @@ fn frame_sketch_text_record_with_a_turned_over_plane_is_mirrored() {
     );
     assert_eq!(super::super::sketch_text_neutral_state(&text), Some(false));
 
-    // A turned-over plane with a rotation basis is not a rigid placement.
     let mut turned = bytes;
     turned[at + 10 * 8..at + 10 * 8 + 8].copy_from_slice(&(-1.0f64).to_le_bytes());
     assert!(decode_sketch_text(&turned).is_none());
@@ -652,8 +647,6 @@ fn txt_tag_outline_curve_with_weights(
     bytes
 }
 
-/// A `txt_tag` glyph outline: the counted curve blocks and `lines` counted
-/// 48-byte lines.
 fn txt_tag_outline(curves: &[Vec<u8>], lines: u32) -> Vec<u8> {
     let mut bytes = u32::try_from(curves.len())
         .expect("fixture value fits u32")
@@ -671,8 +664,6 @@ fn txt_tag_outline(curves: &[Vec<u8>], lines: u32) -> Vec<u8> {
     bytes
 }
 
-/// A `txt_tag` record with `outline` stored between the eight-byte lane that
-/// follows its anchor and the two zero bytes ahead of its text.
 fn txt_tag_sketch_text_record_with_outline(outline: &[u8]) -> Vec<u8> {
     let mut bytes =
         txt_tag_sketch_text_record_at(&[("txt_tag_base", 300)], &[261], &[261], (0.25, -1.5), 3);
@@ -707,12 +698,10 @@ fn a_txt_tag_outline_curve_outside_its_block_form_is_refused() {
     prefixed[1] = 1;
     assert!(!decodes(&prefixed, 1));
 
-    // Knot-array element size at offset 22: head 14, count 4, capacity 4.
     let mut element_size = curve.clone();
     element_size[22] = 4;
     assert!(!decodes(&element_size, 1));
 
-    // Knot-array capacity at offset 18, after the count 8 at offset 14.
     let mut capacity = curve.clone();
     capacity[18..22].copy_from_slice(&9u32.to_le_bytes());
     assert!(decodes(&capacity, 1));
@@ -757,7 +746,6 @@ fn a_txt_tag_outline_curve_outside_its_block_form_is_refused() {
         1
     ));
 
-    // A curve count one above the stored blocks reads the line count as a curve.
     let mut outline = txt_tag_outline(std::slice::from_ref(&curve), 1);
     outline[0] = 2;
     assert!(decode_sketch_text_at(&txt_tag_sketch_text_record_with_outline(&outline), 2).is_none());
@@ -821,8 +809,6 @@ fn sketch_text_record(
     bytes.extend_from_slice(&u32::from(frame.is_none()).to_le_bytes());
     bytes.push(u8::from(frame.is_none()));
     if let Some((anchor_u, anchor_v, rotation)) = frame {
-        // A planar rigid placement: the 2x2 rotation basis, the anchor in the
-        // last column, and the identity's third row and column.
         let (sin, cos) = rotation.sin_cos();
         for element in [
             cos, -sin, 0.0, anchor_u, sin, cos, 0.0, anchor_v, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
@@ -837,9 +823,6 @@ fn sketch_text_record(
     bytes
 }
 
-/// Build the indexed Design form of a `textex_tag` record. Its header carries
-/// a u32 record index and a nine-byte zero entity lane, and its class tail ends
-/// after the fixed frame suffix and owning-sketch reference.
 fn indexed_sketch_text_record(text_type: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     let push_ascii = |bytes: &mut Vec<u8>, value: &str| {
@@ -891,10 +874,6 @@ fn indexed_sketch_text_record(text_type: u32) -> Vec<u8> {
     bytes
 }
 
-/// An indexed record that closes with the legacy class tail: the text-type
-/// discriminator, the flag byte that repeats it, `matrix` when present, the
-/// thirty-byte trailing run, and the padded owner reference. The fixed suffix
-/// and padded owner reference of the plain indexed fixture are 42 bytes.
 fn indexed_sketch_text_record_with_class_tail(
     text_type: u32,
     matrix: Option<[f64; 16]>,
@@ -948,8 +927,6 @@ fn an_indexed_class_tail_is_refused_with_a_misplaced_or_non_rigid_transform() {
     .is_none());
 }
 
-/// Decode one sketch-text record at `class_version`, the version its Design
-/// `MetaStream` type table gives its class.
 fn decode_sketch_text_at(
     bytes: &[u8],
     class_version: u32,
@@ -965,17 +942,10 @@ fn decode_sketch_text_at(
     .unwrap()
 }
 
-/// Decode one sketch-text record at the class version that writes an identity
-/// key and the wider anchor run.
 fn decode_sketch_text(bytes: &[u8]) -> Option<crate::records::sketch_geometry::SketchText> {
     decode_sketch_text_at(bytes, 4)
 }
 
-/// Build one sketch-text record in the `txt_tag` identity form: `properties`
-/// are the property-block keys in stream order, `frame` is the leading block's
-/// reference run, `run` is the counted reference run after the text, `anchor`
-/// is the text anchor point in centimetres, and `class_version` selects the
-/// width of the run between the anchor and the text string.
 fn txt_tag_sketch_text_record_at(
     properties: &[(&str, u64)],
     frame: &[u32],
@@ -1008,7 +978,6 @@ fn txt_tag_sketch_text_record_at_with_rotation(
     push_ascii(&mut bytes, "329");
     bytes.extend_from_slice(&304u64.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
-    // The leading block: a reference and a u32 per entry.
     bytes.push(1);
     bytes.extend_from_slice(
         &(u32::try_from(frame.len()).expect("fixture value fits u32")).to_le_bytes(),
@@ -1027,7 +996,6 @@ fn txt_tag_sketch_text_record_at_with_rotation(
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(&rotation.to_le_bytes());
-    // Five bytes separate the rotation from the four f32 RGBA components.
     bytes.extend_from_slice(&[0; 5]);
     for component in [0.0f32, 0.3, 1.0, 1.0] {
         bytes.extend_from_slice(&component.to_le_bytes());

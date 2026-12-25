@@ -55,8 +55,6 @@ fn feature_carriers(records: Vec<FeatureRecord>) -> SourceUnitCarriers {
     carriers
 }
 
-/// The design of a model with `records`, `sections`, and one body, and the
-/// losses of its projection.
 fn project_model(
     records: Vec<FeatureRecord>,
     sections: Vec<crate::decode::section::Section>,
@@ -83,7 +81,6 @@ fn project_model(
         .findings
         .into_iter()
         .filter(|finding| finding.check == Check::Design)
-        // The model holds no native records: the projection alone ran.
         .filter(|finding| finding.rule.as_str() != "design.native-ref-does-not-resolve")
         .map(|finding| finding.message)
         .collect::<Vec<_>>();

@@ -131,7 +131,6 @@ fn enrich(input: &mut Input) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     )
 }
 
-/// The `Profile` property of the sweep.
 fn profile(input: &Input) -> Option<&str> {
     input.history.features[2]
         .properties
@@ -188,7 +187,6 @@ fn self_and_future_sources_do_not_bind_a_producer() {
     }
 }
 
-/// The lane of `input` as another configuration states it.
 fn other_configuration(input: &Input) -> FeatureInputLane {
     let mut other = input.lane.clone();
     other.id = "lane#8".into();
@@ -266,8 +264,6 @@ fn a_section_feature_identifier_states_the_sketch_and_the_loss() {
 fn a_declared_section_is_preferred_over_a_classless_candidate_and_charges_it() {
     let mut input = input(false, false, false);
     identified_reference(&mut input.lane.native_payload, 800, 21, 0x1f);
-    // The class token of the candidate, which no compact child prefix carries:
-    // the record of the candidate states the source.
     input.lane.native_payload[800..802].copy_from_slice(&0x80e1u16.to_le_bytes());
     let notes = enrich(&mut input);
     assert_eq!(profile(&input), Some("section"));

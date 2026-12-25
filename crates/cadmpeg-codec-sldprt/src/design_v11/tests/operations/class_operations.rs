@@ -130,8 +130,6 @@ fn the_named_bodies_of_a_feature_keep_the_stored_ones_as_native_text() {
     }
 }
 
-/// A combine whose object names its target only leaves its tools unread, and
-/// takes the stored path of its tools where the record has one.
 #[test]
 fn a_combine_that_names_no_tool_does_not_state_an_empty_tool_list() {
     use crate::carchive::reader::WalkedEntity;
@@ -190,9 +188,6 @@ fn a_combine_that_names_no_tool_does_not_state_an_empty_tool_list() {
     }
 }
 
-/// The wall type and the thickness of a thin revolve state its wall. The
-/// second wall length stays a native option, which the loss names with or
-/// without a wall.
 #[test]
 fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
     use crate::design_v11::native_values;
@@ -240,7 +235,6 @@ fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
             Some(BodyForm::Thin(wall)) => Some(&wall.thickness),
             _ => None,
         };
-        // The profile is unread, so an open profile gives the side.
         match (wall, form) {
             (
                 Some(0 | 1),
@@ -384,9 +378,6 @@ fn a_body_split_names_its_tools_and_its_bodies() {
     }
 }
 
-/// A mesh feature takes the mesh of the feature that its object names, as a
-/// native pick within that feature, which is no unread operand. One that holds
-/// a mesh of its own takes none.
 #[test]
 fn a_mesh_feature_takes_the_mesh_of_the_feature_that_it_names() {
     use crate::carchive::reader::MeshSource;
@@ -437,8 +428,6 @@ fn a_mesh_feature_takes_the_mesh_of_the_feature_that_it_names() {
     assert!(typed.operations.iter().all(|note| note.code != native));
 }
 
-/// The operation of a combine whose record has the attribute text `stated`
-/// and whose object ends with `word`.
 fn combine_operation(stated: &str, word: Option<u32>) -> Option<BooleanOp> {
     let history =
         format!(r#"<Keywords Name="Part"><Feature Name="Combine1" id="9"{stated}/></Keywords>"#);

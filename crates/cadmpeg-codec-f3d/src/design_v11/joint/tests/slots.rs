@@ -17,10 +17,8 @@ const MOTION_TYPE: &str = "8C188F11-5D1B-4E1C-8E87-AF7214CA3C83";
 const JOINT: u32 = 10;
 const SCOPE: u32 = 11;
 const MOTION: u32 = 20;
-/// The freedom codes of each slot: the second is that of a ball joint.
 const CODES: [&[u32]; 6] = [&[0, 3], &[1, 4], &[2, 5], &[6], &[7], &[8]];
 
-/// One freedom, with values in radians or centimetres.
 #[derive(Debug, Clone, Copy, Default)]
 struct Freedom {
     code: u32,
@@ -40,7 +38,6 @@ fn free(code: u32) -> Freedom {
     }
 }
 
-/// The parent run with one parent, and an absent property block.
 fn parents(out: &mut Vec<u8>, parent: u32) {
     out.extend_from_slice(&[0; 4]);
     out.extend_from_slice(&0_u32.to_le_bytes());
@@ -51,7 +48,6 @@ fn parents(out: &mut Vec<u8>, parent: u32) {
     out.push(0);
 }
 
-/// The six slots, where `lane` writes the content of a filled slot.
 fn slots(out: &mut Vec<u8>, freedoms: &[Freedom], lane: impl Fn(&mut Vec<u8>, Freedom)) {
     for codes in CODES {
         let freedom = freedoms
@@ -81,8 +77,6 @@ fn joint_record(out: &mut Vec<u8>, freedoms: &[Freedom]) {
     });
 }
 
-/// The version-3 motion record of the same section, with one child reference
-/// for each filled slot.
 fn motion_record(out: &mut Vec<u8>, freedoms: &[Freedom]) {
     indexed_header(out, *b"368", MOTION);
     parents(out, JOINT);
@@ -124,7 +118,6 @@ fn record_type(offset: u64, guid: &str, version: u32, entity: u32) -> SegmentTyp
     .unwrap()
 }
 
-/// The motions that the records of one joint of `freedoms` state.
 fn motions(freedoms: &[Freedom]) -> Vec<DesignJointMotion> {
     let mut bulk = Vec::new();
     joint_record(&mut bulk, freedoms);
@@ -157,7 +150,6 @@ fn motions(freedoms: &[Freedom]) -> Vec<DesignJointMotion> {
     .motions
 }
 
-/// The motion and the limits that the joint feature states, with the losses.
 fn projected(freedoms: &[Freedom]) -> (JointMotion, Vec<AxisLimits>, Vec<LossNote>) {
     let motions = motions(freedoms);
     let [motion] = motions.as_slice() else {
@@ -170,13 +162,10 @@ fn projected(freedoms: &[Freedom]) -> (JointMotion, Vec<AxisLimits>, Vec<LossNot
     (motion, limits, losses)
 }
 
-/// The kind and the native options that the joint feature of `motion` states,
-/// with the losses.
 fn projected_from(motion: &DesignJointMotion) -> (JointKind, NativeOptions, Vec<LossNote>) {
     projected_within(motion, None)
 }
 
-/// [`projected_from`] for a joint whose scope stores `limits`.
 fn projected_within(
     motion: &DesignJointMotion,
     limits: Option<ScopeLimits>,
@@ -209,7 +198,6 @@ fn projected_within(
     (joint.kind.clone(), joint.native_options.clone(), losses)
 }
 
-/// The motion and the limits of a joint that charges no loss.
 fn stated(freedoms: &[Freedom]) -> (JointMotion, Vec<AxisLimits>) {
     let (motion, limits, losses) = projected(freedoms);
     assert!(losses.is_empty(), "{losses:?}");
@@ -228,7 +216,6 @@ fn rotation(axis: FrameAxis, minimum: f64, maximum: f64, rest: f64) -> AxisLimit
     }
 }
 
-/// `values` in millimetres.
 fn translation(axis: FrameAxis, minimum: f64, maximum: f64, rest: f64) -> AxisLimits {
     let length = |value| Some(Dimension::Literal(Length::new(value).unwrap()));
     AxisLimits::Translation {
@@ -241,7 +228,6 @@ fn translation(axis: FrameAxis, minimum: f64, maximum: f64, rest: f64) -> AxisLi
     }
 }
 
-/// A rotation about z from -0.5 to 1.25 radians, at rest at 0.25.
 const LIMITED_ROTATION: Freedom = Freedom {
     code: 2,
     range: Some([-0.5, 1.25, 0.25]),
@@ -249,7 +235,6 @@ const LIMITED_ROTATION: Freedom = Freedom {
     driven: None,
 };
 
-/// A translation from -2.5 to 7.5 mm, at rest at 5 mm.
 fn limited_translation(code: u32) -> Freedom {
     Freedom {
         range: Some([-0.25, 0.75, 0.5]),
@@ -320,7 +305,6 @@ fn a_locked_joint_and_a_joint_without_its_light_bulb_state_it_and_charge_it() {
     let [motion] = motions.as_mut_slice() else {
         panic!("one motion")
     };
-    // The feature states the suppression itself.
     for (suppressed, locked, light_bulb) in [
         (false, Some(false), true),
         (true, Some(false), true),
@@ -419,7 +403,6 @@ fn an_as_built_joint_and_a_rigid_group_state_the_state_of_their_motion_record() 
         if locked.is_some() || !light_bulb {
             charged.push(F3dLossCode::AssemblyJointStateNative.kind());
         }
-        // The light-bulb byte is that of a joint.
         if group && !light_bulb {
             charged.push(F3dLossCode::AssemblyRigidGroupLightBulbAssumed.kind());
         }
@@ -427,8 +410,6 @@ fn an_as_built_joint_and_a_rigid_group_state_the_state_of_their_motion_record() 
     }
 }
 
-/// The maximum in the entry of the rotation and that of its lane differ; the
-/// range is that of the lane.
 #[test]
 fn a_range_with_two_maxima_charges_that_the_joint_record_gives_it() {
     let mut motions = motions(&[LIMITED_ROTATION, limited_translation(8)]);
@@ -448,7 +429,6 @@ fn a_range_with_two_maxima_charges_that_the_joint_record_gives_it() {
         [F3dLossCode::AssemblyJointLimitsAssumed.kind()]
     );
 
-    // The motion record of another occurrence stores the other maximum.
     let entry_words = motion.entry_words.clone();
     motion.entry_words[0].maximum = Some(1.25);
     motion.instances = vec![crate::records::feature::joint_motion::DesignJointInstance {
@@ -471,8 +451,6 @@ fn a_range_from_the_scope_is_not_unread_without_a_lane() {
             maximum: finite(1.25),
         })
     };
-    // The scope gives the range of the rotation, and none of the slide or of
-    // one of two freedoms.
     for (freedoms, stated) in [
         (vec![free(2)], true),
         (vec![free(8)], false),
@@ -565,8 +543,6 @@ fn a_ball_joint_with_ranges_charges_that_they_stay_native() {
     assert_eq!(stated(&ball(None)), (JointMotion::Ball, Vec::new()));
 }
 
-/// The scope after the joint record binds the motion, and a slide along x
-/// leaves the connector frames as stored.
 #[test]
 fn a_slide_along_x_binds_to_its_scope_and_keeps_its_connector_frames() {
     use crate::records::feature::assembly::{

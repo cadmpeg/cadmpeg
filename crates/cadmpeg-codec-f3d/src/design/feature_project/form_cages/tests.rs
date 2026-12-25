@@ -47,8 +47,6 @@ fn indexed_frame(class: &[u8; 3], record_index: u32, length: usize) -> Vec<u8> {
     frame
 }
 
-/// A 132-byte serializer record that names the entry `entry_name` for
-/// `surface`.
 fn serializer_frame(class: &[u8; 3], record: u32, entry_name: &str, surface: u64) -> Vec<u8> {
     let mut serializer = indexed_frame(class, record, 132);
     serializer[21..25].copy_from_slice(&48u32.to_le_bytes());
@@ -425,7 +423,6 @@ fn push_marked(out: &mut Vec<u8>, record_index: u32) {
     out.extend_from_slice(&[0, 0]);
 }
 
-/// The reference runs of the form body record `body`.
 fn body_reference_runs(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -630,9 +627,6 @@ fn body_construction_with_losses(
     )
 }
 
-/// `body_construction_with_losses` over an archive whose active T-spline
-/// entries are `TSpline.<uuid>.tsm` for each of `entries`, with the ordinary
-/// cage-list membership `ordinary`.
 fn body_construction_in(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,

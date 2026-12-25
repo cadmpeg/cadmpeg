@@ -109,10 +109,6 @@ impl PmDcReference {
             .collect()
     }
 
-    /// The zero-based record ordinal this reference names.
-    ///
-    /// A `PmDc` reference is one-based. Index 0 is the null reference: it names
-    /// no record, and it is not the record at ordinal 0.
     pub(crate) fn record_ordinal(self) -> Option<u32> {
         self.index().checked_sub(1)
     }
@@ -150,7 +146,6 @@ pub(crate) const fn record_version_supported(version: u8) -> bool {
     matches!(version, 10 | 11 | 12 | 13 | 15..=31)
 }
 
-/// The zero u32 that segment major versions from 28 store after a record's `flags`.
 pub(crate) fn flags_extension(
     cursor: &mut Cursor<'_>,
     version: u8,
@@ -268,7 +263,6 @@ impl TryFrom<PmDcReferenceListWire> for PmDcReferenceList {
     }
 }
 
-/// A reference list with metadata whose format prefixes it with no marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PmDcPairedReferenceList<M> {
     #[cfg(test)]
@@ -386,7 +380,6 @@ impl PmDcU32List {
             .map_or(&[][..], |(_, values)| values.as_slice())
     }
 
-    /// A copy of the values under its own allocation charge.
     pub(crate) fn retained_values(
         &self,
         ctx: &DecodeContext<'_>,
@@ -424,8 +417,6 @@ impl TryFrom<PmDcU32ListWire> for PmDcU32List {
     }
 }
 
-/// Pairs a list's entries with its metadata, which a list stores exactly when it
-/// has entries. `Err` when one is present without the other.
 fn paired_items<M, T>(metadata: Option<M>, values: Vec<T>) -> Result<Option<(M, Vec<T>)>, ()> {
     match (metadata, values.is_empty()) {
         (None, true) => Ok(None),
@@ -475,8 +466,6 @@ pub(crate) fn content_header(
     header_with_stamps(cursor, version, stamps)
 }
 
-/// The content header of a record whose body starts with a state value. These
-/// headers store no stamps.
 pub(crate) fn state_content_header(
     cursor: &mut Cursor<'_>,
     version: u8,
@@ -611,7 +600,6 @@ impl<V> PmDcPairedMap<V> {
         })
     }
 
-    /// The map that carries no metadata and no entries.
     pub(crate) fn empty() -> Self {
         Self {
             #[cfg(test)]

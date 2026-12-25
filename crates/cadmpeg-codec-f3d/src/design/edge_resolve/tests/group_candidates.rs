@@ -22,7 +22,6 @@ fn fallback(
     );
 }
 
-/// The edges of state 7 that leave the operands `unresolved` out.
 fn partial(slots: &[i64], unresolved: &[&str]) -> GroupEdges {
     GroupEdges::State {
         state_id: 7,
@@ -94,7 +93,6 @@ fn hem_group_selects_the_changed_edge_outside_the_support_boundaries() {
         )
     };
     assert_eq!(resolve(Some(7)).complete(), Some((7, &[63][..])));
-    // Without a prior history state the transition edge has no input state.
     assert!(matches!(resolve(None), GroupEdges::Unread));
 }
 

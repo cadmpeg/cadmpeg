@@ -28,8 +28,6 @@ use crate::test_support::exchange::{decode_source, written_step};
 const EPS_ZERO_ANGLE_CONE_POINT: f64 = 1.0e-9;
 const ZERO_ANGLE_CONE_SAMPLES: [(f64, f64); 4] = [(0.0, 0.0), (0.3, 0.7), (-1.2, 1.1), (2.5, -0.4)];
 
-/// A unit cube whose first surface is a semi-angle 0 cone over a section of
-/// `radius` and `ratio`.
 fn zero_angle_cone_cube(radius: f64, ratio: f64) -> (CadIr, SolvedSurfaceGeometry) {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let cone = SolvedSurfaceGeometry::Cone(
@@ -134,9 +132,6 @@ fn zero_angle_elliptical_cone_round_trips_as_an_extruded_ellipse() {
     }
 }
 
-/// Plans `ir`, whose first surface has no STEP surface record, and reads the
-/// written file back: the faces on that surface are left out, the loss names
-/// them, and the other faces are written.
 pub(super) fn assert_first_surface_faces_omitted(ir: &CadIr) {
     let plan = StepCodec::default()
         .plan(
@@ -180,7 +175,6 @@ pub(super) fn assert_first_surface_faces_omitted(ir: &CadIr) {
     );
 }
 
-/// A semi-angle 0 cone of radius 0 is a line, which no STEP surface states.
 #[test]
 fn a_face_on_a_zero_angle_cone_of_zero_radius_is_left_out() {
     let (ir, _) = zero_angle_cone_cube(0.0, 1.0);
@@ -257,7 +251,6 @@ fn negative_cone_face_pcurve_is_written_in_reversed_chart() {
 
     let (text, report) = written_step(&ir, StepSchema::Ap214);
     assert!(text.contains("PCURVE("));
-    // The half-turn of the chart is applied to the pcurve itself.
     assert!(!text.contains("CURVE_REPLICA("));
     assert!(!text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_2D("));
     assert!(!report
@@ -310,7 +303,6 @@ fn unmappable_negative_cone_pcurve_loss_names_its_face() {
     }));
 }
 
-/// A unit cube whose first surface is a circular cone of `half_angle`.
 fn circular_cone_cube(half_angle: f64) -> CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
@@ -383,8 +375,6 @@ fn a_cone_past_a_right_angle_is_written_with_the_supplementary_semi_angle() {
     }
 }
 
-/// A semi-angle of `pi` is the semi-angle 0 cone, a cylinder over the origin
-/// section.
 #[test]
 fn a_half_turn_cone_is_written_as_its_cylinder() {
     let (text, report, decoded) =
@@ -428,7 +418,6 @@ fn a_pcurve_on_a_cone_past_a_right_angle_is_written_in_the_reversed_chart() {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::PcurveCarrierUnwritable.kind()));
-    // The chart's half-turn is applied to the pcurve itself.
     assert!(!text.contains("CURVE_REPLICA("), "{text}");
     assert!(
         !text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_2D("),
@@ -437,8 +426,6 @@ fn a_pcurve_on_a_cone_past_a_right_angle_is_written_in_the_reversed_chart() {
     assert_eq!(decoded.geometry.faces.len(), ir.geometry.faces.len());
 }
 
-/// Fail unless a unit cube whose surface `surface` is an elliptical cone with
-/// its origin at the height `origin_height` writes that cone as an exact net.
 #[track_caller]
 fn assert_cone_written_as_net(surface: usize, origin_height: f64, context: &str) {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -468,8 +455,6 @@ fn assert_cone_written_as_net(surface: usize, origin_height: f64, context: &str)
     );
 }
 
-/// An unplaced elliptical cone over a writable band is written as its exact
-/// rational net, not reduced to a circular cone.
 #[test]
 fn an_unplaced_elliptical_cone_is_written_as_an_exact_net() {
     assert_cone_written_as_net(
@@ -479,13 +464,9 @@ fn an_unplaced_elliptical_cone_is_written_as_an_exact_net() {
     );
 }
 
-/// A face that reaches the apex of an unplaced elliptical cone still writes
-/// the exact net, with its band end at the apex.
 #[test]
 fn an_elliptical_cone_face_that_reaches_the_apex_is_written_as_an_exact_net() {
     use cadmpeg_ir::math::portable::Portable;
-    // The front face spans the heights 0 and 10 over the axis; the cone's
-    // apex sits at the height of its lower vertices.
     let origin_height = 2.0 / 0.5_f64.portable_tan();
     assert_cone_written_as_net(
         2,

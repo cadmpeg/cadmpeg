@@ -158,24 +158,17 @@ fn a_head_differs_from_the_current_geometry_where_their_records_in_its_space_dif
     assert!(differs("f3d:brep/c:", &["f3d:brep/c:entity#1"]));
 }
 
-/// The Design stream of the timeline items of [`design`].
 const STREAM: &str = "f3d:timeline";
 
 fn feature_id(name: &str) -> FeatureId {
     FeatureId::mint(format!("test:design:feature#{name}")).expect("identity grammar")
 }
 
-/// A root scope and its document.
 struct Design {
     ir: CadIr,
     scope: Scope,
 }
 
-/// The operation of the fixture feature `name`: a joint, the placement of the
-/// occurrence that the name gives up to a `.`, a body move, a body removal, a
-/// rigid group, a new component, the `Remove` of a component (`unplace`), a
-/// derive (one that links no scope where the name is `derive`), or a mesh import where its name starts with that word, else an
-/// extrude.
 fn operation(name: &str) -> FeatureOperation {
     let family = FeatureOperation::unresolved;
     match name {
@@ -203,7 +196,6 @@ fn operation(name: &str) -> FeatureOperation {
     }
 }
 
-/// The native operation of source kind `kind`.
 fn native(kind: &str) -> FeatureOperation {
     FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("a codec name"),
@@ -213,9 +205,6 @@ fn native(kind: &str) -> FeatureOperation {
     }
 }
 
-/// A root scope whose timeline holds the features `names`, of the
-/// operations that [`operation`] gives them, with scope records 10 onward,
-/// whose current state is after the feature `at` and holds `bodies`.
 fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
     let mut ir = CadIr::empty();
     let mut members = Vec::new();
@@ -274,8 +263,6 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
     }
 }
 
-/// The tail of the item `record` that stores `state` and the no-result flag
-/// `s0` of a rolled-back item.
 fn rolled_back(record: u64, state: i64) -> Tails<'static> {
     let flags = DesignScopeTailFlags {
         suppression: [false; 2],
@@ -299,15 +286,10 @@ fn rolled_back(record: u64, state: i64) -> Tails<'static> {
     )])
 }
 
-/// The losses of the states of `design` in an archive with no model blob,
-/// after the evaluations go to its document.
 fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote> {
     project_blob(design, tails, &[], &[])
 }
 
-/// The losses of the states of `design` in an archive with the model blob
-/// `smbh`, whose states `body_states` hold a body, after the evaluations go to
-/// its document.
 fn project_blob(
     design: &mut Design,
     tails: &Tails<'_>,
@@ -395,7 +377,6 @@ fn a_scope_with_configurations_and_no_active_one_states_no_evaluation() {
     );
 }
 
-/// One stored history of a fixture: its blob name and stored state ids.
 struct Stored {
     name: &'static str,
     states: &'static [i64],
@@ -423,8 +404,6 @@ fn histories(stored: &[Stored]) -> Vec<History<'static>> {
         .collect()
 }
 
-/// A bound item of history `history` whose state is `state` and whose state
-/// before it is `previous`.
 fn bound(history: usize, state: i64, previous: Option<i64>) -> Kind {
     Kind::Bound {
         history,
@@ -433,7 +412,6 @@ fn bound(history: usize, state: i64, previous: Option<i64>) -> Kind {
     }
 }
 
-/// The heads of `histories`.
 fn heads(histories: &[History<'_>]) -> Vec<Option<i64>> {
     histories
         .iter()
@@ -441,9 +419,6 @@ fn heads(histories: &[History<'_>]) -> Vec<Option<i64>> {
         .collect()
 }
 
-/// The entries of the members of `design`, of kinds `kinds`, after the walk
-/// binds the states it places among the histories `stored` and marks the
-/// current position; and each state so placed.
 fn walk<'d>(
     design: &'d Design,
     kinds: Vec<Kind>,
@@ -452,8 +427,6 @@ fn walk<'d>(
     walk_deleting(design, kinds, &[], stored)
 }
 
-/// `walk`, where the item at position `n` deletes bodies of the history
-/// `deleted[n]`.
 fn walk_deleting<'d>(
     design: &'d Design,
     kinds: Vec<Kind>,
@@ -518,22 +491,17 @@ fn walk_deleting<'d>(
     (entries, inferred)
 }
 
-/// The plan of the walk of `walk` over the histories `stored`.
 fn plan_of(entries: &[Entry<'_>], stored: &[Stored]) -> Plan {
     let names = stored.iter().map(|stored| stored.name).collect::<Vec<_>>();
     plan(entries, &heads(&histories(stored)), &names)
 }
 
-/// A read history: its head state, the records of its head, and its
-/// stored states as the walk reads them.
 struct HistoryRead {
     read: Read,
     head_records: Topology,
     states: Vec<(Want, Result<StateRecords, String>)>,
 }
 
-/// A read history whose head `head` holds `records`, with the stored
-/// `states`.
 fn read(
     head: i64,
     records: Topology,
@@ -560,20 +528,12 @@ fn read(
     }
 }
 
-/// What a walk checks of the native records of each step, to take no
-/// state after a step that the evaluations stop at.
 struct Stopping<'r, 'c> {
     ctx: &'r DecodeContext<'c>,
     ir: &'r CadIr,
     fidelity: &'r SourceFidelity,
 }
 
-/// The walks of `reads` along the targets of `wants`, whose states keep
-/// the unnamed bodies of the head of each history with one of `owners` and
-/// the bodies of the keys of `consumed` that no item consumes. With
-/// `stopping`, a walk takes no state after a step that the evaluations
-/// stop at, nor a target past the item that the walks before it show the
-/// chain stops at, as the reader's walks do.
 #[allow(clippy::too_many_arguments)]
 fn walks(
     stopping: Option<&Stopping<'_, '_>>,
@@ -674,7 +634,6 @@ fn records(records: Topology) -> StateRecords {
     }
 }
 
-/// What the evaluations of a fixture state.
 struct Outcome {
     evaluations: Vec<Evaluation>,
     carried: Vec<UnknownRecord>,
@@ -685,8 +644,6 @@ struct Outcome {
     steps: Vec<usize>,
 }
 
-/// The evaluations of the items of `design`, of kinds `kinds`, from the
-/// `reads` of the histories `stored` with the consumed bodies `consumed`.
 fn run(
     design: &Design,
     kinds: Vec<Kind>,
@@ -706,7 +663,6 @@ fn run(
     )
 }
 
-/// [`run`] in a decode under `policy`.
 fn run_under(
     policy: &DecodePolicy,
     design: &Design,
@@ -721,8 +677,6 @@ fn run_under(
     )
 }
 
-/// [`run_under`], with walks that take each state of `reads` where
-/// `stopping` does not hold.
 #[allow(clippy::too_many_arguments)]
 fn run_stopping(
     stopping: bool,
@@ -885,7 +839,6 @@ fn content(evaluation: &Evaluation) -> (&StateBase, &StateDelta) {
     (&content.base, &content.delta)
 }
 
-/// The evaluations of `outcome`, which are the states after the features `of`.
 #[track_caller]
 fn evaluations_after<'o, const N: usize>(
     outcome: &'o Outcome,
@@ -903,7 +856,6 @@ fn evaluations_after<'o, const N: usize>(
     evaluations
 }
 
-/// [`run`] where no item consumes a body and no record has a source fidelity.
 fn run_unconsumed(
     design: &Design,
     kinds: Vec<Kind>,
@@ -917,8 +869,6 @@ fn run_unconsumed(
     run(design, kinds, stored, reads, &consumed, &no_fidelity())
 }
 
-/// The one history `BREP.x` of the states 1 and 2, and its read, where each
-/// state holds the point `p` at the place of its state id.
 fn two_state_fixture() -> (Vec<Stored>, Vec<Result<HistoryRead, String>>) {
     let stored = vec![Stored {
         name: "BREP.x",
@@ -1449,8 +1399,6 @@ fn a_state_keeps_the_current_name_of_a_changed_entity_and_drops_that_of_a_remove
     );
 }
 
-/// A design whose one earlier state holds a surface whose record is the
-/// native record `spline`, which the state holds with `bytes`.
 fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<HistoryRead, String>>, UnknownRecord) {
     let design = design(&["a", "c"], "c", Vec::new());
     let spline = UnknownId::mint("f3d:brep:spline#5").expect("identity grammar");

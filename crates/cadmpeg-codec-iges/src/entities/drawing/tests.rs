@@ -492,7 +492,6 @@ fn view_of(drawing: &Drawing) -> &View {
     view
 }
 
-/// The messages of the losses of `result` with the code `code`.
 fn messages(result: &DecodeResult, code: IgesLossCode) -> Vec<String> {
     cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
         .into_iter()

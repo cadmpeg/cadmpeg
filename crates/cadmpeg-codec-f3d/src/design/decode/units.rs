@@ -22,21 +22,13 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
 
-/// The collection names six unit systems.
 const UNIT_SYSTEM_COUNT: u32 = 6;
-/// Seventeen quantity families plus `ModelingLength` and `ModelingMass`.
 const UNIT_ENTRY_COUNT: u32 = 19;
-/// The type GUID of a unit-system record.
 const UNIT_SYSTEM_TYPE_GUID: &str = "21086CE0-C398-4b1b-9CD6-86F092429833";
-/// The system holding the document's active settings.
 const CUSTOM_SYSTEM: &str = "Custom";
-/// The property name of the `Custom` system's `ModelingLength` entry.
 const MODELING_LENGTH_PROPERTY: &str = "modelingLengthName";
-/// The namespace every unit-system record stores.
 const SYSTEM_NAMESPACE: &str = "NaFusion";
-/// The namespace every unit-entry record stores.
 const ENTRY_NAMESPACE: &str = "NsCommonData";
-/// The length unit names the `ModelingLength` entry takes.
 const LENGTH_UNIT_NAMES: [&str; 5] = ["millimeter", "centimeter", "meter", "inch", "foot"];
 
 /// Read one LP-ASCII field, returning it with the offset past its payload.
@@ -49,18 +41,14 @@ fn ascii_at(bytes: &[u8], at: usize) -> Option<(&str, usize)> {
     })
 }
 
-/// Read the `u32` field at `at` and check it equals `expected`, returning the
-/// offset past it.
 fn expect_u32(bytes: &[u8], at: usize, expected: u32) -> Option<usize> {
     (View::u32_le_at(bytes, at)? == expected).then(|| at + 4)
 }
 
-/// Check that the four bytes at `at` are zero, returning the offset past them.
 fn expect_zero_quad(bytes: &[u8], at: usize) -> Option<usize> {
     (bytes.get(at..at.checked_add(4)?)? == [0u8; 4]).then_some(at + 4)
 }
 
-/// Read a `u32 expected` count followed by that many reference slots.
 fn references<const N: usize>(bytes: &[u8], at: usize) -> Option<[u32; N]> {
     let mut position = expect_u32(bytes, at, u32::try_from(N).ok()?)?;
     let mut out = [0; N];
@@ -144,7 +132,6 @@ pub(crate) fn state_document_units(
     }
 }
 
-/// The loss that names a preset record read without its ten zero bytes.
 fn prefix_note(read: &LengthUnitRead) -> Option<LossNote> {
     read.prefix_assumed.then(|| {
         F3dLossCode::SettingsLengthUnitPrefixAssumed.note(format!(
@@ -155,7 +142,6 @@ fn prefix_note(read: &LengthUnitRead) -> Option<LossNote> {
     })
 }
 
-/// The loss that names the assumption a length unit rests on.
 fn assumption_note(read: &LengthUnitRead) -> Option<LossNote> {
     let unit = &read.unit;
     Some(match read.assumption? {
@@ -175,7 +161,6 @@ fn assumption_note(read: &LengthUnitRead) -> Option<LossNote> {
     })
 }
 
-/// The authoring units represented in CADIR.
 fn ir_unit_system(unit: &str) -> Option<cadmpeg_ir::design::units::UnitSystem> {
     use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
     let length = match unit {
@@ -250,7 +235,6 @@ fn decode_modeling_length_unit_with_offsets(
     None
 }
 
-/// The unit system that an `AssetSettings` record references.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveSystem {
     /// A preset system, with its fixed `ModelingLength` name.
@@ -266,7 +250,6 @@ enum ActiveSystem {
 }
 
 impl ActiveSystem {
-    /// The display length unit that the system states.
     fn unit(self) -> Option<&'static str> {
         match self {
             Self::Preset(unit) | Self::PresetNonzeroPrefix(unit) | Self::Custom(Some(unit)) => {
@@ -277,8 +260,6 @@ impl ActiveSystem {
     }
 }
 
-/// The `modelingLengthName` of the `ModelingLength` entry of the `Custom`
-/// unit-system record at `system_at`.
 fn custom_length_unit(
     bytes: &[u8],
     offsets: &IndexedRecordOffsets,
@@ -301,7 +282,6 @@ fn unit_record_key(at: usize) -> Option<usize> {
     at.checked_add(prefix::ZERO + prefix::ZERO_VALUE.len())
 }
 
-/// [`unit_record_key`] for a record whose ten-byte prefix holds zero bytes.
 fn zero_prefixed_key(bytes: &[u8], at: usize) -> Option<usize> {
     use crate::layout::unit_record_prefix as prefix;
     let zero = at.checked_add(prefix::ZERO)?;
@@ -392,7 +372,6 @@ pub(crate) fn decode_document_length_unit(scan: &ContainerScan) -> Option<String
     document_length_unit_read(scan).map(|read| read.unit)
 }
 
-/// The assumption that a document length unit rests on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UnitAssumption {
     /// The registered `AssetSettings` record names no readable unit system,
@@ -404,7 +383,6 @@ enum UnitAssumption {
     CollectionCustom,
 }
 
-/// A document length unit and the assumption it rests on, if any.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LengthUnitRead {
     unit: String,
@@ -413,7 +391,6 @@ struct LengthUnitRead {
     prefix_assumed: bool,
 }
 
-/// The unit of the first design `BulkStream` that states one.
 fn document_length_unit_read(scan: &ContainerScan) -> Option<LengthUnitRead> {
     for entry in scan
         .entries
@@ -434,9 +411,6 @@ fn document_length_unit_read(scan: &ContainerScan) -> Option<LengthUnitRead> {
     None
 }
 
-/// The length unit of one design `BulkStream`: the unit of the system that the
-/// registered `AssetSettings` record names, else the unit of the system that
-/// record 0 names, else the `Custom` value of the `UnitSystems` collection.
 fn stream_length_unit(
     bytes: &[u8],
     offsets: &IndexedRecordOffsets,
@@ -488,7 +462,6 @@ pub(crate) mod tests {
     use cadmpeg_ir::design::units::UnitSymbol;
     use cadmpeg_ir::report::loss::LossNote;
 
-    /// The six systems in collection order.
     const SYSTEMS: [&str; 6] = [
         "CmMKS",
         "MmMKS",
@@ -497,7 +470,6 @@ pub(crate) mod tests {
         "Imperial",
         CUSTOM_SYSTEM,
     ];
-    /// The nineteen unit entries a system stores, `ModelingLength` last but one.
     const ENTRIES: [&str; 19] = [
         "Length",
         "Mass",
@@ -532,14 +504,10 @@ pub(crate) mod tests {
         out.extend_from_slice(&[0u8; 6]);
     }
 
-    /// The first entry record index belonging to system `slot`.
     fn entry_base(slot: usize) -> u32 {
         100 + u32::try_from(slot).unwrap() * 19
     }
 
-    /// A design stream carrying the collection, its six systems, and every
-    /// system's nineteen unit entries. `lengths[slot]` is the `ModelingLength`
-    /// name that system stores.
     pub(crate) fn stream(lengths: [&str; 6]) -> Vec<u8> {
         let mut out = Vec::new();
         header(&mut out, 1);
@@ -630,9 +598,6 @@ pub(crate) mod tests {
         settings_at
     }
 
-    /// A stream whose collection holds `custom` in the `Custom` system,
-    /// followed by an `AssetSettings` record at `settings_record` that
-    /// references the `preset` system record 30.
     fn settings_stream(custom: &str, settings_record: u32, preset: &str) -> (Vec<u8>, usize) {
         let mut out = stream(["centimeter", "millimeter", "meter", "inch", "foot", custom]);
         let settings_at = append_settings(&mut out, settings_record, 30, preset);
@@ -711,9 +676,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// An archive whose Design stream is `bulk`, without a type table row for
-    /// `AssetSettings`.
-    /// The root length unit and the losses that stating it charges.
     fn stated(bulk: &[u8]) -> (Option<UnitSymbol>, Vec<LossNote>) {
         crate::test_support::zip_fixture::with_scan(
             &crate::test_support::zip_fixture::registered_archive(bulk, None),
@@ -781,7 +743,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Points the unit-system slot at record 30 with a typed reference.
     fn write_typed_unit_system(bytes: &mut [u8], settings_at: usize, type_guid: &str) {
         let mut typed = vec![1];
         typed.extend_from_slice(&30u64.to_le_bytes());

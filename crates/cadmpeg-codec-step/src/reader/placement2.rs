@@ -6,7 +6,6 @@ use cadmpeg_ir::units::HypotDirection2;
 use super::{named_parameter, ValueExt};
 use crate::parse::{Exchange, RawRecord, Value};
 
-/// A placement on a plane.
 #[derive(Clone, Copy)]
 pub(super) struct Placement2 {
     pub(super) origin: [f64; 2],
@@ -14,14 +13,11 @@ pub(super) struct Placement2 {
 }
 
 impl Placement2 {
-    /// Whether these are the axes of the frame itself.
     pub(super) fn is_frame(self) -> bool {
         self.origin == [0.0, 0.0] && self.x_axis == [1.0, 0.0]
     }
 }
 
-/// The location that an `AXIS2_PLACEMENT_2D` names, and the direction of its
-/// x axis where it states one.
 pub(super) fn placement2_references(record: &RawRecord) -> Option<(u64, Option<u64>)> {
     let location = named_parameter(record, "AXIS2_PLACEMENT_2D", 1)?.reference()?;
     let direction = match named_parameter(record, "AXIS2_PLACEMENT_2D", 2) {
@@ -31,7 +27,6 @@ pub(super) fn placement2_references(record: &RawRecord) -> Option<(u64, Option<u
     Some((location, direction))
 }
 
-/// The `AXIS2_PLACEMENT_2D` `id` with its origin scaled by `unit`.
 pub(super) fn placement2(exchange: &Exchange, id: u64, unit: f64) -> Option<Placement2> {
     let (location, x_axis) = placement2_references(exchange.records().get(id)?)?;
     Some(Placement2 {
@@ -43,7 +38,6 @@ pub(super) fn placement2(exchange: &Exchange, id: u64, unit: f64) -> Option<Plac
     })
 }
 
-/// A two-dimensional `CARTESIAN_POINT` scaled by `unit`.
 pub(super) fn point2(exchange: &Exchange, id: u64, unit: f64) -> Option<[f64; 2]> {
     let point = exchange.records().get(id)?;
     match named_parameter(point, "CARTESIAN_POINT", 1)?.list()? {
@@ -52,7 +46,6 @@ pub(super) fn point2(exchange: &Exchange, id: u64, unit: f64) -> Option<[f64; 2]
     }
 }
 
-/// A two-dimensional `DIRECTION` of unit length.
 pub(super) fn direction2(exchange: &Exchange, id: u64) -> Option<[f64; 2]> {
     let direction = exchange.records().get(id)?;
     match named_parameter(direction, "DIRECTION", 1)?.list()? {
@@ -66,8 +59,6 @@ pub(super) fn direction2(exchange: &Exchange, id: u64) -> Option<[f64; 2]> {
 mod tests {
     use super::placement2;
 
-    /// `ref_direction` is optional, and a value that is no direction is not
-    /// an omitted one.
     #[test]
     fn a_placement_without_a_direction_has_the_first_axis_and_a_wrong_direction_has_none() {
         let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=CARTESIAN_POINT('',(1.,2.));#2=DIRECTION('',(0.,5.));#3=AXIS2_PLACEMENT_2D('',#1,#2);#4=AXIS2_PLACEMENT_2D('',#1,$);#5=AXIS2_PLACEMENT_2D('',#1,.T.);#6=DIRECTION('',(0.,0.));#7=AXIS2_PLACEMENT_2D('',#1,#6);ENDSEC;END-ISO-10303-21;";

@@ -186,20 +186,17 @@ fn tapped_hole_thread_note_states_validated_minor_diameter_and_pitch() -> TestRe
     assert_eq!(fields.minor_diameter.map(PositiveLength::get), Some(3.242));
     assert_eq!(fields.pitch.map(PositiveLength::get), Some(0.7));
     assert!(!fields.is_partial());
-    // Either decimal separator reads the same value.
     definition.edit(|value| value.values[5] = "3,242".to_string());
     let fields = hole_fields(&source, &label, std::slice::from_ref(&definition), bore)
         .ok_or("missing hole thread fields")?;
     assert_eq!(fields.minor_diameter.map(PositiveLength::get), Some(3.242));
     assert!(!fields.is_partial());
-    // A minor diameter that differs from the bore stays native.
     definition.edit(|value| value.values[5] = "3.3".to_string());
     let fields = hole_fields(&source, &label, std::slice::from_ref(&definition), bore)
         .ok_or("missing hole thread fields")?;
     assert!(fields.minor_diameter.is_none());
     assert!(fields.pitch.is_some());
     assert!(fields.is_partial());
-    // A pitch that differs from the designation stays native.
     definition.edit(|value| {
         value.values[5] = "3.242".to_string();
         value.values[7] = "0.8".to_string();
@@ -209,7 +206,6 @@ fn tapped_hole_thread_note_states_validated_minor_diameter_and_pitch() -> TestRe
     assert!(fields.minor_diameter.is_some());
     assert!(fields.pitch.is_none());
     assert!(fields.is_partial());
-    // A thread-annotation label does not own the note for a hole.
     let mut thread_label = test_label(0, 1, crate::feature::THREAD_CLASS_ID, &[]);
     thread_label.edit(|value| value.save_version_major = 25);
     assert!(hole_fields(
@@ -219,7 +215,6 @@ fn tapped_hole_thread_note_states_validated_minor_diameter_and_pitch() -> TestRe
         bore
     )
     .is_none());
-    // No note owned by the hole states no thread.
     assert!(hole_fields(&source, &label, &[], bore).is_none());
     Ok(())
 }

@@ -2,8 +2,6 @@
 
 use super::*;
 
-/// An extrude whose result collection names `names`, resolved against the
-/// current bodies `current`.
 fn extrude_over_bodies(names: &[&str], current: &[&str]) -> operation::Operation {
     let mut recorded = extrude_record();
     let operation::Operation::Extrude { bodies, .. } = &mut recorded else {
@@ -29,7 +27,6 @@ fn extrude_over_bodies(names: &[&str], current: &[&str]) -> operation::Operation
     recorded
 }
 
-/// The named targets an extrude states, as wrapper names.
 fn stated_target_names(value: &FeatureOperation) -> Vec<String> {
     let FeatureOperation::Extrude(value) = value else {
         panic!("extrude");

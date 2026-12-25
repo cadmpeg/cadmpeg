@@ -4,8 +4,6 @@
 
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink, SketchInputLinks};
 
-/// The marker `id` of the feature `feature` in the lane `"lane"`, at `ordinal`
-/// and `offset`, with state value `1`.
 pub(crate) fn lane_marker(
     id: &str,
     feature: &str,
@@ -21,8 +19,6 @@ pub(crate) fn lane_marker(
     marker
 }
 
-/// The marker `id` of the feature `feature` in the lane `"lane"`, with no
-/// state value and no links.
 pub(crate) fn unstated_marker(
     id: &str,
     feature: &str,
@@ -36,8 +32,6 @@ pub(crate) fn unstated_marker(
     marker
 }
 
-/// Appends a point record with the +17 value `code` at `u`, `v` and returns its
-/// offset.
 pub(crate) fn coded_point_record(out: &mut Vec<u8>, code: u32, u: f64, v: f64) -> usize {
     let at = out.len();
     coded_record_head(out, code, 4);
@@ -50,7 +44,6 @@ pub(crate) fn coded_point_record(out: &mut Vec<u8>, code: u32, u: f64, v: f64) -
     at
 }
 
-/// The marker links of selector `selector`, one to each `(local_id, entity_ref)`.
 pub(crate) fn marker_links(selector: u16, links: &[(u16, &str)]) -> Option<SketchInputLinks> {
     SketchInputLinks::new(
         selector,
@@ -64,15 +57,12 @@ pub(crate) fn marker_links(selector: u16, links: &[(u16, &str)]) -> Option<Sketc
     )
 }
 
-/// Writes the head of a sketch marker record at `at`: `marker`, eight `ff`
-/// bytes and the f32 `-1`.
 pub(crate) fn put_marker_head(payload: &mut [u8], at: usize, marker: &[u8]) {
     payload[at..at + marker.len()].copy_from_slice(marker);
     payload[at + 5..at + 13].fill(0xff);
     payload[at + 13..at + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
 }
 
-/// A zeroed payload of `len` bytes that opens with [`put_marker_head`].
 pub(crate) fn marker_payload(marker: &[u8], len: usize) -> Vec<u8> {
     let mut payload = vec![0; len];
     put_marker_head(&mut payload, 0, marker);
@@ -97,7 +87,6 @@ pub(crate) fn coded_record_head(out: &mut Vec<u8>, code: u32, selector: u16) {
     out.extend_from_slice(&[0; 8]);
 }
 
-/// [`coded_record_head`] with code `1` and selector `4`.
 pub(crate) fn sketch_record_head(out: &mut Vec<u8>) {
     coded_record_head(out, 1, 4);
 }
@@ -159,15 +148,9 @@ pub(crate) fn spline_record(
 
 /// Where a record writes its u16 state.
 const STATE: usize = 29;
-/// Where a record writes its u16 selector.
 const SELECTOR: usize = 37;
-/// The selector bit of a construction curve.
 const SELECTOR_CONSTRUCTION_BIT: u16 = 8;
 
-/// A lane payload holding one `sgSketch` object with point records at
-/// `points` (metres) and curve records `(start, end, selector)` that are
-/// lines, each of state `1`, or `0` for a construction line. Returns the
-/// payload and the record offsets.
 pub(crate) fn framed_line_sketch(
     points: &[[f64; 2]],
     lines: &[(u16, u16, u16)],
@@ -182,8 +165,6 @@ pub(crate) fn framed_line_sketch(
     framed_line_sketch_with_states(points, &lines)
 }
 
-/// [`framed_line_sketch`] with curve records `(start, end, selector, state)`.
-/// The u32 after a record's endpoint indices repeats its state.
 pub(crate) fn framed_line_sketch_with_states(
     points: &[[f64; 2]],
     lines: &[(u16, u16, u16, u16)],

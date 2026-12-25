@@ -338,8 +338,6 @@ fn feature_using_one_of_two_profiles_in_a_set_selects_only_its_own_entities() {
     assert!(matches!(p0[0], PickTarget::SketchEntity(_)));
     assert!(matches!(p1[0], PickTarget::SketchEntity(_)));
 
-    // An extrude that names one of two non-empty profiles in a set selects
-    // only the named profile's curve entity.
     let doc_ext = build_doc(
         &[10],
         vec![

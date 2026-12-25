@@ -91,8 +91,6 @@ fn a_form_two_par_int_cur_decodes_as_its_support_isoline() {
                 .transpose()
                 .expect("decode the support isoline")
         };
-        // The poles of the support lie at x = 0, 1 in the first row and at
-        // x = 2, 3 in the second, in centimetres.
         let curve = isoline([1.0, 0.0], [1.0, 1.0]).expect("form-2 isoline");
         assert_eq!(curve.degree(), 1);
         assert_eq!(curve.knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
@@ -101,10 +99,7 @@ fn a_form_two_par_int_cur_decodes_as_its_support_isoline() {
             [Point3::new(10.0, 0.0, 0.0), Point3::new(30.0, 0.0, 0.0)]
         );
 
-        // A pcurve that crosses the support holds neither parameter fixed, so no
-        // NURBS curve reproduces it and the form is refused.
         assert!(isoline([0.0, 0.0], [1.0, 1.0]).is_none());
-        // A pcurve running only part of the support's domain would need a trim.
         assert!(isoline([1.0, 0.0], [1.0, 0.5]).is_none());
     }
 }

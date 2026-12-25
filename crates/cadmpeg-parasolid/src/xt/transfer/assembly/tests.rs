@@ -24,7 +24,6 @@ const PROFILES: XtProfiles<'static> = XtProfiles::new(
     &ParasolidAnnotationProfile,
 );
 
-/// The identity, type, part, transform, and assembly of one INSTANCE.
 type InstanceRow = (u32, Option<u8>, Option<u32>, Option<u32>, Option<u32>);
 
 const IDENTITY: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
@@ -64,10 +63,8 @@ fn body(ir: &mut CadIr, xmt: u32) {
     });
 }
 
-/// One occurrence's identity, owning part, position there, and placement rows.
 type OccurrenceRow<'a> = (&'a str, Option<&'a str>, usize, [[f64; 4]; 3]);
 
-/// The definitions of the parts the pass states, without the root definition.
 fn parts(ir: &CadIr) -> Vec<&ProductDefinition> {
     ir.model
         .product_definitions
@@ -76,9 +73,6 @@ fn parts(ir: &CadIr) -> Vec<&ProductDefinition> {
         .collect()
 }
 
-/// Each occurrence's identity, the part definition that owns it (`None` for
-/// the root definition), and its position among that definition's
-/// occurrences.
 fn occurrence_rows(ir: &CadIr) -> Vec<(&str, Option<&str>, usize)> {
     ir.model
         .occurrences

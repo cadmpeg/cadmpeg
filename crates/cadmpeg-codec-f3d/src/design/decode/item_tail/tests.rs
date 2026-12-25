@@ -8,7 +8,6 @@ const COMPANION: u64 = 42;
 const TIMESTAMPS: u64 = 43;
 const OWNER: u64 = 44;
 
-/// The slot of the tail after its results reference.
 #[derive(Clone, Copy, Debug)]
 enum Slot {
     Null,
@@ -63,8 +62,6 @@ fn read(bytes: &[u8]) -> Option<DesignScopeTailFlags> {
     read_with(bytes, &[])
 }
 
-/// Reads `bytes` in a stream that also stores the tracked-results tables
-/// `tables`.
 fn read_with(bytes: &[u8], tables: &[u64]) -> Option<DesignScopeTailFlags> {
     let mut types = HashMap::from([
         (RESULTS, vec![RESULTS_TYPE_GUID]),
@@ -103,8 +100,6 @@ fn the_slot_after_the_results_is_null_names_an_owner_record_or_is_omitted() {
     assert_eq!(read(&other), None);
 }
 
-/// With state byte 2 set and the slot omitted, the bytes from state byte 2 on
-/// are also a reference to record `256 * RESULTS + 1` and a null slot.
 #[test]
 fn a_tail_that_fits_two_slot_forms_states_nothing() {
     let shifted = 256 * RESULTS + 1;
@@ -134,14 +129,12 @@ fn item_record(states: [u32; 2], kind: &str, label: &str, linked: &[u64]) -> Vec
         local(&mut bytes, *target);
     }
     let mut tail = record([0; 3], true, [0, 0], Some(ITEM)).split_off(30);
-    // The state bytes, the results reference, and the null slot.
     let preceding = 3 + LOCAL_REFERENCE_LEN + 1;
     tail[preceding..preceding + 4].copy_from_slice(&states[1].to_le_bytes());
     bytes.extend(tail);
     bytes
 }
 
-/// Whether the item `bytes` of type `type_guid` is an unlinked derive context.
 fn unlinked_derive(bytes: &[u8], type_guid: &'static str) -> bool {
     let types = HashMap::from([
         (ITEM, vec![type_guid]),

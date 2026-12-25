@@ -46,7 +46,6 @@ fn parameter_loss(result: &cadmpeg_ir::codec::DecodeResult, key: &str, subject: 
     })
 }
 
-/// Whether the design feature is marked as stated in part.
 fn unstated(result: &cadmpeg_ir::codec::DecodeResult, native: &str) -> bool {
     let id = id("feature", native);
     result
@@ -1029,7 +1028,6 @@ fn vertex_item(vertex: &str, radius: &str) -> Value {
     ]})
 }
 
-/// The fixture fillet as a variable fillet on an edge from `v0` to `v1`.
 fn variable_fillet(items: &[Value], mut update: impl FnMut(&mut Value)) -> Vec<u8> {
     edit(&fixture("plate-fillet"), |path, document| {
         if path == "partstudios/studio/bodydetails/2.json" {

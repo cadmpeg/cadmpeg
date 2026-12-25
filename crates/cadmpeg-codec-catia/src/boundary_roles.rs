@@ -11,13 +11,10 @@ use cadmpeg_ir::topology::FaceLoops;
 use cadmpeg_ir::units::FinitePoint2;
 
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-10;
-/// Fraction of the local length inside which an axial angle is undefined.
 const EPS_AXIS_NEIGHBORHOOD: f64 = 1.0e-8;
 const PLANAR_SOURCE_ROUNDOFF_FACTOR: f64 = 3.0;
 const PLANAR_CURVE_FIT_TOLERANCE_MM: f64 = 0.002;
 
-/// Boundary points one planar face may state before its loops are left
-/// unclassified. Segment intersection and containment are quadratic in them.
 // resource-cap: MAX_PLANAR_BOUNDARY_POINTS = 4
 pub(crate) const MAX_PLANAR_BOUNDARY_POINTS: usize = 4096;
 
@@ -425,8 +422,6 @@ fn frame_axes(
     )
 }
 
-/// `raw` with each angle on the turn nearest the angle before it, and the
-/// whole turns from the first angle over the others back to it.
 fn unwrap_angles(raw: &[f64]) -> (Vec<f64>, f64) {
     let mut unwrapped: Vec<f64> = Vec::with_capacity(raw.len());
     for angle in raw.iter().copied() {

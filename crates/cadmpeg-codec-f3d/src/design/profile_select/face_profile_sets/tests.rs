@@ -38,7 +38,6 @@ const LIMITS: SearchLimits = SearchLimits {
     cap_faces: 256,
 };
 
-/// A cap reading without its passed-over candidates and dispute reason.
 #[derive(Debug, PartialEq)]
 enum Reading {
     Selected(Vec<i64>),
@@ -56,7 +55,6 @@ fn read(search: &CapSearch<'_>) -> Reading {
     }
 }
 
-/// The faces of the deleted-face reading when the transition updates none.
 fn deleted(
     preceding: &AsmHistoricalTopology,
     faces: &[i64],
@@ -105,8 +103,6 @@ fn caps_within(
     })
 }
 
-/// The cap reading when the transition changes `changed` and, with
-/// `new_body`, the Extrude makes a new body.
 fn caps_given(
     preceding: &AsmHistoricalTopology,
     topology: &AsmHistoricalTopology,
@@ -149,17 +145,14 @@ impl Faces {
         self.next
     }
 
-    /// Adds `face` over `[u0, u1] x [v0, v1]` at height `z`.
     fn rectangle(self, face: i64, (u0, v0): (f64, f64), (u1, v1): (f64, f64), z: f64) -> Self {
         self.polygon(face, &[(u0, v0), (u1, v0), (u1, v1), (u0, v1)], z)
     }
 
-    /// Adds `face` with one loop through `corners` at height `z`.
     fn polygon(self, face: i64, corners: &[(f64, f64)], z: f64) -> Self {
         self.face_with_loops(face, &[corners], z)
     }
 
-    /// Adds `face` with one loop through each corner list at height `z`.
     fn face_with_loops(mut self, face: i64, loops: &[&[(f64, f64)]], z: f64) -> Self {
         let loop_ids: Vec<i64> = loops.iter().map(|_| self.id()).collect();
         let surface = self.id();
@@ -242,7 +235,6 @@ impl Faces {
     }
 }
 
-/// Faces 1, 2 and 3 side by side on the plane z = 0, and face 4 below them.
 fn preceding() -> AsmHistoricalTopology {
     Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
@@ -252,7 +244,6 @@ fn preceding() -> AsmHistoricalTopology {
         .topology
 }
 
-/// One inserted cap, face 10, over `[0, u] x [0, 1]` at z = -2.
 fn capped(u: f64) -> AsmHistoricalTopology {
     Faces::new()
         .rectangle(10, (0.0, 0.0), (u, 1.0), -2.0)
@@ -353,8 +344,6 @@ fn one_unreadable_cap_voids_the_caps_beside_it() {
 
 #[test]
 fn faces_that_miss_a_cap_corner_prove_nothing() {
-    // Face 2 lacks the corner (2, 1) of the cap by a triangle far below the
-    // area tolerance; the cap corner then lies on no outline segment.
     let preceding = Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
         .polygon(
@@ -378,8 +367,6 @@ fn faces_that_miss_a_cap_corner_prove_nothing() {
 
 #[test]
 fn a_dent_off_the_cap_boundary_proves_nothing() {
-    // Face 2 dents the cap's top edge; the dent's inner vertex lies on no
-    // cap piece, while the area and the cap corners still agree.
     let preceding = Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
         .polygon(
@@ -403,7 +390,6 @@ fn a_dent_off_the_cap_boundary_proves_nothing() {
     );
 }
 
-/// The unit square of face 1 and an unreadable face 2 over `lo` to `hi`.
 fn with_unreadable(lo: (f64, f64), hi: (f64, f64)) -> AsmHistoricalTopology {
     let readable = Faces::new().rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0);
     let last_readable = readable.next;
@@ -416,7 +402,6 @@ fn with_unreadable(lo: (f64, f64), hi: (f64, f64)) -> AsmHistoricalTopology {
 
 #[test]
 fn an_unreadable_face_around_a_cap_voids_the_cap_proof() {
-    // Face 2's vertices all lie outside the cap, and the cap lies inside it.
     let preceding = with_unreadable((-0.5, -0.5), (1.5, 1.5));
     assert_eq!(
         caps(&preceding, &capped(1.0), &[10], 2.0, 1, &[]),
@@ -445,7 +430,6 @@ fn an_unreadable_face_in_a_cap_disputes_a_selection_that_can_be_the_profile() {
 
 #[test]
 fn an_oversized_face_on_the_plane_caps_a_selection_that_can_be_the_profile() {
-    // Face 3 has five edges against a limit of four.
     let preceding = Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
         .rectangle(2, (1.0, 0.0), (2.0, 1.0), 0.0)
@@ -485,7 +469,6 @@ fn an_oversized_face_on_the_plane_caps_a_selection_that_can_be_the_profile() {
 
 #[test]
 fn an_unreadable_face_around_a_cap_in_its_hole_does_not_reach_it() {
-    // Face 2 rings the cap; the mean of its outer vertices lies in its hole.
     let readable = Faces::new().rectangle(1, (0.5, 0.5), (1.5, 1.5), 0.0);
     let last_readable = readable.next;
     let mut preceding = readable
@@ -613,7 +596,6 @@ fn a_face_whose_loops_cannot_be_read_reaches_every_cap() {
 
 #[test]
 fn a_sliver_face_on_the_cap_voids_the_cap_proof() {
-    // Face 2 is narrower than the sampling clearance.
     let preceding = Faces::new()
         .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
         .rectangle(2, (1.0, 0.0), (1.000_005, 1.0), 0.0)
@@ -744,7 +726,6 @@ fn state(
     )
 }
 
-/// Faces 1 and 2 give way to the cap 10 of a 2-deep cut; faces 3 and 4 stay.
 fn cut_history() -> AsmHistory {
     let mut current = capped(2.0);
     current.faces.extend([3, 4]);
@@ -752,7 +733,6 @@ fn cut_history() -> AsmHistory {
     history_to(current)
 }
 
-/// Faces 1 and 2 go without a cap; faces 3 and 4 stay.
 fn through_history() -> AsmHistory {
     history_to(AsmHistoricalTopology {
         faces: vec![3, 4].into(),
@@ -770,7 +750,6 @@ fn history_to(current: AsmHistoricalTopology) -> AsmHistory {
     )
 }
 
-/// What an extrusion of the group states, without its scope.
 struct Extrude {
     profile: ProfileRef,
     travel: ExtrudeTravel,
@@ -817,8 +796,6 @@ fn bind_with(
     )
 }
 
-/// The losses, where `contradicted` takes the groups whose transition states a
-/// face set that they do not take.
 fn bind_noting(
     (scope, groups): (&DesignParameterScope, &[DesignConstructionOperandGroup]),
     history: &AsmHistory,
@@ -983,7 +960,6 @@ fn without_a_cap_the_deleted_faces_on_the_resolved_plane_are_the_inferred_profil
 
 #[test]
 fn only_the_transition_from_the_previous_state_proves_a_profile() {
-    // State 2 repeats state 1, and state 3 is the cut.
     let mut current = capped(2.0);
     current.faces.extend([3, 4]);
     current.faces.sort_unstable();
@@ -1021,7 +997,6 @@ fn only_the_transition_from_the_previous_state_proves_a_profile() {
 
 #[test]
 fn a_cap_set_that_the_deleted_faces_contradict_stays_native() {
-    // The cap repeats faces 1 and 2; the transition deletes faces 1 and 3.
     let mut current = capped(2.0);
     current.faces.extend([2, 4]);
     current.faces.sort_unstable();
@@ -1045,8 +1020,6 @@ fn a_cap_set_that_the_deleted_faces_contradict_stays_native() {
 
 #[test]
 fn a_disputed_cap_keeps_the_deleted_faces_from_proving_with_a_loss() {
-    // The cap repeats faces 1, 2 and 3 for two members; the transition
-    // deletes faces 1 and 2.
     let mut current = capped(3.0);
     current.faces.extend([3, 4]);
     current.faces.sort_unstable();

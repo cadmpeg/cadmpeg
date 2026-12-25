@@ -31,7 +31,6 @@ fn loss_codes(structure: &Structure) -> Vec<cadmpeg_ir::report::loss::LossKind> 
         .collect()
 }
 
-/// A structure stream root over `definitions`.
 fn structure_stream(definitions: Vec<Node>) -> Vec<u8> {
     Node::list(0x02, definitions).encode()
 }

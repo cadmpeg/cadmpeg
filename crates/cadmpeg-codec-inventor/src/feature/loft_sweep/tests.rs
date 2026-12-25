@@ -62,7 +62,6 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
     assert!(losses[2]
         .message
         .starts_with("Retained 1 native Inventor surface loft"));
-    // A surface loft the wrapper guard refused is charged elsewhere.
     let refused = std::collections::HashSet::from(["surface".to_owned()]);
     assert!(retained_control_losses(nodes(&["LoftSurface"], "surface"), &refused).is_empty());
     assert_eq!(

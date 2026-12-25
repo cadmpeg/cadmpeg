@@ -8,7 +8,6 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::AnnotationBuilder;
 
-/// Feature 40 revolving one profile of `lines` about the section axis.
 fn revolved_outline(
     lines: &[([f64; 2], [f64; 2])],
 ) -> (

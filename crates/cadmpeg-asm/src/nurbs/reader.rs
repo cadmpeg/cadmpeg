@@ -8,11 +8,6 @@ use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsPoles3, WeightedPole3};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::NonZeroReal;
 
-/// Poles read from one record, each pole carrying the weight read from its own
-/// slot.
-///
-/// The record states a pole and its weight together, so the reader states rows
-/// and no reader downstream pairs a pole lane with a weight lane.
 #[derive(Debug, Clone)]
 pub(super) enum ReadPoles3 {
     /// A polynomial record: its poles carry no weight.
@@ -32,7 +27,6 @@ impl ReadPoles3 {
         }
     }
 
-    /// Add one pole with the weight its own slot states.
     pub(super) fn push(&mut self, point: Point3, weight: f64) -> Option<()> {
         match self {
             Self::Polynomial(points) => points.push(point),
@@ -44,7 +38,6 @@ impl ReadPoles3 {
         Some(())
     }
 
-    /// The poles as one lane, in the order they were read.
     pub(super) fn into_lane(self) -> NurbsPoles3 {
         match self {
             Self::Polynomial(points) => NurbsPoles3::Polynomial { points },
@@ -52,7 +45,6 @@ impl ReadPoles3 {
         }
     }
 
-    /// The poles as a `u`-major grid, read in the stream's `v`-major order.
     pub(super) fn into_transposed_grid(
         self,
         u_count: usize,
@@ -107,7 +99,6 @@ pub(super) enum BsplineMarker {
 }
 
 impl BsplineMarker {
-    /// Doubles per model-space control point.
     pub(super) fn cp_dims(self) -> usize {
         match self {
             Self::Nubs => 3,
@@ -115,7 +106,6 @@ impl BsplineMarker {
         }
     }
 
-    /// Whether poles carry homogeneous weights.
     pub(super) fn rational(self) -> bool {
         self == Self::Nurbs
     }
@@ -151,7 +141,6 @@ pub(super) fn marker_at(b: &[u8], pos: usize) -> Option<BsplineMarker> {
     }
 }
 
-/// Positions of every `nubs`/`nurbs` marker in `b`, in order.
 pub(super) fn marker_positions(b: &[u8]) -> Vec<usize> {
     let mut out = Vec::new();
     if b.len() < NUBS_MARKER.len() {
@@ -173,7 +162,6 @@ pub(crate) const MAX_NURBS_DEGREE: usize = 20;
 // resource-cap: MAX_EXPANDED_NURBS_KNOTS = 2
 const MAX_EXPANDED_NURBS_KNOTS: usize = MAX_NURBS_POLES + MAX_NURBS_DEGREE + 1;
 
-/// Checked expansion metadata for one unique-knot multiplicity table.
 pub(in crate::nurbs) struct KnotExpansionLayout {
     pub(super) n_poles: usize,
 }
@@ -211,8 +199,6 @@ pub struct KnotLayout {
     pub value_offsets: Vec<usize>,
 }
 
-/// Collect `count` control points in the marker-selected form from the doubles
-/// that `next` reads, scaling the positions to millimetres.
 pub(super) fn collect_poles(
     count: usize,
     marker: BsplineMarker,
@@ -229,7 +215,6 @@ pub(super) fn collect_poles(
     Some(poles)
 }
 
-/// CLOSURE enum value `2` denotes a periodic parametric direction.
 pub(super) fn is_periodic(enum_val: i64) -> bool {
     enum_val == 2
 }

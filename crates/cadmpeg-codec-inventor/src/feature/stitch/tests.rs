@@ -29,8 +29,6 @@ fn body(ordinal: u32) -> PmDcFeatureProperty {
     )
 }
 
-/// Ordinal 0 is the operand collection, 1 the result, 2 and 3 operands, and
-/// 4 and 5 the Booleans.
 fn properties(members: &[u32]) -> Vec<PmDcFeatureProperty> {
     vec![
         test_property(

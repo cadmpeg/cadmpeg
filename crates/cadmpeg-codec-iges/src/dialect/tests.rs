@@ -62,8 +62,6 @@ fn global_charges_dialect_unverified(global: &crate::global::GlobalRecord) -> bo
     dialect_loss(global).is_some_and(|note| expected.contains(&note.code))
 }
 
-/// One matrix row: a field-23 declaration and what each representation must
-/// classify it as.
 struct Case {
     /// Field 23 as written on the card; empty means the field is omitted.
     declaration: &'static str,
@@ -232,7 +230,6 @@ fn each_declaration_classifies_into_the_row_its_discriminants_match() {
     }
 }
 
-/// Whether `result` charges the dialect-unverified loss.
 fn charges_dialect_unverified(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
     result
         .report()
@@ -243,10 +240,6 @@ fn charges_dialect_unverified(result: &cadmpeg_ir::codec::DecodeResult) -> bool 
 
 #[test]
 fn a_legacy_fixed_ascii_declaration_decodes_into_its_own_row_unverified() {
-    // ANSI Y14.26M-1981 is version flag 2. It has a registry row of its own and
-    // no Global table this codec verified, so identity and admission part
-    // company: the row is named, and the admission says the grammar that read
-    // the file was a substitute.
     let bytes = point_file_with_global(&global_with_version_flag("2"));
     let decoded = detect_and_decode(bytes.clone());
 

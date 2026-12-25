@@ -109,8 +109,6 @@ impl<G: AsRef<str>, L> ReferenceFields<G, L> {
 }
 
 impl<G: AsRef<str>, L: AsRef<str>> ReferenceFields<G, L> {
-    /// The bytes of a complete non-null reference as the reference encoding
-    /// stores them, from its presence byte to its last field.
     pub(crate) fn encoded(&self) -> Option<Vec<u8>> {
         fn ascii<G: AsRef<str>>(out: &mut Vec<u8>, field: &ReadField<G>) -> Option<()> {
             match field {

@@ -14,9 +14,6 @@ use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 const COUNT_LEN: usize = 4;
 const NULL_LINK_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
-/// The extended prologue of an `UnStitch` scope whose every stored field
-/// matches the layout and whose face group heads the ordered-reference table,
-/// else `None`.
 pub(super) fn decode(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -65,7 +62,6 @@ pub(super) fn decode(
     })
 }
 
-/// The counted run of marked references at `cursor`, which moves past it.
 fn references(bytes: &[u8], cursor: &mut usize) -> Option<Vec<Located<u32>>> {
     let mut at = cursor.checked_add(COUNT_LEN)?;
     let count = bounded_len(

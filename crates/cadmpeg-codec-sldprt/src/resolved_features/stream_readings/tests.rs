@@ -89,7 +89,6 @@ fn rectangle(id: &str, width: f64, height: f64) -> [SketchEntity; 4] {
     })
 }
 
-/// `sketch` placed at `origin` with `normal` and `u_axis`.
 fn placed(mut sketch: Sketch, origin: [f64; 3], normal: [f64; 3], u_axis: [f64; 3]) -> Sketch {
     sketch.placement = placement(origin, normal, u_axis);
     sketch
@@ -104,8 +103,6 @@ fn placement(origin: [f64; 3], normal: [f64; 3], u_axis: [f64; 3]) -> SketchPlac
     .unwrap()
 }
 
-/// `marker_reading` for a marker reading whose entities are all planar and
-/// that no revolve takes.
 fn reading(marker: &Sketch, stream: &Sketch, entities: &EntityIndex<'_>) -> MarkerReading {
     marker_reading(
         marker,
@@ -117,10 +114,6 @@ fn reading(marker: &Sketch, stream: &Sketch, entities: &EntityIndex<'_>) -> Mark
     )
 }
 
-/// A marker reading of another loop binds in place of a stream reading of
-/// one circle in its plane; a marker reading that repeats the circle, as two
-/// half arcs placed elsewhere, does not, nor does one with an entity that
-/// is not planar.
 #[test]
 fn a_marker_reading_binds_in_place_of_a_lone_circle_it_does_not_repeat() {
     let whole = circle("whole", [5.0, 5.0], 10.0);
@@ -216,9 +209,6 @@ fn an_asymmetric_parallel_marker_reading_keeps_its_u_axis_only_with_the_same_nor
     );
 }
 
-/// A marker reading that a revolve takes as its profile binds on its own
-/// placement also where its normal is parallel to the stream circle's, with
-/// the same sense or the opposed one, and whatever the solid carries.
 #[test]
 fn a_parallel_revolve_profile_binds_on_its_own_placement() {
     let whole = circle("whole", [0.0, 0.0], 10.0);
@@ -285,10 +275,6 @@ fn a_marker_reading_that_holds_the_circle_among_other_loops_binds_where_the_soli
     );
 }
 
-/// A loop curve the solid's edges cannot test, an ellipse, gives no
-/// verdict: beside a circle on an edge, the marker reading binds as it does
-/// without a solid. A curve of another loop on no edge still decides, also
-/// where the ellipse's loop comes first.
 #[test]
 fn an_ellipse_loop_beside_a_circle_on_an_edge_gives_no_verdict() {
     let whole = circle("whole", [0.0, 0.0], 10.0);
@@ -328,8 +314,6 @@ fn an_ellipse_loop_beside_a_circle_on_an_edge_gives_no_verdict() {
     );
 }
 
-/// A solid of the given line edges, each from its two ends, and circular
-/// edges, each from its centre, axis and radius, built from its topology.
 pub(crate) fn solid(
     lines: &[([f64; 3], [f64; 3])],
     circles: &[([f64; 3], [f64; 3], f64)],
@@ -402,25 +386,16 @@ pub(crate) fn solid(
     SolidEdges::new(&edges, &vertices, &points, &curves)
 }
 
-/// The sides of the closed polygon through `corners`, as line edges.
 fn polygon_edges(corners: &[[f64; 3]]) -> Vec<([f64; 3], [f64; 3])> {
     (0..corners.len())
         .map(|index| (corners[index], corners[(index + 1) % corners.len()]))
         .collect()
 }
 
-/// The four sides of the 3-unit square at `[1, 2]` on the plane `z`, as
-/// line edges.
 fn square_edges(z: f64) -> Vec<([f64; 3], [f64; 3])> {
     polygon_edges(&[[1.0, 2.0, z], [4.0, 2.0, z], [4.0, 5.0, z], [1.0, 5.0, z]])
 }
 
-/// Where the solid carries the stream circle on its edges and not the
-/// marker reading's loops on the stream plane, a parallel marker reading
-/// leaves the stream circle bound and joins the model unbound. Where the
-/// solid carries the marker loops there, or does not carry the stream
-/// circle, it binds on the stream plane as before; a revolve's profile binds
-/// on its own placement whatever the solid carries.
 #[test]
 fn a_parallel_marker_reading_off_the_solid_leaves_a_stream_circle_on_it_bound() {
     let whole = circle("whole", [0.0, 0.0], 10.0);
@@ -485,8 +460,6 @@ fn added(loops: bool, open_curves: bool, free_points: bool) -> Addition {
     }
 }
 
-/// A marker box that repeats a stream box adds nothing; beside a stream
-/// box with a hole it adds nothing.
 #[test]
 fn a_marker_box_adds_loops_only_where_the_stream_loops_differ() {
     let stream_sides = rectangle("stream", 460.0, 60.0);

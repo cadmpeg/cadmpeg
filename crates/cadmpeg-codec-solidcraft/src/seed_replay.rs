@@ -11,7 +11,6 @@ use cadmpeg_ir::design::ops::body::{AdjustAgainst, PatternMethod};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
 
-/// The replay class of one seed feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SeedReplay {
     /// The seed tool is rigid and is transformed onto each copy.
@@ -22,7 +21,6 @@ pub(crate) enum SeedReplay {
     Other,
 }
 
-/// The replay class of a decoded operation.
 pub(crate) fn seed_replay(operation: &FeatureOperation) -> SeedReplay {
     match operation {
         FeatureOperation::Hole(_) => SeedReplay::Hole,
@@ -39,8 +37,6 @@ pub(crate) fn seed_replay(operation: &FeatureOperation) -> SeedReplay {
     }
 }
 
-/// The method a pattern of `replays` carries. Mixed and model-dependent seeds
-/// carry none, so the writer keeps its previous acceptance of an unstated method.
 pub(crate) fn decoded_method(replays: &[SeedReplay]) -> Option<PatternMethod> {
     if replays.is_empty() {
         return None;
@@ -56,8 +52,6 @@ pub(crate) fn decoded_method(replays: &[SeedReplay]) -> Option<PatternMethod> {
     }
 }
 
-/// Whether `method` is the replay of every seed. An unstated method stays
-/// accepted. A stated method that disagrees is refused, never cleared.
 pub(crate) fn admits_method(method: Option<&PatternMethod>, replays: &[SeedReplay]) -> bool {
     if replays.is_empty() {
         return false;

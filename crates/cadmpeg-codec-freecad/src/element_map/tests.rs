@@ -337,8 +337,6 @@ EndMap\n";
     assert_eq!(maps[0].maps[0].groups[0].children.len(), 1);
 }
 
-/// A side entry of another `BeginElementMap` version is a form without a
-/// reading, which the decode gives up as undecoded.
 #[test]
 fn a_side_entry_map_of_another_version_is_not_implemented() {
     let data = b"BeginElementMap v2\n1 PostfixCount 0\nMapCount 1\nEndMap\n";
@@ -348,9 +346,6 @@ fn a_side_entry_map_of_another_version_is_not_implemented() {
     assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
 }
 
-/// A `HasherIndex` that names no document string table is a dangling
-/// reference into the tables, which the decode reads in full: its note pins
-/// Warning.
 #[test]
 fn a_hasher_index_past_the_string_tables_is_a_dangling_reference() {
     let property = test_property(
@@ -747,7 +742,6 @@ fn rejects_ambiguous_shape_carriers() {
     ));
 }
 
-/// Asserts that the element map of the shape property `xml` is refused.
 #[track_caller]
 fn assert_element_map_refused(xml: &str) {
     let property = test_property("Part::PropertyPartShape", xml);
@@ -856,8 +850,6 @@ fn rejects_ambiguous_string_table_property_ownership() {
     ));
 }
 
-/// The geometry fixture with one child-map descriptor whose map index names
-/// no map, so that its element map cannot be read.
 fn unreadable_child_map_archive() -> Vec<u8> {
     let mut source = zip::ZipArchive::new(Cursor::new(GEOMETRY)).expect("geometry archive");
     let mut entries = Vec::new();
@@ -891,9 +883,6 @@ fn unreadable_child_map_archive() -> Vec<u8> {
     archive_entries(&references)
 }
 
-/// Whether `losses` state the element map the decode gave up, at its
-/// property's position in `Document.xml`, with one `record.unreadable` that
-/// carries the cause and no codec note beside it.
 fn element_map_given_up(losses: &[cadmpeg_ir::report::loss::LossNote]) -> bool {
     let given_up = losses
         .iter()
@@ -947,8 +936,6 @@ fn a_given_up_element_map_names_a_stored_property() {
     assert!(stored.contains(property.as_str()));
 }
 
-/// An element map the decoder gives up charges `record.unreadable` naming the
-/// map, so a pinned decode refuses.
 #[test]
 fn strict_decode_refuses_an_unreadable_element_map() {
     let mut options = DecodeOptions::default();

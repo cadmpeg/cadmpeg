@@ -131,7 +131,6 @@ fn mirror_source_resolves_to_the_current_body_of_its_wrapper() {
     };
     assert_eq!(&bodies[..], &[body]);
     assert_eq!(native, fixture.properties[2].id());
-    // A wrapper without a current body leaves the source unresolved.
     assert!(matches!(
         source_after(&std::collections::HashMap::new()),
         BodyDecision::Local { .. }

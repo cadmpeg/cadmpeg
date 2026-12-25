@@ -174,9 +174,6 @@ impl std::fmt::Display for WorkerFailure {
 
 impl std::error::Error for WorkerFailure {}
 
-// A large admitted part can require several minutes for one complete decode.
-// Keep the bound per worker so one pathological file cannot stall the profile,
-// while allowing the largest supported object-model sections to finish.
 const WORKER_TIMEOUT: Duration = Duration::from_secs(600);
 const NX_LOSS_NAMESPACE: &str = "nx";
 const EXTERNAL_ASSEMBLY_LOSS_CODE: &str = "assembly.components-external";
@@ -425,15 +422,6 @@ fn is_external_assembly_loss(code: &cadmpeg_ir::report::loss::LossKind) -> bool 
     code.namespace() == NX_LOSS_NAMESPACE && code.local_code() == EXTERNAL_ASSEMBLY_LOSS_CODE
 }
 
-/// Return the target's effective color under the neutral appearance contract.
-///
-/// An absent direct color is a complete no-assignment state when no
-/// topology-targeted binding exists. A direct color is sufficient when no
-/// topology-targeted binding exists. If a binding exists, it must be the sole
-/// binding and agree with the direct color; without a direct color it must
-/// resolve to exactly one appearance with a normalized base color.
-/// Source-carrier bindings and ambiguous target bindings do not supply a
-/// topology color.
 fn has_effective_color(ir: &CadIr, direct_color: Option<Color>, target: &AppearanceTarget) -> bool {
     let bindings = ir
         .model
@@ -458,9 +446,6 @@ fn has_effective_color(ir: &CadIr, direct_color: Option<Color>, target: &Appeara
         appearance.base_color
     });
 
-    // A body appearance is the base for every owned face that has no direct
-    // face color or face-scoped binding. Require unique topology ownership so
-    // an authored body appearance cannot inherit through an ambiguous face.
     if direct_color.is_none() && bindings.is_empty() {
         if let AppearanceTarget::Face(face_id) = target {
             let Some(body) = unique_face_body(ir, face_id) else {
@@ -543,8 +528,6 @@ fn canonical_sha256(
     }
 
     let mut writer = Sha256Writer(Sha256::new());
-    // A CADIR document is written through the one finite route, so a
-    // non-finite float is refused rather than digested as `null`.
     let canonical = cadmpeg_ir::hash::finite_json::to_canonical_json_string(ir)?;
     std::io::Write::write_all(&mut writer, canonical.as_bytes())
         .map_err(serde::ser::Error::custom)

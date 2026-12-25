@@ -136,7 +136,6 @@ fn cylinder_witness_selects_oblique_ellipse_arc_independently_of_height() {
     }
 }
 
-/// A radius-two cylinder about +Z and its circular section through the origin.
 fn radius_two_cylinder() -> (
     cadmpeg_ir::geometry::analytic::CylinderSurface,
     cadmpeg_ir::geometry::analytic::EllipseCurve,

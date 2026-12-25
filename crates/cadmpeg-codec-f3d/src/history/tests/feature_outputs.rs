@@ -363,12 +363,10 @@ fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
     };
     use cadmpeg_ir::math::Point3;
 
-    // 1-face closed solid (e.g. sphere or torus with 1 face, shell closed, coedges on edge >= 2)
     let closed_solid =
         solid_box_topology(1, Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0));
     assert!(super::super::historical_index::HistoricalBodyIndex::new(&closed_solid).is_solid(1));
 
-    // 2-face open sheet (edge 8 only has 1 coedge incidence, coedge 7)
     let open_sheet = AsmHistoricalTopology {
         bodies: vec![1].into(),
         body_regions: vec![AsmHistoricalRelation {

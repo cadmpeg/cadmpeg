@@ -189,7 +189,6 @@ fn names_precedence_preserves_utf8_index_commas_and_mbd_leaf() {
         .open("view0")
         .open("3dmodel")
         .open("includes")
-        // Node 0: UTF-8 UserIndexData beats wide option.
         .open("assempart0")
         .wide_user_option("name=`bad`");
     let mut node_entry = Vec::new();
@@ -200,7 +199,6 @@ fn names_precedence_preserves_utf8_index_commas_and_mbd_leaf() {
     node_entry.extend_from_slice(jp);
     s.raw(b"m").raw(&node_entry).close();
 
-    // Node 1: comma-bearing name= beats truncated refname= option.
     s.open("assempart1")
         .user_option("name=`Plate, 2mm`,mbd_comp_name=`top/sub/Fallback@1`")
         .open("reference")
@@ -208,14 +206,10 @@ fn names_precedence_preserves_utf8_index_commas_and_mbd_leaf() {
         .close()
         .close();
 
-    // Node 2: mbd_comp_name leaf before '@'.
     s.open("assempart2")
         .user_option("mbd_comp_name=`root/sub/Bracket@2`")
         .close();
 
-    // Node 3: direct include without part segment + relative path.
-    // config0/sheet0/view0/3dmodel/includes/instance3 has depth 6, so 7 `../`
-    // steps out to `/include library/`.
     s.open("instance3")
         .open("../../../../../../../model_0_include/shared/body0/sub0")
         .close()
@@ -328,7 +322,6 @@ fn drawing_view_2dmodel_detaildata_and_3dmodel_matrices_are_not_ignored() {
     let body = "/include library/model_0_include/shared/body0";
     let mut s = Stream::new();
     s.open("config0").open("sheet0");
-    // Two model views promote both views to group nodes.
     s.open("view0")
         .open("2dmodel")
         .modelling_matrix(&shift)
@@ -674,12 +667,10 @@ fn single_hidden_configuration_is_not_ambiguous() {
 #[test]
 fn inactive_and_active_ds_overrides_count_per_component_across_records() {
     let mut s = Stream::new();
-    // Inactive config0 carries component records split across separate U records.
     s.open("config0")
         .raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00])
         .open("displaystates")
         .open("disp0")
-        // Split path, colour, transmission across 3 records -> 1 override.
         .open("comp0")
         .user_option("path=assempart0")
         .user_option("color=1 0 0")
@@ -690,19 +681,16 @@ fn inactive_and_active_ds_overrides_count_per_component_across_records() {
         .close()
         .close()
         .close()
-        // Valid colour overwritten by invalid colour, no transmission -> 0 overrides.
         .open("comp1")
         .user_option("path=assempart1")
         .user_option("color=1 0 0")
         .user_option("color=invalid")
         .close()
-        // Valid path overwritten by empty path -> 0 overrides.
         .open("comp2")
         .user_option("path=assempart2")
         .user_option("transmission=0.5")
         .user_option("path=")
         .close()
-        // texscaleu and texscalev in separate records -> 1 texscale count.
         .open("comp3")
         .user_option("texscaleu=2")
         .user_option("texscalev=3")
@@ -710,7 +698,6 @@ fn inactive_and_active_ds_overrides_count_per_component_across_records() {
         .close()
         .close()
         .close();
-    // Active config1 matches the same per-component rule for texscale and name child.
     s.open("config1")
         .open("displaystates")
         .open("disp0")

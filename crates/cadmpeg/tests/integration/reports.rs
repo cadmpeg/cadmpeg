@@ -322,7 +322,6 @@ fn reporting_commands_take_report_for_the_report_file_and_force_to_replace_it() 
 
 #[test]
 fn validate_agrees_between_its_exit_code_printed_summary_and_report() {
-    // findings under `.check_report.findings` in the written report.
     let dir = tempdir().unwrap();
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let absent = format!("{}-absent", ir.geometry.faces[0].surface);
@@ -404,8 +403,6 @@ fn a_decode_sidecar_passed_as_the_model_is_named() {
     }
 }
 
-/// A cube with one vertex moved off its edges, so `check` has a finding for
-/// `repro` to cut, beside a decode sidecar that does not parse.
 fn cube_with_stale_sidecar(dir: &std::path::Path) -> std::path::PathBuf {
     let mut document = unit_cube().expect("unit cube fixture is admitted");
     document.geometry.points[0].set_position(

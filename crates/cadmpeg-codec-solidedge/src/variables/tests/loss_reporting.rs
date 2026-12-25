@@ -58,7 +58,6 @@ fn unreadable_name_manager_targets_charge_parameters_unread() {
     ]);
     let objects = vec![
         (0, 1, nm),
-        // Form 9 has no entry in the type table.
         (9, 21, dvo_payload(0.01, 1, 0x000F)),
         (2, 22, vec![0_u8; 16]),
         (1, 23, dvo_payload(0.03, 1, 0x000F)),
@@ -347,7 +346,6 @@ fn unnamed_sketch_dim_formulas_and_zero_m_links_emit_grouped_losses() {
     let objects = vec![
         (0, 1, nm),
         (1, 20, dvo_payload(1.0, 58, 0x000F)),
-        // Shadow copy (0x0100) omitted without loss.
         (1, 21, dvo_payload(1.0, 58, 0x010F)),
         (1, 22, dvo_payload(0.015, 1, 0x000F)),
         (2, 319, super::jdim_payload(1, 0.015, None, 52)),
@@ -356,7 +354,6 @@ fn unnamed_sketch_dim_formulas_and_zero_m_links_emit_grouped_losses() {
         (2, 322, super::jdim_payload(4, 0.010, None, 52)),
         (2, 323, super::jdim_payload(1, 0.015, None, 52)),
         (2, 324, super::jdim_payload(1, 0.015, None, 52)),
-        // Unemitted JDim (no sketch constraint) must not charge a loss.
         (2, 399, super::jdim_payload(1, 0.015, None, 52)),
         (3, 50, vec![0_u8; 16]),
         (4, 40, assoc_payload(&[(0x4000, 21), (0x8000, 20)], "0E$1")),

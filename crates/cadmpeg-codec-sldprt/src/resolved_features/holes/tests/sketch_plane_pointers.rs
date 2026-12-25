@@ -14,10 +14,8 @@ use std::collections::HashMap;
 
 type Frame = (Point3, Vector3, Vector3);
 
-/// The declared `moCompRefPlane_c` record of the helper payload.
 const DECLARED_RECORD: std::ops::Range<usize> = 27..27 + 67;
 
-/// A datum plane's feature number and frame, distinct from Front.
 const DATUM: u32 = 9;
 
 fn datum_frame() -> Frame {
@@ -28,9 +26,6 @@ fn datum_frame() -> Frame {
     )
 }
 
-/// Plane objects, then a profile object that holds no plane record:
-/// `[A: declared Front][B: declared datum][profile]`. Returns the payload and
-/// the extents of A, B and the profile.
 fn lane() -> (Vec<u8>, [(usize, usize); 3]) {
     let mut payload = super::profile_reference_plane_payload(false);
     let front_end = payload.len();

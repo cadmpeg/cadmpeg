@@ -11,12 +11,10 @@ fn text(bytes: &mut Vec<u8>, value: &str) {
     bytes.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
 }
 
-/// Read `frame` as an aggregate of a type version without a head text.
 fn component_properties(frame: &[u8]) -> Option<ComponentProperties> {
     super::component_properties(frame, 23)
 }
 
-/// The head up to its property block.
 fn start() -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"259", 22);
@@ -24,13 +22,11 @@ fn start() -> Vec<u8> {
     bytes
 }
 
-/// The byte and the scale that end the head.
 fn end_head(bytes: &mut Vec<u8>) {
     bytes.push(1);
     bytes.extend_from_slice(&1.0_f32.to_le_bytes());
 }
 
-/// A head whose property block is empty, or absent.
 fn head(block: bool) -> Vec<u8> {
     let mut bytes = start();
     bytes.push(u8::from(block));

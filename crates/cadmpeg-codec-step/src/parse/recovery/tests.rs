@@ -61,8 +61,6 @@ fn bounded_defects_preserve_independent_instances_and_exact_bytes() {
         let [loss] = losses.as_slice() else {
             panic!("one give-up for {defective}");
         };
-        // A real past the binary64 range is valid Part 21 text that the
-        // reader has no value for; every other defect breaks the grammar.
         let cause = if defective.contains("1.E999") {
             record_undecoded_kind()
         } else {
@@ -104,7 +102,6 @@ fn bounded_defects_preserve_independent_instances_and_exact_bytes() {
     }
 }
 
-/// The names (`#12`, `<name>`) of the records dropped with `statement`.
 fn dropped_names(statement: &crate::parse::GivenUpStatement) -> Vec<String> {
     statement
         .dropped
@@ -148,8 +145,6 @@ fn a_given_up_statement_names_the_records_that_need_it() {
     };
     let given_up = source.find("#2=").expect("given-up statement");
     let unresolved = source.find("#5=").expect("record with a missing reference");
-    // Each dependent is named by the id of the omitted record that keeps its
-    // source.
     let mut dropped = [dependent, transitive].map(|offset| format!("step:file:omitted#{offset}"));
     dropped.sort_unstable();
     let given_up_part = part_at(given_up, "#2=ITEM(%,3);");
@@ -167,7 +162,6 @@ fn a_given_up_statement_names_the_records_that_need_it() {
     assert!(losses
         .iter()
         .all(|loss| loss.code == record_unreadable_kind()));
-    // Each give-up is the one entry for its record.
     assert!(!decoded
         .report()
         .losses
@@ -208,8 +202,6 @@ fn a_set_loses_only_its_given_up_entries_and_a_positional_list_drops_its_record(
     };
     let mut dropped = dropped_names(statement);
     dropped.sort_unstable();
-    // #5 lists #2 in an aggregate of unknown order, and #7 nests it below
-    // the set's entries; both would shift the entries that follow it.
     assert_eq!(dropped, ["#3", "#5", "#7"]);
     assert_eq!(statement.lost, [(4, 3), (4, 2), (6, 5)]);
     assert_eq!(parsed.omitted_spans().len(), 3);
@@ -218,8 +210,6 @@ fn a_set_loses_only_its_given_up_entries_and_a_positional_list_drops_its_record(
         .any(|item| item.kind == ParseDiagnosticKind::RecordOmitted));
 }
 
-/// Decodes `data` with one `CARTESIAN_POINT`, #3, given up, and returns the
-/// source, the decode, and its one `record.unreadable` loss message.
 fn decode_with_point_three_given_up(data: &str) -> (String, cadmpeg_ir::DecodeResult, String) {
     let source = exchange(&format!(
         "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(1.,0.,0.));\
@@ -387,7 +377,6 @@ fn dangling_references_remove_transitive_dependents_without_removing_cycles() {
             .collect::<Vec<_>>(),
         [4, 5, 6]
     );
-    // #1 is a part of its own; #2 and #3 are dropped with it.
     let [statement] = parsed.given_up() else {
         panic!("one given-up statement");
     };
@@ -435,7 +424,6 @@ fn a_repeated_instance_name_keeps_its_first_statement() {
         let span = format!("bytes {start}..{}", start + copy.len());
         assert!(message.contains(&span), "{message} names {span}");
     }
-    // Each copy that differs from the first statement is a part of its own.
     let given_up = parsed
         .given_up()
         .iter()
@@ -480,8 +468,6 @@ fn a_defective_first_statement_gives_up_its_instance_name() {
         let [statement, copies @ ..] = parsed.given_up() else {
             panic!("a given-up definition in {definitions}");
         };
-        // The user #2 needs the given-up first statement; each later copy
-        // of #1 is read, not stated, and a part of its own.
         assert_eq!(dropped_names(statement), ["#2"]);
         assert_eq!(copies.len(), later);
         assert_eq!(parsed.omitted_spans().len(), 1);
@@ -607,9 +593,6 @@ fn strict_decode_rejects_the_reported_given_up_record() {
     );
 }
 
-/// A real past the binary64 range is valid Part 21 text that the reader has
-/// no value for: one `record.undecoded` give-up states its statement, and a
-/// pinned decode admits the document.
 #[test]
 fn a_pinned_decode_admits_a_real_past_the_binary64_range() {
     let mut options = DecodeOptions::default();

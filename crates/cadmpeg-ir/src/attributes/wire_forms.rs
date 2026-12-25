@@ -22,7 +22,6 @@ fn read<T: DeserializeOwned>(wire: &Value) -> Result<T, CodecError> {
     crate::design::read::from_str(&wire.to_string(), &ResourceLimits::desktop())
 }
 
-/// `wire` reads, and prints back as itself.
 fn reads_back<T: DeserializeOwned + Serialize + std::fmt::Debug>(wire: &Value) -> T {
     let value = read::<T>(wire).unwrap_or_else(|error| panic!("{wire} refused: {error}"));
     assert_eq!(&json::to_value(&value).unwrap(), wire);

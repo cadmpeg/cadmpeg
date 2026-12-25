@@ -646,13 +646,6 @@ fn collect_native_observations(
     Ok(())
 }
 
-/// Record every branch a feature operation selects, keyed by operation
-/// family.
-///
-/// A repeated operand carries the same branch taxonomy as a single operand, so
-/// a sequence field contributes its element branches under the enclosing path
-/// and neither the sequence field name nor an element index appears in the
-/// recorded name. The content of a tagged value takes the path of the value.
 fn collect_feature_branches(
     value: &Value,
     family: &str,
@@ -872,8 +865,6 @@ fn appearance_checks(
         let Some(owner) = binding.source_entity_id.as_deref() else {
             return Ok(false);
         };
-        // A shape payload's key extends its property's key, and the key of
-        // each record of the payload extends the payload's key.
         let owned = properties.iter().any(|(property_id, property)| {
             property.get("owner").and_then(Value::as_str) == Some(owner)
                 && property.get("name").and_then(Value::as_str) == Some("Shape")
@@ -972,8 +963,6 @@ fn semantic_fingerprint(mut ir: CadIr) -> Result<String, Box<dyn std::error::Err
         namespace.arenas_mut().remove("physical_ledger");
         namespace.arenas_mut().remove("byte_coverage");
         namespace.arenas_mut().remove("logical_ledger");
-        // An entry's stored form follows the compression of its archive
-        // member; its length and digest state the logical bytes.
         for record in namespace
             .arenas_mut()
             .remove("entries")

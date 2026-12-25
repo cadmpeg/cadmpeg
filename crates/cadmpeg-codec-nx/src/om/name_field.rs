@@ -14,7 +14,6 @@ enum Form<O, T> {
     },
 }
 
-/// A complete name frame. The type-free form starts at payload offset zero.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NameField<S, O = u64, T = Option<u64>> {
     form: Form<O, T>,
@@ -97,7 +96,6 @@ impl NameField<String, usize, ()> {
     }
 }
 
-/// Decode exact `66, compact_type, 03, declared_len, text, 00` fields.
 pub(crate) fn scan(bytes: &[u8]) -> Vec<NameField<&str, usize, ()>> {
     let mut fields = Vec::new();
     if bytes.first() == Some(&3) {

@@ -5,8 +5,6 @@ use super::{annotation, charged, cube, faces, read, write, StepLossCode, StepSch
 
 const PLANE: &str = "[[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0]]";
 
-/// Asserts that one annotation of `definition` is charged with `code` and a
-/// message that holds `what`.
 fn is_charged(targets: &Value, definition: &str, code: StepLossCode, what: &str) {
     let definition = definition.replace("PLANE", PLANE);
     let definition: Value = serde_json::from_str(&definition).expect("definition");

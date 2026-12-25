@@ -22,8 +22,6 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// One registry row: the fixture that has its form and the id it must classify
-/// into.
 struct Witness {
     /// Fixture basename under `tests/golden/fixtures`, or the name of the
     /// synthetic container of a row that cites the specification.
@@ -34,7 +32,6 @@ struct Witness {
     admitted: bool,
 }
 
-/// The witness of every `catia:` row, in registry order.
 const WITNESSES: &[Witness] = &[
     Witness {
         fixture: "standard_part.catpart",
@@ -78,10 +75,8 @@ const WITNESSES: &[Witness] = &[
     },
 ];
 
-/// The synthetic container that declares a part and stores no geometry.
 const DECLARED_CONTAINERS: &str = "declared containers";
 
-/// The bytes of one witness.
 fn fixture_bytes(name: &str) -> Vec<u8> {
     if name == DECLARED_CONTAINERS {
         return outer_container_catpart(b"design records").0;

@@ -17,7 +17,6 @@ const TIMESTAMPS: u64 = 73;
 const BASE_FEATURE: &str = "D7015B81-AB4D-4C89-BED7-AA4411E1964A";
 const REMOVE_BODY: &str = "4A782808-FBDD-4351-A10A-F7AE5693D330";
 
-/// The type GUID of each record of the stream.
 const TYPES: [(u64, &str); 8] = [
     (ITEM, PASTE_BODIES_TYPE_GUID),
     (OTHER_ITEM, PASTE_BODIES_TYPE_GUID),
@@ -29,15 +28,10 @@ const TYPES: [(u64, &str); 8] = [
     (TIMESTAMPS, TIMESTAMPS_TYPE_GUID),
 ];
 
-/// The record of the paste object `item`, whose associated references are
-/// `associated` and whose tail states a current result.
 fn record(item: u64, typed: bool, label: &str, associated: &[u64]) -> Vec<u8> {
     record_with((item, typed, label, associated), [0; 3], 0)
 }
 
-/// As [`record`], with the state bytes `state` and the no-result flag
-/// `no_result`. The plain tail stores a null slot after its results and a one
-/// before its flags; the typed tail stores neither.
 fn record_with(
     (item, typed, label, associated): (u64, bool, &str, &[u64]),
     state: [u8; 3],
@@ -84,7 +78,6 @@ fn record_with(
     bytes
 }
 
-/// The links of a timeline that lists the paste objects of `records`.
 fn links(records: &[(u64, Vec<u8>)]) -> Vec<(u64, u64)> {
     let mut bytes = Vec::new();
     let mut frames = HashMap::new();

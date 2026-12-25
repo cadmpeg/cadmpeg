@@ -26,7 +26,6 @@ use crate::document::CadIr;
 use crate::products::{ProductDefinition, Storage};
 use crate::validate::design::fixture::{self, assert_finding, id};
 
-/// Adds definition `key`, embedded, with no scope of its own.
 fn add_definition(ir: &mut CadIr, key: &str) {
     ir.model.product_definitions.push(ProductDefinition::new(
         id("definition", key),
@@ -60,8 +59,6 @@ fn an_own_occurrence_base_needs_the_prototypes_own_occurrence() {
     assert_no_finding_containing(&parent, FRAGMENT);
 }
 
-/// The fixture with a `Place` of `a` in its timeline and a `PlaceSet` of
-/// `a` and `b`, in the timeline where `ordered`, else in a group of its own.
 fn placed_twice(ordered: bool) -> CadIr {
     let mut ir = with(place("a", PlacementBase::Parent));
     own_occurrences(&mut ir, &["a", "b"]);
@@ -94,8 +91,6 @@ fn placements_of_one_occurrence_are_ordered() {
     assert_finding(&placed_twice(false), FRAGMENT);
 }
 
-/// `placed_twice(ordered)` with its `Place` a combine whose new component is
-/// `a`.
 fn combined(ordered: bool) -> CadIr {
     let mut ir = placed_twice(ordered);
     let mut creating = combine(
@@ -116,8 +111,6 @@ fn a_combine_is_before_every_placement_of_its_new_component() {
     assert_finding(&combined(false), FRAGMENT);
 }
 
-/// The fixture with an assembly `assembly` that has a scope of its own, and a
-/// definition `member` that the part places, and the assembly where `twice`.
 fn spanned(twice: bool) -> CadIr {
     let mut ir = fixture::document();
     add_definition(&mut ir, "assembly");

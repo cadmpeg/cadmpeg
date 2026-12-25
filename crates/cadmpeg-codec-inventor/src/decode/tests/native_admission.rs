@@ -501,8 +501,6 @@ fn ufrx_count_above_the_decoder_bound_is_undecoded() {
     );
 }
 
-/// A property section with an unsupported code page gives up its values.
-/// The set directory remains readable.
 #[test]
 fn property_section_in_an_unread_code_page_is_undecoded() {
     let value = b"abc\0";

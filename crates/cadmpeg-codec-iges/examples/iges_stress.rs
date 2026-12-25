@@ -81,13 +81,11 @@ impl Record {
         }
     }
 
-    /// One unsigned parameter, such as a Directory sequence.
     fn unsigned(&mut self, value: u64) {
         self.0.push(',');
         self.0.push_str(&value.to_string());
     }
 
-    /// One counted length, which is a decimal parameter already.
     fn count(&mut self, value: usize) {
         self.unsigned(cadmpeg_core::decode::u64_from_index(value));
     }
@@ -100,8 +98,6 @@ impl Record {
         }
         self.0.push_str(&(magnitude / 1000).to_string());
         self.0.push('.');
-        // A thousandths remainder is three digits wide, so the fixed field is
-        // written digit by digit rather than padded by a formatter.
         let thousandths = magnitude % 1000;
         for place in [100, 10, 1] {
             let digit =
@@ -237,11 +233,6 @@ fn parameter_card(
     card(out, &payload, b'P', sequence)
 }
 
-/// The Directory sequence of the entity at `index`: odd and one-based.
-///
-/// A `usize` position converts to `u64` with no loss on every supported
-/// target, so the sequence needs no range check. `right_aligned` refuses a
-/// sequence that does not fit its fixed card field.
 fn directory_sequence(index: usize) -> u64 {
     cadmpeg_core::decode::u64_from_index(index * 2 + 1)
 }

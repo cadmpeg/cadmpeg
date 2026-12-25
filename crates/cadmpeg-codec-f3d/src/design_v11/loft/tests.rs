@@ -23,8 +23,6 @@ const POINT: DesignOperandRole = DesignOperandRole::ROLE_0X21;
 const RAIL: DesignOperandRole = DesignOperandRole::ROLE_0X7;
 const BODIES: DesignOperandRole = DesignOperandRole::BODIES_B;
 
-/// A join whose sections and rails are the groups after `records` and at
-/// `rails`.
 fn lofted(
     records: &[u32],
     rails: &[u32],
@@ -57,7 +55,6 @@ fn guided(
 /// Offset of the result operation of a standard prefix in a scope at offset 0.
 const STANDARD_OPERATION: u64 = 29;
 
-/// A stored end condition without parameters.
 fn ended(value: u32) -> DesignLoftEndCondition {
     DesignLoftEndCondition {
         alignment: 0,
@@ -203,8 +200,6 @@ fn a_sole_rail_list_entry_is_a_rail_and_role_0x7_is_charged() {
     }
 }
 
-/// The Loft of two profiles whose first section has the parameters
-/// `Start Weight` and `Start TakeOff Angle` and whose last section is free.
 #[test]
 fn a_direction_condition_states_the_angle_and_the_weight_of_its_own_section() {
     let mut document = guided_document(
@@ -548,7 +543,6 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
     })
     .unwrap();
 
-    // Order 1: [square, sketch-point], Order 2: [sketch-point, square]
     for (order, expect_start) in [(&[99, 109][..], false), (&[109, 99][..], true)] {
         let mut loft_scope = scope(DesignFeatureKind::Loft);
         if let DesignScopePayloadMut::Loft(slot) = loft_scope.payload_mut() {
@@ -628,7 +622,6 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
         }
     }
 
-    // Spatial sketch point & WorkPoint also resolve to world 3D coordinates.
     for (operand, expected) in [
         (make_point_operand(111, 173, Some(1)), spatial_point_pos),
         (make_point_operand(111, 49, None), work_point_pos),

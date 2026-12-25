@@ -21,8 +21,6 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::regions::chains::{begun_by_least, chains, Chain, Link};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The curve uses of a chain, where `row` gives the external id of the curve at
-/// a position and whether its stored arc runs against its two vertices.
 fn chain_uses(
     sketch: &SketchId,
     links: Vec<Link>,
@@ -40,7 +38,6 @@ fn chain_uses(
         .collect()
 }
 
-/// Whether a segment is an arc that runs from its second point to its first.
 fn runs_against_its_points(segment: &FeatureSegment) -> bool {
     matches!(segment.kind, FeatureSegmentKind::Arc(_)) && segment.arc_orientation == Some(0)
 }
@@ -54,8 +51,6 @@ pub(in super::super) fn resolved_profile_chains(
         return resolved_segment_profile_chains(definition, sketch, emitted);
     };
     if !table.has_complete_bucket_frame() || !table.has_unique_external_ids() {
-        // A present trim table is authoritative; its failure cannot authorize
-        // the point-incidence fallback reserved for an absent table.
         return Vec::new();
     }
     let rows = table
@@ -110,7 +105,6 @@ fn resolved_segment_profile_chains(
                 )
         })
         .collect::<Vec<_>>();
-    // A segment runs from its lesser point here, so that a loop starts there.
     let points = rows
         .iter()
         .map(|segment| {
@@ -454,8 +448,6 @@ fn section_incidence_curve_family_evidence_with_solver_roles(
                 }
             }
         }
-        // Line-family roles are structural; type-six circular evidence is
-        // activity-dependent, like its radius-equality constraint.
         match (skamp.kind, skamp.items.as_slice()) {
             (5 | 7 | 8, [first, second])
                 if first.sense == 0
@@ -497,8 +489,6 @@ pub(in super::super) fn unique_section_incidence_curve_family(
     exactly_one(section_incidence_curve_family_evidence(definition, entity_id).iter())
 }
 
-/// The unique incidence family of an entity when its sense-zero type-35
-/// target roles supply no evidence.
 pub(in super::super) fn unique_section_incidence_curve_family_without_type35_target(
     definition: &crate::feature::definitions::FeatureDefinition,
     entity_id: u32,
@@ -513,9 +503,6 @@ pub(in super::super) fn unique_section_incidence_curve_family_without_type35_tar
     )
 }
 
-/// Narrow the endpoint-bearing families. Line evidence narrows a bounded
-/// curve or a line-or-arc to a line. Circular evidence narrows them to an arc.
-/// A line-or-arc narrows a bounded curve.
 pub(in super::super) fn normalize_section_incidence_curve_family_evidence(
     evidence: &mut IncidenceEvidence,
 ) {
@@ -641,8 +628,6 @@ mod tests {
         );
     }
 
-    /// A sketch outside the `creo:model:sketch` namespace, whose entities have
-    /// no identity.
     fn foreign_sketch() -> cadmpeg_ir::design::ids::SketchId {
         let sketch =
             cadmpeg_ir::design::ids::SketchId::mint("creo:test:sketch#917").expect("sketch ID");
@@ -804,8 +789,6 @@ mod tests {
         );
     }
 
-    /// The type-35 fixture with one further incidence of `kind` whose items
-    /// select `target` with `sense` and, for a two-item kind, the point 7.
     fn with_target_role(
         target: u32,
         opaque_target: bool,
@@ -838,7 +821,6 @@ mod tests {
         definition
     }
 
-    /// The unique family of `target` in the opaque-row and solver-only forms.
     fn target_families(kind: u32, sense: u32) -> [Option<SectionEntityIncidenceFamily>; 3] {
         let opaque_target = with_target_role(101, true, kind, sense);
         let solver_only_target = with_target_role(201, false, kind, sense);
@@ -851,7 +833,6 @@ mod tests {
 
     #[test]
     fn an_endpoint_role_keeps_the_type35_line_or_arc_family() {
-        // An inactive type-0 incidence selects the first endpoint of the target.
         assert_eq!(
             target_families(0, 2),
             [Some(SectionEntityIncidenceFamily::LineOrArc); 3]
@@ -860,7 +841,6 @@ mod tests {
 
     #[test]
     fn a_unary_line_role_narrows_the_type35_family_to_line() {
-        // An inactive unary horizontal incidence on the target.
         assert_eq!(
             target_families(1, 0),
             [Some(SectionEntityIncidenceFamily::Line); 3]
@@ -869,7 +849,6 @@ mod tests {
 
     #[test]
     fn a_center_role_narrows_the_type35_family_to_arc() {
-        // An inactive type-0 incidence selects the center of the target.
         assert_eq!(
             target_families(0, 4),
             [Some(SectionEntityIncidenceFamily::Arc); 3]

@@ -46,7 +46,6 @@ struct HoleFixture {
     label: PmDcFeatureLabel,
 }
 
-/// An extent enumeration at the first segment major version that uses its type value.
 fn extent_property(extent_type: i16, extent: u16) -> PmDcFeatureProperty {
     let property = test_property(
         2,

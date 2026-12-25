@@ -16,9 +16,6 @@ use crate::integration_tests::configuration_wire as wire;
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
 use crate::writer::generate::design::parameters::{native_or_neutral, ParameterSource};
 
-/// `ir` with the configuration table documents the generator writes for
-/// it, the configuration whose row the root record names, and the losses of
-/// the tables.
 fn generated_on(ir: &CadIr) -> (CadIr, Option<String>, Vec<LossNote>) {
     let rebased = rebased(ir);
     let target = rebased.as_ref().map_or(ir, |rebased| &rebased.ir);
@@ -67,8 +64,6 @@ fn generated_on(ir: &CadIr) -> (CadIr, Option<String>, Vec<LossNote>) {
     (out, plan.active().map(str::to_owned), losses)
 }
 
-/// `ir` with the configuration table documents the patch writes for it,
-/// whether it writes them, and the losses of the tables.
 fn patched_on(ir: &CadIr) -> (CadIr, bool, Vec<LossNote>) {
     let native = f3d_native(ir);
     let patched = patched(ir, &native, &ir.design, &BTreeMap::new()).unwrap();
@@ -80,8 +75,6 @@ fn patched_on(ir: &CadIr) -> (CadIr, bool, Vec<LossNote>) {
     (out, written, patched.losses)
 }
 
-/// The held fixture with the active configuration `A` overriding `W` to
-/// `9 mm`.
 fn overridden() -> (CadIr, wire::Fixture) {
     let (decoded, fixture) = wire::fixture(true);
     let mut ir = decoded.ir().clone();
@@ -92,8 +85,6 @@ fn overridden() -> (CadIr, wire::Fixture) {
     (ir, fixture)
 }
 
-/// The generator takes the override of the active configuration into the
-/// Design stream, so the active row states it and nothing is pinned.
 #[test]
 fn the_generator_writes_a_rebased_active_override_into_the_active_row() {
     let (ir, fixture) = overridden();

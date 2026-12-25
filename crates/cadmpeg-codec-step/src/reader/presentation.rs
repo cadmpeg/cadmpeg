@@ -471,7 +471,6 @@ pub(super) fn decode(
                 .all(|target| matches!(target, AppearanceTarget::Unresolved))
                 && instance_is_lost(exchange, target_step)
             {
-                // The binding drops with the record of its target.
                 exchange.lost().drop_record(
                     ids::presentation(
                         kind!("binding"),
@@ -507,7 +506,6 @@ pub(super) fn decode(
                     .entry(style_id)
                     .or_default()
                     .push(ir.model.appearance_bindings.len());
-                // An unresolved target has no id that states the item.
                 let source_entity_id = matches!(target, AppearanceTarget::Unresolved)
                     .then(|| format!("#{target_step}"));
                 ir.model.appearance_bindings.push(AppearanceBinding {
@@ -663,11 +661,6 @@ fn invisible_body_ids(
     Ok((body_ids, supported))
 }
 
-/// Collects the bodies that `id` hides and reports whether every item on
-/// the way is supported. `walked` maps each record already reached to
-/// `None` while it is on the current path and to its result after. A record
-/// that reaches a cycle is unsupported from any path, so a kept result holds
-/// for every later caller.
 fn collect_invisible_body_ids(
     id: u64,
     exchange: &Exchange,
@@ -762,9 +755,6 @@ fn collect_record_body_ids(
     Ok(found_reference && supported)
 }
 
-/// The style targets that `id` stands for, expanding geometric sets in
-/// order. `visited` holds every record already reached, so each target
-/// appears once, at its first occurrence.
 fn expand_style_targets(
     id: u64,
     exchange: &Exchange,
@@ -875,7 +865,6 @@ fn append_presentation_items(
     items.push(structure_item(id, exchange, entity_ids));
 }
 
-/// The occurrence or the annotation that record `id` states, or its number.
 fn structure_item(id: u64, exchange: &Exchange, entity_ids: &EntityIds<'_>) -> PresentationItem {
     let source = || PresentationItem::Source {
         source_id: super::step_source_id(id),
@@ -1105,11 +1094,6 @@ pub(super) fn styled_item_target(record: &RawRecord) -> Option<u64> {
     styled_item_parts(record).and_then(|parts| parts.target.reference())
 }
 
-/// The position of one styled item in override-depth order.
-///
-/// A style whose override walk revisits a style states no depth. Absence
-/// takes a position of its own, after every stated depth; it is not read as
-/// the deepest style.
 fn style_application_order(
     id: u64,
     exchange: &Exchange,
@@ -1244,8 +1228,6 @@ fn combine_color_resolutions(
     }
 }
 
-/// Small style searches keep their memo entries in the local frame. Wider
-/// graphs allocate checked ordered-map entries after the inline slots fill.
 #[derive(Default)]
 struct ColorCache {
     inline: [Option<((u64, StyleDomain), CachedColor)>; 8],
@@ -1369,7 +1351,6 @@ fn find_color(
                 .flat_map(|value| references(value, ctx))
             {
                 let reference = reference?;
-                // The recursive search caches the colour and records its losses.
                 find_color(
                     reference,
                     exchange,
@@ -1645,10 +1626,6 @@ enum StyleDomain {
     Point,
 }
 
-/// The style domain of `id`. `domains` keeps the domain of every record
-/// already resolved; a record that reaches a cycle resolves to
-/// [`StyleDomain::Any`] from any path, so a kept domain holds for every
-/// later caller.
 fn style_domain(
     id: u64,
     exchange: &Exchange,

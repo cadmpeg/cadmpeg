@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admission of the independent `GuiDocument.xml` schema layer.
 
-/// Admission result for the GUI document schema.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Admission {
     /// Schema 1 uses the verified GUI vocabulary.

@@ -9,16 +9,10 @@ use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::identity::Located;
 
-/// The bytes of a connector frame whose identity flag is clear.
 const FRAME_MATRIX_LEN: usize = 128;
-/// The freedom slots of a joint record.
 const SLOTS: usize = 6;
-/// The bytes of a filled slot after its self reference: the flags, the rest
-/// flag, the limits, the rest value, and the freedom code.
 const LANE_AFTER_SELF_REFERENCE_LEN: usize = 40;
 
-/// The kind of a joint record and its place among the relations of its
-/// component.
 pub(super) struct JointMembers {
     /// Whether a freedom slot is filled.
     moves: bool,
@@ -26,8 +20,6 @@ pub(super) struct JointMembers {
     pub(super) code: Located<u32>,
 }
 
-/// The kind code of the joint record before `scope`. `None` where a slot is
-/// filled and where [`members`] reads none.
 pub(super) fn read(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -83,8 +75,6 @@ pub(super) fn members(
     })
 }
 
-/// The bytes up to the end of the record `index`, and the cursor after its
-/// parent run and property block.
 pub(super) fn after_properties<'a>(
     bytes: &'a [u8],
     records: &IndexedRecordOffsets,

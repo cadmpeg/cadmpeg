@@ -7,8 +7,6 @@ use cadmpeg_ir::geometry::blends::{
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// A rolling ball of radius 3 with a straight spine along Z. `turns` holds the
-/// angle of each station.
 pub(crate) fn rolling_ball(turns: [f64; 2]) -> ProceduralSurfaceDefinition {
     let rest = Vector3::new(0.0, 0.0, 0.0);
     let along = Vector3::new(0.0, 0.0, 1.0);

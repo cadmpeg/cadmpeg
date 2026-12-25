@@ -15,16 +15,12 @@ use crate::test_support::exchange::decode_inline;
 const EPS_TOLERANCE_MM: f64 = 1.0e-12;
 const MM_PER_INCH: f64 = 25.4;
 
-/// The length unit of a context.
 #[derive(Clone, Copy)]
 enum Length {
     Millimetre,
     Inch,
 }
 
-/// The unit, uncertainty, and context records of one model context,
-/// numbered from `first`, with `uncertainty` in `length` units. Gives the
-/// records and the context instance number.
 fn context(first: u64, length: Length, uncertainty: f64) -> (String, u64) {
     let millimetre = first;
     let inch_factor = first + 1;
@@ -47,8 +43,6 @@ fn context(first: u64, length: Length, uncertainty: f64) -> (String, u64) {
     (records, context)
 }
 
-/// A solid box `min..max` in its own context, numbered from `first`. Gives
-/// the records and the first free instance number.
 fn box_part(
     first: u64,
     min: [f64; 3],
@@ -68,10 +62,6 @@ fn box_part(
     (records, representation + 1)
 }
 
-/// A planar disc of radius 5 mm at height `z`, bounded by one closed circle
-/// edge whose vertex lies `offset` mm radially outside the circle, in a
-/// millimetre context of `uncertainty`. Numbered from `first`; gives the
-/// records and the first free instance number.
 fn off_carrier_disc(first: u64, z: f64, offset: f64, uncertainty: f64) -> (String, u64) {
     let n = |index: u64| first + index;
     let vertex_x = 5.0 + offset;
@@ -180,7 +170,6 @@ fn each_part_carries_its_own_context_uncertainty() {
     );
     assert_eq!(ir.geometry.bodies.len(), 2);
     assert_eq!(ir.geometry.faces.len(), 12);
-    // The inch box lies beyond x = 20 in = 508 mm; the metric box below 10 mm.
     let expected = |x: f64| {
         if x > 100.0 {
             inch_uncertainty * MM_PER_INCH
@@ -313,9 +302,6 @@ fn an_off_carrier_edge_keeps_the_larger_of_its_bound_and_its_context_uncertainty
             .z
     };
     for edge in &ir.geometry.edges {
-        // The off-carrier admission bound is the document tolerance plus the
-        // radial offset; it exceeds the fine context and stays below the
-        // coarse one.
         let expected = if height(edge) > 10.0 {
             coarse
         } else {
@@ -414,10 +400,6 @@ fn a_context_of_two_uncertainties_reports_the_value_its_body_does_not_carry() {
     assert_valid(ir);
 }
 
-/// One solid box listed by one `ADVANCED_BREP_SHAPE_REPRESENTATION` per
-/// entry of `contexts`, each in a millimetre context whose uncertainty
-/// measures are that entry's values. None of the measures is named
-/// `distance_accuracy_value`, so each contributes.
 fn box_in_contexts(contexts: &[&[f64]]) -> String {
     let shell = box_shell(100, [0.0; 3], [10.0; 3], BoxFaceUse::Outward);
     let solid = shell.next;
@@ -460,8 +442,6 @@ fn box_in_contexts(contexts: &[&[f64]]) -> String {
     records
 }
 
-/// Decode `records`, check every face, edge, and vertex carries `kept`, and
-/// give the message of the single ambiguity note.
 fn kept_and_ambiguity(records: &str, kept: f64) -> String {
     let result = decode_inline(records);
     let ir = result.ir();
@@ -520,11 +500,6 @@ fn a_body_in_two_contexts_reports_each_value_below_the_one_it_keeps() {
     );
 }
 
-/// A 2 x 3 x 4 mm `BLOCK` at `(x, 0, 0)` listed by a
-/// `CSG_SHAPE_REPRESENTATION` in the context `context`, numbered from
-/// `first`. With `wrapped`, the representation lists a `CSG_SOLID` of the
-/// block rather than the block itself. Gives the records and the first free
-/// instance number.
 fn csg_block(first: u64, x: f64, context: u64, wrapped: bool) -> (String, u64) {
     let n = |index: u64| first + index;
     let item = if wrapped { n(5) } else { n(4) };
@@ -552,7 +527,6 @@ fn csg_block(first: u64, x: f64, context: u64, wrapped: bool) -> (String, u64) {
     (records, n(7))
 }
 
-/// The x coordinate of the start vertex of `edge`.
 fn edge_x(ir: &CadIr, edge: &cadmpeg_ir::ids::EdgeId) -> f64 {
     let start = &ir
         .geometry
@@ -565,7 +539,6 @@ fn edge_x(ir: &CadIr, edge: &cadmpeg_ir::ids::EdgeId) -> f64 {
     vertex_x(ir, start)
 }
 
-/// The x coordinate of `vertex`.
 fn vertex_x(ir: &CadIr, vertex: &cadmpeg_ir::ids::VertexId) -> f64 {
     let vertex = ir
         .geometry
@@ -583,7 +556,6 @@ fn vertex_x(ir: &CadIr, vertex: &cadmpeg_ir::ids::VertexId) -> f64 {
         .x
 }
 
-/// The x coordinate of a vertex on the boundary of `face`.
 fn face_x(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> f64 {
     let edge = ir
         .geometry
@@ -603,8 +575,6 @@ fn face_x(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> f64 {
     edge_x(ir, &edge)
 }
 
-/// Check every face, edge, and vertex of `ir` carries `expected` of the x
-/// coordinate of one of its vertices.
 fn assert_tolerances_by_x(ir: &CadIr, expected: impl Fn(f64) -> f64) {
     for face in &ir.geometry.faces {
         assert_tolerance(
@@ -654,7 +624,6 @@ fn a_csg_body_carries_its_context_uncertainty_beside_a_brep_body() {
     );
     assert_eq!(ir.geometry.bodies.len(), 2);
     assert_eq!(ir.geometry.faces.len(), 12);
-    // The block spans x = 20..22 mm; the box x = 0..10 mm.
     assert_tolerances_by_x(ir, |x| {
         if x > 15.0 {
             csg_uncertainty

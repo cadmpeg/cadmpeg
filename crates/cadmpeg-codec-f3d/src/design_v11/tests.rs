@@ -75,7 +75,6 @@ fn scope(stream: &str, kind: DesignFeatureKind, record: u32) -> DesignParameterS
     )
 }
 
-/// The documents that `scopes` and `timelines` state, with the losses charged.
 fn documents(
     scopes: &[DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
@@ -204,8 +203,6 @@ fn a_definition_and_its_bodies_belong_to_the_scope_that_spans_it() {
     );
 }
 
-/// A scope over the file-stored definition `scope`, holding one feature per
-/// `(key, owner)`, each naming its owner as its component.
 fn component_document(
     scope: &str,
     definitions: Vec<ProductDefinition>,
@@ -271,7 +268,6 @@ fn component_document(
     (ir, ids, owners)
 }
 
-/// The id of the component of each feature of `ir`.
 fn components(ir: &cadmpeg_ir::CadIr) -> Vec<Option<&str>> {
     ir.design
         .features
@@ -506,8 +502,6 @@ fn a_component_insert_in_a_spanned_component_keeps_none_with_one_loss() {
     assert!(!loss.message.contains("f3d:design:feature#cut"));
 }
 
-/// A Base Feature belongs to the component that its scope names, whether that
-/// component or another one holds its result body.
 #[test]
 fn a_base_feature_names_its_owner_whatever_component_holds_its_body() {
     use crate::records::feature::owner::DesignScopeOwner;
@@ -620,8 +614,6 @@ pub(super) fn parameter_id(key: &str) -> ParameterId {
     ParameterId::mint(format!("f3d:model:parameter#{key}")).unwrap()
 }
 
-/// A parameter that stores `value` in database units, or in no unit where
-/// `unit` is empty.
 pub(super) fn parameter(
     key: &str,
     owner: Option<&str>,
@@ -722,8 +714,6 @@ fn parameters_keep_declared_units_and_stored_values() {
     assert_eq!(projected[3].unit, None);
 }
 
-/// Fusion states a unitless parameter's unit as "No Units". It is a dimensionless real, so an
-/// expression that reads it is a neutral tree that type-checks, not source text.
 #[test]
 fn a_parameter_in_no_units_is_a_dimensionless_real_other_expressions_can_read() {
     use cadmpeg_ir::design::parameter::ParameterDefinition;
@@ -1128,7 +1118,6 @@ fn each_class_of_parameter_the_design_omits_charges_one_loss_naming_them() {
     }
 }
 
-/// The row `key` of the configuration table of the document with `prefix`.
 fn configuration(
     prefix: &str,
     key: &str,
@@ -1457,9 +1446,6 @@ fn part_number_and_description_cells_of_other_rows_override_the_scope_definition
     }
 }
 
-/// A feature's parameter takes the local ordinal of its owner record, where
-/// the feature's owner records state distinct ordinals of one parameter
-/// scope.
 #[test]
 fn an_owned_parameter_is_placed_by_its_owner_record() {
     use super::parameters::OwnerPlace;

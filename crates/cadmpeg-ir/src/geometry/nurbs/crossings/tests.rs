@@ -4,9 +4,7 @@ use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use super::*;
 use crate::scalar::PositiveLength;
 
-/// Agreement of two values that differ by the rounding of a quadrature.
 const EPS_VALUE: f64 = 1.0e-10;
-/// The distance within which a crossing is found.
 const EPS_FOUND: f64 = 1.0e-6;
 const WORK: usize = 100_000;
 
@@ -22,12 +20,10 @@ fn curve(degree: u32, knots: &[f64], poles: &[(f64, f64)], weights: Option<&[f64
     PlanarSpans::build(&curve).expect("spans")
 }
 
-/// The parabola v = u * u from u = 0 to u = 1, with u as its parameter.
 fn parabola() -> PlanarSpans {
     parabola_part(0.0, 1.0)
 }
 
-/// The unit circle about the origin as four quarters, from angle 0.
 fn round() -> PlanarSpans {
     let half = FRAC_1_SQRT_2;
     curve(
@@ -48,7 +44,6 @@ fn round() -> PlanarSpans {
     )
 }
 
-/// The parabola v = u * u from u = `from` to u = `to`.
 fn parabola_part(from: f64, to: f64) -> PlanarSpans {
     curve(
         2,
@@ -115,11 +110,9 @@ fn assert_parameters(found: &[f64], wanted: &[f64]) {
 
 #[test]
 fn the_area_under_a_curve_is_that_of_its_equation() {
-    // Of v = u * u, the integral of u dv - v du is that of u * u du.
     let origin = Point2::new(0.0, 0.0);
     assert_near(parabola().doubled_area(0.0, 1.0, origin), 1.0 / 3.0);
     assert_near(parabola().doubled_area(1.0, 0.0, origin), -1.0 / 3.0);
-    // Of v = u * u * u it is that of 2 u * u * u du.
     let cubic = curve(
         3,
         &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
@@ -158,18 +151,14 @@ fn a_curve_turns_round_the_points_inside_it_only() {
     let round = round();
     assert_near(round.turned(0.0, 4.0, Point2::new(0.3, -0.2)), TAU);
     assert_near(round.turned(4.0, 0.0, Point2::new(0.3, -0.2)), -TAU);
-    // Inside the hull of the first quarter, outside its curve and inside it.
     assert_near(round.turned(0.0, 4.0, Point2::new(0.8, 0.8)), 0.0);
     assert_near(round.turned(0.0, 4.0, Point2::new(0.6, 0.6)), TAU);
-    // Half the circle as seen from its center.
     assert_near(round.turned(1.0, 3.0, Point2::new(0.0, 0.0)), PI);
 }
 
 #[test]
 fn a_curve_leaves_either_end_along_its_tangent() {
     let round = round();
-    // Forward from angle pi/2 the unit circle runs along -u and turns left;
-    // backward it runs along u and turns right.
     let (angle, curvature) = round.departure([1.0, 2.0], true).expect("departure");
     assert_near(angle.abs(), PI);
     assert_near(curvature.expect("curvature"), 1.0);
@@ -186,11 +175,9 @@ fn a_curve_meets_a_line_and_an_arc_where_their_equations_agree() {
     let mut work = WORK;
     let mut met = |range| parabola.crossings(range, &level, None, EPS_FOUND, &mut work);
     assert_points(met(None), &[(0.5, 0.25)]);
-    // Outside the parameter interval, and beyond the end of the line.
     assert_points(met(Some([0.6, 1.0])), &[]);
     assert!(work < WORK);
     assert_points(meet(&parabola, &line((-1.0, 0.25), (0.4, 0.25))), &[]);
-    // On the unit circle u * u + v * v = 1, so v * v + v = 1.
     let v = 0.5 * (5.0_f64.sqrt() - 1.0);
     let origin = (0.0, 0.0);
     for angles in [[0.0, TAU], [FRAC_PI_4, 0.0]] {
@@ -232,7 +219,6 @@ fn a_line_that_goes_on_from_a_straight_curve_meets_it_at_the_joint() {
     let steps = (1..=10_i32).flat_map(|joint| (joint + 1..=11).map(move |end| (joint, end)));
     let steps = steps.collect::<Vec<_>>();
     for (u, v) in (1..=5_i32).flat_map(|u| (1..=11_i32).map(move |v| (u, v))) {
-        // The same point by two roundings.
         let by_tenth = |step: i32| (f64::from(step * u) / 10.0, f64::from(step * v) / 10.0);
         let by_step = |step: i32| {
             (
@@ -278,7 +264,6 @@ fn a_stretch_that_two_curves_share_has_its_ends() {
     let ends = [(0.25, 0.0625), (0.75, 0.5625)];
     assert_points(meet(&whole, &parabola_part(0.25, 0.75)), &ends);
     assert_points(meet(&whole, &parabola_part(0.75, 0.25)), &ends);
-    // The part from 0.25 to 0.75 in two knot spans.
     let parted = curve(
         2,
         &[0.0, 0.0, 0.0, 1.0, 1.0, 3.0, 3.0, 3.0],
@@ -297,7 +282,6 @@ fn a_stretch_that_two_curves_share_has_its_ends() {
 
 #[test]
 fn a_curve_that_ends_where_it_starts_is_searched() {
-    // u = 9 t (1 - t) (1 - 2 t) and v = 9 t (1 - t).
     let drop = curve(
         3,
         &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
@@ -315,7 +299,6 @@ fn a_curve_that_ends_where_it_starts_is_searched() {
 
 #[test]
 fn a_weighted_line_is_not_even_in_its_parameter() {
-    // u = 12 t / (1 + 2 t).
     let weighted = curve(
         1,
         &[0.0, 0.0, 1.0, 1.0],
@@ -332,7 +315,6 @@ fn a_weighted_line_is_not_even_in_its_parameter() {
 
 #[test]
 fn two_curves_meet_where_their_equations_agree() {
-    // v = u * u and u = v * v meet at the origin and at (1, 1).
     let turned = curve(
         2,
         &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
@@ -388,7 +370,6 @@ fn a_closed_curve_keeps_both_ends_of_its_interval() {
 
 #[test]
 fn curves_run_along_each_other_whatever_their_parameters() {
-    // The parabola from u = 1 to u = 0 over a parameter interval of length 4.
     let backward = curve(
         2,
         &[2.0, 2.0, 2.0, 6.0, 6.0, 6.0],

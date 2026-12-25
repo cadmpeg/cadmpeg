@@ -42,8 +42,6 @@ fn charged(rows: &[serde_json::Value], redundant: &[(usize, u32)]) -> Vec<LossNo
     })
 }
 
-/// Each Deltas mark is one stored state, charged by its metadata record in
-/// stream order; a map record is no state.
 #[test]
 fn each_deltas_mark_is_a_stored_state_charged_by_name() {
     let map = json!({"id":"nx:s0:deltas-metadata#100", "stream_ordinal":0, "inflated_offset":100,

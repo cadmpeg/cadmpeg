@@ -20,7 +20,6 @@ use super::{
     StrictnessFlags, TargetSelection, Validation,
 };
 
-/// `--reject-lossy=export` at the default floor.
 const EXPORT_LOSSY: StrictnessFlags = StrictnessFlags {
     reject_errors: false,
     reject_empty: false,
@@ -29,7 +28,6 @@ const EXPORT_LOSSY: StrictnessFlags = StrictnessFlags {
     no_salvage: false,
 };
 
-/// The flags of `--reject-errors` alone, or of no flag.
 fn reject_errors(reject: bool) -> StrictnessFlags {
     StrictnessFlags {
         reject_errors: reject,
@@ -37,7 +35,6 @@ fn reject_errors(reject: bool) -> StrictnessFlags {
     }
 }
 
-/// The report of a check that ran to its end.
 fn complete(validation: &mut Validation) -> &mut cadmpeg_ir::report::check::ValidationReport {
     match validation {
         Validation::Complete(report) => report,
@@ -45,7 +42,6 @@ fn complete(validation: &mut Validation) -> &mut cadmpeg_ir::report::check::Vali
     }
 }
 
-/// The number of `export:record.invalid` entries in a refused write's report.
 #[cfg(feature = "fcstd")]
 fn record_invalid_count(rejection: &cadmpeg_ir::codec::write::StrictWriteRejection) -> usize {
     use cadmpeg_ir::report::strictness::code_name;
@@ -111,8 +107,6 @@ fn step_ir_with_unrepresentable_native_content() -> CadIr {
     ir
 }
 
-/// STEP planning returns concrete loss rows, and the shared application
-/// gate names them when export-loss rejection is active.
 #[cfg(feature = "step")]
 #[test]
 fn step_export_losses_are_rejected_by_the_shared_plan_gate() {
@@ -599,8 +593,6 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
     assert_eq!(binary.request(), TargetRequest::Explicit("usd:usdc-0.8.0"));
 }
 
-/// Writes `ir` as CADIR to `path` from `origin`, with the origin's fidelity,
-/// and returns the provenance keys of the sidecar the write leaves.
 fn sidecar_keys_of_cadir_write(
     path: &Path,
     ir: &CadIr,
@@ -715,7 +707,6 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
     assert!(prepared.spool.is_none());
 }
 
-/// A writer that stores one definition per file.
 struct PerFile;
 
 impl cadmpeg_ir::codec::write::EncoderBackend for PerFile {
@@ -759,8 +750,6 @@ fn an_encode_set_to_standard_output_asks_for_a_file_name() {
     );
 }
 
-/// Opens and prepares a conversion, as `commands::convert` does without an
-/// edit.
 fn prepare(
     inputs: &cadmpeg_registry::InputCatalog,
     source: &super::SourceRequest<'_>,

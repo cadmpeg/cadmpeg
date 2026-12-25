@@ -36,11 +36,8 @@ fn parse_test_extensions(
     settings::parse_layer_extensions(payload, descriptor, archive, parent_id)
 }
 
-/// Header and checksum bytes surrounding a fixture table body.
 const TABLE_FRAMING: usize = 8;
 
-/// A table whose body is the first `len` bytes of a chunk framed by
-/// [`TABLE_FRAMING`] bytes.
 fn metadata_table(
     typecode: u32,
     len: usize,
@@ -383,13 +380,6 @@ fn layer_metadata_with_extension(extension: &[u8]) -> settings::DocumentMetadata
     metadata
 }
 
-/// Parses one layer record, with the writer-version stamp under test control.
-///
-/// A `Some` stamp is delivered the way an archive delivers it: a short
-/// writer-version record in a properties table ahead of the layer table. The
-/// payload follows the stamp: a stamped archive carries the parent link and the
-/// expanded flag that the stamped reading consumes, an unstamped one does not,
-/// so each arm parses a record its own reading admits.
 fn layer_metadata(
     extension: &[u8],
     writer_version: Option<i64>,
@@ -486,11 +476,8 @@ fn layer_fixture(
     (data, tables)
 }
 
-/// The layer parent link rests on the stamp, so the loss follows the stamp.
 #[test]
 fn unstamped_layer_charges_the_parent_link_stamp_loss() {
-    // A single zero closes the extension-item chain, so both arms read a whole
-    // record and the difference between them is only the stamp.
     let (unstamped_metadata, unstamped) = layer_metadata(&[0], None);
     assert_eq!(unstamped_metadata.layers.len(), 1, "{unstamped:?}");
     assert_eq!(
@@ -514,7 +501,6 @@ fn unstamped_layer_charges_the_parent_link_stamp_loss() {
         unstamped_metadata.losses
     );
 
-    // The stamped arm must read a layer, or its silence proves nothing.
     let (stamped_metadata, stamped) = layer_metadata(&[0], Some(200_912_010));
     assert_eq!(stamped_metadata.layers.len(), 1, "{stamped:?}");
     assert_eq!(

@@ -21,7 +21,6 @@ fn with_jt_context<T>(
     )
 }
 
-/// The high-degree lanes among the topology packets of `representation`.
 fn bounded_lane_count(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     work_bound: &crate::jt::ArithmeticWorkBound,
@@ -1139,7 +1138,6 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         ]
     );
 
-    // Each node path retains its own copy of the mesh lanes.
     let mesh = &tessellations[0].0;
     let copy = mesh.vertex_count() * std::mem::size_of::<cadmpeg_ir::units::FinitePoint3>()
         + mesh.triangle_count() * std::mem::size_of::<[u32; 3]>()
@@ -1224,9 +1222,6 @@ fn jt9_topology_lookahead_returns_packet_nesting_refusal() {
 
 #[test]
 fn jt9_lane_search_probes_past_the_lanes_mark_the_bound_only_on_failure() {
-    // Twenty-one prefix packets, one high-degree lane and two split packets,
-    // all empty, then the envelope. Framed as a packet, the envelope is an
-    // arithmetic lane of 1_000_000 values over 65 probability entries.
     let bindings = 0x0041_0000_0000_0003_u64;
     let mut representation = vec![0; 96];
     representation.extend(1_000_000_u32.to_le_bytes());

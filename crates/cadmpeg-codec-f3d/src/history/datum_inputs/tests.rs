@@ -55,11 +55,6 @@ fn tag(token: &str, face: i64) -> AsmHistoricalPersistentSubentityTag {
     }
 }
 
-/// The faces 10, 11 and 12 at vertex 40, with the names 6, 2 and 5. The faces
-/// 10 and 12 share the straight edge 2000 along x from vertex 40 to vertex 41.
-/// The faces 10 and 11 lie in z = 0, and 12 is a cylinder about the line of
-/// the edge. The edge 2001 is a circle about (0, 0, 7), and the edge 2002 is
-/// straight along y from vertex 42 to vertex 40.
 fn state() -> AsmHistoricalTopology {
     let mut topology = three_faces_at_one_vertex();
     let mut coedges = topology.coedge_topology.to_vec();
@@ -120,8 +115,6 @@ fn state() -> AsmHistoricalTopology {
     topology
 }
 
-/// The inputs of a datum of `kind` after a feature that leaves `topology`,
-/// whose input names the faces with `tokens`.
 fn read(
     kind: DesignFeatureKind,
     topology: AsmHistoricalTopology,
@@ -140,8 +133,6 @@ fn read(
     )
 }
 
-/// The inputs of a datum of `kind` after a feature that leaves the state 4 of
-/// one of `histories`, each with the numbers of its states.
 fn read_among(
     kind: DesignFeatureKind,
     histories: &[(&str, Vec<(i64, AsmHistoricalTopology)>)],
@@ -290,8 +281,6 @@ fn the_own_name_of_a_split_face_does_not_count_for_a_piece_beside_another() {
     assert!(select(&["6"]).is_empty());
 }
 
-/// A state number that another history repeats, or that two histories hold,
-/// does not hide the state of the feature before the datum.
 #[test]
 fn a_datum_selects_in_the_history_of_the_feature_before_it() {
     let bound = HashMap::from([(

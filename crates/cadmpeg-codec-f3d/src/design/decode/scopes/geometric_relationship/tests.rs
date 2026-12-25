@@ -16,7 +16,6 @@ const TRAILER: u32 = 900;
 /// Distance from a locator's record index to that of its path record.
 const LOCATOR_PATH_STRIDE: u32 = 1000;
 const FIRST_CONSTRAINT: u32 = 300;
-/// Records that one constraint adds, with its eight locators.
 const CONSTRAINT_STRIDE: u32 = 20;
 const ASSET_A: u8 = 0x41;
 const ASSET_B: u8 = 0x42;
@@ -85,7 +84,6 @@ impl Stream {
         self.bytes.extend_from_slice(&index.to_le_bytes());
     }
 
-    /// A record of `length` bytes from its header to its paired header.
     fn closed(
         &mut self,
         index: u32,

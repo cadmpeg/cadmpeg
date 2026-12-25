@@ -109,8 +109,6 @@ fn a_repeated_edge_record_is_one_pick() {
     assert_eq!(picks.len(), 1);
 }
 
-/// A spline face of 3 by 2 poles, of degree 2 in u and 1 in v, with its
-/// geometry class identifier. Pole (u, v) is at (10u, 20v, 0) mm.
 fn spline_face(flag: u32, weights: &[f64]) -> Vec<u8> {
     let mut bytes = vec![0xa0, 0x09, 0x1d, 0x96, 0x16, 0x3a];
     bytes.extend(super::GEOMETRY_TAIL);
@@ -208,7 +206,6 @@ const CUBIC_KNOTS: [f64; 8] = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
 #[test]
 fn an_invalid_spline_edge_stays_unread() {
     let whole = crate::test_support::spline_edge_record(0, &CUBIC, &CUBIC_KNOTS);
-    // The geometry class, the pole count, the flag and the knot count.
     for (at, value) in [
         (0, 0),
         (17, 0),

@@ -22,8 +22,6 @@ fn scope(
     )
 }
 
-/// The travel of an extrusion with the extent, the parameters (in their
-/// stored units) and the limit groups.
 fn stated(
     prologue: DesignExtrudePrologue,
     parameters: &[(&str, &str, f64)],
@@ -32,7 +30,6 @@ fn stated(
     with_lanes(prologue, None, parameters, limits)
 }
 
-/// The travel of an extrusion that also stores numbers in fixed lanes.
 fn with_lanes(
     prologue: DesignExtrudePrologue,
     lanes: Option<DesignFixedExtrudeParameters>,
@@ -62,8 +59,6 @@ fn with_lanes(
     .unwrap()
 }
 
-/// The lanes of a first distance with `carrier` and of a second distance, in
-/// their stored unit.
 fn distances(carrier: &str, along: f64, against: f64) -> DesignFixedExtrudeParameters {
     let scalar = |value: f64, record: u32| cadmpeg_core::json!({ "value": value, "record_index": record, "value_offset": 0 });
     json::from_value(cadmpeg_core::json!({
@@ -77,7 +72,6 @@ fn to(extent: DesignExtrudeExtent) -> DesignExtrudePrologue {
     prologue(extent, DesignExtrudeStart::ProfilePlane)
 }
 
-/// Faces of the group at `record`, at `offset` from them.
 fn faces(record: u32, offset: f64) -> TravelEnd {
     TravelEnd::Faces {
         group: format!("f3d:Design/BulkStream.dat:group#{record}"),
@@ -211,9 +205,6 @@ fn the_start_is_the_plane_an_offset_from_it_or_faces() {
     );
 }
 
-/// A group that does not close before the end faces is the start group where
-/// the profile and the bodies are read. It is else read as one of these, and
-/// the start is an offset.
 #[test]
 fn a_start_group_that_does_not_close_states_no_start() {
     use DesignConstructionOperandRole::{ExtrudeBodiesA, ExtrudeBodiesB, ExtrudeProfile};
@@ -366,8 +357,6 @@ fn a_through_all_side_does_not_stand_for_an_unclosed_start_group() {
     }
 }
 
-/// An Extrude in the scope 7 that starts at a face and goes through all, and
-/// its `ProfileOffset`.
 fn through_all_from_a_face() -> (DesignParameterScope, DesignParameter) {
     let scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:scope#7",
@@ -408,8 +397,6 @@ fn a_face_group_in_the_seventh_slot_of_a_through_all_side_is_the_start_group() {
     assert_eq!(travel.start, start_faces());
 }
 
-/// A role-`5` group in the seventh slot of a through-all side is the start group
-/// when a face recipe or an entity selection is a member of it.
 #[test]
 fn a_group_with_a_face_member_is_the_start_group_of_a_through_all_side() {
     use crate::design::decode::operands::extrude_roles::{
@@ -473,8 +460,6 @@ fn a_group_with_a_face_member_is_the_start_group_of_a_through_all_side() {
     );
 }
 
-/// The group that the seventh reference slot of a through-all side names is no
-/// start group, also where its members are not read as bodies.
 #[test]
 fn the_group_that_the_seventh_slot_names_is_the_group_of_a_through_all_side() {
     use crate::design::decode::operands::extrude_roles::assign_extrude_face_roles;
@@ -540,8 +525,6 @@ fn the_reach_is_the_start_offset_and_the_longer_side() {
     }
 }
 
-/// A parameter and its fixed lane hold one number, so a pair that differs
-/// states none.
 #[test]
 fn a_distance_that_disagrees_with_its_lane_is_unread() {
     let along = |stored| {
@@ -558,7 +541,6 @@ fn a_distance_that_disagrees_with_its_lane_is_unread() {
     assert_eq!(along(0.6).heights(), None);
 }
 
-/// Two parameters of one role state no number, and no number is not zero.
 #[test]
 fn an_end_whose_taper_is_unread_is_unread() {
     let along = ("AlongDistance", "mm", 0.5);
@@ -595,7 +577,6 @@ fn a_start_whose_offset_is_unread_is_unread() {
     }
 }
 
-/// A distance construction stores a magnitude, and the prologue its side.
 #[test]
 fn two_distances_without_a_sign_run_on_the_stored_side() {
     for reversed in [false, true] {

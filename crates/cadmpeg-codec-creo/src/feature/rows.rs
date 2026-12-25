@@ -16,27 +16,17 @@ use super::helpers::decode_exact_scalars;
 use super::operations::FeatureRecipe;
 use super::schema::SchemaClass;
 
-/// One byte-bounded positional `AllFeatur` row for a known model feature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRow {
-    /// Feature identifier decoded from the row prefix.
     pub(crate) feature_id: u32,
-    /// Root `FeatDefs` schema class from the fixed row prefix.
     pub(crate) root_schema_class: Option<SchemaClass>,
-    /// Absolute offset of the containing `AllFeatur` section. Replay state is
-    /// scoped to this stream.
     pub(crate) stream_offset: usize,
-    /// Row bytes after the compact feature identifier, ending before the next
-    /// known feature row or at the end of the section.
     pub(crate) body: FeatureRowBody,
-    /// Byte offset of `body[0]` in the original stream.
     pub(crate) body_offset: usize,
-    /// Byte offset of the feature identifier in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureRow {
-    /// Offset in `body` immediately after the fixed `e3 f6 <class> e1` prefix.
     fn schema_prefix_end(&self) -> Option<usize> {
         (0..self.body.len().min(20)).find_map(|offset| {
             if self.body.get(offset..offset + 2) != Some(&[0xe3, 0xf6]) {
@@ -49,13 +39,10 @@ impl FeatureRow {
         })
     }
 
-    /// Stored `feat_type_ptr.form`.
     pub(crate) fn feature_form(&self) -> Option<u32> {
         psb::complete_compact_int(&self.body, self.schema_prefix_end()?).map(|(form, _)| form)
     }
 
-    /// Section-sweep recipe that a class-916 or class-917 row states through
-    /// its feature form: `1` is a linear sweep and `2` a rotational sweep.
     pub(crate) fn section_sweep_form_recipe(&self) -> Option<FeatureRecipe> {
         let rotational = match self.feature_form()? {
             1 => false,
@@ -72,7 +59,6 @@ impl FeatureRow {
     }
 }
 
-/// Row bytes with a complete two-byte header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRowBody(Vec<u8>);
 
@@ -96,43 +82,29 @@ impl std::ops::Deref for FeatureRowBody {
 }
 
 impl FeatureRowBody {
-    /// Two header bytes at the start of the row body.
     pub(crate) fn header(&self) -> [u8; 2] {
         [self.0[0], self.0[1]]
     }
 }
 
-/// One short-form scalar candidate from a class-913 round replay record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct FeatureRoundReplayScalar {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Decoded short-form scalar value.
     pub(crate) value: FiniteReal,
-    /// Absolute byte offset of the scalar in the source stream.
     pub(super) offset: usize,
-    /// Absolute byte offset of the enclosing `cr_flags_xar` record.
     pub(super) record_offset: usize,
 }
 
-/// One labeled procedural-choice span inside a known feature row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureChoice {
-    /// Owning feature row identifier.
     pub(crate) feature_id: u32,
-    /// Procedural choice label without its NUL terminator.
     pub(crate) label: String,
-    /// Named-record type byte when the label has an `e0` header.
     pub(crate) type_byte: Option<u8>,
-    /// Exact bytes from the label terminator to the next choice span.
     pub(crate) payload: Vec<u8>,
-    /// Byte offset of `payload[0]` in the original stream.
     pub(crate) payload_offset: usize,
-    /// Byte offset of the choice header or bare label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Byte-declared wrapper around one procedural choice field value.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FeatureFieldValue {
     /// No payload bytes follow the field header.
@@ -164,24 +136,16 @@ pub(crate) enum FeatureFieldValue {
     Raw(Vec<u8>),
 }
 
-/// One named field bounded inside a procedural choice span.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureChoiceField {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Owning procedural choice label.
     pub(crate) choice_label: String,
-    /// Field name from its named-record header.
     pub(crate) name: String,
-    /// Named-record type byte.
     pub(crate) type_byte: u8,
-    /// Structurally decoded field-value wrapper.
     pub(crate) value: FeatureFieldValue,
-    /// Byte offset of the named-record header in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Generated-geometry namespace declared inside a feature row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FeatureGeometryTableKind {
     /// `edg_id_tab_ptr` edge identifiers.
@@ -207,22 +171,15 @@ impl FeatureGeometryTableKind {
     }
 }
 
-/// One typed generated-geometry table header owned by a feature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureGeometryTable {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Declared namespace kind.
     pub(crate) kind: FeatureGeometryTableKind,
-    /// Declared entry count.
     pub(crate) count: u32,
-    /// Entity-class identifier following the `f7` marker.
     pub(crate) entity_class: u32,
-    /// Byte offset of the field label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Namespace of IDs affected by a procedural feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum AffectedIdKind {
     /// `geoms_affected` geometry identifiers.
@@ -239,21 +196,14 @@ pub(crate) enum AffectedIdKind {
     Quilts,
 }
 
-/// One complete affected-ID array owned by a feature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureAffectedIds {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Affected namespace.
     pub(crate) kind: AffectedIdKind,
-    /// Declared compact identifiers in stored order.
     pub(crate) ids: Vec<u32>,
-    /// Byte offset of the named field header in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Whether an affected-array extent is present or inherited at its schema
-/// position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReplayExtentSource {
     /// An `f8 <count>` opener occurs at this position.
@@ -263,45 +213,28 @@ pub(crate) enum ReplayExtentSource {
     Inherited,
 }
 
-/// Geometry and edge operands recovered from a class-913 positional replay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureReplayAffectedIds {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Geometry identifiers at the first affected-array schema position.
     pub(crate) geometry_ids: Vec<u32>,
-    /// Edge identifiers at the second affected-array schema position.
     pub(crate) edge_ids: Vec<u32>,
-    /// Encoding of the geometry-array extent.
     pub(crate) geometry_extent: ReplayExtentSource,
-    /// Encoding of the edge-array extent.
     pub(crate) edge_extent: ReplayExtentSource,
-    /// Byte offset of the replay anchor in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Geometry, edge, and quilt operands recovered from a class-946 positional replay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSurfaceMergeAffectedIds {
-    /// Owning surface-merge feature identifier.
     pub(crate) feature_id: u32,
-    /// Geometry identifiers at the first affected-array schema position.
     pub(crate) geometry_ids: Vec<u32>,
-    /// Edge identifiers at the second affected-array schema position.
     pub(crate) edge_ids: Vec<u32>,
-    /// Quilt identifiers at the third affected-array schema position.
     pub(crate) quilt_ids: Vec<u32>,
-    /// Encoding of the geometry-array extent.
     pub(crate) geometry_extent: ReplayExtentSource,
-    /// Encoding of the edge-array extent.
     pub(crate) edge_extent: ReplayExtentSource,
-    /// Encoding of the quilt-array extent.
     pub(crate) quilt_extent: ReplayExtentSource,
-    /// Byte offset of the replay anchor in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Which named direction lane occurs in a loop-restoration record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoopRestoreDirectionLane {
     /// `direction`.
@@ -310,37 +243,23 @@ pub(crate) enum LoopRestoreDirectionLane {
     Secondary,
 }
 
-/// One named compact direction value in a loop-restoration record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureLoopRestoreDirection {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Primary or secondary direction lane.
     pub(crate) lane: LoopRestoreDirectionLane,
-    /// Complete compact-integer value.
     pub(crate) value: u32,
-    /// Byte offset of the named field header in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One ordered feature-local loop identity from a complete `lo_hist` roster.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureLoopHistoryEntry {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Zero-based position in the feature's loop roster.
     pub(crate) ordinal: u32,
-    /// Feature-local loop identifier.
     pub(crate) loop_id: u32,
-    /// Physical tokens after the loop identifier, in stored order.
     pub(super) field_bytes: Vec<Vec<u8>>,
-    /// Subtype, three operands, and type after logical zero-run expansion.
     pub(crate) logical_fields: [Option<u32>; 5],
-    /// Stored row boundary form.
     pub(crate) boundary: FeatureLoopHistoryBoundary,
-    /// Byte offset of the loop identifier in the original stream.
     pub(crate) offset: usize,
-    /// Byte offset immediately after the row, excluding a following named header.
     pub(crate) end_offset: usize,
 }
 
@@ -364,7 +283,6 @@ pub(crate) fn dummy_loop_history_entry() -> FeatureLoopHistoryEntry {
     }
 }
 
-/// Boundary form terminating one `lo_hist` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FeatureLoopHistoryBoundary {
     /// Bare `e3` terminator.
@@ -380,13 +298,9 @@ pub(crate) enum FeatureLoopHistoryBoundary {
     NamedRecord,
 }
 
-/// One full-turn rotational extent from an `AllFeatur` feature row and its
-/// model angular dimension.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRevolutionExtent {
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Byte offset of the stored `angle_choice` value.
     pub(crate) offset: usize,
 }
 
@@ -404,8 +318,6 @@ const CHOICE_LABELS: &[&[u8]] = &[
 ];
 
 pub(super) fn row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> Vec<(usize, usize, u32)> {
-    // The raw section header is present when the caller passes the complete
-    // section extent instead of the payload after `#<name>\n`.
     let section_header_end = if payload.first() == Some(&b'#') {
         payload
             .iter()
@@ -423,9 +335,6 @@ pub(super) fn row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> Vec<(usi
             continue;
         };
         let prefix_end = prefix_end.min(payload.len());
-        // Row-like identifiers inside a body are not boundaries. A compound
-        // close is the only in-body boundary; the section header is the
-        // corresponding boundary before the first row.
         let starts_at_row_boundary = offset == 0
             || section_header_end == Some(offset)
             || (offset > 0 && payload[offset - 1] == psb::token::COMPOUND_CLOSE);
@@ -443,8 +352,6 @@ pub(super) fn row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> Vec<(usi
         }
     }
     starts.sort_unstable_by(Ord::cmp);
-    // One stream can expose the same feature identifier under conflicting
-    // schema classes, but one identifier/class pair is one row.
     let mut seen_ids = BTreeSet::new();
     let mut seen_schema_classes = BTreeSet::new();
     let mut retained_starts = Vec::new();
@@ -473,7 +380,6 @@ pub(super) fn row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> Vec<(usi
     spans
 }
 
-/// Read the fixed-prefix root schema class from one candidate row span.
 fn row_root_schema_class(payload: &[u8], start: usize, end: usize) -> Option<SchemaClass> {
     let (_, body_start) = psb::reference_id(payload, start).ok()?;
     let body = payload.get(body_start..end)?;
@@ -489,8 +395,6 @@ fn row_root_schema_class(payload: &[u8], start: usize, end: usize) -> Option<Sch
         })
 }
 
-/// Decode positional `AllFeatur` rows whose identifiers exist in a decoded
-/// model-feature namespace. Unknown feature-like byte sequences remain unclaimed.
 pub(crate) fn rows(
     payload: &[u8],
     feature_ids: &BTreeSet<u32>,
@@ -594,8 +498,6 @@ fn round_replay_token_end(body: &[u8], offset: usize, end: usize) -> Option<usiz
     let next = match head {
         0x19 | 0x28 | 0x32 | 0x37 | 0x41 => offset.checked_add(8)?,
         0x31 | 0x4f | 0x90 | 0xd5 | 0xd7 => offset.checked_add(7)?,
-        // The token is the head byte and one compact integer, so it ends where the
-        // compact integer ends.
         0x18 => psb::compact_int(body, offset + 1).1,
         _ => scalar::decode(body, offset)
             .map(|(_, scalar_end)| scalar_end)
@@ -606,7 +508,6 @@ fn round_replay_token_end(body: &[u8], offset: usize, end: usize) -> Option<usiz
     (next > offset && next <= end).then_some(next)
 }
 
-/// Bound recognized procedural-choice labels within decoded feature rows.
 pub(crate) fn choices(rows: &[FeatureRow]) -> Result<Vec<FeatureChoice>, CodecError> {
     let mut result = Vec::new();
     for row in rows {
@@ -726,8 +627,6 @@ pub(super) fn field_value(payload: &[u8]) -> FeatureFieldValue {
     }
 }
 
-/// Decode named fields and their context-independent value wrappers inside
-/// procedural choice spans.
 pub(crate) fn choice_fields(
     choices: &[FeatureChoice],
 ) -> Result<Vec<FeatureChoiceField>, CodecError> {
@@ -781,7 +680,6 @@ pub(crate) fn choice_fields(
     Ok(fields)
 }
 
-/// Decode generated-geometry table headers from known feature rows.
 pub(crate) fn geometry_tables(
     rows: &[FeatureRow],
 ) -> Result<Vec<FeatureGeometryTable>, CodecError> {
@@ -941,7 +839,6 @@ fn geometry_table_at(
     Some(Ok((count, entity_class, kind)))
 }
 
-/// Decode complete named affected-ID arrays from known feature rows.
 pub(crate) fn affected_ids(
     rows: &[FeatureRow],
     entity_tables: &[super::entity::FeatureEntityTable],
@@ -975,8 +872,6 @@ pub(crate) fn affected_ids(
                 if cursor == from + 1 {
                     continue;
                 }
-                // Each id is a compact int of at least one byte, so the count
-                // cannot exceed the unread bytes of the row body.
                 let Some(remaining) = row.body.len().checked_sub(cursor) else {
                     continue;
                 };
@@ -1004,9 +899,6 @@ pub(crate) fn affected_ids(
             }
         }
     }
-    // A named datum-parent prototype establishes the structural prefix for
-    // positional replays in the same stream. The prototype identifies its
-    // generated entity; the replay must identify its own non-surface datum.
     let mut datums = BTreeMap::<u32, Option<u32>>::new();
     let mut generated = BTreeMap::<u32, Option<u32>>::new();
     for table in entity_tables {
@@ -1152,8 +1044,6 @@ fn replay_ids(
     count: u32,
     mut cursor: usize,
 ) -> Option<Result<(Vec<u32>, usize), CodecError>> {
-    // Each id is a compact int of at least one byte, so the count cannot exceed
-    // the unread bytes of the run.
     bounded_len(u64::from(count), 1, run.len().checked_sub(cursor)?)?;
     let mut ids = Vec::new();
     for _ in 0..count {
@@ -1275,8 +1165,6 @@ fn explicit_replay_pair_before_suffix(
     }
     let edges = arrays.pop()?;
     let geometry = arrays.pop()?;
-    // Array ends can pass the next opener (an id byte may itself be an opener),
-    // so opener order does not order the ranges: reject an inverted range.
     let pair_prefix = if let Some(preceding) = arrays.last() {
         replay_array_separator(row.body.get(preceding.2..geometry.0)?)
     } else {
@@ -1365,11 +1253,6 @@ fn unique_unanchored_replay_pair(
     candidates.pop().map(Ok)
 }
 
-/// Decode the two affected-ID array positions in class-913 and class-914 replay rows.
-///
-/// Array extents are stateful within one `AllFeatur` stream and schema class.
-/// An omitted `f8` opener reuses the preceding extent at the same array
-/// position.
 pub(crate) fn replay_affected_ids(
     rows: &[FeatureRow],
 ) -> Result<Vec<FeatureReplayAffectedIds>, CodecError> {
@@ -1525,10 +1408,6 @@ fn positional_surface_merge_affected_ids(
     ))
 }
 
-/// Decode affected geometry, edge, and quilt arrays from class-946 replay rows.
-///
-/// Positional rows inherit an omitted array extent from the preceding
-/// class-946 row in the same `AllFeatur` stream.
 pub(crate) fn surface_merge_replay_affected_ids(
     rows: &[FeatureRow],
     named: &[FeatureAffectedIds],
@@ -1588,8 +1467,6 @@ pub(crate) fn surface_merge_replay_affected_ids(
     Ok(result)
 }
 
-/// Decode named `direction` and `direction2` compact integers inside
-/// `lo_restore` records.
 pub(crate) fn loop_restore_directions(rows: &[FeatureRow]) -> Vec<FeatureLoopRestoreDirection> {
     const FIELDS: &[(&[u8], LoopRestoreDirectionLane)] = &[
         (b"direction", LoopRestoreDirectionLane::Primary),
@@ -1630,8 +1507,6 @@ pub(crate) fn loop_restore_directions(rows: &[FeatureRow]) -> Vec<FeatureLoopRes
     result
 }
 
-/// Earlier type-700 loop named by the first operand of a subtype-759
-/// `lo_hist` record in the same feature's loop history.
 pub(crate) fn loop_history_prior_loop(
     entry: &FeatureLoopHistoryEntry,
     entries: &[FeatureLoopHistoryEntry],
@@ -1653,7 +1528,6 @@ pub(crate) fn loop_history_prior_loop(
         .then_some(found.loop_id)
 }
 
-/// Decode complete ordered `lo_hist` rosters paired with named loop tables.
 pub(crate) fn loop_history_entries(
     rows: &[FeatureRow],
     geometry_tables: &[FeatureGeometryTable],
@@ -1806,7 +1680,6 @@ fn loop_history_roster(
     Some(Ok(entries))
 }
 
-/// Whether a complete `f8 <count> f7 <class> fb` array header starts at `cursor`.
 fn array_header_at(body: &[u8], cursor: usize) -> bool {
     if body.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
         return false;
@@ -1830,8 +1703,6 @@ struct ParsedLoopHistoryEntry {
     pub(super) end_offset: usize,
 }
 
-/// The single angular dimension that a `FROM_NONE | TO_ANGLE` rotational
-/// section-sweep row selects, in degrees, with the offset of its mode.
 fn to_angle_degrees(row: &FeatureRow, dimensions: &[ModelDimension]) -> Option<(f64, usize)> {
     const PARAMETER_CHOICE_PREFIX: &[u8] = &[0x83, 0xdf, 0xf6, 0xe3];
     const INACTIVE_BLEND_AND_DEPTH: &[u8] = &[0x00, 0x00];
@@ -1869,11 +1740,6 @@ fn to_angle_degrees(row: &FeatureRow, dimensions: &[ModelDimension]) -> Option<(
 
 const FULL_TURN_DEGREES: f64 = 360.0;
 
-/// Decode full-turn rotational termination from section-sweep feature rows.
-///
-/// The positional `param_choice_ptr` body must select `FROM_NONE | TO_ANGLE`,
-/// and the model must store exactly one angular dimension for the feature,
-/// with value 360 degrees.
 pub(crate) fn revolution_extents(
     rows: &[FeatureRow],
     dimensions: &[ModelDimension],
@@ -1895,8 +1761,6 @@ pub(crate) fn revolution_extents(
     result
 }
 
-/// The one-sided angle of a feature below a full turn, in degrees. Every row
-/// of the feature must select the same angle. The sense is not part of it.
 pub(crate) fn partial_revolution_degrees(
     rows: &[FeatureRow],
     dimensions: &[ModelDimension],

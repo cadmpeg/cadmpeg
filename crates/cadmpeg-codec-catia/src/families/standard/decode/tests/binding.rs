@@ -367,8 +367,6 @@ fn standard_freeform_face_uses_exact_e5_d8_rolling_ball_identity() {
 #[test]
 fn a_standard_face_takes_a_rolling_ball_with_wider_maximal_limits() {
     use std::collections::{HashMap, HashSet};
-    // The last field before the three end bytes is the upper maximal limit.
-    // The stored section ends at 2.
     for (widest, assumed_faces) in [(2.0_f64, HashSet::new()), (5.0, HashSet::from([7]))] {
         let mut stream = e5_d8_rolling_ball_stream();
         let end = stream.len() - 3;
@@ -388,7 +386,6 @@ fn a_standard_face_takes_a_rolling_ball_with_wider_maximal_limits() {
         assert_eq!(assumed, assumed_faces);
         assert!(procedures == joined);
 
-        // Another record of the face states an equal ball under its own identity.
         let mut other = joined.clone();
         let Some(StandardSurfaceProcedure::RollingBall {
             carrier_object_id, ..
@@ -403,7 +400,6 @@ fn a_standard_face_takes_a_rolling_ball_with_wider_maximal_limits() {
         assert!(other_assumed.is_empty());
         assert_eq!(other.contains_key(&7), !assumed_faces.is_empty());
 
-        // When an assumed jet arrives first, a later exact jet replaces it and clears assumed.
         if !assumed_faces.is_empty() {
             let mut replaced = joined;
             let mut replaced_assumed = assumed_faces.clone();
@@ -416,8 +412,6 @@ fn a_standard_face_takes_a_rolling_ball_with_wider_maximal_limits() {
             assert!(replaced_assumed.is_empty());
             assert!(replaced == exact);
 
-            // An unrelated assumed E5 jet sharing a numeric id with a B5 carrier
-            // does not mark the B5 procedure as assumed.
             let StandardSurfaceProcedure::RollingBall { definition, .. } = &exact[&7] else {
                 panic!("rolling-ball procedure");
             };

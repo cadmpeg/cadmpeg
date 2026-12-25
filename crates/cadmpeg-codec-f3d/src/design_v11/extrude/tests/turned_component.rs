@@ -19,7 +19,6 @@ const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed
 const START: F3dLossCode = F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed;
 const SKETCH: u32 = 60;
 
-/// What the profile group states of the placement of the sketch's component.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Placed {
     /// Turned by 180 degrees about x and moved along z.
@@ -34,7 +33,6 @@ enum Placed {
     Absent,
 }
 
-/// `document` with its profile sketch in another component.
 fn sketch_elsewhere(mut document: Document, placed: Placed) -> Document {
     let records = &mut document.records;
     let mut sketch = scope_at(DesignFeatureKind::Sketch, SKETCH);
@@ -85,8 +83,6 @@ fn turned() -> DesignConstructionOperandTransform {
     .unwrap()
 }
 
-/// An extrusion to 2 mm past the face whose outward normal is +Z or, `down`,
-/// -Z in the frame of the bodies.
 fn past_face(down: bool, reversed: bool, placed: Placed) -> Stated {
     let form = Form {
         reversed,
@@ -96,8 +92,6 @@ fn past_face(down: bool, reversed: bool, placed: Placed) -> Stated {
     sketch_elsewhere(length(document, "Side1Offset", 2.0), placed).stated()
 }
 
-/// The profile normal +Z of the sketch is -Z in the frame of the bodies where
-/// the component of the sketch is turned.
 #[test]
 fn a_target_offset_takes_the_profile_normal_in_the_frame_of_the_face() {
     for (placed, reversed, travels_down, charged) in [
@@ -129,8 +123,6 @@ fn a_target_offset_takes_the_profile_normal_in_the_frame_of_the_face() {
     }
 }
 
-/// A start face at an offset of 2 mm. Without the placement of the sketch, its
-/// normal is read as not turned.
 #[test]
 fn a_start_offset_takes_the_profile_normal_in_the_frame_of_the_face() {
     let form = Form {
@@ -196,8 +188,6 @@ fn a_target_plane_beside_the_extrusion_has_the_frame_of_an_aligned_sketch() {
     }
 }
 
-/// The place of a target face does not give the direction through a turned
-/// profile, also where the sketch and the extrusion name one owner.
 #[test]
 fn a_target_face_gives_no_direction_to_a_turned_profile() {
     for one_owner in [false, true] {
@@ -221,7 +211,6 @@ fn a_target_face_gives_no_direction_to_a_turned_profile() {
     }
 }
 
-/// A work plane of the component of the sketch has the frame of the profile.
 #[test]
 fn a_target_plane_beside_a_turned_profile_gives_the_direction() {
     let document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, false);

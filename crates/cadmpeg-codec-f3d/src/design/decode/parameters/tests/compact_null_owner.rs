@@ -14,7 +14,6 @@ pub(super) fn compact_null_owner_parameter_record(
     compact_null_owner_parameter_record_with_ordinal(expression, expression_trailer, 87)
 }
 
-/// [`compact_null_owner_parameter_record`] with `source_ordinal`.
 fn compact_null_owner_parameter_record_with_ordinal(
     expression: &str,
     expression_trailer: [u8; 5],

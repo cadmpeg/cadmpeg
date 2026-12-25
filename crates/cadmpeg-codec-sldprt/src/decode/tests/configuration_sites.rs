@@ -47,8 +47,6 @@ fn configuration_property_carrier_facts_do_not_create_swobjects_semantics() {
         .any(|key| key.as_str().starts_with("sldprt_swobjects_")));
 }
 
-/// A property of `Config-0-Properties.xml` is a property of the configuration
-/// whose Keywords `id` is 0, and a write of the document keeps it.
 #[test]
 fn a_configuration_property_is_an_attribute_of_its_configuration() {
     let mut source = sldprt_with_body(&triangle_body());
@@ -532,7 +530,6 @@ fn local_bodies_block(configuration: usize, bodies: &[Vec<u8>]) -> Vec<u8> {
     local_streams_block(configuration, &streams)
 }
 
-/// The [`local_bodies_block`] of complete transmit `streams`.
 fn local_streams_block(configuration: usize, streams: &[Vec<u8>]) -> Vec<u8> {
     let mut payload = u32::try_from(streams.len()).unwrap().to_le_bytes().to_vec();
     for (index, stream) in streams.iter().enumerate() {
@@ -626,9 +623,6 @@ fn an_empty_partition_without_deltas_takes_the_bodies_of_its_imported_features()
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
 }
 
-/// The [`triangle_body`] whose FACE 10 stores `tolerance` metres in place of
-/// the missing-tolerance sentinel. The FACE tolerance follows the type, the
-/// unchanged-schema byte, the index, the node id, and the attribute list.
 fn triangle_body_with_face_tolerance(tolerance: f64) -> Vec<u8> {
     let mut body = triangle_body();
     let face = body
@@ -828,13 +822,13 @@ fn local_bodies_entry_flags_accepts_extended_names_and_rejects_malformed_framing
     payload.extend([0xff, 0xfe, 0xff, 0xff]);
     payload.extend(u16::try_from(units.len()).unwrap().to_le_bytes());
     payload.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
-    payload.extend(0u32.to_le_bytes()); // flag
-    payload.push(0); // pad
+    payload.extend(0u32.to_le_bytes());
+    payload.push(0);
     let chain = vec![0xaa; 12];
-    payload.extend(u32::try_from(chain.len() + 5).unwrap().to_le_bytes()); // span
-    payload.push(0); // zero
+    payload.extend(u32::try_from(chain.len() + 5).unwrap().to_le_bytes());
+    payload.push(0);
     let chain_offset = payload.len();
-    payload.extend(u32::try_from(chain.len()).unwrap().to_le_bytes()); // chain_len
+    payload.extend(u32::try_from(chain.len()).unwrap().to_le_bytes());
     payload.extend(&chain);
 
     assert_eq!(
@@ -842,23 +836,19 @@ fn local_bodies_entry_flags_accepts_extended_names_and_rejects_malformed_framing
         Some(std::collections::BTreeMap::from([(chain_offset, 0)]))
     );
 
-    // Trailing byte rejects the framing.
     let mut trailing = payload.clone();
     trailing.push(0);
     assert_eq!(local_bodies_entry_flags(&trailing), None);
 
-    // Non-zero pad byte rejects the framing.
     let mut bad_pad = payload.clone();
     bad_pad[chain_offset - 6] = 1;
     assert_eq!(local_bodies_entry_flags(&bad_pad), None);
 
-    // Mismatched section span rejects the framing.
     let mut bad_span = payload;
     bad_span[chain_offset - 5] ^= 1;
     assert_eq!(local_bodies_entry_flags(&bad_span), None);
 }
 
-/// One block with an empty partition/deltas model, named `section`.
 fn empty_model_block(section: &str) -> Vec<u8> {
     let mut payload = parasolid_with_body("partition body", "SCH_SW_33103_11000", &[]);
     payload.extend(parasolid_with_body(
@@ -989,8 +979,6 @@ fn a_given_up_active_partition_states_no_body_of_the_active_configuration() {
     assert_eq!(others, std::collections::HashSet::from([a, b]));
 }
 
-/// The local code and message of each loss of imported bodies, of a
-/// configuration that is not active or of the active one.
 fn untaken_imported_bodies(decoded: &cadmpeg_ir::codec::DecodeResult) -> Vec<(&str, &str)> {
     use crate::loss::SldprtLossCode;
     let kinds = [

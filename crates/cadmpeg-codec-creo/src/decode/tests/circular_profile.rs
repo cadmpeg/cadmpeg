@@ -75,7 +75,6 @@ fn square_hole_caps_define_one_cylinder() {
         ],
     )
     .is_none());
-    // Two square caps on different center lines, then with different radii.
     for other in [
         [[-1.0, 0.0, 1.0], [1.0, 2.0, 1.0]],
         [[-2.0, -2.0, 1.0], [2.0, 2.0, 1.0]],

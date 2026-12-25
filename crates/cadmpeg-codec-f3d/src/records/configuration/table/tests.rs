@@ -23,8 +23,6 @@ fn cell(row: usize, column: &str) -> String {
     format!("{}/rowCells/value/{column}/value", row_data(row))
 }
 
-/// Rows `Tall`, `Configuration 1`, `NoHole` in array order; the authored order
-/// is `c1`, `tall`, `nohole`.
 fn document() -> Value {
     let cells = |height: &str, computed: bool| {
         vec![

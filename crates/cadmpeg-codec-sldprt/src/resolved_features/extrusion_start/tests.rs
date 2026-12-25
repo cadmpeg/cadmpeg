@@ -8,10 +8,8 @@ use super::{
 
 /// Where the extrusion's block starts.
 const BLOCK_AT: usize = 100;
-/// A class token the synthetic start object uses.
 const START_TOKEN: [u8; 2] = [0xb0, 0x83];
 
-/// A display-dimension child written with a class token.
 fn dimension_child() -> Vec<u8> {
     let mut child = vec![0x4f, 0x82];
     child.extend_from_slice(&[0; 16]);
@@ -22,11 +20,8 @@ fn dimension_child() -> Vec<u8> {
     child
 }
 
-/// The first eight bytes of the extrusion's 72-byte and 76-byte blocks.
 const BLOCK_HEADER: [u8; 8] = [0, 0, 1, 0, 0, 1, 0, 0];
 
-/// The block of an extrusion: with eight zero bytes after its u32 word (76
-/// bytes) or four (72).
 fn block(with_word: bool) -> Vec<u8> {
     let mut bytes = BLOCK_HEADER.to_vec();
     bytes.extend_from_slice(&[0; 56]);

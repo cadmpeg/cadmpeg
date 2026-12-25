@@ -25,7 +25,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{HashMap, HashSet};
 
-/// The faces that a feature input selects.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FaceSelection {
     /// Faces of the decoded topology, with the native selection.
@@ -53,7 +52,6 @@ pub(crate) enum FaceSelection {
 }
 
 impl FaceSelection {
-    /// Nonempty distinct `faces` of `state`, or `None`.
     pub(crate) fn historical(
         state: cadmpeg_ir::ids::FeatureInputTopologyId,
         faces: Vec<cadmpeg_ir::ids::HistoricalFaceId>,
@@ -68,8 +66,6 @@ impl FaceSelection {
         )
     }
 
-    /// Distinct `faces` of `state` and nonempty, nonblank, distinct
-    /// `unresolved` members, or `None`.
     pub(crate) fn historical_partial(
         state: cadmpeg_ir::ids::FeatureInputTopologyId,
         faces: Vec<cadmpeg_ir::ids::HistoricalFaceId>,
@@ -102,8 +98,6 @@ fn face_slot_id(slot: i64) -> Result<cadmpeg_ir::ids::FaceId, CodecError> {
         .map_err(CodecError::malformed)
 }
 
-/// Admit the legacy reference-aware face-target frame that omits its zero
-/// `Side1Offset` owner and parameter.
 pub(crate) fn extrude_omits_zero_side_one_offset(
     scope: &DesignParameterScope,
     prologue: &DesignExtrudePrologue,
@@ -176,7 +170,6 @@ pub(super) fn resolved_face_group(
     Ok(Some(FaceSelection::Resolved { faces, native }))
 }
 
-/// The state and the faces of it that the body recipes of `group` select.
 pub(crate) fn body_recipe_faces(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
@@ -234,8 +227,6 @@ pub(crate) fn body_recipe_faces(
     Some((state_id?, faces))
 }
 
-/// The preceding state of `scope` and the faces of it that the operands of
-/// `group` select.
 pub(crate) fn group_faces(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
@@ -462,7 +453,6 @@ fn collect_extrude_profile_group_operands(
     Ok(Some(indices))
 }
 
-/// Whether every root member is one exact paired-reference face subgroup.
 pub(crate) fn is_paired_extrude_profile_aggregate(
     root: &DesignConstructionOperandGroup,
     groups: &[DesignConstructionOperandGroup],
@@ -860,8 +850,6 @@ fn split_face_complete_candidate_slots(operand: &DesignFaceOperand) -> Option<Ve
     (!slots.is_empty() && slots.iter().all(|slot| preceding.contains(slot))).then_some(slots)
 }
 
-/// Whether the recipe has nodes and each one has two endpoint clauses and
-/// valid operand ordinals.
 fn every_node_has_valid_operand_ordinals(operand: &DesignFaceOperand) -> bool {
     use crate::records::topology::face::{prefix_operand_count, prefix_operand_ordinals};
     if operand.recipe_nodes.is_empty() {
@@ -1485,7 +1473,6 @@ fn boundary_edge_count<'a>(
     })
 }
 
-/// Number of coedges in `loops`, when every loop has at least one.
 fn loop_edge_count(
     loops: &[crate::records::topology::historical_context::DesignHistoricalFaceLoopContext],
 ) -> Option<usize> {
@@ -1718,7 +1705,6 @@ fn extrude_start_plane_geometry_candidates(
     Some(faces.iter().map(|face| face.id.clone()).collect())
 }
 
-/// The faces that `group` selects as a limit, by the faces of its operands.
 pub(crate) fn selected_limit(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
@@ -1732,7 +1718,6 @@ pub(crate) fn selected_limit(
     Ok(resolved.unwrap_or_else(|| FaceSelection::Native(group.id.clone())))
 }
 
-/// Geometry and native records used to resolve selected-face Extrude inputs.
 pub(crate) struct ExtrudeFaceResolution<'a> {
     pub(crate) faces: &'a [cadmpeg_ir::topology::Face],
     pub(crate) surfaces: &'a [cadmpeg_ir::geometry::Surface],
@@ -1742,8 +1727,6 @@ pub(crate) struct ExtrudeFaceResolution<'a> {
     pub(crate) angular_tolerance: f64,
 }
 
-/// The one face that the operands of the start group `group` show in the
-/// plane of `sketch`.
 pub(crate) fn extrude_start_plane_candidate(
     group: &DesignConstructionOperandGroup,
     resolution: &ExtrudeFaceResolution<'_>,
@@ -2023,8 +2006,6 @@ pub(crate) fn placement_origin_kind(
 ) -> Option<cadmpeg_ir::design::ops::sketch::SketchOrigin> {
     use crate::records::sketch_placement::DesignSketchFrameForm;
     use cadmpeg_ir::design::ops::sketch::SketchOrigin;
-    /// Largest distance in millimetres at which a stored translation is the
-    /// foot of the design origin.
     const EPS_ORIGIN_AT_FOOT_MM: f64 = 1.0e-6;
     if foot_origin {
         return Some(SketchOrigin::DesignOriginFoot);
@@ -2046,7 +2027,6 @@ pub(crate) fn placement_origin_kind(
     (member || at_foot).then_some(SketchOrigin::Stored)
 }
 
-/// A point of the sketch plane's coordinates in model space.
 pub(crate) fn placement_point(
     placement: &DesignSketchPlacement,
     foot_origin: bool,
@@ -2061,7 +2041,6 @@ pub(crate) fn placement_point(
     )
 }
 
-/// A direction of the sketch plane's coordinates in model space.
 pub(crate) fn placement_vector(placement: &DesignSketchPlacement, vector: &Vector3) -> Vector3 {
     let matrix = placement.transform();
     Vector3::new(

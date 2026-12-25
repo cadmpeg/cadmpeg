@@ -219,8 +219,6 @@ fn source_less_design_record_type<'a>(
     Ok(design_type)
 }
 
-/// The record indices that a sketch-module entity header names in its
-/// reference list and its base-record slot.
 fn sketch_header_indices(native: &F3dNative) -> BTreeSet<u32> {
     native
         .design_entity_headers
@@ -236,9 +234,6 @@ fn sketch_header_indices(native: &F3dNative) -> BTreeSet<u32> {
         .collect()
 }
 
-/// The Design record headers that no sketch header or sketch relation
-/// names. The source-less Design stream writes a header as the stub of a
-/// record of the sketch graph, so no written record names these.
 pub(super) fn unreachable_record_headers(native: &F3dNative) -> Option<Unwritable> {
     let mut reachable = sketch_header_indices(native);
     for relation in &native.sketch_relations {
@@ -258,9 +253,6 @@ pub(super) fn unreachable_record_headers(native: &F3dNative) -> Option<Unwritabl
     )
 }
 
-/// The Design record headers that are the indexed prefix of a typed sketch
-/// record: the header at the offset of the typed record, with its class tag
-/// and record index. The typed record writes that prefix.
 pub(super) fn own_record_headers(native: &F3dNative) -> BTreeSet<&str> {
     let prefixes = native
         .sketch_points
@@ -308,7 +300,6 @@ pub(super) fn own_record_headers(native: &F3dNative) -> BTreeSet<&str> {
         .collect()
 }
 
-/// The record indices of the typed sketch records.
 pub(super) fn typed_sketch_indices(native: &F3dNative) -> BTreeSet<u32> {
     native
         .sketch_points
@@ -330,9 +321,6 @@ pub(super) fn typed_sketch_indices(native: &F3dNative) -> BTreeSet<u32> {
         .collect()
 }
 
-/// The Design record headers, other than the prefix of a typed sketch
-/// record, that use the record index of a typed sketch record. The typed
-/// record is written at that index.
 pub(super) fn shadowing_record_headers(native: &F3dNative) -> Option<Unwritable> {
     let typed = typed_sketch_indices(native);
     let own = own_record_headers(native);
@@ -349,8 +337,6 @@ pub(super) fn shadowing_record_headers(native: &F3dNative) -> Option<Unwritable>
     )
 }
 
-/// The sketch records whose sketch owner the document does not hold: the
-/// written record names its owner, and no written sketch header holds it.
 pub(super) fn unowned_sketch_records(native: &F3dNative) -> Option<Unwritable> {
     let owners = native
         .design_entity_headers
@@ -450,8 +436,6 @@ pub(super) fn sketch_records_naming(
     )
 }
 
-/// The sketch-curve links and body visibilities the B-rep and Design
-/// streams cannot hold, the first family that holds one.
 pub(super) fn unwritable_link_records(target: &CadIr, native: &F3dNative) -> Option<Unwritable> {
     let geometry = &target.geometry;
     let edges = geometry
@@ -572,9 +556,6 @@ pub(super) fn shared_body_visibilities(native: &F3dNative) -> Option<Unwritable>
     )
 }
 
-/// The `BodiesRoot` members that name the Design entity of a dropped body
-/// visibility, where no kept visibility holds that entity: the written
-/// member would name an entity the Design stream does not hold.
 pub(super) fn body_members_naming(
     native: &F3dNative,
     dropped: &BTreeSet<u64>,
@@ -600,9 +581,6 @@ pub(super) fn body_members_naming(
     )
 }
 
-/// The sketch-curve links whose source-curve key names a dropped sketch
-/// curve or the record of a dropped sketch text, and no kept sketch curve:
-/// the written link would name a record the Design stream does not hold.
 pub(super) fn sketch_curve_links_naming(
     native: &F3dNative,
     dropped: &DroppedRecords,
@@ -632,7 +610,6 @@ pub(super) fn sketch_curve_links_naming(
     )
 }
 
-/// The lengths of the arenas that the stamp of a regenerated design extends.
 #[derive(Clone, Copy)]
 pub(super) struct StampMark {
     design_links: usize,
@@ -650,9 +627,6 @@ impl StampMark {
     }
 }
 
-/// The records before `mark` on an entity that a record after `mark` names.
-/// The regenerated Design stream names these entities, and the records
-/// before the mark name records of the source Design stream (W1, W2).
 pub(super) fn replaced_by_stamp(native: &F3dNative, mark: StampMark) -> Option<Unwritable> {
     fn replaced<T>(
         rows: &[T],
@@ -698,10 +672,6 @@ pub(super) fn replaced_by_stamp(native: &F3dNative, mark: StampMark) -> Option<U
     )
 }
 
-/// The records of the groups that hold more than one record, as the ids
-/// of the groups whose records differ and the ids of each record after the
-/// first in a group of equal records. The writer writes the first record of
-/// each entity.
 fn shared<K, T: Clone + PartialEq>(
     groups: BTreeMap<K, Vec<&T>>,
     id: impl Fn(&T) -> String,
@@ -725,8 +695,6 @@ fn shared<K, T: Clone + PartialEq>(
     (differing, repeated)
 }
 
-/// Whether the decoder reads `range`, moved onto the knot domain of `curve`,
-/// as the use-curve range `use_range`.
 pub(super) fn reads_as_use_curve_range(
     range: cadmpeg_ir::units::FiniteVector<2>,
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
@@ -850,9 +818,6 @@ pub(super) fn unwritable_tolerant_coedges(
     .find_map(|(reason, records)| Unwritable::of(reason, records))
 }
 
-/// The tolerant vertex and edge tails the B-rep stream cannot hold as they
-/// stand, in groups by reason. The written vertex and edge records hold the
-/// tolerance of the neutral vertex or edge, and one tail each.
 pub(super) fn unwritable_tolerant_tails(target: &CadIr, native: &F3dNative) -> Option<Unwritable> {
     let vertices = target
         .geometry
@@ -950,11 +915,6 @@ pub(super) fn unwritable_tolerant_tails(target: &CadIr, native: &F3dNative) -> O
     .find_map(|(reason, records)| Unwritable::of(reason, records))
 }
 
-/// The sketch records the source-less Design stream cannot write as they
-/// stand, the first group by reason that holds one. The stream writes a
-/// sketch point in the current version-11 form with its companion, a sketch
-/// curve in the current form of its geometry, and a relation or text that a
-/// sketch header names.
 pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable> {
     let registered = |class_tag, record_index| {
         source_less_design_record_type(native, class_tag, record_index, "sketch record").ok()
@@ -1242,8 +1202,6 @@ pub(super) fn validate_source_less_design_ownership(native: &F3dNative) -> Resul
             entity_modules.insert(*entity_id, design_type.module.clone());
         }
     }
-    // A base type need not be registered by the same segment, so an unresolved
-    // base GUID is legal; a resolved chain must still terminate.
     for design_type in &native.design_types {
         if design_type
             .base_type_guid
@@ -1526,8 +1484,6 @@ pub(super) fn validate_source_less_body_kinds(
     Ok(())
 }
 
-/// The kind each body's incidence graph derives, in body order: the kind a
-/// decoder reads back from the written body.
 pub(super) fn derived_body_kinds(
     geometry: &cadmpeg_ir::document::Topology,
 ) -> Vec<cadmpeg_ir::topology::BodyKind> {
@@ -1541,8 +1497,6 @@ pub(super) fn derived_body_kinds(
         .iter()
         .map(|curve| (&curve.id, curve))
         .collect::<HashMap<_, _>>();
-    // A curveless edge is written with a null curve reference, so a decoder
-    // reads it back as collapsed when both endpoints name one vertex.
     let collapsed = |edge: &cadmpeg_ir::ids::EdgeId| {
         edges.get(edge).is_some_and(|edge| {
             edge.ends
@@ -1611,39 +1565,25 @@ pub(super) fn derived_body_kinds(
     geometry.bodies.iter().map(derive).collect()
 }
 
-/// Resolved wire-ownership ordinals of one body.
 #[derive(Clone, Copy)]
 pub(super) struct WireBodyOwnership {
-    /// Ordinal of the body's first region in `geometry.regions`.
     pub(super) first_region: usize,
-    /// Ordinal of that region's first shell in `geometry.shells`.
     pub(super) first_shell: usize,
 }
 
-/// Resolved wire-ownership ordinals of one region.
 #[derive(Clone, Copy)]
 pub(super) struct WireRegionOwnership {
-    /// Ordinal of the owning body in `geometry.bodies`.
     pub(super) body: usize,
-    /// Ordinal of the next region of the same body in `geometry.regions`.
     pub(super) next_region: Option<usize>,
-    /// Ordinal of the region's first shell in `geometry.shells`.
     pub(super) first_shell: usize,
 }
 
-/// Resolved wire-ownership ordinals of one shell.
 #[derive(Clone, Copy)]
 pub(super) struct WireShellOwnership {
-    /// Ordinal of the owning region in `geometry.regions`.
     pub(super) region: usize,
-    /// Ordinal of the next shell of the same region in `geometry.shells`.
     pub(super) next_shell: Option<usize>,
 }
 
-/// Proof that [`validate_source_less_wire_ownership`] ran against the borrowed
-/// `CadIr`. The private fields keep construction inside this module, so the wire
-/// encoder reads resolved ordinals instead of re-searching the model and
-/// asserting that every lookup succeeds.
 pub(in crate::writer::generate) struct WireOwnershipValidated {
     bodies: Vec<WireBodyOwnership>,
     regions: Vec<WireRegionOwnership>,
@@ -1651,17 +1591,14 @@ pub(in crate::writer::generate) struct WireOwnershipValidated {
 }
 
 impl WireOwnershipValidated {
-    /// Per-body ordinals in `geometry.bodies` order.
     pub(super) fn bodies(&self) -> &[WireBodyOwnership] {
         &self.bodies
     }
 
-    /// Per-region ordinals in `geometry.regions` order.
     pub(super) fn regions(&self) -> &[WireRegionOwnership] {
         &self.regions
     }
 
-    /// Per-shell ordinals in `geometry.shells` order.
     pub(super) fn shells(&self) -> &[WireShellOwnership] {
         &self.shells
     }

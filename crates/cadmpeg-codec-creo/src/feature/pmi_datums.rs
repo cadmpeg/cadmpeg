@@ -31,22 +31,15 @@ const ATTACHMENT_ID_FIELD: &[u8] = b"\xe0\x01attach_id\0";
 const POSITIONAL_SLAVE_INFO: &[u8] = b"\xe3\x80\xdb";
 const POSITIONAL_TEXT_VALUE: &[u8] = b"\xe3\x3e\x12";
 
-/// A datum label with its established definition-slot relationship.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DatumTagIdentity {
-    /// Absolute offset of the label field in the source view.
     pub(crate) source_offset: usize,
-    /// The tag row's `dtm_def_id` value.
     pub(crate) definition_id: Option<u32>,
-    /// The matching zero-based `gtol_datum_def_xar` slot.
     pub(crate) definition_slot: Option<u32>,
-    /// The text stored in `p_datum_tag_name`.
     pub(crate) identification: String,
-    /// The first definition row's typed leader reference.
     pub(crate) attachment: Option<DatumAttachment>,
 }
 
-/// The result of reading the datum-tag array.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DatumTagOutcome {
     AbsentOrEmpty,
@@ -76,16 +69,12 @@ impl DatumTagOutcome {
     }
 }
 
-/// A typed reference stored by a datum leader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DatumAttachment {
-    /// The native reference type.
     pub(crate) reference_type: u32,
-    /// The identifier in that reference namespace.
     pub(crate) id: u32,
 }
 
-/// Read bounded datum-tag rows and join the prototype definition id to its slot.
 pub(crate) fn datum_tags(
     ctx: &DecodeContext<'_>,
     section: View<'_>,
@@ -386,8 +375,6 @@ fn leader_attachment(
         .then_some(DatumAttachment { reference_type, id })
 }
 
-/// Read `e3 [f0] [f7 <class>] <type> <attach_id>`, the positional replay of a
-/// `note_att` attachment.
 fn positional_attachment(row: &mut View<'_>) -> Option<DatumAttachment> {
     expect(row, &[0xe3])?;
     if row.unread().first() == Some(&0xf0) {
@@ -403,13 +390,6 @@ fn positional_attachment(row: &mut View<'_>) -> Option<DatumAttachment> {
     })
 }
 
-/// The slots and leader references of the positional definition rows after
-/// the prototype at `prototype_slot`.
-///
-/// A row starts `e3 01 f6 f6 f6 e3`; the `p_ldr` compound continues with
-/// `<ldr_attrib>` and the `note_att` attachment. The rows fill the slots after
-/// the prototype in order only when their count equals the number of those
-/// slots.
 fn later_definition_attachments(
     section: View<'_>,
     datum_array: usize,
@@ -498,10 +478,6 @@ fn positional_tag_rows(
     Ok(row_count)
 }
 
-/// Read `e3 <attributes> <dtm_def_id>` immediately before the positional
-/// `p_sld_info` opener at `leader`. Each compact integer has one or two bytes
-/// below the `e0` control range; the value is known only when exactly one
-/// split reads.
 fn positional_definition_id(array: View<'_>, leader: usize) -> PositionalDefinitionId {
     let mut found = None;
     for attribute_length in 1..=2_usize {

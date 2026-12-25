@@ -10,7 +10,6 @@ fn scalars(out: &mut Vec<u8>, values: &[f64]) {
     out.extend(values.iter().flat_map(|value| value.to_le_bytes()));
 }
 
-/// A cylinder about Z at the origin, whose U starts at X.
 fn cylinder(radius: f64) -> Vec<u8> {
     let mut payload = vec![0; 24];
     payload.push(0x2e);
@@ -53,7 +52,6 @@ fn assert_close(point: Point3, expected: [f64; 3]) {
 
 #[test]
 fn a_construction_use_takes_the_chart_of_its_result() {
-    // Allocation references `09` and `05` name the records two and one before.
     let mut wrapper = vec![0x05, 0x09];
     scalars(&mut wrapper, &[-2.0]);
     wrapper.push(0x05);
@@ -64,7 +62,6 @@ fn a_construction_use_takes_the_chart_of_its_result() {
         b2_frame(0x30, 0x05, &wrapper),
     ]
     .concat();
-    // A quarter turn of arc length on the radius of ten.
     assert_close(
         point_on_last_record(&stream, [10.0 * FRAC_PI_2, 3.0]),
         [0.0, 10.0, 3.0],
@@ -105,8 +102,6 @@ fn a_sphere_takes_both_angles_on_its_construction_radius() {
     );
 }
 
-/// The stored angle of a torus or cone record runs from its first transverse
-/// direction to its second, which can be on either side of the axis.
 #[test]
 fn a_left_handed_frame_turns_the_angle_the_other_way() {
     let left_handed = [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0];

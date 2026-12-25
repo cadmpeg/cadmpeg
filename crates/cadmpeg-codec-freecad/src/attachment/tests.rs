@@ -21,8 +21,6 @@ fn retains_support_attachment_and_distinct_offset_frame() {
     }
 }
 
-/// A sketch keeps the support that the property `support` states and its two
-/// frames.
 #[track_caller]
 fn assert_support_attachment_and_offset_frame(support: &str) {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">

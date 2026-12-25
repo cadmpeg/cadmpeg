@@ -23,8 +23,6 @@ use crate::test_support::{
     ProfileFrame, Slot,
 };
 
-/// Agreement of a computed millimetre or radian value with the hand-computed
-/// one.
 const EPS_VALUE: f64 = 1e-9;
 
 const HOLE: &str = "JMHoleFunction";
@@ -32,7 +30,6 @@ const ROUND: &str = "JMRoundFunction";
 const CHAMFER: &str = "JMChamferFunction";
 const THINWALL: &str = "JMThinwallAssocFunctionNew";
 
-/// A profile on the XY plane with normal +Z.
 const XY: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
@@ -69,8 +66,6 @@ fn props(kind: u32, diameter: f64) -> HoleProps {
     }
 }
 
-/// A hole feature with `positions`, stored extent `kind` and `side`, and the
-/// further slots `extra`.
 fn hole_with(
     props: HoleProps,
     kind: f64,
@@ -267,8 +262,6 @@ fn round_with_two_sets() {
     assert!(near(radius(&fillet.sets[1]), 3.0));
 }
 
-/// A variable-radius round on the edge from `start` along +x of `length`,
-/// whose vertices are `vertices` with the radii `radii`.
 fn variable_round(vertices: [[f64; 3]; 2], radii: [f64; 2], length: f64) -> DecodeResult {
     let edge = Dress::Edge {
         start: [-0.02, -0.015, 0.02],
@@ -509,7 +502,6 @@ fn a_chamfer_of_four_edges_states_four_picks() {
         ([0.02, 0.03, 0.01], [-1.0, 0.0, 0.0], 0.02),
         ([0.0, 0.03, 0.01], [0.0, -1.0, 0.0], 0.03),
     ];
-    // An edge without length does not read.
     const PARTLY: [([f64; 3], [f64; 3], f64); 2] = [
         ([0.0, 0.0, 0.01], [1.0, 0.0, 0.0], 0.02),
         ([0.02, 0.0, 0.01], [0.0, 1.0, 0.0], 0.0),

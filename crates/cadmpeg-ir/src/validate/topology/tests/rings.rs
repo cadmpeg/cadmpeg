@@ -231,9 +231,6 @@ fn spring_support_reference_findings_name_the_construction() {
     }));
 }
 
-/// Part 10: every edge a face of a `Solid` body uses is used at least twice
-/// by that body's faces (Warning). Re-pointing one coedge of an edge at a
-/// copy of the edge leaves the edge and its copy each used once.
 #[test]
 fn a_solid_uses_each_curved_edge_at_least_twice() {
     const FRAGMENT: &str = "is used once by the faces of solid body";

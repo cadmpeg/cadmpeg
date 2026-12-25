@@ -921,7 +921,6 @@ fn status_curve_descriptor(vertices: u16) -> Vec<u8> {
     descriptor
 }
 
-/// The partition stream with one descriptor replaced by `replacements`.
 fn replace_descriptor(prefix: [u8; 4], len: usize, replacements: &[Vec<u8>]) -> Vec<u8> {
     let mut stream = bspline_partition_stream();
     let at = stream
@@ -957,8 +956,6 @@ fn duplicate_descriptors_differing_in_control_reference_reject() {
 
 #[test]
 fn topology_rejects_ownership_records_inside_counted_lanes() {
-    // The 12-value surface lane count ends in `00 0c`, and the lane's node
-    // identity 22 follows it.
     let mut stream = bspline_partition_stream();
     assert_eq!(
         Graph::parse(&stream, &crate::xt::layout_profile::ParasolidFixedLayout)

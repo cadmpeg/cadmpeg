@@ -118,7 +118,6 @@ fn select(
 
 type Versioned = (AsmHistoricalTopology, Vec<AsmEntityVersion>);
 
-/// A transition from no body to `after`.
 fn added(after: AsmHistoricalTopology) -> (Versioned, Versioned) {
     (
         (AsmHistoricalTopology::default(), Vec::new()),
@@ -126,10 +125,6 @@ fn added(after: AsmHistoricalTopology) -> (Versioned, Versioned) {
     )
 }
 
-/// A Cut from the sketch plane that removes the rectangle from the origin to
-/// `(2, 1)` out of the prism of height 2 over the rectangle to `(4, 1)`. The
-/// wall at `x = 0` is deleted, a wall at `x = 2` is inserted, and the faces
-/// at heights 0 and 2 and along `y = 0` and `y = 1` are updated.
 fn cut() -> (Versioned, Versioned) {
     let versions = |faces: &[(i64, i64)]| {
         faces
@@ -179,8 +174,6 @@ fn cut() -> (Versioned, Versioned) {
     )
 }
 
-/// The stale selection resolved through the transition from `states.0` to
-/// `states.1` of a sweep from the profile plane along its normal.
 fn select_through(
     mutate: impl FnOnce(&mut DesignProfileCurveSelection, &mut Vec<SketchCurveIdentity>),
     states: (Versioned, Versioned),

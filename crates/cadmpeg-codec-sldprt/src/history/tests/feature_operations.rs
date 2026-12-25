@@ -121,11 +121,6 @@ fn sweep_payload(has_path: bool) -> Vec<u8> {
     payload
 }
 
-/// Asserts that the part keeps the selections of the feature `name` with the
-/// configuration whose lane stores them, whichever configuration is active.
-/// The lane of `Default` stores the selections of `payload(true)`, and the
-/// lane of `Alternate` stores none. `assert_state` checks one definition
-/// against whether it has the selections.
 #[track_caller]
 fn assert_selections_stay_with_their_configuration(
     keywords: &[u8],

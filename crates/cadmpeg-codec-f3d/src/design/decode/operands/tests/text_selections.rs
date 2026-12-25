@@ -7,8 +7,6 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::indexed_header;
 use crate::test_support::multiple_profiles::fixture_with_nested_records;
 
-/// How the nested records after one sketch-profile operand differ from a
-/// text selection that names text record `N+900`.
 #[derive(Clone, Copy)]
 enum Frame {
     Text,
@@ -61,7 +59,6 @@ fn bind(
     (losses, candidates)
 }
 
-/// The losses, the candidates, and the bound scope.
 fn bind_scope(
     count: u32,
     frame: impl Fn(u32) -> Frame,

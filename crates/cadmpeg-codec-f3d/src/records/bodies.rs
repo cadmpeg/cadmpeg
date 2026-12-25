@@ -15,7 +15,6 @@ cadmpeg_core::named_optional_field!(
     super::body_ownership::BodyOwnership,
     "component_owner"
 );
-/// A nonblank containing Design `BulkStream` archive path.
 #[derive(Debug, Clone, PartialEq)]
 struct DesignBulkStreamPath(NonBlankString);
 
@@ -678,19 +677,15 @@ pub(crate) struct BodyDisplay {
 }
 
 impl BodyDisplay {
-    /// Whether the members come from the record version with a settled meaning.
     pub(crate) fn is_settled(self) -> bool {
         self.record_version == crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
     }
 
-    /// Whether the members change the display of the body and come from a
-    /// record version without a settled meaning.
     pub(crate) fn is_assumed(self) -> bool {
         !self.is_settled() && (!self.shown || self.opacity < 1.0)
     }
 }
 
-/// Whether a body shows whose browser node and display members are given.
 pub(crate) fn body_is_shown(node_visible: bool, display: Option<BodyDisplay>) -> bool {
     node_visible && display.is_none_or(|display| display.shown)
 }

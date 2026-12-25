@@ -26,7 +26,6 @@ fn fit(faces: &[i64], lanes: &[&[i64]]) -> LaneFit {
 }
 #[test]
 fn a_face_set_fits_as_one_region() {
-    // The back 30 touches the bottom 40 but not the front 20.
     assert_eq!(fit(&[20], &[&[30]]), LaneFit::Apart(0));
     assert_eq!(fit(&[20, 40], &[&[30]]), LaneFit::Touches);
 }
@@ -39,7 +38,6 @@ fn a_withdrawal_keeps_its_faces_by_operand() {
     let mut withdrawals = Withdrawals::default();
     check_fallback_faces(&mut operand, &topology, &mut queries, &mut withdrawals);
     assert!(withdrawals.withdrew(&operand));
-    // A later face must hold no withdrawn face and touch the lane of 40.
     assert!(!withdrawals.admits(&operand, &[60, 20], &topology, &mut queries));
     assert!(!withdrawals.admits(&operand, &[60], &topology, &mut queries));
     assert!(withdrawals.admits(&operand, &[20], &topology, &mut queries));
@@ -53,16 +51,13 @@ fn a_withdrawal_keeps_its_faces_by_operand() {
 fn a_group_member_needs_its_own_face_to_touch_its_lanes() {
     let topology = box_topology();
     let mut queries = TopologyQueryCache::default();
-    // The back 30 touches the top 10 but not the front 20.
     let mut withdrawn = operand(&[&[30]]);
     withdrawn.resolved_face_slots = vec![60];
     let mut withdrawals = Withdrawals::default();
     check_fallback_faces(&mut withdrawn, &topology, &mut queries, &mut withdrawals);
     let mut other = operand(&[&[30]]);
     other.id = "another operand".into();
-    // Only the other member's face touches the withdrawn member's lane.
     assert!(!withdrawals.admits_pairs(&[(&withdrawn, 20), (&other, 10)], &topology, &mut queries));
     assert!(withdrawals.admits_pairs(&[(&withdrawn, 10), (&other, 20)], &topology, &mut queries));
-    // The group may not hand the withdrawn face to another member.
     assert!(!withdrawals.admits_pairs(&[(&withdrawn, 10), (&other, 60)], &topology, &mut queries));
 }

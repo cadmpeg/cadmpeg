@@ -92,7 +92,6 @@ const ELEMENT_CATALOG: [&str; 7] = [
     "VPLine",
 ];
 
-/// A `2DLine` with the value payload `value` and the display values `group`.
 fn element(value: Vec<u8>, group: &[Vec<u8>]) -> CatiaNative {
     let mut values = vec![0x80];
     values.extend(u32::try_from(group.len()).expect("a group").to_le_bytes());
@@ -107,7 +106,6 @@ fn element(value: Vec<u8>, group: &[Vec<u8>]) -> CatiaNative {
     CatiaNative::decode(&stream_with_value_block(&[line], &values, &ELEMENT_CATALOG))
 }
 
-/// The property `MngFlgs` with the octets `octets`.
 fn marks(octets: &[u8]) -> Vec<u8> {
     let count = 0x81 + u8::try_from(octets.len()).expect("a small count");
     let head = [0x39, 0x81, 0xe8, 0x20, 0x0a, 0x37, count, 0x81];

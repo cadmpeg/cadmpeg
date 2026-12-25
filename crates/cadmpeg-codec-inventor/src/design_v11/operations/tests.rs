@@ -97,8 +97,6 @@ fn admit(operation: &operation::Operation) -> FeatureOperation {
     stated
 }
 
-/// The projection of the part's features over `reads`, whose nodes are the
-/// features with `operations` as their records.
 fn project_over(
     ir: &mut Fixture,
     records: &[crate::feature::PmDcFeature],
@@ -110,7 +108,6 @@ fn project_over(
     project_patterns_over(ir, records, &[], properties, parameters, operations, reads)
 }
 
-/// [`project_over`] with the rectangular-pattern and mirror records `patterns`.
 fn project_patterns_over(
     ir: &mut Fixture,
     records: &[crate::feature::PmDcFeature],
@@ -151,17 +148,14 @@ fn project_patterns_over(
     losses
 }
 
-/// The edges of the record `name`.
 fn edges(name: &str) -> operands::EdgeRead {
     operands::EdgeRead::Native(name.to_owned())
 }
 
-/// The faces of the record [`SELECTION`].
 fn faces() -> operands::FaceRead {
     operands::FaceRead::Native(SELECTION.to_owned())
 }
 
-/// The statement of a record that leaves an operand out.
 fn marked(operation: &operation::Operation) -> (FeatureOperation, Option<String>) {
     let (stated, reason, partial) = recorded::stated(operation, selections::SketchData::default());
     assert!(partial);
@@ -171,7 +165,6 @@ fn marked(operation: &operation::Operation) -> (FeatureOperation, Option<String>
     (stated, reason)
 }
 
-/// The design of a part whose one feature is `recorded`.
 fn projected(recorded: &operation::Operation) -> (CadIr, Vec<LossNote>) {
     let mut ir = part(recorded);
     let losses = project_noted(&mut ir, recorded.clone());
@@ -203,7 +196,6 @@ fn project_sketched(
     project_over(ir, &[], &[], &[], &BTreeMap::from([(key, recorded)]), reads)
 }
 
-/// The read of the sketch `synthetic`, with no read frame.
 fn sketch_read() -> crate::sketch::read::ReadSketch {
     crate::sketch::read::ReadSketch {
         id: cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#synthetic")
@@ -465,8 +457,6 @@ fn rectangular_pattern_keeps_grid_counts_spacing_and_omissions() {
     );
 }
 
-/// The record does not say whether the mirrored source stays, so the pattern
-/// states no join and the feature is marked.
 #[test]
 fn mirrored_bodies_keep_their_seeds_and_plane_and_mark_the_join() {
     let (ir, losses) = projected(&operation::Operation::MirrorBodies {
@@ -526,7 +516,6 @@ impl std::ops::DerefMut for Fixture {
     }
 }
 
-/// A part with one native feature record.
 fn part(_recorded: &operation::Operation) -> Fixture {
     let mut ir = crate::test_support::root_part_ir();
     let record = "inventor:pmdc:feature#synthetic".to_owned();
@@ -688,7 +677,6 @@ fn cosmetic_thread_keeps_standard_size_and_pitch() {
         value.spec.standard.expect("standard").size,
         Some(Dimension::Literal(cadmpeg_core::nonblank_literal!("M4")))
     );
-    // A designation has no field of its own, so it is lost without a standard.
     let (FeatureOperation::Thread(value), Some(reason)) = marked(&thread(None)) else {
         panic!("thread");
     };

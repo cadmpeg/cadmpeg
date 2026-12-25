@@ -9,7 +9,6 @@ use crate::feature::dimensions::ModelDimension;
 use crate::feature::schema::SchemaClass;
 use cadmpeg_ir::scalar::NonZeroLength;
 
-/// Read a flat wall when every row of its owner states the flat-wall form.
 pub(in super::super) fn wall_operation(
     scan: &ContainerScan,
     carriers: &SourceUnitCarriers,

@@ -32,9 +32,6 @@ fn resolve_operation(operation: &FeatureOperation, state: &HeldState) -> Resolut
     super::resolve_operation(operation, state, &identities(state)).unwrap()
 }
 
-/// `operation` with the records of `state` that its picks resolve to, and the
-/// paths of the `resolved` fields that are derived. `None` where no pick
-/// resolves.
 fn resolved(
     operation: &FeatureOperation,
     state: &HeldState,
@@ -42,8 +39,6 @@ fn resolved(
     resolve_operation(operation, state).resolved
 }
 
-/// The stored lists of `state`, each face of which carries one list: its
-/// native name.
 fn identities(state: &HeldState) -> Vec<NativeIdentity<FaceId>> {
     let face = |(entity, entry): (&EntityRef, &NameEntry)| {
         let EntityRef::Face(face) = entity else {
@@ -66,12 +61,10 @@ use crate::brep::attrib::NativeIdentity;
 use crate::design_v11::names::{native, Names, Persistent};
 use crate::loss::SldprtLossCode;
 
-/// The list of the side face `local` of one feature.
 fn list(local: u32) -> Vec<u32> {
     vec![74, 9, 100, 0, local]
 }
 
-/// A cube whose faces `faces` carry the lists of their locals.
 fn cube(faces: &[(&str, u32)]) -> HeldState {
     let faces = faces
         .iter()
@@ -80,8 +73,6 @@ fn cube(faces: &[(&str, u32)]) -> HeldState {
     merged_cube(&faces).0
 }
 
-/// A cube whose faces `faces` carry their lists, and the stored lists. The
-/// native name of a face of merged faces is its lists end to end.
 fn merged_cube(faces: &[(&str, Vec<Vec<u32>>)]) -> (HeldState, Vec<NativeIdentity<FaceId>>) {
     let records = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
     let mut identities = Vec::new();
@@ -115,7 +106,6 @@ const FACES: [(&str, u32); 6] = [
     ("left", 6),
 ];
 
-/// A selection of one pick, whose native name is the lists of `locals`.
 fn picks(locals: &[u32]) -> Value {
     let values = locals.iter().copied().flat_map(list).collect::<Vec<_>>();
     json!({"at": {"kind": "input"}, "picks": {"kind": "named", "value": [{
@@ -145,13 +135,10 @@ fn dome(locals: &[u32]) -> FeatureOperation {
     operation("dome", json!({"faces": picks(locals)}))
 }
 
-/// The records that the one pick of `operation` resolves to in `state`, as
-/// their kind and key, and the fields that are derived.
 fn one(operation: &FeatureOperation, state: &HeldState) -> Option<(String, Vec<String>)> {
     stored_one(operation, state, &identities(state))
 }
 
-/// [`one`] in `state`, whose faces carry the stored lists `identities`.
 fn stored_one(
     operation: &FeatureOperation,
     state: &HeldState,
@@ -183,7 +170,6 @@ fn with_top(top: &[Vec<u32>]) -> Vec<(&'static str, Vec<Vec<u32>>)> {
         .to_vec()
 }
 
-/// The top of the cube merged the faces of lists 2 and 8.
 #[test]
 fn each_list_of_a_face_of_merged_faces_names_it() {
     let (state, identities) = merged_cube(&with_top(&[list(2), list(8)]));
@@ -196,10 +182,6 @@ fn each_list_of_a_face_of_merged_faces_names_it() {
     assert_eq!(one(&chamfer(&[3, 8, 4, 6])).as_deref(), Some("edge 4"));
 }
 
-/// The top of the cube merged a face of list 2 with two faces whose lists are
-/// of classes that wrap a hop (`moMirPatternSurfIdRep_c`,
-/// `moLPatternSurfIdRep_c`). Each stored list names the top, though its
-/// native name does not split into lists.
 #[test]
 fn each_list_of_a_merged_face_names_it_whatever_its_class() {
     let (mirror, pattern) = (vec![59, 9, 101, 0], vec![57, 9, 102, 0, 1, 2]);
@@ -218,8 +200,6 @@ fn each_list_of_a_merged_face_names_it_whatever_its_class() {
     }
 }
 
-/// The front is a piece of a split face that carries list 3; the back merged
-/// that face with the face of list 5.
 #[test]
 fn a_list_that_a_piece_and_a_face_of_merged_faces_carry_names_neither() {
     let (state, identities) =
@@ -263,7 +243,6 @@ fn part_names() -> Names<'static> {
     )
 }
 
-/// The name entries of a state's faces, as a delta table holds them.
 fn entry_table(state: &HeldState) -> BTreeMap<EntityRef, Option<NameEntry>> {
     state
         .names
@@ -316,10 +295,6 @@ fn an_edge_is_the_one_between_the_two_faces_its_lists_name() {
     assert_eq!(one(&chamfer(&[1, 2, 4, 6]), &cube(&FACES)), None);
 }
 
-/// The right and the back of the cube carry one list, so its edges 5 and 6
-/// lie between faces of the same two lists. Edge 5, between the right and the
-/// top, ends at the front and at the back; edge 6, between the back and the
-/// top, ends at the right and at the left.
 #[test]
 fn the_faces_at_its_ends_tell_an_edge_from_the_others_between_its_faces() {
     let mut faces = FACES;
@@ -400,8 +375,6 @@ fn variable_fillet(start: &Value) -> FeatureOperation {
     )
 }
 
-/// The position of the vertex that the chain start `start` resolves to in
-/// `state`, and the fields that are derived.
 fn chain_start(start: &Value, state: &HeldState) -> (Option<[f64; 3]>, Vec<String>) {
     let (operation, derived) = resolved(&variable_fillet(start), state).unwrap();
     let value = json::to_value(operation).unwrap();
@@ -447,8 +420,6 @@ fn a_chain_start_that_names_no_one_vertex_stays_unresolved() {
         "target": {"kind": "native", "value": {}},
         "native": {"codec": "sldprt", "value": {"kind": "text", "value": "a vertex"}}
     }]}});
-    // The bottom and the back meet no end of the edge, the top meets both,
-    // and list 9 names no face.
     for start in [
         picks(&[3, 2, 1]),
         picks(&[3, 2, 5]),
@@ -570,8 +541,6 @@ fn after(feature: &Feature) -> Evaluated {
     Evaluated::State(Position::After(Member::Feature(feature.id.clone())))
 }
 
-/// What the state after the first of `features` resolves, as the evaluation
-/// of a site whose latest state has the base `base` and the status `status`.
 fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Vec<Resolved> {
     let records = HashMap::new();
     let persistent = Persistent {
@@ -704,8 +673,6 @@ fn picks_whose_state_another_configuration_stores_do_not_resolve() {
     assert_eq!(kept(stored(Some(&other), content())), (0, 0));
 }
 
-/// The part's fillets pick edges of the states between its features, which it
-/// stores.
 #[test]
 fn the_edges_of_the_fillets_of_a_nist_part_resolve() {
     let part = crate::test_support::nist::ftc_08();
@@ -805,7 +772,6 @@ fn break_corner_with_two_shared_edges_does_not_join() {
     assert!(resolved(&operation, &state).is_none());
 }
 
-/// The unit cube after `broken` replaces the surface of its left face.
 fn cube_with(broken: SolvedSurfaceGeometry) -> HeldState {
     let mut state = cube(&FACES);
     let left = state
@@ -822,14 +788,10 @@ fn cube_with(broken: SolvedSurfaceGeometry) -> HeldState {
     state
 }
 
-/// What the states before and after a break corner of `corners`, whose
-/// operation states no shape, settle: the operation, and what is missing.
 fn settled(corners: &Value, after: &HeldState) -> (Option<Value>, Option<&'static str>) {
     settled_from(corners, Some(after), None)
 }
 
-/// [`settled`] where the file stores the state `after` directly after the
-/// feature, or none, and holds the current state `current`.
 fn settled_from(
     corners: &Value,
     after: Option<&HeldState>,

@@ -10,9 +10,6 @@ use crate::records::topology::edge_recipe::{
 use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use std::collections::BTreeSet;
 
-/// The edge of `common` that a first side selects: the only one among
-/// `candidates`, or, when none is among them, the only one, which is inferred
-/// unless `proven` accepts it.
 pub(super) fn side_one_edge(
     common: &[i64],
     candidates: &[i64],
@@ -35,8 +32,6 @@ pub(super) fn side_one_edge(
     }
 }
 
-/// The one candidate edge that every face set named by the first side of an
-/// edge recipe bounds, where the side names two references or more.
 pub(super) fn side_one_common_edge(
     structure: Option<&DesignEdgeRecipeStructure>,
     reference_contexts: &[DesignEdgeRecipeReferenceContext],
@@ -58,9 +53,6 @@ pub(super) fn side_one_common_edge(
     )
 }
 
-/// The one candidate edge that every face set named by the first side of an
-/// edge recipe bounds, or the edge that the selectors and these face sets
-/// agree on. One reference is enough.
 pub(super) fn side_one_recipe_edge(
     structure: Option<&DesignEdgeRecipeStructure>,
     reference_contexts: &[DesignEdgeRecipeReferenceContext],
@@ -88,12 +80,6 @@ fn shared_edges(contexts: &[DesignEdgeRecipeReferenceContext], ordinal: usize) -
         .map(|context| context.shared_edge_slots.as_slice())
 }
 
-/// The edge that a one-side recipe selects. Its one side clause stores two
-/// distinct zero-based prefix-reference ordinals, `[header_value, scalar]`,
-/// that name the two faces the edge bounds. The edge is the one stable edge
-/// that bounds both faces and the recipe's candidate faces
-/// (`shared_edge_slots` of both contexts) and that the feature transition
-/// deletes.
 pub(super) fn fan_pair_common_edge(
     structure: Option<&DesignEdgeRecipeStructure>,
     reference_contexts: &[DesignEdgeRecipeReferenceContext],
@@ -120,9 +106,6 @@ pub(super) fn fan_pair_common_edge(
     )
 }
 
-/// The one edge that the first side of a two-sided recipe selects, where the
-/// side names two different faces or more. `boundary` gives the face of a
-/// reference and the edges of its boundary.
 pub(super) fn primary_reference_common_edge(
     structure: &DesignEdgeRecipeStructure,
     mut boundary: impl FnMut(usize) -> Option<(i64, Vec<i64>)>,

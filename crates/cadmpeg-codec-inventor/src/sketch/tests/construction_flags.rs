@@ -13,8 +13,6 @@ use crate::sketch::{project, SketchProjection as Projected};
 use crate::test_support::test_fixtures::parse;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-/// Projects `inventory` after setting the entity flags of its first
-/// record that `select` accepts.
 fn project_with_flags(
     mut inventory: SketchInventory,
     select: fn(&PmDcSketchEntityKind) -> bool,
@@ -57,8 +55,6 @@ fn construction_count(projected: &Projected) -> usize {
         .count()
 }
 
-/// The construction entities, unresolved construction flags, and first-sketch
-/// profiles of a projection.
 #[derive(Debug, PartialEq)]
 struct FlagState {
     construction: usize,
@@ -66,14 +62,12 @@ struct FlagState {
     profiles: usize,
 }
 
-/// One construction entity, which leaves the sketch without a closed profile.
 const CONSTRUCTION: FlagState = FlagState {
     construction: 1,
     unresolved: 0,
     profiles: 0,
 };
 
-/// No construction entity, and the sketch closes its profile.
 const IN_PROFILE: FlagState = FlagState {
     construction: 0,
     unresolved: 0,
@@ -90,7 +84,6 @@ fn flag_state(projected: &Projected) -> FlagState {
 
 #[test]
 fn the_line_construction_bit_marks_a_line_as_construction_geometry() {
-    // Each construction bit marks the line on its own.
     for flags in [
         0x8_0000,
         0x8_0000 | 0x40,
@@ -101,10 +94,8 @@ fn the_line_construction_bit_marks_a_line_as_construction_geometry() {
         0x20_0000 | 0x200 | 0x8000,
     ] {
         let projected = project_with_flags(closed_square_inventory().0, is_line, flags);
-        // The three remaining sides do not close a loop.
         assert_eq!(flag_state(&projected), CONSTRUCTION, "flags {flags:#x}");
     }
-    // The same line without a construction bit bounds the square profile.
     let projected = project_with_flags(closed_square_inventory().0, is_line, 0x40);
     assert_eq!(flag_state(&projected), IN_PROFILE);
 }
@@ -181,9 +172,6 @@ fn full_circle_inventory() -> SketchInventory {
 
 #[test]
 fn a_full_circle_with_the_construction_and_profile_wire_bits_is_construction() {
-    // Bit `0x80000` marks a full circle as construction geometry when bit
-    // `0x40` is also set. The circle projects as construction geometry and
-    // bounds no profile.
     let projected = project_with_flags(full_circle_inventory(), is_circle, 0x8_0000 | 0x40);
     assert_eq!(flag_state(&projected), CONSTRUCTION);
 }

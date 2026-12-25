@@ -4,8 +4,6 @@
 use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
 use crate::test_support::{cross_document_reference, local_reference};
 
-/// A `CommonData` component-path carrier whose path is two local elements: a
-/// component record, then a local occurrence carrier of that component.
 fn local_component_path_carrier(
     entity_id: u64,
     component_record: u64,
@@ -57,7 +55,6 @@ fn a_local_component_path_carrier_supplies_a_local_occurrence_pose() {
         (11, 159, 10)
     );
     assert_eq!(pose.transform, Some(translation(0.5)));
-    // Neither parser admits the other's path.
     assert!(crate::xref::component_path_pose(&carrier, magic).is_none());
     let mut external = carrier.clone();
     let document = cross_document_reference(100, "aaaabbbb-cccc-dddd-eeee-ffff00001111");
@@ -91,8 +88,6 @@ fn a_local_component_path_carrier_supplies_a_local_occurrence_pose() {
         })
         .unwrap()
     };
-    // The carrier that names the occurrence's component and record binds; one
-    // naming another record does not, and two leave the occurrence unposed.
     let mut occurrences = [occurrence(10), occurrence(20)];
     let other = crate::xref::local_component_path_pose(
         &local_component_path_carrier(12, 159, 30, translation(1.0)),
@@ -131,7 +126,6 @@ fn a_local_component_path_carrier_supplies_a_local_occurrence_pose() {
 const COMPONENT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const OCCURRENCE_TYPE: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 
-/// The 51-byte typed same-segment reference to `target`.
 fn typed_local_reference(target: u64, type_guid: &str) -> Vec<u8> {
     let mut bytes = vec![1];
     bytes.extend_from_slice(&target.to_le_bytes());
@@ -141,8 +135,6 @@ fn typed_local_reference(target: u64, type_guid: &str) -> Vec<u8> {
     bytes
 }
 
-/// `carrier` with the first untyped reference to `target` replaced by the
-/// typed reference of `type_guid`.
 fn with_typed_reference(carrier: &[u8], target: u64, type_guid: &str) -> Vec<u8> {
     let untyped = local_reference(target);
     let at = carrier
@@ -184,8 +176,6 @@ fn a_two_element_path_reads_with_the_types_of_the_records_it_names() {
             Some(crate::records::component_path::DesignComponentPathElementKind::Occurrence),
         ]
     );
-    // A type that names the other kind is no current pose of that pair, and
-    // a type outside both kinds reads in no form.
     let swapped = with_typed_reference(&plain, 159, OCCURRENCE_TYPE);
     assert!(crate::xref::local_component_path_pose(&swapped, magic).is_none());
     let foreign = with_typed_reference(&plain, 159, "2ad641b3-9ea3-4e5f-a4da-926c3faeccae");

@@ -241,7 +241,6 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
     );
     assert_eq!(links.get(99), None);
 
-    // Multi-seed, empty-list, and single-seed-mismatch JMFastMirrorFunction carriers.
     let listed_triple = [
         Listed {
             object: 9,
@@ -492,7 +491,6 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
         assert_eq!(links.get(99), None);
     }
 
-    // Mismatched OccFor<seed_id> entry refuses to link the mirror copy list.
     let bad_objects = vec![
         Object {
             id: 10,
@@ -869,7 +867,6 @@ fn fast_mirror_carrier_seed_list_reads_all_seeds_empty_invalid_and_missing() {
         project_with_losses(&classes, &objects, &listed)
     };
 
-    // Multi-seed preserves exact file order and keeps GroupFeature link.
     let (ir, links, losses) = build(10, &[13, 9, 10], false);
     assert_eq!(
         pattern_seed_ids(&ir, 11),
@@ -883,7 +880,6 @@ fn fast_mirror_carrier_seed_list_reads_all_seeds_empty_invalid_and_missing() {
     );
     assert!(losses.is_empty(), "{losses:?}");
 
-    // Empty carrier list refuses fallback to wrapper seed with feature.pattern-unread.
     let (ir, links, losses) = build(10, &[], false);
     assert_eq!(pattern_seed_ids(&ir, 11), None);
     assert_eq!(
@@ -896,14 +892,12 @@ fn fast_mirror_carrier_seed_list_reads_all_seeds_empty_invalid_and_missing() {
     assert_eq!(losses[0].code.local_code(), "feature.pattern-unread");
     assert!(losses[0].message.contains("lists no seed feature"));
 
-    // Truncated carrier list refuses fallback to wrapper seed with feature.pattern-unread.
     let (ir, _, losses) = build(10, &[9, 10], true);
     assert_eq!(pattern_seed_ids(&ir, 11), None);
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code.local_code(), "feature.pattern-unread");
     assert!(losses[0].message.contains("seed list does not read"));
 
-    // Seed absent from the output (unlisted or listed after the group) fails with loss.
     for (bad_seed, expected_msg) in [(999, "0x3e7"), (14, "0xe")] {
         let (ir, _, losses) = build(10, &[9, bad_seed], false);
         assert_eq!(pattern_seed_ids(&ir, 11), None, "bad seed {bad_seed}");

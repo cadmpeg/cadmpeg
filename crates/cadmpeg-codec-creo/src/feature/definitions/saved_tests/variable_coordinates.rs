@@ -48,8 +48,6 @@ fn nonfinite_full_width_coordinate_is_opaque_and_cannot_use_duplicate_value() {
 fn variable_rows_require_complete_full_width_value_and_guess_images() {
     use crate::feature::definitions::{positional_variable_table, VariableType};
     let cache = scalar::ScalarCache::default();
-    // Authored payload includes row-looking bytes and a compact-looking
-    // suffix before e2. Its marker bytes remain inside the scalar image.
     let image = [0xed, 0x3f, 0, 1, 1, 0xe2, 0xf7, 0xe3, 0x0f];
     let table = |row: &[u8], positional: bool| {
         let mut bytes = if positional {

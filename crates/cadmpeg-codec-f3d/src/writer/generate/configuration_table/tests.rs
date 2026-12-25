@@ -27,7 +27,6 @@ use crate::test_support::configuration_table::{
     Natives, NeutralFeature,
 };
 
-/// The columns of `natives`.
 fn columns(natives: &Natives) -> Columns<'_> {
     Columns::linked(
         natives.records(),
@@ -36,15 +35,10 @@ fn columns(natives: &Natives) -> Columns<'_> {
     )
 }
 
-/// The rows that `documents` read as.
 fn decoded(natives: &Natives, documents: &[DesignConfiguration]) -> TableRows {
     read(&documents.iter().collect::<Vec<_>>(), &natives.targets()).unwrap()
 }
 
-/// The write of `configurations` over `documents`, which read as
-/// `decoded`, in a document whose design scope states `scoped` active: the
-/// written documents, and the losses of the table and of its read-back with
-/// the row that the root record names active.
 fn write_scoped<'a>(
     documents: &'a [DesignConfiguration],
     decoded: &TableRows,
@@ -77,7 +71,6 @@ fn write_scoped<'a>(
     (written, losses)
 }
 
-/// [`write_scoped`] in a document with no design scope.
 fn write<'a>(
     documents: &'a [DesignConfiguration],
     decoded: &TableRows,
@@ -92,7 +85,6 @@ const ENTRY: &str =
 const RULE: &str =
     "FusionAssetName[Active]/DesignConfigurationTable.BlobParts/DesignConfigurationRule.w.dsgcfgrule";
 
-/// [`Natives::complete`] with a length value for each neutral parameter.
 fn natives() -> Natives {
     let mut natives = Natives::complete();
     for parameter in &mut natives.neutral_parameters {
@@ -101,9 +93,6 @@ fn natives() -> Natives {
     natives
 }
 
-/// A table document whose columns name a property, parameter 202, the
-/// parameter of owner 330 and the feature of scope 314, with rows `tall` and
-/// `c1` in the order `c1`, `tall`; and a rule that activates `Tall`.
 fn documents() -> Vec<DesignConfiguration> {
     let row = |id, name, height, computed| {
         (
@@ -158,8 +147,6 @@ fn rule_key() -> String {
     format!("activation_rule:{RULE}")
 }
 
-/// The write of `documents` with the configurations they project, edited
-/// by `edit`.
 struct Outcome {
     /// Whether the write holds `documents` as stated.
     unchanged: bool,
@@ -200,7 +187,6 @@ fn configuration<'c>(configurations: &'c mut [Configuration], row: &str) -> &'c 
         .unwrap()
 }
 
-/// The ids of the rows of the written table, in `rowOrder` order.
 fn rows(outcome: &Outcome) -> Vec<&str> {
     outcome.documents[0].tables()[0]
         .rows
@@ -263,7 +249,6 @@ fn active_row_suppression(state: State, change: Change) -> (NeutralFeature, Vec<
     )
 }
 
-/// How [`active_row_suppression`] makes the active row suppress the feature.
 #[derive(Debug, Clone, Copy)]
 enum Change {
     Moved,
@@ -271,8 +256,6 @@ enum Change {
     Edited,
 }
 
-/// The current state of the feature of [`active_row_suppression`]: a
-/// suppression of `None`, or a feature that is not suppressed.
 #[derive(Debug, Clone, Copy)]
 enum State {
     Undecided,
@@ -312,7 +295,6 @@ fn store_active_feature_state(scope: &mut DesignParameterScope) {
     });
 }
 
-/// The table documents of [`documents`] with `row` active.
 fn active_in_source(row: &str) -> Vec<DesignConfiguration> {
     let mut documents = documents();
     documents[0]
@@ -456,8 +438,6 @@ fn a_length_is_written_in_the_centimetres_nearest_the_length() {
     );
 }
 
-/// A move of the active row from `c1` to `tall` writes the stored
-/// `testRowData` entry with the value of row `tall`, and charges the rewrite.
 #[test]
 fn a_moved_active_row_writes_the_test_rows_of_its_row() {
     let natives = natives();

@@ -15,7 +15,6 @@ fn read(text: &str) -> Option<Result<Record, &'static str>> {
     from_text(&persistence)
 }
 
-/// What `record` states in a millimetre model.
 fn state(
     record: Option<Result<Record, &'static str>>,
 ) -> (Option<GeneralTolerance>, Vec<&'static str>) {
@@ -55,8 +54,6 @@ fn edited_iso_table_states_no_linear_rule() {
     );
 }
 
-/// Both fields absent is an older record. A field that is present and does not
-/// read refuses the linear rule and leaves the angular rule.
 #[test]
 fn a_standard_is_absent_or_reads() {
     let (stated, unstated) = state(read(&text_record(TEXT_LINEAR, TEXT_ANGULAR, "")));

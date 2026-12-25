@@ -45,7 +45,6 @@ impl RosterDesign {
     fn listed_owner(&self) -> Option<u64> {
         let bindings = self.bindings();
         assert_eq!(bindings.len(), 2);
-        // The hidden pair that no list names stays in the current model.
         assert!(bindings.iter().all(|binding| !binding.history_only));
         let binding = bindings
             .iter()

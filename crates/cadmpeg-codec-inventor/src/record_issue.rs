@@ -70,8 +70,6 @@ impl Serialize for RecordIssue {
 }
 
 impl RecordIssue {
-    /// Keeps the parse failure of one record. A resource refusal or an I/O
-    /// error says nothing about the record, so it goes to the caller.
     pub(crate) fn admit(
         ctx: &DecodeContext<'_>,
         issues: &mut Vec<Self>,
@@ -302,5 +300,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_type_id, String, "type_id");

@@ -36,7 +36,6 @@ fn fill(stated: &Stated) -> &BoundaryFill {
     fill
 }
 
-/// The groups of two body tools and of the plane tool, in reference order.
 fn tools() -> [DesignConstructionOperandGroup; 3] {
     [
         group(0, 100, &[101], DesignOperandRole::ROLE_0X5),

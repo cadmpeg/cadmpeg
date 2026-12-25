@@ -17,8 +17,6 @@ use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::BTreeMap;
 
-/// A closed walk of the edges 30, 31, 32 along the line pcurve 20: to the
-/// middle, on to the end, and back to the start.
 fn walk_along_one_pcurve() -> B5Graph {
     let mut graph = B5Graph {
         complete: true,
@@ -169,7 +167,6 @@ fn a_pcurve_without_a_span_loses_only_its_own_use() {
     let mut graph = walk_along_one_pcurve();
     let mut unspanned = graph.pcurves[&20].clone();
     unspanned.object_id = 21;
-    // Both ends pass the last knot and clamp to it.
     unspanned.parameter_range = Some(crate::test_support::test_b5::finite_pair([
         1.0 + 1.0e-12,
         1.0 + 2.0e-12,

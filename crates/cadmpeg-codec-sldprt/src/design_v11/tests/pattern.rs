@@ -37,14 +37,12 @@ mod body_list;
 mod direction_reference;
 mod sketch_lines;
 
-/// An operand of a pattern that names a seed.
 #[derive(Clone, Copy, PartialEq)]
 enum SeedOperand {
     /// The copy identities of a linear or mirror pattern.
     Copies,
 }
 
-/// What the objects of a pattern store, besides what its record states.
 #[derive(Default)]
 struct Stored<'a> {
     property_seeds: Option<&'a str>,
@@ -77,8 +75,6 @@ struct Stored<'a> {
     bodies: Vec<u32>,
 }
 
-/// The pattern of a part whose sketch `Sketch1` precedes it, with the
-/// feature of the sketch, the pattern's parameters and its losses.
 fn pattern(
     class: &str,
     dimensions: &[(&str, &str)],
@@ -232,8 +228,6 @@ fn pattern(
         || stored.body_sources.is_some() && !stored.bodies.contains(&8)
         || stored.axis_reference.is_some()
             && !(stored.plane_source && stored.axis_entity == Some(WalkedEntity::Datum(8)));
-    // A stored face the pattern's object names by its native local identity
-    // is one more pick named natively.
     assert_eq!(
         super::dressup::named_natively(feature, &typed),
         usize::from(native) + usize::from(face)
@@ -262,8 +256,6 @@ fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
     FinitePoint3::new(Point3::new(x, y, z)).unwrap()
 }
 
-/// The relation, the line and the sense of a construction whose one input is
-/// a `Whole` relation to a built line.
 fn built_line<K: ConstructionKind>(
     construction: &Construction<K>,
 ) -> (&Relation, &Construction<kinds::Curve>, Option<bool>) {
@@ -406,7 +398,6 @@ fn an_angle_that_is_no_full_turn_keeps_the_spacing_and_its_dimensions_native() {
     );
 }
 
-/// The second direction of a circular pattern turns against the first.
 #[test]
 fn a_circular_pattern_of_two_directions_has_a_reverse_arm() {
     let first = [("D1", "2"), ("D2", "15deg")];
@@ -500,7 +491,6 @@ fn along_x(
     }
 }
 
-/// A pattern whose lanes store `directions`.
 fn directed(directions: Vec<PatternDirection>) -> Stored<'static> {
     Stored {
         operands: PatternOperands {
@@ -511,8 +501,6 @@ fn directed(directions: Vec<PatternDirection>) -> Stored<'static> {
     }
 }
 
-/// Asserts that the one plane input of a mirror picks `datum` and that the
-/// mirror leaves its instances implicit.
 #[track_caller]
 fn assert_names_datum(pattern: &Pattern, datum: &FeatureId) {
     let PatternLayout::Mirror(layout) = &pattern.layout else {
@@ -848,16 +836,10 @@ fn the_copy_identities_name_the_seeds_without_a_seed_list() {
     });
 }
 
-/// The circular pattern `Pattern1` of a part whose walked axis runs along z
-/// through (0, 5, 0) and whose stored solid holds a seed hole of `Sketch1`
-/// and three copies a quarter turn apart about the line through `centre`
-/// along z, with the losses of the part.
 fn copied_circular(centre: [f64; 2]) -> (Pattern, Vec<cadmpeg_ir::report::loss::LossNote>) {
     copied_about(centre, false)
 }
 
-/// [`copied_circular`]. `move_face` adds a face-move feature, whose copies
-/// do not test the axis.
 fn copied_about(
     centre: [f64; 2],
     move_face: bool,
@@ -989,8 +971,6 @@ fn copied_about(
     ((**pattern).clone(), typed.operations)
 }
 
-/// The stored point of the axis of a pattern, where its native options keep
-/// it.
 fn stored_axis_point(pattern: &Pattern) -> Option<&NativeOption> {
     let name = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), "stored_axis_point").unwrap();
     pattern.native_options.get(&name)
@@ -1033,15 +1013,10 @@ fn a_move_face_keeps_the_axis_when_the_copies_miss_it() {
     assert!(super::noted(&notes, SldprtLossCode::DesignPatternAxisContradicted).is_none());
 }
 
-/// The stored list of copy `instance` of the seed face under hop `52`.
 fn hop_copy(instance: u32) -> Vec<u32> {
     vec![52, 30, 200, 0, instance, 74, 8, 100, 0, 1]
 }
 
-/// One triangular face on a plane of constant x, chained in its shell.
-///
-/// `shared_edge` names an edge another face of the shell already owns. The
-/// two faces then share that edge, so the shell stays one piece.
 #[derive(Clone, Copy)]
 struct ChainedFace {
     base: u16,
@@ -1053,7 +1028,6 @@ struct ChainedFace {
     shared_edge: Option<u16>,
 }
 
-/// Add `face` to `shell`.
 fn face_on_plane(
     nodes: &mut cadmpeg_parasolid::test_support::xt_nodes::XtNodes,
     shell: u16,
@@ -1116,9 +1090,6 @@ fn face_on_plane(
         .line(base + 62, [x, 0.0, 1.0], [0.0, 0.0, -1.0]);
 }
 
-/// The active partition: two bodies, each one plane 10 mm from the axis
-/// through (0, 5, 0) along z, in its own shell. The seed list is native;
-/// the copy list is longer than a native list.
 fn current_partition() -> Vec<u8> {
     use crate::test_support::parasolid::{int_list_attribute, triangle_sheet, Triangle};
     let mut nodes = triangle_sheet(&[
@@ -1151,9 +1122,6 @@ fn current_partition() -> Vec<u8> {
     nodes.stream_body()
 }
 
-/// A body that is not current: two planes in one shell, 20 mm and 40 mm
-/// from the same axis, each with a longer copy list of one seed. The second
-/// face reuses the first face's edge, so the two faces stay one shell.
 fn stored_partition() -> Vec<u8> {
     use crate::test_support::parasolid::int_list_attribute;
     let mut nodes = cadmpeg_parasolid::test_support::xt_nodes::XtNodes::new();
@@ -1219,8 +1187,6 @@ fn partition_block(kind: u32, index: usize, body: &[u8]) -> Vec<u8> {
     )
 }
 
-/// Distance of a plane from the axis through (0, 5, 0) along z, and whether
-/// its normal is perpendicular to that axis.
 fn plane_rows(
     faces: &[cadmpeg_ir::topology::Face],
     surfaces: &[cadmpeg_ir::geometry::Surface],
@@ -1380,12 +1346,6 @@ fn copies_of_the_current_bodies_keep_the_axis_when_another_bodys_list_does_not()
     .is_none());
 }
 
-/// The seed targets of `Pattern1`, and whether the copy-identity loss and the
-/// copy-face loss are charged for it. Sketch1 (source 8) and Boss1 (source 12)
-/// precede the pattern (source 30). `hops` are the wrapped face lists.
-/// `walked` is the archive seed list, `stated` its `Seeds` property. The
-/// copy-identity roster is Boss1 then Sketch1 when `copies` holds, and the
-/// circular identity roster is Boss1 when `identity` holds.
 fn face_roster(
     class: &str,
     dimensions: &[(&str, &str)],

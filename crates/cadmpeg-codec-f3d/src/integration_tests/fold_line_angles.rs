@@ -13,9 +13,6 @@ use crate::F3dCodec;
 
 const ORDER_ASSUMED: &str = "feature.bend-line-owner-order-assumed";
 
-/// The design and the one sheet-metal operation of a Fold along `lines` with
-/// `links`. The pairing from the reference table alone is charged where
-/// `assumed`.
 fn fold(lines: &[Line], links: Links, assumed: bool) -> (Value, Value) {
     let bytes = f3d_with_fold(&synthetic_geometry_smbh(), lines, links);
     let result = F3dCodec
@@ -39,7 +36,6 @@ fn line(pick: u32, degrees: f64) -> Line {
     }
 }
 
-/// The record that selects each listed line, with its angle in degrees.
 fn pairs(ir: &Value, fold: &Value) -> Vec<(u64, f64)> {
     let options = &fold["native_options"];
     let lines = pick_records(&options["f3d:bend_lines"]["value"]);

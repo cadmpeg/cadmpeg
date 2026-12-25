@@ -150,7 +150,6 @@ fn extrude() -> Extrude {
     }
 }
 
-/// The sketch `sketch_pick` picks, owned by the extrude.
 fn profile_sketch() -> Sketch {
     Sketch {
         loops: Vec::new(),
@@ -290,8 +289,6 @@ fn spans_have_distinct_ends_and_nonzero_amounts() {
     );
 }
 
-// ----------------------------------------------------------------- swept solids and the loft
-
 #[test]
 fn an_extrude_draft_states_an_angle_where_its_span_allows() {
     let draft = |start| ExtrudeDraft {
@@ -401,8 +398,6 @@ fn a_loft_has_two_stations_and_no_lone_cross_section() {
         "it needs at least 2",
     );
 }
-
-// ----------------------------------------------------------------- dress-up and holes
 
 fn fillet(sets: Vec<FilletSet>, transitions: Vec<Transition>) -> FeatureOperation {
     FeatureOperation::Fillet(Box::new(Fillet {
@@ -576,8 +571,6 @@ fn a_hole_has_a_wider_head_and_a_series_only_in_an_assembly_feature() {
     assert_finding(&with(hole(None, true)), "which is no Hole feature");
 }
 
-// ----------------------------------------------------------------- patterns and body operations
-
 fn linear(sides: Option<RunSides<Length>>, count: u32) -> PatternLayout {
     PatternLayout::Linear(linear_layout(sides, count))
 }
@@ -737,8 +730,6 @@ fn a_transformation_has_steps_and_counts_of_one_or_more() {
     assert_finding(&with(transform(vec![step], Some(copy))), "it is at least 1");
 }
 
-// ----------------------------------------------------------------- surfacing, sheet metal, meshes
-
 #[test]
 fn a_knit_joins_two_elements_and_heals_with_a_tolerance() {
     let knit = |elements, healing| {
@@ -874,9 +865,6 @@ fn a_flange_states_one_width_per_edge() {
     );
 }
 
-// ----------------------------------------------------------------- assembly operations
-
-/// Adds occurrence `key` of `prototype`, owned by `owner`.
 fn add_occurrence(ir: &mut CadIr, key: &str, prototype: &str, owner: &str) {
     let occurrence: OccurrenceId = id("occurrence", key);
     ir.model.occurrences.push(Occurrence::new(
@@ -894,7 +882,6 @@ fn add_occurrence(ir: &mut CadIr, key: &str, prototype: &str, owner: &str) {
         .push(occurrence);
 }
 
-/// Adds occurrences of the part, owned by the part.
 fn own_occurrences(ir: &mut CadIr, keys: &[&str]) {
     for key in keys {
         add_occurrence(ir, key, "part", "part");
@@ -1130,8 +1117,6 @@ fn a_component_names_a_definition_its_scope_spans() {
     assert!(names("external"));
 }
 
-// ----------------------------------------------------------------- sketches
-
 fn point(x: f64, y: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2::new(x, y)).unwrap()
 }
@@ -1179,8 +1164,6 @@ fn operand(key: &str) -> Operand<Planar> {
     Operand::Entity(id("sketch-entity", key))
 }
 
-/// The fixture with its extrude a sketch feature that owns a sketch of a
-/// line and its two end points.
 fn sketched() -> CadIr {
     let mut ir = with(FeatureOperation::Sketch(sketch_id("profile")));
     ir.design.sketches.push(profile_sketch());
@@ -1302,8 +1285,6 @@ fn a_profile_region_has_boundaries_of_curves() {
     assert_finding(&ir, "a SketchRegion's hole boundary is empty");
 }
 
-// ----------------------------------------------------------------- stated content only
-
 fn sweep(extent: PathExtent) -> FeatureOperation {
     FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Profile(unread()),
@@ -1364,7 +1345,6 @@ fn a_connector_placed_by_a_step_has_no_resolved_value_to_state() {
     );
 }
 
-/// A contour flange of an unread profile with `extent`.
 fn contour_flange(extent: Span<Length>) -> FeatureOperation {
     sheet(SheetMetalKind::ContourFlange {
         profile: unread(),
@@ -1569,8 +1549,6 @@ fn an_assembly_feature_operation_states_no_body_operand() {
     assert_no_finding_containing(&in_assembly(cutting(None)), "body operand");
 }
 
-/// The fixture with `operation` in a definition whose assembly context
-/// holds `participants` as its one entry.
 fn in_context(operation: FeatureOperation, participants: SetSelection) -> CadIr {
     let mut ir = with(operation);
     ir.design.features[0].definition.assembly = Some(AssemblyContext {
@@ -1610,7 +1588,6 @@ fn a_by_tools_split_states_targets_exactly_where_its_definition_states_no_assemb
     assert_no_finding_containing(&in_assembly(split_by_tools(None)), "ByTools.targets");
 }
 
-/// A component pick through the occurrence `key`.
 fn participant(key: &str) -> Picked {
     let mut component = pick(PickTarget::Component);
     component.context = Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
@@ -1648,7 +1625,6 @@ fn cut() -> FeatureOperation {
     FeatureOperation::Combine(Box::new(combine(None, BooleanOp::Cut)))
 }
 
-/// The fixture with a cut whose assembly context holds `entries`.
 fn with_participants(entries: Vec<(Option<ContextEffect>, SetSelection)>) -> CadIr {
     let mut ir = with(cut());
     ir.design.features[0].definition.assembly = Some(AssemblyContext {

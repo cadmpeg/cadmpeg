@@ -14,7 +14,6 @@ use cadmpeg_ir::report::{
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("alibre");
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one Alibre transfer loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum AlibreLossCode {
     /// The compound container uses an admitted noncanonical encoding.
@@ -155,7 +154,6 @@ pub(crate) enum AlibreLossCode {
 }
 
 impl AlibreLossCode {
-    /// The stable string identifier. This is the gating contract.
     const fn code(self) -> &'static str {
         match self {
             Self::ContainerNoncanonical => "container.noncanonical",
@@ -233,7 +231,6 @@ impl AlibreLossCode {
         }
     }
 
-    /// The severity of this loss.
     const fn severity(self) -> Severity {
         match self {
             Self::GeometryFramedWithoutCarriers | Self::HeaderScaleUnverified => Severity::Blocking,
@@ -384,13 +381,11 @@ impl AlibreLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         LossKind::namespaced(NAMESPACE, self.code(), self.shared_taxonomy())
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -401,7 +396,6 @@ impl AlibreLossCode {
 mod tests {
     use super::AlibreLossCode;
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = AlibreLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -480,7 +474,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(

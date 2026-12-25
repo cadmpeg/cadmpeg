@@ -5,7 +5,6 @@ use crate::container::ContainerScan;
 use crate::decode::operation::Operation;
 use cadmpeg_ir::scalar::Angle;
 
-/// Read an agreed flange form and its consensus owner-bound angular dimension.
 pub(in super::super) fn flange_operation(
     scan: &ContainerScan,
     feature_id: u32,

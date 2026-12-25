@@ -5,7 +5,6 @@ use crate::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use crate::sat::TextStream;
 use cadmpeg_core::decode::DecodeContext;
 
-/// Decodes the parsed text stream `parsed` of `source` under its own header.
 fn decode_parsed(ctx: &DecodeContext<'_>, parsed: &TextStream, source: &[u8]) -> AsmBrep {
     let header = parsed.header.as_kernel_header();
     decode_with_header(

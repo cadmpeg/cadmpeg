@@ -21,7 +21,6 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
-/// The parameters of a history of `features`.
 fn projected(features: Vec<crate::records::Feature>) -> Vec<Parameter> {
     project_parameters(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -30,7 +29,6 @@ fn projected(features: Vec<crate::records::Feature>) -> Vec<Parameter> {
     .unwrap()
 }
 
-/// Asserts that a later feature reads the `Width` of the record `equations`.
 #[track_caller]
 fn assert_width_is_global(mut equations: crate::records::Feature) {
     equations

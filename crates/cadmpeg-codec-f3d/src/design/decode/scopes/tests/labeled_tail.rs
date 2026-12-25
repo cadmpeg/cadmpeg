@@ -49,8 +49,6 @@ fn plain_labeled_frame(tail: &PlainTail<'_>) -> (Vec<u8>, usize) {
     bytes.extend_from_slice(&12u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 10]);
     bytes.extend_from_slice(&1u32.to_le_bytes());
-    // Read as LP-UTF16 from the count, the reference's first code unit is a
-    // control character, so the reference table reads as no family name.
     push_reference_u64(&mut bytes, 0x100);
     bytes.extend_from_slice(&7u32.to_le_bytes());
     lp_utf16(&mut bytes, tail.kind);

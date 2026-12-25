@@ -403,9 +403,6 @@ fn native_store_paths_cover_every_declared_arena() {
         rich
     );
 
-    // The declared manifest and the emitter must agree on every build, not only
-    // on a debug build: a name in the manifest that `emit_all` never emits
-    // makes the stored namespace incomplete.
     for name in crate::native::CATIA_ARENA_NAMES {
         assert!(
             rich_borrowed.arenas().contains_key(*name),

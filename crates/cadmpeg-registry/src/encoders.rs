@@ -50,9 +50,6 @@ mod tests {
         }
     }
 
-    /// Each encoder's edit support, pinned: a geometry writer that starts
-    /// admitting parameter edits, or a history writer whose cache-free edit
-    /// reopen becomes verified, must change the pin here, where review sees it.
     #[test]
     fn every_encoder_declares_its_edit_support() {
         use cadmpeg_ir::codec::write::EditSupport;
@@ -68,13 +65,6 @@ mod tests {
         }
     }
 
-    /// An explicit id the catalog does not carry is refused, and the refusal
-    /// names the catalog so the caller can correct the request.
-    ///
-    /// Asked of `plan`, not of a request-level helper: catalog membership is
-    /// the first step of every encoder's resolution, so an empty document is
-    /// enough to reach it and the assertion covers the resolution each encoder
-    /// actually runs.
     #[test]
     fn an_unknown_explicit_target_is_refused_with_the_catalog() {
         let ir = cadmpeg_ir::CadIr::empty();

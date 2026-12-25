@@ -53,14 +53,10 @@ fn charged(losses: &[LossNote], code: SldprtLossCode) -> bool {
     losses.iter().any(|note| note.code == code.kind())
 }
 
-/// A `swVersion` of a compound-file part.
 const COMPOUND_VERSION: u32 = 7000;
 
 const ANGLE: Written = Written::Declared("moAngleParameter_c");
 
-/// The lanes and losses of a part whose `Config-0` stream ends at map count
-/// 9 and whose `ResolvedFeatures` stream holds `objects` in the compound-file
-/// form, optionally followed by an object of an unknown class.
 fn compound_lanes(
     objects: &[(Written, bool)],
     stopped: bool,

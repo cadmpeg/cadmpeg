@@ -11,8 +11,6 @@ fn admissions(count: usize) -> Vec<PcurveAdmission> {
         .collect()
 }
 
-/// The warning names the first `PCURVE_UNPROVED_NOTE_EXEMPLARS` relations in
-/// decode order and gives the number of relations it does not name.
 #[test]
 fn admission_warning_names_the_bounded_exemplars_and_counts_the_rest() {
     let extra = 4;

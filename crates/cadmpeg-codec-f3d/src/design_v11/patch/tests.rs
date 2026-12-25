@@ -51,7 +51,6 @@ fn settings(
     }
 }
 
-/// A patch with a fixed path of two segments and its tool body last.
 fn fixed(
     boundaries: Vec<DesignSurfacePatchBoundary>,
     normal: Option<DesignSurfacePatchNormalState>,

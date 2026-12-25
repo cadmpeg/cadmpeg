@@ -91,7 +91,6 @@ fn a_preset_selects_one_appearance_or_the_first_of_equal_ones() {
             appearance("first", BASE, 1.0),
             appearance("second", REVISED, red),
         ];
-        // The physical token comes from another assignment.
         two[1].physical_token = Some("PrismMaterial-018".into());
         let index = AppearanceIndex::new(&two);
         let selected = index.assignment(&two, &assignment(UNKNOWN, PRESET));

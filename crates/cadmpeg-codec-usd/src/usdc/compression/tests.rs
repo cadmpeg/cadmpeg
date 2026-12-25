@@ -13,7 +13,6 @@ fn expanded(input: &[u8], size: Size) -> Result<Vec<u8>, String> {
 
 #[test]
 fn overlapping_match_repeats_output() {
-    // Three literals, then a match of length 6 at distance 3.
     let input = [0_u8, 0x32, b'a', b'b', b'c', 3, 0];
     assert_eq!(expanded(&input, Size::Exact(9)), Ok(b"abcabcabc".to_vec()));
 }

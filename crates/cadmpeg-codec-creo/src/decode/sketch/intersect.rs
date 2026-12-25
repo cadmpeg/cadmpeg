@@ -17,12 +17,9 @@ use super::radii::{
 };
 use super::skamp::section_line_entity_fixed_coordinate_with_unique_rows;
 
-/// General reconstructed sketch-intersection geometry tolerance.
 const EPS_SKETCH_INTERSECTION_GEOMETRY: f64 = 1.0e-9;
-/// Exact-geometry threshold for sketch-intersection calculations.
 const EPS_SKETCH_INTERSECTION_EXACT_GEOMETRY: f64 = 1.0e-12;
 
-/// The carrier on which a segment of `geometry` can have a corner.
 fn corner_carrier(geometry: &SectionGeometry) -> Option<Carrier> {
     match geometry {
         SectionGeometry::Line { start, end } => Some(Carrier::Segment([*start, *end])),
@@ -200,8 +197,6 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         {
             continue;
         }
-        // A unique shared endpoint coordinate is a trim witness even when a
-        // complete carrier cannot be evaluated from the remaining points.
         let mut common_point = None;
         let mut multiple_common_points = false;
         if let Some(first) = entities.iter().find_map(|id| segments.unique_segment(*id)) {

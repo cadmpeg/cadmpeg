@@ -23,22 +23,18 @@ use crate::test_support::{
     extent_document, face_record, topology_proxy, EndLimits, Member2d, ProfileFrame, Slot, Slots,
 };
 
-/// Agreement of a computed millimetre or radian value with the hand-computed
-/// one.
 const EPS_VALUE: f64 = 1e-9;
 
 const EXTRUDE: &str = "JMProtrusionFunction";
 const CUTOUT: &str = "JMCutoutFunction";
 const REVOLVE: &str = "JMRevolvedProtrusionFunction";
 
-/// A profile on the XY plane with normal +Z.
 const XY: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
 
-/// A profile on the XZ plane with normal -Y; its local y axis is +Z.
 const XZ: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, -1.0, 0.0],
@@ -54,7 +50,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
-/// A vertical segment 10 mm right of the local origin, 20 mm tall.
 fn bar() -> Vec<Member2d> {
     vec![Member2d::Line([0.01, 0.0, 0.01, 0.02])]
 }
@@ -271,8 +266,6 @@ fn sweep(revolve: &Revolve) -> f64 {
 fn full_turn_about_z_through_the_origin() {
     let result = revolution(2.0, Slot::Dim(TAU), [0.0; 3]);
     let revolve = revolve_of(&result);
-    // The bar lies at +x of the axis. A positive turn about +Z moves it
-    // towards +y, and the profile normal is -y, so the sweep is negative.
     assert!((sweep(revolve) + TAU).abs() <= EPS_VALUE);
     let axis = revolve.axis.as_ref().unwrap().resolved.as_ref().unwrap();
     assert!(axis.origin.get().x.abs() <= EPS_VALUE);
@@ -302,9 +295,6 @@ fn extent_kind_17_states_a_full_turn_to_both_sides() {
 
 #[test]
 fn arc_crossing_the_axis_between_its_ends_stays_unresolved() {
-    // The arc is centred 10 mm right of the axis with radius 15 mm and runs
-    // from 30 to 330 degrees. Both ends lie right of the axis; the arc
-    // passes 5 mm left of it at 180 degrees.
     let arc = [Member2d::Arc([
         0.01,
         0.0,
@@ -573,7 +563,6 @@ fn tilted_limits_faces_and_shifted_profiles() {
     }
 }
 
-/// The x components of the start and end plane normals.
 fn limit_normals(result: &DecodeResult) -> [f64; 2] {
     let Some(Span::Between { start, end }) = &extrude_of(result).span else {
         panic!("expected limits")
@@ -603,7 +592,6 @@ fn between_with_side(planes: [([f64; 3], [f64; 3]); 2], side: Option<f64>) -> De
 
 #[test]
 fn planes_that_cross_in_the_profile_keep_their_stored_order_as_an_assumption() {
-    // The tilted plane runs from 4 mm to -3.5 mm over the square.
     let root = ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
     let crossing = ([0.0, 0.0, 0.004], [0.6, 0.0, 0.8]);
     for (planes, normals) in [
@@ -622,9 +610,6 @@ fn planes_that_cross_in_the_profile_keep_their_stored_order_as_an_assumption() {
 
 #[test]
 fn arcs_and_spline_poles_take_part_in_the_plane_order() {
-    // Both arcs bulge to x = 6 mm and the spline poles lie at x <= 10 mm. The
-    // tilted plane is above the root plane where x is less than `meets`, so it
-    // is the upper plane when `meets` is beyond the arc or the poles.
     const BULGE: [[f64; 2]; 4] = [[0., -0.005], [0.01, -0.005], [0.01, 0.005], [0., 0.005]];
     const CLAMPED: [(u32, f64); 2] = [(4, 0.), (4, 1.)];
     let chord = Member2d::Line([0., 0.005, 0., -0.005]);
@@ -677,7 +662,6 @@ fn end_operand(face: &[u8], side: f64) -> DecodeResult {
     ))
 }
 
-/// The pick of the end operand, which is the start limit with side `1`.
 fn end_operand_pick(result: &DecodeResult, side: f64) -> &Picked {
     let Some(Span::Between { start, end }) = &extrude_of(result).span else {
         panic!("expected limits")
@@ -877,21 +861,15 @@ const REVOLVES: [&str; 2] = [REVOLVE, "JMRevolvedCutoutFunction"];
 
 #[test]
 fn an_open_revolved_profile_states_the_side_of_its_first_listed_member() {
-    // Both arcs span one quarter circle clear of the axis. The written arc
-    // runs counterclockwise, against the travel of the clockwise one.
     let arc = Member2d::DirectedArc([0.02, 0., 0.01, FRAC_PI_2, PI], 1);
     let clockwise = Member2d::DirectedArc([0.02, 0., 0.01, PI, FRAC_PI_2], 0);
-    // This line ends where the counterclockwise arc starts.
     let line = Member2d::Line([0.03, 0.01, 0.02, 0.01]);
     for function in REVOLVES {
         for (members, [first, second]) in [
             (bar(), ["left", "right"]),
             (vec![arc], ["left", "right"]),
             (vec![clockwise], ["right", "left"]),
-            // The walk goes along the line towards the arc.
             (vec![line, arc], ["left", "right"]),
-            // The line joins the start of the arc, so the walk runs the arc
-            // backwards.
             (vec![arc, line], ["right", "left"]),
         ] {
             for (value, side) in [(1.0, first), (2.0, second)] {

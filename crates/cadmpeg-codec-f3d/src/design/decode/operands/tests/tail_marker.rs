@@ -22,7 +22,6 @@ const SCOPE: u32 = 98;
 const MEMBER: u32 = 100;
 const MARKER: u32 = 900;
 
-/// The end of a member body, its paired header, and record `N + 1`.
 fn close_member(bytes: &mut Vec<u8>, member: u32, marker: u32) {
     push_marked_reference(bytes, marker);
     bytes.extend_from_slice(&[1, 0, 0]);
@@ -33,7 +32,6 @@ fn close_member(bytes: &mut Vec<u8>, member: u32, marker: u32) {
     indexed_header(bytes, *b"375", member + 1);
 }
 
-/// The marker record and the header that ends it.
 fn marker_record(bytes: &mut Vec<u8>, payload: &[u8]) {
     indexed_header(bytes, *b"273", MARKER);
     bytes.extend_from_slice(payload);
@@ -49,7 +47,6 @@ fn header() -> DesignRecordHeader {
     }
 }
 
-/// Append a recipe record and return its recipe.
 fn recipe_record(
     bytes: &mut Vec<u8>,
     record_index: u32,
@@ -95,7 +92,6 @@ fn an_edge_member_with_a_separate_marker_reads_its_recipe_at_the_second_record()
             ConstructionRecipeKind::Edge,
             &PROGRAM,
         );
-        // The next member stores its own edge recipe.
         let other = recipe_record(
             &mut bytes,
             MEMBER + 3,
@@ -132,7 +128,6 @@ fn an_edge_member_with_a_separate_marker_reads_its_recipe_at_the_second_record()
     wire["recipe_record_index"] = (MEMBER + 1).into();
     assert!(json::from_value::<DesignEdgeOperand>(wire).is_err());
 
-    // Without a status layout the reader keeps the ordinary arrangement.
     let mut payload = [0; 18];
     payload[4] = 1;
     let (bytes, recipes) = build(&payload);
@@ -148,7 +143,6 @@ enum Selected {
     Text,
 }
 
-/// Append a sketch-profile operand of Sketch 172 with a 94-byte tail.
 fn profile_member(bytes: &mut Vec<u8>, member: u32, marker: u32, selected: Selected) {
     indexed_header(bytes, *b"306", member);
     bytes.extend_from_slice(&[0; 10]);
@@ -167,7 +161,6 @@ fn profile_member(bytes: &mut Vec<u8>, member: u32, marker: u32, selected: Selec
     bytes.extend_from_slice(&0.0f64.to_le_bytes());
     bytes.extend_from_slice(&5u32.to_le_bytes());
     close_member(bytes, member, marker);
-    // Without the two headers that `close_member` appends.
     assert_eq!(bytes.len() - 22 - tail_at, 94);
     indexed_header(bytes, *b"449", member + 2);
     bytes.extend_from_slice(&[0; 10]);
@@ -269,7 +262,6 @@ fn one_unread_region_selection_leaves_the_profile_of_the_extrude_unread() {
 
 #[test]
 fn a_curve_member_with_a_separate_status_record_takes_no_later_recipe() {
-    // Record `N + 2` holds no recipe; a later record holds one of each kind.
     let build = |kind: ConstructionRecipeKind, next_index: u32| {
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, *b"306", MEMBER);

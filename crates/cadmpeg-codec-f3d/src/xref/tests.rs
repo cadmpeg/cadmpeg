@@ -456,8 +456,6 @@ fn attributed_legacy_external_placements_keep_the_transform_owner_and_source() {
     }
 }
 
-/// Insert `leading` path elements, each stored as its bytes and a u32
-/// discriminator, before the target of an attributed legacy placement.
 fn with_leading_path_elements(frame: &[u8], leading: &[Vec<u8>]) -> Vec<u8> {
     use crate::layout::legacy_attributed_external_placement_prefix as prefix;
 

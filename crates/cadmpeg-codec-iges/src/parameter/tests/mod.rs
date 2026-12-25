@@ -126,8 +126,6 @@ fn token_parameter_record(sequence: u32, values: Vec<TokenValue>) -> ParameterRe
     }
 }
 
-/// What identifies a failing boundary case: the directory entry, the generic
-/// candidate count and the tokens.
 fn boundary_case(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryEntry>) -> String {
     let entry = directory.get(&record.directory_sequence);
     format!(
@@ -142,8 +140,6 @@ fn boundary_case(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryE
     )
 }
 
-/// Analyzes `record` under the 5.x entity table, where the candidate count and
-/// the valid candidate count must both be `count`.
 #[track_caller]
 fn analyzed_boundaries(
     record: &ParameterRecord,
@@ -160,8 +156,6 @@ fn analyzed_boundaries(
     analysis
 }
 
-/// Asserts that `analysis` of `record`, whose primary fields end at
-/// `primary_end`, has `count` candidates and that all of them are valid.
 #[track_caller]
 fn assert_candidate_counts(
     analysis: &TrailingPointerAnalysis,
@@ -184,7 +178,6 @@ fn assert_candidate_counts(
     );
 }
 
-/// Asserts that `record` has no trailing pointer group boundary.
 #[track_caller]
 fn assert_no_groups(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryEntry>) {
     let analysis = analyzed_boundaries(record, directory, 0);
@@ -229,7 +222,6 @@ fn assert_sole_groups(
     groups
 }
 
-/// The `association_links` of the native entity `id`.
 #[track_caller]
 fn association_links(result: &cadmpeg_ir::codec::DecodeResult, id: &str) -> serde_json::Value {
     iges_arena(result, "entities")
@@ -241,7 +233,6 @@ fn association_links(result: &cadmpeg_ir::codec::DecodeResult, id: &str) -> serd
         .clone()
 }
 
-/// Whether the decode reported an ambiguous parameter boundary.
 fn reports_ambiguous_boundary(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
     result
         .report()
@@ -250,8 +241,6 @@ fn reports_ambiguous_boundary(result: &cadmpeg_ir::codec::DecodeResult) -> bool 
         .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind())
 }
 
-/// Asserts that the decode reported no ambiguous parameter boundary and that the
-/// one association link of the native entity `id` is `association`.
 #[track_caller]
 fn assert_unambiguous_association(
     result: &cadmpeg_ir::codec::DecodeResult,
@@ -277,7 +266,6 @@ pub(super) fn directory_target_with_form(
     }
 }
 
-/// The directory that the parameter analysis reads: each entry under its sequence.
 fn by_sequence<'a>(
     entries: impl IntoIterator<Item = &'a DirectoryEntry>,
 ) -> BTreeMap<u32, &'a DirectoryEntry> {

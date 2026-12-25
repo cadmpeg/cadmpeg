@@ -26,9 +26,6 @@ pub(super) fn attach_expanded_sections(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
 ) -> Result<(), CodecError> {
-    // The whole expansion namespace is gated on there being expanded sections at
-    // all: with none, the double-xar and primitive-scalar arenas are skipped even
-    // when their scan tables are non-empty. Preserve that early return.
     let records = expanded_section_records(scan);
     if records.is_empty() {
         return Ok(());
@@ -176,7 +173,6 @@ fn visit_feature_surface_replays(
         else {
             continue;
         };
-        // A visible row of another feature matches no replay window.
         if visible.iter().any(|row| row.feature_id != owner_feature_id) {
             continue;
         }
@@ -215,11 +211,6 @@ fn visit_feature_surface_replays(
     Ok(())
 }
 
-/// Start positions of the leftmost non-overlapping occurrences of `pattern` in
-/// `text`, in order, where a `None` symbol matches nothing.
-///
-/// Knuth-Morris-Pratt with the match state cleared after each occurrence, so
-/// the scan is linear in `pattern` and `text`.
 fn disjoint_occurrences<T: PartialEq>(pattern: &[T], text: &[Option<T>]) -> Vec<usize> {
     let mut starts = Vec::new();
     if pattern.is_empty() {
@@ -332,8 +323,6 @@ mod tests {
 
     type Association = (u32, usize, usize, u32, u32);
 
-    /// The association rule as a window slid over the replay entries, with
-    /// every row looked up by a scan of its namespace.
     fn windowed_associations(scan: &crate::container::ContainerScan<'_>) -> Vec<Association> {
         use crate::surface::unique_surface_row;
         let mut associations = Vec::new();
@@ -481,8 +470,6 @@ mod tests {
         assert!(compared > 0, "the generated tables produce associations");
     }
 
-    /// The 40,000 replay entries make an association that finds each row by
-    /// a scan of its namespace quadratic in the entries.
     #[test]
     fn long_replay_tables_associate_every_window() {
         use crate::surface::SurfaceKind;

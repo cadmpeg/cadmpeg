@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// The bytes of the `solidcraft:json-v87` document that the encoder writes for `ir`.
 fn generated_bytes(ir: &CadIr) -> Vec<u8> {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let plan = crate::test_support::encoder()
@@ -343,7 +342,6 @@ fn generated_two_sided_extrude_keeps_both_distances_and_offset() {
     assert_eq!(generated["features"][1]["extent"]["start_offset"], "3 mm");
 }
 
-/// A plate of one blind extrusion of a triangle.
 fn plate() -> CadIr {
     let source = json!({
         "format": "solidcraft/87", "name": "Plate", "units": "mm", "params": [],
@@ -369,8 +367,6 @@ fn plate_extrude(ir: &mut CadIr) -> &mut cadmpeg_ir::design::ops::swept::Extrude
     extrude
 }
 
-/// The side of the amount and its sign give one direction and a positive
-/// distance.
 #[test]
 fn a_blind_extrude_is_a_positive_distance_on_its_side() {
     use cadmpeg_ir::design::dimension::Dimension;
@@ -993,7 +989,6 @@ pub(super) fn revolve_ir() -> CadIr {
         "constraints":[]}))
 }
 
-/// The half turn of `sketch` on the XY plane about the model y axis.
 fn revolve_of(sketch: &serde_json::Value) -> CadIr {
     use cadmpeg_ir::design::construction::{Construction, ConstructionInput, InputReference};
     use cadmpeg_ir::design::dimension::Dimension;
@@ -1573,9 +1568,7 @@ fn a_partial_turn_reads_back_about_its_axis() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::units::UnitVector3;
-    // The writer states the turn against the sketch normal as a negative angle.
     let written = generate(&partial_revolve_ir());
-    // A construction line across the axis is no part of the profile.
     let mut constructed = written.clone();
     let sketch = &mut constructed["features"][0]["sketch"];
     let points = sketch["points"].as_array_mut().unwrap();

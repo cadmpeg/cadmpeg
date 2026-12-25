@@ -16,8 +16,6 @@ use cadmpeg_ir::transform::Transform2;
 
 use super::{analytic_patch, conic_arcs, pcurve_spline, RationalArc};
 
-/// Relative distance within which an exact form and its source agree at a
-/// sample parameter.
 const EXACT_FORM_AGREEMENT: f64 = 1e-9;
 
 fn samples(range: [f64; 2]) -> impl Iterator<Item = f64> {
@@ -32,8 +30,6 @@ fn reference() -> Vector3 {
     Vector3::new(1.0, 0.0, 0.0)
 }
 
-/// The analytic parameter that `arcs`, whose knots are analytic parameters,
-/// reach at the NURBS parameter `value`.
 pub(super) fn stated(arcs: RationalArc, hyperbolic: bool, value: f64) -> f64 {
     let [start, end] = arcs.span_at(value);
     let half = (end - start) / 2.0;

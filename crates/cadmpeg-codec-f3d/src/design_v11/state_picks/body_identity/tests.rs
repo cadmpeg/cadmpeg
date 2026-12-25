@@ -189,7 +189,6 @@ fn a_superseded_design_link_does_not_select_a_current_body() {
 const DESIGN: &str = "f3d:Design/BulkStream.dat";
 const PASTE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#10";
 
-/// What the source suffixes 7 and 8 of a paste in the stream `stream` name.
 fn copied_from(
     stream: &str,
     bindings: Vec<DesignBodyBinding>,
@@ -232,21 +231,17 @@ fn a_paste_source_names_the_one_body_of_its_suffix() {
         ),
         named(&[(7, "f3d:brep:entity#1"), (8, "f3d:brep:entity#2")])
     );
-    // No pair of the suffix 8.
     assert_eq!(copied_from(DESIGN, vec![first()], &none), one);
-    // Two candidates for the suffix 8.
     let two = vec![
         first(),
         pair(DESIGN, 1, 8, "f3d:brep:entity#2"),
         pair(DESIGN, 2, 8, "f3d:brep:entity#3"),
     ];
     assert_eq!(copied_from(DESIGN, two, &none), one);
-    // A second pair of the suffix 8 that names no body.
     let mut unnamed = pair(DESIGN, 2, 8, "f3d:brep:entity#3");
     unnamed.body = None;
     let open = vec![first(), pair(DESIGN, 1, 8, "f3d:brep:entity#2"), unnamed];
     assert_eq!(copied_from(DESIGN, open, &none), one);
-    // One body for both suffixes.
     let shared = vec![first(), pair(DESIGN, 1, 8, "f3d:brep:entity#1")];
     assert!(copied_from(DESIGN, shared, &none).is_empty());
 }
@@ -257,17 +252,14 @@ fn a_paste_source_does_not_name_a_body_that_another_suffix_names() {
     let none = HeadConsumed::new();
     let other = |stream| vec![first(), pair(stream, 1, 9, "f3d:brep:entity#1")];
     assert!(copied_from(DESIGN, other(DESIGN), &none).is_empty());
-    // The other suffix belongs to another Design stream.
     assert_eq!(
         copied_from(DESIGN, other("f3d:Other/BulkStream.dat"), &none),
         named(&[(7, "f3d:brep:entity#1")])
     );
-    // The history-only pair of the other suffix stores the same body key.
     let mut consumed = pair(DESIGN, 0, 9, "f3d:brep:entity#1");
     consumed.history_only = true;
     consumed.body = None;
     assert!(copied_from(DESIGN, vec![first(), consumed], &none).is_empty());
-    // The Extrude and Revolve join keeps the body.
     let records = Records {
         design_body_bindings: other(DESIGN),
         ..Records::default()
@@ -296,7 +288,6 @@ fn a_paste_source_can_be_a_body_that_a_later_item_consumes() {
         named(&[(7, "f3d:brep:entity#1")])
     );
     assert!(copied_from(DESIGN, consumed(), &HeadConsumed::new()).is_empty());
-    // The history head of another archive member with an equal BREP blob name.
     assert!(copied_from(DESIGN, consumed(), &head("f3d:part.f3d@brep:entity#1")).is_empty());
 }
 

@@ -19,7 +19,6 @@ fn decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
         .unwrap()
 }
 
-/// An occurrence turned by 90 degrees about z and moved by (1, 2, 3) m.
 fn occurrence() -> OccurrenceSpec {
     OccurrenceSpec {
         rotation: [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
@@ -87,7 +86,6 @@ fn an_embedded_body_copy_is_an_instance_body_in_the_coordinates_of_its_document(
             configuration: None,
         }])
     );
-    // The part point (10, 0, 0) mm is at (0, 10, 0) R + t in the assembly.
     let point = body
         .transform
         .unwrap()

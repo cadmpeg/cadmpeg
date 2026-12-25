@@ -4,19 +4,16 @@
 use super::*;
 use crate::design_v11::body::tests::noted_with;
 
-/// An extrusion whose profile operand names a Sketch and no region.
 fn over_a_sketch() -> (Document, SketchId) {
     let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
     let sketch = add_sketch(&mut document);
     (document, sketch)
 }
 
-/// State the whole `sketch` as what the resolvers show.
 fn show_whole(document: &mut Document, sketch: &SketchId) {
     show(document, DesignSelectedProfile::Sketch(sketch.clone()));
 }
 
-/// State `profile` as what the resolvers show.
 fn show(document: &mut Document, profile: DesignSelectedProfile) {
     document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
         profile: Some(profile),

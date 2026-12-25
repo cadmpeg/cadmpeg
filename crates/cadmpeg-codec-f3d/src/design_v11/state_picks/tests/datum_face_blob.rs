@@ -10,22 +10,14 @@ const FIRST: &str = "f3d:brep/a.smbh/brep:entity#7";
 const SECOND: &str = "f3d:brep/b.smbh/brep:entity#7";
 const UNQUALIFIED: &str = "f3d:brep:entity#7";
 
-/// The faces that a datum plane with the candidate faces `candidates` and no
-/// bound history resolves in a state that holds face 7 of both blobs.
 fn resolved(candidates: &[&str]) -> Option<Vec<EntityRef>> {
     bound(&[candidates], &[FIRST, SECOND]).0
 }
 
-/// The faces that a datum plane without a bound history resolves in a state
-/// that holds the faces `held`, and the messages of
-/// `feature.datum-element-unresolved`. Each entry of `operands` gives the
-/// candidate faces of one face operand, and all operands have one record.
 fn bound(operands: &[&[&str]], held: &[&str]) -> (Option<Vec<EntityRef>>, Vec<String>) {
     bound_with_past(operands, &[], held)
 }
 
-/// `bound`, where each operand also has the candidate faces `past` of bodies
-/// outside the current model.
 fn bound_with_past(
     operands: &[&[&str]],
     past: &[&str],
@@ -110,7 +102,6 @@ fn a_datum_candidate_binds_in_the_blob_that_it_names() {
     let face = |id: &str| Some(vec![EntityRef::Face(FaceId::mint(id).unwrap())]);
     assert_eq!(resolved(&[FIRST]), face(FIRST));
     assert_eq!(resolved(&[SECOND]), face(SECOND));
-    // Two blobs, or a face without a blob, leave the slot ambiguous.
     assert_eq!(resolved(&[FIRST, SECOND]), None);
     assert_eq!(resolved(&[UNQUALIFIED]), None);
 }
@@ -138,7 +129,6 @@ fn the_input_state_decides_between_the_current_and_the_past_face_of_a_datum() {
     const COPY: &str = "f3d:brep/c.smbh/brep:entity#9";
     let face = |id: &str| Some(vec![EntityRef::Face(FaceId::mint(id).unwrap())]);
     let pick = |held: &[&str]| bound_with_past(&[&[COPY]], &[FIRST], held);
-    // Slot 7 of the other blob is no candidate.
     assert_eq!(pick(&[FIRST, SECOND]), (face(FIRST), Vec::new()));
     assert_eq!(pick(&[COPY, SECOND]), (face(COPY), Vec::new()));
     for held in [&[FIRST, COPY][..], &[SECOND]] {

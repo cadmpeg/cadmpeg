@@ -19,15 +19,6 @@ mod roots;
 mod shim_forwards;
 mod writers;
 
-/// Where every hand-written `Deserialize` refuses `null` for an optional
-/// field, as (file, type, field, guard site).
-///
-/// A hand impl states its own key reads, so the derive census cannot see
-/// whether `null` and absence reach the same value there. The guard site names
-/// the item the impl reads through: a wire struct, or a wire enum and the
-/// variant, spelled `Wire::Variant`. The site is located by parsing the file,
-/// so an edit anywhere above it moves nothing; the named field must exist
-/// there and must state a helper [`null_refusing_helpers`] derives.
 const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
     (
         "crates/cadmpeg-ir/src/geometry/sampled.rs",
@@ -181,13 +172,6 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// The module scope and `deserialize_with` helper the field named `field`
-/// states at the guard site `site` of `items`, or the reason no such field was
-/// reached.
-///
-/// `site` is a wire type name, or a wire enum name and a variant name joined
-/// by `::`. The walk recurses into inline modules, so a wire declared beside
-/// its impl inside a private module reads the same.
 fn helper_at_guard_site(
     items: &[syn::Item],
     scope: &[String],
@@ -248,13 +232,6 @@ fn helper_at_guard_site(
     Err(format!("no item named {type_name} was found"))
 }
 
-/// Every hand-written `Deserialize` reads its optional keys the one way.
-///
-/// For each impl the coverage census enumerates, the type either declares no
-/// `Option` field -- nothing for `null` to spell twice -- or every such field
-/// is listed in [`HAND_IMPL_NULL_REFUSALS`] with the guard site where the impl
-/// refuses `null`. A type declared by a macro states `$name` in the census and
-/// declares no fields of its own.
 #[test]
 fn every_hand_written_deserialize_refuses_a_null_spelling() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -323,8 +300,6 @@ fn every_hand_written_deserialize_refuses_a_null_spelling() {
     );
 }
 
-/// Whether serde never reads `field` from input (`skip` or
-/// `skip_deserializing`): no input can spell it, so `null` cannot either.
 fn never_deserialized(field: &syn::Field) -> bool {
     field.attrs.iter().any(|attr| {
         attr.path().is_ident("serde")
@@ -337,10 +312,6 @@ fn never_deserialized(field: &syn::Field) -> bool {
     })
 }
 
-/// Records the name of every `Option` field that serde reads of the type named `name` in
-/// module `scope` of `relative`, recursing into inline modules. A field whose
-/// optionality the census cannot read is recorded with the reason, which no
-/// listed guard site matches.
 fn declared_optional_fields(
     items: &[syn::Item],
     relative: &str,
@@ -409,34 +380,6 @@ fn declared_optional_fields(
     }
 }
 
-/// `None` is spelled one way on every field a document can be read into, and
-/// the reading declaration states the spelling its writer produces.
-///
-/// An optional key has two writers and so two admitted forms. A field carrying
-/// `skip_serializing_if = "Option::is_none"` is written by omission: the
-/// reading declaration states a `cadmpeg_core::named_optional_field!` shim and
-/// a `default`, so absence is `None` and `null` is refused by a message that
-/// names the key. A field with no skip is always written: the
-/// reading declaration states `cadmpeg_core::absent_key::nullable` and no
-/// `default`, so `null` is `None` and an absent key is a missing field serde
-/// names. Either way one state has one spelling.
-///
-/// The census reads both halves. It finds the writing declaration of each read
-/// type — the type itself when it derives `Serialize`, the type its container
-/// `into` or `remote` names, the type whose `try_from` or `from` routes the
-/// read, or the pair stated in [`WRITING_DECLARATIONS`] — and refuses a
-/// reading declaration whose spelling that writer does not produce.
-///
-/// The duty follows the reader: a type carries it when it derives
-/// `Deserialize` and reads its own keys. A type that derives none, and one
-/// that derives it with `try_from` or `from`, both read a document through a
-/// separate wire type; this census reaches that wire type on its own, and the
-/// serialize-side attributes left on the outer type name no reader.
-///
-/// The source is parsed, not grepped, by the walker the hand-impl census uses,
-/// so an attribute list wrapped over several lines, a field in an inline
-/// module, or an optional field of an enum variant is read just the same.
-/// Offenders are named by `file:line`.
 #[test]
 fn every_read_optional_field_refuses_a_null_spelling() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -471,21 +414,6 @@ fn every_read_optional_field_refuses_a_null_spelling() {
     );
 }
 
-/// The macro path every field-deserializer shim is defined by, keyed by the
-/// file and module scope it is declared in and the shim's own name.
-///
-/// A shim is a `named_field!` or `named_optional_field!` item invocation; the
-/// macro's first name (after any visibility modifier) is the shim's own name.
-/// The source is parsed, so an invocation wrapped over several lines or nested
-/// in an inline module reads the same. A shim is a module-scoped item, so
-/// two modules in one crate or file may share a helper name without mixing
-/// their definitions. A name declared twice in one module carries both macros,
-/// which is what refuses a shim only some of whose definitions guard.
-///
-/// The second map holds each function [`forwarded_shim`] reads as a forward
-/// to another helper of its module, keyed the same way, with that helper's
-/// name; `non_forwarding` records any function of that module whose body is
-/// not a pure forward.
 fn shim_definitions(
     root: &Path,
 ) -> (
@@ -627,13 +555,10 @@ fn macro_shim_name(tokens: &proc_macro2::TokenStream) -> Option<String> {
     }
 }
 
-/// `(file, module scope, item name)` key for a field-deserializer shim or forwarder.
 pub(crate) type HelperSite = (String, Vec<String>, String);
 
-/// Per shim site, the macro paths that define it.
 type ShimMacros = BTreeMap<HelperSite, BTreeSet<String>>;
 
-/// One key's spelling of `None` on the writing declaration.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WriteSpelling {
     /// `skip_serializing_if` on the writing field: `None` leaves the key out.
@@ -644,15 +569,10 @@ pub(crate) enum WriteSpelling {
     Always,
 }
 
-/// Whether this attribute is a `derive` (or a `cfg_attr` carrying one) whose
-/// list names `Serialize`.
 pub(crate) fn derive_list_names_serialize(attribute: &syn::Attribute) -> bool {
     derive_list_names(attribute, "Serialize")
 }
 
-/// The count of readable types visited, and every `file:line` where one of
-/// their fields skips on `None` without a `deserialize_with`, in the wire
-/// crates under `root`.
 fn optional_absence_census(root: &Path) -> (usize, Vec<String>) {
     let (readable, offenders, _) = optional_absence_census_checked(root, HAND_WRITTEN_KEYS);
     (readable, offenders)
@@ -704,8 +624,6 @@ fn optional_absence_census_checked(
     (readable, offenders, matched_hand_keys)
 }
 
-/// Visits every struct and enum among `items`, recursing into inline modules,
-/// and records the unguarded optional fields of the readable ones.
 #[expect(clippy::too_many_arguments)]
 fn collect_optional_fields(
     items: &[syn::Item],
@@ -798,8 +716,6 @@ fn collect_optional_fields(
                     );
                 }
             }
-            // A const block is no function body: the items it declares are
-            // read in its module.
             syn::Item::Const(syn::ItemConst { expr, .. })
             | syn::Item::Static(syn::ItemStatic { expr, .. }) => collect_optional_fields(
                 &initializer_items(expr),
@@ -817,8 +733,6 @@ fn collect_optional_fields(
     }
 }
 
-/// Consumes whatever follows a nested-meta path: an `= value`, a
-/// parenthesized list, or nothing.
 fn skip_meta_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
     if meta.input.peek(syn::Token![=]) {
         let _literal: syn::Lit = meta.value()?.parse()?;
@@ -830,15 +744,10 @@ fn skip_meta_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
     Ok(())
 }
 
-/// Whether a document reaches this type's own field attributes: it derives
-/// `Deserialize`, and its container attributes route no `try_from` or `from`
-/// conversion, which makes another type the reader.
 fn reads_its_own_keys(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(derive_list_names_deserialize) && !serde_states(attrs, &["try_from", "from"])
 }
 
-/// Whether this attribute is a `derive` (or a `cfg_attr` carrying one) whose
-/// list names `Deserialize`.
 pub(crate) fn derive_list_names_deserialize(attribute: &syn::Attribute) -> bool {
     derive_list_names(attribute, "Deserialize")
 }
@@ -849,8 +758,6 @@ pub(crate) fn derive_list_names_tagged_reader(attribute: &syn::Attribute) -> boo
     derive_list_names(attribute, "DeserializeTagged")
 }
 
-/// Whether this attribute is a `derive` (or a `cfg_attr` carrying one) whose
-/// list names `derived`.
 fn derive_list_names(attribute: &syn::Attribute, derived: &str) -> bool {
     if !attribute.path().is_ident("derive") && !attribute.path().is_ident("cfg_attr") {
         return false;
@@ -863,22 +770,6 @@ fn derive_list_names(attribute: &syn::Attribute, derived: &str) -> bool {
     flat.iter().any(|token| token == derived)
 }
 
-/// The `deserialize_with` helpers that refuse an explicit `null` at their key.
-///
-/// The set is derived, not listed: `cadmpeg_core::named_optional_field!` is the
-/// one declaration that reaches the refusal, because the visitor it forwards to
-/// is private to `cadmpeg_core::absent_key`. Every shim that macro defines
-/// refuses `null` and names its own key in the refusal. A name another macro
-/// also defines is left out, so a shim only some of whose definitions guard is
-/// no proof. A function that [`forwarded_shim`] reads as a forward to such a
-/// shim of its own file refuses `null` too; it is how a field whose type is not
-/// the shim's own reads through one, such as a set read with its refusal of a
-/// repeated member.
-///
-/// Anything else on a field that skips on `None` is an offender, because a
-/// `deserialize_with` that does not state the refusal gives `None` a second
-/// spelling. Each shim maps to the macro path its invocation spells, and a
-/// forward to the path of the shim it calls.
 fn null_refusing_helpers(root: &Path) -> BTreeMap<HelperSite, String> {
     let (macros, forwarders, non_forwarding) = shim_definitions(root);
     let shims: BTreeMap<HelperSite, String> = macros
@@ -929,10 +820,6 @@ fn resolve_local_helper_key(
     Some((target_scope, (*last).to_owned()))
 }
 
-/// Whether `helper`, read in module `scope` of `relative`, is a shim that
-/// refuses `null`: one the macro defines whose path, read in that module, is
-/// the real `cadmpeg_core::named_optional_field!`. `crate::` and a bare name
-/// reach it only inside `cadmpeg-core`.
 fn refuses_null(
     declarations: &Declarations,
     relative: &str,
@@ -960,8 +847,6 @@ fn refuses_null(
         })
 }
 
-/// Whether `helper`, read in module `scope` of `relative`, is one of
-/// [`NULL_STATING_HELPERS`], its root bound to the real crate there.
 fn states_null(
     declarations: &Declarations,
     relative: &str,
@@ -973,30 +858,8 @@ fn states_null(
         .any(|expected| declarations.names_external(relative, scope, helper, expected))
 }
 
-/// The `deserialize_with` helpers that state `null` is this key's own spelling
-/// of `None`.
-///
-/// A field with no `skip_serializing_if` on its writing declaration is written
-/// for every value, and as `null` for `None`, so `null` is the writer's
-/// spelling there and the reader admits it. `cadmpeg_core::absent_key::nullable`
-/// states that, and nothing else: it reads the field's own `Option`. The
-/// reading declaration states no `default` beside it, so an absent key is a
-/// missing field rather than a second spelling of `None`. A key that states
-/// neither this nor a helper [`null_refusing_helpers`] derives declares no
-/// spelling at all, which is what this census refuses.
 const NULL_STATING_HELPERS: &[&[&str]] = &[&["cadmpeg_core", "absent_key", "nullable"]];
 
-/// Records every `Option` field of `fields` that states no helper
-/// [`null_refusing_helpers`] derives.
-///
-/// The key is the field's own type. A field declared `Option<T>` on a type a
-/// document reads gives `null` a second spelling of absence unless a helper
-/// refuses it, whatever the field's `skip_serializing_if` says: the writing
-/// half and the reading half are separate declarations, and only the reading
-/// half decides what `null` becomes. A field typed by a type parameter's
-/// associated type holds an `Option` when any impl's type is one, and one
-/// whose impls the census cannot read is an offender. `absence` says which
-/// key spells the absence of a newtype's `Option`.
 #[expect(clippy::too_many_arguments)]
 fn record_unguarded_fields(
     fields: &syn::Fields,
@@ -1098,9 +961,6 @@ fn record_unguarded_fields(
             }
         };
         let written = if writer.owner == *reader && writer.variant.is_none() {
-            // The reading and writing declarations are one declaration, so the
-            // field states both halves and no key lookup is needed. A field
-            // with no name states no key at all, and is only reachable here.
             write_spelling(field, true)
         } else {
             match index.spelling(&writer, &name) {
@@ -1119,7 +979,6 @@ fn record_unguarded_fields(
     }
 }
 
-/// Records `at` when the reading and writing spellings of `None` disagree.
 fn record_spelling_match(
     at: &str,
     read: ReadSpelling,
@@ -1142,7 +1001,6 @@ fn record_spelling_match(
     }
 }
 
-/// Which key spells the absence of a newtype's `Option`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NewtypeKey {
     /// The `Option` is a key of its own declaration.
@@ -1157,12 +1015,10 @@ enum NewtypeKey {
     Content,
 }
 
-/// Whether these fields are one unnamed field: a newtype struct or variant.
 fn is_newtype(fields: &syn::Fields) -> bool {
     matches!(fields, syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1)
 }
 
-/// Which spelling of `None` a reading declaration admits.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReadSpelling {
     /// The key, when stated, states a value; absence is `None`.
@@ -1171,8 +1027,6 @@ enum ReadSpelling {
     Nullable,
 }
 
-/// How the writing declaration spells a `None` at this field, which holds an
-/// `Option` when `optional`.
 fn write_spelling(field: &syn::Field, optional: bool) -> WriteSpelling {
     if states_skip(field) {
         WriteSpelling::Omitted
@@ -1240,9 +1094,6 @@ pub(crate) fn serde_string(attrs: &[syn::Attribute], keys: &[&str]) -> Option<St
     named
 }
 
-/// Whether `ty` is spelled `Option<..>`, through any path prefix and through
-/// a borrow. A writing declaration states `&'a Option<T>` for a key it holds
-/// by reference, which is the same optional key.
 fn is_option_type(ty: &syn::Type) -> bool {
     if let syn::Type::Reference(borrowed) = ty {
         return is_option_type(&borrowed.elem);
@@ -1258,19 +1109,6 @@ fn is_option_type(ty: &syn::Type) -> bool {
             .is_some_and(|segment| segment.ident == "Option")
 }
 
-/// Every hand-written `Deserialize` impl in the three wire crates, outside
-/// test modules and test files, as (crate-relative path, type name).
-///
-/// The source is parsed, not grepped: `syn` reads each file and the walk
-/// visits every `impl` item, including one nested in an inline `mod`, so a
-/// header wrapped over several lines, a generic parameter list, or a
-/// fully-qualified trait path is found just the same. An impl counts when the
-/// trait path ends in `Deserialize` and carries its lifetime argument,
-/// regardless of whether that lifetime is declared by the impl.
-///
-/// A `macro_rules!` body is token text, not items, so its impls are read from
-/// the macro's own token stream under the same trait-and-lifetime rule; the
-/// type name recorded there is the macro's metavariable.
 fn hand_written_impls() -> Vec<(String, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -1304,8 +1142,6 @@ fn hand_written_impls() -> Vec<(String, String)> {
     found
 }
 
-/// Records every hand-written `Deserialize` impl among `items`, recursing into
-/// inline modules and `macro_rules!` bodies.
 fn collect_hand_impls(items: &[syn::Item], relative: &str, found: &mut Vec<(String, String)>) {
     for item in items {
         match item {
@@ -1332,7 +1168,6 @@ fn collect_hand_impls(items: &[syn::Item], relative: &str, found: &mut Vec<(Stri
     }
 }
 
-/// Whether this inline module is a test module.
 pub(crate) fn is_test_module(module: &syn::ItemMod) -> bool {
     module.attrs.iter().any(|attribute| {
         if !attribute.path().is_ident("cfg") {
@@ -1349,12 +1184,6 @@ pub(crate) fn is_test_module(module: &syn::ItemMod) -> bool {
     })
 }
 
-/// Whether a `cfg` expression is restricted to test builds.
-///
-/// A substring search treats `feature = "testing"` as `cfg(test)`, and also
-/// drops modules enabled by a production feature in `any(test, ...)`. The
-/// recursive shape keeps only expressions that require `test` on every active
-/// branch. Unknown expressions are retained for the census.
 fn cfg_requires_test(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<bool> {
     if meta.path.is_ident("test") {
         return Ok(true);
@@ -1380,8 +1209,6 @@ fn cfg_requires_test(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<bool>
         return Ok(has_argument && every_branch_requires_test);
     }
     if meta.path.is_ident("not") {
-        // `not(test)` is a production configuration. Retain it in the walk;
-        // the source may be compiled outside the test configuration.
         meta.parse_nested_meta(|nested| {
             cfg_requires_test(&nested)?;
             Ok(())
@@ -1399,11 +1226,6 @@ fn cfg_requires_test(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<bool>
     Ok(false)
 }
 
-/// The type a hand-written `Deserialize` impl is written for: the last segment
-/// of its self type, without generic arguments.
-///
-/// `None` when the impl is for another trait, is an inherent impl, or has no
-/// lifetime argument in the `Deserialize` trait path.
 fn deserialize_impl_target(implementation: &syn::ItemImpl) -> Option<String> {
     let (path, _) = implementation.trait_.as_ref()?;
     let deserialize = path.segments.last()?;
@@ -1426,12 +1248,6 @@ fn deserialize_impl_target(implementation: &syn::ItemImpl) -> Option<String> {
     }
 }
 
-/// Every `Deserialize<'a> for …` target named in a `macro_rules!` body.
-///
-/// A macro body is token text, so it is scanned as tokens: the walk flattens
-/// every delimited group and looks for `Deserialize<'a> for`, accepting
-/// either tokenization proc-macro uses for a lifetime. A target spelled as a
-/// metavariable is recorded with its sigil.
 fn macro_body_impl_targets(tokens: &proc_macro2::TokenStream) -> Vec<String> {
     let mut flat = Vec::new();
     flatten_tokens(tokens, &mut flat);
@@ -1475,7 +1291,6 @@ fn macro_body_impl_targets(tokens: &proc_macro2::TokenStream) -> Vec<String> {
     targets
 }
 
-/// Appends every token of `tokens` as text, descending into delimited groups.
 pub(crate) fn flatten_tokens(tokens: &proc_macro2::TokenStream, flat: &mut Vec<String>) {
     for tree in tokens.clone() {
         match tree {
@@ -1485,7 +1300,6 @@ pub(crate) fn flatten_tokens(tokens: &proc_macro2::TokenStream, flat: &mut Vec<S
     }
 }
 
-/// Strict and reserved keywords: written bare, each is the keyword.
 const RUST_KEYWORDS: &[&str] = &[
     "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate",
     "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl",
@@ -1494,8 +1308,6 @@ const RUST_KEYWORDS: &[&str] = &[
     "typeof", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
 
-/// Reads one source file with each raw identifier `r#name` spelled `name`,
-/// the name rustc reads, so every comparison of names sees one spelling.
 fn read_source(file: &Path) -> String {
     unraw(&std::fs::read_to_string(file).expect("read source"))
 }
@@ -1511,8 +1323,6 @@ fn repo_root_dir() -> &'static Path {
     })
 }
 
-/// Reads and parses `file`, caching repository sources on the current thread
-/// so repeated census passes over the wire crates parse each file once.
 pub(crate) fn parse_source(file: &Path, relative: &str) -> std::rc::Rc<(String, syn::File)> {
     use std::cell::RefCell;
     use std::collections::HashMap;
@@ -1545,8 +1355,6 @@ pub(crate) fn parse_source(file: &Path, relative: &str) -> std::rc::Rc<(String, 
     Rc::new((text, parsed))
 }
 
-/// `text` with each raw identifier `r#name` spelled `name`. A keyword keeps
-/// its prefix, since bare it would be the keyword. No line changes.
 fn unraw(text: &str) -> String {
     let is_ident = |c: char| c.is_alphanumeric() || c == '_';
     let mut unrawn = String::with_capacity(text.len());
@@ -1574,7 +1382,6 @@ fn unraw(text: &str) -> String {
     unrawn
 }
 
-/// Whether this crate-relative path is a test file or sits in a test tree.
 pub(crate) fn is_test_path(relative: &str) -> bool {
     relative.ends_with("/tests.rs")
         || relative.ends_with("_tests.rs")
@@ -1582,7 +1389,6 @@ pub(crate) fn is_test_path(relative: &str) -> bool {
         || relative.contains("/test_support")
 }
 
-/// Appends every `*.rs` under `directory`, recursively.
 pub(crate) fn collect_rust_sources(
     directory: &Path,
     found: &mut Vec<PathBuf>,

@@ -13,8 +13,6 @@ mod labeled_tail;
 mod marked_symmetric_revolve;
 mod surfaces;
 
-/// The class-331 Revolve scope `record_index` at offset 0 of `bytes`, owned by
-/// `stream`.
 fn parse_revolve_scope(
     bytes: &[u8],
     records: &crate::metastream::IndexedRecordOffsets,

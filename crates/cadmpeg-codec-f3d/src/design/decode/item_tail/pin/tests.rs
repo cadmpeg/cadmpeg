@@ -17,7 +17,6 @@ fn active(keys: &'static [&'static str]) -> Pin {
     }
 }
 
-/// The path keys that the pin of `records` names.
 fn read(records: &[PinRecord]) -> Option<Vec<String>> {
     let mut bytes = Vec::new();
     let mut frames = HashMap::new();

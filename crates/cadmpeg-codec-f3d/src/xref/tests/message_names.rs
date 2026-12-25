@@ -62,8 +62,6 @@ fn a_trailing_separator_leaves_the_last_component_that_is_not_empty() {
     }
 }
 
-/// One of two paths with the same file name resolves to an archive member.
-/// The unresolved path has the same name before and after.
 #[test]
 fn lineage_resolution_keeps_the_name_of_a_path() {
     let first = "D:/invented-account/a/part.f3d";

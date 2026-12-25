@@ -9,13 +9,10 @@ use super::parasolid::{
     owned_triangle_with_kind, parasolid_payload, parasolid_with_body, triangle_sheet,
 };
 
-/// Whether `image` is a compound-file part rather than a block container.
 pub(crate) fn is_compound_file(image: &[u8]) -> bool {
     image.starts_with(&crate::container::COMPOUND_FILE_MAGIC)
 }
 
-/// Nibble-swap a section name into its stored form (the swap is its own inverse,
-/// so the decoder recovers the original).
 fn swap_name(name: &str) -> Vec<u8> {
     name.bytes().map(|b| b.rotate_left(4)).collect()
 }
@@ -34,7 +31,6 @@ pub(super) fn zlib(data: &[u8]) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
-/// Assemble one CRC-validated block frame carrying `payload`, named `section`.
 pub(crate) fn make_block(type_id: u32, section: &str, payload: &[u8]) -> Vec<u8> {
     let comp = raw_deflate(payload);
     let preamble = swap_name(section);
@@ -50,17 +46,15 @@ pub(crate) fn make_block(type_id: u32, section: &str, payload: &[u8]) -> Vec<u8>
     b
 }
 
-/// A cache-cell grid entry: the marker, the `2L / L/2 / L` size triple, a name
-/// length, and the nibble-swapped name.
 pub(crate) fn make_cache_cell(logical_len: u32, name: &str) -> Vec<u8> {
     let swapped = swap_name(name);
     let mut b = Vec::new();
     b.extend_from_slice(&MARKER);
-    b.extend_from_slice(&0u32.to_le_bytes()); // +6 type_id
-    b.extend_from_slice(&(logical_len * 2).to_le_bytes()); // +10 2L
-    b.extend_from_slice(&(logical_len / 2).to_le_bytes()); // +14 L/2
-    b.extend_from_slice(&logical_len.to_le_bytes()); // +18 L
-    b.extend_from_slice(&(u32::try_from(swapped.len()).expect("length fits u32")).to_le_bytes()); // +22 name_len
+    b.extend_from_slice(&0u32.to_le_bytes());
+    b.extend_from_slice(&(logical_len * 2).to_le_bytes());
+    b.extend_from_slice(&(logical_len / 2).to_le_bytes());
+    b.extend_from_slice(&logical_len.to_le_bytes());
+    b.extend_from_slice(&(u32::try_from(swapped.len()).expect("length fits u32")).to_le_bytes());
     b.extend_from_slice(&swapped);
     b
 }
@@ -83,23 +77,21 @@ pub(crate) fn anchored_cache_cell(
     bytes
 }
 
-/// A tail section-directory entry naming an OPC part.
 pub(crate) fn make_directory_entry(type_id: u32, size: u32, name: &str) -> Vec<u8> {
     let swapped = swap_name(name);
     let mut b = Vec::new();
     b.extend_from_slice(&MARKER);
-    b.extend_from_slice(&type_id.to_le_bytes()); // +6
-    b.extend_from_slice(&0u32.to_le_bytes()); // +10 zero
-    b.extend_from_slice(&size.to_le_bytes()); // +14 size
-    b.extend_from_slice(&0u32.to_le_bytes()); // +18 zero
-    b.extend_from_slice(&(u32::try_from(swapped.len()).expect("length fits u32")).to_le_bytes()); // +22 name_len
-    b.extend_from_slice(&[0u8; 14]); // +26 descriptor
-    b.extend_from_slice(&swapped); // +40 name
-    b.extend_from_slice(&[0xe5, 0x4b, 0x57, 0x5b, 0x00, 0x00]); // trailer
+    b.extend_from_slice(&type_id.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes());
+    b.extend_from_slice(&size.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes());
+    b.extend_from_slice(&(u32::try_from(swapped.len()).expect("length fits u32")).to_le_bytes());
+    b.extend_from_slice(&[0u8; 14]);
+    b.extend_from_slice(&swapped);
+    b.extend_from_slice(&[0xe5, 0x4b, 0x57, 0x5b, 0x00, 0x00]);
     b
 }
 
-/// A `.sldprt` whose partition block carries `triangle_body`.
 pub(crate) fn sldprt_with_body(body: &[u8]) -> Vec<u8> {
     let mut f = outer_header();
     f.extend_from_slice(&make_block(
@@ -213,8 +205,6 @@ pub(crate) fn outer_header() -> Vec<u8> {
     b
 }
 
-/// A synthetic `.sldprt`: header, a PNG-preview block, a Parasolid block, a
-/// cache cell, and a tail-directory entry.
 pub(crate) fn synthetic_sldprt() -> Vec<u8> {
     let mut f = outer_header();
     f.extend_from_slice(&make_block(
@@ -235,7 +225,6 @@ pub(crate) fn synthetic_sldprt() -> Vec<u8> {
     f
 }
 
-/// Scan a synthetic input with the service test context.
 pub(crate) fn scan(bytes: &[u8]) -> crate::container::ContainerScan<'_> {
     crate::container::scan(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -291,14 +280,11 @@ pub(crate) fn native_envelope_fixture(source: &[u8]) -> Vec<u8> {
 /// The sector size of the shared CFB fixture.
 pub(crate) const CFB_SECTOR: usize = 512;
 
-/// Regular sector `sector` of a CFB file with 512-byte sectors.
 pub(crate) fn cfb_sector_mut(file: &mut [u8], sector: usize) -> &mut [u8] {
     let start = (sector + 1) * CFB_SECTOR;
     &mut file[start..start + CFB_SECTOR]
 }
 
-/// The shared CFB fixture with a second regular stream `name` in sectors 10
-/// to 17: `stream`, padded with zero bytes to the 4096 bytes it declares.
 pub(crate) fn compound_with_stream(name: &str, stream: &[u8]) -> Vec<u8> {
     use cadmpeg_test_support::bytes::{put_u16, put_u32};
     let mut file = cadmpeg_test_support::compound::compound_fixture();
@@ -346,8 +332,6 @@ pub(crate) fn imploded_literals(bytes: &[u8]) -> Vec<u8> {
         put(0, 1);
         put(u32::from(byte), 8);
     }
-    // A copy flag, length symbol 15 (canonical code 1111111, stored
-    // inverted) and the extra bits 255: the end length 519.
     put(1, 1);
     put(0, 7);
     put(255, 8);

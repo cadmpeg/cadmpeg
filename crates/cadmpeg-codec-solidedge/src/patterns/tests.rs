@@ -20,19 +20,14 @@ use crate::test_support::{
     pattern_document, Member2d, MirrorSpec, PatternSpec, ProfileFrame, FIRST_COPY, SECOND_MIRROR,
 };
 
-/// Agreement of a computed millimetre or radian value with the hand-computed
-/// one.
 const EPS_VALUE: f64 = 1e-9;
 
-/// A profile on the XY plane with normal +Z.
 const XY: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
 
-/// A profile on the XY plane whose local x axis is +Y, so that its local y
-/// axis is -X.
 const TURNED: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
@@ -48,7 +43,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
-/// The operation of the group, which is object 11.
 fn operation(result: &DecodeResult) -> &FeatureOperation {
     let id = feature_id(11);
     &result
@@ -162,7 +156,6 @@ fn rectangular_four_by_two_through_a_turned_frame() {
     else {
         panic!("expected two linear runs");
     };
-    // Local x is +Y; local y is A x B = Z x Y = -X.
     assert!(near3(direction(&first.direction), [0.0, 1.0, 0.0]));
     assert!(near3(direction(&second.direction), [-1.0, 0.0, 0.0]));
     let (count, pitch) = length_run(&first.run);
@@ -227,7 +220,6 @@ fn plane_of(result: &DecodeResult) -> ([f64; 3], [f64; 3]) {
     let plane = plane.resolved.as_ref().unwrap();
     let origin = plane.origin.get();
     let normal = plane.normal.as_raw();
-    // The in-plane axis is a unit vector perpendicular to the normal.
     let x = plane.x_axis.as_raw();
     assert!(near(x.dot(*normal), 0.0));
     (
@@ -294,7 +286,6 @@ fn mirror_of_two_seeds_reads_the_plane_at_333() {
 
 #[test]
 fn mirror_whose_seed_is_not_an_earlier_readable_feature_is_unread() {
-    // An unreadable entry, the group itself, and a feature listed after it.
     for (seed, listed) in [
         (999, [999, 10, 11]),
         (11, [10, 11, 999]),
@@ -427,8 +418,6 @@ fn push_triple(body: &mut Vec<u8>, id: u32) {
     body.extend_from_slice(&[0; 16]);
 }
 
-/// Build a `JMGroupDummyFastPatternFunction` wrapper object whose variable
-/// ASCII occurrence label shifts fixed offsets after it.
 fn dummy_wrapper_body(occ_label: &str, carrier: u32, seed: u32) -> Vec<u8> {
     let mut object = vec![0_u8; 80];
     counted(&mut object, format!("{occ_label}\0").as_bytes());
@@ -448,7 +437,6 @@ fn malformed_dummy_fast_wrapper_does_not_fall_back_to_fixed_offsets() {
         Object,
     };
     let mut wrapper = dummy_wrapper_body("GeometricOcc12", 12, 10);
-    // Corrupt the reference tag at name_end + 32 so wrapper parsing fails.
     let marker = b"JMGroupDummyFastPatternFunction\0";
     let pos = wrapper
         .windows(marker.len())
@@ -456,8 +444,6 @@ fn malformed_dummy_fast_wrapper_does_not_fall_back_to_fixed_offsets() {
         .unwrap();
     let tag_at = pos + marker.len() + 32;
     wrapper[tag_at..tag_at + 4].copy_from_slice(&0_u32.to_le_bytes());
-    // Put valid fixed-offset slots at 106 and 337 (minus 8-byte frame) to prove
-    // they are not consulted as a fallback.
     if wrapper.len() < 341 - 8 {
         wrapper.resize(341 - 8, 0);
     }
@@ -606,9 +592,6 @@ fn smart_result_group_body(parts: &[u32]) -> Vec<u8> {
     object
 }
 
-/// Build a `CLSID_JProfile` (id 101), `CLSID_JProfile2d` (id 100),
-/// `CLSID_JPattern2d` (id 200), and its referenced arc (id 201) using
-/// `test_support::profile_group`.
 fn pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_support::Object> {
     use crate::test_support::{profile_group, Member2d};
     const PATTERN_GUID: [u8; 16] = [

@@ -5,8 +5,6 @@ use super::{apply, read_registered_stream, read_stream, UpAxisRead, Y_UP_PAIR, Z
 use crate::design::decode::meta::AssetSettingsRegistration;
 use crate::layout::base_feature_asset_settings as settings;
 
-/// The layout template at stream offset `prefix` with the given pairs. Its
-/// reference and scene fields are zero.
 fn template_stream(
     prefix: usize,
     first: ([f64; 3], [f64; 3]),
@@ -31,8 +29,6 @@ fn template_stream(
     out
 }
 
-/// The 494-byte `AssetSettings` record at stream offset `prefix` with the
-/// given pairs: three plain references and the stored scene scale.
 fn stream(prefix: usize, first: ([f64; 3], [f64; 3]), second: ([f64; 3], [f64; 3])) -> Vec<u8> {
     let mut out = template_stream(prefix, first, second);
     let plain = Reference::Plain.bytes();
@@ -199,7 +195,6 @@ fn record_zero_assumed_states_the_axis_and_charges_its_loss() {
 
 const PLAIN: usize = super::PLAIN_REFERENCE_LEN;
 
-/// The stored forms of a reference field.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Reference {
     Plain,
@@ -218,8 +213,6 @@ impl Reference {
     }
 }
 
-/// A Y-up `AssetSettings` record with the given unit-system reference,
-/// reference slots, and separator between the slots.
 fn settings_form(
     unit: Reference,
     first: Reference,

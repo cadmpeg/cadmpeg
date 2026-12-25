@@ -26,8 +26,6 @@ fn x() -> Vector3 {
     Vector3::new(1.0, 0.0, 0.0)
 }
 
-/// A straight edge through `at`, with its axis row and midpoint tangent along
-/// `direction`.
 fn line_at(topology: &mut AsmHistoricalTopology, edge: i64, at: Point3, direction: Vector3) {
     topology.edges.push(edge);
     topology
@@ -54,8 +52,6 @@ fn plane(topology: &mut AsmHistoricalTopology, surface: i64, origin: Point3, nor
     });
 }
 
-/// Face 10 (plane y = 0) and face 11 (plane z = 0) meet at edge 17 along x
-/// through the origin; face 12 (plane x = 0) caps both at edges 18 and 19.
 fn input() -> AsmHistoricalTopology {
     let mut topology = single_loop_faces(&[(10, &[17, 18]), (11, &[17, 19]), (12, &[18, 19])]);
     line_at(&mut topology, 17, Point3::new(2.0, 0.0, 0.0), x());
@@ -92,9 +88,6 @@ fn input() -> AsmHistoricalTopology {
     topology
 }
 
-/// The chamfer of edge 17 at `first` along face 10 and `second` along face
-/// 11: bevel face 20 on the plane through (x, 0, first) and (x, second, 0)
-/// meets faces 10, 11, and 12.
 fn output(first: f64, second: f64) -> AsmHistoricalTopology {
     let mut topology =
         single_loop_faces(&[(10, &[30]), (11, &[31]), (12, &[32]), (20, &[30, 31, 32])]);
@@ -115,8 +108,6 @@ fn bevels(output: &AsmHistoricalTopology, deleted: &[i64]) -> Option<Vec<Bevel>>
 
 #[test]
 fn the_setbacks_follow_the_plane_across_each_support() {
-    // The plane y + 2z = 1 cuts face 10 (y = 0) 0.5 from the edge along z and
-    // face 11 (z = 0) 1 from it along y.
     let found = bevels(&output(0.5, 1.0), &[17, 18, 19]).expect("a bevel");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].edge, 17);

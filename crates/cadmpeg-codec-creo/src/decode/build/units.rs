@@ -87,8 +87,6 @@ pub(in crate::decode) fn scale_curve_geometry(
     Ok(())
 }
 
-/// The codec error for a solved carrier's refusal of the unit scaling.
-/// `carrier` names the carrier family in a control-point refusal.
 fn scale_refusal(refusal: ScaleRefusal, carrier: &str, scale: PositiveReal) -> CodecError {
     match refusal {
         ScaleRefusal::Field(message) => CodecError::malformed(message),
@@ -103,33 +101,23 @@ fn scale_refusal(refusal: ScaleRefusal, carrier: &str, scale: PositiveReal) -> C
     }
 }
 
-/// Refusal of a scaled revolution-axis origin that is not finite. The text is
-/// the one both revolution constructions give for an axis they do not admit.
 const SCALED_REVOLUTION_AXIS_REFUSAL: cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError =
     cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
         "revolution axis_origin and axis_direction must be finite, with unit axis_direction",
     );
 
-/// Refusal of a scaled extrusion direction that is not finite. The text is
-/// the one the extrusion construction gives for a direction it does not
-/// admit.
 const SCALED_EXTRUSION_DIRECTION_REFUSAL:
     cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError =
     cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
         "Extrusion.direction is not finite",
     );
 
-/// Refusal of a scaled extrusion native position that is not finite. The
-/// text is the one the extrusion construction gives for a position it does
-/// not admit.
 const SCALED_EXTRUSION_POSITION_REFUSAL:
     cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError =
     cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
         "Extrusion.native_position is not finite",
     );
 
-/// Refusal of a scaled sum basepoint that is not finite. The text is the one
-/// the sum construction gives for a basepoint it does not admit.
 const SCALED_SUM_BASEPOINT_REFUSAL: cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError =
     cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
         "sum basepoint must be finite",
@@ -244,9 +232,6 @@ pub(in crate::decode) fn scale_procedural_curve(
     Ok(())
 }
 
-/// The scale of a curve's parameter under the unit scaling. A line is
-/// parameterized by length. A conic's parameter is dimensionless, so the
-/// scaling keeps it, and the other carriers state no parameter scale.
 pub(in crate::decode) fn curve_parameter_scale(
     ctx: &DecodeContext<'_>,
     geometry: &SolvedCurveGeometry,
@@ -336,7 +321,6 @@ mod tests {
     }
 
     #[test]
-    // These checked constructors must accept the explicit test fixtures.
     fn scales_procedural_model_lengths_and_cache_tolerances() {
         let mut ir = CadIr::empty();
         let mut source_carriers =

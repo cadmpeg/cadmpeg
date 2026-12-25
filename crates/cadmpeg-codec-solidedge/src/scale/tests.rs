@@ -3,7 +3,6 @@
 use super::*;
 use crate::psm::SpaceMap;
 
-/// A listed feature before its scale is read.
 fn unread_scale() -> cadmpeg_ir::design::feature::Feature {
     cadmpeg_ir::design::feature::Feature {
         id: feature_id(10),

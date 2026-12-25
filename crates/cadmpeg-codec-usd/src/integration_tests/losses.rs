@@ -146,7 +146,6 @@ fn invalid_color_metadata_and_indices_name_the_prim_and_keep_opacity() {
         else {
             panic!("the mesh keeps the default display gray and the kept opacity");
         };
-        // The default display gray is linear, and CADIR states it encoded.
         let gray = crate::color::encode(0.5);
         assert_eq!(
             [color.r(), color.g(), color.b(), color.a()],
@@ -155,7 +154,6 @@ fn invalid_color_metadata_and_indices_name_the_prim_and_keep_opacity() {
     }
 }
 
-/// A pinned decode of `text`.
 fn decode_pinned(
     text: &str,
 ) -> Result<cadmpeg_ir::codec::DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
@@ -166,11 +164,8 @@ fn decode_pinned(
     crate::UsdCodec.decode(&mut std::io::Cursor::new(text.as_bytes()), &options)
 }
 
-/// The reason of a mesh that states no points, or no face of three points.
 const NO_MESH: &str = "the mesh states no points, or no face of three points";
 
-/// Decodes `text` and asserts that exactly one loss gives up `record`, for
-/// `cause` and `reason`. Returns the result and the message of that loss.
 #[track_caller]
 fn give_up(
     text: &str,
@@ -184,7 +179,6 @@ fn give_up(
     (result, message)
 }
 
-/// The loss with which a pinned decode refuses `text`.
 #[track_caller]
 fn pinned_refusal(text: &str) -> LossNote {
     match decode_pinned(text) {
@@ -196,8 +190,6 @@ fn pinned_refusal(text: &str) -> LossNote {
     }
 }
 
-/// Asserts that `record` is given up by exactly one loss of `losses`, for
-/// `cause`, with the message `message`.
 #[track_caller]
 fn assert_given_up_once(
     losses: &[LossNote],
@@ -216,8 +208,6 @@ fn assert_given_up_once(
     assert_eq!(loss.message, message);
 }
 
-/// A mesh prim that states no points is undecoded: one `record.undecoded`
-/// names its tessellation, and a pinned decode accepts it.
 #[test]
 fn a_mesh_with_no_points_is_undecoded() {
     let text = mesh("int[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]");
@@ -233,9 +223,6 @@ fn a_mesh_with_no_points_is_undecoded() {
     assert!(pinned.ir().model.tessellations.is_empty());
 }
 
-/// A mesh prim whose one face indexes a point that it does not hold is
-/// unreadable: one `record.unreadable` names its tessellation, and a pinned
-/// decode refuses it.
 #[test]
 fn a_mesh_whose_faces_index_no_point_is_unreadable() {
     let text = mesh("int[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 5]\npoint3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]");
@@ -255,7 +242,6 @@ fn a_mesh_whose_faces_index_no_point_is_unreadable() {
     assert_eq!(refusal.message, message);
 }
 
-/// A rejected mesh keeps the binding on its occurrence.
 #[test]
 fn a_rejected_mesh_keeps_its_occurrence_binding() {
     let text = "#usda 1.0\ndef Mesh \"M\"\n{\nint[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]\nrel material:binding = </Grey>\n}\ndef Material \"Grey\"\n{\ntoken outputs:surface.connect = </Grey/S.outputs:surface>\ndef Shader \"S\"\n{\nuniform token info:id = \"UsdPreviewSurface\"\ncolor3f inputs:diffuseColor = (0.5, 0.5, 0.5)\ntoken outputs:surface\n}\n}\n";
@@ -271,9 +257,6 @@ fn a_rejected_mesh_keeps_its_occurrence_binding() {
     );
 }
 
-/// A `BasisCurves` prim whose cubic basis the reader does not implement
-/// states no curve: one `record.undecoded` names the prim's body, and a
-/// pinned decode accepts it.
 #[test]
 fn a_curve_batch_with_an_unsupported_basis_is_undecoded() {
     let text = "#usda 1.0\ndef BasisCurves \"C\"\n{\n    uniform token basis = \"hermite\"\n    int[] curveVertexCounts = [4]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0)]\n}\n";
@@ -291,9 +274,6 @@ fn a_curve_batch_with_an_unsupported_basis_is_undecoded() {
     assert!(pinned.ir().geometry.edges.is_empty());
 }
 
-/// A `NurbsPatch` prim whose vertex counts do not match its points is
-/// unreadable: one `record.unreadable` names the prim's body, and a pinned
-/// decode refuses it.
 #[test]
 fn a_patch_whose_counts_disagree_is_unreadable() {
     let text = format!(
@@ -358,7 +338,6 @@ fn export_losses_are_emitted() {
     .unwrap();
     ir.geometry.surfaces[0].geometry =
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder));
-    // An edge curve with no shape leaves the face unmeshed.
     let face = ir
         .geometry
         .faces
@@ -443,9 +422,6 @@ fn export_losses_are_emitted() {
     ));
 }
 
-/// A body keeps its exact B-rep, and its tessellation has a triangle group
-/// that names a face of the body. No `GeomSubset` property states that
-/// face, so the export reports it.
 #[test]
 fn a_triangle_group_face_is_reported_as_not_written() {
     let meshed = decode(&mesh(TRIANGLE));
@@ -610,8 +586,6 @@ fn an_unread_property_of_a_group_prim_is_reported() {
     );
 }
 
-/// A mesh point past the binary32 range has no `point3f` value. The mesh
-/// prim is left out, the layer reads back, and the loss names the prim.
 #[test]
 fn a_mesh_point_past_the_float_range_leaves_its_prim_out() {
     let (mut ir, _, _) = decode(&mesh(TRIANGLE)).into_parts();
@@ -653,10 +627,6 @@ fn a_mesh_point_past_the_float_range_leaves_its_prim_out() {
     assert!(decode(&text).ir().model.tessellations.is_empty());
 }
 
-/// A shared prototype that is one mesh, and a point of that mesh past the
-/// binary32 range: the prototype prim is left out, and so is each
-/// occurrence prim whose reference reaches it. The losses name them, and
-/// the layer reads back.
 #[test]
 fn an_occurrence_of_a_prototype_left_out_is_left_out() {
     let instance = |name: &str| {
@@ -751,8 +721,6 @@ fn floored_codes_refuse_a_pinned_decode() {
     }
 }
 
-/// The codes split from the floored codes report valid input that the
-/// decoder does not transfer: a pinned decode accepts it.
 #[test]
 fn unfloored_codes_accept_a_pinned_decode() {
     let cases = [
@@ -815,8 +783,6 @@ fn a_malformed_value_of_a_given_up_mesh_is_one_entry() {
     );
 }
 
-/// A `BrepArray` whose arrays read and do not decode gives up each B-rep
-/// that `brep:regionCount` counts, not only the first.
 #[test]
 fn a_brep_array_that_does_not_decode_gives_up_each_brep_it_counts() {
     let text = std::fs::read_to_string(format!(
@@ -897,7 +863,6 @@ fn display_mesh_is_omitted_and_unresolved_mesh_is_written() {
 fn body_mesh_is_written_for_faced_and_faceless_bodies() {
     use cadmpeg_ir::tessellation::Meshed;
 
-    // Body with faces keeps its authored mesh without reporting it omitted.
     let source = decode(&format!(
         "#usda 1.0\ndef NurbsPatch \"Sheet\" {{\n{PATCH}\n}}\ndef Mesh \"Marker\" {{\n{TRIANGLE}\n}}\n"
     ));
@@ -916,7 +881,6 @@ fn body_mesh_is_written_for_faced_and_faceless_bodies() {
         UsdLossCode::ExportDisplayMeshNotWritten
     ));
 
-    // Faceless body with a stored Meshed::Body tessellation keeps its mesh.
     let mesh_source = decode(&mesh(TRIANGLE));
     let mut faceless_ir = mesh_source.ir().clone();
     let body_id = cadmpeg_ir::ids::BodyId::mint("synthetic:test:body#faceless").unwrap();

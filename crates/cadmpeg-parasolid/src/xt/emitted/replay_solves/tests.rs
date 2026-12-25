@@ -116,8 +116,6 @@ fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
     assert_eq!(calls.get(), 2);
 }
 
-/// One section fit keyed by `word` alone, whose result takes `bytes` of heap.
-/// `calls` counts the runs that no cached result answered.
 fn fit_word(
     ctx: &DecodeContext<'_>,
     replay: &ReplaySolves,
@@ -273,8 +271,6 @@ fn a_section_fit_over_a_fitted_stretch_reuses_that_fit() {
         Point3::new(0.0, 0.0, 2.0),
         Point3::new(10.0, 0.0, 2.0),
     ];
-    // A later feature splits the face's edge on the floor: its boundary
-    // changes and still spans the same stretch of spine.
     let split = [
         whole[0],
         Point3::new(5.0, 2.0, 0.0),
@@ -501,7 +497,6 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     assert_eq!(after_refusal, (0.5, true));
     assert_eq!(calls.get(), 4, "refusal must not populate memo");
 
-    // Support endpoint memo keying and invalidation across tolerance, pcurve, surface, and refusals.
     let mut ir = crate::test_support::intersection::intersection_cube(1.0, 0.5).unwrap();
     let pcurve = SupportPcurve {
         geometry: PcurveGeometry::Line(

@@ -35,7 +35,6 @@ fn visible(result: &EditableDecodeResult) -> Option<bool> {
     body.visible
 }
 
-/// The colours of the body and of its coloured faces.
 fn colors(result: &EditableDecodeResult) -> Vec<cadmpeg_ir::topology::Color> {
     let ir = result.ir();
     let bodies = ir.geometry.bodies.iter();
@@ -117,7 +116,6 @@ fn write_visibility(display: Display, edited: bool) -> (EditableDecodeResult, us
     (decode(written), assumed)
 }
 
-/// The visibility of the browser node and the display flag of the one body.
 fn stored_flags(result: &EditableDecodeResult) -> (bool, Option<bool>) {
     let native = f3d_native(result.ir());
     let [visibility] = native.body_visibilities.as_slice() else {

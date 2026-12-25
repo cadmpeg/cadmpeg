@@ -21,7 +21,6 @@ use super::load::QueryDecodeArgs;
 use super::output::OutputArgs;
 use crate::application::refusal::ApplicationError;
 
-/// How to emit matching rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
 enum JoinMode {
     /// Inner join: one row per matching pair (one-to-many is pair rows).
@@ -33,7 +32,6 @@ enum JoinMode {
     All,
 }
 
-/// Input selection for `query join`.
 #[derive(Debug, Args)]
 pub(crate) struct JoinArgs {
     /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
@@ -222,7 +220,6 @@ fn join_records(spec: &JoinSpec<'_>) -> Vec<Value> {
     rows
 }
 
-/// One output row. `key` is the key that a matched pair shares.
 fn row(spec: &JoinSpec<'_>, left: &Value, key: Option<&ValueKey>, right: Value) -> Value {
     let mut map = Map::new();
     map.insert(

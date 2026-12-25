@@ -85,8 +85,6 @@ fn length_parameter(value: f64) -> Parameter {
     )
 }
 
-/// The definition of `relation` in a sketch with the sketch `markers`, of which
-/// `loci_by_marker` places some.
 #[track_caller]
 fn marked_definition(
     relation: &FeatureInputRelationInstance,
@@ -109,7 +107,6 @@ fn marked_definition(
     .unwrap()
 }
 
-/// The definition of `relation` in a sketch whose operands name no marker.
 #[track_caller]
 fn unmarked_definition(
     relation: &FeatureInputRelationInstance,

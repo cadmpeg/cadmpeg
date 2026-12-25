@@ -109,7 +109,6 @@ fn scope_stream_is_part_of_the_placement_join() {
 
 #[test]
 fn stored_placement_display_name_or_scope_label_skips_composed_name_loss() {
-    // 1. Placement with display_name
     let mut named_placement = placement(20, Some(10));
     named_placement.display_name = Some("CustomSketch".into());
     let (result, losses) = names(&[scope(10)], &[named_placement], "CustomSketch");
@@ -119,7 +118,6 @@ fn stored_placement_display_name_or_scope_label_skips_composed_name_loss() {
         (Some("CustomSketch".into()), Some("Sketch_42".into()))
     );
 
-    // 2. Scope with label matching feature name
     let mut labeled_scope = scope(10);
     labeled_scope.label = Some(crate::records::identity::Located {
         value: "RenamedFeature".to_owned(),

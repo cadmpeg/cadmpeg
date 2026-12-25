@@ -126,7 +126,6 @@ fn tag_6_tokens() -> Vec<Token> {
     tokens
 }
 
-/// Options that break the fixture in one place.
 #[derive(Clone, Copy, Default)]
 struct Break {
     /// Drop the last change of the oldest state, which leaves slot 1 live.
@@ -148,14 +147,11 @@ fn carrier(width: RefWidth, flaw: Break) -> Vec<u8> {
     let oldest: &[(i64, i64)] = if flaw.open_chain { &[] } else { &[(-1, 1)] };
     put_state(&mut out, width, (11, 1, -1, 2), oldest);
     if flaw.bad_header {
-        // The identifier name of the record is 13 bytes; the tag of the first
-        // header integer follows it.
         out[middle + 13] = 0x7f;
     }
     out
 }
 
-/// The state index of a stream, or `None` when it holds no `delta_state`.
 fn read(bytes: &[u8], width: RefWidth, limit: usize) -> Option<Reading> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
@@ -191,7 +187,6 @@ fn the_state_index_gives_the_oldest_state_of_each_source_in_both_reference_width
         assert_eq!(index.first.get(&5), Some(&1));
         assert_eq!(index.first.get(&6), Some(&2));
         assert_eq!(index.first.len(), 2);
-        // The fixture reads as a schema-44 carrier, and the tag of source 5 stores 38.
         assert_eq!(index.schema_mismatch, BTreeSet::from([5]));
     }
 }
@@ -236,8 +231,6 @@ fn a_walk_gives_the_states_from_the_newest_to_the_oldest_that_it_is_asked_for() 
     assert!(matches!(refused, Err(CodecError::Malformed(_))));
 }
 
-/// The fixture of [`carrier`] where the tag of source 6 leaves the middle
-/// state and an archived copy of it is live again in the oldest state.
 fn returning_tag_carrier(width: RefWidth) -> Vec<u8> {
     let mut out = header(width);
     put_record(&mut out, width, "asmheader", &[]);
@@ -275,8 +268,6 @@ fn a_source_that_leaves_a_state_and_returns_in_an_older_one_binds_to_the_older_s
 #[test]
 fn a_scan_charges_an_older_state_for_its_changes_and_body_keys() {
     let bytes = carrier(RefWidth::Eight, Break::default());
-    // The head state holds four records, one change leads to the middle state
-    // and two to the oldest, and each state holds one body.
     let work = (4 + 1) + (1 + 1) + (2 + 1);
     assert!(matches!(
         read(&bytes, RefWidth::Eight, work),
@@ -332,7 +323,6 @@ fn a_split_needs_a_body_key_that_leaves_between_the_two_states() {
     let bound = bind(&index(), blank(5), Check::Split, Some(9), None);
     assert_eq!(bound.binding, Binding::Bound);
     assert_eq!(bound.body_key, Some(9));
-    // The key stays in both states, or is in neither, or only appears.
     for key in [7, 3] {
         let record = bind(&index(), blank(5), Check::Split, Some(key), None);
         assert_eq!(
@@ -361,25 +351,19 @@ fn a_base_needs_a_body_key_that_appears_between_the_two_states() {
             "{key}"
         );
     }
-    // Source 6 is added in the newest state, which keeps key 7 from the state
-    // before it.
     let kept = bind(&index(), blank(6), Check::Base, Some(7), None);
     assert_eq!(kept.binding, unbound(UnboundReason::BodyKeyMismatch));
 }
 
 #[test]
 fn a_stated_result_key_records_a_body_key_the_state_after_holds() {
-    // Source 5 first appears in state 1, whose body records hold key 7.
     let bound = bind(&index(), blank(5), Check::None, None, Some(7));
     assert_eq!(bound.binding, Binding::Bound);
     assert_eq!(bound.result_key, Some(7));
     assert_eq!(bound.body_key, None);
-    // A stated key that no body record of the state has states nothing.
     let absent = bind(&index(), blank(5), Check::None, None, Some(9));
     assert_eq!(absent.binding, Binding::Bound);
     assert_eq!(absent.result_key, None);
-    // A stated key that shares the state with another body still states the
-    // result. The other key does too, and a key the state does not hold does not.
     let mut shared = index();
     shared.states[1].body_keys.push(9);
     let among = bind(&shared, blank(5), Check::None, None, Some(7));
@@ -395,7 +379,6 @@ fn token() -> cadmpeg_ir::ids::IdentityKey {
     cadmpeg_ir::identity_key!("fixture")
 }
 
-/// A surface-body wrapper record at `ordinal`.
 fn wrapper_property(ordinal: u32) -> PmDcFeatureProperty {
     Located::new(
         PmDcFeaturePropertyPayload {
@@ -434,7 +417,6 @@ fn node(feature: &PmDcFeature, family: &str) -> Node {
     .expect("node")
 }
 
-/// The record of a Base.
 fn base_record() -> crate::feature::operation::Operation {
     crate::feature::operation::Operation::Stored {
         keys: Vec::new(),
@@ -442,7 +424,6 @@ fn base_record() -> crate::feature::operation::Operation {
     }
 }
 
-/// The record of a blind extrusion.
 fn extrude_record() -> crate::feature::operation::Operation {
     use crate::feature::operation::{BodyBoolean, Extent, ExtrudeOrigin, Side, Termination};
     crate::feature::operation::Operation::Extrude {
@@ -528,8 +509,6 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
         .iter()
         .map(|record| (record.kind.as_str(), record.binding, record.body_key))
         .collect();
-    // Source 5 first appears in state 1, which gains key 7 and loses key 9.
-    // Source 6 first appears in state 2, which keeps key 7.
     assert_eq!(
         summary,
         [
@@ -551,8 +530,6 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
         .iter()
         .all(|finding| finding.contains("active carrier")));
 
-    // Without a link join the body key is unresolved. A Split or Base is never
-    // bound by the movement of a key alone.
     let unjoined = join(&index(), &inputs(&[]));
     assert_eq!(
         unjoined[0].binding,
@@ -563,7 +540,6 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
         unbound(UnboundReason::BodyKeyUnresolved)
     );
 
-    // A Base whose property vector is not the two-wrapper form has no result wrapper.
     let short = source(2, 5, &[(0, 11)]);
     let features = [short];
     let model = [node(&features[0], "Base")];

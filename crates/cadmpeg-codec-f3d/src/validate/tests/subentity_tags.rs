@@ -5,8 +5,6 @@ use cadmpeg_ir::attributes::AttributeTarget;
 use crate::records::sketch_links::PersistentSubentityTag;
 use crate::test_support::native_fixture::f3d_native_mut;
 
-/// The number of group-order findings for one face whose tag groups are
-/// `groups`, each the key of its attribute and its ordinal.
 fn order_findings(groups: &[(&str, u32)]) -> usize {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let face = ir.geometry.faces[0].id.clone();

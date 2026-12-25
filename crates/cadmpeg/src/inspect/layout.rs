@@ -19,18 +19,15 @@ use std::num::NonZeroUsize;
 
 use super::numeric::{Endian, ScalarType, ScalarValue};
 
-/// Lowercase hexadecimal digits, indexed by nibble.
 const HEX_DIGITS: [char; 16] = [
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
 ];
 
-/// Appends `byte` as two lowercase hexadecimal digits.
 pub(super) fn push_hex(out: &mut String, byte: u8) {
     out.push(HEX_DIGITS[usize::from(byte >> 4)]);
     out.push(HEX_DIGITS[usize::from(byte & 0x0f)]);
 }
 
-/// A parse failure in a layout spec.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(in crate::inspect) enum LayoutError {
     /// The whole spec was empty or whitespace.
@@ -125,7 +122,6 @@ pub(in crate::inspect) enum LayoutError {
     },
 }
 
-/// What one layout field reads out of the record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FieldKind {
     /// A fixed-width number in a stated byte order.
@@ -135,7 +131,6 @@ enum FieldKind {
 }
 
 impl FieldKind {
-    /// Returns how many bytes the field consumes.
     const fn width(self) -> usize {
         match self {
             Self::Scalar(ty, _) => ty.width(),
@@ -159,7 +154,6 @@ impl Field {
     }
 }
 
-/// A parsed record layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Layout {
     /// Fields in spec order, including `padN` runs.
@@ -210,20 +204,16 @@ impl Layout {
                 })?;
             fields.push(field);
         }
-        // A spec with no field is refused above, and every field is at least one
-        // byte wide, so the size of a parsed layout is not zero.
         let Some(size) = NonZeroUsize::new(size) else {
             return Err(LayoutError::EmptySpec);
         };
         Ok(Self { fields, size })
     }
 
-    /// Returns the total record size in bytes.
     pub(super) const fn size(&self) -> NonZeroUsize {
         self.size
     }
 
-    /// Splits `bytes` into whole records, dropping a trailing partial record.
     pub(super) fn split<'a>(&'a self, bytes: &'a [u8]) -> impl Iterator<Item = Record<'a>> {
         bytes.chunks_exact(self.size.get()).map(|bytes| Record {
             layout: self,
@@ -231,7 +221,6 @@ impl Layout {
         })
     }
 
-    /// Returns the printable field names in layout order.
     pub(super) fn names(&self) -> impl Iterator<Item = &str> {
         self.fields.iter().filter_map(|field| match field {
             Field::Named { name, .. } => Some(name.as_str()),
@@ -248,7 +237,6 @@ impl Layout {
     }
 }
 
-/// One record-sized window of a byte buffer, paired with the layout that spans it.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::inspect) struct Record<'a> {
     layout: &'a Layout,
@@ -256,7 +244,6 @@ pub(in crate::inspect) struct Record<'a> {
 }
 
 impl<'a> Record<'a> {
-    /// Returns the printable fields in layout order, dropping `padN` runs.
     pub(super) fn fields(&self) -> impl Iterator<Item = DecodedField<'a>> {
         let bytes = self.bytes;
         self.layout
@@ -265,7 +252,6 @@ impl<'a> Record<'a> {
                 let Field::Named { name, kind } = field else {
                     return None;
                 };
-                // `bytes` spans the whole layout: `split` is the only mint.
                 let value = match *kind {
                     FieldKind::Scalar(ty, endian) => {
                         let width = ty.width();
@@ -291,7 +277,6 @@ impl<'a> Record<'a> {
     }
 }
 
-/// A run of raw bytes covering at least one byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::inspect) struct RawBytes<'a> {
     record: &'a [u8],
@@ -300,18 +285,15 @@ pub(in crate::inspect) struct RawBytes<'a> {
 }
 
 impl<'a> RawBytes<'a> {
-    /// Returns the field window within its admitted record.
     fn as_slice(self) -> &'a [u8] {
         &self.record[self.offset..self.offset + self.count.get()]
     }
 
-    /// Returns the nonzero width carried by the layout field.
     const fn len(self) -> NonZeroUsize {
         self.count
     }
 }
 
-/// The reading one decoded field carries.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum DecodedValue<'a> {
     /// A number decoded in the byte order the layout states.
@@ -325,7 +307,6 @@ pub(super) enum DecodedValue<'a> {
     Bytes(RawBytes<'a>),
 }
 
-/// One field of a decoded record, ready to print.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::inspect) struct DecodedField<'a> {
     name: &'a str,
@@ -334,22 +315,18 @@ pub(in crate::inspect) struct DecodedField<'a> {
 }
 
 impl<'a> DecodedField<'a> {
-    /// Returns the field name.
     pub(super) const fn name(&self) -> &'a str {
         self.name
     }
 
-    /// Returns the byte offset from the start of the record.
     pub(super) const fn offset(&self) -> usize {
         self.offset
     }
 
-    /// Returns the reading the field carries.
     pub(super) const fn value(&self) -> DecodedValue<'a> {
         self.value
     }
 
-    /// Returns the type name including any byte-order suffix.
     pub(super) fn type_name(&self) -> String {
         match self.value {
             DecodedValue::Scalar { value, endian } => value.ty().display_name(endian),
@@ -357,7 +334,6 @@ impl<'a> DecodedField<'a> {
         }
     }
 
-    /// Returns the hexadecimal rendering of the encoded bytes.
     pub(super) fn hex(&self) -> String {
         match self.value {
             DecodedValue::Scalar { value, .. } => value.hex(),

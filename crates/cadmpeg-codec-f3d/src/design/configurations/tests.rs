@@ -125,13 +125,6 @@ fn configuration_roots_attach_only_when_one_root_names_a_table_document() {
     assert_eq!(attach_roots(&mut documents, Vec::new()).unwrap(), 0);
 }
 
-/// Features whose cell in active row `off` suppresses scope 314, computes
-/// scope 315 and suppresses scopes 316, 318 and 319: the Base Feature of 314
-/// and the Extrude of 315 store no suppression and carry the states feature
-/// projection infers for them, 316 stores its state in its tail, the Thread
-/// of 318 in its companion suppression flag, and the Sketch of 319 stores an
-/// active state in its tail. The suppressed feature of scope 317 has no
-/// column.
 #[test]
 fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
     let mut natives = Natives::complete();
@@ -234,9 +227,6 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
         .is_some());
 }
 
-/// Active row `off` suppresses the `Assemble` scope 314, whose state bytes are
-/// clear, and activates the `Assemble` scope 315, whose state bytes mark it
-/// suppressed. The row supplies the state of 314 only.
 #[test]
 fn the_active_row_decides_an_assemble_feature_whose_state_bytes_are_clear() {
     let mut natives = Natives::complete();
@@ -283,10 +273,6 @@ fn the_active_row_decides_an_assemble_feature_whose_state_bytes_are_clear() {
     assert_eq!(configured, [(314, true)]);
 }
 
-/// Active row `off` suppresses scopes 314 and 315, whose tails store no
-/// suppression. The Base Feature of 314 carries the active state feature
-/// projection infers, and the feature of 315 states none. Each produces a
-/// body, so each keeps its state and the row contradicts the features.
 #[test]
 fn a_feature_that_produces_a_body_keeps_its_state_under_a_suppressing_row() {
     let mut natives = Natives::complete();

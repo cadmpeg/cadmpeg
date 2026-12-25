@@ -78,7 +78,7 @@ fn layer_record_with_userdata(archive: ArchiveVersion, userdata: &[u8]) -> Vec<u
         &layer_payload(archive),
         userdata,
     );
-    #[allow(clippy::single_range_in_vec_init)] // The class wrapper is one checksum child.
+    #[allow(clippy::single_range_in_vec_init)]
     crate::test_support::test_dump::crc_chunk_excluding(
         archive,
         0x2000_8050,
@@ -99,7 +99,7 @@ fn layer_record_with_id(archive: ArchiveVersion, id: [u8; 16]) -> Vec<u8> {
         &layer_payload_with_id(&rendering, &[0], id),
         &[],
     );
-    #[allow(clippy::single_range_in_vec_init)] // The class wrapper is one checksum child.
+    #[allow(clippy::single_range_in_vec_init)]
     crate::test_support::test_dump::crc_chunk_excluding(
         archive,
         0x2000_8050,
@@ -119,7 +119,7 @@ fn layer_record_with_rendering_and_extensions(
         &layer_payload_with(rendering, extension_items),
         &[],
     );
-    #[allow(clippy::single_range_in_vec_init)] // The class wrapper is one checksum child.
+    #[allow(clippy::single_range_in_vec_init)]
     crate::test_support::test_dump::crc_chunk_excluding(
         archive,
         0x2000_8050,
@@ -280,8 +280,6 @@ fn unstamped_layer_carries_the_parent_link_typed_loss_code() {
         unstamped.report().losses
     );
 
-    // The same record under a stamp: the parent link is read, so nothing is
-    // charged and the layer still reaches the native arena.
     let stamped = decode(document(archive, layer));
     let layers = &stamped.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
     assert_eq!(layers.len(), 1);

@@ -30,7 +30,6 @@ const LINE: &[u8] = include_bytes!("../../../tests/golden/fixtures/line.igs");
 const ELLIPSE: &[u8] = include_bytes!("../../../tests/golden/fixtures/conic_ellipse.igs");
 const PARABOLA: &[u8] = include_bytes!("../../../tests/golden/fixtures/conic_parabola.igs");
 const COMPOSITE: &[u8] = include_bytes!("../../../tests/golden/fixtures/composite_curve.igs");
-/// Bound on the distance of a placed source point from the written curve.
 const ON_CURVE: f64 = 1.0e-6;
 const LOOPLESS_FACE: &[u8] =
     include_bytes!("../../../tests/golden/fixtures/parameter_domain_trimmed_surface.igs");
@@ -39,7 +38,6 @@ fn decoded(bytes: &[u8]) -> CadIr {
     decode(bytes.to_vec()).ir().clone()
 }
 
-/// The (type, form) of each Directory Entry, in file order.
 fn directory(bytes: &[u8]) -> Vec<(i64, i64)> {
     let text = std::str::from_utf8(bytes).expect("IGES Fixed ASCII is UTF-8");
     let cards = text
@@ -119,7 +117,6 @@ fn support<'ir>(ir: &'ir CadIr, face: &Face) -> &'ir SolvedSurfaceGeometry {
     }
 }
 
-/// The parameter curves on the loops of `face`.
 fn boundary_pcurves<'ir>(ir: &'ir CadIr, face: &'ir Face) -> Vec<&'ir Pcurve> {
     let geometry = &ir.geometry;
     face.loops
@@ -142,8 +139,6 @@ fn boundary_pcurves<'ir>(ir: &'ir CadIr, face: &'ir Face) -> Vec<&'ir Pcurve> {
         .collect()
 }
 
-/// The support points at sixteen equal steps of each parameter curve on a
-/// face boundary.
 fn boundary_samples(ir: &CadIr) -> Vec<[f64; 3]> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
@@ -171,9 +166,6 @@ fn boundary_samples(ir: &CadIr) -> Vec<[f64; 3]> {
     points
 }
 
-/// A point of the support of `face` and the unit normal there, oriented by
-/// the support's reversed-normal flag and the face sense. The point is on the face boundary where the face carries
-/// a parameter curve, and at the parameter origin otherwise.
 fn oriented_normal(ir: &CadIr, face: &Face) -> ([f64; 3], [f64; 3]) {
     let solved = support(ir, face);
     let arena = DecodeArena::new();
@@ -374,8 +366,6 @@ fn a_reversed_face_writes_its_support_with_exchanged_parameters() {
     );
 }
 
-/// Assert that every face of `ir` has its oriented normal pointing away from
-/// `centre`, a point inside the convex solid that the faces bound.
 fn assert_faces_outward(ir: &CadIr, centre: [f64; 3]) {
     for face in &ir.geometry.faces {
         let (point, normal) = oriented_normal(ir, face);
@@ -386,9 +376,6 @@ fn assert_faces_outward(ir: &CadIr, centre: [f64; 3]) {
     }
 }
 
-/// The unit cube with its top face on a bilinear B-spline patch whose
-/// parameter derivatives point into the cube, so that only the patch's
-/// reversed-normal flag turns the face outward.
 fn cube_with_reversed_normal_top() -> CadIr {
     let mut ir = unit_cube().expect("the example cube builds");
     add_document_root(&mut ir);
@@ -572,7 +559,6 @@ fn a_solid_under_a_reflecting_non_uniform_map_reads_back_outward() {
     assert_faces_outward(&read, [-1.0, 0.5, 0.5]);
 }
 
-/// A file of one independent Type 104 hyperbola.
 fn hyperbola_file() -> Vec<u8> {
     owned_test_file(&[OwnedTestEntity::new(
         104,
@@ -583,7 +569,6 @@ fn hyperbola_file() -> Vec<u8> {
     )])
 }
 
-/// The solved carrier and the parameter interval of each edge of `ir`.
 fn edge_curves(ir: &CadIr) -> Vec<(&SolvedCurveGeometry, [f64; 2])> {
     ir.geometry
         .edges
@@ -607,7 +592,6 @@ fn edge_curves(ir: &CadIr) -> Vec<(&SolvedCurveGeometry, [f64; 2])> {
         .collect()
 }
 
-/// The distance from `point` to the nearest of `curves`.
 fn distance_to_curves(
     ctx: &DecodeContext<'_>,
     curves: &[(&SolvedCurveGeometry, [f64; 2])],

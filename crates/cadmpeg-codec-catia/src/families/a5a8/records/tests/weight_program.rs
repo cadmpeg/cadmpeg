@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// The weights of a program that must decode, whether they are inferred, and the read cursor.
 #[track_caller]
 fn read_weights(bytes: &[u8], rows: usize, columns: usize, end: usize) -> (Vec<f64>, bool, usize) {
     let mut at = 0;
@@ -101,7 +100,6 @@ fn surface_with_six_weight_columns(program: &[u8]) -> Vec<u8> {
 
 #[test]
 fn direct_positive_weight_grid_retains_each_weight_and_charges_the_grid_loss() {
-    // Low bytes sit outside row commands 0x00, 0x01, 0x02, and 0x05.
     let weights = [0x11, 0x13, 0x17, 0x19].map(|tag| {
         let mut bytes = 1.0f64.to_le_bytes();
         bytes[0] = tag;

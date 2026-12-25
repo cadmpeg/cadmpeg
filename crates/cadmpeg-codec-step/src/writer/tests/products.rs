@@ -41,7 +41,6 @@ fn scaled() -> Transform {
     .expect("finite scale")
 }
 
-/// The id (first) parameter of every `keyword` record, in emission order.
 fn record_ids(step: &str, keyword: &str) -> Vec<String> {
     let opening = format!(" = {keyword}('");
     step.lines()
@@ -50,7 +49,6 @@ fn record_ids(step: &str, keyword: &str) -> Vec<String> {
         .collect()
 }
 
-/// The name (second) parameter of every `keyword` record, in emission order.
 fn record_names(step: &str, keyword: &str) -> Vec<String> {
     let opening = format!(" = {keyword}('");
     step.lines()
@@ -197,7 +195,6 @@ fn writer_names_a_product_by_its_part_number() {
     assert_eq!(record_names(&step, "PRODUCT"), ["P-1001"]);
 }
 
-/// World translation of every decoded use of a product labeled `label`.
 fn world_translations(ir: &CadIr, label: &str) -> Vec<[f64; 3]> {
     let definition = ir
         .model
@@ -222,8 +219,6 @@ fn world_translations(ir: &CadIr, label: &str) -> Vec<[f64; 3]> {
     translations
 }
 
-/// The product labeled `owner` owns exactly the occurrences `expected`
-/// names, each placing the product with the given label.
 fn assert_children(ir: &CadIr, owner: &str, expected: &[(&str, &str)]) {
     let owner = ir
         .model
@@ -313,8 +308,6 @@ fn writer_preserves_distinct_occurrences_of_the_root_definition() {
     );
 }
 
-/// A sub-assembly placed twice by the root and once more product placed by
-/// it; the sub-assembly owns one component.
 fn reused_subassembly(component_transform: Option<Transform>) -> CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
@@ -605,8 +598,6 @@ fn nested_override(
     value
 }
 
-/// The reused sub-assembly with the assemblies at `(10, 0, 0)` and
-/// `(0, 20, 0)` and the component at `(1, 2, 3)` in its assembly.
 fn placed_subassembly() -> CadIr {
     let mut ir = reused_subassembly(Some(translation(1.0, 2.0, 3.0)));
     for (occurrence, transform) in [
@@ -629,8 +620,6 @@ fn placed_subassembly() -> CadIr {
     ir
 }
 
-/// Writes `ir`, decodes the file, and returns the export report with the
-/// world translation of every occurrence whose prototype owns bodies.
 fn written_body_translations(
     ir: &CadIr,
 ) -> (cadmpeg_ir::report::export::ExportReport, Vec<[f64; 3]>) {
@@ -673,9 +662,6 @@ fn losses(report: &cadmpeg_ir::report::export::ExportReport, code: StepLossCode)
         .count()
 }
 
-/// The root states the component's body for the component inside the
-/// second assembly alone, so that body appears once, at
-/// `(0, 20, 0) + (1, 2, 3)`.
 #[test]
 fn writer_places_instance_bodies_in_a_definition_of_their_own() {
     let mut ir = placed_subassembly();
@@ -705,8 +691,6 @@ fn writer_places_instance_bodies_in_a_definition_of_their_own() {
     );
 }
 
-/// The second assembly moves its component to `(5, 0, 0)`; the first keeps
-/// it at `(1, 2, 3)`.
 #[test]
 fn writer_places_a_nested_override_in_a_definition_of_its_own() {
     let mut ir = placed_subassembly();
@@ -954,8 +938,6 @@ fn a_suppressed_only_product_does_not_become_a_root() {
     );
 }
 
-/// STEP holds no bill-of-materials exclusion, so only a stated exclusion is
-/// omitted metadata.
 #[test]
 fn writer_reports_a_bill_of_materials_exclusion_as_omitted_metadata() {
     let mut ir = placed_subassembly();
@@ -970,8 +952,6 @@ fn writer_reports_a_bill_of_materials_exclusion_as_omitted_metadata() {
     }
 }
 
-/// The path names the component below the other product, which owns no
-/// occurrence.
 #[test]
 fn writer_reports_an_instance_path_that_names_no_owned_occurrence() {
     let mut ir = placed_subassembly();
@@ -994,8 +974,6 @@ fn writer_reports_an_instance_path_that_names_no_owned_occurrence() {
     assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 0);
 }
 
-/// The root places a sub-assembly once at `(10, 0, 0)`; the sub-assembly
-/// places its component, which owns the cube, once at `(1, 2, 3)`.
 fn single_use_subassembly() -> CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
@@ -1043,8 +1021,6 @@ fn with_instance_bodies(mut ir: CadIr, bodies: Vec<cadmpeg_ir::ids::BodyId>) -> 
     ir
 }
 
-/// The decoded document has one root, the model, and places the
-/// sub-assembly and its component once each.
 fn assert_single_use_structure(decoded: &CadIr) {
     let roots = decoded
         .model
@@ -1068,9 +1044,6 @@ fn assert_single_use_structure(decoded: &CadIr) {
     assert_eq!(decoded.model.product_definitions.len(), 3);
 }
 
-/// The component's only instance shows the component's own body, stated by
-/// the root two steps down; nothing else places the sub-assembly or the
-/// component, so neither is written beside its split instance.
 #[test]
 fn writer_does_not_leave_a_once_placed_prototype_beside_its_split_instance() {
     let ir = single_use_subassembly();
@@ -1092,8 +1065,6 @@ fn writer_does_not_leave_a_once_placed_prototype_beside_its_split_instance() {
     assert_eq!(decoded.geometry.bodies.len(), 1);
 }
 
-/// The component's only instance shows no body, so the component's body is
-/// shown nowhere: it is charged, and not written at the origin.
 #[test]
 fn writer_charges_the_body_of_a_prototype_no_instance_shows() {
     let ir = with_instance_bodies(single_use_subassembly(), Vec::new());
@@ -1119,7 +1090,6 @@ fn writer_charges_the_body_of_a_prototype_no_instance_shows() {
     assert!(decoded.geometry.bodies.is_empty());
 }
 
-/// The root moves the component of its only sub-assembly to `(5, 0, 0)`.
 #[test]
 fn writer_does_not_leave_a_once_placed_prototype_beside_its_nested_override() {
     let mut ir = single_use_subassembly();

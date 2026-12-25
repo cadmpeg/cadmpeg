@@ -14,8 +14,6 @@ use crate::brep::{
 };
 use cadmpeg_ir::math::portable::Portable;
 
-/// Distance within which an exact rational form reproduces its analytic
-/// point.
 const EXACT: f64 = 1e-12;
 
 #[test]
@@ -161,9 +159,6 @@ fn a_cube_converts_with_exact_planar_trims() {
     assert_eq!(ParamMap::Identity.apply(1.25), 1.25);
 }
 
-/// A bilinear patch whose `v = 1` side collapses to an apex, bounded by
-/// three line edges and an edge with no curve at the apex whose pcurve is
-/// `apex_pcurve`.
 fn apex_patch(apex_pcurve: Option<[[f64; 2]; 2]>) -> Brep {
     let [origin, corner, apex] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 1.0, 0.0]];
     let line = |points: Vec<[f64; 3]>| NurbsCurveRecord {
@@ -302,7 +297,6 @@ pub(super) fn line_pcurve(from: [f64; 2], to: [f64; 2]) -> NurbsCurveRecord<2> {
     }
 }
 
-/// A surface of `kind` about +Z through the origin.
 pub(super) fn about_z(kind: SurfaceKind, params: Vec<f64>) -> AnalyticSurface {
     AnalyticSurface {
         kind,
@@ -316,23 +310,18 @@ pub(super) fn about_z(kind: SurfaceKind, params: Vec<f64>) -> AnalyticSurface {
     }
 }
 
-/// A cone about +Z through the origin, of radius 1 at `v = 0` and half
-/// angle 45 degrees: its apex is at `v = -1`, the point `(0, 0, -1)`.
 pub(super) fn unit_cone() -> AnalyticSurface {
     about_z(SurfaceKind::Cone, vec![1.0, std::f64::consts::FRAC_PI_4])
 }
 
-/// A cylinder of radius 1 about +Z.
 pub(super) fn unit_cylinder() -> AnalyticSurface {
     about_z(SurfaceKind::Cylinder, vec![1.0])
 }
 
-/// A sphere of radius 2 about the origin with its poles on Z.
 pub(super) fn sphere_of_two() -> AnalyticSurface {
     about_z(SurfaceKind::Sphere, vec![2.0])
 }
 
-/// The full circle of `radius` about +Z at `height`.
 pub(super) fn ring(radius: f64, height: f64) -> NurbsCurveRecord<3> {
     elliptic_arc(
         [0.0, 0.0, height],
@@ -345,7 +334,6 @@ pub(super) fn ring(radius: f64, height: f64) -> NurbsCurveRecord<3> {
     .0
 }
 
-/// An edge along NURBS curve `curve`.
 pub(super) fn edge(vertices: [usize; 2], curve: usize, range: [f64; 2]) -> EdgeRecord {
     EdgeRecord {
         vertices,
@@ -356,7 +344,6 @@ pub(super) fn edge(vertices: [usize; 2], curve: usize, range: [f64; 2]) -> EdgeR
     }
 }
 
-/// A use of `edge` with NURBS pcurve `pcurve`.
 pub(super) fn edge_use(edge: usize, orientation: bool, pcurve: usize) -> OrientedEdgeRecord {
     OrientedEdgeRecord {
         edge,
@@ -365,7 +352,6 @@ pub(super) fn edge_use(edge: usize, orientation: bool, pcurve: usize) -> Oriente
     }
 }
 
-/// A loop of the oriented edges `uses`.
 pub(super) fn loop_of(uses: Vec<usize>) -> LoopRecord {
     LoopRecord {
         oriented_edges: uses,
@@ -374,8 +360,6 @@ pub(super) fn loop_of(uses: Vec<usize>) -> LoopRecord {
     }
 }
 
-/// An open shell of one forward face on the analytic `surface`, bounded by
-/// `loops`.
 pub(super) fn open_face(surface: AnalyticSurface, loops: Vec<LoopRecord>) -> Brep {
     Brep {
         faces: vec![FaceRecord {
@@ -397,8 +381,6 @@ pub(super) fn open_face(surface: AnalyticSurface, loops: Vec<LoopRecord>) -> Bre
     }
 }
 
-/// One edge of a loop: its curve, its range, the record pcurve in the
-/// direction of the oriented edge, and the orientation.
 pub(super) struct Piece {
     pub(super) curve: NurbsCurveRecord<3>,
     pub(super) range: [f64; 2],
@@ -406,8 +388,6 @@ pub(super) struct Piece {
     pub(super) orientation: bool,
 }
 
-/// One face on analytic surface 0 with the given loops of pieces, as a B-rep
-/// that is also its own converted form.
 pub(super) fn pieces_face(same_sense: bool, loops: Vec<Vec<Piece>>) -> Brep {
     let mut brep = Brep {
         faces: vec![FaceRecord {
@@ -434,7 +414,6 @@ pub(super) fn pieces_face(same_sense: bool, loops: Vec<Vec<Piece>>) -> Brep {
     brep
 }
 
-/// Every pcurve control point lies within `domain` on `axis`, to `fit`.
 #[track_caller]
 pub(super) fn assert_pcurves_within(brep: &Brep, axis: usize, domain: [f64; 2], fit: f64) {
     for pcurve in &brep.nurbs_pcurves {
@@ -492,8 +471,6 @@ fn a_record_pcurve_with_a_stray_end_point_keeps_its_projection_on_one_branch() {
         knots: vec![0.0, 0.0, 1.0, 1.0],
         form: Form::Open,
     };
-    // The first point is the antipode of the edge's start: half a turn
-    // round and the latitude negated.
     let guide = NurbsCurveRecord {
         order: 2,
         points: vec![[pi - 0.5, -0.3], [-0.5, 0.3], [0.5, 0.3]],
@@ -553,7 +530,6 @@ fn the_pcurves_of_a_loop_whose_record_pcurves_sit_a_turn_apart_join() {
         orientation: true,
         pcurve: Some((Catalog::Nurbs, edge)),
     };
-    // The third record pcurve lies one turn round from the other two.
     let brep = Brep {
         nurbs_curves: vec![line(0, 1), line(1, 2), line(2, 0)],
         edges: vec![edge(0, 1, 0), edge(1, 2, 1), edge(2, 0, 2)],
@@ -601,8 +577,6 @@ fn the_pcurves_of_a_loop_whose_record_pcurves_sit_a_turn_apart_join() {
     }
 }
 
-/// The parameters of the patch run ten million times as fast as its points,
-/// so a deviation that is small in the parameters is not small on it.
 #[test]
 fn a_projected_pcurve_follows_its_edge_on_a_patch_with_a_small_domain() {
     let size = 1e-6;
@@ -758,9 +732,6 @@ fn a_guide_a_period_outside_a_periodic_surface_projects_inside_its_domain() {
 
 #[test]
 fn project_recovers_from_singular_boundary_partial() {
-    // Quadratic surface S(u, v) = (u, v^2, 0): repeated v-pole at v = 0 makes
-    // the exact analytical v-partial vanish at v = 0 (determinant == 0), while
-    // the secant fallback steps off the boundary and converges to the target.
     let surface = NurbsSurfaceRecord {
         u_order: 2,
         v_order: 3,

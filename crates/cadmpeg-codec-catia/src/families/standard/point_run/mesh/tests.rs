@@ -169,15 +169,11 @@ fn each_face_run_is_one_body() {
 #[test]
 fn a_run_outside_the_face_boundaries_refuses_the_store() {
     let cases: [fn(&mut CylinderStore); 4] = [
-        // A run that crosses a face.
         |store| store.edges[0].0 = vec![0, 2],
-        // A boundary segment without a run.
         |store| {
             store.edges.pop();
         },
-        // A stored vertex that ends no run.
         |store| store.vertices.push(3),
-        // A stored circle that does not hold its run.
         |store| store.edges[3].1 = Support::Circle(3.0),
     ];
     for (index, change) in cases.into_iter().enumerate() {

@@ -13,7 +13,6 @@ use super::{
 use super::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
 use crate::test_support::corpus;
 
-/// One stored property of a synthetic section.
 enum Stored {
     I2(i16),
     Ui4(u32),
@@ -313,8 +312,6 @@ fn projected(
     )
 }
 
-/// The fewest retained bytes that let the corpus box scene state all ten
-/// attributes.
 fn smallest_budget() -> u64 {
     let fits = |left| {
         projected(&DecodePolicy::default(), leave_bytes(left))
@@ -335,7 +332,6 @@ fn smallest_budget() -> u64 {
     high
 }
 
-/// Spends the retained-byte budget down to `left` bytes.
 fn leave_bytes(left: u64) -> impl FnOnce(&DecodeContext<'_>) {
     move |ctx| {
         let available = ctx.retained_bytes_available();
@@ -376,7 +372,6 @@ fn a_spent_entity_budget_leaves_the_properties_projected() {
     assert!(notes.is_empty(), "{notes:?}");
 }
 
-/// A user-defined set of `count` properties of an unlisted name.
 fn unlisted(count: u32) -> Properties {
     let extra = (2..2 + count).map(|id| (id, Stored::Ui4(id))).collect();
     let names = (2..2 + count).map(|id| (id, "Material")).collect();

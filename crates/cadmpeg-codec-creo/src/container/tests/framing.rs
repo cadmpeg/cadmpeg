@@ -14,7 +14,6 @@ fn detect_matches_ugc_magic_only() {
         cadmpeg_test_support::detection::confidence(&codec, b"#UGC:2 P foo"),
         Confidence::High
     );
-    // A Siemens NX `.prt` (shares the extension) must not be claimed here.
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&codec, b"\x0e\x93\x13\x01NX"),
         Confidence::No
@@ -331,13 +330,10 @@ fn visible_geometry_namespace_excludes_invisible_and_depdb_rows() {
 fn a_section_extent_the_file_does_not_hold_is_not_a_section() {
     let data = b"#Geomlists\n0123";
 
-    // One byte past the last byte of the file.
     assert!(
         container::Section::scan("Geomlists".to_string(), 0, data.len() + 1, None, data).is_none()
     );
 
-    // An offset and a length that state no address between them: the end is
-    // before the offset, which is what an overflowing `offset + length` leaves.
     assert!(
         container::Section::scan("Geomlists".to_string(), usize::MAX - 3, 12, None, data).is_none()
     );

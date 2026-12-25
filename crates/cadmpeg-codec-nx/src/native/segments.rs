@@ -19,12 +19,6 @@ pub(super) mod om_location;
 use om_location::OmLocation;
 mod row_wire;
 
-/// Classify the semantic role of one linked OM registry.
-///
-/// `UGS::OM::SaveAuditTrail` is a common class declaration carried by the
-/// specialized model registries. It identifies an audit-only registry only
-/// when no specialized marker is present. Multiple specialized markers are
-/// unresolved because no role-specific extractor can select one safely.
 fn classify_om_schema_role(section: &crate::om::Section<'_>) -> OmSchemaRole {
     let has = |name| {
         section
@@ -67,7 +61,6 @@ pub(super) struct SegmentIndexRow {
     pub(super) source_offset: u64,
 }
 
-/// Decode the canonical `UG_PART` segment-index rows.
 pub(super) fn segment_index_rows(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -213,7 +206,6 @@ pub(crate) struct SegmentBodyBinding {
     pub(crate) source_offset: u64,
 }
 
-/// Bindings named by a stored operation body-write or either segment-use link.
 pub(crate) fn written_bindings(
     namespace: &cadmpeg_ir::native::NativeNamespace,
     bindings: &[SegmentBodyBinding],
@@ -243,10 +235,6 @@ pub(crate) fn written_bindings(
         .collect())
 }
 
-/// Return the one segment body binding named by an object index.
-///
-/// A primary-body or operand relation is valid only when the index matches
-/// exactly one alias pair. Zero matches and alias collisions are unresolved.
 pub(super) fn unique_segment_body_binding(
     object_index: u32,
     bindings: &[SegmentBodyBinding],
@@ -446,9 +434,6 @@ fn terminal_feature_body_indices(
         }
     }
     for operand in operands {
-        // Offset-store operands use the operation-body namespace, even when
-        // their serialized index happens to equal a segment-body identity.
-        // Only the resolved segment-binding lane can consume a segment image.
         if operand.segment_body_bindings.is_empty()
             || !matches!(
                 operation_kinds.get(operand.operation_label.as_str()),
@@ -486,7 +471,6 @@ fn terminal_feature_body_indices(
     Some(terminal)
 }
 
-/// Resolve one atomic terminal status for every segment-bound body image.
 pub(super) fn segment_body_lineage_statuses(
     body_lineage_inputs: &BodyLineageInputs<'_>,
 ) -> Option<Vec<SegmentBodyLineageStatus>> {
@@ -514,7 +498,6 @@ pub(super) fn segment_body_lineage_statuses(
     Some(output)
 }
 
-/// Namespace proof for one Boolean's target and ordered tool participants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum BooleanOffsetStoreResolution {
     /// No participant ordinal occurs in an offset-only data block.
@@ -526,9 +509,6 @@ pub(super) enum BooleanOffsetStoreResolution {
     Unresolved,
 }
 
-/// Classify one Boolean participant set before applying any integer identity.
-/// A partial, duplicate, or cross-store offset-store relation is unresolved;
-/// it must not fall back to a segment-body alias with the same integer.
 pub(super) fn boolean_offset_store_resolution(
     operation: &FeatureBooleanOperation,
     data_blocks: &[DataBlock],
@@ -574,11 +554,6 @@ pub(super) fn boolean_offset_store_resolution(
     BooleanOffsetStoreResolution::Complete(complete)
 }
 
-/// Return Boolean operations that are safe to treat as segment-object
-/// lineage. Complete offset-store selections and unresolved offset-store
-/// candidates have no segment-body effect; integer equality across the two
-/// namespaces is not an identity proof. Only operations with no offset-store
-/// participant evidence retain the native Boolean lineage rules.
 fn segment_boolean_operation_labels(
     booleans: &[FeatureBooleanOperation],
     data_blocks: &[DataBlock],
@@ -597,7 +572,6 @@ fn segment_boolean_operation_labels(
     labels
 }
 
-/// Map each segment body identity to the smallest identity in its transitive alias component.
 pub(super) fn body_alias_roots(bindings: &[SegmentBodyBinding]) -> BTreeMap<u32, u32> {
     let mut adjacency = BTreeMap::<u32, BTreeSet<u32>>::new();
     for binding in bindings {
@@ -636,7 +610,6 @@ pub(super) fn body_alias_roots(bindings: &[SegmentBodyBinding]) -> BTreeMap<u32,
     roots
 }
 
-/// Resolve segment-index words that point to validated framed OM sections.
 pub(super) fn segment_om_links(
     container: &Container,
 ) -> Result<Vec<SegmentOmLink>, cadmpeg_core::CodecError> {
@@ -645,7 +618,6 @@ pub(super) fn segment_om_links(
     };
     let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
     let sections = container.om_sections()?;
-    // Last matching section wins, as in the original reverse lookup.
     let roles: BTreeMap<_, _> = sections
         .iter()
         .filter(|(candidate, _)| candidate.name == entry.name)
@@ -702,7 +674,6 @@ pub(super) fn segment_om_links(
     Ok(links)
 }
 
-/// Resolve segment-index words that point to validated compressed wrappers.
 pub(super) fn segment_stream_links(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -733,7 +704,6 @@ pub(super) fn segment_stream_links(
     Ok(links)
 }
 
-/// Bind partition and cached-body streams to feature-history body object indices.
 pub(super) fn segment_body_bindings(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -835,7 +805,6 @@ mod tests {
     };
     use crate::native::om::{DataBlock, DataBlockRole, OmSchemaRole};
 
-    /// Scan `file` and give the route the context that admitted it.
     fn with_scanned_part<T>(
         file: &[u8],
         f: impl FnOnce(&DecodeContext<'_>, crate::decode::Scan<'_>) -> T,
@@ -876,7 +845,6 @@ mod tests {
         );
     }
 
-    /// Decode one `UG_PART` segment index whose only OM section is `section`.
     #[track_caller]
     fn decode_indexed_om_role(section: &[u8]) -> OmSchemaRole {
         let mut payload = Vec::new();
@@ -895,7 +863,6 @@ mod tests {
         find(section, b"m_target").expect("field declaration")
     }
 
-    /// Splice one class declaration into `section` and restate its length.
     fn declare_class(section: &mut Vec<u8>, insertion: usize, name: &[u8]) {
         let mut declaration = Vec::with_capacity(name.len() + 2);
         declaration.push(u8::try_from(name.len() + 1).expect("fixture value fits u8"));
@@ -940,7 +907,6 @@ mod tests {
         }
     }
 
-    /// The writer of body 10 by operation `ordinal`.
     fn numbered_body_10_reference(ordinal: u32) -> FeatureBodyReference {
         FeatureBodyReference {
             id: format!("reference#{ordinal}"),
@@ -975,7 +941,6 @@ mod tests {
         }
     }
 
-    /// A unite whose target and record sit at the offset of its operation.
     fn numbered_unite(ordinal: u32, target: u32, tools: &[u32]) -> FeatureBooleanOperation {
         FeatureBooleanOperation {
             target: crate::test_support::native_references::boolean_reference(
@@ -1007,7 +972,6 @@ mod tests {
         }
     }
 
-    /// Operand 30 of body 10 in `operation#0`.
     fn body_operand(
         operand_data_block: Option<&str>,
         segment_body_bindings: &[&str],
@@ -1061,7 +1025,6 @@ mod tests {
         super::segment_body_lineage_statuses(inputs).expect("admitted segment lineage statuses")
     }
 
-    /// A boolean over blocks of the offset store consumes no segment body.
     #[track_caller]
     fn assert_offset_store_boolean_is_ignored(boolean_id: &str, blocks: &[DataBlock]) {
         let operation_id = "nx:feature-history:operation-label#section-boolean";
@@ -1394,8 +1357,6 @@ mod tests {
     #[test]
     fn feature_body_lineage_allows_a_writer_after_delete() {
         let label = |ordinal: u32, value| numbered_label(ordinal, value, u64::from(ordinal));
-        // Feature-history labels are newest-first within one section. The raw
-        // order places the later writer before the earlier delete.
         let labels = [label(0, "EXTRUDE"), label(1, "DELETE")];
         let references = [numbered_body_10_reference(0), numbered_body_10_reference(1)];
         let bindings = [binding(0, 10, 11)];
@@ -1412,8 +1373,6 @@ mod tests {
     #[test]
     fn feature_body_lineage_consumes_a_writer_before_a_delete_in_raw_order() {
         let label = |ordinal: u32, value| numbered_label(ordinal, value, u64::from(ordinal));
-        // The raw order is newest-first, so this encodes a writer followed by
-        // a delete in chronological history.
         let labels = [label(0, "DELETE"), label(1, "EXTRUDE")];
         let references = [numbered_body_10_reference(0), numbered_body_10_reference(1)];
         let bindings = [binding(0, 10, 11)];

@@ -660,7 +660,6 @@ fn repeated_spatial_profile_sides_project_a_repeated_distance() {
     use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 
     let sketch = SpatialSketchId::mint("synthetic:test:spatial-sketch#repeated").unwrap();
-    // 0.2 cm is the 2 mm distance between opposite long sides of each profile.
     let parameter = parse_design_parameter_record(&parameter_record(
         Some(1),
         "2 mm",
@@ -673,8 +672,6 @@ fn repeated_spatial_profile_sides_project_a_repeated_distance() {
     let parameter_id = ParameterId::mint("synthetic:test:parameter#spatial-repeated").unwrap();
     let mut entities = Vec::new();
     let mut profiles = Vec::new();
-    // Two 4 mm by 2 mm rectangles; edges 0 and 2 of each are 2 mm apart and
-    // edges 1 and 3 are 4 mm apart.
     for (first_edge, x) in [(0_u32, 0.0), (4, 10.0)] {
         let corners = [
             Point3::new(x, 0.0, 0.0),

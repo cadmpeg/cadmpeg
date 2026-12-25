@@ -330,8 +330,6 @@ fn feature_input_lane(
     }
 }
 
-/// A configuration lane with a dimension handle at `handle` and a detached point
-/// at each named offset.
 fn handle_lane(length: usize, handle: u64, points: &[(&str, u64)]) -> FeatureInputLane {
     feature_input_lane(
         CONFIG_LANE,
@@ -351,7 +349,6 @@ fn handle_lane(length: usize, handle: u64, points: &[(&str, u64)]) -> FeatureInp
     )
 }
 
-/// The owner of each entity of `lane` after its detached runs bind.
 fn detached_owners(
     history: &FeatureHistory,
     represented: &HashSet<String>,
@@ -394,9 +391,7 @@ fn a_sketch_alias_owns_no_detached_run_where_the_other_owners_pair_with_the_runs
         owners(&history("Sketch3<5>"), vec![base("base", 4)]),
         [drawn.clone(), drawn]
     );
-    // A `<n>` name whose base is no sketch of the history is an owner.
     assert_eq!(owners(&history("Sketch3<5>"), Vec::new()), [None, None]);
-    // A `<n>` name whose record differs from its base's is an owner.
     let mut differing = base("base", 4);
     differing.parameters.insert(
         cadmpeg_core::text::NonBlankString::new("D1").unwrap(),
@@ -412,7 +407,6 @@ fn a_sketch_alias_owns_no_detached_run_where_the_other_owners_pair_with_the_runs
         owners(&history("Sketch3<5>"), vec![reclassed]),
         [None, None]
     );
-    // A `<n>` name with more than one matching base is an owner.
     assert_eq!(
         owners(
             &history("Sketch3<5>"),
@@ -463,7 +457,6 @@ fn a_sketch_that_a_main_lane_represents_owns_no_detached_run_after_projection() 
         references: Vec::new(),
         repeats: None,
     };
-    // The main-lane sketch is not projected yet; the detached sketch is.
     let nodes = [
         node("synthetic:test:id#drawn", "drawn", Role::Sketch(None)),
         node(

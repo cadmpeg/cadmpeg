@@ -9,8 +9,6 @@ use std::num::NonZeroU32;
 
 const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeSideControlAssumed;
 
-/// A through-all Extrude on its first or on both sides, with control word `2`
-/// on each.
 fn controlled(sides: u32) -> DesignExtrudeScope {
     let both = sides == 2;
     let mut stored = stored(to(if both {
@@ -66,7 +64,6 @@ fn the_typed_spelling_charges_control_word_two() {
     assert!(message.contains("typed-reference spelling (DR-4208)"));
 }
 
-/// A one-sided through-all prologue in the widened legacy lane.
 fn legacy_through_all() -> DesignExtrudePrologue {
     DesignExtrudePrologue::LegacyShifted {
         operation_prefix_marker_offset: None,

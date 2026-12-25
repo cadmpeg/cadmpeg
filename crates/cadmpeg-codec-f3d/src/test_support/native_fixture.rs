@@ -11,9 +11,6 @@ use cadmpeg_ir::codec::write::Encoder;
 
 use crate::F3dCodec;
 
-/// Asserts that a retained ceiling one byte below the stored `record` refuses
-/// it before `clone_count` moves, and that the refused namespace then stores it.
-/// Returns the stored record.
 #[track_caller]
 pub(crate) fn assert_borrowed_native_retained_limit<T: Serialize>(
     record: &T,
@@ -31,8 +28,6 @@ pub(crate) fn assert_borrowed_native_retained_limit<T: Serialize>(
         .unwrap();
     assert_eq!(stored.arenas()[arena_name].len(), 1);
 
-    // The stored text is the record's only retained charge, so a ceiling one
-    // byte below its length refuses the record.
     let text = json::to_string(&stored.arenas()[arena_name][0]).unwrap();
     let mut policy = DecodePolicy::service();
     policy.limits.max_retained_bytes = u64::try_from(text.len()).unwrap() - 1;
@@ -55,8 +50,6 @@ pub(crate) fn assert_borrowed_native_retained_limit<T: Serialize>(
     json::to_value(&namespace.arenas()[arena_name][0]).unwrap()
 }
 
-/// [`assert_borrowed_native_retained_limit`] for a `value` that a native record
-/// holds under `id`.
 #[track_caller]
 pub(crate) fn assert_nested_native_retained_limit<T: Serialize>(
     id: &str,
@@ -103,15 +96,12 @@ pub(crate) fn f3d_native(ir: &cadmpeg_ir::document::CadIr) -> crate::native::F3d
     .unwrap()
 }
 
-/// Decode `bytes` retaining every source-backed native arena (matching the
-/// writer baseline reader rather than compacted decode output).
 #[track_caller]
 pub(crate) fn decode_full(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     decode_full_with_options(bytes, &cadmpeg_ir::codec::DecodeOptions::default())
         .expect("admit full F3D decode")
 }
 
-/// [`decode_full`], checked against the neutral validation rules.
 #[track_caller]
 pub(crate) fn decode_full_valid(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     let result = decode_full(bytes);
@@ -120,7 +110,6 @@ pub(crate) fn decode_full_valid(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult
     result
 }
 
-/// Decode `bytes` with `options`, retaining every source-backed native arena.
 pub(crate) fn decode_full_with_options(
     bytes: &[u8],
     options: &cadmpeg_ir::codec::DecodeOptions,
@@ -197,8 +186,6 @@ pub(crate) fn f3d_native_mut(ir: &mut cadmpeg_ir::document::CadIr) -> F3dNativeM
     F3dNativeMut { ir, native }
 }
 
-/// Give `ir`, which holds no F3D native namespace, an empty one, as a
-/// decoded design with no native record holds.
 pub(crate) fn add_empty_f3d_native(ir: &mut cadmpeg_ir::document::CadIr) {
     assert!(ir.native.namespace_any("f3d").is_none());
     crate::native::F3dNative::default()

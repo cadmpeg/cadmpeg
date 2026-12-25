@@ -71,7 +71,6 @@ fn same_quantity(left: &DeclaredQuantity, right: &DeclaredQuantity) -> bool {
     }
 }
 
-/// The names of the bodies that `measure` targets in `ir`, sorted.
 fn target_names<'a>(ir: &'a CadIr, measure: &DeclaredMeasure) -> Vec<Option<&'a str>> {
     let DeclaredTarget::Bodies { bodies } = &measure.target else {
         return Vec::new();
@@ -90,9 +89,6 @@ fn target_names<'a>(ir: &'a CadIr, measure: &DeclaredMeasure) -> Vec<Option<&'a 
     names
 }
 
-/// Whether `read` of `reread` reads back as `written` of `source`: the same
-/// quantity, label and basis, and a target of the same kind over as many
-/// bodies with the same names.
 fn same_measure(
     source: &CadIr,
     written: &DeclaredMeasure,
@@ -112,9 +108,6 @@ fn same_measure(
         && written.basis == read.basis
 }
 
-/// Every declared measure of a specimen is either written and read back as
-/// the same measure, or named in one `validation.declared-measure-not-written`
-/// loss.
 #[test]
 fn the_validation_properties_of_each_specimen_read_back() {
     let mut written_bodies = 0;
@@ -180,8 +173,6 @@ fn measure(id: &str, target: DeclaredTarget, basis: Option<MeasureBasis>) -> Dec
     }
 }
 
-/// A measure whose basis or target has no validation property form stays
-/// out of the file and is named.
 #[test]
 fn a_measure_without_a_validation_property_form_is_named() {
     let mut ir = unit_cube().expect("unit cube");
@@ -227,8 +218,6 @@ fn a_measure_without_a_validation_property_form_is_named() {
     assert!(!text.contains("geometric validation property"));
 }
 
-/// Writes `ir` with `written` as its one measure, fails unless the file reads
-/// back that one measure, and returns it.
 #[track_caller]
 fn read_back_sole_measure(ir: &mut CadIr, written: &DeclaredMeasure) -> DeclaredMeasure {
     ir.model.declared_measures = vec![written.clone()];
@@ -248,9 +237,6 @@ fn read_back_sole_measure(ir: &mut CadIr, written: &DeclaredMeasure) -> Declared
     read_back.clone()
 }
 
-/// A measure of the bodies of a document without product structure is
-/// written on the document's product definition and reads back, also
-/// without a label.
 #[test]
 fn a_measure_of_the_bodies_of_a_document_reads_back() {
     let mut ir = unit_cube().expect("unit cube");
@@ -312,8 +298,6 @@ fn the_precision_of_a_written_measure_is_named() {
     );
 }
 
-/// A measure of each of two bodies names its own body, also a sheet body
-/// whose items a representation related to the solid's holds.
 #[test]
 fn a_measure_of_each_of_two_bodies_names_its_own_body() {
     let mut ir = named_two_cubes(true);
@@ -361,8 +345,6 @@ fn a_measure_of_each_of_two_bodies_names_its_own_body() {
     }
 }
 
-/// A measure of the one product definition of a document that states no
-/// product structure is written on the document's product definition.
 #[test]
 fn a_measure_of_the_document_definition_reads_back() {
     let mut ir = unit_cube().expect("unit cube");

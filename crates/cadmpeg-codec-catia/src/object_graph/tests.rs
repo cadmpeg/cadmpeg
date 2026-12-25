@@ -525,8 +525,6 @@ fn object_heads_outside_the_grammar_assign_no_role() {
 fn a_reference_that_opens_no_entity_is_null() {
     use crate::object_graph::PayloadField;
 
-    // Two counted fields. Each entity pairs with the persistent identity 0,
-    // so each `81` is the opener of a list or a persistent identity.
     let payload = decode_payload(&[
         0x40, 0x82, 0x81, 0x86, 0x81, 0x41, 0x82, 0x81, 0x87, 0x81, 0xfe,
     ])
@@ -567,8 +565,6 @@ fn a_zero_identity_of_a_prefixed_entity_is_null() {
     );
 }
 
-/// Each `FE` before the last other byte is an atom. The start of the final
-/// run is one property of the payload.
 #[test]
 fn a_long_interior_fe_run_is_read_once() {
     let mut bytes = vec![0xfe; 1 << 20];
@@ -1399,8 +1395,6 @@ fn a_head_with_two_readings_has_the_form_of_the_other_heads() {
     }
 }
 
-/// `levels` object graphs, each inside a blob of the graph around it. Bytes
-/// after the last record make every graph fail at its end.
 fn failing_graph_tower(levels: usize) -> Vec<u8> {
     let mut inner = Vec::new();
     for _ in 0..levels {

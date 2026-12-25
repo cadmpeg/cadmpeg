@@ -3,7 +3,6 @@ use crate::carchive::rules::feature::bend_table_axes;
 use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 
-/// The map index that the first declared class takes.
 const FIRST_DECLARED: u32 = 0x30;
 
 /// Runs `read` on a reader over `bytes` of a file whose version is not stated.
@@ -24,8 +23,6 @@ fn axis(count: u32) -> Vec<u8> {
     bytes
 }
 
-/// The first part of a bend table: u16 `0`, u8 `1`, three axes with the counts `counts`, a path of `path` units, u32
-/// `3` and u8 `1`.
 fn axes_part(counts: [u32; 3], path: usize) -> Vec<u8> {
     let mut bytes = vec![0, 0, 1];
     for count in counts {

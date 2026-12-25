@@ -44,7 +44,6 @@ macro_rules! propagate_resource {
     };
 }
 
-/// Decode an inline `cyl_spl_sur` translational-extrusion definition.
 pub(super) fn cyl_spl_sur(
     toks: &[Token],
     resolver: Option<&SubtypeTable>,
@@ -60,8 +59,6 @@ pub(super) fn cyl_spl_sur(
     // final surface cache is the last surface block in the scope.
     if matches!(cur.peek(), Some(Token::Long(_))) {
         let revision = PositiveI64::new(cur.take_long()?)?;
-        // Sense flag of the embedded directrix curve. It is the carrier's
-        // whole boolean run, so it travels in the revision form's `flags`.
         let directrix_start = cur.pos();
         let directrix_sense = if matches!(cur.peek(), Some(Token::True | Token::False)) {
             matches!(cur.peek(), Some(Token::True))
@@ -155,7 +152,6 @@ pub(super) fn cyl_spl_sur(
     }
 }
 
-/// A rolling-ball support line from its stored origin and direction.
 fn straight_support(origin: [f64; 3], direction: [f64; 3]) -> Option<CurveGeometry> {
     Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
@@ -167,7 +163,6 @@ fn straight_support(origin: [f64; 3], direction: [f64; 3]) -> Option<CurveGeomet
     )))
 }
 
-/// A rolling-ball support circle or ellipse. A unit axis ratio is a circle.
 fn ellipse_support(
     center: [f64; 3],
     axis: [f64; 3],
@@ -201,14 +196,12 @@ fn ellipse_support(
     Some(CurveGeometry::Solved(solved))
 }
 
-/// A rolling-ball support curve that is one point.
 fn degenerate_support(point: [f64; 3]) -> Option<CurveGeometry> {
     Some(CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
         cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(millimetres(point)).ok()?,
     )))
 }
 
-/// Decode one rolling-ball support side.
 pub(super) fn rolling_ball_side(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -226,7 +219,6 @@ pub(super) fn rolling_ball_side(
     }
 }
 
-/// A rolling-ball side the grammar has read.
 enum SideRead {
     /// A side an embedded construction carries.
     Carried(Box<RollingBallSide<SurfaceGeometry, CurveGeometry, PcurveNurbs>>),
@@ -236,10 +228,6 @@ enum SideRead {
     Uncached,
 }
 
-/// Whether reading the supports and curves of a blend resolves a solved cache
-/// that is not inline. The fields after them do not depend on those caches, so
-/// a read for one of the later fields skips them. A support that is itself a
-/// variable blend would otherwise resolve its own supports in turn.
 #[derive(Clone, Copy)]
 pub(super) enum SupportCaches<'a, 'b> {
     Resolve(
@@ -249,7 +237,6 @@ pub(super) enum SupportCaches<'a, 'b> {
     Skip,
 }
 
-/// Which fields a side stores after its model-space location.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SideLayout {
     /// A secondary pcurve, then an optional extension integer and pcurve.
@@ -289,7 +276,6 @@ fn read_rolling_ball_side(
         propagate_resource!(read_rolling_ball_curve(cur, caches)?).map(Some)
     };
     let mut pcurve = nullable_embedded_pcurve(cur)?.value();
-    // The primary pcurve is the contact track in the support chart.
     if let Some(pcurve) = &mut pcurve {
         chart.normalize(pcurve)?;
     }
@@ -334,11 +320,8 @@ fn read_rolling_ball_side(
     }))))
 }
 
-/// A rolling-ball support surface and the native chart of the pcurves on it.
 pub(super) type ChartedSupport = (RollingBallSupportSurface<SurfaceGeometry>, SupportChart);
 
-/// A support-surface slot: the `null_surface` ident, or an embedded surface,
-/// its parameter bounds, and the native chart of the pcurves on it.
 pub(super) fn optional_rolling_ball_surface(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -354,7 +337,6 @@ pub(super) fn optional_rolling_ball_surface(
     }
 }
 
-/// A rolling-ball support slot the grammar has read.
 enum SupportRead {
     /// A support an embedded construction carries.
     Charted(Box<ChartedSupport>),
@@ -377,8 +359,6 @@ fn read_optional_rolling_ball_surface(
     rolling_ball_surface(cur, caches)
 }
 
-/// Decode one rolling-ball support surface and the native chart of the
-/// pcurves on it.
 fn rolling_ball_surface(
     cur: &mut Cur<'_>,
     caches: SupportCaches<'_, '_>,
@@ -437,7 +417,6 @@ fn rolling_ball_surface(
     })
 }
 
-/// Four optional U/V range bounds.
 pub(super) fn surface_ranges(cur: &mut Cur<'_>) -> Option<[[Option<f64>; 2]; 2]> {
     Some([
         [
@@ -451,8 +430,6 @@ pub(super) fn surface_ranges(cur: &mut Cur<'_>) -> Option<[[Option<f64>; 2]; 2]>
     ])
 }
 
-/// Read one rolling-ball curve slot. `Ok(None)` is an `intcurve` whose solved
-/// cache the read skips.
 pub(super) fn read_rolling_ball_curve(
     cur: &mut Cur<'_>,
     caches: SupportCaches<'_, '_>,
@@ -502,8 +479,6 @@ pub(super) fn read_rolling_ball_curve(
     })))
 }
 
-/// The NURBS curve an `intcurve` scope denotes: its solved cache, or the
-/// support isoline of a parametric curve without one.
 fn support_curve_cache(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: toks::SubtypeScope<'_>,
@@ -516,7 +491,6 @@ fn support_curve_cache(
         .or_else(|| par_int_cur_isoline(ctx, scope.tokens(), table))
 }
 
-/// The fields that open a revision-form blend after its revision word.
 struct BlendHead {
     /// `None` when a side has a support or a curve without a solved cache.
     sides: Option<Box<[RollingBallSide<SurfaceGeometry, CurveGeometry, PcurveNurbs>; 2]>>,
@@ -526,7 +500,6 @@ struct BlendHead {
     offsets: [f64; 2],
 }
 
-/// Read the two sides, the slice curve with its range, and the signed offsets.
 fn blend_head(
     cur: &mut Cur<'_>,
     caches: SupportCaches<'_, '_>,
@@ -545,7 +518,6 @@ fn blend_head(
 }
 
 pub(super) fn rolling_ball_third_side(cur: &mut Cur<'_>) -> Option<EmbeddedRollingBallThirdSide> {
-    // A third side starts with the fields of a G2 side.
     let EmbeddedG2Side {
         label,
         surface,
@@ -628,10 +600,6 @@ fn variable_blend_value(
             parameters: [cur.take_f64()?, cur.take_f64()?],
             radii: [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM],
         },
-        // The payload is the law-domain parameter range and one offset, so the
-        // second field is a parameter and only the third is a length. The
-        // sub-discriminator selects no layout here; it is still read and written
-        // as the format stores it, and no value outside `0` and `1` is defined.
         "edge_offset" => VariableBlendValuePayload::EdgeOffset {
             discriminator: EdgeOffsetDiscriminator::from_code(discriminator)?,
             scalars: [cur.take_f64()?, cur.take_f64()?],
@@ -741,9 +709,6 @@ pub(super) const VARIABLE_BLEND_NAMES: &[&str] = &[
 ];
 
 pub(super) struct ParsedVariableBlend {
-    /// `None` when the record states what the construction cannot hold: a
-    /// finite upper bound on the second interval, or a support or curve
-    /// without a solved cache.
     pub(super) surface: Option<DecodedProceduralSurface>,
     pub(super) current_cache_marker: Option<usize>,
 }
@@ -800,8 +765,6 @@ pub(super) fn var_blend_spl_sur(
     } else {
         cadmpeg_ir::geometry::variable_blends::VariableBlendRadii::Single { value: first_value }
     };
-    // The cross-section clause follows the complete one- or two-radius law
-    // sequence. An absent enum is the elided circular default.
     let cross_section = if matches!(cur.peek(), Some(Token::Enum(_))) {
         let selector = cur.take_enum()?;
         match selector {
@@ -943,15 +906,10 @@ pub(super) fn var_blend_spl_sur(
     }))
 }
 
-/// Require `count` consecutive idents equal to `name`.
 fn take_idents(cur: &mut Cur<'_>, name: &str, count: usize) -> Option<()> {
     (0..count).try_for_each(|_| (cur.take_ident()? == name).then_some(()))
 }
 
-/// The variable blend whose revision integer is `0`: a surface-surface blend
-/// with a straight slice and a two-end circular radius law. The neutral form is
-/// a blend with a linear radius law. The record states no revision for a
-/// [`EmbeddedVariableBlend`] to carry. Every other shape stays undecoded.
 fn zero_revision_variable_blend(
     cur: &mut Cur<'_>,
     start: usize,
@@ -986,22 +944,17 @@ fn zero_revision_variable_blend(
     cur.take_optional_range_value()?;
     cur.take_optional_range_value()?;
     take_idents(cur, "null_curve", 4)?;
-    // Signed offsets would displace the supports; the neutral law has no field
-    // for them.
     (cur.take_f64()? == 0.0 && cur.take_f64()? == 0.0).then_some(())?;
-    // One radius law.
     (cur.take_enum()? == 0).then_some(())?;
     take_idents(cur, "two_ends", 1)?;
     cur.take_enum()?;
     let [t0, t1] = [cur.take_f64()?, cur.take_f64()?];
     let radius_offsets = [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM];
     (t0 < t1 && radius_offsets.iter().all(|radius| *radius > 0.0)).then_some(())?;
-    // Circular cross-section.
     (cur.take_enum()? == 0).then_some(())?;
     for _ in 0..4 {
         cur.take_optional_range_value()?;
     }
-    // A zero approximation flag marks the solved surface as stale.
     (cur.take_long()? != 0).then_some(())?;
     cur.take_f64()?;
     cur.take_f64()?;
@@ -1051,7 +1004,6 @@ fn zero_revision_variable_blend(
     }))
 }
 
-/// The twist points that a circle boundary's form code selects.
 fn vertex_blend_twists(
     form: i64,
     mut read_twist: impl FnMut() -> Option<[f64; 3]>,
@@ -1137,8 +1089,6 @@ fn vertex_blend_boundary(cur: &mut Cur<'_>) -> Option<EmbeddedVertexBlendBoundar
     };
     Some(EmbeddedVertexBlendBoundary {
         boundary_type,
-        // The magic item is a unit direction or the zero vector, not a
-        // length-bearing location, so it takes no unit conversion.
         magic: Vector3::new(magic[0], magic[1], magic[2]),
         u_smoothing,
         v_smoothing,
@@ -1227,8 +1177,6 @@ fn revision_vertex_blend_boundary(
     };
     Some(Ok(EmbeddedVertexBlendBoundary {
         boundary_type,
-        // The magic item is a unit direction or the zero vector, not a
-        // length-bearing location, so it takes no unit conversion.
         magic: Vector3::new(magic[0], magic[1], magic[2]),
         u_smoothing,
         v_smoothing,
@@ -1292,7 +1240,6 @@ pub(super) fn vertex_blend_spl_sur(
     )))
 }
 
-/// The subtypes that store the revision form of a constant rolling-ball blend.
 const ROLLING_BALL_NAMES: [&str; 6] = [
     "rb_blend_spl_sur",
     "rbblnsur",
@@ -1302,9 +1249,6 @@ const ROLLING_BALL_NAMES: [&str; 6] = [
     "sssblndsur",
 ];
 
-/// Byte offsets of the two radii of a rolling-ball blend subtype in the
-/// `bytes` of its record. The supports and curves before them are read past, so
-/// a support that is a reference does not need its subtype table.
 pub(crate) fn rolling_ball_radii_offsets(bytes: &[u8], int_width: RefWidth) -> Option<[usize; 2]> {
     let payload = toks::LexedPayload::new(bytes, int_width);
     let (start, _) = toks::find_owned_subtype_marker(payload.tokens(), &ROLLING_BALL_NAMES)?;
@@ -1403,7 +1347,6 @@ pub(super) fn full_rb_blend_spl_sur(
     )))
 }
 
-/// The fields that open a compact rolling-ball blend.
 struct CompactRollingBallHead {
     supports: [Option<SurfaceGeometry>; 2],
     spine: NurbsCurve,
@@ -1411,7 +1354,6 @@ struct CompactRollingBallHead {
     offsets: [f64; 2],
 }
 
-/// Read the labelled supports, the spine, and the signed radii.
 fn compact_rolling_ball_head(cur: &mut Cur<'_>) -> Option<CompactRollingBallHead> {
     let toks = cur.toks();
     let mut supports = [None, None];

@@ -24,7 +24,6 @@ use cadmpeg_ir::report::{
 };
 
 cadmpeg_ir::loss_codes! {
-    /// Stable NX transfer-loss identifier.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub(crate) enum NxLossCode {
     /// A JT display graph failed native admission.
@@ -280,7 +279,6 @@ impl NxLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         cadmpeg_ir::report::loss::NamespacedLossKind::new(
@@ -292,17 +290,12 @@ impl NxLossCode {
         .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `nx/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
 }
 
-/// The loss `code` of one shared fact, with the ordinal of its stream.
 fn stream_note(code: NxLossCode, stream: Option<usize>, text: &impl std::fmt::Display) -> LossNote {
     match stream {
         Some(stream) => code.note(format!("parasolid#{stream} {text}")),
@@ -310,7 +303,6 @@ fn stream_note(code: NxLossCode, stream: Option<usize>, text: &impl std::fmt::Di
     }
 }
 
-/// The loss of one shared projection issue.
 pub(crate) fn project_issue_loss(issue: &cadmpeg_parasolid::xt::issue::XtProjectIssue) -> LossNote {
     use cadmpeg_parasolid::xt::issue::XtProjectIssue;
     use cadmpeg_parasolid::xt::topology::FaceLoopFailure;
@@ -332,7 +324,6 @@ pub(crate) fn project_issue_loss(issue: &cadmpeg_parasolid::xt::issue::XtProject
     stream_note(code, Some(issue.stream()), issue)
 }
 
-/// The loss of one shared per-record stream fact.
 pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
     use cadmpeg_parasolid::xt::issue::XtLoss;
     let code = match fact {
@@ -391,11 +382,6 @@ pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
     stream_note(code, fact.stream(), fact)
 }
 
-/// The losses of the unresolved XT attribute facts of one decode.
-///
-/// Facts aggregate into one note per code: field values that do not resolve,
-/// topology attribute lists that do not transfer, and declarations or records
-/// that do not resolve.
 pub(crate) fn attribute_fact_losses(
     facts: &[(usize, cadmpeg_parasolid::xt::attribute::AttributeUnresolved)],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -437,7 +423,6 @@ pub(crate) fn attribute_fact_losses(
 mod tests {
     use super::NxLossCode;
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = NxLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -693,8 +678,6 @@ mod tests {
         }
     }
 
-    /// Every unresolved attribute declaration or record counts toward one
-    /// `attribute.record-unresolved` loss.
     #[test]
     fn unresolved_attribute_records_charge_one_record_loss() {
         use cadmpeg_parasolid::xt::attribute::AttributeUnresolved;

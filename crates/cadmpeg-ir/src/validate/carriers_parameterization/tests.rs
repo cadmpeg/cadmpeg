@@ -28,7 +28,6 @@ fn parameter_domain_accepts_serialization_rounding_at_a_boundary() {
 #[test]
 fn face_on_unknown_surface_validates_clean() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
-    // Preserve a raw record and point the unknown surface at it.
     let rec = UnknownId::mint("synthetic:cube:unknown#0").expect("valid identity");
     ir.set_native_unknowns(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -48,9 +47,7 @@ fn face_on_unknown_surface_validates_clean() {
         "a face on an unknown surface is legal, got: {:?}",
         report.findings
     );
-    // The face and its topology stay in the graph.
     assert_eq!(ir.geometry.faces.len(), 6);
-    // The situation is surfaced as a count.
     assert_eq!(
         report.entity_counts.get("surfaces_unknown_geometry"),
         Some(&1)
@@ -60,7 +57,6 @@ fn face_on_unknown_surface_validates_clean() {
 #[test]
 fn unknown_surface_dangling_record_is_flagged() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
-    // Link a record id that is not in the unknowns arena.
     make_first_face_surface_unknown(
         &mut ir,
         Some(UnknownId::mint("test:model:entity#missing").expect("valid identity")),
@@ -187,7 +183,6 @@ fn pcurve_bounded_domain_requirement_stops_at_the_admitted_nesting_depth() {
             .expect("admitted nesting");
         assert!(super::pcurve_requires_bounded_domain(ctx, &accepted).unwrap());
 
-        // Constructor admission also rejects a carrier beyond the inline bound.
         assert_eq!(
             placed_pcurve(
                 crate::geometry::MAX_GEOMETRY_NESTING + 1,
@@ -215,7 +210,6 @@ fn offset_over_the_nurbs_leaf() -> PcurveGeometry {
     )
 }
 
-/// A unit cube whose bottom coedge uses one nested pcurve over `range`.
 fn cube_with_one_coedge_pcurve(
     geometry: PcurveGeometry,
     range: [f64; 2],
@@ -280,9 +274,6 @@ fn a_coedge_range_outside_an_offset_pcurve_basis_domain_is_out_of_domain() {
     )));
 }
 
-/// A NURBS pcurve whose knot vector states no evaluable interval: the
-/// degree-th knot and the pole-count-th knot are equal, so
-/// `nurbs_pcurve_parameter_domain` answers `None`.
 fn undomained_nurbs_pcurve_leaf() -> PcurveGeometry {
     PcurveGeometry::Nurbs {
         nurbs: crate::geometry::pcurve::PcurveNurbs::from_lanes(
@@ -323,8 +314,6 @@ fn offset_over(basis: PcurveGeometry) -> PcurveGeometry {
 
 #[test]
 fn a_trim_and_an_offset_inherit_the_basis_bounded_domain_requirement() {
-    // The basis states no domain and must: the same NURBS reported bare is
-    // reported under a degenerate trim and under an offset.
     assert!(coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
         degenerate_trim_over(undomained_nurbs_pcurve_leaf()),
         [0.0, 1.0]
@@ -334,8 +323,6 @@ fn a_trim_and_an_offset_inherit_the_basis_bounded_domain_requirement() {
         [0.0, 1.0]
     )));
 
-    // A line states no domain and needs none, so neither wrapper over it
-    // requires one.
     assert!(!coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
         degenerate_trim_over(line_pcurve_leaf()),
         [0.0, 1.0]
@@ -490,8 +477,6 @@ fn carrier_reachability_preserves_orphan_arena_order() {
     }
 }
 
-/// The `ParameterDomain` messages on the first edge after it states `range`
-/// on a subset of local span 1 whose carrier holds `cache`.
 fn subset_edge_domain_findings(range: [f64; 2], cache: Option<SolvedCurveGeometry>) -> Vec<String> {
     use crate::geometry::analytic::LineCurve;
     use crate::geometry::curve_payloads::SubsetCurveConstruction;

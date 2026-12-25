@@ -10,8 +10,6 @@ fn support_curve(miss: f64, fit: Option<f64>) -> CadIr {
     support_curve_with_heights([miss, 0.0], fit)
 }
 
-/// A support pcurve at `ends` over the construction ends and `middle` over
-/// the interior of the interval.
 fn support_curve_with_heights([ends, middle]: [f64; 2], fit: Option<f64>) -> CadIr {
     let pcurve = PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::new(
@@ -167,8 +165,6 @@ fn used_hull_keeps_the_context_pcurve_parameter_map() {
     assert_support_failure(&ir, false);
 }
 
-/// A curve that runs against its construction parameter, as a reversed
-/// record does: the cache at `t` is the construction at `-t`.
 fn reversed_support_curve(miss: f64) -> CadIr {
     let mut ir = support_curve(miss, None);
     *ir.geometry.curves[0]

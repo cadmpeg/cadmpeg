@@ -1541,8 +1541,6 @@ pub enum LoftClosure<R = f64> {
 }
 
 /// ASM loft record, filled only by a reader of one. Every pair is U, then V.
-// A source states raw scalars; a `LoftSurfacePayload` holds the admitted
-// record, whose scalars are `FiniteReal` values.
 #[derive(
     Debug,
     Clone,
@@ -1628,8 +1626,6 @@ impl LoftSurfacePayload {
                 LoftLayout::Revision { closures, .. } => {
                     closures.iter().all(|closure| match closure {
                         LoftClosure::Open {} => true,
-                        // A reversed pair is the empty interval of an open
-                        // direction.
                         LoftClosure::Closed {
                             interval: Some([Some(lower), Some(upper)]),
                         } => lower <= upper,
@@ -2156,7 +2152,6 @@ impl VariableBlendSurfacePayload {
         &self.construction
     }
 
-    /// Return the admitted slice interval.
     pub(crate) fn slice_range(&self) -> OrderedOptionalRange {
         self.slice_range
     }
@@ -2224,7 +2219,6 @@ impl TryFrom<VertexBlendSurfacePayloadWire> for VertexBlendSurfacePayload {
     }
 }
 
-/// Optional finite interval endpoints, ordered when both are present.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct OrderedOptionalRange([Option<FiniteReal>; 2]);
 
@@ -2515,10 +2509,6 @@ impl BlendSurfacePayload {
 }
 
 impl VariableBlendSurfacePayload {
-    /// Change the effective fit tolerance of the approximation cache.
-    ///
-    /// The narrow write route: the borrow of the cache stays inside this
-    /// method, so the payload lends no admitted interior.
     pub(super) fn write_cache_fit_tolerance(
         &mut self,
         value: Option<super::legacy_cache::FitTolerance>,
@@ -2549,12 +2539,10 @@ impl BlendSurfacePayload {
     }
 }
 
-/// Whether an admitted pair is ordered.
 fn ordered(range: &[FiniteReal; 2]) -> bool {
     range[0] <= range[1]
 }
 
-/// Whether an admitted optional pair is ordered when both ends are present.
 fn optional_ordered(range: &[Option<FiniteReal>; 2]) -> bool {
     match range {
         [Some(lower), Some(upper)] => lower <= upper,
@@ -2569,7 +2557,6 @@ impl CompoundSurfacePayload {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
         LegacyCacheSlot::Optional(&mut self.cache)
     }
@@ -2582,7 +2569,6 @@ impl CompoundLoftSurfacePayload {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
         LegacyCacheSlot::Optional(&mut self.cache)
     }
@@ -2595,7 +2581,6 @@ impl ScaledCompoundLoftSurfacePayload {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
         LegacyCacheSlot::Optional(&mut self.cache)
     }
@@ -2608,7 +2593,6 @@ impl SkinSurfacePayload {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
         LegacyCacheSlot::Optional(&mut self.cache)
     }
@@ -2624,9 +2608,6 @@ impl LawSurfacePayload {
         }
     }
 
-    /// Mutable solved-cache slot of the full tail. Other tails carry no
-    /// solved cache and state no slot. The full tail always states one, so
-    /// the slot is required.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         match &mut self.construction.tail {
             crate::geometry::laws::LawSurfaceTail::Full { cache } => {
@@ -2644,7 +2625,6 @@ impl NetSurfacePayload {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
         LegacyCacheSlot::Optional(&mut self.cache)
     }
@@ -2657,7 +2637,6 @@ impl G2BlendSurfacePayload {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
         LegacyCacheSlot::Optional(&mut self.cache)
     }
@@ -2670,7 +2649,6 @@ impl SubsetSurfaceConstruction {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
         LegacyCacheSlot::Optional(&mut self.cache)
     }
@@ -2684,8 +2662,6 @@ impl TaperSurfaceConstruction {
         self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
-    /// Mutable legacy solved-cache slot, absent when a revision-gated form
-    /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
@@ -2699,8 +2675,6 @@ impl ExtrusionSurfaceConstruction {
         self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
-    /// Mutable legacy solved-cache slot, absent when a revision-gated form
-    /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
@@ -2714,8 +2688,6 @@ impl RevolutionSurfaceConstruction {
         self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
-    /// Mutable legacy solved-cache slot, absent when a revision-gated form
-    /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
@@ -2729,8 +2701,6 @@ impl SumSurfaceConstruction {
         self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
-    /// Mutable legacy solved-cache slot, absent when a revision-gated form
-    /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
@@ -2747,8 +2717,6 @@ impl LoftSurfacePayload {
         }
     }
 
-    /// Mutable legacy solved-cache slot, absent when the layout is the
-    /// revision form.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         match &mut self.layout {
             LoftLayout::Legacy { cache, .. } => Some(LegacyCacheSlot::Optional(cache)),
@@ -2770,8 +2738,6 @@ impl ExactSurfacePayload {
         }
     }
 
-    /// Mutable slot of [`Self::legacy_cache`], absent when the revision record
-    /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         match &mut self.asm {
             Some(ExactSpline::Legacy { cache, .. }) => Some(LegacyCacheSlot::Optional(cache)),
@@ -2821,8 +2787,6 @@ impl DeformableSurfacePayload {
             .and_then(CacheContract::legacy_cache)
     }
 
-    /// Mutable legacy solved-cache slot, absent when a revision-gated form
-    /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         CacheContract::legacy_cache_home(&mut self.construction.cache)
             .map(LegacyCacheSlot::Optional)
@@ -2839,9 +2803,6 @@ impl SweepSurfacePayload {
             .and_then(CacheContract::legacy_cache)
     }
 
-    /// Mutable legacy solved-cache slot of the native construction. A sweep
-    /// with no native construction, or one whose cache is revision-gated,
-    /// states no slot.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         self.native
             .as_mut()
@@ -2857,8 +2818,6 @@ impl BlendSurfacePayload {
         self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
-    /// Mutable legacy solved-cache slot, absent when a revision-gated form
-    /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
@@ -2867,7 +2826,6 @@ impl BlendSurfacePayload {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_pcurve, PcurveGeometry, "pcurve");
 cadmpeg_core::named_optional_field!(
     deserialize_parameter_interval,

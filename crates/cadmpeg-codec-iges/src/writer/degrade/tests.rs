@@ -181,8 +181,6 @@ fn the_empty_file_charges_each_record_that_no_body_uses() {
     );
 }
 
-/// The cube with the curve of its first edge stated as a subset of itself,
-/// with no solved cache, and that curve's id.
 fn cube_on_a_cyclic_subset() -> (CadIr, String) {
     let mut ir = cube();
     let curve = ir.geometry.edges[0]
@@ -211,7 +209,6 @@ fn cube_on_a_cyclic_subset() -> (CadIr, String) {
     (ir, curve.to_string())
 }
 
-/// Leaves every identity as it is.
 struct Unchanged;
 
 impl cadmpeg_ir::document::EntityRewrite for Unchanged {

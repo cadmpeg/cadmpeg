@@ -44,9 +44,6 @@ fn plane(surface: &Surface, z: f64) -> Surface {
     }
 }
 
-/// An extrusion that starts at the faces of a group whose operand names the
-/// face 10, at 2. Where the operand names candidates, the model also holds the
-/// face 11, at 7; a nested operand names none, so the model holds one face.
 fn fixture(nested: bool) -> Fixture {
     let (mut operand, mut group, mut faces) = start_geometry_fixture();
     group.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
@@ -152,7 +149,6 @@ impl Fixture {
         .unwrap();
     }
 
-    /// The faces that the operand of the group states.
     fn resolved(&self) -> Vec<FaceId> {
         self.operand
             .resolved_face_slots

@@ -24,20 +24,13 @@ const BOTTOM: u64 = 103;
 const RIGHT: u64 = 106;
 const TOP: u64 = 109;
 const LEFT: u64 = 112;
-/// The curves that the Sketch lost.
 const DIVIDER: u64 = 115;
 const SECOND: u64 = 118;
-/// The secondary identity of a second curve with the primary identity of
-/// `LEFT`.
 const TWIN: u64 = 91;
 
 type Segment = (u64, (f64, f64), (f64, f64));
-/// A stored curve: its identity, its traversal flag, its piece and the number
-/// of its pieces.
 type Stored = (u64, bool, [u32; 2]);
 
-/// One curve has a secondary identity. The profile that a selection group
-/// resolves can then replace an unresolved region selection.
 fn secondary(primary: u64) -> u64 {
     if primary == LEFT {
         90
@@ -46,7 +39,6 @@ fn secondary(primary: u64) -> u64 {
     }
 }
 
-/// A rectangle of 20 by 10, counterclockwise.
 const RECTANGLE: [Segment; 4] = [
     (BOTTOM, (0.0, 0.0), (20.0, 0.0)),
     (RIGHT, (20.0, 0.0), (20.0, 10.0)),
@@ -54,7 +46,6 @@ const RECTANGLE: [Segment; 4] = [
     (LEFT, (0.0, 10.0), (0.0, 0.0)),
 ];
 
-/// The part left of the lost divider, with the pieces that it made.
 const LEFT_PART: [Stored; 4] = [
     (BOTTOM, false, [1, 2]),
     (TOP, false, [2, 2]),
@@ -71,7 +62,6 @@ fn track(primary_id: u64, first: u64, second: u64) -> TrackedCurve {
     }
 }
 
-/// What the table of the Extrude tracks after the divider was deleted.
 fn grown() -> Vec<TrackedCurve> {
     vec![
         track(DIVIDER, BOTTOM, TOP),
@@ -82,7 +72,6 @@ fn grown() -> Vec<TrackedCurve> {
     ]
 }
 
-/// How the scope stores its profile.
 #[derive(Clone, Copy, PartialEq)]
 enum Form {
     /// A nested region selection of the sketch-profile operand.
@@ -143,7 +132,6 @@ struct Bound {
 }
 
 impl Bound {
-    /// The curves around the one selected region, each with its direction.
     fn outline(&self) -> Vec<(SketchEntityId, bool)> {
         let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &self.profile
         else {
@@ -198,7 +186,6 @@ impl Bound {
         assert!(!self.inferred);
     }
 
-    /// One loss names the tracked and the lost curves.
     fn assert_assumed(&self, tracked: &str, lost: &str) {
         assert_eq!(self.codes(), [true]);
         assert!(self.inferred);
@@ -207,8 +194,6 @@ impl Bound {
         assert!(message.contains(lost), "{message}");
     }
 
-    /// The profile is the outline of its picked parts. A second loss names the
-    /// curve `lost`.
     fn assert_outline(&self, lost: Option<&str>) {
         assert_eq!(self.outline(), self.curves(&WHOLE));
         assert!(self.inferred);
@@ -244,7 +229,6 @@ fn bind(case: Case<'_>) -> Bound {
     bind_with_work(&ProfileGeometryWork::new(), case)
 }
 
-/// [`bind`] with the work tracker of the design.
 fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
@@ -382,7 +366,6 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
     group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
     let mut selection = loop_selection(10, 0, &[0], true);
     let mut offset = 588;
-    // `counts` bytes of region counts precede the loop.
     let mut profile_loop = |counts: u64, outer: bool, entries: &[Stored]| {
         offset += counts;
         let entries = entries
@@ -488,7 +471,6 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
     }
 }
 
-/// A group of `scope` whose one member names no curve.
 fn selection_group(scope_record_index: u32) -> DesignExtrudeSelectionGroupWire {
     DesignExtrudeSelectionGroupWire {
         id: "stream:selection-group#19".into(),
@@ -513,8 +495,6 @@ fn selection_group(scope_record_index: u32) -> DesignExtrudeSelectionGroupWire {
 
 const WHOLE: [(u64, bool); 4] = [(BOTTOM, false), (RIGHT, false), (TOP, false), (LEFT, false)];
 
-/// The tracked curve is at another place than the lost one, and the pieces of
-/// its neighbours are not the stored ones.
 #[test]
 fn a_tracked_curve_between_the_same_neighbours_replaces_a_lost_curve() {
     for form in [Form::Nested, Form::CurveSelection] {
@@ -546,7 +526,6 @@ fn a_replacing_curve_that_runs_against_the_loop_is_reversed() {
     assert_eq!(bound.outline(), bound.curves(&expected));
 }
 
-/// A run of two lost curves becomes a run of two tracked ones.
 #[test]
 fn a_run_of_lost_curves_takes_the_run_of_tracked_curves() {
     let stored: [Stored; 4] = [
@@ -572,7 +551,6 @@ fn a_run_of_lost_curves_takes_the_run_of_tracked_curves() {
     assert_eq!(bound.outline(), bound.curves(&WHOLE));
     bound.assert_settled();
 
-    // Both curves of a join have to name each other.
     let bound = bind(Case {
         loops: &loops,
         tracked: tracked(SECOND),
@@ -622,7 +600,6 @@ fn bind_two_way_runs(work: &ProfileGeometryWork, runs: u32) -> (Bound, Vec<(u64,
     (bound, profile.into_iter().map(|id| (id, false)).collect())
 }
 
-/// One of the eight readings closes the polygon.
 #[test]
 fn separate_runs_with_two_directions_have_one_reading() {
     let work = ProfileGeometryWork::new();
@@ -659,7 +636,6 @@ fn a_capped_reading_leaves_no_unique_reading() {
             short = limit;
         }
     }
-    // The least budget that gives a region pays for every reading.
     assert!(with_limit(enough).1.is_empty());
     let (bound, losses) = with_limit(short);
     bound.assert_native();
@@ -670,17 +646,13 @@ fn a_capped_reading_leaves_no_unique_reading() {
 
 #[test]
 fn a_lost_curve_without_one_tracked_reading_keeps_the_native_profile() {
-    // Another held curve that the table tracks between the same neighbours.
     let mut two = RECTANGLE.to_vec();
     two.push((SECOND, (15.0, 0.0), (15.0, 10.0)));
     let mut ambiguous = grown();
     ambiguous.push(track(SECOND, BOTTOM, TOP));
-    // The table tracks no curve in place of the lost one.
     let mut unreplaced = grown();
     unreplaced.pop();
-    // The table does not track the lost curve.
     let untracked = grown().split_off(1);
-    // The replacing curve does not close the loop.
     let mut open = RECTANGLE;
     open[1].2 = (20.0, 5.0);
     let cases: [(&[Segment], Vec<TrackedCurve>); 5] = [
@@ -738,7 +710,6 @@ const OUTLINE: [Stored; 4] = [
     (LEFT, false, [1, 1]),
 ];
 
-/// The part right of the lost divider, which takes `divider` of it.
 fn right_part(divider: Stored) -> [Stored; 4] {
     [
         (BOTTOM, false, [2, 2]),
@@ -748,8 +719,6 @@ fn right_part(divider: Stored) -> [Stored; 4] {
     ]
 }
 
-/// The lost divider lies between the two picked parts, so the outline of both
-/// states the area.
 #[test]
 fn a_lost_curve_between_two_picked_parts_leaves_their_outline() {
     let right = right_part((DIVIDER, true, [1, 1]));
@@ -766,8 +735,6 @@ fn a_lost_curve_between_two_picked_parts_leaves_their_outline() {
     }
 }
 
-/// The cap of the state after the Extrude shows the area of the two picked
-/// parts, so the outline adds no assumption.
 #[test]
 fn a_cap_of_the_picked_parts_comes_before_their_outline() {
     let segments = [

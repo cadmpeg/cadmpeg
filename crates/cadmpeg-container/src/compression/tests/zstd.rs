@@ -42,7 +42,6 @@ fn exact_frame_rejects_all_truncations_suffixes_and_skippable_frames() {
 
 #[test]
 fn exact_frame_accepts_optional_header_widths() {
-    // Non-single segment, 1 KiB window, no declared content size.
     let mut window = ABC.to_vec();
     window[4] = 0;
     window[5] = 0;
@@ -69,7 +68,6 @@ fn exact_frame_accepts_optional_header_widths() {
 
 #[test]
 fn exact_frame_bounds_output_without_a_declared_content_size() {
-    // A 1 KiB window and two RLE blocks, each with 1 KiB of decoded content.
     let bytes = [0x28, 0xb5, 0x2f, 0xfd, 0, 0, 2, 32, 0, b'a', 3, 32, 0, b'b'];
     for total in [false, true] {
         let arena = DecodeArena::new();

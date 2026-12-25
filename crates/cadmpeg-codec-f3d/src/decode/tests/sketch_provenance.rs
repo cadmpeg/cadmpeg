@@ -72,7 +72,6 @@ fn point() -> SketchPoint {
     .unwrap()
 }
 
-/// A fixed line along x, identified by `record_index`.
 fn line_curve(
     record_index: u32,
     geometry_offset: u32,
@@ -106,8 +105,6 @@ fn line_curve(
     }
 }
 
-/// The planar sketch of the first placement of `native`, with one point entity
-/// for the record `native_ref`.
 fn one_entity_sketches(native: &F3dNative, entity: &SketchEntityId, native_ref: &str) -> Sketches {
     let planar = crate::record_ids::neutral_sketch_id(&native.design_sketch_placements[0]);
     Sketches {

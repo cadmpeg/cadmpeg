@@ -46,7 +46,6 @@ fn map(curves: &[(SketchEntityId, PlanarCurve)]) -> HashMap<&SketchEntityId, &Pl
     curves.iter().map(|(id, curve)| (id, curve)).collect()
 }
 
-/// The differences of a sketch of `curves` from the stored `loops`.
 fn check(curves: &[(&str, PlanarCurve)], loops: &[&[&str]]) -> Result<Vec<Difference>, Unchecked> {
     let ids = curves
         .iter()
@@ -60,7 +59,6 @@ fn check(curves: &[(&str, PlanarCurve)], loops: &[&[&str]]) -> Result<Vec<Differ
     compare(&sketch(), &loops, &curves)
 }
 
-/// A 50 by 30 rectangle, `l0` to `l3` counterclockwise from the origin.
 fn rectangle() -> Vec<(&'static str, PlanarCurve)> {
     let corners = [[0.0, 0.0], [50.0, 0.0], [50.0, 30.0], [0.0, 30.0]];
     ["l0", "l1", "l2", "l3"]
@@ -72,7 +70,6 @@ fn rectangle() -> Vec<(&'static str, PlanarCurve)> {
 
 const RECTANGLE: &[&str] = &["l0", "l1", "l2", "l3"];
 
-/// The upper half of a ring about the origin, radii 5 and 10, and its loop.
 fn c_ring() -> Vec<(&'static str, PlanarCurve)> {
     vec![
         ("outer", arc(10.0, 0.0, PI)),
@@ -238,9 +235,6 @@ fn a_line_along_part_of_a_stored_curve_repeats_that_part() {
     );
 }
 
-/// Two circles joined by the two lines that touch both: the stored profile
-/// is the circles, and the lines and the circles also bound the web between
-/// them.
 #[test]
 fn lines_that_end_on_circles_close_a_region_through_them() {
     let curves = vec![
@@ -267,10 +261,6 @@ fn a_line_crossing_the_profile_is_cut_where_it_crosses() {
     );
 }
 
-/// The top edge has state `0`, as do a second copy of the bottom edge and
-/// a rectangle around the profile: the profile closes only through the top
-/// edge, so every curve of state `0` of the sketch is needed. Where the top
-/// edge has state `1`, none is.
 #[test]
 fn state_zero_curves_are_needed_where_live_curves_close_only_through_them() {
     let rectangle = rectangle();
@@ -349,7 +339,6 @@ fn stored_regions_keep_holes_with_their_nearest_outer_boundary() {
     );
 }
 
-/// The whole chains of `curves` by their keys.
 fn chains(curves: &[(&str, PlanarCurve)]) -> Option<Vec<Vec<String>>> {
     let ids = curves
         .iter()

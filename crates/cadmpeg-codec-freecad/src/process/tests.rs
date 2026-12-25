@@ -72,7 +72,6 @@ fn decode(bytes: &[u8], depth: DecodeDepth) -> DecodeResult {
     demanding(&FcstdCodec, bytes, depth).expect("decode")
 }
 
-/// A decoded document, its process records as JSON, and its losses.
 struct Read {
     version: &'static str,
     process: Value,
@@ -104,7 +103,6 @@ impl Read {
         }
     }
 
-    /// The record of an arena that an object makes.
     fn record(&self, arena: &str, key: &str) -> &Value {
         self.process[arena]
             .as_array()
@@ -126,8 +124,6 @@ impl Read {
             .unwrap_or(Value::Null)
     }
 
-    /// The object-relative path, the text of the definition, the values it
-    /// names, and the stored value of a parameter.
     fn parameter(&self, path: &str) -> (Value, Vec<String>, Value) {
         let parameter = self.record("parameters", path);
         let definition = &parameter["definition"];
@@ -208,7 +204,6 @@ fn near(value: &Value, expected: f64) {
     );
 }
 
-/// The picked subelements of one geometry, by workpiece.
 fn picks(geometry: &Value) -> Vec<(Value, Vec<String>)> {
     geometry["source"]["value"]
         .as_array()
@@ -488,7 +483,6 @@ fn a_controller_binds_the_cells_that_drive_it() {
     }
 }
 
-/// The losses that name a binding no parameter holds.
 fn unheld(decoded: &DecodeResult) -> Vec<String> {
     let code = FreecadLossCode::ParameterBindingUnheld.note("").code;
     decoded
@@ -1316,8 +1310,6 @@ fn nesting_past_the_limit_is_refused_by_the_object() {
     assert_eq!(setup["steps"].as_array().map(Vec::len), Some(2));
 }
 
-/// Documents whose values `FreeCAD` would not set: each record that a check
-/// needs a member of is marked.
 #[test]
 fn a_value_that_a_needed_member_cannot_state_marks_its_record() {
     let length = |name: &str, value: &str| {

@@ -13,7 +13,6 @@ use cadmpeg_ir::codec::Confidence;
 
 use crate::package::is_structure_name;
 
-/// How strongly a byte prefix names a `.pvz` package.
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
     let evidence = PackageEvidence::read(ctx, prefix, is_structure_name, |head| {
         crate::pvs::declared(View::over_retained(head)).is_some()

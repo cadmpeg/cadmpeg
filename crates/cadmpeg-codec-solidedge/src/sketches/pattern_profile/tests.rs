@@ -32,7 +32,6 @@ fn decode(bytes: Vec<u8>) -> DecodeResult {
         .unwrap()
 }
 
-/// A frame on the plane y = 0.03, parallel to no source profile.
 fn tilted() -> ProfileFrame {
     ProfileFrame {
         origin: [0.01, 0.03, 0.02],

@@ -124,8 +124,6 @@ fn surface_map_updates_every_polynomial_and_rational_pole_atomically() {
     }
 }
 
-/// The control grid states both pole counts, so the surface wire carries no
-/// `u_count` or `v_count`, and rows of unequal length are refused.
 #[test]
 fn a_nurbs_surface_states_its_pole_counts_in_its_control_grid() {
     let surface = surface();

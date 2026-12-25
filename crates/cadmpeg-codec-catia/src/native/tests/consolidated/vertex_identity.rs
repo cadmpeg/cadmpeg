@@ -9,7 +9,6 @@ use super::{
 };
 use cadmpeg_core::serde_erase::json;
 
-/// Asserts that `namespace` stops loading once `arena_name` is empty.
 #[track_caller]
 fn assert_load_requires_arena(mut namespace: cadmpeg_ir::NativeNamespace, arena_name: &str) {
     namespace
@@ -333,8 +332,6 @@ fn native_namespace_retains_resolved_consolidated_plane_supports() {
 
 #[test]
 fn native_plane_supports_abstain_when_implicit_and_explicit_charts_match() {
-    // This preserves the original two-plane byte fixture. Both charts now
-    // have the same point and U/V axes, so neither is a unique support.
     let native = crate::native::CatiaNative::decode(&plane_bound_edge_stream(0xec));
     let [run] = native.consolidated_edge_runs.as_slice() else {
         panic!("one ambiguous plane-bound edge run");

@@ -13,14 +13,10 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use super::{contradicted, placed_axis, unstated_axis};
 use crate::brep::attrib::NativeIdentity;
 
-/// The source id of the pattern.
 const PATTERN: u32 = 30;
 
-/// The stored list of a seed face: a face that sketch entity 1 of the
-/// feature with source id 8 generates.
 const SEED: [u32; 5] = [74, 8, 100, 0, 1];
 
-/// The faces of a stored solid, each with its surface and its stored list.
 #[derive(Default)]
 struct Solid {
     identities: Vec<NativeIdentity<FaceId>>,
@@ -33,7 +29,6 @@ impl Solid {
         self.face_in(0, geometry, list);
     }
 
-    /// A face of shell `shell`.
     fn face_in(&mut self, shell: usize, geometry: SolvedSurfaceGeometry, list: Vec<u32>) {
         let key = self.faces.len();
         let surface = SurfaceId::mint(format!("sldprt:test:surface#{key}")).unwrap();
@@ -59,7 +54,6 @@ impl Solid {
         });
     }
 
-    /// Whether the copies contradict the axis through `centre` along z.
     fn contradict(&self, centre: [f64; 3]) -> bool {
         let (wrapped, native) = self.lists();
         contradicted(
@@ -72,8 +66,6 @@ impl Solid {
         )
     }
 
-    /// The point of the axis along z that the copies place where they
-    /// contradict the axis through `centre`.
     fn place(&self, centre: [f64; 3]) -> Option<Point3> {
         let (wrapped, native) = self.lists();
         placed_axis(
@@ -87,8 +79,6 @@ impl Solid {
         .map(|axis| axis.origin.get())
     }
 
-    /// The axis that the copies state for a pattern whose objects state
-    /// none: its point nearest the origin and its direction.
     fn state(&self) -> Option<(Point3, Vector3)> {
         let (wrapped, native) = self.lists();
         unstated_axis(PATTERN, &wrapped, &native, &self.faces, &self.surfaces).map(|axis| {
@@ -99,7 +89,6 @@ impl Solid {
         })
     }
 
-    /// The wrapped lists, then the native lists.
     fn lists(&self) -> (Vec<NativeIdentity<FaceId>>, Vec<NativeIdentity<FaceId>>) {
         self.identities
             .iter()
@@ -108,7 +97,6 @@ impl Solid {
     }
 }
 
-/// The axis through `centre` along z.
 fn z_axis(centre: [f64; 3]) -> AxisValue {
     AxisValue {
         origin: FinitePoint3::new(Point3::new(centre[0], centre[1], centre[2])).unwrap(),
@@ -116,7 +104,6 @@ fn z_axis(centre: [f64; 3]) -> AxisValue {
     }
 }
 
-/// The stored list of copy `instance` of the seed face under hop `code`.
 fn copy(code: u32, instance: u32) -> Vec<u32> {
     let mut list = vec![code, PATTERN, 200, 0, instance];
     if code == 124 {
@@ -126,7 +113,6 @@ fn copy(code: u32, instance: u32) -> Vec<u32> {
     list
 }
 
-/// A cylinder of radius 1 along z through (x, y).
 fn hole(x: f64, y: f64) -> SolvedSurfaceGeometry {
     SolvedSurfaceGeometry::Cylinder(
         CylinderSurface::try_new(
@@ -139,8 +125,6 @@ fn hole(x: f64, y: f64) -> SolvedSurfaceGeometry {
     )
 }
 
-/// Four holes 10 apart from the line through (2, 3) along z, a quarter
-/// turn apart, the seed's list first and the copies under hop `code`.
 fn holes(code: u32) -> Solid {
     let mut solid = Solid::default();
     for instance in 0..4u32 {
@@ -206,8 +190,6 @@ fn a_seed_face_of_another_shell_does_not_join_the_copies() {
     assert!(!solid.contradict([2.0, 3.0, 0.0]));
 }
 
-/// A seed 10 mm from the axis through (2, 3) and its one hop-`124` copy
-/// 20 mm from that axis.
 fn seed_and_one_copy() -> Solid {
     let mut solid = Solid::default();
     solid.face(hole(12.0, 3.0), SEED.to_vec());

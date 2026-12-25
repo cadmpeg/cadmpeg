@@ -511,7 +511,6 @@ fn be_words(bytes: &mut Vec<u8>, words: &[u16]) {
     }
 }
 
-/// A schema-26105 REGION node at `identity` whose `owner` names `owner`.
 fn region_26105(identity: u16, owner: u16) -> Vec<u8> {
     let mut bytes = Vec::new();
     be_words(&mut bytes, &[19, identity]);
@@ -648,7 +647,6 @@ fn a_direct_schema_that_misses_its_terminator_under_the_assumed_lists_is_unestab
     });
 }
 
-/// One planar sheet face bounded by a closed circular edge.
 fn closed_sheet() -> crate::test_support::xt_nodes::XtNodes {
     let mut nodes = crate::test_support::xt_nodes::XtNodes::new();
     nodes
@@ -666,7 +664,6 @@ fn closed_sheet() -> crate::test_support::xt_nodes::XtNodes {
     nodes
 }
 
-/// A transmit stream of `nodes` described by `description`.
 fn described(description: &str, nodes: &crate::test_support::xt_nodes::XtNodes) -> Vec<u8> {
     let mut bytes = transmit_prefix(description.as_bytes(), b"SCH_999_999_13006");
     bytes.extend_from_slice(&nodes.stream_body());

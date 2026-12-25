@@ -137,7 +137,6 @@ pub(super) struct CreoFamilyTableRecord {
 }
 
 impl CreoFamilyTableRecord {
-    /// The fixed driver-table record identity.
     pub(super) const ID: &'static str = "creo:family_info:driver_table#root";
 }
 
@@ -2273,8 +2272,6 @@ impl std::fmt::Display for CurveOccurrenceIdentity {
         if self.occurrence_count == 1 {
             write!(formatter, "{}", self.curve_id)
         } else {
-            // The separator sorts before a decimal digit, preserving the
-            // source-order identity when repeated IDs have decimal prefixes.
             write!(formatter, "{}-{:020}", self.curve_id, self.offset)
         }
     }

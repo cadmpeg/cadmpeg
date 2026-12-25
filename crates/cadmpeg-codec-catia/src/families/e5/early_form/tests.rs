@@ -254,8 +254,6 @@ fn a_part_with_an_early_stream_takes_the_e5_route() {
     assert_eq!(records.file_offset(134), Some(starts[1] + second - 40));
 }
 
-/// Descriptors with equal extents name one stream. Descriptors with other
-/// extents over the same bytes each cost one copy.
 #[test]
 fn aliases_of_an_early_stream_are_read_once_and_charged() {
     let mut source = stream(Form::Wide, false, &writer_model(Form::Wide));

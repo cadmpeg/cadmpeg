@@ -52,7 +52,6 @@ fn the_layout_table_identifiers_round_trip() {
         assert_eq!(id.len(), 32);
         assert!(id.bytes().all(|digit| digit.is_ascii_hexdigit()));
     }
-    // One row at most for each type and segment major version.
     let mut pairs = rows
         .iter()
         .flat_map(|(id, versions)| versions.iter().map(move |version| (id.clone(), *version)))
@@ -112,8 +111,6 @@ fn a_segment_major_10_sketch_without_its_words_stores_a_u16_count_value() {
         assert_eq!(sketch.transform.index(), 0x15);
         assert_eq!(sketch.direction.index(), 0x17);
         assert!(sketch.auxiliary.is_none());
-        // The version-13 layout reads a u32 count value and does not find the
-        // entity-array marker.
         assert!(crate::sketch::parse_sketch(view, 13).is_err());
     });
 }
@@ -123,7 +120,6 @@ fn a_record_issue_of_a_class_offset_version_is_removed_and_counted() {
     use crate::rse::{RecordFrameState, RegistryJoin, SegmentBulkState, SegmentKind};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
-    // A profile selection with four bytes after its value byte.
     let payload = [0_u8; 31];
     for (version, removed) in [(13, 1), (16, 0)] {
         let bytes = crate::test_support::test_fixtures::primary_envelope_fixture();

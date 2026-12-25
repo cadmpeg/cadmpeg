@@ -114,14 +114,10 @@ fn unstitch_prologue(
     }))
 }
 
-/// The projection of `payload` with one face group 100 of `members`, of which
-/// the `faces` are face operands.
 fn unstitched(payload: DesignScopePayload, members: &[u32], faces: &[u32]) -> Stated {
     unstitched_with(payload, members, faces, &[])
 }
 
-/// As `unstitched`, with the `extra` records after the members in the
-/// ordered-reference table.
 fn unstitched_with(
     payload: DesignScopePayload,
     members: &[u32],
@@ -470,7 +466,6 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
     }
 }
 
-/// An edge operand whose recipe has `program`.
 fn edge(record: u32, program: &[i32]) -> DesignEdgeOperand {
     json::from_value(cadmpeg_core::json!({
         "id": format!("{STREAM}:design-edge-operand#{record}"),
@@ -901,7 +896,6 @@ fn a_trim_by_an_origin_plane_alone_is_a_split_by_that_plane() {
     assert_splits_by_the_origin_xz_plane(document);
 }
 
-/// The index and the count of each fragment that `removed` picks.
 fn fragments(removed: &SetSelection) -> Vec<(u32, u32)> {
     picks(removed)
         .iter()
@@ -967,7 +961,6 @@ fn a_trim_removes_the_numbered_pieces_of_its_target() {
     assert_eq!(fragments(remove), [(0, 4), (2, 4)]);
 }
 
-/// A trim of two faces, of two pieces and of three pieces.
 #[test]
 fn a_trim_states_each_removed_piece_with_the_piece_count_of_its_face() {
     let mut table = cells(&[(2, Some(2)), (1, Some(3)), (3, Some(3))]);
@@ -1112,7 +1105,6 @@ fn stored_reverse_normal() -> DesignReverseNormalOperation {
     }
 }
 
-/// The members of the native form of a Reverse Normal.
 fn native_reversal(stated: &Stated) -> &SetSelection {
     let FeatureOperation::Native { native_options, .. } = &stated.operation else {
         panic!("expected a native operation")
@@ -1133,8 +1125,6 @@ fn read_reversal() -> DesignParameterScope {
 
 const META: &str = "f3d:Design/MetaStream.dat";
 
-/// A member that names a work plane or an origin plane is no body, and the
-/// other member of its group keeps its note.
 #[test]
 fn a_reverse_normal_of_a_member_that_names_a_datum_stays_native() {
     use crate::test_support::origin_types::{component_row, origin_design_types};

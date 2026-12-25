@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// `document` with the tool members 101 and 102, each a line of one Sketch.
 fn with_sketch_lines(mut document: Document) -> Document {
     use crate::records::sketch_geometry::SketchCurveIdentity;
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -100,8 +99,6 @@ fn body_split_reads_a_two_member_sketch_curve_tool_group() {
     );
 }
 
-/// [`with_sketch_lines`] with the entities in a spatial Sketch that has no
-/// placement.
 fn with_spatial_entities(document: Document) -> Document {
     use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchEntity, SpatialCurve};
@@ -128,20 +125,16 @@ fn with_spatial_entities(document: Document) -> Document {
     document
 }
 
-/// The vector of the split direction in the record of a Split Face.
 #[derive(Clone, Copy)]
 enum StoredVector {
     /// The record has no direction.
     Absent,
 }
 
-/// The operation of a Split Face by two lines of a Sketch, with the method that
-/// `family`, `projection`, and `direction` store.
 fn face_split(family: u32, projection: u8, direction: StoredVector) -> (Stated, SplitMethod) {
     face_split_of(with_sketch_lines, family, projection, direction)
 }
 
-/// [`face_split`] by the Sketch entities that `with_tools` adds.
 fn face_split_of(
     with_tools: fn(Document) -> Document,
     family: u32,

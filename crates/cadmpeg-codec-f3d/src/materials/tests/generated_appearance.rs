@@ -684,8 +684,6 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
     );
 
-    // Case 1: owner has a BodyMap entry pointing to missing ASM body key 999
-    // (native assignment is kept, nothing is bound, and loss is charged).
     let f3d_missing_body = synthetic_rgba_f3d(
         &[(999, 985)],
         &[RgbaOwnerSpec {
@@ -719,7 +717,6 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         .iter()
         .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
 
-    // Case 2: owner has no BodyMap entry at all.
     let f3d_no_map = synthetic_rgba_f3d(
         &[],
         &[RgbaOwnerSpec {

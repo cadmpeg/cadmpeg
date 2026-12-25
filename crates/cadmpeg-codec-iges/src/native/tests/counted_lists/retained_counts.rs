@@ -6,7 +6,6 @@ use crate::test_support::test_owned::{
 };
 use crate::test_support::{decode, iges_arena};
 
-/// The fields of the first record of the native `arena`.
 #[track_caller]
 fn first_fields(
     result: &cadmpeg_ir::codec::DecodeResult,
@@ -182,8 +181,6 @@ fn decode_overdeclared_leader_charges_the_loss_and_reads_no_segment() {
     );
 }
 
-/// The record holds fewer than the `segment_count` segments that it declares,
-/// so the pattern keeps the count and reads nothing else.
 #[track_caller]
 fn assert_unread_line_font(parameters: &str, segment_count: i64) {
     let bytes = owned_test_file(&only(304, 2, "PATTERN", parameters));

@@ -9,23 +9,15 @@ use super::sketch;
 use crate::layout::macro_curve_component_tail as curve_tail;
 use crate::layout::three_sentinel_box_block as sentinel_box;
 
-/// The bytes between a macro feature's block and its mark record.
 const MACRO_HEAD: usize = 58;
-/// The most zero bytes before one of a macro feature part's icon names.
 const MACRO_ICON_GAP: usize = 64;
-/// The most bytes between a macro feature's hops and its mark record.
 const MACRO_HEAD_REACH: usize = 256;
-/// The most u32 words before one of a macro feature's further hops.
 const MACRO_HOP_WORDS: usize = 8;
-/// The largest of those words.
 const MACRO_HOP_WORD_MAX: u32 = 4096;
-/// The strings a macro feature writes after its mark record.
 const MACRO_STRINGS: usize = 12;
-/// The most zero bytes before a macro feature's component lead.
 const MACRO_ZERO_REACH: usize = 64;
 /// The words that open a macro feature's counted component lead: u32 `4`, `16` and `1`.
 const MACRO_LEAD_HEAD: [u8; 12] = [4, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0];
-/// The most words a macro feature's counted component lead lists.
 const MACRO_LEAD_WORDS: u32 = 64;
 
 /// The word count of a macro feature's counted component lead at `at`: the head, a u32 count *k*,
@@ -57,7 +49,6 @@ fn macro_references_end(r: &Reader<'_>, at: usize, count: usize) -> Option<usize
     Some(end)
 }
 
-/// How far the handle block of a macro feature's face component can stand after the face.
 const MACRO_FACE_HANDLE_REACH: usize = 64;
 
 /// The bytes after that block's box: u32 `0` and two u32.
@@ -87,7 +78,6 @@ fn curve_tail_at(r: &Reader<'_>) -> bool {
         && r.zeros(r.p + curve_tail::ZEROS, curve_tail::LEN - curve_tail::ZEROS)
 }
 
-/// The u16 that opens a long back-reference.
 const LONG_REFERENCE: u16 = 0x7fff;
 
 /// The words before a macro feature's component, before a u32 flag and u16 `1`.
@@ -146,7 +136,6 @@ fn note_mesh_sources(r: &mut Reader<'_>, head: &V, parts: &[V]) {
     }
 }
 
-/// The numbers of the features that the `moCompFeature_c` components in `value` name.
 fn feature_numbers(value: &V, numbers: &mut Vec<u32>) {
     match value {
         V::List(values) => values
@@ -287,7 +276,6 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         let components = r.u16()?;
         for _ in 0..components {
             if !objat(r, r.p) {
-                // The icon names follow the last component.
                 break;
             }
             values.push(V::from(r.ptr(None)?));
@@ -356,7 +344,6 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     }
     let mut objects = Vec::new();
     if !maps.is_empty() {
-        // The part's bodies, dimensions and reference planes before its icon names.
         loop {
             let mut z = 0;
             while z < MACRO_ICON_GAP && r.zeros(r.p + z, 1) {

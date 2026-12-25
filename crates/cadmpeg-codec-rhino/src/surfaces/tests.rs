@@ -411,9 +411,6 @@ fn a_nonfinite_pole_is_refused_at_the_pole_first_byte() {
     ));
 }
 
-/// `read_knots` refuses a non-finite knot and a decreasing knot under one text,
-/// and both name the first byte of the knot that failed rather than the byte
-/// after it.
 #[test]
 fn an_invalid_knot_is_refused_at_the_knot_first_byte() {
     for values in [[0.0_f64, 1.0, f64::NAN], [0.0_f64, 1.0, 0.5]] {

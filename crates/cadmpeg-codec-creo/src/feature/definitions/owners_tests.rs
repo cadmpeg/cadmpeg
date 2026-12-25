@@ -319,13 +319,10 @@ fn an_owner_names_a_definition_without_an_identifier_only_when_no_other_definiti
         }
     );
     assert_eq!(named[0].identity.owner_feature_id(), Some(247));
-    // A stored identifier stays, and a definition with neither keeps zero.
     assert_eq!(
         ids(vec![with(Some(917), Some(247)), with(None, None)]),
         [917, 0]
     );
-    // The owner number is another definition's identifier or owner, or two
-    // definitions share it.
     assert_eq!(
         ids(vec![with(None, Some(247)), with(Some(247), None)]),
         [0, 247]

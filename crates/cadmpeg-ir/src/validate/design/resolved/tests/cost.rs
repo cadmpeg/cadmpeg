@@ -11,10 +11,6 @@ use crate::validate::design::fixture::{
     after, document, evaluation, feature, id, stored, unresolved,
 };
 
-/// The baseline document with `bodies` cubes in its current state after the
-/// fillet, and `evaluations` stored states after features placed before
-/// it: the last on the current state, each other on the next. Evaluation `k`
-/// restates one point of cube `k % bodies`.
 pub(super) fn history(bodies: usize, evaluations: usize) -> CadIr {
     let mut ir = document();
     let cube = std::mem::take(&mut ir.geometry);

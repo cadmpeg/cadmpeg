@@ -19,22 +19,15 @@ use crate::families::standard::fbb;
 use crate::families::standard::topology::EdgeRow;
 use crate::visualization_table::VisualizationTable;
 
-/// The largest distance from a table entry to the one position it selects when
-/// no position is within the incidence tolerance.
 pub(super) const RELAXED_POSITION_TOLERANCE: f64 = 1.5e-2;
 
-/// The binary32 bits of one stored coordinate.
 pub(super) type PointBits = [u32; 3];
 
-/// The counted rows of a standard spine and the handle cycles of its trims.
 pub(super) struct SpineRows {
     pub(super) edge_rows: Vec<EdgeRow>,
     pub(super) vertex_points: Vec<FinitePoint3>,
-    /// The stored coordinate of each vertex.
     pub(super) points: Vec<PointBits>,
-    /// The boundary cycles of the trim packet of each face.
     pub(super) cycles: Vec<Vec<Vec<u32>>>,
-    /// Faces whose trim packet is empty.
     pub(super) empty_trims: usize,
 }
 
@@ -78,7 +71,6 @@ impl SpineRows {
     }
 }
 
-/// The distinct coordinates of a vertex table and the vertices at each.
 pub(super) struct StoredPositions {
     pub(super) vertices: Vec<Vec<usize>>,
     by_point: HashMap<PointBits, usize>,
@@ -86,7 +78,6 @@ pub(super) struct StoredPositions {
     grid: PointGrid<[f64; 3], 3>,
 }
 
-/// How a table entry selects a stored position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Selection {
     WithinTolerance(usize),
@@ -112,8 +103,6 @@ impl StoredPositions {
         stored
     }
 
-    /// The one position within the incidence tolerance of `point`, or else the
-    /// one within the relaxed tolerance.
     fn near(&self, point: PointBits) -> Option<Selection> {
         let close = self
             .grid
@@ -133,14 +122,11 @@ fn coordinates(point: PointBits) -> [f64; 3] {
     point.map(|bits| f64::from(f32::from_bits(bits)))
 }
 
-/// One point table whose terminal-handle entries all select a position.
 pub(super) struct BoundTable<'a> {
     pub(super) table: &'a VisualizationTable,
     position_by_entry: HashMap<PointBits, usize>,
-    /// The positions of the first and the last handle of each edge row.
     pub(super) ends: Vec<[usize; 2]>,
     pub(super) relaxed_positions: usize,
-    /// Positions that no terminal handle selects.
     pub(super) unselected_positions: usize,
 }
 
@@ -192,14 +178,11 @@ impl<'a> BoundTable<'a> {
         self.position_by_entry.get(&self.entry(handle)?).copied()
     }
 
-    /// The entry of a handle that holds no stored position.
     fn interior_entry(&self, handle: u32) -> Option<PointBits> {
         self.entry(handle)
             .filter(|entry| !self.position_by_entry.contains_key(entry))
     }
 
-    /// The places in `cycle` that hold a stored position. Consecutive handles
-    /// at one position are one place.
     fn passed_positions(&self, cycle: &[u32]) -> Vec<(usize, usize)> {
         let mut previous = cycle.last().and_then(|handle| self.position(*handle));
         let mut places = Vec::new();
@@ -215,7 +198,6 @@ impl<'a> BoundTable<'a> {
         places
     }
 
-    /// The runs of `cycle` between successive positions.
     pub(super) fn runs(&self, cycle: &[u32]) -> Vec<TrimRun> {
         let places = self.passed_positions(cycle);
         let next = places.iter().cycle().skip(1);
@@ -236,14 +218,12 @@ impl<'a> BoundTable<'a> {
             .collect()
     }
 
-    /// The entries of `handles` that hold no stored position.
     pub(super) fn interior<'h>(&self, handles: impl Iterator<Item = &'h u32>) -> Vec<PointBits> {
         handles
             .filter_map(|handle| self.interior_entry(*handle))
             .collect()
     }
 
-    /// The points between the first and the last handle of each edge row.
     pub(super) fn samples(&self, rows: &[EdgeRow]) -> Vec<Option<Vec<Point3>>> {
         rows.iter()
             .map(|row| {
@@ -264,10 +244,8 @@ pub(super) fn unordered([left, right]: [usize; 2]) -> [usize; 2] {
     [left.min(right), left.max(right)]
 }
 
-/// One part of a directed trim cycle between two successive positions.
 pub(super) struct TrimRun {
     pub(super) ends: [usize; 2],
-    /// The entries between the ends.
     pub(super) interior: Vec<PointBits>,
 }
 
@@ -280,7 +258,6 @@ mod tests {
         point.map(f32::to_bits)
     }
 
-    /// Point `index` on a line with unit spacing.
     fn on_line(index: u8) -> PointBits {
         bits([f32::from(index), 0.0, 0.0])
     }

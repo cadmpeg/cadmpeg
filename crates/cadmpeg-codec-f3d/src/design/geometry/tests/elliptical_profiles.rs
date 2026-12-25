@@ -38,7 +38,6 @@ fn profiles_of(sketch: &SketchId, entities: &[SketchEntity]) -> ClosedSketchProf
     .unwrap()
 }
 
-/// The identities of the curves of each profile, in the order of the identities.
 fn members(profiles: &ClosedSketchProfiles) -> Vec<Vec<&str>> {
     let mut members = profiles
         .iter()
@@ -55,7 +54,6 @@ fn members(profiles: &ClosedSketchProfiles) -> Vec<Vec<&str>> {
     members
 }
 
-/// The four sides of the rectangle from (-10, -8) to (10, 8).
 fn rectangle(sketch: &SketchId) -> Vec<SketchEntity> {
     let corners = [(-10.0, -8.0), (10.0, -8.0), (10.0, 8.0), (-10.0, 8.0)];
     (0..4)
@@ -70,7 +68,6 @@ fn rectangle(sketch: &SketchId) -> Vec<SketchEntity> {
         .collect()
 }
 
-/// The sketch of `entities` with the profile loops that they close.
 fn sketch_of(id: SketchId, entities: &[SketchEntity]) -> Sketch {
     let profiles = profiles_of(&id, entities).profiles;
     Sketch {
@@ -108,8 +105,6 @@ fn a_full_ellipse_is_a_one_curve_loop() {
 
 #[test]
 fn an_elliptical_arc_and_its_chord_close_a_loop() {
-    // The major axis runs along v: the arc runs from (0, 6) over (-2, 0) to
-    // (0, -6).
     let id = sketch_id();
     let entities = [
         ellipse(
@@ -130,8 +125,6 @@ fn an_elliptical_arc_and_its_chord_close_a_loop() {
 
 #[test]
 fn a_shared_tangent_orders_an_elliptical_and_a_circular_arc_by_curvature() {
-    // Both arcs leave (10, 0) along +v. The curvature there is 10 / 36 for the
-    // ellipse and 1 / 10 for the circle, so the ellipse lies inside the circle.
     let id = sketch_id();
     let entities = [
         ellipse(
@@ -163,8 +156,6 @@ fn a_shared_tangent_orders_an_elliptical_and_a_circular_arc_by_curvature() {
 
 #[test]
 fn an_elliptical_arc_and_its_osculating_circle_order_by_the_side_they_leave_to() {
-    // The curvature of the ellipse at (10, 0) is 10 / 36, that of the circle.
-    // The circle lies inside the ellipse beyond that point.
     let id = sketch_id();
     for [oval, round] in [["a-oval", "b-round"], ["b-oval", "a-round"]] {
         let entities = [
@@ -210,7 +201,6 @@ fn full(id: &SketchId, name: &str, center: (f64, f64), radii: [f64; 2]) -> Sketc
     )
 }
 
-/// The upper half of an ellipse inside [`rectangle`], closed by its chord.
 fn half_ellipse(id: &SketchId) -> Vec<SketchEntity> {
     vec![
         ellipse(
@@ -225,8 +215,6 @@ fn half_ellipse(id: &SketchId) -> Vec<SketchEntity> {
     ]
 }
 
-/// The outer loop and the holes of the region that `points` select. A loop has
-/// the name of the first of its curves.
 fn selected(entities: &[SketchEntity], points: &[(f64, f64)]) -> Option<(String, Vec<String>)> {
     let sketch = sketch_of(sketch_id(), entities);
     let points = points
@@ -271,8 +259,6 @@ fn a_point_in_or_on_an_ellipse_selects_the_ellipse() {
     let in_plate = [rectangle(&id), vec![hole()]].concat();
     let in_ellipse = vec![full(&id, "outer", (0.0, 0.0), [20.0, 12.0]), hole()];
     let alone = vec![hole()];
-    // The chords of an ellipse run from (7, 0) to the point at the parameter
-    // 2π, which rounding puts below the axis.
     for (name, entities, points) in [
         ("the centre", &in_plate, vec![(0.0, 0.0)]),
         ("a point below the axis", &in_plate, vec![(1.0, -1.0e-16)]),
@@ -299,7 +285,6 @@ fn a_point_in_or_on_an_ellipse_selects_the_ellipse() {
 
 #[test]
 fn a_point_in_the_tube_of_an_ellipse_selects_nothing() {
-    // The chords lie within 0.0032 of the ellipse.
     let id = sketch_id();
     let hole = full(&id, "hole", (0.0, 0.0), [7.0, 4.0]);
     let entities = [rectangle(&id), vec![hole]].concat();
@@ -391,7 +376,6 @@ fn an_ellipse_inside_a_rectangle_is_a_hole_of_its_region() {
         })
         .unwrap()
     };
-    // (4, 5) lies 6.4 along the major axis and 0.2 across it.
     let inner = Some(SketchProfileRegion::loops(loop_of(1), Vec::new()).unwrap());
     let outer = Some(SketchProfileRegion::loops(loop_of(4), vec![loop_of(1)]).unwrap());
     assert_eq!(region_at(0.0, 0.0), inner);
@@ -401,7 +385,6 @@ fn an_ellipse_inside_a_rectangle_is_a_hole_of_its_region() {
 
 #[test]
 fn an_ellipse_relates_to_the_faces_of_the_other_loops_by_its_box() {
-    // The half extents of the tilted ellipse are 4.49 and 5.73.
     for (u, expected) in [
         (0.0, ExcludedIsland::Present),
         (20.0, ExcludedIsland::Absent),

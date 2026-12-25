@@ -34,7 +34,6 @@ mod text_owner;
 mod typed_legacy_form;
 mod unparsed_frames;
 
-/// A `MetaStream` that registers record 19 under the parameter type.
 fn parameter_type_metadata() -> Vec<u8> {
     crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
@@ -48,7 +47,6 @@ fn parameter_type_metadata() -> Vec<u8> {
     )
 }
 
-/// The owned dimension record that the wide frame fixtures edit.
 fn owned_dimension_record() -> Vec<u8> {
     parameter_record(
         Some(0xee),
@@ -60,7 +58,6 @@ fn owned_dimension_record() -> Vec<u8> {
     )
 }
 
-/// State `discriminator` in the wide form, which moves the later fields by four.
 fn widen_discriminator(frame: &mut Vec<u8>, discriminator: u64) {
     frame[22..30].copy_from_slice(&discriminator.to_le_bytes());
     frame.splice(22..22, [0; 4]);
@@ -630,7 +627,6 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
     assert!(owners.unparsed.is_empty());
     assert_eq!(owner.evaluated_value_offset(), 40);
 
-    // The owner of a text parameter stores the text in its scalar envelope.
     let text = parameter
         .clone()
         .with_text_value(Some(crate::records::identity::RecordedValue {
@@ -837,7 +833,6 @@ fn parameter_companion_orders_recipes_by_payload_byte_offset() {
         22,
         21,
         std::num::NonZeroU64::new(1).unwrap(),
-        // The timestamp sits 42 bytes into the plain companion prefix.
         52,
     );
     let recipe = |record_index, byte_offset| ConstructionRecipe {
@@ -948,8 +943,6 @@ fn frame_relative_offsets_refuse_to_saturate_at_the_end_of_the_address_space() {
 const TYPED_PARAMETER_TAIL_TYPE: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
 const TYPED_OWNER_TYPE: &str = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
 
-/// A typed compact parameter: owned through a typed owner reference, or a
-/// document parameter with the null owner reference.
 fn typed_parameter_record(record_index: u32, owner: Option<u32>, source_kind: &str) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&3u32.to_le_bytes());
@@ -1027,8 +1020,6 @@ fn wide_owned_parameter_accepts_eleven_zero_bytes_after_expression() {
     assert!(parse_design_parameter_record(&scale).is_none());
 }
 
-/// A discriminated expression trailer is four zero bytes and five flag bytes;
-/// the last flag byte is set exactly for a document parameter.
 #[test]
 fn discriminated_expression_trailer_carries_flag_bytes() {
     let with_trailer = |owner: Option<u32>, source_kind: &str, flags: [u8; 5]| {

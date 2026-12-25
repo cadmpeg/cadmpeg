@@ -98,8 +98,6 @@ pub(in crate::families) fn parse(record: &B5Record) -> Option<B5Pcurve> {
     })
 }
 
-/// Whether up to two end-extension descriptors and the terminal fill the
-/// payload from `at`.
 fn extensions_end(payload: &[u8], at: usize) -> bool {
     matches!(
         payload.get(at..),

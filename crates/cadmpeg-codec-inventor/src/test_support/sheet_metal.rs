@@ -266,9 +266,6 @@ impl Fixture {
     }
 }
 
-/// A contour flange: the plate travels the slot-3 length along slot 1, which
-/// is the profile-plane normal `+Z`; the contour attachment holds thickness
-/// 7 and radius 11; the bend and corner repeat the plate operands.
 pub(crate) struct ContourFixture {
     pub(crate) plate: PmDcFeature,
     pub(crate) bend: PmDcFeature,

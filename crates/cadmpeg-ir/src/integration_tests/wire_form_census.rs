@@ -167,8 +167,6 @@ fn item_attrs(item: &Item) -> &[Attribute] {
     }
 }
 
-/// Each name a `use` tree imports, with its full path. A renamed or glob
-/// import names no declaration by its own name, so it is not recorded.
 fn use_paths(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut Vec<(String, Vec<String>)>) {
     match tree {
         syn::UseTree::Path(path) => {
@@ -195,7 +193,6 @@ fn use_paths(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut Vec<(Strin
     }
 }
 
-/// The name a wire crate's source directory is imported by.
 fn crate_name(crate_dir: &str) -> String {
     crate_dir
         .trim_end_matches("/src")
@@ -205,7 +202,6 @@ fn crate_name(crate_dir: &str) -> String {
         .replace('-', "_")
 }
 
-/// The crate and module path of a source file of a wire crate.
 fn module_of(file: &str) -> Option<(String, Vec<String>)> {
     WIRE_CRATES.iter().find_map(|crate_dir| {
         let rest = file.strip_prefix(crate_dir)?.strip_prefix('/')?;
@@ -224,8 +220,6 @@ fn module_of(file: &str) -> Option<(String, Vec<String>)> {
     })
 }
 
-/// The crate and module a `use` path names its last segment in, read from a
-/// file of module `module` in crate `krate`.
 fn import_module(krate: &str, module: &[String], path: &[String]) -> (String, Vec<String>) {
     let segments = path.split_last().map_or(path, |(_, rest)| rest);
     let mut krate = krate.to_owned();
@@ -284,11 +278,6 @@ fn serde_groups(tokens: &TokenStream, out: &mut Vec<Vec<TokenTree>>) {
     }
 }
 
-/// The helper `function` forwards to, when its body is one call of a helper
-/// named without a path on its one parameter, followed by nothing but `.map`
-/// calls. `Result::map` rewrites only `Ok`, so such a function refuses
-/// whatever its callee refuses. The source census reads a forward by the same
-/// rule.
 fn forwarded_reader(function: &syn::ItemFn) -> Option<String> {
     let mut parameters = function.sig.inputs.iter();
     let (Some(syn::FnArg::Typed(parameter)), None) = (parameters.next(), parameters.next()) else {
@@ -571,9 +560,6 @@ fn last_segment(ty: &syn::Type) -> Option<(&syn::Ident, &syn::PathArguments)> {
     }
 }
 
-/// The generic parameter of `owner` whose associated type `ty` names, as in
-/// `S::Curve` or `<S as Space>::Curve`. Its payload is whatever each
-/// implementation chooses, so it is no declaration that shares its last name.
 fn associated_parameter(ty: &syn::Type, owner: &Decl) -> Option<String> {
     let syn::Type::Path(path) = ty else {
         return None;
@@ -605,11 +591,6 @@ fn field_name(field: &syn::Field) -> String {
 }
 
 impl Index {
-    /// Whether `reader` in `(file, scope)` names a `named_optional_field!`
-    /// reader in the same module, or a function every definition of which in
-    /// that module forwards to one. A forward refuses whatever its callee
-    /// refuses, so it reads a set through the set reader and still refuses
-    /// `null` at its key.
     fn is_option_reader(&self, file: &str, scope: &[String], reader: &str) -> bool {
         let stripped = reader.split('<').next().unwrap_or(reader).trim();
         if stripped.is_empty() || stripped.starts_with("::") {
@@ -660,9 +641,6 @@ impl Index {
         }
     }
 
-    /// Of the files that declare a name, the one file `from` means by it: its
-    /// own declaration, else the one it imports. `None` when neither picks
-    /// exactly one.
     fn pick<'a>(&self, files: &[&'a str], name: &str, from: &str) -> Option<&'a str> {
         if let [file] = files {
             return Some(file);
@@ -670,9 +648,6 @@ impl Index {
         self.in_scope(files, name, from)
     }
 
-    /// Of the files that declare a name, the one whose declaration `from`
-    /// brings into scope: `from` itself, else the one it imports. `None`
-    /// when neither picks exactly one.
     fn in_scope<'a>(&self, files: &[&'a str], name: &str, from: &str) -> Option<&'a str> {
         if let Some(file) = files.iter().find(|file| **file == from) {
             return Some(file);
@@ -698,7 +673,6 @@ impl Index {
         }
     }
 
-    /// The declaration a type named `name`, written in file `from`, refers to.
     fn resolve(&self, name: &str, from: &str) -> Option<&Decl> {
         if let Some(decl) = self.unique(name) {
             return Some(decl);
@@ -722,9 +696,6 @@ impl Index {
         }
     }
 
-    /// The declaration a module-qualified type such as `mesh::Payload`,
-    /// written in file `from`, refers to: the one in the module its qualifier
-    /// names. `None` for an unqualified type or when no single one matches.
     fn qualified(&self, ty: &syn::Type, name: &str, from: &str) -> Option<&Decl> {
         let syn::Type::Path(ty) = ty else {
             return None;
@@ -751,15 +722,10 @@ impl Index {
         }
     }
 
-    /// The type an alias named `name`, written in file `from`, stands for,
-    /// with the file that declares the alias.
     fn alias(&self, name: &str, from: &str) -> Option<(&str, &syn::Type)> {
         self.alias_in(name, from, Self::pick)
     }
 
-    /// The alias named `name` that file `from` declares or imports, with the
-    /// file that declares it. Such an alias is what `from` means by the name,
-    /// whatever another module declares under it.
     fn scoped_alias(&self, name: &str, from: &str) -> Option<(&str, &syn::Type)> {
         self.alias_in(name, from, Self::in_scope)
     }
@@ -780,9 +746,6 @@ impl Index {
         }
     }
 
-    /// The type a field of type `ty`, written in file `from`, holds: the
-    /// target of a nongeneric alias that no declaration shares a name with,
-    /// followed through further such aliases, or `ty` itself.
     fn field_type<'a>(&'a self, ty: &'a syn::Type, from: &'a str) -> &'a syn::Type {
         let (mut ty, mut from) = (ty, from);
         for _ in 0..6 {
@@ -801,8 +764,6 @@ impl Index {
         ty
     }
 
-    /// Whether `ty` is a newtype struct over an `Option`, which writes `null`
-    /// for `None` as the `Option` does.
     fn is_optional_newtype(&self, ty: &syn::Type) -> bool {
         let Some((ident, _)) = last_segment(ty) else {
             return false;
@@ -827,8 +788,6 @@ impl Index {
         newtype && last_segment(&field.ty).is_some_and(|(ident, _)| ident == "Option")
     }
 
-    /// The payload a type writes. `from` is the file the type is written in,
-    /// which names the declaration a repeated name refers to.
     fn payload(&self, ty: &syn::Type, owner: Option<&Decl>, from: &str, depth: usize) -> Payload {
         let Some((ident, arguments)) = last_segment(ty) else {
             return Payload::Value;
@@ -908,9 +867,6 @@ impl Index {
         Payload::Struct { has_kind }
     }
 
-    /// A hand `Serialize` writes a struct when it opens a struct or a map, or
-    /// when it delegates to a struct that derives `Serialize`; one that
-    /// writes a sequence and opens neither writes a value.
     fn hand_payload(&self, name: &str, tokens: &[String]) -> Payload {
         let has_kind = tokens.iter().any(|token| token == "\"kind\"");
         let opens_struct = tokens.iter().any(|token| {
@@ -1071,7 +1027,6 @@ fn check_fields(
     problems: &mut Vec<String>,
 ) {
     let newtype = matches!(fields, Fields::Unnamed(_));
-    // `at` is `file:line name`: the file declares the fields.
     let from = at.split_once(':').map_or(at, |(file, _)| file);
     for (position, field) in fields.iter().enumerate() {
         let metas = serde_metas(&field.attrs);
@@ -1208,7 +1163,6 @@ fn collect_test_modules(items: &[Item], names: &mut Vec<String>) {
     }
 }
 
-/// Indexes one crate's non-test sources, given as `(relative path, text)`.
 fn index_sources(sources: &[(String, String)], index: &mut Index) {
     let mut parsed = Vec::new();
     for (relative, text) in sources {

@@ -90,10 +90,6 @@ fn assert_serial_parallel_identical(ir: &CadIr, schema: StepSchema) {
     assert_eq!(par_outcome.notes, serial_outcome.notes);
 }
 
-/// Append a copy of the cube `template` whose topology ids end in `tag`. Its
-/// edges, surfaces and curves end in `carrier_tag`, and so do its first vertex
-/// and point, or all of them under `share_full_carriers`. A `carrier_tag` other
-/// than `tag` names the carriers of an earlier cube, which are shared.
 fn append_cube(
     ir: &mut CadIr,
     template: &cadmpeg_ir::document::Topology,
@@ -252,9 +248,6 @@ fn append_cube(
     }
 }
 
-/// Tiles `count` bodies/regions while sharing edge, vertex, point, curve, and
-/// surface carriers between pairs of regions so cross-chunk external references
-/// are exercised across all carrier kinds.
 fn multi_region_shared_carriers_ir(count: usize, share_full_carriers: bool) -> CadIr {
     let mut base = cadmpeg_ir::examples::unit_cube().expect("unit_cube");
     let template = base.geometry.clone();
@@ -290,10 +283,6 @@ fn multi_region_shared_carriers_ir(count: usize, share_full_carriers: bool) -> C
     base
 }
 
-/// Combines `count` blocks into ONE single shell (`6 * count` faces > 48 chunk
-/// size), sharing vertices, edges, curves, and surfaces across slice boundaries
-/// so intra-shell chunking exercises external refs, edge pcurve surface refs,
-/// and exact deterministic entity `#id` numbering.
 fn single_shell_shared_blocks_ir(count: usize) -> CadIr {
     let mut base = multi_region_shared_carriers_ir(count, true);
     let first_shell = base.geometry.shells[0].id.clone();
@@ -357,8 +346,6 @@ fn shared_edge_pcurves_and_coincident_open_edge_match_serial() {
             parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
         });
     }
-    // Inject a coincident-endpoint open edge in a late face to trigger the
-    // unsplit-open-edge / midpoint fallback deterministically across slices.
     let target_edge_id = ir.geometry.coedges[ir.geometry.coedges.len() - 1]
         .edge
         .clone();
@@ -417,9 +404,6 @@ fn linear_nurbs_curve(axis: Vector3, span_count: usize) -> NurbsCurve {
     NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap()
 }
 
-/// Ensures multi-worker STEP export preserves the exact serial interleaving of
-/// `Approximator` surface and curve sampling when the shared pole budget is
-/// exhausted across a model with >= 64 faces.
 #[test]
 fn approximator_budget_order_matches_serial_with_multiple_workers() {
     let mut ir = multi_region_shared_carriers_ir(17, false);
@@ -440,10 +424,6 @@ fn approximator_budget_order_matches_serial_with_multiple_workers() {
     let u5 = add_line_curve("u5", Vector3::new(1.0, 0.0, 0.0), 5);
     let v5 = add_line_curve("v5", Vector3::new(0.0, 1.0, 0.0), 5);
 
-    // Replace one face per block (blocks 1..=16) with an unsolved Sum surface
-    // of 16x16 = 256 poles (16 * 256 = 4,096 = pole_budget). If all surfaces
-    // resolve upfront before the early intersection curve (block 0), the
-    // intersection curve runs out of poles and degrades to its chart.
     let pole_budget = 4_096;
     for block in 1..=16 {
         let face_idx = block * 6;
@@ -524,14 +504,11 @@ fn parallel_regions_byte_identical_to_serial() {
     let shared_faces = ir.geometry.faces.len();
     append_self_contained_cubes(&mut ir, 0, 8);
 
-    // Trigger a curveless-edge loss + non-finite recovery on a self-contained region.
     let sc_edge = ir.geometry.edges[ir.geometry.edges.len() - 15].id.clone();
     if let Some(edge) = ir.geometry.edges.iter_mut().find(|e| e.id == sc_edge) {
         edge.set_curve(None).unwrap();
     }
 
-    // Add a NURBS pcurve to another self-contained region to exercise pcurve_context,
-    // interned AXIS2_PLACEMENT_2D, and DecodeContext resource limits inside chunks.
     let pcurve_id = PcurveId::mint("test:model:pcurve#sc_nurbs").unwrap();
     let nurbs_pcurve = PcurveNurbs::new(
         1,
@@ -563,7 +540,6 @@ fn parallel_regions_byte_identical_to_serial() {
         });
     }
 
-    // Trigger an Approximator fallback inside one self-contained region.
     let u_cid = CurveId::mint("test:model:curve#sc_sum_u").unwrap();
     let v_cid = CurveId::mint("test:model:curve#sc_sum_v").unwrap();
     for (cid, axis) in [
@@ -644,11 +620,6 @@ fn parallel_region_shell_omission_losses_interleave_like_serial() {
     let mut ir = CadIr::empty();
     append_self_contained_cubes(&mut ir, 0, 4);
 
-    // Repurpose cubes 0, 1, 2 into one self-contained solid region with:
-    // - outer shell sc0: no writable faces -> RegionNoWritableOuterShell
-    // - void1 shell sc1: no writable faces -> RegionOmittedVoidShell
-    // - void2 shell sc2: one classified face with missing outer loop -> ShellOmittedOuterFace + RegionOmittedVoidShell
-    // Keep cube 3 as a second self-contained solid region so wave_indices.len() >= 2.
     let reg0_id = ir.geometry.regions[0].id.clone();
     let body0_id = ir.geometry.regions[0].body.clone();
     let outer_id = ir.geometry.shells[0].id.clone();
@@ -673,7 +644,6 @@ fn parallel_region_shell_omission_losses_interleave_like_serial() {
         }
     }
 
-    // Remove all faces from outer_id and void1_id, and leave one broken classified face on void2_id.
     let mut kept_void2_face = false;
     let missing_loop = LoopId::mint("test:model:loop#missing_ring").unwrap();
     ir.geometry.faces.retain_mut(|face| {
@@ -752,11 +722,9 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
     use cadmpeg_ir::topology::{CoedgeUseCurve, Sense};
     use cadmpeg_ir::units::UnitVector3;
 
-    // Include 32 cubes (>4096 STEP entities) so parallel STEP line formatting also exercises.
     let mut ir = multi_region_shared_carriers_ir(4, true);
     append_self_contained_cubes(&mut ir, 0, 32);
 
-    // 1) Periodic cylinder face with a NURBS pcurve shifted by TAU (loop_pcurve_period_shifts).
     let cyl_sid = SurfaceId::mint("test:model:surface#periodic_cyl").unwrap();
     let cyl = CylinderSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -819,7 +787,6 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
         });
     }
 
-    // 2) Implicit outer NURBS patch faces (exercising parallel implicit_outer_bounds).
     let patch = crate::test_support::curve_bounded::unit_square_patch();
     for k in 0..3 {
         let support_sid = SurfaceId::mint(format!("test:model:surface#imp_sup_{k}")).unwrap();
@@ -883,7 +850,6 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
         });
     }
 
-    // 3) Construction-only carrier referenced by a coedge use_curve.
     let local_cid = CurveId::mint("test:model:curve#par_construction_only").unwrap();
     ir.geometry.curves.push(Curve {
         id: local_cid.clone(),
@@ -901,7 +867,6 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
         parameter_range: ParameterInterval::new([0.0, 1.0]).unwrap(),
     });
 
-    // 4) Collapsed curveless coedge / seam-ring candidate.
     let ring_pc = PcurveId::mint("test:model:pcurve#ring_line").unwrap();
     let collapsed_nurbs = PcurveNurbs::new(
         1,
@@ -999,10 +964,8 @@ fn self_contained_regions_with_intersections_surfaces_and_helices_match_1t_and_1
 
     let mut ir = cadmpeg_ir::CadIr::empty();
     append_self_contained_cubes(&mut ir, 0, 20);
-    // Attach an exact intersection edge on cube 0 (self-contained!).
     attach_cylinder_on_spline_edge(&mut ir, "approx");
 
-    // Attach an unsolved helix curve on cube 1 (self-contained!).
     let helix_cid = CurveId::mint("test:model:curve#self_contained_helix").unwrap();
     let helix_pid = ProceduralCurveId::mint("test:model:proc_curve#self_contained_helix").unwrap();
     let helix = HelixCurveConstruction::try_new(
@@ -1039,8 +1002,6 @@ fn self_contained_regions_with_intersections_surfaces_and_helices_match_1t_and_1
         ParameterInterval::new([0.0, std::f64::consts::TAU]).unwrap(),
     ));
 
-    // Attach unsolved Sum surfaces (each 16x16 = 256 poles, hitting pole_budget across 16 blocks)
-    // on cubes 2..=17 to test both parallel surface lookup and exact budget exhaustion fallback!
     let mut add_line_curve = |tag: &str, axis: Vector3, spans: usize| {
         let cid = CurveId::mint(format!("test:model:curve#sc_sum_{tag}")).unwrap();
         let nurbs = linear_nurbs_curve(axis, spans);
@@ -1115,7 +1076,6 @@ fn self_contained_regions_with_intersections_surfaces_and_helices_match_1t_and_1
     );
 }
 
-/// Drops the shape of the first face's surface in the region's only shell.
 fn remove_first_face_surface(ir: &mut CadIr, region: usize) -> RegionId {
     let region = &ir.geometry.regions[region];
     let id = region.id.clone();
@@ -1137,8 +1097,6 @@ fn remove_first_face_surface(ir: &mut CadIr, region: usize) -> RegionId {
     id
 }
 
-/// Writes the model serially and in parallel, and returns the text after
-/// checking that the only reduced solid is `reduced`.
 fn text_with_one_reduced_region(ir: &CadIr, reduced: &RegionId) -> String {
     let ctx = write_context();
     let (serial_bytes, serial) =

@@ -478,9 +478,6 @@ fn hole_position_sketch_binds_by_serialized_position_after_construction_order() 
     let template = history.features[0].clone();
     history.features[0].id = "sldprt:history:feature#0:0".into();
     history.features[0].ordinal = 9;
-    // The position sketch is serialized at 12 and built last; the profile is
-    // serialized next to it and built first. A sketch built at 12 but
-    // serialized far away must not stand for the position.
     history
         .features
         .push(reordered_sketch(&template, 12, 30, None));

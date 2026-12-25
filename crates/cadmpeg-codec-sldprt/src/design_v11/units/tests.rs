@@ -11,8 +11,6 @@ use crate::layout::{
 };
 use crate::test_support::container::{make_block, outer_header, scan};
 
-/// A unit base: display decimal places, a u32, value, two u32 and a real,
-/// then the u32 `words`, then `tail` more bytes.
 fn base(words: &[u32], tail: usize) -> Vec<u8> {
     let mut bytes = vec![0xaa; 32];
     for word in words {
@@ -34,8 +32,6 @@ fn block_base() -> Vec<u8> {
     base(&[8, 0, 1, 1], block::UNIT_CODE - four_word::UNIT_CODE)
 }
 
-/// A unit object of `class`: its class declaration, `base`, then the bytes
-/// the class adds.
 fn object(class: &[u8], base: &[u8], added: &[u8]) -> Vec<u8> {
     let mut bytes = NEW_CLASS.to_vec();
     bytes.extend_from_slice(&u16::try_from(class.len()).unwrap().to_le_bytes());
@@ -45,7 +41,6 @@ fn object(class: &[u8], base: &[u8], added: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// A length unit of unit code `code` with a null dual length unit.
 fn length(base: &[u8], code: u16) -> Vec<u8> {
     let mut added = code.to_le_bytes().to_vec();
     added.extend_from_slice(&[0, 0]);
@@ -60,8 +55,6 @@ fn number(base: &[u8]) -> Vec<u8> {
     object(b"moNumberUserUnits_c", base, &[])
 }
 
-/// A configuration stream whose units table writes `objects`, then the
-/// declaration of a density unit.
 fn table(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut payload = b"\xff\xff\x01\x00\x0e\x00".to_vec();
     payload.extend_from_slice(TABLE_CLASS);
@@ -75,7 +68,6 @@ fn table(objects: &[Vec<u8>]) -> Vec<u8> {
     payload
 }
 
-/// A units table that opens with a length unit of unit code `code`.
 fn first(base: &[u8], code: u16) -> Vec<u8> {
     table(&[length(base, code), angle(base), number(base)])
 }
@@ -216,8 +208,6 @@ fn configurations_that_state_different_precisions_give_the_largest() {
                         .copy_from_slice(&places.to_le_bytes());
                     first(&base, 0)
                 }
-                // No number unit object measures the base, so the table
-                // states no precision.
                 None => table(&[length(&base, 0), angle(&base)]),
             };
             source.extend(make_block(

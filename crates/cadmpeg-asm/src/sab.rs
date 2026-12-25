@@ -45,8 +45,6 @@ pub(crate) enum Boundary {
 }
 
 impl Boundary {
-    /// The boundary that a record with the name chain `parts` marks. The names
-    /// are stored as one identifier or as one identifier per word.
     pub(crate) fn of(parts: &[&str]) -> Option<Self> {
         match parts {
             ["delta_state", ..]
@@ -71,7 +69,6 @@ impl Boundary {
     }
 }
 
-/// Number of words in the longest name chain that [`Boundary::of`] knows.
 const BOUNDARY_WORDS: usize = 5;
 
 enum SkippedToken<'a> {
@@ -151,9 +148,6 @@ fn skip_sab_token(
     Some(out)
 }
 
-/// Offset of the first construction-history record, found from record
-/// boundaries and names without constructing a record table. String payloads
-/// can store the same bytes as a name, so a byte search does not find it.
 pub(crate) fn scan_history_boundary(
     bytes: &[u8],
     start: usize,
@@ -597,8 +591,6 @@ impl TokenSlice {
         flags
     }
 
-    /// Build a [`TokenSlice`] referencing `[start..start + len]` inside `slab`
-    /// with precomputed `flags`.
     #[must_use]
     pub(crate) fn from_slab_parts(slab: Arc<[Token]>, start: u32, len: u32, flags: u8) -> Self {
         Self {
@@ -1107,7 +1099,6 @@ fn windows_1252(byte: u8) -> char {
     }
 }
 
-/// Tag that ends a record.
 const TERMINATOR_TAG: u8 = 0x11;
 
 /// Class identifier of the untagged naming block (asm.md §2.5).
@@ -1351,15 +1342,6 @@ impl ExtendedBaseRemoval {
     }
 }
 
-/// Rewrite records of a save format with the extended entity base to the base
-/// the shared decoders read: entity id, then pattern reference. Returns what
-/// it removed, for the caller to report.
-///
-/// A record qualifies when it is not an attribute record (attribute records
-/// keep their stored form) and its first four values are the extended base: a
-/// reference, two integers and a reference. The second integer is removed. A
-/// `body` record then also stores one integer before its first-lump reference,
-/// which is removed too.
 fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
     let mut removed = ExtendedBaseRemoval::default();
     for record in records {
@@ -1410,15 +1392,12 @@ fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
     removed
 }
 
-/// Identifier intern table of a stream that writes `name%<u32 LE>` for the
-/// first use of an identifier and `%<u32 LE>` for each later use.
 struct NameTable<'a> {
     enabled: bool,
     entries: crate::brep::FastMap<u32, &'a str>,
 }
 
 impl<'a> NameTable<'a> {
-    /// The identifier text with its table suffix resolved.
     fn resolve(&mut self, raw: RawIdent<'a>, offset: usize) -> Result<&'a str, StreamError> {
         if !self.enabled {
             return raw.text();
@@ -1702,7 +1681,6 @@ pub fn frame_history(
     .map(|framed| framed.records)
 }
 
-/// Where one framing pass stops. Every pass stops at a `delta_state` record.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Extent {
     /// At the limit, which follows the `0x11` terminator of the last record.
@@ -1713,7 +1691,6 @@ enum Extent {
     Solved,
 }
 
-/// How one framing pass treats the stream end and identifiers.
 #[derive(Clone, Copy)]
 struct FrameMode {
     extent: Extent,
@@ -1721,7 +1698,6 @@ struct FrameMode {
     intern_names: bool,
 }
 
-/// The records of one framing pass.
 struct Framed {
     records: Vec<Record>,
     /// Offset of the first byte that the pass left unread.
@@ -2915,7 +2891,6 @@ mod tests {
 
     #[test]
     fn binary_payload_strings_fall_back_to_windows_1252() {
-        // "Grün" as German Inventor writes an appearance name: 0xFC is ü in Windows-1252
         for tag in [0x07, 0x08, 0x09, 0x12] {
             let mut bytes = vec![0x0d, 4, b'e', b'd', b'g', b'e', tag];
             match tag {
@@ -2963,7 +2938,6 @@ mod tests {
 
     #[test]
     fn name_table_indexes_that_are_not_utf8_resolve() {
-        // 0x80 is a continuation byte, and 0xa1 0xc3 0x28 0xa0 is not UTF-8 in any position.
         for index in [[0x80, 0, 0, 0], [0xa1, 0xc3, 0x28, 0xa0], [0xff; 4]] {
             let mut bytes = interned_record("shell", index);
             bytes.extend(interned_record("", index));
@@ -2983,8 +2957,6 @@ mod tests {
                 buf.extend_from_slice(&le[..ref_width.bytes()]);
             };
 
-            // Record 0: single-part name, shallow depth 1 then depth 3, with a large token payload
-            // that triggers the hoisted buffer capacity shrink path.
             bytes.extend_from_slice(b"\x0d\x04face");
             bytes.extend_from_slice(b"\x0f\x0d\x01a\x10");
             bytes.extend_from_slice(b"\x0f\x0f\x0f\x0d\x01b\x10\x10\x10");
@@ -2993,7 +2965,6 @@ mod tests {
             }
             bytes.push(0x11);
 
-            // Record 1: hyphenated name, untagged naming block before terminator, depth 2.
             bytes.extend_from_slice(b"\x0e\x06custom\x0d\x06attrib");
             bytes.extend_from_slice(b"\x0f\x0f\x0d\x01c\x10\x10");
             bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
@@ -3012,7 +2983,6 @@ mod tests {
             assert_eq!(framed[1].name, "custom-attrib");
             assert!(framed[0].tokens.len() > 4200);
 
-            // Peak depth below max (2 < 3) must refuse at exact depth 3 opening.
             let mut tight = *ctx.policy();
             tight.limits.max_recursion_depth = 2;
             let tight_arena = DecodeArena::new();
@@ -3035,7 +3005,6 @@ mod tests {
             buf.push(tag);
             buf.extend_from_slice(&v.to_le_bytes());
         };
-        // Frame 500 records of 10 int tokens each (= 5000 tokens, crossing SLAB_CHUNK_TOKENS = 4096).
         for rec in 0..500_i32 {
             bytes.extend_from_slice(b"\x0d\x04face");
             for k in 0..10_i32 {
@@ -3056,7 +3025,6 @@ mod tests {
         assert_eq!(framed[0].chunk(9), Some(&Token::Long(9)));
         assert_eq!(framed[499].chunk(9), Some(&Token::Long(4999)));
 
-        // Records within the first slab share an Arc<[Token]>, while records past 4096 move to a new slab.
         assert!(std::sync::Arc::ptr_eq(
             &framed[0].tokens.slab,
             &framed[408].tokens.slab
@@ -3066,7 +3034,6 @@ mod tests {
             &framed[499].tokens.slab
         ));
 
-        // Mutating record 0 via with_mut detaches only record 0 and recomputes flags.
         framed[0].tokens.with_mut(|slice| {
             slice[0] = Token::Ref(7);
             slice[1] = Token::Ident("nurbs".into());
@@ -3079,7 +3046,6 @@ mod tests {
         assert_eq!(framed[0].chunk_len(), 9);
         assert_eq!(framed[0].chunk(0), Some(&Token::Ref(7)));
         assert_eq!(framed[0].chunk(1), Some(&Token::Long(2)));
-        // Sibling record 1 remains unchanged on the original slab.
         assert!(framed[1].tokens.has_flat_chunks());
         assert!(!framed[1].tokens.has_ref());
         assert_eq!(framed[1].chunk(0), Some(&Token::Long(10)));
@@ -3114,7 +3080,6 @@ mod tests {
             vec![0x17; 9],
             vec![0x18],
         ];
-        // Include negative 0x09/0x12 lengths and truncated payloads.
         samples.push(vec![0x09, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
         samples.push(vec![0x12, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
         samples.push(vec![0x13; 10]);

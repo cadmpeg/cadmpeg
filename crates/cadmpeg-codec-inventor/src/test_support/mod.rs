@@ -24,7 +24,6 @@ pub(crate) mod thicken;
 
 pub(crate) mod thread;
 
-/// The feature records of `document`.
 pub(crate) fn features(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     document: &crate::rse::RseInventory<'_>,
@@ -34,7 +33,6 @@ pub(crate) fn features(
     crate::feature::inventory(ctx, document, &history)
 }
 
-/// The findings of the native validation of `ir`, in a context over `input`.
 pub(crate) fn native_findings(
     input: &[u8],
     ir: &cadmpeg_ir::CadIr,
@@ -50,8 +48,6 @@ pub(crate) fn native_findings(
         .expect("native validation")
 }
 
-/// A sketch without loops on the plane through the origin with the axes
-/// `normal` and `u_axis`.
 pub(crate) fn origin_plane_sketch(
     id: cadmpeg_ir::design::ids::SketchId,
     owner: &str,
@@ -77,7 +73,6 @@ pub(crate) fn origin_plane_sketch(
     }
 }
 
-/// Adds an empty native record with the id `id`.
 pub(crate) fn hold_native_record(ir: &mut cadmpeg_ir::CadIr, id: &str) {
     let id = cadmpeg_ir::ids::Identity::new(id).expect("native id");
     let record = cadmpeg_ir::native::NativeRecord::new(id, serde_json::Map::new());
@@ -90,7 +85,6 @@ pub(crate) fn hold_native_record(ir: &mut cadmpeg_ir::CadIr, id: &str) {
         );
 }
 
-/// A placed, unsuppressed history node of the feature `key`.
 pub(crate) fn design_node(key: &str, ordinal: u64) -> crate::feature::node::Node {
     use crate::feature::node::{Node, NodeKind};
 
@@ -134,8 +128,6 @@ pub(crate) fn root_part_ir() -> cadmpeg_ir::CadIr {
     ir
 }
 
-/// The root assembly with two placed occurrences of one embedded part, holding
-/// the native record `record_id`.
 pub(crate) fn assembly_ir(record_id: &str) -> cadmpeg_ir::CadIr {
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
     use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
@@ -166,8 +158,6 @@ pub(crate) fn assembly_ir(record_id: &str) -> cadmpeg_ir::CadIr {
     ir
 }
 
-/// The record `value` of the type `type_id` at `ordinal` in the segment
-/// `segment`.
 pub(crate) fn located<T>(
     value: T,
     type_id: [u8; 16],
@@ -181,7 +171,6 @@ pub(crate) fn located<T>(
     )
 }
 
-/// Resolves a reference to the property of `properties` at its record ordinal.
 pub(crate) fn property_by_reference<'a>(
     properties: &'a [crate::feature::PmDcFeatureProperty],
 ) -> impl Fn(crate::pmdc::PmDcReference) -> Option<&'a crate::feature::PmDcFeatureProperty> {
@@ -192,7 +181,6 @@ pub(crate) fn property_by_reference<'a>(
     }
 }
 
-/// A read sketch entity outside construction geometry, with no native record.
 pub(crate) fn read_entity(
     id: String,
     sketch: cadmpeg_ir::design::ids::SketchId,
@@ -208,9 +196,7 @@ pub(crate) fn read_entity(
     }
 }
 
-/// A service-policy context over no input that lives for the whole test.
 pub(crate) fn context() -> cadmpeg_core::decode::DecodeContext<'static> {
-    // The arena outlives every test context.
     let arena: &'static cadmpeg_core::decode::DecodeArena =
         Box::leak(Box::new(cadmpeg_core::decode::DecodeArena::new()));
     cadmpeg_core::decode::DecodeContext::from_root_bytes(

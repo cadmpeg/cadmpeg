@@ -177,10 +177,6 @@ fn revolution_consumes_the_preceding_profile_object() {
     );
 }
 
-/// A profile object and a revolution object whose interval holds, at each
-/// handle offset, an `moLineRef_w` record without a source cell: two handle
-/// words, 24 zero bytes and a tail stating `point` (metres) and `direction`,
-/// with its zero byte before a class declaration.
 fn revolution_with_tail_records(
     records: &[(usize, [f64; 3], [f64; 3])],
 ) -> ([FeatureHistory; 1], FeatureInputLane) {
@@ -198,8 +194,6 @@ fn revolution_with_tail_records(
     revolution_with_payload(payload)
 }
 
-/// A profile object named at lane offset 100 and a revolution object named
-/// at offset 200, whose interval runs to the end of `payload`.
 fn revolution_with_payload(payload: Vec<u8>) -> ([FeatureHistory; 1], FeatureInputLane) {
     let feature = |id: &str, source: &str, class: &str| Feature {
         id: id.into(),
@@ -299,8 +293,6 @@ fn unread_line_reference_records_with_different_tails_give_no_axis() {
     assert!(note.message.ends_with("DI-86): revolution."));
 }
 
-/// Two references to different sketch lines state different axes. The first line is the axis, and
-/// the input tells that another one stands beside it.
 #[test]
 fn the_first_of_several_walked_lines_is_the_axis() {
     let (histories, lane) = revolution_with_tail_records(&[

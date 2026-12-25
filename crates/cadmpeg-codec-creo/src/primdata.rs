@@ -5,7 +5,6 @@ use crate::{psb, scalar};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FiniteVector;
 
-/// Named scalar-array field in a primitive record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrimitiveArrayField {
     /// First primitive point.
@@ -21,7 +20,6 @@ pub(crate) enum PrimitiveArrayField {
 }
 
 impl PrimitiveArrayField {
-    /// Stored field spelling.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::P1 => "p1",
@@ -33,14 +31,10 @@ impl PrimitiveArrayField {
     }
 }
 
-/// One bounded, named scalar array in a primitive record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PrimitiveScalarArray {
-    /// Named field containing the array.
     pub(crate) field: PrimitiveArrayField,
-    /// Byte offset of the named-record header in the expanded section.
     pub(crate) offset: usize,
-    /// Completely decoded scalar values.
     pub(crate) values: Vec<FiniteReal>,
 }
 
@@ -55,7 +49,6 @@ enum PrimitiveVertices {
     Shaded(Vec<PrimitiveShadedVertex>),
 }
 
-/// A strip set with complete vertex lanes and exact, nonempty span coverage.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PrimitiveTriangleStrip {
     pub(crate) offset: usize,
@@ -120,12 +113,9 @@ impl PrimitiveTriangleStrip {
     }
 }
 
-/// Complete triangle strips and conflicts found in one primitive-data stream.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PrimitiveTriangleStripScan {
-    /// Triangle-strip records whose cumulative counts and geometry agree.
     pub(crate) strips: Vec<PrimitiveTriangleStrip>,
-    /// Records with complete position or normal representations that disagree.
     pub(crate) conflicting_representation_count: usize,
 }
 
@@ -229,7 +219,6 @@ fn triangle_strip_geometry(
     })
 }
 
-/// Decode named triangle-strip primitives and representation conflicts.
 pub(crate) fn triangle_strips(data: &[u8]) -> PrimitiveTriangleStripScan {
     const RECORD: &[u8] = b"value(prim_tristripsetwithatt)\0";
     const ACCUM: &[u8] = b"\xe0\x01p_accum_set_size\0";
@@ -418,9 +407,8 @@ mod tests {
         let mut bytes =
             b"value(prim_tristripsetwithatt)\0\xe0\x01p_accum_set_size\0\xf8\x01\x03".to_vec();
         let tuple = [
-            0x00, 0x28, 0x00, 0x00, 0x00, 0x00, // normal, position 0
-            0x00, 0x28, 0x00, 0x46, 0x80, 0x00, 0x00, 0x00, 0x00, // normal, position x
-            0x00, 0x28, 0x00, 0x00, 0x46, 0x80, 0x00, 0x00, 0x00, // normal, position y
+            0x00, 0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x28, 0x00, 0x46, 0x80, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x28, 0x00, 0x00, 0x46, 0x80, 0x00, 0x00, 0x00,
         ];
         bytes.extend(named("mv_p_NxNyNzxyz", &tuple, 18));
 
@@ -509,8 +497,7 @@ mod tests {
         bytes.extend(named(
             "mv_p_NxNyNzxyz",
             &[
-                0x00, 0x28, 0x00, 0x00, 0x00, 0x00, // normal, position 0
-                0x00, 0x28, 0x00, 0x47, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x28, 0x00, 0x47, 0x00, 0x00, 0x00, 0x00,
                 0x00, // normal, position x = 2
                 0x00, 0x28, 0x00, 0x00, 0x46, 0x80, 0x00, 0x00, 0x00,
             ],

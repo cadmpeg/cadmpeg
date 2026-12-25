@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Numbers as tables print them, rounded to a count of significant digits.
 
-/// A number with 12 significant digits.
 pub(crate) fn number(value: f64) -> String {
     significant(value, 11)
 }
 
-/// `value` with `1 + precision` significant digits, trailing zeros removed
-/// and `-0` printed as `0`.
 pub(crate) fn significant(value: f64, precision: u8) -> String {
     if !value.is_finite() {
         return value.to_string();

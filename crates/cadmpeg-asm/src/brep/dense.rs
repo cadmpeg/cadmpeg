@@ -22,7 +22,6 @@ pub(super) fn u32_to_usize(value: u32) -> usize {
     }
 }
 
-/// Compact record-head classification assigned during the single pre-scan.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RecordKind {
@@ -160,7 +159,6 @@ impl RecordLookup {
     }
 }
 
-/// Pre-scanned per-record classification, flags, index lookup, and kind buckets.
 pub(super) struct RecordTableView {
     pub(super) indices: Vec<i64>,
     pub(super) kinds: Vec<RecordKind>,
@@ -178,8 +176,6 @@ pub(super) struct RecordTableView {
 }
 
 impl RecordTableView {
-    /// Scan `records` once to populate classifications, flags, buckets, and the
-    /// adaptive index lookup table.
     pub(super) fn new(
         ctx: Option<&DecodeContext<'_>>,
         records: &[impl AsRef<Record>],
@@ -425,7 +421,6 @@ pub(super) const R_KEPT_TRANSFORM: u32 = 1 << 21;
 pub(super) const R_PCURVE_INTCURVE: u32 = 1 << 22;
 pub(super) const R_RANGED_EDGE: u32 = 1 << 23;
 
-/// Exact per-arena entity counts tracked on `0 -> 1` reachability transitions.
 #[derive(Default)]
 pub(super) struct ReachCounts {
     pub(super) faces: usize,
@@ -439,7 +434,6 @@ pub(super) struct ReachCounts {
     pub(super) pcurves: usize,
 }
 
-/// Dense per-record bitset replacing per-arena `FastSet<i64>` tables inside `decode_graph`.
 pub(super) struct ReachableBits {
     pub(super) neutral: bool,
     bits: Vec<u32>,
@@ -699,7 +693,6 @@ impl VisitedMarks {
     }
 }
 
-/// Per-`decode_graph` identity cache sharing a single `Arc<str>` per entity.
 pub(super) struct IdCache {
     prefix: AdmittedPrefix,
     by_pos: Vec<Option<Identity>>,
@@ -774,7 +767,6 @@ mod tests {
 
     #[test]
     fn record_lookup_dense_sparse_and_duplicate_indices_match_fastmap() {
-        // SmallSorted + duplicate index + payload-ident slow path vs O(1) fast path.
         let small_records = vec![
             record(2, "face", vec![Token::Ref(1), Token::Long(7)]),
             record(
@@ -795,7 +787,6 @@ mod tests {
         assert_eq!(small_view.pos_of(2), Some(2));
         assert_eq!(small_view.pos_of(99), None);
 
-        // Dense (> 32 records) + duplicate index + payload-ident slow path vs O(1) fast path.
         let mut dense_records = vec![
             record(2, "face", vec![Token::Ref(1), Token::Long(7)]),
             record(
@@ -831,14 +822,12 @@ mod tests {
             assert_eq!(view.chunk(exp_pos, exp_rec, 1), exp_rec.chunk(1));
         }
 
-        // Fast-path vs slow-path equivalence on a non-ident record.
         assert_eq!(view.flags[0] & FLAG_HAS_PAYLOAD_IDENT, 0);
         assert_ne!(view.flags[1] & FLAG_HAS_PAYLOAD_IDENT, 0);
         assert_eq!(view.ref_at(0, &dense_records[0], 0), Some(1));
         assert_eq!(view.ref_at(1, &dense_records[1], 0), Some(2));
         assert_eq!(view.ref_at(1, &dense_records[1], 1), None);
 
-        // Sparse index space (> 32 records, index > 4 * len and > 1024).
         let mut sparse_records: Vec<Record> = (0..35_usize)
             .map(|i| record(i * 1000, "body", vec![Token::Ref(100_000)]))
             .collect();

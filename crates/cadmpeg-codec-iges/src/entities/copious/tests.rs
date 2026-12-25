@@ -25,7 +25,6 @@ fn closed_planar_copious_curve_over_the_pair_budget_is_skipped_with_a_loss() {
             crate::test_support::test_curves_and_surfaces::closed_ring_copious_parameters(count),
         )
     };
-    // 9² pairs exceed the pass's 80, and the 5² of the second ring fit.
     let result = crate::reader::decode_with_test_limits(
         &owned_test_file(&[ring(9), ring(5)]),
         &DecodeOptions::default(),
@@ -185,8 +184,6 @@ fn decode_closes_form_63_with_the_global_minimum_resolution() {
                 cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
             assert!(validation.is_ok(), "{:#?}", validation.findings);
         } else {
-            // The file's positive field 19 states the coincidence rule the
-            // closure breaks.
             assert!(result.report().losses.iter().any(|loss| {
                 loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
                     && loss
@@ -199,8 +196,6 @@ fn decode_closes_form_63_with_the_global_minimum_resolution() {
 
 #[test]
 fn a_form_63_gap_under_a_zero_minimum_resolution_is_undecoded() {
-    // Field 19 is zero, so the file states no coincidence tolerance for the
-    // closure to break.
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.0,1000.0,6Hauthor,3Horg,8,0,0H;";
     let result = decode(owned_test_file_with_global(
         &[OwnedTestEntity::new(

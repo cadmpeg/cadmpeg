@@ -16,8 +16,6 @@ fn member_entity(ordinal: u32, bytes: &[u8]) -> PmDcSketchEntity {
     )
 }
 
-/// The closed square with a member listed in its sketch and, when `member`
-/// holds the member's bytes, present as an entity record.
 fn square_with_member(member: Option<Vec<u8>>) -> SketchInventory {
     let (mut inventory, _) = closed_square_inventory();
     list_member(&mut inventory, 11);
@@ -42,7 +40,6 @@ fn a_parsed_member_stays_native_and_the_sketch_closes() {
         let inventory = square_with_member(Some(bytes));
         let projection = projection(&inventory);
         assert_eq!(projection.reads.sketches.len(), 1);
-        // The square profile is unaffected; the member adds no neutral geometry.
         assert_eq!(projection.reads.sketches[0].profiles.len(), 1);
         assert_eq!(projection.reads.entities.len(), 9);
         let native = projection

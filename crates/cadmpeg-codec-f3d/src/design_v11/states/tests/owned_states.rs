@@ -18,7 +18,6 @@ use crate::records::feature::derived_base::{
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 
-/// The Design stream of the scopes and the timeline of [`document`].
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
 const STORED: [Stored; 3] = [
@@ -55,8 +54,6 @@ fn at(name: &str) -> Topology {
     points(vec![point(name, 1.0)])
 }
 
-/// The reads of [`STORED`]: a first item makes `x`, an item that owns two
-/// components makes `y` and `z`, and a last item moves `y`.
 fn reads() -> [Result<HistoryRead, String>; 3] {
     let none = || Ok(records(Topology::default()));
     [
@@ -140,10 +137,6 @@ const CROSSED: [Stored; 4] = [
     },
 ];
 
-/// The evaluations of a timeline in which the item `x` owns the state that
-/// the later item `l` commits after the item `k`, and the item `y` owns the
-/// state of a history that no other item commits to. The items take these
-/// states where `taken` holds. The history of `l` then stops at `x`.
 fn crossed(taken: bool) -> Outcome {
     let design = design(&["f", "x", "k", "l", "y", "z"], "z", Vec::new());
     let item = |part: Part| {
@@ -203,10 +196,6 @@ fn projection(outcome: Outcome) -> PreparedScopeProjection {
     }
 }
 
-/// Offers the reading `offered`, which charges `cost` entities, in place of
-/// `prepared` in a decode that admits 64 entities and owes `owed` retained
-/// bytes. Returns the evaluations of the reading kept, and the entities that
-/// the decode still admits.
 fn offer(
     prepared: Outcome,
     offered: Outcome,
@@ -347,8 +336,6 @@ fn an_owned_state_that_a_later_item_does_not_follow_stops_its_history() {
     assert!(contradicted_owned(&entries, &elsewhere).is_empty());
 }
 
-/// The item `pcb` owns the state 3 of a history whose later item `c` stores
-/// the state 2 before it.
 #[test]
 fn a_reading_after_a_contradiction_leaves_the_owned_state_out() {
     let design = design(&["a", "pcb", "c"], "c", Vec::new());
@@ -542,7 +529,6 @@ fn component(record: u32, states: (i64, i64), item: u32, collection: u32) -> Des
     scope
 }
 
-/// `scope`, whose tail stores no history state.
 fn stateless(scope: DesignParameterScope) -> DesignParameterScope {
     let mut edited = scope.clone();
     edited
@@ -553,7 +539,6 @@ fn stateless(scope: DesignParameterScope) -> DesignParameterScope {
     edited
 }
 
-/// The records of `scopes` and of one timeline of the records `items`.
 fn document(scopes: Vec<DesignParameterScope>, items: &[u64]) -> super::super::Records {
     super::super::Records {
         design_parameter_scopes: scopes,
@@ -579,8 +564,6 @@ fn document(scopes: Vec<DesignParameterScope>, items: &[u64]) -> super::super::R
     }
 }
 
-/// The states that `items` gives the item `record`: the last state, the
-/// state before it, and whether the item creates the component.
 fn states(items: &Items<'_>, record: u64) -> Vec<(Option<i64>, Option<i64>, bool)> {
     items
         .get(STREAM, record)
@@ -725,10 +708,6 @@ fn an_item_owns_no_state_of_a_scope_that_the_document_links_to_another_item() {
     );
 }
 
-/// The PCB item 10 makes a component whose scope 80 stores the state 3 of the
-/// history `BREP.x`. The item 11, suppressed when `suppressed`, links the
-/// scope 81 of that component, whose tail is `tail`. `BREP.y` stores the state
-/// 4 too. Returns the entries of the two items and of the last item 12.
 fn linked_out<'d>(design: &'d mut Design, tail: Tail<'static>, suppressed: bool) -> Vec<Entry<'d>> {
     for (name, record) in [("pcb", 10), ("l", 11)] {
         design

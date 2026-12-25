@@ -326,7 +326,6 @@ fn test_nurbs_corners(surface: &NurbsSurface) -> [Point3; 4] {
     })
 }
 
-/// Three points of `surface`, inside its parameter domain.
 fn nurbs_samples(surface: &NurbsSurface) -> Vec<Point3> {
     [(0.15, 0.2), (0.8, 0.2), (0.5, 0.8)]
         .map(|(u, v)| {
@@ -498,7 +497,6 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
     face_id
 }
 
-/// The first mesh is on `face` and the body of [`model_with_body`].
 #[track_caller]
 fn assert_mesh_bound_to(ir: &CadIr, face: FaceId) {
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![face]);
@@ -587,7 +585,6 @@ fn mesh_from(
     .expect("valid tessellation")
 }
 
-/// One triangle over `vertices` with a normal at each.
 fn triangle_mesh(id: &str, vertices: Vec<Point3>, normals: Vec<Vector3>) -> Tessellation {
     Tessellation::new(
         cadmpeg_ir::tessellation::TessellationId::mint(id).expect("valid identity"),
@@ -845,8 +842,6 @@ fn repeated_face_key_on_two_faces_or_two_tables_binds_nothing() {
         .all(|mesh| mesh.of.faces().is_empty()));
 }
 
-/// Put `active` on the body of [`model_with_body`] and `stored` on a second
-/// body, which is returned: the body of a configuration that is not active.
 fn split_between_two_bodies(ir: &mut CadIr, active: &FaceId, stored: &FaceId) -> BodyId {
     set_shell_faces(ir, std::slice::from_ref(active));
     let body = BodyId::mint("synthetic:test:body#stored").expect("identity grammar");
@@ -1085,8 +1080,6 @@ fn bounded_cylindrical_trim_selects_between_coincident_supports() {
     assert_mesh_bound_to(&ir, lower);
 }
 
-/// Asserts that a mesh a chord inside the cylindrical patch face `label`, with
-/// the vertex `normals`, binds to that face and records the chord deflection.
 #[track_caller]
 fn assert_chordal_cylinder_mesh_binds(label: &str, normals: [Vector3; 3]) {
     let mut ir = model_with_body();
@@ -1540,7 +1533,6 @@ fn decode_reports_extended_header_display_list_geometry() {
     assert_eq!(result.ir().model.tessellations[0].triangles(), [[0, 1, 2]]);
 }
 
-/// The offset just past the face tessellation class name in `payload`.
 fn face_class_end(payload: &[u8]) -> usize {
     let marker = b"uoTempFaceTessData_c";
     payload
@@ -1576,8 +1568,6 @@ fn decode_rejects_nonfinite_display_list_values() {
     assert!(result.ir().model.tessellations.is_empty());
 }
 
-/// Samples `curve` from `start` to `end` on the plane `z = 0` and asserts
-/// that the samples start at `first` and keep the sampling tolerance.
 #[track_caller]
 fn assert_arc_is_sampled(curve: &CurveGeometry, start: Point3, end: Point3, first: Point2) {
     const SAMPLE_TOLERANCE: f64 = 1.0e-4;

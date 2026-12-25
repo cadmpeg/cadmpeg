@@ -54,7 +54,6 @@ use crate::F3dCodec;
 fn generated_revision_exact_surface_carries_two_unextended_intervals() {
     use cadmpeg_ir::geometry::procedural_surfaces::{ExactSpline, ProceduralSurfaceDefinition};
 
-    // Two distinct non-[0,1] unextended parameter intervals: U then V.
     let smbh = synthetic_revision_surface_smbh("exact_spl_sur", |surface| {
         push_revision_surface_tail(surface);
         for value in [0.0, std::f64::consts::FRAC_PI_2, 0.5, 2.0] {
@@ -398,10 +397,6 @@ fn generated_revision_compound_loft_trailing_curve_round_trips() {
 fn generated_revision_compound_loft_rejects_present_parameters_without_a_curve() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
-    // The trailing curve is present exactly when both parameter values are
-    // present, so a payload carrying two present values and closing straight
-    // away is not a legal record. The decoder reads the curve on the parameter
-    // pair alone; it does not look ahead for the subtype-close byte.
     let smbh = synthetic_revision_surface_smbh("cl_loft_spl_sur", |surface| {
         push_revision_surface_tail(surface);
         push_revision_cl_scale(surface, false);

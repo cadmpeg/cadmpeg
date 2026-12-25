@@ -245,7 +245,6 @@ fn polycurve_nested_past_the_curve_depth_cap_fails_one_object() {
 
 #[test]
 fn revolution_profile_over_the_join_degree_cap_fails_one_object() {
-    // Order 66 is degree 65, one above `MAX_JOIN_DEGREE`.
     let order = 66_i32;
     let mut nurbs = vec![0x10];
     for value in [3, 0, order, order, 0, 0] {

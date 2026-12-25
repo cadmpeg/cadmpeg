@@ -14,8 +14,6 @@ fn container(native: &CatiaNative, entity_id: u32) -> &CatiaFeatureContainer {
         .expect("container is read")
 }
 
-/// The stored `_FtrList`: the segment's list, an empty list when a complete
-/// walk has no such segment, or `None` when it is unread.
 fn members(container: &CatiaFeatureContainer) -> Option<&[CatiaFeatureMember]> {
     let mut lists = container
         .segments
@@ -267,8 +265,6 @@ const EXPRESSION: u8 = 0x44;
 const PARAMIN: u8 = 0x45;
 const PARAMOUT: u8 = 0x46;
 
-/// The input and output identities of a relation whose payload lists `input`
-/// and entity 5 as inputs and drives `output`.
 fn relation(input: &[u8], output: &[u8]) -> Option<(Vec<u32>, u32)> {
     let mut catalog = CATALOG.to_vec();
     catalog.extend(["RelationExpFct", "expression", "paramin", "paramout"]);

@@ -378,10 +378,6 @@ impl Harness {
         }
     }
 
-    /// Compares one branch, returning one failure per drifted or unreadable
-    /// golden plus one per golden with no input behind it. Under `update` a
-    /// drifted or unreadable golden is written instead of reported; a golden
-    /// the comparison accepts is left untouched either way.
     fn compare_branch(
         &self,
         branch: &Branch,
@@ -505,15 +501,10 @@ fn stems(dir: &Path, extension: &str) -> Vec<String> {
     names
 }
 
-/// Reads a golden with `\r\n` folded to `\n`.
 fn read_golden(path: &Path) -> std::io::Result<String> {
     Ok(std::fs::read_to_string(path)?.replace("\r\n", "\n"))
 }
 
-/// Compares one branch golden to a fresh snapshot.
-///
-/// When `strict` is set (`GOLDEN_STRICT`), comparison is byte-exact and reports
-/// the first differing line. Otherwise delegates to [`snapshots_agree`].
 fn compare_branch_snapshot(expected: &str, actual: &str, strict: bool) -> Result<(), String> {
     if strict {
         return texts_identical(expected, actual);
@@ -521,8 +512,6 @@ fn compare_branch_snapshot(expected: &str, actual: &str, strict: bool) -> Result
     snapshots_agree(expected, actual)
 }
 
-/// Compares two snapshot texts byte for byte and reports the first differing
-/// line.
 fn texts_identical(expected: &str, actual: &str) -> Result<(), String> {
     if expected == actual {
         return Ok(());
@@ -706,15 +695,9 @@ mod tests {
     };
     use cadmpeg_ir::compare::FLOAT_TOLERANCE;
 
-    /// A crate-shaped golden tree in the temporary directory, removed when the
-    /// scope ends. [`Harness::new`] takes the manifest directory as text, so a
-    /// test can point one at a tree it owns and read back what a regeneration
-    /// wrote.
     struct TempTree(PathBuf);
 
     impl TempTree {
-        /// Builds `tests/golden/decode/` under a directory named for this
-        /// process and `name`.
         fn named(name: &str) -> Self {
             let root =
                 std::env::temp_dir().join(format!("cadmpeg-golden-{}-{name}", std::process::id()));
@@ -723,12 +706,10 @@ mod tests {
             Self(root)
         }
 
-        /// The directory a harness resolves its golden paths against.
         fn manifest_dir(&self) -> &str {
             self.0.to_str().expect("the temporary path is UTF-8")
         }
 
-        /// The `decode` branch golden of one input.
         fn golden(&self, name: &str) -> PathBuf {
             self.0
                 .join("tests/golden/decode")
@@ -837,24 +818,18 @@ mod tests {
         assert!(error.contains("at line 2"), "{error}");
     }
 
-    /// The text a committed golden holds in the regeneration tests.
     fn committed_text() -> String {
         format!("{{\n  \"v\": {LINUX_CONE_V:?}\n}}\n")
     }
 
-    /// A snapshot that disagrees with [`committed_text`] in the last place of
-    /// one fractional number, which the comparison accepts.
     fn last_place_snapshot(_bytes: &[u8]) -> String {
         format!("{{\n  \"v\": {WINDOWS_CONE_V:?}\n}}\n")
     }
 
-    /// A snapshot that disagrees with [`committed_text`] far above the
-    /// tolerance, which the comparison rejects.
     fn drifted_snapshot(_bytes: &[u8]) -> String {
         format!("{{\n  \"v\": {:?}\n}}\n", LINUX_CONE_V * 2.0)
     }
 
-    /// One nameless input, since these branches ignore the input bytes.
     fn one_input() -> Vec<(String, Vec<u8>)> {
         vec![("fixture".to_owned(), Vec::new())]
     }

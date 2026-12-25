@@ -4,7 +4,6 @@ use super::*;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-/// The linear tolerance of these pieces, in centimetres.
 const EPS_SAME_POINT: f64 = 1.0e-7;
 
 fn arc(start_angle: f64, end_angle: f64) -> PlanarSegment {
@@ -19,19 +18,16 @@ fn arc(start_angle: f64, end_angle: f64) -> PlanarSegment {
 #[test]
 fn an_arc_piece_is_covered_by_edges_on_its_circle() {
     let piece = arc(FRAC_PI_2, PI);
-    // Two edges that meet cover the piece, in either direction.
     assert!(piece_is_covered(
         &piece,
         &[arc(FRAC_PI_2, 2.0), arc(PI, 2.0)],
         EPS_SAME_POINT
     ));
-    // An edge that wraps past the angle origin covers it.
     assert!(piece_is_covered(
         &arc(-1.0, 1.0),
         &[arc(TAU - 2.0, TAU + 2.0)],
         EPS_SAME_POINT
     ));
-    // A gap leaves it uncovered.
     assert!(!piece_is_covered(
         &piece,
         &[arc(FRAC_PI_2, 2.0), arc(2.5, PI)],
@@ -171,9 +167,6 @@ fn a_full_turn_arc_edge_matches_the_arc_edges_that_make_one_turn_on_its_circle()
     ));
 }
 
-/// The incidence of one unit circle at the origin, divided at angle 0 by a
-/// tangent line and at angle `PI` by the arrangement, against its two half
-/// turns.
 fn tangent_circle_incidence(fields: [u32; 2]) -> bool {
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:id#tangent").unwrap();
     let entity = |name: &str, geometry| {

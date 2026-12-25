@@ -417,7 +417,6 @@ fn transfers_stored_and_external_part_feature_families() {
         .features
         .iter()
         .all(|feature| !crate::test_support::of_object(feature, "PlanarExtension")));
-    // An import of the design holds no path.
     assert!(result.report().losses.iter().all(|loss| {
         loss.code.local_code() == "feature.native-value-omitted"
             && loss.message.contains("FileName")
@@ -974,8 +973,6 @@ fn only_a_body_and_free_features_display_their_shapes() {
   <Property name="Shape" type="Part::PropertyPartShape"><Part file="Free.Shape.brp"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    // A document names the tool shape `AddSubShape`, or by the feature's
-    // effect, `AddShape` or `SubShape`.
     for property in ["AddSubShape", "AddShape", "SubShape"] {
         let document = template.replace(r#"name="AddSubShape""#, &format!(r#"name="{property}""#));
         let brep = b"CASCADE Topology V1, (c) Matra-Datavision
@@ -1014,8 +1011,6 @@ fn only_a_body_and_free_features_display_their_shapes() {
         };
         assert_eq!(body("Body.Shape.brp").map(|body| body.visible), Some(None));
         assert_eq!(body("Free.Shape.brp").map(|body| body.visible), Some(None));
-        // The sketch's shape and the `Tip`'s repeat of the Body's state are no
-        // geometry; the pad's tool body is a state of its own (§5.4).
         for state in ["Sketch.Shape.brp", "Pad.Shape.brp", "Pad.AddSubShape.brp"] {
             assert!(body(state).is_none(), "{state}");
         }

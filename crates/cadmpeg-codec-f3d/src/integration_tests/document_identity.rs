@@ -127,12 +127,8 @@ fn api_export_with_placements(linked: bool, terminal: Option<(u8, &str)>) -> Vec
     api_export_with_identity_fields(linked, terminal, None)
 }
 
-/// A manifest reference extension that states an empty reference run, with
-/// no Redirections entry, gives up the extension's bytes in `Manifest.dat`;
-/// no loss names an id that no record carries.
 #[test]
 fn an_unreadable_manifest_reference_extension_is_given_up_in_the_manifest() {
-    // A reference role that is no GUID: the extension does not read.
     let bytes = api_export_archive(
         &[("child-role", "ChildKey", "child.f3d")],
         None,
@@ -195,8 +191,6 @@ fn api_export_build_placed(
     api_export_archive_placed(references, terminal, blank, keep_redirections, placement)
 }
 
-/// The identity-xref archive whose `Manifest.dat` reference extension states
-/// `references`, without `RedirectionsStream.dat` unless `keep_redirections`.
 fn api_export_archive(
     references: &[(&str, &str, &str)],
     terminal: Option<(u8, &str)>,
@@ -207,8 +201,6 @@ fn api_export_archive(
     api_export_rewrite(bytes, references, terminal, blank, keep_redirections)
 }
 
-/// `api_export_archive` over an archive whose child is `child_path` and whose
-/// occurrence carries `placement`.
 fn api_export_archive_placed(
     references: &[(&str, &str, &str)],
     terminal: Option<(u8, &str)>,
@@ -455,7 +447,6 @@ fn f3z_conflicting_description_identity_keeps_member_geometry_and_identity() {
 const CHILD_LINEAGE: &str = "urn:adsk.wipprod:dm.lineage:ChildKey";
 const CHILD_VERSION: &str = "urn:adsk.wipprod:fs.file:vf.ChildKey?version=7";
 
-/// Translation of the placement that the lineage bundles carry.
 const LINEAGE_PLACEMENT_X: f64 = 7.0;
 
 fn lineage_placement() -> [[f64; 4]; 4] {
@@ -464,10 +455,6 @@ fn lineage_placement() -> [[f64; 4]; 4] {
     rows
 }
 
-/// A reference of an F3Z root, named `reference_path` and without
-/// `RedirectionsStream.dat` unless `keep_redirections`, decoded against a
-/// description that states `objects`. `extra_members` are further archive
-/// members.
 fn decode_lineage_bundle_with(
     reference_path: &str,
     keep_redirections: bool,
@@ -506,13 +493,10 @@ fn decode_lineage_bundle_with(
         .unwrap()
 }
 
-/// A cache-path-named reference of an F3Z root without `RedirectionsStream.dat`,
-/// decoded against a description that states `objects`.
 fn decode_lineage_bundle(objects: &[(&str, &str, &str)]) -> cadmpeg_ir::codec::DecodeResult {
     decode_lineage_bundle_with("cache/original-child.f3d", false, objects, &[])
 }
 
-/// The occurrence transform rows of the only external occurrence.
 fn only_occurrence_rows(decoded: &cadmpeg_ir::codec::DecodeResult) -> [[f64; 4]; 4] {
     let occurrences = &decoded.ir().model.occurrences;
     assert_eq!(occurrences.len(), 1);
@@ -541,8 +525,6 @@ fn f3z_reference_without_redirections_resolves_by_lineage_and_version() {
     let references = &f3d_native(decoded.ir()).xref_references;
     assert_eq!(references.len(), 1);
     assert_eq!(references[0].relative_path.as_str(), "child.f3d");
-    // The resolved child carries the stored placement, as the same reference
-    // does when a RedirectionsStream.dat names the member.
     let rows = only_occurrence_rows(&decoded);
     let by_table = decode_lineage_bundle_with(
         "child.f3d",
@@ -562,16 +544,12 @@ fn f3z_reference_without_redirections_resolves_by_lineage_and_version() {
 #[test]
 fn f3z_reference_without_unique_lineage_match_keeps_the_path() {
     let cases: [&[(&str, &str, &str)]; 4] = [
-        // No entry states the reference's lineage.
         &[("child.f3d", "urn:lineage:other", CHILD_VERSION)],
-        // The lineage matches, the version differs.
         &[("child.f3d", CHILD_LINEAGE, "urn:version:other")],
-        // Two members state the same pair.
         &[
             ("child.f3d", CHILD_LINEAGE, CHILD_VERSION),
             ("other.f3d", CHILD_LINEAGE, CHILD_VERSION),
         ],
-        // The one match names no archive member.
         &[("absent.f3d", CHILD_LINEAGE, CHILD_VERSION)],
     ];
     for objects in cases {
@@ -614,12 +592,10 @@ fn with_unreadable_entry(archive: &[u8], name: &str) -> Vec<u8> {
     let local_header = 30;
     let extra = usize::from(u16::from_le_bytes([bytes[28], bytes[29]]));
     assert_eq!(&bytes[local_header..][..name.len()], name.as_bytes());
-    // Block type 3 is reserved.
     bytes[local_header + name.len() + extra] = 0x07;
     bytes
 }
 
-/// A placed root whose child reference names a cache path that no member has.
 fn root_with_a_cached_child_path() -> Vec<u8> {
     api_export_build_placed(
         true,
@@ -633,8 +609,6 @@ fn root_with_a_cached_child_path() -> Vec<u8> {
 
 #[test]
 fn f3z_lineage_candidate_with_an_unreadable_payload_keeps_the_ambiguity() {
-    // Two listed members state the pair. One payload fails to inflate, so the
-    // archive has two candidates and the reference keeps its path.
     let root = root_with_a_cached_child_path();
     let child = include_bytes!("../../tests/golden/fixtures/generated_unit_cube.f3d");
     let description = cadmpeg_core::json!({"designDescription":{"designGraphs":[{"designObjects":[

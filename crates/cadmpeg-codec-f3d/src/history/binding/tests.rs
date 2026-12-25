@@ -118,7 +118,6 @@ fn ring(base: i64, face: i64, next: i64, partner: i64) -> [Record; 6] {
     ]
 }
 
-/// Face 10 gains inner loops 30 and 60, partnered with hole-wall faces 50 and 80.
 fn holed_fixture() -> BTreeMap<i64, Record> {
     let mut records = fixture();
     set_ref(&mut records, 12, 3, 30);
@@ -265,7 +264,6 @@ fn compare_step(
 fn face_insertion() {
     let mut a = fixture();
     let b = a.clone();
-    // The older state inserts a face that is absent in the newer state.
     for slot in 20..28 {
         a.remove(&slot);
     }
@@ -472,7 +470,6 @@ fn source_definition_table_with_topology_change_matches_full_decode() {
 
 #[test]
 fn source_definition_table_rejects_deep_subtype_reference_and_invalid_ref() {
-    // Deep / cyclic subtype reference on a changed record must still fail admission.
     let mut a = fixture();
     let mut b = a.clone();
     let mut chain = Vec::new();
@@ -528,7 +525,6 @@ fn source_definition_table_rejects_deep_subtype_reference_and_invalid_ref() {
         "unexpected error: {err}"
     );
 
-    // Invalid forward reference in a changed record must fail planning cleanly.
     set_ref(&mut a, 11, 0, -1);
     let mut bad = a.clone();
     set_ref(&mut bad, 11, 0, 9999);
@@ -739,7 +735,6 @@ fn historical_curve_cache_uses_source_definition_indices() {
         .iter()
         .find(|sample| sample.edge == 10)
         .unwrap();
-    // The quadratic poles (0,0), (10,20), (20,0) give C(1/2) = (10,10).
     assert_eq!(sample.interior, cadmpeg_ir::math::Point3::new(10., 10., 0.));
 }
 
@@ -757,7 +752,6 @@ fn dense_slot_interner_handles_sparse_and_negative_slots() {
         .collect();
     let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
     let mut binder = Binder::new(&archive, None, &work);
-    // Sparse max_slot triggers overflow interning with direct_cap == 0.
     let ids = binder
         .intern_slots([neg_slot, 20, 10, sparse_face])
         .unwrap();
@@ -786,7 +780,6 @@ fn dense_slot_interner_handles_sparse_and_negative_slots() {
         ordered.iter().map(|r| r.index).collect::<Vec<_>>(),
         vec![10, 20]
     );
-    // Negative slot can be interned repeatedly to the same dense id.
     let neg_a = binder.interner.intern(neg_slot).unwrap();
     let neg_b = binder.interner.intern(neg_slot).unwrap();
     assert_eq!(neg_a, neg_b);
@@ -891,7 +884,6 @@ fn over_budget_and_parallel_refusal_parity() {
     };
     assert!(total_work >= records.len());
 
-    // Exact work budget fits; one less trips OverBudget early cutoff and exhausts budget.
     let exact_work = WorkBudget::new(total_work);
     let exact_env = super::ParallelBindEnv {
         work: &exact_work,

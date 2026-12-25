@@ -123,7 +123,6 @@ fn fixture(coordinates_m: [f64; 2]) -> (Node, Vec<SketchEntity>, FeatureInputLan
     (feature, entities, lane, point_id)
 }
 
-/// Projects the relation point of the marker of [`fixture`].
 fn project_point(coordinates_m: [f64; 2]) -> (Vec<SketchEntity>, Vec<LossNote>, String) {
     let (feature, mut entities, lane, point_id) = fixture(coordinates_m);
     let losses = project_relation_point_geometry(
@@ -313,10 +312,6 @@ const SWAPPED_ANCHORS: [Point2; 3] = [
     Point2 { u: 104.0, v: 207.0 },
 ];
 
-/// [`fixture`]'s marker stored at (3, 9) mm in a sketch whose three anchor
-/// entities stand at `anchors`, and whose frame (origin 0, normal +z, u along
-/// +x) reads the pair as it stands, at (3, 9). With [`SWAPPED_ANCHORS`] the
-/// fit places the point at (109, 203).
 struct Readings {
     feature: Node,
     frame: Sketch,
@@ -386,8 +381,6 @@ impl Readings {
     }
 }
 
-/// A list-read curve record whose +17 word reads as the horizontal relation,
-/// linked to `point`.
 fn listed_curve(id: &str, point: &str) -> crate::records::SketchInputEntity {
     let mut curve = marker(id, None);
     curve = curve.with_test_position(curve.ordinal(), 99);
@@ -405,7 +398,6 @@ fn listed_curve(id: &str, point: &str) -> crate::records::SketchInputEntity {
     curve
 }
 
-/// A sketch whose frame has origin 0, normal +z and u along +x.
 fn framed_sketch(id: SketchId, lane: Option<&str>) -> Sketch {
     Sketch {
         native_ref: lane.map(str::to_owned),
@@ -413,7 +405,6 @@ fn framed_sketch(id: SketchId, lane: Option<&str>) -> Sketch {
     }
 }
 
-/// A circle of radius 1 mm about `center`.
 fn circle(sketch: &SketchId, index: usize, center: Point2) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#witness-{index}")).unwrap(),
@@ -482,7 +473,6 @@ fn a_later_pass_that_draws_a_named_marker_withdraws_the_note() {
     let mut readings = Readings::new(SWAPPED_ANCHORS, &[]);
     let mut decisions = readings.project();
     let sketch = readings.entities[0].sketch.clone();
-    // A curve that a later pass draws ends on the fitted place.
     readings.entities.push(circle(&sketch, 0, FITTED));
     decisions.extend(readings.project());
     assert_near(drawn_at(&readings.entities, &readings.marker), FITTED);

@@ -15,8 +15,6 @@ fn definition(id: &str) -> ProductDefinitionId {
     id.try_into().unwrap()
 }
 
-/// A root file that places the component file `pin`, whose definition owns
-/// occurrence `occurrence` of an embedded part of that file.
 fn decode_set(occurrence: &str) -> CadIr {
     let mut ir = CadIr::decoded(root_file_source());
     let mut root = ProductDefinition::root(
@@ -84,8 +82,6 @@ fn records_of_a_component_file_carry_its_key() {
     );
 }
 
-/// `decode_set` with a design scope for `pin` whose timeline holds
-/// `feature`, and a body of `pin` with region `region`.
 fn with_design_and_topology(feature: &str, region: &str) -> CadIr {
     use crate::design::container::{Container, OrderedKind};
     use crate::design::refs::Member;

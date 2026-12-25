@@ -206,8 +206,6 @@ pub(in crate::feature) fn read(
             .find_map(|(_, value, _)| PositiveLength::new(value.get()))
             .ok_or(NativeReason::StationRadius)?;
         sets.push(FilletSet {
-            // The stations compare with the stored input edge, which a
-            // generated name does not carry.
             edges: EdgeRead::Native(collection.id()),
             radius,
             stations,
@@ -424,7 +422,6 @@ mod tests {
         let index = test_projection_index(&records, &raw, &neutral, &[], &[], &[], &[], &[]);
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
-        // The result topology takes the only entity.
         policy.limits.max_entities = 1;
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         assert!(matches!(
