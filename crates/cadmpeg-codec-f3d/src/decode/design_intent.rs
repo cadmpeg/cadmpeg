@@ -30,6 +30,7 @@ use crate::design::decode::dimension_frames as frames;
 use crate::history::binding::MAX_HISTORY_BINDING_WORK;
 use crate::history_records::AsmHistory;
 use crate::native::F3dNative;
+use crate::records::bodies::DesignBodyBinding;
 use crate::records::{
     bodies::DesignBodyBounds,
     canvas::DesignCanvasImage,
@@ -501,8 +502,9 @@ impl Histories {
     ) -> Result<(), CodecError> {
         if let Some(mut history) = decode_asm_history(ctx, scan, brep, budget, &mut self.given_up)?
         {
-            if !crate::history::face_resolution::historical_brep_source(&history.id)
-                .is_some_and(|source| snapshots.contains(source))
+            if !snapshots
+                .iter()
+                .any(|blob| crate::history::brep_source::is_history_of_blob(&history.id, blob))
             {
                 history.compact_record_archive();
             }
@@ -563,7 +565,7 @@ fn decode_histories(
     let snapshots = bindings
         .iter()
         .filter(|binding| binding.history_only && binding.pair_count() == 1)
-        .filter_map(|binding| binding.blob_name().strip_prefix("BREP."))
+        .map(DesignBodyBinding::blob_name)
         .collect::<std::collections::HashSet<_>>();
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let mut histories = Histories::default();
@@ -575,22 +577,19 @@ fn decode_histories(
         .rposition(|brep| brep.uncompressed_len <= PARALLEL_WINDOW)
         .map_or(0, |last| last + 1);
     let mut committed = 0;
-    let mut wave_start = 0;
-    'waves: while wave_start < end {
-        let wave_end = if breps[wave_start].uncompressed_len >= HEAVY_HISTORY_BYTES {
-            wave_start + 1
+    while committed < end {
+        let wave_end = if breps[committed].uncompressed_len >= HEAVY_HISTORY_BYTES {
+            committed + 1
         } else {
-            let mut end_idx = wave_start + 1;
-            let max_end = (wave_start + WAVE_LIMIT).min(end);
+            let mut end_idx = committed + 1;
+            let max_end = (committed + WAVE_LIMIT).min(end);
             while end_idx < max_end && breps[end_idx].uncompressed_len < HEAVY_HISTORY_BYTES {
                 end_idx += 1;
             }
             end_idx
         };
-        let wave_len = wave_end - wave_start;
-        let mut order: Vec<usize> = (wave_start..wave_end).collect();
-        order.sort_by_key(|&index| (std::cmp::Reverse(breps[index].uncompressed_len), index));
-        let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave_len)));
+        let wave = &breps[committed..wave_end];
+        let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave.len())));
         let retained_pool = AtomicU64::new(budget.retained);
         let active_outer = AtomicUsize::new(0);
         let started_outer = AtomicUsize::new(0);
@@ -602,14 +601,13 @@ fn decode_histories(
         schedule.max_heavy_concurrent = 1;
         let runs = ctx.fork_each_with(
             schedule,
-            &order,
-            |&index| breps[index].uncompressed_len,
-            |local, &index| {
+            wave,
+            |brep| brep.uncompressed_len,
+            |local, brep| {
                 let started = started_outer.fetch_add(1, Relaxed) + 1;
                 let active = active_outer.fetch_add(1, Relaxed) + 1;
                 let _guard = OuterGuard(&active_outer);
-                let remaining = order.len() - started.min(order.len());
-                let brep = &breps[index];
+                let remaining = wave.len() - started.min(wave.len());
                 let work = WorkBudget::drawing_from(&work_pool, budget.work);
                 let mut retained = budget.retained;
                 let mut run = Histories::default();
@@ -644,17 +642,10 @@ fn decode_histories(
                 Some((run, work.consumed(), budget.retained - retained))
             },
         );
-        let mut slots: Vec<Option<_>> = (0..wave_len).map(|_| None).collect();
-        for (fork, &index) in runs.into_iter().zip(&order) {
-            slots[index - wave_start] = Some(fork);
-        }
-        for slot in &mut slots {
-            let Some(fork) = slot.take() else {
-                break 'waves;
-            };
+        for fork in runs {
             let (_, work, retained) = &fork.value;
             if *work > budget.work || *retained > budget.retained || !ctx.commit_fork(&fork) {
-                break 'waves;
+                break;
             }
             budget.work -= work;
             budget.retained -= retained;
@@ -663,7 +654,9 @@ fn decode_histories(
             histories.given_up.extend(run.given_up);
             committed += 1;
         }
-        wave_start = wave_end;
+        if committed < wave_end {
+            break;
+        }
     }
     histories.read(
         ctx,
@@ -1570,7 +1563,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 scopes_ref,
                 timelines,
                 &ordinals,
-                body_bindings_ref,
+                &crate::records::bodies::by_entity::BodyRows::new(body_bindings_ref),
             );
             let bound_outputs = crate::history::feature_outputs::bind_source_outputs(
                 &producers,
@@ -1932,8 +1925,18 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &sketches.entities,
         ),
     );
+    let limit_places = crate::design::decode::operands::limit_places::read(
+        scan,
+        &design.design_construction_operand_groups,
+    )?;
+    let withdrawn = crate::history::extrude_target::other_component::withdraw(
+        &mut design.design_face_operands,
+        &design.design_construction_operand_groups,
+        &limit_places,
+    );
     let mut limits = crate::history::extrude_target::Inputs {
         groups: &design.design_construction_operand_groups,
+        places: &limit_places,
         operands: &mut design.design_face_operands,
         own_names: &mut own_names,
         histories: &design.asm_histories,
@@ -1970,9 +1973,26 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             scope_histories: &scope_histories,
         },
     )?;
+    let limit_faces = crate::history::extrude_target::other_component::bind(
+        &extrusions,
+        &mut design.design_face_operands,
+        &crate::history::extrude_target::other_component::Inputs {
+            sketches: &sketches.planar,
+            groups: &design.design_construction_operand_groups,
+            places: &limit_places,
+            withdrawn: &withdrawn,
+            naming_spaces: &prereqs.design_component_naming_spaces,
+            scopes: &design.design_parameter_scopes,
+            timelines,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            linear_tolerance: geometry.tolerances.linear.get(),
+            angular_tolerance: geometry.tolerances.angular.get(),
+        },
+    )?;
     let trimmed =
         crate::design::trimmed_regions::TrimmedRegions::within(geometry.tolerances.linear.get());
-    let selected = crate::history::swept_selections::read(
+    let mut selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
         &revolutions,
         &crate::history::swept_selections::Sources {
@@ -1987,6 +2007,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             linear_tolerance: geometry.tolerances.linear.get(),
         },
     );
+    selected.drop_faces(|group| {
+        crate::history::extrude_target::other_component::is_elsewhere(group, &limit_places)
+    });
     losses.extend(
         crate::design::decode::operands::sketch_profiles::sketchless_profile_selection_losses(
             scan,
@@ -2033,6 +2056,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     selected.state(
         &mut design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
+    );
+    crate::history::extrude_target::other_component::state(
+        &mut design.design_parameter_scopes,
+        limit_faces,
     );
     losses.extend(mesh_records.losses);
     let mut sources = mesh_records

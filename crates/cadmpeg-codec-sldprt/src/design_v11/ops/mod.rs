@@ -634,14 +634,21 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         if let Some(operation) = operation {
             feature.definition.operation = operation;
             let offset = context.read.datums.offsets.contains_key(&record.id);
+            // A feature without dimensions of its own shows those of its sketch.
+            let shown = !record.parameters.is_empty()
+                && context.read.children(record).iter().any(|sketch| {
+                    let mut own = record.parameters.iter();
+                    own.all(|(name, text)| sketch.parameters.get(name) == Some(text))
+                });
             let mut names = record.parameters.keys().map(NonBlankString::as_str);
-            let free = names.any(|name| {
-                let parameter = context.entries.owned(&feature.id, name);
-                parameter.is_some_and(|parameter| {
-                    let mut held = out.bound[bound..].iter().map(|(held, _)| held);
-                    !((offset && name == "D1") || held.any(|held| held == parameter))
-                })
-            });
+            let free = !shown
+                && names.any(|name| {
+                    let parameter = context.entries.owned(&feature.id, name);
+                    parameter.is_some_and(|parameter| {
+                        let mut held = out.bound[bound..].iter().map(|(held, _)| held);
+                        !((offset && name == "D1") || held.any(|held| held == parameter))
+                    })
+                });
             if free {
                 let operand = "a dimension that no operand holds";
                 out.unread.push((feature.id.clone(), operand));

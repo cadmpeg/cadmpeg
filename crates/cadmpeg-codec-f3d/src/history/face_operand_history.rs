@@ -3,6 +3,7 @@
 
 use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
+use super::brep_source::historical_brep_source;
 use super::cache::SnapshotCache;
 use super::edge_operand_history::keep_first_error;
 use super::face_boundaries::{
@@ -10,11 +11,10 @@ use super::face_boundaries::{
     face_operand_support_candidates,
 };
 use super::face_resolution::{
-    effective_faces, grouped_reference_face_candidate, historical_brep_source,
-    resolve_bounded_face_recipe_target, resolve_direct_face_recipe_clauses,
-    resolve_draft_face_by_surface_transition, resolve_pattern_face_by_surface_radius,
-    resolve_split_tool_face, resolve_thread_face_by_transition,
-    select_legacy_extrude_face_candidate, LegacyFaceResolution,
+    effective_faces, grouped_reference_face_candidate, resolve_bounded_face_recipe_target,
+    resolve_direct_face_recipe_clauses, resolve_draft_face_by_surface_transition,
+    resolve_pattern_face_by_surface_radius, resolve_split_tool_face,
+    resolve_thread_face_by_transition, select_legacy_extrude_face_candidate, LegacyFaceResolution,
 };
 use super::profile_face_groups::bind_profile_face_group_cardinality;
 use super::projection_was_finalized;
@@ -1540,8 +1540,10 @@ let mut groups=matching_groups();
             {
                 bounded
             } else {
+                // The radius rule reads a seed face, a member of the seed group.
                 let pattern = if feature_family
                     == Some(crate::design::DesignFeatureFamily::CircularPattern)
+                    && operand.group_record_index().is_some()
                 {
                     if let Some(result) = history.topology(state) {
                         resolve_pattern_face_by_surface_radius(

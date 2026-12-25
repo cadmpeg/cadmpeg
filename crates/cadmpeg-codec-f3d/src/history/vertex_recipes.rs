@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Vertex recipe and edge treatment vertex history.
 
+use super::binding_histories::history_state_indexes;
 use super::body_closures::stable_ref;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
 use super::feature_states::{last_states, FeatureStates, StateIndex};
@@ -392,10 +393,6 @@ pub(super) fn prepare_edge_treatment_vertex_history<'a>(
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Vec<(usize, usize, VertexHistoryJob<'a>)> {
-    let mut history_indices = HashMap::new();
-    for (index, history) in histories.iter().enumerate() {
-        history_indices.insert(std::ptr::from_ref::<AsmHistory>(history), index);
-    }
     let mut jobs = Vec::new();
     for (position, operand) in operands.iter_mut().enumerate() {
         operand.recipe.resolution = None;
@@ -417,14 +414,8 @@ pub(super) fn prepare_edge_treatment_vertex_history<'a>(
         let Some((history, _, previous)) = scope_state_pair(scope, held) else {
             continue;
         };
-        let Some(&history_index) = history_indices.get(&std::ptr::from_ref::<AsmHistory>(history))
-        else {
-            continue;
-        };
-        let Some(previous_index) = history
-            .states()
-            .iter()
-            .position(|state| std::ptr::eq(state, previous))
+        let Some((history_index, previous_index)) =
+            history_state_indexes(histories, history, previous)
         else {
             continue;
         };

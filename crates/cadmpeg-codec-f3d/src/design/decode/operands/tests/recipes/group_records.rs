@@ -491,6 +491,8 @@ fn a_pattern_face_seed_group_member_is_a_face_operand() {
                 .collect::<Vec<_>>()
             };
             assert_eq!(operands(1), [100]);
+            // The parameter owners can precede the group.
+            assert_eq!(operands(4), [100]);
             assert!(operands(0).is_empty());
         });
     });
