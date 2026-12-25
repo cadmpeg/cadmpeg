@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{complete, replaced_edges, ReplacedEdges};
-use crate::design::edge_resolve::first_side_pair_note;
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
+use crate::design::edge_resolve::{first_side_pair_note, treated_pieces_note};
 use crate::test_support::history::{
     edge_sample, face_edge_transition, history_scope, operand_group_wire, single_loop_faces,
 };
@@ -36,7 +36,23 @@ fn z() -> Vector3 {
 
 /// Edge `edge` along z at (`x`, 0) from height `start` to height `end`.
 fn upright(topology: &mut AsmHistoricalTopology, edge: i64, x: f64, [start, end]: [f64; 2]) {
-    let middle = Point3::new(x, 0.0, f64::midpoint(start, end));
+    let ends = [start, end].map(|height| Point3::new(x, 0.0, height));
+    straight(topology, edge, ends, z());
+}
+
+/// The straight edge `edge` between `ends` along the unit vector `direction`.
+fn straight(
+    topology: &mut AsmHistoricalTopology,
+    edge: i64,
+    ends: [Point3; 2],
+    direction: Vector3,
+) {
+    let [start, end] = ends;
+    let middle = Point3::new(
+        f64::midpoint(start.x, end.x),
+        f64::midpoint(start.y, end.y),
+        f64::midpoint(start.z, end.z),
+    );
     topology.edges.push(edge);
     topology
         .edge_curves
@@ -47,25 +63,25 @@ fn upright(topology: &mut AsmHistoricalTopology, edge: i64, x: f64, [start, end]
     topology.curve_axes.push(AsmHistoricalCurveAxis {
         curve: 100 + edge,
         origin: middle,
-        direction: z(),
+        direction,
     });
     topology
         .edge_samples
-        .push(edge_sample(edge, middle, Some(z())));
+        .push(edge_sample(edge, middle, Some(direction)));
     let (start_vertex, end_vertex) = (1_000 * edge + 1, 1_000 * edge + 2);
     topology.edge_vertices.push(AsmHistoricalEdge {
         edge,
         start_vertex,
         end_vertex,
     });
-    for (vertex, height) in [(start_vertex, start), (end_vertex, end)] {
+    for (vertex, position) in [(start_vertex, start), (end_vertex, end)] {
         topology.vertex_points.push(AsmHistoricalCarrierBinding {
             entity: vertex,
             carrier: vertex + 500,
         });
         topology.point_positions.push(AsmHistoricalPoint {
             point: vertex + 500,
-            position: Point3::new(x, 0.0, height),
+            position,
         });
     }
 }
@@ -147,6 +163,7 @@ fn found(replaced: &[(i64, Option<f64>)], passed: &[i64]) -> ReplacedEdges {
     ReplacedEdges {
         replaced: replaced.to_vec(),
         passed: passed.iter().copied().collect::<BTreeSet<_>>(),
+        ..ReplacedEdges::default()
     }
 }
 
@@ -470,4 +487,103 @@ fn a_member_whose_identity_names_another_edge_leaves_the_set_open() {
         assert_eq!(edges, [expected]);
         assert_eq!(losses.is_empty(), !completes);
     }
+}
+
+/// Edge 18 leaves the end of edge 17 at a right angle.
+fn crossing() -> AsmHistoricalTopology {
+    let mut topology = single_loop_faces(&[(10, &[17, 18]), (11, &[17, 18])]);
+    upright(&mut topology, 17, 0.0, [0.0, 4.0]);
+    let ends = [0.0, 5.0].map(|x| Point3::new(x, 0.0, 4.0));
+    straight(&mut topology, 18, ends, Vector3::new(1.0, 0.0, 0.0));
+    topology
+}
+
+/// A bevel along edge 17 of `crossing()`.
+fn one_bevel() -> AsmHistoricalTopology {
+    let mut output = output(&[[0.0, 4.0]]);
+    output.surface_planes.push(AsmHistoricalPlane {
+        surface: 120,
+        origin: Point3::new(1.0, 0.0, 0.0),
+        normal: Vector3::new(1.0, 1.0, 0.0),
+    });
+    output
+}
+
+const ONE_MEMBER: [(u32, &[i64]); 1] = [(50, &TIED)];
+
+#[test]
+fn a_member_takes_each_piece_that_the_step_treats() {
+    let seen = shown(&stacked(), &two_blends());
+    let members: [(u32, &[i64]); 2] = [(50, &TIED), (54, &[19])];
+    let mut own = member(54, &[19]);
+    own.resolved_edge_slot = Some(19);
+    let operands = [member(50, &TIED), own];
+    let set = (&members[..], GroupEdges::Unread, 3.0);
+    let (edges, losses) = completed_of(&[set], Some(seen), &operands, &[]);
+    assert_eq!(edges, [GroupEdges::state(1, [17, 18, 19]).assumed()]);
+    assert_eq!(losses, [treated_pieces_note(&group(43, &[50, 54]))]);
+}
+
+#[test]
+fn a_member_leaves_out_the_candidate_that_the_bevel_crosses() {
+    let seen = shown(&crossing(), &one_bevel());
+    assert_eq!(
+        seen,
+        ReplacedEdges {
+            crossed: BTreeSet::from([18]),
+            ..found(&[(17, None)], &[])
+        }
+    );
+    let set = (&ONE_MEMBER[..], GroupEdges::Unread, 3.0);
+    let (edges, losses) = completed(&[set], Some(seen));
+    assert_eq!(edges, [GroupEdges::state(1, [17]).assumed()]);
+    assert_eq!(losses, [treated_pieces_note(&group(43, &[50]))]);
+}
+
+#[test]
+fn a_member_with_an_open_candidate_stays_open() {
+    let set = || (&ONE_MEMBER[..], GroupEdges::Unread, 3.0);
+    let untreated = ReplacedEdges {
+        crossed: BTreeSet::from(TIED),
+        ..ReplacedEdges::default()
+    };
+    // Edge 18 is beside a new face that is not read, runs along the blend of
+    // edge 17, or has a blend of another radius.
+    for shown in [
+        untreated,
+        found(&[(17, Some(3.0))], &[]),
+        found(&[(17, Some(3.0))], &[18]),
+        found(&[(17, Some(3.0)), (18, Some(5.0))], &[]),
+    ] {
+        let (edges, losses) = completed(&[set()], Some(shown.clone()));
+        assert_eq!(edges, [GroupEdges::Unread], "{shown:?}");
+        assert!(losses.is_empty());
+    }
+}
+
+#[test]
+fn pieces_that_two_sets_can_have_stay_open() {
+    let seen = shown(&stacked(), &two_blends());
+    let other: [(u32, &[i64]); 1] = [(58, &[17, 19])];
+    let one = || (&ONE_MEMBER[..], GroupEdges::Unread, 3.0);
+    let (edges, _) = completed(
+        &[one(), (&other, GroupEdges::Unread, 3.0)],
+        Some(seen.clone()),
+    );
+    assert_eq!(edges, [GroupEdges::Unread, GroupEdges::Unread]);
+
+    let own: [(u32, &[i64]); 1] = [(58, &[18])];
+    let stated = GroupEdges::state(1, [18]);
+    let (edges, _) = completed(&[one(), (&own, stated.clone(), 3.0)], Some(seen));
+    assert_eq!(edges, [GroupEdges::Unread, stated]);
+}
+
+#[test]
+fn a_member_whose_readings_name_other_pieces_stays_open() {
+    let mut operand = member(50, &TIED);
+    operand.clause_edge_slots = vec![17];
+    let set = (&ONE_MEMBER[..], GroupEdges::Unread, 3.0);
+    let seen = shown(&stacked(), &two_blends());
+    let (edges, _) = completed_of(&[set], Some(seen), &[operand], &[]);
+    assert_eq!(edges, [GroupEdges::Unread]);
 }
