@@ -30,6 +30,18 @@ pub(super) mod joined;
 pub(super) mod overlap;
 pub(super) mod spatial;
 
+use std::collections::{HashMap, HashSet};
+
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+use std::f64::consts::TAU;
+
+use cadmpeg_ir::math::planar::circle;
+use cadmpeg_ir::math::planar::segment::{point_chord_distance, PlanarSegment};
+use cadmpeg_ir::math::planar::{encloses, ray_crosses};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::PositiveLength;
+
 use super::ResolvedProfileSelection;
 use crate::design::geometry::{
     atomic_sketch_regions, atomic_sketch_regions_cached, boundary_use_carrier,
@@ -44,14 +56,6 @@ use crate::history_records::{
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
 };
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::segment::{angle_in_sweep, point_chord_distance, PlanarSegment};
-use cadmpeg_ir::math::planar::{circle, encloses, ray_crosses};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveLength;
-use std::collections::{HashMap, HashSet};
-use std::f64::consts::TAU;
 
 const ARC_SEGMENTS: u32 = 64;
 const SAMPLE_GRID: u32 = 24;
@@ -121,199 +125,6 @@ impl PlaneFrame {
 
     pub(super) fn height(&self, point: Point3) -> f64 {
         point.vector_from(self.origin).dot(self.normal)
-    }
-}
-
-#[derive(Clone)]
-enum Piece {
-    Line(Point2, Point2),
-    /// From `start` radians through `sweep` radians; a negative sweep turns
-    /// clockwise.
-    Arc {
-        center: Point2,
-        radius: f64,
-        start: f64,
-        sweep: f64,
-    },
-}
-
-impl From<PlanarSegment> for Piece {
-    fn from(segment: PlanarSegment) -> Self {
-        match segment {
-            PlanarSegment::Line { start, end } => Self::Line(start, end),
-            PlanarSegment::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => Self::Arc {
-                center,
-                radius: radius.get(),
-                start: start_angle,
-                sweep: end_angle - start_angle,
-            },
-        }
-    }
-}
-
-impl Piece {
-    fn points(&self) -> [Point2; 3] {
-        match *self {
-            Piece::Line(start, end) => [
-                start,
-                Point2::new(f64::midpoint(start.u, end.u), f64::midpoint(start.v, end.v)),
-                end,
-            ],
-            Piece::Arc {
-                center,
-                radius,
-                start,
-                sweep,
-            } => [start, start + sweep / 2.0, start + sweep].map(|angle| {
-                Point2::new(
-                    center.u + radius * angle.cos(),
-                    center.v + radius * angle.sin(),
-                )
-            }),
-        }
-    }
-
-    fn same(&self, other: &Piece, tolerance: f64) -> bool {
-        let near = |a: Point2, b: Point2| distance(a, b) <= tolerance;
-        let ([start, middle, end], [other_start, other_middle, other_end]) =
-            (self.points(), other.points());
-        matches!(
-            (self, other),
-            (Piece::Line(..), Piece::Line(..)) | (Piece::Arc { .. }, Piece::Arc { .. })
-        ) && near(middle, other_middle)
-            && (near(start, other_start) && near(end, other_end)
-                || near(start, other_end) && near(end, other_start))
-    }
-
-    fn sides_of_middle(&self, offset: f64) -> Option<(Point2, Point2)> {
-        let (du, dv) = match *self {
-            Piece::Line(start, end) => {
-                let length = distance(start, end);
-                (length > 0.0).then_some(())?;
-                (-(end.v - start.v) / length, (end.u - start.u) / length)
-            }
-            Piece::Arc { center, radius, .. } => {
-                (radius > 0.0).then_some(())?;
-                let [_, middle, _] = self.points();
-                (
-                    (middle.u - center.u) / radius,
-                    (middle.v - center.v) / radius,
-                )
-            }
-        };
-        let [_, middle, _] = self.points();
-        Some((
-            Point2::new(middle.u + du * offset, middle.v + dv * offset),
-            Point2::new(middle.u - du * offset, middle.v - dv * offset),
-        ))
-    }
-
-    fn covered_by(&self, by: &[&Piece], tolerance: f64) -> bool {
-        match *self {
-            Piece::Line(start, end) => {
-                let length = distance(start, end);
-                if length <= tolerance {
-                    return false;
-                }
-                let (du, dv) = ((end.u - start.u) / length, (end.v - start.v) / length);
-                let along = |point: Point2| (point.u - start.u) * du + (point.v - start.v) * dv;
-                let across =
-                    |point: Point2| ((point.u - start.u) * dv - (point.v - start.v) * du).abs();
-                let intervals = by
-                    .iter()
-                    .filter_map(|other| match **other {
-                        Piece::Line(a, b) if across(a) <= tolerance && across(b) <= tolerance => {
-                            let (a, b) = (along(a), along(b));
-                            Some((a.min(b), a.max(b)))
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                intervals_cover(intervals, 0.0, length, tolerance)
-            }
-            Piece::Arc {
-                center,
-                radius,
-                start,
-                sweep,
-            } => {
-                let counterclockwise = |start: f64, sweep: f64| {
-                    if sweep >= 0.0 {
-                        (start, sweep)
-                    } else {
-                        (start + sweep, -sweep)
-                    }
-                };
-                let (first, length) = counterclockwise(start, sweep);
-                let mut intervals = Vec::new();
-                for other in by {
-                    let Piece::Arc {
-                        center: other_center,
-                        radius: other_radius,
-                        start: other_start,
-                        sweep: other_sweep,
-                    } = **other
-                    else {
-                        continue;
-                    };
-                    if distance(center, other_center) > tolerance
-                        || (radius - other_radius).abs() > tolerance
-                    {
-                        continue;
-                    }
-                    let (other_first, other_length) = counterclockwise(other_start, other_sweep);
-                    let offset = (other_first - first).rem_euclid(TAU);
-                    intervals.push((offset, offset + other_length));
-                    intervals.push((offset - TAU, offset - TAU + other_length));
-                }
-                intervals_cover(intervals, 0.0, length, tolerance / radius)
-            }
-        }
-    }
-
-    fn distance(&self, point: Point2) -> f64 {
-        match *self {
-            Piece::Line(start, end) => point_chord_distance(point, (start, end)),
-            Piece::Arc {
-                center,
-                radius,
-                start,
-                sweep,
-            } => {
-                let angle = (point.v - center.v).atan2(point.u - center.u);
-                if angle_in_sweep(angle, start, start + sweep, 0.0) {
-                    (distance(point, center) - radius).abs()
-                } else {
-                    let [first, _, last] = self.points();
-                    distance(point, first).min(distance(point, last))
-                }
-            }
-        }
-    }
-
-    fn push(&self, ring: &mut Vec<Point2>) {
-        match *self {
-            Piece::Line(start, _) => ring.push(start),
-            Piece::Arc {
-                center,
-                radius,
-                start,
-                sweep,
-            } => {
-                for k in 0..ARC_SEGMENTS {
-                    let angle = start + sweep * f64::from(k) / f64::from(ARC_SEGMENTS);
-                    ring.push(Point2::new(
-                        center.u + radius * angle.cos(),
-                        center.v + radius * angle.sin(),
-                    ));
-                }
-            }
-        }
     }
 }
 
@@ -1607,21 +1418,6 @@ fn polyline_slack(points: &[Point2]) -> f64 {
         .map(|pair| distance(pair[0], pair[1]))
         .fold(0.0, f64::max)
         / 8.0
-}
-
-fn intervals_cover(mut intervals: Vec<(f64, f64)>, from: f64, to: f64, slack: f64) -> bool {
-    intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut reach = from;
-    for (low, high) in intervals {
-        if reach >= to - slack {
-            break;
-        }
-        if low > reach + slack {
-            return false;
-        }
-        reach = reach.max(high);
-    }
-    reach >= to - slack
 }
 
 fn unique_state(
