@@ -11,11 +11,14 @@ use cadmpeg_ir::units::{FinitePoint3, Tolerances};
 use crate::container::{Container, EntryContent};
 use crate::om::datum_csys::datum_csys_references;
 use crate::om::feature_constructions::{
-    parse_blend_construction, parse_chamfer_construction, parse_cylinder_construction,
-    parse_draft_construction, parse_extrude_construction, parse_mirror_construction,
-    parse_revolve_construction, parse_shell_construction, parse_tube_construction, ResolvedBlend,
-    ResolvedChamfer, ResolvedCylinder, ResolvedDraft, ResolvedExtrude, ResolvedMirror,
-    ResolvedRevolve, ResolvedShell, ResolvedTube,
+    parse_blend_construction, parse_block_construction, parse_chamfer_construction,
+    parse_cylinder_construction, parse_draft_construction, parse_extrude_construction,
+    parse_hole_construction, parse_mirror_construction, parse_pattern_construction,
+    parse_revolve_construction, parse_shell_construction, parse_sphere_construction,
+    parse_thicken_construction, parse_tube_construction, ResolvedBlend, ResolvedBlock,
+    ResolvedChamfer, ResolvedCylinder, ResolvedDraft, ResolvedExtrude, ResolvedHole,
+    ResolvedMirror, ResolvedPattern, ResolvedRevolve, ResolvedShell, ResolvedSphere,
+    ResolvedThicken, ResolvedTube,
 };
 use crate::om::model_objects::{
     common_frame_datum_reference_index, extract_datum_reference_index, parse_datum_axis,
@@ -47,10 +50,15 @@ pub(super) struct ModelProjection {
     pub(super) drafts: BTreeMap<u64, ResolvedDraft>,
     pub(super) mirrors: BTreeMap<u64, ResolvedMirror>,
     pub(super) cylinders: BTreeMap<u64, ResolvedCylinder>,
+    pub(super) spheres: BTreeMap<u64, ResolvedSphere>,
+    pub(super) blocks: BTreeMap<u64, ResolvedBlock>,
+    pub(super) thickens: BTreeMap<u64, ResolvedThicken>,
+    pub(super) holes: BTreeMap<u64, ResolvedHole>,
+    pub(super) patterns: BTreeMap<u64, ResolvedPattern>,
 }
 
 impl ModelProjection {
-    pub(super) fn build(container: &Container, tolerances: &Tolerances) -> Self {
+    pub(super) fn build(container: &Container, tolerances: &Tolerances, length_scale: f64) -> Self {
         let mut projection = Self::default();
         let Ok(om_sections) = container.om_sections() else {
             return projection;
@@ -293,6 +301,57 @@ impl ModelProjection {
                             parse_cylinder_construction(record.payload(), &ext_links, exp_tables)
                         {
                             projection.cylinders.insert(label_offset, cyl);
+                        }
+                    }
+                    "SPHERE" => {
+                        if let Some(sphere) = parse_sphere_construction(
+                            record.payload(),
+                            &ext_links,
+                            exp_tables,
+                            length_scale,
+                        ) {
+                            projection.spheres.insert(label_offset, sphere);
+                        }
+                    }
+                    "BLOCK" => {
+                        if let Some(block) = parse_block_construction(
+                            record.payload(),
+                            &ext_links,
+                            exp_tables,
+                            length_scale,
+                            tolerances,
+                        ) {
+                            projection.blocks.insert(label_offset, block);
+                        }
+                    }
+                    "THICKEN_SHEET" => {
+                        if let Some(thicken) =
+                            parse_thicken_construction(record.payload(), &ext_links, exp_tables)
+                        {
+                            projection.thickens.insert(label_offset, thicken);
+                        }
+                    }
+                    "SIMPLE HOLE" | "HOLE PACKAGE" | "CBORE_HOLE" | "CSUNK_HOLE" => {
+                        if let Some(hole) = parse_hole_construction(
+                            record.payload(),
+                            record.label().value,
+                            &ext_links,
+                            tables,
+                            exp_tables,
+                            length_scale,
+                        ) {
+                            projection.holes.insert(label_offset, hole);
+                        }
+                    }
+                    "Pattern Feature" | "Pattern Geometry" => {
+                        if let Some(pattern) = parse_pattern_construction(
+                            record.payload(),
+                            &ext_links,
+                            tables,
+                            exp_tables,
+                            length_scale,
+                        ) {
+                            projection.patterns.insert(label_offset, pattern);
                         }
                     }
                     _ => {}
