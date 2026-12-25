@@ -1040,7 +1040,7 @@ pub(crate) enum F3dLossCode {
     HistoricalEdgeSelectionLeftoverAssumed,
     /// A treatment group whose members' first sides name three faces takes
     /// the one distinct assignment of edges that two of each member's faces
-    /// share.
+    /// share, or members that share their candidate edges take all of them.
     HistoricalEdgeSelectionFirstSidePairAssumed,
     HistoricalEdgeSelectionSideNeighborAssumed,
     /// The two-clause tail of a `SurfaceExtend` recipe selects an edge that the

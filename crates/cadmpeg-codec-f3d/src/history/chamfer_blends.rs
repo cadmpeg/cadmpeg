@@ -16,7 +16,7 @@ use std::collections::HashSet;
 const CHAMFER_SETBACK_TOLERANCE: f64 = 1.0e-6;
 /// Dot product of the unit tangent of an edge and the unit normal of a bevel
 /// plane that an edge along the bevel has.
-const CHAMFER_ALONG_TOLERANCE: f64 = 1.0e-9;
+pub(super) const CHAMFER_ALONG_TOLERANCE: f64 = 1.0e-9;
 /// Smallest dot product of the unit normal of a bevel plane and a unit
 /// direction across a support from which a setback distance is read.
 const CHAMFER_ACROSS_MINIMUM: f64 = 1.0e-6;

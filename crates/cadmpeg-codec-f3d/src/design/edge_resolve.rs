@@ -435,12 +435,19 @@ fn treatment_group(
         )));
     }
     if complete && assumptions.first_side_pair {
-        losses.push(crate::loss::F3dLossCode::HistoricalEdgeSelectionFirstSidePairAssumed.note(format!(
-            "Group {} is read with the assumption that each member whose first side names two or three faces selects an edge that two of those faces share, and that the members select distinct edges.",
-            group.id
-        )));
+        losses.push(first_side_pair_note(group));
     }
     selection
+}
+
+/// The loss of a set that is read from the first sides of its members.
+pub(crate) fn first_side_pair_note(
+    group: &DesignConstructionOperandGroup,
+) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::HistoricalEdgeSelectionFirstSidePairAssumed.note(format!(
+        "Group {} is read with the assumption that each member whose first side names two or three faces selects an edge that two of those faces share, and that the members select distinct edges.",
+        group.id
+    ))
 }
 
 fn mark_side_neighbor_selection(
@@ -1421,12 +1428,18 @@ fn clause_edge_group_assignment(operands: &[&DesignEdgeOperand]) -> Option<Vec<i
     if let Some(edges) = unique_edges(&candidate_sets) {
         return Some(edges);
     }
+    covering_edges(&candidate_sets)
+}
+
+/// The edges that the members name together, ascending, when they are as many
+/// as the members and each member can take one of its own candidates.
+fn covering_edges(candidate_sets: &[Vec<i64>]) -> Option<Vec<i64>> {
     let edges = candidate_sets
         .iter()
         .flatten()
         .copied()
         .collect::<BTreeSet<_>>();
-    if edges.len() != operands.len() || distinct_edges(&candidate_sets).is_none() {
+    if edges.len() != candidate_sets.len() || distinct_edges(candidate_sets).is_none() {
         return None;
     }
     Some(edges.into_iter().collect())
@@ -2268,6 +2281,12 @@ fn primary_side_changed_group_candidate_sets(
 fn primary_side_changed_group_assignment(operands: &[&DesignEdgeOperand]) -> Option<Vec<i64>> {
     let candidate_sets = primary_side_changed_group_candidate_sets(operands)?;
     unique_edges(&candidate_sets)
+}
+
+/// The edges of a group whose first-side candidates admit several assignments
+/// and are together as many as its members.
+pub(crate) fn first_side_shared_edges(operands: &[&DesignEdgeOperand]) -> Option<Vec<i64>> {
+    covering_edges(&primary_side_changed_group_candidate_sets(operands)?)
 }
 
 /// Settle any members forced to a single distinct edge by fixed-point
