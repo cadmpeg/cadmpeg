@@ -1,0 +1,175 @@
+{
+  "entries": [
+    {
+      "name": "Document.xml",
+      "payload_len": 68708,
+      "payload_sha256": "1fa2f2f5e6aa14a0c4303ac1aa449cc04411e44aa95cc69629482ed8dce39636"
+    },
+    {
+      "name": "Box.Shape.brp",
+      "payload_len": 8938,
+      "payload_sha256": "8892d7abc0f1a4c8e3a79711ce55321fee697f838b0a0f45b7b5dafe88477eee"
+    },
+    {
+      "name": "AlongZ30.Shape.brp",
+      "payload_len": 665,
+      "payload_sha256": "bd42ebc74bc0519a57b7f0efd5fb28b686ff0029bdc0af6152f2d4b245860171"
+    },
+    {
+      "name": "AlongZMinus30.Shape.brp",
+      "payload_len": 665,
+      "payload_sha256": "14267fca9798f49b9e92929589ac53f6a1787e9f26388c87d20d93a65d4ce3f6"
+    },
+    {
+      "name": "AlongZ200.Shape.brp",
+      "payload_len": 667,
+      "payload_sha256": "130403fde04e69eae8133deae60b8e002d1b4dcc0f17e831b9ea75cd3f3d3500"
+    },
+    {
+      "name": "AgainstZ30.Shape.brp",
+      "payload_len": 667,
+      "payload_sha256": "08aad453b87f0bb4e1a9f5fd18ff93035e6e50bfa35c7df182d4a5fe393765bc"
+    },
+    {
+      "name": "AgainstZMinus30.Shape.brp",
+      "payload_len": 667,
+      "payload_sha256": "906c4d80662115fc5f33e40186fd2177f5703bafd1e82f7eb780c952a5ec0fff"
+    },
+    {
+      "name": "AgainstZ200.Shape.brp",
+      "payload_len": 667,
+      "payload_sha256": "dc768427740c04ca20b129fc2cd0e0411a4bbcda08da3cefb18e60191d300823"
+    },
+    {
+      "name": "AgainstX30.Shape.brp",
+      "payload_len": 667,
+      "payload_sha256": "6e9d11fedffa53695d55c0b521a3e3a86718136d885d04d2f86fe0538ea9f2cc"
+    },
+    {
+      "name": "AgainstXMinus30.Shape.brp",
+      "payload_len": 667,
+      "payload_sha256": "1c40dfe5e97f53988f071eed61352f0dfdc902db33547b03761de7ed06ec0538"
+    },
+    {
+      "name": "AgainstX200.Shape.brp",
+      "payload_len": 669,
+      "payload_sha256": "15e8507e045752df90d4adb2fdf0e069a55ee523fdf750d211e42683d68d5db9"
+    },
+    {
+      "name": "Tilted30.Shape.brp",
+      "payload_len": 667,
+      "payload_sha256": "415e03bfe4aa0e28a4bba8eb38383c067895f0505f91ef0dca2078f5f65f4bdf"
+    },
+    {
+      "name": "TiltedMinus30.Shape.brp",
+      "payload_len": 667,
+      "payload_sha256": "191341f0db3ee5cf2d18d036d21b2fb20e776c9a283721f766df86a75d62b43e"
+    },
+    {
+      "name": "Tilted200.Shape.brp",
+      "payload_len": 666,
+      "payload_sha256": "e31a832cede1f4487d2420219dc5c39c3389ead5e3779929f9319ca69fdc9c2d"
+    },
+    {
+      "name": "Helix.Shape.brp",
+      "payload_len": 5980,
+      "payload_sha256": "696b1a0ba1a06e7a3d645979f0b72ac2bd380e30492889455686e9478eab6660"
+    }
+  ],
+  "report": {
+    "census": {
+      "basis": "ir_arenas",
+      "counts": {
+        "appearance_bindings": 0,
+        "appearances": 0,
+        "articulations": 0,
+        "assets": 0,
+        "attributes": 0,
+        "bodies": 2,
+        "coedges": 24,
+        "colliders": 0,
+        "curves": 17,
+        "declared_measures": 0,
+        "design.arrangements": 0,
+        "design.configurations": 0,
+        "design.containers": 1,
+        "design.evaluations": 0,
+        "design.features": 14,
+        "design.parameters": 33,
+        "design.programs": 0,
+        "design.publications": 0,
+        "design.scopes": 1,
+        "design.sheet_metal_rules": 0,
+        "design.sketch_constraints": 0,
+        "design.sketch_entities": 0,
+        "design.sketches": 0,
+        "design.spatial_sketch_constraints": 0,
+        "design.spatial_sketch_entities": 0,
+        "design.spatial_sketches": 0,
+        "design.spreadsheets": 0,
+        "drawings": 0,
+        "edges": 16,
+        "faces": 6,
+        "loops": 6,
+        "mass_properties": 0,
+        "native.fcstd.applications": 15,
+        "native.fcstd.attachments": 14,
+        "native.fcstd.byte_coverage": 1,
+        "native.fcstd.document": 1,
+        "native.fcstd.entries": 15,
+        "native.fcstd.extensions": 14,
+        "native.fcstd.logical_ledger": 585,
+        "native.fcstd.objects": 15,
+        "native.fcstd.physical_ledger": 106,
+        "native.fcstd.properties": 285,
+        "native.fcstd.string_tables": 1,
+        "occurrences": 0,
+        "pcurves": 24,
+        "physical_materials": 0,
+        "physics_scenes": 0,
+        "pmi": 0,
+        "point_clouds": 0,
+        "points": 13,
+        "presentation_layers": 0,
+        "procedural_curves": 0,
+        "procedural_surfaces": 1,
+        "process.features": 0,
+        "process.groups": 0,
+        "process.machines": 0,
+        "process.operations": 0,
+        "process.parameters": 0,
+        "process.presets": 0,
+        "process.programs": 0,
+        "process.setups": 0,
+        "process.states": 0,
+        "process.toolpaths": 0,
+        "process.tools": 0,
+        "product_definitions": 1,
+        "regions": 2,
+        "rigid_bodies": 0,
+        "shells": 2,
+        "solver_settings": 0,
+        "subds": 0,
+        "surfaces": 7,
+        "surfaces_unknown_geometry": 0,
+        "tessellations": 0,
+        "vertices": 13
+      }
+    },
+    "identity": {
+      "kind": "native",
+      "target": "fcstd:schema-4"
+    },
+    "losses": [],
+    "notes": [
+      "semantic FCStd archive written for fcstd:schema-4 (SchemaVersion=4 FileVersion=1)",
+      "unsupported retained entries and unedited XML records were preserved"
+    ],
+    "write_path": {
+      "fidelity": {
+        "kind": "not_consumed"
+      },
+      "kind": "patched"
+    }
+  }
+}

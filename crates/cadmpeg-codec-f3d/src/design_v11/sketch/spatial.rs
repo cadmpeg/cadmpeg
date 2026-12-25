@@ -20,14 +20,13 @@ use cadmpeg_ir::design::stated_relation::{
     CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
 use super::relations::{native_operands, qualified, stored_options};
 use super::{Scope, Sketches, SpatialRecords as Stored};
@@ -208,17 +207,9 @@ fn curve(geometry: &Geometry) -> Result<SpatialCurve, &'static str> {
     };
     match geometry {
         Geometry::Point { position } => Ok(SpatialCurve::Point(*position)),
-        Geometry::Line { start, end } => {
-            let along = end.get().vector_from(start.get());
-            FiniteVector3::new(along)
-                .and_then(UnitVector3::normalized_nonzero)
-                .zip(IncreasingParameterInterval::new([0.0, along.norm()]))
-                .map(|(direction, range)| {
-                    let line = InlineCurve::Line(LineCurve::new(*start, direction));
-                    bounded(line, Some(range))
-                })
-                .ok_or("line")
-        }
+        Geometry::Line { start, end } => BoundedCurve::segment(*start, *end)
+            .map(SpatialCurve::Bounded)
+            .ok_or("line"),
         Geometry::Circle {
             center,
             normal,

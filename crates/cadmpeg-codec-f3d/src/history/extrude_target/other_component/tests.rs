@@ -20,8 +20,8 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::{extrusion, travel};
 use crate::test_support::history::{
-    bounded_face_member, changed_boundary_operand, face_name_tag, history_scope,
-    operand_group_wire, tetrahedron_topology, two_scope_timeline,
+    authored_timeline, bounded_face_member, changed_boundary_operand, face_name_tag, history_scope,
+    operand_group_wire, tetrahedron_topology,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
@@ -258,7 +258,7 @@ fn run_scopes(
             withdrawn,
             naming_spaces: &[naming_space(20, TARGET, "a"), naming_space(30, OWN, "b")],
             scopes: &scopes,
-            timelines: &[two_scope_timeline(STREAM, order.map(u64::from))],
+            timelines: &[authored_timeline(STREAM, &order.map(u64::from))],
             histories,
             scope_histories: &scope_histories,
             linear_tolerance: 1.0e-8,

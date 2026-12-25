@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::end_order::sense_at_vertices;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::{
@@ -13,8 +14,9 @@ use cadmpeg_ir::geometry::procedural_curves::{
 use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralCurveId, SurfaceId, VertexId};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::Edge;
+use cadmpeg_ir::topology::{Edge, Sense};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::{bounded_occurrence_range, B5Graph};
@@ -225,23 +227,15 @@ pub(super) fn orient_b5_supports_to_edge(
     endpoints: [[f64; 3]; 2],
     tolerances: [f64; 2],
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let ends = endpoints.map(Point3::from);
     for support in supports {
-        let Some([start, end]) = lifts.endpoints(support)? else {
+        let Some(images) = lifts.endpoints(support)? else {
             continue;
         };
-        let forward_residuals = [distance(start, endpoints[0]), distance(end, endpoints[1])];
-        let reversed_residuals = [distance(end, endpoints[0]), distance(start, endpoints[1])];
-        let forward = forward_residuals
-            .iter()
-            .zip(tolerances)
-            .all(|(residual, tolerance)| *residual <= tolerance);
-        let reversed = reversed_residuals
-            .iter()
-            .zip(tolerances)
-            .all(|(residual, tolerance)| *residual <= tolerance);
-        let reversed_is_closer = reversed_residuals[0].max(reversed_residuals[1])
-            < forward_residuals[0].max(forward_residuals[1]);
-        if reversed && (!forward || reversed_is_closer) {
+        let sense = sense_at_vertices(images.map(Point3::from), ends, |image, end| {
+            image.distance(ends[end]) <= tolerances[end]
+        });
+        if sense == Some(Sense::Reversed) {
             support.2.swap(0, 1);
         }
     }

@@ -137,30 +137,26 @@ impl<'a> Properties<'a> {
         }
     }
 
+    /// The items of property `name`, where `read` takes each of them.
+    fn values<T>(&self, name: &str, read: impl Fn(&Item<'a>) -> Option<T>) -> Option<Vec<T>> {
+        let items = self.items(name);
+        (!items.is_empty()).then(|| items.iter().map(read).collect())?
+    }
+
     /// The one integer, or the counted integers, of property `name`.
     pub(crate) fn integers(&self, name: &str) -> Option<Vec<i32>> {
-        let integers = self
-            .items(name)
-            .iter()
-            .map(|item| match item {
-                Item::Integer(value) => Some(*value),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()?;
-        (!integers.is_empty()).then_some(integers)
+        self.values(name, |item| match item {
+            Item::Integer(value) => Some(*value),
+            _ => None,
+        })
     }
 
     /// The one real, or the counted reals, of property `name`.
     pub(crate) fn reals(&self, name: &str) -> Option<Vec<f64>> {
-        let reals = self
-            .items(name)
-            .iter()
-            .map(|item| match item {
-                Item::Real(value) => Some(*value),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()?;
-        (!reals.is_empty()).then_some(reals)
+        self.values(name, |item| match item {
+            Item::Real(value) => Some(*value),
+            _ => None,
+        })
     }
 
     pub(crate) fn text(&self, name: &str) -> Option<Text<'a>> {
@@ -173,16 +169,11 @@ impl<'a> Properties<'a> {
     /// The one text, or the counted texts, of property `name`. A null item is
     /// an empty text.
     pub(crate) fn texts(&self, name: &str) -> Option<Vec<&'a str>> {
-        let texts = self
-            .items(name)
-            .iter()
-            .map(|item| match item {
-                Item::Text(text) => Some(text.entry.value.as_str()),
-                Item::Null => Some(""),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()?;
-        (!texts.is_empty()).then_some(texts)
+        self.values(name, |item| match item {
+            Item::Text(text) => Some(text.entry.value.as_str()),
+            Item::Null => Some(""),
+            _ => None,
+        })
     }
 
     pub(crate) fn octets(&self, name: &str) -> &'a [u8] {
