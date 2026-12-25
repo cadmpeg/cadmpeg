@@ -1047,7 +1047,7 @@ fn decode_header_chunk(
                 *slot = construction;
             }
         }
-        if let Some(operation) = exact_modify_operation(bytes, records, &scope) {
+        if let Some(operation) = exact_modify_operation(bytes, records, &scope, class_types) {
             losses.extend(marked_move_transform_loss(
                 bytes,
                 records,

@@ -2,11 +2,12 @@
 //! Composition of a root layer stack into a stage (spec §8).
 //!
 //! Each stage prim holds its sites: the prim and variant bodies that give it
-//! opinions, from strong to weak. Arcs add sites from the layer stack of
-//! their layer, or from the layer stack of the layer that their asset
-//! names; arcs to layers that did not open stay as [`External`] arcs on the
-//! prim. Attribute and metadata lookups resolve the strongest opinion over
-//! the sites.
+//! opinions, from strong to weak. The sites of one path in one layer stack
+//! are a node, and the arcs of a node come from its composed list
+//! operations. Arcs add sites from the layer stack of their layer, or from
+//! the layer stack of the layer that their asset names; arcs to layers that
+//! did not open stay as [`External`] arcs on the prim. Attribute and metadata
+//! lookups resolve the strongest opinion over the sites.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,7 +17,7 @@ use cadmpeg_core::CodecError;
 use crate::layers::Layers;
 use crate::text::syntax::{
     AttributeField, AttributeSpec, AttributeValue, DictionaryValue, Layer, ListOp, MetaItem,
-    MetaValue, PathList, PrimBody, PrimSpec, PropertySpec, Reference, RelationshipField,
+    MetaValue, Number, PathList, PrimBody, PrimSpec, PropertySpec, Reference, RelationshipField,
     RelationshipSpec, Specifier, Value,
 };
 
@@ -56,6 +57,9 @@ pub(crate) struct Site<'l> {
     /// Whether a path outside `from` names the same stage path. A path
     /// outside the root of a reference or payload names nothing.
     pub(crate) keeps_outside: bool,
+    /// The node of the site in the composition of its prim: the sites of one
+    /// node are the specifications of one path in the layers of one stack.
+    node: usize,
 }
 
 impl Site<'_> {
@@ -231,35 +235,23 @@ impl<'l> Prim<'l> {
         })
     }
 
-    /// The applied API schemas: the `apiSchemas` list operations of the
-    /// sites, weakest first.
+    /// The applied API schemas.
     pub(crate) fn api_schemas(&self) -> BTreeSet<&'l str> {
-        let mut schemas = BTreeSet::new();
-        for site in self.sites.iter().rev() {
-            for item in site.metadata.iter().filter(|item| item.key == "apiSchemas") {
-                let MetaValue::Value(Value::List(values)) = &item.value else {
-                    continue;
-                };
-                let names = values.iter().filter_map(|value| match value {
-                    Value::String(name) | Value::Identifier(name) => Some(name.as_str()),
-                    _ => None,
-                });
-                match item.list_op {
-                    None => {
-                        schemas.clear();
-                        schemas.extend(names);
-                    }
-                    Some(ListOp::Delete) => {
-                        for name in names {
-                            schemas.remove(name);
-                        }
-                    }
-                    Some(ListOp::Reorder) => {}
-                    Some(_) => schemas.extend(names),
-                }
-            }
-        }
-        schemas
+        let statements = |site: &Site<'l>| {
+            metadata_statements(site, "apiSchemas", |value| match value {
+                MetaValue::Value(Value::List(values)) => values
+                    .iter()
+                    .filter_map(|value| match value {
+                        Value::String(name) | Value::Identifier(name) => Some(name.as_str()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            })
+        };
+        composed_list(&self.sites, statements, |name| *name)
+            .into_iter()
+            .collect()
     }
 
     /// The strongest authored type name.
@@ -348,18 +340,21 @@ impl<'l> Prim<'l> {
 
     /// The connection targets of attribute `name`, as stage paths.
     pub(crate) fn connections(&self, name: &str) -> Vec<String> {
-        for (site, spec) in self.attribute_specs(name) {
-            if let AttributeField::Connect(list) = &spec.field {
-                return match list {
-                    PathList::None => Vec::new(),
-                    PathList::Paths(paths) => paths
-                        .iter()
-                        .filter_map(|path| site.map_path(path))
-                        .collect(),
-                };
+        self.composed_paths(Site::map_path, |property| match property {
+            PropertySpec::Attribute(attribute) if attribute.name == name => {
+                match &attribute.field {
+                    AttributeField::Connect(PathList::None) => {
+                        Some((attribute.list_op, Vec::new()))
+                    }
+                    AttributeField::Connect(PathList::Paths(paths)) => Some((
+                        attribute.list_op,
+                        paths.iter().map(String::as_str).collect(),
+                    )),
+                    _ => None,
+                }
             }
-        }
-        Vec::new()
+            _ => None,
+        })
     }
 
     /// The strongest string metadata value on relationship `name`.
@@ -400,44 +395,36 @@ impl<'l> Prim<'l> {
         name: &str,
         map: impl Fn(&Site<'l>, &str) -> Option<String>,
     ) -> Vec<String> {
-        let mut prepended = Vec::new();
-        let mut appended = Vec::new();
-        for site in &self.sites {
-            for property in site.body.properties.iter().rev() {
-                let PropertySpec::Relationship(relationship) = property else {
-                    continue;
-                };
-                if relationship.name != name {
-                    continue;
-                }
-                let paths = relationship_paths(relationship);
-                match relationship.list_op {
-                    None => {
-                        if matches!(relationship.field, RelationshipField::Declared) {
-                            continue;
-                        }
-                        let explicit: Vec<String> =
-                            paths.iter().filter_map(|path| map(site, path)).collect();
-                        if prepended.is_empty() && appended.is_empty() {
-                            return explicit;
-                        }
-                        prepended.extend(explicit);
-                        return prepended.into_iter().chain(appended).collect();
-                    }
-                    Some(ListOp::Prepend) => {
-                        prepended.extend(paths.iter().filter_map(|path| map(site, path)));
-                    }
-                    Some(ListOp::Append | ListOp::Add) => {
-                        appended.extend(paths.iter().filter_map(|path| map(site, path)));
-                    }
-                    Some(ListOp::Delete | ListOp::Reorder) => {}
-                }
+        self.composed_paths(map, |property| match property {
+            PropertySpec::Relationship(relationship) if relationship.name == name => {
+                relationship_paths(relationship).map(|paths| (relationship.list_op, paths))
             }
-        }
-        prepended.into_iter().chain(appended).collect()
+            _ => None,
+        })
     }
 
-    /// Names of the properties of this prim, strong site first.
+    /// The paths that the list operations of a property compose to.
+    /// `statement` gives the operation and the paths that a property
+    /// specification states.
+    fn composed_paths(
+        &self,
+        map: impl Fn(&Site<'l>, &str) -> Option<String>,
+        statement: impl Fn(&'l PropertySpec) -> Option<Statement<&'l str>>,
+    ) -> Vec<String> {
+        let statements = |site: &Site<'l>| {
+            let body: &'l PrimBody = site.body;
+            body.properties
+                .iter()
+                .filter_map(&statement)
+                .map(|(op, paths)| {
+                    let paths = paths.into_iter().filter_map(|path| map(site, path));
+                    (op, paths.collect())
+                })
+                .collect()
+        };
+        composed_list(&self.sites, statements, String::as_str)
+    }
+
     /// The layer of the strongest spec of attribute `name`.
     pub(crate) fn attribute_layer(&self, name: &str) -> Option<usize> {
         self.attribute_specs(name)
@@ -452,6 +439,7 @@ impl<'l> Prim<'l> {
             .map(|(_, spec)| spec.type_name.as_str())
     }
 
+    /// The names of the properties of this prim.
     pub(crate) fn property_names(&self) -> BTreeSet<&'l str> {
         self.sites
             .iter()
@@ -460,14 +448,17 @@ impl<'l> Prim<'l> {
     }
 }
 
-fn relationship_paths(relationship: &RelationshipSpec) -> Vec<&str> {
+/// The target paths that a relationship specification states, or `None` for
+/// a bare declaration.
+fn relationship_paths(relationship: &RelationshipSpec) -> Option<Vec<&str>> {
     match &relationship.field {
-        RelationshipField::Declared | RelationshipField::Targets(PathList::None) => Vec::new(),
+        RelationshipField::Declared => None,
+        RelationshipField::Targets(PathList::None) => Some(Vec::new()),
         RelationshipField::Targets(PathList::Paths(paths)) => {
-            paths.iter().map(String::as_str).collect()
+            Some(paths.iter().map(String::as_str).collect())
         }
         RelationshipField::DefaultTarget(path) | RelationshipField::BracketTarget(path) => {
-            vec![path.as_str()]
+            Some(vec![path.as_str()])
         }
     }
 }
@@ -519,47 +510,92 @@ fn strip_path_prefix<'p>(path: &'p str, prefix: &str) -> Option<&'p str> {
     (rest.is_empty() || rest.starts_with('/') || rest.starts_with('.')).then_some(rest)
 }
 
-/// The items a list-op field states, in effective order (§4.2).
-fn list_items<'m, T>(
-    metadata: &'m [MetaItem],
-    key: &str,
-    items: impl Fn(&'m MetaValue) -> Option<&'m [T]>,
-) -> Vec<&'m T> {
-    let mut explicit = None;
-    let mut prepended = Vec::new();
-    let mut appended = Vec::new();
-    for item in metadata.iter().filter(|item| item.key == key) {
-        let values: Vec<&T> = items(&item.value)
-            .map(|slice| slice.iter().collect())
-            .unwrap_or_default();
-        match item.list_op {
-            None => explicit = Some(values),
-            Some(ListOp::Prepend) => prepended = values,
-            Some(ListOp::Append | ListOp::Add) => appended.extend(values),
-            Some(ListOp::Delete | ListOp::Reorder) => {}
+/// One list-op statement: its operation, or `None` for an explicit list, and
+/// its items.
+type Statement<T> = (Option<ListOp>, Vec<T>);
+
+/// The list that the statements of `sites`, strong to weak, compose to
+/// (§4.2). `key` gives what two equal items share.
+fn composed_list<'l, T, K: Ord + ?Sized>(
+    sites: &[Site<'l>],
+    statements: impl Fn(&Site<'l>) -> Vec<Statement<T>>,
+    key: impl Fn(&T) -> &K,
+) -> Vec<T> {
+    let mut list = Vec::new();
+    for site in sites.iter().rev() {
+        apply_statements(&mut list, statements(site), &key);
+    }
+    list
+}
+
+/// Applies the statements of one specification to the weaker items `list`
+/// (§4.2).
+fn apply_statements<T, K: Ord + ?Sized>(
+    list: &mut Vec<T>,
+    mut statements: Vec<Statement<T>>,
+    key: impl Fn(&T) -> &K,
+) {
+    if let Some(explicit) = statements.iter().rposition(|(op, _)| op.is_none()) {
+        *list = statements.swap_remove(explicit).1;
+        return;
+    }
+    statements.sort_by_key(|(op, _)| match op {
+        None | Some(ListOp::Delete) => 0,
+        Some(ListOp::Add) => 1,
+        Some(ListOp::Prepend) => 2,
+        Some(ListOp::Append) => 3,
+        Some(ListOp::Reorder) => 4,
+    });
+    for (op, mut items) in statements {
+        match op {
+            Some(ListOp::Add) => {
+                let held: BTreeSet<&K> = list.iter().map(&key).collect();
+                items.retain(|item| !held.contains(key(item)));
+                list.extend(items);
+            }
+            Some(ListOp::Reorder) => {
+                *list = reorder(std::mem::take(list), items.iter().map(&key), &key);
+            }
+            None | Some(ListOp::Delete | ListOp::Prepend | ListOp::Append) => {
+                let stated: BTreeSet<&K> = items.iter().map(&key).collect();
+                list.retain(|item| !stated.contains(key(item)));
+                match op {
+                    Some(ListOp::Prepend) => drop(list.splice(0..0, items)),
+                    Some(ListOp::Append) => list.extend(items),
+                    _ => {}
+                }
+            }
         }
     }
-    explicit.unwrap_or_else(|| prepended.into_iter().chain(appended).collect())
 }
 
-fn references(metadata: &[MetaItem], key: &str) -> Vec<Reference> {
-    list_items(metadata, key, |value| match value {
-        MetaValue::References(items) | MetaValue::Payloads(items) => Some(items.as_slice()),
-        _ => None,
-    })
-    .into_iter()
-    .cloned()
-    .collect()
+/// The statements of metadata field `key` of `site`. `items` gives the items
+/// of a value.
+fn metadata_statements<'l, T>(
+    site: &Site<'l>,
+    key: &str,
+    items: impl Fn(&'l MetaValue) -> Vec<T>,
+) -> Vec<Statement<T>> {
+    let metadata: &'l [MetaItem] = site.metadata;
+    metadata
+        .iter()
+        .filter(|item| item.key == key)
+        .map(|item| (item.list_op, items(&item.value)))
+        .collect()
 }
 
-fn class_paths(metadata: &[MetaItem], key: &str) -> Vec<String> {
-    list_items(metadata, key, |value| match value {
-        MetaValue::Paths(paths) => Some(paths.as_slice()),
-        _ => None,
-    })
-    .into_iter()
-    .cloned()
-    .collect()
+/// The layer paths of the classes that arc `key` of `node` targets.
+fn class_paths(node: &[Site<'_>], key: &str) -> Vec<String> {
+    let statements = |site: &Site<'_>| {
+        metadata_statements(site, key, |value| match value {
+            MetaValue::Paths(paths) => paths
+                .iter()
+                .map(|path| resolve_relative(&site.spec_path, path))
+                .collect(),
+            _ => Vec::new(),
+        })
+    };
+    composed_list(node, statements, String::as_str)
 }
 
 /// The variant selections a site states.
@@ -601,11 +637,34 @@ struct Composer<'c, 'a, 'l, 'p> {
 struct Expansion<'l> {
     /// The sites, in strength order.
     sites: Vec<Site<'l>>,
+    /// The number of nodes that hold the sites.
+    nodes: usize,
+    /// The references and payloads to layers that did not open.
+    external: Vec<External>,
     /// The variants that no selection chooses.
     unselected: usize,
     /// The arc targets already expanded, by layer stack, path, and whether the
     /// target keeps targets outside its root.
     visited: BTreeSet<(usize, String, bool)>,
+}
+
+/// The layer that a reference or payload names.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum ArcLayer {
+    /// The layer stack of the reference itself.
+    Own,
+    Opened(usize),
+    /// A layer that did not open, by its path from the input.
+    Unopened(String),
+}
+
+/// What two statements of one reference or payload share.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ReferenceKey {
+    layer: ArcLayer,
+    prim_path: Option<String>,
+    /// The bits of the time offset and scale.
+    retiming: [u64; 2],
 }
 
 /// The kind of a composition arc to a prim of a layer stack.
@@ -621,12 +680,16 @@ enum ArcKind {
 /// can add descendants that no specification of the layer holds.
 fn composes_more(spec: &PrimSpec) -> bool {
     !spec.body.variant_sets.is_empty()
-        || ["references", "payload"]
-            .into_iter()
-            .any(|key| !references(&spec.metadata, key).is_empty())
-        || ["inherits", "specializes"]
-            .into_iter()
-            .any(|key| !class_paths(&spec.metadata, key).is_empty())
+        || spec.metadata.iter().any(|item| {
+            let arcs = match &item.value {
+                MetaValue::References(items) | MetaValue::Payloads(items) => !items.is_empty(),
+                MetaValue::Paths(paths) => {
+                    matches!(item.key.as_str(), "inherits" | "specializes") && !paths.is_empty()
+                }
+                _ => false,
+            };
+            arcs && !matches!(item.list_op, Some(ListOp::Delete | ListOp::Reorder))
+        })
 }
 
 /// A layer path in the namespace of a layer stack.
@@ -712,7 +775,7 @@ pub(crate) fn compose<'l>(
         }
     }
     if let Some(order) = root_order {
-        root_names = reorder(root_names, order);
+        root_names = reorder(root_names, order.iter().map(String::as_str), |name| *name);
     }
     for name in root_names {
         let path = format!("/{name}");
@@ -769,22 +832,70 @@ fn local_site<'l>(spec: &'l PrimSpec, path: &str, layer: usize) -> Site<'l> {
         layer,
         stack: 0,
         keeps_outside: true,
+        node: 0,
     }
 }
 
-/// `names` in the order a reorder list states (§5.2).
-fn reorder<'n>(names: Vec<&'n str>, order: &[String]) -> Vec<&'n str> {
-    if order.is_empty() {
-        return names;
+/// `list` in the order of a reorder statement (§4.2, §5.2). Each item that
+/// `order` names moves with the items behind it that `order` does not name,
+/// and the items before the first named one stay first. `key` gives the name
+/// of an item.
+fn reorder<'k, T, K: Ord + ?Sized + 'k>(
+    list: Vec<T>,
+    order: impl Iterator<Item = &'k K>,
+    key: impl Fn(&T) -> &K,
+) -> Vec<T> {
+    let mut places = BTreeMap::new();
+    for (name, place) in order.zip(1_usize..) {
+        places.entry(name).or_insert(place);
     }
-    let available: BTreeSet<_> = names.iter().copied().collect();
-    let listed: BTreeSet<_> = order.iter().map(String::as_str).collect();
-    let mut ordered: Vec<&'n str> = order
-        .iter()
-        .filter_map(|name| available.get(name.as_str()).copied())
+    let mut place = 0;
+    let mut placed: Vec<(usize, T)> = list
+        .into_iter()
+        .map(|item| {
+            place = places.get(key(&item)).copied().unwrap_or(place);
+            (place, item)
+        })
         .collect();
-    ordered.extend(names.into_iter().filter(|name| !listed.contains(*name)));
-    ordered
+    placed.sort_by_key(|(place, _)| *place);
+    placed.into_iter().map(|(_, item)| item).collect()
+}
+
+/// The nodes of the selected variants of `node`, one for each variant set, in
+/// the order of the strongest statement of each set. Adds the number of the
+/// other variants to `unselected`.
+fn selected_variants<'l>(
+    node: &[Site<'l>],
+    chosen: &BTreeMap<String, String>,
+    unselected: &mut usize,
+) -> Vec<Vec<Site<'l>>> {
+    let mut nodes: Vec<Vec<Site<'l>>> = Vec::new();
+    let mut places: BTreeMap<&'l str, usize> = BTreeMap::new();
+    for site in node {
+        let body: &'l PrimBody = site.body;
+        for set in &body.variant_sets {
+            for variant in &set.variants {
+                if Some(&variant.name) != chosen.get(&set.name) {
+                    *unselected += 1;
+                    continue;
+                }
+                let place = *places.entry(&set.name).or_insert(nodes.len());
+                if place == nodes.len() {
+                    nodes.push(Vec::new());
+                }
+                if let Some(sites) = nodes.get_mut(place) {
+                    sites.push(Site {
+                        metadata: &variant.metadata,
+                        body: &variant.body,
+                        specifier: None,
+                        type_name: None,
+                        ..site.clone()
+                    });
+                }
+            }
+        }
+    }
+    nodes
 }
 
 impl<'l> Composer<'_, '_, 'l, '_> {
@@ -796,20 +907,54 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             .clone()
     }
 
-    /// The stack root and layer path of the prim that an arc to another
-    /// layer targets, or `None` when the layer did not open.
-    fn external_target(&self, layer: usize, reference: &Reference) -> Option<StackPath> {
-        let target = self.layers.resolve(layer, reference.asset.as_deref()?)?;
-        let path = match &reference.prim_path {
-            Some(path) => path.clone(),
-            None => self
-                .layers
-                .all
-                .get(target)
-                .and_then(|loaded| default_prim(&loaded.layer))
-                .unwrap_or_default(),
+    /// The references or payloads that field `key` of `node` states, each with
+    /// its asset path.
+    fn references(&self, node: &[Site<'l>], key: &str) -> Vec<(ReferenceKey, Option<&'l str>)> {
+        let statements = |site: &Site<'l>| {
+            metadata_statements(site, key, |value| match value {
+                MetaValue::References(items) | MetaValue::Payloads(items) => items
+                    .iter()
+                    .map(|item| self.reference(site, item))
+                    .collect(),
+                _ => Vec::new(),
+            })
         };
-        Some((target, path))
+        composed_list(node, statements, |(key, _)| key)
+    }
+
+    fn reference(
+        &self,
+        site: &Site<'l>,
+        reference: &'l Reference,
+    ) -> (ReferenceKey, Option<&'l str>) {
+        let asset = reference.asset.as_deref();
+        let layer = match asset {
+            None => ArcLayer::Own,
+            Some(asset) => self.layers.resolve(site.layer, asset).map_or_else(
+                || {
+                    let path = self.layers.path_from_input(Some(site.layer), asset);
+                    ArcLayer::Unopened(path.strip_prefix("./").unwrap_or(&path).to_owned())
+                },
+                ArcLayer::Opened,
+            ),
+        };
+        let prim_path = reference.prim_path.as_deref().map(|path| match layer {
+            ArcLayer::Own => resolve_relative(&site.spec_path, path),
+            ArcLayer::Opened(_) | ArcLayer::Unopened(_) => path.to_owned(),
+        });
+        let bits = |number: &Option<Number>, unauthored: f64| {
+            number
+                .as_ref()
+                .map_or(unauthored, |number| number.float)
+                .to_bits()
+        };
+        let retiming = [bits(&reference.offset, 0.0), bits(&reference.scale, 1.0)];
+        let key = ReferenceKey {
+            layer,
+            prim_path,
+            retiming,
+        };
+        (key, asset)
     }
 
     /// Composes the prim at `path` from its seed sites and adds it, with its
@@ -823,7 +968,9 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         in_instance: Option<(usize, String)>,
     ) -> Result<Option<usize>, CodecError> {
         let _depth = self.ctx.enter_nested("usd_compose_prim")?;
-        let sites = self.expand_all(path, seeds)?;
+        let Expansion {
+            sites, external, ..
+        } = self.expand_all(path, seeds)?;
         let specifier = sites
             .iter()
             .filter_map(|site| site.specifier)
@@ -845,7 +992,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             parent,
             children: Vec::new(),
             sites,
-            external: Vec::new(),
+            external,
             instance_key: None,
             in_instance,
         };
@@ -854,7 +1001,6 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             return Ok(None);
         }
         self.ctx.charge_entities(1, "usd_stage_prim")?;
-        prim.external = self.external_arcs(&prim);
         let instance = prim.metadata_bool("instanceable") == Some(true)
             && prim.in_instance.is_none()
             && (prim.sites.iter().any(|site| site.origin == Origin::Arc)
@@ -931,14 +1077,12 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                     layer: site.layer,
                     stack: site.stack,
                     keeps_outside: site.keeps_outside,
+                    node: site.node,
                 });
             }
         }
         let names = match order {
-            Some(order) => reorder(names.iter().map(String::as_str).collect(), order)
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
+            Some(order) => reorder(names, order.iter().map(String::as_str), String::as_str),
             None => names,
         };
         names
@@ -952,14 +1096,14 @@ impl<'l> Composer<'_, '_, 'l, '_> {
 
     /// Expands seed sites through their arcs, recomputing variant
     /// selections until they settle.
-    fn expand_all(&mut self, path: &str, seeds: &[Site<'l>]) -> Result<Vec<Site<'l>>, CodecError> {
+    fn expand_all(&mut self, path: &str, seeds: &[Site<'l>]) -> Result<Expansion<'l>, CodecError> {
         let mut chosen: BTreeMap<String, String> = BTreeMap::new();
         let mut expansion = Expansion::default();
         for _ in 0..SELECTION_PASSES {
             expansion = Expansion::default();
-            for seed in seeds {
+            for node in seeds.chunk_by(|left, right| left.node == right.node) {
                 let mut stack = vec![(0, path.to_owned())];
-                self.expand(seed.clone(), path, &chosen, &mut stack, &mut expansion)?;
+                self.expand(node.to_vec(), path, &chosen, &mut stack, &mut expansion)?;
             }
             let mut next = BTreeMap::new();
             for site in &expansion.sites {
@@ -969,98 +1113,84 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             }
             if next == chosen {
                 self.tally.unselected_variants += expansion.unselected;
-                return Ok(expansion.sites);
+                return Ok(expansion);
             }
             chosen = next;
         }
-        Ok(expansion.sites)
+        Ok(expansion)
     }
 
-    /// Appends `site` and, in strength order, the sites its arcs add
-    /// (§8.1): inherits, selected variants, references, payloads, and
+    /// Appends the sites of `node`, the specifications of one path in the
+    /// layers of one stack, and, in strength order, the sites that their arcs
+    /// add (§8.1): inherits, selected variants, references, payloads, and
     /// specializes.
     fn expand(
         &mut self,
-        site: Site<'l>,
+        node: Vec<Site<'l>>,
         stage_path: &str,
         chosen: &BTreeMap<String, String>,
         stack: &mut Vec<StackPath>,
         out: &mut Expansion<'l>,
     ) -> Result<(), CodecError> {
         let _depth = self.ctx.enter_nested("usd_compose_arc")?;
-        let metadata = site.metadata;
-        let body = site.body;
-        let anchor = site.spec_path.clone();
-        let (from, to, origin) = (site.from.clone(), site.to.clone(), site.origin);
-        let (layer, layer_stack, keeps_outside) = (site.layer, site.stack, site.keeps_outside);
-        out.sites.push(site);
-        for target in class_paths(metadata, "inherits") {
+        let Some((layer_stack, keeps_outside)) =
+            node.first().map(|site| (site.stack, site.keeps_outside))
+        else {
+            return Ok(());
+        };
+        let [inherits, specializes] =
+            ["inherits", "specializes"].map(|key| class_paths(&node, key));
+        let references = ["references", "payload"].map(|key| self.references(&node, key));
+        let variants = selected_variants(&node, chosen, &mut out.unselected);
+        let index = out.nodes;
+        out.nodes += 1;
+        out.sites.extend(node.into_iter().map(|site| Site {
+            node: index,
+            ..site
+        }));
+        for target in inherits {
             self.arc_site(
-                (
-                    layer_stack,
-                    &resolve_relative(&anchor, &target),
-                    keeps_outside,
-                    ArcKind::Class,
-                ),
+                (layer_stack, &target, keeps_outside, ArcKind::Class),
                 stage_path,
                 chosen,
                 stack,
                 out,
             )?;
         }
-        for set in &body.variant_sets {
-            let choice = chosen.get(&set.name);
-            for variant in &set.variants {
-                if Some(&variant.name) != choice {
-                    out.unselected += 1;
-                    continue;
-                }
-                let variant_site = Site {
-                    metadata: &variant.metadata,
-                    body: &variant.body,
-                    specifier: None,
-                    type_name: None,
-                    spec_path: anchor.clone(),
-                    from: from.clone(),
-                    to: to.clone(),
-                    origin,
-                    layer,
-                    stack: layer_stack,
-                    keeps_outside,
-                };
-                self.expand(variant_site, stage_path, chosen, stack, out)?;
-            }
+        for variant in variants {
+            self.expand(variant, stage_path, chosen, stack, out)?;
         }
-        for key in ["references", "payload"] {
-            for reference in references(metadata, key) {
-                if let Some(asset) = &reference.asset {
-                    let Some((target_stack, target)) = self.external_target(layer, &reference)
-                    else {
-                        continue;
-                    };
-                    if target.is_empty() {
-                        self.tally.missing_targets.insert(format!("@{asset}@"));
+        for (payload, references) in [false, true].into_iter().zip(references) {
+            for (reference, asset) in references {
+                let (target_stack, target) = match reference.layer {
+                    ArcLayer::Own => (layer_stack, reference.prim_path),
+                    ArcLayer::Opened(root) => {
+                        let target = reference.prim_path.or_else(|| {
+                            let loaded = self.layers.all.get(root)?;
+                            default_prim(&loaded.layer)
+                        });
+                        (root, target)
+                    }
+                    ArcLayer::Unopened(_) => {
+                        let arc = External {
+                            asset: asset.unwrap_or_default().to_owned(),
+                            prim_path: reference.prim_path,
+                            payload,
+                        };
+                        if !out.external.contains(&arc) {
+                            out.external.push(arc);
+                        }
                         continue;
                     }
-                    self.arc_site(
-                        (target_stack, &target, false, ArcKind::Reference),
-                        stage_path,
-                        chosen,
-                        stack,
-                        out,
-                    )?;
-                    continue;
-                }
-                let Some(target) = reference.prim_path.as_deref() else {
+                };
+                let Some(target) = target.filter(|target| !target.is_empty()) else {
+                    if let Some(asset) = asset {
+                        self.tally.missing_targets.insert(format!("@{asset}@"));
+                    }
                     continue;
                 };
                 self.arc_site(
-                    (
-                        layer_stack,
-                        &resolve_relative(&anchor, target),
-                        false,
-                        ArcKind::Reference,
-                    ),
+                    (target_stack, &target, false, ArcKind::Reference),
                     stage_path,
                     chosen,
                     stack,
@@ -1068,14 +1198,9 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                 )?;
             }
         }
-        for target in class_paths(metadata, "specializes") {
+        for target in specializes {
             self.arc_site(
-                (
-                    layer_stack,
-                    &resolve_relative(&anchor, &target),
-                    keeps_outside,
-                    ArcKind::Class,
-                ),
+                (layer_stack, &target, keeps_outside, ArcKind::Class),
                 stage_path,
                 chosen,
                 stack,
@@ -1130,8 +1255,9 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             return Ok(());
         }
         stack.push((target_stack, target.to_owned()));
-        for (layer, spec) in specs {
-            let site = Site {
+        let node = specs
+            .into_iter()
+            .map(|(layer, spec)| Site {
                 metadata: &spec.metadata,
                 body: &spec.body,
                 specifier: Some(spec.specifier),
@@ -1143,14 +1269,12 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                 layer,
                 stack: target_stack,
                 keeps_outside,
-            };
-            if let Err(error) = self.expand(site, stage_path, chosen, stack, out) {
-                stack.pop();
-                return Err(error);
-            }
-        }
+                node: 0,
+            })
+            .collect();
+        let expanded = self.expand(node, stage_path, chosen, stack, out);
         stack.pop();
-        Ok(())
+        expanded
     }
 
     /// Whether layer stack `target_stack` has no prim at `target`, where its
@@ -1179,33 +1303,6 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             }
         }
         true
-    }
-
-    /// The references and payloads of a composed prim to layers that did
-    /// not open.
-    fn external_arcs(&self, prim: &Prim<'l>) -> Vec<External> {
-        let mut external = Vec::new();
-        for site in &prim.sites {
-            for (key, payload) in [("references", false), ("payload", true)] {
-                for reference in references(site.metadata, key) {
-                    let Some(asset) = reference.asset.clone() else {
-                        continue;
-                    };
-                    if self.external_target(site.layer, &reference).is_some() {
-                        continue;
-                    }
-                    let arc = External {
-                        asset,
-                        prim_path: reference.prim_path.clone(),
-                        payload,
-                    };
-                    if !external.contains(&arc) {
-                        external.push(arc);
-                    }
-                }
-            }
-        }
-        external
     }
 }
 

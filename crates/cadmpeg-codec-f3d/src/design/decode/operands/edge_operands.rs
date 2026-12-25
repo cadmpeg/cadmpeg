@@ -279,6 +279,11 @@ pub(crate) fn decode_edge_operands(
     Ok(out)
 }
 
+/// The id of the corner operand at `offset` of the native stream `stream`.
+pub(crate) fn treatment_vertex_operand_id(stream: &str, offset: u64) -> String {
+    format!("{stream}:edge-treatment-vertex-operand#{offset}")
+}
+
 /// Decode vertex-recipe members retained inside edge-treatment groups.
 pub(crate) fn decode_edge_treatment_vertex_operands(
     scan: &ContainerScan,
@@ -348,11 +353,7 @@ pub(crate) fn decode_edge_treatment_vertex_operands(
             };
 
             out.push(DesignEdgeTreatmentVertexOperand {
-                id: design_record_id(
-                    stream,
-                    ":edge-treatment-vertex-operand#",
-                    header.byte_offset,
-                ),
+                id: treatment_vertex_operand_id(stream, header.byte_offset),
                 scope_record_index: scope.record_index,
                 scope_reference_ordinal,
                 group_record_index: group.record_index,

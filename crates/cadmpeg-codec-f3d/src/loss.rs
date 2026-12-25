@@ -528,7 +528,8 @@ pub(crate) enum F3dLossCode {
     FeatureShellRemovedFaceUnresolved,
     /// A datum element input names no unique entity of its entering state.
     FeatureDatumElementUnresolved,
-    /// A datum reference selects the sole entity of its decoded topology recipe.
+    /// A datum reference selects the sole entity of its decoded topology recipe, or
+    /// the vertices of one of several body histories that agree with the datum.
     FeatureDatumRecipeAssumed,
     /// A simple datum face recipe selects its sole referenced candidate.
     FeatureDatumReferencedFaceAssumed,
@@ -1457,7 +1458,7 @@ pub(crate) enum F3dLossCode {
     /// A Revolve scope frame matches no admitted Revolve form; its
     /// construction stays undecoded.
     FeatureRevolveFrameUnmatched,
-    /// A marked `Move` or `Modify` transform record breaks a type, frame-length, or form-word rule of the rigid-transform record, or a `MoveFace` transform record breaks a frame-length or form-word rule.
+    /// A marked `Move`, `Align`, or `Modify` transform record breaks a type, frame-length, or form-word rule of the rigid-transform record or has another readable frame, or a `MoveFace` transform record breaks a frame-length or form-word rule.
     FeatureMoveTransformAssumed,
     /// A form-2 rigid-transform record stores four references whose effect on its stored motion is unresolved.
     FeatureMoveTransformReferencesAssumed,
