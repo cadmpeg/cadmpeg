@@ -36,19 +36,10 @@ pub(super) fn placement() -> DesignSketchPlacement {
 
 pub(super) fn owner(evaluated_value: f64) -> DesignParameterOwner {
     DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        id: format!("{STREAM}:design-parameter-owner#{OWNER}"),
-        byte_offset: 0,
-        frame_length: 104,
-        class_tag: class_tag("292"),
-        record_index: OWNER,
-        scope_record_index: 10,
-        local_ordinal: 0,
         evaluated_value,
-        evaluated_value_offset: 40,
         parameter_record_index: PARAMETER,
-        owned_ordinal: 0,
-        variant: Some(0),
         companion_record_index: COMPANION,
+        ..crate::design::test_support::parameter_owner_wire(STREAM, 10, OWNER)
     })
     .unwrap()
 }

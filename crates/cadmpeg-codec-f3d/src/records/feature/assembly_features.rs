@@ -269,8 +269,7 @@ cadmpeg_core::named_optional_field!(
     "occurrence_key_offset"
 );
 /// External occurrence and placement joined through a `Component Insert` scope.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignComponentInsertConstructionWire")]
 pub(crate) struct DesignComponentInsertConstruction {
     /// Scope-owned relation record.
@@ -291,27 +290,6 @@ pub(crate) struct DesignComponentInsertConstruction {
     /// Explicit scope-local placement and its optional repeated carrier location.
     /// Absence is the encoded identity form.
     pub(crate) placement: Option<DesignComponentInsertMatrix>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static COMPONENT_INSERT_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignComponentInsertConstruction {
-    fn clone(&self) -> Self {
-        COMPONENT_INSERT_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            relation_record_index: self.relation_record_index,
-            carrier_record_index: self.carrier_record_index,
-            occurrence_identity: self.occurrence_identity,
-            neutron_role: self.neutron_role.clone(),
-            neutron_role_offset: self.neutron_role_offset,
-            occurrence_key: self.occurrence_key.clone(),
-            placement: self.placement.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -682,8 +660,7 @@ const MATRIX_BYTES: u64 = 128;
 const GUID_KEY_UNITS: usize = 36;
 
 /// One exact local component-occurrence carrier.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignComponentOccurrenceWire")]
 pub(crate) struct DesignComponentOccurrence {
     /// Stable native record identity.
@@ -816,35 +793,6 @@ pub(crate) enum DesignOccurrenceAttributeValue {
     Text(String),
     /// `IntrinsicMetaTypeIString`: an LP-UTF16 string.
     InternedText(String),
-}
-
-#[cfg(test)]
-thread_local! {
-    static COMPONENT_OCCURRENCE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignComponentOccurrence {
-    fn clone(&self) -> Self {
-        COMPONENT_OCCURRENCE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            class_tag: self.class_tag.clone(),
-            record_index: self.record_index,
-            byte_offset: self.byte_offset,
-            component_record_index: self.component_record_index,
-            component_guid: self.component_guid.clone(),
-            occurrence_guid: self.occurrence_guid.clone(),
-            placement: self.placement,
-            owner_entity: self.owner_entity,
-            frame: self.frame.clone(),
-            path_discriminator: self.path_discriminator,
-            owner_type_guid: self.owner_type_guid.clone(),
-            current_pose: self.current_pose.clone(),
-            operation_pose: self.operation_pose.clone(),
-            instance_name: self.instance_name.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

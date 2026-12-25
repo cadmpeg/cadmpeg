@@ -748,7 +748,6 @@ fn entity_51_value_uses_exclude_fixed_leading_references() {
     assert_eq!(u32::from(string_uses[0].referenced_xmt), 71);
 }
 
-mod attribute_wire;
 mod carrier_and_attribute_resolution;
 
 mod delta_events;

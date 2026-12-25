@@ -11,7 +11,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{AppearanceId, CurveId, ProceduralCurveId, RegionId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::tessellation::Tessellation;
-use cadmpeg_ir::topology::Region;
+use cadmpeg_ir::topology::{Region, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -968,7 +968,11 @@ fn pmi_dropped_by_schema_without_semantic_pmi_is_charged() {
         assert_eq!(charged, 1, "{}", schema.file_schema());
         assert!(report.losses.iter().any(|loss| {
             loss.code == StepLossCode::PmiAnnotationNotWritten.kind()
-                && loss.message.contains(&format!("{annotations} PMI"))
+                && ir
+                    .model
+                    .pmi
+                    .iter()
+                    .all(|annotation| loss.message.contains(annotation.id.as_str()))
         }));
     }
 }
@@ -1475,4 +1479,51 @@ fn source_native_record_reduction_is_reported() {
         omitted,
         ["the STEP write omits 1 native record(s) of `f3d` arena `asm_histories` which the STEP writer does not write"]
     );
+}
+
+/// Two vertices that four edges join, two each way, with the uses of the two
+/// ways apart in the list: more than one closed walk uses each edge once.
+#[test]
+fn a_loop_out_of_order_with_more_than_one_walk_is_reported() {
+    use cadmpeg_ir::topology::{LoopBoundary, LoopRing};
+
+    let mut ir = unit_cube().expect("the cube");
+    let mut uses = ir.geometry.loops[0].coedges().to_vec();
+    let ends = |ir: &CadIr, id: &cadmpeg_ir::ids::CoedgeId| {
+        let coedge = (ir.geometry.coedges.iter())
+            .find(|coedge| &coedge.id == id)
+            .unwrap();
+        let mut edges = ir.geometry.edges.iter();
+        let edge = edges.find(|edge| edge.id == coedge.edge).unwrap();
+        let ends = edge.ends.as_ref().unwrap();
+        match coedge.sense {
+            Sense::Forward => (ends.start.clone(), ends.end.clone()),
+            Sense::Reversed => (ends.end.clone(), ends.start.clone()),
+        }
+    };
+    let (first, second) = ends(&ir, &uses[0]);
+    let (third, fourth) = ends(&ir, &uses[2]);
+    for edge in &mut ir.geometry.edges {
+        let ends = edge.ends.as_mut().unwrap();
+        for vertex in [&mut ends.start, &mut ends.end] {
+            if *vertex == third {
+                *vertex = first.clone();
+            } else if *vertex == fourth {
+                *vertex = second.clone();
+            }
+        }
+    }
+    let reported = |ir: &CadIr| {
+        let (_, report) = written_step(ir, StepSchema::Ap214);
+        has_loss(
+            &report.losses,
+            StepLossCode::LoopNoContinuousOrdering.kind(),
+            &[ir.geometry.loops[0].id.as_str()],
+        )
+    };
+    assert!(!reported(&ir));
+    uses.swap(1, 2);
+    ir.geometry.loops[0].boundary =
+        LoopBoundary::Ring(LoopRing::new(uses, Vec::new()).expect("a ring"));
+    assert!(reported(&ir));
 }

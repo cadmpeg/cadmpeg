@@ -2,7 +2,7 @@
 //! Unit scaling of solved carriers tests only what scaling can break.
 
 use super::ScaleRefusal;
-use crate::geometry::analytic::{ConeSurface, EllipseCurve, LineCurve, PlaneSurface};
+use crate::geometry::analytic::{ConeSurface, EllipseCurve, LineCurve, PlaneSurface, TorusSurface};
 use crate::geometry::sampled::{
     GeometryLayoutError, PolygonalSurface, PolylineCurve, PolylineSamples, PolylineVertex,
 };
@@ -652,4 +652,33 @@ fn surface_cache_fit_scales_with_its_poles_and_refuses_overflow() {
             "cache_fit_tolerance must be finite"
         ))
     );
+}
+
+#[test]
+fn a_scaled_torus_keeps_the_direction_of_its_parameters() {
+    let torus = |radii: [f64; 2]| {
+        let torus = TorusSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            radii[0],
+            radii[1],
+        )
+        .expect("a torus fixture");
+        SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
+            torus.center(),
+            *torus.frame(),
+            torus.major_radius(),
+            torus.minor_radius(),
+            true,
+        ))
+    };
+    let scaled = torus([3.0, 1.0])
+        .scaled(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            scale(2.0),
+        )
+        .expect("fixture scaling admission")
+        .expect("a scaled torus");
+    assert_eq!(scaled, torus([6.0, 2.0]));
 }

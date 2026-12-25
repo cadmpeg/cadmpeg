@@ -20,6 +20,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 
+use super::datums::parallel_plane_offset;
 use super::sketch_projection::is_profile_stream_sketch;
 use crate::loss::SldprtLossCode;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -538,15 +539,13 @@ impl Trace {
 fn same_loop_geometry(marker: &Sketch, stream: &Sketch, entities: &EntityIndex<'_>) -> bool {
     let frames = match (marker.resolved_placement(), stream.resolved_placement()) {
         (Some(left), Some(right)) => {
-            let (Some(left_normal), Some(right_normal)) =
-                (left.1.get().unit(), right.1.get().unit())
-            else {
-                return false;
-            };
-            let apart = right.0.get().vector_from(left.0.get()).dot(right_normal);
-            if left_normal.cross(right_normal).norm() > PARALLEL_SINE
-                || apart.abs() > LINEAR_RESOLUTION_MM
-            {
+            let one_plane = parallel_plane_offset(
+                (right.0.get(), right.1.get()),
+                (left.0.get(), left.1.get()),
+                PARALLEL_SINE,
+            )
+            .is_some_and(|(apart, _)| apart.abs() <= LINEAR_RESOLUTION_MM);
+            if !one_plane {
                 return false;
             }
             (Some(left), Some(right))

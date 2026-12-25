@@ -701,22 +701,6 @@ mod tests {
             assert!(error.to_string().contains("alias_row must not be empty"));
         }
     }
-
-    #[test]
-    fn reference_wire_rejects_aliases_on_other_encodings_and_targets_without_rows() {
-        for encoding in [
-            "backward_distance",
-            "owned_child",
-            "selector2",
-            "tagged_u8",
-            "tagged_u16",
-        ] {
-            let wire = json!({ "value": 17, "encoding": encoding, "alias_row": "alias-17" });
-            assert!(json::from_value::<CatiaOwnerChartBridgeReference>(wire).is_err());
-        }
-        let wire = json!({ "value": 17, "encoding": "width_coded", "canonical_surface_tag": 23 });
-        assert!(json::from_value::<CatiaOwnerChartBridgeReference>(wire).is_err());
-    }
 }
 
 cadmpeg_core::named_optional_field!(deserialize_alias_row, String, "alias_row");

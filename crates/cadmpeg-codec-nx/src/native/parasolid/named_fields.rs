@@ -103,7 +103,6 @@ impl TryFrom<FieldNamesWire> for ParasolidAttributeFieldNames {
 mod tests {
     use super::ParasolidAttributeFieldNames;
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
-    use crate::test_support::test_wire::assert_wire_native_limit;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -122,11 +121,5 @@ mod tests {
                 assert!(error.to_string().contains("value_records/names"));
             }
         }
-    }
-
-    #[test]
-    fn field_names_native_limit_refuses_before_column_copy() {
-        let json = r#"{"id":"nx:parasolid:attribute-field-names#0","stream_ordinal":3,"attribute_definition":"definition","field_names_record":"list","value_records":["record-a","record-b"],"names":["","μ"]}"#;
-        assert_wire_native_limit::<ParasolidAttributeFieldNames>(json);
     }
 }

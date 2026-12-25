@@ -10,18 +10,17 @@
 //! union of the profiles and the outline of the union of the far faces cover
 //! each other, carrier by carrier over their whole intervals.
 
-use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
-use std::f64::consts::TAU;
-
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
-use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::PositiveLength;
-
 use super::{
     face_outlines_cover_caps, far_caps, polygon_area, push_polyline, Cap, CapPlane, PlaneFrame,
     Step, PARALLEL_CAP,
 };
+use crate::design::geometry::loop_nesting::loops_lie_apart;
+use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
 use crate::history_records::AsmHistory;
+use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::PositiveLength;
+use std::f64::consts::TAU;
 
 pub(in crate::design::profile_select) fn profiles_agree(
     sketch: &SpatialSketch,
@@ -31,33 +30,9 @@ pub(in crate::design::profile_select) fn profiles_agree(
     state_ids: (i64, i64),
     tolerance: f64,
 ) -> bool {
-    let Some(first) = selected
-        .first()
-        .and_then(|index| sketch.profiles.get(usize::try_from(*index).ok()?))
-    else {
+    let Some((frame, caps)) = profile_caps(sketch, entities, selected, tolerance) else {
         return false;
     };
-    let Some(frame) = PlaneFrame::of_plane(first.origin.get(), Vector3::from(first.normal)) else {
-        return false;
-    };
-    let mut caps = Vec::new();
-    for index in selected {
-        let Some(profile) = usize::try_from(*index)
-            .ok()
-            .and_then(|index| sketch.profiles.get(index))
-        else {
-            return false;
-        };
-        if (Vector3::from(profile.normal).dot(frame.normal()).abs() - 1.0).abs() > PARALLEL_CAP
-            || frame.height(profile.origin.get()).abs() > tolerance
-        {
-            return false;
-        }
-        let Some(cap) = profile_cap(&frame, sketch, profile, entities, tolerance) else {
-            return false;
-        };
-        caps.push(cap);
-    }
     let Some(step) = Step::of(histories, state_ids) else {
         return false;
     };
@@ -69,6 +44,43 @@ pub(in crate::design::profile_select) fn profiles_agree(
     far.abs() > tolerance
         && !faces.iter().any(Cap::assumed)
         && face_outlines_cover_caps(&caps, &faces, tolerance)
+}
+
+/// Whether the `selected` profiles of `sketch` lie on one plane and every two
+/// of them provably lie apart there, so that their curves close into the loops
+/// of these profiles and each loop bounds a region of its own.
+pub(in crate::design::profile_select) fn profiles_lie_apart(
+    sketch: &SpatialSketch,
+    entities: &[SpatialSketchEntity],
+    selected: &[u32],
+    tolerance: f64,
+) -> bool {
+    profile_caps(sketch, entities, selected, tolerance)
+        .is_some_and(|(_, caps)| loops_lie_apart(caps.into_iter().map(|cap| cap.pieces).collect()))
+}
+
+/// The plane of the `selected` profiles of `sketch` and their boundaries on
+/// it. `None` when the profiles do not lie on one plane or a boundary is no cap.
+fn profile_caps(
+    sketch: &SpatialSketch,
+    entities: &[SpatialSketchEntity],
+    selected: &[u32],
+    tolerance: f64,
+) -> Option<(PlaneFrame, Vec<Cap>)> {
+    let profile = |index: &u32| sketch.profiles.get(usize::try_from(*index).ok()?);
+    let first = selected.first().and_then(profile)?;
+    let frame = PlaneFrame::of_plane(first.origin.get(), Vector3::from(first.normal))?;
+    let mut caps = Vec::new();
+    for index in selected {
+        let profile = profile(index)?;
+        if (Vector3::from(profile.normal).dot(frame.normal()).abs() - 1.0).abs() > PARALLEL_CAP
+            || frame.height(profile.origin.get()).abs() > tolerance
+        {
+            return None;
+        }
+        caps.push(profile_cap(&frame, sketch, profile, entities, tolerance)?);
+    }
+    Some((frame, caps))
 }
 
 fn profile_cap(

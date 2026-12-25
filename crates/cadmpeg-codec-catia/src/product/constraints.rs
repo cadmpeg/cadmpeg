@@ -14,7 +14,6 @@ use super::graph::Graph;
 use super::paths::{Instances, Owners, Step, Way};
 use super::structure::{stated, Component, DocumentLink, Instance, Structure};
 use crate::families::named_carrier::NamedCarrier;
-use crate::layout::constraint_type_name as type_name;
 use crate::native::named_records::NamedRecord;
 use crate::object_graph::persistent_identity;
 use crate::wire::stored_identity::StoredIdentity;
@@ -29,6 +28,10 @@ pub(super) const FAMILY_LIST: &str = "_ToConnectorsFamily";
 const CONNECTOR_LIST: &str = "_ToConnectors";
 const TYPE_DOCUMENT: [u8; 16] = [
     0x09, 0xdc, 0x64, 0x11, 0x00, 0x00, 0x01, 0x0b, 0x35, 0xdc, 0x49, 0xea, 0x00, 0x00, 0x00, 0x01,
+];
+/// The prefix of the prefixed names that state assembly constraint types.
+const TYPE_PREFIX: [u8; 12] = [
+    0x80, 0x94, 0x19, 0xd2, 0x00, 0x00, 0x42, 0x8a, 0x37, 0x80, 0xbb, 0x56,
 ];
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -222,13 +225,14 @@ impl ConstraintType {
                 _ => None,
             };
         }
-        let name: &[u8; type_name::LEN] = identity.name()?.try_into().ok()?;
-        match name.strip_prefix(&type_name::PREFIX_VALUE)? {
-            [0xce, 0x21] => Some(Self::Offset),
-            [0xd3, 0xd6] => Some(Self::Coincidence),
-            [0xd7, 0xcf] => Some(Self::SurfaceContact),
-            [0xda, 0x02] => Some(Self::Contact),
-            [0xfc, 0x88] => Some(Self::Fix),
+        let (prefix, number) = identity.prefixed_name()?;
+        (prefix == TYPE_PREFIX).then_some(())?;
+        match number {
+            0x0004_ce21 => Some(Self::Offset),
+            0x0004_d3d6 => Some(Self::Coincidence),
+            0x0004_d7cf => Some(Self::SurfaceContact),
+            0x0004_da02 => Some(Self::Contact),
+            0x0004_fc88 => Some(Self::Fix),
             _ => None,
         }
     }

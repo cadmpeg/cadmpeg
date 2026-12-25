@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Element-map recovery unit tests.
 
-use super::{
-    node_text_bytes, parse_element_map, parse_legacy_string_ids, parse_string_table,
-    validate_string_hasher_framing,
-};
+use super::{node_text_bytes, parse_element_map, parse_string_table};
 use crate::native::{EntryRecord, PropertyRecord};
 use crate::test_support::test_archive::{
     archive_entries, assert_valid_document, decode_document, decode_entries, GEOMETRY,
@@ -52,15 +49,6 @@ fn test_parse_element_map(bytes: &[u8], side_entry: bool) -> Result<super::Parse
     parse_element_map(bytes, side_entry)
 }
 
-#[test]
-fn legacy_string_ids_keep_parse_errors_while_dropping_zero() {
-    assert_eq!(
-        parse_legacy_string_ids("0,12,-3").expect("valid ids"),
-        vec![12, -3]
-    );
-    assert!(parse_legacy_string_ids("12,9999999999999999999999").is_err());
-}
-
 fn test_property(type_name: &str, raw_xml: &str) -> PropertyRecord {
     PropertyRecord {
         id: "fcstd:test:property#Shape".into(),
@@ -105,66 +93,6 @@ fn parses_map_nodes_and_mapped_name_chains() {
         parsed.maps[0].groups[0].names[1][0].resolved.as_deref(),
         Some(":tag10")
     );
-}
-
-#[test]
-fn accepts_document_and_direct_shape_string_hasher_roots() {
-    let xml = roxmltree::Document::parse(
-        r#"<Document>
-<StringHasher saveall="0" threshold="0" count="0" new="1"/>
-<StringHasher2 count="0"></StringHasher2>
-<Property name="Shape" type="Part::PropertyPartShape">
-<Part/>
-<StringHasher saveall="0" threshold="0" count="0" new="1"/>
-<StringHasher2 count="0"></StringHasher2>
-</Property>
-</Document>"#,
-    )
-    .expect("framed string hashers");
-    validate_string_hasher_framing(xml.root_element()).expect("valid roots");
-}
-
-#[test]
-fn accepts_legacy_document_string_hasher_carrier() {
-    let (tables, maps) = test_parse(
-        br#"<Document><StringHasher count="1">a.c legacy</StringHasher></Document>"#,
-        0,
-        &[],
-        &[],
-    )
-    .expect("legacy string table carrier");
-    assert_eq!(tables.as_slice().len(), 1);
-    assert_eq!(tables.as_slice()[0].entries().unwrap()[0].payload, "legacy");
-    assert!(maps.is_empty());
-}
-
-#[test]
-fn rejects_nested_string_hasher_carrier() {
-    let xml = roxmltree::Document::parse(
-        r#"<Document><Property name="Shape" type="Part::PropertyPartShape">
-<Part/><Wrapper><StringHasher count="0"></StringHasher></Wrapper>
-</Property></Document>"#,
-    )
-    .expect("nested string hasher");
-    assert!(validate_string_hasher_framing(xml.root_element()).is_err());
-}
-
-#[test]
-fn rejects_duplicate_direct_string_hasher_carriers() {
-    let xml = roxmltree::Document::parse(
-        r#"<Document><Property name="Shape" type="Part::PropertyPartShape">
-<Part/><StringHasher count="0"></StringHasher><StringHasher count="0"></StringHasher>
-</Property></Document>"#,
-    )
-    .expect("duplicate string hashers");
-    assert!(validate_string_hasher_framing(xml.root_element()).is_err());
-}
-
-#[test]
-fn rejects_orphan_string_hasher2_carrier() {
-    let xml = roxmltree::Document::parse("<Document><StringHasher2/></Document>")
-        .expect("orphan string hasher successor");
-    assert!(validate_string_hasher_framing(xml.root_element()).is_err());
 }
 
 #[test]

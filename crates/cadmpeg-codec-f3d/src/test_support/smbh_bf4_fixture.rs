@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_asm::asm_header;
+use cadmpeg_asm::{asm_header, kernel_header::RefWidth};
 
+use crate::test_support::smbh_geometry_fixture::{push_triangle_body, TriangleBodySpec};
 use crate::test_support::smbh_header_fixture::bf4_header_prefix;
 use crate::test_support::tokens_fixture::{
     push_u8_string, t_dbl, t_end, t_ident, t_pos, t_subident, t_vec,
@@ -74,128 +75,22 @@ pub(crate) fn synthetic_geometry_bf4_smbh_with_arc_sense(arc_edge_sense: u8) -> 
     }
 
     let mut r = Vec::new();
-
     t_ident(&mut r, "asmheader");
     push_u8_string(&mut r, "227.5.0.65535");
     t_end(&mut r);
-
-    t_ident(&mut r, "body");
-    t_ref(&mut r, -1);
-    t_long(&mut r, 42);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 2);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_end(&mut r);
-
-    t_ident(&mut r, "lump");
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 3);
-    t_ref(&mut r, 1);
-    t_end(&mut r);
-
-    t_ident(&mut r, "shell");
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 4);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 2);
-    t_end(&mut r);
-
-    t_ident(&mut r, "face");
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 5);
-    t_ref(&mut r, 3);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 6);
-    r.push(0x0b);
-    r.push(0x0b);
-    t_end(&mut r);
-
-    t_ident(&mut r, "loop");
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 7);
-    t_ref(&mut r, 4);
-    t_end(&mut r);
-
-    t_subident(&mut r, "plane");
-    t_ident(&mut r, "surface");
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_pos(&mut r, [0.0, 0.0, 0.0]);
-    t_vec(&mut r, [0.0, 0.0, 1.0]);
-    t_vec(&mut r, [1.0, 0.0, 0.0]);
-    r.push(0x0b);
-    t_end(&mut r);
-
-    let coedges = [(8i32, 9, 10), (9, 7, 11), (7, 8, 12)];
-    for (next, prev, edge) in coedges {
-        t_ident(&mut r, "coedge");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, next);
-        t_ref(&mut r, prev);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, edge);
-        r.push(0x0b);
-        t_ref(&mut r, 5);
-        t_long(&mut r, 0);
-        t_ref(&mut r, -1);
-        t_end(&mut r);
-    }
-
-    let edges = [(13i32, 14, 19), (14, 15, -1), (15, 13, -1)];
-    for (start, end, curve) in edges {
-        t_ident(&mut r, "edge");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, start);
-        t_dbl(&mut r, -std::f64::consts::PI);
-        t_ref(&mut r, end);
-        t_dbl(&mut r, -std::f64::consts::FRAC_PI_2);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, curve);
-        r.push(if curve >= 0 { arc_edge_sense } else { 0x0b });
-        push_u8_string(&mut r, "unknown");
-        t_end(&mut r);
-    }
-
-    let verts = [(10i32, 16), (11, 17), (12, 18)];
-    for (edge, point) in verts {
-        t_ident(&mut r, "vertex");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, edge);
-        t_long(&mut r, 0);
-        t_ref(&mut r, point);
-        t_end(&mut r);
-    }
-
-    let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-    for p in points {
-        t_ident(&mut r, "point");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_pos(&mut r, p);
-        t_end(&mut r);
-    }
+    push_triangle_body(
+        &mut r,
+        1,
+        RefWidth::Four,
+        &TriangleBodySpec {
+            region_ident: "lump",
+            edge_curves: [19, -1, -1],
+            edge_params: (-std::f64::consts::PI, -std::f64::consts::FRAC_PI_2),
+            edge_senses: [arc_edge_sense, 0x0b, 0x0b],
+            vertices: [(10, 0, 16), (11, 0, 17), (12, 0, 18)],
+            ..Default::default()
+        },
+    );
 
     t_subident(&mut r, "ellipse");
     t_ident(&mut r, "curve");

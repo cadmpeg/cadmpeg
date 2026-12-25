@@ -9,6 +9,7 @@ use cadmpeg_core::CodecError;
 
 use crate::document::CadIr;
 use crate::geometry::SurfaceGeometry;
+use crate::ids::BodyId;
 use crate::index::identities::BorrowedIdentities;
 use crate::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use crate::report::{
@@ -430,29 +431,15 @@ pub(in crate::validate) fn check_wire_topology(
     } else {
         emit_vertices(0, ir.geometry.vertices.len(), findings);
     }
-    let mut region_bodies: FastMap<&str, &str> =
-        HashMap::with_capacity_and_hasher(ir.geometry.regions.len(), FastBuildHasher::default());
-    for region in &ir.geometry.regions {
-        region_bodies.insert(region.id.as_str(), region.body.as_str());
-    }
-    let mut shell_bodies: FastMap<&str, &str> =
-        HashMap::with_capacity_and_hasher(ir.geometry.shells.len(), FastBuildHasher::default());
-    for shell in &ir.geometry.shells {
-        if let Some(&body) = region_bodies.get(shell.region.as_str()) {
-            shell_bodies.insert(shell.id.as_str(), body);
-        }
-    }
-    let mut bodies_with_faces: FastSet<&str> =
-        HashSet::with_capacity_and_hasher(ir.geometry.bodies.len(), FastBuildHasher::default());
-    for face in &ir.geometry.faces {
-        if let Some(&body) = shell_bodies.get(face.shell.as_str()) {
-            bodies_with_faces.insert(body);
-        }
-    }
+    let owners = ir.geometry.body_owners();
+    let bodies_with_faces: FastSet<&BodyId> = ir
+        .geometry
+        .faces
+        .iter()
+        .filter_map(|face| owners.of_face(face))
+        .collect();
     for body in &ir.geometry.bodies {
-        if body.kind == crate::topology::BodyKind::Wire
-            && bodies_with_faces.contains(body.id.as_str())
-        {
+        if body.kind == crate::topology::BodyKind::Wire && bodies_with_faces.contains(&body.id) {
             record_finding(
                 findings,
                 Check::WireTopology,

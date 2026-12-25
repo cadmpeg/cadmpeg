@@ -16,16 +16,16 @@ fn every_feature_and_container_is_a_member_exactly_once() {
     ir.design
         .features
         .push(unresolved("orphan", OperationFamily::Hole));
-    assert_finding(&ir, "is a member or scope root 0 times");
+    assert_finding(&ir, "design.member-scope-root-times-member-exactly");
     let mut ir = document();
     ir.design.scopes[0].roots.push(id("container", "timeline"));
-    assert_finding(&ir, "is a member or scope root 2 times");
+    assert_finding(&ir, "design.member-scope-root-times-member-exactly");
     let mut ir = document();
     let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
         panic!("unexpected branch")
     };
     members.push(Member::Feature(feature("missing")));
-    assert_finding(&ir, "which is no record of the design");
+    assert_finding(&ir, "design.container-lists-no-record-design");
 }
 
 #[test]
@@ -42,7 +42,10 @@ fn containers_form_a_tree() {
             placement: None,
         });
     }
-    assert_finding(&ir, "is its own ancestor through membership");
+    assert_finding(
+        &ir,
+        "design.container-own-ancestor-through-membership-containers",
+    );
 }
 
 #[test]
@@ -60,8 +63,8 @@ fn rollback_and_folders_stay_within_the_container() {
         first: 0,
         last: 2,
     });
-    assert_finding(&ir, "which is no member of the container");
-    assert_finding(&ir, "is no run of the container's 2 members");
+    assert_finding(&ir, "design.rollback-names-no-member-container");
+    assert_finding(&ir, "design.folder-no-run-container-members");
     let mut ir = document();
     let Container::Ordered { folders, .. } = &mut ir.design.containers[0] else {
         panic!("unexpected branch")
@@ -105,14 +108,13 @@ fn rollback_and_folders_stay_within_the_container() {
     ir.design
         .features
         .push(unresolved("hole", OperationFamily::Hole));
-    assert_finding(&ir, "neither nest nor are disjoint");
+    assert_finding(&ir, "design.folders-neither-nest-nor-disjoint");
 }
 
 /// Part 10: a scope holds a root container with a member, or a record that
 /// names it (§5.1).
 #[test]
 fn a_scope_holds_something() {
-    const EMPTY: &str = "design scope holds no member";
     let with_scope = || {
         let mut ir = crate::validate::design::fixture::document();
         let mut scope = ir.design.scopes[0].clone();
@@ -126,7 +128,7 @@ fn a_scope_holds_something() {
     let empty = |ir: &crate::CadIr| {
         crate::validate::design::fixture::design_findings(ir)
             .iter()
-            .any(|finding| finding.message.contains(EMPTY))
+            .any(|finding| finding.rule.as_str() == "design.scope-holds-nothing")
     };
     assert!(!empty(&crate::validate::design::fixture::document()));
     let ir = with_scope();

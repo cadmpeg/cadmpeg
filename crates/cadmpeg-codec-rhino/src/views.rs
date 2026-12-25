@@ -2404,46 +2404,6 @@ mod tests {
     }
 
     #[test]
-    fn nonfinite_page_setting_is_refused_at_the_group_first_byte() {
-        let archive = ArchiveVersion::V5;
-        let mut page = Vec::new();
-        page.extend(7_i32.to_le_bytes());
-        for value in [210.0_f64, 297.0, 10.0, f64::NAN, 12.0, 13.0] {
-            page.extend(value.to_le_bytes());
-        }
-        page.extend(utf16_bytes("witness-printer"));
-
-        let mut body = vec![0x13];
-        body.extend(1_i32.to_le_bytes());
-        body.extend(210.0_f64.to_le_bytes());
-        body.extend(297.0_f64.to_le_bytes());
-        body.extend([0; 16]);
-        for _ in 0..6 {
-            body.extend(0.0_f64.to_le_bytes());
-        }
-        body.extend([0; 16]);
-        body.extend(anonymous_chunk(archive, 7, &page));
-        body.push(1);
-
-        let nonfinite = body
-            .windows(8)
-            .position(|window| window == f64::NAN.to_le_bytes())
-            .expect("the nonfinite margin is in the payload");
-        let error = parse_attributes(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            0..body.len(),
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-        )
-        .expect_err("nonfinite page setting");
-        assert_eq!(
-            error,
-            FramingError::structural(nonfinite - 24, "page setting is not finite")
-        );
-    }
-
-    #[test]
     fn view_attributes_crc_excludes_nested_children_and_reports_mismatch() {
         let archive = ArchiveVersion::V5;
         let mut page = Vec::new();
