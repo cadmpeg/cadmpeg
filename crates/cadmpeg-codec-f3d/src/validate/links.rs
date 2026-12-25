@@ -95,10 +95,9 @@ pub(super) fn validate_subentity_tags(ctx: &Ctx<'_, '_>, findings: &mut Vec<Find
             continue;
         };
         // A target can carry several tag attributes, and each numbers its own
-        // groups. The identity names the attribute before the ordinal.
-        let attribute = tag.id.rsplit_once(':').map(|(attribute, _)| attribute);
+        // groups.
         subentity_tags
-            .entry((target_key, attribute))
+            .entry((target_key, tag.attribute_id()))
             .or_default()
             .push(tag);
     }

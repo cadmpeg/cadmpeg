@@ -1403,15 +1403,16 @@ pub(super) fn validate_source_less_design_links(
 
         groups.entry(target_key).or_default().push(link);
     }
-    let mut subentity_groups: BTreeMap<(u8, String), Vec<&PersistentSubentityTag>> =
-        BTreeMap::new();
+    // A target can carry several tag attributes, and each numbers its own
+    // groups.
+    let mut subentity_groups: BTreeMap<_, Vec<&PersistentSubentityTag>> = BTreeMap::new();
     for tag in &native.persistent_subentity_tags {
         let target_key = match &tag.target {
             cadmpeg_ir::attributes::AttributeTarget::Face(id) if faces.contains_key(id) => {
-                Some((2, id.as_str().to_owned()))
+                Some((2, id.as_str()))
             }
             cadmpeg_ir::attributes::AttributeTarget::Edge(id) if edges.contains_key(id) => {
-                Some((1, id.as_str().to_owned()))
+                Some((1, id.as_str()))
             }
             _ => None,
         };
@@ -1422,7 +1423,10 @@ pub(super) fn validate_source_less_design_links(
             )));
         };
 
-        subentity_groups.entry(target_key).or_default().push(tag);
+        subentity_groups
+            .entry((target_key, tag.attribute_id()))
+            .or_default()
+            .push(tag);
     }
     for (target, mut tags) in subentity_groups {
         tags.sort_by_key(|tag| tag.ordinal);
