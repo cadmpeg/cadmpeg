@@ -137,6 +137,42 @@ fn bisect_unit(
 }
 
 #[test]
+fn the_nearest_parameter_stays_in_its_domain() {
+    use cadmpeg_ir::geometry::{analytic::CircleCurve, Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::Vector3;
+    let id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#circle").unwrap();
+    let circle = CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+    )
+    .unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry.curves.push(Curve {
+        id: id.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        source_object: None,
+        parameter_range: None,
+    });
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let work = cadmpeg_core::decode::WorkBudget::new(1 << 20);
+    let options = crate::Options::default();
+    let sampler = Sampler {
+        index: &index,
+        work: &work,
+        admission: cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        chord: options.chord,
+        angle: options.angle,
+    };
+    for (angle, expected) in [(1.3_f64, 1.0), (-0.3, 0.0), (0.4, 0.4)] {
+        let point = Point3::new(2.0 * angle.cos(), 2.0 * angle.sin(), 0.0);
+        let nearest = sampler.nearest(&id, point, [0.0, 1.0]).unwrap().unwrap();
+        assert!((nearest - expected).abs() < 1.0e-7, "{angle}: {nearest}");
+    }
+}
+
+#[test]
 fn a_curve_piece_of_no_length_takes_no_turn_samples() {
     let noisy = |t: f64| -> Result<Point3, crate::face::Refusal> {
         let noise = 1e-14;
