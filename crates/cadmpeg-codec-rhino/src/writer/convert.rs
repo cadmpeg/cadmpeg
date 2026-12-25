@@ -1355,16 +1355,16 @@ fn trim_cuts(
                     .iter()
                     .map(|parameter| distance(*parameter))
                     .collect::<Result<Vec<_>, _>>()?;
-                let Some((parameter, distance)) =
+                let Some(closest) =
                     refine_closest(&samples, &distances, f64::NEG_INFINITY, distance)?
                 else {
                     return Ok(None);
                 };
-                if !distance.is_finite() {
+                if !closest.value.is_finite() {
                     return Ok(None);
                 }
-                apart[number] = apart[number].max(distance);
-                cut.push(parameter);
+                apart[number] = apart[number].max(closest.value);
+                cut.push(closest.parameter);
             }
             cut.push(along[1]);
             parameters.insert((coedge.id.as_str().to_owned(), index), cut);

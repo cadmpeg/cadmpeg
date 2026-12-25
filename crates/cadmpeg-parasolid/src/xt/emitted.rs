@@ -17,6 +17,7 @@ pub mod inverse_cache;
 pub mod lane_refusal;
 pub mod project;
 pub mod replay_solves;
+mod spine_samples;
 pub mod spline;
 pub(crate) mod support;
 pub mod topology;

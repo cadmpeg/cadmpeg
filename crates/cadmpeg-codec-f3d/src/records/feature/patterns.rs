@@ -88,6 +88,20 @@ pub(crate) struct DesignCircularPatternConstruction {
         deserialize_with = "deserialize_circular_suppressed"
     )]
     pub(crate) suppressed: Option<Located<Vec<u32>>>,
+    /// Compute option of the pattern payload: `0` Optimized, `1` Identical, `2` Adjust.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_compute_option"
+    )]
+    pub(crate) compute_option: Option<Located<u32>>,
+    /// Seed kind of the pattern payload: `0` face, `1` feature, `2` body.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_seed_kind"
+    )]
+    pub(crate) seed_kind: Option<Located<u32>>,
 }
 
 /// The entity that a selection operand names by its persistent identity: an
@@ -138,6 +152,9 @@ cadmpeg_core::named_optional_field!(
     Located<Vec<u32>>,
     "suppressed"
 );
+
+cadmpeg_core::named_optional_field!(deserialize_compute_option, Located<u32>, "compute_option");
+cadmpeg_core::named_optional_field!(deserialize_seed_kind, Located<u32>, "seed_kind");
 
 cadmpeg_core::named_optional_field!(
     deserialize_axis_separator_flag_offset,

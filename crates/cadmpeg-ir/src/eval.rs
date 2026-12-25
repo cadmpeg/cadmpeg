@@ -105,7 +105,7 @@ mod pole_hull_bounds;
 mod polyline;
 pub(crate) mod projected_curve;
 mod rational;
-mod sketch_offset;
+pub mod sketch_offset;
 mod spine_rolling_ball;
 pub(crate) mod surface_clearance;
 mod surface_local;
@@ -131,7 +131,6 @@ use model_surface_point::{
 use near_point::{nurbs_surface_point_with_hint, refine_nurbs_surface_parameters};
 use polyline::{polyline_point, polyline_samples, polyline_tangent};
 use rational::{finite_lanes, Homogeneous};
-use sketch_offset::{clamped_nurbs_pcurve_endpoint_frames, fitted_nurbs_offset_candidate};
 use std::collections::BinaryHeap;
 
 const DEFAULT_NURBS_SURFACE_INVERSION_WORK: usize = 1_000_000;
@@ -2364,48 +2363,6 @@ pub fn nurbs_pcurve_uv(
     scratch
         .finish_evaluation(result)
         .map_err(EvaluationFailure::ResourceLimit)?
-}
-
-/// Return the signed endpoint-frame offset between two fitted sketch NURBS.
-///
-/// Both curves must be nonperiodic and clamped. Their corresponding endpoint
-/// tangents must be parallel, and both result endpoints must have the same
-/// normal displacement from the source. The result curve can have the opposite
-/// stored traversal and can use a different degree or knot vector. This checks
-/// the boundary-frame invariant of a fitted offset relation; it does not assert
-/// pointwise equality between independently fitted interior parameterizations.
-pub fn fitted_nurbs_offset_frame_distance(
-    source: &crate::geometry::pcurve::PcurveNurbs,
-    result: &crate::geometry::pcurve::PcurveNurbs,
-    linear_tolerance: f64,
-) -> Option<FiniteReal> {
-    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
-        return None;
-    }
-    if source.periodic() || result.periodic() {
-        return None;
-    }
-    let source_frames = clamped_nurbs_pcurve_endpoint_frames(source)?;
-    let result_frames = clamped_nurbs_pcurve_endpoint_frames(result)?;
-    let same = fitted_nurbs_offset_candidate(source_frames, result_frames, linear_tolerance);
-    let reversed = fitted_nurbs_offset_candidate(
-        source_frames,
-        [
-            (
-                result_frames[1].0,
-                Point2::new(-result_frames[1].1.u, -result_frames[1].1.v),
-            ),
-            (
-                result_frames[0].0,
-                Point2::new(-result_frames[0].1.u, -result_frames[0].1.v),
-            ),
-        ],
-        linear_tolerance,
-    );
-    match (same, reversed) {
-        (Some(distance), None) | (None, Some(distance)) => Some(distance),
-        _ => None,
-    }
 }
 
 struct PcurveDifferential {

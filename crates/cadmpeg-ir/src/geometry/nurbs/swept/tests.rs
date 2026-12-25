@@ -195,3 +195,20 @@ fn a_ruled_surface_needs_two_curves_on_one_basis() {
     let weighted = profile(Point3::new(0.0, 5.0, 2.0), Some(vec![1.0, 2.0, 1.0]), false);
     assert!(NurbsSurface::ruled(&first, &weighted, [2.0, 4.0]).is_err());
 }
+
+#[test]
+fn a_sweep_window_takes_every_profile_point_past_every_stated_point() {
+    let points = [Point3::new(9.0, 9.0, -1.0), Point3::new(0.0, 0.0, 7.0)];
+    let start = Point3::new(2.0, 2.0, 0.0);
+    let window = |weights, points: &[Point3]| {
+        profile(start, weights, false).sweep_window(UnitVector3::Z_AXIS, points)
+    };
+    // The poles lie between the heights 0 and 5.
+    assert_eq!(window(None, &points), Some([-6.0, 7.0]));
+    assert_eq!(
+        window(Some(vec![1.0, 0.5, 2.0]), &points),
+        Some([-6.0, 7.0])
+    );
+    assert_eq!(window(Some(vec![1.0, -0.5, 2.0]), &points), None);
+    assert_eq!(window(None, &[]), None);
+}

@@ -2,9 +2,7 @@
 //! Intersection pcurve completion, edge incidence, and boundary transfer.
 
 use super::blend::{
-    blend_boundary_parameter_from_contact_pcurve,
-    blend_boundary_parameter_from_support_pcurve_with_budget,
-    blend_support_parameter_from_source_pcurve,
+    blend_boundary_parameter_from_contact_pcurve, blend_support_parameter_from_source_pcurve,
     blend_support_section_boundary_with_index_and_budget, blend_surface_definition_with_index,
     blend_surface_parameter_grid_with_index_and_budget,
     blend_surface_parameters_for_fit_with_grid_and_budget,
@@ -3816,16 +3814,6 @@ fn transferred_pcurve_sample_with_budget(
         (reverse_contact_target_uv, true)
     } else if contact_target_uv.is_some() {
         (contact_target_uv, true)
-    } else if let Some(target_uv) = blend_boundary_parameter_from_support_pcurve_with_budget(
-        index,
-        target_surface,
-        source_surface,
-        source_pcurve,
-        parameter,
-        target,
-        geometry_budget,
-    )? {
-        (Some(target_uv), true)
     } else if let Some(target_uv) =
         blend_boundary_parameter_from_support_spine_with_index_and_budget(
             index,
@@ -4420,7 +4408,9 @@ pub(super) fn surface_parameters_for_fit_with_index_and_budget(
     )
 }
 
-fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
+/// The parameters of `surface` at `point`, by the search of its kind within
+/// `tolerance`. `blend_parameter_grids` keeps the grid of each blend it meets.
+pub(super) fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     point: Point3,
