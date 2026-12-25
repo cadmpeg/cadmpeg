@@ -2,7 +2,7 @@
 //! The operands of a rip and of a corner closure that have no typed form.
 
 use super::*;
-use crate::records::feature::sheet_metal::seam::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::seam::{
     DesignCornerClosureOperation, DesignRipCut, DesignRipOperation, DesignRipPoint,
 };
 use cadmpeg_ir::design::construction::{Relation, ScalarDimension};

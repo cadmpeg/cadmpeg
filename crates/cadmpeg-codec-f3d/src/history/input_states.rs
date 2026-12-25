@@ -4,11 +4,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::history_records::{
-    same_axis_line, sole_relation_members, AsmHistoricalTopology, HistoricalFaceSurface,
-};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::{
+    same_axis_line, sole_relation_members, AsmHistoricalTopology, HistoricalFaceSurface,
+};
 use cadmpeg_ir::design::selection::Witness;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::InlineSurface;
@@ -22,20 +22,26 @@ use plain_edges::PlainEdges;
 use super::binding_histories::history_state_indexes;
 #[cfg(test)]
 use super::binding_histories::{visit_histories_with_topology, BindingHistories};
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::states::{
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, histories_of_scope, unique_history_state,
     unique_history_state_pair,
 };
-use crate::history_records::{AsmHistoricalEdgeSample, AsmHistoricalFaceSample, AsmHistory};
-use crate::ids::native_stream;
-use crate::records::feature::hole::{DesignPlacementFace, StartFaceEvidence};
-use crate::records::feature::input_state::{DesignInputEntity, DesignInputState};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::construction::{DesignConstructionOperandGroup, DesignGroupEntity};
-use crate::records::topology::edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand};
-use crate::records::topology::entity_selection::DesignEntitySelectionOperand;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalEdgeSample, AsmHistoricalFaceSample, AsmHistory,
+};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::hole::{DesignPlacementFace, StartFaceEvidence};
+use cadmpeg_f3d_native::records::feature::input_state::{DesignInputEntity, DesignInputState};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignGroupEntity,
+};
+use cadmpeg_f3d_native::records::topology::edge_identity::{
+    DesignEdgeIdentityOperand, DesignEdgeOperand,
+};
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 pub(crate) struct Sources<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
@@ -887,7 +893,7 @@ fn requests(
     scopes: &[DesignParameterScope],
     sources: &Sources<'_>,
     scope_histories: &HashMap<String, String>,
-) -> crate::history_records::fast_map::FastMap<usize, Requests> {
+) -> cadmpeg_f3d_native::history_records::fast_map::FastMap<usize, Requests> {
     let positions = scopes
         .iter()
         .enumerate()
@@ -895,7 +901,8 @@ fn requests(
             Some(((native_stream(&scope.id)?, scope.record_index), position))
         })
         .collect::<HashMap<_, _>>();
-    let mut requests = crate::history_records::fast_map::FastMap::<usize, Requests>::default();
+    let mut requests =
+        cadmpeg_f3d_native::history_records::fast_map::FastMap::<usize, Requests>::default();
     let mut add = |id: &str, scope: u32, state: Option<i64>, entity, slot: Option<i64>| {
         let position = native_stream(id).and_then(|stream| positions.get(&(stream, scope)));
         let (Some(position), Some(slot)) = (position, slot) else {
@@ -983,7 +990,7 @@ fn requests(
 }
 
 fn fast_rows<'a, T>(
-    rows: &'a crate::history_records::SharedVec<T>,
+    rows: &'a cadmpeg_f3d_native::history_records::SharedVec<T>,
     key: impl Fn(&T) -> i64,
     wanted: &FastSet<i64>,
 ) -> FastMap<i64, &'a T> {

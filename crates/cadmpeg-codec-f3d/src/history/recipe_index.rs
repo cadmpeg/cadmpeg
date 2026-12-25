@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Index persistent recipe selectors once per immutable history snapshot.
 
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
 pub(super) struct ReferenceLaneFaces {
     pub(super) faces: Vec<cadmpeg_ir::ids::FaceId>,
@@ -17,13 +17,13 @@ pub(super) enum NameReferences {
 }
 
 pub(super) fn reference_lane_faces(
-    lane: &[crate::records::dimensions::DesignRecipeReference],
+    lane: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
 ) -> ReferenceLaneFaces {
     reference_lane_faces_by(lane, NameReferences::Union)
 }
 
 pub(super) fn reference_lane_faces_by(
-    lane: &[crate::records::dimensions::DesignRecipeReference],
+    lane: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
     combine: NameReferences,
 ) -> ReferenceLaneFaces {
     let mut references: std::collections::BTreeMap<_, Vec<_>> = std::collections::BTreeMap::new();
@@ -86,12 +86,12 @@ type TokenReferences<'a> = FastMap<&'a str, FastMap<NameWords, FastMap<i64, Vec<
 pub(super) enum ReferenceJoin<'r> {
     Every,
     Plain,
-    Named(&'r [crate::records::dimensions::DesignRecipeReference]),
+    Named(&'r [cadmpeg_f3d_native::records::dimensions::DesignRecipeReference]),
 }
 
 fn discriminated_groups(
-    tags: &crate::history_records::SharedVec<
-        crate::history_records::AsmHistoricalPersistentSubentityTag,
+    tags: &cadmpeg_f3d_native::history_records::SharedVec<
+        cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag,
     >,
 ) -> FastSet<usize> {
     let mut groups = FastSet::default();
@@ -164,7 +164,7 @@ impl<'a> RecipeTopologyIndex<'a> {
 
     pub(super) fn unique_alternate_face(
         &self,
-        references: &[crate::records::dimensions::DesignRecipeReference],
+        references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
         design_reference: i32,
         active_faces: &[cadmpeg_ir::ids::FaceId],
         history_source: Option<&str>,
@@ -249,8 +249,10 @@ impl<'a> RecipeTopologyCache<'a> {
 #[cfg(test)]
 mod tests {
     use crate::history::recipe_index::RecipeTopologyCache;
-    use crate::history_records::{AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology};
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::history_records::{
+        AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology,
+    };
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     #[test]
     fn alternate_face_requires_one_matching_live_face_in_both_lanes() {
@@ -349,7 +351,7 @@ mod tests {
 
     #[test]
     fn recipe_reference_aliases_union_references_and_intersect_live_names() {
-        use crate::records::dimensions::DesignRecipeReference;
+        use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
         use cadmpeg_ir::ids::FaceId;
         let face = |slot| FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
         let reference = |selector_offset, design_reference, slots: &[i64]| DesignRecipeReference {
@@ -397,7 +399,7 @@ mod tests {
 
     #[test]
     fn persistent_name_selects_faces_that_carry_every_design_reference() {
-        use crate::records::dimensions::DesignRecipeReference;
+        use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
         use cadmpeg_ir::ids::FaceId;
         let face = |slot| FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
         let reference = |selector_offset, design_reference, slots: &[i64]| DesignRecipeReference {

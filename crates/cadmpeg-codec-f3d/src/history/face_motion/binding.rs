@@ -4,10 +4,10 @@
 
 use crate::history::face_motion::FaceMotion;
 use crate::history::{body_closures::stable_ref, face_resolution::effective_faces};
-use crate::history_records::surface_rows::{Carrier, StateRows};
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Sense;

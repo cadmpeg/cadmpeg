@@ -73,8 +73,8 @@ fn face_source_carrier_prefix_rejects_unbounded_counts_and_inconsistent_lanes() 
 
 #[test]
 fn face_source_identity_uses_registration_and_segment_instead_of_class_literals() {
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::identity::ReferenceRun;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
     let mut types = vec![SegmentType::try_new(
         "f3d:test/Design1/MetaStream.dat:design-type#10".into(),
         SegmentTypeData {

@@ -12,15 +12,15 @@ use crate::design::feature_project::scope_order::authored_scope_ordinals_for_str
 use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::design::sketch_names::exact_scope_placement;
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::record_ids::{neutral_feature_id, neutral_sketch_id, neutral_spatial_sketch_id};
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::item_name::DesignItemName;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::item_name::DesignItemName;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
 };
-use crate::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 
 #[cfg(test)]
 mod tests;

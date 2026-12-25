@@ -170,7 +170,9 @@ fn a_negative_total_angle_turns_about_the_reversed_axis() {
 
 #[test]
 fn a_negative_total_angle_flips_a_selected_axis() {
-    use crate::records::feature::patterns::{DesignCircularPatternAxis, DesignPatternAxisWrapper};
+    use cadmpeg_f3d_native::records::feature::patterns::{
+        DesignCircularPatternAxis, DesignPatternAxisWrapper,
+    };
     for (angle, flips) in [(1.5, 0), (-1.5, 1)] {
         let mut scope = circular_with(3, angle, Some((false, Vec::new())), false);
         scope.circular_pattern_construction_mut().unwrap().axis =
@@ -195,7 +197,7 @@ fn about_axis(
     degrees: f64,
     payload: Option<(bool, Vec<u32>)>,
 ) -> Stated {
-    use crate::records::feature::patterns::DesignCircularPatternAxis;
+    use cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis;
     let mut scope = circular_with(count, degrees.to_radians(), payload, false);
     let construction = scope.circular_pattern_construction_mut().unwrap();
     let DesignCircularPatternAxis::Inline {
@@ -281,7 +283,7 @@ fn axis_input(
     kind: u32,
     surface: Option<cadmpeg_ir::geometry::InlineSurface>,
 ) -> (Stated, Option<InputRole>) {
-    use crate::records::feature::patterns::DesignCircularPatternAxis;
+    use cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis;
     let mut scope = circular_with(3, 1.5, Some((false, Vec::new())), false);
     let construction = scope.circular_pattern_construction_mut().unwrap();
     let DesignCircularPatternAxis::Inline { entity_kind, .. } = &mut construction.axis else {
@@ -370,8 +372,10 @@ fn a_face_with_another_axis_is_not_the_axis_selection() {
 }
 
 fn work_axis(x: f64, z: f64) -> DesignParameterScope {
-    use crate::bytes::reference_fields::ReadField;
-    use crate::records::feature::work_axes::{DesignWorkAxisCandidate, DesignWorkAxisConstruction};
+    use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
+    use cadmpeg_f3d_native::records::feature::work_axes::{
+        DesignWorkAxisCandidate, DesignWorkAxisConstruction,
+    };
     let mut scope = scope_at(DesignFeatureKind::WorkAxis, 459);
     let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
         panic!("work axis scope")
@@ -416,8 +420,10 @@ fn named_axis_over(
     own: (f64, f64),
     line: Option<[Point2; 2]>,
 ) -> Stated {
-    use crate::records::feature::patterns::{DesignCircularPatternAxis, DesignPatternAxisEntity};
     use crate::test_support::origin_types::{component_row, origin_design_types};
+    use cadmpeg_f3d_native::records::feature::patterns::{
+        DesignCircularPatternAxis, DesignPatternAxisEntity,
+    };
     let unit = |x, y, z| UnitVector3::normalized(Vector3::new(x, y, z)).unwrap();
     let place = |point| FinitePoint2::new(point).unwrap();
     let (y_axis, z_axis, planar) = match line {

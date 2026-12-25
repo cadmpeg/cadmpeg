@@ -1,5 +1,4 @@
 use super::assembly_operand_paths::{exact_position_operand_path, WIDE_PATH_LOCATOR_TYPE_GUID};
-use crate::bytes::reference_fields::{read_reference_fields, ReferenceFields};
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
@@ -7,14 +6,15 @@ use crate::layout::{
     captured_position_row as row, captured_position_suffix as suffix, captured_position_v4 as v4,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::position::{
+use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReferenceFields};
+use cadmpeg_f3d_native::records::feature::position::{
     suffix_zero_counts, DesignCapturedFreedom, DesignCapturedJoint, DesignCapturedPosition,
     DesignCapturedPositions, DesignCapturedPrefix, DesignPositionVersion, FREEDOM_FIXED_LEN,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::BTreeSet;
@@ -42,7 +42,7 @@ pub(super) fn registered(
 }
 
 pub(super) fn operation_base_version(
-    rows: &std::collections::HashMap<u32, &crate::records::entity_header::SegmentType>,
+    rows: &std::collections::HashMap<u32, &cadmpeg_f3d_native::records::entity_header::SegmentType>,
 ) -> Option<u32> {
     let mut rows = rows.values().filter(|row| {
         row.type_guid

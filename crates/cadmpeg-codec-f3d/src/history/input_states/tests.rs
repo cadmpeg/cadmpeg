@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::history_records::{
+use crate::test_support::history::history_scope;
+use crate::test_support::operand_group_frame;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalFaceSample,
     AsmHistoricalPoint, AsmHistoricalTopology,
 };
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
     DesignConstructionOperandRole, DesignGroupSelection,
 };
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::test_support::history::history_scope;
-use crate::test_support::operand_group_frame;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -102,7 +102,7 @@ fn group(
         record_index: 90,
         byte_offset: 900,
         class_tag: "317".to_owned().try_into().unwrap(),
-        members: vec![crate::records::identity::Located {
+        members: vec![cadmpeg_f3d_native::records::identity::Located {
             value: 201,
             offset: 926,
         }],
@@ -211,15 +211,15 @@ fn the_bound_history_of_the_scope_holds_its_states() {
     assert_eq!(bound(scope(), &[], histories(), &HashMap::new()), []);
 }
 fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParameterScope {
-    use crate::records::feature::hole::{
+    use cadmpeg_f3d_native::records::feature::hole::{
         DesignHoleConstruction, DesignHoleExtent, DesignHoleFaceSelection, DesignHoleLocation,
     };
-    use crate::records::identity::Located;
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-    use crate::records::topology::entity_selection::{
+    use cadmpeg_f3d_native::records::identity::Located;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::records::topology::entity_selection::{
         DesignEntitySelectionFaceCandidate, SelectionSerializationForm,
     };
-    use crate::records::topology::fillet::HistoricalBinding;
+    use cadmpeg_f3d_native::records::topology::fillet::HistoricalBinding;
 
     let selection = DesignHoleFaceSelection {
         record_index: 100,
@@ -297,7 +297,9 @@ fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParam
         hole_type: None,
     };
     let mut scope = scope(DesignFeatureKind::Hole, Some(4));
-    if let crate::records::feature::scope::DesignScopePayloadMut::Hole(slot) = scope.payload_mut() {
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Hole(slot) =
+        scope.payload_mut()
+    {
         slot.point = Some(construction);
         slot.extent = Some(extent);
     }
@@ -321,7 +323,7 @@ fn hole_bound_to(
         states.push((
             state,
             Some(topology),
-            vec![crate::history_records::AsmEntityVersion {
+            vec![cadmpeg_f3d_native::history_records::AsmEntityVersion {
                 entity_ref: 3,
                 record_ref,
             }],
@@ -389,7 +391,7 @@ fn start_of_a_replaced_face(
             .collect::<Vec<_>>()
             .into()
     };
-    let version = |entity_ref, record_ref| crate::history_records::AsmEntityVersion {
+    let version = |entity_ref, record_ref| cadmpeg_f3d_native::history_records::AsmEntityVersion {
         entity_ref,
         record_ref,
     };

@@ -46,7 +46,7 @@ fn a_mirrored_then_removed_body_is_generated_by_the_extrude_that_made_it() {
     assert!(native
         .asm_histories
         .iter()
-        .flat_map(crate::history_records::AsmHistory::states)
+        .flat_map(cadmpeg_f3d_native::history_records::AsmHistory::states)
         .all(|state| state.transition.is_none()));
     native.asm_histories = crate::test_support::design_facts::source_histories(bytes);
     let graph = history_graph(&native);

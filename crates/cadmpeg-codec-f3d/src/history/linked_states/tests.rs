@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::inferred_history_losses;
-use crate::history_records::{
+use crate::test_support::history::history_scope;
+use crate::test_support::history::State;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::RecordedValue;
-use crate::records::recipes::{
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::RecordedValue;
+use cadmpeg_f3d_native::records::recipes::{
     ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
     ConstructionRecipeSelector,
 };
-use crate::records::topology::body_recipe::{
+use cadmpeg_f3d_native::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
 };
-use crate::test_support::history::history_scope;
-use crate::test_support::history::State;
 use cadmpeg_ir::ids::FaceId;
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 

@@ -10,14 +10,14 @@ use crate::design::decode::scopes::parameter_scope::ParameterScopeSources;
 use crate::design::decode::scopes::shared_frames::zeros;
 use crate::layout::sheet_metal_contour_v7_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::sheet_metal::contour::{
+use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::sheet_metal::contour::{
     DesignContourCurrentFrame, DesignContourCurve, DesignContourExtent,
     DesignContourFlangeOperation, DesignContourTravel,
 };
-use crate::records::feature::sheet_metal::DesignFlangeSide;
-use crate::records::identity::Located;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignFlangeSide;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
 

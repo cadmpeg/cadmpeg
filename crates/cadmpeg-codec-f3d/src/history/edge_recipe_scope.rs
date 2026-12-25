@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::brep_source::{entity_in_brep_source, sole_history};
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::AsmHistory;
-use crate::records::{
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::{
     feature::scope::DesignParameterScope, recipes::ConstructionRecipe,
     sketch_links::PersistentSubentityTag, topology::edge_identity::DesignEdgeOperand,
 };
@@ -31,15 +31,17 @@ pub(super) struct Index<'a> {
 impl<'a> Index<'a> {
     pub(super) fn new(sources: Sources<'a>) -> Self {
         let mut index = Self {
-            discriminated: crate::records::sketch_links::discriminated_attributes(sources.tags),
-            past: crate::records::sketch_links::past_faces(sources.tags),
+            discriminated: cadmpeg_f3d_native::records::sketch_links::discriminated_attributes(
+                sources.tags,
+            ),
+            past: cadmpeg_f3d_native::records::sketch_links::past_faces(sources.tags),
             ..Self::default()
         };
         for operand in sources.operands {
             index
                 .operands
                 .entry((
-                    crate::ids::native_stream(&operand.id),
+                    cadmpeg_f3d_native::ids::native_stream(&operand.id),
                     operand.scope_record_index,
                 ))
                 .or_default()
@@ -55,7 +57,7 @@ impl<'a> Index<'a> {
         }
         for tag in sources.tags {
             if let AttributeTarget::Face(face) = &tag.target {
-                let member = crate::ids::member_key(&tag.id);
+                let member = cadmpeg_f3d_native::ids::member_key(&tag.id);
                 for &reference in &tag.design_references {
                     index
                         .tags
@@ -105,9 +107,12 @@ impl<'a> Index<'a> {
                 faces.push(face);
             }
         };
-        let key = (crate::ids::native_stream(&scope.id), scope.record_index);
+        let key = (
+            cadmpeg_f3d_native::ids::native_stream(&scope.id),
+            scope.record_index,
+        );
         for operand in self.operands.get(&key).into_iter().flatten() {
-            let member = crate::ids::member_key(&operand.id);
+            let member = cadmpeg_f3d_native::ids::member_key(&operand.id);
             let recipe = self
                 .recipes
                 .get(operand.recipe_id.as_str())

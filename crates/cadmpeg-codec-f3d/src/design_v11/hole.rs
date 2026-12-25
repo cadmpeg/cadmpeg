@@ -33,15 +33,15 @@ use crate::design::feature_project::hole::{
 use crate::design::feature_project::reverse_normal::{foreign_bodies, unverified_bodies};
 use crate::history::body_closures::stable_ref;
 use crate::loss::F3dLossCode;
-use crate::records::dimensions::names_nothing;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::hole::{
+use cadmpeg_f3d_native::records::dimensions::names_nothing;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::hole::{
     DesignHoleConstruction, DesignHoleScope, StartFaceEvidence, POINT_DATA_EDGE_CENTER,
 };
-use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointInputCarrier;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 fn parameter(role: &str, quantity: Quantity, source: &Source<'_>) -> Option<ParameterId> {
     source

@@ -7,18 +7,18 @@ use crate::design::profile_select::{
     bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history_records::AsmHistoricalTopology;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{
-    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
-};
-use crate::records::topology::construction::DesignConstructionOperandRole;
-use crate::records::topology::entity_selection::DesignProfileRegionGroup;
-use crate::records::topology::extrude_selection::{
-    DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMemberDraft,
-};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegionGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMemberDraft,
+};
 
 const BOTTOM: u64 = 103;
 const RIGHT: u64 = 106;
@@ -356,7 +356,7 @@ fn profile_group(
 fn pick(ordinal: u32, primary_id: u64) -> DesignExtrudeSelectionMember {
     let record_index = 20 + ordinal;
     let guid = |text: &str| {
-        crate::records::mesh::DesignRelaxedGuidText::try_from(text.to_owned()).unwrap()
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(text.to_owned()).unwrap()
     };
     DesignExtrudeSelectionMember::try_new(DesignExtrudeSelectionMemberDraft {
         id: format!("stream:selection-member#{record_index}"),
@@ -364,7 +364,10 @@ fn pick(ordinal: u32, primary_id: u64) -> DesignExtrudeSelectionMember {
         group_member_ordinal: ordinal,
         record_index,
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("278".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "278".to_owned(),
+        )
+        .unwrap(),
         local_id: primary_id,
         local_id_offset: 21,
         asset_id: guid("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"),
