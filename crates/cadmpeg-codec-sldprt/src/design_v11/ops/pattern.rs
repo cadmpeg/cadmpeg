@@ -29,38 +29,32 @@ use crate::carchive::reader::{PatternBodyCarrier, WalkedEntity};
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
+use crate::resolved_features::hops::{self, code};
 use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
 
 mod copies;
 
-/// Copy-hop codes and the number of words each hop stores after its
-/// four-word head (`docs/formats/sldprt.md` §5).
-fn pattern_wraps(class: &str) -> Option<&'static [(u32, usize)]> {
+/// Whether a pattern of the class `class` writes a copy hop of the class
+/// `code` (`docs/formats/sldprt.md` §5).
+fn writes_copy(class: &str, code: u32) -> bool {
     match class {
-        "moLPattern_c" => Some(&[(57, 2)]),
-        "moCirPattern_c" => Some(&copies::COPY_HOPS[..]),
-        "moMirrorPattern_c" => Some(&[(59, 0), (132, 1)]),
-        _ => None,
+        "moLPattern_c" => code == code::LINEAR_PATTERN,
+        "moCirPattern_c" => matches!(code, code::CIRCULAR_PATTERN | code::CIRCULAR_PATTERN_2),
+        "moMirrorPattern_c" => matches!(code, code::MIRROR_PATTERN | code::MIRROR_PATTERN_2),
+        _ => false,
     }
 }
 
-/// The feature whose face a copy of `source` repeats, when `values` starts
-/// with a copy hop of that pattern and the hop it wraps is present.
-fn wrapped_seed(values: &[u32], source: u32, wraps: &[(u32, usize)]) -> Option<u32> {
-    let (_, width) = wraps
-        .iter()
-        .copied()
-        .find(|(code, _)| values.first() == Some(code))?;
-    let inner = copies::HOP_HEAD + width;
-    if values.get(copies::HOP_PRODUCER) != Some(&source) || values.get(copies::HOP_ZERO) != Some(&0)
-    {
+/// The feature whose face a copy of the pattern `source` of `class` repeats,
+/// when `list` starts with a copy hop of that pattern and the hop it wraps is
+/// present.
+fn wrapped_seed(list: &[u32], source: u32, class: &str) -> Option<u32> {
+    let copy = hops::split_wrapped(list)
+        .filter(|copy| copy.producer == source && writes_copy(class, copy.code))?;
+    let &[_, producer, _, 0, ..] = copy.inner else {
         return None;
-    }
-    if values.get(inner + copies::HOP_ZERO) != Some(&0) {
-        return None;
-    }
-    let producer = *values.get(inner + copies::HOP_PRODUCER)?;
+    };
     (producer != source).then_some(producer)
 }
 
@@ -245,11 +239,11 @@ impl Reader<'_> {
     /// over this one.
     fn copy_face_seeds(&self) -> Option<(Vec<Picked>, bool)> {
         let source = self.record.source_value()?;
-        let wraps = pattern_wraps(self.record.input_class.as_deref()?)?;
+        let class = self.record.input_class.as_deref()?;
         let current = &self.feature.id;
         let mut producers = Vec::new();
         for identity in self.context.names.wrapped() {
-            let Some(producer) = wrapped_seed(&identity.values, source, wraps) else {
+            let Some(producer) = wrapped_seed(&identity.values, source, class) else {
                 continue;
             };
             if !producers.contains(&producer) {

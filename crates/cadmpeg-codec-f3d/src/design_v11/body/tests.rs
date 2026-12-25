@@ -393,7 +393,8 @@ impl Document {
             .collect::<BTreeSet<_>>();
         let root = crate::tree::file_root_id();
         let definitions = BTreeMap::from([(String::new(), root.clone())]);
-        let spanned = BTreeSet::from([root.clone()]);
+        let mut spanned = BTreeSet::from([root.clone()]);
+        spanned.extend(self.definitions.iter().map(|held| held.id.clone()));
         let places = Places::new(
             &self.definitions,
             &self.occurrences,
