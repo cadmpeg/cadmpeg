@@ -6,11 +6,12 @@ use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 fn scope(kind: DesignFeatureKind, record_index: u32) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record_index}"),
         kind,
         record_index,
     )
+    .unwrap()
 }
 
 #[test]

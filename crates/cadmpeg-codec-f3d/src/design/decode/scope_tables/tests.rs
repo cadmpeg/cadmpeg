@@ -156,11 +156,12 @@ fn attached(tables: Tables) -> Attached {
             .map(|entry| crate::ids::native_scope(&entry.name))
             .expect("a Design stream");
         let mut scopes = [10, 11, 12].map(|record| {
-            DesignParameterScope::empty(
+            DesignParameterScope::try_empty(
                 &format!("{stream}:design-parameter-scope#{record}"),
                 DesignFeatureKind::Extrude,
                 record,
             )
+            .unwrap()
         });
         let mut identities = with_decode_context(|ctx| attach(ctx, scan, &mut scopes)).unwrap();
         (

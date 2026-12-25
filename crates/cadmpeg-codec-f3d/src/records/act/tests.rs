@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::assert_value_refused;
+use crate::bytes::test_support::assert_value_refused;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -21,14 +21,14 @@ fn act_channels_reject_unpaired_keys_and_preserve_split_wire_maps() {
         let mut invalid = wire.clone();
         invalid["channel_guid_offsets"] = offsets;
         assert_value_refused::<crate::records::act::ActEntity>(
-            invalid,
+            &invalid,
             "channels and channel_guid_offsets",
         );
     }
     for guid in ["", "11111111-2222-3333-4444-55555555555z"] {
         let mut invalid = wire.clone();
         invalid["channels"]["Appearance"] = cadmpeg_core::json!(guid);
-        assert_value_refused::<crate::records::act::ActEntity>(invalid, "GUID");
+        assert_value_refused::<crate::records::act::ActEntity>(&invalid, "GUID");
     }
     let mut invalid = wire;
     invalid["channels"] = cadmpeg_core::json!({});
