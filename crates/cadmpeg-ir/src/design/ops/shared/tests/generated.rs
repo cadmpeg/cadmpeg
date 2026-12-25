@@ -4,15 +4,13 @@
 
 use std::collections::BTreeMap;
 
-use super::fixtures::{lit, named, point, text};
+use super::fixtures::{named, point, text};
 use crate::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, FrameAxis, FrameValue,
     InputReference, InputRole, PlaneValue, Relation, Subject,
 };
 use crate::design::names::{NameKind, TopoName};
-use crate::design::ops::shared::{
-    InstanceOrientation, PathAxisControl, PathReference, PathRollControl,
-};
+use crate::design::ops::shared::{InstanceOrientation, PathReference};
 use crate::design::selection::{MemberOrder, PickTarget, Picked, Selection};
 use crate::units::UnitVector3;
 
@@ -124,31 +122,4 @@ pub(in crate::design::ops) fn frame_construction(input: NameKind) -> Constructio
             z_axis: UnitVector3::Z_AXIS,
         }),
     )
-}
-
-pub(in crate::design::ops) fn path_axis_controls() -> Vec<PathAxisControl> {
-    vec![
-        PathAxisControl::Free,
-        PathAxisControl::FollowPath {
-            axis: FrameAxis::X,
-            flip: Some(lit(false)),
-        },
-        PathAxisControl::FollowPath {
-            axis: FrameAxis::Y,
-            flip: None,
-        },
-    ]
-}
-
-pub(in crate::design::ops) fn path_roll_controls() -> Vec<PathRollControl> {
-    let up = |axis, flip| PathRollControl::UpVector {
-        vector: Box::new(direction_construction(NameKind::Face)),
-        axis,
-        flip,
-    };
-    vec![
-        PathRollControl::Free,
-        up(FrameAxis::Z, Some(lit(true))),
-        up(FrameAxis::Y, None),
-    ]
 }
