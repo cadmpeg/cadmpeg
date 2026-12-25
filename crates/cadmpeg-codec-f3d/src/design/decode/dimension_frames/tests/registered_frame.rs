@@ -2,14 +2,14 @@
 
 use super::document_parameter::{annotation_frame, located, OWNER, SKETCH_ENTITY, STREAM};
 use crate::design::test_support::{name_scope_references, parameter_record};
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::parameters::{
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::parameters::{
     DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
 };
-use crate::records::references::DesignClassTag;
-use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
 
 const FRAME: u64 = 388;
 const SCOPE: u32 = 9;
@@ -22,7 +22,7 @@ const OTHER_TYPE: &str = "11111111-2222-4333-8444-555555555555";
 
 fn owner(record_index: u32, byte_offset: u64) -> DesignParameterOwner {
     DesignParameterOwner::from_parts(DesignParameterOwnerWire {
-        id: crate::ids::native_design_parameter_owner_id(STREAM, byte_offset),
+        id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(STREAM, byte_offset),
         byte_offset,
         frame_length: 104,
         class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
@@ -43,7 +43,7 @@ fn companion(owner: u32, byte_offset: u64) -> DesignParameterCompanion {
     DesignParameterCompanion::unbound(
         format!(
             "{}:parameter-companion#{}",
-            crate::ids::native_scope(STREAM),
+            cadmpeg_f3d_native::ids::native_scope(STREAM),
             owner + 2
         ),
         byte_offset,
@@ -60,7 +60,10 @@ fn circle(record_index: u32, owner: u32, radius: f64) -> SketchCurveIdentity {
     use cadmpeg_ir::math::{Point3, Vector3};
 
     SketchCurveIdentity {
-        id: format!("{}:curve#{record_index}", crate::ids::native_scope(STREAM)),
+        id: format!(
+            "{}:curve#{record_index}",
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
+        ),
         record_index,
         owner_reference: Some(owner),
         geometry_group: None,
@@ -141,7 +144,10 @@ fn decode_measuring(
     };
     let scope = |record_index: u32| {
         DesignParameterScope::try_empty(
-            &format!("{}:scope#{record_index}", crate::ids::native_scope(STREAM)),
+            &format!(
+                "{}:scope#{record_index}",
+                cadmpeg_f3d_native::ids::native_scope(STREAM)
+            ),
             DesignFeatureKind::Sketch,
             record_index,
         )
@@ -154,7 +160,10 @@ fn decode_measuring(
         scopes.push(scope(SCOPE));
     }
     let member = DesignRecordHeader {
-        id: format!("{}:record#{MEMBER}", crate::ids::native_scope(STREAM)),
+        id: format!(
+            "{}:record#{MEMBER}",
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
+        ),
         record_index: MEMBER,
         class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
         byte_offset: member_offset,
@@ -162,17 +171,19 @@ fn decode_measuring(
     let entity = DesignEntityHeader {
         id: format!(
             "{}:entity#{SKETCH_ENTITY}",
-            crate::ids::native_scope(STREAM)
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
         ),
         byte_offset: 0,
-        entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{SKETCH_ENTITY}"))
-            .unwrap(),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(format!(
+            "0_{SKETCH_ENTITY}"
+        ))
+        .unwrap(),
         class_tag: DesignClassTag::try_from("269".to_owned()).unwrap(),
         optional_slot_present: false,
         registration: DesignEntityRegistration::new(
-            Some(crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
+            Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
             None,
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+            cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()),
         )
         .unwrap(),
     };

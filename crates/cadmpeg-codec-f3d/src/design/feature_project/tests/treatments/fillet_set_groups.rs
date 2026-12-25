@@ -5,12 +5,12 @@ use super::{
     localized_fillet_scope_without_owners, named_fillet_parameter,
 };
 use crate::design::decode::operands::fillets::decode_fillet_radius_groups;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::ReferenceRun;
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::fillet::DesignFilletRadiusLaw;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusLaw;
 
 fn scope_with_references(references: &[u32]) -> DesignParameterScope {
     let mut scope = localized_fillet_scope_without_owners();

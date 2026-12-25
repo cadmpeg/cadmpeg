@@ -54,7 +54,7 @@ impl GeneratedMetaStream<'_> {
             let base = row.base_type_guid.as_ref();
             native_lp_ascii(&mut out, base.map_or("", |guid| guid.as_str()))?;
             out.extend_from_slice(&row.version.to_le_bytes());
-            if crate::bytes::is_guid_relaxed(&row.module) {
+            if cadmpeg_f3d_native::bytes::is_guid_relaxed(&row.module) {
                 return Err(CodecError::NotImplemented(format!(
                     "Design type module name is GUID-shaped: {}",
                     row.module

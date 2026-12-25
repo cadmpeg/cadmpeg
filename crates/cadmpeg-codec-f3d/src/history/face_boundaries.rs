@@ -6,7 +6,7 @@ use super::face_resolution::effective_faces;
 use super::loop_index::LoopIndex;
 use super::topology_cache::TopologyQueryCache;
 use super::topology_rows::surface_of_face;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub(super) fn face_changes_across_state_chain(
@@ -49,7 +49,7 @@ pub(super) fn leaves_face_unchanged<'a>(
         .boundaries
         .get(
             topology,
-            crate::history_records::face_points::FaceBoundaries::new,
+            cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new,
         )
         .stated_edges(face)
         .collect::<HashSet<_>>();
@@ -136,7 +136,7 @@ pub(super) fn edge_changes_across_state_chain(
 
 pub(super) fn face_operand_support_candidates<'a>(
     candidates: &'a [cadmpeg_ir::ids::FaceId],
-    first_reference: Option<&crate::records::dimensions::DesignRecipeReference>,
+    first_reference: Option<&cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
     recipe_reference: Option<i32>,
 ) -> std::borrow::Cow<'a, [cadmpeg_ir::ids::FaceId]> {
     let mut candidates = std::borrow::Cow::Borrowed(candidates);
@@ -159,7 +159,7 @@ pub(super) fn face_boundary_edges<'a>(
 ) -> Vec<i64> {
     let boundaries = topology_queries.boundaries.get(
         topology,
-        crate::history_records::face_points::FaceBoundaries::new,
+        cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new,
     );
     let mut edges = Vec::new();
     for face in faces.iter().filter_map(|face| stable_ref(face.as_str())) {
@@ -189,7 +189,9 @@ pub(super) fn face_boundary_contexts_for_slots<'a>(
     face_slots: &[i64],
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
-) -> Vec<crate::records::topology::historical_context::DesignHistoricalFaceBoundaryContext> {
+) -> Vec<
+    cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceBoundaryContext,
+> {
     let index = topology_queries.loops.get(topology, LoopIndex::new);
     let edge_endpoints = topology_queries
         .endpoints
@@ -211,7 +213,7 @@ pub(super) fn face_boundary_contexts_for_slots<'a>(
                 };
 
                 coedges.push(
-                    crate::records::topology::historical_context::DesignHistoricalLoopCoedge {
+                    cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopCoedge {
                         coedge_slot: *coedge_slot,
                         edge_slot,
                     },
@@ -220,7 +222,7 @@ pub(super) fn face_boundary_contexts_for_slots<'a>(
             let boundary = historical_loop_boundary(coedges, index, edge_endpoints);
 
             loops.push(
-                crate::records::topology::historical_context::DesignHistoricalFaceLoopContext {
+                cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceLoopContext {
                     loop_slot: *loop_slot,
                     boundary,
                 },
@@ -228,7 +230,7 @@ pub(super) fn face_boundary_contexts_for_slots<'a>(
         }
 
         contexts.push(
-            crate::records::topology::historical_context::DesignHistoricalFaceBoundaryContext {
+            cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceBoundaryContext {
                 face_slot: *face_slot,
                 loops,
             },
@@ -238,15 +240,15 @@ pub(super) fn face_boundary_contexts_for_slots<'a>(
 }
 
 pub(super) fn historical_loop_boundary(
-    coedges: Vec<crate::records::topology::historical_context::DesignHistoricalLoopCoedge>,
+    coedges: Vec<
+        cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopCoedge,
+    >,
     index: &LoopIndex<'_>,
     edge_endpoints: &super::topology_cache::EdgeEndpoints,
-) -> crate::records::topology::historical_context::DesignHistoricalLoopBoundary {
-    use crate::records::topology::{
-        historical_context::DesignHistoricalLoopBoundary,
-        historical_context::DesignHistoricalLoopPoint,
-        historical_context::DesignHistoricalLoopPosition,
-        historical_context::DesignHistoricalLoopVertex,
+) -> cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopBoundary {
+    use cadmpeg_f3d_native::records::topology::historical_context::{
+        DesignHistoricalLoopBoundary, DesignHistoricalLoopPoint, DesignHistoricalLoopPosition,
+        DesignHistoricalLoopVertex,
     };
     let mut vertices = Vec::new();
     for (ordinal, coedge) in coedges.iter().enumerate() {
@@ -344,8 +346,10 @@ pub(super) struct EdgeBoundaryContext<'a, 'b> {
 
 #[derive(Default)]
 pub(crate) struct FaceBoundaryArena {
-    pub(super) records:
-        BTreeMap<String, crate::records::topology::historical_context::AsmFaceBoundary>,
+    pub(super) records: BTreeMap<
+        String,
+        cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary,
+    >,
     pub(super) incomplete: HashSet<String>,
 }
 
@@ -359,7 +363,7 @@ impl FaceBoundaryArena {
     ) -> Vec<String> {
         let mut ids = Vec::new();
         for face_slot in face_slots {
-            let Some(id) = crate::records::topology::historical_context::AsmFaceBoundary::identity(
+            let Some(id) = cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary::identity(
                 &state.id,
                 state.byte_offset,
                 *face_slot,
@@ -381,7 +385,7 @@ impl FaceBoundaryArena {
                 };
                 self.records.insert(
                     id.clone(),
-                    crate::records::topology::historical_context::AsmFaceBoundary {
+                    cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary {
                         id: id.clone(),
                         parent: state.id.clone(),
                         face_slot: boundary.face_slot,
@@ -414,7 +418,7 @@ impl FaceBoundaryArena {
 
     pub(crate) fn into_records(
         self,
-    ) -> Vec<crate::records::topology::historical_context::AsmFaceBoundary> {
+    ) -> Vec<cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary> {
         self.records.into_values().collect()
     }
 }
@@ -422,13 +426,13 @@ impl FaceBoundaryArena {
 #[cfg(test)]
 pub(super) fn edge_recipe_reference_context<'a>(
     reference_ordinal: u32,
-    lane: &[crate::records::dimensions::DesignRecipeReference],
+    lane: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
     result: EdgeBoundaryContext<'a, '_>,
     preceding: EdgeBoundaryContext<'a, '_>,
     changed_edges: &HashSet<i64>,
     topology_queries: &mut TopologyQueryCache<'a>,
     face_boundaries: &mut FaceBoundaryArena,
-) -> crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
+) -> cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
     edge_recipe_reference_context_by(
         reference_ordinal,
         (lane, super::recipe_index::NameReferences::Union),
@@ -443,7 +447,7 @@ pub(super) fn edge_recipe_reference_context<'a>(
 pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
     reference_ordinal: u32,
     (lane, names): (
-        &[crate::records::dimensions::DesignRecipeReference],
+        &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
         super::recipe_index::NameReferences,
     ),
     result: EdgeBoundaryContext<'a, '_>,
@@ -451,7 +455,7 @@ pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
     changed_edges: &HashSet<i64, S>,
     topology_queries: &mut TopologyQueryCache<'a>,
     face_boundaries: &mut FaceBoundaryArena,
-) -> crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
+) -> cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
     let candidate_faces = super::recipe_index::reference_lane_faces_by(lane, names);
     let candidate_faces = candidate_faces.faces.as_slice();
     let face_slots = |faces: &[cadmpeg_ir::ids::FaceId]| {
@@ -519,7 +523,7 @@ pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
         .collect::<Vec<_>>();
     changed_reference_edge_slots.sort_unstable_by(Ord::cmp);
     changed_reference_edge_slots.dedup();
-    crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
+    cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
         reference_ordinal,
         result_faces,
         result_face_boundary_ids,

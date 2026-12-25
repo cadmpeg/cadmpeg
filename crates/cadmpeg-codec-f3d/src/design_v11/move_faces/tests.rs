@@ -2,12 +2,12 @@
 
 use super::*;
 use crate::design_v11::body::tests::{group, names, scope, Document};
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-};
-use crate::records::identity::{Located, ReferenceRun};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
 use cadmpeg_ir::report::loss::LossNote;
 
 const TRANSFORM_RECORD: u32 = 200;
@@ -194,7 +194,7 @@ fn a_reflection_is_not_a_step_and_leaves_the_motion_unread() {
 
 #[test]
 fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() {
-    use crate::history_records::{AsmHistoricalFaceSample, HistoricalFaceSurface};
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalFaceSample, HistoricalFaceSurface};
     use cadmpeg_ir::design::selection::{Anchor, PickTarget};
     let mut rows = IDENTITY;
     rows[2][3] = 0.1;
@@ -206,7 +206,7 @@ fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() 
         DesignOperandRole::ROLE_0X10,
     )]);
     let feature = document.id();
-    let prefix = crate::ids::feature_input_prefix(&feature, 7);
+    let prefix = cadmpeg_f3d_native::ids::feature_input_prefix(&feature, 7);
     let plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
         cadmpeg_ir::math::Point3::new(0.0, 0.0, 1.0),
         cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
@@ -236,7 +236,8 @@ fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() 
     .unwrap();
     selection.at = Anchor::Native(cadmpeg_ir::design::names::NativeName::text(
         cadmpeg_ir::codec_id!("f3d"),
-        NonBlankString::new(crate::ids::history_input_state_id(&prefix).as_str()).unwrap(),
+        NonBlankString::new(cadmpeg_f3d_native::ids::history_input_state_id(&prefix).as_str())
+            .unwrap(),
     ));
     selection.native = Some(vec!["native".to_owned()].try_into().unwrap());
     let stated = document

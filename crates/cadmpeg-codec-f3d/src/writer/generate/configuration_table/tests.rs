@@ -16,16 +16,16 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::columns::Columns;
 use super::{evaluated, regenerate, Written};
 use crate::design::configurations::{read, CellValue, Configuration, ParameterCell, TableRows};
-use crate::ids::neutral_configuration_id;
-use crate::records::configuration::table::ConfiguredValue;
-use crate::records::configuration::{
-    DesignConfiguration, DesignConfigurationActiveRow, DesignConfigurationKind,
-};
-use crate::records::feature::scope::{DesignParameterScope, DesignScopeTailFlags};
 use crate::test_support::configuration_table::{
     bool_cell, expression_cell, object_target, property_target, string_cell, table_document,
     Natives, NeutralFeature,
 };
+use cadmpeg_f3d_native::ids::neutral_configuration_id;
+use cadmpeg_f3d_native::records::configuration::table::ConfiguredValue;
+use cadmpeg_f3d_native::records::configuration::{
+    DesignConfiguration, DesignConfigurationActiveRow, DesignConfigurationKind,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopeTailFlags};
 
 fn columns(natives: &Natives) -> Columns<'_> {
     Columns::linked(

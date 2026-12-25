@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! An edge-recipe operand whose program has the two-clause tail.
 
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::{Located, ReferenceRun};
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::indexed_header;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 const SCOPE: u32 = 50;
@@ -117,7 +117,7 @@ pub(crate) fn decoded_with(
             "opaque_scalar_offset": 1076,
             "variant": false
         },
-        "role": crate::records::topology::extrude_selection::DesignOperandRole::BODIES_B.raw(),
+        "role": cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::BODIES_B.raw(),
         "role_offset": 1054,
         "paired_class_tag": "259",
         "paired_byte_offset": 1125

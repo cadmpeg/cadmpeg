@@ -14,25 +14,27 @@ use super::{
     dimension_parameter_index, sketch_entity_indices, DimensionDecodeInputs, NullLocus,
     DIMENSION_PRESENTATION_V3_PAIR_TYPE_GUID, DIMENSION_PRESENTATION_V3_TYPE_GUID,
 };
-use crate::bytes::{lp_ascii_filtered_view, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::design::decode::meta::{
     decode_types, stream_types_by_class_tag, stream_types_by_entity, ASSET_SETTINGS_TYPE_GUID,
 };
 use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
 use crate::design::decode::sketch::SKETCH_CONTAINER_TYPE_GUID;
 use crate::design::decode::text::design_record_id;
-use crate::ids::native_stream;
 use crate::layout::sketch_item_dimension_frame_head_typed as head;
 use crate::layout::sketch_item_dimension_frame_paired_typed as paired;
 use crate::loss::F3dLossCode;
 use crate::metastream::indexed_record_offsets;
-use crate::records::dimensions::{
+use cadmpeg_f3d_native::bytes::{
+    lp_ascii_filtered_view, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN,
+};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
     DesignDimensionAnnotationOperand,
 };
-use crate::records::entity_header::DesignEntityHeader;
-use crate::records::identity::Located;
-use crate::records::parameters::DesignParameter;
+use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::parameters::DesignParameter;
 use cadmpeg_ir::report::loss::LossNote;
 
 const OPERAND_LEN: usize = TYPED_LOCAL_REFERENCE_LEN + 4;

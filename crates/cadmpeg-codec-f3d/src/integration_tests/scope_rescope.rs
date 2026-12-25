@@ -4,7 +4,7 @@ use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
-    use crate::records::feature::work_geometry::{
+    use cadmpeg_f3d_native::records::feature::work_geometry::{
         DesignVertexRecipe, DesignWorkPlaneConstruction, DesignWorkPointConstruction,
         DesignWorkPointInput, DesignWorkPointInputCarrier, DesignWorkPointRule,
         DesignWorkPointRuleForm,
@@ -27,10 +27,10 @@ fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
         Box::new([recipe.clone(), recipe.clone(), recipe.clone()]),
     )
     .unwrap();
-    let plane_scope = crate::records::feature::scope::DesignParameterScope::try_empty(
+    let plane_scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:design:scope#plane",
-        crate::records::feature::scope::DesignScopePayload::WorkPlane(Some(
-            crate::records::feature::scope::DesignWorkPlaneTransform {
+        cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::WorkPlane(Some(
+            cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneTransform {
                 work_plane_transform: [
                     [1.0, 0.0, 0.0, 0.0],
                     [0.0, 1.0, 0.0, 0.0],
@@ -58,13 +58,13 @@ fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
     )
     .unwrap();
     let rule = DesignWorkPointRule::try_from(DesignWorkPointRuleForm::Vertex { input }).unwrap();
-    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:design:scope#1",
-        crate::records::feature::scope::DesignScopePayload::WorkPoint(None),
+        cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::WorkPoint(None),
         1,
     )
     .unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::WorkPoint(slot) =
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::WorkPoint(slot) =
         scope.payload_mut()
     {
         *slot = Some(DesignWorkPointConstruction {
@@ -93,11 +93,13 @@ fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
     });
     scope.profile_regions =
         json::from_value(cadmpeg_core::json!([{"record_index": 5, "selected": regions}])).unwrap();
-    scope.input_states = vec![crate::records::feature::input_state::DesignInputState {
-        state_id: 4,
-        empty: true,
-        entities: Vec::new(),
-    }];
+    scope.input_states = vec![
+        cadmpeg_f3d_native::records::feature::input_state::DesignInputState {
+            state_id: 4,
+            empty: true,
+            entities: Vec::new(),
+        },
+    ];
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let renamed = |record: &cadmpeg_ir::NativeRecord| {
         crate::f3z::native_ids::rescope_record(&ctx, record, "design_parameter_scopes", &|id| {
@@ -116,16 +118,20 @@ fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
         let mut scope = scope.clone();
         scope.swept_selection =
             json::from_value(cadmpeg_core::json!({"profile": profile})).unwrap();
-        let stored = crate::native::parameter_scope_to_json_value(&scope).unwrap();
-        let reread: crate::records::feature::scope::DesignParameterScope =
-            crate::native::parameter_scope_from_json_value(stored.clone()).unwrap();
+        let stored = cadmpeg_f3d_native::native::parameter_scope_to_json_value(&scope).unwrap();
+        let reread: cadmpeg_f3d_native::records::feature::scope::DesignParameterScope =
+            cadmpeg_f3d_native::native::parameter_scope_from_json_value(stored.clone()).unwrap();
         assert_eq!(
-            crate::native::parameter_scope_to_json_value(&reread).unwrap(),
+            cadmpeg_f3d_native::native::parameter_scope_to_json_value(&reread).unwrap(),
             stored
         );
         let mut native = cadmpeg_ir::native::NativeNamespace::default();
-        crate::native::set_parameter_scopes_arena(&ctx, &mut native, std::slice::from_ref(&scope))
-            .unwrap();
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+            &ctx,
+            &mut native,
+            std::slice::from_ref(&scope),
+        )
+        .unwrap();
         let record = &native.arenas()["design_parameter_scopes"][0];
         let fields = renamed(record);
         for name in [
@@ -143,8 +149,12 @@ fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
         }
     }
     let mut native = cadmpeg_ir::native::NativeNamespace::default();
-    crate::native::set_parameter_scopes_arena(&ctx, &mut native, std::slice::from_ref(&scope))
-        .unwrap();
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+        &ctx,
+        &mut native,
+        std::slice::from_ref(&scope),
+    )
+    .unwrap();
     let record = &native.arenas()["design_parameter_scopes"][0];
     let fields = renamed(record);
     assert_eq!(
@@ -157,7 +167,7 @@ fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
             ["recipe_references"][0]["candidate_faces"][0],
         "f3d:occurrence:face#one"
     );
-    crate::native::set_parameter_scopes_arena(
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
         &ctx,
         &mut native,
         std::slice::from_ref(&plane_scope),

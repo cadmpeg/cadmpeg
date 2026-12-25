@@ -316,6 +316,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-derive",
+ "cadmpeg-f3d-native",
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-protein",
@@ -641,6 +642,21 @@ name = "cadmpeg-derive"
 version = "0.7.17"
 dependencies = [
  "cadmpeg-test-features",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-f3d-native"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-asm",
+ "cadmpeg-core",
+ "cadmpeg-derive",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "memchr",
  "serde",
  "serde_json",
 ]

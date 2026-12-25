@@ -8,9 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
 
-use crate::native::F3dNative;
 use crate::writer::generate::index::NativeGenerationIndex;
 use crate::writer::primitives::native_bool;
+use cadmpeg_f3d_native::native::F3dNative;
 
 pub(super) fn native_ident(bytes: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
     native_text(bytes, 0x0d, value)

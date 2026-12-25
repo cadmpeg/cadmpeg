@@ -2,9 +2,10 @@
 //! Validate Design dimension recipes, locus pairs and groups, and their frames.
 
 use super::{design_stream, push_constant_finding, Ctx};
+use crate::design;
 use crate::design::decode::dimension_frames::{annotation_can_follow_parameter, CompanionBounds};
-use crate::{design, records};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records;
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::HashSet;
 

@@ -271,7 +271,7 @@ fn module_record(
 ) -> DesignComponentPath {
     let elements = [(MODULE, Kind::Component), (MODULE, Kind::Occurrence)];
     let path = closing_frame(path(900, &elements, rows), &[MODULE]).0;
-    carriers[0].current_pose = Some(crate::records::xref::XrefCurrentPose {
+    carriers[0].current_pose = Some(cadmpeg_f3d_native::records::xref::XrefCurrentPose {
         carrier_record_index: 900,
         frame_bytes: path.frame_bytes.clone(),
         transform: Some(rows.try_into().unwrap()),

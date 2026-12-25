@@ -6,8 +6,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 
-use crate::records::feature::position::DesignCapturedPositions;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::position::DesignCapturedPositions;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 pub(super) struct Stated {
     pub(super) options: Option<NativeOptions>,
@@ -84,10 +84,10 @@ fn options(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::feature::position::{
+    use cadmpeg_f3d_native::records::feature::position::{
         DesignCapturedPosition, DesignCapturedPrefix, DesignPositionVersion,
     };
-    use crate::records::identity::Located;
+    use cadmpeg_f3d_native::records::identity::Located;
     use cadmpeg_ir::scalar::FiniteReal;
 
     #[test]

@@ -3,9 +3,9 @@
 use crate::design::decode::operands::construction_groups::{
     parse_construction_operand_group, ConstructionOperandGroupParse, RecordFrame,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::references::DesignClassTag;
 use crate::test_support::{indexed_header, push_marked_reference};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 pub(super) fn complete_group_bytes(member: bool, auxiliary: bool, trailing: bool) -> Vec<u8> {
     let mut bytes = Vec::new();

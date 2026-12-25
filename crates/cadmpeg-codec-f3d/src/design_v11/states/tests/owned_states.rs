@@ -10,13 +10,13 @@ use super::super::{
     PreparedScopeProjection, OWNED_STATES_RESERVE,
 };
 use super::*;
-use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
-use crate::records::feature::component_item::DesignComponentItem;
-use crate::records::feature::derived_base::{
+use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
+use cadmpeg_f3d_native::records::feature::component_item::DesignComponentItem;
+use cadmpeg_f3d_native::records::feature::derived_base::{
     DesignDerivedBaseRun, DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -555,7 +555,8 @@ fn document(scopes: Vec<DesignParameterScope>, items: &[u64]) -> super::super::R
                     .collect(),
             )
             .unwrap(),
-            crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+            cadmpeg_f3d_native::records::references::DesignClassTag::try_from("256".to_owned())
+                .unwrap(),
             std::num::NonZeroU64::new(1).unwrap(),
             0,
             std::num::NonZeroU64::new(1).unwrap(),
