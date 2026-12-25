@@ -202,8 +202,6 @@ fn unresolved_plane_chart_keeps_envelope_geometry_out_of_endpoint_evidence() {
     assert_eq!(ir.geometry.surfaces.len(), 1);
 }
 
-/// An angular-selected frame whose second stored face reference is zero
-/// can still establish one-sided endpoint evidence from its only chart.
 #[test]
 fn single_face_angular_two_chart_retains_one_sided_endpoint_evidence() {
     let (mut scan, ir) = one_plane_pcurve_fixture();

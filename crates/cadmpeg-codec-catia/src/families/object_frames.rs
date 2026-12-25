@@ -19,7 +19,6 @@ pub(crate) struct ObjectFrame {
     pub(crate) object_id: u32,
     pub(crate) family: u8,
     pub(crate) class: u8,
-    /// Bytes before the payload.
     header: u8,
 }
 
@@ -63,16 +62,12 @@ impl ObjectFrame {
         bytes.get(self.payload_start()..self.end)
     }
 
-    /// Whether both frames store one record. A record can have several header
-    /// forms.
     fn stores_record_of(&self, other: &Self, bytes: &[u8]) -> bool {
         (self.object_id, self.family, self.class) == (other.object_id, other.family, other.class)
             && self.payload(bytes) == other.payload(bytes)
     }
 }
 
-/// Keeps the first frame of an id while each frame of that id stores the same
-/// record. An id with two different records has `None`.
 pub(in crate::families) fn insert_frame<S: BuildHasher>(
     frames: &mut HashMap<u32, Option<ObjectFrame>, S>,
     bytes: &[u8],
@@ -101,9 +96,7 @@ pub(in crate::families) fn is_child_run(bytes: &[u8], start: usize, end: usize) 
 struct ObjectFrames<'a> {
     bytes: &'a [u8],
     position: usize,
-    /// The position is the start of the bytes or the end of a frame.
     joined: bool,
-    /// The unread part of the child run in the last A8 frame.
     children: Range<usize>,
 }
 

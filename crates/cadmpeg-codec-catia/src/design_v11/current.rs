@@ -38,7 +38,6 @@ pub(super) struct Assigned {
 struct Stated<'i> {
     features: BTreeMap<&'i FeatureId, &'i Feature>,
     containers: BTreeMap<&'i ContainerId, &'i Container>,
-    /// The first ordered container that lists each feature, and its members.
     holders: BTreeMap<&'i FeatureId, (&'i ContainerId, &'i [Member])>,
 }
 
@@ -1120,7 +1119,6 @@ mod tests {
         .expect("an entity")
     }
 
-    /// A main body with `listed` members, each of which is a stored result.
     fn stored_part(listed: &[(u32, &str)]) -> CadIr {
         let members = listed.iter().map(|(entity, class)| member(*entity, class));
         current_ir(

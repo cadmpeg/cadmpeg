@@ -18,17 +18,14 @@ const DATA_WORD_FLOOR: u16 = 0x1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Word {
-    /// End of the payload.
     End,
     /// `ff ff`.
     Declaration,
     /// `ff fe ff`.
     String,
-    /// Bit 15 set: a class tag.
     Tag,
     /// Below `0x1000`: a null pointer, a back-reference, a count or a flag.
     Small,
-    /// Anything else: data inside a body.
     Data,
 }
 

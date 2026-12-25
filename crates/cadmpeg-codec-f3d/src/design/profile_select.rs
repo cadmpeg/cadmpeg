@@ -166,9 +166,6 @@ mod text_picks;
 mod transition_check;
 use transition_check::Checked;
 
-/// Bind each Extrude's counted sketch selection to exact neutral profile loops
-/// when every member identifies one unambiguous loop. Otherwise retain the
-/// native selection together with the known sketch.
 #[derive(Clone, Copy)]
 pub(crate) struct ExtrudeProfileResolution<'a> {
     pub(crate) entities: &'a [crate::design::sketches::SketchEntity],
@@ -439,9 +436,6 @@ pub(crate) struct ExtrudeBindInputs<'a> {
     pub(crate) resolution: ExtrudeProfileResolution<'a>,
 }
 
-/// Replace the whole-loop regions of an Extrude's sketch-region profile by
-/// the atomic regions that cover them. Returns the profile before the
-/// division when a region was divided.
 fn divide_loop_regions(
     profile: &mut crate::design::profiles::ProfileRef,
     sketches: &[crate::design::sketches::Sketch],
@@ -480,10 +474,6 @@ fn divide_loop_regions(
     }))
 }
 
-/// The profile that the stored rings of the Extrude of `scope` state. With
-/// `outlines` it is the profile that needs the outline of picked parts instead.
-/// The reading has a work budget of its own, so it leaves the budget that the
-/// profiles of the design share unchanged.
 fn own_ring_profile(
     scope: &DesignParameterScope,
     outlines: bool,
@@ -1399,8 +1389,6 @@ fn bind_one_extrude_profile_selection_indexed(
                         unresolved_region_operand = Some(operand);
                     }
                 }
-                // The caps of the transition can state the profile where rings of
-                // an assumed member kind state none.
                 let assumed_kind = unresolved_region_operand
                     .is_some_and(DesignSketchProfileOperand::has_assumed_member_kind);
                 let cap_loss = || {
@@ -1729,8 +1717,6 @@ fn bind_one_extrude_profile_selection_indexed(
                 *profile = ProfileRef::Planar(selected);
             }
         }
-        // Whether `profile` holds a region that no whole pieces of the curves of
-        // the complete Sketch bound: it has no neutral region.
         let unstated = |profile: &ProfileRef| match (profile, planar_source) {
             (ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }), Some(sketch)) => {
                 regions.iter().any(|region| match region {
@@ -2218,12 +2204,8 @@ pub(crate) fn unprofiled_curve_losses(
 }
 
 struct LiveProfileMembers {
-    /// The group with the remaining members in stored order.
     group: DesignConstructionOperandGroup,
-    /// Every profile selection, with the group's lost members removed and the
-    /// remaining members' ordinals renumbered.
     profile_curves: Vec<crate::records::topology::entity_selection::DesignProfileCurveSelection>,
-    /// Record indices of the removed members, in stored order.
     lost_members: Vec<u32>,
 }
 
@@ -3803,10 +3785,6 @@ fn transition_profile_selection_step(
     Ok(ordered_unique_profile_selections(&selections))
 }
 
-/// The unique state `state_id` whose transition links back to
-/// `previous_state_id`. The link is direct, or it passes through unique
-/// states whose transitions carry no history rows and neither insert nor
-/// delete any topology entity.
 fn linked_transition_state(
     histories: &[crate::history_records::AsmHistory],
     state_id: i64,
@@ -3881,13 +3859,6 @@ fn points_share_sketch_offset(
         .all(|point| (offset(point) - first).abs() <= tolerance)
 }
 
-/// Profile indices of the concentric circles strictly outside `inner` and at
-/// most `outer`, nearest first. `None` when that is not at least two circles
-/// with one on `outer`: a single ring is the cylinder match the caller
-/// already has.
-///
-/// `circles` are `(profile index, radius)` of one center. A circle on the
-/// body radius is not strictly outside it, so it stays out of the result.
 pub(super) fn circle_indices_outside_body(
     circles: &[(u32, f64)],
     inner: f64,
@@ -3910,15 +3881,6 @@ pub(super) fn circle_indices_outside_body(
     Some(chosen.into_iter().map(|(index, _)| index).collect())
 }
 
-/// Profile indices of the concentric circles that cover an inward shoulder
-/// from the new circle `inner` out to the body cylinder `body`, nearest first.
-///
-/// The shoulder ends on the body, which is not a sketch circle. Every full
-/// sketch circle strictly outside `inner`, through the first circle strictly
-/// outside `body`, is material. That circle is included only when its radius
-/// is at most `wall`, the next solid cylinder outside the body: past that
-/// wall the ring would add material beyond the solid. `None` when no sketch
-/// circle lies outside the body, or that circle passes `wall`.
 pub(super) fn circle_indices_inward_shoulder(
     circles: &[(u32, f64)],
     inner: f64,
@@ -4005,9 +3967,6 @@ fn sketch_circle_profiles<'a>(
     circles
 }
 
-/// The two boundary radii and the circle profile that every inserted cap face
-/// parallel to the sketch agrees on. Each such face must have exactly one
-/// circle whose two radii `accepts`.
 fn agreed_face_radii(
     rings: BodyCircleRings<'_>,
     circles: &[ConcentricCircle<'_>],
@@ -4098,14 +4057,6 @@ fn agreed_face_radii(
     agreed
 }
 
-/// Rings that fill a new cap from an existing body cylinder out to one new
-/// sketch circle.
-///
-/// The cap's inner edge is the body, so it is not a sketch curve. Every full
-/// sketch circle strictly outside that radius, through the new outer circle,
-/// is material. Each is emitted as its own curve ring. Nesting those circles
-/// as one loop with holes would keep only the outermost ring and leave the
-/// body short of the cap.
 fn rings_from_body_to_sketch_circle(
     rings: BodyCircleRings<'_>,
 ) -> Option<Vec<crate::design::profiles::SketchProfileRegion>> {
@@ -4154,15 +4105,6 @@ fn rings_from_body_to_sketch_circle(
     concentric_ring_regions(&circles, &indices, innermost_hole)
 }
 
-/// Rings that fill a new cap from one new sketch circle out to an existing
-/// body cylinder.
-///
-/// The cap's outer edge is the body, so it is not a sketch curve. Every full
-/// sketch circle strictly outside the new circle, through the first circle
-/// strictly outside the body, is material. That outer circle stays in the
-/// selection only when its radius is at most the next solid cylinder: the
-/// ring past the body is already solid. Each circle is its own region.
-/// Nesting them as one loop with holes would keep only the outermost ring.
 fn rings_from_sketch_circle_in_to_body(
     rings: BodyCircleRings<'_>,
 ) -> Option<Vec<crate::design::profiles::SketchProfileRegion>> {
@@ -4490,10 +4432,6 @@ fn transition_spatial_profile_selection(
     unique(&transition.topology.faces.deleted, &previous_topology)
 }
 
-/// Whether a point of `points` is certainly outside `profile`, a boundary of
-/// lines and elliptical curves with at least one elliptical curve. The region
-/// is in the box, along the profile axes, of its lines and of the whole
-/// ellipses of its elliptical curves.
 fn outside_elliptical_profile(
     sketch: &crate::design::sketches::SpatialSketch,
     profile: &crate::design::sketches::SpatialSketchProfile,
@@ -5131,9 +5069,6 @@ fn resolved_selection_member_point(
     Some(sketch.frame.place(**position))
 }
 
-/// The loops or the regions of `selections` in their order, each once. `None`
-/// when a selection is absent, when they mix loops and regions, and when they
-/// hold neither.
 fn ordered_unique_profile_selections(
     selections: &[Option<ResolvedProfileSelection>],
 ) -> Option<ResolvedProfileSelection> {
@@ -5545,9 +5480,6 @@ fn resolve_profile_curve_arrangement_regions(
     resolve_profile_curve_arrangement_regions_with_policy(group, resolution, scoped, true)
 }
 
-/// As `resolve_profile_curve_arrangement_regions`, except that a group whose
-/// first region resolves to no face stays unresolved instead of taking the
-/// union of its further regions.
 fn resolve_profile_curve_arrangement_regions_without_unions(
     group: &DesignConstructionOperandGroup,
     resolution: &EntitySelectionPathResolution<'_>,
@@ -5980,14 +5912,6 @@ fn resolve_profile_curve_path(
     PathCurves::sketch(sketch, curves).ok()
 }
 
-/// The Sketch placements that a typed profile selection names through the
-/// record its chain record references.
-///
-/// A placement whose Sketch scope is that record carries the selection. When
-/// no placement in the stream carries it, the record is not a Sketch scope of
-/// any sketch. The selection then names the one scope-less placement whose
-/// Sketch container the record references through a typed local reference and
-/// whose entity suffix equals the owner text of every member selection.
 fn selection_placements<'a>(
     placements: &'a [DesignSketchPlacement],
     stream: &str,
@@ -6020,12 +5944,6 @@ fn selection_placements<'a>(
         .collect()
 }
 
-/// Whether a profile loop is the boundary that the selected entries name:
-/// every use is a candidate of some entry, and every entry has a candidate in
-/// the loop. An entry whose identity pair names several curve records of one
-/// Sketch (one source curve split into pieces) names the pieces that the loop
-/// holds. With one candidate per entry the loop also holds exactly one use per
-/// entry.
 fn profile_matches_entry_candidates(
     profile: &[crate::design::sketches::SketchEntityUse],
     entries: &[Vec<cadmpeg_ir::design::ids::SketchEntityId>],
@@ -6206,11 +6124,6 @@ fn profile_curve_selection_curves(
     Some((sketch, curves))
 }
 
-/// Resolve one complete ordered entity-selection group to a neutral Sketch
-/// path. The source identity pair is only meaningful with its owning Sketch
-/// identity. Require one-to-one record ownership, a shared selection
-/// namespace, a unique placement, and a unique neutral curve for every member
-/// before exposing the path as typed geometry.
 fn resolve_entity_selection_path(
     group: &DesignConstructionOperandGroup,
     resolution: &EntitySelectionPathResolution<'_>,
@@ -6431,10 +6344,6 @@ fn sole_sketch_entity<'a>(
     )
 }
 
-/// When `member` names a `(curve_primary_id, curve_secondary_id)` with no
-/// exact curve match, return all non-construction entities in `sketch` sharing
-/// `(stream, owner_reference, curve_primary_id)` when there are at least two and
-/// all lie on the same geometric line or circle carrier.
 pub(super) fn sketch_profile_member_split_carrier(
     stream: &str,
     owner_reference: u32,
@@ -6472,8 +6381,6 @@ pub(super) fn sketch_profile_member_split_carrier(
     })
 }
 
-/// The regions of the counted selection whose loops are sketch profile loops:
-/// those that make up its selected regions.
 pub(crate) fn resolved_sketch_profile_regions(
     stream: &str,
     profile: &DesignSketchProfileOperand,
@@ -6493,8 +6400,6 @@ pub(crate) fn resolved_sketch_profile_regions(
     )
 }
 
-/// As [`resolved_sketch_profile_regions`]. With `whole`, the regions are the
-/// selected regions themselves.
 fn resolved_sketch_profile_regions_indexed(
     stream: &str,
     profile: &DesignSketchProfileOperand,

@@ -57,11 +57,6 @@ fn fillet_radius_law_native_retained_limit_refuses_before_clone() {
     );
 }
 
-/// The flattened historical-binding reader names the key it refuses.
-///
-/// Serde buffers a flattened field's keys into its own content map before the
-/// reader runs, so no path a surrounding deserializer tracks reaches inside
-/// one. The key reaches the refusal because the reading declaration states it.
 #[test]
 fn the_flattened_historical_binding_names_the_null_key_it_refuses() {
     #[derive(serde::Deserialize)]

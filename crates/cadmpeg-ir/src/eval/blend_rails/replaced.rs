@@ -24,9 +24,7 @@ const LEAST_DETERMINANT: f64 = 1.0e-8;
 const ALONG_AXIS: f64 = 0.5;
 
 enum Motion {
-    /// Along a unit direction.
     Sweep(Point3, Vector3),
-    /// About a unit axis.
     Turn(Point3, Vector3),
 }
 

@@ -55,10 +55,6 @@ pub(crate) fn exact_component_insert_construction(
         .transpose()
 }
 
-/// The construction of a `Component Insert` scope: its exact reading, or
-/// else, for a frame of [`assembly_features::INSERT_TAIL_FORMS`], its reading
-/// as the frame of the map of that entry, which charges
-/// `feature.component-insert-frame-form-assumed`.
 pub(super) fn component_insert_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -697,7 +693,6 @@ fn component_insert_construction_as(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InsertCarrierForm {
-    /// The carrier is selected by the scope form and class pair.
     Standard,
     /// A 57-byte relation names a legacy typed occurrence placement.
     LegacyTypedPlacement,

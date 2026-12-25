@@ -151,8 +151,6 @@ fn a_text_file_on_an_unestablished_base_charges_the_base() {
         .any(|loss| loss.code == XtLossCode::KernelSchemaBaseUnestablished.kind()));
 }
 
-/// The bare-binary transmit header of a stream with the direct schema 13006
-/// and no user fields.
 fn bare_header() -> Vec<u8> {
     let token = b"SCH_1_13006";
     let mut stream = b"B".to_vec();
@@ -321,8 +319,6 @@ fn an_assembly_places_its_body_once_per_instance() {
         .any(|finding| finding.check == cadmpeg_ir::report::check::Check::NativeLinks));
 }
 
-/// The start and end vertex positions of the sole edge of a wire body, which
-/// lies on a curve.
 fn wire_ends(model: &cadmpeg_ir::document::Topology) -> [[f64; 3]; 2] {
     let [edge] = model.edges.as_slice() else {
         panic!("{} edges", model.edges.len());

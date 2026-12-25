@@ -22,7 +22,6 @@ const RIGHT: &str = "right";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct OpenSide {
-    /// Whether the side is stated against the first sketch curve of a chain.
     reverse: bool,
     assumed: Assumed,
 }

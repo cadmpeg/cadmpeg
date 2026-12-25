@@ -56,8 +56,6 @@ fn endpoint(readings: &[AxisEndpointReading]) -> Option<[f64; 3]> {
     eligible.next().is_none().then_some(first)
 }
 
-/// The native name of a reference read in full: the target entity ID of a
-/// same-segment reference, otherwise the reference's stored bytes.
 fn native_name(reference: &AxisReference) -> Option<NativeNameValue> {
     if let Some(target) = reference
         .local()
@@ -127,10 +125,6 @@ fn is_unread(input: &ConstructionInput) -> bool {
     )
 }
 
-/// The inputs of a reference run, with the stored point of each reference
-/// in run order. Each reference read in full is a `Native` pick; a null
-/// reference states no input; the references of an incomplete run from the
-/// first not read in full on are one `Unread` input.
 fn inputs(
     candidate: &DesignWorkAxisCandidate,
     run: &AxisReferenceRun,
@@ -240,7 +234,6 @@ pub(crate) struct Axis {
     pub(crate) native_options: NativeOptions,
 }
 
-/// The direction of the axis that `scope` stores in its one reading.
 pub(crate) fn direction(scope: &DesignParameterScope) -> Option<UnitVector3> {
     let [candidate] = scope.work_axis_construction()?.candidates.as_slice() else {
         return None;
@@ -249,8 +242,6 @@ pub(crate) fn direction(scope: &DesignParameterScope) -> Option<UnitVector3> {
     UnitVector3::normalized(Vector3::new(x, y, z))
 }
 
-/// Whether the carrier of `source` has the form whose position and direction
-/// are the solved line.
 fn holds_line(source: Option<&DesignWorkAxisSource>) -> bool {
     match source {
         None => true,
@@ -577,13 +568,6 @@ fn inputs_agree_with_line(scope: &DesignParameterScope, run: &AxisReferenceRun) 
     })
 }
 
-/// The relations that the inputs of a run take under the rule of
-/// `reference_type`: `16`, the line where two planes meet; `8`, a straight
-/// edge; `6`, the axis of a face of revolution; `19`, the line through a point
-/// perpendicular to a face, whose one input is the face. `None` for another
-/// rule, or a run that does not hold that many distinct same-segment inputs
-/// read in full, each without an inline class other than the recipe selection,
-/// none of which names a record with a point-data frame.
 fn rule_roles(
     reference_type: ReadField<u32>,
     run: &AxisReferenceRun,
@@ -865,7 +849,6 @@ mod tests {
         }
     }
 
-    /// A candidate with the line of `source` along the Z axis.
     fn solved(source: DesignWorkAxisSource, version: ReadField<u32>) -> DesignWorkAxisCandidate {
         let real = |v| ReadField::Value(FiniteReal::new(v).unwrap());
         DesignWorkAxisCandidate {

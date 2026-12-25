@@ -146,7 +146,6 @@ pub(super) fn cyl_spl_sur(
     }
 }
 
-/// The fields that a compact `cyl_spl_sur` stores before its directrix.
 struct CompactExtrusion {
     interval: [f64; 2],
     direction: [f64; 3],
@@ -161,14 +160,12 @@ fn compact_extrusion(cur: &mut Cur<'_>) -> Option<CompactExtrusion> {
     })
 }
 
-/// The writable fields of a compact `cyl_spl_sur`, by token position.
 pub(crate) struct ExtrusionFields {
     pub(crate) parameter_interval: [usize; 2],
     pub(crate) direction: usize,
     pub(crate) native_position: usize,
 }
 
-/// The writable fields of the compact extrusion that `toks` owns.
 pub(crate) fn extrusion_fields(toks: &[Token]) -> Option<ExtrusionFields> {
     let (start, _) = toks::find_owned_subtype_marker(toks, &EXTRUSION_NAMES)?;
     toks::subtype_span(toks, start)?;
@@ -216,11 +213,7 @@ pub(super) fn rolling_ball_side(
 }
 
 enum SideRead {
-    /// A side an embedded construction carries.
     Carried(Box<RollingBallSide<SurfaceGeometry, CurveGeometry, PcurveNurbs>>),
-    /// A side whose `spline` support or `intcurve` curve has no solved cache
-    /// here. The grammar reads past it, but an embedded side has no carrier for
-    /// that support or curve.
     Uncached,
 }
 
@@ -235,9 +228,7 @@ pub(super) enum SupportCaches<'a, 'b> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SideLayout {
-    /// A secondary pcurve, then an optional extension integer and pcurve.
     Revision,
-    /// Nothing: the side ends at its location.
     ZeroRevision,
 }
 
@@ -334,12 +325,8 @@ pub(super) fn optional_rolling_ball_surface(
 }
 
 enum SupportRead {
-    /// A support an embedded construction carries.
     Charted(Box<ChartedSupport>),
-    /// The `null_surface` ident.
     Null,
-    /// A `spline` support whose subtype owns no decodable solved cache, as when
-    /// its revision tail stores the parameterization form.
     Uncached,
 }
 
@@ -490,11 +477,8 @@ fn support_curve_cache(
 }
 
 struct BlendHead {
-    /// `None` when a side has a support or a curve without a solved cache.
     sides: Option<Box<[RollingBallSide<SurfaceGeometry, CurveGeometry, PcurveNurbs>; 2]>>,
-    /// `None` when the read skips the solved cache of the slice curve.
     slice: Option<RollingBallSupportCurve<CurveGeometry>>,
-    /// The signed offsets, in millimetres. The two tokens before the cursor.
     offsets: [f64; 2],
 }
 
@@ -1095,10 +1079,6 @@ fn vertex_blend_boundary(cur: &mut Cur<'_>) -> Option<EmbeddedVertexBlendBoundar
     })
 }
 
-/// Decode one revision-gated vertex-blend boundary: ident-token type name,
-/// cross boolean, magic vector, smoothing booleans, fullness, and the
-/// type-selected payload with bound-carrying supports and endpoint-carrying
-/// curves.
 fn revision_vertex_blend_boundary(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -1247,9 +1227,6 @@ const ROLLING_BALL_NAMES: [&str; 6] = [
     "sssblndsur",
 ];
 
-/// The token positions of the two radii of the rolling-ball blend that `toks`
-/// owns. The supports and curves before them are read past, so a support that
-/// is a reference does not need its subtype table.
 pub(crate) fn rolling_ball_radii_fields(toks: &[Token]) -> Option<[usize; 2]> {
     let (start, _) = toks::find_owned_subtype_marker(toks, &ROLLING_BALL_NAMES)?;
     let span = toks::subtype_span(toks, start)?.tokens();
@@ -1349,7 +1326,6 @@ pub(super) fn full_rb_blend_spl_sur(
 struct CompactRollingBallHead {
     supports: [Option<SurfaceGeometry>; 2],
     spine: NurbsCurve,
-    /// The signed radii, in millimetres. The two tokens before the cursor.
     offsets: [f64; 2],
 }
 
@@ -1393,9 +1369,6 @@ fn compact_rolling_ball_head(cur: &mut Cur<'_>) -> Option<CompactRollingBallHead
     })
 }
 
-/// Decode the compact rolling-ball carrier emitted without the native side
-/// graph. Every field is positional; nested construction members are not
-/// searched by token kind.
 pub(super) fn compact_rb_blend_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let names = ["rb_blend_spl_sur", "rbblnsur", "pipe_spl_sur", "pipesur"];
     let (start, _) = toks::find_owned_subtype_marker(toks, &names)?;

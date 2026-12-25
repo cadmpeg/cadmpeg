@@ -71,7 +71,6 @@ fn an_edge_across_the_bend_meets_both_of_its_limits() {
     assert!(state.crossings([point(57.0), point(50.0)]).is_empty());
 }
 
-/// A circle of 5 mm on the face at 2 mm, about a point at `y` across the sheet.
 fn circle(y: f64) -> CircleCurve {
     CircleCurve::try_new(
         Point3::new(50.0, y, 2.0),

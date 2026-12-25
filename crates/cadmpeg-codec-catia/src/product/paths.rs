@@ -15,22 +15,14 @@ use crate::object_graph::persistent_identity;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Step {
-    /// An instance that the structure lists.
     Stored(u32),
-    /// The entity identity of an instance in the document of the component
-    /// before it.
     Linked(u32),
-    /// The name of an instance in the document of the component before it.
     Named(NonBlankString),
 }
 
 pub(super) enum Way {
-    /// The definition of the structure that the instance is below, and the
-    /// instances from the definition to it.
     From(u32, Vec<Step>),
-    /// No definition of the structure is above the instance.
     Outside,
-    /// An instance on the way has several owners or names no instance.
     Unread,
 }
 
@@ -67,7 +59,6 @@ impl Owners {
 pub(super) struct Instances<'c, 'r, 'a> {
     pub(super) ctx: &'c DecodeContext<'c>,
     pub(super) product: Graph<'r, 'a>,
-    /// The definition of each instance that the structure lists.
     placed: HashMap<u32, u32>,
     owners: Owners,
 }

@@ -7,8 +7,6 @@ use super::{
 use crate::test_support::test_dump::set_identity;
 use cadmpeg_ir::codec::Codec;
 
-/// The layers of two objects with one UUID cannot be told apart, so the flag
-/// of each body keeps what its own layer hides.
 #[test]
 fn an_object_that_shares_its_uuid_stays_hidden_with_its_layer() {
     let record =

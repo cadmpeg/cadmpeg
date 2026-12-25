@@ -35,16 +35,8 @@ static NEXT_COMPOUND_SNAPSHOT_ID: AtomicU64 = AtomicU64::new(1);
 /// one stream whose sector chain cannot be followed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CompoundDeviation {
-    /// The final DIFAT sector links to FREESECT instead of ENDOFCHAIN. Admitted
-    /// only when the chain walked exactly the header DIFAT count, that count is
-    /// the number of DIFAT sectors the declared FAT count requires, and the
-    /// walk collected exactly the declared FAT sector ids.
     DifatChainEndsWithFreeSector,
-    /// The stream's chain does not end with ENDOFCHAIN after the sectors its
-    /// size requires. The stream is read from exactly those sectors.
     StreamChainUnterminated(CompoundStreamId),
-    /// The stream's chain cannot be followed through the sectors its size
-    /// requires. The stream does not open; every other stream does.
     StreamChainBroken(CompoundStreamId),
 }
 
@@ -80,13 +72,11 @@ enum DifatEnd {
 
 struct Header {
     version: CompoundVersion,
-    /// The number of directory sectors, which version 3 does not state.
     directory_count: Option<NonZeroUsize>,
     directory_start: u32,
     mini_fat_start: u32,
     mini_fat_count: usize,
     fat_count: usize,
-    /// The ids of the FAT sectors that the header holds.
     fat_ids: Vec<u32>,
     difat_start: u32,
     difat_count: usize,
@@ -154,7 +144,6 @@ fn push_fat_ids(raw: &[u8], fat_count: usize, ids: &mut Vec<u32>) -> Result<(), 
 
 struct DifatWalk<'h> {
     header: &'h Header,
-    /// The FAT sectors, in the order of the table.
     fat: Vec<u32>,
     difat: BTreeSet<u32>,
     link: u32,
@@ -212,7 +201,6 @@ impl<'h> DifatWalk<'h> {
 }
 
 struct AllocationSectors {
-    /// The FAT sectors, in the order of the table.
     fat: Vec<u32>,
     difat: BTreeSet<u32>,
     end: DifatEnd,
@@ -362,32 +350,23 @@ struct TreeOwnership {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SectorHolder {
-    /// A FAT, DIFAT, directory, mini FAT, root mini stream or range-lock
-    /// sector.
     Structure,
-    /// The stream at this index of the built entries.
     Stream(usize),
 }
 
 enum ChainWalk {
-    /// The walk reached the sectors the stream's size requires.
-    /// `unterminated` states that the link after the last one is not
-    /// ENDOFCHAIN.
     Complete {
         chain: SectorChain,
         unterminated: bool,
     },
-    /// The walk stopped before those sectors. `located` holds the sectors it
-    /// reached, in chain order.
-    Stopped { located: Vec<u32>, stop: ChainStop },
+    Stopped {
+        located: Vec<u32>,
+        stop: ChainStop,
+    },
 }
 
 enum ChainStop {
-    /// The chain cannot be followed.
     Broken(String),
-    /// The chain entered `sector`, which `holder` reached first. The walk
-    /// does not follow the chain past it: from there on the links are the
-    /// holder's.
     Shared { sector: u32, holder: SectorHolder },
 }
 
@@ -398,13 +377,8 @@ enum StreamData {
         logical_size: NonZeroU64,
         allocation: CompoundAllocation,
         chain: SectorChain,
-        /// The chain continued past `chain` instead of ending there.
         unterminated: bool,
     },
-    /// A stream that does not open: its chain cannot be followed through
-    /// the sectors its size requires, or it shares a sector with another
-    /// chain. `located` holds the sectors its chain reached before that
-    /// point, in chain order.
     Broken {
         logical_size: u64,
         allocation: Option<CompoundAllocation>,
@@ -1464,7 +1438,6 @@ pub enum CompoundPrefixProbe {
 #[derive(Default)]
 struct WalkPath {
     path: String,
-    /// The path length of each storage that holds the entry, and of the entry.
     ends: Vec<usize>,
 }
 
@@ -1485,14 +1458,11 @@ impl WalkPath {
 /// of nested storages written out grow with the square of the nesting depth.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompoundPaths {
-    /// Every entry after the storage that holds it and before the next entry
-    /// beside that storage.
     entries: Vec<PathEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PathEntry {
-    /// The number of storages that hold the entry.
     depth: usize,
     name: String,
 }
@@ -3436,7 +3406,6 @@ mod tests {
         }
     }
 
-    /// A 16 MiB v4 file with four FAT sectors and a directory at the end.
     fn large_regular_fixture() -> Vec<u8> {
         const WIDTH: usize = 4096;
         const SECTORS: usize = 4096;

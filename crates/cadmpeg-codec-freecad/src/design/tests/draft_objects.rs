@@ -28,8 +28,6 @@ const DRAFT_OBJECTS: &[u8] = include_bytes!(concat!(
 
 const SHAPE: &str = r#"<Property name="Shape" type="Part::PropertyPartShape"><Part file="ShapeString.Shape.brp"/></Property>"#;
 
-/// An object `Drawn` of runtime type `kind`, whose Proxy names `class` of
-/// `module`, and a compound of it.
 fn decode(kind: &str, (module, class): (&str, &str), more: &[&str]) -> DecodeResult {
     let count = 2 + more.len();
     let more = more.concat();
@@ -114,8 +112,6 @@ fn an_unread_draft_object_is_a_native_feature_that_an_operation_can_pick() {
     }
 }
 
-/// `Prism` extrudes the closed wire. `Block` extrudes the filled rectangle,
-/// which is a sketch.
 #[test]
 fn each_stored_draft_curve_and_point_is_a_native_feature() {
     let decoded = FcstdCodec
@@ -191,8 +187,6 @@ fn each_stored_draft_curve_and_point_is_a_native_feature() {
     );
 }
 
-/// The process states the resource of a CAM job, and the product layer an
-/// array. An object with no shape holds no geometry of the design.
 #[test]
 fn an_object_that_another_layer_states_is_no_draft_feature() {
     let text = ("draftobjects.shapestring", "ShapeString");

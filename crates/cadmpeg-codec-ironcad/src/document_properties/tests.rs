@@ -18,7 +18,6 @@ enum Stored {
     Ui4(u32),
     Text(&'static str),
     FileTime(u64),
-    /// A value of another type, with its first four bytes.
     Other(u16, u32),
     Dictionary(Vec<(u32, &'static str)>),
 }
@@ -287,9 +286,6 @@ fn every_corpus_scene_states_each_listed_property_and_nothing_unread() {
     }
 }
 
-/// The source attributes and the note messages that `project` states for the
-/// corpus box scene under `policy`, after `spend` has taken from the session
-/// budget.
 fn projected(
     policy: &DecodePolicy,
     spend: impl FnOnce(&DecodeContext<'_>),
@@ -393,7 +389,6 @@ fn a_stream_names_up_to_the_cap_of_unread_parts() {
     assert_eq!(over.unread, at.unread);
 }
 
-/// The properties of `bytes` when its strings may take `available` bytes.
 fn parsed_within(bytes: &[u8], available: u64) -> Result<Properties, &'static str> {
     read(View::over_retained(bytes), &SETS, available)
 }

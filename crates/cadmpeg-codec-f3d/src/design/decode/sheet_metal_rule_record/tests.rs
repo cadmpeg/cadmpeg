@@ -33,7 +33,6 @@ fn a_rule_states_its_second_entry_as_radius_and_its_k_factor() {
     }
 }
 
-/// A rule whose gap, relief and corner values differ.
 fn relieved(version: u32) -> Rule {
     Rule {
         three_bend_radius: Some(0.11),
@@ -96,8 +95,6 @@ fn the_gap_of_a_rule_is_not_its_thickness() {
     }
 }
 
-/// A version-1 rule body with the inline tail in place of its second name and
-/// the values after it.
 fn inline_tail_body() -> Vec<u8> {
     let entry = |bytes: &mut Vec<u8>, expression: &str, value: f64| {
         lp_utf16(bytes, expression);

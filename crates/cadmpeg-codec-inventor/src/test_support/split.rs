@@ -109,7 +109,6 @@ pub(crate) fn boolean(value: bool) -> PmDcFeaturePropertyKind {
     }
 }
 
-/// A version-2 index list of `values`.
 pub(crate) fn index_list(values: &[u32]) -> PmDcU32List {
     PmDcU32List::new(
         2,

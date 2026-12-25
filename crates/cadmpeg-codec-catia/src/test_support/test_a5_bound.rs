@@ -73,8 +73,6 @@ pub(crate) fn a5_sphere_bound_edge_stream() -> Vec<u8> {
     sphere_bound_edge_stream(u, [[6.0, 2.0, 3.0], [1.0, 7.0, 3.0]], &b2_sphere_stream())
 }
 
-/// The quarter turn of `a5_sphere_bound_edge_stream` on an offset sphere, whose
-/// angles are stored times `chart_radius`.
 pub(crate) fn a5_offset_sphere_bound_edge_stream(chart_radius: f64) -> Vec<u8> {
     let u = [0.0, chart_radius * std::f64::consts::FRAC_PI_2];
     sphere_bound_edge_stream(
@@ -207,8 +205,6 @@ pub(crate) fn a5_nurbs_bound_edge_stream(offset: f64) -> Vec<u8> {
     bytes
 }
 
-/// The pcurve pair of [`a5_nurbs_pair_bound_edge_stream`], then one bilinear
-/// A5 surface for each pole set.
 pub(crate) fn a5_nurbs_edge_stream_with_surfaces(surfaces: &[[[f64; 3]; 4]]) -> Vec<u8> {
     let mut bytes = a5_pcurve_stream_with_uv([0.0, 1.0], [0.0, 0.0]);
     bytes.extend_from_slice(&a5_pcurve_stream_with_uv([0.0, 0.0], [0.0, 1.0]));

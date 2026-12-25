@@ -58,6 +58,7 @@ use join::JoinArgs;
 use params::ParamsArgs;
 use schema::SchemaArgs;
 
+/// One named projection over a cadmpeg JSON artifact.
 #[derive(Debug, Subcommand)]
 pub(crate) enum QueryView {
     /// Aggregate artifact projections with common input and output arguments.
@@ -247,6 +248,7 @@ pub(crate) enum QueryView {
     Fidelity(FidelityArgs),
 }
 
+/// Aggregate query views.
 #[derive(Debug, Subcommand)]
 pub(crate) enum AggregateView {
     /// What this file is.
@@ -291,6 +293,7 @@ pub(crate) enum AggregateView {
     Counts(CadirQueryArgs),
 }
 
+/// Input selection and output format for one report or sidecar view.
 #[derive(Debug, Args)]
 pub(crate) struct QueryArgs {
     /// JSON file, or `-` for standard input.
@@ -300,6 +303,7 @@ pub(crate) struct QueryArgs {
     json: bool,
 }
 
+/// Input selection for `summary` and `counts`, which also decode a native CAD file.
 #[derive(Debug, Args)]
 pub(crate) struct CadirQueryArgs {
     /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
@@ -313,11 +317,8 @@ pub(crate) struct CadirQueryArgs {
 }
 
 enum Artifact {
-    /// A CLI command report (`--report`/`-o`).
     Report(Box<ReportProbe>),
-    /// A decoded CADIR document.
     Cadir(CadirProbe),
-    /// A `<stem>.fidelity.json` decode sidecar.
     Sidecar(SidecarProbe),
 }
 
@@ -689,7 +690,6 @@ struct LossCodeValueProbe {
 }
 
 impl LossCodeProbe {
-    /// The code as `--reject-*` refusals and the terminal listing name it.
     fn display(&self) -> String {
         match (&self.value.namespace, &self.value.code) {
             (Some(namespace), Some(code)) => {
@@ -812,7 +812,6 @@ struct CadirProbe {
 }
 
 impl CadirProbe {
-    /// The arena homes in wire order, each with its arenas.
     fn homes(&self) -> [(&'static str, &BTreeMap<String, ArenaLen>); 4] {
         [
             ("geometry", &self.geometry),

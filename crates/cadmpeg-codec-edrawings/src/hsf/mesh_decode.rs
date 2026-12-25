@@ -20,8 +20,6 @@ const NORMALS_POLAR: u8 = 7;
 const NARROWEST_QUANTIZED_BITS: u8 = 2;
 const WIDEST_QUANTIZED_BITS: u8 = 31;
 
-/// Reads `vertex_count` raw `f32` triples, which fill `bytes`; `fault` where
-/// they do not.
 fn raw_triples(
     vertex_count: u32,
     bytes: &[u8],
@@ -45,7 +43,6 @@ fn raw_triples(
     Ok(triples)
 }
 
-/// Decodes `vertex_count` point positions in metres.
 pub(super) fn decode_points(
     vertex_count: u32,
     points: Points<'_>,

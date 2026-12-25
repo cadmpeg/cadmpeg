@@ -33,10 +33,8 @@ const MAX_HISTORY_BODIES: usize = 64;
 const MAX_HISTORY_BODY_WORK: usize = 1 << 21;
 
 struct Want {
-    /// The position of the scope of the feature.
     scope: usize,
     feature: FeatureId,
-    /// The position of the history that holds the state.
     source: usize,
     state: i64,
     slot: i64,
@@ -155,11 +153,7 @@ pub(crate) fn derived_base_snapshots(
     Ok(())
 }
 
-/// The record revisions of the states that wants read, held from the walk that
-/// reaches them to the last want that reads them. The history of a want holds
-/// one state of its number.
 struct StateTables {
-    /// The position of the last want of each source and state.
     last_use: HashMap<(usize, i64), usize>,
     held: HashMap<(usize, i64), FastMap<i64, i64>>,
     rows: usize,
@@ -525,9 +519,7 @@ fn read_kind(
 }
 
 enum Unbuilt {
-    /// The state does not decode, or its body is not closed.
     Undecoded,
-    /// The decode of the state reached a resource limit.
     Bounded(ResourceLimit),
 }
 

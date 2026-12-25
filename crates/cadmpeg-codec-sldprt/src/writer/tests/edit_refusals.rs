@@ -195,10 +195,6 @@ fn a_compound_file_part_read_as_edited_is_written_into_a_native_envelope() {
     );
 }
 
-/// A lane the caller did not edit is written as stored, even where the
-/// writer, binding the lane alone, would derive other scalar owners than the
-/// decoder did. A lane whose records differ from the stored lane is checked
-/// against its bytes.
 #[test]
 fn an_unedited_lane_is_written_as_stored() {
     use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};

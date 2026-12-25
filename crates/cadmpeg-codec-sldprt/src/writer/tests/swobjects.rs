@@ -56,8 +56,6 @@ fn semantic_writer_replays_unchanged_swobjects_payload() {
     assert_eq!(retained.data(), Some(payload.as_slice()));
 }
 
-/// A material record the write skips is named when it keeps the retained
-/// `SWObjects` materials; a record the retained materials hold is not.
 #[test]
 fn a_material_skipped_beside_retained_swobjects_is_named() {
     let source = sldprt_with_body_and_material(&triangle_body(), "Steel", [32, 64, 128]);
@@ -316,7 +314,6 @@ fn retained_part_edits_require_root_ownership_and_preserve_scalar_form() {
     }
 }
 
-/// The generated record of a reference plane at (1, 2, 3) with an axis frame.
 fn reference_plane_record() -> Vec<u8> {
     let mut record = b"moDefaultRefPlnData_c".to_vec();
     for value in [1.0_f64, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
@@ -325,9 +322,6 @@ fn reference_plane_record() -> Vec<u8> {
     record
 }
 
-/// The generator writes every record it can hold and records each one it
-/// cannot: a wrong-typed value, an unknown name, a record on a part element,
-/// and the configuration manager, which it has no serializer for.
 #[test]
 fn generated_metadata_skips_each_record_it_cannot_hold() {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -588,9 +582,6 @@ fn written_metadata(
     (swobjects_payload(&bytes), losses)
 }
 
-/// An added attribute no SLDPRT record has a name for is not written and is
-/// omitted; a record the document no longer states keeps its retained bytes,
-/// and its removal is a dropped edit.
 #[test]
 fn an_unknown_or_removed_metadata_attribute_is_written_around_and_named() {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};

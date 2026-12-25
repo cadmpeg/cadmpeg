@@ -127,7 +127,6 @@ pub(crate) fn curve_box(
     })
 }
 
-/// The roots of a quadratic, scaled before forming its discriminant.
 fn quadratic_roots([a, b, c]: [f64; 3]) -> [Option<f64>; 2] {
     let scale = a.abs().max(b.abs()).max(c.abs());
     if scale == 0.0 || !scale.is_finite() {
@@ -408,8 +407,6 @@ mod tests {
         assert!((found.aabb.max[0] - 4.0 / 3.0).abs() <= found.numeric_error);
     }
 
-    /// The box of an evaluated curve is each coordinate's range, at about
-    /// the work of one coordinate's range.
     #[test]
     fn an_evaluated_curve_box_takes_one_sweep() {
         use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};

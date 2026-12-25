@@ -108,7 +108,6 @@ fn a_part_hidden_inside_one_linked_insertion_hides_only_that_part() {
     assert_eq!(at(&parts, [50.0, -60.0, 0.0]).visible, Some(false));
 }
 
-/// Each text of `value` that has the form of an identity.
 fn identity_texts<'a>(value: &'a serde_json::Value, found: &mut Vec<&'a str>) {
     match value {
         serde_json::Value::String(text) if text.starts_with("f3d:") => found.push(text),

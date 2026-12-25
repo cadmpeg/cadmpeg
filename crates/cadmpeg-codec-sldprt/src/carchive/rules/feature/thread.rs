@@ -30,8 +30,6 @@ pub(super) fn end_point(r: &mut Reader<'_>) -> Res<V> {
     Ok(point)
 }
 
-/// The bytes from the threads on one millimetre of a cosmetic thread to its first string: that f64,
-/// an f64, the diameter in millimetres, a zero byte and an f64.
 const THREAD_VALUES: usize = 33;
 
 /// The threads on one millimetre of the cosmetic thread whose first string stands at `strings`, after

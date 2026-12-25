@@ -40,8 +40,6 @@ fn a_key_in_two_sections_keeps_the_value_of_each_section() {
     );
 }
 
-/// Preamble text that is not clean stays in its attribute without the control
-/// characters, and each repair is charged.
 #[test]
 fn preamble_text_with_controls_or_foreign_bytes_is_repaired_with_a_loss() {
     let mut bytes = preamble_with("**PART2;", "FILE=pa\trt;");

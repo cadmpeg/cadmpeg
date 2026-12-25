@@ -21,9 +21,7 @@ pub(crate) struct SceneObject {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ObjectKind {
-    /// A part or a feature: the object holds a body item.
     Body,
-    /// An assembly: the object holds a member item and no body item.
     Assembly,
     Other,
 }

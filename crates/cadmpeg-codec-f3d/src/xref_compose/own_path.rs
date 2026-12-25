@@ -21,23 +21,12 @@ use crate::tree::{pose_below, InstanceTree, OwnerRecords};
 use crate::xref::operation_pose::agree;
 use crate::xref_compose::operation_pose::Projection;
 
-/// What the component paths of one instance give it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PathPose {
-    /// The world pose that the paths with the most owners state.
-    Placed {
-        world: Transform,
-        /// The number of owners that each of these paths lists.
-        owners: usize,
-    },
-    /// The paths with the most owners state different poses.
+    Placed { world: Transform, owners: usize },
     Disagrees,
 }
 
-/// The pose that `paths`, each with the number of owners that it lists, give
-/// one instance. A path with fewer owners can keep the pose from before an
-/// owner that it leaves out moved, so the paths with the most owners give the
-/// pose.
 pub(crate) fn path_pose(paths: &[(usize, Transform)]) -> Option<PathPose> {
     let owners = paths.iter().map(|(owners, _)| *owners).max()?;
     let mut poses = paths
@@ -52,16 +41,11 @@ pub(crate) fn path_pose(paths: &[(usize, Transform)]) -> Option<PathPose> {
     })
 }
 
-/// The pose that the own component paths of a reference give one instance.
 pub(crate) struct OwnPose {
-    /// The positions of the paths that reach the instance.
     pub(crate) paths: Vec<usize>,
     pub(crate) pose: PathPose,
 }
 
-/// The pose that the own component paths of `reference` which `reaches` admits
-/// give an instance. `source` is the world pose of the frame that the paths
-/// state their poses in.
 pub(crate) fn own_pose(
     reference: &XrefReference,
     source: Transform,
@@ -85,14 +69,10 @@ pub(crate) fn own_pose(
     Ok(path_pose(&poses).map(|pose| OwnPose { paths, pose }))
 }
 
-/// What the own component paths of the external occurrences of a document give.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct OwnPoseCounts {
-    /// The instances that take a pose.
     pub(crate) placed: usize,
-    /// The instances whose paths disagree.
     pub(crate) disagreeing: usize,
-    /// The paths that give no instance a pose.
     pub(crate) unbound: usize,
 }
 
@@ -128,8 +108,6 @@ pub(crate) struct OwnPlaced {
 }
 
 struct Placed {
-    /// The occurrences that a stored pose places, those of the operation
-    /// tables included.
     protected: BTreeSet<OccurrenceId>,
     own: Vec<OwnPlaced>,
 }
@@ -316,8 +294,6 @@ fn place(
     Ok(placed)
 }
 
-/// Whether an instance stands at the document root at the pose of its own path
-/// with an owner chain, because its owner is not known.
 fn at_chain_pose(
     reference: &XrefReference,
     instance: &Occurrence,
@@ -355,8 +331,6 @@ mod tests {
         );
     }
 
-    /// The stored matrix of a path is a rigid motion. A mirrored source
-    /// placement mirrors the instance too.
     #[test]
     fn a_mirrored_source_placement_mirrors_the_pose_of_the_path() {
         let reference: crate::records::xref::XrefReference =

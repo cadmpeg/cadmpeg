@@ -314,8 +314,6 @@ pub fn without_faces_and_bodies(
 pub struct NamedOutside(BTreeSet<String>);
 
 impl NamedOutside {
-    /// The strings `ir` holds outside its geometry. `ir` is unchanged on
-    /// return.
     fn of(ir: &mut CadIr) -> Result<Self, CodecError> {
         let geometry = std::mem::take(&mut ir.geometry);
         let outside = to_json(ir);
@@ -327,9 +325,6 @@ impl NamedOutside {
     }
 }
 
-/// Leaves out of `out` each carrier that only `left_out` referenced, keeping
-/// those a record outside the geometry names. Fills `outside` from `out` where
-/// it is `None`.
 fn drop_unreferenced(
     out: &mut CadIr,
     left_out: &LeftOut,

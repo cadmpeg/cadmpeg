@@ -407,9 +407,7 @@ pub(crate) fn emit_layout_rs(
 }
 
 enum EmitFailure {
-    /// The layout file states a name or an offset the emitter refuses.
     Invalid(Vec<String>),
-    /// The emitter could not write its output.
     Format(std::fmt::Error),
 }
 

@@ -15,15 +15,8 @@ use crate::loss::F3dLossCode;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReportScope {
-    /// The member is the decoded document and owns its classified layers.
     Standalone,
-    /// The containing F3Z archive owns identity and classifies every member.
-    ArchiveMember {
-        layers: DialectLayers,
-        /// The archive delivers design, so the member decodes its design
-        /// intent below [`cadmpeg_core::decode::DecodeDepth::Design`] too.
-        design: bool,
-    },
+    ArchiveMember { layers: DialectLayers, design: bool },
 }
 
 pub(crate) fn record_body_inventory(

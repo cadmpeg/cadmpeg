@@ -40,7 +40,6 @@ fn admit_parser(
 struct Meta<'a> {
     kinds: HashMap<u64, Vec<&'a str>>,
     timelines: BTreeMap<u64, String>,
-    /// Timeline entities whose registration the decoder reports as unread.
     unregistered: bool,
 }
 

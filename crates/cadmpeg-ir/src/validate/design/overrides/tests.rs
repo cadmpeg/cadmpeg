@@ -44,8 +44,6 @@ fn literal(value: f64) -> Value {
     json!({"kind": "literal", "value": value})
 }
 
-/// The fixture with its extrude a plane offset 10 from XY, and `large`
-/// overriding its definition with `definition`.
 fn overridden(definition: FeatureDefinition) -> CadIr {
     overridden_from(offset_plane(&literal(10.0), &json!([])), definition)
 }

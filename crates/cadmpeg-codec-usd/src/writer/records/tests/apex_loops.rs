@@ -31,57 +31,30 @@ const HALF_ANGLE: f64 = std::f64::consts::FRAC_PI_6;
 
 #[derive(Clone, Copy, Debug)]
 enum Carrier {
-    /// The cone of radius 1 at the origin about `−z` that narrows up `+z` at
-    /// `HALF_ANGLE` to its apex.
     Cone,
-    /// The same locus as `Cone`, about `+z` with half angle `−HALF_ANGLE`.
     FlippedCone,
-    /// As `Cone`, with half angle `HALF_ANGLE + π`.
     FoldedCone,
-    /// The same locus as `Cone`, with radius 0 at its apex.
     ApexCone,
-    /// The unit sphere about the origin, at its pole on `+z`.
     Sphere,
-    /// The unit sphere about the origin, at its pole on `−z`.
     LowerSphere,
-    /// The plane `z = 1`.
     Plane,
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Apex {
-    /// One coedge of an edge closed on its vertex at `apex_point`, on a
-    /// degenerate curve at that vertex.
     Point,
-    /// As `Point`, on a degenerate curve `0.5` above the vertex, with edge
-    /// tolerance `1`.
     WithinTolerance,
-    /// As `Point`, with the vertex and its curve `0.4` above `apex_point`,
-    /// and vertex tolerance `1`.
     VertexTolerance,
-    /// As `Point`, with the vertex and its curve `0.4` above `apex_point`,
-    /// and edge tolerance `1`.
     EdgeToleranceGap,
-    /// As `Point`, on a degenerate curve `0.5` above the vertex.
     Off,
-    /// As `Point`, with the vertex and the curve at `(0, 0, 5)`.
     OffSurface,
-    /// As `Point`, on no curve.
     Curveless,
-    /// As `Point`, from the vertex to the base vertex.
     Open,
-    /// As `Point`, with a pole at the vertex after the coedge.
     Pole,
-    /// As `Point`, with a line pcurve on the coedge.
     Pcurve,
-    /// Two coedges of two edges of form `Point`.
     Twice,
-    /// As `Point`, with a second coedge of the edge in a third loop, next
-    /// about the edge to each other.
     Shared,
-    /// As `Shared`, with each coedge next about the edge to itself.
     SeparateRings,
-    /// As `Point`, listed as the outer loop of the face.
     First,
 }
 

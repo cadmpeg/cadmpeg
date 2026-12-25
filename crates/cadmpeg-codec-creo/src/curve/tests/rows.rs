@@ -207,7 +207,6 @@ fn reciprocal_face_cycles_disambiguate_a_bounded_row_suffix() {
     assert!(incomplete.iter().all(|row| row.id != 10));
 }
 
-/// An eight-point cap circle of radius 2 that increases from the +U direction.
 fn fc05_cap_circle(curve_id: u32, ordinate: f64, offset: usize) -> Fc05Circle {
     Fc05Circle {
         curve_id,

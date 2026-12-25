@@ -585,8 +585,6 @@ pub(super) fn qualified(name: &str) -> NonBlankString {
     cadmpeg_core::nonblank_literal!("f3d:").with_suffix(name.strip_prefix("f3d:").unwrap_or(name))
 }
 
-/// What the record of `kind` stores beside the relation: the properties of a
-/// native relation, its state, and what it stores of its operands.
 pub(super) fn native_options(kind: &Kind) -> NativeOptions {
     let mut options = NativeOptions::new();
     if let Kind::Native {

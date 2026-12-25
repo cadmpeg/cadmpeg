@@ -439,8 +439,6 @@ fn direction(
     Construction::new(vec![selector], resolved)
 }
 
-/// The entity that gives a direction whose solved vector is `vector`: the
-/// selector at `record`, with its one persistent identity `selection`.
 fn selected_direction(
     record: Option<u32>,
     selection: Option<&DesignWorkPlaneInputSelection>,

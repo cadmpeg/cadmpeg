@@ -47,9 +47,7 @@ pub(crate) struct LoopResolution<'ir> {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum LoopKind {
-    /// A coedge ring.
     Ring,
-    /// One vertex at a surface singularity, at this model point.
     Vertex(Point3),
 }
 
@@ -72,9 +70,7 @@ struct Join {
     to_point: Point3,
     from: [f64; 2],
     to: [f64; 2],
-    /// The model distance between the points.
     gap: f64,
-    /// The largest gap the two pieces may leave.
     allowance: f64,
 }
 
@@ -84,16 +80,11 @@ struct JunctionEnds<'a, 'ir> {
 }
 
 enum CoedgePieces<'ir> {
-    /// Pieces in traversal order; `directed` is false when the direction of
-    /// a closed pcurve-only coedge is not known, and `listed_backward` is
-    /// true when its pcurve uses are listed from its end to its start.
     Pieces {
         pieces: Vec<Piece<'ir>>,
         directed: bool,
         listed_backward: bool,
     },
-    /// A degenerate coedge at a singular point: a segment along the singular
-    /// line between its neighbours.
     Pole,
 }
 
@@ -793,12 +784,6 @@ fn declared(role: cadmpeg_ir::topology::LoopBoundaryRole) -> DeclaredRole {
     }
 }
 
-/// On a nesting domain a segment along a singular line may run either way
-/// around it. When the loop has such segments and a nonzero net shift in `u`,
-/// a singular segment takes the length that makes the loop contractible if that
-/// length is less than one period (choosing the segment most shortened when more
-/// than one singular segment exists). Otherwise the loop keeps its shift and
-/// the region rules read it as non-contractible.
 fn close_through_singular_line(pieces: &mut [Piece<'_>], net_shift: &mut [i32; 2], period: f64) {
     if net_shift[0] == 0 {
         return;

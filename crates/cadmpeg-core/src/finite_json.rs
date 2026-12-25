@@ -177,17 +177,10 @@ impl PrettyBatch {
 
 struct WalkShared {
     floats: JsonFloats,
-    /// The containers the formatter has open.
     level: Cell<usize>,
-    /// The values the walk has entered and not yet left.
     depth: Cell<usize>,
-    /// The deepest `depth` the walk reached.
     peak: Cell<usize>,
-    /// The nesting levels the walk's admission admitted below its root, or
-    /// `None` where it admits every depth.
     headroom: Option<u64>,
-    /// Further nested levels that the admission of the next value entered
-    /// also enters and leaves.
     pending: Cell<usize>,
 }
 

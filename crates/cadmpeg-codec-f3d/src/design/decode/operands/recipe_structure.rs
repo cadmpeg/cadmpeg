@@ -8,12 +8,6 @@ use crate::records::topology::edge_recipe::{
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 
-/// Work cap for the side-sequence search of one recipe program.
-///
-/// Each search level tries every payload-prefix split of a candidate side,
-/// and each candidate side branches the search, so a crafted program grows
-/// the work combinatorially. Decoded Design recipe programs stay several
-/// orders of magnitude below this cap.
 pub(crate) const RECIPE_SIDE_SEARCH_WORK: usize = 1 << 22;
 
 pub(crate) fn edge_recipe_structure(
@@ -331,9 +325,6 @@ pub(super) fn complete_recipe_payload_prefix(budget: &WorkBudget, prefix: &[i32]
     false
 }
 
-/// Return every byte-valid face-recipe payload prefix end offset in
-/// `remaining`, scanning strictly left-to-right so dead tails never incur
-/// quadratic work.
 fn face_recipe_payload_prefix_ends(budget: &WorkBudget, remaining: &[i32]) -> Vec<usize> {
     let Some(&first) = remaining.first() else {
         return Vec::new();
@@ -688,15 +679,6 @@ pub(super) fn edge_recipe_topology_triplet(
     })
 }
 
-/// Find the indexed header that terminates a face-recipe member.
-///
-/// The ordinary envelope terminates at the record after recipe record `R`. One
-/// serialized generation omits that header and terminates at `R+2`. When neither
-/// expected index is present within the enclosing boundary, the first following
-/// valid indexed header terminates the envelope; its record index has no fixed
-/// delta from `R`. Select an expected continuation before applying that fallback.
-/// Without an enclosing boundary and a following header, the stream end
-/// terminates the envelope and the returned record index is `0`.
 pub(super) fn face_recipe_next_boundary_in(
     bytes_len: usize,
     records: &crate::metastream::IndexedRecordOffsets,

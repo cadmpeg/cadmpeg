@@ -11,8 +11,6 @@ use std::io::Cursor;
 
 const EPS_PATTERN_ANGLE: f64 = 1.0e-12;
 
-/// Asserts that the feature of object `name` applies `op` to the feature result
-/// of `target`, with the feature results of `tools` in that order.
 #[track_caller]
 fn assert_combine(
     ir: &cadmpeg_ir::CadIr,

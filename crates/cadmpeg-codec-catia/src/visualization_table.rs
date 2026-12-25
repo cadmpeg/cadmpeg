@@ -17,7 +17,6 @@ const CHAIN_MARKER: [u8; 2] = [0x02, 0x0a];
 // resource-cap: MAX_TABLE_ITEMS_PER_INPUT_BYTE = 4
 const MAX_TABLE_ITEMS_PER_INPUT_BYTE: usize = 16;
 
-/// The trim packets that one `00 <form> 02 0a` marker declares.
 pub(crate) struct TrimChain {
     pub(crate) packets: Vec<Vec<[u32; 3]>>,
     pub(crate) sag: Option<f32>,
@@ -27,9 +26,7 @@ pub(crate) struct TrimChain {
 pub(crate) struct VisualizationTable {
     pub(crate) rows: Vec<[f32; 3]>,
     pub(crate) at: usize,
-    /// First byte after the table.
     end: usize,
-    /// Whether every count of the table has the `u32` form of the fixed header.
     fixed_header: bool,
     pub(crate) declares_chain: bool,
     pub(crate) chains: Vec<TrimChain>,
@@ -65,24 +62,20 @@ impl VisualizationTable {
     }
 }
 
-/// The position that `handle` selects in a coordinate table.
 pub(crate) fn coordinate(rows: &[[f32; 3]], handle: u32) -> Option<[f64; 3]> {
     rows.get(index_from_u32(handle))
         .map(|row| row.map(f64::from))
 }
 
-/// The coordinate tables that the handles of a face run can select.
 pub(crate) enum CoordinateTables<'a> {
     Absent,
     One(&'a VisualizationTable),
-    /// Complete tables that store different points.
     Several(&'a [VisualizationTable]),
 }
 
 #[derive(Default)]
 pub(crate) struct VisualizationTables {
     tables: Vec<VisualizationTable>,
-    /// Index of the table behind the only fixed-header marker.
     fixed: Option<usize>,
     from_main: bool,
     exhausted: bool,
