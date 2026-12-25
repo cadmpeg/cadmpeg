@@ -199,7 +199,6 @@ fn decode_type_140_uses_the_bounded_support_midpoint_normal() {
     crate::test_support::assert_gives_up(result.report(), &[("entity", 3)]);
 }
 
-/// The unit square of the plane z = 0 as a Type 128 surface.
 const UNIT_SQUARE: &str =
     "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;";
 
@@ -276,8 +275,6 @@ fn an_offset_distance_that_overflows_gives_up_only_its_surface() {
     }
 }
 
-/// A Type 142 at Directory sequence 7 whose model curve is `model` at
-/// sequence 1, with the pointer targets that it needs.
 fn curve_on_surface(model: OwnedTestEntity) -> [OwnedTestEntity; 4] {
     [
         model,
@@ -595,8 +592,6 @@ fn decode_reconciles_rational_ruled_rail_denominators_exactly() {
         .is_ok());
 }
 
-/// A clamped polynomial rail along `y` of `degree` with the spans that end
-/// at each of `boundaries`.
 fn ruled_rail(degree: u32, boundaries: &[f64], y: f64) -> NurbsCurve {
     let degree_index = cadmpeg_core::decode::index_from_u32(degree);
     let last = *boundaries.last().unwrap();

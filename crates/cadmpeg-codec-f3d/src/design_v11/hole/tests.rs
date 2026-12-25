@@ -1423,8 +1423,6 @@ fn a_blind_pointed_hole_measures_its_depth_to_the_shoulder() {
     ));
 }
 
-/// A hole that keeps its depth in a `HoleDepth`, with one face operand that is
-/// no start face and the role-0x5 member 101, which is a whole body or not.
 #[test]
 fn a_control_one_hole_whose_extent_group_holds_a_whole_body_is_through_all() {
     let build = |control: u8, saved: bool, whole_body: bool| {
@@ -1461,8 +1459,6 @@ fn a_control_one_hole_whose_extent_group_holds_a_whole_body_is_through_all() {
     }
 }
 
-/// A hole whose face selection is a record of its own, with the face slot that
-/// its placement selects and whether the transition of the hole states it.
 fn selecting_document(placement: Option<(i64, bool)>) -> Document {
     let mut scope = hole_scope(extent());
     let DesignScopePayloadMut::Hole(slot) = scope.payload_mut() else {

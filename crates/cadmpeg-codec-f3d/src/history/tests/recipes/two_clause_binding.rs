@@ -382,8 +382,6 @@ fn a_patch_keeps_the_edge_of_the_first_design_reference() {
     }
 }
 
-/// The names of `a_patch_keeps_the_edge_that_counting_design_references_selects`
-/// with their entities bound in the entering state.
 #[test]
 fn an_executed_patch_keeps_the_edge_that_counting_design_references_selects() {
     const OTHER_REFERENCE: u32 = DESIGN_REFERENCE + 1;
@@ -467,9 +465,6 @@ fn an_edge_in_each_of_two_terminal_states_binds_nothing() {
     }
 }
 
-/// Both states have the face of the operand, so the standard rules take no
-/// state. The first state has the face without its target edge, so the tail
-/// selects the edge in the second state alone.
 #[test]
 fn the_terminal_fields_of_an_extension_and_its_edge_describe_one_state() {
     let first = topology([21, 25, 23, 24]);

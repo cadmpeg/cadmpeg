@@ -30,7 +30,6 @@ fn a_pcurve_layout_reads_at_the_stream_width_only() {
     }
 }
 
-/// One framed `head` record that holds the construction scope `scope`.
 fn framed_record(
     head: &str,
     scope: &[u8],

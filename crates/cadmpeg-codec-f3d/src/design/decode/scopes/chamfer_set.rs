@@ -86,17 +86,12 @@ impl ChamferVersions {
     }
 }
 
-/// The layout of a set list.
 #[derive(Clone, Copy)]
 struct ListLayout {
-    /// The number of zero bytes before the flag byte of the prefix.
     zero_bytes: usize,
     set: ChamferSetLayout,
 }
 
-/// The set list that the prefix of `scope` names, when the prefix and every set
-/// record have the layout of their versions, or when one other layout fits them.
-/// A reading by an assumed layout adds a loss.
 pub(super) fn chamfer_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -300,9 +295,6 @@ pub(super) fn set_entry_counts(entry_sets: &[u32], set_count: u32) -> Option<Vec
     counts.iter().all(|count| *count > 0).then_some(counts)
 }
 
-/// The chamfer set record `record_index` with 1-based `set_number` and
-/// `entry_count` prefix entries, when its frame has `layout`. A set of an empty
-/// entry run stores its number or zero.
 fn chamfer_set(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

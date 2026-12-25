@@ -20,18 +20,12 @@ use std::collections::{HashMap, HashSet};
 const NO_VERTEX: &str =
     "a vertex operand selects no unique common vertex in the preceding history state";
 
-/// What the vertex recipes of a datum select in one state, or why they select
-/// nothing.
 type Selection<T> = Result<T, &'static str>;
 
-/// The names of one vertex recipe.
 type VertexNames = Vec<DesignRecipeReference>;
 
-/// The vertex recipes of a datum to read in one state.
 pub(super) struct VertexRecipeJob {
     entry_index: usize,
-    /// Zero for the state that the nearest feature before the datum leaves.
-    /// The last states of the other histories follow, the latest first.
     rank: usize,
     state_id: i64,
     datum: Datum,
@@ -62,7 +56,6 @@ enum DatumSelection {
 struct WorkPlaneEntryPlan {
     scope_index: usize,
     checked_only: bool,
-    /// Why the plane has no resolution where no state is read.
     reason: &'static str,
 }
 
@@ -71,7 +64,6 @@ pub(super) struct VertexRecipePlan {
     plane_entries: Vec<WorkPlaneEntryPlan>,
 }
 
-/// A state that the vertex recipes of a datum are read in.
 #[derive(Clone, Copy)]
 struct DatumState {
     rank: usize,
@@ -79,14 +71,11 @@ struct DatumState {
     state_id: i64,
 }
 
-/// The states that the vertex recipes of a datum are read in, and whether a
-/// feature before the datum stores a state.
 struct DatumStates {
     states: Vec<DatumState>,
     stored: bool,
 }
 
-/// By index of its scope, the states of each work point and work plane.
 fn datum_states(
     scopes: &[crate::records::feature::scope::DesignParameterScope],
     timelines: &[crate::records::entity_header::DesignFeatureTimeline],
@@ -151,7 +140,6 @@ pub(super) fn prepare_vertex_recipe_history(
             continue;
         };
         let transform = scope.work_plane_transform();
-        // A construction that the frame does not name is kept only on a checked resolution.
         let checked_only = scope.work_plane_reference().is_none();
         if let Some(construction) = scope.work_point_construction_mut() {
             let solved_position = Point3::new(
@@ -239,8 +227,6 @@ pub(super) fn visit_vertex_recipe_refs<'a>(
     }
 }
 
-/// The three vertices of a work plane, checked against its solved placement.
-/// `select` gives the vertex of one recipe.
 fn select_plane(
     names: &[VertexNames; 3],
     transform: Option<[[f64; 4]; 4]>,
@@ -264,10 +250,6 @@ fn select_plane(
     )
 }
 
-/// What the state of the lowest rank that agrees with a datum selects, and
-/// whether it is taken over other agreeing states without being the state of
-/// the nearest feature. Without a state that agrees, why the lowest one does
-/// not.
 fn first_agreeing<T>(selections: Vec<(usize, Selection<T>)>) -> Option<Selection<(T, bool)>> {
     let agreeing = selections.iter().filter(|(_, selection)| selection.is_ok());
     let several = agreeing.count() > 1;
@@ -277,17 +259,12 @@ fn first_agreeing<T>(selections: Vec<(usize, Selection<T>)>) -> Option<Selection
     Some(selection.map(|selected| (selected, several && rank > 0)))
 }
 
-/// The loss of a datum whose vertices the states of several histories hold,
-/// where none of them is the state of the nearest feature.
 fn assumed_state_loss(scope_id: &str, state_id: i64) -> LossNote {
     crate::loss::F3dLossCode::FeatureDatumRecipeAssumed.note(format!(
         "Datum scope {scope_id} takes its vertices from history state {state_id}: the last states of several body histories hold vertices that agree with it, and this one is the latest."
     ))
 }
 
-/// State what the recipes select. A datum takes the vertices of the state that
-/// the nearest feature before it leaves. Where these do not agree with its
-/// solved geometry, it takes those of the latest other state that does.
 pub(super) fn finish_vertex_recipe_history(
     plan: VertexRecipePlan,
     outcomes: impl IntoIterator<Item = Result<VertexRecipeOutcome, CodecError>>,
@@ -358,9 +335,6 @@ pub(super) fn finish_vertex_recipe_history(
     Ok(losses)
 }
 
-/// Resolve persistent vertex recipes in the states that precede their owning
-/// construction in authored timeline order, and the losses of the three-point
-/// constructions withheld for want of a checked resolution.
 #[cfg(test)]
 pub(crate) fn bind_vertex_recipe_history(
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
@@ -488,9 +462,6 @@ pub(crate) fn bind_edge_treatment_vertex_history(
     Ok(())
 }
 
-/// Bind `names` to the faces that carry them in `topology`, and return the one
-/// vertex that the names share there. All fragments of a face that carry a name
-/// stand for it together.
 pub(super) fn common_recipe_vertex<'a>(
     names: &mut [DesignRecipeReference],
     topology: &'a AsmHistoricalTopology,
@@ -500,7 +471,6 @@ pub(super) fn common_recipe_vertex<'a>(
     for reference in &mut *names {
         bind_historical_recipe_reference_candidates(reference, topology, recipe_topologies)?;
     }
-    // The boundaries of the state are indexed only where each name has a face.
     if names.iter().any(|name| name.candidate_faces.is_empty()) {
         return Ok(None);
     }
@@ -511,8 +481,6 @@ pub(super) fn common_recipe_vertex<'a>(
     Ok(common_vertex(faces, topology, topology_queries))
 }
 
-/// The vertex that `names` share in the state `state_id`, and its position
-/// there. The names keep the faces of the final model.
 fn resolve_vertex<'a>(
     names: &[DesignRecipeReference],
     state_id: i64,
@@ -590,8 +558,6 @@ pub(super) fn boundary_vertices_for_faces(
     (!vertices.is_empty()).then_some(vertices)
 }
 
-/// The one vertex that the boundaries of every set of `names` share. A set
-/// without a face of the state shares none.
 pub(super) fn common_vertex<'a>(
     names: impl IntoIterator<Item = impl IntoIterator<Item = i64>>,
     topology: &'a AsmHistoricalTopology,

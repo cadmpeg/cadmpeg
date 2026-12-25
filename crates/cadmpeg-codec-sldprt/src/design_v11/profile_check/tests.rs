@@ -223,8 +223,6 @@ fn a_second_copy_of_a_stored_curve_is_a_duplicate() {
     );
 }
 
-/// A line along the bottom edge from its middle to past the corner: the
-/// part along the edge repeats it, and the part past the corner dangles.
 #[test]
 fn a_line_along_part_of_a_stored_curve_repeats_that_part() {
     let mut curves = rectangle();
@@ -249,8 +247,6 @@ fn lines_that_end_on_circles_close_a_region_through_them() {
     );
 }
 
-/// A line across the rectangle and past both sides: the part inside splits
-/// it, and the parts outside dangle.
 #[test]
 fn a_line_crossing_the_profile_is_cut_where_it_crosses() {
     let mut curves = rectangle();

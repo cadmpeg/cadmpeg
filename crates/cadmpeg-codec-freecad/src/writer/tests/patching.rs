@@ -17,9 +17,6 @@ use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
-/// The archive keeps the source's member order: each entry at the lowest
-/// local-header offset the ledger states for its name, and an entry the
-/// ledger places nowhere after them, in arena order.
 #[test]
 fn entries_follow_the_ledger_order_and_unplaced_entries_follow_them() {
     let entry = |name: &str| {
@@ -964,9 +961,6 @@ fn typed_input_edits_persist_owner_recompute_state_without_touching_outputs_or_n
     }
 }
 
-/// Schema 2 declares no recompute mark. An input edit is written, the object
-/// keeps its stored shape, and the report names it stale; a label edit needs
-/// no recompute.
 #[test]
 fn schema_two_input_edits_are_written_and_reported_stale() {
     let xml = r#"<Document SchemaVersion="2" FileVersion="1"><Features Count="1"><Feature type="Part::Box" name="Box"/></Features><FeatureData Count="1"><Feature name="Box"><Properties Count="2"><Property name="Length" type="App::PropertyLength"><Float value="10"/></Property><Property name="Label" type="App::PropertyString"><String value="Box"/></Property></Properties></Feature></FeatureData></Document>"#;

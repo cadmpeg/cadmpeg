@@ -88,7 +88,6 @@ pub(super) fn decode_analytic_carriers(
     Ok((carriers, inward))
 }
 
-/// Inputs shared by the topology passes of one ASM decode.
 #[derive(Clone, Copy)]
 pub(super) struct TopologyContext<'a, 'ctx, 'record> {
     pub(super) ctx: &'a cadmpeg_core::decode::DecodeContext<'ctx>,
@@ -868,7 +867,6 @@ pub(super) fn collect_wire_topology_dense(
     })
 }
 
-/// Mark the vertices that bound the edge at `edge_pos` and their points.
 fn mark_edge_ends(
     records: &[impl AsRef<Record>],
     view: &RecordTableView,
@@ -893,9 +891,6 @@ fn mark_edge_ends(
     }
 }
 
-/// Read the curve that `record`, at `pos` of the record table, states for
-/// the edges that use it, and keep it as the carrier `index`. False where the
-/// record states no curve, which its edges then have to recover.
 fn keep_edge_curve(
     inputs: TopologyContext<'_, '_, '_>,
     view: &RecordTableView,
@@ -994,9 +989,6 @@ fn keep_edge_curve(
     Ok(true)
 }
 
-/// Recover the curve that `record`, at `pos` of the record table, does not
-/// state from the edges that use it, and keep it as the carrier `index`. A
-/// record that no use settles is marked and counted as undecoded.
 fn keep_recovered_curve(
     inputs: TopologyContext<'_, '_, '_>,
     (record, pos): (&Record, usize),

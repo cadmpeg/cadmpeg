@@ -105,8 +105,6 @@ fn a_plate_with_aligned_holes_is_written_as_an_extrude() {
     );
 }
 
-/// Two arcs of one circle with a flat between them at each side: the two
-/// arc faces lie on one cylinder, and their ends tell them apart.
 #[test]
 fn two_arcs_on_one_circle_are_written_as_an_extrude() {
     let half = 3.0_f64.portable_atan2(4.0);

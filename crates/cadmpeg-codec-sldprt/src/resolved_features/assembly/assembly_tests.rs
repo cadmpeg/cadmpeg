@@ -87,7 +87,6 @@ fn a_class_tag_of_a_compound_stream_pins_its_opening_count() {
     ));
 }
 
-/// Two candidate counts whose walks both read to the end pin none.
 #[test]
 fn two_candidate_counts_that_read_equally_far_pin_none() {
     let objects = [
@@ -166,7 +165,6 @@ fn a_lane_whose_file_states_no_swversion_charges_a_loss() {
     }
 }
 
-/// A mark record at `at` held by the object whose tag stands at `holder`.
 fn mark(at: usize, holder: Option<usize>) -> MarkOwner {
     MarkOwner {
         at,

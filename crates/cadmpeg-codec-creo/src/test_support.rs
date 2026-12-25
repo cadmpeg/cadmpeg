@@ -343,7 +343,6 @@ pub(crate) fn one_surface_feature_scan(
     scan
 }
 
-/// A curve topology row of type 0 that continues onto itself on both sides.
 pub(crate) fn curve_topology_row(id: u32, feature_id: u32, faces: [u32; 2]) -> CurveTopologyRow {
     CurveTopologyRow {
         id,
@@ -388,7 +387,6 @@ pub(crate) fn blank_definition(schema_id: u32, owner_feature_id: Option<u32>) ->
     }
 }
 
-/// An ordinary segment with no orientation, center or radius references.
 pub(crate) fn feature_segment(
     kind: FeatureSegmentKind,
     external_id: u32,
@@ -582,7 +580,6 @@ pub(crate) fn table_entry(
     }
 }
 
-/// A resolved dimension with a zero auxiliary scalar and no stored bytes.
 pub(crate) fn resolved_dimension(
     dimension_type: u32,
     value: f64,
@@ -673,7 +670,6 @@ pub(crate) fn resolved_surface_parameters(
     }
 }
 
-/// The `VisibGeom` surface `id` of a neutral model.
 pub(crate) fn model_surface(id: u32, geometry: SolvedSurfaceGeometry) -> Surface {
     Surface {
         id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),

@@ -776,7 +776,6 @@ fn a_stored_state_an_output_changes_and_drops_is_not_charged_as_partial() {
     }
 }
 
-/// The stored state of [`document_with_state`].
 const STATE: &str = "test:design:evaluation#root";
 
 fn document_with_state() -> CadIr {

@@ -945,8 +945,6 @@ pub(crate) struct UfrxOccurrenceRecordWire {
 }
 
 impl UfrxOccurrenceRecord {
-    /// The entry that stands for the document that stores the table: its
-    /// `reference_id` is 0 and it stores no prototype document identifier.
     pub(crate) fn is_document_entry(&self) -> bool {
         self.reference_id == 0 && self.prototype_document_id.is_none()
     }
@@ -1025,8 +1023,6 @@ impl Serialize for UfrxRecord {
     }
 }
 impl UfrxRecord {
-    /// The active design-view name: the schema-15 list entry that the header
-    /// names, or the name that a schema without a design-view list stores.
     pub(crate) fn active_design_view(&self) -> Option<&str> {
         match self {
             Self::ParsedPrefix(payload) => match &payload.representation {

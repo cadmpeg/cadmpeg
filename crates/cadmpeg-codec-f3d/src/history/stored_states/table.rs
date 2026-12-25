@@ -70,11 +70,7 @@ const ABSENT_POS: u32 = u32::MAX;
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 pub(super) struct RecordTable<'a> {
-    /// The records of the slots whose revision the archive holds as a record
-    /// of that slot, in slot order.
     records: Vec<&'a Record>,
-    /// The slots of the table whose revision the archive does not hold, or
-    /// holds as a record of another slot (sorted, deduplicated).
     unread: Vec<i64>,
     /// Persistent slot-to-position index for `0 <= slot < DENSE_SLOT_LIMIT`.
     slot_to_pos: Vec<u32>,
@@ -84,17 +80,10 @@ pub(super) struct RecordTable<'a> {
     ref_counts: Vec<u32>,
     /// Overflow reference counts for out-of-range slots or counts > `u32::MAX`.
     ref_counts_overflow: FastMap<i64, usize>,
-    /// The references of `records` to slots the table does not hold.
     dangling: usize,
-    /// The slots that the boards of the states walked since the table was
-    /// last patched change, or `None` before the first table.
     changed: Option<Vec<i64>>,
-    /// The slots changed since the last complete table returned by
-    /// `records_and_changes`, or `None` before the first complete table.
     unreported: Option<Vec<i64>>,
-    /// Reusable sorted buffer of changed slots for [`TableDelta::Changed`].
     delta_buf: Vec<i64>,
-    /// Reusable record buffer for patching `records` in place.
     scratch: Vec<&'a Record>,
     /// Reusable lookup buffer of held positions matching `slots`.
     held_buf: Vec<Option<usize>>,

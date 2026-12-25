@@ -146,7 +146,6 @@ pub(crate) struct EnvelopeDeclarations {
     pub(crate) design_version: u8,
     pub(crate) brep_version: u8,
     pub(crate) brep_selector: Option<u32>,
-    /// Whether each block table starts with a block that is not stored.
     pub(crate) unstored_first_block: bool,
 }
 
@@ -241,8 +240,6 @@ pub(crate) fn primary_envelope_fixture_with_broken_metadata() -> Vec<u8> {
     )
 }
 
-/// The primary envelope carrying one caller-supplied kernel stream, so a test
-/// can put an ACIS carrier at any save format inside a well-formed document.
 pub(crate) fn primary_envelope_fixture_with_kernel(
     declarations: EnvelopeDeclarations,
     kernel: &[u8],
@@ -301,9 +298,6 @@ const AM_BREP_SEGMENT: SegmentIdentity = SegmentIdentity {
     type_name: "AmBREPSegmentType",
 };
 
-/// The part envelope, or the assembly envelope when `assembly` is set, whose
-/// segments have major version `version`, hold the records `design` in the
-/// design segment, and each start with a block that is not stored.
 pub(crate) fn primary_envelope_fixture_after_unstored_blocks(
     design: &[([u8; 16], Vec<u8>)],
     version: u8,
@@ -330,10 +324,6 @@ pub(crate) fn primary_envelope_fixture_after_unstored_blocks(
     )
 }
 
-/// The assembly envelope carrying `kernel` in an `AmBRep` segment beside an
-/// `AmDc` segment whose records are `design`, framed in order at ordinals 0, 1, ... and each under
-/// its own type index, with the segment registry at major version
-/// `design_version`.
 pub(crate) fn primary_envelope_fixture_with_amdc_design_version(
     kernel: &[u8],
     design: &[([u8; 16], Vec<u8>)],
@@ -1127,7 +1117,6 @@ pub(crate) fn acis_sphere_kernel_stream_with_body_key(
     kernel
 }
 
-/// The six SAB records of the sphere body, at four-byte reference width.
 fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
     fn ident(bytes: &mut Vec<u8>, tag: u8, name: &str) {
         bytes.push(tag);

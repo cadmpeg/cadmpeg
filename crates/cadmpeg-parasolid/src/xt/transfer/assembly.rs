@@ -270,9 +270,7 @@ impl TransformFact {
 struct Minted<'a> {
     scope: XtIdScope,
     profiles: XtProfiles<'a>,
-    /// The position in the definition arena of each part.
     definitions: BTreeMap<u32, usize>,
-    /// The position in the definition arena of the root definition.
     root: Option<usize>,
 }
 
@@ -298,8 +296,6 @@ impl Minted<'_> {
         Ok(at)
     }
 
-    /// The position of the root definition of the decode, stated on its first
-    /// use. It owns the root occurrences.
     fn root(&mut self, ir: &mut CadIr) -> Result<usize, CodecError> {
         if let Some(at) = self.root {
             return Ok(at);
@@ -318,7 +314,6 @@ impl Minted<'_> {
 
 struct KnownBodies<'a> {
     ids: BTreeSet<BodyId>,
-    /// The derived region bodies of each replaced compound body.
     decomposed: &'a BTreeMap<BodyId, Vec<BodyId>>,
 }
 
@@ -607,16 +602,11 @@ fn attach_stream(
 }
 
 enum RootForm<'a> {
-    /// A root occurrence of the assembly that places its instances.
     Assembly,
-    /// A root occurrence of one part that holds the bodies of its BODYs.
     Bodies(Vec<BodyId>),
-    /// A root occurrence of the part that the assembly's one INSTANCE places,
-    /// at that INSTANCE's placement.
     Placed {
         instance: &'a InstanceFact,
         part: u32,
-        /// The neutral bodies of a BODY part; `None` for an ASSEMBLY part.
         bodies: Option<Vec<BodyId>>,
         transform: Transform,
     },
@@ -668,10 +658,7 @@ fn root_form<'a>(
 
 #[derive(Debug, Default)]
 struct LeadingBodies {
-    /// The leading INSTANCEs that each place a BODY by the identity, each BODY
-    /// placed by no other INSTANCE.
     instances: usize,
-    /// The neutral bodies of those BODYs, in chain order.
     bodies: Vec<BodyId>,
 }
 

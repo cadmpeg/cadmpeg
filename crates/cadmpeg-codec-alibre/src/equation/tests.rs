@@ -66,7 +66,6 @@ fn reason(text: &str, value: f64) -> String {
     }
 }
 
-/// The two forms that `smp_box` stores: `AD_Thickness` and `AD_Thickness/2`.
 #[test]
 fn a_name_and_a_name_divided_by_a_number_are_read_without_an_assumption() {
     for (text, value, tree) in [
@@ -183,8 +182,6 @@ fn a_tree_that_does_not_give_the_stored_value_is_kept() {
     }
 }
 
-/// The parameter `A` beside parameters named as a unit and as a function: the
-/// text names `A` alone.
 #[test]
 fn a_kept_text_links_only_the_names_that_stand_as_operands() {
     let kept = |text: &str| {
@@ -295,8 +292,6 @@ fn a_cycle_of_equations_states_no_reference() {
     assert!(matches!(found[3], Some(Equation::Translated { .. })));
 }
 
-/// `X` is named by the cycle of `A` and `B` and names the cycle of `C` and
-/// `D`, and depends on itself through neither.
 #[test]
 fn an_equation_between_two_cycles_is_read() {
     let found = equations(&[

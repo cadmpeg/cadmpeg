@@ -21,56 +21,33 @@ const EPS_LOCAL_SYSTEM_HANDEDNESS: f64 = 1.0e-9;
 /// value, and a legacy record holding one non-finite real is withheld whole.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum LegacySurfaceGeometry {
-    /// A plane from a complete row-major local system.
-    ///
-    /// The frame origin is the plane origin, the frame axis is the surface normal and
-    /// the frame ref direction is the parameter-space u axis.
     Plane {
-        /// Origin with the normal and u-axis pair.
         frame: surface::PositionalFrame,
     },
-    /// A cylinder from a complete row-major local system and radius.
     Cylinder {
-        /// A point on the cylinder axis with the axis and ref direction.
         frame: surface::PositionalFrame,
-        /// Cylinder radius in the stored model coordinate system.
         radius: PositiveLength,
     },
-    /// A circular cone from a complete legacy local system and signed angle.
     Cone {
-        /// The apex with the axis directed toward increasing radius.
         frame: surface::PositionalFrame,
-        /// Cone half angle.
         half_angle: surface::ApexConeHalfAngle,
-        /// Sign that maps both source parameters to this positive-angle frame.
         parameter_sign: f64,
     },
-    /// A torus from a complete legacy local system and two radii.
     Torus {
-        /// The torus center with the axis and ref direction.
         frame: surface::PositionalFrame,
-        /// Torus major radius.
         major_radius: PositiveLength,
-        /// Torus minor radius.
         minor_radius: PositiveLength,
     },
-    /// A sphere represented by the torus family with a zero major radius.
     Sphere {
-        /// The sphere center with the stored local-system directions, which the
-        /// sphere keeps for parameter provenance.
         frame: surface::PositionalFrame,
-        /// Sphere radius.
         radius: PositiveLength,
     },
-    /// A complete bicubic interpolation surface carrier.
     Spline(crate::interpolation_grid::InterpolationGrid),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LegacySurfaceNamespace {
-    /// The active model geometry namespace.
     Visible,
-    /// The inactive or construction geometry namespace.
     NonVisible,
 }
 
@@ -101,10 +78,7 @@ pub(crate) struct LegacyGeometryScan {
     pub(crate) nonvisible_rows: Vec<SurfaceRow>,
     pub(crate) carriers: Vec<LegacySurfaceCarrier>,
     pub(crate) topology_rows: Vec<CurveTopologyRow>,
-    /// The endpoints of every `crv_pnt_arr` path, as the record stores them.
     pub(crate) pcurves: Vec<PcurveEndpoints>,
-    /// The `crv_pnt_arr` paths that store samples between their endpoints, in
-    /// the charts of the emitted carriers.
     pub(crate) two_chart_pcurves: Vec<TwoChartPcurveSamples>,
 }
 
@@ -315,7 +289,6 @@ fn curve_topology_row(
     })
 }
 
-/// The complete `crv_pnt_arr` samples of one curve, in stored order.
 fn curve_samples(
     curve_object: &ObjectRecord,
     topology: &CurveTopologyRow,
@@ -616,15 +589,11 @@ impl LegacyChartSigns {
         Self(signs)
     }
 
-    /// Map legacy pcurve coordinates on `face_id` into the
-    /// positive-angle frame emitted by [`LegacySurfaceGeometry::Cone`].
     pub(crate) fn canonicalize(&self, face_id: u32, endpoints: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
         let sign = self.0.get(&face_id).copied().unwrap_or(1.0);
         endpoints.map(|uv| uv.map(|parameter| parameter * sign))
     }
 
-    /// `path` with the samples of each chart mapped as [`Self::canonicalize`]
-    /// maps endpoints.
     fn canonical_path(&self, mut path: TwoChartPcurveSamples) -> TwoChartPcurveSamples {
         let signs = path
             .faces
@@ -727,7 +696,6 @@ fn real_scalar(records: &RealFieldIndex<'_>, parent: usize, name: &str) -> Optio
     record.payload.scalar().map(|value| value.value())
 }
 
-/// The twelve row-major slots of a `[4][3]` local-system real array.
 pub(crate) fn local_system_slots(record: &RealRecord) -> Option<[f64; 12]> {
     let NumericPayload::Array(array) = &record.payload else {
         return None;

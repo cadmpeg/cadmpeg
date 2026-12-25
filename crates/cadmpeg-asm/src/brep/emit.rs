@@ -205,20 +205,13 @@ fn retained_attribute_name_dense(
     .transpose()
 }
 
-/// What the surface record of a kept carrier became.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SurfaceEmission {
-    /// The carrier alone.
     Carrier,
-    /// The carrier and its construction.
     Construction,
-    /// An unknown surface: the neutral type refuses the construction, and the
-    /// record stores no solved surface.
     Undecoded,
 }
 
-/// construction and nested support carriers. Returns the position of the
-/// carrier in `out.surfaces` and what the record became.
 fn emit_carrier_surface_dense(
     out: &mut AsmBrep,
     r: &Record,
@@ -262,8 +255,6 @@ fn emit_carrier_surface_dense(
                 out.procedural_surfaces.push((surface_id, surface));
                 return Ok((out_idx, SurfaceEmission::Construction));
             }
-            // The neutral type refuses the construction. The face keeps its
-            // solved surface, and the record is retained in place of the fields.
             Err(cadmpeg_core::CodecError::Malformed(_)) => {
                 out.surfaces.truncate(support_start);
                 out.curves.truncate(curve_start);
@@ -323,8 +314,6 @@ fn emit_carrier_surface_dense(
     Ok((out_idx, SurfaceEmission::Construction))
 }
 
-/// The neutral construction of `procedural`, whose supports and curves join
-/// `out`. A malformed error says that the neutral type refuses its fields.
 fn construct_surface(
     out: &mut AsmBrep,
     r: &Record,
@@ -589,7 +578,6 @@ fn construct_surface(
                 "procedural_surface",
                 brep_key!(i, ":curve1")
             );
-            // A spline states its own domain, a conic does not.
             let conic_range = |curve: &CurveGeometry, bounds| match curve {
                 CurveGeometry::Solved(
                     SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_),
@@ -1046,7 +1034,6 @@ fn emit_loft_path_curve(
     Some(LoftPathCurve { id, endpoints })
 }
 
-/// Emit the path block of one loft entry, whose key is `scope`.
 fn emit_loft_path(
     out: &mut AsmBrep,
     format: IdFormat,
@@ -1090,11 +1077,8 @@ fn emit_loft_path(
     }
 }
 
-/// The curve key and the support key of one profile member of an entry.
 type LoftMemberKeys = fn(&cadmpeg_ir::ids::IdentityKey, usize) -> [cadmpeg_ir::ids::IdentityKey; 2];
 
-/// The member keys of the loft surfaces. A net surface names its members
-/// differently.
 fn loft_member_keys(
     scope: &cadmpeg_ir::ids::IdentityKey,
     member: usize,
@@ -1105,8 +1089,6 @@ fn loft_member_keys(
     ]
 }
 
-/// Emit the curves and support surfaces of the profile of one loft or net
-/// entry, whose key is `scope`.
 fn emit_loft_profile(
     out: &mut AsmBrep,
     format: IdFormat,
@@ -1143,8 +1125,6 @@ fn emit_loft_profile(
         .collect()
 }
 
-/// Emit the curves and support surfaces of the entries of one loft or net
-/// section, whose key is `section`.
 fn emit_loft_section(
     out: &mut AsmBrep,
     format: IdFormat,
@@ -2041,8 +2021,6 @@ fn emit_net_surface(
     ))
 }
 
-/// The geometry of the offset support `support_id`. A helix support is stated
-/// as a construction that the support surface owns.
 fn emit_offset_support(
     out: &mut AsmBrep,
     i: i64,
@@ -2064,8 +2042,6 @@ fn emit_offset_support(
     }
 }
 
-/// The geometry of a `helix_spl_line` support surface. The helix stores no
-/// cache, so `support_id` owns its construction as `construction_id`.
 fn helix_support_geometry(
     out: &mut AsmBrep,
     support_id: &SurfaceId,
@@ -3741,7 +3717,6 @@ fn emit_surface_offset_curve(
     )
 }
 
-/// Add the surface `id` and give the id back.
 fn push_surface(out: &mut AsmBrep, id: SurfaceId, geometry: SurfaceGeometry) -> SurfaceId {
     out.surfaces.push(Surface {
         id: id.clone(),
@@ -3751,8 +3726,6 @@ fn push_surface(out: &mut AsmBrep, id: SurfaceId, geometry: SurfaceGeometry) -> 
     id
 }
 
-/// Emit the surface of one curve support slot under `key`, with the
-/// construction of a cacheless slot, and give its id.
 fn emit_support_slot(
     out: &mut AsmBrep,
     format: IdFormat,
@@ -3777,12 +3750,10 @@ fn emit_support_slot(
     Some(push_surface(out, id, geometry))
 }
 
-/// The identity of support `side` of the intcurve in record `i`.
 fn curve_support_key(i: i64, side: usize) -> cadmpeg_ir::ids::IdentityKey {
     brep_key!(i, ":support", side)
 }
 
-/// Emit the surfaces of the two support slots of an intcurve context.
 fn emit_curve_support_slots(
     out: &mut AsmBrep,
     i: i64,
@@ -4024,9 +3995,6 @@ fn emit_law_curve(
     )
 }
 
-/// Pass 3: emit surface and curve carriers in `RecordTable` order for
-/// deterministic output. Returns per-record `out.surfaces` positions for O(1)
-/// loopless face carrier lookup.
 pub(super) fn emit_carrier_records_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -5232,9 +5200,6 @@ fn build_attr_target(
     }
 }
 
-/// Emit the attributes of the emitted entities, and those whose owner chain
-/// reaches an emitted entity. An attribute holding a NaN or infinite number
-/// refuses the stream.
 pub(super) fn emit_attributes_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],

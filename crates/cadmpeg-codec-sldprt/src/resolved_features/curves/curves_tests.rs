@@ -33,7 +33,6 @@ fn sketch_entity(
     .with_endpoint_refs(endpoint_refs.iter().map(|id| (*id).into()).collect())
 }
 
-/// A marker geometry that no native record has solved.
 fn unsolved_marker_geometry() -> SketchGeometryDefinition {
     SketchGeometryDefinition::Native {
         native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-geometry:2")

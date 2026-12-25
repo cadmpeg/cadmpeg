@@ -777,8 +777,6 @@ fn drawing_reference_sections_keep_their_readable_siblings() {
     }
 }
 
-/// The sphere kernel stream with a second face, record 6, after the sphere
-/// face in the shell. The surface reference of record 6 names no record.
 fn kernel_with_a_face_without_surface() -> Vec<u8> {
     let mut kernel = acis_sphere_kernel_stream(21_800);
     let face = [0x0d, 4, b'f', b'a', b'c', b'e'];

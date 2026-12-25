@@ -69,7 +69,6 @@ fn push_i32(bytes: &mut Vec<u8>, value: i32) {
     bytes.extend(value.to_le_bytes());
 }
 
-/// A state content header of segment major version 25.
 fn state_header(source: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     push_fields(&mut bytes, "u32:3 u16:0x1234 u32:0 u32:0x200 u32:0");
@@ -77,7 +76,6 @@ fn state_header(source: u32) -> Vec<u8> {
     bytes
 }
 
-/// A content header of segment major version 25 with its two stamps.
 fn content_header(source: u32) -> Vec<u8> {
     let mut bytes = state_header(source);
     push_i32(&mut bytes, -1);
@@ -102,8 +100,6 @@ fn diameter_owner(references: [u32; 5]) -> Vec<u8> {
     bytes
 }
 
-/// A value record with the given measure, tolerance code, display, and
-/// deviations, in internal units.
 fn value_record(measure: u32, tolerance: u32, display: u32, upper: f64, lower: f64) -> Vec<u8> {
     let mut bytes = content_header(902);
     for word in [0, 0, 0, measure, tolerance, 0, 0, 0, 0, 0, 0, display, 0, 0] {
@@ -200,7 +196,6 @@ fn hole_name(pairs: &[(u32, i32)], first: u32, role: u16) -> Vec<u8> {
     bytes
 }
 
-/// Records of one synthesized segment.
 #[derive(Default)]
 struct Fixture {
     records: Vec<(u32, [u8; 16], Vec<u8>)>,
@@ -680,7 +675,6 @@ fn version_28_frame_reference_withholds_the_datum_system() {
     ));
 }
 
-/// An annotation header of segment major version 28.
 fn annotation_header_v28(source: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     push_fields(&mut bytes, "u32:3 u16:0x1234 u32:0 u32:0x200 u32:0 u32:0");

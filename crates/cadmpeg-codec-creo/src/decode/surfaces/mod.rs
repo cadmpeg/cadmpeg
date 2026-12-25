@@ -74,7 +74,6 @@ fn select_native_surface_namespace(
 pub(super) struct NativeSurfaceNamespaces<'a> {
     visible: UniqueById<'a, crate::surface::SurfaceRow>,
     nonvisible: BTreeSet<u32>,
-    /// The first active-datum cylinder that carries each identifier.
     active_datum: BTreeMap<u32, &'a crate::datum::DatumCylinder>,
     active_planes: BTreeMap<u32, &'a crate::datum::boundary_planes::BoundaryPlane>,
 }

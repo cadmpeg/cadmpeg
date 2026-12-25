@@ -43,9 +43,6 @@ fn frame(prefix: usize, explicit: bool) -> Vec<u8> {
     body
 }
 
-/// A version 4 table: a path of placement references, the path-ordinal field
-/// with `ordinals` values after its count, and two entries, the last with an
-/// explicit matrix.
 fn path_ordinal_frame(path: &[u64], count: u32, ordinals: &[u32]) -> Vec<u8> {
     let mut body = table_head(6, path);
     body.push(2);
@@ -430,9 +427,6 @@ fn operation_pose_conflict_preserves_an_independent_sibling_pose() {
         .any(|loss| loss.code == F3dLossCode::OperationPoseDisagrees.kind()));
 }
 
-/// A containing chain, outermost first: the record index of each occurrence and its
-/// stored placement in millimetres. The operation table of the last one has the version
-/// `version` and `world` (centimetres) as its final matrix.
 fn project_chain(
     chain: &[(u64, [[f64; 4]; 3])],
     version: u32,

@@ -188,8 +188,6 @@ fn assert_no_groups(record: &ParameterRecord, directory: &BTreeMap<u32, &Directo
     );
 }
 
-/// Asserts that `record` has one boundary, which is valid and at `token_start`,
-/// with the pointers that the two groups resolve to.
 #[track_caller]
 fn assert_sole_groups(
     record: &ParameterRecord,

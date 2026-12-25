@@ -117,16 +117,13 @@ pub(crate) struct MirrorIndex<'a> {
     properties: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
     transforms: HashMap<(&'a str, u32), Option<&'a PmDcTransform>>,
     planes: HashMap<(&'a str, u32), Option<&'a PmDcWorkPlane>>,
-    /// Sheet-metal parent records (flange, contour flange, face) by ordinal.
     parents: HashMap<(&'a str, u32), Option<&'a super::sheet_metal::flange::Flange>>,
     generated_nodes: Option<(&'a [super::PmDcFeature], &'a [PmDcFeatureLabel])>,
-    /// Label class by segment token and owner ordinal.
     label_classes: HashMap<(&'a str, u32), Option<ClassId>>,
 }
 
 struct ResolvedMirror {
     operation: Operation,
-    /// `None` where every seed is a fillet, whose reflection names no body.
     result: Option<MirrorResult>,
 }
 

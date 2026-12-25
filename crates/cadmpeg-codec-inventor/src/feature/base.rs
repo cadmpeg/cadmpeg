@@ -179,7 +179,6 @@ fn carrier_link(
     carrier_selection(wrapper, link, carrier_token, carrier_ordinal) && link.state == 0
 }
 
-/// Bodies of the final model that carry the key of `link`.
 pub(super) fn keyed_bodies<'a>(
     link: &PmDcKernelEntityLink,
     carrier_token: &str,
@@ -226,13 +225,9 @@ pub(crate) fn history_candidate(
 }
 
 enum StateBody {
-    /// The state holds the result body, and the state before it does not.
     Held,
-    /// No state introduces the key.
     Absent,
-    /// The state does not decode, or does not hold a body with the key.
     Failed,
-    /// A limit gave up the state of the result body.
     Bounded(StateLimit),
 }
 
@@ -293,11 +288,8 @@ enum SourceBody {
 }
 
 enum CarrierBodies {
-    /// `asm_body_key` of every body the inspection emitted, including repeats.
     Keys(Vec<u64>),
-    /// The carrier has no header, or the inspection does not decode.
     Absent,
-    /// The inspection reached a resource limit.
     Bounded(cadmpeg_core::decode::ResourceLimit),
 }
 

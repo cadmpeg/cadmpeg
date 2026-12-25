@@ -15,8 +15,6 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonZeroReal;
 
-/// Largest gap between the ends of a closed spline spine, as a share of the
-/// distance of its start from the origin, at least 1.
 const CLOSURE_RELATIVE_TOLERANCE: f64 = f64::EPSILON * 1024.0;
 
 const RING_GAP_SHARE: f64 = 0.125;
@@ -152,9 +150,6 @@ pub(super) fn build_surface(patches: &[BlendPatch], periodic: bool) -> Option<Nu
     .ok()
 }
 
-/// Whether `∂u × ∂v` points toward the ball centre: whether the arc from the
-/// first contact to the second turns with the way of the centre over a patch,
-/// read at the widest section between patches. `None` when it has no side.
 fn normal_toward_center(patches: &[BlendPatch]) -> Option<bool> {
     let ends = patches.iter().flat_map(|patch| {
         let [first, _, _, last] = &patch.poles;

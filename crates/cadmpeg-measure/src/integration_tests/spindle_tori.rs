@@ -50,7 +50,6 @@ fn height() -> f64 {
     MINOR.mul_add(MINOR, -MAJOR * MAJOR).sqrt()
 }
 
-/// The pole angle `a = acos(−R/r)`.
 fn pole_angle() -> f64 {
     (-MAJOR / MINOR).acos()
 }

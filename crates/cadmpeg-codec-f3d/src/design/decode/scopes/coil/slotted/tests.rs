@@ -9,10 +9,7 @@ use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::test_support::indexed_header;
 
-/// Support selection, placement construction, diameter, section size, taper
-/// angle, the two driving dimensions, and the selected-entity group.
 const NEW_BODY: [u32; 8] = [201, 202, 203, 204, 205, 206, 207, 208];
-/// `NEW_BODY` and the body-target group with its member.
 const BOOLEAN: [u32; 10] = [201, 202, 203, 204, 205, 206, 207, 208, 209, 210];
 
 const LOCAL: [[f64; 4]; 4] = [
@@ -47,8 +44,6 @@ fn reference(bytes: &mut Vec<u8>, target: u32, typed: bool) {
     bytes.extend_from_slice(&[0; 2]);
 }
 
-/// The prologue of a left-hand Coil with an external triangle on the
-/// trajectory, through its taper slot.
 fn prologue(form: Form) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"371", 330);

@@ -32,8 +32,6 @@ pub(crate) struct Controls {
     pub(crate) ruled_type: u32,
     pub(crate) direction: Option<[f64; 3]>,
     pub(crate) carrier_version: Option<u32>,
-    /// The custom name of the feature. The scope tail then stores a reference
-    /// in its slot.
     pub(crate) name: Option<&'static str>,
 }
 
@@ -51,7 +49,6 @@ fn run(out: &mut Vec<u8>, records: &[u64]) {
     }
 }
 
-/// The labeled scope tail whose reference slot is filled.
 fn push_renamed_tail(out: &mut Vec<u8>, name: &str) {
     let [first, slot, second, third] = TAIL_RECORDS;
     out.extend_from_slice(&1_u32.to_le_bytes());
@@ -60,7 +57,6 @@ fn push_renamed_tail(out: &mut Vec<u8>, name: &str) {
     out.extend_from_slice(&[0; 7]);
     push_reference_u64(out, first);
     push_reference_u64(out, slot);
-    // The preceding state, the two evaluation epochs and the duration.
     out.extend_from_slice(&[0; 20]);
     push_reference_u64(out, second);
     out.extend_from_slice(&[1, 0, 0]);

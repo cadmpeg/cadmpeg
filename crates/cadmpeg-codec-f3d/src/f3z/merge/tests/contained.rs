@@ -163,8 +163,6 @@ fn retained(
     }
 }
 
-/// The instance tree of a model: each occurrence and the occurrence it sits
-/// in, `None` at the top level.
 type Parents = Vec<(String, Option<String>)>;
 
 fn occurrence(id: &str, native_ref: Option<&str>, x: f64) -> Occurrence {
@@ -487,7 +485,6 @@ fn an_owned_external_occurrence_takes_its_own_pose_unless_a_contained_pose_place
     );
 }
 
-/// A same-document element that carries its inline type.
 fn inline_local(target: u64, type_guid: &str) -> Vec<u8> {
     use crate::test_support::lp_ascii;
     let mut bytes = vec![1];
@@ -706,10 +703,6 @@ fn typed_contained_pose_without_an_own_carrier_composes_in_each_member_instance(
     .is_err());
 }
 
-/// Four placements of one external document below one local owner share the
-/// member definition. Each placement's contained occurrences sit in the
-/// member instance scope the placement names, so each placement takes its own
-/// pose.
 #[test]
 fn placements_of_one_shared_member_each_take_their_own_contained_pose() {
     const OWNER: &str = "f3d:Design/BulkStream.dat:design-component-occurrence#9222";

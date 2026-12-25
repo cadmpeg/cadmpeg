@@ -154,10 +154,7 @@ impl WalkStepCompactor for StepCompactor<'_> {
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) enum Change {
-    /// The change from the target before, and what the evaluations use of
-    /// the target.
     Stepped(Box<StateDelta>, Target),
-    /// Why the target is not read, or why the step into it fails.
     Failed(String),
 }
 
@@ -173,8 +170,6 @@ enum Held {
     Empty,
     Head,
     State(Box<StateRecords>),
-    /// The records of a state with this sequence number, which the walk
-    /// took to build the records of the next target from them.
     Released(u64),
 }
 
@@ -183,58 +178,37 @@ pub(crate) trait StepStop {
 }
 
 enum Stopping<'c> {
-    /// It checks no step.
     Unchecked,
-    /// It checks each step.
     Checked(Box<dyn StepStop + 'c>),
-    /// The evaluations stop at or before the last step.
     Stopped,
 }
 
 pub(crate) struct Stepper<'c, 'r> {
-    /// The targets, the first one first, with no target equal to the one
-    /// before it.
     targets: Vec<Option<Want>>,
-    /// The states keep the unnamed bodies of the head, so a target of the
-    /// head state that keeps no consumed body takes the records of the head
-    /// with them where they are read.
     unnamed: bool,
-    /// The wants of the head state are all taken.
     settled: bool,
     current: &'c Current<'r>,
-    /// The ids of the named entities of the current state.
     names: &'c HashSet<&'c str>,
-    /// The number of later targets that each wanted state is.
     uses: BTreeMap<Want, usize>,
-    /// Whether each target is a state that an earlier step goes into.
     repeated: Vec<bool>,
     revisions: BTreeMap<i64, Revisions>,
     revision_work: std::rc::Rc<cadmpeg_core::decode::WorkBudget>,
     head_records: Option<Topology>,
-    /// Records of the head that differ from their current-geometry version.
     head_sparse: Topology,
-    /// The sequence number of the head's records.
     head_sequence: u64,
     empty: Topology,
     versions: Versions<'r>,
-    /// The record ids of the head differ from those of `space` in the
-    /// current geometry.
     differs: bool,
     space: &'c str,
-    /// The target that the last step reaches, and its records.
     previous: (Option<Want>, Held),
-    /// Named entity ids present in the previous target, updated incrementally.
     previous_named: Option<HashSet<String>>,
-    /// The wanted states read and not yet stepped into.
     pending: BTreeMap<Want, Result<StateRecords, String>>,
-    /// The number of records of the states in `pending`.
     kept: usize,
     first: Target,
     changes: Vec<Change>,
     stop: Stopping<'c>,
     reach: Option<(&'c std::sync::atomic::AtomicUsize, &'c [usize])>,
     pub(super) cancelled: std::cell::Cell<bool>,
-    /// The records of the released target, for the step over all records.
     #[cfg(test)]
     released: Option<Topology>,
 }
@@ -1076,8 +1050,6 @@ fn target_from(names: &HashSet<&str>, records: &Topology, source: Option<Source>
 #[derive(Clone, Copy)]
 struct HeadMatch {
     current: usize,
-    /// `usize::MAX` when the head record equals `current[current]`;
-    /// otherwise its index in the sparse head arena.
     diff: usize,
 }
 

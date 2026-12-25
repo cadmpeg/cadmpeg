@@ -40,9 +40,6 @@ fn map_overflowing_two_chart(face_7: Surface) -> TwoChartMapping {
     .expect("map two chart endpoint sets")
 }
 
-/// Face 11's path lifts one endpoint to a point without a finite x. It is a
-/// mapped path that no endpoint evidence agrees with, and an evaluable path
-/// without a line carrier, so curve 7 keeps no carrier.
 #[track_caller]
 fn assert_face_11_path_withholds_curve_7(
     face_11: Surface,
@@ -106,9 +103,6 @@ fn a_pcurve_path_with_an_overflowing_endpoint_withholds_the_curve_carrier() {
     );
 }
 
-/// A plane through the origin placed by a transform that adds the largest
-/// finite x coordinate: the pcurve point u = MAX lifts to a point without
-/// a finite x, and u = -MAX lifts onto the plane x = 0.
 fn overflowing_placed_plane_surface(face_id: u32) -> Surface {
     let SurfaceGeometry::Solved(plane) = xy_plane_surface(face_id).geometry else {
         panic!("the plane fixture is solved");

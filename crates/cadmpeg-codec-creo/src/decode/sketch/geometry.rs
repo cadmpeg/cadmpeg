@@ -315,8 +315,6 @@ impl SectionArcCarrier {
         ([center.u, center.v], self.radius.get())
     }
 
-    /// Whether `point` lies on the circle, within the relative agreement of a
-    /// saved section.
     pub(super) fn holds(self, point: [f64; 2]) -> bool {
         let (center, radius) = self.raw();
         let distance = (point[0] - center[0]).hypot(point[1] - center[1]);
@@ -349,8 +347,6 @@ pub(in crate::decode) fn saved_section_arc_carrier(
     saved_arc_carrier(saved_section_arc_record(definition, segment)?)
 }
 
-/// The circle of a saved arc. Its ends give a radius that is not stored, or
-/// one coordinate of the center that is not.
 fn saved_arc_carrier(
     arc: &crate::feature::definitions::FeatureSavedArc,
 ) -> Option<SectionArcCarrier> {

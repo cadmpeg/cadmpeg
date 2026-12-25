@@ -76,7 +76,6 @@ pub(crate) fn cluster_table(cids: &[u32]) -> Vec<u8> {
     out
 }
 
-/// One property record value.
 pub(crate) enum RecordValue {
     Word(u32, u32),
     Real(f64),

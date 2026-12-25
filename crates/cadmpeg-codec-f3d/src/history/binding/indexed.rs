@@ -14,7 +14,6 @@ use crate::history_records::{
 
 type Families = u64;
 
-/// The dense slots of the topology with the families and the edit marks of each.
 #[derive(Default)]
 struct SlotTable {
     interner: SlotInterner,

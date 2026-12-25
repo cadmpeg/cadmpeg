@@ -112,7 +112,6 @@ fn leading_flag_frames_state_the_occurrence_and_its_offsets() {
     }
 }
 
-/// Component types each registering one entity at one offset.
 fn registered(rows: &[(&str, u32, u64)]) -> crate::metastream::MetaStream {
     use crate::metastream::{MetaStream, RecordIndexEntry};
     use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
@@ -228,8 +227,6 @@ fn a_leading_flag_frame_under_another_type_is_kept_with_a_registration_loss() {
     }
 }
 
-/// Why the decoder admits no occurrence from a frame: a loss it charges, or
-/// the reason of a frame it gives up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Refusal {
     TypeUnregistered,

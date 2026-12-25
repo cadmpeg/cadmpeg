@@ -34,9 +34,7 @@ pub(crate) mod toggle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TypedNative {
-    /// Typed native extraction is available.
     Available,
-    /// Only container records are retained.
     ContainerOnly,
 }
 
@@ -149,9 +147,7 @@ pub(crate) mod attach_failure {
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) enum Point {
-        /// Before attachment writes anything.
         Entry,
-        /// After attachment has written everything.
         Exit,
     }
 

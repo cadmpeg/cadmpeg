@@ -65,7 +65,6 @@ struct Member<'a> {
     payload: &'a [u8],
     time_date: u32,
     frame: Vec<u8>,
-    /// The local header's offset from archive coordinate zero.
     relative: u32,
 }
 
@@ -110,9 +109,7 @@ struct RetainedEnvelope {
     root: [u8; 4],
     padding_bytes: usize,
     members: Vec<SourceMember>,
-    /// The first member's local token, and whether every member shares it.
     local: ([u8; 4], bool),
-    /// The first member's central token, and whether every member shares it.
     central: ([u8; 6], bool),
 }
 

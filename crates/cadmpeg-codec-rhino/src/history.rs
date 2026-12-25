@@ -93,7 +93,6 @@ pub(crate) struct EmbeddedGeometry {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SubdEdgeChain {
     subd_id: Uuid,
-    /// `None` where the redundant counts of the chain disagree.
     edges: Option<Vec<SubdEdge>>,
 }
 

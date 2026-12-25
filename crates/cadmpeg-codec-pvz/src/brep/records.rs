@@ -101,9 +101,7 @@ fn next_record<'a>(cursor: &mut View<'a>) -> Result<(u32, View<'a>), ParseError>
 /// Record scope that the next terminator closes (§8.14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scope {
-    /// The loop with this global index.
     Loop(usize),
-    /// A singular edge use.
     SingularUse,
 }
 

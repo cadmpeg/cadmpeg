@@ -523,8 +523,6 @@ fn an_annotation_is_placed_on_what_it_names() {
         .any(|loss| loss.message.contains("the listed")));
 }
 
-/// What turns with a symbol, where a weld symbol is, and what a text size is
-/// depend on the release that wrote the document.
 #[test]
 fn a_release_that_draws_otherwise_states_no_position_or_height() {
     let stated = |program: &str| {

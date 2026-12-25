@@ -208,9 +208,6 @@ impl<'ir> MeasureSession<'_, 'ir> {
             .0
     }
 
-    /// Runs [`Self::ring_findings`] with an explicit worker count, returning
-    /// the findings/unchecked set alongside how many prefix faces committed
-    /// through the parallel frontier.
     fn ring_findings_with_workers(
         &self,
         pass: &PassAllowance,
@@ -432,12 +429,8 @@ impl<'ir> MeasureSession<'_, 'ir> {
 struct Measured<'ir> {
     edges: FastMap<&'ir str, EdgeGeometry<'ir>>,
     faces: FastMap<&'ir str, FaceResult<'ir>>,
-    /// The bodies of the last stage whose shells are all closed.
     closed: BTreeSet<&'ir str>,
-    /// The reference point of each body whose fluxes the faces hold.
     origins: FastMap<&'ir str, Point3>,
-    /// The edges and faces that a slice of the last stage did not finish, and
-    /// the bodies that lack the detail of a face.
     starved: BTreeSet<&'ir str>,
     witnesses_ran_out: bool,
 }
@@ -825,7 +818,6 @@ fn can_settle_by_sign(
     })
 }
 
-/// `count` followed by the singular or plural noun.
 fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
@@ -1544,7 +1536,6 @@ mod tests {
         let shell = base.geometry.shells[0].clone();
         ir.geometry.surfaces.push(surf);
         ir.geometry.shells.push(shell);
-        // Replicate the defective cube's faces/loops/coedges/edges/vertices 14× (84 faces >= 64).
         for rep in 0..14_usize {
             let remap = |s: &str| format!("{s}_r{rep}");
             for v in &base.geometry.vertices {
@@ -1634,8 +1625,6 @@ mod tests {
         assert_eq!(committed_full, ir.geometry.faces.len());
         assert!(!f_par.is_empty());
 
-        // Per-face cap exhaustion with plenty of pass allowance must commit
-        // all faces in parallel without falling back serially.
         let pass_cap_par = PassAllowance::with_limits(1 << 20, 4, 4);
         let pass_cap_ser = PassAllowance::with_limits(1 << 20, 4, 4);
         let ((cf_par, cu_par), committed_cap) =
@@ -1647,8 +1636,6 @@ mod tests {
         assert_eq!(committed_cap, ir.geometry.faces.len());
         assert!(!cu_par.is_empty());
 
-        // Tight pass allowance stops dispatching at the prefix cutoff and
-        // matches serial findings, unchecked faces, and work usage exactly.
         let pass_cut_par = PassAllowance::with_limits(160, 40, 40);
         let pass_cut_ser = PassAllowance::with_limits(160, 40, 40);
         let ((xf_par, xu_par), committed_cut) =

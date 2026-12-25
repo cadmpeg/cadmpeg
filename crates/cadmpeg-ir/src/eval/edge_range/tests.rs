@@ -139,7 +139,6 @@ fn a_decreasing_pair_runs_against_a_curve_that_does_not_repeat() {
         Some(([1.0, 3.0], Sense::Reversed))
     );
     assert_eq!(directed_range([1.0; 2], None), None);
-    // On a circle the same pair runs forward across the seam.
     assert_eq!(
         directed_range([3.0, 1.0], Some(TURN)),
         Some(([3.0, 1.0 + TAU], Sense::Forward))
@@ -169,17 +168,14 @@ fn ordered_samples_select_the_arc_that_they_follow() {
         Some(true)
     );
     assert_eq!(runs_forward([three_quarters, 0.0], &[PI, 1.0]), Some(false));
-    // The arc from 3π/2 to π/2 crosses the seam.
     assert_eq!(
         runs_forward([-FRAC_PI_2, FRAC_PI_2], &[-0.5, 0.5]),
         Some(true)
     );
-    // A sample may repeat an end or its neighbour.
     assert_eq!(
         runs_forward([0.0, PI], &[-0.5 * SLACK, 1.0, 1.0, PI]),
         Some(true)
     );
-    // Samples that go back follow no arc, and no sample selects no arc.
     assert_eq!(runs_forward([0.0, three_quarters], &[PI, FRAC_PI_2]), None);
     assert_eq!(runs_forward([0.0, PI], &[]), None);
 }
@@ -189,7 +185,6 @@ fn ordered_samples_of_equal_ends_go_around_once() {
     let runs_forward = |samples: &[f64]| sampled_arc_runs_forward([1.0; 2], samples, TAU, 1.0e-9);
     assert_eq!(runs_forward(&[1.0, 2.0, 4.0, 1.0]), Some(true));
     assert_eq!(runs_forward(&[4.0, 2.0]), Some(false));
-    // One sample has both directions, and a second turn is not on the edge.
     assert_eq!(runs_forward(&[2.0]), None);
     assert_eq!(runs_forward(&[2.0, 4.0, 1.0, 2.0]), None);
 }

@@ -1117,8 +1117,6 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
     assert_units_refuse_value(&[file], &BTreeMap::from(readers));
 }
 
-/// A direction that is built from its value and parallel to a fixed profile
-/// normal is that normal or its reverse.
 #[test]
 fn a_fixed_direction_parallel_to_the_profile_normal_is_a_reversal() {
     let extrude = |construction, lengths_along_normal| Extrude {

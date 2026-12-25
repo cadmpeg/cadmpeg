@@ -381,8 +381,6 @@ pub(crate) struct CompactStep {
 }
 
 pub(crate) enum StepRevisions<'a> {
-    /// Exact O(delta) diff computed in the segment worker against an identity
-    /// head state.
     Delta {
         changed: &'a Slots,
         after: &'a SlotVersions,
@@ -991,7 +989,6 @@ impl StateReader {
             };
             let noop_budget = WorkBudget::new(usize::MAX);
             let local_decoder = factory.make(&noop_budget, seg.first_seq, 1);
-            // Release segment version snapshots from the shared wave plan on entry.
             let mut versions = seg
                 .start_versions
                 .lock()
@@ -2112,13 +2109,8 @@ fn prior_for_patch(state: &StateRecords) -> StateRecords {
 #[cfg_attr(test, derive(Debug, PartialEq))]
 struct Head {
     bodies: BTreeSet<BodyId>,
-    /// Its body of each consumed body-map key that selects one.
     consumed: BTreeMap<u64, BodyId>,
-    /// Its bodies that are not current, that no consumed key selects, and
-    /// that are no sketch region and no working body.
     unnamed: BTreeSet<BodyId>,
-    /// Its working bodies that are not current, that no consumed key
-    /// selects, and that are no sketch region, each with its slot.
     working: BTreeMap<BodyId, i64>,
 }
 
@@ -2138,26 +2130,17 @@ struct StateDecoder<'a> {
     prefix: &'a str,
     blob: &'a Blob<'a>,
     header: &'a cadmpeg_asm::kernel_header::KernelHeader,
-    /// The carriers that the decoded states share.
     carriers: cadmpeg_asm::brep::carriers::StreamCarriers<'a>,
     archive: &'a crate::history_records::archive::HistoricalRecordArchive,
     tolerances: &'a Tolerances,
     budget: &'a WorkBudget,
-    /// The record table of the last state the walk decoded.
     table: std::cell::RefCell<table::RecordTable<'a>>,
-    /// What the records of the last decoded state leave for the next.
     patch: std::cell::RefCell<Option<patch::Patch>>,
-    /// The records of the last decoded state, which the sink gave back for
-    /// the records of the state decoded next to take.
     prior: std::cell::RefCell<Option<StateRecords>>,
-    /// The sequence number of the next records.
     sequence: std::cell::Cell<u64>,
-    /// Maximum nested unit workers for cold or unsplit state decodes.
     unit_workers: usize,
-    /// The records of the last decoded state.
     #[cfg(test)]
     last: std::cell::RefCell<Option<Topology>>,
-    /// How [`StateDecoder::check_state`] decodes a table, while it runs.
     #[cfg(test)]
     shadow: std::cell::Cell<Option<Decode>>,
 }
@@ -2165,9 +2148,7 @@ struct StateDecoder<'a> {
 #[cfg(test)]
 #[derive(Clone, Copy)]
 enum Decode {
-    /// As the model decode does.
     Model,
-    /// As stored states are decoded.
     State,
 }
 
@@ -2702,8 +2683,6 @@ impl Ambiguous {
     }
 }
 
-/// Whether buffering `predicted_full` non-compacted `StateRecords` across one
-/// parallel wave fits inside the wave's full-state memory budget.
 fn full_outcomes_fit(active_count: i64, predicted_full: usize) -> bool {
     const FULL_OUTCOME_BUDGET: usize = 256 << 20;
     let Ok(active_records) = usize::try_from(active_count) else {

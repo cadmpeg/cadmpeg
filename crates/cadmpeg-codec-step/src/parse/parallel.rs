@@ -24,25 +24,15 @@ const RANGE_CEILING: usize = 16;
 
 struct RangeParse {
     start: usize,
-    /// The records in source order, each name once.
     records: Vec<(u64, RawRecord)>,
-    /// The instance names of `records` in ascending order.
     names: Vec<u64>,
     diagnostics: Vec<ParseDiagnostic>,
-    /// The token after the last record: the next range's first instance
-    /// name, `ENDSEC`, or the end of input.
     current: Option<Token>,
-    /// The end of the last record's semicolon.
     last_end: usize,
-    /// Where the lexer stands after `current`.
     lexer_at: usize,
 }
 
 impl Parser<'_, '_, '_> {
-    /// Parses a prefix of the DATA section that starts at the current token
-    /// on several threads and leaves the parser after it, as the serial loop
-    /// would. Leaves the parser where it is when the section is short, the
-    /// host runs one thread, or the first range cannot be used.
     pub(super) fn parse_data_ranges(&mut self, records: &mut DataRecords) {
         if !matches!(
             self.current.as_ref().map(|token| &token.kind),

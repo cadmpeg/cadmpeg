@@ -33,7 +33,6 @@ use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
 
-/// The bit of a contact's word that is set at an edge.
 const CONTACT_AT_EDGE: u32 = 0x10;
 
 const UNREAD_OUTPUT: SheetOutput = SheetOutput {
@@ -71,12 +70,8 @@ pub(super) fn offset(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// The class of an untrimmed surface, which runs an edge or a whole face out to
-/// the natural boundary of its surface.
 const UNTRIM_CLASS: &str = "moUnTrimRefSurf_c";
 
-/// An untrimmed surface: the edges, or the faces whose edges all go, and the
-/// percentage that it stores beside picked edges.
 fn untrim(mut reader: Reader<'_>) -> FeatureOperation {
     let mut native_options = NativeOptions::new();
     let context = reader.context;
@@ -125,9 +120,6 @@ fn untrim(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// A surface extension: the edges, the distance or the entity that it runs to,
-/// and how the surface continues. An extension that makes no face of its own
-/// continues the surface of each edge; one that does adds faces beside it.
 pub(super) fn extend(mut reader: Reader<'_>) -> FeatureOperation {
     if reader.record.input_class.as_deref() == Some(UNTRIM_CLASS) {
         return untrim(reader);
@@ -154,7 +146,6 @@ pub(super) fn extend(mut reader: Reader<'_>) -> FeatureOperation {
         let shown = |reader: &Reader<'_>, name: &str| {
             Some(reader.value(name, &LENGTH, Length::new)?.0?.get())
         };
-        // Each edge shows the distance with a dimension of its own.
         let first = shown(&reader, "D1");
         for name in reader.dimensions() {
             if name != "D1" && first.is_some() && shown(&reader, name) == first {
@@ -243,8 +234,6 @@ pub(super) fn boundary_fill(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// How a fill surface meets a curve, by the word of the contact: contact,
-/// tangent to the face beside the curve or in curvature with it.
 fn contact_condition(word: u32) -> Option<SectionCondition> {
     Some(match word & !CONTACT_AT_EDGE {
         0 => SectionCondition::Free { support: None },
@@ -262,8 +251,6 @@ fn contact_condition(word: u32) -> Option<SectionCondition> {
     })
 }
 
-/// The constraint curves of a fill surface: the members of the list after its
-/// contacts, which holds none where the surface passes through no curve.
 fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
     let read = reader.context.read;
     let last = read.curve_contacts(reader.record).last()?;
@@ -278,7 +265,6 @@ fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
     })
 }
 
-/// A fill surface: each curve that its object names, with the condition there.
 pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
     let contacts = reader.context.read.curve_contacts(reader.record);
     let mut outer = Vec::new();
@@ -350,10 +336,6 @@ fn edge_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
         .and_then(|stored| reader.edges(&stored.edges, &stored.native))
 }
 
-/// The boundary of a planar surface: the edge selections its record states,
-/// else the sketch or the edges that the archive walk gives,
-/// else the two defining component paths of its interval, which the decoder
-/// charges because no stored result tests that pair.
 fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
     if let Some(boundary) = edge_boundary(reader) {
         return Some(boundary);

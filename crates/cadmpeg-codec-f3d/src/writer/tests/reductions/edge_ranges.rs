@@ -227,8 +227,6 @@ fn an_open_edge_on_a_curve_shorter_than_the_allowance_spans_its_domain() {
     assert!(start.abs() < EPS_PARAMETER && (end - 2.0).abs() < EPS_PARAMETER);
 }
 
-/// The straight pcurve from `ends[0]` to `ends[1]` over `domain` on the plane
-/// of the face that owns `coedge`.
 fn plane_pcurve(
     ir: &CadIr,
     coedge: &Coedge,
@@ -309,7 +307,6 @@ fn put_plane_pcurves(ir: &mut CadIr, domain: [f64; 2]) {
     }
 }
 
-/// The position of the start vertex of `ir`'s edge `index`.
 fn start_position(ir: &CadIr, index: usize) -> Point3 {
     let first = &ir.geometry.edges[index]
         .ends
@@ -614,8 +611,6 @@ fn an_open_edge_from_where_its_closed_nurbs_curve_closes_takes_its_range() {
     assert!(start_position(&decoded, 0).distance(Point3::new(0.0, 0.0, 0.0)) < EPS_PARAMETER);
 }
 
-/// A box with a one-edge loop on its top face at `(5, 5, 10)`, whose closed
-/// edge has a point carrier at `point` and no range.
 fn box_with_point_edge(point: Point3) -> CadIr {
     let corners = [
         [0.0, 0.0, 0.0],

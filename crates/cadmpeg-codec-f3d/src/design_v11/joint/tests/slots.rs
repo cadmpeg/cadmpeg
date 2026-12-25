@@ -22,12 +22,8 @@ const CODES: [&[u32]; 6] = [&[0, 3], &[1, 4], &[2, 5], &[6], &[7], &[8]];
 #[derive(Debug, Clone, Copy, Default)]
 struct Freedom {
     code: u32,
-    /// The minimum, the maximum and the rest of an enabled range.
     range: Option<[f64; 3]>,
-    /// The two limit flags and the rest flag, where they are not those of
-    /// `range`.
     flags: Option<[u8; 3]>,
-    /// The expression that drives the freedom, and its value.
     driven: Option<(&'static str, f64)>,
 }
 

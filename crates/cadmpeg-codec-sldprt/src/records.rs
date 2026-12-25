@@ -163,7 +163,6 @@ impl Configuration {
         self.source_index.or_else(|| self.stated_id()?.parse().ok())
     }
 
-    /// The Keywords `id` as stated.
     pub(crate) fn stated_id(&self) -> Option<&str> {
         self.properties.get("id").map(String::as_str)
     }
@@ -501,8 +500,6 @@ pub(crate) struct FeatureHistory {
 }
 
 impl FeatureHistory {
-    /// The one feature of each object identifier. `None` marks an identifier
-    /// that more than one feature states.
     pub(crate) fn features_by_source(&self) -> HashMap<u32, Option<&Feature>> {
         unique_index(
             self.features
@@ -652,8 +649,6 @@ pub(crate) struct FeatureInputLaneWire {
 }
 
 impl FeatureInputLane {
-    /// The part of the lane identifier that names the lane in the identifiers of
-    /// its records.
     pub(crate) fn key(&self) -> &str {
         self.id
             .rsplit_once('#')
@@ -2732,12 +2727,6 @@ mod tests {
         }
     }
 
-    /// Every flattened record reader names the key it refuses.
-    ///
-    /// Serde buffers a flattened field's keys into its own content map before
-    /// the reader runs, so no path a surrounding deserializer tracks reaches
-    /// inside one. The key reaches the refusal because the reading declaration
-    /// states it.
     #[test]
     fn a_flattened_record_reader_names_the_null_key_it_refuses() {
         #[derive(serde::Deserialize)]

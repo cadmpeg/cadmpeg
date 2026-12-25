@@ -80,7 +80,6 @@ pub(crate) fn document_with_replaced_member(
     document_of(function, words, extra, patterns, &[])
 }
 
-/// The profile groups of `sources`.
 fn source_groups(sources: &[&[Member2d]]) -> Vec<Object> {
     let xy = ProfileFrame {
         origin: [0.0, 0.0, 0.0],

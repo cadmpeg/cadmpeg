@@ -130,8 +130,6 @@ fn a_number_unit_of_no_base_of_the_container_states_no_unit() {
     );
 }
 
-/// A units table that writes its length unit of unit code `code` after the
-/// unit objects `before`.
 fn after(before: &[Vec<u8>], base: &[u8], code: u16) -> Vec<u8> {
     let mut objects = before.to_vec();
     objects.push(length(base, code));

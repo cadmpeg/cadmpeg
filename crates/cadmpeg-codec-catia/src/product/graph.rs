@@ -223,7 +223,6 @@ fn part_number(record: &NamedRecord<'_>) -> Option<String> {
 
 struct ListedValue<'r, 'a> {
     record: &'r NamedRecord<'a>,
-    /// The name that the user gave the value, or else the name of its record.
     name: String,
     value: StoredValue<'a>,
 }
