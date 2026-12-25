@@ -133,35 +133,6 @@ fn native_edge_recipe_faces(native: &native::F3dNative) -> history::edge_recipe_
     }
 }
 
-fn reload_native_arena<T: serde::de::DeserializeOwned>(
-    decode: &DecodeContext<'_>,
-    token: NativeToken,
-    ir: &CadIr,
-    name: &str,
-) -> Result<Vec<T>, CodecError> {
-    let Some(namespace) = ir.native.own(token) else {
-        return Ok(Vec::new());
-    };
-    if !ir.fragment {
-        return namespace
-            .arena_as_for_decode(decode, name)
-            .map_err(Into::into);
-    }
-    let mut records = Vec::new();
-    for record in namespace.arena_iter_as_for_decode(decode, name) {
-        match record {
-            Ok(record) => records.push(record),
-            Err(error) => {
-                let error = CodecError::from(error);
-                if matches!(error, CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-            }
-        }
-    }
-    Ok(records)
-}
-
 struct Ctx<'a, 'd> {
     decode: &'a DecodeContext<'d>,
     token: NativeToken,
@@ -565,7 +536,10 @@ fn validate_loaded(
     let mut expected_face_operands = if compacted_with_source {
         Vec::new()
     } else if ir.fragment {
-        reload_native_arena(decode, token, ir, "design_face_operands")?
+        let Some(namespace) = ir.native.own(token) else {
+            return Ok(Vec::new());
+        };
+        crate::native::load_face_operands_for_validate(decode, namespace, true)?
     } else {
         native.design_face_operands.clone()
     };

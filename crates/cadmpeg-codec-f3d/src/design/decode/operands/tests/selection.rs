@@ -310,11 +310,12 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#80",
         crate::records::feature::scope::DesignFeatureKind::Fillet,
         80,
-    );
+    )
+    .unwrap();
     assert!(
         crate::design::decode::operands::recipe_operands::parse_edge_operand(
             &ctx,
@@ -689,11 +690,12 @@ fn sketch_region_companion_closes_before_a_later_face_recipe() {
     indexed_header(&mut bytes, *b"306", 104);
     let selection = parse_sketch_profile_region_selection(&bytes, 100, paired_at).unwrap();
     assert!(selection.companion_byte_offset < u64_from_index(recipe_at));
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#1",
         DesignFeatureKind::Extrude,
         1,
-    );
+    )
+    .unwrap();
     let header = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:header#100".into(),
         record_index: 100,

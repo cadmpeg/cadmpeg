@@ -34,11 +34,12 @@ fn write_carrier(bytes: &mut Vec<u8>, values: [f64; 8], reference_type: u32, inp
 }
 
 fn work_axis_scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:test/BulkStream.dat:work-axis#1",
         DesignFeatureKind::WorkAxis,
         1,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![

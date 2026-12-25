@@ -100,7 +100,7 @@ fn text_of_a_model_space_sketch_has_no_planar_sketch_to_reference() {
                 incident_curves: Vec::new(),
             },
             record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                14,
+                std::num::NonZeroU64::new(14).unwrap(),
                 crate::records::sketch_geometry::SketchPointClosure::Selector4State0,
                 None,
                 depth,
@@ -195,7 +195,7 @@ fn text_frame_curves_are_construction_geometry_not_profiles() {
             incident_curves: Vec::new(),
         },
         record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            14,
+            std::num::NonZeroU64::new(14).unwrap(),
             crate::records::sketch_geometry::SketchPointClosure::Selector4State0,
             None,
             0.0,
@@ -310,7 +310,7 @@ fn point_closure_does_not_mark_construction_geometry() {
             incident_curves: Vec::new(),
         },
         record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            10,
+            std::num::NonZeroU64::new(10).unwrap(),
             crate::records::sketch_geometry::SketchPointClosure::Selector4State0,
             None,
             0.0,
@@ -333,7 +333,7 @@ fn point_closure_does_not_mark_construction_geometry() {
                 incident_curves: Vec::new(),
             },
             record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                11,
+                std::num::NonZeroU64::new(11).unwrap(),
                 crate::records::sketch_geometry::SketchPointClosure::Selector2State1,
                 None,
                 0.0,
@@ -423,7 +423,7 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
             incident_curves: Vec::new(),
         },
         record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            10,
+            std::num::NonZeroU64::new(10).unwrap(),
             crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
             None,
             0.0,
@@ -1036,7 +1036,7 @@ fn nonplanar_sketch_curves_project_in_model_space() {
             incident_curves: Vec::new(),
         },
         record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            5,
+            std::num::NonZeroU64::new(5).unwrap(),
             crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
             None,
             4.5,
@@ -1696,7 +1696,7 @@ fn point_repeating_an_earlier_point_tag_takes_the_record_index_key() {
                 incident_curves: incident,
             },
             record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                tag,
+                std::num::NonZeroU64::new(tag).unwrap(),
                 crate::records::sketch_geometry::SketchPointClosure::Selector4State0,
                 None,
                 0.0,

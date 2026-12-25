@@ -39,11 +39,12 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
             row_id: "a".into(),
         })
         .unwrap();
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#40",
         DesignFeatureKind::Extrude,
         40,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(8);

@@ -10,7 +10,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
 use cadmpeg_ir::SourceFidelity;
 use cadmpeg_ir::{Native, NativeRecord};
-use serde::de::DeserializeOwned;
 
 pub(crate) mod derive_source;
 mod hidden;
@@ -116,33 +115,27 @@ fn xref_table_from_ir(
     token: NativeToken,
     ir: &cadmpeg_ir::CadIr,
 ) -> Result<XrefTable, CodecError> {
-    fn load_arena<T: DeserializeOwned>(
-        ctx: &DecodeContext<'_>,
-        namespace: &cadmpeg_ir::NativeNamespace,
-        name: &str,
-    ) -> Result<Vec<T>, CodecError> {
-        match namespace.arena_as_for_decode(ctx, name) {
-            Ok(records) => Ok(records),
-            Err(error) => match CodecError::from(error) {
-                error @ CodecError::ResourceLimit(_) => Err(error),
-                CodecError::Malformed(message) => Err(CodecError::malformed(format_args!(
-                    "invalid F3D native data: {message}"
-                ))),
-                error => Err(error),
-            },
+    fn map_arena_error(error: cadmpeg_ir::NativeConvertError) -> CodecError {
+        match CodecError::from(error) {
+            error @ CodecError::ResourceLimit(_) => error,
+            CodecError::Malformed(message) => {
+                CodecError::malformed(format_args!("invalid F3D native data: {message}"))
+            }
+            error => error,
         }
     }
     let Some(namespace) = ir.native.own(token) else {
         return Ok(XrefTable::default());
     };
-    let references: Vec<XrefReference> = load_arena(ctx, namespace, "xref_references")?;
+    let references: Vec<XrefReference> =
+        crate::native::load_xref_references(ctx, namespace).map_err(map_arena_error)?;
     let unplaced_references = references
         .iter()
         .filter(|reference| !xref::has_projected_placement(reference, &ir.model.occurrences))
         .map(|reference| reference.id.clone())
         .collect();
     Ok(XrefTable {
-        designs: load_arena(ctx, namespace, "xref_designs")?,
+        designs: crate::native::load_xref_designs(ctx, namespace).map_err(map_arena_error)?,
         references,
         unplaced_references,
         ..Default::default()
@@ -1155,17 +1148,11 @@ impl MemberPoseIndex {
         namespace: &cadmpeg_ir::NativeNamespace,
         instance_scopes: &InstanceScopes,
     ) -> Result<Self, CodecError> {
-        use crate::records::feature::assembly_features::DesignComponentOccurrence;
         use std::collections::HashMap;
-        let mut records = namespace
-            .arena_iter_as_for_decode::<DesignComponentOccurrence>(
-                ctx,
-                "design_component_occurrences",
-            )
+        let mut records = crate::native::iter_component_occurrences(ctx, namespace)
             .map(|carrier| carrier.map(|carrier| (carrier.id, u64::from(carrier.record_index))))
             .collect::<Result<HashMap<_, _, cadmpeg_ir::index::FastBuildHasher>, _>>()?;
-        for reference in namespace.arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references")
-        {
+        for reference in crate::native::iter_xref_references(ctx, namespace) {
             let reference = reference?;
             if let Some(source) = &reference.placement_source {
                 records.insert(reference.id, source.carrier_record_index);

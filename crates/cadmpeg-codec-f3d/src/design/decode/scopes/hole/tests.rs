@@ -79,11 +79,12 @@ fn hole_point_stream_tail(
     bytes.extend_from_slice(b"259");
     bytes.extend_from_slice(&55u32.to_le_bytes());
 
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "generated:hole#0",
         crate::records::feature::scope::DesignFeatureKind::Hole,
         12,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = {

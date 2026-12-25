@@ -7,7 +7,8 @@ const SCOPE: u32 = 38;
 const CARRIER: u32 = 41;
 
 fn scope(kind: DesignFeatureKind, members: Vec<u32>) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty("f3d:Design/BulkStream.dat:scope#1", kind, SCOPE);
+    let mut scope =
+        DesignParameterScope::try_empty("f3d:Design/BulkStream.dat:scope#1", kind, SCOPE).unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(members);
