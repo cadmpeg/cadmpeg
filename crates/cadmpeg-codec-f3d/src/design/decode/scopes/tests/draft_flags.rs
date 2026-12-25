@@ -483,12 +483,12 @@ fn earlier_fixture(version: u32, head: Vec<u8>, typed: bool) -> Fixture {
     fixture
 }
 
-fn flags(flipped: bool, tangent_chain: bool) -> Option<DesignDraftFlags> {
-    Some(DesignDraftFlags {
+fn flags(flipped: bool, tangent_chain: bool) -> DesignDraftFlags {
+    DesignDraftFlags {
         flipped,
         tangent_chain,
         ..Default::default()
-    })
+    }
 }
 
 #[test]
@@ -501,7 +501,7 @@ fn a_version_2_prologue_reads_its_flip_and_tangent_chain() {
                 fixture.property_block = block;
                 assert_eq!(
                     fixture.decode().unwrap().flags,
-                    flags(flipped == 1, tangent_chain == 1),
+                    Some(flags(flipped == 1, tangent_chain == 1)),
                     "typed {typed}"
                 );
             }
@@ -518,7 +518,7 @@ fn a_version_4_prologue_reads_its_tangent_chain() {
                 fixture.property_block = block;
                 assert_eq!(
                     fixture.decode().unwrap().flags,
-                    flags(false, tangent_chain == 1),
+                    Some(flags(false, tangent_chain == 1)),
                     "typed {typed}"
                 );
             }
@@ -557,7 +557,7 @@ fn an_earlier_draft_of_one_angle_can_store_a_second_angle() {
     let mut fixture = earlier_fixture(2, version_2_head(0, 0, 1), false);
     fixture.opposite_value = -0.25;
     let operation = fixture.decode().unwrap();
-    assert_eq!(operation.flags, flags(false, false));
+    assert_eq!(operation.flags, Some(flags(false, false)));
     assert_eq!(operation.opposite_angle, None);
     fixture.type_version = Some(3);
     assert!(fixture.decode().is_none());
