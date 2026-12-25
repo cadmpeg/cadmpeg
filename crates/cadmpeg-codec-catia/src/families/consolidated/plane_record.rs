@@ -94,7 +94,7 @@ fn packed_axis(view: &mut View<'_>, mask: u8) -> Option<[f64; 3]> {
 
 fn finish(
     mut view: View<'_>,
-    [x, y, z]: [f64; 3],
+    origin: [f64; 3],
     axes: [[f64; 3]; 2],
     bounded: bool,
 ) -> Option<(PlaneSurface, Option<[[f64; 2]; 2]>)> {
@@ -109,7 +109,7 @@ fn finish(
     }
     let [u, v] = axes.map(|[x, y, z]| UnitVector3::new(Vector3::new(x, y, z)));
     let frame = OrthonormalFrame3::completing(u?, v?)?;
-    let origin = FinitePoint3::new(Point3::new(x, y, z))?;
+    let origin = FinitePoint3::new(Point3::from(origin))?;
     Some((PlaneSurface::new(origin, frame), bounds))
 }
 

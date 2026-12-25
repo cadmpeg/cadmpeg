@@ -12,7 +12,7 @@ fn at(plane: (PlaneSurface, Option<[[f64; 2]; 2]>), [u, v]: [f64; 2]) -> Option<
         v,
     )
     .ok()
-    .map(|point| point.get())
+    .map(cadmpeg_ir::units::FinitePoint3::get)
 }
 
 fn payload(control: u16, origin: [f64; 3], u: Option<f64>, v: [f64; 2]) -> Vec<u8> {

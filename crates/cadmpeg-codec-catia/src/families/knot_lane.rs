@@ -151,9 +151,9 @@ pub(in crate::families) struct SplineAxis {
     /// Each knot of the lane, repeated by its multiplicity.
     pub(in crate::families) knots: Vec<f64>,
     pub(in crate::families) pole_count: usize,
-    /// The header of a degree-4 axis has interior knots and no multiplicities.
-    /// The axis then repeats these knots twice.
-    pub(in crate::families) degree4_inferred: bool,
+    /// The degree, when the header has interior knots and no multiplicities and
+    /// the degree gives them by an assumption.
+    pub(in crate::families) inferred_degree: Option<u32>,
 }
 
 impl SplineAxis {
@@ -186,24 +186,21 @@ impl SplineAxis {
         Some(axis)
     }
 
-    /// The axis of a lane that states no multiplicities.
+    /// The axis of a lane that states no multiplicities. The end knots are
+    /// clamped, and the curve has two continuous derivatives at the interior
+    /// knots of a degree above two. This is an assumption for the degree 4 and
+    /// for the degrees above 5.
     pub(in crate::families) fn with_implied_multiplicities(
         degree: u32,
         lane: KnotLane,
     ) -> Option<Self> {
-        let count = lane.knots.len();
-        let interior = match degree {
-            _ if count == 2 => 1,
-            1..=3 => 1,
-            4 => 2,
-            5 => 3,
-            _ => return None,
-        };
-        let mut multiplicities = vec![interior; count];
+        let interior = degree.checked_sub(2).map_or(1, |smooth| smooth.max(1));
+        let mut multiplicities = lane.knots.iter().map(|_| interior).collect::<Vec<_>>();
         *multiplicities.first_mut()? = degree.checked_add(1)?;
         *multiplicities.last_mut()? = degree + 1;
+        let inferred = lane.knots.len() > 2 && !matches!(degree, 1..=3 | 5);
         Some(Self {
-            degree4_inferred: degree == 4 && count > 2,
+            inferred_degree: inferred.then_some(degree),
             ..Self::new(degree, lane, &multiplicities)?
         })
     }
@@ -229,7 +226,7 @@ impl SplineAxis {
         }
         Some(Self {
             degree,
-            degree4_inferred: false,
+            inferred_degree: None,
             lane,
             knots,
             pole_count,
@@ -297,13 +294,14 @@ mod tests {
         let span = axis(3, &[0.0, 4.0]).expect("one span");
         assert_eq!(span.knots, [0.0, 0.0, 0.0, 0.0, 4.0, 4.0, 4.0, 4.0]);
         assert_eq!(span.pole_count, 4);
-        for (degree, interior) in [(1, 1), (2, 1), (3, 1), (4, 2), (5, 3)] {
+        for (degree, interior) in [(1, 1), (2, 1), (3, 1), (4, 2), (5, 3), (6, 4), (7, 5)] {
             let axis = axis(degree, &[0.0, 1.0, 4.0]).expect("two spans");
             assert_eq!(axis.pole_count, index_from_u32(degree) + 1 + interior);
-            assert_eq!(axis.degree4_inferred, degree == 4);
+            let inferred = matches!(degree, 4 | 6 | 7);
+            assert_eq!(axis.inferred_degree, inferred.then_some(degree));
         }
-        assert_eq!(axis(6, &[0.0, 1.0, 4.0]), None);
-        assert!(axis(6, &[0.0, 4.0]).is_some());
+        let span = axis(6, &[0.0, 4.0]).expect("one span");
+        assert_eq!((span.pole_count, span.inferred_degree), (7, None));
     }
 
     #[test]

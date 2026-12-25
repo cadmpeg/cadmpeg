@@ -2415,7 +2415,7 @@ fn u32_rolling_ball_sites(
         .map(|i| {
             Some(crate::families::a5a8::records::A5FreeformJet {
                 knot: knots[i],
-                site: rolling_ball_site(positions[i], EPS_OWNED_ROLLING_BALL)?,
+                site: rolling_ball_site(positions[i], [EPS_OWNED_ROLLING_BALL; 2])?,
                 first_derivatives: first_derivs[i],
                 second_derivatives: second_derivs[i],
             })
@@ -2536,7 +2536,7 @@ pub(super) fn u32_nurbs_surface(
         return Ok(None);
     };
     let (u_count, v_count) = (u_axis.pole_count, v_axis.pole_count);
-    let degree4_inferred = u_axis.degree4_inferred || v_axis.degree4_inferred;
+    let inferred_degrees = [u_axis.inferred_degree, v_axis.inferred_degree];
     let (Some(m0), Some(m1)) = (view.u8(), view.u8()) else {
         return Ok(None);
     };
@@ -2665,8 +2665,8 @@ pub(super) fn u32_nurbs_surface(
         refusal,
         format_args!("u32le A_34 NURBS surface record at byte {source_offset}"),
     );
-    if surface.is_some() && degree4_inferred {
-        refusal.push_nurbs_degree4_interior_inferred(source_offset);
+    if surface.is_some() {
+        refusal.push_nurbs_interiors_inferred(source_offset, inferred_degrees);
     }
     if surface.is_some() && !(full_limits && identity_affine) {
         refusal.push_surface_parameters_not_transferred(source_offset, parameters);

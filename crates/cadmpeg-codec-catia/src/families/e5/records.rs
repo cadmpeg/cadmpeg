@@ -698,15 +698,15 @@ fn parse_e5_rolling_ball_jet(
             Sign::Positive => radius - offset,
         };
         let section_radius = PositiveReal::new(section_radius)?.get();
-        let station_slack = E5_D8_STATION_TOLERANCE / section_radius.min(1.0);
+        let radius_slack = E5_D8_STATION_TOLERANCE / section_radius.min(1.0);
         for (((position, first), second), (knot, multiplicity)) in positions
             .into_iter()
             .zip(first_derivatives)
             .zip(second_derivatives)
             .zip(knots.into_iter().zip(multiplicities))
         {
-            let mut site = rolling_ball_site(position, station_slack)?;
-            site.move_rails(section_radius, station_slack * section_radius)?;
+            let mut site = rolling_ball_site(position, [radius_slack, E5_D8_STATION_TOLERANCE])?;
+            site.move_rails(section_radius, radius_slack * section_radius)?;
             stations.push(cadmpeg_ir::geometry::blends::RollingBallJetStation {
                 knot,
                 multiplicity,

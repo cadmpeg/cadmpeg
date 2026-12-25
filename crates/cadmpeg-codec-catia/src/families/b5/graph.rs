@@ -6709,26 +6709,17 @@ fn population_surface_reference(bytes: &[u8], frame: &ObjectFrame) -> Option<u32
     if !population_topology_record(bytes, frame) {
         return None;
     }
-    if !matches!(frame.class, 0x5f | 0x62) {
-        return None;
+    surface_reference(frame.class, frame.payload(bytes)?)
+}
+
+/// The surface that a face or a loop names: the first reference of a
+/// class-`5f` payload, and the last one of a class-`62` payload.
+fn surface_reference(class: u8, payload: &[u8]) -> Option<u32> {
+    match class {
+        0x5f => counted_references_of(payload).next(),
+        0x62 => counted_references_of(payload).last(),
+        _ => None,
     }
-    let payload = frame.payload(bytes)?;
-    let mut position = 0usize;
-    let count = counted_cardinality(payload, &mut position).unwrap_or(0);
-    if count == 0 {
-        return None;
-    }
-    if frame.class == 0x5f {
-        return wire::tokens::object_ref(payload, &mut position);
-    }
-    let mut chosen = None;
-    for _ in 0..count {
-        let Some(reference) = wire::tokens::object_ref(payload, &mut position) else {
-            break;
-        };
-        chosen = Some(reference);
-    }
-    chosen
 }
 
 fn record_from_frame_accepts(bytes: &[u8], frame: &ObjectFrame) -> bool {
@@ -6736,24 +6727,22 @@ fn record_from_frame_accepts(bytes: &[u8], frame: &ObjectFrame) -> bool {
 }
 
 fn record_references(record: &B5Record) -> impl Iterator<Item = u32> + '_ {
+    counted_references_of(&record.payload)
+}
+
+/// The references of the counted list that starts `payload`, to the first that
+/// does not read.
+fn counted_references_of(payload: &[u8]) -> impl Iterator<Item = u32> + '_ {
     let mut position = 0;
-    let count = counted_cardinality(&record.payload, &mut position).unwrap_or_default();
-    (0..count).map_while(move |_| wire::tokens::object_ref(&record.payload, &mut position))
+    let count = counted_cardinality(payload, &mut position).unwrap_or_default();
+    (0..count).map_while(move |_| wire::tokens::object_ref(payload, &mut position))
 }
 
 fn topology_surface_references(records: &[B5Record]) -> HashSet<u32> {
-    let mut surfaces = HashSet::new();
-    for record in records {
-        let reference = match record.class {
-            0x5f => record_references(record).next(),
-            0x62 => record_references(record).last(),
-            _ => None,
-        };
-        if let Some(reference) = reference {
-            surfaces.insert(reference);
-        }
-    }
-    surfaces
+    records
+        .iter()
+        .filter_map(|record| surface_reference(record.class, &record.payload))
+        .collect()
 }
 
 /// The frame that fills `run`, if topology can refer to its class.

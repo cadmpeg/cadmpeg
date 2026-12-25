@@ -933,9 +933,12 @@ pub(crate) fn image_ranges(
             let before = next;
             next = before.checked_add(extent.len())?;
             (before < range.end).then(|| {
-                let start = range.start.max(before) - before;
-                let end = range.end.min(next) - before;
-                extent.start.saturating_add(start)..extent.start.saturating_add(end)
+                let held = range.start.max(before)..range.end.min(next);
+                if held.is_empty() {
+                    held
+                } else {
+                    extent.start + (held.start - before)..extent.start + (held.end - before)
+                }
             })
         })
         .filter(|piece| !piece.is_empty())

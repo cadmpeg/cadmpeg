@@ -15,8 +15,9 @@ pub(crate) struct Clause<'a> {
 pub(crate) struct RelationSignature<'a> {
     pub(crate) inputs: Vec<Clause<'a>>,
     pub(crate) outputs: Vec<Clause<'a>>,
-    /// The type of the result as the text states it, with any blanks around it.
     pub(crate) result_type: &'a str,
+    /// The text has no blanks around its result type or in an empty list.
+    pub(crate) exact: bool,
 }
 
 impl<'a> RelationSignature<'a> {
@@ -29,13 +30,15 @@ impl<'a> RelationSignature<'a> {
         let mut signature = Self {
             inputs: Vec::new(),
             outputs: Vec::new(),
-            result_type,
+            result_type: result_type.trim(),
+            exact: result_type.trim() == result_type
+                && (clauses.is_empty() || !clauses.trim().is_empty()),
         };
-        if result_type.trim().is_empty() {
+        if signature.result_type.is_empty() {
             return None;
         }
         let mut names = HashSet::new();
-        for clause in clauses.split(',').filter(|_| !clauses.is_empty()) {
+        for clause in clauses.split(',').filter(|_| !clauses.trim().is_empty()) {
             let (parameter, role) = clause.split_once(':')?;
             let (parameter, role) = (parameter.trim(), role.trim());
             let (stated, value_type) = match role.strip_prefix("#In") {
@@ -70,10 +73,15 @@ mod tests {
                 inputs: vec![clause("#1_", "Length")],
                 outputs: vec![clause("#2_", "Real")],
                 result_type: "VoidType",
+                exact: true,
             })
         );
         let empty = RelationSignature::parse("() : Real").expect("no parameters");
         assert!(empty.inputs.is_empty() && empty.outputs.is_empty());
+        for source in ["( ) : Real", "() :  Real", "() : Real "] {
+            let blank = RelationSignature::parse(source).expect("a signature");
+            assert_eq!((blank.result_type, blank.exact), ("Real", false));
+        }
     }
 
     #[test]
@@ -84,7 +92,6 @@ mod tests {
             "( : #In Real) : Real",
             "(#1_ : Real) : Real",
             "(#1_ : #In Real) : ",
-            "( ) : Real",
             "#1_ : #In Real) : Real",
         ] {
             assert_eq!(RelationSignature::parse(source), None, "{source}");

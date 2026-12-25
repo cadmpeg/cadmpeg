@@ -31,12 +31,12 @@ const MAX_PCURVE_CANDIDATES: usize = 256;
 const MAX_CHART_ENDPOINT_SLACK: f64 = 0.00001;
 const EDGE_DEGREE: usize = 5;
 const EDGE_HOLDOUT_STEPS: usize = 20;
-// resource-cap: MAX_EDGE_ERROR_MM = N
 /// Fine fit tolerance of the profile of a swept surface.
 pub(in crate::families) const PROFILE_FIT_TOLERANCE_MM: f64 = 0.00015;
 /// Fit tolerance of a profile that misses its fine tolerance.
 const PROFILE_FALLBACK_TOLERANCE_MM: f64 = 0.001;
 const PROFILE_CHECK_STEPS: u8 = 64;
+// resource-cap: MAX_EDGE_ERROR_MM = N
 const MAX_EDGE_ERROR_MM: f64 = 0.001;
 // resource-cap: MAX_EDGE_SPLIT_DEPTH = 4
 const MAX_EDGE_SPLIT_DEPTH: usize = 12;
@@ -582,11 +582,17 @@ pub(super) struct FittedRectangularPatch {
 
 /// The value at `t` of each of the `count` B-splines over `knots`.
 fn basis_row(knots: &[f64], count: usize, t: f64) -> Option<Vec<f64>> {
-    let mut row = vec![0.0; count];
-    for (index, value) in eval::SpanBasis::at(knots, count, t)?.values() {
-        *row.get_mut(index)? = value;
-    }
-    Some(row)
+    let basis = eval::SpanBasis::at(knots, count, t)?;
+    let mut values = basis.values().peekable();
+    Some(
+        (0..count)
+            .map(|index| {
+                values
+                    .next_if(|value| value.0 == index)
+                    .map_or(0.0, |value| value.1)
+            })
+            .collect(),
+    )
 }
 
 fn knot_vector(low: f64, high: f64, spans: usize) -> Option<Vec<f64>> {

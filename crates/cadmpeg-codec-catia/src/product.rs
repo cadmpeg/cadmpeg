@@ -60,6 +60,8 @@ pub(crate) struct ProductLosses {
     unread_components: bool,
     /// At least one component takes the part number its instance recorded.
     recorded_part_number: bool,
+    /// Components whose path is the first of several stored filenames.
+    assumed_paths: u64,
     /// Instances that state that they, or their entries in the bill of
     /// materials, are not active.
     inactive: u64,
@@ -231,6 +233,17 @@ pub(crate) fn record_losses(
                     "a component of another document takes the part number that its instance recorded at insertion",
                 ));
             }
+            if found.assumed_paths > 0 {
+                losses.push(
+                    CatiaLossCode::AssemblyComponentPathAssumed
+                        .note(format!(
+                            "{} component(s) take the first of several stored filenames that \
+                             have the stem of their part number",
+                            found.assumed_paths
+                        ))
+                        .with_count(found.assumed_paths),
+                );
+            }
         }
         ProductAdmission::NotTransferred if kind.is_non_part() => {
             losses.push(CatiaLossCode::SourceNonPartDocumentKind.note(format!(
@@ -336,9 +349,12 @@ pub(crate) fn apply(
     let Some(structure) = structure else {
         return Ok(ProductAdmission::NotTransferred);
     };
-    let definitions = emit(ctx, ir, structure, own_name, references)?;
+    let (definitions, assumed_paths) = emit(ctx, ir, structure, own_name, references)?;
     joints::emit(ctx, ir, structure, &definitions)?;
-    Ok(admitted(structure))
+    Ok(ProductAdmission::Transferred(ProductLosses {
+        assumed_paths,
+        ..losses(structure)
+    }))
 }
 
 fn admitted(structure: &Structure) -> ProductAdmission {
@@ -372,6 +388,7 @@ fn losses(structure: &Structure) -> ProductLosses {
             instance.recorded_part_number.is_some()
                 && !matches!(instance.component, Component::Embedded(_))
         }),
+        assumed_paths: 0,
         inactive: u64_from_index(
             structure
                 .instances()
@@ -500,14 +517,14 @@ fn emit(
     structure: &Structure,
     own_name: Option<&str>,
     references: &[ExternalReference],
-) -> Result<HashMap<u32, ProductDefinitionId>, CodecError> {
+) -> Result<(HashMap<u32, ProductDefinitionId>, u64), CodecError> {
     let Some(root) = ir
         .model
         .product_definitions
         .iter()
         .position(ProductDefinition::is_root)
     else {
-        return Ok(HashMap::new());
+        return Ok((HashMap::new(), 0));
     };
     let root_id = &ir.model.product_definitions[root].id;
     let embedded = structure
@@ -519,7 +536,7 @@ fn emit(
         })
         .collect::<HashMap<_, _>>();
     let mut overrides = overrides(ctx, structure)?;
-    let documents = emit_documents(ctx, ir, structure, own_name, references)?;
+    let (documents, assumed_paths) = emit_documents(ctx, ir, structure, own_name, references)?;
     for (index, definition) in structure.definitions.iter().enumerate() {
         let mut occurrences = Vec::with_capacity(definition.instances.len());
         for instance in &definition.instances {
@@ -568,7 +585,7 @@ fn emit(
             ir.model.product_definitions.push(product);
         }
     }
-    Ok(embedded)
+    Ok((embedded, assumed_paths))
 }
 
 fn state_texts(definition: &mut ProductDefinition, texts: &Texts) {
@@ -640,7 +657,7 @@ fn emit_documents<'s>(
     structure: &'s Structure,
     own_name: Option<&str>,
     references: &[ExternalReference],
-) -> Result<HashMap<&'s Component, ProductDefinitionId>, CodecError> {
+) -> Result<(HashMap<&'s Component, ProductDefinitionId>, u64), CodecError> {
     let mut latest = HashMap::<&Component, &Instance>::new();
     let mut components = Vec::new();
     for instance in structure.instances() {
@@ -666,6 +683,7 @@ fn emit_documents<'s>(
         }
     }
     let mut ids = HashMap::new();
+    let mut assumed_paths = 0;
     for (index, component) in components.into_iter().enumerate() {
         ctx.charge_entities(1, "catia product document")?;
         let ordinal = u32::try_from(index)
@@ -680,11 +698,13 @@ fn emit_documents<'s>(
             Component::Document(_) => latest.and_then(|instance| instance.document_kind),
             _ => None,
         };
+        let linked = part_number
+            .as_deref()
+            .filter(|name| stems.get(&stem(name)) == Some(&1))
+            .and_then(|name| linked_path(name, stated_kind, own_name, references));
+        assumed_paths += u64::from(linked.as_ref().is_some_and(|path| path.assumed));
         let mut document = ExternalDocument {
-            path: part_number
-                .as_deref()
-                .filter(|name| stems.get(&stem(name)) == Some(&1))
-                .and_then(|name| linked_path(name, stated_kind, own_name, references)),
+            path: linked.and_then(|path| NonBlankString::new(path.name)),
             ..ExternalDocument::default()
         };
         let kind = stated_kind.or_else(|| {
@@ -703,7 +723,7 @@ fn emit_documents<'s>(
         ir.model.product_definitions.push(definition);
         ids.insert(component, id);
     }
-    Ok(ids)
+    Ok((ids, assumed_paths))
 }
 
 /// The document identity and the time in hexadecimal. Copies of one document
@@ -718,46 +738,59 @@ fn document_id(link: &DocumentLink) -> String {
     format!("{document}-{:08x}", link.time)
 }
 
+/// The stored filename of a component.
+struct LinkedPath<'a> {
+    name: &'a str,
+    /// Other stored filenames fit the component as well.
+    assumed: bool,
+}
+
 /// The stored filename whose stem equals the stem of `part_number`.
 ///
-/// Of different filenames with that stem, the one that gives the kind that the
-/// component states is the path. The file's own save-time name is never the
-/// path of a component.
-fn linked_path(
-    part_number: &str,
+/// Of different filenames with that stem, the path is the one that gives the
+/// kind that the component states, or without a stated kind the one that gives
+/// a kind at all. Where this selects no single filename, the first one is
+/// assumed. The file's own save-time name is never the path of a component.
+fn linked_path<'a>(
+    part_number: &'a str,
     stated_kind: Option<ProductDefinitionKind>,
     own_name: Option<&str>,
-    references: &[ExternalReference],
-) -> Option<NonBlankString> {
+    references: &'a [ExternalReference],
+) -> Option<LinkedPath<'a>> {
     let wanted = stem(part_number);
     if own_name.map(stem).as_ref() == Some(&wanted) {
         return None;
     }
-    let mut targets = references
+    let mut files = BTreeSet::new();
+    let names = references
         .iter()
         .map(|reference| reference.target.as_str())
-        .filter(|target| stem(target) == wanted);
-    let path = match targets.next() {
-        Some(first) => {
-            let name = file_name(first);
-            if targets.clone().all(|target| file_name(target) == name) {
-                first
-            } else {
-                stated_kind?;
-                std::iter::once(first)
-                    .chain(targets)
-                    .find(|target| definition_kind(target) == stated_kind)?
-            }
-        }
-        None => {
-            let lower = part_number.to_ascii_lowercase();
-            DOCUMENT_EXTENSIONS
-                .iter()
-                .any(|extension| lower.ends_with(extension))
-                .then_some(part_number)?
-        }
+        .filter(|target| stem(target) == wanted && files.insert(file_name(target)))
+        .collect::<Vec<_>>();
+    let Some(&first) = names.first() else {
+        let lower = part_number.to_ascii_lowercase();
+        return DOCUMENT_EXTENSIONS
+            .iter()
+            .any(|extension| lower.ends_with(extension))
+            .then_some(LinkedPath {
+                name: part_number,
+                assumed: false,
+            });
     };
-    NonBlankString::new(path)
+    let mut fitting = names.iter().copied().filter(|name| {
+        let kind = definition_kind(name);
+        kind.is_some() && (stated_kind.is_none() || kind == stated_kind)
+    });
+    Some(match (fitting.next(), fitting.next()) {
+        (Some(name), other) => LinkedPath {
+            name,
+            assumed: other.is_some(),
+        },
+        (None, _) => LinkedPath {
+            name: first,
+            assumed: names.len() > 1,
+        },
+    })
 }
 
 fn definition_kind(filename: &str) -> Option<ProductDefinitionKind> {

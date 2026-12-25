@@ -1106,7 +1106,7 @@ fn parse_a8_curve(data: &[u8], frame: &ObjectFrame) -> Option<A8FreeformCurve> {
     for (index, (knot, multiplicity)) in lanes.knots.into_iter().enumerate() {
         let at = lanes.blocks + index * 80;
         let positions = read_f64_array::<10>(data, at)?;
-        let site = if let Some(site) = rolling_ball_site(positions, EPS_ROLLING_BALL) {
+        let site = if let Some(site) = rolling_ball_site(positions, [EPS_ROLLING_BALL; 2]) {
             site
         } else {
             chord_angles += 1;
@@ -1210,7 +1210,7 @@ fn collapsed_station(mut values: [FiniteReal; 10]) -> Option<RollingBallSite> {
     let chord = distance(first.get(), second.get());
     (values[9].get() == 0.0 && chord <= COLLAPSED_STATION_CHORD_MM).then_some(())?;
     values[9] = FiniteReal::new(opening_angle(center, [first, second])?)?;
-    rolling_ball_site(values, EPS_ROLLING_BALL)
+    rolling_ball_site(values, [EPS_ROLLING_BALL; 2])
 }
 
 /// Decode framed `a5 03 32` rolling-ball jet records.
@@ -1366,7 +1366,7 @@ fn parse_a5_curve(
             construction_rail_shift_mm = construction_rail_shift_mm.max(shift);
             site
         } else {
-            rolling_ball_site(positions, slack)?
+            rolling_ball_site(positions, [slack; 2])?
         };
         sites.push(A5FreeformJet {
             knot,
@@ -1793,10 +1793,11 @@ fn opening_angle(center: FinitePoint3, rails: [FinitePoint3; 2]) -> Option<f64> 
 }
 
 /// The station that stores its rails, its centre, and its angle in `values`.
-/// Its radii and its angle agree within `slack`.
+/// Its radii agree within the share `radius_slack`, and its angle agrees with
+/// its rails within `angle_slack` radians.
 pub(in crate::families) fn rolling_ball_site(
     values: [FiniteReal; 10],
-    slack: f64,
+    [radius_slack, angle_slack]: [f64; 2],
 ) -> Option<RollingBallSite> {
     let point =
         |at: usize| FinitePoint3::from_coordinates(values[at], values[at + 1], values[at + 2]);
@@ -1808,8 +1809,8 @@ pub(in crate::families) fn rolling_ball_site(
         && radius > 0.0
         && other.is_finite()
         && other > 0.0
-        && (radius - other).abs() <= slack * radius.max(other)
-        && (theta.get() - angle).abs() <= slack)
+        && (radius - other).abs() <= radius_slack * radius.max(other)
+        && (theta.get() - angle).abs() <= angle_slack)
         .then_some(RollingBallSite {
             limit1,
             limit2,
@@ -2275,7 +2276,8 @@ fn a5_surface_with_offset(
             let Some((weights, tail, unmarked)) = decoded else {
                 return Ok(None);
             };
-            (Some(weights.values), weights.inferred, unmarked, tail)
+            let inferred = weights.inferred;
+            (Some(weights.values), inferred, unmarked, tail)
         }
         _ => return Ok(None),
     };
@@ -2326,8 +2328,11 @@ fn a5_surface_with_offset(
             bytes: frame_bytes,
         },
     );
-    if geometry.is_some() && (u_axis.degree4_inferred || v_axis.degree4_inferred) {
-        refusal.push_nurbs_degree4_interior_inferred(source_offset);
+    if geometry.is_some() {
+        refusal.push_nurbs_interiors_inferred(
+            source_offset,
+            [u_axis.inferred_degree, v_axis.inferred_degree],
+        );
     }
     if geometry.is_some() && !identity_chart {
         refusal.push_surface_parameters_not_transferred(source_offset, parameters);
@@ -2711,6 +2716,7 @@ fn a5_distinct_values(bytes: &[u8], at: &mut usize, count: usize, end: usize) ->
 
 struct WeightProgram {
     values: Vec<NonZeroReal>,
+    /// A row has a control whose reading is an assumption.
     inferred: bool,
 }
 
@@ -2794,6 +2800,7 @@ fn a5_weights_rows(
 
     let mut view = View::over_retained(bytes.get(*at..end)?);
     let mut weights = Vec::new();
+    let mut inferred = false;
     let mut row_buf = Vec::new();
     for _ in 0..rows {
         let mut prefix = View::over_retained(view.unread());
@@ -2838,6 +2845,7 @@ fn a5_weights_rows(
                 mirror,
                 symmetric_03::CONTROL_VALUE | symmetric_07::CONTROL_VALUE
             );
+        inferred |= !symmetric;
         let half = cols / 2;
         row_buf.clear();
         for _ in 0..cols {
@@ -2877,7 +2885,7 @@ fn a5_weights_rows(
     *at = end.checked_sub(view.remaining())?;
     Some(WeightProgram {
         values: weights,
-        inferred: false,
+        inferred,
     })
 }
 
