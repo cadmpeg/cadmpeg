@@ -673,7 +673,27 @@ impl SldprtNative {
             .map(|feature| feature.id.as_str())
             .collect::<HashSet<_>>();
         for lane in &self.feature_input_lanes {
-            check_lane(lane, &feature_ids)?;
+            let ids = check_lane(lane, &feature_ids)?;
+            if let Some(record) = lane
+                .relation_instances
+                .iter()
+                .find(|record| !relation_instance_shape_valid(record, &ids))
+            {
+                return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                    "feature-input relation instance {} has inconsistent ownership",
+                    record.id
+                )));
+            }
+            if let Some(record) = lane.relation_bindings.iter().find(|record| {
+                ids.scalars
+                    .get(record.scalar_ref.as_str())
+                    .is_some_and(|(_, scalar)| scalar.feature_ref != record.feature_ref)
+            }) {
+                return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                    "feature-input relation binding {} disagrees with its scalar owner",
+                    record.id
+                )));
+            }
             for record in &lane.body_selections {
                 if body_state_ids_disagree_with_payload(lane, record)
                     || body_selection_disagrees_with_payload(lane, record)
@@ -798,12 +818,12 @@ impl SldprtNative {
 }
 
 /// Refuses a lane with a record that names a missing name, class, scalar, cell
-/// or feature, or that repeats a fact of the record it names with another
-/// value. `feature_ids` holds the ids of the history features.
-fn check_lane(
-    lane: &FeatureInputLane,
+/// or feature, or with a scalar operand that disagrees with its cell, and gives
+/// its records by id. `feature_ids` holds the ids of the history features.
+fn check_lane<'a>(
+    lane: &'a FeatureInputLane,
     feature_ids: &HashSet<&str>,
-) -> Result<(), cadmpeg_ir::NativeConvertError> {
+) -> Result<RecordIds<'a>, cadmpeg_ir::NativeConvertError> {
     use crate::records::FeatureInputScalarRole::{Display, Driving};
 
     let refuse = |message: String| Err(cadmpeg_ir::NativeConvertError::InvalidOwner(message));
@@ -867,24 +887,16 @@ fn check_lane(
             ));
         }
     }
-    for record in &lane.relation_bindings {
-        let scalar = ids.scalars.get(record.scalar_ref.as_str());
-        let Some((_, scalar)) = scalar.filter(|_| {
-            record.parent == lane.id
-                && ids.classes.contains_key(record.class_ref.as_str())
-                && record.feature_ref.as_deref().is_none_or(is_feature)
-        }) else {
-            return refuse(format!(
-                "feature-input relation binding {} has inconsistent ownership",
-                record.id
-            ));
-        };
-        if scalar.feature_ref != record.feature_ref {
-            return refuse(format!(
-                "feature-input relation binding {} disagrees with its scalar owner",
-                record.id
-            ));
-        }
+    if let Some(record) = lane.relation_bindings.iter().find(|record| {
+        record.parent != lane.id
+            || !ids.classes.contains_key(record.class_ref.as_str())
+            || !ids.scalars.contains_key(record.scalar_ref.as_str())
+            || !record.feature_ref.as_deref().is_none_or(is_feature)
+    }) {
+        return refuse(format!(
+            "feature-input relation binding {} has inconsistent ownership",
+            record.id
+        ));
     }
     let has_role = |id: Option<&str>, role| {
         id.is_none_or(|id| {
@@ -896,7 +908,7 @@ fn check_lane(
     if let Some(record) = lane.relation_instances.iter().find(|record| {
         record.parent != lane.id
             || !is_feature(&record.feature_ref)
-            || !relation_instance_shape_valid(record, &ids)
+            || !relation_members_valid(record, &ids)
             || !has_role(record.parameter_scalar_ref(), Driving)
             || !has_role(record.display_scalar_ref(), Display)
     }) {
@@ -929,7 +941,7 @@ fn check_lane(
             }
         }
     }
-    Ok(())
+    Ok(ids)
 }
 
 fn generated_surface_identities_disagree_with_payload(
@@ -1107,35 +1119,43 @@ impl<'a> RecordIds<'a> {
     }
 }
 
+/// Whether `record` names a class of its family and scalars that exist, no
+/// more than three except for a repeated circle display.
+fn relation_members_valid(record: &FeatureInputRelationInstance, ids: &RecordIds<'_>) -> bool {
+    let scalars = record.scalar_refs();
+    let of_family = ids
+        .classes
+        .get(record.class_ref.as_str())
+        .is_some_and(|class| {
+            matches!(
+                crate::classification::native_object_class(&class.name),
+                crate::classification::NativeClassKind::SketchRelation(family)
+                    if family == record.family
+            )
+        });
+    of_family
+        && !scalars.is_empty()
+        && scalars
+            .iter()
+            .all(|scalar| ids.scalars.contains_key(scalar.as_str()))
+        && (scalars.len() <= 3 || repeated_circle_display_shape_valid(record, ids))
+}
+
+/// Whether the scalars of `record`, which [`check_lane`] admits, belong to its
+/// feature, stand in order and have its operands.
 fn relation_instance_shape_valid(
     record: &FeatureInputRelationInstance,
     ids: &RecordIds<'_>,
 ) -> bool {
-    if record.scalar_refs().is_empty() {
-        return false;
-    }
-    let Some(class) = ids.classes.get(record.class_ref.as_str()) else {
-        return false;
+    let of_feature = |scalar: &String| {
+        ids.scalars.get(scalar.as_str()).is_some_and(|(_, scalar)| {
+            scalar.feature_ref.as_deref() == Some(record.feature_ref.as_str())
+        })
     };
-    if !matches!(
-        crate::classification::native_object_class(&class.name),
-        crate::classification::NativeClassKind::SketchRelation(family)
-            if family == record.family
-    ) {
+    if !record.scalar_refs().iter().all(of_feature) {
         return false;
-    }
-    for scalar_ref in record.scalar_refs() {
-        let Some((_, scalar)) = ids.scalars.get(scalar_ref.as_str()) else {
-            return false;
-        };
-        if scalar.feature_ref.as_deref() != Some(record.feature_ref.as_str()) {
-            return false;
-        }
     }
     let repeated_circle_display = repeated_circle_display_shape_valid(record, ids);
-    if record.scalar_refs().len() > 3 && !repeated_circle_display {
-        return false;
-    }
     let scalar_operands_match = |scalar: &crate::records::FeatureInputScalar| {
         scalar
             .operands
