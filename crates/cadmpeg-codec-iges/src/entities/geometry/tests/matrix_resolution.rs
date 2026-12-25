@@ -32,7 +32,7 @@ fn matrix_roundoff_below_the_minimum_resolution_is_canonicalized() {
     let result = decoded(0, LONG_AXIS, &global("0.001", "1000.0"));
 
     let circle = super::first_circle(&result);
-    assert_eq!(circle.radius().get(), 1.0);
+    assert!((circle.radius().get() - 1.0).abs() < 1.0e-12);
     assert_lossless(&result);
     assert_valid_model(result.ir());
 }
@@ -88,4 +88,55 @@ fn matrix_roundoff_below_a_parent_matrix_is_given_up() {
 
     assert!(result.ir().geometry.curves.is_empty());
     assert!(mentions(result.report(), "not orthonormal"));
+}
+
+#[test]
+fn matrix_real_unit_residuals_within_declared_significance_are_admitted() {
+    let matrix = b"124,-1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,8.9E-8,0.0,-1.0,0.0;";
+    let result = decoded(0, matrix, &global("0.001", "0.0"));
+
+    let circle = super::first_circle(&result);
+    assert!((circle.radius().get() - 1.0).abs() < 1.0e-12);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
+}
+
+#[test]
+fn spline_range_roundoff_below_minimum_resolution_near_zero_knot_is_clamped() {
+    let clamped = decode(owned_test_file_with_fields(
+        &[OwnedTestEntity::new(
+            126,
+            0,
+            "SPLINE",
+            "00000000",
+            "126,1,1,1,0,1,0,0.0,0.0,10.0,10.0,1.0,1.0,0.0,0.0,0.0,10.0,0.0,0.0,-1.0E-15,10.0,0.0,0.0,1.0;",
+        )],
+        &global("0.001", "1000.0"),
+        DirectoryFields::default(),
+    ));
+    assert_lossless(&clamped);
+    assert_eq!(clamped.ir().geometry.curves.len(), 1);
+    assert_eq!(
+        clamped.ir().geometry.edges[0]
+            .param_range()
+            .map(cadmpeg_ir::units::FiniteVector::get),
+        Some([0.0, 10.0])
+    );
+
+    let outside = decode(owned_test_file_with_fields(
+        &[OwnedTestEntity::new(
+            126,
+            0,
+            "SPLINE",
+            "00000000",
+            "126,1,1,1,0,1,0,0.0,0.0,10.0,10.0,1.0,1.0,0.0,0.0,0.0,10.0,0.0,0.0,-0.01,10.0,0.0,0.0,1.0;",
+        )],
+        &global("0.001", "1000.0"),
+        DirectoryFields::default(),
+    ));
+    assert!(outside.ir().geometry.curves.is_empty());
+    assert!(mentions(
+        outside.report(),
+        "parameter range lies outside the spline knot domain"
+    ));
 }

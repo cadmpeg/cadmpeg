@@ -232,17 +232,13 @@ fn clockwise_outer_boundary_on_a_nurbs_support_runs_counterclockwise() {
 }
 
 #[test]
-fn model_space_boundary_on_a_nurbs_support_keeps_its_source_traversal_with_a_loss() {
-    let result = decode(trimmed_nurbs_patch_file(CLOCKWISE_SQUARE, false));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::BoundaryWindingUnresolved.kind()));
-    let [coedge] = result.ir().geometry.coedges.as_slice() else {
+fn model_space_boundary_on_a_nurbs_support_reverses_clockwise_outer_loop() {
+    let ir = decoded(trimmed_nurbs_patch_file(CLOCKWISE_SQUARE, false));
+    let [coedge] = ir.geometry.coedges.as_slice() else {
         panic!("the face has one coedge");
     };
-    assert_eq!(coedge.sense, Sense::Forward);
+    assert_eq!(coedge.sense, Sense::Reversed);
+    assert!(loop_area_about(&ir, "iges:model:loop#D9:0", Vector3::new(0.0, 0.0, 1.0)) > 0.0);
 }
 
 #[test]
@@ -302,8 +298,8 @@ fn a_band_with_a_ring_without_a_parameter_curve_keeps_the_unresolved_winding() {
 }
 
 #[test]
-fn a_band_with_a_hole_without_a_parameter_curve_keeps_the_unresolved_winding() {
-    assert_eq!(band_read(ring_band_with_bare_hole_file(true)), (3, 0));
+fn a_band_with_a_bare_closed_hole_resolves_its_hole_and_rings() {
+    assert_eq!(band_read(ring_band_with_bare_hole_file(true)), (0, 1));
 }
 
 #[test]
@@ -331,5 +327,115 @@ fn a_bounded_surface_band_keeps_its_stated_directions() {
     assert_eq!(
         band_read(ring_band_file("143,1,1,2,7,13;", true, true)),
         (0, 0)
+    );
+}
+
+#[test]
+fn model_space_boundary_across_cylinder_seam_reverses_clockwise_outer_loop() {
+    use crate::test_support::test_owned::{
+        owned_test_file_with_fields, DirectoryFields, OwnedTestEntity, FIXTURE_GLOBAL,
+    };
+
+    let radius = 10.0_f64;
+    let theta = 0.4_f64;
+    let x = radius * theta.cos();
+    let y = radius * theta.sin();
+    let bytes = owned_test_file_with_fields(
+        &[
+            OwnedTestEntity::new(116, 0, "CENTER", "00010000", "116,0,0,0,0;"),
+            OwnedTestEntity::new(123, 0, "AXIS", "00010000", "123,0,0,1;"),
+            OwnedTestEntity::new(123, 0, "REFDIR", "00010000", "123,1,0,0;"),
+            OwnedTestEntity::new(192, 1, "CYL", "00010000", "192,1,3,10,5;"),
+            OwnedTestEntity::new(
+                124,
+                0,
+                "FLIPX",
+                "00000000",
+                "124,1,0,0,0,0,-1,0,0,0,0,-1,0;",
+            ),
+            OwnedTestEntity::new(
+                100,
+                0,
+                "TOPARC",
+                "00010000",
+                format!("100,3,0,0,{x:.15},{neg_y:.15},{x:.15},{y:.15};", neg_y = -y),
+            ),
+            OwnedTestEntity::new(
+                110,
+                0,
+                "RIGHT",
+                "00010000",
+                format!("110,{x:.15},{y:.15},3,{x:.15},{y:.15},1;"),
+            ),
+            OwnedTestEntity::new(
+                100,
+                0,
+                "BOTARC",
+                "00010000",
+                format!(
+                    "100,-1,0,0,{x:.15},{neg_y:.15},{x:.15},{y:.15};",
+                    neg_y = -y
+                ),
+            ),
+            OwnedTestEntity::new(
+                110,
+                0,
+                "LEFT",
+                "00010000",
+                format!(
+                    "110,{x:.15},{neg_y:.15},1,{x:.15},{neg_y:.15},3;",
+                    neg_y = -y
+                ),
+            ),
+            OwnedTestEntity::new(102, 0, "COMP", "00010000", "102,4,11,13,15,17;"),
+            OwnedTestEntity::new(142, 0, "ONSURF", "00010000", "142,0,7,0,19,1;"),
+            OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,7,1,0,21;"),
+        ],
+        FIXTURE_GLOBAL,
+        DirectoryFields {
+            transforms: &[(15, 9)],
+            ..Default::default()
+        },
+    );
+    let ir = decoded(bytes);
+    let [coedge] = ir.geometry.coedges.as_slice() else {
+        panic!("the face has one composite-curve coedge");
+    };
+    assert_eq!(
+        coedge.sense,
+        Sense::Reversed,
+        "clockwise seam-crossing outer boundary should reverse its coedge"
+    );
+}
+
+#[test]
+fn off_surface_model_space_boundary_reports_unresolved_winding() {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+
+    let bytes = owned_test_file(&[
+        OwnedTestEntity::new(
+            128,
+            0,
+            "SURFACE",
+            "00010000",
+            "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;",
+        ),
+        OwnedTestEntity::new(
+            106,
+            12,
+            "LIFTED",
+            "00010000",
+            "106,2,5,0.2,0.2,0.5,0.2,0.8,0.5,0.8,0.8,0.5,0.8,0.2,0.5,0.2,0.2,0.5;",
+        ),
+        OwnedTestEntity::new(142, 0, "ONSURF", "00010000", "142,0,1,0,3,1;"),
+        OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,1,1,0,5;"),
+    ]);
+    let result = crate::test_support::decode(bytes);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            crate::test_support::reports(loss, IgesLossCode::BoundaryWindingUnresolved)
+        }),
+        "{:#?}",
+        result.report().losses
     );
 }

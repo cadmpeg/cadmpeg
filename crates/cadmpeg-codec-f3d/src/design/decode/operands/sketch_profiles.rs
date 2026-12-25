@@ -38,7 +38,7 @@ use crate::records::topology::extrude_selection::DesignExtrudeOperandRole;
 use crate::records::topology::sketch_profile::{
     valid_member_form, DesignSketchProfileAtomicRegion, DesignSketchProfileOperand,
     DesignSketchProfileRegion, DesignSketchProfileRegionMember, DesignSketchProfileRegionSelection,
-    MEMBER_LENS,
+    ASSUMED_MEMBER_KIND, MEMBER_LENS,
 };
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
@@ -46,6 +46,31 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use std::cell::OnceCell;
 use std::collections::HashMap;
+
+pub(crate) fn profile_flags_assumption_loss(
+    operand: &DesignSketchProfileOperand,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let [first, second] = operand
+        .compact_tail_flags
+        .filter(|flags| flags.iter().any(|flag| *flag))?;
+    Some(crate::loss::F3dLossCode::FeatureSketchProfileFlagsAssumed.note(format!(
+        "Sketch-profile operand record {} has compact tail flags [{}, {}]; the flags are assumed not to change the profile interpretation.",
+        operand.record_index,
+        u8::from(first),
+        u8::from(second),
+    )))
+}
+
+pub(crate) fn profile_member_kind_assumption_loss(
+    operand: &DesignSketchProfileOperand,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    operand.has_assumed_member_kind().then(|| {
+        crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.note(format!(
+            "Sketch-profile operand record {} stores curve members of kind {ASSUMED_MEMBER_KIND}, which are read as members of kind 2 (DR-124).",
+            operand.record_index
+        ))
+    })
+}
 
 pub(crate) fn unresolved_profile_group_loss(
     owner: &str,
@@ -169,7 +194,7 @@ pub(crate) fn bind_sketch_profiles(
                     None => losses.extend(
                         profiles
                             .iter()
-                            .filter_map(DesignSketchProfileOperand::member_kind_assumption_loss),
+                            .filter_map(profile_member_kind_assumption_loss),
                     ),
                 }
                 slot.get_or_insert_with(Default::default)
@@ -190,8 +215,8 @@ pub(crate) fn bind_sketch_profiles(
                 );
             }
         }
-        losses.extend(profile.flags_assumption_loss());
-        losses.extend(profile.member_kind_assumption_loss());
+        losses.extend(profile_flags_assumption_loss(&profile));
+        losses.extend(profile_member_kind_assumption_loss(&profile));
         if scope.kind() == crate::records::feature::scope::DesignFeatureKind::BaseFlange {
             if let crate::records::feature::scope::DesignScopePayloadMut::BaseFlange(slot) =
                 scope.payload_mut()
@@ -1288,3 +1313,6 @@ pub(crate) fn sketchless_profile_selection_losses(
     }
     Ok(losses)
 }
+
+#[cfg(test)]
+mod tests;

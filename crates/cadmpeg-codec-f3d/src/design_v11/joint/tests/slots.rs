@@ -131,11 +131,11 @@ fn motions(freedoms: &[Freedom]) -> Vec<DesignJointMotion> {
     zip.write_all(&bulk).unwrap();
     let archive = zip.finish().unwrap().into_inner();
 
-    let scopes = [DesignParameterScope::empty(
-        &scope(SCOPE),
-        DesignFeatureKind::Assemble,
-        SCOPE,
-    )];
+    let scopes =
+        [
+            DesignParameterScope::try_empty(&scope(SCOPE), DesignFeatureKind::Assemble, SCOPE)
+                .unwrap(),
+        ];
     let types = [
         record_type(0, JOINT_TYPE, 5, JOINT),
         record_type(1, MOTION_TYPE, 3, MOTION),
@@ -582,12 +582,13 @@ fn a_slide_along_x_binds_to_its_scope_and_keeps_its_connector_frames() {
     let mut scopes = Vec::new();
     for index in [1, 2] {
         let mut origin =
-            DesignParameterScope::empty(&scope(index), DesignFeatureKind::JointOrigin, index);
+            DesignParameterScope::try_empty(&scope(index), DesignFeatureKind::JointOrigin, index)
+                .unwrap();
         origin.with_joint_origin_transform(matrix);
         scopes.push(origin);
     }
     let mut assemble =
-        DesignParameterScope::empty(&scope(SCOPE), DesignFeatureKind::Assemble, SCOPE);
+        DesignParameterScope::try_empty(&scope(SCOPE), DesignFeatureKind::Assemble, SCOPE).unwrap();
     assemble
         .try_edit(|draft| {
             let form = DesignAssemblyAlignmentForm::qualified(
@@ -621,7 +622,7 @@ fn a_slide_along_x_binds_to_its_scope_and_keeps_its_connector_frames() {
         panic!("one joint: {:?}", projection.joints)
     };
     assert_eq!(
-        joint.motion().kind,
+        joint.motion().unwrap().kind,
         JointMotion::Slider { axis: FrameAxis::X }
     );
     let stored = frame([

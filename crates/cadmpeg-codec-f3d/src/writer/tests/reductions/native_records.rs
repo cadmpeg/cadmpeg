@@ -432,7 +432,7 @@ fn sketch_point(
         coordinate_offset: 89,
         companion: SketchPointCompanion { incident_curves },
         record_form: SketchPointRecordForm::version11(
-            500,
+            std::num::NonZeroU64::new(500).unwrap(),
             SketchPointClosure::Selector0State1,
             Some(900),
             0.0,

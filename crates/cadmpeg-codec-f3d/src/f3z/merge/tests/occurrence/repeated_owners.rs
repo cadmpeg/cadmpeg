@@ -257,12 +257,8 @@ fn check_repeated_owners(placements: usize) {
         (1..placements).map(|index| [80.0 * f64::from(u32::try_from(index).unwrap()) + 20.0, 5.0]),
     );
     assert_eq!(translations, expected);
-    let references: Vec<XrefReference> = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as_for_decode(&ctx, "xref_references")
-        .unwrap();
+    let references: Vec<XrefReference> =
+        crate::native::load_xref_references(&ctx, ir.native.namespace_any("f3d").unwrap()).unwrap();
     assert_eq!(references.len(), 1);
     assert_eq!(references[0].relative_path.as_str(), "leaf.f3d");
     assert_eq!(references[0].neutron_role.as_str(), XREF_ROLE);

@@ -207,7 +207,8 @@ pub(super) fn project(
                     },
                 };
                 if let Some(tail) = tail {
-                    losses.extend(tail.assumption_notes(
+                    losses.extend(crate::design::features::tail_flag_assumption_notes(
+                        tail,
                         &format!("feature {}", feature.id),
                         scope.is_some_and(DesignParameterScope::commits_no_history_state),
                     ));
@@ -545,9 +546,11 @@ fn unprojected_item(
 ) -> Feature {
     let id = item_feature_id(stream, record);
     if let Some((scope, flags)) = scope.and_then(|scope| Some((scope, scope.tail_flags?))) {
-        losses.extend(
-            flags.assumption_notes(&format!("feature {id}"), scope.commits_no_history_state()),
-        );
+        losses.extend(crate::design::features::tail_flag_assumption_notes(
+            &flags,
+            &format!("feature {id}"),
+            scope.commits_no_history_state(),
+        ));
     }
     let guid = types.guid(record);
     if guid.is_some_and(|guid| guid.eq_ignore_ascii_case(REMOVE_INSTANCE_TYPE)) {
@@ -691,11 +694,12 @@ mod tests {
             "f3d:second@Design/BulkStream.dat",
         ];
         let scopes = streams.map(|stream| {
-            DesignParameterScope::empty(
+            DesignParameterScope::try_empty(
                 &format!("{stream}:design-parameter-scope#20"),
                 DesignFeatureKind::BaseFeature,
                 20,
             )
+            .unwrap()
         });
         let stored = scopes
             .iter()
@@ -717,7 +721,8 @@ mod tests {
                         value: 10,
                         offset: 0,
                     }],
-                ),
+                )
+                .unwrap(),
                 crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
                 std::num::NonZeroU64::new(1).unwrap(),
                 0,
