@@ -52,7 +52,7 @@ fn selected_input_edges_keep_their_geometry_through_the_full_decode() {
 }
 
 fn selected_edges_with_geometry(bytes: &[u8]) -> usize {
-    use crate::records::topology::construction::DesignGroupEntity;
+    use cadmpeg_f3d_native::records::topology::construction::DesignGroupEntity;
 
     let result = crate::test_support::native_fixture::decode_full(bytes);
     let native = crate::test_support::native_fixture::f3d_native(result.ir());
@@ -68,7 +68,8 @@ fn selected_edges_with_geometry(bytes: &[u8]) -> usize {
             .iter()
             .find(|scope| {
                 scope.record_index == group.scope_record_index
-                    && crate::ids::native_stream(&scope.id) == crate::ids::native_stream(&group.id)
+                    && cadmpeg_f3d_native::ids::native_stream(&scope.id)
+                        == cadmpeg_f3d_native::ids::native_stream(&group.id)
             })
             .expect("selection scope");
         assert!(result.ir().design.features.iter().any(|feature| feature

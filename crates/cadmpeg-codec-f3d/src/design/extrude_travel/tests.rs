@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
-use crate::records::topology::construction::DesignConstructionOperandRole;
-use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 use crate::test_support::extrusion::{distance, group, parameter, prologue};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 
 fn scope(
     prologue: DesignExtrudePrologue,
@@ -252,7 +252,9 @@ fn a_start_group_that_does_not_close_states_no_start() {
         scope
             .try_edit(|draft| {
                 draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated((90..=102).collect());
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                        (90..=102).collect(),
+                    );
                 draft.layout_fixture_frame();
             })
             .unwrap();
@@ -341,7 +343,9 @@ fn a_through_all_side_does_not_stand_for_an_unclosed_start_group() {
         scope
             .try_edit(|draft| {
                 draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated((90..=102).collect());
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                        (90..=102).collect(),
+                    );
                 draft.layout_fixture_frame();
             })
             .unwrap();

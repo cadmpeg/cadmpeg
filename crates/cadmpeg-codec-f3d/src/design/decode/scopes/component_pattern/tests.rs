@@ -2,15 +2,15 @@
 
 use super::run;
 use crate::design::decode::meta::StreamTypes;
-use crate::records::feature::assembly_features::{
+use crate::test_support::{indexed_header, lp_utf16, optional_reference};
+use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
     DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
-use crate::records::feature::patterns::DesignComponentPatternRun;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::mesh::DesignOccurrenceKey;
-use crate::test_support::{indexed_header, lp_utf16, optional_reference};
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::patterns::DesignComponentPatternRun;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
 
 const SCOPE: u32 = 60;
 const PAYLOAD: u64 = 61;

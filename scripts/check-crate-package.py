@@ -1017,12 +1017,9 @@ def _write_synthetic_workspace(
     if isinstance(dev_profile, dict):
         _write_toml_table(lines, "profile.dev", dev_profile)
     lines.append("[patch.crates-io]")
-    member_set = set(member_names)
     for pkg in meta_crates:
-        if pkg["name"] in member_set:
-            continue
-        crate_dir = unpack_dir / f"{pkg['name']}-{pkg['version']}"
-        lines.append(f"{pkg['name']} = {{ path = {json.dumps(crate_dir.as_posix())} }}")
+        rel_dir = f"{pkg['name']}-{pkg['version']}"
+        lines.append(f"{pkg['name']} = {{ path = {json.dumps(rel_dir)} }}")
     lines.append("")
     manifest_path = unpack_dir / "Cargo.toml"
     manifest_path.write_text("\n".join(lines), encoding="utf-8")

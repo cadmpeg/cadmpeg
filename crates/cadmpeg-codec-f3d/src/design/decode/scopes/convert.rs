@@ -6,13 +6,15 @@ use super::point_data::POINT_DATA_TYPE_GUID;
 use super::sheet_metal_rule::{local, rule_values, typed};
 use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::geometric_relationship::SELECTION_TYPE;
-use crate::records::feature::scope::{
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::geometric_relationship::SELECTION_TYPE;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::sheet_metal::convert::{DesignConvertOperation, DesignConvertRule};
-use crate::records::sheet_metal_settings::{CONVERT_GUID, RULE_GUID};
-use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::sheet_metal::convert::{
+    DesignConvertOperation, DesignConvertRule,
+};
+use cadmpeg_f3d_native::records::sheet_metal_settings::{CONVERT_GUID, RULE_GUID};
 
 const RULE_NAME_END: &str = "(Convert)";
 const INDEXED_HEADER: usize = 11;
@@ -101,10 +103,10 @@ fn rule(
         }
     }
     let (index, values) = made?;
-    let stream = crate::ids::native_stream(&scope.id)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
     let conversion = Some(u64::from(scope.record_index));
     if sources.sheet_metal_settings.iter().any(|settings| {
-        crate::ids::native_stream(settings.id()) == Some(stream)
+        cadmpeg_f3d_native::ids::native_stream(settings.id()) == Some(stream)
             && settings.converted_by() == conversion
             && settings.rule_record_index != u64::from(index)
     }) {

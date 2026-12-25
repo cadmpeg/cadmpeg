@@ -91,7 +91,7 @@ fn the_taper_of_a_walled_cut_is_an_assumption() {
         scope.extrude_mut().unwrap().extrude_walls = thin.map(|thin| DesignExtrudeWalls {
             thin,
             thin_offset: 0,
-            sides: [crate::records::feature::extrude::DesignExtrudeWall {
+            sides: [cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeWall {
                 location: DesignExtrudeWallLocation::Side1,
                 location_offset: 0,
                 owner: None,

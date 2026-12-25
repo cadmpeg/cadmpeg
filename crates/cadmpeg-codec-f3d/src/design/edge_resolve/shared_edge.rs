@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edges that several edge sets hold in common.
 
-use crate::records::feature::scope_layout::sole;
-use crate::records::topology::edge_recipe::DesignEdgeRecipeStructure;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure;
 
 pub(crate) fn common_edges<E: AsRef<[i64]>>(
     edge_sets: impl IntoIterator<Item = Option<E>>,

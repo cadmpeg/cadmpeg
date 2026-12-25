@@ -4,8 +4,8 @@ use super::*;
 
 #[test]
 fn a_mirror_plane_that_is_no_origin_of_its_own_component_is_an_assumption() {
-    use crate::records::feature::mirror::DesignMirrorConstruction;
     use crate::test_support::origin_types::{component_row, origin_design_types};
+    use cadmpeg_f3d_native::records::feature::mirror::DesignMirrorConstruction;
     let meta_stream = "f3d:Design/MetaStream.dat";
     for (components, identity, assumed) in [
         (vec![1], 44, false),
@@ -26,7 +26,7 @@ fn a_mirror_plane_that_is_no_origin_of_its_own_component_is_an_assumption() {
             seed_feature_scope_record_index: None,
             plane_scope_record_index: None,
             plane_selection_record_index: Some(31),
-            plane: crate::records::feature::patterns::DesignPlane::from_parts(
+            plane: cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
                 FinitePoint3::ZERO,
                 cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
             ),

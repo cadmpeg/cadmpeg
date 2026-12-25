@@ -14,10 +14,10 @@ use super::{
 use crate::geometry_admission::Note;
 use crate::history::stored_states::{Read, Sink, StateRecords, Want};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignScopeTailFlags;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags;
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateDelta,

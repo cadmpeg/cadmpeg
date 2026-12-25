@@ -5,7 +5,7 @@ use crate::test_support::streams_fixture::design_metastream_with_records;
 
 fn decode_thread_owner(
     local_ordinal: u32,
-) -> Vec<crate::records::parameters::DesignParameterOwner> {
+) -> Vec<cadmpeg_f3d_native::records::parameters::DesignParameterOwner> {
     let mut bulk = Vec::new();
     crate::test_support::indexed_header(&mut bulk, *b"256", 12);
     let owner_at = u64::try_from(bulk.len()).unwrap();
