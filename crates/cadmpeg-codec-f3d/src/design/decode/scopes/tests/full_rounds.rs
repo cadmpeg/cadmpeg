@@ -130,11 +130,12 @@ fn fixture(count: u32) -> Fixture {
         bytes.extend(reference(group_index(ordinal)));
     }
     bytes.extend_from_slice(&36_u32.to_le_bytes());
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#0",
         DesignFeatureKind::Fillet,
         SCOPE,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(

@@ -20,11 +20,12 @@ fn group_parse(
     types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> ConstructionOperandGroupParse {
     let bytes = frame();
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#343",
         DesignFeatureKind::Hole,
         343,
-    );
+    )
+    .unwrap();
     let record = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:design-record#355".to_owned(),
         record_index: 355,

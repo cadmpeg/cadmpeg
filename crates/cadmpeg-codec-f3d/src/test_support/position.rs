@@ -39,11 +39,12 @@ pub(crate) fn fixture(
     bytes.resize(tail + 72, 0);
     bytes[tail + 30..tail + 34].copy_from_slice(&u32::MAX.to_le_bytes());
     super::indexed_header(&mut bytes, *b"258", 500);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#0",
         DesignFeatureKind::native("Position"),
         500,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.class_tag = "257".to_owned().try_into().unwrap();

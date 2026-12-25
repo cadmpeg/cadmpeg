@@ -1411,11 +1411,12 @@ mod tests {
             let empty_roots = BTreeSet::new();
             let run_post = |workers| {
                 with_decode_context(|ctx| {
-                    let mut scopes = vec![DesignParameterScope::empty(
+                    let mut scopes = vec![DesignParameterScope::try_empty(
                         "f3d:scope#1",
                         DesignFeatureKind::WorkPlane,
                         1,
-                    )];
+                    )
+                    .unwrap()];
                     let mut groups = Vec::new();
                     let mut derivations = Vec::new();
                     let out = bind_post_related_history_sweep_workers(
@@ -1464,11 +1465,12 @@ mod tests {
                     let mut trim_ops = Vec::new();
                     let mut scopes = Vec::new();
                     for step in 2..=state_count {
-                        let mut scope = DesignParameterScope::empty(
+                        let mut scope = DesignParameterScope::try_empty(
                             &format!("f3d:scope#{step}"),
                             DesignFeatureKind::Extrude,
                             u32::try_from(step).unwrap(),
-                        );
+                        )
+                        .unwrap();
                         scope
                             .try_edit(|draft| {
                                 draft.history_state_id = Some(i64::try_from(step).unwrap());

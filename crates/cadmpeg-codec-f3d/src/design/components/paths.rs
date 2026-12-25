@@ -446,7 +446,8 @@ mod tests {
         let nested = "d7dd44c5-9574-4a6d-9dd2-dc82af142924";
         let scope_id = format!("{stream}:design-parameter-scope#100");
         let mut scope =
-            DesignParameterScope::empty(&scope_id, DesignFeatureKind::ComponentInsert, 9);
+            DesignParameterScope::try_empty(&scope_id, DesignFeatureKind::ComponentInsert, 9)
+                .unwrap();
         if let DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
             slot.construction = Some(DesignComponentInsertConstruction {
                 relation_record_index: 8,

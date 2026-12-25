@@ -370,7 +370,7 @@ fn finalize_result(
     } = stated;
     let members = member_keys::MemberKeys::new(&ir.model, &instance_scopes);
     let mut scopes = match ir.native.own(token) {
-        Some(namespace) => namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
+        Some(namespace) => crate::native::load_design_parameter_scopes(ctx, namespace)?,
         None => Vec::new(),
     };
     let crate::tree::Owned { losses, folded } = crate::tree::own_once(
