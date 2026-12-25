@@ -1754,3 +1754,53 @@ fn compound_keeps_ordered_distinct_links_as_tools() {
         matches!(picks.as_slice(), [a, b] if matches!(&a.target, PickTarget::FeatureResult(id) if id.as_str().ends_with("#B")) && matches!(&b.target, PickTarget::FeatureResult(id) if id.as_str().ends_with("#A")))
     );
 }
+
+#[test]
+fn legacy_draft_array_projects_bound_dynamic_scalar_as_scope_parameter() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Part::Feature" name="Seed"/>
+ <Object type="Part::FeaturePython" name="Array"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Seed"><Properties Count="1">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+ <Object name="Array"><Properties Count="6">
+  <Property name="Proxy" type="App::PropertyPythonObject"><Python value="IkFycmF5Ig==" encoded="yes" module="Draft" class="_Array"/></Property>
+  <Property name="ArrayType" type="App::PropertyEnumeration" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="0" CustomEnum="true"/><CustomEnumList count="2"><Enum value="ortho"/><Enum value="polar"/></CustomEnumList></Property>
+  <Property name="Base" type="App::PropertyLink" group="Draft" doc="" attr="0" ro="0" hide="0"><Link value="Seed"/></Property>
+  <Property name="NumberZ" type="App::PropertyInteger" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="4"/></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="NumberZ" expression="2 + 2"/></ExpressionEngine></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded =
+        crate::test_support::test_archive::decode_entries(&[("Document.xml", document.as_bytes())])
+            .unwrap();
+    let ir = decoded.ir();
+    crate::test_support::test_archive::assert_valid_document(ir);
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "parameter.binding-unheld"),
+        "{:?}",
+        decoded.report().losses
+    );
+    let param = ir
+        .design
+        .parameters
+        .iter()
+        .find(|p| p.id.as_str() == "fcstd:design:parameter#Array:NumberZ")
+        .unwrap();
+    assert!(param.owner.is_none());
+    assert_eq!(
+        param
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("Array.NumberZ")
+    );
+}

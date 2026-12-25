@@ -120,6 +120,7 @@ struct Counters {
     extra_matrices: usize,
     undecoded_texts: usize,
     other_config_dim_texts: usize,
+    other_config_node_texts: usize,
     privacy_path_texts: usize,
     animation_texts: usize,
     config_name_texts: usize,
@@ -132,6 +133,7 @@ struct ImageTable<'a> {
 
 struct Projector<'a, 'r> {
     ctx: &'r DecodeContext<'a>,
+    active_config: Option<SegmentId>,
     length_to_mm: Option<f64>,
     angle_is_degrees: bool,
     root_def: Option<ProductDefinitionId>,
@@ -191,6 +193,7 @@ pub(super) fn apply<'a>(
     let duplicate_images = images.duplicate_count;
     let mut projector = Projector {
         ctx,
+        active_config: structure.active_config,
         length_to_mm: structure.display_length_unit.and_then(unit_to_mm),
         angle_is_degrees: structure.display_angle_degrees,
         root_def,
@@ -206,18 +209,12 @@ pub(super) fn apply<'a>(
         admitted: u64_from_index(ir.entity_count()),
         pending_entities: 0,
         counters: Counters {
+            assumed_encoding: structure.assumed_option_encodings,
             duplicate_images,
             ..Counters::default()
         },
     };
-    projector.visit(
-        tree,
-        ir,
-        claimed,
-        tree.root(),
-        structure.active_config,
-        false,
-    )?;
+    projector.visit(tree, structure, ir, claimed, tree.root(), false)?;
     projector.emit_losses(tree, claimed, losses);
     projector.ctx.admit_entities(
         u64_from_index(ir.entity_count()),
@@ -270,10 +267,10 @@ impl Projector<'_, '_> {
     fn visit(
         &mut self,
         tree: &SegmentTree<'_>,
+        structure: &Structure,
         ir: &mut CadIr,
         claimed: &mut ClaimedSide,
         seg_id: SegmentId,
-        primary_config: Option<SegmentId>,
         in_primary_or_root: bool,
     ) -> Result<(), CodecError> {
         let Some(segment) = tree.segment(seg_id) else {
@@ -284,9 +281,9 @@ impl Projector<'_, '_> {
             .and_then(|pid| tree.segment(pid))
             .map(|s| s.name.as_str());
         let here_primary = if seg_id == tree.root() {
-            primary_config.is_none()
+            self.active_config.is_none()
         } else if is_numbered(&segment.name, "config") && segment.parent == Some(tree.root()) {
-            primary_config == Some(seg_id)
+            self.active_config == Some(seg_id)
         } else {
             in_primary_or_root
         };
@@ -336,9 +333,13 @@ impl Projector<'_, '_> {
         } else if name == "sectionplanedata" {
             self.counters.section_planes += 1;
         } else if name == "reviews" {
-            self.counters.reviews += 1;
+            if segment_has_markup_content(segment) {
+                self.counters.reviews += 1;
+            }
         } else if name == "sheetreviews" {
-            self.counters.sheet_reviews += 1;
+            if segment_has_markup_content(segment) {
+                self.counters.sheet_reviews += 1;
+            }
         } else if name.starts_with("comment")
             && matches!(parent_name, Some("sheetreviews" | "reviews"))
         {
@@ -352,7 +353,14 @@ impl Projector<'_, '_> {
         }
 
         if let Some(&node_idx) = self.node_ids.get(&seg_id) {
-            self.emit_node_properties(tree, ir, seg_id, node_idx)?;
+            self.emit_node_properties(tree, structure, ir, claimed, seg_id, node_idx)?;
+        }
+
+        if matches!(name, "includes" | "displaystates") && !here_primary {
+            let (paths, texts) = claim_inactive_includes_texts(tree, claimed, seg_id);
+            self.counters.privacy_path_texts += paths;
+            self.counters.other_config_node_texts += texts;
+            return Ok(());
         }
 
         if name == "documentproperties" {
@@ -410,6 +418,7 @@ impl Projector<'_, '_> {
                         self.counters.inactive_hole_markers += 1;
                     }
                 }
+                claim_hole_marker_objects(tree, claimed, seg_id);
             }
             return Ok(());
         }
@@ -426,7 +435,7 @@ impl Projector<'_, '_> {
         }
 
         for &child in &segment.children {
-            self.visit(tree, ir, claimed, child, primary_config, here_primary)?;
+            self.visit(tree, structure, ir, claimed, child, here_primary)?;
         }
         Ok(())
     }
@@ -469,7 +478,9 @@ impl Projector<'_, '_> {
     fn emit_node_properties(
         &mut self,
         tree: &SegmentTree<'_>,
+        structure: &Structure,
         ir: &mut CadIr,
+        claimed: &mut ClaimedSide,
         seg_id: SegmentId,
         node_idx: usize,
     ) -> Result<(), CodecError> {
@@ -515,6 +526,67 @@ impl Projector<'_, '_> {
                     values: vec![Some(AttributeValue::String(value))],
                 });
                 self.maybe_admit(ir)?;
+            }
+        }
+        if let Some(node) = structure.nodes.get(node_idx) {
+            for (slot_opt, attr_name) in [
+                (node.config_name_slot, "refconfigname"),
+                (node.full_description_slot, "fulldescriptionname"),
+                (node.component_description_slot, "componentdescription"),
+            ] {
+                let Some(slot_id) = slot_opt else {
+                    continue;
+                };
+                let Some(value) = tree.text(slot_id).map(str::trim).filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                if let Some(ref target) = target {
+                    claimed.texts.insert(slot_id);
+                    if emitted_keys.insert(attr_name.to_owned()) {
+                        ir.model.attributes.push(SourceAttribute {
+                            id: self.next_attr_id("node"),
+                            target: target.clone().into(),
+                            name: attr_name.to_owned(),
+                            values: vec![Some(AttributeValue::String(value.to_owned()))],
+                        });
+                        self.maybe_admit(ir)?;
+                    }
+                } else {
+                    claimed.texts.insert(slot_id);
+                    self.counters.unattached_node_properties += 1;
+                }
+            }
+            if let Some(name_slot) = node.name_slot {
+                if !claimed.texts.contains(&name_slot) {
+                    if let Some(name_text) = tree
+                        .text(name_slot)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let refname_text = node
+                            .refname_slot
+                            .and_then(|s| tree.text(s))
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty());
+                        if let Some(ref target) = target {
+                            if refname_text == Some(name_text) {
+                                claimed.texts.insert(name_slot);
+                            } else if emitted_keys.insert("display name".to_owned()) {
+                                claimed.texts.insert(name_slot);
+                                ir.model.attributes.push(SourceAttribute {
+                                    id: self.next_attr_id("node"),
+                                    target: target.clone().into(),
+                                    name: "display name".to_owned(),
+                                    values: vec![Some(AttributeValue::String(
+                                        name_text.to_owned(),
+                                    ))],
+                                });
+                                self.maybe_admit(ir)?;
+                            }
+                        }
+                    }
+                }
             }
         }
         Ok(())
@@ -1188,16 +1260,25 @@ impl Projector<'_, '_> {
             + c.config_name_texts
             + c.animation_texts
             + c.other_config_dim_texts
+            + c.other_config_node_texts
             + undecoded_texts
             + unmapped_texts;
         if total_dropped_texts > 0 {
+            let other_cfg_nodes_clause = if c.other_config_node_texts > 0 {
+                format!(
+                    ", {} non-active configuration texts",
+                    c.other_config_node_texts
+                )
+            } else {
+                String::new()
+            };
             let undecoded_clause = if undecoded_texts > 0 {
                 format!(", {undecoded_texts} undecodable texts")
             } else {
                 String::new()
             };
             losses.push(EdrawingsLossCode::TextNotTransferred.note(format!(
-                "{total_dropped_texts} text objects were not transferred ({} source paths omitted, {} configuration names, {} animation texts, {} non-active configuration annotations{undecoded_clause}, {} unlinked texts)",
+                "{total_dropped_texts} text objects were not transferred ({} source paths omitted, {} configuration names, {} animation texts, {} non-active configuration annotations{other_cfg_nodes_clause}{undecoded_clause}, {} unlinked texts)",
                 c.privacy_path_texts,
                 c.config_name_texts,
                 c.animation_texts,
@@ -1206,6 +1287,112 @@ impl Projector<'_, '_> {
             )));
         }
     }
+}
+
+fn segment_has_markup_content(segment: &Segment<'_>) -> bool {
+    !segment.children.is_empty()
+        || segment.records.iter().any(|record| {
+            matches!(
+                record.kind,
+                RecordKind::Slot { .. }
+                    | RecordKind::UserOption(_)
+                    | RecordKind::UserOptionWide(_)
+                    | RecordKind::UserIndexData(_)
+                    | RecordKind::Include { .. }
+                    | RecordKind::Text(_)
+                    | RecordKind::Image(_)
+                    | RecordKind::Marker(_)
+                    | RecordKind::Line { .. }
+                    | RecordKind::Polyline(_)
+                    | RecordKind::Polygon(_)
+                    | RecordKind::Circle { .. }
+                    | RecordKind::CircularArc { .. }
+                    | RecordKind::Ellipse { .. }
+                    | RecordKind::EllipticalArc(_)
+                    | RecordKind::PolyPolyline(_)
+                    | RecordKind::NurbsCurve(_)
+                    | RecordKind::Grid
+            )
+        })
+}
+
+fn claim_hole_marker_objects(tree: &SegmentTree<'_>, claimed: &mut ClaimedSide, seg_id: SegmentId) {
+    let Some(segment) = tree.segment(seg_id) else {
+        return;
+    };
+    for record in &segment.records {
+        if let RecordKind::Slot {
+            id, closed_segment, ..
+        } = record.kind
+        {
+            if slot_segment(closed_segment)
+                .and_then(|cid| tree.segment(cid))
+                .is_some_and(|s| s.name.starts_with("axis"))
+            {
+                claimed.objects.insert(id);
+            }
+        }
+    }
+    for &child in &segment.children {
+        let Some(child_seg) = tree.segment(child) else {
+            continue;
+        };
+        if !child_seg.name.starts_with("axis") {
+            continue;
+        }
+        claim_subtree_objects(tree, claimed, child);
+    }
+}
+
+fn claim_subtree_objects(tree: &SegmentTree<'_>, claimed: &mut ClaimedSide, seg_id: SegmentId) {
+    let Some(segment) = tree.segment(seg_id) else {
+        return;
+    };
+    for record in &segment.records {
+        if let RecordKind::Slot { id, .. } = record.kind {
+            claimed.objects.insert(id);
+        }
+    }
+    for &child in &segment.children {
+        claim_subtree_objects(tree, claimed, child);
+    }
+}
+
+fn claim_inactive_includes_texts(
+    tree: &SegmentTree<'_>,
+    claimed: &mut ClaimedSide,
+    seg_id: SegmentId,
+) -> (usize, usize) {
+    let Some(segment) = tree.segment(seg_id) else {
+        return (0, 0);
+    };
+    let mut paths = 0;
+    let mut others = 0;
+    for record in &segment.records {
+        if let RecordKind::Slot {
+            id,
+            kind: SlotKind::Text,
+            closed_segment,
+        } = record.kind
+        {
+            let closed_name = slot_segment(closed_segment)
+                .and_then(|cid| tree.segment(cid))
+                .map(|s| s.name.as_str());
+            if tree.texts.contains_key(&id) && claimed.texts.insert(id) {
+                if closed_name == Some("path") {
+                    paths += 1;
+                } else {
+                    others += 1;
+                }
+            }
+        }
+    }
+    for &child in &segment.children {
+        let (p, o) = claim_inactive_includes_texts(tree, claimed, child);
+        paths += p;
+        others += o;
+    }
+    (paths, others)
 }
 
 fn animation_has_explode(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {

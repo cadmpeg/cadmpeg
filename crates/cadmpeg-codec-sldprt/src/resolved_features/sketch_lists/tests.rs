@@ -230,3 +230,30 @@ fn a_lane_whose_curve_record_heads_19_00_charges_the_unread_head_loss() {
         losses[0].message
     );
 }
+
+/// The words before a projected point record that stands among the curves can
+/// have the form of a header of one record. The curves after it keep the point
+/// records of their sketch.
+#[test]
+fn a_projected_record_among_the_curves_opens_no_list() {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 3);
+    let points = [
+        point(&mut payload, 0.0, 0.0),
+        point(&mut payload, 0.01, 0.0),
+        point(&mut payload, 0.0, 0.01),
+    ];
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    curve(&mut payload, 1, 2, 0, None);
+    // A helper point, at which the first run of curves ends.
+    point(&mut payload, 0.0, 0.0);
+    header(&mut payload, 1);
+    let projected = point(&mut payload, 0.0, 0.0);
+    payload[projected + 35..projected + 37].copy_from_slice(&[0x41, 0x9d]);
+    let last = curve(&mut payload, 0, 2, 0, None);
+    let lists = SketchRecordLists::new(&payload);
+    let Some(ListedRecord::Curve { sketch, .. }) = lists.record(last) else {
+        panic!("a listed curve")
+    };
+    assert_eq!(sketch.point(2), Some(points[2]));
+}
