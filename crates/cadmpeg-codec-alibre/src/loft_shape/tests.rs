@@ -8,7 +8,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis}
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{distance_between, prove, End, LoftShape};
+use super::{distance_between, prove, End, LoftShape, Section};
 use crate::history::{Curve, Frame, Primitive, Sketch, Support, Vec2};
 use crate::stored_body::{StoredFace, Unproven};
 
@@ -364,4 +364,26 @@ fn a_face_of_another_kind_proves_nothing() {
         .unwrap(),
     ));
     assert!(refusal(&surfaces).contains("neither flat nor a spline surface"));
+}
+
+#[test]
+fn a_section_holds_the_points_of_its_arcs_and_not_those_of_their_circles() {
+    let mut sketch = square(LOW, 0.0);
+    sketch.primitives.truncate(1);
+    // The quarter turn from (2, 0) to (0, 2).
+    sketch.primitives[0].curve = Curve::Arc {
+        center: [0.0, 0.0],
+        radius: 2.0,
+        start: [2.0, 0.0],
+        end: [0.0, 2.0],
+    };
+    let section = Section::new(&sketch).expect("a section");
+    let holds = |x: f64, y: f64| section.holds(Point3::new(x, y, 0.0), RESOLUTION);
+    let half = 2.0_f64.sqrt();
+    assert!(holds(half, half));
+    assert!(holds(2.0, 0.0));
+    assert!(holds(0.0, 2.0));
+    assert!(!holds(half, -half));
+    assert!(!holds(1.0, 1.0));
+    assert!((section.outline() - std::f64::consts::PI).abs() <= AGREE);
 }

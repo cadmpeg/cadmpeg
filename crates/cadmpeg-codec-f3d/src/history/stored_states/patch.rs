@@ -13,6 +13,7 @@
 //! records of the last graph, the records of the next graph take the
 //! records of the rows they share from them ([`live`]).
 
+use crate::history_records::fast_map::{FastMap, FastSet};
 use std::rc::Rc;
 
 use cadmpeg_asm::brep::units::{ArenaOrigins, Origins, StreamUnits, TailSegment, NEW};
@@ -34,9 +35,6 @@ use crate::history::rows::Rows;
 use super::StateRecords;
 
 mod live;
-
-type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = std::collections::HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 /// No row, position or node.
 const NONE: usize = usize::MAX;

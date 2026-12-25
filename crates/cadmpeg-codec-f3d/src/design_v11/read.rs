@@ -43,8 +43,8 @@ use super::records::Records;
 use super::unresolved_reason;
 use super::{selections, sketch};
 use crate::design::decode::meta::{
-    classify_origin_entity, component_origins, is_construction_plane_entity, sole_origin,
-    OriginClassification, OriginEntity,
+    classify_origin_entity, component_origins, is_construction_axis_entity,
+    is_construction_plane_entity, sole_origin, OriginClassification, OriginEntity,
 };
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
@@ -1726,6 +1726,32 @@ impl<'a> Read<'a> {
         self.sketch_entity(&curve.id)
     }
 
+    /// The start and the end, in model space, of the planar sketch line that
+    /// `target` names.
+    pub(super) fn sketch_line(&self, target: &PickTarget) -> Option<[cadmpeg_ir::math::Point3; 2]> {
+        let PickTarget::SketchEntity(id) = target else {
+            return None;
+        };
+        let curves = self.planar_curves(&[id])?;
+        let [PlanarCurve::Line { start, end }] = curves.as_slice() else {
+            return None;
+        };
+        let entity = self
+            .planar_entities
+            .iter()
+            .find(|entity| &entity.id == id)?;
+        let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
+        let (x, y) = (Vector3::from(frame.x_axis), Vector3::from(frame.y_axis));
+        Some([start, end].map(|point| {
+            let point = point.get();
+            frame
+                .origin
+                .get()
+                .translated(x, point.u)
+                .translated(y, point.v)
+        }))
+    }
+
     /// The one unit normal of the stored planes of the spatial sketches that
     /// hold the curves `picks`.
     pub(super) fn spatial_curves_normal(&self, picks: &[Picked]) -> Option<UnitVector3> {
@@ -1762,14 +1788,12 @@ impl<'a> Read<'a> {
             return None;
         };
         let sketch = &self.spatial_entities_by_id.get(entity)?.sketch;
-        let placement = self
-            .index
+        self.index
             .sketch_placements
             .values()
             .flatten()
-            .find(|placement| crate::record_ids::neutral_spatial_sketch_id(placement) == *sketch)?;
-        let rows = placement.transform();
-        UnitVector3::normalized(Vector3::new(rows[0][2], rows[1][2], rows[2][2]))
+            .find(|placement| crate::record_ids::neutral_spatial_sketch_id(placement) == *sketch)?
+            .normal()
     }
 
     /// The free and derived planar curves of the sketch entities `ids`, in
@@ -2138,6 +2162,26 @@ impl<'a> Read<'a> {
             .scope(scope, record)
             .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)?;
         self.datum(plane)
+    }
+
+    /// The `WorkAxis` scope whose axis entity `identity` is: the scope at the
+    /// record after it, where the type table lists `identity` as an axis and as
+    /// no origin entity.
+    pub(super) fn work_axis(
+        &self,
+        scope: &'a DesignParameterScope,
+        identity: u64,
+    ) -> Option<&'a DesignParameterScope> {
+        let stream = native_stream(&scope.id)?;
+        if classify_origin_entity(self.index.design_types, stream, identity)
+            != OriginClassification::NotOrigin
+            || !is_construction_axis_entity(self.index.design_types, stream, identity)
+        {
+            return None;
+        }
+        let record = u32::try_from(identity).ok()?.checked_add(1)?;
+        self.scope(scope, record)
+            .filter(|axis| axis.kind() == DesignFeatureKind::WorkAxis)
     }
 
     /// The sketch id, feature id, and resolved frame of the planar sketch
@@ -2642,8 +2686,7 @@ impl<'a> Read<'a> {
         scope: &'a DesignParameterScope,
     ) -> Option<(Point3, Vector3)> {
         let placement = self.profile_placement(scope)?;
-        let rows = placement.transform();
-        let normal = Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()?;
+        let normal = *placement.normal()?.as_raw();
         Some((placement_origin(placement, false), normal))
     }
 

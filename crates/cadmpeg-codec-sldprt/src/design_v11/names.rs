@@ -269,6 +269,27 @@ impl<'a> Names<'a> {
             .collect()
     }
 
+    /// The timeline feature that made each of `faces` alone, when one did: the
+    /// producer that every stored list of the face names.
+    pub(super) fn lone_makers<'f>(
+        &'f self,
+        faces: &'f [Face],
+    ) -> HashMap<&'f FaceId, &'f FeatureId> {
+        let mut makers = self.makers(faces);
+        makers.retain(|face, maker| {
+            let lists = self.faces.get(face.as_str());
+            lists.is_some_and(|lists| {
+                lists.iter().all(|list| {
+                    let producer = list
+                        .get(1)
+                        .and_then(|&source| self.producer_feature(source));
+                    producer == Some(*maker)
+                })
+            })
+        });
+        makers
+    }
+
     /// The stored lists of the faces of the part that wrap the list of
     /// another face, one entry for each list of a face.
     pub(super) fn wrapped(&self) -> &'a [NativeIdentity<FaceId>] {

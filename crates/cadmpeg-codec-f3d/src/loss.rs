@@ -1268,7 +1268,9 @@ pub(crate) enum F3dLossCode {
     /// `PROFILE_REFERENCE_LOST` record. The member contributes a region only
     /// when its complete group resolves.
     FeatureProfileMemberReferenceLost,
-    /// A typed profile selection stores curve entries of kind `0`, which are read as entries of kind `2`.
+    /// A typed profile selection stores curve entries of kind `0`, or the region
+    /// selection of a sketch-profile operand stores members of kind `0`. They
+    /// are read as entries or members of kind `2`.
     FeatureProfileEntryKindAssumed,
     /// Extrude profile picks that exceed the carried regions of their Sketch
     /// name its text on the reading that each pick is one glyph.

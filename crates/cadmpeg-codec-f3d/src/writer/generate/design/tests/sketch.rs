@@ -89,18 +89,7 @@ pub(super) fn picked(target: PickTarget) -> ConstructionInput {
         }),
         reference: Some(InputReference::Picks(Selection {
             at: Anchor::Input,
-            picks: Picks::Named(
-                Members::new(vec![Picked {
-                    target,
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                }])
-                .expect("one pick"),
-            ),
+            picks: Picks::Named(Members::new(vec![Picked::new(target)]).expect("one pick")),
             native: None,
         })),
         value: None,

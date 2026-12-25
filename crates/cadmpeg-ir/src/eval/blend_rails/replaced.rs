@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::ResourceLimit;
 
@@ -13,6 +13,7 @@ use super::{middle, BlendEdge, BlendRails, Unproven};
 use crate::geometry::analytic::PlaneSurface;
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::ids::FaceId;
+use crate::math::period::nearest_turn;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 
@@ -167,14 +168,7 @@ fn edge_near(
                 }
                 let (middle, half) = (y.portable_atan2(x), (gap / size).portable_acos());
                 let wanted = section.angle(border);
-                let turn = |angle: f64| {
-                    let off = (angle - wanted).rem_euclid(TAU);
-                    if off > PI {
-                        TAU - off
-                    } else {
-                        off
-                    }
-                };
+                let turn = |angle: f64| (nearest_turn(angle, wanted, TAU) - wanted).abs();
                 let (one, other) = (middle - half, middle + half);
                 let angle = if turn(one) <= turn(other) { one } else { other };
                 Some(section.point(place, angle))
@@ -215,25 +209,9 @@ fn motion([one, other]: [&SolvedSurfaceGeometry; 2]) -> Option<Motion> {
             Some(Motion::Turn(center, axis))
         }
         _ => {
-            let (origin, axis) = axis_of(one).or_else(|| axis_of(other))?;
-            Some(Motion::Turn(origin, axis))
+            let (origin, axis) = one.revolution_axis().or_else(|| other.revolution_axis())?;
+            Some(Motion::Turn(origin.get(), *axis.as_raw()))
         }
-    }
-}
-
-/// The axis of a surface of revolution that has one.
-fn axis_of(surface: &SolvedSurfaceGeometry) -> Option<(Point3, Vector3)> {
-    match surface {
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            Some((cylinder.origin().get(), *cylinder.frame().axis().as_raw()))
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            Some((cone.origin().get(), *cone.frame().axis().as_raw()))
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            Some((torus.center().get(), *torus.frame().axis().as_raw()))
-        }
-        _ => None,
     }
 }
 

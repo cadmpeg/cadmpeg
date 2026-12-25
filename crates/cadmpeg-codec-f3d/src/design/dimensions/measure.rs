@@ -2,6 +2,7 @@
 //! What a dimension measures on the points and the lines of a solved sketch,
 //! in the plane or in space, and the search for those that have its value.
 
+use crate::records::feature::scope_layout::sole;
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::math::Vector3;
 
@@ -104,12 +105,6 @@ pub(super) fn points<T>(shapes: impl Iterator<Item = (T, Shape)>) -> Vec<(T, Vec
         .collect()
 }
 
-/// The item of `items`, or `None` when there is not exactly one.
-pub(super) fn only_item<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
-    let item = items.next()?;
-    items.next().is_none().then_some(item)
-}
-
 /// Each pair of `items`, in order of the first member and then the second.
 pub(super) fn unordered_pairs<T: Copy>(
     items: impl Iterator<Item = T> + Clone,
@@ -140,7 +135,7 @@ pub(super) fn only_line_pair<T: Copy>(
     fits: impl Fn(Straight, Straight) -> bool,
 ) -> Option<[T; 2]> {
     let pairs = unordered_pairs(lines.iter());
-    let (first, second) = only_item(pairs.filter(|(first, second)| fits(first.1, second.1)))?;
+    let (first, second) = sole(pairs.filter(|(first, second)| fits(first.1, second.1)))?;
     Some([first.0, second.0])
 }
 
@@ -238,7 +233,7 @@ pub(super) fn only_line_carrier_pair<T: Copy>(
             .then(|| apart(first, second))
             .flatten()
     };
-    let (first, second) = only_item(unordered_pairs(carriers.iter()).filter(|(first, second)| {
+    let (first, second) = sole(unordered_pairs(carriers.iter()).filter(|(first, second)| {
         (first.len() > 1 || second.len() > 1)
             && first
                 .iter()

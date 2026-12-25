@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 use cadmpeg_ir::design::ops::sketch::{Sketch, SpatialSketch};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picks, SetSelection};
+use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, SetSelection};
 use cadmpeg_ir::ids::ProductDefinitionId;
 
 use cadmpeg_ir::design::units::Quantity;
@@ -560,7 +560,7 @@ pub(super) fn fix_faces(
         .filter(|feature| is_flat(feature))
     {
         let picked = named(feature).and_then(|list| {
-            let mut picked = super::sketch::pick(PickTarget::Entity(names.face(&list, folded)?));
+            let mut picked = Picked::new(PickTarget::Entity(names.face(&list, folded)?));
             picked.native = Some(super::names::native(&list));
             Members::new(vec![picked]).ok()
         });
