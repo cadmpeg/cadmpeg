@@ -270,8 +270,6 @@ struct HeaderChunkOutput {
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     work_plane_inferred_axes: HashMap<String, (u64, [u8; 2])>,
     direct_joint_origin_offsets: HashSet<u64>,
-    /// The frames of identity carriers by scope offset, for
-    /// `fill_identity_joint_origins`.
     identity_joint_origins: HashMap<u64, scope::DesignJointOriginTransform>,
 }
 
@@ -1687,25 +1685,6 @@ pub(crate) fn has_duplicate_scope_keys(scopes: &[DesignParameterScope]) -> bool 
     })
 }
 
-/// Admit one envelope for every logical scope identity.
-///
-/// Some Design streams retain more than one complete envelope for one record
-/// index. An envelope is history-bound when it resolves to one ASM state pair
-/// through the history header links. Binding output is not read, so selection
-/// does not depend on whether history binding ran. Exactly one history-bound
-/// envelope is authoritative. Several envelopes bound to one ASM state pair,
-/// with no primary-indexed envelope, are selected as unbound envelopes.
-/// Otherwise, with none history-bound, the later
-/// envelope is authoritative when the envelopes are equivalent or differ only
-/// in their tail state bytes or Thread companion suppression flags; else the
-/// primary-indexed envelope; else the later envelope when the envelopes differ
-/// only in their tail flags. Where that later envelope stores no flags and no
-/// companion suppression flag, it takes the flags of the latest earlier
-/// envelope that stores them before its own start. Groups are resolved in record order,
-/// so their notes and the first unresolved group are the same on every decode.
-/// An unresolved group remains an error. Position envelopes without ordered
-/// references take no part in a group that has other envelopes, and an
-/// unresolved group of them alone is not decoded.
 pub(crate) fn admit_history_bound_scope_variants(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scopes: &mut Vec<DesignParameterScope>,
@@ -1982,10 +1961,6 @@ fn flags_only_group(
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct SupersededScopeEnvelopes {
-    /// Envelopes not decoded because the primary-indexed envelope of their
-    /// record was, and that differ from it in payload, including their tail
-    /// state, or, where several are history-bound, in their current or
-    /// effective preceding history state.
     pub(crate) primary_indexed: usize,
     pub(crate) tail_flags: Vec<String>,
 }
@@ -2007,13 +1982,8 @@ impl SupersededScopeEnvelopes {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum EnvelopeComparison {
-    /// One serialization of the same logical scope.
     Equivalent,
-    /// The envelopes differ only in their tail state bytes or in the
-    /// suppression flag of their Thread companion tail.
     StateBytes,
-    /// The envelopes differ only in their tail state bytes and lane flags,
-    /// or only some of them store tail state.
     TailFlags,
     Different,
 }
@@ -2049,10 +2019,6 @@ fn envelopes_differing_from(
     Ok(differing)
 }
 
-/// Compare two same-index scope envelopes after removing source-location,
-/// dynamic-class and history-state fields. Source locations are the
-/// `*_offset` and `*_offsets` fields, every integer `offset`, and the byte
-/// positions `prefix_end` and `start_frame_end`.
 fn compare_scope_variant_payloads(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     left: &DesignParameterScope,
@@ -2143,9 +2109,6 @@ fn strip_scope_variant_provenance(
     Ok(())
 }
 
-/// Skip the payload prologue at `at`: a leading-block presence byte and the
-/// property block. The leading-block byte belongs to classes that write one,
-/// so this reader only steps over it.
 pub(in crate::design::decode) fn payload_prologue(
     bytes: &[u8],
     at: usize,
@@ -2412,9 +2375,6 @@ fn typed_scope_tail(
     })
 }
 
-/// The bytes before the paired header in which the feature-family name of a
-/// scope starts: the longest typed tail, a label of 256 UTF-16 code units, and
-/// an LP-UTF16 name of 256 code units.
 const SCOPE_NAME_SCAN_LEN: usize =
     typed_tail::LEN + crate::bytes::TYPED_LOCAL_REFERENCE_LEN + 2 * 256 + 4 + 2 * 256;
 
@@ -3466,9 +3426,6 @@ fn named_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<NamedScopeR
     }
 }
 
-/// The custom label of a scope tail: after a nonzero ordinal and a zero
-/// word, an LP-UTF16 string of 1 to 256 code units without control
-/// characters. Returns the label and the tail-relative end of its text.
 pub(in crate::design::decode) fn tail_label(
     bytes: &[u8],
     kind_end: usize,
@@ -3491,9 +3448,7 @@ pub(in crate::design::decode) fn tail_label(
 
 struct PlainScopeTail {
     references: scope::DesignNamedScopeReferences,
-    /// Tail offset of the preceding history-state identity.
     previous_history_state_id: usize,
-    /// The timeline state offsets.
     state: TailStateAt,
 }
 
@@ -3553,7 +3508,6 @@ fn plain_scope_tail(
 }
 
 struct PlainScopeTailHead<'a> {
-    /// The tail stores a custom label.
     labeled: bool,
     associated: Vec<crate::records::identity::Located<u32>>,
     state_at: usize,
@@ -3742,7 +3696,6 @@ pub(crate) fn parameter_scope_payload_length(scope: &DesignParameterScope) -> Op
         .checked_sub(parameter_scope_label_bytes(scope)?)
 }
 
-/// Byte length of the text of the custom label in the tail of `scope`.
 pub(super) fn parameter_scope_label_bytes(scope: &DesignParameterScope) -> Option<u64> {
     let units = scope
         .label

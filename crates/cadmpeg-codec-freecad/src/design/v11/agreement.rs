@@ -14,8 +14,6 @@ use cadmpeg_ir::units::Tolerances;
 use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
 
-/// The components of a rotation that the decoder computes from the stored
-/// axis and angle, where other values can state the same rotation.
 const DERIVED: [&str; 3] = [
     "AttachmentOffset.Rotation.Yaw",
     "AttachmentOffset.Rotation.Pitch",
@@ -98,8 +96,6 @@ fn references(tree: &Node<ParameterRef>) -> Vec<ParameterRef> {
     found
 }
 
-/// The value of each parameter: the stored one, or for a parameter that stores
-/// none, such as a formula cell, the one its expression gives.
 struct Values {
     known: HashMap<String, Option<Value>>,
 }
@@ -159,7 +155,6 @@ impl Values {
     }
 }
 
-/// The parameters of this document that `tree` reads.
 fn reads(tree: &Node<ParameterRef>) -> impl Iterator<Item = &str> {
     let references = tree.references().into_iter();
     references.filter_map(|reference| Some(reference.local()?.as_str()))

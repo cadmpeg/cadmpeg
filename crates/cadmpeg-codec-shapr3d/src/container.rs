@@ -15,16 +15,12 @@ use crate::dialect;
 use crate::loss::Shapr3dLossCode;
 use crate::sqlite::{self, SqliteHeader, SQLITE_HEADER_LEN};
 
-/// Primary `SQLite` workspace database member name.
 pub(crate) const WORKSPACE_MEMBER: &str = "workspace";
-/// Optional JSON revision sidecar member name.
 pub(crate) const METADATA_MEMBER: &str = ".metadata";
 
-/// Maximum uncompressed size admitted for the `.metadata` JSON sidecar.
 // resource-cap: MAX_METADATA_BYTES = 2
 const MAX_METADATA_BYTES: u64 = 64 * 1024;
 
-/// Parsed fields from the optional `.metadata` JSON sidecar.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct SidecarMetadata {
     pub(crate) remote_id: Option<String>,
@@ -33,7 +29,6 @@ pub(crate) struct SidecarMetadata {
     pub(crate) local_change_count: Option<i64>,
 }
 
-/// An opened `Shapr3D` workspace archive whose `workspace` header was verified.
 pub(crate) struct OpenedArchive<'a> {
     pub(crate) snapshot: ArchiveSnapshot<'a>,
     pub(crate) sqlite_header: SqliteHeader,
@@ -41,7 +36,6 @@ pub(crate) struct OpenedArchive<'a> {
     pub(crate) losses: Vec<LossNote>,
 }
 
-/// Prefix detection for `Shapr3D` `.shapr` archives.
 pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError> {
     Ok(
         match PackageEvidence::read(
@@ -58,7 +52,6 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
     )
 }
 
-/// Whole-input detection when the prefix alone did not resolve a `Shapr3D` archive.
 pub(crate) fn detect_whole(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
@@ -78,8 +71,6 @@ pub(crate) fn detect_whole(
     }
 }
 
-/// Opens a `Shapr3D` archive, validates the `workspace` `SQLite` 3 header, and
-/// reads `.metadata` when present.
 pub(crate) fn open<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
@@ -112,7 +103,6 @@ pub(crate) fn open<'a>(
     })
 }
 
-/// Builds a classified [`ContainerSummary`] for `cadmpeg inspect`.
 pub(crate) fn summary(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
@@ -143,7 +133,6 @@ pub(crate) fn summary(
     ))
 }
 
-/// Maps archive member names to container summary roles.
 pub(crate) fn entry_role(name: &str) -> ContainerRole {
     match name {
         WORKSPACE_MEMBER => ContainerRole::ModelData,
@@ -250,7 +239,6 @@ fn read_metadata(
     }))
 }
 
-/// Inserts a non-blank key-value pair into an attribute map.
 pub(crate) fn insert_attribute(
     attributes: &mut std::collections::BTreeMap<NonBlankString, String>,
     key: NonBlankString,

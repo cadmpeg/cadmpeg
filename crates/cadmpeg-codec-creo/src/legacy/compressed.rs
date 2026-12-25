@@ -9,41 +9,28 @@ use cadmpeg_ir::unknown::part::Cause;
 
 use crate::container::{SectionExpansionLoss, UNIX_COMPRESS_MAGIC};
 
-/// Section name of a monolithic body whose stream does not expand.
 const UNEXPANDED_BODY: &str = "compressed_body";
 
-/// One section of the legacy section directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DirectoryRow {
     pub(crate) raw_name: String,
     pub(crate) offset: usize,
     pub(crate) length: usize,
-    /// The compressed region that the section replaces, or `None` for a
-    /// section that holds the bytes of the file.
     pub(crate) stored: Option<StoredRegion>,
 }
 
-/// Bytes of the stored file that one expanded section replaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StoredRegion {
     pub(crate) offset: usize,
     pub(crate) length: usize,
 }
 
-/// A legacy file in which each compressed region is replaced by its
-/// expansion. The bytes before the first section are the bytes of the file.
 pub(crate) struct ExpandedFile {
     pub(crate) bytes: Vec<u8>,
-    /// Sections of `bytes` in file order. A monolithic body has none.
     pub(crate) rows: Vec<DirectoryRow>,
-    /// Regions that do not expand. Their stored bytes stay in `bytes`.
     pub(crate) losses: Vec<SectionExpansionLoss>,
 }
 
-/// Expands the body after the banner line that starts at `banner_offset`.
-///
-/// `rows` is the section directory. `None` means that the file stores no
-/// compressed region.
 pub(crate) fn expand(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -146,13 +133,11 @@ fn expand_monolithic(
     Ok(file)
 }
 
-/// Whether a compressed stream starts at `offset`.
 pub(crate) fn is_compressed(data: &[u8], offset: usize) -> bool {
     data.get(offset..)
         .is_some_and(|tail| tail.starts_with(UNIX_COMPRESS_MAGIC))
 }
 
-/// The expansion of one stream, or the reason why its framing does not expand.
 fn expand_region(
     ctx: &DecodeContext<'_>,
     region: &[u8],

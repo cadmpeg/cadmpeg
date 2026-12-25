@@ -198,9 +198,6 @@ fn a_history_that_shares_a_consumed_body_stops_with_the_contradicted_one() {
         entry.stream = BULK;
     }
     let names = ["BREP.x", "BREP.y"];
-    // The item of record 11, whose state lies in the second history,
-    // consumes a body of the first.
-    // The linked scope 40 has no entry, and the item of record 11 holds it.
     let parts = std::collections::HashMap::from([((BULK, 40), 11)]);
     let links_of = |consumer: u64| {
         super::super::history_links(

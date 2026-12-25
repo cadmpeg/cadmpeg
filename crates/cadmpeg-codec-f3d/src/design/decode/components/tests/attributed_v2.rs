@@ -185,7 +185,6 @@ fn property_prelude_retains_its_property_map_reference() {
     }
 }
 
-/// A frame with one prefix byte at offset 44 and no object prelude.
 fn one_byte_prefix_frame() -> Vec<u8> {
     let mut bytes = frame(&[], false);
     bytes.remove(44);

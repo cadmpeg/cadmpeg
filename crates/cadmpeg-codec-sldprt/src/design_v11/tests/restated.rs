@@ -59,9 +59,6 @@ fn design_entity<'a>(
         .unwrap()
 }
 
-/// The ends of a line whose endpoint records no point entity of the sketch
-/// carries, as B-rep edges of a sketch store them, are points the design
-/// states at those ends; a CADIR write carries the line's endpoint records.
 #[test]
 fn endpoint_records_without_point_entities_are_stated_as_points() {
     let (mut ir, mut read) = read_fixture(10.0);

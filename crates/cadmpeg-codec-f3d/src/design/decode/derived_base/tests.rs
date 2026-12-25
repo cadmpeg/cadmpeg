@@ -40,8 +40,6 @@ fn source_pair_preserves_wide_body_references_and_checks_location_arithmetic() {
     assert!(!source.frame_holds(1000, 1444));
 }
 
-/// As [`run_frame`], with the form of each body reference and of the owner
-/// reference.
 fn mixed_frame(bodies: &[(u64, bool)], typed_owner: bool) -> Vec<u8> {
     let mut bytes = vec![0; 19];
     bytes.push(1);

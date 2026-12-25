@@ -86,8 +86,6 @@ fn a_corner_is_kept_at_a_break_and_bounded_off_one() {
     assert!(departure <= FIT_TOLERANCE_MM, "{departure}");
 }
 
-/// A span the caller does not call resolved is halved though its samples
-/// are within the margin: a line, which one span fits exactly.
 #[test]
 fn an_unresolved_span_is_halved_whatever_its_samples_read() {
     let line = |t: f64| Some(Point3::new(100.0 * t, 0.0, 0.0));

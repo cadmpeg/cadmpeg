@@ -197,7 +197,6 @@ fn an_extrude_in_a_group_is_written_after_its_sketch() {
     );
 }
 
-/// The plate extruded along the fixed `direction`.
 fn plate_along(direction: [f64; 3], lengths_along_normal: Option<Dimension<bool>>) -> CadIr {
     let mut ir = plate();
     let [x, y, z] = direction;

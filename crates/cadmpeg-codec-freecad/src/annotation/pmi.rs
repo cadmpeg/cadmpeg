@@ -281,19 +281,11 @@ struct Reader<'a, 'ctx> {
     sources: &'a Sources<'a>,
     frames: &'a Frames<'a>,
     pixel_leaders: &'a HashSet<&'a str>,
-    /// The program that wrote the document turns a balloon's tip with its
-    /// view, a picture and a symbol without what lies on them, and moves a
-    /// weld symbol to its position.
     since_1_0: bool,
-    /// The program that wrote the document draws a text with the stored size
-    /// as its em.
     em_heights: bool,
-    /// The pictures and the symbols that have a rotation.
     turned: &'a HashSet<&'a str>,
     host: Option<&'a Host>,
-    /// A link of the object names more than the annotation's targets state.
     members_left_out: bool,
-    /// The values of the properties whose type gives them no option.
     options: BTreeMap<&'static str, NativeOption>,
 }
 

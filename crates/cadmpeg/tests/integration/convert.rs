@@ -1423,16 +1423,6 @@ fn convert_refuses_binary_output_to_stdout() {
         .stdout(predicate::str::starts_with("ISO-10303-21;"));
 }
 
-/// `convert in.igs -o out.igs` on a file that is not the writer's newest
-/// version keeps the bytes it was handed.
-///
-/// The command line builds no target for a same-format conversion, so the
-/// encoder is asked to inherit, and the resolved dialect is the source's. Under
-/// the old CLI-side default the file came back as 5.3 and the replay was
-/// silently dropped, which is the round trip a user's own tool could no longer
-/// open. The explicit target is still the escape, and it produces different
-/// bytes, which is what proves the first conversion preserved rather than
-/// happening to agree.
 #[test]
 #[cfg(feature = "iges")]
 fn a_same_format_convert_replays_a_non_default_iges_version() {

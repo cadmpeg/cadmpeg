@@ -214,10 +214,6 @@ fn multiloop_fallback_selects_smallest_profile() {
     });
 }
 
-// ---------------------------------------------------------------------------
-// 4. Extrude Distance Heuristics & Extent Types (OneSided, TwoSided, Decoy)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn historical_extrude_to_distance_ignores_decoy_below_tenth_mm() {
     let sketch = make_sketch("f3d:model:sketch#dist_decoy", vec![]);
@@ -246,10 +242,6 @@ fn historical_extrude_to_distance_ignores_decoy_below_tenth_mm() {
     let dist = historical_extrude_to_distance(&sketch, 0.0, &[history], 1, 0);
     assert_eq!(dist, Some(5.0));
 }
-
-// ---------------------------------------------------------------------------
-// 5. Chained Walk: Empty intermediate states vs Non-empty rejection
-// ---------------------------------------------------------------------------
 
 #[test]
 fn chained_walk_fails_when_intermediate_state_inserts_entity() {
@@ -407,7 +399,6 @@ fn walk_selection(
     walk_selection_with_losses(sketch, entities, history, from, to).0
 }
 
-/// [`walk_selection`], with the losses of the walk.
 pub(super) fn walk_selection_with_losses(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -482,11 +473,6 @@ fn chained_walk_fails_when_steps_conflict_on_profile_selection() {
     assert_eq!(result, None);
 }
 
-// ---------------------------------------------------------------------------
-// 6. Sub-rules at :3348-3460 (including the 0.5 constant)
-// ---------------------------------------------------------------------------
-
-/// The profile selection of `sketch` whose boundary holds `points`.
 fn selection_at(
     sketch: &Sketch,
     entities: &[SketchEntity],

@@ -234,7 +234,6 @@ pub(crate) struct PersistentSubentityTag {
 }
 
 impl PersistentSubentityTag {
-    /// The part of `id` that all groups of one attribute share.
     pub(crate) fn attribute_id(&self) -> &str {
         match self.id.rsplit_once(':') {
             Some((attribute, ordinal)) if ordinal.bytes().all(|byte| byte.is_ascii_digit()) => {

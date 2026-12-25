@@ -118,9 +118,6 @@ fn at(spline: &HomogeneousSpline, parameter: f64) -> [f64; 4] {
     value(&span.controls, (parameter - from) / (to - from))
 }
 
-/// A cut of the cylinder by a tilted plane, over a whole turn in three
-/// spans that do not meet the four arcs of the patch, has a pcurve at the
-/// edge's own parameter that lands on the edge.
 #[test]
 fn a_tilted_cut_maps_onto_the_patch_parameters() {
     let edge = tilted_arc(5.0, 0.3, 3, [0.0, TAU]);
@@ -251,8 +248,6 @@ fn weights_that_are_not_positive_are_halved_until_they_are() {
     assert_eq!(pcurve.domain(), [0.0, 1.0]);
 }
 
-/// A generator line in as many knot spans as the piece limit is refused
-/// before any piece is built.
 #[test]
 fn an_edge_with_as_many_knot_spans_as_the_limit_is_refused() {
     let spans = MAX_PROJECTED_PIECES;
@@ -277,8 +272,6 @@ fn an_edge_with_as_many_knot_spans_as_the_limit_is_refused() {
     );
 }
 
-/// A denominator with a root on the piece never turns positive and is
-/// refused.
 fn polynomial(roots: &[f64]) -> Vec<f64> {
     roots.iter().fold(vec![1.0], |coefficients, root| {
         product(&coefficients, &[-root, 1.0 - root])

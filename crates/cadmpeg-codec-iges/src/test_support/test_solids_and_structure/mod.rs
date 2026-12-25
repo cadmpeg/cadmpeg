@@ -288,7 +288,6 @@ pub(crate) fn explicit_vertex_loop_file_with_face_properties(names: &[&str]) -> 
     owned_test_file_with_colors(&entities, &[(9, -13), (11, 2), (13, 2)])
 }
 
-/// [`leveled_line_file_on`] with the line on level 5.
 pub(crate) fn leveled_line_file(properties: &[(i64, &str, i64)]) -> Vec<u8> {
     leveled_line_file_on(5, properties)
 }

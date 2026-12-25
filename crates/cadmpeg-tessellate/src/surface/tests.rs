@@ -471,9 +471,6 @@ fn a_point_on_a_placed_sphere_inverts_to_parameters_that_map_back_to_it() {
     }
 }
 
-/// A bilinear NURBS patch has no closed form: under a rigid placement its
-/// point takes no closed-form parameters, and the carrier projects it as an
-/// unplaced NURBS without a closed form.
 #[test]
 fn a_point_on_a_placed_carrier_with_no_closed_form_gives_no_parameters() {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};

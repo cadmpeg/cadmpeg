@@ -22,11 +22,6 @@ pub(crate) fn joint_record(scope: &DesignParameterScope) -> Option<u32> {
     )
 }
 
-/// Withdraw the operand paths and the joint record of each scope that states
-/// its joint record at another index, unless every key of both paths leads to
-/// a projected occurrence. The scope keeps its connector frames. A scope whose
-/// paths a fixed layout also reads keeps the paths too, and the returned
-/// losses name its motion binding.
 pub(crate) fn withhold_unprojected(
     scopes: &mut [DesignParameterScope],
     paths: &LocalOccurrencePaths,

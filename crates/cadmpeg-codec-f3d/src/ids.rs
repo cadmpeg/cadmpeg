@@ -221,12 +221,8 @@ pub(crate) fn document_prefix(stream: &str) -> &str {
         .map_or("", |(key, _)| &local[..=key.len()])
 }
 
-/// The folder of the flat-pattern asset, which stores a Design segment of its
-/// own beside the Design asset.
 pub(crate) const FLAT_PATTERN_FOLDER: &str = "FlatPatternAssetSubType/";
 
-/// Whether the native stream `stream` lies in the flat-pattern asset of its
-/// document.
 pub(crate) fn is_flat_pattern_stream(stream: &str) -> bool {
     let local = stream.strip_prefix("f3d:").unwrap_or(stream);
     local
@@ -234,7 +230,6 @@ pub(crate) fn is_flat_pattern_stream(stream: &str) -> bool {
         .is_some_and(|scope| scope.starts_with(FLAT_PATTERN_FOLDER))
 }
 
-/// Percent-encode identity separators, the escape byte, and whitespace.
 pub(crate) fn identity_key_component(value: &str) -> String {
     cadmpeg_ir::ids::IdentityKeyTail::percent_encode(value)
         .as_str()

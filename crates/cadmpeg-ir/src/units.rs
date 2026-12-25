@@ -101,10 +101,6 @@ pub(crate) fn tolerance_in_force(
         .unwrap_or(linear.get())
 }
 
-/// The coincidence allowance of part 10: the tolerance in force, plus the
-/// fit tolerance of each stored approximation the two positions are
-/// evaluated through, plus the [`EVALUATION_RESOLUTION`] of `magnitude`, the
-/// largest magnitude that enters their evaluation.
 pub(crate) fn coincidence_allowance(in_force: f64, fits: &[Option<f64>], magnitude: f64) -> f64 {
     in_force + fits.iter().flatten().sum::<f64>() + EVALUATION_RESOLUTION * magnitude
 }
@@ -695,20 +691,11 @@ impl UnitVector3 {
     pub fn reversed(self) -> Self {
         Self(Vector3::new(-self.0.x, -self.0.y, -self.0.z))
     }
-    /// Place a planar direction in the xy plane, as `[first, second, 0]`.
-    ///
-    /// `hypot(h, 0)` is `|h|`, so the placed direction's norm is the planar
-    /// direction's `hypot` length bit for bit and keeps its admission.
     #[must_use]
     fn in_xy_plane(planar: UnitVector2) -> Self {
         let [first, second] = planar.0;
         Self(Vector3::new(first, second, 0.0))
     }
-    /// Place a planar direction in the xz plane, as `[first, 0, second]`.
-    ///
-    /// `hypot(first, 0)` is `|first|`, and `hypot` does not depend on the
-    /// sign of an argument, so the placed direction's norm is the planar
-    /// direction's `hypot` length bit for bit and keeps its admission.
     #[must_use]
     fn in_xz_plane(planar: UnitVector2) -> Self {
         let [first, second] = planar.0;
@@ -802,7 +789,6 @@ impl DirectionAboveEpsilon {
 }
 
 impl From<UnitVector3> for DirectionAboveEpsilon {
-    /// Carry an admitted unit direction above machine epsilon.
     fn from(value: UnitVector3) -> Self {
         Self(FiniteVector3::from(value))
     }
@@ -2509,8 +2495,6 @@ mod tests {
     type RightHandedRoute =
         fn(UnitVector3, UnitVector3, UnitVector3) -> Option<super::OrthonormalFrame3>;
 
-    /// `route` admits the identity and refuses a reversed axis and a binormal
-    /// that is 2e-12 from perpendicular.
     #[track_caller]
     fn assert_euclidean_refusals(route: RightHandedRoute) {
         assert_eq!(
@@ -2544,8 +2528,6 @@ mod tests {
         );
     }
 
-    /// `complete` gives the identity for the X and Y axes, and admits a transverse
-    /// direction 1e-12 from perpendicular but not one 2e-12 from it.
     #[track_caller]
     fn assert_completion_band(
         complete: fn(UnitVector3, UnitVector3) -> Option<super::OrthonormalFrame3>,

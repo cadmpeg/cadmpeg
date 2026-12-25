@@ -9,7 +9,6 @@ fn report() -> cadmpeg_ir::codec::DecodeBody {
     cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {})
 }
 
-/// Whether `report` has one loss, `code`, whose message holds `part`.
 #[track_caller]
 fn assert_one(report: &cadmpeg_ir::codec::DecodeBody, code: F3dLossCode, part: &str) {
     let [loss] = report.losses.as_slice() else {

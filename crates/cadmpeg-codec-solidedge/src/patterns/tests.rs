@@ -88,7 +88,6 @@ fn rectangular(
     }))
 }
 
-/// The count and the pitch of a length run.
 fn length_run(run: &PatternRun<cadmpeg_ir::scalar::Length>) -> (u32, f64) {
     match &run.spacing {
         Spacing::Pitch {
@@ -228,7 +227,6 @@ fn plane_of(result: &DecodeResult) -> ([f64; 3], [f64; 3]) {
     )
 }
 
-/// A mirror can follow only a plane that the navigator lists before it.
 #[test]
 fn a_mirror_names_its_plane_when_the_plane_is_listed_before_it() {
     for (listed, linked) in [([10, 20, 11], true), ([10, 11, 20], false)] {
@@ -315,7 +313,6 @@ fn fast_mirror_decodes_with_an_assumption() {
     assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
 }
 
-/// The older form of a pattern of `kind` with four instances at 30 degrees.
 fn older(kind: u32, class: &str) -> DecodeResult {
     decode(older_pattern_document(
         &PatternSpec {
@@ -353,8 +350,6 @@ fn an_older_group_and_pattern_object_store_a_circular_pattern() {
     assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
 }
 
-/// The features that the second mirror of a two-mirror document repeats, or
-/// `None` when that mirror stays unresolved.
 fn second_mirror_seeds(result: &DecodeResult) -> Option<Vec<PickTarget>> {
     let id = feature_id(SECOND_MIRROR);
     let feature = result

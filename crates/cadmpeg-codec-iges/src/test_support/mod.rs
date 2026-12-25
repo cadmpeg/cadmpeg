@@ -312,7 +312,6 @@ pub(crate) fn reports(
             && loss.message.contains(&format!("{}: ", code.kind())))
 }
 
-/// The source tag of `loss`, when it records one.
 pub(crate) fn source_tag(loss: &cadmpeg_ir::report::loss::LossNote) -> Option<&str> {
     loss.provenance
         .as_ref()

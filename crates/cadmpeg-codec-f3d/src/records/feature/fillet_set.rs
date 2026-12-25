@@ -171,8 +171,6 @@ impl DesignFilletSet {
             && matches!(self.law, DesignFilletSetLaw::Constant { .. })
     }
 
-    /// Whether the frame length is that of the form and the law of the set.
-    /// Only the current form stores the curvature-continuity flag.
     pub(crate) fn frame_length_matches_law(&self) -> bool {
         const ONE_OWNER: usize = 97;
         const TWO_OFFSETS: usize = 107;
@@ -207,8 +205,6 @@ impl DesignFilletSet {
         self.tangency_weight_owner_record_index.is_some() && self.tangent_chain.is_some()
     }
 
-    /// Whether the set is of the two-offset form without a tangency weight,
-    /// which stores no ordinal.
     pub(crate) fn has_implicit_ordinal(&self) -> bool {
         matches!(self.law, DesignFilletSetLaw::Asymmetric { .. })
             && self.tangency_weight_owner_record_index.is_none()

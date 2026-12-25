@@ -612,10 +612,8 @@ pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<F
     })))
 }
 
-/// Radians within which a stated tip angle is a flat bottom.
 const DRILL_TIP_ANGLE_TOLERANCE: f64 = 1e-9;
 
-/// The hole operation and whether it took a default for an omitted value.
 pub(super) fn hole(
     source: &Source<'_>,
     context: &Context<'_, '_>,

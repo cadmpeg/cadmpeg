@@ -8,7 +8,6 @@ struct Bound {
     notes: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// Bind one unknown face whose tag is `face_address`.
 fn bind_face(stream: &[u8], face_address: u64) -> Bound {
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::ids::SurfaceId;

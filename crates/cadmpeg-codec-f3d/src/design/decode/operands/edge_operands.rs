@@ -30,7 +30,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Default)]
 struct RecordLimits {
-    /// Offsets of the records that end the operand of a terminal group member.
     ends: Vec<u64>,
     /// Offsets of the Position scopes without ordered references, which do not
     /// end it (f3d-open-items.md DR-4471).
@@ -275,12 +274,10 @@ pub(crate) fn decode_edge_operands(
     Ok(out)
 }
 
-/// The id of the corner operand at `offset` of the native stream `stream`.
 pub(crate) fn treatment_vertex_operand_id(stream: &str, offset: u64) -> String {
     format!("{stream}:edge-treatment-vertex-operand#{offset}")
 }
 
-/// Decode vertex-recipe members retained inside edge-treatment groups.
 pub(crate) fn decode_edge_treatment_vertex_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],

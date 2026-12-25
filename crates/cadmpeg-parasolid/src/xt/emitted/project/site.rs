@@ -933,8 +933,6 @@ const MAX_PCURVE_SPLIT_DEPTH: u32 = 4;
 // resource-cap: MAX_REFINED_PCURVE_PIECES = 4
 const MAX_REFINED_PCURVE_PIECES: usize = 1 << 10;
 const REFINED_PCURVE_CHECK_SAMPLES: usize = 4 * REFINED_PCURVE_NODES - 5;
-/// Gauss-Newton steps that move a refined pcurve node to the surface point
-/// nearest its chart point.
 const REFINED_PCURVE_FOOT_STEPS: usize = 16;
 const REFINED_FOOT_TRIALS: usize = 8;
 const REFINED_CHART_NEAR_MM: f64 = 1.0e-9;
@@ -1454,8 +1452,6 @@ pub(super) fn refined_chart_pcurve(
     .map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
 }
 
-/// Largest ratio of one surface partial to the other at a point where the
-/// surface collapses the first one's parameter.
 const COLLAPSED_PARTIAL_RATIO: f64 = 1.0e-9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1477,9 +1473,6 @@ impl SurfaceParameter {
     }
 }
 
-/// The parameter that has no value of its own at a point with the partials
-/// `du` and `dv`: longitude at a sphere pole or a cone apex, and the
-/// parameter along a collapsed edge of a B-spline surface.
 fn collapsed_parameter(
     du: cadmpeg_ir::math::Vector3,
     dv: cadmpeg_ir::math::Vector3,
@@ -2884,9 +2877,7 @@ pub(super) fn transfer_charted_blend_pcurves_with_solves(
 }
 
 struct CoedgePcurveMoves {
-    /// The coedges of the faces on the blends.
     coedges: Vec<usize>,
-    /// The restated geometry of each pcurve that every use restates alike.
     restated: HashMap<cadmpeg_ir::ids::PcurveId, cadmpeg_ir::geometry::pcurve::PcurveGeometry>,
 }
 
@@ -3181,15 +3172,11 @@ pub(super) struct RollingIndex<'a> {
         &'a cadmpeg_ir::ids::ProceduralSurfaceId,
         &'a cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload,
     >,
-    /// The solved spine of each blend construction.
     spines: HashMap<
         &'a cadmpeg_ir::ids::ProceduralSurfaceId,
         std::borrow::Cow<'a, cadmpeg_ir::geometry::CurveGeometry>,
     >,
-    /// The solved cache of each procedural surface, as a solved surface.
     cached: HashMap<&'a cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry>,
-    /// The spine of each blend construction as a support blend rolls its
-    /// ball on it: its stored chart where a refinement replaced it.
     nested_spines: HashMap<
         &'a cadmpeg_ir::ids::ProceduralSurfaceId,
         std::borrow::Cow<'a, cadmpeg_ir::geometry::CurveGeometry>,
@@ -4038,7 +4025,6 @@ fn stage_nurbs_derived(
     let mut uses = Vec::with_capacity(derived.len());
     for record in derived {
         let pcurve = record.pcurve;
-        // The pcurve runs with its edge, and the interval of a use runs with the coedge.
         let coedge = coedges.get(record.coedge);
         let against =
             coedge.is_some_and(|coedge| coedge.sense == cadmpeg_ir::topology::Sense::Reversed);
@@ -4314,13 +4300,9 @@ pub fn complete_boundaries(
 }
 
 struct LoopUse {
-    /// Slot of the pcurve.
     slot: usize,
-    /// Whether no other coedge uses the pcurve.
     movable: bool,
-    /// Whether the pcurve is a line.
     line: bool,
-    /// The ends of the pcurve in the direction of the coedge.
     ends: [[f64; 2]; 2],
 }
 
@@ -4387,18 +4369,6 @@ fn loop_use_shifts(start: &LoopWalk, chain: &[Option<LoopUse>]) -> Vec<(usize, [
     shifts
 }
 
-/// Moves each pcurve of a loop on a surface of revolution by whole turns so
-/// that it starts where the pcurve of the coedge before it ends. The pcurves
-/// on a periodic B-spline surface stay on the period that the stream states: a
-/// stream can state the interval of a FIN pcurve against the FIN. A pcurve
-/// that one coedge alone uses moves; the chain starts at a line pcurve, which
-/// states the parameters of its edge, where the loop holds one. The interval
-/// of a use runs in the coedge's direction; the range of the pcurve itself runs
-/// in the edge's direction.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(super) fn align_periodic_loop_pcurves(
     ctx: &DecodeContext<'_>,
     brep: &mut ProjectedBrep,
@@ -4652,7 +4622,6 @@ mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy, ResourceLimits};
     use std::sync::{Arc, Mutex};
 
-    /// An isoparametric pcurve runs with its edge. The interval of its use runs with the coedge.
     #[test]
     fn the_interval_of_a_derived_use_runs_with_its_coedge() {
         use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveMetadata};

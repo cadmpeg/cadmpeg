@@ -141,9 +141,7 @@ fn order_contradicts_roster<'a>(
 
 #[derive(Debug, Clone, Copy)]
 enum PlacedChild<'a> {
-    /// Prototype index of the `FastLoad` roster.
     Roster(usize),
-    /// Child-part name of the external-reference entries.
     Named(&'a str),
 }
 

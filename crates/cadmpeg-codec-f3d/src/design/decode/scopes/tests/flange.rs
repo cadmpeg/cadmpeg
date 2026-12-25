@@ -2,12 +2,10 @@
 
 use crate::test_support::write_marked_reference;
 use cadmpeg_test_support::bytes::put_u32;
-/// A synthetic frame plus the offsets the reader is expected to derive.
 struct EdgeFlangeFrame {
     bytes: Vec<u8>,
     paired_at: usize,
 }
-/// Write the result rows at their 15-byte stride.
 fn write_result_rows(
     bytes: &mut [u8],
     first_reference: usize,

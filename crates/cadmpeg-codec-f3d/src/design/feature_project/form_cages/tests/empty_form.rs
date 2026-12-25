@@ -291,8 +291,6 @@ fn a_cage_object_of_another_form_that_names_its_own_form_keeps_the_reading() {
     assert_eq!(assumed(&losses), 1);
 }
 
-/// The Form scope set of a scope holds the Form scopes of its stream and no
-/// scope of another kind or stream.
 #[test]
 fn the_form_scope_set_holds_the_form_scopes_of_the_scope_stream() {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};

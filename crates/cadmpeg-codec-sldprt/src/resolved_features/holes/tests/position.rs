@@ -440,9 +440,6 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
         .contains_key("DissectableChildren"));
 }
 
-/// A history whose roster order differs from the Keywords order: each record
-/// keeps the serialized position in its id and the construction order in its
-/// `ordinal`.
 fn reordered_sketch(
     template: &crate::records::Feature,
     serialized: u32,

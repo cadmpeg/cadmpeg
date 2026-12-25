@@ -10,17 +10,14 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
-/// The distance in millimetres below which two stored positions agree.
 const POSITION_TOLERANCE: f64 = 1.0e-5;
 
-/// The shape of an object, in the space of its placement.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct StoredShape {
     faces: usize,
     vertices: Vec<Point3>,
 }
 
-/// The shape of each body of a model.
 #[derive(Debug)]
 pub(super) struct StoredShapes<'a>(HashMap<&'a str, StoredShape>);
 
@@ -119,8 +116,6 @@ impl<'a> StoredShapes<'a> {
         Self(shapes)
     }
 
-    /// The shape of `bodies` together. `None` where the model does not hold
-    /// one of them, or where they have no vertex.
     pub(super) fn of(&self, bodies: &[BodyId]) -> Option<StoredShape> {
         let mut all = StoredShape::default();
         for body in bodies {
@@ -133,8 +128,6 @@ impl<'a> StoredShapes<'a> {
 }
 
 impl StoredShape {
-    /// Whether `other` is this shape moved by `transform`, by the count of
-    /// faces and the positions of the vertices.
     pub(super) fn is_moved_to(&self, other: &Self, transform: Transform) -> bool {
         if self.faces != other.faces || self.vertices.len() != other.vertices.len() {
             return false;
@@ -151,7 +144,6 @@ impl StoredShape {
     }
 }
 
-/// Whether each of `points` is at one of `targets`.
 fn covers(targets: &[Point3], points: &[Point3]) -> bool {
     let mut targets = targets.to_vec();
     targets.sort_unstable_by(|a, b| a.x.total_cmp(&b.x));

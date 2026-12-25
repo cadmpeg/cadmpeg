@@ -21,8 +21,6 @@ pub(crate) fn source_attribute(
     Ok(())
 }
 
-/// Puts text of the file into the source attributes, and charges the control
-/// characters that it leaves out.
 pub(crate) fn source_text(
     attributes: &mut BTreeMap<NonBlankString, String>,
     losses: &mut Vec<LossNote>,

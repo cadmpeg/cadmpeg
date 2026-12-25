@@ -199,7 +199,6 @@ impl schemars::JsonSchema for Identity {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        // A strict end assertion also refuses a trailing line break.
         let pattern = format!(
             r"^[a-z0-9]+:[^:#{SCHEMA_WHITESPACE}]+:[^:#{SCHEMA_WHITESPACE}]+#[^#{SCHEMA_WHITESPACE}]+(?![\s\S])"
         );
@@ -391,11 +390,6 @@ impl Display for Identity {
     }
 }
 
-/// Return the Unicode scalar at `index` and the number of bytes it occupies.
-///
-/// `str` guarantees valid UTF-8, so this decoder needs no error arm. Keeping
-/// the decoder here makes the identity grammar available to const evaluation;
-/// `str::chars` is not const on the supported toolchain.
 const fn decode_scalar(bytes: &[u8], index: usize) -> (u32, usize) {
     let first = bytes[index];
     if first < 0x80 {
@@ -675,8 +669,6 @@ fn push_percent_byte<E>(byte: u8, push: &mut impl FnMut(char) -> Result<(), E>) 
     push(char::from(HEX[usize::from(byte & 0x0f)]))
 }
 
-/// Pushes `value`, with each character that `escapes` selects as `%HH` per
-/// UTF-8 byte.
 fn push_percent_encoded<E>(
     value: &str,
     escapes: impl Fn(char) -> bool,

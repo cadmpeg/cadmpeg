@@ -2507,21 +2507,12 @@ struct UnresolvedDesign {
     value_only_parameters: usize,
     layout_assumed_parameters: std::collections::BTreeMap<[u8; 16], usize>,
     formula_mismatches: usize,
-    /// Parameters and expression literals rendered in a display unit no
-    /// settled document statement gives, as (parameters, literal uses).
     display_assumed: (usize, usize),
-    /// Parameters rendered in the document unit against a unit record that
-    /// states another display unit, as (parameters, literal uses). Expression
-    /// literals are not counted.
     display_conflicts: (usize, usize),
     sketches: usize,
     sketch_entities: usize,
     sketch_constraints: usize,
-    /// Relations transferred as native relations because their constraint
-    /// maps hold unresolved loci.
     sketch_relation_map_native: usize,
-    /// Dimension relations transferred as native relations because their
-    /// parameter record did not project.
     sketch_relation_parameter_native: usize,
     features: usize,
     feature_states: usize,
@@ -2537,10 +2528,7 @@ struct UnresolvedDesign {
     assembly_face_sketches: usize,
     assembly_face_entities: usize,
     assembly_face_constraints: usize,
-    /// State-2 sketch points whose paired operands stay native.
     paired_associations: usize,
-    /// Spline-point relations whose spline did not resolve, or whose point
-    /// does not lie on the resolved polynomial curve.
     native_spline_points: usize,
     extrusion_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     revolve_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2714,9 +2702,6 @@ fn project_root_product(
     Ok(definition)
 }
 
-/// States the document properties. A part or an assembly has a root definition,
-/// which holds the summary fields and the named properties. Every other
-/// document holds its named properties itself.
 fn project_document_properties(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -2735,8 +2720,6 @@ fn project_document_properties(
         )?);
         AttributeTarget::ProductDefinition(root_product_id())
     } else {
-        // The source attributes of the document hold every summary field but
-        // the category.
         metadata.unmapped += usize::from(metadata.category.is_some());
         AttributeTarget::Document
     };
@@ -3657,17 +3640,13 @@ struct MetadataProjection {
     description: Option<String>,
     part_number: Option<String>,
     category: Option<String>,
-    /// Bits set when two nonempty values of one summary field disagree.
     conflicts: u8,
-    /// The named properties outside the summary fields, in source order.
     named: Vec<NamedProperty>,
-    /// The name, the type and the text of each property in `named`.
     stated: HashSet<(String, std::mem::Discriminant<AttributeValue>, String)>,
     unmapped: usize,
 }
 
 struct NamedProperty {
-    /// The key of the native property record.
     key: IdentityKey,
     name: String,
     value: AttributeValue,

@@ -64,8 +64,6 @@ fn product_occurrence(carrier: &DesignComponentOccurrence) -> Occurrence {
     occurrence
 }
 
-/// The occurrences that `scope` places among `carriers` and `references`, and
-/// whether a loss names its pasted placement.
 fn joined(
     scope: DesignParameterScope,
     references: &[crate::records::xref::XrefReference],

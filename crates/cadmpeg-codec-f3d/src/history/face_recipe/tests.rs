@@ -79,8 +79,6 @@ fn bounded_face_nodes_use_the_clause_to_cross_a_four_face_edge() {
         assert_eq!(index.resolve_loop(&operand), None);
     }
 }
-/// Face 100 gains an inner loop whose one closed edge 20, at vertex 5, it
-/// shares with face 104.
 fn topology_with_inner_loop() -> AsmHistoricalTopology {
     let mut topology = tetrahedron_topology();
     topology.faces.push(104);
@@ -112,8 +110,6 @@ fn topology_with_inner_loop() -> AsmHistoricalTopology {
     }
     topology
 }
-/// Add operand 4 for face 104 and a node for the closed edge between faces
-/// 100 and 104. The node has one endpoint clause with the fan `fan`.
 fn add_closed_edge_node(operand: &mut DesignFaceOperand, fan: [i32; 2]) {
     let mut reference = operand.recipe_references[3].clone();
     reference.selector_offset = 4;
@@ -159,7 +155,6 @@ fn a_one_clause_node_binds_a_closed_edge_by_the_fan_at_its_one_vertex() {
     add_closed_edge_node(&mut operand, [4, 1]);
     assert_eq!(index.resolve(&operand), None);
 }
-/// Add face `face` with one loop of the two edges `edges`.
 fn add_two_edge_face(topology: &mut AsmHistoricalTopology, face: i64, edges: [i64; 2]) {
     let loop_ = face + 100;
     let first = face * 10;
@@ -194,8 +189,6 @@ fn add_edge(topology: &mut AsmHistoricalTopology, edge: i64, vertices: [i64; 2])
 fn singleton_lanes() -> Vec<BTreeSet<i64>> {
     (100..=107).map(|face| BTreeSet::from([face])).collect()
 }
-/// Whether the corner walk at `vertex` from edge 10 and face 100 matches
-/// `ordinals` in their stored order, without the vertex shape gates.
 fn corner_walk_without_gates(index: &FaceRecipeIndex, vertex: i64, ordinals: &[i32]) -> bool {
     let corners = &index.corners[&vertex];
     let mut incidence = super::FastMap::<_, Vec<_>>::default();
@@ -231,8 +224,6 @@ fn endpoint_fans_retain_multiplicity_and_cyclic_adjacency() {
     assert!(!fan_matches(&[0, 0, 2, 3], &[10, 11, 12, 13], &lanes));
     assert!(!fan_matches(&[0, 1, 2], &[10, 11, 12, 13], &lanes));
 }
-/// The index of the faces of `loops`, a `(face, edges of its one loop)` list,
-/// over the `(edge, start vertex, end vertex)` list `edges`.
 fn index_of_loops(edges: &[(i64, i64, i64)], loops: &[(i64, &[i64])]) -> FaceRecipeIndex {
     let mut topology = AsmHistoricalTopology::default();
     for &(edge, start_vertex, end_vertex) in edges {
@@ -267,8 +258,6 @@ fn index_of_loops(edges: &[(i64, i64, i64)], loops: &[(i64, &[i64])]) -> FaceRec
     }
     FaceRecipeIndex::new(&topology)
 }
-/// The edges of `edges` that endpoint clauses `clauses` bind between the
-/// faces 100 and 101, which are prefix operands zero and one.
 fn clause_edges(index: &FaceRecipeIndex, clauses: &[&[i32]], edges: &[i64]) -> Vec<i64> {
     let node = crate::records::topology::face::DesignFaceRecipeStructure {
         root: 0,
@@ -315,8 +304,6 @@ fn counted_shell_program_reports_work_exhaustion() {
         )
         .is_err());
 }
-/// Add a second tetrahedron, faces 110 to 113, with the shape of faces 100 to
-/// 103.
 fn twin_tetrahedra() -> AsmHistoricalTopology {
     let mut topology = tetrahedron_topology();
     let twin = tetrahedron_topology();
@@ -376,8 +363,6 @@ fn twin_tetrahedra() -> AsmHistoricalTopology {
         );
     topology
 }
-/// Let the first Design reference of each operand also name the twin face,
-/// and add a second Design reference of the operand that names `second`.
 fn name_twins(operand: &mut DesignFaceOperand, second: impl Fn(i64) -> Vec<i64>) {
     let mut seconds = Vec::new();
     for (ordinal, reference) in (0..).zip(&mut operand.recipe_references) {

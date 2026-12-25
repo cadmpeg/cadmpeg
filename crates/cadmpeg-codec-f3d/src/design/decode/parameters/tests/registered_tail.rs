@@ -65,9 +65,6 @@ fn parameter_registered_tail_resolves_full_record_identity_and_refuses_wrong_typ
     }
 }
 
-/// A feature input or dimension with discriminator `6` and a registered plain
-/// tail is a parameter; a stray flag byte after the target and a truncated tail
-/// are not.
 #[test]
 fn parameter_registered_tail_admits_discriminator_six_feature_inputs() {
     let radius = |owner: Option<u32>, kind: &str, unit: Option<&str>| {

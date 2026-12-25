@@ -274,7 +274,6 @@ pub(crate) fn native_envelope_fixture(source: &[u8]) -> Vec<u8> {
     output
 }
 
-/// The sector size of the shared CFB fixture.
 pub(crate) const CFB_SECTOR: usize = 512;
 
 pub(crate) fn cfb_sector_mut(file: &mut [u8], sector: usize) -> &mut [u8] {

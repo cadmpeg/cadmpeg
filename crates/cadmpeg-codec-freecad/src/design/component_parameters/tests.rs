@@ -15,9 +15,6 @@ use crate::FcstdCodec;
 const REVERSED: &str = "fcstd:design:parameter#Pad:Reversed";
 const OFFSET: &str = "fcstd:design:parameter#Plane:AttachmentOffset.Base.z";
 
-/// A reversed pad with the label `Rib`, a datum plane 3 mm above the sketch
-/// that it is attached to, and a box whose length stores `stored` and is bound
-/// to `formula`.
 fn decode(stored: f64, formula: &str) -> DecodeResult {
     let document = format!(
         r#"<Document SchemaVersion="4" FileVersion="1">
@@ -66,7 +63,6 @@ fn is_charged(decoded: &DecodeResult, code: FreecadLossCode) -> bool {
     decoded.report().losses.iter().any(|loss| loss.code == code)
 }
 
-/// The operation of object `name`, as text.
 fn operation(ir: &CadIr, name: &str) -> String {
     let feature = ir
         .design
@@ -79,7 +75,6 @@ fn operation(ir: &CadIr, name: &str) -> String {
         .to_string()
 }
 
-/// The expression of the box's length, which reads the parameter `id`.
 fn assert_reads(decoded: &DecodeResult, id: &str) {
     let length = parameter(decoded.ir(), "fcstd:design:parameter#Box:Length").unwrap();
     let wire = serde_erase::json::to_value(&length.definition).unwrap();
@@ -102,7 +97,6 @@ fn a_formula_reads_a_boolean_that_no_expression_binds() {
         let wire = serde_erase::json::to_value(&flag.definition).unwrap();
         assert_eq!(wire["value"]["value"]["text"], "true", "{wire}");
         assert_reads(&decoded, REVERSED);
-        // The pad reads the same parameter.
         assert!(operation(decoded.ir(), "Pad").contains(REVERSED));
     }
 }

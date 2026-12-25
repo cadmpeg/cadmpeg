@@ -35,17 +35,11 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
 }
 
 struct Case {
-    /// What the test is about, for assertion context.
     label: &'static str,
-    /// `None` builds the structural fixture, which declares nothing at all.
     declarations: Option<EnvelopeDeclarations>,
-    /// Registry id the document must classify into.
     id: &'static str,
-    /// Whether every declaration selects a grammar this codec implements.
     admitted: bool,
-    /// The `rse_db_schema` entry, absent when the document declares no schema.
     schema: Option<&'static str>,
-    /// The `meta_stream_version` entry, absent when no metadata stream declares one.
     meta_version: Option<&'static str>,
 }
 
@@ -312,7 +306,6 @@ fn inspect_and_decode_do_not_invent_a_kernel_layer_without_kernel_evidence() {
         .all(|loss| { loss.code != InventorLossCode::KernelDialectUnverified.kind() }));
 }
 
-/// The coverage counts one decode of `bytes` reported.
 fn coverage(bytes: &[u8]) -> std::collections::BTreeMap<String, usize> {
     wire::field_or_default::<std::collections::BTreeMap<String, usize>>(
         &(InventorCodec

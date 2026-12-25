@@ -6,9 +6,6 @@ use std::collections::{HashMap, HashSet};
 use super::{clone, property, PropertyRecord};
 use crate::native::ObjectRecord;
 
-/// Whether the design states `object` as a feature because `Draft` made it: a
-/// clone, or an object with a stored shape whose class is not read. The
-/// product layer states an array, and the process a resource of a CAM job.
 pub(super) fn is_feature(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     clone::is_clone(object, properties) || is_unread(object, properties)
 }
@@ -23,7 +20,6 @@ fn is_unread(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
         && !crate::product::copies::is_draft_array(object, properties)
 }
 
-/// The module in the package `draftobjects` and the class that `proxy` names.
 pub(super) fn class(proxy: &PropertyRecord) -> Option<(&str, Option<&str>)> {
     if proxy.type_name != "App::PropertyPythonObject" {
         return None;
@@ -35,7 +31,6 @@ pub(super) fn class(proxy: &PropertyRecord) -> Option<(&str, Option<&str>)> {
     })
 }
 
-/// The objects of `objects` for which [`is_feature`] holds.
 pub(crate) fn features<'a>(
     objects: &'a [ObjectRecord],
     properties: &[PropertyRecord],

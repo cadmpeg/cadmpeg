@@ -196,7 +196,6 @@ fn rigid_group(feature: &Feature) -> &cadmpeg_ir::design::ops::assembly::RigidGr
     group
 }
 
-/// A joint origin feature.
 fn joint_origin(key: &str) -> Feature {
     design(
         key,
@@ -1109,8 +1108,6 @@ fn a_motion_link_of_a_revolute_joint_and_a_slider_couples_their_features() {
     );
 }
 
-/// Two motion records that bind one scope leave its motion unread: the joint
-/// is stated rigid, and a loss names the assumption.
 #[test]
 fn a_joint_of_two_motion_records_is_rigid_with_a_loss() {
     let joint = joint(
@@ -1355,8 +1352,6 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
     }
 }
 
-/// A joint origin is a datum of its own feature's definition: the joint
-/// picks it through the path to that definition's occurrence.
 #[test]
 fn a_datum_of_another_definition_is_picked_through_its_occurrence() {
     let pair = joint(
@@ -1387,8 +1382,6 @@ fn a_datum_of_another_definition_is_picked_through_its_occurrence() {
     assert_eq!(datum.context, Some(PickContext::Occurrence(path(&["b"]))));
 }
 
-/// The occurrence keys an operand stores below its occurrence name the
-/// occurrences they carry: the pick reaches the carried occurrence.
 #[test]
 fn an_operand_key_that_names_a_child_occurrence_reaches_it() {
     let carried = joint(

@@ -39,7 +39,6 @@ fn surface_extrusion(
     )
 }
 
-/// A plane face perpendicular to the +z travel direction at `z` centimetres.
 fn plane_face_at(ordinal: u32, z: f64) -> PmDcFeatureProperty {
     plane_surface_with(ordinal, None, z)
 }
@@ -56,7 +55,6 @@ fn tilted_plane_face(ordinal: u32, z: f64, v_axis: [f64; 3]) -> PmDcFeaturePrope
 
 const FROM_TO_SLOTS: [(usize, u32); 4] = [(10, 20), (17, 21), (13, 22), (18, 23)];
 
-/// A plane face through `origin` centimetres with the given axes.
 fn framed_plane_face(
     ordinal: u32,
     origin: [f64; 3],
@@ -96,16 +94,12 @@ fn from_to_properties(
     ]
 }
 
-/// A curve of the profile sketch fixture, in millimetres of the sketch plane.
 #[derive(Clone, Copy)]
 pub(super) enum Shape {
     Line([f64; 2], [f64; 2]),
     Point([f64; 2]),
-    /// Centre and radius.
     Circle([f64; 2], f64),
-    /// Centre and radius; the angles are 0 to pi/2.
     Arc([f64; 2], f64),
-    /// A line through a point along the first axis of the plane.
     InfiniteLine([f64; 2]),
 }
 
@@ -126,8 +120,6 @@ impl Member {
     }
 }
 
-/// Puts `members` into the profile sketch of `index`. Entities that are not
-/// projected neutrally make `incomplete` true.
 pub(super) fn add_profile_members(
     index: &mut crate::feature::ProjectionIndex<'_>,
     members: &[Member],
@@ -193,9 +185,6 @@ pub(super) fn add_profile_members(
     }
 }
 
-/// A from-to surface extrusion between two faces whose profile sketch is
-/// placed by `matrix` (centimetres) and holds the given entities. Entities
-/// that are not projected neutrally make `incomplete` true.
 fn from_to_over_sketch(
     start: PmDcFeatureProperty,
     end: PmDcFeatureProperty,
@@ -270,14 +259,10 @@ fn ordered_over(shapes: &[Shape]) -> bool {
 
 #[test]
 fn from_to_profile_bounds_cover_points_circles_and_arcs() {
-    // The gap is positive at y up to 51.4 mm, so the highest point decides.
     assert!(ordered_over(&[Shape::Point([0.0, 50.0])]));
     assert!(!ordered_over(&[Shape::Point([0.0, 52.0])]));
-    // A circle of centre (0, 40) reaches y = 40 + r:
-    // r = 10 reaches 50, r = 12 reaches 52.
     assert!(ordered_over(&[Shape::Circle([0.0, 40.0], 10.0)]));
     assert!(!ordered_over(&[Shape::Circle([0.0, 40.0], 12.0)]));
-    // A quarter arc ends at the top of its circle.
     assert!(ordered_over(&[Shape::Arc([0.0, 40.0], 10.0)]));
     assert!(!ordered_over(&[Shape::Arc([0.0, 40.0], 12.0)]));
     assert!(!ordered_over(&[
@@ -315,9 +300,7 @@ fn from_to_profile_bounds_exclude_construction_and_other_sketches() {
 fn from_to_unbounded_curves_keep_nonparallel_planes_native() {
     let near = Shape::Line([0.0, 0.0], [10.0, 0.0]);
     assert!(ordered_over(&[near]));
-    // A line without ends has no bounds, so the order is not defined.
     assert!(!ordered_over(&[near, Shape::InfiniteLine([0.0, 0.0])]));
-    // Parallel planes have a point-independent gap and project without it.
     let members = [Member::profile(Shape::InfiniteLine([0.0, 0.0]))];
     assert!(from_to_over_sketch(
         plane_face_at(21, 1.0),
@@ -468,8 +451,6 @@ fn from_to_surface_extrusion_bounds_the_travel_crossing_by_a_cosine() {
     assert!(build(2.0e-6).is_some());
 }
 
-/// Projects a surface extrusion whose profile selection names a kernel wire of
-/// straight `edges` in the plane of a sketch that holds the `lines`.
 fn surface_extrusion_over_wire(
     lines: &[[(f64, f64); 2]],
     edges: &[[(f64, f64); 2]],

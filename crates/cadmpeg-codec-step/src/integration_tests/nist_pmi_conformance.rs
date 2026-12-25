@@ -65,9 +65,7 @@ pub(super) fn decode_specimen(name: &str) -> &'static DecodeResult {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Range {
-    /// Signed lower and upper deviations from the nominal.
     Deviations(f64, f64),
-    /// Lower and upper limit values.
     Limits(f64, f64),
 }
 
@@ -125,8 +123,6 @@ impl Dimension {
 struct Tolerance {
     kind: GeometricToleranceKind,
     magnitude: f64,
-    /// Datum-reference compartments in precedence order; a common datum
-    /// joins its identifications with `-`.
     datums: Vec<String>,
     modifiers: Vec<ToleranceModifier>,
 }

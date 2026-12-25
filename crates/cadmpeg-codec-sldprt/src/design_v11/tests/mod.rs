@@ -703,9 +703,6 @@ fn a_configuration_that_is_not_active_has_its_stored_state() {
     assert_no_design_findings(&ir);
 }
 
-/// A part with the three built-in planes, a sketch on the Top plane, and an
-/// extrude of it, whose v10 records state a rectangle sketch with a
-/// horizontal and a vertical dimension and a blind extrusion.
 fn sketch_and_extrude() -> (
     CadIr,
     crate::native::SldprtNative,

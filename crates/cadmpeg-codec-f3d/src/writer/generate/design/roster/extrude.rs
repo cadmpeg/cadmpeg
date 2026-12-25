@@ -40,7 +40,6 @@ pub(in crate::writer::generate::design) struct ExtrudeRecords {
     pub(in crate::writer::generate::design) selection: SelectionRecords,
     pub(in crate::writer::generate::design) along: [u32; 3],
     pub(in crate::writer::generate::design) taper: [u32; 3],
-    /// The side face of each loop entry and the body.
     results: ResultRecords,
 }
 

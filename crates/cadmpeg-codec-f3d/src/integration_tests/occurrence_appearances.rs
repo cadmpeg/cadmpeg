@@ -102,8 +102,6 @@ fn an_occurrence_appearance_applies_to_its_instance() {
     }
 }
 
-/// The root component is above every occurrence. Its record names it, with or
-/// without its instance record.
 #[test]
 fn an_appearance_of_the_root_component_reaches_every_instance() {
     for beside in [None, Some(400)] {
@@ -146,8 +144,6 @@ fn the_nearest_occurrence_gives_the_appearance() {
     }
 }
 
-/// The physical-material library id does not say whether the appearance of a
-/// body is that of its material or set on it.
 #[test]
 fn a_body_with_an_appearance_of_the_material_library_charges_the_assumption() {
     for material in ["PrismMaterial-018", "Acrylic black mat"] {

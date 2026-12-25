@@ -25,9 +25,6 @@ fn binding(id: &str, body: &BodyId, appearance: &str) -> AppearanceBinding {
     }
 }
 
-/// A body-override record repeating the assignment's appearance is examined
-/// before the real override when it sorts first; it must not consume the
-/// body's override, so the real override still binds and is charged.
 #[test]
 fn a_repeat_of_the_assigned_appearance_does_not_consume_the_override() {
     let first = body("1");

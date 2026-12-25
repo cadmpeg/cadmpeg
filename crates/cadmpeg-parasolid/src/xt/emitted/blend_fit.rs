@@ -25,8 +25,6 @@ use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPole
 use super::replay_solves::{CompactInputKey, KeySink};
 use crate::xt::flight::{lock, Claim, Flights, Landing};
 
-/// Departure of a fitted section from the exact section: the linear
-/// resolution, 1e-8 m.
 const BLEND_FIT_TOLERANCE_MM: f64 = 1.0e-5;
 const BLEND_FIT_LIMIT_MM: f64 = 1.0e-3;
 const SEED_SPANS: usize = 4;
@@ -52,22 +50,13 @@ pub(crate) struct BlendFit {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum FitFailure {
-    /// A side is neither an analytic or NURBS surface, an analytic support
-    /// pair, nor a rolling ball.
     Unsupported,
-    /// The face's vertices do not invert onto the spine.
     SpineInterval,
-    /// A side has no foot near the ball centre at a spine parameter.
     Foot { side: usize, s: f64 },
-    /// The ball centre does not solve at a spine parameter.
     Center { s: f64 },
-    /// The ball does not touch a side at its radius.
     Contact { side: usize, s: f64 },
-    /// The section is a half turn, which has no minor arc.
     HalfTurn { s: f64 },
-    /// No fit within the split depth or the span count.
     SpanLimit,
-    /// The fitted sections form no surface.
     Surface,
 }
 
@@ -119,28 +108,16 @@ pub(crate) struct BlendGeometry<'a, 'ctx> {
     surface_feet: [Vec<Option<super::evaluate::HoistedFoot>>; 2],
     radius: f64,
     refusal: RefCell<Option<CodecError>>,
-    /// Centre solves spent, against [`MAX_CENTER_SOLVES`].
     center_solves: Cell<usize>,
-    /// Fallback centre solves spent outside cached exact spines.
     fallback_solves: Cell<usize>,
-    /// The spine parameter of the last point inverted, which seeds the next.
     last_parameter: RefCell<Option<f64>>,
-    /// The surface parameters of the last foot on each NURBS support surface.
     nurbs_seeds: RefCell<Vec<NurbsSeedEntry>>,
-    /// The exact spine of each choice of side candidates, once solved over a
-    /// stored spine chart.
     exact_spines: RefCell<Vec<ExactSpineEntry>>,
-    /// The exact contact track of `(members[0], members[1], side)`.
     exact_tracks: RefCell<Vec<ExactTrackEntry>>,
-    /// The exact spines every build of a blend over the same carriers shares.
     solved_spines: &'a SolvedSpines,
-    /// The stored spine's points and parameters when it is a polyline.
     polyline: Option<SpinePolyline>,
-    /// Whether the spine is a spline that ends where it starts.
     closed_spline: bool,
-    /// The first failure of the current fit.
     failure: Cell<Option<FitFailure>>,
-    /// The side whose foot the last centre solve did not find.
     foot_miss: Cell<Option<usize>>,
 }
 
@@ -264,7 +241,6 @@ impl SpinePolyline {
 
 struct SplineSample {
     parameter: f64,
-    /// The parameter step to the samples beside it.
     step: f64,
     point: Point3,
 }
@@ -508,7 +484,6 @@ impl<'a, 'ctx> Side<'a, 'ctx> {
 pub(crate) struct Wedge<'a> {
     members: [&'a SurfaceGeometry; 2],
     feet: [Option<super::evaluate::HoistedFoot>; 2],
-    /// Sign of the side of each member's natural normal the ball is on.
     outside: [f64; 2],
 }
 
@@ -644,13 +619,11 @@ const MAX_POLYLINE_FALLBACK_SOLVES: usize = 8;
 // resource-cap: MAX_NESTED_POLYLINE_FALLBACK_SOLVES = 4
 const MAX_NESTED_POLYLINE_FALLBACK_SOLVES: usize = 4;
 const WINDOW_BOUNDARY_FRACTION: f64 = 1.0e-6;
-/// Smallest `|n1 × n2|²` of two transversal support offsets.
 const MIN_CENTER_TRANSVERSALITY: f64 = 1.0e-8;
 const COINCIDENT_OFFSETS_MM: f64 = 1.0e-7;
 const EDGE_STEP_TOLERANCE_MM: f64 = 1.0e-11;
 // resource-cap: MAX_EDGE_STEPS = 4
 const MAX_EDGE_STEPS: usize = 32;
-/// Smallest `|n1 × n2|²` of a wedge's two members at its edge.
 const MIN_EDGE_TRANSVERSALITY: f64 = 1.0e-8;
 
 const LOCAL_SEARCH_FRACTION: f64 = 0.1;

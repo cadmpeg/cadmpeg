@@ -80,7 +80,6 @@ fn frame(origin: (f64, f64, f64), normal: (f64, f64, f64), u_axis: (f64, f64, f6
     }
 }
 
-/// `frame` places the marker `(10, 20)` of a support-frame sketch at `expected`.
 #[track_caller]
 fn assert_reads_markers_locally(frame: &Frame, expected: (f64, f64, f64)) {
     let transform = frame.transform(MARKER_SKETCH);
@@ -145,8 +144,6 @@ fn support_frames_read_markers_as_sketch_coordinates() {
     }
 }
 
-/// The three kinds that place a sketch on its support plane's frame read the
-/// pair locally; a bore sketch on the same frame keeps the model components.
 #[test]
 fn support_plane_sketch_kinds_read_markers_as_sketch_coordinates() {
     let frame = frame((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, -1.0));

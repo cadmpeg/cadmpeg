@@ -100,7 +100,6 @@ fn read_revolution(
     with_test_context(|ctx| super::read_revolution(ctx, data, reader, scale, archive, depth))
 }
 
-/// Appends the knot count and each knot.
 fn push_knots(bytes: &mut Vec<u8>, knots: &[f64]) {
     push_i32(bytes, i32::try_from(knots.len()).expect("test count"));
     for knot in knots {
@@ -387,8 +386,6 @@ fn a_knot_reconstruction_refusal_names_no_byte() {
     );
 }
 
-/// The pole reader refuses a non-finite pole at the pole's first byte, so the
-/// refusal names the coordinate triple it read and not the byte after it.
 #[test]
 fn a_nonfinite_pole_is_refused_at_the_pole_first_byte() {
     let mut bytes = vec![0xa5, 0xa5, 0xa5];
@@ -431,8 +428,6 @@ fn an_invalid_knot_is_refused_at_the_knot_first_byte() {
     }
 }
 
-/// `read_poles` refuses a pole whose scaled coordinate overflows at the pole's
-/// first byte rather than at the byte after it.
 #[test]
 fn an_unscalable_pole_is_refused_at_the_pole_first_byte() {
     let mut bytes = vec![0xa5, 0xa5, 0xa5];
