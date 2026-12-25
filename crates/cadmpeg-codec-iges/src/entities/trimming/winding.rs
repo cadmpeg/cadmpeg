@@ -12,7 +12,6 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Sense;
 
 use super::super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
@@ -404,9 +403,6 @@ fn turn_of(points: &[[f64; 2]], axis: usize, length: f64) -> Option<Turn> {
 fn corner_parameters(geometry: &SolvedCurveGeometry) -> Option<Vec<f64>> {
     match geometry {
         SolvedCurveGeometry::Nurbs(nurbs) if nurbs.degree() == 1 => Some(nurbs.knots().to_vec()),
-        SolvedCurveGeometry::Polyline(polyline) => {
-            Some(polyline.parameters()?.map(FiniteReal::get).collect())
-        }
         SolvedCurveGeometry::Transformed(placed) => corner_parameters(placed.basis()),
         _ => None,
     }
