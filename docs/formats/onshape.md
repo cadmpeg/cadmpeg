@@ -174,7 +174,9 @@ sketch takes its legacy attachment plane or, without one, the frame of its
 support face. When the rollback response for a feature's input state is
 absent and a body feature at or after that index exists, the reader reads the
 input state as the final snapshot topology and charges
-`snapshot.input-state-assumed` once for that feature.
+`snapshot.input-state-assumed` once for that feature. A snapshot does not state
+which body holds a face, an edge or a vertex. Where it has several bodies, a
+sketch constraint on a model vertex or edge names no producing feature.
 
 ### Legacy symmetric extrusion bound
 

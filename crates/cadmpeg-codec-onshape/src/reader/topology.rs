@@ -138,7 +138,7 @@ pub(crate) struct State {
     complete_vertices: bool,
     /// The vertices of the bodies, each with its point in millimetres where it states one.
     vertices: BTreeMap<String, Option<[f64; 3]>>,
-    /// The body of each vertex and edge.
+    /// The body of each vertex and edge, where the state gives it.
     owners: BTreeMap<String, String>,
 }
 pub(crate) struct Inputs<'a> {
@@ -425,12 +425,17 @@ impl<'a> Inputs<'a> {
                         ),
                     );
                 }
-                return load_response(
+                let mut state = load_response(
                     response,
                     ordinal,
                     feature,
                     &mut self.sampling_report.borrow_mut(),
-                );
+                )?;
+                // The snapshot does not state the body of a vertex or an edge.
+                if state.input.bodies.len() > 1 {
+                    state.owners.clear();
+                }
+                return Ok(state);
             }
             return Err(format!(
                 "bodydetails for rollback index {ordinal} is missing"
@@ -1581,7 +1586,7 @@ impl State {
         Ok(())
     }
 
-    /// The body that holds the vertex or edge `id`.
+    /// The body that holds the vertex or edge `id`, where the state gives it.
     pub(in crate::reader) fn owner(&self, id: &str) -> Option<&str> {
         self.owners.get(id).map(String::as_str)
     }
