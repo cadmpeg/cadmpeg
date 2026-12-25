@@ -3,8 +3,8 @@
 
 use crate::design::edge_resolve::group_edges::{GroupEdges, Treatment};
 use crate::design::edge_resolve::{reads_edge_recipe, resolved_edge_operand};
-use crate::ids::native_stream;
-use crate::records::topology::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::topology::{
     construction::DesignConstructionOperandGroup,
     edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand},
     historical_context::AsmFaceBoundary,

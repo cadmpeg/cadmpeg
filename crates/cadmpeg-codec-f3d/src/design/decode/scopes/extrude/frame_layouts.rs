@@ -33,10 +33,10 @@ use crate::layout::shifted_extrude_offset_profile_extent_lane as offset_lane;
 use crate::layout::shifted_extrude_prologue as shifted;
 use crate::layout::shifted_reference_aware_extrude_class_323_symmetric_prefix as class_323_symmetric;
 use crate::layout::shifted_reference_aware_extrude_scope_prefix as shifted_to_faces;
-use crate::records::feature::extrude::{
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
 };
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 #[derive(Clone, Copy)]
 pub(in crate::design::decode::scopes) struct ScopeFrame<'a> {

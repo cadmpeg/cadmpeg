@@ -21,8 +21,8 @@ const EPS_MOVE_FACE_MOTION_ROUNDING: f64 = 32.0 * f64::EPSILON;
 use crate::design::components::neutral_affine;
 use crate::history::face_motion::FaceMotion;
 use crate::loss::F3dLossCode;
-use crate::records::feature::direct_face::DesignMoveOperation;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::direct_face::DesignMoveOperation;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 fn step(motion: &FaceMotion) -> Option<TransformStep> {
     Some(match motion {

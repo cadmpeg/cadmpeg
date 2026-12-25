@@ -13,12 +13,12 @@ use crate::design::decode::sketch::bind_sketch_graph;
 use crate::design::sketch_project::SketchProjectInputs;
 use crate::design::test_support::parameter_record;
 use crate::design::test_support::project_sketch_design;
-use crate::ids::feature_input_topology_id;
-use crate::ids::{
+use cadmpeg_f3d_native::ids::feature_input_topology_id;
+use cadmpeg_f3d_native::ids::{
     neutral_dimension_constraint_id, neutral_feature_id_parts, neutral_parameter_id_parts,
     neutral_sketch_curve_id, neutral_sketch_point_id,
 };
-use crate::records::{
+use cadmpeg_f3d_native::records::{
     entity_header::{DesignEntityHeader, DESIGN_MODULE_SKETCH},
     sketch_geometry::SketchPoint,
     sketch_placement::DesignSketchPlacement,
@@ -109,12 +109,12 @@ fn sketch_geometry_identity_uses_owner_and_native_persistent_ids() {
     let spatial = SpatialSketchId::mint("f3d:model:spatial-sketch#Design/A@10").unwrap();
     let other_spatial = SpatialSketchId::mint("f3d:model:spatial-sketch#Design/A@11").unwrap();
     assert_ne!(
-        crate::ids::neutral_spatial_sketch_point_id(&spatial, 42),
-        crate::ids::neutral_spatial_sketch_point_id(&other_spatial, 42)
+        cadmpeg_f3d_native::ids::neutral_spatial_sketch_point_id(&spatial, 42),
+        cadmpeg_f3d_native::ids::neutral_spatial_sketch_point_id(&other_spatial, 42)
     );
     assert_ne!(
-        crate::ids::neutral_spatial_sketch_curve_id(&spatial, 42, 0),
-        crate::ids::neutral_spatial_sketch_curve_id(&other_spatial, 42, 0)
+        cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&spatial, 42, 0),
+        cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&other_spatial, 42, 0)
     );
 }
 
@@ -141,64 +141,82 @@ fn governing_dimension_identity_uses_parameter_identity() {
 fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
     let placement = |stream: &str| DesignSketchPlacement {
         display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .unwrap(),
 
         id: format!("f3d:{stream}:design-sketch-placement#0"),
         scope_record_index: Some(10),
-        entity_id: crate::records::identity::DesignEntityId::try_from(format!("{stream}_100"))
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(format!(
+            "{stream}_100"
+        ))
+        .expect("valid entity ID"),
 
         visibility: None,
 
-        class_tag: crate::records::references::DesignClassTag::try_from("356".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "356".to_owned(),
+        )
+        .unwrap(),
         record_index: 11,
 
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
-            .unwrap(),
-    };
-    let header = |stream: &str| DesignEntityHeader {
-        id: format!("f3d:{stream}:design-entity-header#0"),
-        byte_offset: 0,
-
-        entity_id: crate::records::identity::DesignEntityId::try_from(format!("{stream}_100"))
-            .expect("valid entity ID"),
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
-        optional_slot_present: true,
-        registration: crate::records::entity_header::DesignEntityRegistration::new(
-            Some(DESIGN_MODULE_SKETCH.to_owned()),
-            Some(crate::records::entity_header::SketchHeaderReferences {
-                record_reference: None,
-                record_reference_offset: 0,
-                references: vec![30]
-                    .into_iter()
-                    .zip(vec![0])
-                    .map(|(value, offset)| crate::records::identity::Located { value, offset })
-                    .collect(),
-            }),
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "259".to_owned(),
         )
-        .expect("valid module registration"),
+        .unwrap(),
     };
+    let header =
+        |stream: &str| DesignEntityHeader {
+            id: format!("f3d:{stream}:design-entity-header#0"),
+            byte_offset: 0,
+
+            entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(format!(
+                "{stream}_100"
+            ))
+            .expect("valid entity ID"),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "300".to_owned(),
+            )
+            .unwrap(),
+            optional_slot_present: true,
+            registration:
+                cadmpeg_f3d_native::records::entity_header::DesignEntityRegistration::new(
+                    Some(DESIGN_MODULE_SKETCH.to_owned()),
+                    Some(
+                        cadmpeg_f3d_native::records::entity_header::SketchHeaderReferences {
+                            record_reference: None,
+                            record_reference_offset: 0,
+                            references: vec![30]
+                                .into_iter()
+                                .zip(vec![0])
+                                .map(|(value, offset)| {
+                                    cadmpeg_f3d_native::records::identity::Located { value, offset }
+                                })
+                                .collect(),
+                        },
+                    ),
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()),
+                )
+                .expect("valid module registration"),
+        };
     let point = |stream: &str| {
-        SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+        SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
             id: format!("f3d:{stream}:sketch-point#0"),
             record_index: 20,
             owner_reference: None,
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("301".to_owned())
                 .unwrap(),
             byte_offset: 0,
             coordinate_offset: 89,
-            companion: crate::records::sketch_geometry::SketchPointCompanion {
+            companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
                 incident_curves: Vec::new(),
             },
-            record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
+            record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
                 std::num::NonZeroU64::new(20).unwrap(),
-                crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State0,
                 None,
                 0.0,
             ),
@@ -208,29 +226,38 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
         .unwrap()
     };
     let relation = |stream: &str| {
-        SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
-            id: format!("f3d:{stream}:sketch-relation#30"),
-            record_index: 30,
-            class_tag: crate::records::references::DesignClassTag::try_from("302".to_owned())
+        SketchRelation::try_new(
+            cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
+                id: format!("f3d:{stream}:sketch-relation#30"),
+                record_index: 30,
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "302".to_owned(),
+                )
                 .unwrap(),
-            byte_offset: 0,
-            state_offset: 0,
-            owner_reference: 100,
-            owner_entity_id: None,
-            auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
-            rectangular_counted_reference_count: None,
-            members: (vec![SketchRelationMember::from_index(20)])
-                .try_into()
-                .expect("uniform member resolution"),
-            owner_reference_offset: 0,
-            definition: crate::records::sketch_relations::SketchRelationDefinition::new(0, None)
-                .expect("valid relation definition"),
-            entity_genesis: None,
-            return_members: (vec![SketchRelationReturnMember::from_index(20)])
-                .try_into()
-                .expect("uniform member resolution"),
-            raw_bytes: vec![0; 160],
-        })
+                byte_offset: 0,
+                state_offset: 0,
+                owner_reference: 100,
+                owner_entity_id: None,
+                auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+                    Vec::new(),
+                ),
+                rectangular_counted_reference_count: None,
+                members: (vec![SketchRelationMember::from_index(20)])
+                    .try_into()
+                    .expect("uniform member resolution"),
+                owner_reference_offset: 0,
+                definition:
+                    cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+                        0, None,
+                    )
+                    .expect("valid relation definition"),
+                entity_genesis: None,
+                return_members: (vec![SketchRelationReturnMember::from_index(20)])
+                    .try_into()
+                    .expect("uniform member resolution"),
+                raw_bytes: vec![0; 160],
+            },
+        )
         .unwrap()
     };
 
@@ -263,7 +290,10 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
 
     let mut overflowing_header = header("A");
     overflowing_header.entity_id =
-        crate::records::identity::DesignEntityId::from_parts("A", u64::from(u32::MAX) + 101);
+        cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts(
+            "A",
+            u64::from(u32::MAX) + 101,
+        );
     let mut losses = Vec::new();
     bind_sketch_graph(
         &[overflowing_header],

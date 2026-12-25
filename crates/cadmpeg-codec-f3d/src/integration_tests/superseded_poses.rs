@@ -3,12 +3,12 @@
 
 use cadmpeg_core::serde_erase::json;
 
-use crate::records::xref::XrefCurrentPose;
 use crate::test_support::appended_records::with_records;
 use crate::test_support::body_map_fixture::f3d_with_breps_and_design;
 use crate::test_support::component_design::nested_local_component_design;
 use crate::test_support::local_reference;
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
+use cadmpeg_f3d_native::records::xref::XrefCurrentPose;
 
 const CHILD_COMPONENT: u64 = 300;
 const CHILD: u64 = 402;

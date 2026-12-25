@@ -8,12 +8,12 @@ use std::collections::HashSet;
 use super::ScopedExtrudeProfileResolution;
 use crate::design::geometry::atomic_sketch_regions;
 use crate::design::profiles::PlanarProfileRef;
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::topology::extrude_selection::{
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionMember,
 };
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 pub(super) fn text_glyph_selection(

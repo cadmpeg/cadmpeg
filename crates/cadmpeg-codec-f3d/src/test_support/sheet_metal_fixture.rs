@@ -5,7 +5,7 @@
 use super::push_reference_u64;
 use super::record_archive::RecordArchive;
 use super::sheet_metal_rule::{Rule, ALLOWANCE_GUID, RULE_GUID};
-use crate::records::sheet_metal_settings::{PRESENTATION_GUID, SETTINGS_GUID};
+use cadmpeg_f3d_native::records::sheet_metal_settings::{PRESENTATION_GUID, SETTINGS_GUID};
 
 const OPERATION_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
 const UNFOLD_GUID: &str = "EC187027-FF97-48A3-8031-F923807E630B";

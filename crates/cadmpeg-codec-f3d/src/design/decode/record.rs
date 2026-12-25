@@ -36,7 +36,7 @@ impl<'a> DesignRecord<'a> {
     }
 
     pub(crate) fn id(&self) -> String {
-        crate::ids::native_scoped_id(self.stream, "design-entity", self.entity)
+        cadmpeg_f3d_native::ids::native_scoped_id(self.stream, "design-entity", self.entity)
     }
 
     pub(crate) fn given_up(

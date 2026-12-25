@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalFaceSample,
     AsmHistoricalPoint, AsmHistoricalRelation, SharedHistoricalNurbsSurface,
 };
@@ -131,23 +131,26 @@ fn two_bodies(one: &[[f64; 2]], other: &[[f64; 2]]) -> AsmHistoricalTopology {
     const SHIFT: i64 = 1000;
     let (first, second) = (prism(one), prism(other));
     let relations =
-        |own: &crate::history_records::SharedVec<AsmHistoricalRelation>,
-         more: &crate::history_records::SharedVec<AsmHistoricalRelation>| {
+        |own: &cadmpeg_f3d_native::history_records::SharedVec<AsmHistoricalRelation>,
+         more: &cadmpeg_f3d_native::history_records::SharedVec<AsmHistoricalRelation>| {
             let more = more.iter().map(|relation| AsmHistoricalRelation {
                 owner_ref: relation.owner_ref + SHIFT,
                 member_refs: relation.member_refs.iter().map(|id| id + SHIFT).collect(),
             });
             own.iter().cloned().chain(more).collect::<Vec<_>>()
         };
-    let bindings =
-        |own: &crate::history_records::SharedVec<AsmHistoricalCarrierBinding>,
-         more: &crate::history_records::SharedVec<AsmHistoricalCarrierBinding>| {
-            let more = more.iter().map(|binding| AsmHistoricalCarrierBinding {
-                entity: binding.entity + SHIFT,
-                carrier: binding.carrier + SHIFT,
-            });
-            own.iter().cloned().chain(more).collect::<Vec<_>>()
-        };
+    let bindings = |own: &cadmpeg_f3d_native::history_records::SharedVec<
+        AsmHistoricalCarrierBinding,
+    >,
+                    more: &cadmpeg_f3d_native::history_records::SharedVec<
+        AsmHistoricalCarrierBinding,
+    >| {
+        let more = more.iter().map(|binding| AsmHistoricalCarrierBinding {
+            entity: binding.entity + SHIFT,
+            carrier: binding.carrier + SHIFT,
+        });
+        own.iter().cloned().chain(more).collect::<Vec<_>>()
+    };
     let mut coedges = first.coedge_topology.to_vec();
     coedges.extend(second.coedge_topology.iter().cloned().map(|mut coedge| {
         coedge.owner_loop += SHIFT;

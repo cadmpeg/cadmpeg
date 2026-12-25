@@ -27,8 +27,10 @@ impl TestEncode for F3dCodec {
     }
 }
 
-pub(crate) fn f3d_native(ir: &cadmpeg_ir::document::CadIr) -> crate::native::F3dNative {
-    crate::native::F3dNative::load_inner(
+pub(crate) fn f3d_native(
+    ir: &cadmpeg_ir::document::CadIr,
+) -> cadmpeg_f3d_native::native::F3dNative {
+    cadmpeg_f3d_native::native::F3dNative::load_inner(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         ir.native
             .namespace_any("f3d")
@@ -81,11 +83,11 @@ pub(crate) fn decode_full_with_options(
 
 pub(crate) struct F3dNativeMut<'a> {
     ir: &'a mut cadmpeg_ir::document::CadIr,
-    native: crate::native::F3dNative,
+    native: cadmpeg_f3d_native::native::F3dNative,
 }
 
 impl std::ops::Deref for F3dNativeMut<'_> {
-    type Target = crate::native::F3dNative;
+    type Target = cadmpeg_f3d_native::native::F3dNative;
 
     fn deref(&self) -> &Self::Target {
         &self.native
@@ -116,7 +118,7 @@ pub(crate) fn f3d_native_mut(ir: &mut cadmpeg_ir::document::CadIr) -> F3dNativeM
         .native
         .namespace_any("f3d")
         .map(|namespace| {
-            crate::native::F3dNative::load_inner(
+            cadmpeg_f3d_native::native::F3dNative::load_inner(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 namespace,
             )
@@ -129,7 +131,7 @@ pub(crate) fn f3d_native_mut(ir: &mut cadmpeg_ir::document::CadIr) -> F3dNativeM
 
 pub(crate) fn add_empty_f3d_native(ir: &mut cadmpeg_ir::document::CadIr) {
     assert!(ir.native.namespace_any("f3d").is_none());
-    crate::native::F3dNative::default()
+    cadmpeg_f3d_native::native::F3dNative::default()
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
@@ -139,7 +141,7 @@ pub(crate) fn add_empty_f3d_native(ir: &mut cadmpeg_ir::document::CadIr) {
 
 pub(crate) fn update_f3d_native<R>(
     ir: &mut cadmpeg_ir::document::CadIr,
-    update: impl FnOnce(&mut crate::native::F3dNative) -> R,
+    update: impl FnOnce(&mut cadmpeg_f3d_native::native::F3dNative) -> R,
 ) -> R {
     let mut native = f3d_native_mut(ir);
     update(&mut native)

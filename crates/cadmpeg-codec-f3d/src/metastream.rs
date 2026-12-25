@@ -6,10 +6,10 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::CodecError;
 
-use crate::bytes::{lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
-use crate::records::entity_header::SegmentTypeData;
-use crate::records::references::tagged_row;
 use cadmpeg_core::text::is_guid_hyphenated;
+use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
+use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
+use cadmpeg_f3d_native::records::references::tagged_row;
 
 /// Serializer magic that selects the modern `MetaStream` header group.
 pub(crate) const MODERN_SERIALIZER_MAGIC: u32 = 1234;
@@ -521,7 +521,7 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
         let type_guid_offset = require(at.checked_add(4), "type GUID", at)?;
         let (type_guid, next) = require(
             lp_graphic(bytes, at, 1..=256).and_then(|(guid, next)| {
-                crate::records::mesh::DesignRelaxedGuidText::try_from(guid.to_owned())
+                cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(guid.to_owned())
                     .ok()
                     .map(|guid| (guid, next))
             }),
@@ -535,9 +535,11 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
                 if guid.is_empty() {
                     Some((None, next))
                 } else {
-                    crate::records::mesh::DesignRelaxedGuidText::try_from(guid.to_owned())
-                        .ok()
-                        .map(|guid| (Some(guid), next))
+                    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                        guid.to_owned(),
+                    )
+                    .ok()
+                    .map(|guid| (Some(guid), next))
                 }
             }),
             "base type GUID",
@@ -583,7 +585,7 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
                     field: "type entity ids",
                     offset: ids_at,
                 })?;
-            entity_rows.push(crate::records::identity::Located {
+            entity_rows.push(cadmpeg_f3d_native::records::identity::Located {
                 value,
                 offset: u64::try_from(offset).map_err(|_| ParseFailure {
                     field: "type entity ids",
@@ -597,8 +599,8 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
             type_guid,
             type_guid_offset: u64_from_index(type_guid_offset),
             base_type_guid: base_type_guid.map_or(
-                crate::records::entity_header::BaseTypeGuid::Absent,
-                |value| crate::records::entity_header::BaseTypeGuid::Guid {
+                cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
+                |value| cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
                     value,
                     offset: u64_from_index(base_type_guid_offset),
                 },
@@ -606,7 +608,7 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
             version,
             version_offset: u64_from_index(version_offset),
             module: module.to_owned(),
-            entities: crate::records::identity::ReferenceRun::located(entity_rows),
+            entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(entity_rows),
         });
     }
 
@@ -727,9 +729,11 @@ pub(crate) struct RawIndexedRecordHeader {
 }
 
 impl RawIndexedRecordHeader {
-    pub(crate) fn design_class_tag(&self) -> Option<crate::records::references::DesignClassTag> {
+    pub(crate) fn design_class_tag(
+        &self,
+    ) -> Option<cadmpeg_f3d_native::records::references::DesignClassTag> {
         let s = std::str::from_utf8(&self.class_tag).ok()?;
-        crate::records::references::DesignClassTag::try_from(s.to_owned()).ok()
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from(s.to_owned()).ok()
     }
 }
 
@@ -738,7 +742,7 @@ pub(crate) struct IndexedRecordOffsets {
     offsets_pool: Vec<usize>,
     /// Pre-sorted `(record_index, start, len)` slices into `offsets_pool`.
     entries: Vec<(u32, usize, usize)>,
-    by_record_index: crate::history_records::fast_map::FastMap<u32, (usize, usize)>,
+    by_record_index: cadmpeg_f3d_native::history_records::fast_map::FastMap<u32, (usize, usize)>,
 }
 
 impl IndexedRecordOffsets {
@@ -755,7 +759,7 @@ impl IndexedRecordOffsets {
         order.sort_unstable_by_key(|&(record_index, offset)| (record_index, offset));
         let mut offsets_pool = Vec::with_capacity(order.len());
         let mut entries = Vec::new();
-        let mut by_record_index = crate::history_records::fast_map::FastMap::default();
+        let mut by_record_index = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
         let mut i = 0_usize;
         while i < order.len() {
             let record_index = order[i].0;
@@ -831,7 +835,7 @@ impl IndexedRecordOffsets {
 pub(crate) struct IndexedRecordHeader {
     pub(crate) offset: usize,
     pub(crate) record_index: u32,
-    pub(crate) class_tag: crate::records::references::DesignClassTag,
+    pub(crate) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
 }
 
 pub(crate) fn raw_indexed_record_header_at(
@@ -1091,7 +1095,7 @@ mod tests {
             types[0]
                 .base_type_guid
                 .value()
-                .map(crate::records::mesh::DesignRelaxedGuidText::as_str),
+                .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str),
             Some(base)
         );
         assert_eq!(types[0].version, 3);
@@ -1104,13 +1108,13 @@ mod tests {
         assert_eq!(types[1].type_guid.as_str(), second);
         assert_eq!(
             types[1].base_type_guid,
-            crate::records::entity_header::BaseTypeGuid::Absent
+            cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent
         );
 
         assert_eq!(types[1].version, 7);
         assert_eq!(
             types[1].module,
-            crate::records::entity_header::DESIGN_MODULE_SKETCH
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH
         );
         assert_eq!(
             types[1].entities.values().copied().collect::<Vec<_>>(),
@@ -1122,13 +1126,13 @@ mod tests {
             types[2]
                 .base_type_guid
                 .value()
-                .map(crate::records::mesh::DesignRelaxedGuidText::as_str),
+                .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str),
             Some(second)
         );
         assert_eq!(types[2].version, 11);
         assert_eq!(
             types[2].module,
-            crate::records::entity_header::DESIGN_MODULE_BODY
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY
         );
         assert_eq!(
             types[2].entities.values().copied().collect::<Vec<_>>(),
@@ -1158,15 +1162,17 @@ mod tests {
                 design_type.type_guid.as_str()
             );
             assert_eq!(u32_at(design_type.version_offset), design_type.version);
-            if let crate::records::entity_header::BaseTypeGuid::Guid { value, offset } =
-                &design_type.base_type_guid
+            if let cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
+                value,
+                offset,
+            } = &design_type.base_type_guid
             {
                 assert_eq!(string_at(*offset, 36), value.as_str());
             }
             let Some(entities) = design_type.entities.located_rows() else {
                 panic!("parsed entity locations");
             };
-            for crate::records::identity::Located {
+            for cadmpeg_f3d_native::records::identity::Located {
                 value: entity_id,
                 offset,
             } in entities

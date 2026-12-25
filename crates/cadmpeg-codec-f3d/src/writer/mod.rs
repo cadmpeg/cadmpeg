@@ -25,7 +25,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::CadIr;
 
 use crate::container::ContainerScan;
-use crate::native::F3dNative;
+use cadmpeg_f3d_native::native::F3dNative;
 
 pub(crate) struct KeptArchive<'a> {
     bytes: &'a [u8],
