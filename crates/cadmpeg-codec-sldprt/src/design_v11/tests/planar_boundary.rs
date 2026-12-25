@@ -217,6 +217,22 @@ fn a_planar_surface_takes_the_edges_that_its_object_names() {
     let picks = walked_boundary(Vec::new(), vec![edge(1), edge(2)]);
     assert_eq!(picks.map(|picks| picks.len()), Some(2));
     assert_eq!(walked_boundary(Vec::new(), vec![edge(1), None]), None);
+
+    // An identity can be that of an edge or that of a face, which bounds nothing by itself.
+    let identity = |class: &str| {
+        let hop = crate::carchive::reader::WalkedFaceHop {
+            class: class.to_owned(),
+            fid: 7,
+            ts: 1,
+            own: 2_u32.to_le_bytes().to_vec(),
+            wraps: None,
+        };
+        Some(WalkedEntity::Identity(Box::new(hop)))
+    };
+    let picks = walked_boundary(Vec::new(), vec![identity("moStartEdgeIdRep_c")]);
+    assert_eq!(picks.map(|picks| picks.len()), Some(1));
+    let face = identity("moExtensionSurfIdRep_c");
+    assert_eq!(walked_boundary(Vec::new(), vec![face]), None);
 }
 
 /// The history record of a feature without dimensions of its own lists those of its sketch. A

@@ -430,11 +430,10 @@ impl ExactProfiles {
         held.take_while(|(end, _)| *end <= span.end)
             .map(|(_, entity)| entity.as_ref())
             .map(|entity| {
-                entity.filter(|entity| {
-                    matches!(
-                        entity,
-                        WalkedEntity::Edge(_) | WalkedEntity::Identity(_) | WalkedEntity::Beside(_)
-                    )
+                entity.filter(|entity| match entity {
+                    WalkedEntity::Edge(_) | WalkedEntity::Beside(_) => true,
+                    WalkedEntity::Identity(hop) => hop.names_edge(),
+                    _ => false,
                 })
             })
             .collect()
