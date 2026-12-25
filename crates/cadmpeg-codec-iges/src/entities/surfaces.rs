@@ -1850,6 +1850,8 @@ pub(super) fn project(
             );
             continue;
         }
+        let [first_sequence, second_sequence] = [first_sequence, second_sequence]
+            .map(|rail| curve_carrier_sequence(rail, &entries, &records).unwrap_or(rail));
         let first_id = crate::ids::curve(&crate::ids::Stem::directory(first_sequence));
         let first_curve = composite_index.curve_by_id(ir, &first_id);
         let second_id = crate::ids::curve(&crate::ids::Stem::directory(second_sequence));
@@ -1962,8 +1964,8 @@ pub(super) fn project(
             ProceduralSurface::new(
                 crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence)),
                 ProceduralSurfaceDefinition::Ruled {
-                    first: crate::ids::curve(&crate::ids::Stem::directory(first_sequence)),
-                    second: crate::ids::curve(&crate::ids::Stem::directory(second_sequence)),
+                    first: first_id,
+                    second: second_id,
                     cache: None,
                 },
                 Some(

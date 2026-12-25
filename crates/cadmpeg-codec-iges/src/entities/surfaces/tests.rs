@@ -280,6 +280,52 @@ fn offsets_of_each_other_are_given_up() {
     assert_eq!(surfaces[0].id.as_str(), "iges:model:surface#D5");
 }
 
+/// A Type 142 at Directory sequence 7 whose model curve is `model` at
+/// sequence 1, with the pointer targets that it needs.
+fn curve_on_surface(model: OwnedTestEntity) -> [OwnedTestEntity; 4] {
+    [
+        model,
+        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+        OwnedTestEntity::new(
+            106,
+            63,
+            "PCURVE",
+            "00010500",
+            "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        ),
+        OwnedTestEntity::new(142, 0, "CURVSRF", "00010000", "142,0,3,5,1,3;"),
+    ]
+}
+
+#[test]
+fn a_ruled_surface_takes_the_model_curve_of_a_type_142_rail() {
+    let mut entities = Vec::from(curve_on_surface(OwnedTestEntity::new(
+        110,
+        0,
+        "MODEL",
+        "00010000",
+        "110,0,0,0,1,0,0;",
+    )));
+    entities.extend([
+        OwnedTestEntity::new(110, 0, "RAIL", "00010000", "110,0,0,4,1,0,4;"),
+        OwnedTestEntity::new(118, 0, "RULED", "00000000", "118,7,9,0,0;"),
+    ]);
+    let result = decode(owned_test_file(&entities));
+
+    let (surface, definition) = constructed_surface(&result, "iges:model:surface#D11");
+    let ProceduralSurfaceDefinition::Ruled { first, second, .. } = definition else {
+        panic!("{definition:?}");
+    };
+    assert_eq!(first.as_str(), "iges:model:curve#D1");
+    assert_eq!(second.as_str(), "iges:model:curve#D9");
+    assert_eq!(
+        nurbs_surface_at(first_nurbs_surface(&result), 0.5, 0.5),
+        Ok(Point3::new(0.5, 0.0, 2.0)),
+        "{surface:?}"
+    );
+    assert_valid_model(result.ir());
+}
+
 #[test]
 fn decode_skips_a_nurbs_surface_over_its_pole_limit() {
     let decoded = decode(owned_test_file(&[OwnedTestEntity::new(
