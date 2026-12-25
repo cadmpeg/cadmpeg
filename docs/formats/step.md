@@ -3340,8 +3340,7 @@ has no targets; another annotation on it has those of the datum targets. Identif
 typed PMI targets.
 
 A geometric validation property is a `PROPERTY_DEFINITION` named
-`geometric validation property` or `geometric_validation_property`
-(case-insensitive), linked to a representation by
+`geometric validation property` (case-insensitive), linked to a representation by
 `PROPERTY_DEFINITION_REPRESENTATION`. Its definition is either a
 `PRODUCT_DEFINITION_SHAPE` for a part or a `SHAPE_ASPECT` for geometric items.
 When a `SHAPE_ASPECT` resolves to one or more decoded bodies for a transferred

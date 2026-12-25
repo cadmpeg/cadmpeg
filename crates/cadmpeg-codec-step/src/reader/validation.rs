@@ -97,9 +97,7 @@ pub(super) fn decode(
         let Some(name) = name else {
             continue;
         };
-        if name.eq_ignore_ascii_case("geometric validation property")
-            || name.eq_ignore_ascii_case("geometric_validation_property")
-        {
+        if name.eq_ignore_ascii_case("geometric validation property") {
             let description = property.parameters.get(1).and_then(|value| {
                 decode_text(
                     exchange,

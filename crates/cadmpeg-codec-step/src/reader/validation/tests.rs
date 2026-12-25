@@ -532,13 +532,10 @@ fn tessellated_input_keeps_the_stated_quantities_without_a_decode_time_compariso
 }
 
 #[test]
-fn underscored_validation_property_name_decodes_and_claims_shape_aspect_chain() {
+fn validation_property_claims_shape_aspect_chain() {
     let part = part(&[CUBE]);
     let validation =
-        validation_property(&part, 1000, 900, &[Item::Volume("volume measure", 1000.0)]).replace(
-            "'geometric validation property'",
-            "'geometric_validation_property'",
-        );
+        validation_property(&part, 1000, 900, &[Item::Volume("volume measure", 1000.0)]);
     let source = format!(
         "{}#900=SHAPE_ASPECT('','solid data',#{},.F.);\n\
          #901=PROPERTY_DEFINITION('','shape for solid data',#900);\n\
