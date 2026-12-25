@@ -5303,7 +5303,7 @@ fn region_shell_groups(
     components: &[usize],
 ) -> Result<ShellGrouping, crate::curves::GeometryError> {
     if raw.minor < 3 || raw.regions.is_empty() {
-        return Ok(component_shells(components, false));
+        return component_shells(ctx, components, false);
     }
     let mut face_groups =
         ctx.alloc_filled(components.len(), 0usize, "Rhino Brep region face groups")?;
@@ -5321,14 +5321,14 @@ fn region_shell_groups(
             continue;
         };
         if *slot != usize::MAX {
-            return Ok(component_shells(components, true));
+            return component_shells(ctx, components, true);
         }
         *slot = region;
     }
     let mut grouped = BTreeMap::<(usize, usize), Vec<usize>>::new();
     for (face, &region) in face_groups.iter().enumerate() {
         if region == usize::MAX {
-            return Ok(component_shells(components, true));
+            return component_shells(ctx, components, true);
         }
         let shell = grouped.entry((region, components[face])).or_default();
         shell.push(face);
@@ -5347,18 +5347,31 @@ fn region_shell_groups(
     })
 }
 
-/// One shell in a region of its own for each connected group of faces, where
-/// `components` gives the group of each face.
-fn component_shells(components: &[usize], fallback: bool) -> ShellGrouping {
-    ShellGrouping {
-        face_groups: components.to_vec(),
-        shells: disjoint_set::groups(components)
-            .into_iter()
-            .enumerate()
-            .map(|(region, faces)| ShellGroup { region, faces })
-            .collect(),
-        fallback,
+/// One shell in a region of its own for each connected group of faces, in the
+/// order of the labels, where `components` gives the label of each face.
+fn component_shells(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    components: &[usize],
+    fallback: bool,
+) -> Result<ShellGrouping, crate::curves::GeometryError> {
+    let mut face_groups =
+        ctx.alloc_filled(components.len(), 0usize, "Rhino Brep incidence face groups")?;
+    let mut grouped = BTreeMap::<usize, Vec<usize>>::new();
+    for (face, &component) in components.iter().enumerate() {
+        grouped.entry(component).or_default().push(face);
     }
+    let mut shells = Vec::new();
+    for (region, faces) in grouped.into_values().enumerate() {
+        for &face in &faces {
+            face_groups[face] = region;
+        }
+        shells.push(ShellGroup { region, faces });
+    }
+    Ok(ShellGrouping {
+        face_groups,
+        shells,
+        fallback,
+    })
 }
 
 fn append_curve_warnings<P: std::fmt::Display + Copy>(
