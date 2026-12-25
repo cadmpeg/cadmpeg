@@ -360,7 +360,7 @@ fn spline_point_on_the_resolved_curve_is_coincident() {
     };
     with_view(&[], |ctx, _| {
         // The point of the cubic at the parameter 0.001.
-        let on_point = point_at(0.05099999900000001, 0.023928048000000004);
+        let on_point = point_at(0.050_999_999, 0.023_928_048);
         let on_entities =
             HashMap::from([(("segment", 7), &spline_read), (("segment", 3), &on_point)]);
         let projected = project_constraint(

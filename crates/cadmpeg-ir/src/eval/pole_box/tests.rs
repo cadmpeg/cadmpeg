@@ -192,7 +192,7 @@ fn a_periodic_surface_stays_inside_its_boxes() {
         })
         .collect();
     let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(2, (0..9).map(f64::from).collect(), true),
+        NurbsSurfaceAxis::new(2, (0..9).map(f64::from).collect::<Vec<_>>(), true),
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
         NurbsSurfaceLanes::new(rows, None),
         false,

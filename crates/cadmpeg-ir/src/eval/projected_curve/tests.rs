@@ -111,7 +111,6 @@ fn a_projection_onto_a_cone_ends_at_the_plane_of_the_apex() {
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         construction,
         ProceduralCurveDefinition::Projection(payload),
-        None,
     ));
     let swept = SurfaceId::mint("test:projection:surface#swept").unwrap();
     let construction = ProceduralSurfaceId::mint("test:projection:construction#swept").unwrap();

@@ -9,7 +9,7 @@ use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::{
     nurbs::{
         arc::RationalArc, KnotVector, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface,
-        NurbsSurfaceAxis, NurbsSurfaceLanes,
+        NurbsSurfaceAxis,
     },
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -816,6 +816,16 @@ pub(crate) fn read_nurbs_surface_prefix(
         poles,
         reader.position(),
     )
+}
+
+/// The rows of `row_len` values that `values` holds one after the other.
+fn copy_rows<T: Copy>(values: &[T], row_len: usize) -> Result<Vec<Vec<T>>, GeometryError> {
+    if row_len == 0 || !values.len().is_multiple_of(row_len) {
+        return Err(GeometryError::unpositioned(
+            "Rhino surface grid has inconsistent rows",
+        ));
+    }
+    Ok(values.chunks(row_len).map(<[T]>::to_vec).collect())
 }
 
 /// The surface of `orders` over a lattice of `poles`, V fastest, and over

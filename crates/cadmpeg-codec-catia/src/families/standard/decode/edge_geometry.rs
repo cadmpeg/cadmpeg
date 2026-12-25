@@ -587,6 +587,9 @@ pub(super) fn point_on_surface(
         .is_some_and(|distance| distance.abs() <= STANDARD_SURFACE_POINT_TOLERANCE))
 }
 
+/// The curve in which two supports meet, with the range of a line.
+type SupportSection = (CurveGeometry, Option<[f64; 2]>);
+
 /// The line or conic in which the two supports of a spline edge meet, and the
 /// range of a line. `None` where an end of the edge is off a support or two
 /// branches pass both ends.
@@ -597,7 +600,7 @@ pub(super) fn standard_support_section(
     surface_indices: &HashMap<SurfaceId, usize>,
     support: &crate::families::standard::records::StandardCurveSupport,
     points: [usize; 2],
-) -> Result<Option<(CurveGeometry, Option<[f64; 2]>)>, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<Option<SupportSection>, cadmpeg_core::decode::ResourceLimit> {
     let [Some(left), Some(right)] = support
         .faces
         .map(|face| face_surface(ir, bindings, surface_indices, face))
