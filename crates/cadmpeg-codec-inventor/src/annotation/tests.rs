@@ -1446,19 +1446,16 @@ fn edge_selector_record() -> Vec<u8> {
 
 #[test]
 fn edge_selector_topology_must_match_its_body_source_index() {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let payload = edge_selector_record();
     let mut fixture = Fixture::dimension(6, 0, 0.015, -0.015);
-    let selector = edge_selector(&ctx, &fixture.segment(), View::over_retained(&payload))
-        .expect("edge selector");
+    let selector =
+        edge_selector(&fixture.segment(), View::over_retained(&payload)).expect("edge selector");
     assert_eq!(
         (selector.source, selector.item, selector.key),
         (3811, ITEM_AT, KEY)
     );
     fixture.put(BODY_AT, BODY, state_header(78));
-    assert!(edge_selector(&ctx, &fixture.segment(), View::over_retained(&payload)).is_err());
+    assert!(edge_selector(&fixture.segment(), View::over_retained(&payload)).is_err());
 }
 
 const FEATURE_AT: u32 = 50;

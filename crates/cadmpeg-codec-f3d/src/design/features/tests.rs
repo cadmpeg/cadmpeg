@@ -186,3 +186,41 @@ fn an_assembly_item_takes_the_name_of_its_relation_record() {
     }));
     assert_eq!(named(joint), ("Hinge".to_owned(), false));
 }
+
+/// The thread companion of a Hole takes a position after the Hole. The items
+/// after it keep their order, also one without a scope.
+#[test]
+fn the_items_after_a_thread_companion_move_on_with_the_scopes() {
+    use crate::records::feature::scope::DesignScopePayload;
+    use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
+
+    let mut construction: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
+        "form": "standard_extended", "class": "6H", "designation_offset": 100,
+        "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
+        "profile": "ISO Metric profile", "major_diameter": 0.4,
+        "minor_diameter": 0.33, "pitch_diameter": 0.36, "pitch": 0.07,
+        "modeled": false, "angle": 60.0, "face_group_record_indices": [],
+        "extended": {"external": false, "right_handed": true}
+    }))
+    .unwrap();
+    construction.form = DesignThreadForm::CompactExtended(Located {
+        value: std::num::NonZeroU32::new(10).unwrap(),
+        offset: 0,
+    });
+    let thread = DesignParameterScope::empty(
+        &format!("{STREAM}:design-parameter-scope#12"),
+        DesignScopePayload::Thread(Some(construction)),
+        12,
+    );
+    let scopes = [
+        scope(STREAM, DesignFeatureKind::Hole, 10),
+        thread,
+        scope(STREAM, DesignFeatureKind::Extrude, 20),
+    ];
+    let timeline = crate::test_support::reverse_normal::timeline_in(STREAM, &[10, 20, 30]);
+    let order = ordinals(&scopes, &[timeline]);
+    assert_eq!(order.item_position(STREAM, 12), Some(1));
+    assert_eq!(order.item_position(STREAM, 20), Some(2));
+    assert!(order.is_item(STREAM, 20));
+    assert_eq!(order.items[&(STREAM, 30)], 3);
+}

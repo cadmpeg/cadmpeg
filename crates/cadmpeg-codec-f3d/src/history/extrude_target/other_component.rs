@@ -9,21 +9,19 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 
-use super::{
-    changed_faces, crosses_travel, equal_target, exact_plane, profile_frame, sole,
-    transitions_between,
-};
+use super::{changed_faces, crosses_travel, equal_target, exact_plane, profile_frame, sole};
 use crate::design::decode::operands::limit_places::LimitPlaces;
-use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
+use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::extrusions::Extrusion;
 use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::design::sketches::Sketch;
 use crate::history::body_closures::stable_ref;
+use crate::history::brep_source::historical_brep_source;
 use crate::history::combine_tools::component_of_context;
 use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
 use crate::history::face_recipe::own_name::named_faces;
 use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
-use crate::history::face_resolution::{effective_faces, historical_brep_source};
+use crate::history::face_resolution::effective_faces;
 use crate::history::face_selections::extrude_selection_state;
 use crate::history::recipe_index::RecipeTopologyCache;
 use crate::history_records::states::unique_history_state;
@@ -259,7 +257,8 @@ impl Inputs<'_> {
             self.naming_spaces,
         )
         .and_then(|component| component.history(document_prefix(&group.id), self.histories))
-        .and_then(|history| {
+        .and_then(|position| {
+            let history = &self.histories[position];
             Some((
                 history,
                 self.entered_state(extrusion.scope, history, ordinals)?,
@@ -374,10 +373,10 @@ impl Inputs<'_> {
         }))
     }
 
-    /// The state of `history` before `scope`: that of the last scope before it
-    /// in the timeline that commits to the history. The highest state of the
-    /// scopes at one position is the state after it. The state is open where a
-    /// scope at that position can commit to several histories, and where a scope
+    /// The state of `history` before `scope`: that of the last timeline item
+    /// before it with a scope that commits to the history. The highest state of
+    /// the scopes of one item is the state after it. The state is open where a
+    /// scope of that item can commit to several histories, and where a scope
     /// that is no timeline item stores no state or no current result, or has no
     /// known position. A history to which no scope with a position commits has its
     /// one state with faces.
@@ -388,7 +387,7 @@ impl Inputs<'_> {
         ordinals: &ScopeOrder<'_>,
     ) -> Option<&'h AsmDeltaState> {
         let stream = native_stream(&scope.id)?;
-        let position = *ordinals.positions.get(&(stream, scope.record_index))?;
+        let position = ordinals.item_position(stream, scope.record_index)?;
         let mut last: Option<(u64, Option<i64>)> = None;
         for other in self.in_stream(stream) {
             let bound = self.history_of(stream, other);
@@ -404,9 +403,7 @@ impl Inputs<'_> {
             if at >= position || last.is_some_and(|(held, _)| held > at) {
                 continue;
             }
-            let is_item = ordinals
-                .positions
-                .contains_key(&(stream, other.record_index));
+            let is_item = ordinals.is_item(stream, other.record_index);
             let state = match other.history_state_id() {
                 Some(id) if history.states().iter().any(|state| state.state_id == id) => {
                     let commits =
@@ -493,16 +490,16 @@ impl Inputs<'_> {
         })
     }
 
-    /// The position of `scope` in the timeline. A scope that changes bodies and
-    /// is no item stands at the item that links it, or else at the item that
-    /// creates its component.
+    /// The position of the timeline item to which `scope` belongs. A scope that
+    /// is no item belongs to the item that links it. One that changes bodies and
+    /// that no item links belongs to the item that creates its component.
     fn position(
         &self,
         stream: &str,
         scope: &DesignParameterScope,
         ordinals: &ScopeOrder<'_>,
     ) -> Option<u64> {
-        let listed = |record| ordinals.positions.get(&(stream, record)).copied();
+        let listed = |record| ordinals.item_position(stream, record);
         listed(scope.record_index).or_else(|| {
             if !can_change_bodies(scope) {
                 return None;
@@ -554,8 +551,9 @@ impl Inputs<'_> {
             let current = &history.states()[state.state];
             let previous = &history.states()[state.previous];
             let (before, after) = history.topology(previous).zip(history.topology(current))?;
-            let earlier = transitions_between(self.histories, history, current, previous)?
-                .into_iter()
+            let earlier = history
+                .interval(current, previous.state_id)?
+                .transitions()
                 .map(|transition| &transition.topology.faces)
                 .flat_map(|faces| faces.updated.iter().chain(&faces.deleted))
                 .filter_map(|slot| exact_plane(&before, *slot))
@@ -563,7 +561,7 @@ impl Inputs<'_> {
             let across = |plane: &AsmHistoricalPlane| {
                 (plane.normal.dot(sweep).abs() - 1.0).abs() <= self.angular_tolerance
             };
-            let planes = changed_faces(self.histories, history, current, previous)?
+            let planes = changed_faces(history, current, previous)?
                 .into_iter()
                 .filter_map(|slot| exact_plane(&after, slot))
                 .filter(|plane| across(plane))

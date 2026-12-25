@@ -48,7 +48,8 @@ use crate::records::feature::timeline_group::DesignTimelineGroup;
 #[derive(Default)]
 pub(super) struct Projected {
     /// One ordered timeline per timeline record that lists an item, in
-    /// stream and `MetaStream` order.
+    /// stream and `MetaStream` order, with the timelines of a flat pattern
+    /// after those of the design.
     pub(super) containers: Vec<Container>,
     /// The features of the items, in member order.
     pub(super) features: Vec<Feature>,
@@ -135,10 +136,13 @@ pub(super) fn project(
     groups: &[DesignTimelineGroup],
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<String, Projected>, CodecError> {
-    let mut streams = BTreeMap::<&str, Vec<&DesignFeatureTimeline>>::new();
+    let mut streams = BTreeMap::<(bool, &str), Vec<&DesignFeatureTimeline>>::new();
     for timeline in timelines {
         if let Some(stream) = native_stream(timeline.id()) {
-            streams.entry(stream).or_default().push(timeline);
+            streams
+                .entry((crate::ids::is_flat_pattern_stream(stream), stream))
+                .or_default()
+                .push(timeline);
         }
     }
     let mut scopes_of = HashMap::<&str, Vec<&DesignParameterScope>>::new();
@@ -163,7 +167,7 @@ pub(super) fn project(
         groups.sort_by_key(|group| group.record_index);
     }
     let mut documents = BTreeMap::<String, Projected>::new();
-    for (stream, mut records) in streams {
+    for ((_, stream), mut records) in streams {
         records.sort_by_key(|timeline| timeline.source_ordinal);
         let item_types = ItemTypes::new(types, stream);
         let stream_groups = groups_of.get(stream).map_or(&[][..], Vec::as_slice);
@@ -445,6 +449,7 @@ impl<'a> StreamOrder<'a> {
         let TimelineRun {
             ordinals: records,
             leaders,
+            ..
         } = timeline_item_ordinals(scopes, &by_record, run).unwrap_or_default();
         let records = beside_thread_companions(records, stored);
         let mut placed = HashMap::<u64, Vec<&Stored<'_>>>::new();

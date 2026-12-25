@@ -15,8 +15,8 @@ use super::Group;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
 
-const POSE_TRANSLATION_MM: f64 = 1.0e-4;
-const POSE_ROTATION: f64 = 1.0e-9;
+pub(super) const POSE_TRANSLATION_MM: f64 = 1.0e-4;
+pub(super) const POSE_ROTATION: f64 = 1.0e-9;
 
 /// The limit of an Extrude that a face of another occurrence states.
 #[derive(Clone, Copy, PartialEq)]
@@ -127,7 +127,7 @@ pub(super) fn starts_by_name(faces: &LimitGroups<'_>, source: &Source<'_>) -> bo
 }
 
 /// The frame that `placement` moves the model frame to.
-fn frame(placement: Transform) -> Option<FrameValue> {
+pub(super) fn frame(placement: Transform) -> Option<FrameValue> {
     let axis = |x, y, z| UnitVector3::new(placement.apply_vector(Vector3::new(x, y, z))?.get());
     Some(FrameValue {
         origin: placement.apply_point(Point3::new(0.0, 0.0, 0.0))?,

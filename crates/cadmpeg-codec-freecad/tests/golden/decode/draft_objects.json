@@ -426,11 +426,20 @@
                   "at": {
                     "kind": "current"
                   },
-                  "native": [
-                    "fcstd:native:property#Block:Base"
-                  ],
                   "picks": {
-                    "kind": "unread"
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "sketch_loop_region",
+                          "value": {
+                            "holes": [],
+                            "outer": 0,
+                            "sketch": "fcstd:design:sketch#Rectangle"
+                          }
+                        }
+                      }
+                    ]
                   }
                 },
                 "source_settings": {},
@@ -1173,189 +1182,13 @@
         {
           "definition": {
             "operation": {
-              "kind": "native",
-              "value": {
-                "kind": "fcstd:Part::Part2DObjectPython",
-                "native_options": {
-                  "fcstd:AttacherEngine": {
-                    "kind": "integer",
-                    "value": {
-                      "kind": "literal",
-                      "value": 0
-                    }
-                  },
-                  "fcstd:AttacherType": {
-                    "kind": "text",
-                    "value": {
-                      "kind": "literal",
-                      "value": "Attacher::AttachEnginePlane"
-                    }
-                  },
-                  "fcstd:AttachmentSupport": {
-                    "kind": "list",
-                    "value": []
-                  },
-                  "fcstd:ChamferSize": {
-                    "kind": "length",
-                    "value": {
-                      "kind": "literal",
-                      "value": 0.0
-                    }
-                  },
-                  "fcstd:Columns": {
-                    "kind": "integer",
-                    "value": {
-                      "kind": "literal",
-                      "value": 1
-                    }
-                  },
-                  "fcstd:FilletRadius": {
-                    "kind": "length",
-                    "value": {
-                      "kind": "literal",
-                      "value": 0.0
-                    }
-                  },
-                  "fcstd:Height": {
-                    "kind": "length",
-                    "value": {
-                      "kind": "literal",
-                      "value": 6.0
-                    }
-                  },
-                  "fcstd:Label": {
-                    "kind": "text",
-                    "value": {
-                      "kind": "literal",
-                      "value": "FilledRectangle"
-                    }
-                  },
-                  "fcstd:Label2": {
-                    "kind": "blank",
-                    "value": ""
-                  },
-                  "fcstd:Length": {
-                    "kind": "length",
-                    "value": {
-                      "kind": "parameter",
-                      "value": "fcstd:design:parameter#Rectangle:Length"
-                    }
-                  },
-                  "fcstd:MakeFace": {
-                    "kind": "bool",
-                    "value": {
-                      "kind": "literal",
-                      "value": true
-                    }
-                  },
-                  "fcstd:MapMode": {
-                    "kind": "integer",
-                    "value": {
-                      "kind": "literal",
-                      "value": 0
-                    }
-                  },
-                  "fcstd:MapPathParameter": {
-                    "kind": "real",
-                    "value": {
-                      "kind": "literal",
-                      "value": 0.0
-                    }
-                  },
-                  "fcstd:MapReversed": {
-                    "kind": "bool",
-                    "value": {
-                      "kind": "literal",
-                      "value": false
-                    }
-                  },
-                  "fcstd:Proxy.class": {
-                    "kind": "text",
-                    "value": {
-                      "kind": "literal",
-                      "value": "Rectangle"
-                    }
-                  },
-                  "fcstd:Proxy.module": {
-                    "kind": "text",
-                    "value": {
-                      "kind": "literal",
-                      "value": "draftobjects.rectangle"
-                    }
-                  },
-                  "fcstd:Rows": {
-                    "kind": "integer",
-                    "value": {
-                      "kind": "literal",
-                      "value": 1
-                    }
-                  },
-                  "fcstd:Visibility": {
-                    "kind": "bool",
-                    "value": {
-                      "kind": "literal",
-                      "value": true
-                    }
-                  }
-                },
-                "source_settings": {}
-              }
+              "kind": "sketch",
+              "value": "fcstd:design:sketch#Rectangle"
             }
           },
           "id": "fcstd:design:feature#Rectangle",
           "name": "FilledRectangle",
-          "native_ref": "fcstd:native:object#Rectangle",
-          "placement": {
-            "after": [
-              {
-                "kind": "fixed",
-                "value": [
-                  [
-                    0.8320697554112066,
-                    -0.4340488298882199,
-                    0.34534263478841104,
-                    120.0
-                  ],
-                  [
-                    0.4857196743770794,
-                    0.8708228887778513,
-                    -0.07578848397759398,
-                    5.0
-                  ],
-                  [
-                    -0.26783636805512184,
-                    0.23080101744417247,
-                    0.9354114443889257,
-                    3.0
-                  ]
-                ]
-              }
-            ],
-            "inputs": [],
-            "resolved": {
-              "origin": {
-                "x": 120.0,
-                "y": 5.0,
-                "z": 3.0
-              },
-              "x_axis": {
-                "x": 0.8320697554112066,
-                "y": 0.4857196743770794,
-                "z": -0.26783636805512184
-              },
-              "y_axis": {
-                "x": -0.4340488298882199,
-                "y": 0.8708228887778513,
-                "z": 0.23080101744417247
-              },
-              "z_axis": {
-                "x": 0.34534263478841104,
-                "y": -0.07578848397759398,
-                "z": 0.9354114443889257
-              }
-            },
-            "resolved_in": {}
-          }
+          "native_ref": "fcstd:native:object#Rectangle"
         },
         {
           "definition": {
@@ -3477,21 +3310,6 @@
                 "kind": "after",
                 "value": {
                   "kind": "feature",
-                  "value": "fcstd:design:feature#Rectangle"
-                }
-              },
-              "bodies": [
-                "fcstd:model:body#Rectangle:Shape:Rectangle.Shape.brp:10%40location1"
-              ],
-              "native_ref": "fcstd:native:object#Rectangle",
-              "poses": [],
-              "status": "current"
-            },
-            {
-              "at": {
-                "kind": "after",
-                "value": {
-                  "kind": "feature",
                   "value": "fcstd:design:feature#Wire"
                 }
               },
@@ -3538,13 +3356,295 @@
           "roots": [
             "fcstd:design:container#document:group"
           ],
-          "unproduced": []
+          "unproduced": [
+            "fcstd:model:body#Rectangle:Shape:Rectangle.Shape.brp:10%40location1"
+          ]
         }
       ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
+      "sketch_entities": [
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 14.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Rectangle:outline-0",
+          "native_options": {},
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Rectangle",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 14.0,
+                  "v": 6.0
+                },
+                "start": {
+                  "u": 14.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Rectangle:outline-1",
+          "native_options": {},
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Rectangle",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 6.0
+                },
+                "start": {
+                  "u": 14.0,
+                  "v": 6.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Rectangle:outline-2",
+          "native_options": {},
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Rectangle",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 6.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Rectangle:outline-3",
+          "native_options": {},
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Rectangle",
+          "source_settings": {}
+        }
+      ],
+      "sketches": [
+        {
+          "id": "fcstd:design:sketch#Rectangle",
+          "loops": [
+            {
+              "kind": "boundary",
+              "value": [
+                {
+                  "entity": "fcstd:design:sketch-entity#Rectangle:outline-0",
+                  "reversed": false
+                },
+                {
+                  "entity": "fcstd:design:sketch-entity#Rectangle:outline-1",
+                  "reversed": false
+                },
+                {
+                  "entity": "fcstd:design:sketch-entity#Rectangle:outline-2",
+                  "reversed": false
+                },
+                {
+                  "entity": "fcstd:design:sketch-entity#Rectangle:outline-3",
+                  "reversed": false
+                }
+              ]
+            }
+          ],
+          "native_options": {
+            "fcstd:AttacherEngine": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:AttacherType": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "Attacher::AttachEnginePlane"
+              }
+            },
+            "fcstd:AttachmentSupport": {
+              "kind": "list",
+              "value": []
+            },
+            "fcstd:ChamferSize": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:Columns": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 1
+              }
+            },
+            "fcstd:FilletRadius": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:Height": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 6.0
+              }
+            },
+            "fcstd:Label": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "FilledRectangle"
+              }
+            },
+            "fcstd:Label2": {
+              "kind": "blank",
+              "value": ""
+            },
+            "fcstd:Length": {
+              "kind": "length",
+              "value": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#Rectangle:Length"
+              }
+            },
+            "fcstd:MakeFace": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            },
+            "fcstd:MapMode": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:MapPathParameter": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:MapReversed": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:Proxy.class": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "Rectangle"
+              }
+            },
+            "fcstd:Proxy.module": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "draftobjects.rectangle"
+              }
+            },
+            "fcstd:Rows": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 1
+              }
+            },
+            "fcstd:Visibility": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            }
+          },
+          "native_ref": "fcstd:native:object#Rectangle",
+          "owner": "fcstd:design:feature#Rectangle",
+          "plane": {
+            "after": [],
+            "inputs": [],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 120.0,
+                "y": 5.0,
+                "z": 3.0
+              },
+              "x_axis": {
+                "x": 0.8320697554112066,
+                "y": 0.4857196743770794,
+                "z": -0.26783636805512184
+              },
+              "y_axis": {
+                "x": -0.4340488298882199,
+                "y": 0.8708228887778513,
+                "z": 0.23080101744417247
+              },
+              "z_axis": {
+                "x": 0.34534263478841104,
+                "y": -0.07578848397759398,
+                "z": 0.9354114443889257
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        }
+      ],
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
@@ -10564,24 +10664,6 @@
             "namespace": "fcstd"
           }
         },
-        "message": "FCStd design object \"fcstd:native:object#Rectangle\" operation Part::Part2DObjectPython is retained natively but has no neutral semantics",
-        "provenance": {
-          "format": "fcstd",
-          "offset": 0,
-          "stream": "Document.xml",
-          "tag": "fcstd:native:object#Rectangle"
-        },
-        "severity": "blocking"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.native-kind-retained",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
         "message": "FCStd design object \"fcstd:native:object#Circle\" operation Part::Part2DObjectPython is retained natively but has no neutral semantics",
         "provenance": {
           "format": "fcstd",
@@ -10680,6 +10762,18 @@
           "tag": "fcstd:native:object#Point"
         },
         "severity": "blocking"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "design.draft-outline-as-curves",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Draft object fcstd:native:object#Rectangle is stated as the curves of its stored outline, which do not follow its stored values; the values are native options of the sketch",
+        "severity": "warning"
       },
       {
         "code": {
@@ -10799,6 +10893,18 @@
           }
         },
         "message": "feature fcstd:design:feature#Wire002: Area, Points, Proxy, ShapeMaterial are not stated in the design operation.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.output-not-stated",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "Feature fcstd:design:feature#Rectangle names output bodies fcstd:model:body#Rectangle:Shape:Rectangle.Shape.brp:10%40location1 that no design state identifies as its results.",
         "severity": "warning"
       }
     ],
