@@ -1693,8 +1693,8 @@ the condition. A text that such a feature takes whole as its `Profile` without p
 Body also keeps its native kind and emits `design.text-outline-unstated`. A text that no extrusion
 or revolution takes as its `Profile` keeps its native kind without this loss.
 
-CADIR decision: any other `Part::Part2DObjectPython` whose Proxy module is in the package
-`draftobjects`, and whose stored shape has a face, is a `Sketch` feature by the same rules
+CADIR decision: any other `Part::Part2DObjectPython` or `Part::FeaturePython` (a Draft wire and a
+Draft B-spline are of the second class) whose Proxy module is in the package `draftobjects`, and whose stored shape has a face, is a `Sketch` feature by the same rules
 (`draft_profiles.FCStd`). The curves are those of the stored shape, so they include the corners that
 `FilletRadius` makes. The stored values, such as `Length` and `Radius`, are native options of the
 sketch, and `design.draft-outline-as-curves` reports that the curves do not follow them. Where the

@@ -231,8 +231,10 @@ fn unstated(text: &ReadFeature, drawn: Drawn, reason: Reason) -> LossNote {
 /// What the Draft object of `feature` draws in its plane, as its stored Proxy
 /// names it. `None` where it is no such object.
 fn drawn(feature: &ReadFeature, source: &Source<'_>) -> Option<Drawn> {
-    if feature.kind != "Part::Part2DObjectPython"
-        || !matches!(feature.operation, ReadOperation::Native(_))
+    if !matches!(
+        feature.kind.as_str(),
+        "Part::Part2DObjectPython" | "Part::FeaturePython"
+    ) || !matches!(feature.operation, ReadOperation::Native(_))
     {
         return None;
     }
