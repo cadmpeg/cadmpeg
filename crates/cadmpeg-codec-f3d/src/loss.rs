@@ -633,6 +633,7 @@ pub(crate) enum F3dLossCode {
     FeatureProfileLengthenedLineAssumed,
     FeatureProfileLineDirectionAssumed,
     FeatureProfileBodyCircleRingsAssumed,
+    /// An Extrude states the stored profiles of a spatial Sketch that its
     FeatureSpatialProfileTransitionAssumed,
     DeleteFaceFrameControlsAssumed,
     SurfaceDeleteFaceWidePrologueAssumed,
