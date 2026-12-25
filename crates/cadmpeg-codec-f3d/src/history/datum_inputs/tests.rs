@@ -141,15 +141,18 @@ fn read_among(
     tokens: &[&str],
     locus: DatumLocus,
 ) -> Vec<DesignDatumInput> {
-    let mut feature = DesignParameterScope::empty(
+    let mut feature = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#1"),
         DesignFeatureKind::Extrude,
         1,
-    );
+    )
+    .unwrap();
     feature
         .try_edit(|draft| draft.history_state_id = Some(4))
         .unwrap();
-    let datum = DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#2"), kind, 2);
+    let datum =
+        DesignParameterScope::try_empty(&format!("{STREAM}:design-parameter-scope#2"), kind, 2)
+            .unwrap();
     let mut scopes = vec![feature, datum];
     let histories = histories
         .iter()

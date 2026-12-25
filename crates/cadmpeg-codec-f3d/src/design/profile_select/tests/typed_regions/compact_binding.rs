@@ -45,14 +45,15 @@ fn a_complete_compact_loop_can_name_the_single_sketch_profile() {
         "compact_tail_flags": [false, false]
     }))
     .unwrap();
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "stream:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: Some(operand),
             ..Default::default()
         })),
         7,
-    );
+    )
+    .unwrap();
     let mut group = group();
     group
         .try_set_members(group.members()[..1].to_vec())

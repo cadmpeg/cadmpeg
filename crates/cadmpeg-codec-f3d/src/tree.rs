@@ -47,8 +47,7 @@ pub(crate) fn state_root_definition(
         return Ok(losses);
     }
     let design = match ir.native.own(token) {
-        Some(namespace) => namespace
-            .arena_iter_as_for_decode::<crate::records::xref::XrefDesign>(ctx, "xref_designs")
+        Some(namespace) => crate::native::iter_xref_designs(ctx, namespace)
             .next()
             .transpose()?,
         None => None,
@@ -467,8 +466,6 @@ pub(crate) fn own_once(
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     instance_scopes: &BTreeMap<OccurrenceId, String>,
 ) -> Result<Owned, CodecError> {
-    use crate::records::feature::assembly_features::DesignComponentOccurrence;
-
     let model = &ir.model;
     let roots = model
         .product_definitions
@@ -874,31 +871,18 @@ pub(crate) fn own_once(
     if !joints.is_empty() {
         let mut native_keys = BTreeMap::new();
         if let Some(namespace) = ir.native.own(token) {
-            for carrier in namespace.arena_iter_as_for_decode::<DesignComponentOccurrence>(
-                ctx,
-                "design_component_occurrences",
-            ) {
+            for carrier in crate::native::iter_component_occurrences(ctx, namespace) {
                 let carrier = carrier?;
                 let (id, key) = carrier_key(&carrier);
                 native_keys.insert(id.to_owned(), key.to_owned());
             }
-            for reference in namespace
-                .arena_iter_as_for_decode::<crate::records::xref::XrefReference>(
-                    ctx,
-                    "xref_references",
-                )
-            {
+            for reference in crate::native::iter_xref_references(ctx, namespace) {
                 let reference = reference?;
                 if let Some((id, key)) = reference_key(&reference) {
                     native_keys.insert(id.to_owned(), key.to_owned());
                 }
             }
-            for scope in namespace
-                .arena_iter_as_for_decode::<crate::records::feature::scope::DesignParameterScope>(
-                    ctx,
-                    "design_parameter_scopes",
-                )
-            {
+            for scope in crate::native::iter_parameter_scopes(ctx, namespace) {
                 let scope = scope?;
                 if let Some((id, key)) = insert_key(&scope) {
                     native_keys.insert(id.to_owned(), key.to_owned());
@@ -1425,7 +1409,7 @@ pub(crate) fn rename_bound<S: std::hash::BuildHasher>(
     let Some(native) = ir.native.own(token) else {
         return Ok(());
     };
-    let mut rows: Vec<DisplayPose> = native.arena_as_for_decode(ctx, "display_poses")?;
+    let mut rows: Vec<DisplayPose> = crate::native::load_display_poses(ctx, native)?;
     let mut changed = false;
     for row in &mut rows {
         let SceneBinding::Bound { occurrence } = &mut row.binding else {

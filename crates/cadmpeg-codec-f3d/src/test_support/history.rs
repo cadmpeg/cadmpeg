@@ -574,7 +574,7 @@ pub(crate) fn history_scope(
     current: Option<i64>,
     previous: Option<i64>,
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(id, kind, record_index);
+    let mut scope = DesignParameterScope::try_empty(id, kind, record_index).unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = current;
@@ -694,7 +694,7 @@ pub(crate) fn referencing_history_scope(
     previous: i64,
     members: Vec<u32>,
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(id, kind, record_index);
+    let mut scope = DesignParameterScope::try_empty(id, kind, record_index).unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(current);

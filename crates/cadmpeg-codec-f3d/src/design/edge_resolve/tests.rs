@@ -52,7 +52,7 @@ fn identity(record_index: u32, candidates: &[(i64, f64)]) -> DesignEdgeIdentityO
 }
 
 fn fixed_scope() -> DesignParameterScope {
-    json::from_value(cadmpeg_core::json!({
+    crate::native::parameter_scope_from_json_value(cadmpeg_core::json!({
         "id": "f3d:test:scope",
         "byte_offset": 0,
         "class_tag": "300",

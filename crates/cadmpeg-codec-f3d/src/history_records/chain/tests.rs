@@ -327,6 +327,18 @@ fn expected_topology(state_id: i64, scope: AsmTopologyScope) -> Option<AsmHistor
     Some(expected)
 }
 
+fn discard_projection_caches(histories: &mut [AsmHistory]) {
+    for history in histories {
+        history.topology_scope = AsmTopologyScope::Retained;
+        for state in history.states_mut() {
+            if let Some(transition) = &mut state.transition {
+                transition.rows.retain_projection_rows();
+            }
+        }
+        history.release_selection_inputs();
+    }
+}
+
 #[test]
 fn reconstructs_every_family_in_both_scopes() {
     let mut history = chain();
@@ -354,7 +366,7 @@ fn reconstructs_every_family_in_both_scopes() {
                 .collect();
             assert_eq!(history.entity_versions(state), versions);
         }
-        crate::history::discard_projection_caches(std::slice::from_mut(&mut history));
+        discard_projection_caches(std::slice::from_mut(&mut history));
     }
     assert!(history.topology(&history.states()[2]).is_none());
 }
@@ -1224,7 +1236,7 @@ fn identity_query_matches_reconstruction_in_both_scopes() {
         ] {
             assert_identity_query(&mut history, &requested);
         }
-        crate::history::discard_projection_caches(std::slice::from_mut(&mut history));
+        discard_projection_caches(std::slice::from_mut(&mut history));
     }
 }
 
@@ -1348,7 +1360,7 @@ fn visiting_states_matches_their_materializations() {
             assert_eq!(visited, expected);
             assert!(expected.values().any(Option::is_some));
             assert!(expected.values().any(Option::is_none));
-            crate::history::discard_projection_caches(std::slice::from_mut(&mut history));
+            discard_projection_caches(std::slice::from_mut(&mut history));
         }
     }
 }

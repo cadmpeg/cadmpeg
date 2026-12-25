@@ -154,12 +154,9 @@ fn projected_at(record: Rows, chain: &[Link], overruled: bool) -> (Vec<Transform
     assert!(losses
         .iter()
         .all(|loss| loss.code != F3dLossCode::OperationPoseDisagrees.kind()));
-    let native = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as::<DesignComponentOccurrence>("design_component_occurrences")
-        .unwrap();
+    let native =
+        crate::native::load_component_occurrences_raw(ir.native.namespace_any("f3d").unwrap())
+            .unwrap();
     let stored = native
         .iter()
         .find(|carrier| carrier.record_index == CONTAINER)

@@ -3720,7 +3720,7 @@ mod adaptive_checkpoint_tests {
         for step in (1..=state_count).rev() {
             let state_id = i64::try_from(step).unwrap();
             let prev = (step > 1).then_some(state_id - 1);
-            let mut s = crate::test_support::history::linked_state(state_id, prev);
+            let mut s = crate::history_records::test_support::linked_state(state_id, prev);
             let faces: Vec<i64> = (1..=state_id).collect();
             s.1 = Some(AsmHistoricalTopology {
                 faces: faces.into(),
@@ -3728,8 +3728,13 @@ mod adaptive_checkpoint_tests {
             });
             states.push(s);
         }
-        let history =
-            crate::test_support::history::history("f3d:history".into(), 0, None, false, states);
+        let history = crate::history_records::test_support::history(
+            "f3d:history".into(),
+            0,
+            None,
+            false,
+            states,
+        );
 
         history.warm_checkpoints_streaming(state_count - 1, |_| {});
         assert!(history.has_checkpoints_through(state_count - 1));

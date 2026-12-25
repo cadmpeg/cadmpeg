@@ -35,7 +35,7 @@ fn point() -> SketchPoint {
         class_tag: class_tag("300"),
         coordinate_offset: 0,
         record_form: SketchPointRecordForm::version11(
-            u64::from(POINT),
+            std::num::NonZeroU64::new(u64::from(POINT)).unwrap(),
             SketchPointClosure::Selector0State0,
             None,
             0.0,

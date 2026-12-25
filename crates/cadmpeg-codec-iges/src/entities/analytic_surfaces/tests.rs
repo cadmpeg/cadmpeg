@@ -109,3 +109,53 @@ fn iges_sphere_radius_remains_positive_when_the_ir_carrier_accepts_signed_radii(
         .message
         .contains("sphere radius is not positive and finite")));
 }
+
+#[test]
+fn iges_torus_admits_spindle_and_horn_radii_and_refuses_non_positive_radii() {
+    for (major, minor) in [("1.0", "2.0"), ("2.0", "2.0")] {
+        let source = owned_test_file(&[
+            OwnedTestEntity::new(116, 0, "CENTER", "00010000", "116,0,0,0,0;"),
+            OwnedTestEntity::new(123, 0, "AXIS", "00010000", "123,0,0,1;"),
+            OwnedTestEntity::new(123, 0, "REFDIR", "00010000", "123,1,0,0;"),
+            OwnedTestEntity::new(
+                198,
+                1,
+                "TORUS",
+                "00000000",
+                format!("198,1,3,{major},{minor},5;"),
+            ),
+        ]);
+        let result = decode(source);
+        assert!(
+            result.report().losses.is_empty(),
+            "major={major} minor={minor}: {:#?}",
+            result.report().losses
+        );
+        assert_eq!(result.ir().geometry.surfaces.len(), 1);
+    }
+
+    for (major, minor) in [
+        ("0.0", "1.0"),
+        ("1.0", "0.0"),
+        ("-1.0", "2.0"),
+        ("2.0", "-1.0"),
+    ] {
+        let source = owned_test_file(&[
+            OwnedTestEntity::new(116, 0, "CENTER", "00010000", "116,0,0,0,0;"),
+            OwnedTestEntity::new(123, 0, "AXIS", "00010000", "123,0,0,1;"),
+            OwnedTestEntity::new(123, 0, "REFDIR", "00010000", "123,1,0,0;"),
+            OwnedTestEntity::new(
+                198,
+                1,
+                "TORUS",
+                "00000000",
+                format!("198,1,3,{major},{minor},5;"),
+            ),
+        ]);
+        let result = decode(source);
+        assert!(result.ir().geometry.surfaces.is_empty());
+        assert!(result.report().losses.iter().any(|loss| loss
+            .message
+            .contains("torus radii are not positive and finite")));
+    }
+}
