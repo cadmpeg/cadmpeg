@@ -2025,8 +2025,9 @@ fn bind_one_extrude_profile_selection_indexed(
         }
         if stays_native(profile) {
             let shown = if cut { cut_away } else { material()? };
-            if let Some(selected) = shown {
-                *profile = ProfileRef::Planar(selected);
+            let shown = shown.map(ProfileRef::Planar);
+            if let Some(selected) = shown.filter(|selected| !unstated(selected)) {
+                *profile = selected;
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(
                     format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; over every other region of its Sketch the step leaves material or air in its reach, and no stored ring contradicts them (DR-4294).")
