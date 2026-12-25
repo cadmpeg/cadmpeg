@@ -45,7 +45,7 @@ pub(super) fn project(
             .unwrap_or_default();
         let (sketch, entities) =
             sketch_records(source, &owner, support).map_err(CodecError::malformed)?;
-        let constraints = constraints::project(source, &entities);
+        let constraints = constraints::project(ctx, source, &entities)?;
         ctx.charge_entities(
             cadmpeg_core::decode::u64_from_index(
                 entities.len() + constraints.points.len() + constraints.relations.len(),

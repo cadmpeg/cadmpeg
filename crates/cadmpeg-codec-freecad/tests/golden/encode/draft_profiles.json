@@ -1,0 +1,266 @@
+{
+  "entries": [
+    {
+      "name": "Document.xml",
+      "payload_len": 109550,
+      "payload_sha256": "229eaf8a39f2a7a8ffb4b6794d82736aa8fdbdc86b6ec27a49f4d278e5e09cbd"
+    },
+    {
+      "name": "StringHasher.Table.txt",
+      "payload_len": 585,
+      "payload_sha256": "15088d0e5c7996fddc2a528ea0bfa9403a3d4952a7676f4b8e3f2779e9b98dfb"
+    },
+    {
+      "name": "Rectangle.Shape.brp",
+      "payload_len": 1944,
+      "payload_sha256": "d911929a0c302617daf151e2ad8ee01fe0eba07d13b67c68343abb68d4ada1cc"
+    },
+    {
+      "name": "OnRectangle.Shape.brp",
+      "payload_len": 5460,
+      "payload_sha256": "5d3c15c86a3fdfd56e04bcca3980bf080c5d8ca37a67c38db6f07a8924993e2f"
+    },
+    {
+      "name": "OnRectangle.Shape.Map.txt",
+      "payload_len": 544,
+      "payload_sha256": "b1b3eaddd6bc27af362e44d47253c3c4bdef09f8d25f4d4732da90f5b6d7370e"
+    },
+    {
+      "name": "Circle.Shape.brp",
+      "payload_len": 1140,
+      "payload_sha256": "e0109e2a6cdc5ffcb109bbb353482150da8e9322345950af3a1e70b8c8d6ea0b"
+    },
+    {
+      "name": "OnCircle.Shape.brp",
+      "payload_len": 3141,
+      "payload_sha256": "7a9538bf7d147b620f0f6b08feb1ade1ad3fcb91d506e9c69300e41e66b4e941"
+    },
+    {
+      "name": "OnCircle.Shape.Map.txt",
+      "payload_len": 375,
+      "payload_sha256": "a31866c9b2fcaed8a180a09002ba066385a11d69d846f0835d409120954cd847"
+    },
+    {
+      "name": "Rectangle001.Shape.brp",
+      "payload_len": 3774,
+      "payload_sha256": "937cb80968d34dd236f48d7156196b4e9dd1e8f21d3608094b4ba4f82603b9b1"
+    },
+    {
+      "name": "OnRounded.Shape.brp",
+      "payload_len": 12583,
+      "payload_sha256": "433d23dcf9acff76188618a8a5b9a39a243124886f924c6e190b189d21483908"
+    },
+    {
+      "name": "OnRounded.Shape.Map.txt",
+      "payload_len": 770,
+      "payload_sha256": "3019975e32b2857ac2c4d83e82a2e57771518bda426aaf81f261a6ac4754c6c5"
+    },
+    {
+      "name": "Points",
+      "payload_len": 100,
+      "payload_sha256": "82a4e4d4a401ad49c9557170f215509d43e27ed355f0005c75ce485cd4e08b5f"
+    },
+    {
+      "name": "Wire.Shape.brp",
+      "payload_len": 3778,
+      "payload_sha256": "d24ca11732d913a25b6ab2836800d75ad12c509b476bf064c29ca8f93c5496c3"
+    },
+    {
+      "name": "OnClockwise.Shape.brp",
+      "payload_len": 12608,
+      "payload_sha256": "244b1449b041c0476013ae44ac5ee9810b40a7e56f41cf73c41a77663d5da271"
+    },
+    {
+      "name": "OnClockwise.Shape.Map.txt",
+      "payload_len": 786,
+      "payload_sha256": "72fd22b96062bdfe8f1fc0b712f847da58f3c3443902b0e254b8909a57b29d6a"
+    },
+    {
+      "name": "ShapeString.Shape.brp",
+      "payload_len": 2184,
+      "payload_sha256": "0ef313ee28139dc2956e3a7e59c931268552f35fd44ae03a958c37585ee30ff7"
+    },
+    {
+      "name": "OnText.Shape.brp",
+      "payload_len": 5727,
+      "payload_sha256": "5e2cc440c697722ad12a7511d1e73abf7fbcfd0418181decbc87ee6d6f9b4e25"
+    },
+    {
+      "name": "OnText.Shape.Map.txt",
+      "payload_len": 552,
+      "payload_sha256": "e73dce869aa91e797750bfacd07303ea672df96c9b353ba89711709a11e3d081"
+    },
+    {
+      "name": "Points1",
+      "payload_len": 100,
+      "payload_sha256": "35a44dfeb6ea313962f215b32f5f56c6d84e9bdfff374982a8ec0ee747ab2bc5"
+    },
+    {
+      "name": "BSpline.Shape.brp",
+      "payload_len": 1315,
+      "payload_sha256": "85be9dadda88e7c690fce0b70d991fb4381c6e472aaaf37e38619ffa426e8e7b"
+    },
+    {
+      "name": "OnSpline.Shape.brp",
+      "payload_len": 3764,
+      "payload_sha256": "c91e7ad96102d1610bc273414459beff9a756293c9dc141494d48ba54b444a3f"
+    },
+    {
+      "name": "OnSpline.Shape.Map.txt",
+      "payload_len": 377,
+      "payload_sha256": "162c4bdea21e6d649d7b2b82e4ba4402cfc4cdf79577991fced65cc9def3a4fb"
+    },
+    {
+      "name": "Rectangle002.Shape.brp",
+      "payload_len": 4699,
+      "payload_sha256": "5841a48d12b74f64243785c7dcadf5293e6d8c3f1d87a70ae913670b9233d8c9"
+    },
+    {
+      "name": "Turned.Shape.brp",
+      "payload_len": 7846,
+      "payload_sha256": "548ee412188a825830b40dacfa35eb58622bcecc95c475c4f857c2e2aaa9a67e"
+    },
+    {
+      "name": "Turned.Shape.Map.txt",
+      "payload_len": 552,
+      "payload_sha256": "863f0fc1e80dc7655038886b3a18e0b49fe56e64aafceca58f26fb182fe92244"
+    },
+    {
+      "name": "Body.Shape.brp",
+      "payload_len": 9407,
+      "payload_sha256": "11ef5a8c9e458001b9522d9f0d6fd457b493ef4be959fc273e021051d72d75c6"
+    },
+    {
+      "name": "Body.Shape.Map.txt",
+      "payload_len": 855,
+      "payload_sha256": "e64d500687ef5141446687d03c2dc5097e1af8805bfba3cf47b6b4164a344181"
+    },
+    {
+      "name": "Polygon.Shape.brp",
+      "payload_len": 2580,
+      "payload_sha256": "450dcebc3040e5da29c13c8c3520083697426e624fcfcf9fe2be4cb9d74f5b2c"
+    },
+    {
+      "name": "Pad.AddSubShape.brp",
+      "payload_len": 6674,
+      "payload_sha256": "903460f246015888afc6e23a30bac59674a0dbf82385cd682531359a6c05e615"
+    },
+    {
+      "name": "Pad.AddSubShape.Map.txt",
+      "payload_len": 671,
+      "payload_sha256": "3ba9d380b53e830d4550df0fd09354fa63db278ec68476058a074973d75ea3c0"
+    },
+    {
+      "name": "Pad.Shape.brp",
+      "payload_len": 6895,
+      "payload_sha256": "7be3dbe8ddb7329b18a9366873ba30925f57b96743898662aa9b60d5c96ff34c"
+    },
+    {
+      "name": "Pad.Shape.Map.txt",
+      "payload_len": 669,
+      "payload_sha256": "f69f136e42ae34bc1827c717a63d2ce779b298336bd5cf21bfec6a12bd722649"
+    },
+    {
+      "name": "Pad.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "report": {
+    "census": {
+      "basis": "ir_arenas",
+      "counts": {
+        "appearance_bindings": 0,
+        "appearances": 0,
+        "articulations": 0,
+        "assets": 0,
+        "attributes": 0,
+        "bodies": 15,
+        "coedges": 246,
+        "colliders": 0,
+        "curves": 179,
+        "declared_measures": 0,
+        "design.arrangements": 0,
+        "design.configurations": 0,
+        "design.containers": 2,
+        "design.evaluations": 0,
+        "design.features": 16,
+        "design.parameters": 38,
+        "design.programs": 0,
+        "design.publications": 0,
+        "design.scopes": 1,
+        "design.sheet_metal_rules": 0,
+        "design.sketch_constraints": 0,
+        "design.sketch_entities": 35,
+        "design.sketches": 7,
+        "design.spatial_sketch_constraints": 0,
+        "design.spatial_sketch_entities": 0,
+        "design.spatial_sketches": 0,
+        "design.spreadsheets": 0,
+        "drawings": 0,
+        "edges": 138,
+        "faces": 59,
+        "loops": 59,
+        "mass_properties": 0,
+        "native.fcstd.applications": 26,
+        "native.fcstd.attachments": 25,
+        "native.fcstd.byte_coverage": 1,
+        "native.fcstd.document": 1,
+        "native.fcstd.element_maps": 10,
+        "native.fcstd.entries": 33,
+        "native.fcstd.extensions": 12,
+        "native.fcstd.logical_ledger": 986,
+        "native.fcstd.objects": 26,
+        "native.fcstd.physical_ledger": 232,
+        "native.fcstd.properties": 477,
+        "native.fcstd.string_tables": 1,
+        "occurrences": 1,
+        "pcurves": 82,
+        "physical_materials": 0,
+        "physics_scenes": 0,
+        "pmi": 0,
+        "point_clouds": 0,
+        "points": 102,
+        "presentation_layers": 0,
+        "procedural_curves": 0,
+        "procedural_surfaces": 1,
+        "process.features": 0,
+        "process.groups": 0,
+        "process.machines": 0,
+        "process.operations": 0,
+        "process.parameters": 0,
+        "process.presets": 0,
+        "process.programs": 0,
+        "process.setups": 0,
+        "process.states": 0,
+        "process.toolpaths": 0,
+        "process.tools": 0,
+        "product_definitions": 2,
+        "regions": 15,
+        "rigid_bodies": 0,
+        "shells": 15,
+        "solver_settings": 0,
+        "subds": 0,
+        "surfaces": 72,
+        "surfaces_unknown_geometry": 0,
+        "tessellations": 0,
+        "vertices": 102
+      }
+    },
+    "identity": {
+      "kind": "native",
+      "target": "fcstd:schema-4"
+    },
+    "losses": [],
+    "notes": [
+      "semantic FCStd archive written for fcstd:schema-4 (SchemaVersion=4 FileVersion=1)",
+      "unsupported retained entries and unedited XML records were preserved"
+    ],
+    "write_path": {
+      "fidelity": {
+        "kind": "not_consumed"
+      },
+      "kind": "patched"
+    }
+  }
+}

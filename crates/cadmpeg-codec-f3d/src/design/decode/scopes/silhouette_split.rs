@@ -2,6 +2,7 @@
 
 use super::point_direction::{point_direction_carrier_at, PointDirectionBoundary};
 use crate::bytes::local_reference_target;
+use crate::design::decode::operands::entity_selections::sole_identity_selection;
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::{
     silhouette_split_scope_header as header, silhouette_split_selection_prefix as selection,
@@ -153,6 +154,16 @@ fn direction_carrier(
         position,
         direction,
         reference_type,
+        frame: decoded.frame(bytes, version, |record| {
+            Some((
+                *records.offsets(record).first()?,
+                types.get(u64::from(record))?,
+            ))
+        }),
+        selection: records
+            .offsets(selector)
+            .first()
+            .and_then(|start| sole_identity_selection(bytes, selector, *start)),
     }))
 }
 

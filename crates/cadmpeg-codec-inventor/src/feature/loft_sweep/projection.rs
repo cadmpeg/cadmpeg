@@ -26,10 +26,10 @@ pub(in crate::feature) fn project<'a>(
     type_at: impl Fn(u32) -> Option<&'a str>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<FeatureResult, CodecError>> {
-    let mut pending_loss = None;
+    let mut face_loop_loss = None;
     match family {
         FeatureFamily::Sweep => match super::sweep::project(source, label, index) {
-            Ok(law_loss) => pending_loss = law_loss,
+            Ok(()) => {}
             Err(reason) => {
                 losses.push(reason.note());
                 resolve_refused_selections(source, label, index, family);
@@ -37,7 +37,7 @@ pub(in crate::feature) fn project<'a>(
             }
         },
         FeatureFamily::Loft => match loft(ctx, source, label, index, type_at, losses) {
-            Ok(face_loop_loss) => pending_loss = face_loop_loss,
+            Ok(loss) => face_loop_loss = loss,
             Err(Refusal::Native(reason)) => {
                 let mut loss = reason.note();
                 if matches!(reason, NativeReason::ResultStateBounded(_)) {
@@ -57,7 +57,7 @@ pub(in crate::feature) fn project<'a>(
     }
     let projected = result(ctx, source, index, family, losses);
     if matches!(projected, Some(Ok(_))) {
-        losses.extend(pending_loss);
+        losses.extend(face_loop_loss);
     }
     projected
 }

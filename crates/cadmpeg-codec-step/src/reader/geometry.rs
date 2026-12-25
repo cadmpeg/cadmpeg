@@ -576,9 +576,12 @@ pub(super) fn decode(
     let angle_scale = match plane_angle_scale(exchange, ctx)? {
         Some(scale) => scale,
         None => {
-            losses.push(StepLossCode::DocumentAngleUnitUnresolved.note(
+            // An exchange with no instance states no angle to scale.
+            if !exchange.records().is_empty() {
+                losses.push(StepLossCode::DocumentAngleUnitUnresolved.note(
                     "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
                 ));
+            }
             PositiveReal::ONE
         }
     };
@@ -2637,6 +2640,7 @@ pub(super) fn decode(
             typed.insert(id);
         }
     }
+    typed.extend(units::redundant_exponents(exchange));
     Ok((
         StageOutcome {
             value: GeometryData {
@@ -4079,10 +4083,11 @@ fn plane_angle_scale(
 const DEGREE_RADIANS: f64 = std::f64::consts::PI / 180.0;
 
 /// A stated degree factor within this fraction of `π/180` agrees with it.
-/// The bound lies far above the rounding of `π/180` to the 15 or more
-/// significant digits an exchange writes (about 1e-15) and far below the
-/// `1/57.3` approximation (about 7.4e-5).
-const DEGREE_FACTOR_RELATIVE_TOLERANCE: f64 = 1.0e-9;
+/// The bound is half a unit in the ninth significant digit of `π/180`,
+/// relative to it, so it holds each rounding of `π/180` to nine or more
+/// digits, such as `0.0174532925`. It lies far below the `1/57.3`
+/// approximation (about 7.4e-5).
+const DEGREE_FACTOR_RELATIVE_TOLERANCE: f64 = 0.5e-10 / DEGREE_RADIANS;
 
 /// Whether `record` is a plane-angle `CONVERSION_BASED_UNIT` named `degree`.
 fn is_degree_unit(record: &RawRecord, exchange: &Exchange) -> bool {

@@ -580,33 +580,28 @@ fn transfer_schema_one(
             );
         }
         plan.appearances.push(Appearance {
-            id: appearance_id.clone(),
             name: Some(format!("{name} shape appearance")),
             asset_guid: material.as_ref().and_then(MaterialElement::uuid),
-            library_id: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: Some("FCStd ViewProvider ShapeMaterial".into()),
-            category: None,
-            base_color: Some(decode_color(packed_color, transparency)?),
-            textures: Vec::new(),
             properties: material
                 .as_ref()
                 .map(MaterialElement::properties)
                 .unwrap_or_default(),
+            ..Appearance::of_color(
+                appearance_id.clone(),
+                "FCStd ViewProvider ShapeMaterial",
+                decode_color(packed_color, transparency)?,
+            )
         });
         for (index, body) in body_ids.into_iter().enumerate() {
             plan.bindings.push(AppearanceBinding {
-                id: binding_id(format_args!(
-                    "fcstd:appearance:binding#{provider_key}:{index}"
-                ))?,
-                target: AppearanceTarget::Body(body.clone()).into(),
-                appearance: appearance_id.clone(),
-                precedence: None,
                 source_entity_id: Some(object_id.to_owned()),
-                visible: None,
-                channels: BTreeMap::new(),
-                native_ref: None,
+                ..AppearanceBinding::new(
+                    binding_id(format_args!(
+                        "fcstd:appearance:binding#{provider_key}:{index}"
+                    ))?,
+                    AppearanceTarget::Body(body.clone()),
+                    appearance_id.clone(),
+                )
             });
         }
     }

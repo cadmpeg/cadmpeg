@@ -3,10 +3,11 @@
 
 use super::body_closures::stable_ref;
 use super::topology_cache::BoundaryEdges;
-use super::topology_rows::{sole_owners, unique_rows};
+use super::topology_rows::sole_owners;
 use super::treatment_index::TreatmentCache;
 use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::KeyedRows;
+use crate::history_records::keyed_rows::{unique_rows, KeyedRows};
+use crate::history_records::surface_rows::StateRows;
 use crate::history_records::AsmHistoricalTopology;
 
 pub(super) fn terminal_edge_recipe_faces(
@@ -251,6 +252,9 @@ pub(super) fn treatment_face_supports(
             .and_then(|row| loop_faces.get(&row.owner_loop).copied().flatten());
         edge_owners.entry(row.edge).or_default().push(owner);
     }
+    let rows = [const { std::cell::OnceCell::new() }; 2];
+    let preceding_rows = || rows[0].get_or_init(|| StateRows::new(preceding));
+    let result_rows = || rows[1].get_or_init(|| StateRows::new(result));
     let mut selected = Vec::with_capacity(candidates.len());
     for (inserted, carrier, inserted_boundary) in candidates {
         // An adjacent face on a preceding carrier, or without one carrier, that
@@ -292,8 +296,8 @@ pub(super) fn treatment_face_supports(
                             before == carrier
                                 || (!preceding_surfaces.contains(&carrier)
                                     && super::blend_spine::same_surface(
-                                        (preceding, before),
-                                        (result, carrier),
+                                        (preceding_rows(), before),
+                                        (result_rows(), carrier),
                                     ))
                         })
                         .then_some(face)?

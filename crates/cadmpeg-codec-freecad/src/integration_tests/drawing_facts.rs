@@ -16,6 +16,9 @@ use crate::test_support::test_archive::{
 const VIEWS: &[u8] =
     include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw-views.FCStd");
 
+const COSMETIC: &[u8] =
+    include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw-cosmetic.FCStd");
+
 /// The archive with `from` replaced by `to` in each named property, given as
 /// object and property name.
 #[track_caller]
@@ -302,4 +305,137 @@ fn a_symbol_text_without_markup_is_an_option_and_a_picture_stays_a_loss() {
             .any(|loss| loss.message.ends_with("does not state Symbol"));
         assert_eq!(named, option.is_none());
     }
+}
+
+/// The curves of the cosmetic page's view, as JSON.
+fn cosmetic_curves(result: &DecodeResult) -> Vec<serde_json::Value> {
+    definition(result, "View")["curves"]
+        .as_array()
+        .expect("curves")
+        .clone()
+}
+
+#[track_caller]
+fn assert_point(value: &serde_json::Value, expected: [f64; 2], label: &str) {
+    for (axis, expected) in expected.into_iter().enumerate() {
+        let stated = value[axis].as_f64().expect("a coordinate");
+        assert!(
+            (stated - expected).abs() < 1e-9,
+            "{label}: {value:?} is not {expected} on axis {axis}"
+        );
+    }
+}
+
+/// The lines the view shows at scale 2. The leg of the plate has its middle
+/// line from (-20, 20) to (-20, -15), and the two vertices are at (5, -45) and
+/// (-5, 15).
+#[test]
+fn center_lines_have_their_adjustment_and_y_up() {
+    let result = decode(COSMETIC.to_vec());
+    assert_valid_document(result.ir());
+    let curves = cosmetic_curves(&result);
+    let lines = curves
+        .iter()
+        .filter(|curve| curve["source"] == "center_line")
+        .collect::<Vec<_>>();
+    // The middle of each line, half its length, and its direction in degrees.
+    let leg = -90.0;
+    let corners = 60.0_f64.atan2(-10.0).to_degrees();
+    let half_corners = 925.0_f64.sqrt();
+    let expected = [
+        ([-20.0, 2.5], 17.5, leg),
+        ([-20.0, 2.5], 17.5, leg),
+        ([-17.0, 2.5], 17.5, leg),
+        ([-20.0, 4.5], 17.5, leg),
+        ([-20.0, 2.5], 17.5, leg + 30.0),
+        ([-20.0, 2.5], 19.5, leg),
+        ([-17.0, 4.5], 19.5, leg + 30.0),
+        ([-20.0, 2.5], 17.5, leg + 30.0),
+        ([0.0, -15.0], half_corners, corners),
+        ([3.0, -15.0], half_corners - 2.0, corners + 30.0 + 180.0),
+        ([0.0, -1.5], 30.0, -20.0),
+    ];
+    assert_eq!(lines.len(), expected.len());
+    for (index, (line, (middle, half, degrees))) in lines.iter().zip(expected).enumerate() {
+        let (sin, cos) = f64::to_radians(degrees).sin_cos();
+        let label = format!("line {index}");
+        let geometry = &line["geometry"];
+        assert_eq!(geometry["kind"], "line", "{label}");
+        assert_point(
+            &geometry["start"],
+            [middle[0] - half * cos, middle[1] - half * sin],
+            &label,
+        );
+        assert_point(
+            &geometry["end"],
+            [middle[0] + half * cos, middle[1] + half * sin],
+            &label,
+        );
+    }
+}
+
+#[test]
+fn cosmetic_lines_circles_and_arcs_have_y_up() {
+    let result = decode(COSMETIC.to_vec());
+    let curves = cosmetic_curves(&result);
+    let geometry = curves
+        .iter()
+        .filter(|curve| curve["source"] == "cosmetic")
+        .map(|curve| &curve["geometry"])
+        .collect::<Vec<_>>();
+    let [line, circle, small, large] = geometry.as_slice() else {
+        panic!("four cosmetic curves, not {}", geometry.len());
+    };
+    assert_point(&line["start"], [-10.0, -12.0], "line");
+    assert_point(&line["end"], [4.0, 8.0], "line");
+    assert_eq!(circle["kind"], "circle");
+    assert_point(&circle["center"], [5.0, -6.0], "circle");
+    assert_eq!(circle["radius"].as_f64(), Some(3.0));
+    for (arc, center, [start, middle, end]) in [
+        (small, [5.0, -6.0], [10.0, 45.0, 80.0]),
+        (large, [-5.0, -6.0], [10.0, 145.0, 280.0]),
+    ] {
+        assert_eq!(arc["kind"], "arc");
+        assert_point(&arc["center"], center, "arc");
+        for (name, degrees) in [("start", start), ("middle", middle), ("end", end)] {
+            let (sin, cos) = f64::to_radians(degrees).sin_cos();
+            assert_point(
+                &arc[name],
+                [center[0] + 4.0 * cos, center[1] + 4.0 * sin],
+                name,
+            );
+        }
+    }
+    for code in [
+        FreecadLossCode::DrawingCosmeticEdgeNotTransferred,
+        FreecadLossCode::DrawingCenterLineNotTransferred,
+    ] {
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == code.note(String::new()).code));
+    }
+}
+
+#[test]
+fn a_center_line_that_its_extension_leaves_no_length_stays_native() {
+    // The flipped line through two vertices becomes shorter by its extension.
+    let inverted = edited(
+        COSMETIC,
+        &[(
+            "View",
+            "CenterLines",
+            "<Extend value=\"4.0000000000000000\"/>",
+            "<Extend value=\"70.0000000000000000\"/>",
+        )],
+    );
+    let result = decode(inverted);
+    assert_valid_document(result.ir());
+    assert_eq!(cosmetic_curves(&result).len(), 14);
+    assert_loss(
+        &result,
+        FreecadLossCode::DrawingCenterLineNotTransferred,
+        "CenterLine 9 is not transferred",
+    );
 }
