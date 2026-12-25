@@ -807,7 +807,7 @@ fn point_with_curves(
     incident_curves: Vec<u32>,
 ) -> SketchPoint {
     let mut record_form = SketchPointRecordForm::version11(
-        u64::from(record_index),
+        std::num::NonZeroU64::new(u64::from(record_index)).unwrap(),
         SketchPointClosure::Selector2State1,
         entity_genesis,
         0.0,

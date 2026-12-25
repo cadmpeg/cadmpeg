@@ -18,7 +18,6 @@ use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use serde::Deserialize;
 
 use super::F3zSession;
 use crate::design::decode::external_derive::{
@@ -26,7 +25,6 @@ use crate::design::decode::external_derive::{
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::derived_base::is_derived_base_kind;
-use crate::records::identity::Located;
 use crate::xref::message_name;
 
 pub(super) mod single;
@@ -60,19 +58,7 @@ impl Followed {
     }
 }
 
-cadmpeg_core::named_optional_field!(deserialize_label, Located<String>, "label");
-
-/// A scope row of the Design stream, as far as the join reads it.
-#[derive(Deserialize)]
-struct ScopeRow {
-    id: String,
-    record_index: u64,
-    #[serde(default)]
-    kind: String,
-    /// The custom label that the scope tail stores.
-    #[serde(default, deserialize_with = "deserialize_label")]
-    label: Option<Located<String>>,
-}
+use crate::native::ScopeRow;
 
 fn item_name<'a>(derive: &'a DesignExternalDerive, scopes: &[&'a ScopeRow]) -> Option<&'a str> {
     scopes
@@ -198,9 +184,7 @@ fn scope_ids(
     let Some(namespace) = ir.native.own(token) else {
         return Ok(scopes);
     };
-    let rows: Vec<ScopeRow> = namespace
-        .arena_as_for_decode(ctx, "design_parameter_scopes")
-        .map_err(CodecError::from)?;
+    let rows = crate::native::load_scope_rows(ctx, namespace).map_err(CodecError::from)?;
     for row in rows {
         let member = crate::ids::member_key(&row.id).map(str::to_owned);
         scopes

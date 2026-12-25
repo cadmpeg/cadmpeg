@@ -767,11 +767,12 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn scope() -> DesignParameterScope {
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:scope#23",
             crate::records::feature::scope::DesignFeatureKind::Decal,
             23,
         )
+        .unwrap()
     }
 
     fn archive(with_image: bool) -> Vec<u8> {

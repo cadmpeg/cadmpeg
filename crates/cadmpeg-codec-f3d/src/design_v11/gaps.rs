@@ -208,16 +208,18 @@ mod tests {
     #[test]
     fn feature_counts_follow_design_and_positioned_scope_records() {
         use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-        let scope = DesignParameterScope::empty(
+        let scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#1",
             DesignFeatureKind::Extrude,
             1,
-        );
-        let missing = DesignParameterScope::empty(
+        )
+        .unwrap();
+        let missing = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#2",
             DesignFeatureKind::Extrude,
             2,
-        );
+        )
+        .unwrap();
         let stored = [&scope, &missing].map(|scope| Feature {
             scope,
             id: crate::record_ids::neutral_feature_id(scope),

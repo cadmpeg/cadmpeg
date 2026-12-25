@@ -11,11 +11,12 @@ use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 use crate::test_support::operand_group_frame;
 
 fn scope(extent: DesignExtrudeExtent, start: DesignExtrudeStart) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#80",
         DesignFeatureKind::Extrude,
         80,
-    );
+    )
+    .unwrap();
     if let DesignScopePayloadMut::Extrude(slot) = scope.payload_mut() {
         slot.get_or_insert_with(Default::default).extrude_prologue =
             Some(DesignExtrudePrologue::ReferenceAware {

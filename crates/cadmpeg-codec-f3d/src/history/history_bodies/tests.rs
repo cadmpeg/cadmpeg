@@ -73,7 +73,7 @@ fn decode_history(ctx: &DecodeContext<'_>, bytes: &[u8], width: RefWidth) -> Asm
     )
     .unwrap()
     .unwrap();
-    history.retain_state_headers();
+    history.retain_state_headers(crate::history::entity_change);
     history
 }
 fn run_wants(

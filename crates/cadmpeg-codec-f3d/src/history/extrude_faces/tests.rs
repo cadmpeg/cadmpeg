@@ -99,7 +99,12 @@ fn fixture(nested: bool) -> Fixture {
         offset: 0.0,
     };
     Fixture {
-        scope: DesignParameterScope::empty("f3d:test:scope#100", DesignFeatureKind::Extrude, 100),
+        scope: DesignParameterScope::try_empty(
+            "f3d:test:scope#100",
+            DesignFeatureKind::Extrude,
+            100,
+        )
+        .unwrap(),
         sketch,
         group,
         operand,

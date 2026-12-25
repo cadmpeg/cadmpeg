@@ -788,11 +788,12 @@ fn an_offset_work_plane_resolves_a_matching_sketch_profile_parent_and_rejects_mi
                     sketch_record_offset: 32,
                 },
             )]);
-        let sketch_scope = DesignParameterScope::empty(
+        let sketch_scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#200",
             DesignFeatureKind::Sketch,
             SKETCH_SCOPE,
-        );
+        )
+        .unwrap();
         let sketch_feature_id = crate::record_ids::neutral_feature_id(&sketch_scope);
         let list = (
             crate::ids::native_stream(&wp_scope.id).unwrap().to_owned(),
