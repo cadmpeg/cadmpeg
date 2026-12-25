@@ -12,6 +12,7 @@ use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::{BTreeMap, HashMap};
+use std::f64::consts::TAU;
 
 const EPS_SKETCH_EDGES_PROJECT_EDGE_E9: f64 = 1.0e-9;
 /// Largest distance at which a projected NURBS endpoint snaps to its edge vertex.
@@ -340,6 +341,45 @@ fn projected_handedness(
         - projected_reference.1 * projected_perpendicular.0
 }
 
+/// The counterclockwise range of the part of a conic that `edge` runs from the
+/// parameter `start` to the parameter `end` of the sketch plane, and whether
+/// the edge runs it from its low end. A negative `handedness` states that the
+/// parameters of the edge run clockwise in the plane.
+fn ccw_edge_range(
+    [start, end]: [f64; 2],
+    edge: &cadmpeg_ir::topology::Edge,
+    handedness: f64,
+) -> Option<(bool, [f64; 2])> {
+    let sweep = edge
+        .param_range()
+        .map(cadmpeg_ir::units::FiniteVector::get)
+        .filter(|[start, end]| start != end)
+        .map(|[start, end]| end - start);
+    let hand = if handedness < 0.0 { -1.0 } else { 1.0 };
+    let start_aligned = sweep.unwrap_or(1.0) * hand >= 0.0;
+    let (low, high) = if start_aligned {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let turn = |high: f64| (high - low).rem_euclid(TAU);
+    let high = match sweep {
+        Some(sweep) => {
+            let nearest = nearest_turn(high, low + sweep.abs(), TAU);
+            if nearest > low {
+                nearest
+            } else if turn(nearest) > 0.0 {
+                low + turn(nearest)
+            } else {
+                low + TAU
+            }
+        }
+        None if turn(high) > 0.0 => low + turn(high),
+        None => return None,
+    };
+    Some((start_aligned, [low, high]))
+}
+
 pub(super) fn project_edge(
     edge: &cadmpeg_ir::topology::Edge,
     vertices: &HashMap<&cadmpeg_ir::ids::VertexId, &cadmpeg_ir::ids::PointId>,
@@ -484,59 +524,11 @@ pub(super) fn project_edge(
                     u_axis,
                     v_axis,
                 );
-                let (arc_start_aligned, start_angle, end_angle) = match edge
-                    .param_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
-                    .filter(|[start, end]| start != end)
-                {
-                    Some([start_parameter, end_parameter]) => {
-                        let signed_sweep = if handedness < 0.0 {
-                            -(end_parameter - start_parameter)
-                        } else {
-                            end_parameter - start_parameter
-                        };
-                        let arc_start_aligned = signed_sweep >= 0.0;
-                        let (ccw_start, ccw_end) = if arc_start_aligned {
-                            (start, end)
-                        } else {
-                            (end, start)
-                        };
-                        let start_angle = (ccw_start.v - center.v).atan2(ccw_start.u - center.u);
-                        let end_raw = (ccw_end.v - center.v).atan2(ccw_end.u - center.u);
-                        let end_nearest = nearest_turn(
-                            end_raw,
-                            start_angle + signed_sweep.abs(),
-                            std::f64::consts::TAU,
-                        );
-                        let end_angle = if end_nearest > start_angle {
-                            end_nearest
-                        } else {
-                            let wrap =
-                                (end_nearest - start_angle).rem_euclid(std::f64::consts::TAU);
-                            start_angle
-                                + if wrap > 0.0 {
-                                    wrap
-                                } else {
-                                    std::f64::consts::TAU
-                                }
-                        };
-                        (arc_start_aligned, start_angle, end_angle)
-                    }
-                    None => {
-                        let arc_start_aligned = handedness >= 0.0;
-                        let (ccw_start, ccw_end) = if arc_start_aligned {
-                            (start, end)
-                        } else {
-                            (end, start)
-                        };
-                        let start_angle = (ccw_start.v - center.v).atan2(ccw_start.u - center.u);
-                        let end_raw = (ccw_end.v - center.v).atan2(ccw_end.u - center.u);
-                        let sweep = (end_raw - start_angle).rem_euclid(std::f64::consts::TAU);
-                        if sweep <= 0.0 {
-                            return line();
-                        }
-                        (arc_start_aligned, start_angle, start_angle + sweep)
-                    }
+                let angle = |point: Point2| (point.v - center.v).atan2(point.u - center.u);
+                let Some((arc_start_aligned, [start_angle, end_angle])) =
+                    ccw_edge_range([angle(start), angle(end)], edge, handedness)
+                else {
+                    return line();
                 };
                 start_aligned = arc_start_aligned;
                 Some(
@@ -584,17 +576,26 @@ pub(super) fn project_edge(
                 let minor_component = -du * major_angle.sin() + dv * major_angle.cos();
                 (minor_component / minor_radius).atan2(major_component / major_radius)
             };
-            let parameters = edge
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get)
-                .filter(|[start, end]| start != end);
             let handedness = projected_handedness(
                 *ellipse_curve.frame().axis().as_raw(),
                 *major_direction,
                 u_axis,
                 v_axis,
             );
-            let hand = if handedness < 0.0 { -1.0 } else { 1.0 };
+            let bounds = if full {
+                None
+            } else {
+                let Some((arc_start_aligned, [start_parameter, end_parameter])) =
+                    ccw_edge_range([parameter(start), parameter(end)], edge, handedness)
+                else {
+                    return line();
+                };
+                start_aligned = arc_start_aligned;
+                Some([
+                    cadmpeg_ir::scalar::Angle::new(start_parameter)?,
+                    cadmpeg_ir::scalar::Angle::new(end_parameter)?,
+                ])
+            };
             Some(
                 SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
                     center,
@@ -607,25 +608,7 @@ pub(super) fn project_edge(
                             ellipse_curve.minor_radius(),
                         ),
                     },
-                    bounds: if full {
-                        None
-                    } else {
-                        let start_parameter = parameter(start);
-                        let end_parameter = parameters.map_or_else(
-                            || parameter(end),
-                            |range| {
-                                nearest_turn(
-                                    parameter(end),
-                                    start_parameter + hand * (range[1] - range[0]),
-                                    std::f64::consts::TAU,
-                                )
-                            },
-                        );
-                        Some([
-                            cadmpeg_ir::scalar::Angle::new(start_parameter)?,
-                            cadmpeg_ir::scalar::Angle::new(end_parameter)?,
-                        ])
-                    },
+                    bounds,
                 })
                 .ok()?,
             )

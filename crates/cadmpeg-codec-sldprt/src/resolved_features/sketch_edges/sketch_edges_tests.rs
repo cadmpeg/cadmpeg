@@ -655,6 +655,46 @@ fn a_tolerant_ellipse_edge_is_bounded_at_its_vertices() {
 }
 
 #[test]
+fn an_elliptical_edge_about_the_opposite_axis_runs_counterclockwise_from_its_end() {
+    use cadmpeg_ir::geometry::analytic::EllipseCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use std::f64::consts::FRAC_PI_2;
+
+    // About axis -z from reference +x, parameter π/2 is at -y: in the sketch
+    // plane the edge turns clockwise from (2, 0) to (0, -1).
+    let ellipse = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+        EllipseCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, -1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            1.0,
+        )
+        .expect("valid ellipse"),
+    ));
+    for range in [Some([0.0, FRAC_PI_2]), None] {
+        let (geometry, start_aligned) = PlanarEdge::new(range, None)
+            .project(
+                &ellipse,
+                [Point3::new(2.0, 0.0, 0.0), Point3::new(0.0, -1.0, 0.0)],
+                None,
+            )
+            .expect("the ellipse edge projects");
+        let crate::design_read::sketches::SketchGeometryDefinition::Ellipse {
+            bounds: Some([start, end]),
+            ..
+        } = geometry.definition()
+        else {
+            panic!("the edge is a bounded ellipse");
+        };
+        assert!(!start_aligned);
+        assert!((start.get() + FRAC_PI_2).abs() < EPS_ANGLE);
+        assert!(end.get().abs() < EPS_ANGLE);
+    }
+}
+
+#[test]
 fn a_tolerant_arc_edge_ends_at_its_end_vertex() {
     use cadmpeg_ir::geometry::analytic::CircleCurve;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
