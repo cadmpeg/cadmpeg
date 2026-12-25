@@ -467,10 +467,9 @@ fn inspect_zip(
         return Err(CodecError::WrongFormat("missing ISO-10303-21 magic".into()));
     }
     let (mut exchange, diagnostics) = parse::parse(root_bytes, ctx)?;
-    let resource_notes = archive::root_reference_notes(&archive, &exchange);
+    let references = archive::root_references(&archive, &exchange);
     let mut inspected =
         inspect_parsed_exchange(root_bytes, ctx, token, &mut exchange, &diagnostics)?;
-    let resource_notes = resource_notes?;
     let entry_count = archive.entries().len();
     let logical_entries = inspected
         .entries
@@ -495,7 +494,8 @@ fn inspect_zip(
     notes.extend(std::mem::take(&mut inspected.notes));
     let mut losses = std::mem::take(&mut inspected.losses);
     losses.extend(archive::recovery::losses(&archive));
-    notes.extend(resource_notes);
+    losses.extend(references.losses);
+    notes.extend(references.notes);
     // ZIP packaging is a container fact, not an identity axis: the
     // `ISO-10303.p21` root carries the FILE_SCHEMA that classifies the
     // document, so the root's own match is this summary's match.
@@ -519,7 +519,7 @@ fn decode_zip(
         ..
     } = archive::open_root(ctx, root)?;
     let (exchange, diagnostics) = parse::parse(root_view.window(), ctx)?;
-    let resource_notes = archive::root_reference_notes(&archive, &exchange)?;
+    let references = archive::root_references(&archive, &exchange);
     let entry_count = archive.entries().len();
     let mut decoded = reader::decode_exchange(
         root_view.window(),
@@ -534,11 +534,12 @@ fn decode_zip(
         "container root {}; archive entries={entry_count}",
         archive::ROOT_NAME
     ));
-    decoded.body.notes.extend(resource_notes);
+    decoded.body.notes.extend(references.notes);
     decoded
         .body
         .losses
         .extend(archive::recovery::losses(&archive));
+    decoded.body.losses.extend(references.losses);
     archive::recovery::retain(ctx, &archive, root, &mut decoded)?;
     Ok(decoded)
 }

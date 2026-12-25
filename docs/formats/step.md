@@ -954,7 +954,9 @@ central directory. Root ANCHOR forwarding is resolved before this member
 check. A resolved URI must name an anchor with the same fragment; the anchor
 item is the referenced entity or value, and a URI-valued anchor forwards the
 resolution again. If the target does not meet these rules, the Part 21 result
-is `$`. Subsidiary members remain resources and are not read into the root
+is `$`. The root exchange decodes, and
+`step/container.reference-unresolved` names each root reference whose URI
+resolves to no archive member. Subsidiary members remain resources and are not read into the root
 graph by the codec.
 
 CADIR decision: ZIP composition uses the operand

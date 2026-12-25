@@ -42,6 +42,8 @@ pub(crate) enum StepLossCode {
     ParsePresentationLiteralUnrepresentable,
     /// ZIP metadata violates the Part 21 profile without preventing root decoding.
     ContainerMemberNoncanonical,
+    /// A root reference names no member of its ZIP archive.
+    ContainerReferenceUnresolved,
     /// A decode stage surfaced a per-record warning.
     DecodeWarning,
     /// Byte accounting left source bytes unclassified.
@@ -528,6 +530,7 @@ impl StepLossCode {
     pub(crate) const fn code(self) -> &'static str {
         match self {
             Self::ContainerMemberNoncanonical => "container.member-noncanonical",
+            Self::ContainerReferenceUnresolved => "container.reference-unresolved",
             Self::ParseNoncanonicalSyntax => "parse.noncanonical-syntax",
             Self::ParseRecordOmitted => "parse.record-omitted",
             Self::ParsePreambleOmitted => "parse.preamble-omitted",
@@ -959,7 +962,8 @@ impl StepLossCode {
             | Self::NonManifoldEdgeSplit
             | Self::OpenEdgeUnsplit
             | Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
-            Self::SeamEdgePcurveUnresolved
+            Self::ContainerReferenceUnresolved
+            | Self::SeamEdgePcurveUnresolved
             | Self::EdgeNoSurfaceOrCurveForPcurve
             | Self::PcurveAssociationAmbiguous
             | Self::PcurveCandidatesCarrierUnresolved
@@ -1122,6 +1126,7 @@ mod tests {
                 "parse.envelope-incomplete",
                 "parse.presentation-literal-unrepresentable",
                 "container.member-noncanonical",
+                "container.reference-unresolved",
                 "decode.warning",
                 "decode.byte-accounting-unclassified",
                 "decode.opaque-record-preserved",
