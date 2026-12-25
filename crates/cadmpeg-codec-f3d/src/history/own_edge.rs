@@ -7,6 +7,7 @@ use super::face_resolution::effective_faces;
 use super::selection::EdgeContextIndex;
 use crate::history_records::AsmHistoricalTopology;
 use crate::records::dimensions::{reference_lanes, DesignRecipeReference};
+use crate::records::feature::scope_layout::sole;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::edge_recipe::DesignEdgeRecipeStructure;
@@ -110,13 +111,6 @@ fn edge_slots(reference: &DesignRecipeReference) -> impl Iterator<Item = i64> + 
         .filter_map(|edge| stable_ref(edge.as_str()))
 }
 
-/// The one member of `edges`.
-pub(super) fn sole(edges: &BTreeSet<i64>) -> Option<i64> {
-    let mut edges = edges.iter().copied();
-    let edge = edges.next()?;
-    edges.next().is_none().then_some(edge)
-}
-
 /// The references of the first operand of a recipe prefix. Only a counted
 /// prefix stores where an operand starts; elsewhere the references of the
 /// first name are the operand.
@@ -152,7 +146,7 @@ pub(super) fn named_edge(
     topology: &AsmHistoricalTopology,
 ) -> Option<(i64, EdgeReading)> {
     if edges.len() < 2 {
-        return Some((sole(edges)?, EdgeReading::Plain));
+        return Some((sole(edges.iter().copied())?, EdgeReading::Plain));
     }
     let own = first_operand(references);
     let mut complete = BTreeSet::new();
@@ -192,14 +186,14 @@ pub(super) fn named_edge(
                     .is_none_or(|between| between.contains(edge))
         })
         .collect::<BTreeSet<_>>();
-    if let Some(edge) = sole(&proven) {
+    if let Some(edge) = sole(proven.iter().copied()) {
         return Some((edge, EdgeReading::Plain));
     }
     let likely = narrowed(
         narrowed(edges.clone(), &exact),
         &between.unwrap_or_default(),
     );
-    sole(&likely)
+    sole(likely.iter().copied())
         .or_else(|| {
             naming(own)
                 .map(|reference| {
@@ -208,7 +202,7 @@ pub(super) fn named_edge(
                         .collect::<BTreeSet<_>>()
                 })
                 .find(|named| !named.is_empty())
-                .and_then(|named| sole(&named))
+                .and_then(|named| sole(named.into_iter()))
         })
         .map(|edge| (edge, EdgeReading::FirstNamed))
 }

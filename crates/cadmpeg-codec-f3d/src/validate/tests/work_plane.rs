@@ -127,7 +127,7 @@ fn work_plane_validator_rejects_modern_controls_that_do_not_bind_the_retained_fr
 #[test]
 fn work_plane_validator_admits_input_selections_only_on_an_angle_or_offset_placement() {
     use crate::design::decode::placement_construction::work_planes::{
-        bind, ANGLE_REF_TYPE, OFFSET_REF_TYPE,
+        bind, ANGLE_REF_TYPE, LINE_ANGLE_REF_TYPE, OFFSET_REF_TYPE,
     };
     use crate::records::decal::DesignRecordHeader;
     use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
@@ -191,7 +191,12 @@ fn work_plane_validator_admits_input_selections_only_on_an_angle_or_offset_place
     ];
     crate::test_support::with_decode_context(|service_ctx| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        for ref_type in [ANGLE_REF_TYPE, OFFSET_REF_TYPE, FOOT_ORIGIN_REF_TYPE] {
+        for ref_type in [
+            ANGLE_REF_TYPE,
+            LINE_ANGLE_REF_TYPE,
+            OFFSET_REF_TYPE,
+            FOOT_ORIGIN_REF_TYPE,
+        ] {
             let admitted = ref_type != FOOT_ORIGIN_REF_TYPE;
             let mut placement = placements().remove(0);
             placement.fields.ref_type.value = ref_type;
@@ -797,7 +802,7 @@ fn work_plane_validator_admits_a_typed_three_point_construction_only_under_its_p
 fn work_plane_validator_checks_sketch_profile_and_path_curve_selections() {
     use crate::design::decode::operands::work_constructions::SKETCH_PROFILE_TYPE_GUID;
     use crate::design::decode::placement_construction::work_planes::{
-        bind, OFFSET_REF_TYPE, PATH_REF_TYPE,
+        bind, ANGLE_REF_TYPE, LINE_ANGLE_REF_TYPE, OFFSET_REF_TYPE, PATH_REF_TYPE,
     };
     use crate::records::decal::DesignRecordHeader;
     use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
@@ -901,11 +906,13 @@ fn work_plane_validator_checks_sketch_profile_and_path_curve_selections() {
                 },
             )]
         };
-        let valid_path = |id_guid: &str, inputs: Vec<DesignWorkPlaneInput>| {
+        let valid_at = |ref_type: u32, id_guid: &str, inputs: Vec<DesignWorkPlaneInput>| {
+            let mut path_pl = path_pl.clone();
+            path_pl.fields.ref_type.value = ref_type;
             let mut s = pscope.clone();
             s.work_plane_frame_mut().unwrap().input_selections = Some(inputs);
             let native = crate::native::F3dNative {
-                design_placement_constructions: vec![path_pl.clone()],
+                design_placement_constructions: vec![path_pl],
                 design_record_headers: vec![
                     header(REC, 100),
                     header(REC + 3, 200),
@@ -920,7 +927,16 @@ fn work_plane_validator_checks_sketch_profile_and_path_curve_selections() {
             let ctx = super::validation_ctx(&ir, &native, service_ctx);
             super::super::work_geometry::valid_work_plane_construction(&ctx, &s, STREAM)
         };
+        let valid_path = |id_guid: &str, inputs| valid_at(PATH_REF_TYPE, id_guid, inputs);
         assert!(valid_path(CURVE_IDENTITY_GUID, curve(300, 11, 229)));
+        for ref_type in [ANGLE_REF_TYPE, LINE_ANGLE_REF_TYPE] {
+            assert!(valid_at(ref_type, CURVE_IDENTITY_GUID, curve(300, 11, 229)));
+        }
+        assert!(!valid_at(
+            OFFSET_REF_TYPE,
+            CURVE_IDENTITY_GUID,
+            curve(300, 11, 229)
+        ));
         assert!(!valid_path(
             "90055C05-546C-4EE7-B3C9-3DD922AD0C9C",
             curve(300, 11, 229)

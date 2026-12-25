@@ -2,7 +2,9 @@
 //! Circular, mirror and path patterns in the v11 design layer (§6.5).
 
 use cadmpeg_ir::design::construction::Construction;
-use cadmpeg_ir::design::construction::{AxisValue, PlaneValue, PostStep, Relation, Subject};
+use cadmpeg_ir::design::construction::{
+    AxisValue, ConstructionInput, PlaneValue, PostStep, Relation, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::InstanceIndex;
@@ -257,10 +259,7 @@ pub(super) fn mirror(
             let plane = source.members(plane, MIRROR_PLANE);
             source.unstated(STITCH_TOLERANCE);
             MirrorLayout {
-                plane: Construction::new(
-                    vec![input(plane, Some((Subject::Whole, Relation::Coincident)))],
-                    None,
-                ),
+                plane: Construction::new(vec![ConstructionInput::coincident(plane)], None),
                 stitch_tolerance: None,
             }
         }
@@ -496,8 +495,8 @@ fn circle(
     ));
     CircularLayout {
         axis,
-        angular: PatternRun {
-            spacing: Spacing::Span {
+        angular: PatternRun::new(
+            Spacing::Span {
                 count: Some(
                     source
                         .owner(stored.count_record_index, &ValueKind::Integer)
@@ -512,9 +511,7 @@ fn circle(
                 span,
             },
             sides,
-            seed: None,
-            increments: Vec::new(),
-        },
+        ),
         radial: None,
         orientation: None,
     }
@@ -602,13 +599,7 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         source.unstated(STITCH_TOLERANCE);
     }
     MirrorLayout {
-        plane: Construction::new(
-            vec![input(
-                selection,
-                Some((Subject::Whole, Relation::Coincident)),
-            )],
-            resolved,
-        ),
+        plane: Construction::new(vec![ConstructionInput::coincident(selection)], resolved),
         stitch_tolerance,
     }
 }

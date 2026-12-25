@@ -36,8 +36,9 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignExtrudeOperandRole;
 use crate::records::topology::sketch_profile::{
-    DesignSketchProfileAtomicRegion, DesignSketchProfileOperand, DesignSketchProfileRegion,
-    DesignSketchProfileRegionMember, DesignSketchProfileRegionSelection,
+    valid_member_form, DesignSketchProfileAtomicRegion, DesignSketchProfileOperand,
+    DesignSketchProfileRegion, DesignSketchProfileRegionMember, DesignSketchProfileRegionSelection,
+    MEMBER_LENS,
 };
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
@@ -172,7 +173,11 @@ pub(crate) fn bind_sketch_profiles(
                             profiles.len(),
                         ));
                     }
-                    None => {}
+                    None => losses.extend(
+                        profiles
+                            .iter()
+                            .filter_map(DesignSketchProfileOperand::member_kind_assumption_loss),
+                    ),
                 }
                 slot.get_or_insert_with(Default::default)
                     .extrude_native_profiles = Some(profiles);
@@ -193,6 +198,7 @@ pub(crate) fn bind_sketch_profiles(
             }
         }
         losses.extend(profile.flags_assumption_loss());
+        losses.extend(profile.member_kind_assumption_loss());
         if scope.kind() == crate::records::feature::scope::DesignFeatureKind::BaseFlange {
             if let crate::records::feature::scope::DesignScopePayloadMut::BaseFlange(slot) =
                 scope.payload_mut()
@@ -496,34 +502,47 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
         return None;
     }
     let region_count = View::u32_le_at(bytes, selection_at + region_selection::REGION_COUNT)?;
-    let mut cursor = selection_at.checked_add(region_selection::LOOP_COUNT)?;
-    if region_count == 0 || !fits(region_count, cursor) {
+    let region_count_end = selection_at.checked_add(region_selection::LOOP_COUNT)?;
+    if region_count == 0 || !fits(region_count, region_count_end) {
         return None;
     }
-    let mut regions = Vec::new();
-    let mut atomic_regions = Vec::new();
-    for region_ordinal in 0..region_count {
-        let (loops, next) = parse_sketch_profile_region_loops(bytes, cursor, region_ordinal)?;
-        regions.extend(loops);
-        let atomic_count = View::u32_le_at(bytes, next)?;
-        cursor = next.checked_add(COUNT_LEN)?;
-        if !fits(atomic_count, cursor) {
-            return None;
+    // The regions, the atomic regions, and the offset of the companion header
+    // of a selection whose members all have `member_len` bytes.
+    let read = |member_len: usize| {
+        let mut cursor = region_count_end;
+        let mut regions = Vec::new();
+        let mut atomic_regions = Vec::new();
+        for region_ordinal in 0..region_count {
+            let (loops, next) =
+                parse_sketch_profile_region_loops(bytes, cursor, region_ordinal, member_len)?;
+            regions.extend(loops);
+            let atomic_count = View::u32_le_at(bytes, next)?;
+            cursor = next.checked_add(COUNT_LEN)?;
+            if !fits(atomic_count, cursor) {
+                return None;
+            }
+            for _ in 0..atomic_count {
+                let (loops, next) =
+                    parse_sketch_profile_region_loops(bytes, cursor, region_ordinal, member_len)?;
+                atomic_regions.push(DesignSketchProfileAtomicRegion {
+                    region_ordinal,
+                    loop_count_offset: u64::try_from(cursor).ok()?,
+                    loops,
+                });
+                cursor = next;
+            }
         }
-        for _ in 0..atomic_count {
-            let (loops, next) = parse_sketch_profile_region_loops(bytes, cursor, region_ordinal)?;
-            atomic_regions.push(DesignSketchProfileAtomicRegion {
-                region_ordinal,
-                loop_count_offset: u64::try_from(cursor).ok()?,
-                loops,
-            });
-            cursor = next;
-        }
-    }
-    let companion_at = cursor;
-    if next_header(companion_at, selection_record_index)? != companion_at {
+        (next_header(cursor, selection_record_index)? == cursor).then_some((
+            regions,
+            atomic_regions,
+            cursor,
+        ))
+    };
+    let mut readings = MEMBER_LENS.into_iter().filter_map(read);
+    let (Some((regions, atomic_regions, companion_at)), None) = (readings.next(), readings.next())
+    else {
         return None;
-    }
+    };
     let (companion_class_tag, after_companion_class_tag) =
         lp_ascii_filtered_view(bytes, companion_at, 0..=2000, u8::is_ascii_graphic)?;
     if View::u32_le_at(bytes, after_companion_class_tag)? != selection_record_index {
@@ -544,19 +563,21 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
 }
 
 /// The boundary loops of one selected or atomic region, starting at its
-/// nonzero u32 loop count. Each loop ends with an exterior byte. Returns the
-/// loops and the offset after the last exterior byte.
+/// nonzero u32 loop count. Each member has `member_len` bytes, and each loop
+/// ends with an exterior byte. Returns the loops and the offset after the last
+/// exterior byte.
 pub(super) fn parse_sketch_profile_region_loops(
     bytes: &[u8],
     at: usize,
     region_ordinal: u32,
+    member_len: usize,
 ) -> Option<(Vec<DesignSketchProfileRegion>, usize)> {
     const COUNT_LEN: usize = 4;
     const EXTERIOR_LEN: usize = 1;
     let loop_count = View::u32_le_at(bytes, at)?;
     // Each loop holds at least a count, one member, and its exterior byte.
     let minimum_loop_len = COUNT_LEN
-        .checked_add(region_member::LEN)?
+        .checked_add(member_len)?
         .checked_add(EXTERIOR_LEN)?;
     let mut cursor = at.checked_add(COUNT_LEN)?;
     if loop_count == 0
@@ -570,7 +591,8 @@ pub(super) fn parse_sketch_profile_region_loops(
     }
     let mut loops = Vec::new();
     for _ in 0..loop_count {
-        let (mut ring, next) = parse_sketch_profile_region_members(bytes, cursor, EXTERIOR_LEN)?;
+        let (mut ring, next) =
+            parse_sketch_profile_region_members(bytes, cursor, EXTERIOR_LEN, member_len)?;
         let &exterior = bytes.get(next).filter(|byte| matches!(byte, 0 | 1))?;
         ring.region_ordinal = region_ordinal;
         ring.hole = exterior == 0;
@@ -581,12 +603,14 @@ pub(super) fn parse_sketch_profile_region_loops(
 }
 
 /// One counted member list of a nested sketch-profile selection, starting
-/// at its u32 member count. `trailing_minimum_len` bytes must follow the
-/// list. Returns the list and the offset after its last member.
+/// at its u32 member count. Each member has `member_len` bytes, and
+/// `trailing_minimum_len` bytes must follow the list. Returns the list and the
+/// offset after its last member.
 pub(super) fn parse_sketch_profile_region_members(
     bytes: &[u8],
     mut cursor: usize,
     trailing_minimum_len: usize,
+    member_len: usize,
 ) -> Option<(DesignSketchProfileRegion, usize)> {
     const REGION_COUNT_LEN: usize = 4;
     let member_count_offset = cursor;
@@ -595,7 +619,7 @@ pub(super) fn parse_sketch_profile_region_members(
     if member_count == 0 {
         return None;
     }
-    let member_run_len = member_count.checked_mul(region_member::LEN)?;
+    let member_run_len = member_count.checked_mul(member_len)?;
     if cursor
         .checked_add(member_run_len)?
         .checked_add(trailing_minimum_len)?
@@ -612,8 +636,10 @@ pub(super) fn parse_sketch_profile_region_members(
             cursor.checked_add(region_member::CURVE_PRIMARY_ID)?,
         )?)?;
         let incidence_words_offset = cursor.checked_add(region_member::ZERO_WORD_AFTER_PRIMARY)?;
+        // A short member ends before the two last zero words.
+        let word_count = member_len.checked_sub(region_member::ZERO_WORD_AFTER_PRIMARY)? / 4;
         let mut incidence_words = [0; 8];
-        for (ordinal, word) in incidence_words.iter_mut().enumerate() {
+        for (ordinal, word) in incidence_words.iter_mut().take(word_count).enumerate() {
             *word = View::u32_le_at(
                 bytes,
                 incidence_words_offset.checked_add(ordinal.checked_mul(4)?)?,
@@ -627,7 +653,7 @@ pub(super) fn parse_sketch_profile_region_members(
             bytes,
             cursor.checked_add(region_member::ZERO_WORD_AFTER_SECONDARY)?,
         )?;
-        if !crate::records::topology::sketch_profile::valid_member_kind(kind)
+        if !valid_member_form(kind, member_len)
             || incidence_words[0] != 0
             || zero_after_secondary != 0
             || !matches!(incidence_words[3], 0 | 1)
@@ -657,7 +683,7 @@ pub(super) fn parse_sketch_profile_region_members(
             ],
             incidence_words_offset: u64::try_from(incidence_words_offset).ok()?,
         });
-        cursor = cursor.checked_add(region_member::LEN)?;
+        cursor = cursor.checked_add(member_len)?;
     }
     Some((
         DesignSketchProfileRegion {
