@@ -6,6 +6,7 @@
 
 use crate::design::face_resolve::design_angle;
 use crate::design::parameters::design_length;
+use crate::design::sketches::SketchFrame;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudeOperation, DesignExtrudePrologue,
     DesignExtrudeStart,
@@ -19,6 +20,7 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::{DesignExtrudeFaceRole, DesignOperandRole};
 use cadmpeg_ir::design::options::SymmetricMeasure;
 use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 const MM_PER_CM: f64 = 10.0;
 
@@ -88,6 +90,17 @@ impl ExtrudeTravel {
             TravelStart::Offset(offset) => Some(offset),
             TravelStart::Faces { .. } | TravelStart::Unread => None,
         }
+    }
+
+    /// The unit direction of the travel from a profile in `frame`, and the point
+    /// where it starts unless faces place the start.
+    pub(crate) fn sweep(&self, frame: &SketchFrame) -> Option<(Vector3, Option<Point3>)> {
+        let normal = frame.normal.get();
+        let direction = normal.scale(self.sign()?).unit()?;
+        let start = self
+            .start_height()
+            .map(|height| frame.origin.get().translated(normal, height));
+        Some((direction, start))
     }
 
     /// The heights above the plane of the profile of the two planes that bound

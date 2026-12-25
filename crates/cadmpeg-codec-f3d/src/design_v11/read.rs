@@ -50,6 +50,7 @@ use crate::design::decode::meta::{
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
 use crate::ids::native_stream;
+use crate::records::bodies::by_entity::BodyRows;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
 use crate::records::entity_header::{SegmentType, SegmentTypeData};
@@ -133,7 +134,7 @@ pub(super) struct Index<'a> {
     bodies: HashMap<&'a BodyId, &'a Body>,
     cages: HashMap<&'a SubdId, &'a SubdSurface>,
     procedural_surfaces: &'a [ProceduralSurface],
-    bindings: HashMap<(&'a str, u64), Option<&'a BodyId>>,
+    body_rows: BodyRows<'a>,
     meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
     /// The mesh imports that list a body without a joined mesh.
     partial_meshes: HashSet<(&'a str, u32)>,
@@ -413,19 +414,6 @@ impl<'a> Index<'a> {
                     .entry((stream, hole))
                     .or_default()
                     .push((scope, stored));
-            }
-        }
-        let mut bindings = HashMap::new();
-        for binding in &records.design_body_bindings {
-            if let Some(stream) = native_stream(binding.id()) {
-                bindings
-                    .entry((stream, binding.entity_suffix))
-                    .and_modify(|held| {
-                        if *held != binding.body.as_ref() {
-                            *held = None;
-                        }
-                    })
-                    .or_insert(binding.body.as_ref());
             }
         }
         let mut meshes = HashMap::<_, Vec<_>>::new();
@@ -710,7 +698,7 @@ impl<'a> Index<'a> {
             history,
             records,
             scope_histories: scope_histories.clone(),
-            bindings,
+            body_rows: BodyRows::new(&records.design_body_bindings),
             meshes,
             partial_meshes,
             inline_meshes: unique_index(records.design_inline_meshes.iter().filter_map(|mesh| {
@@ -820,7 +808,7 @@ impl<'a> Read<'a> {
         let stream = native_stream(&scope.id)?;
         let bodies = suffixes
             .into_iter()
-            .map(|suffix| (*self.index.bindings.get(&(stream, suffix))?).cloned())
+            .map(|suffix| self.index.body_rows.row(stream, suffix)?.body.clone())
             .collect::<Option<Vec<_>>>()?;
         self.current(bodies)
     }
@@ -1471,13 +1459,7 @@ impl<'a> Read<'a> {
             .collect::<Vec<_>>();
         let operands = self.direct_faces(scope).to_vec();
         let slots = crate::history::face_motion::binding::selected(
-            &members,
-            &motion,
-            &records.histories,
-            history,
-            state,
-            before,
-            &operands,
+            &members, &motion, history, state, before, &operands,
         )?;
         let topology = history.topology(before)?;
         Some(
