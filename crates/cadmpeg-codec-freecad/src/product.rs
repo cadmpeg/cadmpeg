@@ -46,10 +46,7 @@ pub(crate) struct ProductNodes {
     pub(crate) records: Vec<ProductNodeRecord>,
     pub(crate) unplaced: HashSet<String>,
     pub(crate) unresolved: Vec<UnresolvedLink>,
-    /// The links whose `LinkedObject` is stored in a form the decoder cannot
-    /// read.
     unknown_prototypes: HashSet<String>,
-    /// Removed link elements, keyed to the link whose carrier gave them up.
     dropped_elements: HashMap<String, String>,
     pub(crate) deferred: Vec<Deferred>,
     pub(crate) mirrors: Vec<copies::ComponentMirror>,
@@ -68,7 +65,6 @@ pub(crate) struct Deferred {
 
 struct DroppedLink<'a> {
     object: &'a ObjectRecord,
-    /// The objects its stored `ElementList` names, as far as it reads.
     listed: Vec<String>,
     given_up: Vec<(&'a PropertyRecord, CodecError)>,
 }
@@ -76,7 +72,6 @@ struct DroppedLink<'a> {
 enum Stored<'a, T> {
     Absent,
     Read(T),
-    /// The property is stored in a form the decoder cannot read.
     Unreadable(&'a PropertyRecord, CodecError),
 }
 
@@ -636,7 +631,6 @@ fn sole<'a, T>(
 enum Placed<'a> {
     Unstated,
     At(&'a PropertyRecord, FiniteFrame),
-    /// The object stores a placement in a form the decoder cannot read.
     Unknown,
 }
 
@@ -765,11 +759,8 @@ struct Components<'a> {
     object_by_id: HashMap<&'a str, &'a ObjectRecord>,
     datum_objects: HashSet<&'a str>,
     link_objects: HashSet<&'a str>,
-    /// Every component, sorted.
     objects: Vec<&'a str>,
-    /// The components placed by a container of their own.
     placed: HashSet<&'a str>,
-    /// The components reached as a link's prototype.
     link_prototypes: HashSet<&'a str>,
 }
 
@@ -1019,7 +1010,6 @@ fn project(
             bodies_by_owner.entry(owner).or_default().push(body);
         }
     }
-    // FreeCAD restores the `Placement` of a `Shape` owner from the root location of its shape.
     for (&owner, owned) in &bodies_by_owner {
         let location = owned[0].transform.unwrap_or_default();
         if location.is_proper_rigid()
@@ -1577,8 +1567,6 @@ pub(crate) fn localized_bodies<'a>(
 struct Placements<'a> {
     placed: &'a HashMap<&'a str, Transform>,
     unplaced: &'a HashSet<&'a str>,
-    /// The links whose `LinkedObject` is stored in a form the decoder cannot
-    /// read.
     unknown_prototypes: &'a HashSet<String>,
     followed_cycles: &'a HashSet<&'a str>,
     dropped_elements: &'a HashMap<String, String>,
@@ -1594,7 +1582,6 @@ struct Links<'a> {
 #[derive(Clone)]
 enum Prototype {
     At(Transform),
-    /// Unknown because of a value of this object.
     Unknown(String),
 }
 
@@ -1740,8 +1727,6 @@ pub(crate) struct ParentMap<'a> {
     link_groups: HashMap<&'a str, Vec<&'a str>>,
     copy_on_change_groups: HashSet<&'a str>,
     member_order: Vec<(&'a str, Vec<&'a str>)>,
-    /// Each list property that lists objects another group holds, with each
-    /// such object and the group that holds it.
     conflicts: Vec<(&'a PropertyRecord, Vec<(&'a str, &'a str)>)>,
 }
 

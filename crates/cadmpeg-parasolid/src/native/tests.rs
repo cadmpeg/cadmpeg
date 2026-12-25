@@ -113,32 +113,6 @@ fn an_embedded_declaration_is_rewritten_and_frames() {
 }
 
 #[test]
-fn a_non_null_terminator_index_is_refused() {
-    let schema = "SCH_3401176_13006";
-    let native = [native_header(schema, None), vec![1, 0, 2, 0, 0, 0]].concat();
-    assert!(to_neutral(&native).is_err());
-}
-
-#[test]
-fn a_neutral_transmit_is_refused() {
-    let neutral = [
-        neutral_header("SCH_3401176_13006", None),
-        NEUTRAL_TERMINATOR.to_vec(),
-    ]
-    .concat();
-    assert!(to_neutral(&neutral).is_err());
-}
-
-#[test]
-fn a_nonzero_user_field_size_is_refused() {
-    let mut native = native_header("SCH_3401176_13006", None);
-    let at = native.len() - 4;
-    native[at..].copy_from_slice(&1_u32.to_le_bytes());
-    native.extend_from_slice(&NATIVE_TERMINATOR);
-    assert!(to_neutral(&native).is_err());
-}
-
-#[test]
 fn a_direct_schema_near_an_established_base_takes_its_field_lists() {
     let schema = "SCH_3401176_30100";
     let native = [

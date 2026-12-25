@@ -135,9 +135,7 @@ fn initial_breaks(geometry: &PcurveGeometry, [low, high]: [f64; 2]) -> Option<Ve
 
 #[derive(Debug, PartialEq)]
 enum SpanFit {
-    /// The Bézier poles of a segment within the fit tolerance.
     Fitted([[f64; 2]; FIT_DEGREE + 1]),
-    /// The segment misses the curve beyond the fit tolerance.
     Missed,
     /// The curve has no value or derivative in the span.
     NoValue,
@@ -244,9 +242,6 @@ fn interior_nodes() -> [f64; FIT_DEGREE - 3] {
     nodes
 }
 
-/// The poles `2 ..= FIT_DEGREE - 2` that make the segment with the four end
-/// poles of `poles` pass through each target `(fraction, value)`. `None` for a
-/// singular system.
 fn interior_poles(
     poles: &[[f64; 2]; FIT_DEGREE + 1],
     targets: &[(f64, [f64; 2])],

@@ -38,24 +38,16 @@ pub(crate) struct WireVertexFact {
     pub(crate) offset: usize,
 }
 
-/// The vertices of one wireframe edge.
 pub(crate) enum WireEnds {
-    /// The stored start and end vertices along the curve.
     Stored([WireVertexFact; 2]),
-    /// No stored vertex: the edge is a whole closed curve that starts here.
     Ring(FinitePoint3),
 }
 
-/// One resolved wireframe edge.
 pub(crate) struct WireEdgeFact {
     pub(crate) edge: EdgeId,
-    /// Stream-local EDGE identity.
     pub(crate) edge_xmt: u32,
-    /// Emitted curve carrier of the edge and, on a ring edge, its range.
     pub(crate) carrier: EdgeCarrier,
-    /// Vertices of the edge.
     pub(crate) ends: WireEnds,
-    /// Geometric tolerance in millimetres.
     pub(crate) tolerance: Option<f64>,
     pub(crate) offset: usize,
 }
@@ -75,20 +67,14 @@ pub(crate) struct WireBodyFact {
     pub(crate) shells: Vec<WireShellFact>,
 }
 
-/// The curves a wireframe edge can name.
 #[derive(Default)]
 struct WireCurves {
-    /// The curve carrier of each emitted curve record.
     carriers: BTreeMap<u32, (CurveId, CurveGeometry)>,
-    /// Curve records outside the graph whose sense is negative.
     reversed: BTreeSet<u32>,
-    /// The basis curve and the limits of each `TRIMMED_CURVE`.
     trims: BTreeMap<u32, (u32, [f64; 2])>,
 }
 
 impl WireCurves {
-    /// The carrier that curve record `xmt` leads to, and the limits of the
-    /// first `TRIMMED_CURVE` on the way.
     fn carrier(&self, mut xmt: u32) -> Option<(&CurveId, &CurveGeometry, Option<[f64; 2]>)> {
         let mut limits = None;
         let mut seen = BTreeSet::new();
@@ -104,7 +90,6 @@ impl WireCurves {
     }
 }
 
-/// The wire topology one transmit stream states.
 pub(crate) struct StreamWire {
     pub(crate) ordinal: usize,
     pub(crate) bodies: Vec<WireBodyFact>,
@@ -282,12 +267,6 @@ pub(crate) fn stream_wire(
     }))
 }
 
-/// Resolves one wireframe edge, its curve and its vertices.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when a limit stops the evaluation of a ring edge's
-/// curve.
 fn resolve_wire_edge(
     ctx: &DecodeContext<'_>,
     graph: &Graph,
@@ -372,8 +351,6 @@ fn whole_curve(
     Ok(start.map(|start| (carrier, start)))
 }
 
-/// Resolves the stored vertices that the EDGE of FIN `fin_xmt` runs between
-/// along its curve of sense `sense`.
 fn stored_wire_ends(
     graph: &Graph,
     scope: &XtIdScope,
@@ -418,8 +395,6 @@ fn resolve_wire_vertex(
     })
 }
 
-/// Adds one wire vertex and its position carrier, each unless its identity
-/// already exists.
 fn attach_wire_vertex(
     ir: &mut CadIr,
     annotations: &mut cadmpeg_ir::AnnotationBuilder,

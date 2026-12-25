@@ -203,15 +203,12 @@ pub(crate) fn tool_occurrence_losses(
         .collect()
 }
 
-/// The component that a context GUID names.
 pub(super) struct OperandComponent<'a> {
     record_index: u64,
     blob_names: &'a [String],
 }
 
 impl OperandComponent<'_> {
-    /// The position of the history of the component in the document with the
-    /// prefix `document`, when it has exactly one.
     pub(super) fn history(&self, document: &str, histories: &[AsmHistory]) -> Option<usize> {
         let [blob] = self.blob_names else {
             return None;
@@ -234,8 +231,6 @@ fn component<'a>(
     )
 }
 
-/// The one component of the Design stream `stream` with the body context
-/// `context`.
 pub(super) fn component_of_context<'a>(
     stream: Option<&str>,
     context: &str,

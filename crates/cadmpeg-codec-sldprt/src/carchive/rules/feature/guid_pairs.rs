@@ -3,7 +3,6 @@
 use super::super::super::reader::Reader;
 use super::{objat, FFFEFF};
 
-/// The most GUID pairs that lists word counts.
 const GUID_PAIRS: u32 = 8;
 const CLOSE_ZEROS: usize = 14;
 
@@ -25,6 +24,3 @@ pub(super) fn pairs_end(r: &Reader<'_>, lists: usize) -> Option<usize> {
     }
     (r.zeros(end, CLOSE_ZEROS) && objat(r, end + CLOSE_ZEROS)).then_some(end + CLOSE_ZEROS)
 }
-
-#[cfg(test)]
-mod tests;

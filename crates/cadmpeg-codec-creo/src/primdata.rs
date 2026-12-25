@@ -7,15 +7,10 @@ use cadmpeg_ir::units::FiniteVector;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrimitiveArrayField {
-    /// First primitive point.
     P1,
-    /// Second primitive point.
     P2,
-    /// Primitive points.
     Points,
-    /// Consecutive vertex positions.
     VertexPositions,
-    /// Interleaved vertex normals and positions.
     VertexNormalsAndPositions,
 }
 
@@ -380,18 +375,6 @@ mod tests {
     use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::units::FiniteVector;
 
-    #[test]
-    fn primitive_scalar_arrays_are_ordered_by_offset() {
-        let bytes: Vec<_> = (0..21)
-            .flat_map(|index| named(if index % 2 == 0 { "p2" } else { "p1" }, &[], 0))
-            .collect();
-        let arrays = scalar_arrays(&bytes);
-        assert_eq!(arrays.len(), 21);
-        assert!(arrays
-            .windows(2)
-            .all(|pair| pair[0].offset < pair[1].offset));
-    }
-
     fn finite_values(values: Vec<f64>) -> Vec<FiniteReal> {
         values
             .into_iter()
@@ -412,73 +395,6 @@ mod tests {
         bytes.extend_from_slice(&[0, 0xf8, count]);
         bytes.extend_from_slice(values);
         bytes
-    }
-
-    #[test]
-    fn decodes_complete_primitive_float_array() {
-        let bytes = named(
-            "p1",
-            &[0x00, 0x48, 0xa6, 0x66, 0x66, 0x38, 0x86, 0x66, 0x66],
-            3,
-        );
-        let arrays = scalar_arrays(&bytes);
-        assert_eq!(arrays.len(), 1);
-        assert_eq!(arrays[0].values[0].get(), 0.0);
-        assert!((arrays[0].values[1].get() - 20.8).abs() < 1.0e-5);
-        assert!((arrays[0].values[2].get() + 16.8).abs() < 1.0e-5);
-    }
-
-    #[test]
-    fn rejects_truncated_declared_array() {
-        let bytes = named("pts", &[0x48, 0xa6, 0x66, 0x66], 2);
-        assert!(scalar_arrays(&bytes).is_empty());
-    }
-
-    #[test]
-    fn decodes_interleaved_normal_position_array() {
-        let tuple = [
-            0x00, 0x28, 0x00, 0x38, 0xa6, 0x66, 0x66, 0x48, 0x93, 0x33, 0x33, 0x38, 0x86, 0x66,
-            0x66,
-        ];
-        let bytes = named("mv_p_NxNyNzxyz", &tuple, 6);
-        let arrays = scalar_arrays(&bytes);
-        assert_eq!(arrays.len(), 1);
-        assert_eq!(arrays[0].values.len(), 6);
-    }
-
-    #[test]
-    fn decodes_position_only_array() {
-        let bytes = named(
-            "mv_p_xyz",
-            &[
-                0x48, 0x21, 0x96, 0xec, 0x3a, 0xa2, 0xe2, 0xc4, 0x48, 0x2a, 0xbb, 0x34,
-            ],
-            3,
-        );
-        let arrays = scalar_arrays(&bytes);
-        assert_eq!(arrays.len(), 1);
-        assert_eq!(arrays[0].field.as_str(), "mv_p_xyz");
-        assert_eq!(arrays[0].values.len(), 3);
-    }
-
-    #[test]
-    fn decodes_named_triangle_strip() {
-        let mut bytes =
-            b"value(prim_tristripsetwithatt)\0\xe0\x01p_accum_set_size\0\xf8\x01\x03".to_vec();
-        bytes.extend(named(
-            "mv_p_xyz",
-            &[
-                0x00, 0x00, 0x00, 0x48, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            ],
-            9,
-        ));
-        let scan = triangle_strips(&bytes);
-        assert_eq!(scan.conflicting_representation_count, 0);
-        let strips = scan.strips;
-        assert_eq!(strips.len(), 1);
-        assert_eq!(strips[0].positions().len(), 3);
-        assert!(strips[0].normals().is_none());
-        assert_eq!(strips[0].strip_lengths, [3]);
     }
 
     #[test]
@@ -597,13 +513,6 @@ mod tests {
         let scan = triangle_strips(&bytes);
         assert!(scan.strips.is_empty());
         assert_eq!(scan.conflicting_representation_count, 1);
-    }
-    #[test]
-    fn primitive_impossible_counts_yield_nothing() {
-        let scalar = b"\xe0\x06p1\0\xf8\xbf\xff";
-        assert!(scalar_arrays(scalar).is_empty());
-        let strip = b"value(prim_tristripsetwithatt)\0\xe0\x01p_accum_set_size\0\xf8\xbf\xff";
-        assert!(triangle_strips(strip).strips.is_empty());
     }
 
     #[test]

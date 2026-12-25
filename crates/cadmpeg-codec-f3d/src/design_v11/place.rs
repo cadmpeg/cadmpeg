@@ -536,8 +536,6 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
     })
 }
 
-/// How many of the occurrences that `scope` holds first are seeds, which exist
-/// before it.
 fn seed_count(scope: &DesignParameterScope) -> usize {
     match scope.payload() {
         DesignScopePayload::RPattern(_)
@@ -551,7 +549,6 @@ fn seed_count(scope: &DesignParameterScope) -> usize {
     }
 }
 
-/// The seeds and the copies of a component pattern, and the number of its seeds.
 fn seeds_and_copies(scope: &DesignParameterScope) -> (&[OccurrenceId], &[OccurrenceId], usize) {
     let seed_count = seed_count(scope).max(1);
     let (seeds, copies) = scope
@@ -562,8 +559,6 @@ fn seeds_and_copies(scope: &DesignParameterScope) -> (&[OccurrenceId], &[Occurre
     (seeds, copies, seed_count)
 }
 
-/// The instances of a component pattern whose occurrences are placed and whose
-/// place in the layout `index` gives by the one-based position of the instance.
 pub(super) fn instances(
     index: impl Fn(u32) -> Option<InstanceIndex>,
     source: &Source<'_>,
@@ -585,7 +580,6 @@ pub(super) fn instances(
         .collect()
 }
 
-/// A pattern whose seeds and instances are component occurrences.
 pub(super) fn pattern(
     layout: PatternLayout,
     instances: Vec<ComponentInstance>,

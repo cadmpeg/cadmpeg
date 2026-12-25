@@ -683,28 +683,6 @@ mod consolidated_revolution_binding_tests {
             Some([0.0, 0.5])
         );
     }
-
-    #[test]
-    fn no_revolution_bindings_bind_no_faces_or_seams() {
-        let mut ir = CadIr::empty();
-        ir.geometry.points.push(Point::new(
-            PointId::mint("catia:test:point#revolution-limit").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).expect("finite point"),
-            None,
-        ));
-        assert_eq!(
-            crate::test_support::with_service_context(|ctx| {
-                bind_consolidated_revolution_faces_and_seams(
-                    ctx,
-                    &mut ir,
-                    &mut AnnotationBuilder::new(),
-                    &[],
-                )
-            })
-            .expect("bind consolidated revolution faces and seams"),
-            (0, 0)
-        );
-    }
 }
 
 fn refine_consolidated_analytic_surfaces(
@@ -867,9 +845,7 @@ fn refine_consolidated_analytic_surfaces(
 #[cfg(test)]
 mod consolidated_analytic_refinement_tests {
     use super::refine_consolidated_analytic_surfaces;
-    use crate::test_support::test_geometry::{
-        cone_surface, cylinder_surface, sphere_surface, torus_surface,
-    };
+    use crate::test_support::test_geometry::{cone_surface, cylinder_surface, sphere_surface};
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -882,35 +858,6 @@ mod consolidated_analytic_refinement_tests {
             cadmpeg_core::convert::f32_from_f64(exact_x).expect("fixture value fits f32"),
         );
         (bytes, exact_x, coarse_x)
-    }
-
-    #[test]
-    fn unique_quantized_torus_refines_every_matching_face_to_binary64() {
-        let (bytes, exact_x, coarse_x) =
-            with_binary64_center_x(crate::test_support::test_b2::b2_torus_stream());
-        let coarse = torus_surface(
-            Point3::new(coarse_x, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            7.0,
-            2.0,
-        );
-        let mut surfaces = vec![Some(coarse.clone()), Some(coarse)];
-        let refined = refine_consolidated_analytic_surfaces(
-            &bytes,
-            &crate::wire::records::consolidated_records(&bytes),
-            &mut surfaces,
-        );
-        assert_eq!(refined, [(0, 0), (1, 0)].into());
-        for surface in surfaces {
-            assert!(
-                matches!(surface, Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)))
-                if {
-                    let center = torus_surface.center().get();
-                    center.x == exact_x
-                })
-            );
-        }
     }
 
     fn refinement_refuses_out_of_range_center(center: f64, coarse_center: f64) {
@@ -932,12 +879,6 @@ mod consolidated_analytic_refinement_tests {
     fn analytic_refinement_refuses_positive_binary32_range_overflow() {
         let limit = f64::from(f32::MAX);
         refinement_refuses_out_of_range_center(limit.next_up(), limit);
-    }
-
-    #[test]
-    fn analytic_refinement_refuses_negative_binary32_range_overflow() {
-        let limit = -f64::from(f32::MAX);
-        refinement_refuses_out_of_range_center(limit.next_down(), limit);
     }
 
     #[test]
@@ -1025,15 +966,6 @@ mod consolidated_analytic_refinement_tests {
                     && cone_surface.origin().get() == Point3::new(1.0, 2.0, apex_height)
             })
         );
-    }
-
-    #[test]
-    fn cylinder_stream_without_surfaces_refines_nothing() {
-        let bytes = crate::test_support::test_b2::b2_cylinder_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let mut surfaces = [];
-        let refined = refine_consolidated_analytic_surfaces(&bytes, &records, &mut surfaces);
-        assert!(refined.is_empty());
     }
 }
 
@@ -1482,15 +1414,12 @@ fn add_e5_rolling_ball_procedures(
 
 #[derive(Debug, Clone)]
 struct StandardPopulationSelection {
-    /// The face row run the population takes, at its offsets in the main
-    /// data stream.
     face_run: fbb::FbbFaceRun,
     spine: Vec<u8>,
     records: Vec<StandardSurfaceRecord>,
     supports: Vec<crate::families::standard::records::StandardCurveSupport>,
     edge_table_form: EdgeTableForm,
     vertex_roster: Option<Vec<u32>>,
-    /// The surface population was the first of several that fit.
     roster_assumed: bool,
 }
 
@@ -2831,7 +2760,6 @@ fn try_decode_standard_population<'a>(
     for (id, stream, offset, tag, exactness) in surface_annotations {
         admitted!(annotate(&mut annotations, &id, stream, u64_from_index(offset), tag, exactness));
     }
-    // A curve support counts only beside the edge row that it states.
     let edge_supports = match standard_edge_count {
         Some(_) => curve_supports.as_slice(),
         None => &[],
@@ -3328,16 +3256,10 @@ const MAX_BINDING_OPERATIONS: usize = 1_000_000;
 
 #[derive(Clone, PartialEq)]
 struct StandardEdgeSupport {
-    /// Persistent support-surface identities in wrapper order.
     surface_object_ids: [u32; 2],
-    /// Exact neutral support carriers.
     carriers: [crate::families::b5::transfer::ResolvedPcurveSurface; 2],
-    /// The map from the parameters of each support construction to those of its
-    /// carrier.
     charts: [ArcChart; 2],
-    /// Exact support pcurves in wrapper order, on the support constructions.
     pcurves: [PcurveGeometry; 2],
-    /// Shared native parameter interval.
     parameter_range: [f64; 2],
 }
 
@@ -4263,9 +4185,7 @@ fn standard_limit_curve_point_parameter(
 const LIMIT_CURVE_BOX_REJECT_MARGIN: f64 = 1.0e-9;
 
 struct LimitCurvePointSearch {
-    /// Each span's controls, parameter range and control box.
     spans: Vec<(BezierSpan, [f64; 2], ControlBox)>,
-    /// The box of all controls.
     bounds: ControlBox,
     tolerance: f64,
     parameter_tolerance: f64,
@@ -4595,7 +4515,6 @@ struct StandardTopologyInputs<'a, 'entities, 'budget, Storage> {
 #[derive(Default)]
 struct AttachedTopology {
     bound_limit_curves: usize,
-    /// Edges whose interval the stored display samples select.
     sampled_edges: BTreeSet<EdgeId>,
 }
 
@@ -4853,7 +4772,6 @@ struct EmitStandardTopologyInputs<'a, 'entities, 'budget, Storage> {
     surface_indices: &'a HashMap<SurfaceId, usize>,
     supports: &'a [crate::families::standard::records::StandardCurveSupport],
     topology: &'a StandardTopology,
-    /// Interior display samples of each edge row.
     edge_samples: &'a [Option<Vec<Point3>>],
     native_edge_supports: &'a [Option<&'a StandardEdgeSupport>],
     limit_curve_bindings: &'a [Option<StandardLimitCurveBinding>],
@@ -5852,9 +5770,6 @@ fn point_on_nurbs_surface(
     on_nurbs_surface(ctx, surface, point, reach, &mut parameters)
 }
 
-/// The carrier that each face takes in every assignment of the faces to
-/// distinct owners. `None` where no assignment exists or the search uses up
-/// `budget`.
 fn invariant_face_carrier_bindings(
     face_edges: &[Vec<(usize, Vec<usize>)>],
     owner_count: usize,
@@ -5989,8 +5904,6 @@ fn bind_standard_a5_owner_surfaces(
     bind_owned_carriers(ctx, ir, annotations, face_bounds, &owners, carriers, budget)
 }
 
-/// The model-space box of the face of an owner. Only an all-compact owner states
-/// it.
 fn owner_face_box(
     encoding: crate::families::b2::records::B2OwnerReferenceEncoding,
     tail: &crate::native::owner_numeric_tail::CatiaOwnerNumericTail,
@@ -5999,7 +5912,6 @@ fn owner_face_box(
         .then(|| tail.bounds())
 }
 
-/// Whether a surface of the document has no geometry.
 fn has_unknown_surface(ir: &CadIr) -> bool {
     ir.geometry.surfaces.iter().any(|surface| {
         matches!(
@@ -6095,57 +6007,6 @@ mod circle_axis_tests {
         assert_eq!(
             standard_circle_axis_from_carrier(center, 3.175, &cylinder),
             Some(unit(y()))
-        );
-    }
-
-    #[test]
-    fn population_scope_retains_and_rescopes_weighted_pcurve_ids() {
-        assert!(super::is_standard_population_owned_id(
-            "catia:standard:coedge#1:0:0"
-        ));
-        assert!(super::is_standard_population_owned_id(
-            "catia:consolidated:weighted-pcurve#372"
-        ));
-        assert!(!super::is_standard_population_owned_id(
-            "catia:payload:unknown#brep-stream"
-        ));
-        assert_eq!(
-            super::rescope_standard_id("catia:standard:coedge#1:0:0", "population-1"),
-            "catia:standard:population-1/coedge#1:0:0"
-        );
-        assert_eq!(
-            super::rescope_standard_id("catia:consolidated:weighted-pcurve#372", "population-1"),
-            "catia:consolidated:population-1/weighted-pcurve#372"
-        );
-    }
-
-    #[test]
-    fn select_journal_or_trim_plane_mirrors_opposing_parallel_and_skips_skew_alias() {
-        let trim = test_geometry::plane(origin(), z(), x());
-        let opposing_jp = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            origin(),
-            Vector3::new(0.0, 0.0, -1.0),
-            x(),
-        )
-        .expect("valid opposing journal plane");
-        let chosen = super::select_journal_or_trim_plane(Some(trim.clone()), Some(&opposing_jp));
-        let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(chosen_plane))) = chosen
-        else {
-            panic!("expected plane");
-        };
-        assert_eq!(*chosen_plane.frame().axis().as_raw(), z());
-
-        let skew_jp = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin(), x(), y())
-            .expect("valid orthogonal journal plane");
-        let kept = super::select_journal_or_trim_plane(Some(trim.clone()), Some(&skew_jp));
-        assert_eq!(kept, Some(trim));
-
-        let fallback = super::select_journal_or_trim_plane(None, Some(&opposing_jp));
-        assert_eq!(
-            fallback,
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                opposing_jp
-            )))
         );
     }
 

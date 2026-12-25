@@ -76,9 +76,7 @@ pub(super) struct MaterialPlan<'a> {
     display: DisplayIndex<'a>,
     materials: Vec<MaterialSpec>,
     appearance_to_index: HashMap<&'a str, usize>,
-    /// The bindings whose appearance a written object or face shows.
     applied_bindings: BTreeSet<&'a AppearanceBindingId>,
-    /// The bindings that no 3DM object can hold, each with the reason.
     omitted_bindings: Vec<(&'a AppearanceBindingId, String)>,
     reduced_appearances: Vec<(String, String)>,
     pub(super) cut_names: Vec<String>,

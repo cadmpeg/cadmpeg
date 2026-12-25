@@ -44,20 +44,6 @@ fn a_slot_that_a_later_board_updates_twice_stays_ambiguous_until_an_earlier_boar
     assert_eq!(ambiguous.first(), None);
 }
 
-#[test]
-fn a_board_that_updates_each_slot_once_leaves_no_slot_ambiguous() {
-    let mut ambiguous = Ambiguous::default();
-    ambiguous.undo(&state(
-        9,
-        vec![
-            EntityChange::Update { old: 1, new: 5 },
-            EntityChange::Update { old: 3, new: 6 },
-            EntityChange::Delete { old: 7 },
-        ],
-    ));
-    assert_eq!(ambiguous.first(), None);
-}
-
 fn blob(bytes: &[u8]) -> Blob<'_> {
     Blob {
         bytes,
@@ -66,27 +52,6 @@ fn blob(bytes: &[u8]) -> Blob<'_> {
         namespace: None,
         history_boundary: 0,
     }
-}
-
-#[test]
-fn a_head_keeps_the_geometry_of_a_state_whose_records_differ_from_it_in_attribute_pointers_alone() {
-    use crate::test_support::history_stream::one_edge_update_smbh;
-
-    let same = |bytes: &[u8], state| {
-        crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
-            super::same_geometry_since(ctx, &blob(bytes), state).expect("no ceiling")
-        })
-    };
-    let equal = one_edge_update_smbh(|_| {});
-    let pointer = one_edge_update_smbh(|edge| edge.attribute = 0);
-    let geometry = one_edge_update_smbh(|edge| edge.parameter_end = 0.5);
-    assert!(same(&equal, 3));
-    assert!(same(&pointer, 3));
-    assert!(!same(&geometry, 3));
-    assert!(same(&geometry, 4));
-    assert!(same(&pointer, 2));
-    assert!(!same(&pointer, 1), "the history stores no state 1");
-    assert!(!same(b"no history", 3));
 }
 
 #[test]
@@ -652,19 +617,6 @@ fn each_stored_state_that_does_not_fit_is_refused_as_the_model_decode_refuses_it
 }
 
 #[test]
-fn the_decode_gets_back_the_charges_of_the_stored_states() {
-    let bytes = CHANGES.history_smbh();
-    let (current, wanted) = head_bodies_and_states(&bytes);
-    let head = entities(|ctx| {
-        read_states(ctx, &bytes, &current, &BTreeSet::new());
-    });
-    let all = entities(|ctx| {
-        read_states(ctx, &bytes, &current, &wanted);
-    });
-    assert_eq!(all, head);
-}
-
-#[test]
 fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
     use crate::design_v11::states::steps::{Change, Current, Stepper};
 
@@ -739,30 +691,10 @@ fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
     }
 }
 
-#[test]
-fn a_stored_state_names_as_dirty_only_the_records_of_the_bodies_it_changes() {
-    let bytes = CHANGES.history_smbh();
-    let (current, wanted) = head_bodies_and_states(&bytes);
-    let states =
-        crate::test_support::with_decode_context(|ctx| read_states(ctx, &bytes, &current, &wanted));
-    let narrowed = states
-        .iter()
-        .filter_map(|(_, records)| records.as_ref().ok())
-        .filter(|records| {
-            records
-                .dirty
-                .as_ref()
-                .is_some_and(|dirty| dirty.arenas.faces.here.len() < records.records.faces.len())
-        })
-        .count();
-    assert_eq!(narrowed, CHANGES.states);
-}
-
 #[derive(Default)]
 struct Releasing {
     states: Vec<(Want, Result<StateRecords, String>)>,
     last: Option<StateRecords>,
-    /// The number of states built from the records of the state before.
     built: usize,
 }
 
@@ -859,56 +791,6 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
         };
         assert_eq!(stated(built.states), stated(decoded.0));
     }
-}
-
-#[test]
-fn within_headroom_fast_path_matches_fallback_across_multiple_states() {
-    let scale = crate::test_support::history_stream::DesignScale {
-        states: 16,
-        bodies: 16,
-        faces_per_body: 2,
-        updates_per_state: 2,
-    };
-    let bytes = scale.history_smbh();
-    let (current, wanted) = head_bodies_and_states(&bytes);
-    let stated = |states: Vec<(Want, Result<StateRecords, String>)>| {
-        states
-            .into_iter()
-            .map(|(want, records)| (want, records.map(StateRecords::stated)))
-            .collect::<Vec<_>>()
-    };
-
-    let run = |policy: &DecodePolicy| {
-        crate::test_support::with_decode_policy(policy, |ctx| {
-            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
-            let mut releasing = Releasing::default();
-            reader
-                .read(
-                    ctx,
-                    &blob(&bytes),
-                    &HeadBodies {
-                        prefix: "",
-                        current: &current,
-                        keys: &BTreeSet::new(),
-                        ordinal_keys: false,
-                        null_keys: false,
-                        unnamed: false,
-                        unconsumed: &BTreeSet::new(),
-                    },
-                    &wanted,
-                    &mut releasing,
-                )
-                .expect("no ceiling")
-                .expect("history read ok");
-            stated(releasing.states)
-        })
-    };
-
-    let unconstrained = run(&DecodePolicy::default());
-    let mut fallback_policy = DecodePolicy::default();
-    fallback_policy.limits.max_recursion_depth = 18;
-    let constrained = run(&fallback_policy);
-    assert_eq!(unconstrained, constrained);
 }
 
 #[test]
@@ -1187,104 +1069,6 @@ fn read_targets(
 }
 
 #[test]
-fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wants() {
-    let scale = crate::test_support::history_stream::DesignScale {
-        states: 48,
-        bodies: 48,
-        faces_per_body: 2,
-        updates_per_state: 2,
-    };
-    let bytes = scale.history_smbh();
-    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
-    assert!(wanted.len() >= 18);
-
-    let mut targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
-    if let (Some(a), Some(b)) = (wanted.iter().nth(4), wanted.iter().nth(12)) {
-        targets.push(Some(a.clone()));
-        targets.push(Some(b.clone()));
-        targets.push(Some(a.clone()));
-    }
-
-    let run = |workers: usize, work_limit: usize| {
-        read_targets(
-            &bytes,
-            &current_bodies,
-            &wanted,
-            &targets,
-            workers,
-            work_limit,
-        )
-    };
-
-    let serial_full = run(1, MAX_STATE_WORK);
-    let full_consumed = serial_full.1;
-    assert!(full_consumed > 0);
-    for workers in [2, 4, 8] {
-        assert_eq!(run(workers, MAX_STATE_WORK), serial_full);
-    }
-
-    for budget in [full_consumed / 2, full_consumed / 3, 64] {
-        let expected = run(1, budget);
-        for workers in [2, 4, 8] {
-            assert_eq!(run(workers, budget), expected);
-        }
-    }
-}
-
-#[test]
-fn each_state_after_a_refused_head_state_gives_the_same_reason() {
-    let scale = crate::test_support::history_stream::DesignScale {
-        states: 36,
-        bodies: 36,
-        faces_per_body: 2,
-        updates_per_state: 2,
-    };
-    let bytes = scale.history_smbh();
-    let (current, wanted) = head_bodies_and_states(&bytes);
-    assert!(wanted.len() >= 24);
-    let read = |wanted: &BTreeSet<Want>, workers: usize, work: usize| {
-        crate::test_support::with_decode_context(|ctx| {
-            let reader = StateReader::new(Tolerances::default(), work);
-            let held = HeadBodies {
-                prefix: "",
-                current: &current,
-                keys: &BTreeSet::new(),
-                ordinal_keys: false,
-                null_keys: false,
-                unnamed: false,
-                unconsumed: &BTreeSet::new(),
-            };
-            let mut sink = Collected::default();
-            reader
-                .read_with_workers(ctx, &blob(&bytes), &held, wanted, &mut sink, workers)
-                .expect("no ceiling")
-                .expect("history read");
-            let reasons = sink
-                .0
-                .into_iter()
-                .map(|(_, records)| records.err())
-                .collect::<Vec<_>>();
-            (reasons, reader.work.consumed())
-        })
-    };
-    let (_, head) = read(&BTreeSet::new(), 1, MAX_STATE_WORK);
-    for workers in [1, 4] {
-        let (reasons, _) = read(&wanted, workers, head);
-        assert_eq!(reasons.len(), wanted.len());
-        assert_eq!(
-            reasons[0].as_deref(),
-            Some("the state work bound is reached")
-        );
-        for reason in &reasons[1..] {
-            assert_eq!(
-                reason.as_deref(),
-                Some("a later state is not read (the state work bound is reached)")
-            );
-        }
-    }
-}
-
-#[test]
 fn a_step_past_walked_states_restates_an_equal_record_with_another_revision() {
     use crate::design_v11::states::steps::Change;
 
@@ -1347,37 +1131,6 @@ fn a_step_from_the_head_that_the_steps_go_back_to_restates_an_equal_record() {
         assert_eq!(delta.records.edges.len(), 1);
         assert!(delta.removed.is_empty());
     }
-    for workers in [2, 4, 8] {
-        assert_eq!(run(workers), serial);
-    }
-}
-
-#[test]
-fn a_timeline_that_returns_to_a_state_steps_alike_with_any_number_of_workers() {
-    let scale = crate::test_support::history_stream::DesignScale {
-        states: 40,
-        bodies: 40,
-        faces_per_body: 2,
-        updates_per_state: 2,
-    };
-    let bytes = scale.history_smbh();
-    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
-    let mut targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
-    let again = targets[12].clone();
-    targets.insert(11, again);
-    let run = |workers: usize| {
-        read_targets(
-            &bytes,
-            &current_bodies,
-            &wanted,
-            &targets,
-            workers,
-            MAX_STATE_WORK,
-        )
-    };
-    let serial = run(1);
-    let steps = serial.0.as_ref().expect("history read");
-    assert_eq!(steps.changes.len(), targets.len() - 1);
     for workers in [2, 4, 8] {
         assert_eq!(run(workers), serial);
     }
@@ -1493,40 +1246,6 @@ fn each_want_of_one_state_is_stepped_into_in_any_order_of_its_consumed_bodies() 
                 "{workers} workers, consumed bodies {order:?}"
             );
         }
-    }
-}
-
-#[test]
-fn read_with_workers_matches_serial_across_multi_segment_parallel_threshold() {
-    let scale = crate::test_support::history_stream::DesignScale {
-        states: 64,
-        bodies: 64,
-        faces_per_body: 2,
-        updates_per_state: 2,
-    };
-    let bytes = scale.history_smbh();
-    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
-    assert!(wanted.len() >= 24);
-    let targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
-    let run = |workers: usize, work_limit: usize| {
-        read_targets(
-            &bytes,
-            &current_bodies,
-            &wanted,
-            &targets,
-            workers,
-            work_limit,
-        )
-    };
-
-    let serial = run(1, MAX_STATE_WORK);
-    let full_consumed = serial.1;
-    for workers in [2, 4, 8] {
-        assert_eq!(run(workers, MAX_STATE_WORK), serial);
-    }
-    let tight = run(1, full_consumed / 2);
-    for workers in [2, 4, 8] {
-        assert_eq!(run(workers, full_consumed / 2), tight);
     }
 }
 

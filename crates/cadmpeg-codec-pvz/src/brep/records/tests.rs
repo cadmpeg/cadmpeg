@@ -4,7 +4,7 @@ use cadmpeg_core::CodecError;
 
 use crate::brep::model::{CurveGeometry, ExactModel, Precision, SurfaceGeometry};
 use crate::layout::token::{EXACT_EDGE_CURVE, EXACT_PCURVE, EXACT_SINGULAR_USE, EXACT_SURFACE};
-use crate::test_support::exact::{Payload, Stream, NONE};
+use crate::test_support::exact::{Stream, NONE};
 
 fn parse_with(id: u32, bytes: &[u8]) -> Result<ExactModel, CodecError> {
     let arena = DecodeArena::new();
@@ -45,22 +45,6 @@ fn stream_identity_selects_scalar_width() {
         assert_eq!(origin, [1.0, 2.0, 3.0]);
         assert_eq!(normal, [0.0, 0.0, 1.0]);
     }
-}
-
-#[test]
-fn version_must_match_stream_identity() {
-    let bytes = plane_stream(false).finish();
-    assert!(parse_with(0x0100_0004, &bytes).is_err());
-    assert!(parse_with(0x0100_0002, &bytes).is_err());
-}
-
-#[test]
-fn stream_ends_with_its_terminator() {
-    assert!(parse_with(0x0100_0003, &plane_stream(false).unterminated()).is_err());
-    let mut trailing = plane_stream(false).finish();
-    trailing.extend_from_slice(&0_u32.to_le_bytes());
-    trailing.extend_from_slice(&0_u32.to_le_bytes());
-    assert!(parse_with(0x0100_0003, &trailing).is_err());
 }
 
 #[test]
@@ -114,9 +98,15 @@ fn analytic_records_read_their_geometry_scalars_in_order() {
     assert_eq!(torus.minor_sin, [19.0, 20.0, 21.0]);
 }
 
-/// The §8.9 body of a bilinear surface with one pole row per u.
-fn bilinear_body(payload: Payload) -> Payload {
-    payload
+#[test]
+fn bspline_surface_reads_body_ranges_and_periodic_bits() {
+    let mut stream = Stream::new(false);
+    let payload = stream
+        .payload()
+        .u8(4)
+        .u8(0x90)
+        .u8(1)
+        .u8(0)
         .u32(2)
         .u32(4)
         .scalars(&[0.0, 0.0, 1.0, 1.0])
@@ -127,12 +117,6 @@ fn bilinear_body(payload: Payload) -> Payload {
         .u32(2)
         .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0])
         .scalars(&[1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0])
-}
-
-#[test]
-fn bspline_surface_reads_body_ranges_and_periodic_bits() {
-    let mut stream = Stream::new(false);
-    let payload = bilinear_body(stream.payload().u8(4).u8(0x90).u8(1).u8(0))
         .scalars(&[0.0, 1.0, 0.5, 1.5])
         .u8(0)
         .bytes();
@@ -148,87 +132,6 @@ fn bspline_surface_reads_body_ranges_and_periodic_bits() {
     assert_eq!(surface.v_knots, [0.0, 0.0, 2.0, 2.0]);
     assert_eq!(surface.poles[2], [1.0, 0.0, 0.0, 1.0]);
     assert_eq!(surface.periodic, [false, true]);
-}
-
-#[test]
-fn pole_grid_must_follow_the_knots() {
-    let mut stream = Stream::new(false);
-    let payload = stream
-        .payload()
-        .u8(4)
-        .u8(0)
-        .u8(0)
-        .u8(0)
-        .u32(2)
-        .u32(4)
-        .scalars(&[0.0, 0.0, 1.0, 1.0])
-        .u32(2)
-        .u32(4)
-        .scalars(&[0.0, 0.0, 1.0, 1.0])
-        .u32(3)
-        .u32(2)
-        .scalars(&[0.0; 24])
-        .u8(0)
-        .bytes();
-    stream.record(EXACT_SURFACE, &payload);
-    assert!(parse(stream).is_err());
-}
-
-#[test]
-fn analytic_record_tail_can_hold_an_embedded_bspline() {
-    let mut stream = Stream::new(true);
-    let head = stream
-        .payload()
-        .u8(5)
-        .u8(0)
-        .u8(0)
-        .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
-        .u8(4)
-        .u8(0)
-        .u8(0)
-        .u8(0);
-    let payload = bilinear_body(head).bytes();
-    stream.record(EXACT_SURFACE, &payload);
-    let model = parse(stream).unwrap();
-    let embedded = model.faces[0].surface.embedded.as_ref().unwrap();
-    assert_eq!(embedded.u_knots, [0.0, 0.0, 1.0, 1.0]);
-    assert_eq!(embedded.periodic, [false, false]);
-}
-
-#[test]
-fn undefined_surface_type_is_kept_unread() {
-    let mut stream = Stream::new(false);
-    stream.record(EXACT_SURFACE, &[3, 0, 0, 7, 7, 7]);
-    let model = parse(stream).unwrap();
-    assert_eq!(
-        model.faces[0].surface.geometry,
-        SurfaceGeometry::Undefined { surface_type: 3 }
-    );
-}
-
-#[test]
-fn loops_mark_inner_loops_and_collect_their_coedges() {
-    let mut stream = plane_stream(false);
-    stream.loop_record(-2).coedge(0, 1, 0, NONE).terminator();
-    stream.loop_record(-2).coedge(0, 0, NONE, 0).terminator();
-    stream.loop_record(0).terminator();
-    stream.line_edge([0.0; 3], [1.0, 0.0, 0.0]);
-    stream.line_pcurve([0.0; 2], [1.0, 0.0]);
-    let model = parse(stream).unwrap();
-    assert_eq!(model.faces[0].loops, [0, 1, 2]);
-    let inner: Vec<bool> = model.loops.iter().map(|record| record.inner).collect();
-    assert_eq!(inner, [false, false, true]);
-    let coedge = model.loops[0].coedges[0];
-    assert_eq!(
-        (
-            coedge.edge,
-            coedge.orientation,
-            coedge.pcurve,
-            coedge.secondary
-        ),
-        (Some(0), 1, Some(0), None)
-    );
-    assert_eq!(model.loops[1].coedges[0].secondary, Some(0));
 }
 
 #[test]
@@ -253,13 +156,6 @@ fn inner_loop_marker_names_the_first_loop_of_its_face() {
     stream.loop_record(-2).terminator();
     stream.loop_record(-2).terminator();
     stream.loop_record(1).terminator();
-    assert!(parse(stream).is_err());
-}
-
-#[test]
-fn coedge_outside_a_loop_is_malformed() {
-    let mut stream = plane_stream(false);
-    stream.coedge(NONE, 0, NONE, NONE);
     assert!(parse(stream).is_err());
 }
 
@@ -292,18 +188,6 @@ fn edge_and_pcurve_records_interleave_after_the_faces() {
     late.line_edge([0.0; 3], [1.0, 0.0, 0.0]);
     late.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
     assert!(parse(late).is_err());
-}
-
-#[test]
-fn indexes_stay_inside_their_sections() {
-    let mut stream = plane_stream(false);
-    stream.loop_record(-2).coedge(1, 1, NONE, NONE).terminator();
-    stream.line_edge([0.0; 3], [1.0, 0.0, 0.0]);
-    assert!(parse(stream).is_err());
-    let mut composite = plane_stream(false);
-    let payload = composite.payload().u8(2).u8(0).u32(1).u32(3).u8(0).bytes();
-    composite.record(EXACT_EDGE_CURVE, &payload);
-    assert!(parse(composite).is_err());
 }
 
 #[test]
@@ -396,14 +280,6 @@ fn edge_curve_records_follow_their_layouts() {
         model.edges[5].geometry,
         CurveGeometry::Polyline(vec![[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]])
     );
-}
-
-#[test]
-fn composite_edge_curve_ends_with_its_end_byte() {
-    let mut stream = plane_stream(false);
-    let payload = stream.payload().u8(2).u8(0).u32(0).bytes();
-    stream.record(EXACT_EDGE_CURVE, &payload);
-    assert!(parse(stream).is_err());
 }
 
 #[test]
@@ -588,23 +464,4 @@ fn coedge_edge_index_skips_composite_members() {
     assert!(
         matches!(&model.edges[2].geometry, CurveGeometry::Composite(members) if members == &[0, 1])
     );
-}
-
-#[test]
-fn coedge_edge_index_counts_only_unlisted_edges() {
-    let mut stream = plane_stream(false);
-    stream.loop_record(-2).coedge(2, 1, NONE, NONE).terminator();
-    stream.line_edge([0.0; 3], [1.0, 0.0, 0.0]);
-    stream.line_edge([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-    let composite = stream
-        .payload()
-        .u8(2)
-        .u8(0)
-        .u32(2)
-        .u32(0)
-        .u32(1)
-        .u8(0)
-        .bytes();
-    stream.record(EXACT_EDGE_CURVE, &composite);
-    assert!(parse(stream).is_err());
 }

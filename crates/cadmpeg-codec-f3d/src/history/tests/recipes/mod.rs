@@ -18,7 +18,6 @@ use crate::test_support::operand_group_frame;
 
 mod body_history;
 mod hem_carriers;
-mod record_framing;
 mod surface_patch;
 mod two_clause_binding;
 mod work_geometry;

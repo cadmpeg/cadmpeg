@@ -25,7 +25,6 @@ const ROOT: Root = Root {
     namespace: "http://www.solidworks.com/config-properties",
 };
 const CARRIER_FACT: &str = "saved_configuration_property";
-/// The carrier index of a compound file whose one configuration has no `id`.
 const INDEX_WITHOUT_ID: u32 = 0;
 
 pub(super) fn is_attribute(attribute: &SourceAttribute) -> bool {

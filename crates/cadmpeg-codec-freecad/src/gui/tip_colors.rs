@@ -194,8 +194,6 @@ pub(super) fn bind(
         let body_key = provider_identity_key(provider.name);
         let start = plan.bindings.len();
         for (index, material) in materials.iter().enumerate() {
-            // The Body has its own appearances: its physical material can be
-            // another one than that of the Tip.
             let appearance = tip_material_appearance_id(&body_key, index)?;
             plan.appearances.push(material_appearance(
                 appearance.clone(),

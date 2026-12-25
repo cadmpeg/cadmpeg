@@ -21,7 +21,6 @@ fn decoded(bytes: &[u8]) -> Value {
     wire(result.ir())
 }
 
-/// The torus feature after its diameters, origin, and axis are compared.
 fn torus(wire: &Value, diameters: [f64; 2], origin: [f64; 3]) -> Value {
     let primitive = operation(feature(wire, "TorusPrimitive1"), "primitive").clone();
     let shape = &primitive["shape"];

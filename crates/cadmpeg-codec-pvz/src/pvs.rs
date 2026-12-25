@@ -56,15 +56,10 @@ mod stream_type {
 /// (§3.1) or of the XML `version` attribute (§3.14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Generation {
-    /// Digits `0301`.
     Pvs0301,
-    /// Digits `0302`.
     Pvs0302,
-    /// Digits `0303`.
     Pvs0303,
-    /// Digits `0304`.
     Pvs0304,
-    /// Digits `0305`.
     Pvs0305,
 }
 
@@ -147,7 +142,6 @@ pub(crate) fn declared(member: View<'_>) -> Option<Declared> {
 /// The role a definition plays in the product tree (§3.7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DefinitionRole {
-    /// A component definition.
     Component,
     /// The root of an illustration package (§3.11).
     IllustrationRoot,
@@ -196,7 +190,6 @@ pub(crate) struct Structure {
 
 #[derive(Debug, Default)]
 pub(crate) struct Residue {
-    /// Elements of families or descriptors the model does not map, by family.
     elements: BTreeMap<u8, usize>,
     /// Typed definitions with bytes after the name atom (§3.7).
     definition_attributes: usize,
@@ -210,7 +203,6 @@ pub(crate) struct Residue {
     typed_properties: usize,
     /// XML elements outside the mapped subset (§3.14), by name.
     xml_elements: BTreeMap<String, usize>,
-    /// Directory streams the decoder does not read, with the reason.
     skipped_streams: Vec<String>,
 }
 

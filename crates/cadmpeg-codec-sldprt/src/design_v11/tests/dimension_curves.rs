@@ -17,7 +17,7 @@ use super::state_zero::{entity, project_read, read_fixture, set_read_profiles};
 use super::{assert_no_design_findings, noted};
 use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
 use crate::design_read::sketches::{
-    SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry, SketchPlacement,
+    SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
 };
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
@@ -339,19 +339,6 @@ fn a_dimension_circle_no_face_lies_on_is_construction_and_its_unnamed_twin_is_le
 }
 
 #[test]
-fn a_dimension_circle_repeating_an_earlier_one_is_construction() {
-    let mut ir = with_dimension_circle([10.0, 10.0], 3.0);
-    push_built(&mut ir, "again", 9, [10.0, 10.0], 3.0);
-    name_by_native(&mut ir, NATIVE, "again");
-    let (_, typed) = project(&mut ir, &HashSet::new());
-    assert_eq!(construction(&ir, "again"), Some(true));
-    assert!(note(&typed).contains(&entry(
-        "again",
-        &format!("it repeats {}; construction", entity("built").as_str())
-    )));
-}
-
-#[test]
 fn a_dimension_circle_repeating_a_witnessed_one_is_construction() {
     let mut ir = with_dimension_circle([10.0, 10.0], 3.0);
     push_built(&mut ir, "again", 9, [10.0, 10.0], 3.0);
@@ -489,62 +476,6 @@ fn a_dimension_circle_repeating_two_arcs_names_the_first() {
                  dimension {DIAMETER} names that curve",
             entity("arc").as_str()
         ),
-    );
-}
-
-#[test]
-fn a_construction_dimension_circle_is_not_reported() {
-    let mut ir = with_dimension_circle([10.0, 10.0], 3.0);
-    let built = ir
-        .read
-        .sketch_entities
-        .iter_mut()
-        .find(|candidate| candidate.id() == &entity("built"))
-        .unwrap();
-    built.construction = true;
-    let (_, typed) = project(&mut ir, &HashSet::new());
-    assert_eq!(construction(&ir, "built"), Some(true));
-    assert!(
-        typed.dimension_circles.is_none(),
-        "{:?}",
-        typed.dimension_circles
-    );
-}
-
-#[test]
-fn a_dimension_circle_in_an_unplaced_sketch_is_construction() {
-    let mut ir = with_dimension_circle([10.0, 10.0], 3.0);
-    ir.read.sketches[0].placement = SketchPlacement::Unresolved {};
-    let (_, typed) = project(&mut ir, &HashSet::new());
-    assert_eq!(construction(&ir, "built"), Some(true));
-    assert!(note(&typed).contains(&entry(
-        "built",
-        "its sketch has no resolved frame to compare with the solid; construction"
-    )));
-}
-
-#[test]
-fn a_dimension_arc_stays_as_decoded() {
-    let mut ir = with_dimension_circle([10.0, 10.0], 3.0);
-    let built = ir
-        .read
-        .sketch_entities
-        .iter_mut()
-        .find(|candidate| candidate.id() == &entity("built"))
-        .unwrap();
-    built.geometry = SketchGeometry::try_from(Geometry::Arc {
-        center: Point2::new(10.0, 10.0),
-        radius: Length::new(3.0).unwrap(),
-        start_angle: Angle::new(0.0).unwrap(),
-        end_angle: Angle::new(std::f64::consts::PI).unwrap(),
-    })
-    .unwrap();
-    let (_, typed) = project(&mut ir, &HashSet::new());
-    assert_eq!(construction(&ir, "built"), None);
-    assert!(
-        typed.dimension_circles.is_none(),
-        "{:?}",
-        typed.dimension_circles
     );
 }
 

@@ -225,9 +225,7 @@ fn extract_streams_with_offsets_mode(
     })
 }
 
-/// What one ZLB wrapper at a magic offset holds.
 enum Wrapped {
-    /// The wrapper's members inflate to a Parasolid stream.
     Stream(ExtractedStream),
     /// The wrapper's frames do not read: a zlib member does not inflate to
     /// its declared size or declares more than the frame ceiling, or a frame
@@ -236,15 +234,10 @@ enum Wrapped {
     /// cut do not inflate to a Parasolid stream. The range spans the wrapper
     /// in the outer payload.
     Unread(Range<usize>),
-    /// A chained section is cut at a frame that does not read; the frames
-    /// before it inflate to `stream`, and `unread` spans the cut frame to the
-    /// section end.
     Cut {
         stream: ExtractedStream,
         unread: Range<usize>,
     },
-    /// The bytes at the magic frame no member, the frame states an empty
-    /// stream, or the inflated bytes are not a Parasolid stream.
     None,
 }
 
@@ -334,7 +327,6 @@ fn chained_wrapped_stream(
             break Some(start);
         };
         frame_at = frame.member.end;
-        // A frame with no bytes on either side holds an empty stream.
         if frame.is_empty() {
             continue;
         }
@@ -402,13 +394,10 @@ fn as_usize(value: u32) -> Option<usize> {
 /// each frame of a chained section holds it.
 pub(crate) struct ZlibFrame {
     uncompressed_size: usize,
-    /// The bytes of the member.
     member: Range<usize>,
 }
 
 impl ZlibFrame {
-    /// The frame whose header is at `at` of `bytes`. Its member can run past
-    /// `bytes`.
     pub(crate) fn at(bytes: &[u8], at: usize) -> Option<Self> {
         let header = bytes.get(at..at.checked_add(chain_frame_hdr::LEN)?)?;
         let size = |offset| usize::try_from(View::u32_le_at(header, offset)?).ok();
@@ -419,13 +408,10 @@ impl ZlibFrame {
         })
     }
 
-    /// Whether the frame states no bytes on either side.
     pub(crate) fn is_empty(&self) -> bool {
         self.uncompressed_size == 0 || self.member.is_empty()
     }
 
-    /// The bytes of the member in `bytes`. `None` where it does not fill its
-    /// range or does not expand to its stated size.
     pub(crate) fn expand(
         &self,
         ctx: &DecodeContext<'_>,
@@ -443,8 +429,6 @@ impl ZlibFrame {
     }
 }
 
-/// The bytes of a kernel stream's `frame`. A frame that declares more than the frame ceiling is
-/// not extracted; the block keeps its other stream candidates.
 fn inflate_kernel_frame(
     ctx: &DecodeContext<'_>,
     payload: &[u8],

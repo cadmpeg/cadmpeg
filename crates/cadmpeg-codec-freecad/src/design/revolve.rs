@@ -18,7 +18,6 @@ pub(super) enum ReadAngular {
     ThroughAll,
     ToFirst,
     ToLast,
-    /// The `UpToFace` selection.
     ToFace(ReadSelection),
 }
 

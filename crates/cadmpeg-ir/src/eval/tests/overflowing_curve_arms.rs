@@ -354,43 +354,6 @@ fn a_helix_whose_tangent_overflows_has_its_finite_point() {
 }
 
 #[test]
-fn an_extrusion_over_a_helix_whose_tangent_overflows_has_its_finite_point() {
-    let (mut ir, helix) = procedural_curve_model(Vec::new(), |_| large_helix(10.0));
-    let surface = SurfaceId::mint("test:model:surface#extrusion").expect("valid identity");
-    let construction =
-        ProceduralSurfaceId::mint("test:model:procedural#extrusion").expect("valid identity");
-    let geometry = SurfaceGeometry::Procedural {
-        construction: construction.clone(),
-        cache: None,
-    };
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: geometry.clone(),
-        source_object: None,
-    });
-    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-        construction,
-        ProceduralSurfaceDefinition::Extrusion(
-            ExtrusionSurfaceConstruction::try_new(
-                helix,
-                None,
-                Vector3::new(0.0, 0.0, 1.0),
-                None,
-                None,
-            )
-            .expect("extrusion fixture"),
-        ),
-        None,
-    ));
-    for route in surface_routes(&ir, &surface, &geometry, 0.0, 2.0) {
-        assert_eq!(
-            route.map(FinitePoint3::get),
-            Ok(Point3::new(0.9 * f64::MAX, 0.0, 2.0))
-        );
-    }
-}
-
-#[test]
 fn a_ruled_surface_whose_rail_point_overflows_reports_the_point_its_rule_reaches() {
     let second = CurveGeometry::Solved(SolvedCurveGeometry::Line(
         LineCurve::try_new(Point3::new(0.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0))

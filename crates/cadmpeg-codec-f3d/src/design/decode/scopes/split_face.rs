@@ -138,7 +138,6 @@ pub(super) fn split_face_operation(
     Ok(Some(operation))
 }
 
-/// The one primary frame of the record at `record_index`.
 fn sole_frame<'f, 'a>(
     frames: &'f [DesignPrimaryFrame<'a>],
     record_index: u32,

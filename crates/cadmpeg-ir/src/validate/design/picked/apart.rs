@@ -119,14 +119,11 @@ enum Sheet {
         origin: Point3,
         normal: Vector3,
     },
-    /// The points at `radius` from the axis line.
     Cylinder {
         origin: Point3,
         axis: Vector3,
         radius: f64,
     },
-    /// The points at `scale` times `|radius + slope * h|` from the axis at
-    /// height `h`, for some `scale` in `[inner, outer]`.
     Cone {
         origin: Point3,
         axis: Vector3,
@@ -135,20 +132,16 @@ enum Sheet {
         inner: f64,
         outer: f64,
     },
-    /// The points at `radius` from the center.
     Sphere {
         center: Point3,
         radius: f64,
     },
-    /// The points within `minor` of the core circle, all of them at `minor`
-    /// where the torus is a ring.
     Torus {
         center: Point3,
         axis: Vector3,
         major: f64,
         minor: f64,
     },
-    /// The box of a NURBS surface's poles.
     Hull(Boxed),
 }
 
@@ -310,16 +303,16 @@ impl Sheet {
 }
 
 enum Reach {
-    /// A whole line carrier.
-    Line { origin: Point3, direction: Vector3 },
-    /// A line edge between its two ends.
+    Line {
+        origin: Point3,
+        direction: Vector3,
+    },
     Segment(Point3, Point3),
     Circle {
         center: Point3,
         axis: Vector3,
         radius: f64,
     },
-    /// The poles of a NURBS curve, whose hull holds it.
     Hull(Vec<Point3>),
 }
 

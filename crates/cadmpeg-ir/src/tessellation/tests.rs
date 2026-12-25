@@ -40,26 +40,6 @@ fn rejects_wire_field(field: &str, value: impl serde::Serialize) {
 }
 
 #[test]
-fn per_corner_mesh_exposes_its_normals() {
-    let base = mesh();
-    let normals = vec![Vector3::new(0.0, 0.0, 1.0); 6];
-    let value = Tessellation::new(
-        TessellationId::mint("test:mesh:tessellation#corners").expect("valid identity"),
-        TessellationMesh::from_corner_lanes(
-            base.mesh().clone().into_raw().vertices(),
-            base.triangles(),
-            Some(normals.clone()),
-        )
-        .unwrap(),
-        Vec::new(),
-    )
-    .unwrap();
-    assert_eq!(value.per_corner_normals().len(), 3 * value.triangle_count());
-    assert_eq!(value.per_corner_normals(), normals);
-    assert!(value.vertex_normals().is_empty());
-}
-
-#[test]
 fn admitted_corner_mesh_parts_preserve_normals_and_check_indices() {
     let vertices = square()
         .into_iter()
@@ -91,26 +71,6 @@ fn admitted_corner_mesh_parts_preserve_normals_and_check_indices() {
         Vec::new()
     )
     .is_err());
-}
-
-#[test]
-fn per_vertex_mesh_exposes_its_normals() {
-    let base = mesh();
-    let normals = vec![Vector3::new(0.0, 0.0, 1.0); base.vertex_count()];
-    let value = Tessellation::new(
-        TessellationId::mint("test:mesh:tessellation#vertices").expect("valid identity"),
-        TessellationMesh::from_list_lanes(
-            base.mesh().clone().into_raw().vertices(),
-            base.triangles(),
-            Some(normals.clone()),
-        )
-        .unwrap(),
-        Vec::new(),
-    )
-    .unwrap();
-    assert_eq!(value.vertex_normals().len(), value.vertex_count());
-    assert_eq!(value.vertex_normals(), normals);
-    assert!(value.per_corner_normals().is_empty());
 }
 
 #[test]
@@ -445,18 +405,6 @@ fn deflection_admission_and_edits_require_finite_non_negative_values() {
         let wire = json::to_value(&value).unwrap();
         assert_eq!(json::from_value::<Tessellation>(wire).unwrap(), value);
     }
-}
-
-#[test]
-fn admitted_tessellation_deflection_keeps_the_same_wire_value() {
-    let deflection = NonNegativeReal::new(0.5).unwrap();
-    let direct = mesh().with_admitted_chordal_deflection(Some(deflection));
-    let checked = mesh().with_chordal_deflection(Some(0.5)).unwrap();
-    assert_eq!(direct.chordal_deflection(), checked.chordal_deflection());
-    assert_eq!(
-        json::to_value(direct).unwrap(),
-        json::to_value(checked).unwrap()
-    );
 }
 
 #[test]

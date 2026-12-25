@@ -657,9 +657,6 @@ fn equal<S: SketchSpace>(entities: &[&S::Entity], places: &impl SketchPlaces<S>)
     (all(EntityClass::Line) || all(EntityClass::Circle)).then_some(())
 }
 
-/// A group of points forms a chain. In a group with curves the first point
-/// lies on every other member. More than two members must have a point, and
-/// each must be read as a point or a curve.
 fn coincident<S: SketchSpace + Clone>(
     members: &[Place<'_, S::Entity>],
     places: &mut impl SketchPlaces<S>,

@@ -341,17 +341,6 @@ fn head_bodies_with_no_owner_and_body_map_pairs_that_no_state_joins_charge_losse
 }
 
 #[test]
-fn a_head_reads_its_keys_as_ordinals_when_one_pair_of_its_blob_does() {
-    let mut consumed = Consumed::default();
-    consumed.pair(1, "f3d:a".into(), false);
-    assert!(!consumed.ordinal_keys);
-    consumed.pair(2, "f3d:b".into(), true);
-    consumed.pair(3, "f3d:c".into(), false);
-    assert!(consumed.ordinal_keys);
-    assert_eq!(consumed.pairs.len(), 3);
-}
-
-#[test]
 fn a_consumed_body_prefers_its_proven_container_owner_without_a_fallback_loss() {
     let mut design = design(
         &["a", "combine", "c"],

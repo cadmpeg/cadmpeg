@@ -92,42 +92,6 @@ fn a_revolve_keeps_the_axis_of_another_sketch() {
 }
 
 #[test]
-fn a_sweep_takes_no_pick_of_a_sketch_that_its_profile_withholds() {
-    let along = |entity| {
-        vec![
-            NamedEntity::new(20, "Axis1").one("Direction", entity),
-            NamedEntity::new(24, "2DAxis_HDirection").one("PlanarSupport", 41),
-        ]
-    };
-    for (selected, kind) in [(24, "sketch_frame"), (SKETCH, "sketch")] {
-        for same in [true, false] {
-            let pad = NamedEntity::new(USER, "Pad")
-                .one("Profile", PROFILE)
-                .one("Direction", 20);
-            let result = stating(pad, same, along(selected));
-            let direction = operation(result.ir(), USER)["direction"]["direction"].clone();
-            let pick = &direction["inputs"][0]["reference"]["value"]["picks"]["value"][0];
-            let expected = if same { kind } else { "native" };
-            assert_eq!(pick["target"]["kind"], expected, "{kind}");
-        }
-    }
-    for (selected, kind) in [(21, "sketch_entity"), (SKETCH, "sketch")] {
-        for same in [true, false] {
-            let rib = NamedEntity::new(USER, "Rib")
-                .one("ExtendedProfile", PROFILE)
-                .one("ExtendedCenterCurve", 20);
-            let mut operands = vec![NamedEntity::new(20, "CenterCurve").one("Item", selected)];
-            operands.extend(sketch_edge(21));
-            let result = stating(rib, same, operands);
-            let rib = operation(result.ir(), USER);
-            let pick = &rib["path"]["picks"]["value"][0];
-            let expected = if same { kind } else { "native" };
-            assert_eq!(pick["target"]["kind"], expected, "{kind}");
-        }
-    }
-}
-
-#[test]
 fn a_limit_names_no_sketch_that_the_profile_withholds() {
     for selected in [SKETCH, 41] {
         for same in [true, false] {

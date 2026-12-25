@@ -29,7 +29,7 @@ fn descriptor(bytes: &mut Vec<u8>, op: u8, name: &str, class: u16, scalar: u8) {
     bytes.push(u8::try_from(name.len()).unwrap());
     bytes.extend_from_slice(name.as_bytes());
     bytes.extend_from_slice(&class.to_be_bytes());
-    bytes.extend_from_slice(&[0, 1]); // Positive integer zero: scalar.
+    bytes.extend_from_slice(&[0, 1]);
     if class == 0 {
         bytes.extend_from_slice(&[1, scalar]);
     }

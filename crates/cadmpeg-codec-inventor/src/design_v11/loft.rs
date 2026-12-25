@@ -311,7 +311,6 @@ fn native_condition(value: u16, interior: bool) -> Option<SectionCondition> {
     }
 }
 
-/// Admits one loft-section record and states its condition enumeration value.
 fn section_condition<'a, P: Fn(u32) -> Option<&'a PmDcFeatureProperty>>(
     operands: &Operands<'a, P>,
     record: &PmDcFeatureProperty,
@@ -370,12 +369,6 @@ fn section_condition<'a, P: Fn(u32) -> Option<&'a PmDcFeatureProperty>>(
     Some(condition)
 }
 
-/// The retained operands of a loft whose construction controls differ from the
-/// positional two-section form. The section list may hold two or more distinct
-/// sections in list order, the part operation may cut, slot 9 may close the
-/// loop, slot 7 may hold guide rails or the centre line, slot 8 may select a
-/// mapped-point record, and a section condition may be non-free. Slot 10 value
-/// 2 and non-null slots 11 and 12 keep the loft native.
 pub(super) fn loft_sections<'a>(
     source: &'a PmDcFeature,
     property: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,

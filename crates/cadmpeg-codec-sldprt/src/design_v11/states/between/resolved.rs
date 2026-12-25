@@ -33,12 +33,9 @@ use crate::resolved_features::hops::face_lists;
 
 struct Records<'a> {
     faces: HashMap<Vec<i64>, Vec<&'a FaceId>>,
-    /// The edges of each face.
     edges: HashMap<&'a FaceId, Vec<&'a EdgeId>>,
-    /// The face of each coedge of an edge.
     beside: HashMap<&'a EdgeId, Vec<&'a FaceId>>,
     ends: HashMap<&'a EdgeId, &'a EdgeEnds>,
-    /// The faces of the edges that end at a vertex.
     around: HashMap<&'a VertexId, HashSet<&'a FaceId>>,
     edge_by_id: HashMap<&'a EdgeId, &'a Edge>,
     curves: HashMap<&'a CurveId, &'a Curve>,
@@ -413,7 +410,6 @@ impl Resolve<'_> {
         }
     }
 
-    /// Resolve the picks of `members`, the list `at` of the operation.
     fn members<O: MemberOrder>(
         &mut self,
         at: &str,

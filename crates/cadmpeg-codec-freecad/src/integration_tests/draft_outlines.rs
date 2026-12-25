@@ -37,8 +37,6 @@ fn messages(decoded: &DecodeResult, code: FreecadLossCode) -> Vec<&str> {
         .collect()
 }
 
-/// The regions that the step labelled `label` takes as its profile, with their
-/// sketch. `None` where its profile is not stated.
 fn regions<'a>(decoded: &'a DecodeResult, label: &str) -> Option<(&'a Sketch, Vec<u32>)> {
     let design = &decoded.ir().design;
     let feature = design
@@ -84,8 +82,6 @@ fn regions<'a>(decoded: &'a DecodeResult, label: &str) -> Option<(&'a Sketch, Ve
     Some((sketch.expect("the picked sketch"), outer))
 }
 
-/// The curves of the loop `index` of `sketch` with their ends along the loop,
-/// and the area that the loop goes round.
 fn walk(decoded: &DecodeResult, sketch: &Sketch, index: u32) -> (Vec<PlanarCurve>, f64) {
     let SketchLoop::Boundary(boundary) = &sketch.loops[usize::try_from(index).expect("an index")]
     else {
@@ -186,7 +182,6 @@ fn a_filled_draft_object_is_the_sketch_of_the_step_that_takes_it() {
     );
 }
 
-/// The extrusion of the Part workbench takes a text outside a Body.
 #[test]
 fn a_text_outside_a_body_is_the_sketch_of_its_extrusion() {
     let decoded = decode();
@@ -198,7 +193,6 @@ fn a_text_outside_a_body_is_the_sketch_of_its_extrusion() {
     );
 }
 
-/// A closed Draft spline is periodic, and the sketch states no such curve.
 #[test]
 fn a_draft_object_with_no_stated_outline_stays_native_and_says_why() {
     let decoded = decode();

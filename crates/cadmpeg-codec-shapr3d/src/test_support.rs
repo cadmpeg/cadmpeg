@@ -8,8 +8,6 @@ use zip::{CompressionMethod, ZipWriter};
 
 const PAGE_SIZE: usize = 4096;
 
-/// Builds a minimal valid `SQLite` 3 database with `sqlite_master` on page 1 and
-/// an optional `Settings` table on page 2.
 pub(crate) fn sqlite_db(
     tables: &[(&str, &str)],
     settings: &[(&str, &str)],
@@ -19,7 +17,6 @@ pub(crate) fn sqlite_db(
     let page_count: u32 = if has_settings { 2 } else { 1 };
     let mut db = vec![0_u8; PAGE_SIZE * usize::try_from(page_count).unwrap()];
 
-    // SQLite 3 database header (bytes 0..100).
     db[..16].copy_from_slice(b"SQLite format 3\0");
     db[16..18].copy_from_slice(&u16::try_from(PAGE_SIZE).unwrap().to_be_bytes());
     db[18] = 1; // write version
@@ -31,7 +28,6 @@ pub(crate) fn sqlite_db(
     db[28..32].copy_from_slice(&page_count.to_be_bytes());
     db[56..60].copy_from_slice(&1_u32.to_be_bytes()); // UTF-8 encoding
 
-    // Populate sqlite_master on page 1 (offset 100).
     let mut master_records = Vec::new();
     for (idx, (name, sql)) in tables.iter().enumerate() {
         let root_page: i64 = if *name == "Settings" { 2 } else { 0 };
@@ -47,7 +43,6 @@ pub(crate) fn sqlite_db(
     }
     write_leaf_page(&mut db[..PAGE_SIZE], 100, &master_records);
 
-    // Populate Settings on page 2 when present.
     if has_settings {
         let mut settings_records = Vec::new();
         for (idx, (key, value)) in settings.iter().enumerate() {
@@ -69,7 +64,6 @@ pub(crate) fn sqlite_db(
     db
 }
 
-/// Builds a ZIP archive with the given `(name, bytes)` entries using Deflate or Stored.
 pub(crate) fn zip_archive(entries: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     let method = if deflate {
@@ -85,7 +79,6 @@ pub(crate) fn zip_archive(entries: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
     writer.finish().unwrap().into_inner()
 }
 
-/// Builds a synthetic modern `.shapr` archive with `workspace` and `.metadata`.
 pub(crate) fn synthetic_modern_shapr() -> Vec<u8> {
     let db = sqlite_db(
         &[

@@ -27,7 +27,6 @@ const Z: Vector3 = Vector3 {
     z: 1.0,
 };
 
-/// Select [`SELECTED`] without a name in the history, on a plane with `normal`.
 fn select(operand: &mut DesignFaceOperand, before: &mut AsmHistoricalTopology, normal: Vector3) {
     operand.recipe_references.clear();
     operand.resolved_active_face = None;
@@ -45,7 +44,6 @@ fn assert_refused(slots: &[i64], losses: &[LossNote]) {
     assert!(loss.message.contains("parallel to the travel"));
 }
 
-/// The travel runs along z, so it never crosses a plane with a normal along x.
 #[test]
 fn a_face_in_a_plane_along_the_travel_ends_no_side() {
     for (offset, reversed, active) in [
@@ -96,8 +94,6 @@ fn a_face_in_a_plane_along_the_travel_ends_neither_of_two_sides() {
     }
 }
 
-/// A plane that the travel crosses, also at a small angle, and a curved face
-/// can end it.
 #[test]
 fn a_face_that_the_travel_can_meet_stays() {
     for normal in [
@@ -122,8 +118,6 @@ fn a_face_that_the_travel_can_meet_stays() {
     }
 }
 
-/// With face-extend option 2 a face that adjoins the selected one can end the
-/// travel.
 #[test]
 fn the_faces_that_adjoin_a_face_along_the_travel_can_end_it() {
     for (option, stays) in [(0, false), (1, false), (2, true)] {
@@ -152,20 +146,13 @@ fn the_faces_that_adjoin_a_face_along_the_travel_can_end_it() {
     }
 }
 
-/// What a design states of the component of the profile sketch.
 #[derive(Clone, Copy)]
 enum Placed {
-    /// The profile group turns the sketch: z becomes x.
     Turned,
-    /// The profile group states the identity.
     Identity,
-    /// The profile group states no placement. The components of the extrusion
-    /// and of the sketch follow.
     Unstated([Option<u32>; 2]),
 }
 
-/// The normal in the frame of the bodies of a profile in a sketch along z, in a
-/// Design stream of components at the records `spaces`.
 fn normal(placed: Placed, spaces: &[u64]) -> Option<Vector3> {
     let placement = sketch_placement();
     let mut sketch = fixture().1;
@@ -245,8 +232,6 @@ fn turned() -> DesignConstructionOperandTransform {
     .unwrap()
 }
 
-/// The plane of a target face has the frame of the bodies, so a profile sketch
-/// of another component gives a normal only through its stated placement.
 #[test]
 fn a_profile_normal_needs_the_frame_of_the_bodies() {
     for (placed, spaces, expected) in [

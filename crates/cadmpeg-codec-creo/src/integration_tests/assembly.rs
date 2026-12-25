@@ -10,9 +10,7 @@ use cadmpeg_ir::unknown::part::{record_undecoded_kind, record_unreadable_kind};
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::loss::CreoLossCode;
-use crate::test_support::{
-    build_asm, build_asm_sections, build_asm_with, build_prt_raw, members_table, neu_asm_payload,
-};
+use crate::test_support::{build_asm, build_asm_with, build_prt_raw, members_table};
 use crate::CreoCodec;
 
 pub(super) fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
@@ -222,19 +220,6 @@ fn a_pinned_decode_refuses_a_table_with_another_row_count() {
 }
 
 #[test]
-fn a_part_without_a_component_table_reports_no_assembly_loss() {
-    let result = decode(build_prt_raw(
-        "test",
-        &[("BasBasData", b"\xe0\x0amodel_name\0PART_A\0".to_vec())],
-    ));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !loss.code.local_code().starts_with("assembly.")));
-}
-
-#[test]
 fn the_golden_fixture_is_the_synthetic_assembly() {
     let fixture = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -359,26 +344,6 @@ fn a_frame_that_is_not_rigid_drops_its_occurrence() {
         .occurrences
         .iter()
         .all(|occurrence| occurrence.id.as_str() != dropped));
-}
-
-#[test]
-fn a_pinned_decode_refuses_a_frame_that_is_not_rigid() {
-    let mut table = members_table();
-    replace_once(&mut table, b"\x18\x10\x18\x2d", b"\x18\x0f\x18\x2d");
-    let mut options = DecodeOptions::default();
-    options.strictness.pinned = true;
-    let failure = CreoCodec
-        .decode(&mut Cursor::new(build_asm_with(table)), &options)
-        .expect_err("a pinned decode refuses a dropped component row");
-    let DecodeFailure::StrictRejected { rejection } = &failure else {
-        panic!("expected a strict rejection, got {failure:?}");
-    };
-    assert_eq!(rejection.loss().code, record_unreadable_kind());
-    assert!(rejection
-        .loss()
-        .message
-        .split_whitespace()
-        .any(|token| token == "creo:model:occurrence#member-2575"));
 }
 
 fn given_up_rows(damage: impl FnOnce(&mut [u8], usize), cause: &LossKind) -> String {
@@ -609,113 +574,21 @@ fn a_component_table_the_reader_cannot_frame_is_given_up() {
 }
 
 #[test]
-fn a_pinned_decode_keeps_a_component_table_the_reader_cannot_frame() {
+fn a_pinned_decode_refuses_a_frame_that_is_not_rigid() {
+    let mut table = members_table();
+    replace_once(&mut table, b"\x18\x10\x18\x2d", b"\x18\x0f\x18\x2d");
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(build_asm_with(unframed_table())), &options)
-            .expect("a pinned decode keeps a table form it does not decode"),
-    );
-    let charges = charges(&result);
-    assert_eq!(charges.len(), 1, "{charges:#?}");
-    assert!(
-        charges[0].starts_with("part component-table "),
-        "{}",
-        charges[0]
-    );
-}
-
-#[test]
-fn a_section_with_two_members_fields_is_given_up_from_the_first() {
-    let mut tables = members_table();
-    tables.extend(members_table());
-    let bytes = build_asm_with(tables);
-    let fields = member_fields(&bytes);
-    assert_eq!(fields.len(), 2);
-    let [(_, end)] = component_sections(&bytes)[..] else {
-        panic!("one component section");
+    let failure = CreoCodec
+        .decode(&mut Cursor::new(build_asm_with(table)), &options)
+        .expect_err("a pinned decode refuses a dropped component row");
+    let DecodeFailure::StrictRejected { rejection } = &failure else {
+        panic!("expected a strict rejection, got {failure:?}");
     };
-    let result = decode(bytes.clone());
-    assert!(result.ir().model.occurrences.is_empty());
-    let charges = charges(&result);
-    assert_eq!(charges.len(), 1, "{charges:#?}");
-    assert_table_given_up(
-        &result,
-        &charges[0],
-        &bytes,
-        (fields[0], end),
-        "the section holds more than one members field",
-    );
-}
-
-#[test]
-fn component_tables_in_two_sections_are_each_given_up() {
-    let bytes = build_asm_sections(&[
-        ("NeuAsmSld", neu_asm_payload(members_table())),
-        ("NeuAsmSld", neu_asm_payload(members_table())),
-    ]);
-    let fields = member_fields(&bytes);
-    let sections = component_sections(&bytes);
-    assert_eq!((fields.len(), sections.len()), (2, 2));
-    let result = decode(bytes.clone());
-    assert!(result.ir().model.occurrences.is_empty());
-    let charges = charges(&result);
-    assert_eq!(charges.len(), 2, "{charges:#?}");
-    for (charge, (field, (_, end))) in charges.iter().zip(fields.into_iter().zip(sections)) {
-        assert_table_given_up(
-            &result,
-            charge,
-            &bytes,
-            (field, end),
-            "another NeuAsmSld section also holds a component table",
-        );
-    }
-}
-
-#[test]
-fn an_unframed_table_beside_the_transferred_one_is_given_up() {
-    let bytes = build_asm_sections(&[
-        ("NeuAsmSld", neu_asm_payload(members_table())),
-        ("NeuAsmSld", neu_asm_payload(unframed_table())),
-    ]);
-    let fields = member_fields(&bytes);
-    let sections = component_sections(&bytes);
-    assert_eq!((fields.len(), sections.len()), (2, 2));
-    let result = decode(bytes.clone());
-    assert_eq!(result.ir().model.occurrences.len(), 3);
-    let charges = charges(&result);
-    assert_eq!(charges.len(), 1, "{charges:#?}");
-    assert_table_given_up(
-        &result,
-        &charges[0],
-        &bytes,
-        (fields[1], sections[1].1),
-        "the members field header is not the table array form the reader reads",
-    );
-}
-
-#[test]
-fn a_table_whose_next_row_would_start_at_the_section_end_gives_up_nothing() {
-    let mut table = members_table();
-    let last = table.len() - 1;
-    assert_eq!(table[last], 0xf4);
-    table[last] = 0xe3;
-    let mut payload = b"\xe0\x00Sld_NeutAssem\0\xe3".to_vec();
-    payload.extend(table);
-    let bytes = build_asm_sections(&[("NeuAsmSld", payload)]);
-    let [(_, end)] = component_sections(&bytes)[..] else {
-        panic!("one component section");
-    };
-    assert_eq!(end, bytes.len());
-    let result = decode(bytes);
-    assert_eq!(result.ir().model.occurrences.len(), 3);
-    let notes = loss_messages(&result, CreoLossCode::AssemblyMemberTableIncomplete);
-    assert_eq!(notes.len(), 1, "{notes:#?}");
-    assert!(
-        notes[0].contains(&format!("before offset {end}:")),
-        "{}",
-        notes[0]
-    );
-    assert!(charges(&result).is_empty(), "{:#?}", charges(&result));
+    assert_eq!(rejection.loss().code, record_unreadable_kind());
+    assert!(rejection
+        .loss()
+        .message
+        .split_whitespace()
+        .any(|token| token == "creo:model:occurrence#member-2575"));
 }

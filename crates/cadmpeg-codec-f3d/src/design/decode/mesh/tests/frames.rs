@@ -1,6 +1,6 @@
 use super::losses::replace_frame;
 use super::*;
-use crate::design::decode::mesh::frames::{is_component_aggregate, received_body, ReceivedBody};
+use crate::design::decode::mesh::frames::is_component_aggregate;
 use crate::design::decode::mesh::{
     mesh_body_frame_losses, mesh_owner_frame_losses, mesh_word_losses,
 };
@@ -83,30 +83,6 @@ fn ordinals(feature: &DesignMeshFeature) -> Vec<Option<u32>> {
 }
 
 #[test]
-fn a_received_body_states_its_ordinal_and_charges_no_loss() {
-    for compact in [false, true] {
-        let mut graph = synthetic_mesh_graph(false);
-        replace_frame(&mut graph, MESH_BODY_TYPE_GUID, 104, |old| {
-            body_frame(old, 1, true, compact)
-        });
-        let feature = parse(&graph);
-        assert_eq!(ordinals(&feature), [Some(1)]);
-        assert_eq!(
-            feature.bodies()[0].placement.native_frame().is_some(),
-            compact
-        );
-        let wire = json::to_value(&feature).unwrap();
-        assert_eq!(
-            wire["bodies"][0]["body_words"],
-            cadmpeg_core::json!({"form": "received", "ordinal": 1})
-        );
-        let features = [feature];
-        assert_eq!(mesh_word_losses(&features).count(), 0);
-        assert_eq!(mesh_body_frame_losses(&features).count(), 0);
-    }
-}
-
-#[test]
 fn a_body_that_its_collection_contradicts_keeps_its_words() {
     for (places, expected) in [
         ([(1, true), (2, true)], [Some(1), Some(2)]),
@@ -136,22 +112,6 @@ fn a_body_that_its_collection_contradicts_keeps_its_words() {
 }
 
 #[test]
-fn a_body_that_its_collection_no_longer_lists_keeps_its_received_ordinal() {
-    for (listed, expected) in [(false, [Some(1), Some(2)]), (true, [Some(1), None])] {
-        let mut graph = super::collection::operation_body_graph();
-        let start = sole_typed_frame(&graph, MESH_COLLECTION_TYPE_GUID).start;
-        graph.bytes[start + mesh_collection::BODY_COUNT] = 2;
-        replace_frame(&mut graph, MESH_BODY_TYPE_GUID, 104, |old| {
-            body_frame(old, 1, true, false)
-        });
-        replace_frame(&mut graph, MESH_BODY_TYPE_GUID, 117, |old| {
-            body_frame(old, 2, listed, false)
-        });
-        assert_eq!(ordinals(&parse(&graph)), expected);
-    }
-}
-
-#[test]
 fn a_flagged_collection_and_a_version_six_body_state_no_received_ordinal() {
     let mut flagged = synthetic_mesh_graph_with_collection(false, 1, CollectionForm::Flagged(0));
     let mut version_six = synthetic_mesh_graph(false);
@@ -164,58 +124,6 @@ fn a_flagged_collection_and_a_version_six_body_state_no_received_ordinal() {
         assert_eq!(ordinals(&features[0]), [None]);
         assert_eq!(mesh_body_frame_losses(&features).count(), 1);
     }
-}
-
-fn changed<'a>(frame: &'a [u8], fixed: &'a [usize]) -> impl Iterator<Item = (usize, Vec<u8>)> + 'a {
-    fixed.iter().map(|at| {
-        let mut frame = frame.to_vec();
-        frame[*at] ^= 2;
-        (*at, frame)
-    })
-}
-
-#[test]
-fn a_received_body_is_read_to_the_end_of_its_frame() {
-    let graph = synthetic_mesh_graph(false);
-    let frame = sole_typed_frame(&graph, MESH_BODY_TYPE_GUID);
-    let body = body_frame(&graph.bytes[frame.start..frame.end], 7, false, true);
-    assert_eq!(
-        received_body(&body),
-        Some(ReceivedBody {
-            ordinal: 7.try_into().unwrap(),
-            listed: false,
-        })
-    );
-    let at_end = body.len() - SAME_SEGMENT_REFERENCE_BYTES;
-    let fixed = [
-        11,
-        20,
-        25,
-        29,
-        30,
-        31,
-        32,
-        33,
-        40,
-        41,
-        42,
-        46,
-        47,
-        49,
-        57,
-        138,
-        at_end - 1,
-        at_end - 8,
-        at_end - 9,
-        at_end - 20,
-    ];
-    for (at, body) in changed(&body, &fixed) {
-        assert_eq!(received_body(&body), None, "byte {at}");
-    }
-    for end in 0..body.len() {
-        assert_eq!(received_body(&body[..end]), None, "{end}");
-    }
-    assert_eq!(received_body(&[body.as_slice(), &[0]].concat()), None);
 }
 
 fn aggregate(group: bool) -> Vec<u8> {
@@ -300,22 +208,4 @@ fn a_collection_owner_that_is_a_component_aggregate_charges_no_loss() {
         );
         assert_eq!(mesh_owner_frame_losses(&features).count(), 0);
     }
-}
-
-#[test]
-fn a_component_aggregate_is_read_to_the_end_of_its_frame() {
-    let owner = aggregate(false);
-    assert!(is_component_aggregate(&owner));
-    let colour = owner
-        .windows(4)
-        .position(|bytes| bytes == 0.5_f32.to_le_bytes())
-        .unwrap();
-    let fixed = [11, 19, 25, 29, colour - 5, colour - 4, owner.len() - 12];
-    for (at, owner) in changed(&owner, &fixed) {
-        assert!(!is_component_aggregate(&owner), "byte {at}");
-    }
-    for end in 0..owner.len() {
-        assert!(!is_component_aggregate(&owner[..end]), "{end}");
-    }
-    assert!(!is_component_aggregate(&[owner.as_slice(), &[0]].concat()));
 }

@@ -26,8 +26,6 @@ const FACE: RipFrame = RipFrame {
     results: 0,
 };
 
-/// The design of `bytes`, its one sheet-metal operation, and the messages of
-/// its losses.
 fn decode(bytes: &[u8]) -> (Value, Option<Value>, Vec<String>) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())

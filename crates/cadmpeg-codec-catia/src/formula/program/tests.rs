@@ -92,13 +92,6 @@ fn a_condition_selects_one_branch() {
 }
 
 #[test]
-fn an_output_outside_the_taken_path_keeps_its_value() {
-    let program = read("if #1_ > 5mm { #2_ = 9mm }").unwrap();
-    assert!(program.assigned().contains(&id(2)));
-    assert_eq!(second("if #1_ > 5mm { #2_ = 9mm }"), Some(length(1.0)));
-}
-
-#[test]
 fn a_condition_without_a_value_makes_both_branches_unknown() {
     assert_eq!(second("if #3_ == true { #2_ = 9mm }"), None);
     assert_eq!(

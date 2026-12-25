@@ -361,12 +361,6 @@ fn solved_curve(geometry: &SolvedCurveGeometry) -> Option<(CurveRecord, Affine1)
     }
 }
 
-/// The NURBS form of a curve carrier over its IR parameter range `range`, with
-/// the range on that form.
-///
-/// A NURBS curve keeps its form, and any other curve has the form of
-/// [`SolvedCurveGeometry::to_nurbs`]. A circle or ellipse spans at most one
-/// turn.
 pub(super) fn wire_nurbs(
     geometry: &SolvedCurveGeometry,
     range: [f64; 2],
@@ -407,7 +401,6 @@ pub(super) fn part_record(
     nurbs_curve_record(&geometry.to_nurbs(range, MAX_ARC_SPANS).ok()?)
 }
 
-/// The point where a curve carrier starts over its IR parameter `range`.
 fn curve_start(geometry: &SolvedCurveGeometry, range: [f64; 2]) -> Option<[f64; 3]> {
     let (curve, [start, _]) = match part_record(geometry, range) {
         Some(part) => (part, range),
@@ -586,26 +579,17 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
 
 struct Exporter<'t, 'ir> {
     index: &'t ModelIndex<'ir>,
-    /// The tessellation of each non-planar face not yet written.
     pending: FaceMeshes,
-    /// The tessellation of each written face that has one.
     meshes: FaceMeshes,
     brep: Brep,
     vertices: BTreeMap<VertexId, usize>,
-    /// The record of each edge, or `None` for an edge that is not written.
     edges: BTreeMap<EdgeId, Option<usize>>,
-    /// The IR parameter range of each written edge with a curve record,
-    /// from the IR edge or derived from its vertices, and of each point edge
-    /// whose IR edge states one.
     edge_ranges: BTreeMap<EdgeId, [f64; 2]>,
     curves: BTreeMap<CurveId, Option<(Reference, Affine1)>>,
     surfaces: BTreeMap<SurfaceId, Option<(Reference, Chart)>>,
-    /// The face ids in record order.
     faces: Vec<FaceId>,
     unwritten: Unwritten,
-    /// Whether a placed pcurve on a face that is not planar is read.
     placed: bool,
-    /// Whether a placed pcurve on a face that is not planar was not read.
     placed_skipped: bool,
 }
 
@@ -803,9 +787,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         Some(index)
     }
 
-    /// The edge record of an IR edge. The record runs from the IR start
-    /// vertex to the IR end vertex. A `BrepArray` edge has two vertices, so
-    /// an IR edge with none gets one at the start of its closed curve.
     fn edge(&mut self, id: &EdgeId) -> Option<usize> {
         if let Some(index) = self.edges.get(id) {
             return *index;
@@ -1026,8 +1007,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         let pcurve = self.index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
         let edge_range = self.edge_ranges.get(&coedge.edge).copied();
         let range = use_range(use_, pcurve, coedge.sense, edge_range);
-        // On a plane, the edge curve in the plane frame is the trim of a
-        // placed pcurve.
         if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && (planar || !self.placed) {
             self.placed_skipped |= !planar;
             return None;
@@ -1428,13 +1407,7 @@ fn complete_faces<'a, 'ir>(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DerivedUse {
-    /// The trim curves of the face, or the guides of trim curves projected
-    /// onto a NURBS surface, which can keep a guide that lies on its edge:
-    /// derived to the pcurve tolerance.
     Trim,
-    /// Guides of the trim curves projected onto an analytic surface of
-    /// revolution, which take only the angle branches of the guide, and its
-    /// angle on the axis: traced at the display accuracy.
     Guide,
 }
 
@@ -1559,11 +1532,6 @@ fn export_from<'ir>(
     })
 }
 
-/// The directed range on which `use_`, a use of `pcurve`, runs: the range that
-/// the use states, else that of the pcurve, else `edge`, the range of its edge.
-/// The last two turn with the `sense` of the coedge. The range of an edge that
-/// leaves the domain of the pcurve is on another parameter, and the use has no
-/// range.
 pub(super) fn use_range(
     use_: &PcurveUse,
     pcurve: &Pcurve,

@@ -27,6 +27,7 @@ pub mod design;
 pub mod detection;
 pub mod edit;
 pub mod golden;
+pub mod ids;
 pub mod intersection;
 pub mod losses;
 pub mod model;

@@ -143,7 +143,6 @@ pub(crate) fn sketch_owners<'a>(
 pub(crate) enum Owner {
     Document,
     Feature(FeatureId),
-    /// The owner record index that leads to no feature.
     Unresolved(u32),
 }
 
@@ -158,14 +157,9 @@ impl Owner {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Host {
-    /// The Hole of the one Thread scope that names that Hole.
     Hole(FeatureId),
-    /// The joint of the one joint scope whose decoded operand names a
-    /// `JointOrigin` scope with no timeline position.
     Joint {
         feature: FeatureId,
-        /// Whether one operation created the parameters of the joint and those
-        /// of its joint origins.
         created_together: bool,
     },
 }
@@ -181,7 +175,6 @@ impl Host {
 #[derive(Clone, Debug)]
 pub(crate) enum Value {
     Text(String),
-    /// A number in database units.
     Number {
         value: FiniteReal,
         unit: Option<String>,
@@ -433,10 +426,6 @@ fn open_cycles(parameters: &mut [Parameter]) {
     }
 }
 
-/// The joints of `origins` whose parameters, together with those of the joint
-/// origins, are one uninterrupted run of the creation times of their stream.
-/// Each parameter owner of the run has a companion with a creation time, and
-/// the joint and each joint origin own at least one of them.
 fn joints_created_with_origins<'a>(
     inputs: &Inputs<'a>,
     origins: &HashMap<(&'a str, u32), Vec<u32>>,
@@ -569,10 +558,6 @@ fn operand_origins(scopes: &[DesignParameterScope]) -> Vec<((&str, &DesignParame
         .collect()
 }
 
-/// Bind the names in each expression. A name is that of a parameter of the
-/// same owner, else of the document, else of the one earlier feature that has
-/// a parameter of that name. A unique model name also binds without an
-/// earlier owner, but never across streams or past a shadowing ambiguity.
 fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u64>) {
     let mut document = HashMap::<(&str, &str), Option<usize>>::new();
     let mut local = HashMap::<(&str, &FeatureId, &str), Option<usize>>::new();

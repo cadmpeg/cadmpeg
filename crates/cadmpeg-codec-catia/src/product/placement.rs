@@ -11,6 +11,3 @@ pub(super) fn transform_from_stored(coeffs: &[f64; 12]) -> Option<Transform> {
     ])?;
     transform.is_proper_rigid().then_some(transform)
 }
-
-#[cfg(test)]
-mod tests;

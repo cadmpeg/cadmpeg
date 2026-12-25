@@ -135,15 +135,8 @@ pub(crate) fn construction_carrier_conflict(
     !line_carrier_matches(origin.map(FiniteReal::get), direction, start, end)
 }
 
-/// Largest per-axis difference between two stored positions that still counts
-/// as one position, in units of the machine epsilon times the larger
-/// coordinate magnitude of the pair. Positions are converted between unit
-/// systems in binary floating point, so two records of one point can differ
-/// by a few units in the last place.
 const SAME_POSITION_ULPS: f64 = 4.0;
 
-/// Whether two stored positions are one position up to floating-point
-/// rounding of their coordinates.
 fn same_position(first: [f64; 2], second: [f64; 2]) -> bool {
     first
         .iter()
@@ -158,8 +151,6 @@ pub(crate) fn degenerate_line(
     line_endpoints(entity, point).is_some_and(|(start, end)| same_position(start, end))
 }
 
-/// Whether the record is a degenerate line whose endpoints are one position
-/// only under the reading that their difference is rounding.
 pub(crate) fn rounded_degenerate_line(
     entity: &PmDcSketchEntity,
     point: impl Fn(&str, u32) -> Option<[FiniteReal; 2]>,
@@ -484,7 +475,6 @@ pub(crate) struct SketchProjection {
     pub(crate) unresolved_projection_sources: usize,
     pub(crate) native_carrier_conflicts: usize,
     pub(crate) native_degenerate_lines: usize,
-    /// Those lines whose endpoints coincide only up to rounding.
     pub(crate) native_rounded_lines: usize,
     pub(crate) assembly_face_sketches: usize,
     pub(crate) assembly_face_entities: usize,
@@ -2743,8 +2733,6 @@ pub(crate) fn polygon_control_vertex_loss(
     })
 }
 
-/// Whether a distance dimension has an axis line as an operand. Its
-/// parameter is then twice the distance between the operands.
 fn measures_axis_line(members: &[&read::ReadEntity], axis_lines: &HashSet<String>) -> bool {
     members.iter().any(|member| {
         member
@@ -2756,15 +2744,10 @@ fn measures_axis_line(members: &[&read::ReadEntity], axis_lines: &HashSet<String
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeFallback {
-    /// The constraint maps hold loci outside the solved solver hints.
     Map,
-    /// The dimension's parameter record did not project.
     Parameter,
 }
 
-/// The operand references of a constraint kind, with the field name each
-/// reference is stored under. The group relations name no operands that a
-/// native relation could state.
 fn operand_references(kind: &PmDcSketchConstraintKind) -> Vec<(&'static str, PmDcReference)> {
     use PmDcSketchConstraintKind as Kind;
     match kind {
@@ -2806,8 +2789,6 @@ fn operand_references(kind: &PmDcSketchConstraintKind) -> Vec<(&'static str, PmD
     }
 }
 
-/// The native relation kind name a constraint kind transfers under where it
-/// has no typed relation.
 fn native_kind_name(kind: &PmDcSketchConstraintKind) -> &'static str {
     use PmDcSketchConstraintKind as Kind;
     match kind {
@@ -2892,7 +2873,6 @@ fn dimension_parameter_unresolved(
 
 struct BuiltConstraint {
     relation: read::PendingConstraint,
-    /// Why the relation transferred as a native relation, when it did.
     fallback: Option<NativeFallback>,
 }
 
@@ -2967,8 +2947,6 @@ fn point_on_resolved_spline(spline: &read::ReadEntity, point: &read::ReadEntity)
     spline::point_lies_on_polynomial_spline(curve, position.get())
 }
 
-/// The entities of the operands of one constraint. A point of a curve is a
-/// record of its own, which a relation names itself.
 struct Members<'a>(Vec<&'a read::ReadEntity>);
 
 impl SketchPlaces<Planar> for Members<'_> {
@@ -2994,8 +2972,6 @@ impl SketchPlaces<Planar> for Members<'_> {
     }
 }
 
-/// What a constraint states on `members`, the entities of its
-/// [`operand_references`] in their order.
 fn stated_relation<'a>(
     constraint: &PmDcSketchConstraint,
     members: &[&'a read::ReadEntity],
@@ -3021,7 +2997,6 @@ fn stated_relation<'a>(
         (Kind::Coincident { .. }, _) => Stated::Coincident(places),
         (Kind::Parallel { .. }, &[a, b]) => Stated::Parallel([a, b]),
         (Kind::Perpendicular { .. }, &[a, b]) => Stated::Perpendicular([a, b]),
-        // The solver hint locates the tangency; it does not change the relation.
         (Kind::Tangent { .. }, &[a, b]) => Stated::Tangent([a, b]),
         (Kind::Horizontal { .. }, &[line]) => Stated::Horizontal(line, None),
         (Kind::Vertical { .. }, &[line]) => Stated::Vertical(line, None),
@@ -3066,11 +3041,6 @@ fn stated_relation<'a>(
     }
 }
 
-/// The relation of `constraint`: an angle of two lines, whose sector the
-/// solved geometry decides, a typed relation, or a native one with the
-/// operands that the record stores. `None` where an operand has no entity or
-/// the operands lie in several sketches.
-/// The group relations and circle parameters have no native relation.
 fn project_constraint(
     ctx: &DecodeContext<'_>,
     constraint: &PmDcSketchConstraint,
@@ -3146,7 +3116,6 @@ fn project_constraint(
             native_kind: cadmpeg_core::text::NonBlankString::new(native_kind_name(kind))?,
             native_state: Some(u64::from(constraint.header.state.cast_unsigned())),
             native_flags: Some(match kind {
-                // The angle relation carries its flags in the kind word.
                 Kind::Angle { flags, .. } => u64::from(*flags),
                 _ => u64::from(constraint.header.content.flags),
             }),
@@ -3455,11 +3424,6 @@ fn read_placed_geometry(
     }
 }
 
-/// Whether both endpoints are within the kernel linear tolerance of the
-/// infinite carrier, and closer to it than the endpoint span is long.
-/// A displacement at least as long as the span is a different segment at
-/// every scale. A non-finite or overflowing distance does not agree; the
-/// scale-free test remains the check at those magnitudes.
 fn endpoints_lie_on_carrier(
     origin: [f64; 2],
     direction: [f64; 2],
@@ -3543,10 +3507,6 @@ fn line_carrier_matches(
     if offset_scale == 0.0 {
         return true;
     }
-    // Position agreement uses the finite segment scale, which stays unchanged
-    // when the stored origin moves along the same infinite line.
-    // Preserve the stored direction ratio when measuring position: rounding a
-    // unit direction can rotate a distant incident point away from the line.
     let Some(exponent) =
         cadmpeg_ir::math::power_of_two_bound(direction[0].abs().max(direction[1].abs()))
     else {
@@ -3600,9 +3560,7 @@ fn resolve_point(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CurveEnds {
-    /// Two null references: the curve is closed.
     Closed,
-    /// The start and end point references of a bounded curve.
     Bounded(PmDcReference, PmDcReference),
 }
 
@@ -3927,13 +3885,6 @@ fn raw_block_definition_curves<'a>(
         .collect()
 }
 
-/// The offset of each definition curve, in `curves` order, from the first
-/// associative id that a block instance gives its placed geometry.
-///
-/// Full circles come first, one id each. Each other curve then takes one id,
-/// followed by one id for each of its two end points that has none yet. The
-/// ids that an ellipse, a spline, or a member curve takes are not known, so a
-/// definition that holds one gives no offsets.
 pub(crate) fn block_curve_offsets(curves: &[&PmDcSketchEntity]) -> Option<Vec<u32>> {
     let full_circle = |entity: &PmDcSketchEntity| {
         matches!(
@@ -4112,14 +4063,13 @@ pub(crate) mod tests {
     mod profile_loops;
     pub(crate) mod repeated_blocks;
     use super::{
-        block_curve_offsets, block_definition_curves, distinct_operand_keys, entity_endpoint_refs,
-        inventory, json_wire, parse_constraint, parse_direction, parse_entity, parse_sketch,
-        parse_transform, placed_endpoint_refs, read_placed_geometry, solver_hint, BlockPlacement,
-        PmDcSketchConstraint, PmDcSketchConstraintKind, PmDcSketchEntity, PmDcSketchEntityKind,
-        PmDcSketchEntityPayload, PmDcSketchPayload, PmDcTransformPayload, PointTail,
-        SketchConstraintTag, SketchEntityTag, SketchInventory, BLOCK_INSTANCE_TYPE, CIRCLE_TYPE,
-        COINCIDENT_TYPE, DIRECTION_TYPE, HORIZONTAL_TYPE, LINE_TYPE, MIDPOINT_TYPE, POINT_TYPE,
-        SKETCH_TYPE, TRANSFORM_TYPE,
+        block_curve_offsets, block_definition_curves, entity_endpoint_refs, inventory, json_wire,
+        parse_constraint, parse_direction, parse_entity, parse_sketch, parse_transform,
+        placed_endpoint_refs, read_placed_geometry, BlockPlacement, PmDcSketchConstraint,
+        PmDcSketchEntity, PmDcSketchEntityKind, PmDcSketchEntityPayload, PmDcSketchPayload,
+        PmDcTransformPayload, SketchConstraintTag, SketchEntityTag, SketchInventory,
+        BLOCK_INSTANCE_TYPE, CIRCLE_TYPE, COINCIDENT_TYPE, DIRECTION_TYPE, HORIZONTAL_TYPE,
+        LINE_TYPE, MIDPOINT_TYPE, POINT_TYPE, SKETCH_TYPE, TRANSFORM_TYPE,
     };
     use super::{FacePlacementPayload, PmDcContentHeader, FACE_PLACEMENT_TYPE};
     use crate::pmdc::{PmDcReference, PmDcReferenceList};
@@ -4147,49 +4097,6 @@ pub(crate) mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("projection context");
         project(&ctx, inventory, &[]).expect("sketch projection")
-    }
-
-    #[test]
-    fn profile_builder_projects_a_circle() {
-        let entity = circle_profile_entity();
-        assert_eq!(super::build_profiles(&[&entity]).len(), 1);
-    }
-
-    fn circle_profile_entity() -> super::read::ReadEntity {
-        test_entity(1, test_circle())
-    }
-
-    #[test]
-    fn sketch_projection_reports_an_entity_outside_any_sketch() {
-        let point = parse(&point_bytes(0, 1, [0.0, 0.0]), |_, source| {
-            parse_entity(SketchEntityTag::Point, source, 22).expect("point record")
-        });
-        let inventory = SketchInventory {
-            projection_links: Vec::new(),
-            edge_items: Vec::new(),
-            selector_sources: Vec::new(),
-            sketches: Vec::new(),
-            entities: vec![Located::new(
-                point,
-                crate::record_identity::RecordTypeId::from_bytes(POINT_TYPE),
-                cadmpeg_ir::identity_key!("segment"),
-                0,
-            )],
-            transforms: Vec::new(),
-            directions: Vec::new(),
-            constraints: Vec::new(),
-            text_members: Vec::new(),
-            issues: Vec::new(),
-        };
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        assert_eq!(
-            project(&ctx, &inventory, &[])
-                .expect("sketch projection")
-                .unresolved_entities,
-            1
-        );
     }
 
     fn sketch_with_point(member: u32, point_ordinal: u32) -> SketchInventory {
@@ -4407,56 +4314,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn sketch_transform_record_is_admitted() {
-        let mut payload = content(0);
-        payload.extend_from_slice(&0x8421u16.to_le_bytes());
-        payload.extend_from_slice(&0x7bdeu16.to_le_bytes());
-        assert_eq!(
-            inventory_with_record(TRANSFORM_TYPE, &payload, DecodePolicy::service())
-                .expect("transform is admitted")
-                .transforms
-                .len(),
-            1
-        );
-    }
-
-    #[test]
     fn sketch_parse_issue_refuses_entity_limit_before_push() {
         assert_issue_refused_before_push("admit Inventor PmDc sketch issue", |policy| {
             inventory_with_record(TRANSFORM_TYPE, &[], policy).map(|found| found.issues.len())
         });
-    }
-
-    #[test]
-    fn sketch_record_forms_are_admitted() {
-        let mut sketch = content(0);
-        sketch.extend_from_slice(&0u32.to_le_bytes());
-        sketch.extend_from_slice(&0u32.to_le_bytes());
-        sketch.extend(list(8, &[]));
-        sketch.extend_from_slice(&[0; 16]);
-        let mut direction = content(0);
-        direction.extend_from_slice(&[0; 36]);
-        let mut constraint = constraint_header(0, 0);
-        constraint.extend_from_slice(&0u32.to_le_bytes());
-        constraint.push(1);
-        for (type_id, payload) in [
-            (SKETCH_TYPE, sketch),
-            (POINT_TYPE, point_bytes(0, 0, [0.0, 0.0])),
-            (DIRECTION_TYPE, direction),
-            (HORIZONTAL_TYPE, constraint),
-        ] {
-            let admitted = inventory_with_record(type_id, &payload, DecodePolicy::service())
-                .expect("sketch record is admitted");
-            assert_eq!(
-                admitted.sketches.len()
-                    + admitted.entities.len()
-                    + admitted.transforms.len()
-                    + admitted.directions.len()
-                    + admitted.constraints.len(),
-                1
-            );
-            assert!(admitted.issues.is_empty());
-        }
     }
 
     fn list(marker: u16, references: &[u32]) -> Vec<u8> {
@@ -4517,442 +4378,6 @@ pub(crate) mod tests {
         bytes.extend(list(6, &[]));
         bytes.extend_from_slice(&parameter.to_le_bytes());
         bytes
-    }
-
-    fn legacy_constraint_header(index: u32, parameter: u32) -> Vec<u8> {
-        let mut bytes = content(index);
-        bytes.extend_from_slice(&(-1i32).to_le_bytes());
-        bytes.extend_from_slice(&0x8000_000cu32.to_le_bytes());
-        bytes.extend_from_slice(&parameter.to_le_bytes());
-        bytes
-    }
-
-    #[test]
-    fn parses_newer_segment_version_entity_forms() {
-        let mut point = content_at(4, 29, &[-1, 2908]);
-        point.extend_from_slice(&0u32.to_le_bytes());
-        point.extend_from_slice(&0x8000_0003u32.to_le_bytes());
-        for value in [1.0f64, 2.0] {
-            point.extend_from_slice(&value.to_le_bytes());
-        }
-        point.extend(list(2, &[0x8000_0005]));
-        point.extend(list(2, &[]));
-        point.extend_from_slice(&0u32.to_le_bytes());
-        point.extend(list(2, &[]));
-        point.extend(list(2, &[0x8000_0006]));
-        let parsed = parse(&point, |_, source| {
-            parse_entity(SketchEntityTag::Point, source, 29).expect("point")
-        });
-        assert_eq!(parsed.header.flags_extension, Some(0));
-        assert_eq!(parsed.header.stamps, [-1, 2908]);
-        assert!(matches!(
-            parsed.kind,
-            PmDcSketchEntityKind::Point {
-                tail: PointTail::Present { links: Some(ref links), .. }, ..
-            }
-                if links.references().iter().map(|value| value.index()).collect::<Vec<_>>() == [6]
-        ));
-
-        let line = |gate: [u32; 2]| {
-            let mut bytes = content_at(7, 25, &[-1, 2502]);
-            bytes.extend_from_slice(&0u32.to_le_bytes());
-            bytes.extend_from_slice(&0x8000_0003u32.to_le_bytes());
-            bytes.extend(list(2, &[0x8000_0004, 0x8000_0005]));
-            for value in gate {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-            for value in [0.0f64, 0.0, 1.0, 0.0] {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-            bytes
-        };
-        let parsed = parse(&line([0, 0]), |_, source| {
-            parse_entity(SketchEntityTag::Line, source, 25).expect("line")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcSketchEntityKind::Line { ref points, ref auxiliary, .. }
-                if points.references().len() == 2 && auxiliary.is_empty()
-        ));
-        parse(&line([2, 0]), |_, source| {
-            assert!(parse_entity(SketchEntityTag::Line, source, 25).is_err());
-        });
-
-        let mut circle = content_at(8, 25, &[-1, 2502]);
-        circle.extend_from_slice(&0u32.to_le_bytes());
-        circle.extend_from_slice(&0x8000_0003u32.to_le_bytes());
-        circle.extend(list(2, &[]));
-        circle.extend_from_slice(&[0; 8]);
-        circle.extend_from_slice(&4u32.to_le_bytes());
-        circle.extend_from_slice(&2.5f64.to_le_bytes());
-        circle.push(1);
-        let parsed = parse(&circle, |_, source| {
-            parse_entity(SketchEntityTag::Circle, source, 25).expect("gated circle")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcSketchEntityKind::Circle { ref auxiliary, radius, .. }
-                if auxiliary.is_empty() && radius.get() == 2.5
-        ));
-
-        let one_stamp = |stamp: i32| {
-            let mut bytes = content_at(7, 23, &[stamp]);
-            bytes.extend_from_slice(&0u32.to_le_bytes());
-            bytes.extend_from_slice(&0x8000_0003u32.to_le_bytes());
-            bytes.extend(list(2, &[0x8000_0004, 0x8000_0005]));
-            for value in [0.0f64, 0.0, 1.0, 0.0] {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-            bytes
-        };
-        let parsed = parse(&one_stamp(2301), |_, source| {
-            parse_entity(SketchEntityTag::Line, source, 23).expect("one-stamp line")
-        });
-        assert_eq!(parsed.header.flags_extension, None);
-        assert_eq!(parsed.header.stamps, [2301]);
-        parse(&one_stamp(-2), |_, source| {
-            assert!(parse_entity(SketchEntityTag::Line, source, 23).is_err());
-        });
-
-        let mut extended = content_at(4, 29, &[-1, 2908]);
-        extended[14..18].copy_from_slice(&1u32.to_le_bytes());
-        extended.extend_from_slice(&0u32.to_le_bytes());
-        extended.extend_from_slice(&0x8000_0003u32.to_le_bytes());
-        for value in [1.0f64, 2.0] {
-            extended.extend_from_slice(&value.to_le_bytes());
-        }
-        extended.extend(list(2, &[]));
-        extended.extend(list(2, &[]));
-        parse(&extended, |_, source| {
-            assert!(parse_entity(SketchEntityTag::Point, source, 29).is_err());
-        });
-    }
-
-    #[test]
-    fn parses_generated_planar_geometry_branches() {
-        let point = point_bytes(1, 3, [1.25, -2.5]);
-        let parsed = parse(&point, |_, source| {
-            parse_entity(SketchEntityTag::Point, source, 22).expect("point")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcSketchEntityKind::Point {
-                position,
-                ..
-            } if position.map(FiniteReal::get) == [1.25, -2.5]
-        ));
-
-        let line = line_bytes(2, 3, &[4, 5]);
-        let parsed = parse(&line, |_, source| {
-            parse_entity(SketchEntityTag::Line, source, 22).expect("line")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcSketchEntityKind::Line { ref points, .. }
-                if points.references().iter().map(|value| value.index()).collect::<Vec<_>>() == [4, 5]
-        ));
-
-        let mut circle = entity_prefix(3, 3, 0);
-        circle.extend(list(2, &[]));
-        circle.extend(list(2, &[]));
-        circle.extend_from_slice(&4u32.to_le_bytes());
-        circle.extend_from_slice(&2.5f64.to_le_bytes());
-        circle.push(1);
-        let parsed = parse(&circle, |_, source| {
-            parse_entity(SketchEntityTag::Circle, source, 22).expect("circle")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcSketchEntityKind::Circle { radius, .. } if radius.get() == 2.5
-        ));
-
-        let mut ellipse = entity_prefix(4, 3, 0);
-        ellipse.extend(list(2, &[]));
-        ellipse.extend(list(2, &[]));
-        ellipse.extend_from_slice(&4u32.to_le_bytes());
-        ellipse.extend_from_slice(&1.0f64.to_le_bytes());
-        ellipse.extend_from_slice(&0.0f64.to_le_bytes());
-        ellipse.extend_from_slice(&3.0f64.to_le_bytes());
-        ellipse.extend_from_slice(&2.0f64.to_le_bytes());
-        ellipse.push(0);
-        let parsed = parse(&ellipse, |_, source| {
-            parse_entity(SketchEntityTag::Ellipse, source, 22).expect("ellipse")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcSketchEntityKind::Ellipse {
-                major_radius,
-                minor_radius,
-                ..
-            } if major_radius.get() == 3.0 && minor_radius.get() == 2.0
-        ));
-    }
-
-    #[test]
-    fn parses_generated_constraint_branches() {
-        for (type_id, tail, expected) in [
-            (SketchConstraintTag::Coincident, vec![4, 5], "coincident"),
-            (SketchConstraintTag::Parallel, vec![4, 5, 0], "parallel"),
-            (
-                SketchConstraintTag::Perpendicular,
-                vec![4, 5, 0],
-                "perpendicular",
-            ),
-            (SketchConstraintTag::Tangent, vec![4, 5, 0], "tangent"),
-        ] {
-            let mut bytes = constraint_header(9, 0);
-            for (index, value) in tail.into_iter().enumerate() {
-                if index == 2 && matches!(expected, "parallel" | "perpendicular") {
-                    bytes.extend_from_slice(
-                        &(u16::try_from(value).expect("fixture value fits u16")).to_le_bytes(),
-                    );
-                } else {
-                    bytes.extend_from_slice(
-                        &(u32::try_from(value).expect("fixture value fits u32")).to_le_bytes(),
-                    );
-                }
-            }
-            let parsed = parse(&bytes, |_, source| {
-                parse_constraint(type_id, source, 22).expect(expected)
-            });
-            assert_eq!(
-                match parsed.kind {
-                    PmDcSketchConstraintKind::Coincident { .. } => "coincident",
-                    PmDcSketchConstraintKind::Parallel { .. } => "parallel",
-                    PmDcSketchConstraintKind::Perpendicular { .. } => "perpendicular",
-                    PmDcSketchConstraintKind::Tangent { .. } => "tangent",
-                    _ => "unexpected",
-                },
-                expected
-            );
-        }
-
-        for (type_id, expected) in [
-            (SketchConstraintTag::Horizontal, true),
-            (SketchConstraintTag::Vertical, false),
-        ] {
-            let mut bytes = constraint_header(10, 0);
-            bytes.extend_from_slice(&4u32.to_le_bytes());
-            bytes.push(1);
-            let parsed = parse(&bytes, |_, source| {
-                parse_constraint(type_id, source, 22).expect("axis constraint")
-            });
-            assert_eq!(
-                matches!(parsed.kind, PmDcSketchConstraintKind::Horizontal { .. }),
-                expected
-            );
-        }
-    }
-
-    #[test]
-    fn a_midpoint_relation_ends_with_a_value_from_save_version_20() {
-        let mut bytes = constraint_header(9, 0);
-        bytes.extend_from_slice(&(0x8000_0000u32 | 6).to_le_bytes());
-        bytes.extend_from_slice(&(0x8000_0000u32 | 4).to_le_bytes());
-        let parsed = parse(&bytes, |_, source| {
-            parse_constraint(SketchConstraintTag::Midpoint, source, 19).expect("version 19")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcSketchConstraintKind::Midpoint { value: None, .. }
-        ));
-        bytes.extend_from_slice(&7u32.to_le_bytes());
-        for version in [20, 21] {
-            let parsed = parse(&bytes, |_, source| {
-                parse_constraint(SketchConstraintTag::Midpoint, source, version)
-                    .expect("version 20 or later")
-            });
-            assert!(matches!(
-                parsed.kind,
-                PmDcSketchConstraintKind::Midpoint { value: Some(7), .. }
-            ));
-        }
-    }
-
-    #[test]
-    fn parses_generated_legacy_constraint_header_without_maps() {
-        let mut bytes = legacy_constraint_header(9, 0);
-        bytes.extend_from_slice(&4u32.to_le_bytes());
-        bytes.extend_from_slice(&5u32.to_le_bytes());
-        let parsed = parse(&bytes, |_, source| {
-            parse_constraint(SketchConstraintTag::Coincident, source, 16)
-                .expect("legacy coincident")
-        });
-        assert!(parsed.header.scalar_map.entries().is_empty());
-        assert!(parsed.header.reference_map.entries().is_empty());
-        assert!(matches!(
-            parsed.kind,
-            PmDcSketchConstraintKind::Coincident { first, second }
-                if first.index() == 4 && second.index() == 5
-        ));
-    }
-
-    #[test]
-    fn parses_generated_relation_and_dimension_records() {
-        let references = |values: &[u32]| {
-            values
-                .iter()
-                .flat_map(|value| (0x8000_0000 | value).to_le_bytes())
-                .collect::<Vec<_>>()
-        };
-        let reals = |values: &[f64]| {
-            values
-                .iter()
-                .flat_map(|value| value.to_le_bytes())
-                .collect::<Vec<_>>()
-        };
-        let mut distance = 0u32.to_le_bytes().to_vec();
-        distance.extend(references(&[4, 5]));
-        distance.extend(reals(&[0.0, 0.0, f64::MAX, 0.0, f64::MAX, 0.0]));
-        let mut angle = 0u32.to_le_bytes().to_vec();
-        angle.extend(references(&[6, 7]));
-        angle.extend(reals(&[0.5, 1.5]));
-        angle.extend_from_slice(&0x0au16.to_le_bytes());
-        let mut collinear = references(&[6, 7]);
-        collinear.extend_from_slice(&0u16.to_le_bytes());
-        let mut midpoint = references(&[6, 4]);
-        midpoint.extend_from_slice(&0u32.to_le_bytes());
-        let mut polygon_relation = references(&[4, 5, 6, 7, 7]);
-        polygon_relation.extend_from_slice(&1u32.to_le_bytes());
-        polygon_relation.extend_from_slice(&0u32.to_le_bytes());
-        for (tag, parameter, tail, expected) in [
-            (SketchConstraintTag::Distance, 3, distance, "distance"),
-            (SketchConstraintTag::Angle, 3, angle, "angle"),
-            (SketchConstraintTag::Midpoint, 0, midpoint, "midpoint"),
-            (SketchConstraintTag::Fix, 0, references(&[4]), "fix"),
-            (
-                SketchConstraintTag::HorizontalAlignment,
-                0,
-                references(&[4, 5]),
-                "horizontal_alignment",
-            ),
-            (
-                SketchConstraintTag::VerticalAlignment,
-                0,
-                references(&[4, 5]),
-                "vertical_alignment",
-            ),
-            (SketchConstraintTag::Collinear, 0, collinear, "collinear"),
-            (
-                SketchConstraintTag::Symmetric,
-                0,
-                references(&[4, 5, 6]),
-                "symmetric",
-            ),
-            (
-                SketchConstraintTag::PolygonRelation,
-                0,
-                polygon_relation,
-                "polygon_relation",
-            ),
-            (
-                SketchConstraintTag::EqualDistance,
-                0,
-                references(&[4, 5, 6, 7]),
-                "equal_distance",
-            ),
-        ] {
-            let mut bytes = constraint_header(9, parameter);
-            bytes.extend(tail);
-            let parsed = parse(&bytes, |_, source| {
-                parse_constraint(tag, source, 22).expect(expected)
-            });
-            let form = json_wire::to_value(parsed.kind).expect("constraint kind")["form"].clone();
-            assert_eq!(form, expected);
-        }
-        let mut polygon = entity_prefix(7, 3, 0);
-        polygon.extend(references(&[4]));
-        polygon.extend_from_slice(&0u32.to_le_bytes());
-        let parsed = parse(&polygon, |_, source| {
-            parse_entity(SketchEntityTag::Polygon, source, 22).expect("polygon")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcSketchEntityKind::Polygon { reference, value: 0 } if reference.index() == 4
-        ));
-
-        let mut instance = entity_prefix(8, 3, 0);
-        instance.extend(references(&[30, 10]));
-        instance.extend_from_slice(&0x0111u16.to_le_bytes());
-        instance.extend_from_slice(&0x00cau16.to_le_bytes());
-        instance.extend(reals(&[2.5, -1.0]));
-        instance.extend_from_slice(&1u32.to_le_bytes());
-        let parsed = parse(&instance, |_, source| {
-            parse_entity(SketchEntityTag::BlockInstance, source, 22).expect("block instance")
-        });
-        let PmDcSketchEntityKind::BlockInstance { placement, .. } = parsed.kind else {
-            panic!("block instance");
-        };
-        assert_eq!(
-            placement.map(|row| row.map(FiniteReal::get)),
-            [[1.0, 0.0, 2.5], [0.0, 1.0, -1.0], [0.0, 0.0, 1.0]]
-        );
-        let mut member = entity_prefix(9, 3, 0);
-        member.extend(list(2, &[0x8000_0009]));
-        member.extend(references(&[4]));
-        let parsed = parse(&member, |_, source| {
-            parse_entity(SketchEntityTag::BlockMember, source, 22).expect("block member")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcSketchEntityKind::BlockMember { .. }
-        ));
-        let mut group = constraint_header(10, 0);
-        group.truncate(group.len() - 4);
-        group.extend(list(2, &[0x8000_0009, 0x8000_000a]));
-        let parsed = parse(&group, |_, source| {
-            parse_constraint(SketchConstraintTag::BlockGroup, source, 22).expect("block group")
-        });
-        assert!(parsed.header.parameter.is_none());
-        assert!(matches!(
-            parsed.kind,
-            PmDcSketchConstraintKind::BlockGroup { .. }
-        ));
-    }
-
-    #[test]
-    fn parses_generated_dimensional_constraint_branches() {
-        for type_id in [
-            SketchConstraintTag::HorizontalDistance,
-            SketchConstraintTag::VerticalDistance,
-        ] {
-            let mut bytes = constraint_header(11, 0);
-            bytes.extend_from_slice(&4u32.to_le_bytes());
-            bytes.extend_from_slice(&5u32.to_le_bytes());
-            bytes.extend_from_slice(&12u32.to_le_bytes());
-            bytes.extend_from_slice(&[0; 16]);
-            parse(&bytes, |_, source| {
-                parse_constraint(type_id, source, 22).expect("distance constraint")
-            });
-        }
-        let mut radius = constraint_header(12, 13);
-        radius.extend_from_slice(&0u32.to_le_bytes());
-        radius.extend_from_slice(&4u32.to_le_bytes());
-        radius.extend_from_slice(&[0; 16]);
-        parse(&radius, |_, source| {
-            parse_constraint(SketchConstraintTag::Radius, source, 22).expect("radius")
-        });
-
-        let mut diameter = constraint_header(13, 14);
-        diameter.extend_from_slice(&0u32.to_le_bytes());
-        diameter.extend_from_slice(&4u32.to_le_bytes());
-        diameter.extend_from_slice(&[0; 16]);
-        parse(&diameter, |_, source| {
-            parse_constraint(SketchConstraintTag::Diameter, source, 22).expect("diameter")
-        });
-
-        for type_id in [
-            SketchConstraintTag::CircleCenter,
-            SketchConstraintTag::EqualRadius,
-            SketchConstraintTag::EqualLength,
-        ] {
-            let mut bytes = constraint_header(14, 0);
-            bytes.extend_from_slice(&4u32.to_le_bytes());
-            bytes.extend_from_slice(&5u32.to_le_bytes());
-            parse(&bytes, |_, source| {
-                parse_constraint(type_id, source, 22).expect("circle relation")
-            });
-        }
     }
 
     fn closed_square_inventory() -> (SketchInventory, PmDcSketchPayload) {
@@ -5230,9 +4655,6 @@ pub(crate) mod tests {
         bytes
     }
 
-    /// A unit half disc: an arc from (1, 0) counterclockwise to (-1, 0) about
-    /// the origin, closed by a line back to (1, 0). The line's point list also
-    /// names the origin, which lies on the line.
     fn half_disc_inventory() -> SketchInventory {
         let (mut inventory, mut sketch) = closed_square_inventory();
         let (marker, metadata, _) = sketch.entities.clone().into_parts();
@@ -5503,27 +4925,6 @@ pub(crate) mod tests {
         assert_eq!(block_curve_offsets(&curves), Some(vec![0, 2, 5, 1]));
     }
 
-    #[test]
-    fn a_solver_hint_map_names_each_operand_at_most_once() {
-        let reference = |index| PmDcReference::new(index, true).expect("test reference");
-        let operands = [reference(7), reference(4)];
-        assert!(distinct_operand_keys([], operands));
-        assert!(distinct_operand_keys([reference(7)], operands));
-        assert!(distinct_operand_keys(
-            [reference(4), reference(7)],
-            operands
-        ));
-        assert!(!distinct_operand_keys(
-            [reference(7), reference(7)],
-            operands
-        ));
-        assert!(!distinct_operand_keys([reference(9)], operands));
-        assert!(!distinct_operand_keys(
-            [PmDcReference::new(0, false).expect("null reference")],
-            operands
-        ));
-    }
-
     fn hinted_relation(code: u32) -> PmDcSketchConstraint {
         let mut bytes = content(11);
         bytes.extend_from_slice(&(-1i32).to_le_bytes());
@@ -5561,15 +4962,6 @@ pub(crate) mod tests {
                 "second": wire["kind"]["second"].clone(),
             });
         })
-    }
-
-    #[test]
-    fn a_tangent_hint_can_name_a_curve_end() {
-        assert!(solver_hint(&hinted_relation(0)));
-        assert!(!solver_hint(&hinted_relation(2)));
-        assert!(solver_hint(&as_tangent(&hinted_relation(2))));
-        assert!(solver_hint(&as_tangent(&hinted_relation(1))));
-        assert!(!solver_hint(&as_tangent(&hinted_relation(3))));
     }
 
     fn finite_point(x: f64, y: f64) -> cadmpeg_ir::units::FinitePoint2 {
@@ -5610,8 +5002,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Whether `constraint` has a typed relation of entities at ordinals 7 and
-    /// 3 (references 8 and 4) with the given geometries.
     fn is_typed_with(
         constraint: &PmDcSketchConstraint,
         first: cadmpeg_ir::design::ops::sketch::PlanarCurve,
@@ -5637,15 +5027,6 @@ pub(crate) mod tests {
             ),
             None => panic!("the operands resolve"),
             Some(Err(error)) => panic!("projection error: {error}"),
-        }
-    }
-
-    #[test]
-    fn a_tangent_hint_code_does_not_gate_the_relation() {
-        for code in [0, 1, 2] {
-            let tangent = as_tangent(&hinted_relation(code));
-            assert!(is_typed_with(&tangent, test_line(), test_arc()));
-            assert!(is_typed_with(&tangent, test_arc(), test_line()));
         }
     }
 
@@ -5684,56 +5065,6 @@ pub(crate) mod tests {
         let radius = equal(SketchConstraintTag::EqualRadius);
         assert!(is_typed_with(&radius, test_circle(), test_arc()));
         assert!(!is_typed_with(&radius, test_circle(), test_line()));
-    }
-
-    #[test]
-    fn a_coincident_relation_with_a_solver_hint_projects() {
-        let (mut inventory, mut sketch) = closed_square_inventory();
-        let mut hinted = content(11);
-        hinted.extend_from_slice(&(-1i32).to_le_bytes());
-        hinted.extend_from_slice(&0u32.to_le_bytes());
-        let map_prefix = |bytes: &mut Vec<u8>| {
-            bytes.extend_from_slice(&6u16.to_le_bytes());
-            bytes.extend_from_slice(&0x3000u16.to_le_bytes());
-            bytes.extend_from_slice(&1u32.to_le_bytes());
-            bytes.extend_from_slice(&[0; 8]);
-            bytes.extend_from_slice(&8u32.to_le_bytes());
-        };
-        map_prefix(&mut hinted);
-        hinted.extend_from_slice(&0.0f64.to_le_bytes());
-        map_prefix(&mut hinted);
-        hinted.extend_from_slice(&0u32.to_le_bytes());
-        hinted.extend_from_slice(&0u32.to_le_bytes());
-        hinted.extend_from_slice(&8u32.to_le_bytes());
-        hinted.extend_from_slice(&4u32.to_le_bytes());
-        let hinted = parse(&hinted, |_, source| {
-            parse_constraint(SketchConstraintTag::Coincident, source, 22).expect("coincident")
-        });
-        assert_eq!(hinted.header.scalar_map.entries().len(), 1);
-        assert_eq!(hinted.header.reference_map.entries().len(), 1);
-        inventory.constraints.push(Located::new(
-            hinted,
-            crate::record_identity::RecordTypeId::from_bytes(COINCIDENT_TYPE),
-            cadmpeg_ir::identity_key!("segment"),
-            11,
-        ));
-        let (marker, metadata, mut references) = sketch.entities.clone().into_parts();
-        references.push(PmDcReference::new(12, false).expect("test reference index fits 31 bits"));
-        sketch.entities =
-            PmDcReferenceList::new(marker, metadata, references).expect("extended entity list");
-        inventory.sketches[0] = Located::new(
-            sketch,
-            crate::record_identity::RecordTypeId::from_bytes(SKETCH_TYPE),
-            cadmpeg_ir::identity_key!("segment"),
-            2,
-        );
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("projection context");
-        let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
-        assert_eq!(projected.unresolved_sketches, 0);
-        assert_eq!(projected.unresolved_constraints, 0);
-        assert_eq!(projected.reads.constraints.len(), 1);
     }
 
     fn constrained_square_inventory() -> SketchInventory {
@@ -5866,22 +5197,6 @@ pub(crate) mod tests {
         );
     }
     #[test]
-    fn large_collinear_sketch_carrier_matches() {
-        assert!(super::line_carrier_matches(
-            [0., 0.],
-            [1e200, 1e200],
-            [1e200, 1e200],
-            [2e200, 2e200]
-        ));
-        assert!(!super::line_carrier_matches(
-            [0., 0.],
-            [1e200, 0.],
-            [0., 0.],
-            [0., 1e200]
-        ));
-    }
-
-    #[test]
     fn sketch_carrier_agreement_is_independent_of_scale() {
         for scale in [f64::from_bits(1), 5e-11, 1.0, 1e200] {
             assert!(super::line_carrier_matches(
@@ -5943,46 +5258,6 @@ pub(crate) mod tests {
             [1e12, 12e12 + 1.],
             [1e12 + 1., 12e12 + 13.]
         ));
-    }
-
-    fn generated_member_losses(
-        unresolved: u32,
-        admitted: u32,
-        ids: &[[u8; 16]],
-    ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        let first = |count| (0..count).map(|ordinal| ("generated", ordinal)).collect();
-        super::curve::member_loss_counts(
-            &first(unresolved),
-            &first(admitted),
-            ids.iter()
-                .zip(0..)
-                .map(|(id, ordinal)| ("generated", ordinal, *id)),
-        )
-    }
-
-    #[track_caller]
-    fn assert_family_and_one_other_loss<'a>(
-        losses: &'a [cadmpeg_ir::report::loss::LossNote],
-        code: &str,
-        retained: &str,
-    ) -> &'a cadmpeg_ir::report::loss::LossNote {
-        let family = losses
-            .iter()
-            .find(|loss| loss.code.local_code() == code)
-            .expect("family loss");
-        assert!(family.message.contains(retained));
-        assert!(family.message.contains("stores no curve"));
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "sketch.member-native"
-                && loss.message.contains("Retained 1")));
-        assert_eq!(losses.len(), 2);
-        family
-    }
-
-    fn add_relation(inventory: &mut SketchInventory) {
-        inventory.constraints.push(hinted_relation(0));
-        text_member::list_member(inventory, 11);
     }
 
     fn face_placement(

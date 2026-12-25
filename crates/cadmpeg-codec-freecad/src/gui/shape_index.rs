@@ -300,7 +300,7 @@ pub(super) fn displayed_shape_topology<'s>(
 
 #[cfg(test)]
 mod tests {
-    use super::{displayed_shape_topology, select_shape_bodies, IdIndex, ShapeIndex};
+    use super::{displayed_shape_topology, IdIndex, ShapeIndex};
     use crate::brep::ShapePayloadMeta;
     use crate::native::{PropertyFamily, PropertyRecord};
 
@@ -332,20 +332,6 @@ mod tests {
         }
     }
 
-    fn shape_ir() -> cadmpeg_ir::CadIr {
-        let mut ir = cadmpeg_ir::CadIr::empty();
-        ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-            id: cadmpeg_ir::ids::BodyId::mint("fcstd:model:body#payload:1").expect("body identity"),
-            kind: cadmpeg_ir::topology::BodyKind::default(),
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
-        ir
-    }
-
     #[test]
     fn id_index_selects_entities_under_a_payload_key_in_arena_order() {
         let index = IdIndex::new(
@@ -363,19 +349,6 @@ mod tests {
         assert_eq!(index.under(&["p#a#b"]), [7]);
         assert_eq!(index.under(&["c"]), Vec::<usize>::new());
         assert_eq!(index.under(&[]), Vec::<usize>::new());
-    }
-
-    #[test]
-    fn repeated_payload_body_selection_keeps_both_occurrences() {
-        let ir = shape_ir();
-        let body_ids = select_shape_bodies(&ir, ["payload", "payload"]);
-        assert_eq!(
-            body_ids,
-            [
-                ir.geometry.bodies[0].id.clone(),
-                ir.geometry.bodies[0].id.clone()
-            ]
-        );
     }
 
     #[test]

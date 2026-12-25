@@ -7,10 +7,12 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::assembly::Place;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::{Anchor, OccurrencePath, PathStep, Picks, Selection, StepRef};
 use cadmpeg_ir::ids::{Identity, OccurrenceId};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::transform::Transform;
+
+use cadmpeg_ir::design::ops::shared::{JointConnector, JointKind};
 
 use super::*;
 use crate::design_v11::records::Records;

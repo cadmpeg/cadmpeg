@@ -50,7 +50,6 @@ pub struct StateChains<'a, C> {
     by_id: FastMap<&'a str, usize>,
     current: FastMap<&'a str, Vec<(&'a Position, C)>>,
     walked: ChainWalk,
-    /// Whether each chain asked for is up to date.
     up_to_date: Vec<Option<bool>>,
     followed: usize,
 }

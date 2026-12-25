@@ -112,9 +112,7 @@ pub(crate) struct MeshProxyFingerprint {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SubdEnumDiagnostic {
-    /// An unknown symmetry type was mapped to `Unset`.
     SymmetryType(u8),
-    /// An unknown symmetry coordinate system was mapped to `Unset`.
     SymmetryCoordinateSystem(u8),
 }
 
@@ -136,17 +134,10 @@ impl std::fmt::Display for SubdEnumDiagnostic {
 
 #[derive(Debug, Clone)]
 pub(crate) enum SubdError {
-    /// The payload or nested record uses a future version.
     UnsupportedVersion { offset: usize, message: String },
-    /// The bounded payload is malformed.
     Malformed { offset: usize, message: String },
-    /// The bounded payload has a form the decoder has no reading for, or a
-    /// value past a decoder bound.
     Undecoded { message: String },
-    /// The bounded payload is malformed by a derived or already-decoded value
-    /// that has no byte position of its own.
     Unpositioned { message: String },
-    /// A decode allocation was refused.
     Resource(cadmpeg_core::decode::ResourceLimit),
 }
 

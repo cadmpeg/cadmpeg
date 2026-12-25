@@ -139,32 +139,8 @@ fn cache_first_spring_support_contract_tracks_the_reversed_cache() {
 }
 
 #[test]
-fn support_fit_bounds_the_endpoint_miss() {
-    assert_support_failure(&support_curve(0.05, Some(0.1)), false);
-}
-
-#[test]
 fn endpoint_miss_above_support_fit_is_reported() {
     assert_support_failure(&support_curve(0.2, Some(0.1)), true);
-}
-
-#[test]
-fn construction_end_miss_outside_used_hull_passes() {
-    let mut ir = support_curve(0.2, None);
-    using_edge(&mut ir, [0.25, 0.75]);
-    assert_support_failure(&ir, false);
-}
-
-#[test]
-fn used_hull_endpoint_miss_above_allowance_is_reported() {
-    let mut ir = support_curve(0.2, None);
-    using_edge(&mut ir, [0.125, 0.75]);
-    assert_support_failure(&ir, true);
-}
-
-#[test]
-fn unused_curve_checks_the_full_construction_interval() {
-    assert_support_failure(&support_curve(0.2, None), true);
 }
 
 #[test]

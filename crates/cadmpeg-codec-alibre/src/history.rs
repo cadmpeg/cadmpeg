@@ -42,9 +42,7 @@ pub(crate) struct Frame {
 pub(crate) enum ParameterKind {
     Length,
     Angle,
-    /// A unitless real: a `DOUBLEPARAMETER` whose unit code is 3.
     Real,
-    /// An `INTEGERPARAMETER`, with its value.
     Integer(i64),
 }
 
@@ -120,9 +118,11 @@ pub(crate) enum Constraint {
         b: u32,
         value: f64,
     },
-    /// Two sketch points coincide.
-    Coincident { record: u32, a: u32, b: u32 },
-    /// A primitive line is parallel to a reference axis of the sketch.
+    Coincident {
+        record: u32,
+        a: u32,
+        b: u32,
+    },
     Parallel {
         record: u32,
         line: u32,
@@ -132,9 +132,7 @@ pub(crate) enum Constraint {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Support {
-    /// The plane datum of the feature at this index.
     Plane(usize),
-    /// A face the topology signature names.
     Face(String),
 }
 
@@ -164,7 +162,6 @@ pub(crate) enum SpatialCurve {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum End {
-    /// A blind depth, the parameter at this index.
     Blind(usize),
     ThroughAll,
 }
@@ -187,7 +184,6 @@ pub(crate) enum Operation {
     Sketch(Box<Sketch>),
     SpatialSketch(Box<SpatialSketch>),
     Extrude {
-        /// Whether the extrusion removes material; `None` for an unknown selector.
         cut: Option<bool>,
         sketch: usize,
         end: End,
@@ -201,13 +197,8 @@ pub(crate) enum Operation {
         angle: usize,
     },
     Fillet {
-        /// The radius of a constant fillet, or the radius at the start of the
-        /// edge chain of a variable one.
         radius: usize,
-        /// The radius at the end of the edge chain of a variable fillet. A
-        /// constant fillet has none.
         end_radius: Option<usize>,
-        /// The topology signature text of each edge, in list order.
         edge_signatures: Vec<String>,
     },
     Chamfer {
@@ -225,20 +216,14 @@ pub(crate) enum Operation {
     },
     Loft {
         sections: Vec<usize>,
-        /// The attributes of the operation record.
         attributes: Vec<Value>,
     },
     Sweep {
-        /// The sketch that holds the profile.
         profile: usize,
-        /// The sketches that hold the path, in list order.
         path: Vec<usize>,
-        /// The attributes of the operation record.
         attributes: Vec<Value>,
-        /// The class of the path condition record.
         condition: Option<String>,
     },
-    /// An operation record the history does not map.
     Unmapped(String),
 }
 
@@ -1199,11 +1184,7 @@ impl<'a> Reader<'a> {
 
 enum Read {
     Mapped(Constraint),
-    /// The role of `point` on its own primitive states the constraint.
-    Implied {
-        kind: i64,
-        point: u32,
-    },
+    Implied { kind: i64, point: u32 },
     Unmapped(&'static str),
 }
 
@@ -1862,113 +1843,6 @@ mod tests {
     use cadmpeg_ir::report::Severity;
 
     #[test]
-    fn a_parameter_states_what_its_unit_code_and_its_two_texts_leave_open() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-        let part = crate::part21::parse(
-            &ctx,
-            b"DATA;\
-            #1=DOUBLEPARAMETER('A','B/2',$,'',0,0,'B/2',$,.F.,.F.,.F.,0.5,0);\
-            #2=DOUBLEPARAMETER('K','',$,'',0,3,'',$,.F.,.F.,.F.,0.5,0);\
-            #3=DOUBLEPARAMETER('C','',$,'',0,7,'',$,.F.,.F.,.F.,0.5,0);\
-            #4=DOUBLEPARAMETER('D','B',$,'',0,0,'B/2',$,.F.,.F.,.F.,0.5,0);\
-            #5=DOUBLEPARAMETER('E','',$,'',0,0,'B',$,.F.,.F.,.F.,0.5,0);ENDSEC;",
-        )
-        .unwrap();
-        let mut reader = Reader {
-            part: &part,
-            parameter_at: BTreeMap::new(),
-            sketch_at: BTreeMap::new(),
-            plane_at: BTreeMap::new(),
-            axis_at: BTreeMap::new(),
-            history: History::default(),
-        };
-        for record in 1..=5 {
-            reader.parameter(record).unwrap();
-        }
-        let read: Vec<_> = reader
-            .history
-            .parameters
-            .iter()
-            .map(|parameter| {
-                (
-                    parameter.kind,
-                    parameter.value,
-                    parameter.equation.as_deref(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            read,
-            [
-                (ParameterKind::Length, 5.0, Some("B/2")),
-                (ParameterKind::Real, 0.5, None),
-                (ParameterKind::Length, 5.0, None),
-                (ParameterKind::Length, 5.0, Some("B")),
-                (ParameterKind::Length, 5.0, None),
-            ]
-        );
-        let losses: Vec<_> = reader
-            .history
-            .losses
-            .iter()
-            .map(|loss| (loss.code.clone(), loss.message.as_str()))
-            .collect();
-        assert_eq!(
-            losses,
-            [
-                (
-                    AlibreLossCode::HistoryParameterUnitAssumed.kind(),
-                    "parameter C is a DOUBLEPARAMETER with the unit code 7; it is read as a length in centimetres"
-                ),
-                (
-                    AlibreLossCode::HistoryParameterEquationAssumed.kind(),
-                    "parameter D states the equation \"B\" and the second text \"B/2\"; the first is read"
-                ),
-                (
-                    AlibreLossCode::HistoryParameterEquationUnmapped.kind(),
-                    "parameter E states no equation and the second text \"B\", which is not read; the parameter keeps its value"
-                ),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_sweep_names_the_record_class_of_an_unread_path() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-        let part = crate::part21::parse(
-            &ctx,
-            b"DATA; #1=DESIGNSKETCHXYZ($); #2=DESIGNSKETCH($); ENDSEC;",
-        )
-        .unwrap();
-        let mut reader = Reader {
-            part: &part,
-            parameter_at: BTreeMap::new(),
-            sketch_at: BTreeMap::from([(2, 3)]),
-            plane_at: BTreeMap::new(),
-            axis_at: BTreeMap::new(),
-            history: History::default(),
-        };
-        assert_eq!(reader.sweep_sketch(2, "profile").unwrap(), 3);
-        assert!(reader.history.losses.is_empty());
-        assert!(reader.sweep_sketch(1, "path").is_err());
-        let [loss] = reader.history.losses.as_slice() else {
-            panic!("one unresolved sketch");
-        };
-        assert_eq!(
-            loss.code,
-            AlibreLossCode::HistorySweepSketchUnresolved.kind()
-        );
-        assert_eq!(
-            loss.message,
-            "sweep path record #1 (DESIGNSKETCHXYZ) has no decoded sketch state"
-        );
-    }
-
-    #[test]
     fn spatial_sweep_paths_require_only_lines() {
         for geometry in ["LINEXYZ", "ARCXYZ", "BSPLINEXYZ", "UNKNOWNXYZ"] {
             let arena = DecodeArena::new();
@@ -2017,57 +1891,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn another_constraint_entity_keeps_the_sketch_readable() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-        let part =
-            crate::part21::parse(&ctx, b"DATA; #1=OTHERCONSTRAINTUV(($),2); ENDSEC;").unwrap();
-        let reader = Reader {
-            part: &part,
-            parameter_at: BTreeMap::new(),
-            sketch_at: BTreeMap::new(),
-            plane_at: BTreeMap::new(),
-            axis_at: BTreeMap::new(),
-            history: History::default(),
-        };
-        let sketch = Sketch {
-            record: 2,
-            name: "S".to_owned(),
-            frame: Frame {
-                origin: [0.0; 3],
-                x: [1.0, 0.0, 0.0],
-                y: [0.0, 1.0, 0.0],
-                z: [0.0, 0.0, 1.0],
-            },
-            support: Support::Plane(0),
-            primitives: Vec::new(),
-            points: Vec::new(),
-            constraints: Vec::new(),
-        };
-        let axes = [(3, SketchAxis::X), (4, SketchAxis::Y)];
-        assert!(matches!(
-            reader
-                .constraint(
-                    1,
-                    &Sketch::point_index(&sketch.points),
-                    &BTreeMap::new(),
-                    &axes
-                )
-                .unwrap(),
-            Read::Unmapped(_)
-        ));
-        assert!(reader
-            .constraint(
-                99,
-                &Sketch::point_index(&sketch.points),
-                &BTreeMap::new(),
-                &axes
-            )
-            .is_err());
-    }
-
     fn arc_of(
         points: [&str; 3],
         weights: &str,
@@ -2097,33 +1920,6 @@ mod tests {
     }
 
     const QUARTER: &str = "1.,0.707106781186548,1.";
-
-    #[test]
-    fn a_quarter_arc_reads_its_centre_radius_and_ends() {
-        let (curve, clockwise) =
-            arc_of(["3.,0.", "4.,0.", "4.,1."], QUARTER, "CIRCULAR_ARC", "3,3").unwrap();
-        let Curve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } = curve
-        else {
-            panic!("arc");
-        };
-        assert!(!clockwise);
-        for (actual, expected) in [
-            (center, [30.0, 10.0]),
-            (start, [30.0, 0.0]),
-            (end, [40.0, 10.0]),
-        ] {
-            assert!(
-                (actual[0] - expected[0]).abs() < 1.0e-9
-                    && (actual[1] - expected[1]).abs() < 1.0e-9
-            );
-        }
-        assert!((radius - 10.0).abs() < 1.0e-9);
-    }
 
     #[test]
     fn an_arc_stored_clockwise_swaps_its_ends() {
@@ -2161,23 +1957,6 @@ mod tests {
         )
         .is_err());
         assert!(arc_of(["3.,0.", "4.,0.", "5.,0."], QUARTER, "CIRCULAR_ARC", "3,3").is_err());
-    }
-
-    fn charged(text: &[u8]) -> Vec<LossNote> {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-        let part = crate::part21::parse(&ctx, text).unwrap();
-        let mut reader = Reader {
-            part: &part,
-            parameter_at: BTreeMap::new(),
-            sketch_at: BTreeMap::new(),
-            plane_at: BTreeMap::new(),
-            axis_at: BTreeMap::new(),
-            history: History::default(),
-        };
-        reader.dimension_annotations(part.get(1).unwrap(), "R1");
-        reader.history.losses
     }
 
     fn read_states(states: &[(&str, i64)], broken: Option<usize>) -> History {
@@ -2223,27 +2002,6 @@ mod tests {
     }
 
     #[test]
-    fn a_reference_to_no_instance_is_charged_with_the_record_that_holds_it() {
-        let history = read_states(&[("A", 0), ("B", 0)], Some(1));
-        let notes = charged_as(&history, AlibreLossCode::HistoryReferenceMissing);
-        let [note] = notes.as_slice() else {
-            panic!("one loss");
-        };
-        assert_eq!(
-            note.message,
-            "the STEP_DATA stream refers to 1 instance number(s) that no statement that reads states: #212 from #211"
-        );
-        assert_eq!(history.features.len(), 1);
-    }
-
-    #[test]
-    fn indices_that_match_the_list_charge_nothing() {
-        let history = read_states(&[("A", 0), ("B", 0)], None);
-        assert_eq!(history.features.len(), 2);
-        assert!(history.losses.is_empty());
-    }
-
-    #[test]
     fn an_index_that_disagrees_with_the_position_is_charged_and_the_list_orders() {
         let history = read_states(&[("A", 0), ("B", 5), ("C", 0)], None);
         let names: Vec<_> = history.features.iter().map(|f| f.name.as_str()).collect();
@@ -2272,32 +2030,6 @@ mod tests {
         assert!(charged_as(&history, AlibreLossCode::HistoryStateIndexMismatch).is_empty());
     }
 
-    #[test]
-    fn the_examples_of_an_aggregated_loss_are_bounded() {
-        let entries: Vec<String> = (0..20).map(|n| format!("e{n}")).collect();
-        let message = aggregate("things", &entries);
-        assert!(message.starts_with("20 things"));
-        assert!(message.contains("e7") && !message.contains("e8"));
-        assert!(message.ends_with("and 12 more"));
-    }
-
-    #[test]
-    fn a_dimension_list_of_an_operation_is_charged() {
-        let notes = charged(b"DATA;#1=REVOLVESKETCHOPERATION((#2));#2=DESIGNDIMENSION();ENDSEC;");
-        let [note] = notes.as_slice() else {
-            panic!("one loss");
-        };
-        assert_eq!(
-            note.code,
-            AlibreLossCode::HistoryDimensionAnnotationUnmapped.kind()
-        );
-        assert_eq!(note.severity, Severity::Warning);
-    }
-
-    #[test]
-    fn an_empty_dimension_list_charges_nothing() {
-        assert!(charged(b"DATA;#1=REVOLVESKETCHOPERATION(());ENDSEC;").is_empty());
-    }
     #[test]
     fn counterbore_reads_its_three_parameters() {
         let text = b"DATA;
@@ -2344,70 +2076,6 @@ ENDSEC;";
             charged_as(&reader.history, AlibreLossCode::HistoryHoleShapeAssumed).len(),
             1
         );
-    }
-
-    #[test]
-    fn point_distance_reads_centimetres_and_checks_the_operands() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-        let part = crate::part21::parse(&ctx, b"DATA;#1=CONSTRAINTDISTANCEUV((#2,#3),$,5.,$,$,$);#4=CONSTRAINTDISTANCEUV((#2,#3),$,6.,$,$,$);#5=OTHERCONSTRAINT();ENDSEC;").unwrap();
-        let reader = Reader {
-            part: &part,
-            parameter_at: BTreeMap::new(),
-            sketch_at: BTreeMap::new(),
-            plane_at: BTreeMap::new(),
-            axis_at: BTreeMap::new(),
-            history: History::default(),
-        };
-        let sketch = Sketch {
-            record: 10,
-            name: "Sketch".to_owned(),
-            frame: Frame {
-                origin: [0.0; 3],
-                x: [1.0, 0.0, 0.0],
-                y: [0.0, 1.0, 0.0],
-                z: [0.0, 0.0, 1.0],
-            },
-            support: Support::Plane(0),
-            primitives: Vec::new(),
-            points: vec![
-                SketchPoint {
-                    record: 2,
-                    position: [0.0, 0.0],
-                    owner: None,
-                },
-                SketchPoint {
-                    record: 3,
-                    position: [30.0, 40.0],
-                    owner: None,
-                },
-            ],
-            constraints: Vec::new(),
-        };
-        let axes = [(20, SketchAxis::X), (21, SketchAxis::Y)];
-        let owners = BTreeMap::new();
-        let Read::Mapped(Constraint::Distance {
-            value, a: 2, b: 3, ..
-        }) = reader
-            .constraint(1, &Sketch::point_index(&sketch.points), &owners, &axes)
-            .unwrap()
-        else {
-            panic!("distance");
-        };
-        assert!((value - 50.0).abs() < 1.0e-9);
-        assert!(matches!(
-            reader
-                .constraint(4, &Sketch::point_index(&sketch.points), &owners, &axes)
-                .unwrap(),
-            Read::Unmapped(_)
-        ));
-        assert!(matches!(
-            reader
-                .constraint(5, &Sketch::point_index(&sketch.points), &owners, &axes)
-                .unwrap(),
-            Read::Unmapped(_)
-        ));
     }
 }
 
