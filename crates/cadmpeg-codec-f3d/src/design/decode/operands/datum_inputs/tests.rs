@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{read, DatumInputName, DatumInputPick, DatumInputRecords, DatumLocus};
-use crate::bytes::reference_fields::{read_reference_fields, ReadField};
 use crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::{SegmentType, SegmentTypeData};
-use crate::records::feature::path_features::pipe::RECIPE_GUID;
-use crate::records::feature::scope::{
+use crate::test_support::indexed_header;
+use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReadField};
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
+use cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::work_axes::{
+use cadmpeg_f3d_native::records::feature::work_axes::{
     AxisReferenceRun, DesignWorkAxisCandidate, DesignWorkAxisConstruction, DesignWorkAxisSource,
 };
-use crate::records::identity::{Located, RecordedValue, ReferenceRun};
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::test_support::indexed_header;
+use cadmpeg_f3d_native::records::identity::{Located, RecordedValue, ReferenceRun};
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use std::io::{Cursor, Write};
@@ -75,8 +75,8 @@ fn axis_input(
     kind: ConstructionRecipeKind,
 ) -> Vec<DatumInputPick> {
     let bulk = format!("{FOLDER}/BulkStream.dat");
-    let stream = crate::ids::native_scope(&bulk);
-    let meta = crate::ids::native_scope(&format!("{FOLDER}/MetaStream.dat"));
+    let stream = cadmpeg_f3d_native::ids::native_scope(&bulk);
+    let meta = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/MetaStream.dat"));
     let real = |value| ReadField::Value(FiniteReal::new(value).unwrap());
     let mut reference = vec![1];
     reference.extend_from_slice(&u64::from(input).to_le_bytes());

@@ -234,7 +234,7 @@ fn repeated_complete_face_material_token_binds_once_without_loss() {
 }
 
 fn halve_opacity(ir: &mut cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::loss::LossKind> {
-    use crate::records::bodies::{BodyDisplay, BodyVisibility, BodyVisibilityWire};
+    use cadmpeg_f3d_native::records::bodies::{BodyDisplay, BodyVisibility, BodyVisibilityWire};
 
     let visibility = BodyVisibility::try_from(BodyVisibilityWire {
         id: "f3d:Breps/BREP.synthetic.smbh:body-visibility#3".to_owned(),
@@ -300,15 +300,15 @@ fn a_translucent_body_fades_the_colours_of_its_bindings() {
 }
 
 fn synthetic_body_presentation_payloads(entity: u64, body_name: &str) -> (Vec<u8>, Vec<u8>) {
-    use crate::records::entity_header::DESIGN_MODULE_BODY;
-    use crate::records::presentation::{
+    use crate::test_support::streams_fixture::design_metastream_with_records;
+    use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+    use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY;
+    use cadmpeg_f3d_native::records::presentation::{
         BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
         BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
         BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, MODERN_APPEARANCE_LIBRARY_IDS,
         PHYSICAL_MATERIAL_LIBRARY_ID,
     };
-    use crate::test_support::streams_fixture::design_metastream_with_records;
-    use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
 
     let body_tag = 256u32;
     let node_guid = "11111111-2222-8333-A444-555555555555";

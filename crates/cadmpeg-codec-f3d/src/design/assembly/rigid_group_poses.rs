@@ -14,14 +14,14 @@ use cadmpeg_ir::CadIr;
 
 use super::{release_joint_placed, rigid_as_built_scope};
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::feature::scope_joint::{
-    first_by_scope, Connector, Operand, OperandContainer, ScopeJoint,
-};
-use crate::records::xref::XrefReference;
 use crate::tree::operand_keys::{KeyedOccurrences, OperandKeys};
 use crate::tree::{pose_below, InstanceTree, OwnerPoseError};
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::feature::scope_joint::{
+    first_by_scope, Connector, Operand, OperandContainer, ScopeJoint,
+};
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
 const POSE_ROTATION: f64 = 1.0e-7;
@@ -41,12 +41,12 @@ pub(crate) fn state_member_poses(
     let Some(namespace) = ir.native.own(token) else {
         return Ok(0);
     };
-    let scopes =
-        crate::native::iter_parameter_scopes(ctx, namespace).collect::<Result<Vec<_>, _>>()?;
-    let carriers =
-        crate::native::iter_component_occurrences(ctx, namespace).collect::<Result<Vec<_>, _>>()?;
-    let references =
-        crate::native::iter_xref_references(ctx, namespace).collect::<Result<Vec<_>, _>>()?;
+    let scopes = cadmpeg_f3d_native::native::iter_parameter_scopes(ctx, namespace)
+        .collect::<Result<Vec<_>, _>>()?;
+    let carriers = cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace)
+        .collect::<Result<Vec<_>, _>>()?;
+    let references = cadmpeg_f3d_native::native::iter_xref_references(ctx, namespace)
+        .collect::<Result<Vec<_>, _>>()?;
 
     let scope_owners = scopes
         .iter()
@@ -107,8 +107,8 @@ pub(crate) fn state_member_poses(
         if first.refused {
             continue;
         }
-        let scope_member = crate::ids::member_key(scope_id)
-            .map(|key| format!("{}{key}", crate::ids::SCHEME_PREFIX));
+        let scope_member = cadmpeg_f3d_native::ids::member_key(scope_id)
+            .map(|key| format!("{}{key}", cadmpeg_f3d_native::ids::SCHEME_PREFIX));
         let mut connectors: Vec<&Connector> = vec![&first.connectors[0], &first.connectors[1]];
         for member in scope_joints {
             if member.id != first.id {
@@ -510,11 +510,11 @@ fn reaches_into(
 
 fn places_linked_design(occurrence: &Occurrence) -> bool {
     crate::xref::is_document_definition(&occurrence.prototype)
-        || crate::ids::member_definition_key(occurrence.prototype.as_str()).is_some()
+        || cadmpeg_f3d_native::ids::member_definition_key(occurrence.prototype.as_str()).is_some()
 }
 
 fn in_host_document(occurrence: &Occurrence) -> bool {
-    crate::ids::member_key(occurrence.id.as_str()).is_none()
+    cadmpeg_f3d_native::ids::member_key(occurrence.id.as_str()).is_none()
 }
 
 struct OriginPlacement<'a> {
@@ -660,8 +660,10 @@ fn world_poses(
                 .get(&occurrences[owner].id)
                 .is_some_and(|instance| instance == scope)
         });
-        let in_member = crate::ids::member_key(occurrences[idx].id.as_str())
-            .is_some_and(|key| scope.strip_prefix(crate::ids::SCHEME_PREFIX) == Some(key));
+        let in_member = cadmpeg_f3d_native::ids::member_key(occurrences[idx].id.as_str())
+            .is_some_and(|key| {
+                scope.strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX) == Some(key)
+            });
         if member.is_none() && !in_member {
             return Ok(None);
         }

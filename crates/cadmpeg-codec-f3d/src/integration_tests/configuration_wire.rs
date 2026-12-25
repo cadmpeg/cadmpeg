@@ -25,16 +25,18 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use serde_json::Value;
 
 use crate::design::configurations::{CellValue, ConfigurationTargets, OwnParameter};
-use crate::records::configuration::table::{AdmittedTables, ColumnTarget, ConfiguredValue};
-use crate::records::configuration::{
-    DesignConfiguration as TableDocument, DesignConfigurationKind,
-};
 use crate::test_support::configuration_table::{
     bool_cell, expression_cell, object_target, property_target, root_record, string_cell,
     table_document, with_root_segment_in, written_on, ROOT_RECORD,
 };
 use crate::test_support::native_fixture::f3d_native;
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::configuration::table::{
+    AdmittedTables, ColumnTarget, ConfiguredValue,
+};
+use cadmpeg_f3d_native::records::configuration::{
+    DesignConfiguration as TableDocument, DesignConfigurationKind,
+};
 
 const SOURCE: &[u8] = include_bytes!("../../../../corpus/f3d/region_A.f3d");
 
@@ -81,7 +83,7 @@ fn empty_table(ir: &CadIr) -> String {
     entry
 }
 
-fn records(native: &crate::native::F3dNative) -> ConfigurationTargets<'_> {
+fn records(native: &cadmpeg_f3d_native::native::F3dNative) -> ConfigurationTargets<'_> {
     ConfigurationTargets {
         parameters: &native.design_parameters,
         owners: &native.design_parameter_owners,
@@ -90,7 +92,10 @@ fn records(native: &crate::native::F3dNative) -> ConfigurationTargets<'_> {
     }
 }
 
-fn parameter_target(native: &crate::native::F3dNative, id: &ParameterId) -> Option<ColumnTarget> {
+fn parameter_target(
+    native: &cadmpeg_f3d_native::native::F3dNative,
+    id: &ParameterId,
+) -> Option<ColumnTarget> {
     let record = native
         .design_parameters
         .iter()
@@ -100,7 +105,8 @@ fn parameter_target(native: &crate::native::F3dNative, id: &ParameterId) -> Opti
         .iter()
         .find(|owner| {
             owner.parameter_record_index() == record.record_index
-                && crate::ids::native_stream(owner.id()) == crate::ids::native_stream(&record.id)
+                && cadmpeg_f3d_native::ids::native_stream(owner.id())
+                    == cadmpeg_f3d_native::ids::native_stream(&record.id)
         })
         .map_or(ColumnTarget::Parameter(record.record_index), |owner| {
             ColumnTarget::OwnedParameter(owner.record_index())
@@ -108,7 +114,10 @@ fn parameter_target(native: &crate::native::F3dNative, id: &ParameterId) -> Opti
     (records(native).parameter(&target)?.id == record.id).then_some(target)
 }
 
-fn feature_target(native: &crate::native::F3dNative, id: &FeatureId) -> Option<ColumnTarget> {
+fn feature_target(
+    native: &cadmpeg_f3d_native::native::F3dNative,
+    id: &FeatureId,
+) -> Option<ColumnTarget> {
     let scope = native
         .design_parameter_scopes
         .iter()
@@ -267,7 +276,7 @@ fn table(documents: &[TableDocument], entry: &str) -> usize {
 fn stored_table(
     ir: &CadIr,
     entry: &str,
-) -> crate::records::configuration::table::ConfigurationTable {
+) -> cadmpeg_f3d_native::records::configuration::table::ConfigurationTable {
     let documents = f3d_native(ir).design_configurations;
     let mut tables = AdmittedTables::admit(documents[table(&documents, entry)].payload()).tables;
     assert_eq!(tables.len(), 1);
@@ -770,7 +779,7 @@ fn synthesis_writes_the_active_row_selected_through_the_editor() {
 /// generator restates without it.
 #[test]
 fn a_native_cell_edit_loses_to_the_design_configuration() {
-    use crate::records::configuration::table::{set_cell, CellData};
+    use cadmpeg_f3d_native::records::configuration::table::{set_cell, CellData};
     let (decoded, fixture) = fixture(true);
     let edit = |ir: &mut CadIr| {
         crate::test_support::native_fixture::update_f3d_native(ir, |native| {

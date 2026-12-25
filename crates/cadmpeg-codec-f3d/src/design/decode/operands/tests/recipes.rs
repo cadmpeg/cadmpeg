@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::test_support::with_test_decode_context;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 
 fn parse_edge_operand(
     bytes: &[u8],
@@ -13,7 +13,7 @@ fn parse_edge_operand(
     header: &DesignRecordHeader,
     recipes: &[ConstructionRecipe],
     terminal_group_limit: Option<u64>,
-) -> Option<crate::records::topology::edge_identity::DesignEdgeOperand> {
+) -> Option<cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand> {
     with_test_decode_context(|ctx| {
         crate::design::decode::operands::recipe_operands::parse_edge_operand(
             ctx,
@@ -36,7 +36,7 @@ fn parse_face_operand(
     next_byte_offset: Option<u64>,
     header: &DesignRecordHeader,
     recipes: &[ConstructionRecipe],
-) -> Option<crate::records::topology::face::DesignFaceOperand> {
+) -> Option<cadmpeg_f3d_native::records::topology::face::DesignFaceOperand> {
     with_test_decode_context(|ctx| {
         crate::design::decode::operands::face_operand_frames::parse_face_operand(
             ctx,
@@ -62,7 +62,7 @@ fn parse_vertex_recipe(
     stream: &str,
     header: &DesignRecordHeader,
     recipes: &[ConstructionRecipe],
-) -> Option<crate::records::feature::work_geometry::DesignVertexRecipe> {
+) -> Option<cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipe> {
     crate::design::decode::operands::recipe_operands::parse_vertex_recipe(
         bytes, records, stream, header, recipes,
     )

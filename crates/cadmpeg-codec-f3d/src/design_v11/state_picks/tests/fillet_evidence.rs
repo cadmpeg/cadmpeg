@@ -8,7 +8,7 @@ fn make_fillet_candidate_ir(
     selected: DesignGroupSelection,
     topology: Topology,
     extra_eval: Option<(&FeatureId, Topology)>,
-    operand: Option<crate::records::topology::edge_identity::DesignEdgeOperand>,
+    operand: Option<cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand>,
 ) -> CadIr {
     let extrude_id = FeatureId::mint("f3d:model:feature#extrude-1").unwrap();
     let extrude = feature(
@@ -158,7 +158,7 @@ fn make_fillet_candidate_ir(
 
 #[test]
 fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_round_trip() {
-    use crate::records::topology::construction::{
+    use cadmpeg_f3d_native::records::topology::construction::{
         DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
     };
     use cadmpeg_ir::design::selection::{
@@ -380,8 +380,8 @@ fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_rou
 
 #[test]
 fn operand_slots_uses_resolved_edge_operand_unless_conflicting_identity() {
-    use crate::records::topology::edge_identity::DesignEdgeOperand;
-    use crate::records::topology::edge_recipe::{
+    use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+    use cadmpeg_f3d_native::records::topology::edge_recipe::{
         DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
     };
 
@@ -461,9 +461,9 @@ fn operand_slots_uses_resolved_edge_operand_unless_conflicting_identity() {
         member_slots: vec![None],
         inferred: false,
         member_evidence: vec![Some(
-            crate::records::topology::construction::DesignMemberEvidence::Unresolved(
-                crate::records::topology::construction::DesignUnresolvedMember {
-                    reason: crate::records::topology::construction::DesignUnresolvedMemberReason::ConflictingIdentities,
+            cadmpeg_f3d_native::records::topology::construction::DesignMemberEvidence::Unresolved(
+                cadmpeg_f3d_native::records::topology::construction::DesignUnresolvedMember {
+                    reason: cadmpeg_f3d_native::records::topology::construction::DesignUnresolvedMemberReason::ConflictingIdentities,
                     candidate_slots: vec![42, 43],
                 },
             ),
@@ -481,10 +481,10 @@ fn operand_slots_uses_resolved_edge_operand_unless_conflicting_identity() {
         .is_none());
 }
 
-pub(super) fn side_neighbor_operand() -> crate::records::topology::edge_identity::DesignEdgeOperand
-{
-    use crate::records::topology::edge_identity::DesignEdgeOperand;
-    use crate::records::topology::edge_recipe::{
+pub(super) fn side_neighbor_operand(
+) -> cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand {
+    use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+    use cadmpeg_f3d_native::records::topology::edge_recipe::{
         DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
     };
 
@@ -632,7 +632,7 @@ fn changed_reference_pick_by_reference(
     resolved: Option<i64>,
 ) -> cadmpeg_ir::design::selection::Picked {
     let scalars = (2..=i64::try_from(changed.len()).unwrap()).collect::<Vec<_>>();
-    let mut operand: crate::records::topology::edge_identity::DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
+    let mut operand: cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
         "id": format!("{STREAM}:edge-operand#201"),
         "scope_record_index": SCOPE, "scope_reference_ordinal": 0,
         "record_index": 201, "byte_offset": 0, "class_tag": "297",
@@ -676,9 +676,9 @@ fn changed_reference_pick_by_reference(
             slots: resolved.into_iter().collect(),
             inferred: false,
             member_evidence: vec![resolved.is_none().then_some(
-                crate::records::topology::construction::DesignMemberEvidence::Unresolved(
-                    crate::records::topology::construction::DesignUnresolvedMember {
-                        reason: crate::records::topology::construction::DesignUnresolvedMemberReason::NotFound,
+                cadmpeg_f3d_native::records::topology::construction::DesignMemberEvidence::Unresolved(
+                    cadmpeg_f3d_native::records::topology::construction::DesignUnresolvedMember {
+                        reason: cadmpeg_f3d_native::records::topology::construction::DesignUnresolvedMemberReason::NotFound,
                         candidate_slots: Vec::new(),
                     }
                 )

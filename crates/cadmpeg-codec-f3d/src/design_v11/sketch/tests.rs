@@ -45,8 +45,10 @@ use crate::design::sketches::{
     SpatialSketchGeometry,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity, SketchTextLayout};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::sketch_geometry::{
+    SketchCurveGeometry, SketchCurveIdentity, SketchTextLayout,
+};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 mod derivations;
@@ -769,7 +771,10 @@ fn a_spatial_sketch_is_the_operation_of_its_feature_and_construction_joins_its_g
         record_index: if construction { 10 } else { 11 },
         owner_reference: Some(20),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "301".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 0,
         geometry_offset: 0,
         entity_genesis: None,

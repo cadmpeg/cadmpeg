@@ -110,7 +110,7 @@ fn f3z_archive_merges_identity_occurrences() {
     }
     assert!(decoded
         .source_fidelity()
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .is_none());
     assert_eq!(
         decoded.source_fidelity().annotations.provenance.len(),
@@ -243,7 +243,7 @@ fn f3z_archive_without_merged_components_preserves_root_replay() {
 
     assert!(decoded
         .source_fidelity()
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .is_some());
     let plan = F3dCodec
         .plan(EncodeInput::new(

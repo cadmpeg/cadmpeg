@@ -2,7 +2,7 @@
 
 #[test]
 fn face_operand_rejects_overflowed_node_offset() {
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         recipes::ConstructionRecipeKind,
         references::DesignClassTag,
         topology::face::{DesignFaceOperand, DesignFaceOperandDraft},
@@ -47,7 +47,7 @@ fn face_operand_rejects_overflowed_node_offset() {
     .unwrap();
     operand.recipe_program_offset = u64::MAX;
     operand.recipe_program = vec![0, -1, -1, 2];
-    let native = crate::native::F3dNative {
+    let native = cadmpeg_f3d_native::native::F3dNative {
         design_face_operands: vec![operand],
         ..Default::default()
     };

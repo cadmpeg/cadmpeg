@@ -26,17 +26,17 @@ pub(crate) enum FaceMotion {
 
 pub(crate) fn offset_face_selection(
     distance: cadmpeg_ir::scalar::Length,
-    history: &crate::history_records::AsmHistory,
+    history: &cadmpeg_f3d_native::history_records::AsmHistory,
     states: (
-        &crate::history_records::AsmDeltaState,
-        &crate::history_records::AsmDeltaState,
+        &cadmpeg_f3d_native::history_records::AsmDeltaState,
+        &cadmpeg_f3d_native::history_records::AsmDeltaState,
     ),
     topologies: (
-        &crate::history_records::AsmHistoricalTopology,
-        &crate::history_records::AsmHistoricalTopology,
+        &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
+        &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
     ),
     members: &[u32],
-    operand: &crate::records::topology::face::DesignFaceOperand,
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
 ) -> Option<Vec<i64>> {
     binding::selected_in_topologies(
         members,

@@ -2,7 +2,7 @@
 //! Readers of the parameter-design scope records of each feature family that
 //! the design states.
 
-use crate::ids::native_stream;
+use cadmpeg_f3d_native::ids::native_stream;
 
 macro_rules! or_none {
     ($value:expr) => {

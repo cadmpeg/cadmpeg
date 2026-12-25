@@ -2,12 +2,12 @@
 //! Slotted Coil prologues in both reference spellings.
 
 use super::{read, SlottedCoil};
-use crate::records::feature::coil::{
+use crate::test_support::indexed_header;
+use cadmpeg_f3d_native::records::feature::coil::{
     DesignCoilExtent, DesignCoilSection, DesignCoilSectionPlacement,
 };
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::test_support::indexed_header;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
 const NEW_BODY: [u32; 8] = [201, 202, 203, 204, 205, 206, 207, 208];
 const BOOLEAN: [u32; 10] = [201, 202, 203, 204, 205, 206, 207, 208, 209, 210];
@@ -109,8 +109,10 @@ fn a_slotted_coil_reads_each_extent_in_both_reference_spellings() {
                 let coil = parse(&bytes, &NEW_BODY).expect("a slotted coil");
                 let read = coil.discriminators;
                 let extent = read.extent.map(|extent| match extent {
-                    crate::records::identity::MaybeRecordedValue::Located(value) => value,
-                    crate::records::identity::MaybeRecordedValue::Unlocated(_) => {
+                    cadmpeg_f3d_native::records::identity::MaybeRecordedValue::Located(value) => {
+                        value
+                    }
+                    cadmpeg_f3d_native::records::identity::MaybeRecordedValue::Unlocated(_) => {
                         panic!("the extent word is stored")
                     }
                 });

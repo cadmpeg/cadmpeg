@@ -3,7 +3,7 @@ use cadmpeg_ir::math::Point3;
 
 #[test]
 fn sketch_nurbs_refuses_nonpositive_weight_before_projection() {
-    let error = crate::records::sketch_geometry::SketchNurbsPoles::from_wire(
+    let error = cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsPoles::from_wire(
         vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
         vec![1.0, 0.0],
     )

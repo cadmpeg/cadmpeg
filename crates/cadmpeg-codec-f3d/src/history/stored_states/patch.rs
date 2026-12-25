@@ -13,7 +13,7 @@
 //! records of the last graph, the records of the next graph take the
 //! records of the rows they share from them ([`live`]).
 
-use crate::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::rc::Rc;
 
 use cadmpeg_asm::brep::identity_rewrite::Qualifier;
@@ -2109,7 +2109,7 @@ impl<'q> Qualify<'q> {
         let Some(namespace) = namespace else {
             return Ok(Self { map: None, foreign });
         };
-        let qualifier = Qualifier::new(crate::ids::ID_FORMAT, namespace);
+        let qualifier = Qualifier::new(cadmpeg_f3d_native::ids::ID_FORMAT, namespace);
         if BodyId::mint(qualifier.id("f3d:brep:body#0")).is_err() {
             return Err(());
         }

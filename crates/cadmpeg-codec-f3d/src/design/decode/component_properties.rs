@@ -4,9 +4,9 @@
 
 use cadmpeg_core::decode::View;
 
-use crate::bytes::property_block::PropertyBlock;
-use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::layout::component_aggregate_head as head;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference, Reference};
 
 const TEXT_VERSIONS: std::ops::RangeInclusive<u32> = 20..=21;
 const SCALE: f32 = 1.0;
