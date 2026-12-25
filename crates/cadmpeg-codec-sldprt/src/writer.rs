@@ -94,6 +94,7 @@ pub(crate) fn emitter_profile(
         refused_body_kinds: &[BodyKind::Wire, BodyKind::General],
         color_attribute_family: "SDL/TYSA_COLOUR",
         color_attribute_code: 8001,
+        inherited_face_colours: false,
         product_label: XT_PRODUCT_LABEL,
         derived_seam_curve_prefix: Some(DERIVED_SEAM_CURVE_PREFIX),
         line_edge_trims: false,
@@ -607,6 +608,7 @@ pub(crate) fn write_semantic_with_records(
         }
         cut.extend(materials.cut);
         losses.extend(materials.omitted);
+        losses.extend(materials.opaque);
         if !objects.is_empty() {
             sections.push(("SWObjects/DocumentMetadata".into(), objects));
         }
@@ -1546,6 +1548,13 @@ fn push_partition(
     generated
         .losses
         .extend(reduce::opaque_carriers(&writable.opaque));
+    generated
+        .losses
+        .extend(cadmpeg_ir::codec::write::value_unwritable(
+            "SLDPRT",
+            "states a face colour as red, green and blue and writes each of these faces opaque",
+            profile.faces_without_opacity(&writable.ir),
+        ));
     generated
         .sections
         .push((format!("Contents/Config-{index}-Partition"), stream));

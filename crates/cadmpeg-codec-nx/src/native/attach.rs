@@ -666,14 +666,8 @@ fn attach_rm_appearances(
             .derived(&binding_id, "appearance")
             .map_err(cadmpeg_core::CodecError::from)?;
         ir.model.appearance_bindings.push(AppearanceBinding {
-            id: binding_id,
-            target: AppearanceTarget::Unresolved.into(),
-            appearance: appearance_id,
-            precedence: None,
             source_entity_id: Some(binding.source_id),
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
+            ..AppearanceBinding::new(binding_id, AppearanceTarget::Unresolved, appearance_id)
         });
     }
     Ok(())
@@ -722,28 +716,14 @@ fn attach_display_jt_color(
         }
     }
     ir.model.appearances.push(Appearance {
-        id: id.clone(),
-        name: None,
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
         base_color: Some(color),
-        properties: BTreeMap::new(),
-        textures: Vec::new(),
+        ..Appearance::new(id.clone())
     });
-    ir.model.appearance_bindings.push(AppearanceBinding {
-        id: binding_id,
-        target: AppearanceTarget::Tessellation(tessellation.clone()).into(),
-        appearance: id,
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: BTreeMap::new(),
-        native_ref: None,
-    });
+    ir.model.appearance_bindings.push(AppearanceBinding::new(
+        binding_id,
+        AppearanceTarget::Tessellation(tessellation.clone()),
+        id,
+    ));
     Ok(())
 }
 
@@ -789,17 +769,8 @@ fn ensure_rm_color_appearance(
         .derived(&id, "base_color")
         .map_err(cadmpeg_core::CodecError::from)?;
     ir.model.appearances.push(Appearance {
-        id: id.clone(),
         name: Some(definition.name.clone()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: Some("UGS::COLOR_table".into()),
-        category: None,
-        base_color: Some(color),
-        properties: BTreeMap::new(),
-        textures: Vec::new(),
+        ..Appearance::of_color(id.clone(), "UGS::COLOR_table", color)
     });
 
     let lookup_id = id.clone();

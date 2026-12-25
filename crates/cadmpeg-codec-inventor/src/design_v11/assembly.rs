@@ -7,7 +7,7 @@ use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
-use cadmpeg_ir::ids::{BodyId, OccurrenceId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::CadIr;
@@ -119,11 +119,8 @@ pub(crate) fn stateless_history(
     }) {
         return Ok(false);
     }
-    let scope = match existing {
-        Some(index) => ir.design.scopes.remove(index),
-        None => scope_for(ir, &BTreeSet::new(), true)?
-            .ok_or_else(|| CodecError::malformed("Inventor assembly sketch history has no root"))?,
-    };
+    let scope = ir.scope_entry(&root_id).clone();
+    ir.design.scopes.retain(|scope| scope.definition != root_id);
     let reads = super::Reads {
         nodes: Nodes {
             nodes: &nodes,
@@ -186,19 +183,32 @@ pub(crate) fn parameters(
         return Ok(());
     };
     let root_id = root.id.clone();
-    if !ir
-        .design
-        .scopes
-        .iter()
-        .any(|scope| scope.definition == root_id)
-    {
-        let Some(scope) = scope_for(ir, &BTreeSet::new(), true)? else {
-            return Ok(());
-        };
-        ctx.charge_entities(1, "project Inventor assembly design scope")?;
-        ir.design.scopes.push(scope);
-    }
+    charge_scope(ctx, ir, &root_id)?;
+    ir.scope_entry(&root_id);
     super::parameters::project(ctx, ir, &selected, records, &BTreeSet::new(), losses)
+}
+
+/// Charges the design scope of `root` where the document has none yet.
+fn charge_scope(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    root: &ProductDefinitionId,
+) -> Result<(), CodecError> {
+    let mut scopes = ir.design.scopes.iter();
+    if scopes.any(|scope| scope.definition == *root) {
+        return Ok(());
+    }
+    ctx.charge_entities(1, "project Inventor assembly design scope")
+}
+
+/// Charges a group of assembly records and the scope of `root` that lists it.
+fn charge_group(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    root: &ProductDefinitionId,
+) -> Result<(), CodecError> {
+    charge_scope(ctx, ir, root)?;
+    ctx.charge_entities(1, "project Inventor assembly group")
 }
 
 /// The design scope of the root assembly definition whose occurrences `grounded`

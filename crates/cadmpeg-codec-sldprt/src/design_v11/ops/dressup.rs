@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::text::decimal_number;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NameKind;
@@ -819,10 +820,7 @@ fn selected_faces<'a>(
 
 /// The number `n` of a dimension named `D<n>`.
 fn numbered(name: &str) -> Option<u32> {
-    name.strip_prefix('D')
-        .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))?
-        .parse()
-        .ok()
+    decimal_number(name.strip_prefix('D')?)
 }
 
 #[cfg(test)]
