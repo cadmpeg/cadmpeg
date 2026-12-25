@@ -2306,7 +2306,13 @@ fn offset_bindings(
             }),
         _ => None,
     };
-    for (component, Binding { path, expression }) in &paths {
+    for (
+        component,
+        Binding {
+            path, expression, ..
+        },
+    ) in &paths
+    {
         let slot = match *component {
             "Base.x" => Some(&mut bindings.base[0]),
             "Base.y" => Some(&mut bindings.base[1]),

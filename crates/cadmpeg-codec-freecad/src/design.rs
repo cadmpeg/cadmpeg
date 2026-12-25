@@ -2823,13 +2823,13 @@ fn parse_constraints(
     if let Some(engine) = self::property(properties, "ExpressionEngine") {
         for entry in engine.bindings() {
             bindings
-                .entry(entry.path)
+                .entry((entry.dotted, entry.path))
                 .or_insert_with(|| entry.expression.map(|text| (&engine.id, text)));
         }
     }
-    let binding = |path: &str| {
+    let binding = |dotted, path: &str| {
         bindings
-            .get(path)
+            .get(&(dotted, path))
             .copied()
             .flatten()
             .map(|(id, text)| (id.clone(), text.to_owned()))
@@ -2884,11 +2884,11 @@ fn parse_constraints(
                         })?),
                     };
                     let path = format!("Constraints[{index}]");
-                    let indexed = binding(&path);
+                    let indexed = binding(false, &path);
                     let named = node
                         .attribute("Name")
                         .filter(|name| first_named.get(name) == Some(&index))
-                        .and_then(|name| binding(&format!("Constraints.{name}")));
+                        .and_then(|name| binding(true, &format!("Constraints.{name}")));
                     let expression = match (indexed, named) {
                         (Some(indexed), Some((_, named))) if indexed.1 == named => Some(indexed),
                         (Some(_), Some(_)) => {

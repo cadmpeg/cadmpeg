@@ -14,8 +14,6 @@ use crate::FcstdCodec;
 
 const REVERSED: &str = "fcstd:design:parameter#Pad:Reversed";
 const OFFSET: &str = "fcstd:design:parameter#Plane:AttachmentOffset.Base.z";
-const OFFSET_X: &str = "fcstd:design:parameter#Plane:AttachmentOffset.Base.x";
-const OFFSET_ANGLE: &str = "fcstd:design:parameter#Plane:AttachmentOffset.Rotation.Angle";
 
 /// A reversed pad with the label `Rib`, a datum plane 3 mm above the sketch
 /// that it is attached to, and a box whose length stores `stored` and is bound
@@ -119,20 +117,6 @@ fn a_formula_reads_an_offset_that_no_expression_binds() {
         assert_reads(&decoded, OFFSET);
         assert!(operation(decoded.ir(), "Plane").contains(OFFSET));
     }
-}
-
-#[test]
-fn each_component_that_a_formula_reads_has_a_place_of_its_own() {
-    let decoded = decode(
-        6.0,
-        "Plane.AttachmentOffset.Rotation.Angle == 0 deg ? \
-         Plane.AttachmentOffset.Base.z * 2 + Plane.AttachmentOffset.Base.x : 2 mm",
-    );
-    let positions = [OFFSET_ANGLE, OFFSET, OFFSET_X]
-        .map(|id| parameter(decoded.ir(), id).unwrap().position)
-        .into_iter()
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(positions.len(), 3);
 }
 
 #[test]

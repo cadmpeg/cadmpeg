@@ -145,8 +145,7 @@ impl<'a> Wanted<'a> {
 /// the stored value and the expression, which is the stored value where no
 /// expression binds it.
 ///
-/// The parameter of a flag has the place of its property. A component has no
-/// place of its own, so it follows every other parameter of its owner.
+/// Its place is that of its property. The model states no place for a component.
 pub(super) fn append<'a>(
     reads: &mut Vec<StoredParameter>,
     objects: &'a [ObjectRecord],
@@ -160,17 +159,12 @@ pub(super) fn append<'a>(
     };
     let is_feature = |object: &ObjectRecord| is_feature_object(object, properties_by_owner);
     let mut existing = HashSet::<(FeatureId, String)>::new();
-    let mut last_positions = HashMap::<FeatureId, u32>::new();
     let mut cells = HashMap::<FeatureId, Vec<&str>>::new();
     for parameter in reads.iter() {
         let Some(owner) = parameter.owner.as_ref() else {
             continue;
         };
         existing.insert((owner.clone(), parameter.name.clone()));
-        last_positions
-            .entry(owner.clone())
-            .and_modify(|last| *last = (*last).max(parameter.position))
-            .or_insert(parameter.position);
         if let CellContent::Formula(text) = cell_content::read(&parameter.expression) {
             cells.entry(owner.clone()).or_default().push(text);
         }
@@ -197,11 +191,7 @@ pub(super) fn append<'a>(
             wanted.add_references(object, expression, names, is_feature);
         }
     }
-    let (flags, components) = wanted
-        .needs
-        .into_iter()
-        .partition::<Vec<_>, _>(|need| need.path.len() == 1);
-    for need in flags.into_iter().chain(components) {
+    for need in wanted.needs {
         let path = need.path.iter().map(String::as_str).collect::<Vec<_>>();
         let Some(component) = component(owned(need.object), &path) else {
             continue;
@@ -211,17 +201,8 @@ pub(super) fn append<'a>(
         if !existing.insert((owner.clone(), name.clone())) {
             continue;
         }
-        let last = last_positions.get(&owner).copied();
-        let position = if path.len() == 1 {
-            u32::try_from(component.source.order).ok()
-        } else {
-            last.map_or(Some(0), |last| last.checked_add(1))
-        }
-        .ok_or_else(|| CodecError::malformed("FreeCAD parameter ordinal overflow"))?;
-        last_positions.insert(
-            owner.clone(),
-            last.map_or(position, |last| last.max(position)),
-        );
+        let position = u32::try_from(component.source.order)
+            .map_err(|_| CodecError::malformed("FreeCAD parameter ordinal overflow"))?;
         let mut properties = BTreeMap::new();
         if let Some((engine, _)) = need.binding {
             properties.insert(

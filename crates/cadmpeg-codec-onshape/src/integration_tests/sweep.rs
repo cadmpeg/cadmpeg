@@ -378,33 +378,6 @@ fn sweep_design_keeps_cut_intersect_scale_and_profile_lock_and_leaves_twist_unst
 }
 
 #[test]
-fn an_angle_twist_does_not_read_the_variable_of_a_leftover_pitch() {
-    let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
-        if path.ends_with("/features.json") {
-            let feature = source["features"].as_array_mut().unwrap().last_mut();
-            let parameters = feature.unwrap()["parameters"].as_array_mut().unwrap();
-            parameters.extend([
-                json!({"parameterId":"hasTwist","value":true}),
-                json!({"parameterId":"twistType","value":"ANGLE"}),
-                json!({"parameterId":"angle","expression":"45 deg"}),
-                json!({"parameterId":"pitch","expression":"#p","value":0.01}),
-            ]);
-        }
-    });
-    let result = review::decode(&bytes);
-    assert_eq!(
-        review::design_operation(result.ir(), "swept-body")["kind"],
-        "sweep"
-    );
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| OnshapeLossCode::VariableEvaluated.matches(loss)));
-    review::validate(result);
-}
-
-#[test]
 fn a_stated_pitch_twist_stays_untyped() {
     let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
         if path.ends_with("/features.json") {

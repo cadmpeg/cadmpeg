@@ -2937,6 +2937,8 @@ pub(crate) struct Binding<'a> {
     /// The path of the bound value below its object, without the `.` that
     /// `FreeCAD` writes before the path of a component.
     pub(crate) path: &'a str,
+    /// Whether that `.` is there. It is part of the path of a named constraint.
+    pub(crate) dotted: bool,
     pub(crate) expression: Option<&'a str>,
 }
 
@@ -2988,9 +2990,11 @@ impl PropertyRecord {
             .iter()
             .filter(|value| value.tag == "Expression")
             .filter_map(|value| {
-                let path = value.attributes.get("path")?;
+                let stated = value.attributes.get("path")?;
+                let component = stated.strip_prefix('.');
                 Some(Binding {
-                    path: path.strip_prefix('.').unwrap_or(path),
+                    path: component.unwrap_or(stated),
+                    dotted: component.is_some(),
                     expression: value.attributes.get("expression").map(String::as_str),
                 })
             })
