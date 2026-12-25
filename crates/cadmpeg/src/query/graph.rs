@@ -20,21 +20,37 @@ use super::output::{Output, OutputArgs};
 
 const DEFAULT_MAX_PATHS: usize = 10_000;
 
+/// Input selection for `query graph`.
 #[derive(Debug, Args)]
 pub(crate) struct GraphArgs {
+    /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: std::path::PathBuf,
+    /// Arena address, optional start record IDs, and `--head`.
     #[command(flatten)]
     records: ArenaSelection,
+    /// Maximum edge length from a start. `0` emits only the start records.
+    /// Default is 1 (the start and its immediate references).
     #[arg(long, value_name = "N", default_value_t = 1)]
     hops: usize,
+    /// Comma-separated dotted field paths to follow. Omit to follow every
+    /// string that equals another record's `id` in this document. Each path
+    /// must match an extracted edge field exactly (`links`, `native_ref`,
+    /// `prototype`). Array members use the array's path (`links`), not `links.0`. An array of objects uses the
+    /// nested field path without indices (`pcurves.pcurve`).
     #[arg(long, value_delimiter = ',', value_name = "PATH")]
     follow: Option<Vec<String>>,
+    /// Walk incoming references ("what refers to this record?"). Forward is
+    /// the default ("what does this record refer to?").
     #[arg(long)]
     reverse: bool,
+    /// Stop after this many result paths (default 10000). Truncation prints
+    /// a note on standard error and still exits 0.
     #[arg(long, value_name = "N", default_value_t = DEFAULT_MAX_PATHS)]
     max_paths: usize,
+    /// Record output selection.
     #[command(flatten)]
     output: OutputArgs,
+    /// Native decode selection.
     #[command(flatten)]
     decode: super::load::QueryDecodeArgs,
 }
