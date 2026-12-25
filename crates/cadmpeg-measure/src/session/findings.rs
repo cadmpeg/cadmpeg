@@ -220,68 +220,219 @@ impl<'ir> MeasureSession<'_, 'ir> {
     /// traversal by vertex identity, and the faces with a ring left
     /// unchecked when the face's slice ran out.
     fn ring_findings(&self, pass: &PassAllowance) -> (Vec<Finding>, BTreeSet<&'ir str>) {
+        let faces = &self.input.ir.geometry.faces;
+        let workers = cadmpeg_core::parallelism();
+        if faces.len() < 64 || workers <= 1 {
+            return self.ring_findings_range(faces, pass);
+        }
+        let face_limit = pass.face_limit();
+        if pass.remaining() < face_limit {
+            return self.ring_findings_range(faces, pass);
+        }
+        let chunk_size = faces.len().div_ceil(workers).max(16);
+        let chunks: Vec<&[Face]> = faces.chunks(chunk_size).collect();
+        let results: Vec<(Vec<Finding>, Vec<&'ir str>, usize, bool)> =
+            cadmpeg_core::parallelism::Schedule::at_once(workers)
+                .when(chunks.len() > 1)
+                .map(chunks.len(), |idx| {
+                    let mut findings = Vec::new();
+                    let mut unchecked = Vec::new();
+                    let mut used = 0_usize;
+                    let mut any_starved = false;
+                    for face in chunks[idx] {
+                        let (face_findings, face_unchecked, face_used) =
+                            self.ring_findings_for_face(face, face_limit);
+                        findings.extend(face_findings);
+                        if face_unchecked {
+                            unchecked.push(face.id.as_str());
+                            any_starved = true;
+                        }
+                        used = used.saturating_add(face_used);
+                    }
+                    (findings, unchecked, used, any_starved)
+                });
+
         let mut findings = Vec::new();
         let mut unchecked = BTreeSet::new();
-        for face in &self.input.ir.geometry.faces {
-            let slice = pass.face_slice();
-            for loop_id in face.loops.stated() {
-                let Some(face_loop) = self.owners.loop_(loop_id.as_str()) else {
-                    continue;
-                };
-                let LoopBoundary::Ring(ring) = &face_loop.boundary else {
-                    continue;
-                };
-                let Some(coedges) = ring
-                    .coedges()
-                    .iter()
-                    .map(|coedge| self.owners.coedge(coedge.as_str()))
-                    .collect::<Option<Vec<_>>>()
-                else {
-                    continue;
-                };
-                let ends: Vec<(&str, &str)> = coedges
-                    .iter()
-                    .map(|coedge| self.owners.oriented_ends(coedge))
-                    .collect();
-                let Some(steps) = slice.remaining().checked_sub(ends.len()) else {
-                    unchecked.insert(face.id.as_str());
-                    break;
-                };
-                let (result, work) = traverse_counted(&ends, steps);
-                if slice.charge(work).is_err() {
-                    unchecked.insert(face.id.as_str());
-                    break;
-                }
-                let message = match result {
-                    Ok(traversal) => match traversal.listed {
-                        ListedOrder::Traversal => continue,
-                        ListedOrder::Reversed => {
-                            "the ring lists its coedges in reversed traversal order"
-                        }
-                        ListedOrder::Other => "the ring lists its coedges out of traversal order",
-                    },
-                    Err(LoopOrderError::Failed) => {
-                        "the ring's coedges form no closed traversal by vertex identity"
-                    }
-                    Err(LoopOrderError::Ambiguous) => {
-                        "the ring's coedges are not listed in traversal order and form several \
-                         closed traversals"
-                    }
-                    Err(LoopOrderError::Exhausted) => {
-                        unchecked.insert(face.id.as_str());
-                        continue;
-                    }
-                };
-                findings.push(warning(
-                    (
-                        Check::RingOrder,
-                        cadmpeg_ir::rule_name!("measure/findings.loop-coedge-ring-order"),
-                    ),
-                    face_loop.id.as_str(),
-                    vec![face.id.as_str().to_owned()],
-                    message.to_owned(),
-                ));
+        let mut fallback_from = None;
+        for (idx, (chunk_findings, chunk_unchecked, chunk_used, chunk_starved)) in
+            results.into_iter().enumerate()
+        {
+            if chunk_starved || pass.remaining() < chunk_used.max(face_limit) {
+                fallback_from = Some(idx);
+                break;
             }
+            if !pass.charge_committed(chunk_used) {
+                fallback_from = Some(idx);
+                break;
+            }
+            findings.extend(chunk_findings);
+            unchecked.extend(chunk_unchecked);
+        }
+        if let Some(start_chunk) = fallback_from {
+            for chunk in &chunks[start_chunk..] {
+                let (tail_findings, tail_unchecked) = self.ring_findings_range(chunk, pass);
+                findings.extend(tail_findings);
+                unchecked.extend(tail_unchecked);
+            }
+        }
+        (findings, unchecked)
+    }
+
+    fn ring_findings_range(
+        &self,
+        faces: &'ir [Face],
+        pass: &PassAllowance,
+    ) -> (Vec<Finding>, BTreeSet<&'ir str>) {
+        let mut findings = Vec::new();
+        let mut unchecked = BTreeSet::new();
+        for face in faces {
+            let slice = pass.face_slice();
+            let (face_findings, face_unchecked) = self.ring_findings_with_slice(face, &slice);
+            findings.extend(face_findings);
+            if face_unchecked {
+                unchecked.insert(face.id.as_str());
+            }
+        }
+        (findings, unchecked)
+    }
+
+    fn ring_findings_for_face(
+        &self,
+        face: &'ir Face,
+        face_limit: usize,
+    ) -> (Vec<Finding>, bool, usize) {
+        let mut findings = Vec::new();
+        let mut unchecked = false;
+        let mut remaining = face_limit;
+        let mut used = 0_usize;
+        for loop_id in face.loops.stated() {
+            let Some(face_loop) = self.owners.loop_(loop_id.as_str()) else {
+                continue;
+            };
+            let LoopBoundary::Ring(ring) = &face_loop.boundary else {
+                continue;
+            };
+            let Some(coedges) = ring
+                .coedges()
+                .iter()
+                .map(|coedge| self.owners.coedge(coedge.as_str()))
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let ends: Vec<(&str, &str)> = coedges
+                .iter()
+                .map(|coedge| self.owners.oriented_ends(coedge))
+                .collect();
+            let Some(steps) = remaining.checked_sub(ends.len()) else {
+                unchecked = true;
+                break;
+            };
+            let (result, work) = traverse_counted(&ends, steps);
+            if work > remaining {
+                unchecked = true;
+                break;
+            }
+            remaining -= work;
+            used = used.saturating_add(work);
+            let message = match result {
+                Ok(traversal) => match traversal.listed {
+                    ListedOrder::Traversal => continue,
+                    ListedOrder::Reversed => {
+                        "the ring lists its coedges in reversed traversal order"
+                    }
+                    ListedOrder::Other => "the ring lists its coedges out of traversal order",
+                },
+                Err(LoopOrderError::Failed) => {
+                    "the ring's coedges form no closed traversal by vertex identity"
+                }
+                Err(LoopOrderError::Ambiguous) => {
+                    "the ring's coedges are not listed in traversal order and form several \
+                     closed traversals"
+                }
+                Err(LoopOrderError::Exhausted) => {
+                    unchecked = true;
+                    continue;
+                }
+            };
+            findings.push(warning(
+                (
+                    Check::RingOrder,
+                    cadmpeg_ir::rule_name!("measure/findings.loop-coedge-ring-order"),
+                ),
+                face_loop.id.as_str(),
+                vec![face.id.as_str().to_owned()],
+                message.to_owned(),
+            ));
+        }
+        (findings, unchecked, used)
+    }
+
+    fn ring_findings_with_slice(
+        &self,
+        face: &'ir Face,
+        slice: &crate::budget::ItemBudget<'_>,
+    ) -> (Vec<Finding>, bool) {
+        let mut findings = Vec::new();
+        let mut unchecked = false;
+        for loop_id in face.loops.stated() {
+            let Some(face_loop) = self.owners.loop_(loop_id.as_str()) else {
+                continue;
+            };
+            let LoopBoundary::Ring(ring) = &face_loop.boundary else {
+                continue;
+            };
+            let Some(coedges) = ring
+                .coedges()
+                .iter()
+                .map(|coedge| self.owners.coedge(coedge.as_str()))
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let ends: Vec<(&str, &str)> = coedges
+                .iter()
+                .map(|coedge| self.owners.oriented_ends(coedge))
+                .collect();
+            let Some(steps) = slice.remaining().checked_sub(ends.len()) else {
+                unchecked = true;
+                break;
+            };
+            let (result, work) = traverse_counted(&ends, steps);
+            if slice.charge(work).is_err() {
+                unchecked = true;
+                break;
+            }
+            let message = match result {
+                Ok(traversal) => match traversal.listed {
+                    ListedOrder::Traversal => continue,
+                    ListedOrder::Reversed => {
+                        "the ring lists its coedges in reversed traversal order"
+                    }
+                    ListedOrder::Other => "the ring lists its coedges out of traversal order",
+                },
+                Err(LoopOrderError::Failed) => {
+                    "the ring's coedges form no closed traversal by vertex identity"
+                }
+                Err(LoopOrderError::Ambiguous) => {
+                    "the ring's coedges are not listed in traversal order and form several \
+                     closed traversals"
+                }
+                Err(LoopOrderError::Exhausted) => {
+                    unchecked = true;
+                    continue;
+                }
+            };
+            findings.push(warning(
+                (
+                    Check::RingOrder,
+                    cadmpeg_ir::rule_name!("measure/findings.loop-coedge-ring-order"),
+                ),
+                face_loop.id.as_str(),
+                vec![face.id.as_str().to_owned()],
+                message.to_owned(),
+            ));
         }
         (findings, unchecked)
     }
@@ -506,6 +657,16 @@ impl<'ir> Stage<'_, 'ir> {
         faces: &[(&'ir Face, FaceNeeds)],
         work: Work,
     ) -> Result<Vec<(FaceResult<'ir>, bool)>, ResourceLimit> {
+        self.faces_with_reuse(measured, faces, work, false)
+    }
+
+    fn faces_with_reuse(
+        &self,
+        measured: &Measured<'ir>,
+        faces: &[(&'ir Face, FaceNeeds)],
+        work: Work,
+        reuse_cached: bool,
+    ) -> Result<Vec<(FaceResult<'ir>, bool)>, ResourceLimit> {
         let owners = &self.measurer.owners;
         let index: &ModelIndex<'ir> = &owners.index;
         let fidelity = self.measurer.input.fidelity;
@@ -532,7 +693,18 @@ impl<'ir> Stage<'_, 'ir> {
                     placement: placement_in(placements, body),
                     flux_origin: body.and_then(|body| measured.origins.get(body).copied()),
                 };
-                input.measure_for(&eval, face, needs)
+                if reuse_cached {
+                    let prev = measured.faces.get(face.id.as_str());
+                    input.measure_with_cached(
+                        &eval,
+                        face,
+                        needs,
+                        prev.and_then(|r| r.chart.as_ref()),
+                        prev.and_then(|r| r.span_bases.as_ref()),
+                    )
+                } else {
+                    input.measure_for(&eval, face, needs)
+                }
             },
         )
     }
@@ -610,7 +782,7 @@ impl<'ir> Stage<'_, 'ir> {
             })
             .filter_map(|(face, needs)| owners.face(face).map(|face| (face, needs)))
             .collect();
-        let results = self.faces(measured, &detailed, Work::Orientation)?;
+        let results = self.faces_with_reuse(measured, &detailed, Work::Orientation, true)?;
         for ((face, _), (result, exhausted)) in detailed.into_iter().zip(results) {
             if !exhausted {
                 measured.faces.insert(face.id.as_str(), result);
@@ -1523,5 +1695,111 @@ mod tests {
             0,
             "workers must not jump ahead to evaluate ultra-heavy tail faces past the prefix cutoff"
         );
+    }
+
+    #[test]
+    fn ring_findings_parallel_matches_serial_and_starvation() {
+        let base = defective_cube();
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let surf = base.geometry.surfaces[0].clone();
+        let shell = base.geometry.shells[0].clone();
+        ir.geometry.surfaces.push(surf);
+        ir.geometry.shells.push(shell);
+        // Replicate the defective cube's faces/loops/coedges/edges/vertices 14× (84 faces >= 64).
+        for rep in 0..14_usize {
+            let remap = |s: &str| format!("{s}_r{rep}");
+            for v in &base.geometry.vertices {
+                let mut v = v.clone();
+                v.id = cadmpeg_ir::ids::VertexId::mint(remap(v.id.as_str())).unwrap();
+                ir.geometry.vertices.push(v);
+            }
+            for e in &base.geometry.edges {
+                let mut e = e.clone();
+                e.id = cadmpeg_ir::ids::EdgeId::mint(remap(e.id.as_str())).unwrap();
+                e.ends = e.ends.map(|ends| cadmpeg_ir::topology::EdgeEnds {
+                    start: cadmpeg_ir::ids::VertexId::mint(remap(ends.start.as_str())).unwrap(),
+                    end: cadmpeg_ir::ids::VertexId::mint(remap(ends.end.as_str())).unwrap(),
+                });
+                ir.geometry.edges.push(e);
+            }
+            for c in &base.geometry.coedges {
+                let mut c = c.clone();
+                c.id = cadmpeg_ir::ids::CoedgeId::mint(remap(c.id.as_str())).unwrap();
+                c.edge = cadmpeg_ir::ids::EdgeId::mint(remap(c.edge.as_str())).unwrap();
+                c.owner_loop = cadmpeg_ir::ids::LoopId::mint(remap(c.owner_loop.as_str())).unwrap();
+                c.radial_next =
+                    cadmpeg_ir::ids::CoedgeId::mint(remap(c.radial_next.as_str())).unwrap();
+                ir.geometry.coedges.push(c);
+            }
+            for lp in &base.geometry.loops {
+                let mut lp = lp.clone();
+                lp.id = cadmpeg_ir::ids::LoopId::mint(remap(lp.id.as_str())).unwrap();
+                lp.face = cadmpeg_ir::ids::FaceId::mint(remap(lp.face.as_str())).unwrap();
+                let coedges: Vec<_> = lp
+                    .coedges()
+                    .iter()
+                    .map(|id| cadmpeg_ir::ids::CoedgeId::mint(remap(id.as_str())).unwrap())
+                    .collect();
+                lp.boundary = cadmpeg_ir::topology::LoopBoundary::Ring(
+                    cadmpeg_ir::topology::LoopRing::new(coedges, Vec::new()).unwrap(),
+                );
+                ir.geometry.loops.push(lp);
+            }
+            for f in &base.geometry.faces {
+                let mut f = f.clone();
+                f.id = cadmpeg_ir::ids::FaceId::mint(remap(f.id.as_str())).unwrap();
+                f.loops = match &f.loops {
+                    cadmpeg_ir::topology::FaceLoops::Classified { outer, inner } => {
+                        cadmpeg_ir::topology::FaceLoops::Classified {
+                            outer: cadmpeg_ir::ids::LoopId::mint(remap(outer.as_str())).unwrap(),
+                            inner: inner
+                                .iter()
+                                .map(|id| {
+                                    cadmpeg_ir::ids::LoopId::mint(remap(id.as_str())).unwrap()
+                                })
+                                .collect(),
+                        }
+                    }
+                    cadmpeg_ir::topology::FaceLoops::Unspecified { loops } => {
+                        cadmpeg_ir::topology::FaceLoops::Unspecified {
+                            loops: loops
+                                .iter()
+                                .map(|id| {
+                                    cadmpeg_ir::ids::LoopId::mint(remap(id.as_str())).unwrap()
+                                })
+                                .collect(),
+                        }
+                    }
+                    other => other.clone(),
+                };
+                ir.geometry.faces.push(f);
+            }
+        }
+        assert!(ir.geometry.faces.len() >= 64);
+        let session = MeasureSession::new(
+            MeasureInput {
+                ir: &ir,
+                fidelity: None,
+                geometry_transferred: true,
+            },
+            MeasureOptions::default(),
+        );
+        let pass_full_par = PassAllowance::with_limits(1 << 20, 1000, 1000);
+        let pass_full_ser = PassAllowance::with_limits(1 << 20, 1000, 1000);
+        let (f_par, u_par) = session.ring_findings(&pass_full_par);
+        let (f_ser, u_ser) = session.ring_findings_range(&ir.geometry.faces, &pass_full_ser);
+        assert_eq!(f_par, f_ser);
+        assert_eq!(u_par, u_ser);
+        assert_eq!(pass_full_par.used(), pass_full_ser.used());
+        assert!(!f_par.is_empty());
+
+        let pass_tight_par = PassAllowance::with_limits(25, 1000, 1000);
+        let pass_tight_ser = PassAllowance::with_limits(25, 1000, 1000);
+        let (tf_par, tu_par) = session.ring_findings(&pass_tight_par);
+        let (tf_ser, tu_ser) = session.ring_findings_range(&ir.geometry.faces, &pass_tight_ser);
+        assert_eq!(tf_par, tf_ser);
+        assert_eq!(tu_par, tu_ser);
+        assert_eq!(pass_tight_par.used(), pass_tight_ser.used());
+        assert!(!tu_par.is_empty());
     }
 }
