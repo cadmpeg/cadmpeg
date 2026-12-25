@@ -3634,6 +3634,27 @@ impl FeatureWalker<'_, '_> {
                 return Some(found);
             }
         }
+        // Without the witness of the limit, the design does not hold its
+        // occurrence. The operand can then keep a face of its own component.
+        let limit = u32::try_from(value)
+            .ok()
+            .filter(|_| !asm_slot_direct)
+            .and_then(|record| {
+                let key = (self.stream, self.scope_record_index, record);
+                self.slots.component_faces.get(&key)
+            })
+            .filter(|(_, face)| pick.witness.as_ref() == Some(&face.witness));
+        if let Some(&(source, face)) = limit {
+            let face = self.states.match_slot(
+                stored,
+                self.prefix,
+                Some(source),
+                EntityKind::Face,
+                face.slot,
+            )?;
+            return (entity_brep_source(face.id()) == Some(source))
+                .then(|| (vec![face], Exactness::Inferred));
+        }
         if slot_resolution.is_none() {
             if let Some(&Some((source, slot))) =
                 tail_key.and_then(|key| self.slots.component_bodies.get(&key))
@@ -3647,27 +3668,6 @@ impl FeatureWalker<'_, '_> {
                 )?;
                 return (entity_brep_source(body.id()) == Some(source))
                     .then(|| (vec![body], Exactness::Derived));
-            }
-            // Without the witness of the limit, the design does not hold its
-            // occurrence.
-            let limit = u32::try_from(value)
-                .ok()
-                .filter(|_| !asm_slot_direct)
-                .and_then(|record| {
-                    let key = (self.stream, self.scope_record_index, record);
-                    self.slots.component_faces.get(&key)
-                })
-                .filter(|(_, face)| pick.witness.as_ref() == Some(&face.witness));
-            if let Some(&(source, face)) = limit {
-                let face = self.states.match_slot(
-                    stored,
-                    self.prefix,
-                    Some(source),
-                    EntityKind::Face,
-                    face.slot,
-                )?;
-                return (entity_brep_source(face.id()) == Some(source))
-                    .then(|| (vec![face], Exactness::Inferred));
             }
         }
         let (kind, slots, inferred) = slot_resolution?;
