@@ -48,15 +48,8 @@ const NO_MATCH: &str = "its stored shape is not that of its source at its placem
 pub(super) fn is_clone(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     object.type_name == "Part::FeaturePython"
         && property(properties, "PathResource").is_none()
-        && property(properties, "Proxy").is_some_and(names_clone)
-}
-
-fn names_clone(proxy: &PropertyRecord) -> bool {
-    proxy.type_name == "App::PropertyPythonObject"
-        && proxy.values().iter().any(|value| {
-            value.attributes.get("class").map(String::as_str) == Some("Clone")
-                && value.attributes.get("module").map(String::as_str) == Some("draftobjects.clone")
-        })
+        && property(properties, "Proxy")
+            .is_some_and(|proxy| proxy.is_python_class("draftobjects.clone", "Clone"))
 }
 
 /// The clone of `owned`. `settle` compares it with its stored shape.

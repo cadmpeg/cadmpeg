@@ -19,7 +19,7 @@ use cadmpeg_ir::appearance::{
     Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, BumpMap, TextureAssetId,
     TextureMap2d, TextureRef,
 };
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData};
+use cadmpeg_ir::assets::{image_media_type, Asset, AssetContent};
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
@@ -1426,37 +1426,41 @@ impl Builder<'_, '_, '_, '_> {
                 asset
             });
             if known.is_none() {
-                let content = match resource {
-                    Resource::Embedded { package, name, .. } => {
-                        let bytes = package.snapshot.open(self.ctx, &name)?.window();
-                        self.ctx.retain_bytes(
-                            u64_from_index(bytes.len()),
-                            "retain USD texture image",
-                        )?;
-                        AssetData::new(bytes.to_vec()).map(|data| AssetContent::Embedded { data })
-                    }
-                    Resource::Located(_) | Resource::Unlocated => {
-                        NonBlankString::new(path).map(|uri| AssetContent::External { uri })
-                    }
-                };
-                let Some(content) = content else {
-                    self.tallies.materials.insert(surface.material.clone());
-                    continue;
-                };
-                self.ctx.charge_entities(1, "usd_texture_asset")?;
                 let name = texture
                     .file
                     .rsplit(['/', '\\'])
                     .next()
-                    .and_then(|name| NonBlankString::new(name.to_owned()));
-                self.ir.model.assets.push(Asset {
-                    id: asset.clone(),
-                    name,
-                    media_type: image_media_type(&texture.file)
-                        .and_then(|media| NonBlankString::new(media.to_owned())),
-                    content,
-                    native_ref: None,
-                });
+                    .filter(|name| !name.trim().is_empty());
+                let media_type = image_media_type(&texture.file);
+                let stated = match resource {
+                    Resource::Embedded {
+                        package,
+                        name: member,
+                        ..
+                    } => Asset::embed(
+                        self.ctx,
+                        "retain USD texture image",
+                        asset.clone(),
+                        name,
+                        media_type,
+                        package.snapshot.open(self.ctx, &member)?.window(),
+                    )?,
+                    Resource::Located(_) | Resource::Unlocated => {
+                        NonBlankString::new(path).map(|uri| Asset {
+                            id: asset.clone(),
+                            name: name.and_then(NonBlankString::new),
+                            media_type: media_type.and_then(NonBlankString::new),
+                            content: AssetContent::External { uri },
+                            native_ref: None,
+                        })
+                    }
+                };
+                let Some(stated) = stated else {
+                    self.tallies.materials.insert(surface.material.clone());
+                    continue;
+                };
+                self.ctx.charge_entities(1, "usd_texture_asset")?;
+                self.ir.model.assets.push(stated);
             }
             if !texture.mapped {
                 self.tallies
@@ -1931,24 +1935,6 @@ fn surface_appearance(surface: &SurfaceShader) -> Appearance {
         properties,
         ..Appearance::new(crate::ids::appearance(&surface.material))
     }
-}
-
-/// The media type of an image file, by its extension.
-fn image_media_type(path: &str) -> Option<&'static str> {
-    let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
-    Some(match extension.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "exr" => "image/x-exr",
-        "hdr" => "image/vnd.radiance",
-        "tif" | "tiff" => "image/tiff",
-        "tga" => "image/x-tga",
-        "bmp" => "image/bmp",
-        "dds" => "image/vnd-ms.dds",
-        "ktx2" => "image/ktx2",
-        "webp" => "image/webp",
-        _ => return None,
-    })
 }
 
 fn joined(items: impl IntoIterator<Item = String>) -> String {

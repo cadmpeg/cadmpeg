@@ -3,10 +3,12 @@
 use std::collections::BTreeSet;
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{Angle, Length, PositiveAngle};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::{Angle, Length, PositiveAngle, PositiveLength};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2};
 
 use super::*;
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
@@ -372,6 +374,65 @@ fn a_negative_angle_reverses_an_assumed_side() {
     assert_eq!(directed(-2.0), (Some(axis_value(-1.0)), sense));
 }
 
+/// A circle of radius 5 about the point at `u` on the first sketch axis.
+fn circle(u: f64) -> SketchGeometry {
+    SketchGeometry::circle(Point2::new(u, 0.0), Length::new(5.0).unwrap()).unwrap()
+}
+
+/// An ellipse about the point at `u` on the first sketch axis, with the radius
+/// 5 along that axis and 3 across it.
+fn ellipse(u: f64) -> SketchGeometry {
+    SketchGeometry::Curve(PlanarCurve::Ellipse {
+        center: FinitePoint2::new(Point2::new(u, 0.0)).unwrap(),
+        major: UnitVector2::new([1.0, 0.0]).unwrap(),
+        radii: [5.0, 3.0].map(|radius| PositiveLength::new(radius).unwrap()),
+        range: None,
+    })
+}
+
+/// A closed curve that meets the axis has points on both sides of it, on
+/// whichever side its center lies. A curve wholly beside the axis shows its
+/// side.
+#[test]
+fn a_whole_curve_shows_a_side_only_where_it_does_not_cross_the_axis() {
+    let whole = |geometry: SketchGeometry| {
+        let (sketch, entities, curves, scope) = fixture_with_pieces(vec![geometry], &[&[0]], &[]);
+        let profile = PlanarProfileRef::Sketch(sketch.id.clone());
+        let drawn = Drawn {
+            sketch,
+            entities,
+            curves,
+            operand: scope.extrude_profile().cloned(),
+        };
+        directed(&quarter(), drawn, Some(profile))
+    };
+    let spline = |ends: [f64; 2]| {
+        let [start, end] = ends;
+        let poles = [(start, 0.0), (0.5 * (start + end), 4.0), (end, 0.0)];
+        let poles = poles.map(|(u, v)| Point2::new(u, v)).to_vec();
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let curve = PcurveNurbs::from_lanes(2, knots, poles, None, false).unwrap();
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve))
+    };
+
+    let unknown = (Some(axis_value(1.0)), Some(DesignAxisSense::SelectedLine));
+    for u in [1.0, -1.0] {
+        assert_eq!(whole(circle(u)), unknown, "circle at {u}");
+        assert_eq!(whole(ellipse(u)), unknown, "ellipse at {u}");
+    }
+    assert_eq!(whole(spline([-1.0, 3.0])), unknown);
+
+    let (positive, negative) = (
+        (Some(axis_value(-1.0)), None),
+        (Some(axis_value(1.0)), None),
+    );
+    for (sign, side) in [(1.0, positive), (-1.0, negative)] {
+        assert_eq!(whole(circle(6.0 * sign)), side);
+        assert_eq!(whole(ellipse(6.0 * sign)), side);
+        assert_eq!(whole(spline([sign, 3.0 * sign])), side);
+    }
+}
+
 /// f3d.md: the part of a curve that bounds the profile shows the side of the
 /// axis. The center of a circle, the ends of an arc and an end of a line can
 /// lie on the other side.
@@ -382,12 +443,16 @@ fn a_trimmed_profile_is_on_the_side_of_its_own_parts() {
     let (positive, negative) = (Some(axis_value(-1.0)), Some(axis_value(1.0)));
     let chord = |half: f64| (line((0.0, -half), (0.0, half)), Some([0.0, 1.0]));
 
-    let circle =
-        |u: f64| SketchGeometry::circle(Point2::new(u, 0.0), Length::new(5.0).unwrap()).unwrap();
     let meet = 0.2_f64.acos();
     let half = 5.0 * meet.sin();
     for (part, axis) in [([-meet, meet], &positive), ([meet, TAU - meet], &negative)] {
         let curves = [(circle(-1.0), Some(part)), chord(half)];
+        assert_eq!(oriented_by(&quarter, &curves), *axis, "{part:?}");
+    }
+
+    let half = 3.0 * meet.sin();
+    for (part, axis) in [([-meet, meet], &positive), ([meet, TAU - meet], &negative)] {
+        let curves = [(ellipse(-1.0), Some(part)), chord(half)];
         assert_eq!(oriented_by(&quarter, &curves), *axis, "{part:?}");
     }
 
