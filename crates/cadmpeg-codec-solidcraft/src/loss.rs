@@ -121,7 +121,7 @@ pub(crate) enum SolidcraftLossCode {
     WriterPositionHistoryBaked,
     /// A mirror keeps the stored plane, because its source names the plane by a record that the writer cannot follow.
     WriterMirrorPlaneBaked,
-    /// A sketch keeps its stored plane, because the frame of the datum plane that it names is not the frame of the sketch, or the writer did not write that datum plane.
+    /// A sketch keeps its stored plane, because the frame of the datum plane that it names is not the frame of the sketch, the writer did not write that datum plane, or the plane or face that it names only turns or moves it.
     WriterSketchPlaneBaked,
     /// A suppressed occurrence, or an occurrence inside an omitted component, is left out.
     WriterSuppressedOccurrenceOmitted,
