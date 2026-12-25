@@ -14,11 +14,6 @@ const EPS_AXIS_COMPONENT: f64 = 1.0e-9;
 const EPS_CENTER_AGREEMENT: f64 = 1.0e-9;
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 
-/// Signed offsets of an extrusion's bottom and top from its section plane, along the
-/// section normal.
-///
-/// The interval is not degenerate (`lower < upper`), and has a finite length
-/// `upper - lower`, so both offsets are finite.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::decode) struct ExtrusionSpan {
     lower: f64,
@@ -44,12 +39,9 @@ impl ExtrusionSpan {
 }
 
 pub(in crate::decode) fn plane_envelope_corners(
-    envelope: &crate::surface::PlaneEnvelope,
+    envelope: &crate::surface::PlaneEnvelopeRecord,
 ) -> Option<[[f64; 3]; 2]> {
-    let corners = match envelope {
-        crate::surface::PlaneEnvelope::Standard { corners_3d, .. }
-        | crate::surface::PlaneEnvelope::Compact { corners_3d, .. } => corners_3d,
-    };
+    let corners = envelope.corners_3d();
     Some([
         [corners[0][0]?, corners[0][1]?, corners[0][2]?],
         [corners[1][0]?, corners[1][1]?, corners[1][2]?],

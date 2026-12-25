@@ -706,8 +706,6 @@ fn an_unreferenced_sweep_vector_of_another_length_is_omitted_and_named() {
         .any(|written| written.id == surface));
 }
 
-/// Push one cacheless constant-radius circular blend over `supports` along the
-/// first cube curve, and return its surface identity.
 fn push_blend(
     ir: &mut CadIr,
     ordinal: usize,

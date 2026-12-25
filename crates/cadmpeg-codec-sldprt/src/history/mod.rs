@@ -29,12 +29,6 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap};
 
-/// Keys one source element's attributes, charging every key the reader cannot
-/// key.
-///
-/// The element is still transferred. A key holding no non-whitespace character
-/// cannot be asked for, and a key the element states twice is already taken, so
-/// the charge names the element and, for a restated key, the key itself.
 fn keyed_attributes<'name, 'value>(
     losses: &mut Vec<LossNote>,
     record: &str,
@@ -109,11 +103,8 @@ const MAX_APPLICATION_LEVELS: usize = 16;
 
 #[derive(Default)]
 struct ApplicationCut {
-    /// Elements not kept, each counted once.
     elements: usize,
-    /// Level of the deepest element not kept.
     deepest: usize,
-    /// The first element not kept and the element it sits in.
     first: Option<String>,
 }
 

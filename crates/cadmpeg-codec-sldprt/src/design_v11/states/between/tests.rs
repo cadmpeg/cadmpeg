@@ -210,8 +210,6 @@ fn try_replayed_on(
     try_replayed_under(policy, &|_| [0, 0], stream, features, wanted, workers)
 }
 
-/// The replay of `stream` under `policy`, where the read of the state at a mark makes the two
-/// charges of entities that `cost` gives for it and, for a cost, gives a state of one point.
 fn try_replayed_under(
     policy: DecodePolicy,
     cost: &(dyn Fn(u32) -> [u64; 2] + Sync),
@@ -631,10 +629,8 @@ fn repeated_raw_topology_advances_an_evaluation_without_another_decode() {
     );
 }
 
-/// How many states [`long_line`] replays back from the current one.
 const COUNT: usize = 16;
 
-/// A main line with one changed state for each feature, and the join of its marks.
 fn long_line() -> (Vec<u8>, Vec<Feature>, Joined) {
     let names_vec: Vec<String> = (0..=COUNT).map(|i| format!("F{i}")).collect();
     let features: Vec<Feature> = names_vec
@@ -1169,8 +1165,6 @@ fn ahead_refills_past_old_done_cap_and_matches_serial() {
     );
 }
 
-/// Each read of a stored state runs under the session's limits and gives its charges back, so many
-/// states of one size do not add up. A read over the limit refuses with that limit.
 #[test]
 fn the_read_of_a_stored_state_gives_its_charges_back() {
     let arena = DecodeArena::new();
@@ -1197,8 +1191,6 @@ fn the_read_of_a_stored_state_gives_its_charges_back() {
     assert_eq!((limit.limit, limit.used, limit.additional), (10, 3, 8));
 }
 
-/// The entity limit holds each state and the records kept before it, not the sum of the states
-/// read. Each limit gives a serial and a parallel replay the same states, or the same refusal.
 #[test]
 fn many_states_fit_a_limit_that_holds_one_state_and_the_kept_records() {
     const COST: u64 = 50;
@@ -1245,9 +1237,6 @@ fn many_states_fit_a_limit_that_holds_one_state_and_the_kept_records() {
     }
 }
 
-/// A worker reads a state ahead of the records that an earlier state keeps. The refusal of a
-/// parallel replay is still that of the serial one: the charge that the kept records leave no room
-/// for.
 #[test]
 fn a_refusal_ahead_of_the_kept_records_is_the_refusal_of_the_serial_replay() {
     const LIMIT: u64 = 50;
@@ -1257,7 +1246,6 @@ fn a_refusal_ahead_of_the_kept_records_is_the_refusal_of_the_serial_replay() {
         try_replayed_under(policy, cost, &stream, &features, &mut wanted, workers)
     };
     let (_, marks, _) = replay(DecodePolicy::service(), &|_| [1, 0], 1).unwrap();
-    // The first state fits. Alone, a later one is refused at its second charge.
     let cost = |mark: u32| {
         if mark == marks[0] {
             [1, 0]

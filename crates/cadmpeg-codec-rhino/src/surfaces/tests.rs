@@ -100,7 +100,6 @@ fn read_revolution(
     with_test_context(|ctx| super::read_revolution(ctx, data, reader, scale, archive, depth))
 }
 
-/// Appends the knot count and each knot.
 fn push_knots(bytes: &mut Vec<u8>, knots: &[f64]) {
     push_i32(bytes, i32::try_from(knots.len()).expect("test count"));
     for knot in knots {
@@ -387,8 +386,6 @@ fn a_knot_reconstruction_refusal_names_no_byte() {
     );
 }
 
-/// The pole reader refuses a non-finite pole at the pole's first byte, so the
-/// refusal names the coordinate triple it read and not the byte after it.
 #[test]
 fn a_nonfinite_pole_is_refused_at_the_pole_first_byte() {
     let mut bytes = vec![0xa5, 0xa5, 0xa5];
@@ -431,8 +428,6 @@ fn an_invalid_knot_is_refused_at_the_knot_first_byte() {
     }
 }
 
-/// `read_poles` refuses a pole whose scaled coordinate overflows at the pole's
-/// first byte rather than at the byte after it.
 #[test]
 fn an_unscalable_pole_is_refused_at_the_pole_first_byte() {
     let mut bytes = vec![0xa5, 0xa5, 0xa5];
@@ -833,6 +828,36 @@ fn revolution_refuses_an_axis_without_a_unit_direction() {
     assert!(error.contains(
         "revolution axis_origin and axis_direction must be finite, with unit axis_direction"
     ));
+}
+
+#[test]
+fn the_registered_sum_surface_alias_reads_the_same_payload() {
+    let bytes = valid_sum_payload();
+    let [current, alias] = [super::SUM_SURFACE, super::SUM_SURFACE_LEGACY].map(|class| {
+        let decoded = decode(
+            &bytes,
+            class,
+            0..bytes.len(),
+            crate::test_support::millimeter_scale(25.4),
+            ArchiveVersion::V5,
+            0,
+        )
+        .expect("sum surface class");
+        let DecodedSurface::Procedural {
+            geometry,
+            definition:
+                super::DecodedProceduralSurface::Sum {
+                    basepoint,
+                    children,
+                },
+        } = decoded
+        else {
+            panic!("expected procedural sum");
+        };
+        (geometry, basepoint, children.len())
+    });
+    assert_eq!(alias, current);
+    assert_eq!(alias.2, 2);
 }
 
 #[test]

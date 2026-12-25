@@ -67,7 +67,6 @@ mod tests {
             end: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
         };
         let bridge = line([1.0, 1.0], [0.0, 0.0]);
-        // A quarter of the ellipse of radii 2 and 1 from (2, 0) to (0, 1).
         let oval = PlanarCurve::Ellipse {
             center: point(0.0, 0.0),
             major: UnitVector2::new([1.0, 0.0]).unwrap(),

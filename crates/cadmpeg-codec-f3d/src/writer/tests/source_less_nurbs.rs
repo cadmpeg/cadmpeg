@@ -725,10 +725,6 @@ fn generated_source_less_multi_face_writes_cone_sphere_and_ellipse_carriers() {
     assert_eq!(round_trip.ir().geometry.curves[0].geometry, ellipse);
 }
 
-/// The revision-gated `cyl_spl_sur` layout carries the shared surface tail, so
-/// the tail's enum, discontinuity arrays, and closing boolean reach the IR and
-/// come back byte-identical through source-less generation. The compact layout
-/// has no tail and keeps writing the compact record.
 #[test]
 fn generated_source_less_writes_revision_gated_extrusion_definition() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;

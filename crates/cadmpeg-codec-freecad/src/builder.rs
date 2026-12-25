@@ -15,11 +15,8 @@ use crate::FcstdCodec;
 /// One XML value element in a source-less `FCStd` property.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FcstdPropertyValue {
-    /// Persistence value tag, such as `String`, `Float`, or `Bool`.
     tag: String,
-    /// Ordered-independent XML attributes.
     attributes: BTreeMap<String, String>,
-    /// Optional text content for a non-empty element.
     text: Option<String>,
     children: Vec<Self>,
 }

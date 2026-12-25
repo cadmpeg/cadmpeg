@@ -65,7 +65,6 @@ pub(crate) fn plan(
 
 enum Preservation {
     Written(Preserved),
-    /// No retained source image, or one without bytes.
     SourceImageUnavailable,
 }
 
@@ -79,9 +78,7 @@ struct Preserved {
     bytes: Vec<u8>,
     write_path: PreservedWritePath,
     notes: Vec<String>,
-    /// What the patch writes otherwise than the document states.
     losses: Vec<LossNote>,
-    /// The design edits that the patch leaves as the archive stores them.
     dropped: Vec<DesignEdit>,
 }
 
@@ -134,11 +131,6 @@ fn preserved_body(input: EncodeInput<'_>, preserved: Preserved) -> ExportBody {
         },
         PreservedWritePath::VerbatimReplay => WritePath::VerbatimReplay,
     };
-    // Replay runs only while the document digest matches its decode baseline.
-    // The patcher refuses unless the patched baseline digests equal to the
-    // target document outside the design, and names each design edit it leaves
-    // out, so every arena is carried; the configuration tables it writes
-    // report what they state otherwise.
     let mut losses = preserved.losses;
     losses.extend(dropped_edits(LABEL, &preserved.dropped));
     let mut native = NativeDispositions::dropped("which the F3D writer does not write");

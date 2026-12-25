@@ -46,7 +46,6 @@ fn close_control_points_do_not_tilt_the_plane_of_a_curve() {
     assert!(normal(&points).z > 1.0 - 1.0e-6);
 }
 
-/// The two turns of an S-shaped polygon enclose equal areas on its two sides.
 #[test]
 fn the_first_turn_of_an_s_shaped_polygon_sets_its_normal() {
     for side in [1.0, -1.0] {
@@ -614,8 +613,6 @@ fn decode_recovers_inconsistent_type_126_planar_and_closed_flags() {
     }
 }
 
-/// The widest triangle of these control points tilts from the declared plane,
-/// so far that the last point lies off it by more than the resolution.
 #[test]
 fn decode_accepts_a_declared_plane_that_holds_every_control_point() {
     let points = "0,0,0,50,40,-0.0009,100,0,0.0009,90,-39,0.0009";
@@ -840,7 +837,6 @@ fn decode_gives_up_transform_roundoff_beyond_its_declared_precision_as_undecoded
 
 #[test]
 fn decode_applies_declared_double_precision_to_transform_coefficients() {
-    // An unspecified maximum coordinate leaves only the declared precision.
     let result = decode(transformed_circular_arc_file_with_global(
         0,
         b"124,.8D0,-.6000001D0,0,0,.6D0,.8D0,0,0,0,0,1,0;",
@@ -988,8 +984,6 @@ fn type126_parallel_staging_matches_serial_and_refuses_deterministically() {
     );
 }
 
-/// The parameter range of the curve of the entity at Directory sequence
-/// `sequence`.
 #[track_caller]
 fn curve_range(result: &cadmpeg_ir::codec::DecodeResult, sequence: u32) -> [f64; 2] {
     let id = format!("iges:model:curve#D{sequence}");
@@ -1004,8 +998,6 @@ fn curve_range(result: &cadmpeg_ir::codec::DecodeResult, sequence: u32) -> [f64;
         .endpoints()
 }
 
-/// The Global minimum resolution of the file is 0.001, so ends 0.0009 apart
-/// coincide and ends 0.0011 apart do not.
 #[test]
 fn an_arc_with_ends_within_the_minimum_resolution_is_a_complete_turn() {
     let turn = [0.0, std::f64::consts::TAU];
@@ -1030,9 +1022,6 @@ fn an_arc_with_ends_within_the_minimum_resolution_is_a_complete_turn() {
     assert_valid_model(result.ir());
 }
 
-/// Each arc runs from the end of one curve to the start of the next, 0.0009
-/// away. An owner that names no second curve, or one vertex for both ends,
-/// states no such chain.
 #[test]
 fn a_short_arc_in_a_chain_of_curves_stays_short() {
     const CIRCLE: (i64, i64, &str) = (100, 0, "100,0,0,0,10,0,10,.0009;");
@@ -1125,8 +1114,6 @@ fn a_short_arc_in_a_chain_of_curves_stays_short() {
     }
 }
 
-/// The arc is a half circle of radius 0.0004 in the (u, v) space of a
-/// surface, where the Global minimum resolution of 0.001 is no distance.
 #[test]
 fn a_small_arc_in_parameter_space_keeps_its_sweep() {
     let half = |start: &str, end: &str| {

@@ -347,7 +347,6 @@ fn an_axis_parameter_with_an_ambiguous_owner_is_a_loss_and_keeps_its_definition(
         parameter(29, "d1", "2", Some(30)),
         parameter(39, "d2", "2", Some(40)),
     ];
-    // Owner 30 names another parameter than the one that names it.
     for (backlink, charged) in [(29, false), (32, true)] {
         let owners = [owner(30, backlink, 0), owner(40, 39, 1)];
         let inputs = Inputs {

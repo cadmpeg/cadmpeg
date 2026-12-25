@@ -726,9 +726,6 @@ pub(crate) struct DesignScopeTailFlags {
 }
 
 impl DesignScopeTailFlags {
-    /// The flags of a tail whose three state bytes lie at `state` and whose
-    /// no-result and rolled-back bytes lie at `lanes`. State bytes are set only
-    /// with the no-result flag.
     pub(crate) fn read(bytes: &[u8], state: usize, lanes: usize) -> Option<Self> {
         let stored: [u8; 3] = bytes.get(state..state.checked_add(3)?)?.try_into().ok()?;
         let bit = |at: usize| match bytes.get(at)? {
@@ -760,7 +757,6 @@ impl DesignScopeTailFlags {
         self.suppression.contains(&true)
     }
 
-    /// The three state bytes as stored.
     pub(crate) fn stored_state(&self) -> [u8; 3] {
         self.wide_state.map_or_else(
             || {
@@ -809,12 +805,6 @@ impl DesignScopeTailFlags {
         wide.into_iter().chain(active).collect()
     }
 
-    /// Whether `scope` can hold these flags: state bytes set only with the
-    /// no-result flag, stored state bytes that agree with the set bytes and
-    /// hold a byte above `1`, the state bytes before the lane flags, both in
-    /// its own tail before its paired header or, from the earlier envelope at
-    /// `envelope_offset`, after that envelope's start and before `scope`'s
-    /// start.
     pub(crate) fn lie_within(&self, scope: &DesignParameterScope) -> bool {
         let (Some(state_end), Some(end)) = (
             self.state_offset.checked_add(3),
@@ -870,13 +860,10 @@ impl DesignNamedScopeReferences {
         )
     }
 
-    /// Whether the tail stores the middle reference and no other of these.
     fn only_middle(&self) -> bool {
         self.associated.is_empty() && self.middle.is_some() && self.closing.is_none()
     }
 
-    /// Bytes the associated references and a present middle reference add
-    /// before the preceding history-state identity.
     fn bytes_before_previous_history_state_id(&self) -> Option<usize> {
         let width = named_scope_tail::MIDDLE_REFERENCE - named_scope_tail::FIRST_REFERENCE;
         self.associated
@@ -1033,11 +1020,9 @@ macro_rules! design_feature_kinds {
             $($fixed($fixed_payload),)+
             $($required($required_payload),)+
             $($unit,)+
-            /// Source name without a specialized construction grammar.
             Native(DesignNativeFeatureName),
         }
 
-        /// Mutable construction fields with a fixed feature family.
         pub(crate) enum DesignScopePayloadMut<'a> {
             $($variant(&'a mut $payload),)+
             $($fixed(&'a mut $fixed_payload),)+
@@ -1404,45 +1389,24 @@ pub(crate) struct DesignParameterScope {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignParameterScopeDraft {
-    /// Globally unique deterministic identifier for this native record.
     pub(crate) id: String,
-    /// Byte offset of the primary indexed record header.
     pub(crate) byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII primary class tag.
     pub(crate) class_tag: DesignClassTag,
-    /// Shared logical record identity.
     pub(crate) record_index: u32,
-    /// Byte length from the primary header to the paired header.
     pub(crate) frame_length: u64,
-    /// Byte offset of the kind's UTF-16LE code units.
     pub(crate) kind_offset: u64,
-    /// One-based ordinal among scopes of the same feature family.
     pub(crate) feature_ordinal: std::num::NonZeroU32,
-    /// Byte offset of `feature_ordinal`.
     pub(crate) feature_ordinal_offset: u64,
-    /// Label and offset of its UTF-16LE code units.
     pub(crate) label: Option<crate::records::identity::Located<String>>,
-    /// ASM delta-state identity produced by this scope, when active.
     pub(crate) history_state_id: Option<i64>,
-    /// ASM delta-state identity immediately preceding this scope, when active.
     pub(crate) previous_history_state_id: Option<i64>,
-    /// Byte offset of the encoded preceding-state identity, when present.
     pub(crate) previous_history_state_id_offset: Option<u64>,
-    /// Byte offset of the ordered reference-table count.
     pub(crate) reference_count_offset: u64,
-    /// Ordered indexed-record references carried by the scope.
     pub(crate) reference_members: ReferenceRun<u32>,
-    /// Family-specific construction records.
     pub(crate) payload: DesignScopePayload,
-    /// Reference members whose records open a construction-operand group the
-    /// group grammar does not close.
     pub(crate) unclosed_construction_operand_groups: Vec<u32>,
-    /// Record-timestamp evidence for reference members that name deleted
-    /// members.
     pub(crate) deleted_members: Option<super::deleted_members::DesignDeletedMembers>,
-    /// Per-file dynamic class tag of the paired header.
     pub(crate) paired_class_tag: DesignClassTag,
-    /// Byte offset of the paired indexed record header.
     pub(crate) paired_byte_offset: u64,
 }
 
@@ -2134,7 +2098,6 @@ struct DesignParameterScopeSerde {
     paired_byte_offset: u64,
 }
 
-// Deserialize the payload itself: flattened Option<T> suppresses T's errors.
 fn deserialize_flattened_scope<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -5238,7 +5201,6 @@ impl DesignParameterScope {
             .and_then(|extrude| extrude.extrude_target_words)
     }
 
-    /// The faces of other components that end sides of the Extrude.
     pub(crate) fn extrude_limit_faces(&self) -> &[DesignExtrudeLimitFace] {
         self.extrude()
             .map_or(&[], |extrude| extrude.extrude_limit_faces.as_slice())
@@ -5249,7 +5211,6 @@ impl DesignParameterScope {
             .and_then(|extrude| extrude.extrude_opposed_normal)
     }
 
-    /// The components of each profile group that selects in another component.
     pub(crate) fn extrude_profile_places(&self) -> &[DesignProfilePlaces] {
         self.extrude()
             .map_or(&[], |extrude| extrude.extrude_profile_places.as_slice())

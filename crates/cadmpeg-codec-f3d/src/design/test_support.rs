@@ -240,8 +240,6 @@ pub(super) fn push_genesis_block(out: &mut Vec<u8>, genesis: u64) {
     out.extend_from_slice(&genesis.to_le_bytes());
 }
 
-/// The placement of the sketch `suffix` by the Sketch scope `scope`, and the
-/// planar sketch that it places.
 pub(crate) fn placed_sketch(
     record_index: u32,
     scope: u32,
@@ -450,8 +448,6 @@ pub(crate) fn annotation_frame(
     }
 }
 
-/// The history-state lanes of a named scope tail: three marked lanes that share
-/// one ordinal. The first lane stores the preceding state and repeats the epoch.
 pub(crate) fn push_named_tail_lanes(
     bytes: &mut Vec<u8>,
     [first, second, third]: [u8; 3],

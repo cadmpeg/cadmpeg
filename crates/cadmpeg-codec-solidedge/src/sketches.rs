@@ -29,7 +29,7 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3, UnitVector2};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
 use crate::construction_features::EXTRUDE_FUNCTION;
 use crate::extents::MM_PER_M;
@@ -368,10 +368,6 @@ fn profile_entity_ids(
     found
 }
 
-/// Selection of `profiles` inside their stated sketches. Emits a whole-sketch
-/// pick when `profiles` covers every profile contributing matching entities to
-/// that sketch; otherwise emits entity picks for only the requested profiles so
-/// a shared profile-set sketch never pulls in unrequested sibling profiles.
 pub(crate) fn profiles_selection(
     ir: &CadIr,
     cluster: &Cluster<'_>,
@@ -441,11 +437,8 @@ pub(crate) fn profiles_selection(
 }
 
 struct ListedCurve {
-    /// The stated sketch that holds the curve.
     sketch: SketchId,
-    /// The profile object that listed the curve.
     profile: u32,
-    /// The member identifier of the curve.
     member: u32,
     /// Whether the profile is a pattern profile (§5.4).
     pattern: bool,
@@ -541,14 +534,15 @@ fn frame_at(bytes: &[u8], at: usize) -> Option<FrameValue> {
     if !unit(normal) || !unit(x_axis) || normal.dot(x_axis).abs() > EPS_AXIS_ORTHO {
         return None;
     }
-    FrameValue::from_normal_and_u_axis(
+    let normal = UnitVector3::normalized(normal)?;
+    FrameValue::from_axes(
         FinitePoint3::new(Point3::new(
             origin.x * MM_PER_M,
             origin.y * MM_PER_M,
             origin.z * MM_PER_M,
         ))?,
-        FiniteVector3::new(normal)?,
-        FiniteVector3::new(x_axis)?,
+        normal,
+        normal.perpendicular_direction(x_axis)?,
     )
 }
 
@@ -672,8 +666,6 @@ fn curve_flags(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u32>
         .flatten()
 }
 
-/// Whether an arc stores a direction that is neither clockwise nor
-/// counterclockwise.
 fn direction_assumed(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> bool {
     curve_direction(cluster, types, id)
         .is_some_and(|direction| !matches!(direction, CLOCKWISE | COUNTERCLOCKWISE))
@@ -735,14 +727,9 @@ fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
 }
 
 enum Member {
-    /// A curve.
     Curve(PlanarCurve),
-    /// A keypoint, which states no coordinate.
     Keypoint,
-    /// A constraint, a dimension or another item that is not read.
     Other,
-    /// A curve member whose values do not read, or a member the cluster does
-    /// not hold.
     Unread,
 }
 
@@ -769,18 +756,11 @@ fn member(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Member {
 
 struct Profile {
     frame: FrameValue,
-    /// The curves with the identifier of their member.
     curves: Vec<(u32, PlanarCurve)>,
-    /// Members that are keypoints, constraints, dimensions or other items.
     relations: Vec<u32>,
-    /// Unmatched entries from the trailing third member list kept as unread.
     extra_unread: Vec<u32>,
-    /// Members that name a curve whose values do not read.
     unread: usize,
-    /// Entries that name a deleted object.
     deleted: usize,
-    /// First-table source curve identifiers paired with different current
-    /// curve members.
     source_curves: BTreeSet<u32>,
     /// Members that are curves marked as construction geometry (§5.1, §5.2).
     construction: BTreeSet<u32>,
@@ -788,15 +768,12 @@ struct Profile {
     centerline: BTreeSet<u32>,
     /// Lines paired with a sentinel first-table entry without a role word.
     current: BTreeSet<u32>,
-    /// Whether the second member table failed to read and table 1 was used.
     first_table_assumed: bool,
     polynomial_assumed: usize,
     elliptical_assumed: usize,
-    /// Arcs whose direction byte holds neither known value.
     direction_assumed: usize,
     extended_members: bool,
     plane_reference: Option<u32>,
-    /// For a pattern profile, the profiles that list a member of it.
     pattern_sources: Option<Vec<u32>>,
     /// Whether the profile header states a non-empty standalone sketch (§5.1).
     standalone_stated: bool,
@@ -1668,7 +1645,10 @@ fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketch
         }
         for container in &mut ir.design.containers {
             if let Container::Ordered {
-                members, rollback, ..
+                members,
+                folders,
+                rollback,
+                ..
             } = container
             {
                 if let Some(at) = members
@@ -1684,6 +1664,9 @@ fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketch
                         *rollback = Some(cadmpeg_ir::design::container::Rollback::Before(
                             Member::Feature(set_fid.clone()),
                         ));
+                    }
+                    for folder in folders {
+                        folder.insert_member(at);
                     }
                     members.insert(at, Member::Feature(set_fid));
                     break;

@@ -114,7 +114,6 @@ fn an_integer_key_is_no_text() {
     assert_eq!(reports.read[0].members[&2].key, ReportKey::Integer(0x84));
 }
 
-/// A segment of another type is no report.
 #[test]
 fn a_segment_without_a_first_result_row_is_no_report() {
     let mut other = bytes(12);

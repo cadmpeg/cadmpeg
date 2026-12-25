@@ -37,7 +37,6 @@ impl Subelement {
         }
     }
 
-    /// The entity at `position` of the arena that [`Self::index`] covers.
     pub(super) fn target(self, ir: &CadIr, position: usize) -> AppearanceTarget {
         let geometry = &ir.geometry;
         match self {
@@ -48,27 +47,18 @@ impl Subelement {
     }
 }
 
-/// How the entries of a list apply to the subelements of a shape.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Spread {
-    /// The list has one entry, for the whole shape.
     Whole,
-    /// Entry `n` is for subelement `n`.
     Each,
-    /// The file holds no shape that the list can apply to.
     NoShape,
-    /// The shape has another number of subelements, `mapped`.
     Mismatch { mapped: usize },
 }
 
-/// The subelements of one kind of the shape that an object displays.
 pub(super) struct Subelements<'l, 's, 'i> {
     kind: Subelement,
     index: &'l IdIndex<'i>,
-    /// The ids of the topology of each indexed subelement.
     groups: Vec<Vec<&'s str>>,
-    /// The number of subelements of a shape whose bindings the model does not
-    /// hold.
     pub(super) unbound: usize,
     holds_payload: bool,
 }
@@ -88,7 +78,6 @@ impl<'l, 's, 'i> Subelements<'l, 's, 'i> {
         })
     }
 
-    /// How a list of `count` entries applies.
     pub(super) fn spread(&self, count: usize) -> Spread {
         let mapped = self.groups.len().max(self.unbound);
         if count == 1 {
@@ -102,7 +91,6 @@ impl<'l, 's, 'i> Subelements<'l, 's, 'i> {
         }
     }
 
-    /// The topology ids that entry `index` of a list is for.
     pub(super) fn at(&self, spread: Spread, index: usize) -> impl Iterator<Item = &'s str> + '_ {
         let groups = match spread {
             Spread::Whole => &self.groups[..],
@@ -112,14 +100,10 @@ impl<'l, 's, 'i> Subelements<'l, 's, 'i> {
         groups.iter().flatten().copied()
     }
 
-    /// The number of indexed subelements in the model.
     pub(super) fn len(&self) -> usize {
         self.groups.len()
     }
 
-    /// Binds `appearance` to each entity of `topology_ids` that the model
-    /// holds, once, and returns the number of bindings. `id` names a binding
-    /// from the plan before it and the topology id.
     pub(super) fn bind(
         &self,
         ir: &CadIr,

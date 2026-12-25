@@ -11,7 +11,6 @@ use cadmpeg_ir::math::Point3;
 
 use crate::{RhinoArchiveVersion, RhinoCodec};
 
-/// The archive and the messages of its `export` losses.
 fn write_v8(ir: &CadIr) -> (Vec<u8>, Vec<String>) {
     let plan = RhinoCodec
         .plan(

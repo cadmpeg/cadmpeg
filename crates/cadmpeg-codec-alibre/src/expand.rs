@@ -75,16 +75,10 @@ const PARALLEL_SINE: f64 = 0.001_414_213_208_819_660_2;
 
 #[derive(Debug)]
 pub(crate) struct Expansion {
-    /// The identities of the files being decoded, outermost first.
     stack: Vec<String>,
-    /// The occurrences placed so far.
     occurrences: usize,
-    /// The digest of the file the expansion started from, which no component
-    /// may repeat: the root has no companion identity of its own.
     root: Option<Sha256Digest>,
-    /// The most occurrences the expansion places.
     limit: usize,
-    /// What the assembly that was decoded last gives to a parent assembly.
     below: Option<Below>,
 }
 
@@ -105,51 +99,25 @@ struct Build {
     fidelity: cadmpeg_ir::SourceFidelity,
     losses: Vec<LossNote>,
     geometry_transferred: bool,
-    /// The document tolerances of each merged component with geometry, by
-    /// component file stem.
     tolerances: Vec<(String, Tolerances)>,
     /// The definitions of the components, by lower-case file stem and upper-case
     /// document GUID, so that two documents of one file name stay apart.
     definitions: BTreeMap<(String, String), ProductDefinitionId>,
-    /// The next scope number.
     scopes: u32,
-    /// The next external definition number.
     externals: u32,
-    /// The occurrences of each file stem so far.
     ordinals: BTreeMap<String, u32>,
-    /// The inclusions without a readable placement, with the reason.
     unplaced: Vec<(u32, String)>,
-    /// Whether the components are read for the datums that constraints name.
     wants_datums: bool,
-    /// The elements of each component definition that a constraint can name,
-    /// the definitions below a subassembly included.
     elements: BTreeMap<ProductDefinitionId, Elements>,
-    /// The configurations of each decoded component definition.
     configurations: BTreeMap<ProductDefinitionId, configurations::Component>,
-    /// The configuration of its component that an occurrence uses, where it is
-    /// not the active one.
     configured: BTreeMap<OccurrenceId, ConfigurationRef>,
-    /// The inclusions whose configuration name the occurrence does not carry,
-    /// with the reason.
     unconfigured: Vec<(u32, String)>,
-    /// The occurrences of the anchored inclusions.
     grounded: BTreeSet<OccurrenceId>,
-    /// The occurrences of the flexible inclusions.
     flexible: BTreeSet<OccurrenceId>,
-    /// The components below each subassembly definition that a nested member
-    /// can name.
     nested: BTreeMap<ProductDefinitionId, NamedMembers>,
-    /// The hidden nested members that no occurrence of a decoded subassembly
-    /// answers, by inclusion.
     nested_unread: BTreeMap<u32, usize>,
-    /// The components that the file of a subassembly hides and whose nested
-    /// member states no hidden state, by inclusion.
     nested_shown: BTreeMap<u32, usize>,
-    /// The nested members without a hidden state that name no member of their
-    /// decoded component file, by inclusion.
     nested_absent: BTreeMap<u32, usize>,
-    /// The group that holds the joint features of the constraints, where the
-    /// assembly has any.
     joints: Option<ContainerId>,
 }
 
@@ -873,7 +841,6 @@ enum Loaded<'a> {
         opened: Opened<'a>,
         decoded: Box<Decoded>,
         facts: Box<Facts>,
-        /// The components below a subassembly; empty for a part.
         below: Box<Below>,
     },
     Absent,
@@ -1219,8 +1186,6 @@ fn nested_visibility(steps: &[OccurrenceId], visible: bool) -> NestedOverride {
 
 struct Operand {
     connector: JointConnector,
-    /// The origin and the z axis of the connector frame in the frame of the
-    /// assembly, when the occurrence has a placement.
     world: Option<(Point3, UnitVector3)>,
 }
 

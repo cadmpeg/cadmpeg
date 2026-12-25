@@ -76,27 +76,19 @@ const CLIPPING_PLANE_SURFACE: Uuid = crate::surfaces::CLIPPING_PLANE_SURFACE;
 const REV_SURFACE: Uuid = crate::surfaces::REV_SURFACE;
 const REV_SURFACE_LEGACY: Uuid = crate::surfaces::REV_SURFACE_LEGACY;
 const SUM_SURFACE: Uuid = crate::surfaces::SUM_SURFACE;
+const SUM_SURFACE_LEGACY: Uuid = crate::surfaces::SUM_SURFACE_LEGACY;
 
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedGeometry {
-    /// One point.
     Point {
-        /// Decoded coordinates.
         position: FinitePoint3,
-        /// Whether a unit conversion was applied.
         scaled: bool,
     },
-    /// One point cloud; optional native channels are consumed by the bounded
-    /// reader and retained by the source record rather than mapped to points.
     PointCloud(PointCloud),
-    /// A curve and ordered embedded children.
     Curve {
-        /// Decoded curve tree.
         curve: DecodedCurve,
     },
-    /// A decoded surface carrier.
     Surface {
-        /// Decoded surface geometry.
         surface: crate::surfaces::DecodedSurface,
     },
 }
@@ -111,25 +103,15 @@ pub(crate) struct PointCloud {
 
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedCurve {
-    /// Solved leaf geometry.
     Leaf {
-        /// Solved carrier geometry.
         geometry: CurveGeometry,
-        /// The arc that an arc curve states.
         arc: Option<RationalArc>,
-        /// Non-fatal source warnings.
         warnings: Diagnostics,
     },
-    /// Polycurve with one start parameter per child and a closing end parameter.
     Compound {
-        /// Child curve trees with their start parameters.
         children: Vec<(FiniteReal, DecodedCurve)>,
-        /// End parameter of the last child.
         end_parameter: FiniteReal,
-        /// Millimetres per file unit of the child coordinates: the file's
-        /// scale for a 3D polycurve, the identity for a 2D one.
         scale: MillimeterScale,
-        /// Non-fatal source warnings.
         warnings: Diagnostics,
     },
 }
@@ -236,11 +218,8 @@ static UNKNOWN_REPORTED_CURVE: CurveGeometry =
 
 #[derive(Debug)]
 pub(crate) enum GeometryError {
-    /// A bounded payload uses a future or unsupported version.
     UnsupportedVersion { offset: usize, message: String },
-    /// A bounded payload is malformed.
     Malformed(FramingError),
-    /// A codec-level refusal that must leave geometry fallback.
     Codec(CodecError),
 }
 
@@ -372,6 +351,7 @@ pub(crate) fn supported_class(uuid: Uuid) -> bool {
             | REV_SURFACE
             | REV_SURFACE_LEGACY
             | SUM_SURFACE
+            | SUM_SURFACE_LEGACY
     )
 }
 
@@ -402,10 +382,10 @@ pub(crate) fn surface_class(uuid: Uuid) -> bool {
             | REV_SURFACE
             | REV_SURFACE_LEGACY
             | SUM_SURFACE
+            | SUM_SURFACE_LEGACY
     )
 }
 
-/// Decode one top-level class-data payload.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -465,6 +445,7 @@ pub(crate) fn decode_inner(
             | REV_SURFACE
             | REV_SURFACE_LEGACY
             | SUM_SURFACE
+            | SUM_SURFACE_LEGACY
     ) {
         return Ok(DecodedGeometry::Surface {
             surface: crate::surfaces::decode(ctx, data, class_uuid, range, scale, archive, depth)?,
@@ -707,8 +688,6 @@ fn scale_decoded_curve(
     Ok(())
 }
 
-/// Converts a decoded curve tree to one exact NURBS curve when possible, with
-/// the warnings of its joins.
 pub(crate) fn exact_nurbs(curve: &DecodedCurve, offset: usize) -> Result<NurbsJoin, GeometryError> {
     let curve = match curve {
         DecodedCurve::Leaf { geometry, .. } => match geometry {
@@ -990,7 +969,6 @@ fn fit_polycurve_piece(
     Ok(())
 }
 
-/// Exact joined curve and recoverable join diagnostics.
 #[derive(Debug)]
 pub(crate) struct NurbsJoin {
     pub(crate) curve: NurbsCurve,
@@ -1909,7 +1887,6 @@ mod tests {
         with_test_context(|ctx| super::read_polycurve(ctx, data, reader, scale, archive, depth))
     }
 
-    /// A point cloud whose optional channels disagree with the point count.
     fn mismatched_point_cloud_payload() -> Vec<u8> {
         let mut payload = vec![0x12];
         payload.extend(2_i32.to_le_bytes());

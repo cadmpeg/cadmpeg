@@ -334,10 +334,6 @@ fn identity() -> [[FiniteReal; 4]; 4] {
     })
 }
 
-/// Places a finite point with a finite transform.
-///
-/// Finite operands still multiply and add to a non-finite coordinate, which
-/// states no position, so the transformed position carries its own test.
 fn transform_point(
     transform: [[FiniteReal; 4]; 4],
     point: FinitePoint3,

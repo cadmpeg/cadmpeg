@@ -270,8 +270,6 @@ fn collection_prefix_count_records_bodies_that_the_list_no_longer_holds() {
     assert_eq!(*feature, decoded);
 }
 
-/// A mesh operation keeps the GUID and entry-name records of the state before
-/// it, which no mesh body names.
 #[test]
 fn records_of_an_earlier_mesh_state_leave_the_current_bodies_joined() {
     let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
@@ -293,7 +291,6 @@ fn records_of_an_earlier_mesh_state_leave_the_current_bodies_joined() {
     assert_eq!(parsed.unnamed_entries.len(), 1);
 }
 
-/// Append a scope of type `type_guid` that names the GUID records `states`.
 fn push_state_scope(
     graph: &mut SyntheticMeshGraph,
     type_guid: &str,
@@ -379,9 +376,6 @@ fn an_operation_scope_changes_the_older_bodies_to_the_first_state_that_it_names(
     }
 }
 
-/// The two mesh references of a face-group scope have no settled order, and an
-/// unknown scope type has no known references. The bodies whose state such a
-/// scope names keep the scope.
 #[test]
 fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
     let changed = |type_guid: &str| {
@@ -419,8 +413,6 @@ fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
     }
 }
 
-/// Each kind of record that no mesh body uses has its own loss. The bodies of
-/// the graph keep their meshes.
 #[test]
 fn every_kind_of_leftover_mesh_record_is_charged() {
     for (type_guid, record, message) in [
@@ -465,7 +457,6 @@ fn every_kind_of_leftover_mesh_record_is_charged() {
     }
 }
 
-/// Add record `index` to the registered type `type_guid`.
 fn register(graph: &mut SyntheticMeshGraph, type_guid: &str, index: u64) {
     let row = graph
         .meta

@@ -12,6 +12,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub mod array;
+/// The least value of a function of one parameter.
+#[doc(hidden)]
+pub mod minimum;
 /// Whole periods of angles and closed parameters.
 #[doc(hidden)]
 pub mod period;
@@ -443,10 +446,6 @@ pub fn scaled_sinh_cosh(
     let tail = (parameter.abs() - third - third).portable_exp();
     let magnitude =
         product_quotient([scale.get(), exponential, exponential, tail], [2.0]).ok_or_else(plain)?;
-    // At this parameter magnitude, the omitted exp(-abs(parameter)) term
-    // is too small to change either rounded product for any finite scale.
-    // The sign of a finite parameter selects the negation, which is the
-    // product with its signum bit for bit.
     let signed = if parameter.is_sign_negative() {
         magnitude.negated()
     } else {

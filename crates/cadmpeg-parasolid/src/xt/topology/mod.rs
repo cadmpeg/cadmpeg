@@ -14,16 +14,17 @@
 #![deny(clippy::disallowed_methods)]
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
+use cadmpeg_ir::ids::{BodyId, CurveId};
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::SumSquaresUnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, SumSquaresUnitVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::pointer;
+use crate::precision::MM_PER_METRE;
 use crate::xmt::{NonNullXmt, XmtTarget};
 use crate::xt::framing::{
     first_schema_declaration, fixed_record_boundary, fixed_record_frames, read_sequence_at,
@@ -55,11 +56,8 @@ use trimmed_curve_state::TrimmedCurveState;
 /// A supported fixed-record node with its XMT identifier and source offset.
 #[derive(Debug, Clone)]
 pub struct Node {
-    /// Parasolid node type.
     kind: NodeKind,
-    /// Stream-scoped XMT identifier.
     xmt: NonNullXmt,
-    /// Checked source span in the inflated stream.
     pos: usize,
     end: usize,
     shift: usize,
@@ -71,9 +69,7 @@ pub struct Node {
 pub struct FaceFields {
     /// Attribute-list reference.
     pub attributes: Option<XmtTarget>,
-    /// Face tolerance in Parasolid metres.
     tolerance: FiniteReal,
-    /// Next face in the owning shell, or the null reference.
     next_face: Option<XmtTarget>,
     pub(crate) loop_xmt: Option<XmtTarget>,
     /// Owning shell reference.
@@ -88,7 +84,6 @@ pub struct FaceFields {
 pub struct EdgeFields {
     /// Attribute-list reference.
     pub attributes: Option<XmtTarget>,
-    /// Edge tolerance in Parasolid metres.
     tolerance: FiniteReal,
     pub(crate) fin: Option<XmtTarget>,
     pub(crate) curve: Option<XmtTarget>,
@@ -97,7 +92,6 @@ pub struct EdgeFields {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CurveEdgeWitness {
     pub(crate) endpoints: [FinitePoint3; 2],
-    /// Serialized edge tolerance in Parasolid metres.
     tolerance: FiniteReal,
 }
 
@@ -108,16 +102,11 @@ pub struct ShellFields {
     pub attributes: Option<XmtTarget>,
     /// Owning body.
     pub body: Option<XmtTarget>,
-    /// Next shell in the owning region.
     next_shell: Option<XmtTarget>,
-    /// First face in the shell.
     first_face: Option<XmtTarget>,
-    /// First fixed shell sentinel.
     sentinel_0: Option<XmtTarget>,
-    /// Second fixed shell sentinel.
     sentinel_1: Option<XmtTarget>,
     pub(crate) region: Option<XmtTarget>,
-    /// Face ownership anchor, or null when ownership uses the FACE chain.
     last_face: Option<XmtTarget>,
 }
 
@@ -126,11 +115,9 @@ pub struct ShellFields {
 pub struct LoopFields {
     /// Attribute-list reference.
     pub attributes: Option<XmtTarget>,
-    /// First fin in the loop.
     fin: Option<XmtTarget>,
     /// Owning face.
     pub face: Option<XmtTarget>,
-    /// Next loop owned by the same face, or the null reference.
     next_loop: Option<XmtTarget>,
 }
 
@@ -165,8 +152,6 @@ pub struct FinFields {
 }
 
 impl FinFields {
-    /// The FIN whose vertex this FIN begins at: its partner, or the
-    /// predecessor in its ring where it names no partner.
     pub(crate) fn opening_fin(&self) -> Option<XmtTarget> {
         self.other
             .filter(|target| u32::from(*target) > 1)
@@ -311,7 +296,6 @@ pub struct VertexFields {
     pub attributes: Option<XmtTarget>,
     pub(crate) fin: Option<XmtTarget>,
     pub(crate) point: Option<XmtTarget>,
-    /// Vertex tolerance in Parasolid metres.
     tolerance: FiniteReal,
 }
 
@@ -462,16 +446,6 @@ impl Node {
         })
     }
 
-    /// The `res_linear` (metres) and `body_type` byte of a BODY record read
-    /// from its fixed fields: some leading references, `res_size`,
-    /// `res_linear`, three references, the byte `1`, the owner reference, the
-    /// body type (`1`, `2`, `3`, or `6`), the state byte, and seven topology
-    /// references. The count of leading references varies with the schema, so
-    /// the reading is the one count whose `res_size` lies in `[1, 1e6]` and
-    /// whose `res_linear` lies in `(0, 1e-2]`, where exactly one count does.
-    ///
-    /// `stream` holds the record at the node's position: the node keeps only
-    /// the fixed prefix that its layout frames.
     pub(crate) fn fixed_body_resolution(&self, stream: &[u8]) -> Option<(f64, u8)> {
         (self.kind == NodeKind::Body).then_some(())?;
         let bytes = stream.get(self.pos..)?;
@@ -784,49 +758,24 @@ enum DecodedFin {
 pub struct Graph {
     nodes: BTreeMap<(NodeKind, u32), Node>,
     by_pos: BTreeMap<usize, (NodeKind, u32)>,
-    /// Record keys grouped by kind in their physical stream order.
     by_kind: BTreeMap<NodeKind, Vec<(NodeKind, u32)>>,
-    /// Pre-decoded FIN forms keyed by FIN XMT identifier.
     fin_cache: HashMap<u32, DecodedFin, FastBuildHasher>,
-    /// XMT identifiers of admitted EDGE records.
     edge_xmts: HashSet<u32, FastBuildHasher>,
-    /// Sole EDGE XMT per curve, or None for multiple edges even if a FIN is invalid.
     edge_by_curve: HashMap<u32, Option<u32>, FastBuildHasher>,
-    /// XMT identifiers of admitted VERTEX records.
     vertex_xmts: HashSet<u32, FastBuildHasher>,
-    /// FACE identities grouped by their SHELL reference, in physical order.
     faces_by_shell: BTreeMap<u32, Vec<u32>>,
     primary_edge_refusals: Vec<(u32, std::ops::Range<usize>)>,
-    /// Supported non-EDGE nodes of a terminated sequence that the graph
-    /// leaves out, by kind, XMT, and byte range.
     primary_node_refusals: Vec<(NodeKind, u32, std::ops::Range<usize>)>,
-    /// The stored `res_linear` (metres) of each BODY node, by XMT.
     body_linear_resolutions: BTreeMap<u32, f64>,
-    /// The stored `body_type` byte of each BODY node, by XMT.
     body_types: BTreeMap<u32, u8>,
     primary_unread_from: Option<usize>,
-    /// Whether the stream opens with no transmit header that primary framing
-    /// reads.
     primary_header_unread: bool,
-    /// The node ranges of a terminated primary sequence.
     primary_records: Option<Vec<std::ops::Range<usize>>>,
-    /// Framed primary node families that state model content no consumer
-    /// reads, by node type.
     primary_family_counts: BTreeMap<u16, u32>,
-    /// Whether the stream's LIMIT schema carries the inserted `term_use`
-    /// field.
     primary_limit_term_use: bool,
-    /// The fields of each framed BODY node, by XMT, that hold a value the
-    /// decode does not project.
     body_unprojected_fields: BTreeMap<u32, Vec<&'static str>>,
-    /// The child BODY nodes, in list order, of each BODY whose `child` list
-    /// reads as the parts of its regions, by XMT.
     body_child_parts: BTreeMap<u32, Vec<u32>>,
-    /// Numeric schema base without established field lists, when the stream
-    /// declares one.
     unestablished_base: Option<crate::records::UnestablishedBase>,
-    /// Direct schema whose node sequence frames with an assumed field-list
-    /// set.
     assumed_schema: Option<crate::records::AssumedSchema>,
 }
 
@@ -932,6 +881,8 @@ pub struct SweptSurface {
     pub section: u32,
     /// Unit sweep direction.
     pub direction: SumSquaresUnitVector3,
+    /// Whether the record states a scale, which the sweep does not apply.
+    pub scale_stated: bool,
     /// Record type-tag offset in the inflated stream.
     pub pos: usize,
 }
@@ -1143,6 +1094,39 @@ impl Graph {
     }
 }
 
+/// Whether `value` is the null real of the format.
+fn is_null_real(value: f64) -> bool {
+    value.to_bits() == crate::xt::driver::MISSING_TOLERANCE.to_bits()
+}
+
+/// Whether the limits of a `SPUN_SURF` select a full revolution: the first
+/// components of `start` and `end`, then `start_param` and `end_param`.
+#[must_use]
+pub fn is_full_revolution(limits: [f64; 4]) -> bool {
+    limits.into_iter().all(is_null_real)
+}
+
+/// The full revolution of `profile` about the unit `axis` through `base`, a
+/// point in metres. `None` where the axis is not a unit vector or the point is
+/// not finite.
+#[must_use]
+pub fn spun_construction(
+    profile: CurveId,
+    base: [f64; 3],
+    axis: [f64; 3],
+) -> Option<AxisRevolutionSurfaceConstruction> {
+    let origin = FinitePoint3::new(Point3::new(
+        base[0] * MM_PER_METRE,
+        base[1] * MM_PER_METRE,
+        base[2] * MM_PER_METRE,
+    ))?;
+    let axis = SumSquaresUnitVector3::new(Vector3::new(axis[0], axis[1], axis[2]))?;
+    let direction = UnitVector3::new(*axis.as_raw())?;
+    Some(AxisRevolutionSurfaceConstruction::from_parts(
+        profile, origin, direction,
+    ))
+}
+
 impl Graph {
     /// Decode validated type-67 swept-surface records.
     pub fn swept_surfaces(&self) -> Vec<SweptSurface> {
@@ -1156,11 +1140,13 @@ impl Graph {
                     direction[1],
                     direction[2],
                 ))?;
-                (section > 1).then_some(())?;
+                let scale = View::f64_be_at(&node.bytes, at + 24)?;
+                (section > 1 && scale.is_finite()).then_some(())?;
                 Some(SweptSurface {
                     xmt: node.xmt(),
                     section,
                     direction,
+                    scale_stated: !is_null_real(scale),
                     pos: node.pos(),
                 })
             })
@@ -1177,7 +1163,6 @@ impl Graph {
                 let profile = pointer::read_at(&node.bytes, &mut at)?;
                 let base = vec3_be_at(&node.bytes, at)?;
                 let axis = vec3_be_at(&node.bytes, at + 24)?;
-                let null = crate::xt::driver::MISSING_TOLERANCE.to_bits();
                 let limits = [
                     View::f64_be_at(&node.bytes, at + 48)?,
                     View::f64_be_at(&node.bytes, at + 72)?,
@@ -1191,7 +1176,7 @@ impl Graph {
                     profile,
                     base,
                     axis,
-                    full_revolution: limits.iter().all(|value| value.to_bits() == null),
+                    full_revolution: is_full_revolution(limits),
                     pos: node.pos(),
                 })
             })
@@ -2646,7 +2631,6 @@ fn candidate_has_valid_family_framing(
             View::f64_be_at(bytes, at)?.is_finite().then_some(())?;
             at += 8;
             skip_sequence_at(bytes, &mut at, 5)?;
-            // A scanned FACE frames only with a stated sense; a schema frames it with any byte.
             let sense = bytes.get(at)?;
             (schema_framed || matches!(sense, b'+' | b'-')).then_some(())?;
         }

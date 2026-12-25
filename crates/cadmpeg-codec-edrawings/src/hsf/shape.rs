@@ -23,7 +23,6 @@ const MAX_INSTANCE_CHAIN: usize = 8;
 #[derive(Debug, Default)]
 pub(super) struct MeshData {
     pub(super) positions: Vec<[f64; 3]>,
-    /// Counter-clockwise triangles.
     pub(super) triangles: Vec<[u32; 3]>,
     pub(super) normals: Option<Vec<[f64; 3]>>,
     pub(super) dropped_normal_shells: usize,
@@ -32,25 +31,15 @@ pub(super) struct MeshData {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ShellError {
-    /// The object id is not in the store.
     Missing,
-    /// The object is not a shell and not an instance of one.
     NotShell,
-    /// The point array length does not match the vertex count.
     Points,
-    /// Quantized point encoding is not supported.
     QuantizedPoints,
-    /// The face list is malformed.
     FaceList,
-    /// Connectivity-compressed face streams are not supported.
     ConnectivityStream,
-    /// A strip index lies outside the shell.
     Index,
-    /// The normal array is malformed.
     Normals,
-    /// The normal compression scheme or bit width is not supported.
     UnsupportedNormals,
-    /// The mesh would exceed the caps.
     TooLarge,
 }
 

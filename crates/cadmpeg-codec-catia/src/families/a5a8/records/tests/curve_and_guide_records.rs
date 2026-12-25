@@ -21,8 +21,6 @@ fn rolling_ball_parsers_reject_scale_relative_radius_disagreement() {
     assert!(crate::families::a5a8::records::a5_freeform_curves(&bytes).is_empty());
 }
 
-/// A small radius widens the relative slack of the radii and not the slack of
-/// the angle.
 #[test]
 fn a_station_checks_its_angle_apart_from_its_radii() {
     let station = |angle: f64| {

@@ -10,7 +10,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
@@ -61,14 +61,8 @@ fn pcurve_weights_are_positive(nurbs: &PcurveNurbs) -> bool {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LaneRefusals {
     notes: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// Refused source records not yet given up.
     given_up: Vec<RefusedFrame>,
-    /// Refusals recorded since the notes were last taken. A refusal's
-    /// give-up is the one entry for the record, so it adds no note.
     refused: usize,
-    /// The kind and offset of every frame the sink has given up or holds, so
-    /// a record two routes or the native decode read and refuse is given up
-    /// once.
     charged: std::collections::BTreeSet<(&'static str, usize)>,
 }
 
@@ -88,7 +82,6 @@ struct RefusedFrame {
     bytes: Vec<u8>,
     cause: cadmpeg_ir::unknown::part::Cause,
     why: cadmpeg_ir::report::loss::LossNote,
-    /// The records the decode drops because they need this record.
     dropped: Vec<cadmpeg_ir::ids::Identity>,
 }
 
@@ -443,7 +436,6 @@ impl LaneRefusals {
         )));
     }
 
-    /// Charge the interior multiplicities that the axes of these degrees assume.
     pub(crate) fn push_nurbs_interiors_inferred(
         &mut self,
         source: usize,
@@ -1201,13 +1193,6 @@ fn non_finite_knots() -> NurbsError {
     NurbsError::Structure("knots contains a non-finite value".to_owned())
 }
 
-/// Normalize the parameter interval for a model-space carrier.
-///
-/// The interval is a value the record states, so a non-finite bound, a bound
-/// pair that does not increase, and a circular sweep this reader cannot
-/// normalize are each a refused record named in the sink, not a record of
-/// another kind. The remaining `None` exits re-read a domain the IR carrier
-/// already refined.
 pub(crate) fn canonical_model_curve_range(
     geometry: &CurveGeometry,
     range: [f64; 2],
@@ -1258,12 +1243,6 @@ pub(crate) fn canonical_model_curve_range(
     })()
 }
 
-/// Reverse a curve construction, and map an increasing `range` onto it.
-///
-/// A helix uses the angle itself as the curve parameter. It is reversed over
-/// its complete angular domain, which changes the radial frame, axial rise, and
-/// handedness and keeps the domain. A surface curve is reversed as `-t` with its
-/// support pcurves. Other procedural curve families return `None`.
 pub(crate) fn reverse_procedural_definition(
     definition: &ProceduralCurveDefinition,
     range: [f64; 2],
@@ -1463,28 +1442,6 @@ pub(crate) fn nurbs_surface_parameter_domain(surface: &NurbsSurface) -> Option<[
         .into_iter()
         .all(|[lower, upper]| lower < upper)
         .then_some(domains)
-}
-
-pub(crate) fn nearest_pole_parameters(surface: &NurbsSurface, point: Point3) -> Option<Point2> {
-    let mut nearest: Option<(f64, [usize; 2])> = None;
-    for u in 0..surface.u_count() {
-        for v in 0..surface.v_count() {
-            let distance = surface.pole(u, v)?.get().distance(point);
-            if nearest.is_none_or(|(least, _)| distance < least) {
-                nearest = Some((distance, [u, v]));
-            }
-        }
-    }
-    let [u, v] = nearest?.1;
-    let abscissa = |knots: &[f64], degree: u32, index: usize| {
-        let inner = knots.get(index + 1..=index + usize::try_from(degree).ok()?)?;
-        let mean = inner.iter().sum::<f64>() / f64::from(degree);
-        mean.is_finite().then_some(mean)
-    };
-    Some(Point2::new(
-        abscissa(surface.u_knots(), surface.u_degree(), u)?,
-        abscissa(surface.v_knots(), surface.v_degree(), v)?,
-    ))
 }
 
 pub(crate) fn pole_count(multiplicities: &[u32], degree: u32) -> Option<u32> {

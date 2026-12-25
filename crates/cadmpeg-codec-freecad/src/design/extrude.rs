@@ -22,7 +22,6 @@ pub(super) enum ExtrudeClass {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadDirectionSource {
     Custom,
-    /// The direction-link selection.
     Edge(ReadSelection),
     ProfileNormal,
 }
@@ -65,7 +64,6 @@ pub(super) enum ReadTermination {
     },
 }
 
-/// The properties that state one side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SideNames {
     pub(super) length: &'static str,
@@ -83,7 +81,6 @@ const PAD_SECOND: SideNames = SideNames {
     offset: "Offset2",
     taper: "TaperAngle2",
 };
-/// A part extrusion has no offset, so its `offset` names no property.
 const PART_FORWARD: SideNames = SideNames {
     length: "LengthFwd",
     offset: "",
@@ -95,8 +92,6 @@ const PART_REVERSE: SideNames = SideNames {
     taper: "TaperAngleRev",
 };
 
-/// One side: its termination and its draft, where the taper property is not
-/// the stored zero.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadSide {
     pub(super) names: SideNames,
@@ -132,7 +127,6 @@ pub(crate) struct ReadExtrude {
     pub(super) allow_multi_profile_faces: Option<bool>,
 }
 
-/// The profile and the document facts both extent readers share.
 struct Carried {
     profile: ReadProfile,
     profile_normal: Option<Vector3>,
@@ -297,19 +291,8 @@ fn part_extrusion(
     )))
 }
 
-/// Length in millimetres below which `FreeCAD` takes a part extrusion length
-/// for zero.
 const PART_LENGTH_CONFUSION: f64 = 1e-7;
 
-/// The extent that `LengthFwd` and `LengthRev` state, and whether it runs
-/// against the stored direction. `drafts` are the tapers in the same order.
-///
-/// The body is the prism from `-LengthRev` to `LengthFwd` along the direction.
-/// Where the sum of the lengths is negative, the prism runs against the
-/// direction: the same body has the opposite direction, lengths and tapers.
-/// Where the lengths have opposite signs, both ends are on one side of the
-/// profile, and `FreeCAD` drafts a loft that does not go through the profile;
-/// that draft has no neutral form.
 fn part_extent(
     [forward, reverse]: [f64; 2],
     direction_magnitude: Option<f64>,
@@ -447,8 +430,12 @@ fn pad(
             source: ReadDirectionSource::Edge(links.selection(reference_axis)),
         }
     } else {
+        let uses_part_2d_object = super::profile_target(properties)
+            .and_then(|(_, target)| links.kinds.get(target).copied())
+            .is_some_and(|kind| matches!(kind, "Part::Part2DObject" | "Part::Part2DObjectPython"));
         let normal = match profile.whole() {
             ReadProfile::Sketch(_) | ReadProfile::Native(_) => *profile_normal,
+            ReadProfile::Feature(_) if uses_part_2d_object => *profile_normal,
             ReadProfile::Feature(_) | ReadProfile::Unresolved(_) | ReadProfile::Elements { .. } => {
                 return Ok(None)
             }
@@ -521,7 +508,6 @@ fn finish(
     }
 }
 
-/// Side 1 or 2 of a pad or a pocket.
 fn pad_side(
     ctx: &DecodeContext<'_>,
     kind: &str,
@@ -540,7 +526,6 @@ fn pad_side(
     )?);
     let names = if side == 1 { PAD_FIRST } else { PAD_SECOND };
     let angle = match (taper_angle(ctx, properties, names.taper)?, &termination) {
-        // `FreeCAD` takes the taper only of a side that has a length or goes through all.
         (None, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => return Ok(None),
         (angle, _) => angle,
     };
@@ -607,14 +592,10 @@ fn termination(
     })
 }
 
-/// The draft of a side with taper `angle`. `FreeCAD` writes every taper property
-/// and states "no draft" as `0`.
 fn draft(angle: SlopeAngle) -> Option<SlopeAngle> {
     Some(angle).filter(|angle| angle.get() != 0.0)
 }
 
-/// The taper stored under `key` in degrees, zero where the property is absent.
-/// `None` where it is a right angle or more, which `FreeCAD` does not extrude.
 fn taper_angle(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],

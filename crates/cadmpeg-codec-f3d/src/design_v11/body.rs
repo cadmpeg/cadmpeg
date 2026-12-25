@@ -82,13 +82,9 @@ pub(super) struct Source<'a> {
     marks: Vec<(&'static str, Exactness)>,
     pub(super) assumed: Vec<LossNote>,
     pub(super) bound_move_faces: bool,
-    /// Whether the reading takes each limit face that lacks a name of its
-    /// recipe as absent from the input state.
     absent_limits: bool,
 }
 
-/// `vector` of the component with the pose `source`, in the frame of the
-/// component with the pose `owner`.
 fn turned(
     owner: SketchPlacementMatrix,
     source: SketchPlacementMatrix,
@@ -145,8 +141,6 @@ impl<'a> Source<'a> {
             .push(code.note(format!("feature {}: {text}.", self.feature)));
     }
 
-    /// The unit vector of the solved direction `vector`, stored in `frame`, in
-    /// the frame of the component that owns the feature.
     pub(super) fn owner_vector(
         &mut self,
         vector: [FiniteReal; 3],
@@ -189,8 +183,6 @@ impl<'a> Source<'a> {
         Some(resolved)
     }
 
-    /// Other stored facts than the record of `field`, a path in the operation,
-    /// determine its value with `exactness`.
     pub(super) fn mark(&mut self, field: &'static str, exactness: Exactness) {
         self.marks.push((field, exactness));
     }
@@ -1542,8 +1534,6 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
             .as_ref()
             .and_then(|direction| direction.value)
             .and_then(|vector| source.owner_vector(vector, &stored.direction_frame));
-        // A complete input run gives the selections of the direction. Otherwise
-        // the carrier of the vector stands beside the inputs that are read.
         let count = stored
             .inputs
             .iter()
@@ -1554,8 +1544,6 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
             .filter(|_| !selected)
             .chain(stored.inputs.iter().map(|input| &input.value))
             .filter(|reference| !matches!(reference, DesignSplitFaceDirectionReference::Null));
-        // One input is parallel to the direction. Several inputs, such as two
-        // points, give it together.
         let sole = selected && count == 1;
         let role = sole.then_some((Subject::Whole, Relation::Parallel));
         let inputs = references

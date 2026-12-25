@@ -87,11 +87,8 @@ fn rule_id() -> SheetMetalRuleId {
 /// The variable identified by a record's `key` field (§15.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TableKey {
-    /// Physical-property record in group 2 (ids 1..=3).
     Physical(usize),
-    /// Sheet-metal rule record in group 0 (ids 4..=13).
     SheetMetal(usize),
-    /// Unrelated variable record in group 0 (id 1 or ids 14..=255).
     Other,
 }
 
@@ -499,23 +496,31 @@ fn insert_bend(
     )?;
     let sketch = crate::sketches::stated_sketch(ir, id, profile, "insert bend")?;
     let selected_ids = entity_pick_filter(ir, &sketch, &selection);
-    let mut lines = ir.design.sketch_entities.iter().filter(|entity| {
-        let in_profile = match &selected_ids {
-            Some(ids) => ids.contains(&entity.id),
-            None => entity.sketch == sketch,
-        };
-        in_profile
-            && matches!(
-                entity.definition,
-                EntityDefinition::Free(PlanarCurve::Line { .. })
-            )
-    });
-    let line_entity = lines
-        .next()
-        .ok_or_else(|| "the insert-bend profile states no line".to_owned())?;
-    if lines.next().is_some() {
-        return Err("the insert-bend profile states more than one line".to_owned());
+    let mut lines: Vec<_> = ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| {
+            let in_profile = match &selected_ids {
+                Some(ids) => ids.contains(&entity.id),
+                None => entity.sketch == sketch,
+            };
+            in_profile
+                && matches!(
+                    entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Line { .. })
+                )
+        })
+        .collect();
+    // The sketch reader marks a lone line as construction where no boundary curve joins it.
+    if lines.len() > 1 {
+        lines.retain(|entity| entity.construction != Some(true));
     }
+    let line_entity = match lines.as_slice() {
+        [line] => *line,
+        [] => return Err("the insert-bend profile states no bend line".to_owned()),
+        _ => return Err("the insert-bend profile states more than one line".to_owned()),
+    };
     let radius_metres = double_slot(
         cluster,
         types,

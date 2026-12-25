@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The witness of a picked edge.
+//! The witness of a picked edge or face.
 
 use cadmpeg_core::decode::ResourceLimit;
 
 use super::Witness;
 use crate::eval::edge_sample::{edge_interval, middle};
-use crate::geometry::{Curve, SolvedCurveGeometry};
+use crate::geometry::{
+    Curve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use crate::math::Point3;
-use crate::topology::Edge;
+use crate::topology::{Edge, Face, Sense};
 use crate::units::{FinitePoint3, UnitVector3};
 
 impl Witness {
@@ -39,6 +41,50 @@ impl Witness {
             endpoints,
             ..Self::default()
         })
+    }
+
+    /// The witness of `face` on `surface`: the surface, the origin or center
+    /// of an analytic one, and its axis. The axis of a plane is the outward
+    /// normal of the face. The origin need not lie on the face.
+    #[must_use]
+    pub fn of_face(face: &Face, surface: &SurfaceGeometry) -> Self {
+        let Some(solved) = surface.solved() else {
+            return Self::default();
+        };
+        let flat = solved.flattened();
+        let (point, direction) = match flat.as_deref() {
+            Some(SolvedSurfaceGeometry::Plane(plane)) => {
+                let normal = *plane.frame().axis();
+                let outward = match face.sense {
+                    Sense::Forward => normal,
+                    Sense::Reversed => normal.reversed(),
+                };
+                (Some(plane.origin()), Some(outward))
+            }
+            Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
+                (Some(cylinder.origin()), Some(*cylinder.frame().axis()))
+            }
+            Some(SolvedSurfaceGeometry::Cone(cone)) => {
+                (Some(cone.origin()), Some(*cone.frame().axis()))
+            }
+            Some(SolvedSurfaceGeometry::Sphere(sphere)) => (Some(sphere.center()), None),
+            Some(SolvedSurfaceGeometry::Torus(torus)) => {
+                (Some(torus.center()), Some(*torus.frame().axis()))
+            }
+            Some(
+                SolvedSurfaceGeometry::Nurbs(_)
+                | SolvedSurfaceGeometry::Polygonal(_)
+                | SolvedSurfaceGeometry::Transformed(_)
+                | SolvedSurfaceGeometry::Unknown { .. },
+            )
+            | None => (None, None),
+        };
+        Self {
+            point,
+            direction,
+            surface: InlineSurface::from_solved(flat.as_deref().unwrap_or(solved)),
+            ..Self::default()
+        }
     }
 }
 

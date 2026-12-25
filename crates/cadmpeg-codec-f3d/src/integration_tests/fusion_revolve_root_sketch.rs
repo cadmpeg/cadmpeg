@@ -71,7 +71,6 @@ fn a_revolve_places_its_profile_and_its_axis_as_at_the_cut() {
     assert_eq!(frame.x_axis, UnitVector3::X_AXIS);
     assert_eq!(frame.y_axis, UnitVector3::Y_AXIS);
 
-    // The axis is the side y = 2 mm of the rectangle in the root component.
     let value = axis.resolved.as_ref().expect("the line of the axis");
     let (origin, direction) = (value.origin.get(), *value.direction.as_raw());
     assert!((origin.y - 2.0).abs() < 1e-9 && origin.z.abs() < 1e-9);

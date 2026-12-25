@@ -281,8 +281,6 @@ fn cylinder_frame_agrees_with_model(
     dot(radial, radial).sqrt() <= EPS_CYLINDER_CARRIER * scale
 }
 
-/// The direction and the distance from plane `start` to plane `end`, when the
-/// sine between their normals is at most `parallel_sine` and they are apart.
 pub(in crate::decode) fn plane_travel(
     start: PlaneEquation,
     end: PlaneEquation,
@@ -316,8 +314,6 @@ pub(super) fn ordered_parallel_cap_extent(
     Some((ExtrudeExtent::OneSided(length), direction))
 }
 
-/// The one table of a feature that names ordered extrusion caps, with its start
-/// and end cap entries.
 fn ordered_cap_table<'a>(
     scan: &'a ContainerScan<'_>,
     feature_id: u32,
@@ -359,8 +355,6 @@ fn standard_envelope<'a>(
 
 struct PlaneBox {
     corners: [[f64; 3]; 2],
-    /// Whether the two corners are equal on each axis, when the stored scalars
-    /// decide it.
     equal: [Option<bool>; 3],
 }
 
@@ -396,7 +390,7 @@ impl PlaneBox {
     }
 
     fn held_axis(&self) -> Option<usize> {
-        exactly_one((0..3).filter(|&axis| self.equal[axis] == Some(true)))
+        crate::surface::sole_held_axis(self.equal)
     }
 
     fn runs_along(&self, axis: usize) -> bool {

@@ -34,7 +34,6 @@ pub fn part_definition(id: &str, bodies: Vec<BodyId>) -> ProductDefinition {
     definition
 }
 
-/// Moves each identity of the unit cube into the `spare` namespace.
 struct IntoSpare<'c> {
     ctx: &'c DecodeContext<'c>,
 }

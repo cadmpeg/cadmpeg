@@ -594,8 +594,6 @@ fn a_driver_edit_keeps_an_angle_whose_text_is_a_length() {
     }
 }
 
-/// A partial turn whose sense no record stores leaves the span of the revolve
-/// unread, which does not refuse the edit that makes it.
 #[test]
 fn a_full_revolve_made_partial_is_written() {
     let source = part(
@@ -617,7 +615,6 @@ fn a_full_revolve_made_partial_is_written() {
     assert_eq!(turn.unstated, Some(Unstated::Members));
 }
 
-/// The display sign of a dimension stays before the literal of its edit.
 #[test]
 fn an_edited_value_keeps_the_display_sign_of_its_record() {
     let source = part(
@@ -635,8 +632,6 @@ fn an_edited_value_keeps_the_display_sign_of_its_record() {
     assert_eq!(parameters["Diameter"], "<MOD-DIAM>4mm");
 }
 
-/// A native edit is written where no design edit writes the same field, and
-/// the design edit where one does.
 #[test]
 fn a_design_edit_precedes_a_native_edit_of_the_same_field() {
     let source = part(

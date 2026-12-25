@@ -67,19 +67,8 @@ const MEMBER_SEPARATOR: &str = ",";
 /// twenty-two.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum F3dDialect {
-    /// Root `Manifest.dat` whose version, kind, and extension fields equal
-    /// `3-2-0-0`, `FusionDocType`, and `.f3d`.
     Manifest3200,
-    /// No root `Manifest.dat`; the F3Z manifest set plus a root-level `*.f3d`.
     F3zMultiDocument,
-    /// Mandatory totality row: a top-level manifest that declares a version
-    /// this codec does not know, and that the `3-2-0-0` layout parsed anyway.
-    ///
-    /// The document is read, so the row carries a match. The strategy applied
-    /// to it is the one [`Self::Manifest3200`] declares, which the document's
-    /// own declaration does not name, so the admission is
-    /// [`Admission::Unverified`] and [`dialect_loss`] charges the
-    /// recovery.
     Unknown,
 }
 

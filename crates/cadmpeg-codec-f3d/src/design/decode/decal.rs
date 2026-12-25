@@ -714,9 +714,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// With the scope index 257, the bytes from the f32 value `1.0` also read as a
-    /// zero byte, an f32 value that ends with the marker of the reference, and a
-    /// reference to record 1.
     #[test]
     fn a_placement_record_that_two_layouts_close_keeps_its_one_frame() {
         let mut placement = placement_record(false, 0, [0, 1, 4]);
@@ -737,8 +734,6 @@ pub(crate) mod tests {
         assert_eq!(placement.origin, [1.0, 2.0, 0.0]);
     }
 
-    /// The first and the last vertex of the triangle are (0.25, 0.75) and
-    /// (0.5, 0.5).
     #[test]
     fn the_turn_of_the_covered_triangles_proves_the_outward_normal() {
         let base = placement_record(false, 0, [1, 1, 4]);

@@ -2,6 +2,7 @@
 //! Rhino V1 flat geometry and direct-record decoding.
 
 mod annotations;
+mod document;
 mod preclass;
 
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -23,6 +24,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use cadmpeg_ir::tessellation::Tessellation;
@@ -66,9 +68,6 @@ const TCODE_LEGACY_SRFSTUFF: u32 = 0x0001_0107;
 const TCODE_MESH_OBJECT: u32 = 0x0010_0015;
 const TCODE_COMPRESSED_MESH_GEOMETRY: u32 = 0x0010_0017;
 const TCODE_UNIT_AND_TOLERANCES: u32 = 0x0200_0010;
-const TCODE_NAMED_CPLANE: u32 = 0x0200_0004;
-const TCODE_NAMED_VIEW: u32 = 0x0200_0005;
-const TCODE_VIEWPORT: u32 = 0x0200_0006;
 const TCODE_ENDOFTABLE: u32 = 0xffff_ffff;
 const TCODE_ENDOFFILE: u32 = 0x8000_7fff;
 const TCODE_TEXT_BLOCK: u32 = 0x0020_0004;
@@ -81,13 +80,6 @@ const TCODE_RHINOIO_OBJECT_NURBS_CURVE: u32 = 0x0002_0008;
 const TCODE_RHINOIO_OBJECT_NURBS_SURFACE: u32 = 0x0002_0009;
 const TCODE_RHINOIO_OBJECT_BREP: u32 = 0x0002_000b;
 const TCODE_RHINOIO_OBJECT_DATA: u32 = 0x0002_fffe;
-
-fn is_v1_presentation_setting(typecode: u32) -> bool {
-    matches!(
-        typecode,
-        TCODE_NAMED_CPLANE | TCODE_NAMED_VIEW | TCODE_VIEWPORT
-    )
-}
 
 fn legacy_identity_key(value: impl Into<String>) -> Result<IdentityKey, CodecError> {
     IdentityKey::try_new(value.into())
@@ -304,6 +296,7 @@ enum V1DirectPayload {
     NurbsCurve(V1NurbsCurve),
     NurbsSurface(V1NurbsSurface),
     NurbsBrep(V1NurbsBrep),
+    Document(Box<document::V1DocumentPayload>),
 }
 
 #[derive(Debug, Serialize)]
@@ -313,6 +306,22 @@ struct V1DirectRecord {
     typecode: u32,
     document_scale: PositiveReal,
     payload: V1DirectPayload,
+}
+
+impl V1DirectRecord {
+    fn new(
+        chunk: &crate::chunks::Chunk,
+        document_scale: MillimeterScale,
+        payload: V1DirectPayload,
+    ) -> Self {
+        Self {
+            id: format!("rhino:legacy:v1-record#{}", v1_record_key(chunk)),
+            source_offset: cadmpeg_core::decode::u64_from_index(chunk.header_start),
+            typecode: chunk.typecode,
+            document_scale: document_scale.positive(),
+            payload,
+        }
+    }
 }
 
 fn malformed(error: &FramingError) -> CodecError {
@@ -357,7 +366,7 @@ fn v1_string(reader: &mut BoundedReader<'_>, label: &str) -> Result<V1String, Co
 fn v1_plane(reader: &mut BoundedReader<'_>) -> Result<V1Plane, CodecError> {
     let mut values = [FiniteReal::ZERO; 9];
     for value in &mut values {
-        *value = v1_f64(reader, "annotation plane coordinate")?;
+        *value = v1_f64(reader, "plane coordinate")?;
     }
     Ok(V1Plane {
         origin: [values[0], values[1], values[2]],
@@ -550,7 +559,6 @@ fn v1_annotation(
     }
 }
 
-/// The type and the offset of `chunk`, which name its records.
 fn v1_record_key(chunk: &crate::chunks::Chunk) -> IdentityKey {
     let typecode = chunk.typecode.to_be_bytes();
     let header = chunk.header_start.to_be_bytes();
@@ -559,7 +567,6 @@ fn v1_record_key(chunk: &crate::chunks::Chunk) -> IdentityKey {
         .dash(IdentityKey::hex_byte(header[0]).with_hex_bytes(&header[1..]))
 }
 
-/// The identity of the retained record of `chunk`.
 fn v1_record_id(chunk: &crate::chunks::Chunk) -> UnknownId {
     UnknownId::compose(
         &cadmpeg_ir::identity_namespace!("rhino", "legacy", "record"),
@@ -590,21 +597,18 @@ impl V1Records<'_, '_> {
         )
     }
 
-    /// Keeps the bytes of a record that the reader transfers.
     fn keep_typed(&mut self, chunk: &crate::chunks::Chunk) -> Result<(), CodecError> {
         let record = self.retain(chunk)?;
         self.typed.push(record);
         Ok(())
     }
 
-    /// Keeps the bytes of a record that the reader does not transfer.
     fn keep_opaque(&mut self, chunk: &crate::chunks::Chunk) -> Result<(), CodecError> {
         let record = self.retain(chunk)?;
         self.opaque.push(record);
         Ok(())
     }
 
-    /// Gives up the record `chunk` for `cause` with the `code` text `message`.
     fn give_up(
         &mut self,
         chunk: &crate::chunks::Chunk,
@@ -625,8 +629,6 @@ impl V1Records<'_, '_> {
         Ok(())
     }
 
-    /// Gives up the `family` record `chunk`, which `error` refuses. A resource
-    /// limit ends the decode.
     fn refuse(
         &mut self,
         chunk: &crate::chunks::Chunk,
@@ -673,7 +675,7 @@ fn child_with_type(
     } else {
         data.len()
     };
-    while offset < end {
+    while offset < range.end {
         let chunk = chunk_at(data, offset, end, ArchiveVersion::V1, false)
             .map_err(|error| malformed(&error))?;
         if chunk.typecode == typecode {
@@ -1383,13 +1385,7 @@ fn v1_direct_record(
             )));
         }
     };
-    Ok(V1DirectRecord {
-        id: format!("rhino:legacy:v1-record#{}", v1_record_key(chunk)),
-        source_offset: cadmpeg_core::decode::u64_from_index(chunk.header_start),
-        typecode: chunk.typecode,
-        document_scale: document_scale.positive(),
-        payload,
-    })
+    Ok(V1DirectRecord::new(chunk, document_scale, payload))
 }
 
 fn legacy_surface(
@@ -1547,14 +1543,12 @@ fn curve_domain(curve: &NurbsCurve) -> Result<[f64; 2], CodecError> {
     Ok([curve.knots()[degree], curve.knots()[end]])
 }
 
-/// [`curve_domain`] as a stored interval.
 fn curve_interval(curve: &NurbsCurve) -> Result<Interval, CodecError> {
     FiniteVector::new(curve_domain(curve)?)
         .map(Interval)
         .ok_or_else(|| CodecError::malformed("V1 curve domain is not finite"))
 }
 
-/// The points of `curve` at the two ends of its domain.
 fn curve_ends(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
@@ -1567,7 +1561,6 @@ fn curve_ends(
     Ok([point(start)?, point(end)?])
 }
 
-/// The Brep carrier of a joined curve.
 fn curve_carrier(joined: NurbsJoin) -> RawBrepCarrier {
     RawBrepCarrier::Decoded(DecodedGeometry::Curve {
         curve: DecodedCurve::leaf(
@@ -1577,7 +1570,6 @@ fn curve_carrier(joined: NurbsJoin) -> RawBrepCarrier {
     })
 }
 
-/// The Brep carrier of a surface.
 fn surface_carrier(surface: NurbsSurface) -> RawBrepCarrier {
     RawBrepCarrier::Decoded(DecodedGeometry::Surface {
         surface: DecodedSurface::Typed {
@@ -1587,12 +1579,10 @@ fn surface_carrier(surface: NurbsSurface) -> RawBrepCarrier {
     })
 }
 
-/// The index of the next row of a Brep table that has `len` rows.
 fn next_index(len: usize) -> Result<i32, CodecError> {
     i32::try_from(len).map_err(|_| CodecError::malformed("V1 Brep table index overflow"))
 }
 
-/// A stored Brep tolerance in millimetres, or 0 where the record states none.
 fn stated_tolerance(value: f64) -> f64 {
     if value.is_finite() && value > 0.0 {
         value
@@ -1601,7 +1591,6 @@ fn stated_tolerance(value: f64) -> f64 {
     }
 }
 
-/// Reads a V1 shell or face record into the tables of a Brep, in stored order.
 struct LegacyBrepReader<'c, 'a> {
     ctx: &'c DecodeContext<'a>,
     data: &'c [u8],
@@ -1783,8 +1772,6 @@ impl LegacyBrepReader<'_, '_> {
         Ok(())
     }
 
-    /// Reads the faces of a shell. A shell chunk pairs the trims that its faces
-    /// share.
     fn shell(&mut self, range: Range<usize>) -> Result<(), CodecError> {
         let stuff = child_with_type(self.data, range, TCODE_LEGACY_SHLSTUFF)?.ok_or_else(|| {
             CodecError::Malformed("V1 shell has no shell-stuff chunk".to_string())
@@ -1811,8 +1798,6 @@ impl LegacyBrepReader<'_, '_> {
         Ok(())
     }
 
-    /// Puts the trims of `kind` from `first` on the edges of their `mates`. A
-    /// pair shares an edge where one of its trims has no edge of its own.
     fn glue(&mut self, kind: RawTrimKind, first: usize, mates: &[usize]) {
         let trims = &mut self.brep.trims;
         let glued = (first..trims.len())
@@ -1843,8 +1828,6 @@ impl LegacyBrepReader<'_, '_> {
     }
 }
 
-/// The pairing of the shared trims of a face or a shell, as the position of the
-/// mate of each of them.
 fn legacy_mates(reader: &mut BoundedReader<'_>, label: &str) -> Result<Vec<usize>, CodecError> {
     let count = usize::try_from(reader.i32().map_err(|error| malformed(&error))?)
         .map_err(|_| CodecError::malformed(format_args!("invalid V1 {label} count")))?;
@@ -1900,7 +1883,6 @@ fn legacy_brep(
     Ok((brep, warnings))
 }
 
-/// The source of an entity that the retained record `record` states.
 fn v1_association(record: &UnknownId) -> Result<SourceObjectAssociation, CodecError> {
     Ok(SourceObjectAssociation {
         geometry_role: None,
@@ -1911,8 +1893,6 @@ fn v1_association(record: &UnknownId) -> Result<SourceObjectAssociation, CodecEr
     })
 }
 
-/// Adds the topology of `brep`, which the source record `record` states in
-/// millimetres, to `ir`, and returns its losses.
 fn transfer_brep(
     expand: crate::mesh::MeshExpand<'_>,
     ir: &mut CadIr,
@@ -1950,7 +1930,6 @@ fn transfer_brep(
     Ok(losses)
 }
 
-/// A loss for each of `warnings`.
 fn diagnostic_losses(warnings: &Diagnostics) -> impl Iterator<Item = LossNote> + '_ {
     warnings.iter().map(|warning| {
         warning
@@ -2129,7 +2108,6 @@ fn wire_body_ids(key: &IdentityKey) -> WireBodyIds {
     }
 }
 
-/// A curve with the interval and the ends of its one edge.
 struct WireCurve {
     curve: NurbsCurve,
     range: cadmpeg_ir::topology::ParameterInterval,
@@ -2145,7 +2123,6 @@ impl WireCurve {
     }
 }
 
-/// Adds a body of one edge on `wire` to `ir`.
 fn push_wire_curve(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -2207,8 +2184,6 @@ fn push_wire_curve(
     Ok(())
 }
 
-/// Adds what the direct record `record` states to `ir` under `key`, and returns
-/// its losses.
 fn transfer_direct(
     expand: crate::mesh::MeshExpand<'_>,
     ir: &mut CadIr,
@@ -2252,10 +2227,10 @@ fn transfer_direct(
             let brep = preclass::brep(brep, chunk, scale).map_err(geometry_error)?;
             transfer_brep(expand, ir, annotations, &brep, key, &v1_record_id(chunk))
         }
+        V1DirectPayload::Document(_) => Ok(Vec::new()),
     }
 }
 
-/// Decodes the V1 flat geometry stream.
 pub(crate) fn decode_v1(
     expand: crate::mesh::MeshExpand<'_>,
     token: NativeToken,
@@ -2296,6 +2271,9 @@ pub(crate) fn decode_v1(
     let mut decoded_nurbs_curves = 0_usize;
     let mut decoded_nurbs_surfaces = 0_usize;
     let mut decoded_nurbs_breps = 0_usize;
+    let mut decoded_document_records = 0_usize;
+    let mut layer_count = 0_i64;
+    let mut items_on_layer = BTreeMap::<i64, Vec<PresentationItem>>::new();
     let mut omitted = BTreeMap::<u32, usize>::new();
     let mut direct_records = Vec::new();
     let mut records = V1Records {
@@ -2323,6 +2301,8 @@ pub(crate) fn decode_v1(
             offset = chunk.next_offset();
             continue;
         }
+        let first_body = ir.geometry.bodies.len();
+        let first_mesh = ir.model.tessellations.len();
         if chunk.typecode == TCODE_UNIT_AND_TOLERANCES && !chunk.short() {
             let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)
                 .map_err(|error| malformed(&error))?;
@@ -2359,16 +2339,22 @@ pub(crate) fn decode_v1(
                 "angular",
                 &mut tolerance_losses,
             );
-        } else if is_v1_presentation_setting(chunk.typecode) && !chunk.short() {
-            records.give_up(
-                &chunk,
-                Cause::Undecoded,
-                RhinoLossCode::PresentationRecordDropped,
-                format_args!(
-                    "V1 presentation typecode {:#010x} has no typed reading",
-                    chunk.typecode
-                ),
-            )?;
+        } else if document::is_document_record(chunk.typecode) {
+            match document::decode(data, &chunk, layer_count) {
+                Ok(payload) => {
+                    ctx.charge_entities(1, "Rhino V1 document record")?;
+                    direct_records.push(V1DirectRecord::new(
+                        &chunk,
+                        scale,
+                        V1DirectPayload::Document(Box::new(payload)),
+                    ));
+                    records.keep_typed(&chunk)?;
+                    decoded_document_records += 1;
+                }
+                Err(error) => records.refuse(&chunk, "document record", error)?,
+            }
+            // An unreadable layer keeps its index, so later layers keep theirs.
+            layer_count += i64::from(chunk.typecode == document::LAYER);
         } else if chunk.typecode == TCODE_RH_POINT && !chunk.short() {
             let position = match legacy_point(data, chunk.body(), scale) {
                 Ok(position) => position,
@@ -2463,7 +2449,6 @@ pub(crate) fn decode_v1(
                 Err(error) => records.refuse(&chunk, "direct record", error)?,
             }
         } else if chunk.typecode == TCODE_LEGACY_CRV && !chunk.short() {
-            // Every segment is admitted before the first one enters the model.
             let wires =
                 legacy_curve_segments(data, chunk.body().clone(), scale).and_then(|segments| {
                     segments
@@ -2533,8 +2518,29 @@ pub(crate) fn decode_v1(
             count_v1_omission(&mut omitted, chunk.typecode);
             records.keep_opaque(&chunk)?;
         }
+        let bodies = ir.geometry.bodies[first_body..].iter();
+        let meshes = ir.model.tessellations[first_mesh..].iter();
+        let items = bodies
+            .map(|body| PresentationItem::Body {
+                body: body.id.clone(),
+            })
+            .chain(meshes.map(|mesh| PresentationItem::Tessellation {
+                tessellation: mesh.id.clone(),
+            }))
+            .collect::<Vec<_>>();
+        if !items.is_empty() {
+            match document::layer_reference(data, &chunk) {
+                Ok(Some(layer)) => items_on_layer.entry(layer).or_default().extend(items),
+                Ok(None) => {}
+                Err(error) => records
+                    .diagnostics
+                    .push(format!("V1 object attributes at offset {offset}: {error}")),
+            }
+        }
         offset = chunk.next_offset();
     }
+    ir.model.presentation_layers =
+        document::presentation_layers(ctx, &direct_records, items_on_layer)?;
     if !direct_records.is_empty() {
         let namespace = ir.native.own_mut(token);
         namespace
@@ -2567,15 +2573,9 @@ pub(crate) fn decode_v1(
         );
     }
     for (typecode, count) in omitted {
-        losses.push(if is_v1_presentation_setting(typecode) {
-            RhinoLossCode::PresentationRecordDropped.note(format_args!(
-                "V1 presentation typecode {typecode:#010x}: {count} record(s) retained as opaque"
-            ))
-        } else {
-            RhinoLossCode::ObjectFamilyNotTransferred.note(format_args!(
-                "V1 typecode {typecode:#010x}: {count} flat geometry records not transferred"
-            ))
-        });
+        losses.push(RhinoLossCode::ObjectFamilyNotTransferred.note(format_args!(
+            "V1 typecode {typecode:#010x}: {count} records not transferred"
+        )));
     }
     losses.append(&mut tolerance_losses);
     losses.append(&mut brep_losses);
@@ -2583,7 +2583,7 @@ pub(crate) fn decode_v1(
     let mut notes = Vec::new();
     notes.push(format!("decoded {decoded} V1 point records, {decoded_curves} curve segments, {decoded_meshes} meshes, and {decoded_breps} Breps"));
     if !direct_records.is_empty() {
-        notes.push(format!("typed {decoded_annotations} V1 annotations, {decoded_nurbs_curves} pre-class NURBS curves, {decoded_nurbs_surfaces} pre-class NURBS surfaces, and {decoded_nurbs_breps} pre-class NURBS Breps"));
+        notes.push(format!("typed {decoded_annotations} V1 annotations, {decoded_nurbs_curves} pre-class NURBS curves, {decoded_nurbs_surfaces} pre-class NURBS surfaces, {decoded_nurbs_breps} pre-class NURBS Breps, and {decoded_document_records} document records"));
     }
     if opaque_count > 0 {
         notes.push(format!("retained metadata/digests for {opaque_count} unsupported V1 records; complete bytes for {opaque_bytes}"));
@@ -2620,7 +2620,6 @@ pub(crate) fn decode_v1(
         .iter()
         .map(|record| record.id().clone())
         .collect::<Vec<_>>();
-    // The records are the file's own bytes, so their owner is the root.
     source_fidelity.retain_unknown_records("", records.opaque.into_iter().chain(records.typed))?;
     for id in untyped {
         source_fidelity.mark_untyped(id.as_str(), [cadmpeg_core::decode::ArenaClass::Model])?;
@@ -2673,11 +2672,10 @@ mod tests {
         TCODE_LEGACY_BNDSTUFF, TCODE_LEGACY_CRV, TCODE_LEGACY_CRVSTUFF, TCODE_LEGACY_FAC,
         TCODE_LEGACY_FACSTUFF, TCODE_LEGACY_SHL, TCODE_LEGACY_SHLSTUFF, TCODE_LEGACY_SPL,
         TCODE_LEGACY_SPLSTUFF, TCODE_LEGACY_SRF, TCODE_LEGACY_SRFSTUFF, TCODE_LEGACY_TRM,
-        TCODE_LEGACY_TRMSTUFF, TCODE_LINEAR_DIMENSION, TCODE_MESH_OBJECT, TCODE_NAMED_CPLANE,
-        TCODE_NAMED_VIEW, TCODE_RADIAL_DIMENSION, TCODE_RHINOIO_OBJECT_BREP,
-        TCODE_RHINOIO_OBJECT_DATA, TCODE_RHINOIO_OBJECT_NURBS_CURVE,
+        TCODE_LEGACY_TRMSTUFF, TCODE_LINEAR_DIMENSION, TCODE_MESH_OBJECT, TCODE_RADIAL_DIMENSION,
+        TCODE_RHINOIO_OBJECT_BREP, TCODE_RHINOIO_OBJECT_DATA, TCODE_RHINOIO_OBJECT_NURBS_CURVE,
         TCODE_RHINOIO_OBJECT_NURBS_SURFACE, TCODE_RH_POINT, TCODE_TEXT_BLOCK,
-        TCODE_UNIT_AND_TOLERANCES, TCODE_VIEWPORT,
+        TCODE_UNIT_AND_TOLERANCES,
     };
     use crate::chunks::{chunk_at, ArchiveVersion};
     use crate::loss::RhinoLossCode;
@@ -2688,7 +2686,9 @@ mod tests {
     use cadmpeg_ir::unknown::part::Cause;
     use cadmpeg_test_support::{wire, EditableDecodeResult};
 
-    fn decode_v1(data: &[u8]) -> Result<cadmpeg_ir::codec::Decoded, cadmpeg_core::CodecError> {
+    pub(super) fn decode_v1(
+        data: &[u8],
+    ) -> Result<cadmpeg_ir::codec::Decoded, cadmpeg_core::CodecError> {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
             data,
@@ -2744,12 +2744,10 @@ mod tests {
         );
     }
 
-    /// The spline stuff of a rational line in the rational `form`.
     fn rational_line(form: u8, poles: [([f64; 3], f64); 2]) -> Vec<u8> {
         rational_spline(form, &[0.0, 1.0], &poles)
     }
 
-    /// The spline stuff of a rational spline that is clamped at neither end.
     fn rational_spline(form: u8, knots: &[f64], poles: &[([f64; 3], f64)]) -> Vec<u8> {
         let order = knots.len() + 2 - poles.len();
         let mut body = vec![3, form, u8::try_from(order).expect("fixture value fits u8")];
@@ -2881,26 +2879,26 @@ mod tests {
         assert!(v1_nurbs_surface_data(&surface, 0..surface.len()).is_err());
     }
 
-    fn chunk(typecode: u32, body: &[u8]) -> Vec<u8> {
+    pub(super) fn chunk(typecode: u32, body: &[u8]) -> Vec<u8> {
         let mut bytes = typecode.to_le_bytes().to_vec();
         bytes.extend((i32::try_from(body.len()).expect("fixture value fits i32")).to_le_bytes());
         bytes.extend(body);
         bytes
     }
 
-    fn short(typecode: u32, value: i32) -> Vec<u8> {
+    pub(super) fn short(typecode: u32, value: i32) -> Vec<u8> {
         let mut bytes = typecode.to_le_bytes().to_vec();
         bytes.extend(value.to_le_bytes());
         bytes
     }
 
-    fn legacy_chunk(typecode: u32, body: &[u8]) -> Vec<u8> {
+    pub(super) fn legacy_chunk(typecode: u32, body: &[u8]) -> Vec<u8> {
         let mut protected = body.to_vec();
         protected.extend(crate::chunks::crc16(0, body).to_le_bytes());
         chunk(typecode, &protected)
     }
 
-    fn archive(points: &[[f64; 3]]) -> Vec<u8> {
+    pub(super) fn archive(points: &[[f64; 3]]) -> Vec<u8> {
         let mut data = crate::chunks::MAGIC.to_vec();
         data.extend(*b"       1");
         data.extend(chunk(TCODE_COMMENT, b"legacy"));
@@ -2923,7 +2921,11 @@ mod tests {
         units.extend(0.03_f64.to_le_bytes());
         let mut data = archive(&[]);
         data.extend(chunk(TCODE_UNIT_AND_TOLERANCES, &units));
-        for typecode in [TCODE_NAMED_CPLANE, TCODE_NAMED_VIEW, TCODE_VIEWPORT] {
+        for typecode in [
+            super::document::NAMED_CPLANE,
+            super::document::NAMED_VIEW,
+            super::document::VIEWPORT,
+        ] {
             data.extend(chunk(typecode, &short(TCODE_ENDOFTABLE, 0)));
         }
         data.extend(short(TCODE_ENDOFTABLE, 0));
@@ -2931,14 +2933,14 @@ mod tests {
         data
     }
 
-    fn v1_plane() -> Vec<u8> {
+    pub(super) fn v1_plane() -> Vec<u8> {
         [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
             .into_iter()
             .flat_map(f64::to_le_bytes)
             .collect()
     }
 
-    fn v1_string(value: &str) -> Vec<u8> {
+    pub(super) fn v1_string(value: &str) -> Vec<u8> {
         let bytes = value.as_bytes();
         let mut result = (i32::try_from(bytes.len()).expect("fixture value fits i32"))
             .to_le_bytes()
@@ -3034,8 +3036,6 @@ mod tests {
         rhinoio_line(false, &[&[0.0, 0.0, 0.0], &[1.0, 2.0, 3.0]])
     }
 
-    /// A pre-class curve of order 2 with the stored `poles`. A rational pole
-    /// ends with its weight.
     fn rhinoio_line(rational: bool, poles: &[&[f64]; 2]) -> Vec<u8> {
         let dimension = poles[0].len() - usize::from(rational);
         let mut body = 100_i32.to_le_bytes().to_vec();
@@ -3058,8 +3058,6 @@ mod tests {
         chunk(TCODE_RHINOIO_OBJECT_NURBS_CURVE, &data)
     }
 
-    /// A pre-class Brep of one unit square on [`rhinoio_surface_object`], whose
-    /// edges run round the square.
     fn rhinoio_square_brep() -> Vec<u8> {
         let corners = [[0.0_f64, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         let int = |body: &mut Vec<u8>, values: &[i32]| {
@@ -3211,11 +3209,10 @@ mod tests {
         chunk(TCODE_RHINOIO_OBJECT_BREP, &data)
     }
 
-    fn legacy_line(from: [f64; 3], to: [f64; 3], dimension: u8) -> Vec<u8> {
+    pub(super) fn legacy_line(from: [f64; 3], to: [f64; 3], dimension: u8) -> Vec<u8> {
         legacy_lines(&[[from, to]], dimension)
     }
 
-    /// A V1 curve with one linear segment for each entry of `segments`.
     fn legacy_lines(segments: &[[[f64; 3]; 2]], dimension: u8) -> Vec<u8> {
         let mut curve = vec![dimension, 0];
         curve.extend(
@@ -3238,7 +3235,6 @@ mod tests {
         )
     }
 
-    /// A V1 curve of the splines whose stuff `splines` holds.
     fn legacy_curve_of(splines: &[Vec<u8>]) -> Vec<u8> {
         let mut curve = vec![3, 0];
         curve.extend(
@@ -3349,12 +3345,10 @@ mod tests {
         legacy_face_archive_of(&trims, glue)
     }
 
-    /// An archive with one face, whose one outer boundary has `trims`.
     fn legacy_face_archive_of(trims: &[Vec<u8>], glue: &[u16]) -> Vec<u8> {
         legacy_face_archive_in(0, trims, glue)
     }
 
-    /// A V1 file of one face whose one boundary has `boundary_type`.
     fn legacy_face_archive_in(boundary_type: i32, trims: &[Vec<u8>], glue: &[u16]) -> Vec<u8> {
         let mut boundary = (i32::try_from(trims.len()).expect("fixture value fits i32"))
             .to_le_bytes()
@@ -3628,7 +3622,6 @@ mod tests {
     #[test]
     fn v1_curve_without_an_end_point_is_given_up_alone() {
         let line = rational_line(1, [([0.0; 3], 1.0), ([1.0, 0.0, 0.0], 1.0)]);
-        // At the first parameter, the first two weights cancel each other.
         let endless = rational_spline(
             1,
             &[0.0, 1.0, 2.0, 3.0],
@@ -3684,14 +3677,13 @@ mod tests {
     }
 
     #[test]
-    fn v1_settings_presentation_records_are_opaque_and_table_end_is_structural() {
+    fn v1_settings_presentation_records_are_typed_and_table_end_is_structural() {
         let result = EditableDecodeResult::from(sealed_v1(
             &v1_settings_archive(),
             "valid V1 settings stream",
         ));
         assert_eq!(result.ir().tolerances.linear.get(), 10.0);
         let retained = result.source_fidelity().retained_records();
-        assert_eq!(retained.len(), 6);
         assert_eq!(
             retained
                 .keys()
@@ -3699,25 +3691,8 @@ mod tests {
                 .count(),
             3
         );
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .all(|loss| loss.code != RhinoLossCode::PresentationRecordDropped.kind()));
-        let given_up = result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
-            .collect::<Vec<_>>();
-        assert_eq!(given_up.len(), 3, "{:?}", result.report().losses);
-        assert!(given_up.iter().all(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-                && loss
-                    .message
-                    .starts_with("part v1-record stream=\"\" offset=")
-                && loss.message.contains("has no typed reading")
-        }));
+        assert!(retained.values().all(|record| record.untyped().is_empty()));
+        assert_eq!(result.report().losses, []);
         assert!(!result
             .report()
             .losses
@@ -3879,7 +3854,6 @@ mod tests {
                 .position()
                 .get()
         };
-        // The stored coordinates are multiplied by the weight.
         assert_eq!(position(".start"), Point3::new(0.0, 0.0, 0.0));
         assert_eq!(position(".end"), Point3::new(1.0, 2.0, 3.0));
         let [surface] = geometry.surfaces.as_slice() else {
@@ -3953,8 +3927,6 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(nominals.len(), 3);
-        // The distance from point 1 to point 3, the angle, and the radius from
-        // point 0 to point 1.
         for (value, quantity) in [
             (2.0, PmiQuantity::Length),
             (0.5, PmiQuantity::Angle),

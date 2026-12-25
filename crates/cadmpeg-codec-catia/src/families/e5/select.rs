@@ -30,9 +30,7 @@ pub(super) struct E5Selection {
 }
 
 pub(super) enum UnreadResults {
-    /// The vertices of the result that the record evidence selects decide.
     Tables(StoredResults),
-    /// The populations that the selection by coordinates leaves.
     Counted(usize),
 }
 
@@ -66,12 +64,8 @@ struct Lifted {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Placement {
-    /// The roster has no lifted vertices.
     Unlifted,
-    /// A lifted vertex is not stored, or more vertices share a position than
-    /// the file stores there.
     Unstored,
-    /// The stored position of each vertex.
     Stored(Vec<usize>),
 }
 
@@ -339,32 +333,22 @@ fn without_coordinates(
 }
 
 pub(super) struct StoredResults {
-    /// Distinct positions.
     positions: PointGrid<Point3, 3>,
-    /// How many result vertices the file stores at each position.
     multiplicity: Vec<usize>,
-    /// The sorted positions of each population, repeated as a table repeats
-    /// them.
     populations: Vec<Vec<usize>>,
-    /// The populations are vertex tables. A display mesh also stores positions
-    /// that are not vertices.
     exact: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct Cover {
-    /// Selected rosters in record order.
     rosters: Vec<usize>,
-    /// Populations that no selection accounts for.
     unread: usize,
-    /// A mesh leaves out a shorter roster on the positions of a selected one.
     shorter: bool,
 }
 
 struct Group<'a> {
     positions: &'a [usize],
     rosters: Vec<usize>,
-    /// Every roster of the group stores the same shape.
     equal: bool,
 }
 

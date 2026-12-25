@@ -240,24 +240,10 @@ type ResolvedPcurveUses = Vec<(PcurveGeometry, [f64; 2])>;
 
 #[derive(Clone)]
 struct ResolvedPcurve {
-    /// The geometry and the parameter range it covers.
     use_: (PcurveGeometry, [f64; 2]),
     ends: (FinitePoint3, FinitePoint3),
 }
 
-/// Pcurves one body resolved, keyed by (pcurve sequence, support surface
-/// sequence).
-///
-/// While one body projects, the source model is not mutated and the length
-/// factor and global resolution are fixed, so a resolution depends only on
-/// the key, and a pcurve that many uses share pays its [`MAX_BEZIER_BLENDS`]
-/// elevation and its end-point evaluation at most twice. A key first records
-/// that it was resolved and keeps the result from its second resolution on,
-/// so a pcurve with one use is not retained. Only resolved pcurves are kept:
-/// one without a carrier or finite end points abandons the body, so that
-/// answer is never asked for twice.
-///
-/// [`MAX_BEZIER_BLENDS`]: super::nurbs_controls::MAX_BEZIER_BLENDS
 type BodyPcurves = BTreeMap<(u32, u32), Option<ResolvedPcurve>>;
 
 struct BodyPcurveIndexes<'a> {
@@ -439,7 +425,6 @@ struct BrepSharedContext<'a, 'entry> {
     ir: &'a CadIr,
     surface_positions: &'a BTreeMap<String, usize>,
     curve_positions: &'a BTreeMap<String, usize>,
-    exact_procedural_surfaces: &'a BTreeSet<String>,
     shell_definitions: &'a BTreeMap<u32, ShellDefinition>,
     faces: &'a BTreeMap<u32, FaceDefinition>,
     loops: &'a BTreeMap<u32, Vec<LoopUse>>,
@@ -513,20 +498,7 @@ fn stage_brep_body<'a, 'entry>(
                 .surface_positions
                 .get(surface_id.as_str())
                 .and_then(|position| ir.geometry.surfaces.get(*position))
-                .map(|surface| match &surface.geometry {
-                    cadmpeg_ir::geometry::SurfaceGeometry::Procedural {
-                        construction,
-                        cache: Some(solved),
-                    } if shared
-                        .exact_procedural_surfaces
-                        .contains(construction.as_str()) =>
-                    {
-                        std::borrow::Cow::Owned(cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                            solved.clone(),
-                        ))
-                    }
-                    geometry => std::borrow::Cow::Borrowed(geometry),
-                })
+                .map(|surface| &surface.geometry)
             else {
                 needs = Some(face_definition.surface);
                 valid = false;
@@ -596,7 +568,7 @@ fn stage_brep_body<'a, 'entry>(
                             &SurfaceSupport {
                                 sequence: face_definition.surface,
                                 id: &surface_id,
-                                geometry: &support_geometry,
+                                geometry: support_geometry,
                                 factor: shared.factor,
                             },
                             PcurveEndpointCheck {
@@ -716,7 +688,7 @@ fn stage_brep_body<'a, 'entry>(
                         &SurfaceSupport {
                             sequence: face_definition.surface,
                             id: &surface_id,
-                            geometry: &support_geometry,
+                            geometry: support_geometry,
                             factor: shared.factor,
                         },
                         PcurveEndpointCheck {
@@ -1818,20 +1790,7 @@ pub(super) fn project(
 
     let mut surface_positions = BTreeMap::<String, usize>::new();
     let mut curve_positions = BTreeMap::<String, usize>::new();
-    let mut exact_procedural_surfaces = BTreeSet::<String>::new();
     if !body_definitions.is_empty() {
-        exact_procedural_surfaces.extend(
-            ir.geometry
-                .procedural_surfaces
-                .iter()
-                .filter(|procedural| {
-                    matches!(
-                        procedural.definition(),
-                        cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Exact(_)
-                    )
-                })
-                .map(|procedural| procedural.id.as_str().to_owned()),
-        );
         for (position, surface) in ir.geometry.surfaces.iter().enumerate() {
             if !surface_positions.contains_key(surface.id.as_str()) {
                 let key = format!("{}", surface.id);
@@ -1856,7 +1815,6 @@ pub(super) fn project(
             ir,
             surface_positions: &surface_positions,
             curve_positions: &curve_positions,
-            exact_procedural_surfaces: &exact_procedural_surfaces,
             shell_definitions: &shell_definitions,
             faces: &faces,
             loops: &loops,
@@ -1924,7 +1882,6 @@ pub(super) fn project(
             ir,
             surface_positions: &surface_positions,
             curve_positions: &curve_positions,
-            exact_procedural_surfaces: &exact_procedural_surfaces,
             shell_definitions: &shell_definitions,
             faces: &faces,
             loops: &loops,

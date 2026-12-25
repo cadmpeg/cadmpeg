@@ -10,7 +10,7 @@ use std::cell::OnceCell;
 
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
 use cadmpeg_ir::design::edit::state_view::CurrentResult;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, TopoName};
@@ -36,16 +36,8 @@ const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
 
 #[derive(Debug)]
 pub(super) enum Decision<'a> {
-    /// The scope holds no typed sketch-driven feature among its geometry
-    /// features.
     None,
-    /// The geometry features, each written as an item with its state, in
-    /// timeline order. Each item after the first makes a new body.
     Items(Vec<Item<'a>>),
-    /// The first typed feature stays in the Base Feature, with every
-    /// geometry feature of the run. `reason` concerns `cause`, the feature
-    /// the writer cannot write with its state, where that is a later
-    /// feature, and `feature` otherwise.
     BaseFeature {
         feature: &'a FeatureId,
         cause: Option<&'a FeatureId>,
@@ -212,7 +204,19 @@ impl Typed<'_> {
 
 fn typed<'a>(target: &'a CadIr, feature: &FeatureId) -> Option<Typed<'a>> {
     let record = target.design.features.iter().find(|f| &f.id == feature)?;
-    if record.unstated.is_some() {
+    let admitted = record
+        .beside_operation(&record.definition)
+        .all(|beside| match beside {
+            BesideOperation::Unstated | BesideOperation::Placement | BesideOperation::Assembly => {
+                false
+            }
+            // The document's report names the driving feature, and a loss the
+            // other two.
+            BesideOperation::DrivenBy
+            | BesideOperation::Refine(_)
+            | BesideOperation::FuzzyTolerance(_) => true,
+        });
+    if !admitted {
         return None;
     }
     match &record.definition.operation {
@@ -424,15 +428,10 @@ pub(super) struct Rows<'a, 'p> {
     features: &'p [&'a FeatureId],
     pub(super) sketches: &'p SketchPlan<'a>,
     pub(super) feature: &'a FeatureId,
-    /// The feature's position in `features`.
     position: usize,
-    /// Whether rolled-back features follow `features` in the timeline.
     ends: bool,
     pub(super) rolled_back: bool,
-    /// The body of its state, which [`Rows::state`] holds; `None` for a
-    /// rolled-back feature.
     body: Option<&'a BodyId>,
-    /// The number of geometry items before it in the timeline.
     items_before: usize,
 }
 
@@ -602,8 +601,6 @@ impl<'a, 'p> Rows<'a, 'p> {
     }
 }
 
-/// The kept inputs of `feature`'s written item that the item does not store:
-/// it is built from the resolved values of the constructions.
 pub(super) fn unwritten_inputs(feature: &Feature) -> Vec<String> {
     let inputs = match &feature.definition.operation {
         FeatureOperation::Extrude(extrude) => extrude.direction_inputs(),

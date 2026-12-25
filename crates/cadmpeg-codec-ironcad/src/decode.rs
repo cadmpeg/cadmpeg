@@ -161,13 +161,9 @@ fn optional_last(
 struct Scene {
     records: Option<Vec<SceneRecord>>,
     units: Option<UnitSystem>,
-    /// The assembly nodes of `Brep Data`, in the order they end.
     assemblies: Vec<tree::Assembly>,
-    /// The assembly that holds each kernel record's pair, by record ordinal.
     record_assemblies: Vec<Option<usize>>,
-    /// The span of each part result record, by record ordinal.
     record_spans: Vec<Option<ResultSpan>>,
-    /// The scene objects of `Shape Contents`.
     objects: Option<Vec<SceneObject>>,
 }
 
@@ -177,19 +173,21 @@ struct Bodies<'a> {
     parasolid: Vec<TransmitGeometry>,
     retained: Vec<UnknownRecord>,
     given_up: Vec<GivenUpPart>,
-    /// The record ordinal and bodies of each part result record, in stored
-    /// order once settled.
     results: Vec<(usize, Vec<BodyId>)>,
-    /// Decoded part results before their identities settle.
     pending: Vec<(KernelRecord<'a>, usize, PendingBody)>,
 }
 
+impl Bodies<'_> {
+    /// Keeps the rank of a part result record that gives no body.
+    fn no_body(&mut self, record: &KernelRecord<'_>, ordinal: usize) {
+        if record.follows_node {
+            self.results.push((ordinal, Vec::new()));
+        }
+    }
+}
+
 enum PendingBody {
-    /// An ACIS graph, and whether its kernel record is also retained whole.
-    Acis {
-        brep: Box<AsmBrep>,
-        retained: bool,
-    },
+    Acis { brep: Box<AsmBrep>, retained: bool },
     Parasolid(Box<TransmitGeometry>),
 }
 
@@ -416,6 +414,7 @@ fn classify<'a>(
                             Cause::Undecoded,
                             CodecError::malformed(format_args!("{carrier}: {error}")),
                         )?);
+                        bodies.no_body(record, ordinal);
                         continue;
                     }
                 };
@@ -436,6 +435,7 @@ fn classify<'a>(
                 losses.push(IronCadLossCode::KernelUnrecognized.note(format!(
                     "{carrier}: kernel tag {tag:#010x} is not ACIS or Parasolid"
                 )));
+                bodies.no_body(record, ordinal);
             }
         }
     }
@@ -483,7 +483,7 @@ fn acis_body<'a>(
     let (brep, extensions, unread) = match decoded {
         Ok(decoded) => decoded,
         Err(error) => {
-            bodies.results.push((ordinal, Vec::new()));
+            bodies.no_body(record, ordinal);
             let part = kernel_part(record, ordinal);
             bodies.given_up.push(ctx.give_up_part(part, cause, error)?);
             return Ok(());
@@ -538,7 +538,7 @@ fn parasolid_body<'a>(
                 .pending
                 .push((*record, ordinal, PendingBody::Parasolid(Box::new(decoded))));
         }
-        None => bodies.results.push((ordinal, Vec::new())),
+        None => bodies.no_body(record, ordinal),
     }
     Ok(())
 }

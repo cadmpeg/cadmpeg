@@ -30,6 +30,7 @@ use crate::report::check::Finding;
 use crate::scalar::{Angle, Length};
 
 use super::super::constructions::input_selections;
+use super::super::names::layout_coordinates;
 use super::super::records::{DesignRecords, MemberKey};
 use crate::design::dimension::Bound;
 use crate::validate::products::definitions::last_prototype;
@@ -469,12 +470,12 @@ pub(super) fn check_component_pattern(
     if let crate::design::ops::shared::PatternLayout::Chain(chain) = &pattern.layout {
         check_chain_seeds(site, &pattern.seeds, &chain.links, findings);
     }
-    let indices: Vec<_> = pattern
-        .instances
-        .iter()
-        .map(|instance| &instance.index)
-        .collect();
-    body::check_indices(index, site, &pattern.layout, &indices, findings);
+    body::check_indices(
+        site,
+        layout_coordinates(index, &pattern.layout).as_ref(),
+        pattern.instances.iter().map(|instance| &instance.index),
+        findings,
+    );
     let mut seen = BTreeSet::new();
     for instance in &pattern.instances {
         if seeds.is_some_and(|seeds| instance.occurrences.len() != seeds) {
@@ -1252,11 +1253,8 @@ fn container_chain<'a>(index: &DesignRecords<'a>, feature: &str) -> Option<Vec<(
 /// order (§5.3).
 #[derive(PartialEq, Eq)]
 enum CommonOrder {
-    /// It is ordered.
     Ordered(Ordering),
-    /// It is unordered, or the features have none.
     Unordered,
-    /// It states no order, or the containers above a feature are not known.
     Unknown,
 }
 

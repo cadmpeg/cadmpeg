@@ -31,27 +31,16 @@ const ATTACHMENT_PREVIEW_PREFIX_POSIX: &str = "AttachmentPreviews/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MemberRole {
-    /// The `eModel` member.
     Model,
-    /// The `preview.jpg` or `preview.png` member.
     Preview,
-    /// The `scene.xml` member.
     Scene,
-    /// The `materials.xml` member.
     Materials,
-    /// The `FileProperties.xml` member.
     Properties,
-    /// The `OLE` member.
     Ole,
-    /// The `attachments.xml` manifest member.
     Attachments,
-    /// The `Attachments.zip` nested archive member.
     AttachmentArchive,
-    /// An attachment preview image under `AttachmentPreviews`.
     AttachmentPreview,
-    /// A `*.markup` review markup member.
     Markup,
-    /// Any other member.
     Other,
 }
 

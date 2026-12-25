@@ -42,8 +42,6 @@ fn tree(structure: &Structure) -> Vec<(u32, Vec<u32>)> {
         .collect()
 }
 
-/// The position comes from the representation that the instance lists, not
-/// from the record order.
 #[test]
 fn a_position_belongs_to_the_instance_that_lists_its_record() {
     let mut raised = IDENTITY[..11].to_vec();
@@ -91,6 +89,8 @@ fn an_unplaced_definition_is_not_reached() {
     assert!(!structure.unread_instances);
 }
 
+/// Only the instances that place a definition inside itself are unread. The
+/// instance that places the definition from outside stays.
 #[test]
 fn a_definition_placed_inside_itself_is_unread() {
     let structure = structure(vec![
@@ -105,7 +105,7 @@ fn a_definition_placed_inside_itself_is_unread() {
         instance(10, "Pin.2", "Frame", embedded(2, 7)),
         representation(11, Some(&IDENTITY)),
     ]);
-    assert_eq!(tree(&structure), [(2, vec![3])]);
+    assert_eq!(tree(&structure), [(2, vec![3, 5]), (7, vec![])]);
     assert!(structure.unread_instances);
 }
 
@@ -145,8 +145,6 @@ fn component(head: Vec<u8>) -> Component {
     component.component.clone()
 }
 
-/// The lead `15` is the class of a head whose bits state a persistent identity
-/// and an owner.
 #[test]
 fn each_head_form_gives_the_persistent_identity() {
     let slot = external_identity(9);
@@ -176,7 +174,6 @@ fn an_identity_of_another_form_is_an_unread_link() {
     );
 }
 
-/// The byte `00` opens no field.
 #[test]
 fn an_uncovered_byte_does_not_hide_the_fields_before_it() {
     let mut root = definition(2, "Frame", &[3]);
@@ -216,7 +213,6 @@ fn placement(record: Option<ProductRecord>) -> Placement {
     instance.placement
 }
 
-/// The byte `00` opens no property, and a null position is a property.
 #[test]
 fn an_instance_stands_at_its_assembly_where_its_representation_has_no_position() {
     let with_value = |value: Vec<u8>| {
@@ -238,8 +234,6 @@ fn an_instance_stands_at_its_assembly_where_its_representation_has_no_position()
     }
 }
 
-/// The set 6 lists a value with a user name, a value that repeats a parameter
-/// of another document, and the set 9.
 #[test]
 fn the_parameter_sets_of_a_record_list_its_user_values() {
     let values = || {

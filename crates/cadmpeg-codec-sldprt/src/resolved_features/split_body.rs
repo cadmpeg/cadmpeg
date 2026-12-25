@@ -53,8 +53,6 @@ fn first_values(payload: &[u8]) -> Option<Head> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DocumentTag {
-    /// The lane declares no `moExtObject_c` with an adjacent
-    /// `moCStringHandle_c`, or holds no tagged object of that shape.
     Absent,
     /// One class tag opens a complete `moExtObject_c` object.
     Known(u16),
@@ -221,11 +219,8 @@ fn document_paths(
 
 #[derive(Debug, Default)]
 struct Reading {
-    /// Distinct document paths in lane and byte order.
     paths: Vec<String>,
-    /// Most unread document objects in one lane.
     unread: usize,
-    /// A lane names the feature but proves no object start after it.
     unbounded: bool,
     head: Option<Head>,
 }

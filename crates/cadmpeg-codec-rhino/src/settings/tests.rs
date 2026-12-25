@@ -91,7 +91,7 @@ fn retained_utf16_preserves_invalid_surrogate_error() {
 }
 
 #[test]
-fn unit_binding_keeps_native_and_unavailable_distinct_from_physical_scale() {
+fn unit_binding_scales_every_unit_but_an_unset_or_missing_one() {
     let physical = settings::UnitsAndTolerances {
         unit: settings::UnitSystem::Standard(settings::StandardUnit::Inches),
         absolute_tolerance: crate::test_support::positive(0.01),
@@ -100,7 +100,7 @@ fn unit_binding_keeps_native_and_unavailable_distinct_from_physical_scale() {
         relative_tolerance: crate::test_support::positive(0.01),
         distance_display: None,
     };
-    let native = settings::UnitsAndTolerances {
+    let none = settings::UnitsAndTolerances {
         unit: settings::UnitSystem::None,
         ..physical.clone()
     };
@@ -114,8 +114,8 @@ fn unit_binding_keeps_native_and_unavailable_distinct_from_physical_scale() {
         settings::UnitBinding::Millimeters(settings::StandardUnit::Inches.into())
     );
     assert_eq!(
-        settings::UnitBinding::from_units(Some(&native)),
-        settings::UnitBinding::Native
+        settings::UnitBinding::from_units(Some(&none)),
+        settings::UnitBinding::Millimeters(settings::MillimeterScale::IDENTITY)
     );
     assert_eq!(
         settings::UnitBinding::from_units(Some(&unavailable)),
@@ -131,7 +131,6 @@ fn unit_binding_keeps_native_and_unavailable_distinct_from_physical_scale() {
             settings::StandardUnit::Inches
         ))
     );
-    assert_eq!(settings::UnitBinding::Native.neutral_scale(), None);
     assert_eq!(settings::UnitBinding::Unavailable.neutral_scale(), None);
 }
 
@@ -213,7 +212,6 @@ fn discarded_page_units_keep_the_standard_scale() {
     assert_eq!(units.millimeters_per_unit(), Some(1.0));
 }
 
-/// Parses one settings table record into `value`.
 fn parse_setting(
     data: &[u8],
     record: &crate::container::Record,
@@ -229,8 +227,6 @@ fn parse_setting(
     )
 }
 
-/// Each refused tolerance names the first byte of the value it refuses, which
-/// is the field's own offset and not the one that follows it.
 #[test]
 fn nonfinite_unit_tolerances_are_refused_at_the_value_first_byte() {
     for (index, label) in [
@@ -263,8 +259,6 @@ fn nonfinite_unit_tolerances_are_refused_at_the_value_first_byte() {
     }
 }
 
-/// The mesh-parameters route reads each value through the shared reader, so its
-/// refusal names the value's first byte.
 #[test]
 fn nonfinite_mesh_tolerance_is_refused_at_the_value_first_byte() {
     let archive = ArchiveVersion::V8;
@@ -366,7 +360,6 @@ fn rejects_custom_scale_and_tolerance_products_that_overflow() {
     .is_err());
 }
 
-/// Marker of the diagnostic raised for an unstamped layer record.
 const LAYER_PARENT_DIALECT: &str = "layer parent link and expanded state were not read";
 
 fn layer_metadata_with_extension(extension: &[u8]) -> settings::DocumentMetadata {

@@ -456,12 +456,10 @@ fn a_label_of_another_form_has_no_nodes() {
     assert_eq!(parse(&nested(MAX_NAME_DEPTH + 1)), None);
 }
 
-/// The one label that `spec` states, by its name.
 fn named_as(records: Vec<NamedEntity>, spec: NamedEntity, kind: NameKind) -> Option<TopoName> {
     Some(read_as(records, spec, kind)?.0)
 }
 
-/// The name that the label `spec` states, and whether its reading is assumed.
 fn read_as(
     records: Vec<NamedEntity>,
     spec: NamedEntity,
@@ -1543,4 +1541,31 @@ fn an_edge_or_vertex_with_an_unknown_sketch_element_is_partial_not_assumed() {
             }
         }
     });
+}
+
+/// A pad of a sketch with two lines that do not meet uses each line from which
+/// the report derives a face of the pad.
+#[test]
+fn a_pad_uses_the_contours_from_which_it_generates() {
+    let assumed = |other: Option<&'static str>| {
+        let mut records = part(side(FIRST), end(SECOND));
+        let sketch = records.iter_mut().find(|it| it.entity_id == SKETCH);
+        *sketch.expect("the sketch") = NamedEntity::new(SKETCH, "PRTSketch")
+            .named("Sketch")
+            .owned_by(9)
+            .roster("_FtrList", &[6, LINE, 11]);
+        records.push(
+            NamedEntity::new(11, "2DLine")
+                .property(
+                    "DataBloc",
+                    Property::Reals(vec![0.0, 9.0, 1.0, 0.0, 4.0, 1.0, -1.0]),
+                )
+                .property("ReportName", Property::Integers(vec![1, 0, 5])),
+        );
+        let result = decoded(records, Some(drafted_beside("3", other)));
+        has_loss(&result, CatiaLossCode::DesignProfileContoursAssumed, "")
+    };
+    assert!(assumed(None));
+    assert!(assumed(Some("7")));
+    assert!(!assumed(Some("5")));
 }

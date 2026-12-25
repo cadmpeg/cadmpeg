@@ -60,13 +60,8 @@ const PROFILE_SET_CLASS: &str = "CLSID_JProfileSet";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Navigator {
-    /// No cluster-0 object is a part feature navigator.
     Absent,
-    /// A navigator object exists and does not parse, or names an object the
-    /// cluster does not hold.
     Unread,
-    /// The navigator's last-feature identifier and the features in
-    /// feature-tree order.
     Features {
         last: u32,
         listed: Vec<Listed>,
@@ -100,7 +95,6 @@ struct Section {
     kind: u32,
     owner: u32,
     last: u32,
-    /// Each pair of a link word and an object identifier.
     entries: Vec<(u32, u32)>,
 }
 
@@ -122,36 +116,51 @@ struct Entries {
 pub(crate) struct SectionList {
     last: u32,
     objects: Vec<u32>,
-    /// The section objects that are not items of the feature list. In a
-    /// predecessor chain, the objects that a listed mirror group stands for.
     apart: Vec<u32>,
-    /// The number of entries of the flat-pattern section.
     flat: usize,
-    /// Whether the synchronous section states no body.
     empty_synchronous: bool,
-    /// Where `last` names a section object that is not an item: the number of
-    /// items before it in build order.
     built: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// A part function and its function name; `None` where the stored block
-    /// does not read.
     Function(Option<String>),
-    /// A construction object and its function name; `None` where the object
-    /// does not hold exactly one.
     Construction(Option<String>),
-    /// A mirror copy or pattern.
     Group,
-    /// A feature-tree folder and its member object identifiers; `None` where
-    /// the member list does not read.
     Folder(Option<Vec<u32>>),
-    /// An object of another class.
     Other(String),
-    /// A listed object that the cluster does not hold or whose class the
-    /// type table does not name.
     Unreadable,
+}
+
+/// The position and kind of each listed object, for lookups by identifier.
+pub(crate) struct ListedIndex<'a>(BTreeMap<u32, (usize, &'a Kind)>);
+
+impl<'a> ListedIndex<'a> {
+    pub(crate) fn from_listed(listed: &'a [Listed]) -> Self {
+        let mut entries = BTreeMap::new();
+        for (position, entry) in listed.iter().enumerate() {
+            entries
+                .entry(entry.object)
+                .or_insert((position, &entry.kind));
+        }
+        Self(entries)
+    }
+
+    pub(crate) fn contains(&self, object: u32) -> bool {
+        self.0.contains_key(&object)
+    }
+
+    pub(crate) fn kind(&self, object: u32) -> Option<&'a Kind> {
+        self.0.get(&object).map(|&(_, kind)| kind)
+    }
+
+    /// Whether the list names `object` before it names `other`, or names
+    /// `object` only.
+    pub(crate) fn lists_before(&self, object: u32, other: u32) -> bool {
+        self.0
+            .get(&object)
+            .is_some_and(|(at, _)| self.0.get(&other).is_none_or(|(other_at, _)| at < other_at))
+    }
 }
 
 #[cfg(test)]
@@ -1278,6 +1287,34 @@ fn members_through(
     None
 }
 
+/// The position of the only feature that can change a body, when the timeline
+/// is built to its end. A suppressed feature changes none.
+pub(crate) fn sole_changing_feature(ir: &CadIr) -> Option<usize> {
+    let mut rollbacks = ir
+        .design
+        .containers
+        .iter()
+        .filter_map(|container| match container {
+            Container::Ordered { rollback, .. } => Some(rollback),
+            _ => None,
+        })
+        .peekable();
+    rollbacks.peek()?;
+    if !rollbacks.all(|rollback| *rollback == Some(Rollback::End)) {
+        return None;
+    }
+    let mut changing = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .filter(|(_, feature)| !feature.is_stateless());
+    match (changing.next(), changing.next()) {
+        (Some((position, _)), None) => Some(position),
+        _ => None,
+    }
+}
+
 /// Give each current state of the document the bodies of the root
 /// definition: the stored bodies are the state at the rollback position. The
 /// other bodies of the root scope are unproduced (§5.5 of CADIR).
@@ -1314,6 +1351,7 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
         }
     }
     ir.design.scopes[index].unproduced = unproduced;
+    ir.separate_unproduced_bodies();
 }
 
 fn assembly_copies(

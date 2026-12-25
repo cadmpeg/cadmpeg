@@ -84,7 +84,6 @@ pub(in crate::design_v11) struct Between {
     pub(in crate::design_v11) annotations: Annotations,
     pub(in crate::design_v11) resolved: Vec<Resolved>,
     pub(in crate::design_v11) blend_unavailable: Vec<BlendUnavailable>,
-    /// The stored states beside each break corner.
     corner_solids: Vec<CornerSolid>,
     pub(in crate::design_v11) corners_unproven: BTreeMap<FeatureId, &'static str>,
     pub(in crate::design_v11) regions: Vec<Regions>,
@@ -97,10 +96,7 @@ struct CornerSolid {
 }
 
 enum CornerSide {
-    /// The state that the feature reads, and the paths of the `resolved`
-    /// fields that are derived in it.
     Before(JoinedCorners, Evaluated, Vec<FieldName>),
-    /// The surfaces of the state that the feature leaves.
     After(Vec<Carrier>),
 }
 
@@ -113,7 +109,6 @@ pub(in crate::design_v11) struct HoleStartCarriers {
 pub(in crate::design_v11) struct Regions {
     pub(in crate::design_v11) feature: FeatureId,
     pub(in crate::design_v11) picks: cadmpeg_ir::design::selection::OrderedSelection,
-    /// The state the caps are read in.
     at: Evaluated,
 }
 
@@ -122,7 +117,6 @@ pub(in crate::design_v11) use caps::Caps;
 pub(in crate::design_v11) struct Resolved {
     pub(in crate::design_v11) feature: FeatureId,
     pub(in crate::design_v11) operation: FeatureOperation,
-    /// The state the picks resolve in.
     at: Evaluated,
     derived: Vec<FieldName>,
 }
@@ -266,32 +260,6 @@ pub(in crate::design_v11) fn blend_edge_geometry_losses(
     features: &[Feature],
     unavailable: &[BlendUnavailable],
 ) -> Option<LossNote> {
-    use cadmpeg_ir::design::ops::dressup::FilletSet;
-    use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, SelectionRule};
-
-    fn missing_edges<O: MemberOrder>(picks: &Picks<O>) -> usize {
-        let explicit = match picks {
-            Picks::Named(members) => vec![members.as_slice()],
-            Picks::Rule { terms, .. } => terms
-                .iter()
-                .filter(|term| matches!(term.rule, SelectionRule::Explicit))
-                .map(|term| term.seeds.as_slice())
-                .collect(),
-            Picks::Unread => return 0,
-        };
-        explicit
-            .into_iter()
-            .flatten()
-            .filter(|pick| {
-                matches!(pick.target, PickTarget::Entity(_))
-                    && !pick
-                        .witness
-                        .as_ref()
-                        .is_some_and(resolved::has_source_geometry)
-            })
-            .count()
-    }
-
     let by_feature = unavailable
         .iter()
         .map(|entry| (&entry.feature, entry.reasons.as_slice()))
@@ -299,22 +267,15 @@ pub(in crate::design_v11) fn blend_edge_geometry_losses(
     let mut total_edges = 0usize;
     let mut entries = Vec::new();
     for feature in features {
-        let missing: usize = match &feature.definition.operation {
-            FeatureOperation::Fillet(fillet) => fillet
-                .sets
-                .iter()
-                .filter_map(|set| match set {
-                    FilletSet::Edges { edges, .. } => Some(missing_edges(&edges.picks)),
-                    _ => None,
-                })
-                .sum(),
-            FeatureOperation::Chamfer(chamfer) => chamfer
-                .sets
-                .iter()
-                .map(|set| missing_edges(&set.edges.picks))
-                .sum(),
-            _ => 0,
-        };
+        let missing = resolved::blend_picks(&feature.definition.operation)
+            .into_iter()
+            .filter(|pick| {
+                !pick
+                    .witness
+                    .as_ref()
+                    .is_some_and(resolved::has_source_geometry)
+            })
+            .count();
         if missing == 0 {
             continue;
         }
@@ -790,15 +751,12 @@ struct Output<'a> {
 
 struct Reader<'a, 'c> {
     ctx: &'a DecodeContext<'c>,
-    /// The threads that read the states between features.
     workers: usize,
     names: &'a Names<'a>,
     definition: &'a ProductDefinitionId,
-    /// The timeline.
     features: &'a [Feature],
     solves: &'a ReplaySolves,
     caps: Option<&'a Caps<'a>>,
-    /// The operation that each break corner states from its records.
     corner_breaks: &'a BTreeMap<FeatureId, FeatureOperation>,
 }
 
@@ -1213,11 +1171,11 @@ impl Reader<'_, '_> {
                 .get(&next.id)
                 .filter(|_| !next.is_stateless());
             let resolution = resolved::resolve_operation(
+                self.ctx,
                 corners.unwrap_or(&next.definition.operation),
                 state,
                 identities,
-            )
-            .map_err(CodecError::ResourceLimit)?;
+            )?;
             if corners.is_some() {
                 if let (Some((operation, derived)), false) =
                     (resolution.resolved, resolution.corners.is_empty())
@@ -1338,7 +1296,6 @@ fn evaluation_id(configuration: Option<&ConfigurationId>, feature: &FeatureId) -
 
 struct Read {
     held: HeldState,
-    /// The stored lists of the faces of `held`.
     faces: Vec<NativeIdentity<FaceId>>,
     annotations: Annotations,
     losses: Vec<LossNote>,
@@ -1346,8 +1303,6 @@ struct Read {
 
 type ReadResult = Result<Result<Read, String>, CodecError>;
 
-/// Runs `read`, the read of one stored state, under the limits of `ctx`, and gives its charges back:
-/// the records it reads leave with it, but for the delta that the replay loop keeps and admits.
 fn read_uncharged(
     ctx: &DecodeContext<'_>,
     read: impl FnOnce(&DecodeContext<'_>) -> Result<ReadResult, TransmitError>,
@@ -1432,18 +1387,12 @@ struct Ahead<'q, 'a, 'r> {
     queue: &'q Queue,
     scout: Option<Replay<'a, 'r>>,
     deltas: &'a [Delta<'r>],
-    /// The index of the next delta the scout applies.
     next: usize,
-    /// First replay step error encountered by the scout, and the delta index at which it occurred.
     step_error: Option<(usize, ReplayError)>,
-    /// The marks the loop has yet to reach.
     pending: BTreeSet<u32>,
     changed: bool,
-    /// The states queued or actively decoding that the workers may hold.
     capacity: usize,
-    /// The maximum states written and not yet taken (queued, decoding, or done).
     done_cap: usize,
-    /// The delta indices of the states written and not yet taken.
     issued: BTreeSet<usize>,
 }
 
@@ -1599,7 +1548,6 @@ impl Ahead<'_, '_, '_> {
         };
         self.issue(ctx);
         let (result, trace) = outcome?;
-        // The budget at which the worker was refused can be older than that of `ctx`.
         let refused = matches!(result, Err(CodecError::ResourceLimit(_)));
         (!refused && ctx.accept_trace(&trace)).then_some(result)
     }
@@ -1667,9 +1615,7 @@ struct Queue {
 struct Shared {
     jobs: VecDeque<Job>,
     done: BTreeMap<usize, (Outcome, usize)>,
-    /// The loop has ended; the workers stop.
     closed: bool,
-    /// A worker stopped on a panic; the loop reads its states itself.
     failed: bool,
 }
 

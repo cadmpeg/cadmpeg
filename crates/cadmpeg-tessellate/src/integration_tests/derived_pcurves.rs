@@ -45,12 +45,8 @@ fn spline_point(curve: &DerivedPcurve, s: f64) -> [f64; 2] {
 }
 
 struct Derived {
-    /// The largest distance between a derived pcurve mapped onto the
-    /// surface and its edge curve.
     gap: f64,
-    /// The largest control point count of one derived pcurve.
     most: usize,
-    /// The number of derived pcurves.
     count: usize,
 }
 

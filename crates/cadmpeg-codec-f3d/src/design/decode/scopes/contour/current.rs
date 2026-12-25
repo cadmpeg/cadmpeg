@@ -36,8 +36,6 @@ fn word(view: &mut View<'_>, expected: u32) -> Option<()> {
     (view.u32_le()? == expected).then_some(())
 }
 
-/// The member of the profile group, the record that lists its curves, and the
-/// record that identifies one curve.
 const PROFILE_SELECTION_GUID: &str = "9FAA93B5-F87B-468A-BF9A-99C18B84350A";
 const PROFILE_CHAIN_GUID: &str = "E2B2D4F5-6FEC-4B43-9B9F-7A95FF0B9F8C";
 const CURVE_IDENTITY_GUID: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
@@ -68,8 +66,6 @@ fn record_body<'a>(
     Some(view)
 }
 
-/// The curves that the one member of the group at `group` lists, in the order
-/// in which they were picked.
 fn profile_curves(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

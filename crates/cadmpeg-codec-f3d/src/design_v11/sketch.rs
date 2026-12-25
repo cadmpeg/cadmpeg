@@ -270,7 +270,9 @@ pub(super) fn hold(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let items = &into.items;
-    if let Some(Container::Ordered { members, .. }) = into
+    if let Some(Container::Ordered {
+        members, folders, ..
+    }) = into
         .containers
         .iter_mut()
         .find(|container| matches!(container, Container::Ordered { .. }))
@@ -290,6 +292,13 @@ pub(super) fn hold(
                 .entry(index)
                 .or_default()
                 .push(Member::Feature(owner.id.clone()));
+        }
+        for (index, inserted) in before.iter().rev() {
+            for folder in folders.iter_mut() {
+                for _ in inserted {
+                    folder.insert_member(*index);
+                }
+            }
         }
         let mut ordered = Vec::with_capacity(members.len() + owners.len());
         for (index, member) in std::mem::take(members).into_iter().enumerate() {
@@ -508,7 +517,6 @@ pub(super) struct Incidence {
 /// The derivation record that made a point or curve record (§6.1).
 struct Derived {
     mode: DerivationMode,
-    /// The selection record of the picked model entities, or its resolved member record.
     source: u32,
     piece: Option<u32>,
 }
@@ -1172,12 +1180,6 @@ pub(crate) fn restate_derivation_sources(
     *losses = updated;
 }
 
-/// The statement of `constraint` of the sketch of `owner`, which `stated`
-/// reads with its name, and whether it is a dimension that binds no design
-/// parameter of the scope.
-/// A native relation that names a parameter measures the quantity of that
-/// design parameter, else of the value its parameter record stores. It states
-/// an operand that names no entity in a selection anchored at `at`.
 fn relation(
     constraint: &sketches::SketchConstraint,
     (name, stated): (&str, &StatedRelation<'_, Planar>),
@@ -1239,11 +1241,6 @@ fn relation(
     (statement, !bound)
 }
 
-/// The value of `quantity` that a dimension of the sketch of `owner` states,
-/// and whether it binds `parameter`. A dimension binds a design parameter of
-/// the scope or one that the sketches minted. A `reference` dimension that can
-/// bind neither binds a `Driven` parameter minted for it, else it states no
-/// value. Any other states the value that its parameter record stores.
 fn dimension(
     parameter: &ParameterId,
     quantity: Quantity,
@@ -1267,11 +1264,6 @@ fn dimension(
     (bound, value)
 }
 
-/// Mint the `Driven` parameter `parameter` of `quantity` for a reference
-/// dimension of the sketch of `owner`, where no design parameter of the
-/// scope has its id. It has the name of its parameter record where no
-/// parameter of the scope has that name, and the value the record stores
-/// where it is one of `quantity`.
 fn mint(
     parameter: &ParameterId,
     quantity: Quantity,

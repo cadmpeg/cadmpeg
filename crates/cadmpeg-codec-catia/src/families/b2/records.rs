@@ -322,7 +322,6 @@ pub(crate) enum B2OwnerChartCarrier {
     B28,
     /// B-family class-`0x2b` torus carrier.
     B2b,
-    /// A-family class-`0x32` carrier.
     A32,
 }
 
@@ -336,28 +335,17 @@ pub(crate) struct B2OwnerChartBridgeReference {
 /// Structurally complete class-`0x37` owner-chart bridge.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum B2OwnerChartBridge {
-    /// Five-reference supported-surface construction.
     SupportedSurface {
-        /// Record byte offset.
         pos: usize,
-        /// Constructed carrier surface.
         carrier_surface: B2OwnerChartBridgeReference,
-        /// Two supporting surfaces.
         support_surfaces: [B2OwnerChartBridgeReference; 2],
-        /// Pcurves on the two supporting surfaces.
         support_pcurves: [B2OwnerChartBridgeReference; 2],
-        /// Independent middle construction controls.
         middle_controls: [CatiaOwnerChartMiddleControl; 2],
-        /// Independent terminal control.
         terminal_control: CatiaOwnerChartTerminalControl,
-        /// Positive construction radius.
         construction_radius: PositiveLength,
     },
-    /// Eight-reference A-family production without an assigned object role.
     Extended {
-        /// Record byte offset.
         pos: usize,
-        /// Counted allocation references in storage order.
         references: [B2OwnerChartBridgeReference; 8],
     },
 }
@@ -412,18 +400,13 @@ pub(crate) struct B2CountedOwner {
 pub(crate) enum B2OwnerReferenceEncoding {
     /// Strong identities use `0x0a <u16le>` and weak identities use compact integers.
     TaggedU16Strong,
-    /// Strong identities use width-coded compact integers and weak identities
-    /// are raw one-byte values.
     WidthCodedStrong,
-    /// All nine identities use the compact-integer reference grammar.
     AllCompact,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum B2OwnerIdentityEncoding {
-    /// One token from the allocation-reference grammar.
     Allocation(AllocationReferenceEncoding),
-    /// Raw one-byte weak identity in the width-coded alternating dialect.
     RawU8,
 }
 
@@ -442,9 +425,7 @@ pub(crate) struct B2Class5b5cRecord {
 /// Target encoding of a structurally complete class-`0x5f` node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum B2FaceNode5fTargetEncoding {
-    /// Width-coded compact target.
     Compact,
-    /// Zero-based ordinal in the face node's owned allocation.
     OwnedChild,
     /// Strong persistent target encoded as `0x0a <u16le>`.
     TaggedU16Strong,
@@ -485,23 +466,18 @@ pub(crate) struct B2AdjacentFaceCountedOwner {
 /// Settled terminal sense code in a class-`0x06` consolidated use record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum B2UseSense {
-    /// Terminal byte `0x84`.
     Sense84,
-    /// Terminal byte `0x88`.
     Sense88,
 }
 
 /// Closed payload grammar of a class-`0x06` consolidated use record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum B2UsePayload {
-    /// Compact references and a terminal sense that exhaust the payload.
     Closed {
         sense: B2UseSense,
         references: Vec<u32>,
     },
-    /// Terminal sense without a closed compact-reference lane.
     SenseOnly(B2UseSense),
-    /// Payload that does not end in a settled sense.
     Opaque,
 }
 
@@ -510,7 +486,6 @@ enum B2UsePayload {
 pub(crate) struct B2UseMetadata {
     pub(in crate::families) pos: usize,
     pub(super) payload: Vec<u8>,
-    /// Closed payload grammar.
     kind: B2UsePayload,
 }
 
@@ -599,8 +574,6 @@ pub(in crate::families) fn b2_use_metadata_from_records(
     uses
 }
 
-/// Decode length-closed `b2/b3/b4 03 5e` records containing five
-/// allocation-local references and one terminal byte.
 #[must_use]
 #[cfg(test)]
 pub(in crate::families) fn b2_edge_nodes(data: &[u8]) -> Vec<B2EdgeNode> {
@@ -1784,8 +1757,6 @@ pub(crate) fn b2_plane_carriers_from_records(
     carriers
 }
 
-/// Return the plane chart of a known selector. U is the stored or implicit
-/// horizontal direction, V is global +Z, and the normal is `unit(U × V)`.
 pub(in crate::families) fn b2_plane_geometry(carrier: &B2PlaneCarrier) -> Option<SurfaceGeometry> {
     let B2PlaneCarrierPayload::Plane {
         point,
@@ -2139,15 +2110,12 @@ pub(crate) struct B2Torus {
 }
 
 impl B2Sphere {
-    /// The azimuth and latitude at the stored chart point `uv`.
     pub(in crate::families) fn angles(&self, uv: [f64; 2]) -> [f64; 2] {
         uv.map(|stored| stored / self.construction_radius.get())
     }
 }
 
 impl B2Torus {
-    /// The major angle about the axis and the minor angle at the stored chart
-    /// point `[u, v]`.
     pub(in crate::families) fn angles(&self, [u, v]: [f64; 2]) -> [f64; 2] {
         let sense = azimuth_sense(&self.frame.into(), Vector3::from(self.direction_y.get()));
         [

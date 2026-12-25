@@ -986,9 +986,16 @@ impl CodecBackend for FcstdCodec {
             let deferred = std::mem::take(&mut product_layer.deferred);
             let joint_records =
                 joint::transfer(ctx, &graph.objects, &graph.properties, &mut transfer_losses)?;
+            let coordinate_systems = graph
+                .objects
+                .iter()
+                .filter(|object| object.type_name == "PartDesign::CoordinateSystem")
+                .map(|object| object.id().as_str())
+                .collect::<HashSet<_>>();
             let (mut shapes_read, discarded_shapes) = if ctx.wants(Product::StoredStates) {
                 brep::pipeline::read(ctx, &graph.properties, &entry_records, |property| {
                     !product::copies::repeats_copies(property, &product_layer.records)
+                        && !coordinate_systems.contains(property.owner.as_str())
                 })?
             } else {
                 parse_listed_payloads(
@@ -1000,16 +1007,15 @@ impl CodecBackend for FcstdCodec {
                 )?
             };
             omitted_states = ctx.depth() == DecodeDepth::Design
-                && discarded_shapes
-                    .iter()
-                    .any(|shape| !product::copies::repeats_copies(shape, &product_layer.records));
+                && discarded_shapes.iter().any(|shape| {
+                    !product::copies::repeats_copies(shape, &product_layer.records)
+                        && !coordinate_systems.contains(shape.owner.as_str())
+                });
             omitted_history = ctx.depth() == DecodeDepth::Design
                 && !ctx.wants(Product::ModelingHistory)
-                && (graph
-                    .objects
-                    .iter()
-                    .any(|object| design::is_design_object(&object.type_name))
-                    || !design::draft::features(&graph.objects, &graph.properties).is_empty());
+                && (graph.objects.iter().any(|object| {
+                    design::is_design_object(&object.type_name) || object.type_name == "App::VarSet"
+                }) || !design::draft::features(&graph.objects, &graph.properties).is_empty());
             let mut element_maps_given_up = Vec::new();
             let (string_tables, mut element_maps) =
                 if keeps_native || ctx.wants(Product::ModelingHistory) {
@@ -1256,7 +1262,10 @@ impl CodecBackend for FcstdCodec {
             if ctx.depth() < DecodeDepth::Design {
                 let displayed = discarded_shapes
                     .iter()
-                    .filter(|shape| !product::copies::repeats_copies(shape, product_nodes))
+                    .filter(|shape| {
+                        !product::copies::repeats_copies(shape, product_nodes)
+                            && !coordinate_systems.contains(shape.owner.as_str())
+                    })
                     .filter(|shape| {
                         gui_graph.providers.iter().any(|provider| {
                             provider
@@ -1351,10 +1360,6 @@ impl CodecBackend for FcstdCodec {
             );
             design_beyond_depth |= ctx.depth() < DecodeDepth::Design
                 && drawing::targets_feature(&ir, &graph.objects, &graph.properties);
-            // `state` takes a discarded shape's records out of the geometry
-            // and leaves its arenas in identity order, which the root
-            // definition lists its bodies in. A shape discarded before
-            // transfer leaves that order to this sort.
             if !discarded_shapes.is_empty() {
                 ir.geometry.finalize();
             }

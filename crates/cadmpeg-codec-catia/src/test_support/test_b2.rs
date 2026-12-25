@@ -609,7 +609,6 @@ pub(crate) fn b2_sphere_stream() -> Vec<u8> {
     b2_sphere_stream_with_chart_radius(5.0)
 }
 
-/// The sphere of radius 5 whose angles are stored times `chart_radius`.
 pub(crate) fn b2_sphere_stream_with_chart_radius(chart_radius: f64) -> Vec<u8> {
     let mut record = vec![0xb2, 0x03, 0x2a, 152, 0x05];
     let mut values = [0.0f64; 19];
@@ -778,8 +777,6 @@ pub(crate) fn b2_wide_cylinder_stream_with_operand(operand: u16) -> Vec<u8> {
     record
 }
 
-/// A pcurve payload over `support_ref`: the line from (0, 0) to (1, 0) in the
-/// parameters of the support.
 pub(crate) fn uv_line_payload(support_ref: u8) -> Vec<u8> {
     let mut out = vec![support_ref, 0x00, 0x00];
     for v in [0.0_f64, 0.0, 1.0, 0.0, 0.0, 1.0] {

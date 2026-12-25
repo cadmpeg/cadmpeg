@@ -26,35 +26,20 @@ const MACRO_CLASS: &str = "moMacroFeature_c";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::design_v11) enum SourceForm {
-    /// A mesh that an add-in keeps as a feature.
     Mesh,
-    /// A group of facets of such a mesh.
     SubMesh,
-    /// A group of facets of such a mesh that the add-in marks as salient.
     SalientSubMesh,
-    /// The lip of a lip and groove.
     Lip,
-    /// The groove of a lip and groove.
     Groove,
-    /// A mounting boss of the source's fastening features.
     MountingBoss,
-    /// A body of an imported file that the source keeps as graphics.
     GraphicsBody,
-    /// The graphics that a file was imported as.
     Graphics,
-    /// A weld bead between two sets of faces.
     WeldBead,
-    /// The edges where a mold parts.
     PartingLine,
-    /// The sheet that leaves a parting line.
     PartingSurface,
-    /// The core and the cavity of a tooling block.
     ToolingSplit,
-    /// A curve with no other established definition.
     ReferenceCurve,
-    /// A face that control curves deform.
     Freeform,
-    /// Faces that a point, a curve or a surface pushes out of shape.
     Deform,
 }
 
@@ -262,9 +247,6 @@ fn implicit_sweep(name: NonBlankString, output: SolidOutput) -> FeatureOperation
     }))
 }
 
-/// A projected curve: a sketch projected along its normal onto the faces that
-/// the object names, or the curve where the extrusions of two sketches along
-/// their normals meet.
 fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOperation {
     let read = reader.context.read;
     let sketches = read.children(reader.record);

@@ -42,13 +42,9 @@ use crate::layout::root_instance_prefix as root_instance;
 const BASE_FRAME_LENGTH: usize = prefix::LEN + identity_tail::LEN;
 const PLACED_FRAME_LENGTH: usize = prefix::LEN + matrix_tail::LEN;
 const MATRIX_BYTES: usize = 16 * 8;
-/// UTF-16 code units of a hyphenated GUID.
 const GUID_UNITS: u32 = 36;
-/// UTF-16 code units of a hyphenated GUID, as a length.
 const GUID_UNITS_USIZE: usize = 36;
 const MARKED_U64: usize = 9;
-/// Longest role string of a typed local occurrence, in UTF-16 code units. The
-/// frame states the count, and the frame extent bounds it.
 const TYPED_ROLE_UNIT_LIMIT: usize = 256;
 
 pub(crate) struct DecodedComponentOccurrences {
@@ -192,9 +188,7 @@ struct AdmittedOccurrences {
     occurrences: Vec<DesignComponentOccurrence>,
     recognized: std::collections::BTreeSet<(u64, u64)>,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// Occurrence frames left out of the document.
     given_up: Vec<GivenUpFrame>,
-    /// Frames that the primary index or the type row does not select.
     superseded: usize,
 }
 
@@ -244,9 +238,7 @@ fn admitted_stream_occurrences(
 }
 
 struct DiscoveredOccurrences {
-    /// Frames that state an occurrence.
     occurrences: Vec<DesignComponentOccurrence>,
-    /// The end of each frame of `occurrences`, by its start.
     ends: std::collections::BTreeMap<usize, usize>,
 }
 
@@ -286,9 +278,6 @@ fn discover_occurrences(
     DiscoveredOccurrences { occurrences, ends }
 }
 
-/// The native component paths of one Design stream. An element is an
-/// occurrence when a decoded carrier has its record index, a component when a
-/// decoded carrier names it as its definition, and otherwise unclassified.
 fn component_paths(
     scope: &str,
     occurrences: &[DesignComponentOccurrence],
@@ -352,8 +341,6 @@ fn component_paths(
         .collect()
 }
 
-/// The records that the Design segment's type table registers to the
-/// occurrence source type.
 fn occurrence_source_entities(
     meta: &crate::metastream::MetaStream,
 ) -> std::collections::BTreeSet<u64> {
@@ -457,7 +444,6 @@ fn admit_occurrence_envelopes(
 }
 
 struct DroppedFrames<'a, F> {
-    /// The frame of an occurrence, where its end is known.
     frame: &'a F,
     stream: &'a str,
     losses: &'a mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -468,9 +454,6 @@ impl<'s, F> DroppedFrames<'_, F>
 where
     F: Fn(&DesignComponentOccurrence) -> Option<RecordFrame<'s>>,
 {
-    /// Gives up each occurrence in `dropped` for `cause` with the text
-    /// `why` makes from their joined ids: the frame where its end is known,
-    /// and otherwise the record at its offset.
     fn give_up(
         &mut self,
         dropped: &[DesignComponentOccurrence],
@@ -543,9 +526,6 @@ where
     })
 }
 
-/// Drop the admitted frames that the occurrence-placement type row does not
-/// register when a registered admitted frame states the same occurrence.
-/// Occurrence GUIDs compare without case.
 fn yield_to_registered<'s, F>(
     occurrences: &mut Vec<DesignComponentOccurrence>,
     typed_primary: &std::collections::BTreeSet<(u64, u64)>,
@@ -1032,7 +1012,6 @@ fn leading_flag_component_occurrence(
 
 struct PropertyPrelude {
     names: Vec<String>,
-    /// The record that maps the names to GUIDs, when the prelude names one.
     map_record_index: Option<u64>,
     persistent_key: String,
     end: usize,
@@ -1097,11 +1076,8 @@ fn has_empty_attributes(frame: &[u8]) -> bool {
 
 #[derive(Clone, Copy)]
 struct FixedFrameShape {
-    /// Bytes the empty attribute list adds before the ordinal.
     shift: usize,
-    /// UTF-16 code units of the occurrence key.
     key_units: usize,
-    /// UTF-16 code units of the instance name.
     name_units: usize,
 }
 

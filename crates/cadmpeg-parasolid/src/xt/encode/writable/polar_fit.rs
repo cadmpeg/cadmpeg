@@ -27,6 +27,7 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::period::nearest_turn;
+use cadmpeg_ir::math::solve::solve_dense;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
@@ -135,9 +136,7 @@ fn initial_breaks(geometry: &PcurveGeometry, [low, high]: [f64; 2]) -> Option<Ve
 
 #[derive(Debug, PartialEq)]
 enum SpanFit {
-    /// The Bézier poles of a segment within the fit tolerance.
     Fitted([[f64; 2]; FIT_DEGREE + 1]),
-    /// The segment misses the curve beyond the fit tolerance.
     Missed,
     /// The curve has no value or derivative in the span.
     NoValue,
@@ -244,9 +243,6 @@ fn interior_nodes() -> [f64; FIT_DEGREE - 3] {
     nodes
 }
 
-/// The poles `2 ..= FIT_DEGREE - 2` that make the segment with the four end
-/// poles of `poles` pass through each target `(fraction, value)`. `None` for a
-/// singular system.
 fn interior_poles(
     poles: &[[f64; 2]; FIT_DEGREE + 1],
     targets: &[(f64, [f64; 2])],
@@ -268,42 +264,8 @@ fn interior_poles(
                     .sum::<f64>();
         }
     }
-    for column in 0..UNKNOWNS {
-        let pivot = (column..UNKNOWNS)
-            .max_by(|&a, &b| matrix[a][column].abs().total_cmp(&matrix[b][column].abs()))?;
-        if matrix[pivot][column] == 0.0 {
-            return None;
-        }
-        matrix.swap(column, pivot);
-        right.swap(column, pivot);
-        let (upper, lower) = matrix.split_at_mut(column + 1);
-        let (upper_right, lower_right) = right.split_at_mut(column + 1);
-        let pivot_row = &upper[column];
-        let pivot_right = upper_right[column];
-        for (row, row_right) in lower.iter_mut().zip(lower_right.iter_mut()) {
-            let factor = row[column] / pivot_row[column];
-            for (value, pivot_value) in row.iter_mut().zip(pivot_row).skip(column) {
-                *value -= factor * pivot_value;
-            }
-            for (value, pivot_value) in row_right.iter_mut().zip(pivot_right) {
-                *value -= factor * pivot_value;
-            }
-        }
-    }
-    let mut solution = [[0.0; 2]; UNKNOWNS];
-    for row in (0..UNKNOWNS).rev() {
-        for lane in 0..2 {
-            let known: f64 = (row + 1..UNKNOWNS)
-                .map(|inner| matrix[row][inner] * solution[inner][lane])
-                .sum();
-            solution[row][lane] = (right[row][lane] - known) / matrix[row][row];
-        }
-    }
-    solution
-        .iter()
-        .flatten()
-        .all(|value| value.is_finite())
-        .then_some(solution)
+    solve_dense(&mut matrix, &mut right, 0.0)?;
+    Some(right)
 }
 
 fn bernstein(fraction: f64) -> [f64; FIT_DEGREE + 1] {

@@ -22,7 +22,6 @@ pub(crate) struct ScopeStream {
     bytes: Vec<u8>,
     records: Vec<(u64, u64)>,
     first_class: usize,
-    /// The types that the design adds, and the records of each.
     types: Vec<(&'static str, Vec<u64>)>,
     references: Vec<u64>,
     local_ordinal: u32,

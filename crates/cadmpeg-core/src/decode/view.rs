@@ -613,8 +613,6 @@ mod tests {
         );
     }
 
-    /// A taken window is an ordinary view of the same space: it carves children
-    /// and takes further windows at the space's own positions.
     #[test]
     fn a_taken_window_carves_its_own_children() {
         let payload = [1u8, 2, 3, 4, 5, 6, 7, 8];

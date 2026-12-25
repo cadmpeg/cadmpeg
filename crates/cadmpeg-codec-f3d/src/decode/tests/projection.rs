@@ -310,8 +310,6 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
     }
 }
 
-/// A paste object is stated by the `Base Feature` scope that it owns when that
-/// scope names the source of each copy.
 #[test]
 fn a_paste_object_whose_owned_scope_names_its_sources_has_no_scope_loss() {
     use crate::design::feature_project::paste_copy::tests::paste_scope;
@@ -401,7 +399,6 @@ fn a_linked_reverse_normal_scope_without_a_timeline_position_charges_a_loss() {
     );
 }
 
-/// The count over the features cannot see a scope that no timeline positions.
 #[test]
 fn an_emboss_scope_without_a_timeline_position_is_uninterpreted() {
     use crate::records::feature::scope::DesignFeatureKind;

@@ -15,14 +15,9 @@ pub(super) enum RowValue {
     Integer(u32),
     Integers(Vec<u32>),
     Reals(Vec<f64>),
-    Entity {
-        id: u32,
-        terminated: bool,
-    },
+    Entity { id: u32, terminated: bool },
     Text(String),
-    /// A revolution through a full turn.
     FullTurn,
-    /// The entities a table of the feature generates from its section.
     Generated(Vec<GeneratedEntity>),
 }
 

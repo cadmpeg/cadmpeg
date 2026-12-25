@@ -10,6 +10,7 @@ use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, TrailingPointerAnalysis};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::{
     HorizontalAnchor, Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm,
@@ -18,7 +19,7 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::units::{FiniteVector, FiniteVector3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -67,8 +68,6 @@ fn latin1_text(text: &[u8]) -> Option<String> {
 }
 
 struct Owners {
-    /// For each note, the drawings, dimensions, flag notes, labels, and
-    /// symbols of an admitted form that name it, in Directory order.
     of: BTreeMap<u32, Vec<u32>>,
     /// The entities that a Type 404 drawing lists among its annotations.
     listed: BTreeSet<u32>,
@@ -133,32 +132,16 @@ fn string_bytes(record: &ParameterRecord, index: usize) -> Option<&[u8]> {
 }
 
 fn text_plane(transform: Transform, depth: f64) -> Option<Transform> {
-    let rows = transform.affine_rows();
-    let column = |index: usize| [rows[0][index], rows[1][index], rows[2][index]];
-    let dot = |left: [f64; 3], right: [f64; 3]| {
-        left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
+    let [first, second, _] = transform.linear_columns().map(FiniteVector3::get);
+    let x_axis = UnitVector3::normalized(first)?;
+    let y_axis = x_axis.perpendicular_direction(second)?;
+    let frame = FrameValue {
+        origin: transform.apply_point(Point3::new(0.0, 0.0, depth))?,
+        x_axis,
+        y_axis,
+        z_axis: UnitVector3::normalized(x_axis.as_raw().cross(*y_axis.as_raw()))?,
     };
-    let unit = |vector: [f64; 3]| {
-        let length = dot(vector, vector).sqrt();
-        length
-            .is_normal()
-            .then(|| vector.map(|component| component / length))
-    };
-    let x = unit(column(0))?;
-    let along = dot(column(1), x);
-    let y = unit([0, 1, 2].map(|index| column(1)[index] - along * x[index]))?;
-    let z = [
-        x[1] * y[2] - x[2] * y[1],
-        x[2] * y[0] - x[0] * y[2],
-        x[0] * y[1] - x[1] * y[0],
-    ];
-    let origin = transform.apply_point(Point3::new(0.0, 0.0, depth))?.get();
-    Transform::affine([
-        [x[0], y[0], z[0], origin.x],
-        [x[1], y[1], z[1], origin.y],
-        [x[2], y[2], z[2], origin.z],
-    ])
-    .filter(Transform::is_proper_rigid)
+    Some(frame.to_transform())
 }
 
 /// Builds a note presentation for each text string of each decoded Type 212
@@ -309,8 +292,6 @@ struct Note<'a> {
     /// The entities, Type 310 fonts among them, that the passes before the
     /// annotation pass decoded.
     fonts: &'a BTreeSet<u32>,
-    /// The placement of the note's definition space, or `None` where its
-    /// strings state no placement.
     transform: Option<Transform>,
     global: &'a ProjectedGlobal,
 }

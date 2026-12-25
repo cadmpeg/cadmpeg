@@ -375,6 +375,7 @@ pub(super) fn validate_face_operands<'a>(
                             }
                             Some(
                                 design::DesignFeatureFamily::SheetMetalBend
+                                | design::DesignFeatureFamily::SheetMetalUnfold
                                 | design::DesignFeatureFamily::SheetMetalConvert,
                             ) => {
                                 group.is_some_and(|group| {

@@ -10,7 +10,6 @@ use crate::records::sketch_links::PersistentSubentityTag;
 const ORIGINAL: &str = "f3d:brep/a.smbh/brep:entity#4";
 const COPY: &str = "f3d:brep/b.smbh/brep:entity#9";
 
-/// The tag group of `family` that names `face` by the token 37 and `references`.
 fn tag(family: &str, face: &str, selector: i64, references: &[i64]) -> PersistentSubentityTag {
     json::from_value(cadmpeg_core::json!({
         "id": format!("f3d:Design/BulkStream.dat:{family}-subentity-tag#1:{selector}"),

@@ -17,11 +17,6 @@ fn sketch() -> Sketch {
     }
 }
 
-/// The assumed-binding loss names the sketches whose frame the Top plane
-/// reference gave, by the route recorded where the frame was chosen. A compact
-/// sketch that a principal-plane component record placed, the unbound twin of
-/// a marker sketch of the same name, is not named; nor is a recorded sketch
-/// that no longer lies on the Top frame.
 #[test]
 fn top_plane_binding_names_only_sketches_the_plane_reference_placed() {
     use crate::resolved_features::compact_reference_planes::{PlaneBinding, PlaneBindings};

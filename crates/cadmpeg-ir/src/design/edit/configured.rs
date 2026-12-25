@@ -85,27 +85,23 @@ pub struct ConfiguredOccurrence {
     pub nested: Vec<NestedOverride>,
 }
 
-struct Levels<'a> {
-    /// The arrangements in force.
-    arrangements: Vec<&'a Arrangement>,
-    /// The configuration and its ancestors, nearest first.
-    chain: Vec<&'a DesignConfiguration>,
+pub(super) struct Levels<'a> {
+    pub(super) arrangements: Vec<&'a Arrangement>,
+    pub(super) chain: Vec<&'a DesignConfiguration>,
 }
 
 struct Held<'a> {
-    /// The features of the scope's containers.
     features: BTreeMap<&'a FeatureId, &'a Feature>,
-    /// The occurrences that the definitions the scope spans list.
     occurrences: BTreeSet<&'a OccurrenceId>,
 }
 
 impl<'a> Levels<'a> {
-    fn overrides(&self) -> impl Iterator<Item = &'a Overrides> + '_ {
+    pub(super) fn overrides(&self) -> impl Iterator<Item = &'a Overrides> + '_ {
         let arranged = self.arrangements.iter().map(|level| &level.overrides);
         arranged.chain(self.chain.iter().map(|level| &level.overrides))
     }
 
-    fn stated(&self) -> Stated {
+    pub(super) fn stated(&self) -> Stated {
         Stated {
             anything: self.overrides().any(|level| *level != Overrides::default())
                 || self.chain.iter().any(|level| !level.states_nothing()),

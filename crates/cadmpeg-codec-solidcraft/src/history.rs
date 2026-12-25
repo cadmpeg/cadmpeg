@@ -87,13 +87,11 @@ struct Tally {
     planes: usize,
     native_constraints: usize,
     dropped_constraints: usize,
-    /// The native records with fields that no option states.
     omitted: Vec<Omitted>,
 }
 
 #[derive(Debug)]
 struct Omitted {
-    /// The record, as the loss names it.
     owner: String,
     fields: Vec<String>,
 }
@@ -102,7 +100,6 @@ struct SketchUse {
     frame: Frame,
     points: Vec<Option<sketch::SketchPoint>>,
     body: Value,
-    /// The ids of the curves that are neutral entities.
     entities: BTreeSet<String>,
 }
 
@@ -114,22 +111,14 @@ struct Walk<'w, 'c> {
     tally: Tally,
     sketches: BTreeMap<u64, SketchUse>,
     planes: BTreeMap<u64, Frame>,
-    /// The feature that owns each model parameter, by parameter name.
     owners: BTreeMap<String, u64>,
-    /// The parameters of dimensions without a design parameter, with their
-    /// sketch features.
     dimension_parameters: Vec<(u64, DimensionParameter)>,
-    /// The features in timeline order, with their record ids and components.
     features: Vec<(u64, u64, Feature)>,
-    /// Extrude face-name flags, by source feature id.
     faces: BTreeMap<u64, names::ExtrudeFace>,
-    /// Timeline index of each feature id, in document order.
     order: BTreeMap<u64, usize>,
-    /// The feature that creates each source body name.
-    bodies: BTreeMap<String, u64>,
-    /// Count parameters stored as integers.
+    /// The names of the bodies that the features so far make.
+    bodies: bind::BodyNames,
     integers: BTreeSet<String>,
-    /// The replay class of each decoded feature.
     replays: BTreeMap<u64, crate::seed_replay::SeedReplay>,
 }
 
@@ -156,7 +145,6 @@ pub(crate) fn decode(
     let designs = ctx.depth() >= DecodeDepth::Design;
     let scope = Scope::of(params);
     let integers = bind::integer_names(&scope, features);
-    let bodies = bind::body_creators(features);
     let mut walk = Walk {
         ctx,
         scope,
@@ -169,7 +157,7 @@ pub(crate) fn decode(
         features: Vec::new(),
         faces: BTreeMap::new(),
         order: BTreeMap::new(),
-        bodies,
+        bodies: bind::BodyNames::default(),
         integers,
         replays: BTreeMap::new(),
         annotations,
@@ -190,6 +178,7 @@ pub(crate) fn decode(
             )));
         }
         walk.feature(feature_id, record)?;
+        walk.bodies.read(record);
     }
     let mut assembled = walk.assembly(document, components)?;
     outcome.losses.append(&mut assembled.losses);
@@ -475,8 +464,6 @@ impl Walk<'_, '_> {
         let mut loci = constraints::Loci::new(key);
         let mut typed = BTreeSet::new();
         let mut roles: BTreeMap<u64, Vec<EntityRole<Planar>>> = BTreeMap::new();
-        // The points that place each infinite line. The line has no ends, so
-        // they hold no role on it.
         let mut placing = Vec::new();
         for (index, curve) in (0_u64..).zip(curves) {
             let entity = curve
@@ -531,7 +518,6 @@ impl Walk<'_, '_> {
         for &(_, point) in &placing {
             *placed_lines.entry(point).or_insert(0_usize) += 1;
         }
-        // A point of two infinite lines holds them together.
         let only_placing: BTreeSet<u64> = placed_lines
             .iter()
             .filter(|&(point, lines)| {
@@ -1029,7 +1015,7 @@ fn extrude(
     record: &Value,
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     if record.get("thin").is_some_and(|thin| !thin.is_null()) || !sketches.contains_key(&sketch) {
@@ -1164,10 +1150,6 @@ fn extrude(
     })))
 }
 
-/// The draft of an extrude, and the options of it that have no neutral form.
-/// A stored taper that is positive widens the profile, and a neutral one
-/// narrows it. The second side takes the first taper where it states none. A
-/// taper of zero is no draft.
 fn extrude_draft(
     extent: &Value,
     scope: &Scope,
@@ -1215,10 +1197,6 @@ fn extrude_draft(
     ))
 }
 
-/// The start of an extrude: its profile plane, or that plane at its start
-/// offset. A From Object start, or an offset that does not resolve, has no
-/// neutral start. The stored offset is along the sketch normal, and the neutral
-/// one along the extrude, so a reversed extrude turns its sign round.
 fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin> {
     let extent = record.get("extent")?;
     if extent.get("from").is_some_and(|from| !from.is_null()) {
@@ -1290,7 +1268,7 @@ fn revolve(
     record: &Value,
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     let SketchUse {
@@ -1404,7 +1382,7 @@ fn primitive(
     kind: &str,
     record: &Value,
     scope: &Scope,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
 ) -> Option<FeatureOperation> {
     let length = |key: &str| {
         scope

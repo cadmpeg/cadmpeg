@@ -35,12 +35,14 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::units::FinitePoint3;
 
+mod circular_controls;
 mod circular_spacing;
 mod mirror_origin_plane;
 pub(in crate::design_v11) mod mirror_plane_placement;
 mod named_delete_face;
 mod operand_places;
 mod path_patterns;
+mod pattern_seed_scopes;
 mod pipe;
 mod shell;
 mod split_compact_selection;
@@ -202,10 +204,8 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) body_tails:
         Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
     pub(in crate::design_v11) definitions: Vec<ProductDefinition>,
-    /// Records of the scopes that are no features of the design.
     pub(in crate::design_v11) outside_design: Vec<u32>,
     pub(in crate::design_v11) occurrences: Vec<Occurrence>,
-    /// The component of the first feature.
     pub(in crate::design_v11) component: Option<ProductDefinitionId>,
     pub(in crate::design_v11) sketch_components:
         HashMap<cadmpeg_ir::design::ids::SketchId, ProductDefinitionId>,
@@ -973,9 +973,6 @@ fn circular(symmetric: bool) -> DesignParameterScope {
     circular_with(3, 1.5, Some((symmetric, vec![2])), false)
 }
 
-/// A circular pattern of `count` over `angle` radians; `payload` is the
-/// symmetric byte and suppressed keys of a payload that reads, `separator`
-/// the `u8 1` separator of a 130-byte axis record.
 pub(in crate::design_v11) fn circular_with(
     count: u32,
     angle: f64,
@@ -995,6 +992,8 @@ pub(in crate::design_v11) fn circular_with(
         axis_separator_flag_offset: separator.then_some(0),
         symmetric: symmetric.map(|value| Located { value, offset: 0 }),
         suppressed: suppressed.map(|value| Located { value, offset: 0 }),
+        compute_option: None,
+        seed_kind: None,
         count: std::num::NonZeroU32::new(count).unwrap(),
         count_record_index: 11,
         count_offset: 0,
@@ -1076,56 +1075,6 @@ fn circular_pattern_states_its_axis_count_span_and_skipped_instances() {
 }
 
 #[test]
-fn a_seed_record_of_a_listed_scope_seeds_that_feature() {
-    let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
-    seed.try_edit(|draft| draft.history_state_id = Some(3))
-        .unwrap();
-    let id = crate::record_ids::neutral_feature_id(&seed);
-    let groups = || [group(0, 100, &[101], DesignOperandRole::BODIES_A)];
-    let seeds = |scopes: Vec<DesignParameterScope>| {
-        let stated = Document::new(scopes)
-            .groups(groups())
-            .entities([entity(101, 40, None)])
-            .stated();
-        assert!(stated.complete());
-        let FeatureOperation::Pattern(pattern) = stated.operation else {
-            panic!("expected a pattern")
-        };
-        pattern.seeds
-    };
-    let PatternSeeds::Features { features, .. } = seeds(vec![circular(false), seed]) else {
-        panic!("expected feature seeds")
-    };
-    assert_eq!(picks(&features)[0].target, PickTarget::FeatureResult(id));
-    let PatternSeeds::Faces(faces) = seeds(vec![circular(false)]) else {
-        panic!("expected face seeds")
-    };
-    assert_eq!(names(&faces), [101]);
-}
-
-#[test]
-fn a_seed_scope_that_is_no_feature_leaves_its_faces_as_seeds_with_a_loss() {
-    let code = F3dLossCode::FeaturePatternFeatureSeedSubstituted;
-    let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
-    seed.try_edit(|draft| draft.history_state_id = Some(3))
-        .unwrap();
-    let mut document = Document::new([circular(false), seed])
-        .groups([group(0, 100, &[101], DesignOperandRole::BODIES_A)])
-        .entities([entity(101, 40, None)]);
-    assert!(!document.stated().noted(code));
-    document.outside_design = vec![40];
-    let stated = document.stated();
-    assert!(noted_with(&stated, code, "no features of the design"));
-    let FeatureOperation::Pattern(pattern) = stated.operation else {
-        panic!("expected a pattern")
-    };
-    let PatternSeeds::Faces(faces) = &pattern.seeds else {
-        panic!("expected face seeds")
-    };
-    assert_eq!(names(faces), [101]);
-}
-
-#[test]
 fn a_mirror_seed_that_is_no_feature_leaves_the_seed_group_with_a_loss() {
     use crate::records::feature::mirror::DesignMirrorConstruction;
     let mirrored = |seed_feature: Option<u32>| {
@@ -1159,7 +1108,7 @@ fn a_mirror_seed_that_is_no_feature_leaves_the_seed_group_with_a_loss() {
     for (seed_feature, assumed) in [(None, false), (Some(40), true)] {
         let stated = mirrored(seed_feature);
         assert_eq!(
-            noted_with(&stated, code, "no feature of the design"),
+            noted_with(&stated, code, "no earlier feature of the design"),
             assumed
         );
         let FeatureOperation::Pattern(pattern) = stated.operation else {
@@ -1662,7 +1611,6 @@ fn face_split_picks_the_faces_that_its_tool_and_target_operands_resolve_to() {
     assert_eq!(picks(&targets.unwrap())[0].witness, witness(1));
 }
 
-/// The state `id` before a feature, with the entities that its operands select.
 pub(in crate::design_v11) fn state(id: i64, entities: Vec<DesignInputEntity>) -> DesignInputState {
     DesignInputState {
         state_id: id,

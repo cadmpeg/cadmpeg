@@ -88,8 +88,6 @@ impl From<crate::curves::GeometryError> for CandidateError {
 #[derive(Debug)]
 enum ReferenceFailure {
     Semantic(String),
-    /// The reference payload does not parse; the product install gives up
-    /// its object record.
     GivenUp,
     Codec(cadmpeg_core::CodecError),
 }
@@ -131,18 +129,14 @@ struct ClassOutcome<'a> {
     retained: usize,
     native: Option<(RhinoLossCode, NonZeroUsize)>,
     attribute_degraded: usize,
-    /// Source orders of the framed records the decoder gave up, and why.
     failed_framed: Vec<(usize, Failure)>,
     first_object: &'a ObjectRecord,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ObjectReference {
-    /// Exactly one record owns the UUID; the value is its source order.
     Resolved(usize),
-    /// No record owns the UUID.
     Missing,
-    /// Several records own the UUID, so no single record can be selected.
     Ambiguous,
 }
 
@@ -358,7 +352,6 @@ pub(crate) struct DecodeContext<'a> {
     retention: SourceRetention,
     mesh_budget: crate::mesh::MeshBudget,
     geometry_transferred: bool,
-    /// Transactional report buckets produced by semantic decode phases.
     report: ReportBuckets,
     instance_selection: Option<InstanceSelection>,
     instance_display: Option<InstanceDisplay>,
@@ -366,22 +359,17 @@ pub(crate) struct DecodeContext<'a> {
     definition_candidates: HashMap<crate::wire::Uuid, usize>,
     expansion_budget: ExpansionBudget,
     expansion_undo: Option<ExpansionUndo>,
-    /// Definition members that failed to decode in a rejected expansion.
     failed_members: BTreeMap<usize, Failure>,
-    /// The mesh objects committed, by tessellation id: each is a mesh body of
-    /// the root, stated with its own name, colour, and visibility once the
-    /// root exists.
     mesh_bodies: HashMap<String, MeshBody>,
-    /// The display state of each object decoded, by the key its source
-    /// associations carry.
     object_presentations: object_presentation::ObjectPresentations,
-    /// The history records whose native arena was admitted.
     history: &'a [crate::history::HistoryRecord],
-    /// The native features the decoded objects state in the design.
     pending_natives: Vec<PendingNative>,
     views: crate::views::ViewTables,
     layouts: Layouts,
     pending_details: Vec<annotations::PendingDetail>,
+    /// The object record of each transferred dimension that names a dimension
+    /// style, and the style.
+    dimension_styles: Vec<(usize, crate::wire::Uuid)>,
 }
 
 struct MeshBody {
@@ -442,6 +430,7 @@ impl<'a> DecodeContext<'a> {
             views,
             layouts,
             pending_details: Vec::new(),
+            dimension_styles: Vec::new(),
         };
         context.retain_object_records()?;
         context.retain_opaque_records()?;
@@ -510,8 +499,6 @@ impl<'a> DecodeContext<'a> {
             .map(|(_, links)| links)
     }
 
-    /// The bodies each object committed, for the objects whose UUID no other
-    /// object holds.
     fn object_bodies(&self) -> crate::history::v11::ObjectBodies {
         let document = self.session.document();
         let bodies = document
@@ -648,7 +635,6 @@ impl<'a> DecodeContext<'a> {
         self.session.document_mut().expect("test document mutation")
     }
 
-    /// Marks one retained object as successfully decoded.
     pub(crate) fn mark_decoded(&mut self, source_order: usize) -> bool {
         self.transition(source_order, GeometryOutcome::Decoded)
     }
@@ -2175,6 +2161,7 @@ impl<'a> DecodeContext<'a> {
         }
         let presentation =
             crate::presentation::install(ctx, self.token, self.scan, self.session.document_mut()?)?;
+        self.charge_unstored_dimension_styles()?;
         self.report.typed_losses.extend(presentation.losses);
         given_up.extend(presentation.given_up);
         for source in presentation.opaque_records {
@@ -3942,7 +3929,6 @@ struct StagedBrepSurface {
 
 struct StagedBrepCurve {
     id: cadmpeg_ir::ids::CurveId,
-    /// The arcs along the parameter of the curve.
     arcs: CoordinateArcs,
 }
 
@@ -4687,8 +4673,6 @@ pub(crate) fn stage_brep(
     Ok(staged)
 }
 
-/// The loops of `face` in its order, with the roles that their types state. A
-/// slit bounds the face like an inner loop.
 fn face_loops(
     raw: &crate::brep::RawBrep,
     face: &crate::brep::ResolvedFace,
@@ -5902,7 +5886,12 @@ fn full_source_attributes(
     if let Some(units) = &settings.units {
         attribute!("unit_value", units.unit.value());
         match &units.unit {
-            crate::settings::UnitSystem::None => attribute!("unit_system", "none"),
+            crate::settings::UnitSystem::None => {
+                attribute!("unit_system", "none");
+                losses.push(RhinoLossCode::GeometryLengthUnitAssumed.note(
+                    "the document stores unit system none; length values are read as millimetres",
+                ));
+            }
             crate::settings::UnitSystem::Unset => attribute!("unit_system", "unset"),
             crate::settings::UnitSystem::Standard(value) => {
                 attribute!("unit_system", format_args!("standard:{}", value.value()));

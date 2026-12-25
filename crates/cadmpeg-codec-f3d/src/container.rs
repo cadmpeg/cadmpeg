@@ -184,20 +184,13 @@ fn held_classes(role: ContainerRole) -> &'static [ArenaClass] {
 
 #[derive(Debug, Clone)]
 pub(crate) enum KernelFraming {
-    /// Autodesk Shape Manager binary framing.
     Asm {
-        /// Parsed ASM header.
         header: BinaryHeader,
-        /// Exact byte boundary between solved records and construction history.
         solved_record_limit: Option<usize>,
     },
-    /// Spatial ACIS binary framing.
     Acis(BinaryHeader),
-    /// Text kernel framing without a binary reference width.
     Text {
-        /// Encoding-independent header metadata.
         header: KernelHeader,
-        /// Family selected by the text terminator.
         terminator: KernelFamily,
     },
 }
@@ -272,7 +265,6 @@ pub(crate) enum CachedHistoryHeader {
 pub(crate) struct BrepFacts {
     pub(crate) name: String,
     pub(crate) uncompressed_len: u64,
-    /// Parsed ASM or ACIS framing, when either header matched.
     pub(crate) kernel: Option<KernelFraming>,
     pub(crate) empty_history: bool,
     pub(crate) sha256: Sha256Digest,
@@ -283,22 +275,13 @@ pub(crate) struct BrepFacts {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum F3dContainerKind {
-    /// One F3D document whose manifests select one Design asset folder.
     Document {
-        /// Exact archive folder of the Design asset.
         design_asset_folder: String,
-        /// Primary GUID of the Design asset's per-asset manifest.
         design_asset_guid: String,
-        /// Sibling folder of the listed base that holds no `Manifest.dat` and
-        /// lost the choice to the Design asset folder.
         shadowed_asset_folder: Option<String>,
-        /// Dialect classified from the document manifest.
         matched: DialectMatch,
     },
-    /// An outer F3Z archive whose `.f3d` members each carry their own
-    /// manifests and Design asset.
     MultiDocument {
-        /// Dialect classified from the outer archive manifests.
         matched: DialectMatch,
     },
 }
@@ -341,42 +324,27 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) manifest_diagnostics: Vec<manifest::MetadataDiagnostic>,
     pub(crate) manifest_reference_extension: Option<View<'a>>,
     pub(crate) manifest_lineage_urn: Option<String>,
-    /// Archive members by document identity, set on an F3Z member scan.
     lineage_members: Option<Arc<dyn std::any::Any + Send + Sync>>,
-    /// The report of members that come from their local headers.
     pub(crate) directory_recovery: Option<String>,
-    /// Optional archive entries the scan could not open.
     pub(crate) given_up: Vec<GivenUpPart>,
-    /// The stream of the outer document that holds this archive, for a
-    /// scanned F3Z member.
     stream: Option<StreamName>,
-    /// The stored byte range of each entry in `source_image`, by archive path.
     stored_ranges: BTreeMap<String, cadmpeg_core::decode::ByteRange>,
     pub(crate) unindexed_record_runs: Vec<(String, crate::metastream::UnindexedRecordRun, usize)>,
-    /// Entry payload views, keyed by archive path.
     inflated_entries: BTreeMap<String, View<'a>>,
     full_bulk_streams: BTreeMap<String, View<'a>>,
     protein_sources: Option<std::sync::Mutex<ProteinSources>>,
     archive: Option<Arc<ArchiveSnapshot<'a>>>,
     working_bytes: Option<u64>,
     deferred_members: BTreeMap<String, DecodeCheckpoint>,
-    /// Deflated history BREP streams whose inflated bytes are re-read on
-    /// demand into short-lived arenas rather than retained in `inflated_entries`.
     deferred_breps: BTreeMap<String, DecodeCheckpoint>,
-    /// Shared retained inflated buffers for history BREP streams, avoiding
-    /// re-inflation across `ContainerScan::try_with_entry_bytes` and `BrepSource`.
     retained_breps: BTreeMap<String, RetainedHistorySlot>,
-    /// Entry indices per native scope key, in entry order.
     scope_entry_indices: std::collections::HashMap<String, Vec<usize>>,
-    /// Parsed `MetaStream` entries, memoized for the scan's duration.
     metastream_cache: std::sync::Mutex<
         std::collections::HashMap<String, std::sync::Arc<crate::metastream::MetaStream>>,
     >,
-    /// Indexed `BulkStream` record offsets, memoized per entry for the scan's duration.
     record_offsets_cache: std::sync::Mutex<
         std::collections::HashMap<String, std::sync::Arc<crate::metastream::IndexedRecordOffsets>>,
     >,
-    /// Generic memoized optional values keyed by `(TypeId, key)` for the scan's duration.
     any_cache: std::sync::Mutex<AnyCacheMap>,
 }
 
@@ -1012,8 +980,6 @@ impl BrepSource<'_> {
     }
 }
 
-/// Solved partition bytes for one BREP stream, either owned or a zero-copy
-/// prefix of a retained inflated history buffer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SolvedBytes {
     Owned(Box<[u8]>),
@@ -1045,10 +1011,6 @@ impl From<Box<[u8]>> for SolvedBytes {
     }
 }
 
-/// Stored entries borrow the source image. Deflated history streams defer
-/// re-inflation until a reader needs them (retaining already-inflated bytes
-/// within [`RETAINED_HISTORY_INFLATE_BUDGET_BYTES`] when history is requested),
-/// while other expanded entries drop with the design scan.
 pub(crate) struct ProjectionBuffers<'design, 'history> {
     pub(crate) design: &'design DecodeArena,
     pub(crate) breps: BTreeMap<String, BrepSource<'history>>,
@@ -1184,8 +1146,6 @@ fn open_history_brep<'a>(
     Ok((facts, view))
 }
 
-/// Budget for retaining already-inflated `.smbh` buffers across design scan and
-/// state projection to avoid double ZIP inflate without unbounded RSS growth.
 const RETAINED_HISTORY_INFLATE_BUDGET_BYTES: u64 = 48 << 20;
 
 enum Payload<'a> {
@@ -2055,9 +2015,7 @@ pub(crate) fn summarize(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SummaryScope {
-    /// Inspection or a container-only decode.
     ContainerOnly,
-    /// A decode that attempted the document model.
     FullDecode,
 }
 

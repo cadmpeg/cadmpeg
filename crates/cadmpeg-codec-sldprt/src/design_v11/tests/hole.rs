@@ -590,7 +590,6 @@ struct ThreadedHole {
     thread: Thread,
     thread_id: FeatureId,
     inferred: Vec<(FeatureId, &'static str)>,
-    /// The operands that the projection leaves unread.
     operand_note: String,
 }
 
@@ -604,9 +603,7 @@ impl ThreadedHole {
 
 #[derive(Clone, Copy)]
 enum FacePath {
-    /// The face component terminates at the hole.
     Terminal,
-    /// The face path traverses the hole and terminates at the profile sketch.
     Traversed,
 }
 
@@ -1025,8 +1022,6 @@ fn a_thread_requires_its_face_selections_to_agree() {
     }
 }
 
-/// The object of a cosmetic thread states its pitch. One thread on a
-/// millimetre stands for other pitches as well.
 #[test]
 fn a_cosmetic_thread_takes_the_pitch_of_its_values() {
     use crate::carchive::reader::ThreadValues;

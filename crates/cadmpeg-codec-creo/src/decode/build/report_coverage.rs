@@ -32,9 +32,7 @@ impl std::fmt::Display for CountBreakdown<'_> {
 
 struct UnreadRows {
     code: CreoLossCode,
-    /// Offset of the table label.
     offset: usize,
-    /// Offset where the row reader stopped, when the reader states it.
     rows_end: Option<usize>,
     expected: usize,
     decoded: usize,
@@ -809,8 +807,6 @@ mod tests {
         );
     }
 
-    /// Each coverage counter that states a retained or dropped item charges
-    /// exactly its own code, and an empty coverage charges none.
     #[test]
     fn each_coverage_counter_charges_only_its_code() {
         use crate::loss::CreoLossCode;

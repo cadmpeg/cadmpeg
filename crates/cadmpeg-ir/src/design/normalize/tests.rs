@@ -394,7 +394,8 @@ fn an_empty_container_rolls_back_to_its_start() {
 }
 
 #[test]
-fn a_placed_record_gives_its_state_to_what_targets_it() {
+fn a_placed_record_gives_its_state_and_its_id_there_to_what_targets_it() {
+    use crate::design::refs::InState;
     use crate::tessellation::{Meshed, Tessellation, TessellationMesh};
 
     let mut ir = document();
@@ -419,6 +420,7 @@ fn a_placed_record_gives_its_state_to_what_targets_it() {
         on("face", "other"),
         pathed,
         target(Some(base.clone())),
+        on("face", "cube"),
     ];
     let mesh = |key: &str, body: &str| {
         Tessellation::new(
@@ -432,22 +434,45 @@ fn a_placed_record_gives_its_state_to_what_targets_it() {
         .unwrap()
         .with_of(Meshed::Body {
             body: id("body", body),
-            faces: Vec::new(),
+            faces: vec![id("face", body)],
         })
     };
     ir.model.tessellations = vec![mesh("a", "cube"), mesh("b", "other")];
 
-    ir.place_targets_in_states(|id| (id == "test:normalize:body#cube").then_some(&large))
-        .unwrap();
+    ir.place_targets_in_states(|id| {
+        let id = match id {
+            "test:normalize:body#cube" => None,
+            "test:normalize:face#cube" => Some("test:normalize:face#kept"),
+            _ => return None,
+        };
+        Some(InState { state: &large, id })
+    })
+    .unwrap();
 
     let states: Vec<_> = ir.model.pmi[0]
         .targets
         .iter()
         .map(|target| target.state.clone())
         .collect();
-    assert_eq!(states, [Some(large.clone()), None, None, Some(base)]);
-    assert_eq!(ir.model.tessellations[0].state, Some(large));
-    assert_eq!(ir.model.tessellations[1].state, None);
+    assert_eq!(
+        states,
+        [
+            Some(large.clone()),
+            None,
+            None,
+            Some(base),
+            Some(large.clone())
+        ]
+    );
+    assert_eq!(ir.model.pmi[0].targets[4].entity, on("face", "kept").entity);
+    let [placed, other] = &ir.model.tessellations[..] else {
+        panic!("two meshes");
+    };
+    assert_eq!(placed.state, Some(large));
+    assert_eq!(placed.of.body(), Some(&id("body", "cube")));
+    assert_eq!(placed.of.faces(), [id("face", "kept")]);
+    assert_eq!(other.state, None);
+    assert_eq!(other.of.faces(), [id("face", "other")]);
 }
 
 #[test]
@@ -1108,8 +1133,6 @@ fn what_a_view_shows_takes_the_one_spelling() {
     );
 }
 
-/// `placed()` where the root's active configuration `swap` replaces the
-/// prototype of occurrence `other` with `prototype`.
 fn other_replaced_by(prototype: &str) -> CadIr {
     let mut ir = placed();
     root_configured(

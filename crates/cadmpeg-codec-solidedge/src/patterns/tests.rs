@@ -88,7 +88,6 @@ fn rectangular(
     }))
 }
 
-/// The count and the pitch of a length run.
 fn length_run(run: &PatternRun<cadmpeg_ir::scalar::Length>) -> (u32, f64) {
     match &run.spacing {
         Spacing::Pitch {
@@ -228,7 +227,6 @@ fn plane_of(result: &DecodeResult) -> ([f64; 3], [f64; 3]) {
     )
 }
 
-/// A mirror can follow only a plane that the navigator lists before it.
 #[test]
 fn a_mirror_names_its_plane_when_the_plane_is_listed_before_it() {
     for (listed, linked) in [([10, 20, 11], true), ([10, 11, 20], false)] {
@@ -315,7 +313,44 @@ fn fast_mirror_decodes_with_an_assumption() {
     assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
 }
 
-/// The older form of a pattern of `kind` with four instances at 30 degrees.
+#[test]
+fn a_folder_seed_stands_for_its_members_and_all_copies_for_their_group() {
+    use crate::features::{Kind, Listed};
+    use crate::psm::{Cluster, SpaceMap, TypeTable};
+    use crate::test_support::{cluster_and_map, type_table};
+    let (bytes, map) = cluster_and_map(&[]);
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
+    let types = TypeTable::parse(&type_table(&["CLSID_JMPart"], &[])).unwrap();
+    let entry = |object, kind| Listed {
+        object,
+        kind,
+        suppressed: Some(false),
+    };
+    let listed = [
+        entry(1, Kind::Function(None)),
+        entry(2, Kind::Function(None)),
+        entry(3, Kind::Group),
+        entry(4, Kind::Folder(Some(vec![1, 2]))),
+        entry(5, Kind::Folder(Some(Vec::new()))),
+        entry(9, Kind::Group),
+    ];
+    let mut prior = super::CopyIndex::new();
+    prior.record(3, "mirror", [31, 32].into());
+    let seeds = super::Seeds {
+        cluster: &cluster,
+        types: &types,
+        listed: &super::ListedIndex::from_listed(&listed),
+        prior,
+    };
+    assert_eq!(seeds.resolve(9, vec![32, 2, 4, 31, 2]).unwrap(), [3, 2, 1]);
+    assert!(seeds.resolve(9, vec![1, 5]).is_err());
+    assert!(seeds
+        .resolve(9, vec![31, 4])
+        .unwrap_err()
+        .contains("not all seeds"));
+}
+
 fn older(kind: u32, class: &str) -> DecodeResult {
     decode(older_pattern_document(
         &PatternSpec {
@@ -353,8 +388,6 @@ fn an_older_group_and_pattern_object_store_a_circular_pattern() {
     assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
 }
 
-/// The features that the second mirror of a two-mirror document repeats, or
-/// `None` when that mirror stays unresolved.
 fn second_mirror_seeds(result: &DecodeResult) -> Option<Vec<PickTarget>> {
     let id = feature_id(SECOND_MIRROR);
     let feature = result

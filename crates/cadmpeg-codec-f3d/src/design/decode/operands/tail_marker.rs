@@ -77,12 +77,6 @@ pub(super) struct NestedRecord {
 }
 
 impl NestedRecord {
-    /// The recipe record of the face that the member at `start` selects.
-    ///
-    /// The nested record holds that recipe, or the first of the recipes of the
-    /// faces that adjoin the selected face. The recipe record of the selected
-    /// face then follows these records and lists them, and the member prefix
-    /// names it.
     pub(super) fn selected_face_recipe(
         self,
         bytes: &[u8],
@@ -116,12 +110,6 @@ impl NestedRecord {
         })
     }
 
-    /// Whether the recipe name at `recipe_at` lies in this nested record.
-    ///
-    /// A recipe prefix can hold header-shaped tokens. The next record header
-    /// has the following index, or the zero entity word and the empty name that
-    /// every record header stores. After an ordinary status record the readers
-    /// identify the members without a recipe by their own frames.
     pub(super) fn holds_recipe(
         self,
         bytes: &[u8],

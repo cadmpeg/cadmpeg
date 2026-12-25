@@ -101,9 +101,7 @@ pub(super) struct Source<'a> {
 pub(super) struct Sources<'a> {
     pub(super) features: Vec<Source<'a>>,
     pub(super) unidentified: Vec<(usize, &'a Value)>,
-    /// Variable names that take no readable binding at a given timeline slot.
     pub(super) unbound_variables: BTreeMap<String, Option<usize>>,
-    /// The row of each variable the captured local variable table names once.
     pub(super) variable_rows: BTreeMap<String, usize>,
     pub(super) external_variable_studios: Vec<super::variables::ExternalVariableStudio>,
 }
@@ -417,7 +415,6 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
 }
 
 impl Source<'_> {
-    /// The table row that names the standard of a hole.
     fn hole_standard(&self) -> Option<(&str, &Value)> {
         features::standard_row(self.record).or_else(|| {
             let row = features::parameter(self.record, "isoHoleTableEx").ok()?;
@@ -431,7 +428,6 @@ impl Source<'_> {
             .is_some_and(|(_, standard)| standard["type"] == "Tapped")
     }
 
-    /// The parameter that holds the bore diameter of a hole.
     fn hole_diameter_key(&self) -> &'static str {
         if self.tapped_hole()
             && features::parameter(self.record, self.hole_key("tapDrillDiameter")).is_ok()
@@ -442,8 +438,6 @@ impl Source<'_> {
         }
     }
 
-    /// Whether the stored options of the feature give the quantity `key` an
-    /// effect.
     fn quantity_active(&self, key: &str) -> bool {
         let tag = |key| self.peek_tag(key);
         let flag = |key| self.peek_flag(key) == Ok(true);
@@ -526,8 +520,6 @@ impl Source<'_> {
         }
     }
 
-    /// Charge each row in use that reads a Part Studio variable and has no
-    /// design parameter.
     pub(super) fn report_evaluated_variables(
         &self,
         history: &History,
@@ -935,6 +927,7 @@ pub(super) fn project<'a>(
         ));
     }
     let current = install_scope(ir, bar, &definition).map_err(malformed)?;
+    ir.separate_unproduced_bodies();
     inputs.evaluations(ctx, ir, &definition)?;
     assign_feature_components(ir, sources, &definition);
     name_bodies(ir, sources, current);

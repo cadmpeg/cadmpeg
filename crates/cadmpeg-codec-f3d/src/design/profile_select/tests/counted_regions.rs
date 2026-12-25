@@ -377,7 +377,6 @@ fn sheet_metal_profile_operand(
     .unwrap()
 }
 
-/// Sides 0 and 2 of the loop cross at (2, 2), so that the loop has two parts.
 #[test]
 fn a_ring_around_a_part_of_a_crossing_loop_is_not_the_loop() {
     let placement = placement();
@@ -398,7 +397,6 @@ fn a_ring_around_a_part_of_a_crossing_loop_is_not_the_loop() {
     let line = |start: (f64, f64), end: (f64, f64)| {
         SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
     };
-    // Half of a circle whose diameter is the first side, read as an ellipse.
     let half_ellipse =
         SketchGeometry::Curve(cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
             center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(2.0, 2.0)).unwrap(),
@@ -455,7 +453,6 @@ fn a_ring_around_a_part_of_a_crossing_loop_is_not_the_loop() {
 
     let part = [(100, [2, 2]), (101, [1, 1]), (102, [1, 2])];
     assert!(!selects_loop(&straight, &part));
-    // The crossings of an ellipse are not read.
     assert!(!selects_loop(&half_ellipse, &part));
 
     let every_piece = [
@@ -468,7 +465,6 @@ fn a_ring_around_a_part_of_a_crossing_loop_is_not_the_loop() {
     assert!(selects_loop(&straight, &every_piece));
     let every_curve = [(100, [2, 2]), (101, [1, 1]), (102, [1, 2]), (103, [1, 1])];
     assert!(selects_loop(&straight, &every_curve));
-    // Only the crossing side divides side 0.
     let older_count = [(100, [2, 2]), (101, [1, 1])];
     assert!(selects_loop(&straight, &older_count));
 }

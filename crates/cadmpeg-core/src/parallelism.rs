@@ -343,9 +343,7 @@ struct StreamState<T> {
     waiting: std::collections::BTreeMap<usize, std::thread::Result<(T, usize)>>,
     weight: usize,
     stop: bool,
-    /// Workers waiting for an item they may claim.
     blocked: usize,
-    /// Whether the consumer waits for item `next_consume`.
     consumer_waits: bool,
 }
 

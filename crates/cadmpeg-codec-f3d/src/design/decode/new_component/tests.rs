@@ -18,23 +18,16 @@ const MATRIX: [f64; 16] = [
 /// One group and its step in the order of `f3d.md`, "The new-component group".
 #[derive(Clone)]
 struct Stored {
-    /// The registered versions of the scope-member type.
     versions: &'static [u32],
     group_flag: u8,
     rows: Vec<(u64, Option<[f64; 16]>)>,
     member_byte: Option<u8>,
     step_flags: [u8; 2],
     step_owner: u64,
-    /// The inline type GUID of the companion reference.
     companion_type: &'static str,
-    /// Whether the references of the group and of the step store a type GUID.
     inline: [bool; 2],
-    /// The `u32` after a group flag of one.
     flag_word: u32,
-    /// The bytes after the group reference of the step.
     step_end: &'static [u8],
-    /// Whether a later row of the type table registers the locator, the step
-    /// and the carrier again.
     repeated: bool,
 }
 

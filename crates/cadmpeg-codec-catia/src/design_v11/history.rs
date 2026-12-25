@@ -32,7 +32,7 @@ use super::{classes, sketches, Records};
 use crate::ids::neutral_history_id;
 use crate::loss::{identity_statement, CatiaLossCode};
 use crate::operation::{Operation, Pick, Record as OperationRecord, ToolBody};
-use crate::sketch::record::{ConstraintRecord, SketchRecord};
+use crate::sketch::record::{ConstraintRecord, SketchRecord, Unread};
 
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
@@ -193,13 +193,9 @@ pub(super) fn project(
 
 #[derive(Default)]
 struct Nested {
-    /// The sketches stated right before each user.
     before: BTreeMap<FeatureId, Vec<FeatureId>>,
-    /// The body that states each sketch.
     body: BTreeMap<FeatureId, ContainerId>,
-    /// Each expanded member's owning template instance.
     member_of: BTreeMap<FeatureId, FeatureId>,
-    /// Each template instance's expanded member features, in execution order.
     template_members: BTreeMap<FeatureId, Vec<FeatureId>>,
 }
 
@@ -385,19 +381,12 @@ fn ordered_sets<'s, 'a>(set: &'s Set<'a>, bodies: &mut Vec<&'s Set<'a>>) {
 
 #[derive(Default)]
 struct Charges {
-    /// Members kept in place whose record is unread.
     members: Vec<String>,
     boolean_tools: Vec<String>,
-    /// Sets stated unordered because their kind is unread.
     sets: Vec<String>,
-    /// In-work objects no stated rollback holds, and stated rollbacks
-    /// before an unread member.
     rollbacks: Vec<String>,
-    /// Sketches stated without their entities.
     sketches: Vec<String>,
-    /// Splines stated through their fit points without a curve.
     splines: Vec<String>,
-    /// Sketches that still hold a `ConstraintDYS` record that did not transfer.
     constraints: Vec<String>,
 }
 
@@ -453,19 +442,13 @@ impl Charges {
 
 struct Statements<'c, 'l> {
     ctx: &'c DecodeContext<'c>,
-    /// Operations the decoder admitted, by feature id.
     operation_records: &'l BTreeMap<&'l FeatureId, &'l OperationRecord>,
-    /// Constraints the decoder admitted for those sketches.
     constraint_records: &'l [ConstraintRecord],
-    /// Values, stored names, and operands, by feature identity.
     facts: &'l BTreeMap<FeatureId, FeatureFacts>,
     nested: &'l Nested,
     homes: &'l Homes,
-    /// The in-work object's entity.
     current: Option<u32>,
-    /// The tool set of each Boolean feature, by the Boolean's entity.
     tools: Option<&'l BooleanTools<'l>>,
-    /// Whether a stated body's rollback holds the in-work object.
     rollback_stated: bool,
     restated: BTreeSet<FeatureId>,
     features: Vec<Feature>,
@@ -698,22 +681,25 @@ impl Statements<'_, '_> {
         };
         self.sketches
             .push(sketches::sketch(record, support, options, reach)?);
-        if record.unread_entities {
+        if record.unread != Unread::Nothing {
             self.charges.sketches.push(record.id.as_str().to_owned());
         }
         if record.unstated_constraints {
             self.charges.constraints.push(record.id.as_str().to_owned());
         }
-        let mut fit_roles = BTreeMap::<_, Vec<_>>::new();
+        let mut roles = BTreeMap::<_, Vec<_>>::new();
         for spline in &record.splines {
             for (index, fit) in spline.fits.iter().enumerate() {
                 let index = u32::try_from(index)
                     .map_err(|_| CodecError::malformed("CATIA sketch spline fit index"))?;
-                fit_roles.entry(fit).or_default().push(EntityRole {
+                roles.entry(fit).or_default().push(EntityRole {
                     of: spline.id.clone(),
                     role: DefiningRole::Fit(index),
                 });
             }
+        }
+        for (point, role) in &record.roles {
+            roles.entry(point).or_default().push(role.clone());
         }
         let free = record.curves.iter().map(|curve| {
             (
@@ -771,7 +757,7 @@ impl Statements<'_, '_> {
                 id: id.clone(),
                 sketch: record.id.clone(),
                 definition,
-                roles: fit_roles.remove(id).unwrap_or_default(),
+                roles: roles.remove(id).unwrap_or_default(),
                 construction,
                 centerline,
                 native: None,

@@ -333,7 +333,6 @@ fn a_sketch_operand_that_a_sweep_does_not_keep_has_its_own_cause() {
     }
 }
 
-/// The Extrude `number` with the profile picks `picks`.
 fn extrude(number: u32, picks: &serde_json::Value) -> Feature {
     json::from_value(cadmpeg_core::json!({
         "id": format!("f3d:model:feature#{number}"),

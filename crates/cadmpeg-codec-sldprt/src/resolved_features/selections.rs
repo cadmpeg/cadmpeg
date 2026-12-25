@@ -826,9 +826,6 @@ pub(super) fn owned_by_containing_object(
     kept
 }
 
-/// Return the opaque endpoint selector belonging to one extrusion selection
-/// marker. The end-spec body can start after the feature-name offset, so the
-/// lookup must scan the complete feature interval rather than probe `start`.
 fn compact_extrusion_endpoint_selector_for_marker(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -1786,15 +1783,12 @@ fn flatten_surface_references(
     Some(components)
 }
 
-/// Reads one stored form of a surface reference at a position.
 type SurfaceForm = fn(
     &DecodeContext<'_>,
     &[u8],
     usize,
 ) -> Result<Option<Vec<FeatureInputComponentPathEntry>>, CodecError>;
 
-/// The stored forms of a surface reference, in the order in which they are
-/// tried.
 const SURFACE_FORMS: [SurfaceForm; 8] = [
     |_, payload, marker| Ok(compact_surface_selection_at(payload, marker)),
     |_, payload, marker| Ok(component_vector_path_at(payload, marker)),
@@ -1814,7 +1808,6 @@ const SURFACE_FORMS: [SurfaceForm; 8] = [
     |_, payload, marker| Ok(surface_chain_at(payload, marker)),
 ];
 
-/// The surface reference at `marker`, in the first form that reads.
 fn compact_surface_reference_at(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -1828,7 +1821,6 @@ fn compact_surface_reference_at(
     Ok(None)
 }
 
-/// Whether a form of the surface reference at `marker` reads as `expected`.
 pub(crate) fn surface_reference_matches_at(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -1908,9 +1900,6 @@ fn component_path_gaps(root_separators: bool) -> &'static [usize] {
     }
 }
 
-/// Component-vector selectors carry a lane-specific low subtype byte. The
-/// high role byte identifies the path family; the low byte is not a fixed
-/// discriminator and therefore must not be required to be zero.
 pub(super) fn is_component_vector_selector(selector: &[u8]) -> bool {
     matches!(selector, [_, 2 | 3, 0, 0])
 }
@@ -2412,11 +2401,8 @@ fn states_edge_component_path(payload: &[u8], marker: usize) -> bool {
 }
 
 pub(crate) enum CompactEdgePath {
-    /// A list of component references.
     References(Vec<Vec<FeatureInputComponentPathEntry>>),
-    /// One component path.
     Path(ComponentPathReference),
-    /// No path, or several readings of one.
     Unresolved,
 }
 

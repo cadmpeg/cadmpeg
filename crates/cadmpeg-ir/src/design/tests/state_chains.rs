@@ -137,7 +137,6 @@ fn a_cycle_of_state_bases_is_refused() {
     }
 }
 
-/// `CadIr::from_json` walks the chains as every other read does.
 #[test]
 fn from_json_walks_the_chains_as_reading_does() {
     assert!(CadIr::from_json(&document(chain(3))).is_ok());

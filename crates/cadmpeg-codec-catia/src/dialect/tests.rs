@@ -23,12 +23,8 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
 }
 
 struct Witness {
-    /// Fixture basename under `tests/golden/fixtures`, or the name of the
-    /// synthetic container of a row that cites the specification.
     fixture: &'static str,
-    /// The `id` of the row this fixture witnesses.
     id: &'static str,
-    /// Whether the row's declared strategy was the one applied.
     admitted: bool,
 }
 
@@ -139,15 +135,6 @@ fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
     }
 }
 
-/// No golden fixture carries a `LastSaveVersion` tuple, so the declaration is
-/// exercised against the in-tree summary-information segment, whose tags are
-/// `<Version>5`, `<Release>27`, `<ServicePack>2`, `<HotFix>0`, and
-/// `<BuildDate>03-10-2017.22.00`.
-///
-/// The same container also states the declaration is evidence and not identity:
-/// it carries a complete CATIA V5R27 stamp and still classifies as
-/// `catia:unknown`, because no storage family's structural invariants hold in
-/// it. A declaration cannot promote a file into a family.
 #[test]
 fn the_last_save_declaration_is_recorded_as_the_source_wrote_it() {
     let bytes = outer_body_catpart(&summary_preview_segment());

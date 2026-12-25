@@ -17,7 +17,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -25,7 +24,7 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, CenterSource, Chamfer, ChamferSet, ChamferSize, Cone, Fillet,
     FilletSection, FilletSet, FilletSize, Hole, HoleHead, HolePositions, HoleShape, ShellFeature,
-    StandardSize, StationAt, Stations, ThreadLength, ThreadSpec, ValueStation,
+    StationAt, Stations, ThreadLength, ThreadSpec, ValueStation,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::SketchPlane;
@@ -94,12 +93,6 @@ const THINWALL_FACES_AFTER_NAME: usize = thin_wall_slots::FACES;
 /// The thin-wall type that hollows the body inward (§7.5).
 const THINWALL_INWARD: f64 = 4.0;
 
-/// Object offset of the first UTF-16 code unit of the thread designation,
-/// after its length word (§7.2).
-const DESIGNATION_AT: usize = hole_thread::LEN;
-const UNIT_BYTES: usize = 2;
-const DESIGNATION_UNITS: std::ops::RangeInclusive<u16> = 0x20..=0x7e;
-
 /// The hole types of `CLSID_JMHolePropData` (§7.2).
 const HOLE_SIMPLE: u32 = 0;
 const HOLE_COUNTERSINK: u32 = 1;
@@ -125,21 +118,15 @@ const CHAMFER_TWO_DISTANCES: f64 = 43.0;
 
 #[derive(Default)]
 struct ThreadNotes {
-    /// The feature is tapped or threaded and its thread is not stated.
     unread: bool,
-    /// The feature stores a thread designation with no standard name.
     standard_absent: bool,
-    /// The feature states its stored thread depth as a blind length.
     depth_assumed: bool,
 }
 
 struct Read {
     operation: FeatureOperation,
-    /// The operation states an unread selection.
     selection_unread: bool,
     thread: ThreadNotes,
-    /// The sets of the round that state the value of a `Double Value Object` as
-    /// their radius.
     radii_assumed: usize,
 }
 
@@ -223,37 +210,19 @@ fn edges_of<O: MemberOrder>(
 /// `None` where a value does not read.
 fn thread_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
     let bytes = prop.bytes;
-    let diameter = |at: usize| {
-        View::f64_le_at(bytes, at)
-            .and_then(PositiveLength::new)
-            .map(Dimension::Literal)
-    };
-    let minor = diameter(hole_thread::MINOR_DIAMETER)?;
-    let major = diameter(hole_thread::MAJOR_DIAMETER)?;
-    let depth = diameter(hole_prop_data::THREAD_DEPTH);
-    let units = usize::try_from(View::u32_le_at(bytes, hole_thread::DESIGNATION_LENGTH)?).ok()?;
-    let size = units.checked_mul(UNIT_BYTES)?;
-    if size > bytes.len().checked_sub(DESIGNATION_AT)? {
+    let length = |at: usize| View::f64_le_at(bytes, at).and_then(PositiveLength::new);
+    let minor = length(hole_thread::MINOR_DIAMETER)?;
+    let major = length(hole_thread::MAJOR_DIAMETER)?;
+    if major <= minor {
         return None;
     }
-    let mut designation = String::new();
-    for index in 0..units {
-        let at = index.checked_mul(UNIT_BYTES)?.checked_add(DESIGNATION_AT)?;
-        let unit = View::u16_le_at(bytes, at)?;
-        if !DESIGNATION_UNITS.contains(&unit) {
-            return None;
-        }
-        designation.push(char::from(u8::try_from(unit).ok()?));
-    }
+    let depth = length(hole_prop_data::THREAD_DEPTH).map(Dimension::Literal);
+    let (designation, _) =
+        crate::thread::read_utf16_counted(bytes, hole_thread::DESIGNATION_LENGTH)?;
     Some(ThreadSpec {
-        standard: Some(StandardSize {
-            standard: NonBlankString::new(designation)?,
-            kind: None,
-            size: None,
-            class: None,
-        }),
-        major_diameter: Some(major),
-        minor_diameter: Some(minor),
+        standard: Some(crate::thread::standard_size(designation, None)?),
+        major_diameter: Some(Dimension::Literal(major)),
+        minor_diameter: Some(Dimension::Literal(minor)),
         pitch_diameter: None,
         pitch: None,
         hand: None,

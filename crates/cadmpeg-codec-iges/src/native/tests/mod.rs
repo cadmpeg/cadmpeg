@@ -316,9 +316,6 @@ fn every_admitted_entity_form_routes_to_a_typed_decoder_or_native_retention_loss
     );
 }
 
-/// A geometry-depth decode delivers the neutral model, losses, and source
-/// image of a design-depth decode, builds no `native.iges` arena, and states
-/// each Directory entity's ledger row as an omitted native record.
 #[test]
 fn a_geometry_depth_decode_builds_no_native_arena() {
     let bytes = crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file();

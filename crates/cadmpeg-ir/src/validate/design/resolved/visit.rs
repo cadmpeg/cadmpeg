@@ -47,10 +47,6 @@ impl<'a> StateView<'_, 'a> {
         self.state.topology()
     }
 
-    /// The vertices whose comparisons of part 10 can differ from those of
-    /// the base: the vertices of each edge whose comparisons read a record
-    /// the delta states or removes, in the base or in the state. Every other
-    /// vertex is compared as in the base.
     pub(crate) fn changed_vertices(
         &self,
         ctx: &DecodeContext<'_>,

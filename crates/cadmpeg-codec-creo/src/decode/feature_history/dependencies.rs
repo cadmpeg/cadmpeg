@@ -132,12 +132,8 @@ pub(in super::super) fn feature_entity_dependencies(
         .collect()
 }
 
-/// The order of an entry among all tables: the offsets of its table and of the
-/// entry, then the indices of both.
 pub(super) type EntryPosition = (usize, usize, usize, usize);
 
-/// The feature of each class-200 entry that states `entity_id` at a position
-/// that `precedes` the use of the entity.
 pub(super) fn preceding_producers<'a>(
     tables: &'a [crate::feature::entity::FeatureEntityTable],
     entity_id: u32,
@@ -176,21 +172,14 @@ pub(in super::super) fn surface_merge_quilt_ids<'a>(
     replay: &'a [crate::feature::rows::FeatureSurfaceMergeAffectedIds],
     feature_id: u32,
 ) -> Option<&'a [u32]> {
-    if let Some(ids) = agreed_feature_affected_ids(
+    agreed_else_replay(
         affected_ids,
         feature_id,
         crate::feature::rows::AffectedIdKind::Quilts,
-    ) {
-        return (!ids.is_empty()).then_some(ids);
-    }
-    if has_feature_affected_ids(
-        affected_ids,
-        feature_id,
-        crate::feature::rows::AffectedIdKind::Quilts,
-    ) {
-        return None;
-    }
-    agreed_surface_merge_replay_quilt_ids(replay, feature_id).filter(|ids| !ids.is_empty())
+        || agreed_surface_merge_replay_quilt_ids(replay, feature_id),
+    )
+    .map(|(ids, _)| ids)
+    .filter(|ids| !ids.is_empty())
 }
 
 pub(super) fn surface_merge_quilt_state_offset(
@@ -199,40 +188,30 @@ pub(super) fn surface_merge_quilt_state_offset(
     feature_id: u32,
     quilt_ids: &[u32],
 ) -> Option<usize> {
-    if let Some(ids) = agreed_feature_affected_ids(
+    let (ids, source) = agreed_else_replay(
         affected_ids,
         feature_id,
         crate::feature::rows::AffectedIdKind::Quilts,
-    ) {
-        return (ids == quilt_ids)
-            .then(|| {
-                affected_ids
-                    .iter()
-                    .filter(|record| {
-                        record.feature_id == feature_id
-                            && record.kind == crate::feature::rows::AffectedIdKind::Quilts
-                            && record.ids == quilt_ids
-                    })
-                    .map(|record| record.offset)
-                    .min()
-            })
-            .flatten();
-    }
-    if has_feature_affected_ids(
-        affected_ids,
-        feature_id,
-        crate::feature::rows::AffectedIdKind::Quilts,
-    ) {
+        || agreed_surface_merge_replay_quilt_ids(replay, feature_id),
+    )?;
+    if ids != quilt_ids {
         return None;
     }
-    let ids = agreed_surface_merge_replay_quilt_ids(replay, feature_id)?;
-    (ids == quilt_ids).then(|| {
-        replay
+    match source {
+        AffectedSource::Named => affected_ids
             .iter()
-            .filter(|record| record.feature_id == feature_id && record.quilt_ids == quilt_ids)
+            .filter(|record| {
+                record.feature_id == feature_id
+                    && record.kind == crate::feature::rows::AffectedIdKind::Quilts
+            })
             .map(|record| record.offset)
-            .min()
-    })?
+            .min(),
+        AffectedSource::Replay => replay
+            .iter()
+            .filter(|record| record.feature_id == feature_id)
+            .map(|record| record.offset)
+            .min(),
+    }
 }
 
 pub(in super::super) fn surface_merge_entity_dependencies(
@@ -265,7 +244,17 @@ pub(in super::super) fn surface_merge_entity_dependencies(
     dependencies
 }
 
-pub(in super::super) fn has_feature_affected_ids(
+/// The records that state the ids a feature affects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AffectedSource {
+    /// The named rows of the feature.
+    Named,
+    /// The positional replay records of the feature.
+    Replay,
+}
+
+/// Whether a named row states the ids of `kind` that `feature_id` affects.
+pub(super) fn has_named_ids(
     records: &[crate::feature::rows::FeatureAffectedIds],
     feature_id: u32,
     kind: crate::feature::rows::AffectedIdKind,
@@ -273,6 +262,22 @@ pub(in super::super) fn has_feature_affected_ids(
     records
         .iter()
         .any(|record| record.feature_id == feature_id && record.kind == kind)
+}
+
+/// The ids of `kind` that the named rows of `feature_id` agree on, or `replay`
+/// where the feature has no such row.
+pub(super) fn agreed_else_replay<'a>(
+    records: &'a [crate::feature::rows::FeatureAffectedIds],
+    feature_id: u32,
+    kind: crate::feature::rows::AffectedIdKind,
+    replay: impl FnOnce() -> Option<&'a [u32]>,
+) -> Option<(&'a [u32], AffectedSource)> {
+    if has_named_ids(records, feature_id, kind) {
+        agreed_feature_affected_ids(records, feature_id, kind)
+            .map(|ids| (ids, AffectedSource::Named))
+    } else {
+        replay().map(|ids| (ids, AffectedSource::Replay))
+    }
 }
 
 fn agreed_feature_parent_ids(

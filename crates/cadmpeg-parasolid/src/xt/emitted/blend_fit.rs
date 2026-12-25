@@ -5,7 +5,7 @@
 //! about the solved ball centre, joined along the spine by cubic Hermite
 //! pieces within [`BLEND_FIT_TOLERANCE_MM`].
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -13,20 +13,21 @@ use std::sync::{Arc, Mutex};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::nurbs::{bezier::value, NurbsSurface};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::math::minimum::{self, Minimum};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::Point3;
 
 use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPoles, SpineExtent};
 use super::replay_solves::{CompactInputKey, KeySink};
+use super::spine_samples::{closed_form_parameter, gap_squared, SpineSamples, SPINE_SECTION_STEPS};
 use crate::xt::flight::{lock, Claim, Flights, Landing};
 
-/// Departure of a fitted section from the exact section: the linear
-/// resolution, 1e-8 m.
 const BLEND_FIT_TOLERANCE_MM: f64 = 1.0e-5;
 const BLEND_FIT_LIMIT_MM: f64 = 1.0e-3;
 const SEED_SPANS: usize = 4;
@@ -39,9 +40,8 @@ const CHECK_FRACTIONS: [f64; 3] = [0.25, 0.5, 0.75];
 const CONTACT_RADIUS_RELATIVE: f64 = 1.0e-6;
 const ANGLE_TURN: [f64; 2] = [-std::f64::consts::PI, std::f64::consts::PI];
 const MIN_HALF_TURN_GAP: f64 = 1.0e-6;
-const SPINE_SAMPLES: usize = 64;
-const SPINE_SECTION_STEPS: usize = 40;
-const LOCAL_SPINE_SAMPLES: usize = 16;
+/// Equal steps over the local window around the last inverted spine parameter.
+const LOCAL_SPINE_STEPS: u32 = 16;
 const SOLVED_SPINE_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone)]
@@ -52,22 +52,13 @@ pub(crate) struct BlendFit {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum FitFailure {
-    /// A side is neither an analytic or NURBS surface, an analytic support
-    /// pair, nor a rolling ball.
     Unsupported,
-    /// The face's vertices do not invert onto the spine.
     SpineInterval,
-    /// A side has no foot near the ball centre at a spine parameter.
     Foot { side: usize, s: f64 },
-    /// The ball centre does not solve at a spine parameter.
     Center { s: f64 },
-    /// The ball does not touch a side at its radius.
     Contact { side: usize, s: f64 },
-    /// The section is a half turn, which has no minor arc.
     HalfTurn { s: f64 },
-    /// No fit within the split depth or the span count.
     SpanLimit,
-    /// The fitted sections form no surface.
     Surface,
 }
 
@@ -119,28 +110,19 @@ pub(crate) struct BlendGeometry<'a, 'ctx> {
     surface_feet: [Vec<Option<super::evaluate::HoistedFoot>>; 2],
     radius: f64,
     refusal: RefCell<Option<CodecError>>,
-    /// Centre solves spent, against [`MAX_CENTER_SOLVES`].
     center_solves: Cell<usize>,
-    /// Fallback centre solves spent outside cached exact spines.
     fallback_solves: Cell<usize>,
-    /// The spine parameter of the last point inverted, which seeds the next.
     last_parameter: RefCell<Option<f64>>,
-    /// The surface parameters of the last foot on each NURBS support surface.
     nurbs_seeds: RefCell<Vec<NurbsSeedEntry>>,
-    /// The exact spine of each choice of side candidates, once solved over a
-    /// stored spine chart.
     exact_spines: RefCell<Vec<ExactSpineEntry>>,
-    /// The exact contact track of `(members[0], members[1], side)`.
     exact_tracks: RefCell<Vec<ExactTrackEntry>>,
-    /// The exact spines every build of a blend over the same carriers shares.
     solved_spines: &'a SolvedSpines,
-    /// The stored spine's points and parameters when it is a polyline.
+    /// The samples of a spine without a closed form, once a point is inverted.
+    /// `None` inside where the spine has no samples.
+    spine_samples: OnceCell<Option<SpineSamples>>,
     polyline: Option<SpinePolyline>,
-    /// Whether the spine is a spline that ends where it starts.
     closed_spline: bool,
-    /// The first failure of the current fit.
     failure: Cell<Option<FitFailure>>,
-    /// The side whose foot the last centre solve did not find.
     foot_miss: Cell<Option<usize>>,
 }
 
@@ -260,20 +242,6 @@ impl SpinePolyline {
         self.nearest_parameter_in(point, None)
             .map(|(param, _)| param)
     }
-}
-
-struct SplineSample {
-    parameter: f64,
-    /// The parameter step to the samples beside it.
-    step: f64,
-    point: Point3,
-}
-
-fn gap_squared(first: Point3, second: Point3) -> f64 {
-    let dx = first.x - second.x;
-    let dy = first.y - second.y;
-    let dz = first.z - second.z;
-    dx * dx + dy * dy + dz * dz
 }
 
 /// One exact ball center at a spine parameter, with the derivative of the
@@ -508,7 +476,6 @@ impl<'a, 'ctx> Side<'a, 'ctx> {
 pub(crate) struct Wedge<'a> {
     members: [&'a SurfaceGeometry; 2],
     feet: [Option<super::evaluate::HoistedFoot>; 2],
-    /// Sign of the side of each member's natural normal the ball is on.
     outside: [f64; 2],
 }
 
@@ -644,13 +611,11 @@ const MAX_POLYLINE_FALLBACK_SOLVES: usize = 8;
 // resource-cap: MAX_NESTED_POLYLINE_FALLBACK_SOLVES = 4
 const MAX_NESTED_POLYLINE_FALLBACK_SOLVES: usize = 4;
 const WINDOW_BOUNDARY_FRACTION: f64 = 1.0e-6;
-/// Smallest `|n1 × n2|²` of two transversal support offsets.
 const MIN_CENTER_TRANSVERSALITY: f64 = 1.0e-8;
 const COINCIDENT_OFFSETS_MM: f64 = 1.0e-7;
 const EDGE_STEP_TOLERANCE_MM: f64 = 1.0e-11;
 // resource-cap: MAX_EDGE_STEPS = 4
 const MAX_EDGE_STEPS: usize = 32;
-/// Smallest `|n1 × n2|²` of a wedge's two members at its edge.
 const MIN_EDGE_TRANSVERSALITY: f64 = 1.0e-8;
 
 const LOCAL_SEARCH_FRACTION: f64 = 0.1;
@@ -711,6 +676,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             exact_spines,
             exact_tracks,
             solved_spines: _,
+            spine_samples: _,
             polyline: _,
             closed_spline: _,
             failure,
@@ -802,6 +768,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             exact_spines: RefCell::new(Vec::new()),
             exact_tracks: RefCell::new(Vec::new()),
             solved_spines,
+            spine_samples: OnceCell::new(),
             polyline: SpinePolyline::of(spine),
             closed_spline,
             failure: Cell::new(None),
@@ -934,20 +901,15 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                         None => found,
                     }
                 } else {
-                    let found = self.golden([w_lo, w_hi], point)?;
-                    match wrapped {
-                        Some(range) => {
-                            let across = self.golden(range, point)?;
-                            if self.spine_dist_sq(across, point)?
-                                < self.spine_dist_sq(found, point)?
-                            {
-                                across
-                            } else {
-                                found
-                            }
-                        }
-                        None => found,
-                    }
+                    let found = self.nearest_within([w_lo, w_hi], point)?;
+                    let across = match wrapped {
+                        Some(range) => Some(self.nearest_within(range, point)?),
+                        None => None,
+                    };
+                    across
+                        .filter(|across| across.value < found.value)
+                        .unwrap_or(found)
+                        .parameter
                 };
                 let wall_tol = WINDOW_BOUNDARY_FRACTION * (upper - lower).max(1.0);
                 let hit_left_wall = w_lo > lower && (local_best - w_lo).abs() <= wall_tol;
@@ -964,59 +926,19 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         Some(parameter)
     }
 
-    fn golden(&self, [low, high]: [f64; 2], point: Point3) -> Option<f64> {
-        let step = (high - low) / f64_from_index(LOCAL_SPINE_SAMPLES)?;
-        let mut best = (f64::INFINITY, low);
-        for index in 0..=LOCAL_SPINE_SAMPLES {
-            let param = low + step * f64_from_index(index)?;
-            let gap_sq = self.spine_dist_sq(param, point)?;
-            if gap_sq < best.0 {
-                best = (gap_sq, param);
-            }
-        }
-        self.refine_nearest([(best.1 - step).max(low), (best.1 + step).min(high)], point)
-    }
-
-    #[inline]
-    fn spine_dist_sq(&self, param: f64, point: Point3) -> Option<f64> {
-        Some(gap_squared(self.spine_point(param)?, point))
-    }
-
-    fn refine_nearest(&self, [mut low, mut high]: [f64; 2], point: Point3) -> Option<f64> {
-        let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
-        let mut kept_left: Option<(u64, f64)> = None;
-        let mut kept_right: Option<(u64, f64)> = None;
-        for _ in 0..SPINE_SECTION_STEPS {
-            let width = high - low;
-            if width <= 1.0e-13 * (1.0 + low.abs().max(high.abs())) {
-                break;
-            }
-            let left = high - ratio * width;
-            let right = low + ratio * width;
-            if left == low && right == high {
-                break;
-            }
-            let left_bits = left.to_bits();
-            let right_bits = right.to_bits();
-            let left_sq = match kept_left {
-                Some((bits, value)) if bits == left_bits => value,
-                _ => self.spine_dist_sq(left, point)?,
-            };
-            let right_sq = match kept_right {
-                Some((bits, value)) if bits == right_bits => value,
-                _ => self.spine_dist_sq(right, point)?,
-            };
-            if left_sq <= right_sq {
-                high = right;
-                kept_right = Some((left_bits, left_sq));
-                kept_left = None;
-            } else {
-                low = left;
-                kept_left = Some((right_bits, right_sq));
-                kept_right = None;
-            }
-        }
-        Some(low.midpoint(high))
+    /// The least squared distance of `point` from the spine over `range`.
+    fn nearest_within(&self, range: [f64; 2], point: Point3) -> Option<Minimum> {
+        minimum::sampled(
+            range,
+            LOCAL_SPINE_STEPS,
+            SPINE_SECTION_STEPS,
+            0.0,
+            |parameter| {
+                let at = self.spine_point(parameter).ok_or(())?;
+                Ok::<_, ()>(gap_squared(at, point))
+            },
+        )
+        .ok()?
     }
 
     fn nearest_on(
@@ -1420,21 +1342,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                     wedge.feet[1].as_ref()?.foot(wedge.members[1], current)?,
                 ],
             };
-            let cross = na.cross(nb);
-            if cross.dot(cross) < MIN_EDGE_TRANSVERSALITY {
-                return None;
-            }
-            let (aa, ab, bb) = (na.dot(na), na.dot(nb), nb.dot(nb));
-            let ra = na.dot(a.vector_from(point));
-            let rb = nb.dot(b.vector_from(point));
-            let determinant = aa * bb - ab * ab;
-            let la = (ra * bb - rb * ab) / determinant;
-            let lb = (rb * aa - ra * ab) / determinant;
-            let next = Point3::new(
-                point.x + la * na.x + lb * nb.x,
-                point.y + la * na.y + lb * nb.y,
-                point.z + la * na.z + lb * nb.z,
-            );
+            let ways = [na.dot(a.vector_from(point)), nb.dot(b.vector_from(point))];
+            let way = NormalPair::new([na, nb]).least_step(ways, MIN_EDGE_TRANSVERSALITY)?;
+            let next = point.translated(way, 1.0);
             if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
                 return None;
             }
@@ -1577,18 +1487,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let Some(turn) = self.turn() else {
             return SpineExtent::spanned(&self.range(points.vertices)?, None);
         };
-        let samples = match self.spine {
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) if self.polyline.is_none() => {
-                Some(self.spline_samples(nurbs, turn)?)
-            }
-            _ => None,
-        };
         let mut parameters = Vec::with_capacity(points.boundary.len());
         for point in points.boundary {
-            parameters.push(match &samples {
-                Some(samples) => self.nearest_of_samples(samples, turn, *point)?,
-                None => self.spine_parameter(*point, None)?,
-            });
+            parameters.push(self.spine_parameter(*point, None)?);
         }
         let [first, last] = turn;
         let in_turn = SpineExtent::spanned(&parameters, None)?;
@@ -1631,81 +1532,58 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     }
 
     fn spine_parameter(&self, point: Point3, reference: Option<f64>) -> Option<f64> {
-        let near = |angle: f64| match reference {
-            Some(reference) => nearest_turn(angle, reference, std::f64::consts::TAU),
-            None => angle,
+        if let Some(polyline) = &self.polyline {
+            return polyline.nearest_parameter(point);
+        }
+        let parameter = match closed_form_parameter(self.spine, point) {
+            Some(parameter) => parameter,
+            None => self
+                .spine_samples
+                .get_or_init(|| self.sampled_spine())
+                .as_ref()?
+                .nearest(point, |parameter| self.sampled_point(parameter))
+                .ok()??,
         };
-        match self.spine {
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => {
-                let origin = line.origin().get();
-                Some(point.vector_from(origin).dot(*line.direction().as_raw()))
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
-                let offset = point.vector_from(circle.center().get());
-                let frame = circle.frame();
-                let x = offset.dot(*frame.reference().as_raw());
-                let y = offset.dot(*frame.binormal().as_raw());
-                Some(near(y.atan2(x)))
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)) => {
-                let offset = point.vector_from(ellipse.center().get());
-                let frame = ellipse.frame();
-                let x = offset.dot(*frame.reference().as_raw()) / ellipse.major_radius().get();
-                let y = offset.dot(*frame.binormal().as_raw()) / ellipse.minor_radius().get();
-                Some(near(y.atan2(x)))
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                if let Some(polyline) = &self.polyline {
-                    return polyline.nearest_parameter(point);
-                }
-                let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
-                self.nearest_of_samples(&self.spline_samples(nurbs, domain)?, domain, point)
-            }
-            _ => None,
-        }
+        let reference = match (self.spine, reference) {
+            (CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(_)), None) => 0.0,
+            (
+                CurveGeometry::Solved(
+                    SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_),
+                ),
+                Some(reference),
+            ) => reference,
+            _ => return Some(parameter),
+        };
+        Some(nearest_turn(parameter, reference, std::f64::consts::TAU))
     }
 
-    fn spline_samples(
-        &self,
-        nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
-        [lower, upper]: [f64; 2],
-    ) -> Option<Vec<SplineSample>> {
-        let mut breaks: Vec<f64> = nurbs.knots().as_slice().to_vec();
-        breaks.dedup();
-        breaks.retain(|knot| (lower..=upper).contains(knot));
-        let mut samples = Vec::new();
-        for pair in breaks.windows(2) {
-            let step = (pair[1] - pair[0]) / f64_from_index(SPINE_SAMPLES)?;
-            for index in 0..=SPINE_SAMPLES {
-                let parameter = pair[0] + step * f64_from_index(index)?;
-                samples.push(SplineSample {
-                    parameter,
-                    step,
-                    point: self.spine_point(parameter)?,
-                });
+    /// The samples of an elliptic or spline spine. A spline has no parameters past
+    /// its seam.
+    fn sampled_spine(&self) -> Option<SpineSamples> {
+        let CurveGeometry::Solved(spine) = self.spine else {
+            return None;
+        };
+        let (breaks, degree, wraps) = match spine {
+            SolvedCurveGeometry::Ellipse(_) => (ANGLE_TURN.to_vec(), 1, true),
+            SolvedCurveGeometry::Nurbs(nurbs) => {
+                let [lower, upper] = self.spline_domain()?;
+                let mut breaks = nurbs.knots().as_slice().to_vec();
+                breaks.dedup();
+                breaks.retain(|knot| (lower..=upper).contains(knot));
+                (breaks, nurbs.degree(), false)
             }
-        }
-        Some(samples)
+            _ => return None,
+        };
+        SpineSamples::new(&breaks, degree, wraps, |parameter| {
+            self.sampled_point(parameter)
+        })
+        .ok()?
     }
 
-    fn nearest_of_samples(
-        &self,
-        samples: &[SplineSample],
-        [lower, upper]: [f64; 2],
-        point: Point3,
-    ) -> Option<f64> {
-        let mut nearest = (f64::INFINITY, [lower, upper]);
-        for sample in samples {
-            let gap = gap_squared(sample.point, point);
-            if gap < nearest.0 {
-                let (before, after) = (
-                    sample.parameter - sample.step,
-                    sample.parameter + sample.step,
-                );
-                nearest = (gap, [before.max(lower), after.min(upper)]);
-            }
-        }
-        self.refine_nearest(nearest.1, point)
+    /// The spine point at `parameter`. An error ends a search over a spine without
+    /// a point there.
+    fn sampled_point(&self, parameter: f64) -> Result<Option<Point3>, ()> {
+        self.spine_point(parameter).map(Some).ok_or(())
     }
 
     fn center(&self, s: f64) -> Option<Point3> {
@@ -2120,13 +1998,16 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 planes[slot] = (offset, normal);
             }
             let [(a, na), (b, nb)] = planes;
-            let cross = na.cross(nb);
-            let (aa, ab, bb) = (na.dot(na), na.dot(nb), nb.dot(nb));
             let ra = na.dot(a.vector_from(current));
             let rb = nb.dot(b.vector_from(current));
-            let next = if cross.dot(cross) < MIN_CENTER_TRANSVERSALITY {
-                let (ua, ub) = (ra / aa.sqrt(), rb / bb.sqrt());
-                let flip = if ab < 0.0 { -1.0 } else { 1.0 };
+            let next = if let Some(step) =
+                NormalPair::new([na, nb]).least_step([ra, rb], MIN_CENTER_TRANSVERSALITY)
+            {
+                current.translated(step, 1.0)
+            } else {
+                let (la, lb) = (na.norm(), nb.norm());
+                let (ua, ub) = (ra / la, rb / lb);
+                let flip = if na.dot(nb) < 0.0 { -1.0 } else { 1.0 };
                 let gap = ua - flip * ub;
                 if !(gap.abs() <= COINCIDENT_OFFSETS_MM && gap.is_finite()) {
                     return None;
@@ -2134,21 +2015,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 if ua.abs().max(ub.abs()) <= COINCIDENT_OFFSETS_MM {
                     return Some(current);
                 }
-                let along = ua.midpoint(flip * ub) / aa.sqrt();
-                Point3::new(
-                    current.x + along * na.x,
-                    current.y + along * na.y,
-                    current.z + along * na.z,
-                )
-            } else {
-                let determinant = aa * bb - ab * ab;
-                let la = (ra * bb - rb * ab) / determinant;
-                let lb = (rb * aa - ra * ab) / determinant;
-                Point3::new(
-                    current.x + la * na.x + lb * nb.x,
-                    current.y + la * na.y + lb * nb.y,
-                    current.z + la * na.z + lb * nb.z,
-                )
+                current.translated(na, ua.midpoint(flip * ub) / la)
             };
             if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
                 return None;

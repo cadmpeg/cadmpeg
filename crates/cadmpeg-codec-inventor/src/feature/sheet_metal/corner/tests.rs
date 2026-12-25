@@ -184,8 +184,6 @@ fn unchanged_corner_requires_complete_names_and_the_exact_control_branch() {
     assert!(!unchanged(&operands, 81, &names));
 }
 
-/// The feature ids, the added count, the options, the operations, and the
-/// losses of a corner projection.
 type Projected = (
     Vec<String>,
     usize,
@@ -334,8 +332,6 @@ fn attached_bend(plate: cadmpeg_ir::design::ids::FeatureId, edges: usize) -> Ope
     }))
 }
 
-/// Whether a corner of one or two attachment edges projects as unchanged, and
-/// the local codes of its losses.
 fn project_treatment(
     control: bool,
     relief: (i16, u16),
@@ -455,7 +451,6 @@ fn an_incomplete_archive_stays_native() {
     }
 }
 
-/// The inputs of a separate Corner Seam that vary between the tests.
 struct Seam {
     form: (i16, u16),
     relief: (i16, u16),

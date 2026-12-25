@@ -54,7 +54,6 @@ pub(crate) fn project(
 pub(super) enum ShownText {
     Number,
     Text(String),
-    /// Text around the number, or text with a field in it.
     Template(String),
 }
 
@@ -74,9 +73,7 @@ pub(super) fn shown_text(text: &str) -> ShownText {
 struct Projection<'a, 'c, 'd> {
     dimension: &'a Dimension,
     site: &'a Site<'a>,
-    /// The options of the dimension.
     measured: Options<'c, 'd>,
-    /// The options of its presentation.
     shown: Options<'c, 'd>,
     losses: Vec<(RhinoLossCode, &'static str)>,
 }
@@ -165,12 +162,6 @@ impl Projection<'_, '_, '_> {
 
     fn unresolved_references(&self) -> Vec<(RhinoLossCode, &'static str)> {
         let mut losses = Vec::new();
-        if matches!(
-            self.dimension.family,
-            DimensionFamily::Modern { dimstyle_id } if !dimstyle_id.is_nil()
-        ) {
-            losses.push((RhinoLossCode::DimensionStyleUnresolved, "its style"));
-        }
         if !self.dimension.detail_measured.is_nil() && self.site.detail.is_none() {
             losses.push((
                 RhinoLossCode::DimensionDetailReferenceUnresolved,

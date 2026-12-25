@@ -309,7 +309,6 @@ fn work_plane_feature_name_isolated_by_stream() {
     });
 }
 
-/// The work plane scope at record 407 of `stream`, whose name the bind reads.
 fn named_plane_scope(stream: &str) -> crate::records::feature::scope::DesignParameterScope {
     let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
     scope.id = format!("f3d:{stream}:design-parameter-scope#407");
