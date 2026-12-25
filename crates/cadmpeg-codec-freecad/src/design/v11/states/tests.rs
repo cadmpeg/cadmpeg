@@ -561,6 +561,37 @@ fn a_binding_on_a_state_shape_names_its_state_and_resolves_there() {
     }
 }
 
+/// The triangulation that an earlier shape stores displays the bodies and
+/// the faces that its state holds.
+#[test]
+fn the_triangulation_of_a_state_shape_names_its_state_and_resolves_there() {
+    use cadmpeg_core::decode::ResourceLimits;
+
+    let mut meshes = 0;
+    for name in ["design_history.FCStd", "named_constraint_0.21.2_P12a.FCStd"] {
+        let ir = decode(name);
+        for mesh in &ir.model.tessellations {
+            let (Some(state), Some(body)) = (&mesh.state, mesh.of.body()) else {
+                continue;
+            };
+            let mut evaluations = ir.design.evaluations.iter();
+            let evaluation = evaluations
+                .find(|evaluation| evaluation.of == state.of)
+                .unwrap();
+            let resolved = ir
+                .resolved_evaluation_state(&evaluation.id, &ResourceLimits::default())
+                .unwrap();
+            let records = resolved.records();
+            assert!(records.bodies.iter().any(|held| held.id == *body));
+            for face in mesh.of.faces() {
+                assert!(records.faces.iter().any(|held| held.id == *face), "{name}");
+            }
+            meshes += 1;
+        }
+    }
+    assert!(meshes > 0);
+}
+
 #[test]
 fn a_geometry_decode_builds_no_shape_that_no_definition_lists() {
     let bytes = std::fs::read(
