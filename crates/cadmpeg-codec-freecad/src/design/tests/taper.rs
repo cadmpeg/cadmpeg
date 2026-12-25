@@ -86,7 +86,9 @@ pub(super) fn native_extrusions(result: &cadmpeg_ir::codec::DecodeResult) -> Vec
                 crate::test_support::of_object(feature, object)
                     && result.report().losses.iter().any(|loss| {
                         FreecadLossCode::FeatureNativeKindRetained.note("").code == loss.code
-                            && loss.message.contains(&format!("{object:?}"))
+                            && loss
+                                .message
+                                .contains(&crate::native::native_id("object", object))
                     })
             })
         })

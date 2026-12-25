@@ -704,7 +704,7 @@ fn table_bundle(local: &Value, studio: &Value, names: Option<&[&str]>) -> Vec<u8
 }
 
 /// The name and position of each variable of `result`, by name.
-fn variables(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<(String, Option<usize>)> {
+fn variables(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<(String, Option<u32>)> {
     let mut variables: Vec<_> = result
         .ir()
         .design
@@ -774,9 +774,9 @@ fn a_table_row_that_does_not_read_costs_only_that_variable() {
         2,
         "{malformed:?}"
     );
-    assert_eq!(
-        review::design_operation(result.ir(), "vs")["kind"],
-        "variable"
+    assert!(
+        !malformed.iter().any(|loss| loss.contains("binds none")),
+        "{malformed:?}"
     );
     review::validate(result);
 }
@@ -805,12 +805,14 @@ fn a_named_studio_variable_that_the_table_does_not_list_is_reported() {
     assert!(missing[0].ends_with("subject: gone"), "{missing:?}");
     review::validate(partial);
 
-    // A reference that binds nothing states no variable operation.
+    // A reference that binds nothing is itself reported.
     let none = decode(&["gone"]);
     assert!(variables(&none).is_empty());
-    assert_ne!(
-        review::design_operation(none.ir(), "vs")["kind"],
-        "variable"
+    let missing = losses(&none, OnshapeLossCode::ExternalMemberMissing);
+    assert_eq!(missing.len(), 2, "{missing:?}");
+    assert!(
+        missing[1].contains("binds none of its variables: gone"),
+        "{missing:?}"
     );
     review::validate(none);
 }
