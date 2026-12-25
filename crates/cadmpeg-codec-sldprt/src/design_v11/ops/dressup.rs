@@ -556,6 +556,10 @@ fn walked_draft(reader: &mut Reader<'_>, stored: Option<&DraftOperands>) -> Opti
     if pull.resolved.is_none() {
         reader.out.draft_pulls.push(reader.feature.id.clone());
     }
+    // The scan gives the sense of the pull, and the faces beside the parting edges.
+    if stored.is_some_and(|stored| stored.roles_assumed) {
+        reader.out.draft_roles.push(reader.feature.id.clone());
+    }
     let mut parts = DraftParts {
         faces: None,
         neutral: None,

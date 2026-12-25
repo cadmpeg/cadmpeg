@@ -417,7 +417,7 @@ impl Out {
                 "{} drafts state the plane that gives their pull and no sense that the decoder \
                  reads: {}. Assumed: the pull runs along the normal of the plane.",
                 self.draft_pulls.len(),
-                listed(self.draft_pulls.iter().map(|id| id.as_str().to_owned())),
+                NamedCount::of(&self.draft_pulls),
             )));
         }
         if !self.draft_roles.is_empty() {
