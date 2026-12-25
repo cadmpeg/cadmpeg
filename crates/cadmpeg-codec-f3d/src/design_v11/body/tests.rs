@@ -241,22 +241,11 @@ impl Document {
     }
 
     pub(in crate::design_v11) fn held_operation(mut self, operation: FeatureOperation) -> Self {
-        self.ir.design.features.push(Feature {
-            id: self.id(),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        });
+        let id = self.id();
+        self.ir
+            .design
+            .features
+            .push(cadmpeg_test_support::design::bare_feature(id, operation));
         self
     }
 

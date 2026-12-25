@@ -13,6 +13,8 @@
 //! the per-instance message to the caller. Local codes appear on
 //! [`LossNote::code`] under the `f3d` namespace.
 
+pub(crate) mod named_records;
+
 use cadmpeg_ir::report::{
     loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind},
     Severity,
@@ -3826,6 +3828,17 @@ impl F3dLossCode {
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
+    }
+
+    /// Build a [`LossNote`] that counts and names `records`. `finding` is the
+    /// sentence that follows the count.
+    #[must_use]
+    pub(crate) fn note_records(
+        self,
+        records: &named_records::NamedRecords,
+        finding: &str,
+    ) -> LossNote {
+        self.note(format!("{} {finding} Records: {records}.", records.count()))
     }
 }
 

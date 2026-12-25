@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The physical material of an object reaches its shape appearances.
 
-use super::list_counts::recipe;
 use super::*;
+use crate::test_support::recipe;
 use crate::test_support::test_archive::rewrite_entry;
 use cadmpeg_ir::appearance::AppearanceTarget;
 

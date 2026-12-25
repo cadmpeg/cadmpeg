@@ -8,7 +8,7 @@ use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{parse, Expression, ExpressionToken, Neutral};
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::EditableDecodeResult;
@@ -17,13 +17,7 @@ use super::replay::{full, replayed};
 use crate::test_support::{box_document, encoder, members};
 use crate::SolidcraftCodec;
 
-fn parameter<'a>(ir: &'a CadIr, name: &str) -> &'a DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|p| p.name.as_ref().is_some_and(|n| n.as_str() == name))
-        .unwrap()
-}
+use cadmpeg_test_support::design::parameter_named as parameter;
 
 pub(super) fn expressions(bytes: &[u8]) -> Vec<(String, String)> {
     let archive;
