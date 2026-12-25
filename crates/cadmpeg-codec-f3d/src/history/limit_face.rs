@@ -168,16 +168,17 @@ impl StateChange<'_> {
             return false;
         }
         // Neither the cap at the start of an extrusion nor a side wall supports
-        // its end.
-        let ahead = |(origin, normal): Plane| {
+        // its end. The travel goes to a parallel plane on either side of the
+        // start plane, whatever its stored direction.
+        let off_start = |(origin, normal): Plane| {
             limit.start
                 || limit.travel.is_some_and(|(start, direction)| {
                     (normal.as_raw().dot(direction).abs() - 1.0).abs() <= self.angular_tolerance
-                        && origin.vector_from(start).dot(direction) > self.linear_tolerance
+                        && origin.vector_from(start).dot(direction).abs() > self.linear_tolerance
                 })
         };
         self.changed.contains(&face)
-            || plane.is_some_and(|plane| ahead(plane) && self.has_cap(plane))
+            || plane.is_some_and(|plane| off_start(plane) && self.has_cap(plane))
     }
 }
 

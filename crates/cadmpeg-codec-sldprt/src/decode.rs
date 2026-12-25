@@ -1391,17 +1391,7 @@ fn local_bodies_entry_flags(payload: &[u8]) -> Option<BTreeMap<usize, u32>> {
     let mut flags = BTreeMap::new();
     let mut pos = 4usize;
     for _ in 0..entry_count {
-        if payload.get(pos..pos.checked_add(3)?) != Some(&[0xff, 0xfe, 0xff]) {
-            return None;
-        }
-        pos = pos.checked_add(3)?;
-        let mut units = usize::from(*payload.get(pos)?);
-        pos = pos.checked_add(1)?;
-        if units == 0xff {
-            units = usize::from(View::u16_le_at(payload, pos)?);
-            pos = pos.checked_add(2)?;
-        }
-        pos = pos.checked_add(units.checked_mul(2)?)?;
+        pos = crate::framed_string::text_range(payload, pos)?.end;
         let flag = View::u32_le_at(payload, pos)?;
         let pad = *payload.get(pos.checked_add(4)?)?;
         let section_span = View::u32_le_at(payload, pos.checked_add(5)?)?;
@@ -3161,11 +3151,6 @@ fn build_ir(
             &lanes,
             crate::container::declared_sw_version(scan),
         ));
-        crate::resolved_features::walked_patterns::enrich_circular_patterns(
-            &mut histories,
-            &lanes,
-            &walked_patterns,
-        )?;
         crate::resolved_features::imported::recover(
             ctx,
             &histories,
