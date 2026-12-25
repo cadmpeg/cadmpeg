@@ -183,6 +183,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-codec-creo` | PTC Creo `.prt` PSB inspection and decode. |
 | `cadmpeg-codec-edrawings` | SolidWorks eDrawings `.eprt`/`.easm` ZIP/HSF inspection and faceted B-rep decode. |
 | `cadmpeg-codec-f3d` | Autodesk Fusion `.f3d`/`.f3z` decode, parallel member composition, patching, and synthesis. |
+| `cadmpeg-f3d-native` | Internal Autodesk Fusion `.f3d` native record, construction-history, identifier, byte-reading, and arena serialization types for `cadmpeg-codec-f3d`. |
 | `cadmpeg-codec-freecad` | FreeCAD `.FCStd` decode, retained-document patching, and schema-4 synthesis of bodies, product structure, and supported parametric histories. |
 | `cadmpeg-codec-iges` | IGES Fixed/Compressed ASCII and Binary decode, replay, and Fixed ASCII writing. |
 | `cadmpeg-codec-inventor` | Autodesk Inventor `.ipt`/`.iam` CFB/RSe, ASM/ACIS body, assembly, and design decode. |

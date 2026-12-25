@@ -119,7 +119,9 @@ fn stage_spatial_sketch(
         .filter_map(|entity| match *entity.geometry.definition() {
             SpatialSketchGeometryDefinition::Point { position } => Some((entity, position.get())),
             SpatialSketchGeometryDefinition::Line { .. }
-            | SpatialSketchGeometryDefinition::Arc(_) => None,
+            | SpatialSketchGeometryDefinition::Arc(_)
+            | SpatialSketchGeometryDefinition::Nurbs(_)
+            | SpatialSketchGeometryDefinition::UnreadSpline => None,
         })
         .collect::<Vec<_>>();
     let marker_offsets = first_marker_offsets_by_id(
@@ -184,10 +186,13 @@ fn stage_spatial_sketch(
             )
         })
         .collect::<Vec<_>>();
+    // An arc and a spline keep their stored records.
     let arcs = entities.iter().filter(|entity| {
         matches!(
             *entity.geometry.definition(),
             SpatialSketchGeometryDefinition::Arc(_)
+                | SpatialSketchGeometryDefinition::Nurbs(_)
+                | SpatialSketchGeometryDefinition::UnreadSpline
         )
     });
     if entities.len() != line_entities.len() + point_entities.len() + arcs.count() {
