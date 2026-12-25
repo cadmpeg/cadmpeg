@@ -17,7 +17,9 @@ use crate::entities::{affine_parameter_map, directrix_file_interval};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edge_ranges::{edges_with_directed_uses, unstated_edge_ranges};
+use cadmpeg_ir::codec::write::edge_ranges::{
+    edges_with_directed_uses, state_edge_ranges, EdgeRangeNotes,
+};
 use cadmpeg_ir::codec::write::required_edge_ends;
 use cadmpeg_ir::codec::write::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
 use cadmpeg_ir::codec::write::{
@@ -43,7 +45,6 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, FaceId, Identity, PointId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{
@@ -717,7 +718,18 @@ fn synthesize(
     };
     let ir = complete.as_ref().unwrap_or(ir);
     let mut range_losses = Vec::new();
-    let ranged = state_edge_ranges(ctx, ir, &mut range_losses)?;
+    let directed = edges_with_directed_uses(&ir.geometry);
+    let ranged = state_edge_ranges(
+        ctx,
+        ir,
+        |edge| directed.contains(&edge.id),
+        " model length units",
+        &EdgeRangeNotes {
+            widened: |text| IgesLossCode::VertexToleranceWidened.note(text),
+            assumed: |text| IgesLossCode::WriterEdgeRangeAssumed.note(text),
+        },
+        &mut range_losses,
+    )?;
     let lowering =
         cadmpeg_ir::codec::write::subset_lowering::lower_subset_curves(ranged.as_ref(), |curve| {
             curve
@@ -1009,36 +1021,6 @@ fn synthesize(
         split_bodies: BTreeMap::new(),
         losses,
     })
-}
-
-/// States the range of each edge whose curve and vertices fix one
-/// (CADIR §3.4): an IGES edge record stores the range its curve runs over.
-fn state_edge_ranges<'ir>(
-    ctx: &DecodeContext<'_>,
-    ir: &'ir CadIr,
-    losses: &mut Vec<LossNote>,
-) -> Result<Cow<'ir, CadIr>, CodecError> {
-    let directed = edges_with_directed_uses(&ir.geometry);
-    let Some(plan) =
-        unstated_edge_ranges(ctx, &ModelIndex::new_model_only(ir), &ir.geometry, |edge| {
-            directed.contains(&edge.id)
-        })?
-    else {
-        return Ok(Cow::Borrowed(ir));
-    };
-    losses.extend(
-        plan.widened_texts(" model length units")
-            .map(|(vertex, text)| {
-                IgesLossCode::VertexToleranceWidened.note(format!("vertex {vertex}: {text}"))
-            }),
-    );
-    losses.extend(plan.assumed_arc_texts().map(|(edge, text)| {
-        IgesLossCode::WriterEdgeRangeAssumed.note(format!("edge {edge}: {text}"))
-    }));
-    losses.extend(plan.off_curve_loss(""));
-    let mut ranged = ir.clone();
-    plan.apply(&mut ranged);
-    Ok(Cow::Owned(ranged))
 }
 
 fn solved_curve(curve: &cadmpeg_ir::geometry::Curve) -> Result<&SolvedCurveGeometry, CodecError> {
