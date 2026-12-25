@@ -764,6 +764,19 @@ pub(crate) enum SpatialSketchGeometry {
     },
 }
 
+/// The same piece of a circle or an ellipse with a range that runs up. `across`
+/// is the normal or the minor axis: the point at the angle `t` about it is the
+/// point at `-t` about the opposite one.
+fn ascending(across: Vector3, [start, end]: [Angle; 2]) -> Option<(Vector3, [Angle; 2])> {
+    if start.get() <= end.get() {
+        return Some((across, [start, end]));
+    }
+    Some((
+        across.scale(-1.0),
+        [Angle::new(-start.get())?, Angle::new(-end.get())?],
+    ))
+}
+
 impl SpatialSketchGeometry {
     /// The line between the two ends of a line.
     pub(crate) fn straight(&self) -> Option<Straight> {
@@ -822,14 +835,16 @@ impl SpatialSketchGeometry {
         })
     }
 
-    /// The arc of [`Self::circle`] between two different angles.
+    /// The arc of [`Self::circle`] between two different angles. An arc that
+    /// runs to a smaller angle is stated about the opposite normal.
     pub(crate) fn arc(
         center: Point3,
         normal: Vector3,
         reference_direction: Vector3,
         radius: Length,
-        [start_angle, end_angle]: [Angle; 2],
+        range: [Angle; 2],
     ) -> Option<Self> {
+        let (normal, [start_angle, end_angle]) = ascending(normal, range)?;
         let Self::Circle {
             center,
             normal,
@@ -850,13 +865,21 @@ impl SpatialSketchGeometry {
     }
 
     /// The ellipse about `center` of the perpendicular major and minor axes,
-    /// or its arc over `range`.
+    /// or its arc over `range`. An arc that runs to a smaller parameter is
+    /// stated about the opposite normal.
     pub(crate) fn ellipse(
         center: Point3,
         [major, minor]: [Vector3; 2],
         [major_radius, minor_radius]: [PositiveLength; 2],
         range: Option<[Angle; 2]>,
     ) -> Option<Self> {
+        let (minor, range) = match range {
+            Some(range) => {
+                let (minor, range) = ascending(minor, range)?;
+                (minor, Some(range))
+            }
+            None => (minor, None),
+        };
         let normal =
             FiniteVector3::new(major.cross(minor)).and_then(UnitVector3::normalized_nonzero)?;
         let reference_direction = UnitVector3::new(major)?;

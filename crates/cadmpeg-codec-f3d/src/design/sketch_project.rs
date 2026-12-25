@@ -51,6 +51,13 @@ fn planar_ellipse(
         return None;
     }
     let orientation = sketch_normal_sign(&major.cross(minor))?;
+    // The planar range runs up. A range that runs down is the same piece from
+    // its other end.
+    let [start, end] = if end < start {
+        [end, start]
+    } else {
+        [start, end]
+    };
     let range = if (end - start).abs()
         >= std::f64::consts::TAU - EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9
     {
