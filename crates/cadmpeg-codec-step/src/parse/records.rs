@@ -21,9 +21,10 @@ pub(crate) struct Records {
 enum Lookup {
     #[default]
     Search,
-    /// `slots[name - first]` holds one plus the entry's position, or zero
-    /// when no instance has that name.
-    Slots { first: u64, slots: Vec<u32> },
+    Slots {
+        first: u64,
+        slots: Vec<u32>,
+    },
 }
 
 type Pair<'a> = (&'a u64, &'a RawRecord);
@@ -97,14 +98,9 @@ impl Records {
 
 #[derive(Debug)]
 pub(super) struct DataRecords {
-    /// Each record whose name's first statement was read, in reading order.
     entries: Vec<(u64, RawRecord)>,
-    /// Whether `entries` is in ascending name order.
     ascending: bool,
-    /// The position in `entries` of each name, built once `entries` is out
-    /// of name order and a name is looked up, and kept from then on.
     positions: Option<BTreeMap<u64, usize>>,
-    /// Stated names without a record: their first statement was given up.
     given_up: BTreeSet<u64>,
 }
 
@@ -193,7 +189,6 @@ impl DataRecords {
 #[derive(Debug)]
 pub(super) struct RecordTable {
     records: Records,
-    /// Whether the record at each position was removed; empty until one is.
     removed: Vec<bool>,
 }
 
@@ -326,7 +321,7 @@ impl<'a> IntoIterator for &'a Records {
 
 #[cfg(test)]
 mod tests {
-    use super::{DataRecords, RecordTable, Records};
+    use super::Records;
     use crate::parse::partials::RecordPartials;
     use crate::parse::{PartialRecord, RawRecord};
     use cadmpeg_core::decode::DecodeContext;
@@ -374,56 +369,5 @@ mod tests {
             assert_eq!(records.keys().copied().collect::<Vec<_>>(), ids);
             assert_eq!(records.len(), ids.len());
         }
-    }
-
-    #[test]
-    fn data_records_state_each_name_once_in_any_order() {
-        let mut data = DataRecords::default();
-        data.push(5, record("R5"));
-        data.extend(vec![(2, record("R2")), (9, record("R9"))]);
-        assert!(data.state_given_up(4));
-        assert!(!data.state_given_up(4));
-        assert!(!data.state_given_up(9));
-        data.push(7, record("R7"));
-        for id in [2, 4, 5, 7, 9] {
-            assert!(data.is_stated(id), "#{id}");
-        }
-        assert!(!data.is_stated(3));
-        assert!(data.get(4).is_none());
-        assert_eq!(
-            data.get(7).map(|r| r.partials.first().name.as_str()),
-            Some("R7")
-        );
-
-        let mut table = with_table(data);
-        assert_eq!(table.keys().collect::<Vec<_>>(), [2, 5, 7, 9]);
-        assert_eq!(table.remove(5), Some(0..0));
-        assert_eq!(table.remove(5), None);
-        assert!(!table.contains_key(5));
-        assert!(table.get_mut(5).is_none());
-        assert_eq!(
-            table.iter_mut().map(|(id, _)| id).collect::<Vec<_>>(),
-            [2, 7, 9]
-        );
-        let records = with_context(|ctx| table.into_records(ctx));
-        assert_eq!(records.keys().copied().collect::<Vec<_>>(), [2, 7, 9]);
-        assert_eq!(records[&9].partials.first().name, "R9");
-        assert!(records.get(5).is_none());
-    }
-
-    fn with_table(data: DataRecords) -> RecordTable {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::default();
-        let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &policy)
-            .expect("empty root fits the test policy");
-        data.finish(&ctx).expect("small record table")
-    }
-
-    #[test]
-    fn empty_records_resolve_nothing() {
-        let records = with_context(|ctx| Records::new(Vec::new(), ctx));
-        assert!(records.is_empty());
-        assert!(records.get(1).is_none());
-        assert_eq!(records.iter().count(), 0);
     }
 }

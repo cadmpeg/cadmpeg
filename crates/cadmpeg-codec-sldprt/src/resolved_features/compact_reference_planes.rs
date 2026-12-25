@@ -60,7 +60,6 @@ pub(crate) struct PrincipalPlacement {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlaneSource {
-    /// The plane whose feature number this is.
     Feature(u32),
     /// The principal plane that the selector of a padded declared record
     /// names (`sldprt.md` §2). `before` is the u32 before the record where it
@@ -105,19 +104,14 @@ pub(crate) struct CompactReferencePlaneIndex {
     class_end: Option<usize>,
     declared: Vec<(usize, DeclaredRecord)>,
     component_frames: Vec<(usize, ComponentFrame)>,
-    /// The starts of the records whose first frame reads (`first_frame`),
-    /// whatever their trailer, in byte order.
     frame_heads: Vec<usize>,
     principal_components: Vec<(usize, PrincipalRecord)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SourceRoute {
-    /// A record inside the profile object.
     Profile,
-    /// A record spanning the immediately preceding object through the profile.
     Context,
-    /// The lane default.
     Lane,
 }
 
@@ -571,9 +565,7 @@ const PRINCIPAL_SECOND_FRAME: SecondFrameLayout = SecondFrameLayout {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SecondRotation {
-    /// The identity or a half turn about one axis of the first frame.
     IdentityOrHalfTurn,
-    /// These, or any turn about the normal of the first frame.
     AlsoAboutNormal,
 }
 
@@ -646,8 +638,6 @@ fn second_frame(
     .then_some((form.len, inward))
 }
 
-/// Whether the row-major rotation is a proper rotation that keeps the third
-/// axis: its third row and column are `(0, 0, 1)`.
 fn turn_about_normal(rotation: [f64; 9]) -> bool {
     [rotation[2], rotation[5], rotation[6], rotation[7]]
         .iter()
@@ -779,11 +769,6 @@ fn declared_record(
     ))
 }
 
-#[cfg(test)]
-fn compact_reference_plane_source(payload: &[u8]) -> Option<PlaneSource> {
-    CompactReferencePlaneIndex::new(payload).reference_source(0, payload.len(), &HashMap::new())
-}
-
 /// The component frame record that starts at `start` (`sldprt.md` §2): the
 /// single-frame form (`compact_component_plane_frame`), a second-frame form
 /// (`compact_component_plane_second_translation`,
@@ -841,10 +826,6 @@ fn plane_handle(bytes: &[u8]) -> bool {
     word.is_some_and(|word| word == 0 || (word & TAG == 0 && source != Some(0)))
 }
 
-/// The first frame of a component frame record with a matrix, whatever
-/// follows it: the reserved fields and the selector zero, the matrix-present
-/// byte `1`, a row-major orthonormal right-handed matrix `M` whose columns
-/// are the u-axis, v-axis and normal, a translation `t` and the scale `1`.
 fn first_frame(bytes: &[u8]) -> Option<PlaneFrame> {
     if !plane_handle(bytes)
         || bytes.get(component_frame::RESERVED + 2..component_frame::MATRIX_PRESENT)
@@ -860,8 +841,6 @@ fn first_frame(bytes: &[u8]) -> Option<PlaneFrame> {
     )
 }
 
-/// Whether the row-major rotation is the identity or a half turn about one
-/// axis: a diagonal of `1` and `-1` entries whose product is `1`.
 fn identity_or_half_turn(rotation: [f64; 9]) -> bool {
     let diagonal = [rotation[0], rotation[4], rotation[8]];
     [1, 2, 3, 5, 6, 7]
@@ -871,10 +850,6 @@ fn identity_or_half_turn(rotation: [f64; 9]) -> bool {
         && diagonal.iter().product::<f64>() == 1.0
 }
 
-/// The `(origin, normal, u-axis)` frame, in millimetres, of the row-major
-/// matrix `matrix` whose columns are the u-axis, v-axis and normal, and of the
-/// translation `translation` in metres, for which the origin is
-/// `-matrix * translation`.
 fn axes_frame(matrix: [f64; 9], translation: [f64; 3]) -> Option<PlaneFrame> {
     let [x, y, z] = translation;
     let row = |axis: usize| {
@@ -961,29 +936,18 @@ pub(crate) fn principal_sketch_frame(plane: PrincipalPlane) -> (Point3, Vector3,
 /// SF-01).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlaneBinding {
-    /// A record of the profile's own object, or a stored plane frame, gives
-    /// the frame.
     Stored,
     /// A principal-plane component record of the profile's own object names
     /// the plane (`sldprt.md` §2).
     Principal(PrincipalPlane),
-    /// The frame is the principal Top plane that the profile's feature-input
-    /// plane reference names.
     TopReference,
-    /// The frame is the plane that the plane reference of the object before
-    /// the profile in the lane names. `own_records` is whether the profile's
-    /// own object holds plane records, which then give no single plane.
-    Borrowed { own_records: bool },
-    /// The frame is the plane that the lane's default reference names.
-    /// `own_records` is whether the profile's own object holds plane records,
-    /// which then give no single plane.
-    LaneDefault { own_records: bool },
-    /// A legacy configuration sketch with no frame of its own takes the only
-    /// frame of the other sketches of its lane.
+    Borrowed {
+        own_records: bool,
+    },
+    LaneDefault {
+        own_records: bool,
+    },
     LaneFrame,
-    /// The Front lane fallback frame (SF-01): a Front reference whose
-    /// profile's principal-plane component records `principal_profile_frame`
-    /// does not bind, or that a sketch block definition holds.
     FrontFallback,
     /// The face frame of a plane-data object of the profile's own object that
     /// is written as a class token after the stop of the archive walk, taken

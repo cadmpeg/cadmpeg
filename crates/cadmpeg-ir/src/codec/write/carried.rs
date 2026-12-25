@@ -78,9 +78,7 @@ pub(super) fn carried<'r>(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EntityLocation<'ir> {
-    /// A neutral arena of this kind, of any home.
     Model(EntityKind),
-    /// A source-native namespace, keyed by its codec id.
     Native(&'ir str),
 }
 

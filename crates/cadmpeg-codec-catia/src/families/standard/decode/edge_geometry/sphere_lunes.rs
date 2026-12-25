@@ -20,7 +20,6 @@ const EQUATORIAL_PART: f64 = 1.0e-6;
 struct Lunes {
     center: Point3,
     radius: f64,
-    /// The direction of the first vertex and the two axes of the azimuth.
     pole: Vector3,
     across: [Vector3; 2],
 }

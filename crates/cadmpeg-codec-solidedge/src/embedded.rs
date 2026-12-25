@@ -34,14 +34,12 @@ const PART_FUNCTION: &[u8] = b"JMWeldMPartAssocFunction\0";
 
 struct Link {
     occurrence: OccurrenceId,
-    /// The map from the assembly to the referenced document.
     to_prototype: Transform,
 }
 
 pub(crate) struct Embedded<'s, 'a> {
     site: u32,
     pub(crate) streams: DocStreams<'s, 'a>,
-    /// The links by body identifier.
     links: BTreeMap<u32, Link>,
 }
 

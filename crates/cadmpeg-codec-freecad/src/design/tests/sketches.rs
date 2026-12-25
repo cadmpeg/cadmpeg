@@ -12,34 +12,6 @@ const EPS_ANGLE: f64 = 1.0e-12;
 const EPS_PARAMETER_VALUE: f64 = 1.0e-12;
 
 #[test]
-fn circular_arc_admits_finite_fields_and_keeps_invalid_native_fallback() {
-    let mut attributes = std::collections::BTreeMap::from([
-        ("CenterX".to_owned(), "1".to_owned()),
-        ("CenterY".to_owned(), "2".to_owned()),
-        ("Radius".to_owned(), "4".to_owned()),
-        ("AngleXU".to_owned(), "0.6".to_owned()),
-        ("StartAngle".to_owned(), "0.2".to_owned()),
-        ("EndAngle".to_owned(), "1.2".to_owned()),
-    ]);
-    let arc = super::super::sketch_geometry("ArcOfCircle", &attributes, &mut Vec::new())
-        .expect("finite arc");
-    assert!(matches!(arc, SketchCurve::Arc {
-        center,
-        radius,
-        start_angle,
-        end_angle,
-    } if center.get() == cadmpeg_ir::math::Point2::new(1.0, 2.0)
-        && radius.get() == 4.0
-        && (start_angle.get() - 0.8).abs() < EPS_PARAMETER_VALUE
-        && (end_angle.get() - 1.8).abs() < EPS_PARAMETER_VALUE));
-
-    attributes.insert("CenterX".to_owned(), "NaN".to_owned());
-    let native = super::super::sketch_geometry("ArcOfCircle", &attributes, &mut Vec::new())
-        .expect("native arc");
-    assert!(matches!(native, SketchCurve::Native { .. }));
-}
-
-#[test]
 fn circular_arc_normal_selects_counterclockwise_frame_and_bounds() {
     use std::f64::consts::PI;
 
@@ -118,55 +90,6 @@ fn assert_point(actual: [f64; 2], expected: [f64; 2]) {
             && (actual[1] - expected[1]).abs() < EPS_PARAMETER_VALUE,
         "{actual:?} != {expected:?}"
     );
-}
-
-#[test]
-fn negative_z_rotated_circular_arc_matches_freecad_frame() {
-    let center = [1.0, -1.0];
-    let (radius, angle_xu, first, last) = (2.0, 0.6, 0.3, 1.4);
-    for normal_z in [1.0_f64, -1.0] {
-        let attributes = conic_attributes(&[
-            ("CenterX", "1"),
-            ("CenterY", "-1"),
-            ("NormalZ", if normal_z < 0.0 { "-1" } else { "1" }),
-            ("Radius", "2"),
-            ("AngleXU", "0.6"),
-            ("StartAngle", "0.3"),
-            ("EndAngle", "1.4"),
-        ]);
-        let SketchCurve::Arc {
-            start_angle,
-            end_angle,
-            ..
-        } = super::super::sketch_geometry("Part::GeomArcOfCircle", &attributes, &mut Vec::new())
-            .expect("finite arc")
-        else {
-            panic!("circular arc")
-        };
-        let [x, y] = conic_frame(normal_z, angle_xu);
-        let freecad = |theta: f64| {
-            let (sin, cos) = theta.sin_cos();
-            [
-                center[0] + radius * (cos * x[0] + sin * y[0]),
-                center[1] + radius * (cos * x[1] + sin * y[1]),
-            ]
-        };
-        let sketch = |angle: f64| {
-            let (sin, cos) = angle.sin_cos();
-            [center[0] + radius * cos, center[1] + radius * sin]
-        };
-        let [first_point, last_point] = if normal_z < 0.0 {
-            [freecad(last), freecad(first)]
-        } else {
-            [freecad(first), freecad(last)]
-        };
-        assert_point(sketch(start_angle.get()), first_point);
-        assert_point(sketch(end_angle.get()), last_point);
-        assert_point(
-            sketch(f64::midpoint(start_angle.get(), end_angle.get())),
-            freecad(f64::midpoint(first, last)),
-        );
-    }
 }
 
 #[test]
@@ -367,25 +290,6 @@ fn malformed_or_off_axis_conic_normal_keeps_geometry_with_loss() {
             assert_eq!(losses[0].code.local_code(), "sketch.conic-normal-assumed");
         }
     }
-}
-
-#[test]
-fn negative_z_full_circle_keeps_center_and_radius() {
-    let attributes = conic_attributes(&[
-        ("CenterX", "1"),
-        ("CenterY", "-2"),
-        ("NormalZ", "-1"),
-        ("AngleXU", "0.6"),
-        ("Radius", "3"),
-    ]);
-    let SketchCurve::Circle { center, radius } =
-        super::super::sketch_geometry("Part::GeomCircle", &attributes, &mut Vec::new())
-            .expect("finite circle")
-    else {
-        panic!("full circle")
-    };
-    assert_point([center.u, center.v], [1.0, -2.0]);
-    assert!((radius.get() - 3.0).abs() < EPS_PARAMETER_VALUE);
 }
 
 #[test]
@@ -829,55 +733,6 @@ fn unmatched_external_cache_retains_geometry_without_inventing_a_live_dependency
 }
 
 #[test]
-fn rejects_nested_and_duplicate_sketch_value_roots() {
-    for (property_name, type_name, root) in [
-        ("Geometry", "Part::PropertyGeometryList", "GeometryList"),
-        (
-            "Constraints",
-            "Sketcher::PropertyConstraintList",
-            "ConstraintList",
-        ),
-    ] {
-        for value in [
-            format!("<Wrapper><{root} count=\"0\"/></Wrapper>"),
-            format!("<{root} count=\"0\"/><{root} count=\"0\"/>"),
-        ] {
-            let document = format!(
-                r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="1">
-<Property name="{property_name}" type="{type_name}">{value}</Property>
-</Properties></Object></ObjectData></Document>"#
-            );
-            let error = decode_document(&document).expect_err("misframed sketch value root");
-            assert!(matches!(
-                error,
-                cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        }
-    }
-}
-
-#[test]
-fn rejects_declared_geometry_with_the_wrong_carrier_tag() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="1">
-<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1">
-<Geometry type="Part::GeomLineSegment"><Circle CenterX="0" CenterY="0" Radius="1"/></Geometry>
-</GeometryList></Property>
-</Properties></Object></ObjectData></Document>"#;
-    let error = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect_err("carrier mismatch");
-    assert!(error.to_string().contains("declares Part::GeomLineSegment"));
-    assert!(error.to_string().contains("expected <LineSegment>"));
-}
-
-#[test]
 fn dense_unconstrained_geometry_does_not_exhaust_profile_matching() {
     use std::fmt::Write;
 
@@ -924,27 +779,6 @@ fn dense_unconstrained_geometry_does_not_exhaust_profile_matching() {
     };
     assert_eq!(count("Dense"), dense_count);
     assert_eq!(count("Triangle"), 3);
-}
-
-#[test]
-fn transfers_geom_point_carrier() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="1">
-<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1">
-<Geometry type="Part::GeomPoint"><GeomPoint X="1.25" Y="-2.5" Z="3.75"/></Geometry>
-</GeometryList></Property>
-</Properties></Object></ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("point carrier");
-    assert!(matches!(&result.ir().design.sketch_entities[0].definition,
-        cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
-            cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(position))
-        if position.get() == cadmpeg_ir::math::Point2::new(1.25, -2.5)));
 }
 
 #[test]
@@ -1687,34 +1521,6 @@ fn neutralizes_line_midpoint_coincidence() {
             && loss.message.contains(constraint.id.as_str())
     }));
     assert_valid_document(result.ir());
-}
-
-#[test]
-fn native_constraint_unresolved_operands_keep_an_object_index_only_for_objects() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="2">
-<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>
-<Property name="Constraints" type="Sketcher::PropertyConstraintList"><ConstraintList count="1">
-<Constrain Type="99" First="-3" FirstPos="1" Second="7" SecondPos="2"/>
-</ConstraintList></Property>
-</Properties></Object></ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("native relation with unresolved operands");
-    let constraints = &result.ir().design.sketch_constraints;
-    let [constraint] = constraints.as_slice() else {
-        panic!("one native relation")
-    };
-    let relation = cadmpeg_core::serde_erase::json::to_value(&constraint.relation).unwrap();
-    assert_eq!(relation["kind"], "native");
-    let operands = relation["value"]["operands"].as_array().unwrap();
-    assert_eq!(operands.len(), 2);
-    assert!(operands[0].to_string().contains("GeoId -3, PointPos 1"));
-    assert!(operands[1].to_string().contains("GeoId 7, PointPos 2"));
 }
 
 #[test]

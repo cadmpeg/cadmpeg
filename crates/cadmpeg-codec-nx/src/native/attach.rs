@@ -263,8 +263,6 @@ pub(super) fn attach(
     }
 }
 
-/// Gives up each arrangement table entry of a part whose table breaks the rule
-/// `why`.
 fn give_up_arrangements(
     ctx: &DecodeContext<'_>,
     container: &crate::container::Container,
@@ -294,9 +292,6 @@ fn give_up_arrangements(
     Ok(parts)
 }
 
-/// Geometry arenas moved out of a model while the rest is copied.
-///
-/// [`attach_records`] reads these arenas and writes only face colors.
 struct GeometryArenas {
     bodies: Vec<cadmpeg_ir::topology::Body>,
     regions: Vec<cadmpeg_ir::topology::Region>,
@@ -2920,8 +2915,6 @@ fn all_distinct<T: Ord>(items: impl IntoIterator<Item = T>) -> bool {
     items.into_iter().all(|item| seen.insert(item))
 }
 
-/// The data blocks of the operand bodies of a main body, when each operand has
-/// a block of its own in the offset store of the main body.
 fn operand_blocks_in_store<'a>(
     main_object_index: u32,
     main_block: &str,
@@ -2940,8 +2933,6 @@ fn operand_blocks_in_store<'a>(
     all_distinct(std::iter::once(main_block).chain(blocks.iter().copied())).then_some(blocks)
 }
 
-/// Project exact feature-local input-store identities for a trim target and
-/// every complete, distinct tool operand. Retained-side semantics stay unresolved.
 fn offset_store_trim_body_definition(
     offset_store_bodies: &[(u32, String)],
     operands: &[&crate::native::features::FeatureOperationBodyOperand],
@@ -3096,8 +3087,6 @@ fn feature_body_outputs(
     vec![body.clone()]
 }
 
-/// Accept the body that every candidate names for a write. A write whose
-/// candidates disagree has no output.
 fn merge_operation_body_outputs<'a>(
     outputs: &mut BTreeMap<&'a str, BodyId>,
     conflicts: &mut BTreeSet<&'a str>,
@@ -3121,7 +3110,6 @@ fn merge_operation_body_outputs<'a>(
     }
 }
 
-/// The body of the segment binding that each write names by its body identity.
 fn operation_body_identity_outputs<'a>(
     uses: &'a [crate::native::features::FeatureOperationBodyIdentitySegmentUse],
     bodies_by_segment_binding: &'a BTreeMap<&str, Vec<BodyId>>,

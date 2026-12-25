@@ -262,11 +262,8 @@ pub(super) fn family(name: &str) -> &str {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fate {
-    /// The value names no lost id and is unchanged.
     Clean,
-    /// The value names no lost id and changed.
     Kept,
-    /// The value names a lost id and has no form without it.
     Lost,
 }
 
@@ -307,12 +304,8 @@ pub(crate) struct Restate<'a> {
     gone: &'a BTreeSet<String>,
     /// Whether an expression whose tree passes its bound (§2.5) is lost.
     past_the_bound: bool,
-    /// The dialect of an expression restated from a neutral tree.
     dialect: Option<Value>,
-    /// The target of a pick restated `Native`.
     native: Value,
-    /// Whether the mark of the record being rewritten covers the value, and
-    /// whether the rewrite removed a member or a value of the record.
     marks: Cell<bool>,
     removed: Cell<bool>,
 }

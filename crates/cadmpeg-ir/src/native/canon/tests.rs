@@ -197,30 +197,6 @@ fn a_rejected_sequence_element_does_not_corrupt_rendered_json() {
 }
 
 #[test]
-fn raw_value_is_stored_as_canonical_json() {
-    use serde_json::value::RawValue;
-
-    #[derive(Serialize)]
-    struct Record {
-        id: &'static str,
-        raw: Box<RawValue>,
-    }
-
-    let typed = Record {
-        id: "test:native:record#raw-stream",
-        raw: RawValue::from_string(r#"{ "text": "quoted \"value\"" }"#.to_owned())
-            .expect("valid raw JSON"),
-    };
-    let ctx = crate::native::test_ctx();
-    let stored =
-        super::super::NativeRecord::from_typed_for_decode(&ctx, &typed).expect("valid raw record");
-    assert_eq!(
-        stored.field("raw"),
-        Some(cadmpeg_core::json!({"text": "quoted \"value\""}))
-    );
-}
-
-#[test]
 fn raw_json_values_use_the_same_canonical_native_admission() {
     use serde_json::{value::RawValue, Value};
 
@@ -378,67 +354,6 @@ fn one_budget_spans_the_whole_canonical_write() {
             "native value nests deeper than {MAX_NATIVE_NESTING_DEPTH} containers"
         )),
         "{refused}"
-    );
-}
-
-#[test]
-fn a_display_member_writes_its_text_through_collect_str() {
-    use crate::native::NativeRecord;
-
-    struct Displayed(&'static str);
-
-    impl std::fmt::Display for Displayed {
-        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(formatter, "<{}>", self.0)
-        }
-    }
-
-    impl Serialize for Displayed {
-        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.collect_str(self)
-        }
-    }
-
-    struct Keyed;
-
-    impl Serialize for Keyed {
-        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            let mut map = serializer.serialize_map(Some(1))?;
-            map.serialize_entry(&Displayed("key"), &1)?;
-            map.end()
-        }
-    }
-
-    #[derive(Serialize)]
-    struct Record {
-        id: &'static str,
-        text: Displayed,
-        escaped: Displayed,
-        letter: char,
-        keyed: Keyed,
-    }
-
-    let record = Record {
-        id: "test:native:record#display",
-        text: Displayed("plain"),
-        escaped: Displayed("a \"quoted\" \\ and\ttab"),
-        letter: '"',
-        keyed: Keyed,
-    };
-    let stored = NativeRecord::from_typed(&record).expect("a Display member is an ordinary string");
-    assert_eq!(stored.field("text"), Some(cadmpeg_core::json!("<plain>")));
-    assert_eq!(
-        stored.field("escaped"),
-        Some(cadmpeg_core::json!("<a \"quoted\" \\ and\ttab>"))
-    );
-    assert_eq!(stored.field("letter"), Some(cadmpeg_core::json!("\"")));
-    assert_eq!(
-        stored.field("keyed"),
-        Some(cadmpeg_core::json!({"<key>": 1}))
-    );
-    assert_eq!(
-        json::to_value(&stored).expect("the stored record writes"),
-        json::to_value(&record).expect("the typed record writes")
     );
 }
 

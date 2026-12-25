@@ -13,18 +13,14 @@ pub(super) enum Shape {
     InfiniteLine,
     Circle,
     Arc,
-    /// An ellipse, with whether it is bounded.
     Ellipse(bool),
     Parabola(bool),
     Hyperbola(bool),
-    /// A NURBS curve, with whether it is rational, and its pole and knot
-    /// counts.
     Nurbs {
         rational: bool,
         poles: usize,
         knots: usize,
     },
-    /// A non-planar curve in a planar sketch, with whether it may be straight.
     Spatial {
         straight: bool,
     },
@@ -123,13 +119,9 @@ pub(super) fn stated_shape<S: Shaped>(definition: &EntityDefinition<S>) -> Optio
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EntityShape {
-    /// A curve or a point of this shape. A `Frame` is a point.
     Of(Shape),
-    /// A curve of a `Conic` form, whose solved curve is not read.
     Conic,
-    /// A `Text` or a `BlockInstance`, which is no curve and no point.
     NoCurve,
-    /// A `Native` form, or another form with no solved curve.
     Unstated,
 }
 

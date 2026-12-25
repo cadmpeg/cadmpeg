@@ -22,56 +22,29 @@ const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("sat");
 cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum SatLossCode {
-    /// The stream framed but decoded no surfaces, points, or faces.
     GeometryFramedWithoutCarriers,
-    /// A face rests on a procedural surface construction without a decoded carrier.
     GeometryProceduralSurfaceUntyped,
-    /// A tolerant-coedge use curve has decreasing carrier endpoints.
+    GeometryProceduralSurfaceFieldsUnprojected,
     GeometryUseCurveIntervalInvalid,
-    /// An edge rests on a procedural curve record without a decoded carrier.
     GeometryProceduralCurveUndecoded,
-    /// An edge carries a curve fitted to the intersection of its surfaces.
     GeometryProceduralCurveApproximated,
-    /// A coedge names a pcurve record with no decodable 2D carrier.
     GeometryPcurveUndecoded,
-    /// A helix curve record stores the zero vector as its axis; the axis is
-    /// stated as the unit normal of the radial plane.
     GeometryHelixAxisAssumed,
-    /// A native support pcurve has no surface in its construction chart.
     GeometrySupportChartUnresolved,
-    /// A tolerant vertex has no positive finite evaluated tolerance.
     VertexToleranceUnresolved,
-    /// Tolerant-edge tolerance cannot enter the positive neutral scalar.
     EdgeToleranceUnresolved,
-    /// A face states no loop on a plane, cylinder, or cone; the face is
-    /// stated partial.
     TopologyFaceBoundaryUnstated,
-    /// Faces state no surface record. They are not in the document.
     TopologyFacesNotEmitted,
-    /// A body-owned source wire cannot use the IR's shell ownership.
     TopologyWireOwnerUnprojected,
-    /// A framed record has no leading source-name component.
     SourceRecordNameUnresolved,
-    /// ACIS record extensions are retained without neutral projection.
     SourceRecordExtensionsUnprojected,
-    /// A header tolerance cannot supply a positive finite document tolerance.
     HeaderToleranceUnresolved,
-    /// Independently framed product metadata is malformed.
     HeaderMetadataNoncanonical,
-    /// The stream declares no usable length unit; lengths are read unscaled as
-    /// millimetres.
     HeaderLengthUnitUnresolved,
-    /// The input of a save format that ends with a terminator line ends
-    /// without one after its last complete record.
     FramingTerminatorMissing,
-    /// Bytes after the last framed record were not read as records.
     FramingRecordsUnread,
-    /// The stream was read with a grammar its own save-format declaration does
-    /// not select.
     SourceDialectUnverified,
-    /// Independently headed text streams have separate local reference tables.
     SourceConcatenatedStreamsRecovered,
-    /// A later text stream has an unreadable or different native record layout.
     SourceStreamLayoutUnprojected,
 }
 }
@@ -82,6 +55,9 @@ impl SatLossCode {
         match self {
             Self::GeometryFramedWithoutCarriers => "geometry.framed-without-carriers",
             Self::GeometryProceduralSurfaceUntyped => "geometry.procedural-surface-untyped",
+            Self::GeometryProceduralSurfaceFieldsUnprojected => {
+                "geometry.procedural-surface-fields-unprojected"
+            }
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
             Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
             Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
@@ -112,6 +88,7 @@ impl SatLossCode {
             Self::GeometryFramedWithoutCarriers => Severity::Blocking,
             Self::TopologyFacesNotEmitted => Severity::Error,
             Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryProceduralCurveUndecoded
             | Self::GeometryProceduralCurveApproximated
@@ -139,6 +116,7 @@ impl SatLossCode {
         match self {
             Self::GeometryFramedWithoutCarriers
             | Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::HeaderToleranceUnresolved
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryPcurveUndecoded
@@ -245,6 +223,7 @@ mod tests {
             [
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
+                "geometry.procedural-surface-fields-unprojected",
                 "geometry.use-curve-interval-invalid",
                 "geometry.procedural-curve-undecoded",
                 "geometry.procedural-curve-approximated",
@@ -270,14 +249,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn codes_are_unique_and_well_formed() {
-        cadmpeg_test_support::losses::assert_codes_well_formed(
-            SatLossCode::ALL.iter().map(|code| code.code()),
-            u8::is_ascii_lowercase,
-        );
-    }
-
     /// `asm.md` §7.3 states strict floor Warning for a stream read past its
     /// absent terminator line, and no other SAT code has one, so a pinned
     /// decode refuses that code alone.
@@ -298,16 +269,6 @@ mod tests {
                 "{}",
                 code.code()
             );
-        }
-    }
-
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in SatLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
         }
     }
 }

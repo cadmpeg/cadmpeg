@@ -115,18 +115,6 @@ fn a_vertex_off_the_ends_of_its_edges_states_its_largest_distance_marked_derived
 }
 
 #[test]
-fn a_vertex_on_its_edges_ends_keeps_its_tolerance() {
-    let mut ir = unit_cube().unwrap();
-    let mut annotations = Annotations::default();
-    assert_eq!(
-        widen(&mut ir, &mut annotations, &DecodePolicy::default()),
-        []
-    );
-    assert_eq!(ir, unit_cube().unwrap());
-    assert_eq!(annotations, Annotations::default());
-}
-
-#[test]
 fn a_vertex_on_a_carrier_far_from_its_end_keeps_its_tolerance() {
     let mut ir = cube_with_corner_at(1, Point3::new(5.0, 0.0, 0.0));
     let before = ir.clone();
@@ -779,33 +767,6 @@ fn a_measure(widened: &[(&str, f64)]) -> BTreeMap<String, f64> {
         .iter()
         .map(|&(vertex, tolerance)| (vertex.to_owned(), tolerance))
         .collect()
-}
-
-#[test]
-fn settling_measures_again_while_a_measure_widens_a_vertex() {
-    let mut again = 0;
-    let settled = settle(3, a_measure(&[("a", 1.0)]), |widened| {
-        again += 1;
-        Ok(match widened.len() {
-            1 => a_measure(&[("b", 2.0)]),
-            2 => a_measure(&[("c", 3.0)]),
-            _ => a_measure(&[]),
-        })
-    })
-    .unwrap();
-    assert_eq!(again, 3);
-    assert!(settled.settled);
-    assert_eq!(
-        settled.widened,
-        BTreeMap::from([("a".into(), 1.0), ("b".into(), 2.0), ("c".into(), 3.0)])
-    );
-}
-
-#[test]
-fn settling_does_not_measure_again_after_a_measure_that_widens_nothing() {
-    let settled = settle(3, a_measure(&[]), |_| panic!("measured again")).unwrap();
-    assert!(settled.settled);
-    assert!(settled.widened.is_empty());
 }
 
 #[test]

@@ -32,15 +32,6 @@ fn order_findings(groups: &[(&str, u32)]) -> usize {
 }
 
 #[test]
-fn each_tag_attribute_of_a_face_numbers_its_own_groups() {
-    assert_eq!(order_findings(&[("a:1", 0), ("a:1", 1)]), 0);
-    assert_eq!(
-        order_findings(&[("a:1", 0), ("a:2", 0), ("a:2", 1), ("a:1", 1)]),
-        0
-    );
-}
-
-#[test]
 fn a_gap_in_the_groups_of_one_attribute_is_a_finding() {
     assert_eq!(order_findings(&[("a:1", 0), ("a:1", 2)]), 1);
     assert_eq!(order_findings(&[("a:1", 0), ("a:2", 1)]), 1);

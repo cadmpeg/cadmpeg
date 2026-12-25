@@ -206,21 +206,6 @@ impl Fixture {
             properties,
         }
     }
-    pub(crate) fn body() -> Self {
-        let mut fixture = Self::new();
-        fixture.properties.push(property(
-            47,
-            &Kind::SheetMetal {
-                definition: Sheet::BendControl {
-                    value: 0,
-                    state: None,
-                },
-            },
-        ));
-        fixture.plate = feature(100, &[1, 2, 3, 4, 5, 0, 46, 6, 7, 8, 9, 10, 11, 12, 0]);
-        fixture.bend = feature(200, &[6, 25, 4, 5, 9, 46, 7, 10, 47]);
-        fixture
-    }
     pub(crate) fn unattached() -> Self {
         let mut fixture = Self::new();
         fixture.plate = feature(100, &[1, 2, 3, 4, 5, 0, 0, 6, 7, 0, 0, 0, 0, 0, 0, 13, 14]);

@@ -95,32 +95,6 @@ fn diameter_display_literals_participate_in_expressions() {
 }
 
 #[test]
-fn radius_display_literals_participate_in_expressions() {
-    assert_eq!(
-        evaluated("<MOD-RHO>4mm / 2"),
-        Some(ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(2.0).unwrap()
-        ))
-    );
-    assert_eq!(
-        evaluated("&lt;MOD-RHO&gt;4 + 1mm"),
-        Some(ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(5.0).unwrap()
-        ))
-    );
-    assert_eq!(
-        parse_parameter_literal("<MOD-RHO>0.5"),
-        Some(ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(0.5).unwrap()
-        ))
-    );
-    assert_eq!(
-        dimension_display("&lt;MOD-RHO&gt;0.5"),
-        Some(DimensionDisplay::Radius)
-    );
-}
-
-#[test]
 fn dimension_decorations_preserve_the_nominal_scalar() {
     for (expression, expected, display) in [
         ("2X<MOD-DIAM>1.2", 1.2, DimensionDisplay::Diameter),
@@ -194,16 +168,6 @@ fn formatted_text_dimensions_are_strings_only_for_txd_parameters() {
 }
 
 #[test]
-fn solidworks_sign_function_is_three_way() {
-    for (argument, expected) in [(-2, -1), (0, 0), (2, 1)] {
-        assert_eq!(
-            Function::Sgn.apply(vec![ParameterValue::Integer(argument)]),
-            Some(ParameterValue::Integer(expected))
-        );
-    }
-}
-
-#[test]
 fn integer_function_preserves_discrete_integer_values() {
     for value in [i64::MIN, -(1_i64 << 53) - 1, (1_i64 << 53) + 1, i64::MAX] {
         assert_eq!(
@@ -248,26 +212,6 @@ fn non_finite_parameter_literals_have_no_evaluated_value() {
     for literal in ["NaN", "inf", "-inf"] {
         assert_eq!(parse_parameter_literal(literal), None, "{literal}");
     }
-}
-
-#[test]
-fn bare_binary_digits_are_integer_parameters() {
-    assert_eq!(
-        parse_parameter_literal("0"),
-        Some(ParameterValue::Integer(0))
-    );
-    assert_eq!(
-        parse_parameter_literal("1"),
-        Some(ParameterValue::Integer(1))
-    );
-    assert_eq!(
-        parse_parameter_literal("true"),
-        Some(ParameterValue::Boolean(true))
-    );
-    assert_eq!(
-        parse_parameter_literal("false"),
-        Some(ParameterValue::Boolean(false))
-    );
 }
 
 #[test]

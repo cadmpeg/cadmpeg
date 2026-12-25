@@ -571,7 +571,6 @@ fn parse_constraint_body(
     })
 }
 
-/// The retained bytes after a parsed prefix, as their length and digest.
 fn retained_tail(cursor: Cursor<'_>) -> (u64, String) {
     let view = cursor.into_view();
     (

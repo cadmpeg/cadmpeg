@@ -75,9 +75,7 @@ fn block(block: View<'_>, out: &mut Vec<u8>, limit: usize) -> Result<(), CodecEr
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Size {
-    /// The output is exactly this many bytes.
     Exact(usize),
-    /// The output is at most this many bytes.
     AtMost(usize),
 }
 

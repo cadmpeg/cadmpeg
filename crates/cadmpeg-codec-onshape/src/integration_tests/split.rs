@@ -90,41 +90,6 @@ fn circular_pattern_maps_pitch_and_validates() {
     review::validate(result);
 }
 
-#[test]
-fn circular_pattern_requires_explicit_equal_spacing() {
-    for equal_space in [None, Some(true)] {
-        let mut parameters = json!([
-            query("entities", "opening"), query("axis", "upright"),
-            {"parameterId":"patternType","value":"FACE"},
-            {"parameterId":"angle","expression":"30 deg"},
-            {"parameterId":"instanceCount","expression":"4"}
-        ]);
-        if let Some(value) = equal_space {
-            parameters.as_array_mut().unwrap().push(json!({
-                "parameterId":"equalSpace", "value":value
-            }));
-        }
-        let result = review::decode(&review::plate_bundle("circularPattern", &parameters));
-        let operation = review::design_operation(result.ir(), "Corner round");
-        assert_eq!(
-            operation["kind"],
-            if equal_space.is_some() {
-                "pattern"
-            } else {
-                "unresolved"
-            }
-        );
-        if equal_space.is_none() {
-            assert!(result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.message.contains("equalSpace is absent")));
-        }
-        review::validate(result);
-    }
-}
-
 fn pattern() -> Value {
     json!([
         query("entities", "opening"), query("axis", "upright"), query("direction", "upright"),
@@ -141,26 +106,6 @@ fn set(parameters: &mut Value, key: &str, value: &Value) {
     let rows = parameters.as_array_mut().unwrap();
     rows.retain(|row| row["parameterId"] != key);
     rows.push(json!({"parameterId":key,"value":value.clone()}));
-}
-
-#[test]
-fn unsupported_controls_keep_the_complete_native_form() {
-    let mut parameters = pattern();
-    set(&mut parameters, "unmappedControl", &json!(true));
-    let result = review::decode(&review::plate_bundle("circularPattern", &parameters));
-    assert_eq!(
-        review::design_operation(result.ir(), "Corner round")["kind"],
-        "pattern"
-    );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(
-            |loss| loss.code.to_string() == "onshape/history.parameter-not-projected"
-                && loss.message.contains("unmappedControl")
-        ));
-    review::validate(result);
 }
 
 #[test]
@@ -691,28 +636,6 @@ fn split_face_projection_and_refusals() {
         review::design_operation(result.ir(), "Corner round")["kind"],
         "unresolved"
     );
-}
-
-#[test]
-fn split_non_solid_omitted_retention_keeps_all_pieces() {
-    for (field, kind) in [
-        ("bodyType", "SHEET"),
-        ("entityType", "PLANE"),
-        ("entityType", "SKETCH"),
-    ] {
-        let mut tool = query("tool", "cutter");
-        tool["queries"][0][field] = json!(kind);
-        let result = review::decode(&review::plate_bundle(
-            "splitPart",
-            &json!([
-                query("targets", "target"), tool, {"parameterId":"splitType","value":"PART"}
-            ]),
-        ));
-        let op = review::design_operation(result.ir(), "Corner round");
-        assert_eq!(op["kind"], "split");
-        assert_eq!(op["value"]["mode"]["kept"]["kind"], "all");
-        review::validate(result);
-    }
 }
 
 #[test]

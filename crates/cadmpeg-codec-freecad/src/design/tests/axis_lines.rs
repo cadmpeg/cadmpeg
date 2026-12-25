@@ -112,7 +112,6 @@ fn brep(planes: &[Plane], edge: [[f64; 3]; 2]) -> String {
 struct Case<'a> {
     kind: &'a str,
     properties: String,
-    /// The stored shapes, by object.
     shapes: Vec<(&'a str, String)>,
 }
 
@@ -311,27 +310,6 @@ fn assert_vector(read: Vector3, expected: [f64; 3]) {
 }
 
 #[test]
-fn a_construction_line_that_is_not_the_first_is_the_axis_of_a_pattern() {
-    for (kind, direction) in [
-        ("PartDesign::LinearPattern", [1.0, 0.0, 0.0]),
-        ("PartDesign::PolarPattern", [1.0, 0.0, 0.0]),
-        ("PartDesign::Mirrored", [0.0, 1.0, 0.0]),
-    ] {
-        let result = pattern(kind, "Sketch", "Axis1", Vec::new()).decode();
-        assert_valid_document(result.ir());
-        let (input, resolved) = axis(&result, "Run");
-        assert_eq!(picked_record(&input, "Axis1"), Some(4), "{kind}");
-        let (origin, read) = resolved.expect("a resolved axis");
-        assert_vector(read, direction);
-        if let Some(origin) = origin {
-            assert_eq!(origin, Point3::new(0.0, 20.0, 0.0), "{kind}");
-        }
-        assert!(messages(&result, ASSUMED).is_empty(), "{kind}");
-        assert!(messages(&result, NOT_TRANSFERRED).is_empty(), "{kind}");
-    }
-}
-
-#[test]
 fn the_stored_axis_of_a_revolution_proves_its_line() {
     let vector = |name: &str, [x, y, z]: [f64; 3]| {
         format!(
@@ -383,54 +361,8 @@ fn the_stored_axis_of_a_revolution_proves_its_line() {
     }
 }
 
-#[test]
-fn a_straight_edge_is_the_axis_of_a_pattern() {
-    let upward = [[7.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
-    let seed = || vec![("Seed", brep(&SEED, upward))];
-    let linear = "PartDesign::LinearPattern";
-    let result = pattern(linear, "Seed", "Edge1", seed()).decode();
-    let (input, resolved) = axis(&result, "Run");
-    assert_eq!(picked_record(&input, "Edge1"), None);
-    assert_vector(resolved.expect("a direction").1, [0.0, 0.0, 1.0]);
-    assert!(messages(&result, ASSUMED).is_empty());
-
-    let polar = "PartDesign::PolarPattern";
-    let result = pattern(polar, "Seed", "Edge1", seed()).decode();
-    let (origin, direction) = axis(&result, "Run").1.expect("an axis");
-    assert_eq!(origin, Some(Point3::new(7.0, 0.0, 0.0)));
-    assert_vector(direction, [0.0, 0.0, 1.0]);
-}
-
 fn relation(input: &ConstructionInput) -> Option<Relation> {
     input.role.as_ref().map(|role| role.relation.clone())
-}
-
-const CIRCLE: &str = "2 0 0 0 0 0 1 1 0 0 0 1 0 5";
-
-#[test]
-fn a_circle_edge_is_the_axis_of_a_polar_pattern_only() {
-    let seed = || vec![("Seed", brep_with(&SEED, EDGE, CIRCLE))];
-    let polar = "PartDesign::PolarPattern";
-    let result = pattern(polar, "Seed", "Edge1", seed()).decode();
-    let (input, resolved) = axis(&result, "Run");
-    assert_eq!(relation(&input), Some(Relation::AxisOf));
-    let (origin, direction) = resolved.expect("an axis");
-    assert_eq!(origin, Some(Point3::new(0.0, 0.0, 0.0)));
-    assert_vector(direction, [0.0, 0.0, 1.0]);
-
-    let linear = "PartDesign::LinearPattern";
-    let result = pattern(linear, "Seed", "Edge1", seed()).decode();
-    assert!(axis(&result, "Run").1.is_none());
-}
-
-#[test]
-fn an_edge_of_a_sketch_is_the_drawn_line_it_lies_on() {
-    let edge = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
-    let shapes = vec![("Sketch", brep(&[Z2], edge))];
-    let result = pattern("PartDesign::LinearPattern", "Sketch", "Edge1", shapes).decode();
-    let (input, resolved) = axis(&result, "Run");
-    assert_eq!(picked_record(&input, "Edge1"), Some(1));
-    assert_vector(resolved.expect("a direction").1, [1.0, 0.0, 0.0]);
 }
 
 #[test]

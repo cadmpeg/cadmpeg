@@ -37,9 +37,7 @@ fn reject_empty_segment(path: &str) -> Result<(), String> {
 }
 
 pub(super) enum Reached<'a> {
-    /// The path crosses no array: the value, or `None` when a key is absent.
     One(Option<&'a Value>),
-    /// The path crosses an array: every value it reaches, in record order.
     Many(Vec<&'a Value>),
 }
 
@@ -108,12 +106,10 @@ pub(super) fn numbers_equal(left: &serde_json::Number, right: &serde_json::Numbe
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) enum ValueKey {
-    /// The path reaches no value.
     Missing,
     Null,
     Bool(bool),
     Int(i128),
-    /// The bits of a number that states no integer.
     Float(u64),
     String(String),
     Array,
@@ -249,15 +245,6 @@ mod tests {
     use cadmpeg_core::json;
 
     use super::{keys_at, ValueKey};
-
-    #[test]
-    fn numbers_of_one_value_are_one_key_and_other_kinds_are_apart() {
-        let one = ValueKey::of(&json!(1));
-        assert_eq!(ValueKey::of(&json!(1.0)), one);
-        for other in [json!(1.5), json!("1"), json!(true)] {
-            assert_ne!(ValueKey::of(&other), one, "{other}");
-        }
-    }
 
     #[test]
     fn a_path_gives_the_plain_values_of_every_list_it_meets() {

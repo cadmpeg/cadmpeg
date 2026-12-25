@@ -25,9 +25,7 @@ const DIRECTORY_COUNT_LEN: u64 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Generation {
-    /// Signature `DIV-OL08BL`.
     Ol08,
-    /// Signature `DIV-OL09BL`.
     Ol09,
 }
 
@@ -362,7 +360,6 @@ pub(crate) struct MemberResidue {
     edge_segments: usize,
     preambles: usize,
     unknown_streams: Vec<u32>,
-    /// Why each stream that was not decoded was not decoded.
     failed_streams: Vec<String>,
 }
 
@@ -389,9 +386,7 @@ impl MemberResidue {
 pub(crate) struct PackageResidue {
     total: MemberResidue,
     members: usize,
-    /// `(member, reason)` for each stream that was not decoded.
     failures: Vec<(String, String)>,
-    /// Members with unknown stream identities.
     unknown_streams: Vec<(String, Vec<u32>)>,
 }
 

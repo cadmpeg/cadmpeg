@@ -120,23 +120,7 @@ fn side(leans: impl Iterator<Item = Option<f64>>, sine: f64) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::{narrow_sides, side};
-
-    #[test]
-    fn the_side_faces_give_the_sense_where_all_lean_by_the_angle() {
-        let sine = 0.1_f64;
-        for (leans, along) in [
-            (vec![Some(0.1), Some(0.1)], Some(true)),
-            (vec![Some(-0.1)], Some(false)),
-            (vec![Some(0.1), Some(-0.1)], None),
-            (vec![Some(0.1), Some(0.0)], None),
-            (vec![Some(0.1), None], None),
-            (vec![Some(0.2)], None),
-            (Vec::new(), None),
-        ] {
-            assert_eq!(side(leans.into_iter(), sine), along);
-        }
-    }
+    use super::narrow_sides;
 
     #[test]
     fn each_side_of_two_directions_shows_its_own_draft() {

@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact extrusion end-spec records.
 
+use cadmpeg_test_support::bytes::push_fields;
+
 pub(crate) fn push_child_block(payload: &mut Vec<u8>) -> usize {
     let block = payload.len();
     payload.resize(block + 16, 0);
     payload[block + 9] = 0x20;
-    payload.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-    payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+    push_fields(
+        payload,
+        "ff ff 00 00 03 ff ff ff ff 00 00 00 00 00 00 80 bf",
+    );
     block
 }
 

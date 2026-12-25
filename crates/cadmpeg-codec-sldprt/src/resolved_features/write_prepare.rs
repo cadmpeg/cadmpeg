@@ -184,7 +184,6 @@ fn stage_spatial_sketch(
             )
         })
         .collect::<Vec<_>>();
-    // An arc keeps its stored record.
     let arcs = entities.iter().filter(|entity| {
         matches!(
             *entity.geometry.definition(),

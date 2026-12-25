@@ -28,19 +28,13 @@ struct Unsettled;
 
 #[derive(Clone, Copy)]
 enum Offset {
-    /// The limit lies in the plane of the face.
     None,
-    /// Along the outward normal of the face.
     Outward(f64),
-    /// From the face of an end. It runs along the outward normal of a face
-    /// parallel to the profile plane. For another face the records do not
-    /// settle whether it runs along that normal or along the travel.
     End {
         distance: f64,
         profile_normal: Option<UnitVector3>,
         travel: Option<Vector3>,
     },
-    /// The offset is not read.
     Unread,
 }
 
@@ -77,17 +71,13 @@ impl BoundFace {
 struct Limit<'a> {
     group: &'a str,
     offset: Offset,
-    /// For the end of the one side of an extrusion, the start point and the
-    /// travel direction, where the records state both.
     travel: Option<(Point3, Vector3)>,
     start: bool,
 }
 
 struct StateChange<'a> {
     before: &'a AsmHistoricalTopology,
-    /// The faces that the transitions update or delete.
     changed: HashSet<i64>,
-    /// The planes of the faces that the transitions insert or update.
     caps: Vec<Plane>,
     linear_tolerance: f64,
     angular_tolerance: f64,
@@ -151,9 +141,6 @@ impl StateChange<'_> {
         if self.changed.contains(&other) || self.has_cap(other_plane) {
             return false;
         }
-        // Neither the cap at the start of an extrusion nor a side wall supports
-        // its end. The travel goes to a parallel plane on either side of the
-        // start plane, whatever its stored direction.
         let off_start = |(origin, normal): Plane| {
             limit.start
                 || limit.travel.is_some_and(|(start, direction)| {

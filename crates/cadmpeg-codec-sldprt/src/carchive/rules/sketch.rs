@@ -116,7 +116,6 @@ const SHORT_BLOCK_PAIR_AT: usize = 82;
 
 const SHORT_BLOCK_VERSION_AT: usize = 94;
 
-/// The bytes that precede the block's leading u32, u16 and pointer in such a file.
 const SHORT_BLOCK_SKIP: usize = 54;
 
 const NAMED_VERTEX_LEAD: usize = 6;
@@ -573,8 +572,6 @@ fn plain_spline_tail(r: &Reader<'_>) -> Res<bool> {
 }
 
 const FIT_LIST_TRAILERS: [usize; 8] = [8, 6, 10, 12, 14, 16, 18, 20];
-/// The zero bytes after a sketch's record list whose last record is a
-/// curve-type-1 spline with the fixed tail.
 const PLAIN_LIST_TRAILERS: [usize; 2] = [18, 20];
 const PLANE_3D_LIST_TRAILERS: [usize; 4] = [24, 20, 14, 12];
 /// The zero bytes after a sketch's record list whose last record is a spline
@@ -766,7 +763,6 @@ const BARE_STYLE_LEAD: usize = 70;
 /// The zero bytes after that i32 `-1`.
 const BARE_STYLE_TAIL: usize = 36;
 
-/// The bytes of the closing words (u16, u32, u32) of a spline with no control points, all zero.
 const EMPTY_SPLINE_CLOSE: usize = 10;
 /// The zero bytes before a spline's closing words when those words are not zero.
 const EMPTY_SPLINE_CLOSE_LEAD: usize = 4;
@@ -1317,7 +1313,6 @@ fn record(r: &mut Reader<'_>) -> Res<V> {
 }
 
 const THREE_D_LIST_TRAILERS: [usize; 2] = [30, 32];
-/// The bytes from a 3D sketch record's u16 `a` to its identifier.
 const THREE_D_RECORD_BODY: usize = 72;
 const THREE_D_RECORD_TAIL: usize = 66;
 const THREE_D_EXTENSION: usize = 24;
@@ -2284,11 +2279,6 @@ fn region_tail(reader: &mut Reader<'_>) -> Res<V> {
 const RELATION_WORDS_REACH: usize = 160;
 const RELATION_WORD_BYTES: usize = 8;
 
-/// The end of a sketch that a relation's dimension (`moRelDimension_c`) holds: after its regions,
-/// zero bytes and the dimension's words (a nonzero u32, eight zero bytes and four u32, which a
-/// region's two u32 can take in part) stand before the two or three i32 `-12345` of the
-/// dimension's handle, with no tail marker, compressed body or object. The sketch ends at the reader's
-/// position.
 fn relation_sketch_end(reader: &Reader<'_>) -> Option<usize> {
     if !reader
         .open
@@ -2971,7 +2961,6 @@ fn handle_chains(r: &mut Reader<'_>, n: u32) -> Res<()> {
     Ok(())
 }
 
-/// `chains`: chains, each followed by a u16; returns the last u16.
 fn chains(r: &mut Reader<'_>) -> Res<u32> {
     loop {
         if let Some(gap) = empty_chain_entries(r) {
@@ -3047,13 +3036,10 @@ fn offset_chain_at(r: &Reader<'_>, q: usize) -> Res<bool> {
     Ok(r.eq(values + 56, &[2, 0]) && isclass(r, values + 58, &["sgPGMProfileData_c"])?)
 }
 
-/// `blob`: a compressed body; returns its decompressed bytes.
 pub(crate) fn blob(r: &mut Reader<'_>) -> Res<V> {
     located_blob(r).map(|(_, data)| data)
 }
 
-/// A compressed body: where its u32 `B` starts, which is where its nested
-/// stream starts, and its decompressed bytes.
 fn located_blob(r: &mut Reader<'_>) -> Res<(usize, V)> {
     r.expect_bytes(&[0], "blob u8 0")?;
     let a = r.u32()?;
@@ -3495,7 +3481,6 @@ const CURVE_BODY_VERSION_AT: usize = 40;
 /// The offset of that block's f64 `1`.
 const CURVE_BODY_SCALE_AT: usize = 64;
 const CURVE_BODY_FLAG_AT: usize = 72;
-/// The offset of the compressed body.
 const CURVE_BODY_AT: usize = 73;
 
 /// Where a curve reference's handle block with its compressed body starts after zero bytes at
@@ -3522,8 +3507,6 @@ fn curve_body_block_at(r: &Reader<'_>, at: usize) -> Option<usize> {
 const CURVE_EDGE_TAIL_ZEROS: usize = 6;
 /// The zero bytes after the version of a face handle block with two i32 -12345.
 const FACE_TWO_RUN_ZEROS: usize = 8;
-/// The bytes from that block's run to the face's box: the run, u32 `0`, the version and those zero
-/// bytes.
 const FACE_TWO_RUN_BOX_LEAD: usize = 24;
 /// The bytes from the box to the next object: four f64, u32 `0`, two u32 and
 /// u16 `0`.
@@ -5016,7 +4999,6 @@ fn in_context_cylinder_at(r: &Reader<'_>, at: usize) -> Option<(usize, usize)> {
 
 /// The most zero bytes between an in-context body's context component and its u32 `1`.
 const IN_CONTEXT_BODY_LEAD: usize = 32;
-/// How far the next object can stand after an in-context body's compressed body.
 const IN_CONTEXT_TAIL_REACH: usize = 64;
 
 const ENTITY_NAME_LEAD: usize = 6;
@@ -6083,8 +6065,6 @@ pub(crate) fn offsetdim(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(res?))
 }
 
-/// `suObList`, `suObArray`, `bentRefArr`, `moHemEdgeChain_c`,
-/// `cptsSplineList_c`, `modifSplineList_c` (`oblist`).
 pub(crate) fn oblist(r: &mut Reader<'_>) -> Res<V> {
     let mut n = u32::from(r.u16()?);
     if n == 0xffff {
@@ -6559,7 +6539,6 @@ pub(crate) fn box_plane(r: &mut Reader<'_>) -> Res<V> {
     Ok(pn)
 }
 
-/// The vector of `frame`, a point and a unit vector.
 pub(crate) fn frame_vector(frame: &V) -> Option<[f64; 3]> {
     let V::List(values) = frame else {
         return None;
@@ -6594,7 +6573,6 @@ pub(crate) fn line_after_handle(r: &Reader<'_>) -> Option<([f64; 3], usize)> {
 
 /// The bytes of a line's range (two f64), point and direction.
 const LINE_RANGE_AND_FRAME: usize = 64;
-/// The largest departure of a line direction's squared length from `1`.
 const EPS_UNIT_LINE: f64 = 1.0e-9;
 
 /// Where a box-form plane starts when its handle block holds three values in
@@ -6649,7 +6627,6 @@ const MIRROR_PLANE_WORD_MAX: u32 = 2;
 const MIRROR_PLANE_PAD: usize = 8;
 /// A box-form plane's tail of a byte, nine f64 and a byte.
 const PLANE_BOX_VALUES_TAIL: usize = 74;
-/// The largest u32 before a box plane tail's single f64.
 const PLANE_TAIL_WORD_MAX: u32 = 8;
 /// The most zero bytes between that f64 and the next object.
 const PLANE_TAIL_ZEROS: usize = 64;
@@ -7658,7 +7635,6 @@ fn hops_at(r: &Reader<'_>, at: usize) -> Res<bool> {
     Ok(n <= CONTOUR_HOP_LIMIT && (n == 0 || objat(r, at + 2)))
 }
 
-/// Bytes of a handle object: its class tag, u16 slot, i32 and u32.
 const HANDLE_OBJECT_BYTES: usize = 12;
 
 const CONTOUR_HOP_LIMIT: u16 = 64;
@@ -8505,8 +8481,6 @@ pub(crate) fn dimentityhelp(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(t))
 }
 
-/// `moDimText_c` (`dimtext`): records the text, its position and its
-/// character format, written in place or earlier, in [`Reader::texts`].
 pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
     let at = reader.open.last().map_or(reader.p, |(_, at)| *at);
     let kind = reader.cstring()?;
@@ -8608,12 +8582,9 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// How [`text_path_body`] found a text path's compressed body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PathBlock {
-    /// After a line reference's geometry block.
     Line,
-    /// At the first body header with no class tag before it.
     Searched,
 }
 
@@ -8655,11 +8626,8 @@ const TEXT_PATH_LINE_ZEROS: usize = 9;
 /// [`TEXT_PATH_LINE_ZEROS`] zero bytes.
 const TEXT_PATH_LINE_BLOCK: usize = 6 * 8 + TEXT_PATH_LINE_ZEROS;
 
-/// The most bytes from a text path's references to its compressed body.
 const TEXT_PATH_BODY_REACH: usize = 512;
 
-/// Whether a compressed body's header starts at `at`: byte `0`, a u32 size,
-/// byte `0` and the size less five.
 fn body_header_at(r: &Reader<'_>, at: usize) -> Res<bool> {
     if at + 10 > r.len() || r.byte(at)? != 0 || r.byte(at + 5)? != 0 {
         return Ok(false);
@@ -9056,8 +9024,6 @@ const REF_CURVE_SCALE_LEAD: usize = 16;
 const REF_CURVE_TAIL_ZEROS: usize = 16;
 const REF_CURVE_GEOMETRY_REACH: usize = 400;
 
-/// Whether the object at `q` is a body entity (`moCompFace_c`, `moCompEdge_c`, `moCompVertex_c`)
-/// followed by its component object, or another object.
 fn entity_body_at(r: &Reader<'_>, q: usize) -> bool {
     let entity = r
         .tagged_class_at(q)
@@ -9065,9 +9031,6 @@ fn entity_body_at(r: &Reader<'_>, q: usize) -> bool {
     !entity || objat(r, q + 2)
 }
 
-/// Where a reference curve's tail after its handle block version at `at`
-/// ends: sixteen zero bytes, f64 `1`, a flag byte, two i32 `-1` and zero
-/// bytes.
 fn ref_curve_tail_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     let scale = at + REF_CURVE_SCALE_LEAD;
     let ok = r.zeros(at, REF_CURVE_SCALE_LEAD)
@@ -9105,7 +9068,6 @@ const NEXT_REFERENCES: &[&str] = &[
     "moCylinderRef_w",
 ];
 
-/// `moCompRefAxis_c`, `moCompRefPoint_c`, `moCompRefCurve_c` (`comprefaxis`).
 pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
     let reach = if r.last_class().is_some_and(|c| &*c == "moCompRefCurve_c") {
         REF_CURVE_GEOMETRY_REACH

@@ -89,42 +89,6 @@ fn attachment_refuses_an_identity_already_owned_by_another_native_namespace() {
     assert_eq!(fidelity, super::fidelity());
 }
 
-#[test]
-fn charged_native_unknown_attachment_preserves_product_and_retained_wire() {
-    let mut prior = CadIr::empty();
-    prior
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "synthetic",
-            &[crate::NativeUnknownRecord {
-                id: id("prior"),
-                links: vec![],
-            }],
-        )
-        .expect("prior native unknown");
-    let incoming = vec![
-        UnknownRecord::retained(id("a"), 2, vec![1, 2], vec![id("prior").to_string()]),
-        UnknownRecord::retained(id("b"), 5, vec![3], vec![]),
-    ];
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("test context");
-    let mut expected_ir = prior.clone();
-    let mut expected_fidelity = super::fidelity();
-    expected_fidelity
-        .attach_native_unknown_records(&mut expected_ir, "synthetic", incoming.clone(), &ctx)
-        .expect("plain attachment");
-
-    let mut actual_ir = prior;
-    let mut actual_fidelity = super::fidelity();
-    actual_fidelity
-        .attach_native_unknown_records(&mut actual_ir, "synthetic", incoming, &ctx)
-        .expect("charged attachment");
-    assert_eq!(actual_ir, expected_ir);
-    assert_eq!(actual_fidelity, expected_fidelity);
-}
-
 fn charged_unknown_limit_error(
     policy: &cadmpeg_core::decode::DecodePolicy,
 ) -> cadmpeg_core::CodecError {

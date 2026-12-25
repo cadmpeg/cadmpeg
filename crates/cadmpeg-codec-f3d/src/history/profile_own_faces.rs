@@ -165,7 +165,6 @@ fn name_faces(
                 continue;
             }
         };
-        // A profile face is planar and borders the faces of each prefix operand.
         if super::topology_rows::plane_of_face(topology, face).is_some()
             && OperandLanes::of(operand, topology, &mut queries)
                 .is_some_and(|lanes| lanes.fit(&[face], topology, &mut queries) == LaneFit::Touches)

@@ -19,7 +19,6 @@ pub(super) struct HeadState<'h> {
     pub(super) held: &'h HeadBodies<'h>,
     pub(super) id: i64,
     pub(super) found: Head,
-    /// The working bodies of `found` that store a key in an earlier state.
     key_lost: BTreeSet<BodyId>,
 }
 

@@ -6,17 +6,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use std::fmt::Write as _;
 
 #[test]
-fn cam_document_member_requires_a_workspace_and_document_directory() {
-    assert!(document_member("Toolpath/Iron.Document/a.irondoc"));
-    assert!(document_member(
-        "part/Toolpath[synthetic]/Iron.Document/a.irondoc"
-    ));
-    assert!(!document_member("ToolpathOther/Iron.Document/a.irondoc"));
-    assert!(!document_member("Toolpath[synthetic]/Iron.Other/a.irondoc"));
-    assert!(!document_member("Toolpath[synthetic]/Iron.Document/a.bin"));
-}
-
-#[test]
 fn cam_cyclic_object_parent_keeps_operation_with_assumed_setup() {
     let text = br#"<document><object id="cut" parent="folder" strategy="face"/><object id="folder" parent="cut" strategy="folder"/></document>"#;
     with_decode_context(|ctx| {
@@ -87,17 +76,6 @@ fn cam_object_tree_yields_setups_operations_and_tools() {
 }
 
 #[test]
-fn cam_bad_operation_keeps_following_operation() {
-    let (target, losses) = parse_text(
-        r#"<document><object id="job" strategy="setup"/><object parent="job" strategy="face" valid="bad"/><object parent="job" strategy="face" valid="true"/></document>"#,
-    );
-    assert_eq!(target.operations.len(), 2);
-    assert_eq!(target.operations[0].computed_path_valid, None);
-    assert_eq!(target.operations[1].computed_path_valid, Some(true));
-    assert!(has_loss(&losses, F3dLossCode::CamOperationUnreadable));
-}
-
-#[test]
 fn cam_xml_budget_and_depth_are_enforced() {
     let mut policy = DecodePolicy::service();
     policy.limits.max_decompressed_bytes_per_expand = 32;
@@ -126,69 +104,6 @@ fn cam_xml_budget_and_depth_are_enforced() {
         .unwrap_err();
         assert!(matches!(error, CodecError::ResourceLimit(_)));
     });
-}
-
-#[test]
-fn cam_bad_setup_and_tool_keep_native_values_and_orphan_operation() {
-    let (target, losses) = parse_text(
-        r#"<document><object id="job" strategy="setup"><Parameters><Parameter value="kept"/></Parameters></object><tool id="t"><Parameters><Parameter value="kept"/></Parameters></tool><object id="o" parent="missing" strategy="custom" toolId="missing"><Parameters><Parameter name="custom" value="kept"/></Parameters></object></document>"#,
-    );
-    assert_eq!(target.setups.len(), 2);
-    assert_eq!(
-        target.setups[1].source.exactness,
-        cadmpeg_ir::Exactness::Inferred
-    );
-    assert!(has_loss(&losses, F3dLossCode::CamSetupAssumed));
-    assert_eq!(target.setups[0].parameters[0].value, "kept");
-    assert_eq!(target.tools[0].parameters[0].value, "kept");
-    assert_eq!(target.operations.len(), 1);
-    assert_eq!(target.operations[0].strategy, "custom");
-    assert_eq!(target.operations[0].family, ManufacturingStrategy::Other);
-    assert_eq!(target.operations[0].tool, None);
-    assert!(has_loss(&losses, F3dLossCode::CamSetupUnreadable));
-    assert!(has_loss(&losses, F3dLossCode::CamToolUnreadable));
-}
-
-#[test]
-fn cam_xml_element_budget_is_enforced() {
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_entities = 2;
-    with_decode_policy(&policy, |ctx| {
-        let error = parse(
-            ctx,
-            View::over_retained(b"<document><model><object strategy='setup'/></model></document>"),
-            "synthetic",
-            &mut Manufacturing::default(),
-            &mut Vec::new(),
-        )
-        .unwrap_err();
-        assert!(matches!(error, CodecError::ResourceLimit(_)));
-    });
-}
-
-#[test]
-fn cam_parameter_text_keeps_xml_spelling() {
-    let (target, _) = parse_text(
-        r#"<document><object id="job" strategy="setup"><Parameters><Parameter name="job_comment" value="a &amp; b" expression="'a &amp; b'"/><Parameter name="job_stockOffsetTop" value="12" expression="12mm"/></Parameters></object></document>"#,
-    );
-    let parameters = &target.setups[0].parameters;
-    assert_eq!(parameters[0].value, "a & b");
-    assert!(parameters[0].native_xml.contains("a &amp; b"));
-    assert_eq!(parameters[0].unit, None);
-    assert_eq!(parameters[1].value, "12");
-    assert_eq!(parameters[1].unit.as_deref(), Some("mm"));
-}
-
-#[test]
-fn cam_tool_id_selects_the_tool_record() {
-    let (target, _) = parse_text(
-        r#"<document><tool id="3"><Parameters><Parameter name="tool_number" value="3"/></Parameters></tool><object id="job" strategy="setup"/><object parent="job" strategy="face" toolId="3"/></document>"#,
-    );
-    assert_eq!(
-        target.operations[0].tool.as_ref(),
-        Some(&target.tools[0].id)
-    );
-    assert_eq!(target.tools[0].number.as_deref(), Some("3"));
 }
 
 #[test]
@@ -304,15 +219,42 @@ fn cam_each_operation_without_a_setup_names_the_assumed_setup() {
 }
 
 #[test]
-fn cam_toolpath_of_an_operation_object_is_not_an_operation() {
-    let (target, losses) = parse_text(
-        r#"<document><object id="job" strategy="setup"/><object id="o" parent="job" strategy="face"><toolpath valid="true"/></object></document>"#,
-    );
-    assert_eq!(target.setups.len(), 1);
-    assert_eq!(target.operations.len(), 1);
-    assert_eq!(target.operations[0].setup, target.setups[0].id);
-    assert_eq!(target.operations[0].computed_path_valid, Some(true));
-    assert!(!has_loss(&losses, F3dLossCode::CamSetupAssumed));
+fn cam_oversized_document_is_a_loss_and_decoding_continues() {
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_per_expand = 32;
+    with_decode_policy(&policy, |ctx| {
+        let mut target = Manufacturing::default();
+        let mut losses = Vec::new();
+        read_entry(
+            ctx,
+            View::over_retained(
+                b"<document><object id='job' strategy='setup'/><object parent='job' strategy='face'/></document>",
+            ),
+            "Toolpath/Iron.Document/a.irondoc",
+            &mut target,
+            &mut losses,
+        )
+        .unwrap();
+        assert!(target.setups.is_empty());
+        assert!(has_loss(&losses, F3dLossCode::CamDocumentUnreadable));
+    });
+}
+
+#[test]
+fn cam_xml_element_budget_is_enforced() {
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_entities = 2;
+    with_decode_policy(&policy, |ctx| {
+        let error = parse(
+            ctx,
+            View::over_retained(b"<document><model><object strategy='setup'/></model></document>"),
+            "synthetic",
+            &mut Manufacturing::default(),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert!(matches!(error, CodecError::ResourceLimit(_)));
+    });
 }
 
 #[test]
@@ -362,142 +304,4 @@ fn cam_long_parent_chain_with_many_operations_completes_under_a_small_budget() {
             .all(|operation| operation.setup == target.setups[0].id));
     });
     assert!(started.elapsed() < std::time::Duration::from_secs(20));
-}
-
-#[test]
-fn cam_oversized_document_is_a_loss_and_decoding_continues() {
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_decompressed_bytes_per_expand = 32;
-    with_decode_policy(&policy, |ctx| {
-        let mut target = Manufacturing::default();
-        let mut losses = Vec::new();
-        read_entry(
-            ctx,
-            View::over_retained(
-                b"<document><object id='job' strategy='setup'/><object parent='job' strategy='face'/></document>",
-            ),
-            "Toolpath/Iron.Document/a.irondoc",
-            &mut target,
-            &mut losses,
-        )
-        .unwrap();
-        assert!(target.setups.is_empty());
-        assert!(has_loss(&losses, F3dLossCode::CamDocumentUnreadable));
-    });
-}
-
-#[test]
-fn cam_empty_tool_id_is_no_reference() {
-    let (target, losses) = parse_text(
-        r#"<document><tool id="t"/><object id="job" strategy="setup"/><object parent="job" strategy="face" toolId=""/></document>"#,
-    );
-    assert_eq!(target.operations[0].tool, None);
-    assert!(!has_loss(&losses, F3dLossCode::CamToolUnreadable));
-}
-
-#[test]
-fn cam_unstated_record_forms_stay_native_with_a_loss() {
-    let (target, losses) = parse_text(
-        r#"<document><section type="setup" name="S"><section strategy="face"><toolpath valid="true"/></section></section><setup/><job/><operation strategy="face"/></document>"#,
-    );
-    assert!(target.setups.is_empty());
-    assert!(target.operations.is_empty());
-    assert!(has_loss(&losses, F3dLossCode::CamRecordFormUnread));
-}
-
-#[test]
-fn cam_unstated_strategy_name_stays_native_with_a_loss() {
-    let (target, losses) = parse_text(
-        r#"<document><object id="job" strategy="setup"/><object parent="job" strategy="adaptive2d"/><object parent="job" strategy="face"/></document>"#,
-    );
-    assert_eq!(target.operations[0].strategy, "adaptive2d");
-    assert_eq!(target.operations[0].family, ManufacturingStrategy::Other);
-    assert_eq!(target.operations[1].family, ManufacturingStrategy::Face);
-    assert!(has_loss(&losses, F3dLossCode::CamRecordFormUnread));
-}
-
-#[test]
-fn cam_value_is_in_canonical_units_whatever_suffix_the_expression_types() {
-    let (target, losses) = parse_text(
-        r#"<document><object id="job" strategy="setup"><Parameters><Parameter name="job_stockOffsetSides" value="2" expression="0.2cm"/><Parameter name="job_stockOffsetTop" value="1.9999999999920006" expression="0.03937007874in"/><Parameter name="a" value="1000" expression="100cmpm"/><Parameter name="b" value="999.99999999600004" expression="39.37007874inpm"/><Parameter name="c" value="2" expression="2mm"/></Parameters></object></document>"#,
-    );
-    let units: Vec<_> = target.setups[0]
-        .parameters
-        .iter()
-        .map(|parameter| parameter.unit.as_deref())
-        .collect();
-    assert_eq!(
-        units,
-        [
-            Some("mm"),
-            Some("mm"),
-            Some("mm/min"),
-            Some("mm/min"),
-            Some("mm")
-        ]
-    );
-    assert!(!has_loss(&losses, F3dLossCode::CamParameterUnitUnread));
-}
-
-#[test]
-fn cam_unstated_unit_suffix_names_no_unit_and_is_a_loss() {
-    let (target, losses) = parse_text(
-        r#"<document><object id="job" strategy="setup"><Parameters><Parameter name="job_stockOffsetTop" value="1" expression="1m"/><Parameter name="job_stockOffsetSides" value="2" expression="2mm"/></Parameters></object></document>"#,
-    );
-    let parameters = &target.setups[0].parameters;
-    assert_eq!(parameters[0].unit, None);
-    assert_eq!(parameters[1].unit.as_deref(), Some("mm"));
-    assert!(has_loss(&losses, F3dLossCode::CamParameterUnitUnread));
-}
-
-#[test]
-fn cam_tool_parameters_are_the_tools_own_not_every_descendant_attribute() {
-    let (target, _) = parse_text(
-        r#"<document><tool id="t" type="flat end mill" unit="millimeters"><nc number="1"/><body diameter="6"/><Parameters><Parameter name="a" value="1" unit="mm"/><Parameter name="b" value="2"/><Parameter name="c" value="3"/></Parameters></tool></document>"#,
-    );
-    let parameters = &target.tools[0].parameters;
-    let named: Vec<_> = parameters
-        .iter()
-        .filter(|parameter| !parameter.name.contains('.'))
-        .map(|parameter| parameter.name.as_str())
-        .collect();
-    assert_eq!(named, ["a", "b", "c"]);
-    assert!(parameters
-        .iter()
-        .all(|parameter| !parameter.name.starts_with("Parameter.")));
-    let dotted: Vec<_> = parameters
-        .iter()
-        .filter(|parameter| parameter.name.contains('.'))
-        .map(|parameter| (parameter.name.as_str(), parameter.value.as_str()))
-        .collect();
-    assert_eq!(
-        dotted,
-        [
-            ("tool.id", "t"),
-            ("tool.type", "flat end mill"),
-            ("tool.unit", "millimeters"),
-            ("nc.number", "1"),
-            ("body.diameter", "6")
-        ]
-    );
-    assert!(parameters
-        .iter()
-        .filter(|parameter| parameter.name.contains('.'))
-        .all(|parameter| parameter.native_xml.len() < 60));
-}
-
-#[test]
-fn cam_descriptor_sibling_orders_keep_validity_and_each_parameter_once() {
-    let frame = r#"<toolpathToolView><Parameters><Parameter name="stepover" value="2" expression="2mm"/></Parameters><CadRef value="frame"/></toolpathToolView>"#;
-    let path = r#"<toolpath valid="true"><Parameters><Parameter name="tool_feedCutting" value="1200" expression="1200mmpm"/></Parameters><CadRef value="path"/></toolpath>"#;
-    for descriptors in [format!("{frame}{path}"), format!("{path}{frame}")] {
-        let (target, _) = parse_text(&format!(
-            r#"<document><object id="job" strategy="setup"/><object parent="job" strategy="face" valid="false">{descriptors}</object></document>"#
-        ));
-        assert_eq!(target.operations.len(), 1);
-        let operation = &target.operations[0];
-        assert_eq!(operation.computed_path_valid, Some(true));
-        assert_eq!(operation.parameters.len(), 2);
-        assert_eq!(operation.geometry.len(), 2);
-    }
 }

@@ -33,7 +33,6 @@ pub(super) const ARENA: &str = "assembly_mates";
 
 const CLASS_PREFIX: &str = "moMate";
 const NEW_CLASS: [u8; 2] = [0xff, 0xff];
-/// The bit that marks a class reference tag.
 const CLASS_REFERENCE: u16 = 0x8000;
 const DISTANCE_CLASS: &str = "moMateDistanceDim_c";
 const ANGLE_CLASS: &str = "moMatePlanarAngleDim_c";
@@ -106,18 +105,14 @@ pub(super) struct MateRecord {
 #[derive(Debug, Default)]
 pub(super) struct Mates {
     pub(super) records: Vec<MateRecord>,
-    /// Each fact the reader did not read, in section order.
     pub(super) unread: Vec<String>,
-    /// The mates whose dimension flip is read, in section order.
     pub(super) flips_assumed: Vec<String>,
 }
 
 pub(super) type InstanceNames = BTreeMap<String, Option<OccurrenceId>>;
 
 struct Head {
-    /// The offset of the record's class tag.
     start: usize,
-    /// The offset after the mate name.
     name_end: usize,
     name: String,
     source_id: u32,
@@ -125,9 +120,7 @@ struct Head {
 }
 
 enum ClassTag {
-    /// The class is declared here, with this name.
     Declared(String),
-    /// A reference to a class declared earlier, by its map index.
     Reference(u16),
 }
 
@@ -352,11 +345,6 @@ fn markers(bytes: &[u8], start: usize, end: usize) -> impl Iterator<Item = usize
         .map(move |(offset, _)| start + offset)
 }
 
-/// The record heads of a list, in stored order.
-///
-/// A head is a class tag, a class reference to the name object, the mate name,
-/// and the name tail. A record whose class is a reference must also hold the
-/// operand-list head, which tells it from another named object.
 fn heads(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<Head>, CodecError> {
     let mut heads = Vec::new();
     let declared = declarations(bytes)
@@ -383,7 +371,6 @@ fn heads(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<Head>, CodecError>
         let Some(source_id) = View::u32_le_at(bytes, name_end + name_tail::SOURCE_ID) else {
             continue;
         };
-        // A parameter has the same name tail and the identifier `-1`.
         if source_id == u32::MAX {
             continue;
         }

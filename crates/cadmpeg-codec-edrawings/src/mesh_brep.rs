@@ -137,35 +137,15 @@ const MIN_WEDGE_ANGLE_RAD: f64 = 1.0e-6;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub(crate) enum MeshBrepError {
-    /// The mesh has no triangles.
     Empty,
-    /// Every triangle is degenerate at its stored positions: it repeats an
-    /// index or its corners are collinear.
     AllDegenerate,
-    /// The weld and the repairs leave no triangle of a mesh that has a
-    /// triangle with three distinct, non-collinear corners.
     Collapsed,
-    /// The mesh exceeds [`MAX_TRIANGLES`] or [`MAX_POSITIONS`].
     TooLarge,
-    /// The weld tolerance is not a positive finite number.
     InvalidTolerance,
-    /// A triangle references a point that does not exist.
-    IndexOutOfRange {
-        /// Triangle position in the input.
-        triangle: usize,
-        /// The offending index.
-        index: u32,
-    },
-    /// A referenced point has a NaN or infinite coordinate.
-    NonFinitePosition {
-        /// Point position in the input.
-        index: usize,
-    },
-    /// A coordinate is too large for the weld grid.
+    IndexOutOfRange { triangle: usize, index: u32 },
+    NonFinitePosition { index: usize },
     CoordinateTooLarge,
-    /// A CADIR constructor refused an entity.
     Model(String),
-    /// An internal invariant failed; the input is not at fault by itself.
     Internal(&'static str),
 }
 
