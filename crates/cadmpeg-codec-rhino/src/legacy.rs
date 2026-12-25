@@ -780,23 +780,17 @@ fn legacy_spline(
         } else {
             0.0
         };
+        control_points.push(Point3::new(
+            x * scale.value(),
+            y * scale.value(),
+            z * scale.value(),
+        ));
         if let Some(weights) = &mut weights {
             let weight = reader.f64().map_err(|error| malformed(&error))?;
-            let weight = NonZeroReal::new(weight)
-                .ok_or_else(|| CodecError::Malformed("invalid V1 spline weight".to_string()))?;
-            let divisor = if rational == 2 { weight.get() } else { 1.0 };
-            control_points.push(Point3::new(
-                x * scale.value() / divisor,
-                y * scale.value() / divisor,
-                z * scale.value() / divisor,
-            ));
-            weights.push(weight);
-        } else {
-            control_points.push(Point3::new(
-                x * scale.value(),
-                y * scale.value(),
-                z * scale.value(),
-            ));
+            weights
+                .push(NonZeroReal::new(weight).ok_or_else(|| {
+                    CodecError::Malformed("invalid V1 spline weight".to_string())
+                })?);
         }
     }
     NurbsCurve::from_checked_lanes(
@@ -2853,25 +2847,26 @@ mod tests {
         );
     }
 
+    /// The spline stuff of a rational line in the rational `form`.
+    fn rational_line(form: u8, poles: [([f64; 3], f64); 2]) -> Vec<u8> {
+        let mut body = vec![3, form, 2];
+        body.extend(2_u16.to_le_bytes());
+        body.extend([0, 0]);
+        body.extend([0_u8; 48]);
+        body.extend(0.0_f64.to_le_bytes());
+        body.extend(1.0_f64.to_le_bytes());
+        for (point, weight) in poles {
+            for value in point.into_iter().chain([weight]) {
+                body.extend(value.to_le_bytes());
+            }
+        }
+        body
+    }
+
     #[test]
     fn v1_rational_spline_keeps_admitted_weights_and_refuses_zero() {
-        let spline = |first_weight: f64| {
-            let mut body = vec![3, 1, 2];
-            body.extend(2_u16.to_le_bytes());
-            body.extend([0, 0]);
-            body.extend([0_u8; 48]);
-            body.extend(0.0_f64.to_le_bytes());
-            body.extend(1.0_f64.to_le_bytes());
-            for (point, weight) in [([0.0_f64, 0.0, 0.0], first_weight), ([1.0, 0.0, 0.0], 1.0)] {
-                for coordinate in point {
-                    body.extend(coordinate.to_le_bytes());
-                }
-                body.extend(weight.to_le_bytes());
-            }
-            body
-        };
         for (weight, valid) in [(2.0, true), (0.0, false)] {
-            let data = spline(weight);
+            let data = rational_line(1, [([0.0; 3], weight), ([1.0, 0.0, 0.0], 1.0)]);
             let result =
                 super::legacy_spline(&data, 0..data.len(), super::MillimeterScale::IDENTITY);
             if valid {
@@ -2889,6 +2884,21 @@ mod tests {
                         if message == "invalid V1 spline weight"
                 ));
             }
+        }
+    }
+
+    #[test]
+    fn v1_rational_spline_stores_positions_in_each_rational_form() {
+        for form in [1, 2] {
+            let data = rational_line(form, [([0.0; 3], 1.0), ([4.0, 2.0, 6.0], 2.0)]);
+            let spline =
+                super::legacy_spline(&data, 0..data.len(), super::MillimeterScale::IDENTITY)
+                    .expect("rational spline");
+            assert_eq!(
+                spline.control_points()[1].get(),
+                Point3::new(4.0, 2.0, 6.0),
+                "form {form}"
+            );
         }
     }
 

@@ -2427,7 +2427,7 @@ that many `TCODE_LEGACY_SPL` children. Each spline contains
 
 ```text
 u8 dimension (2 or 3)
-u8 rational form (0 nonrational, 1 euclidean, 2 homogeneous)
+u8 rational form (0 nonrational, 1 or 2 rational)
 u8 order
 u16 control-point count
 u8 closure (0 open, 1 closed, 2 periodic)
@@ -2440,7 +2440,9 @@ control-point count × (dimension + rational) × f64 control points
 
 The clamped-end mask supplies omitted repeated end knots. The neutral knot
 vector restores the two superfluous end knots. A rational control point stores
-one weight after its coordinates.
+one weight after its coordinates. The coordinates are the Euclidean position in
+both rational forms: writers put form 2 on Euclidean control points, so the form
+does not tell the two apart. A surface keeps the difference between its forms.
 
 `TCODE_LEGACY_FAC` (`0x00010004`) contains one
 `TCODE_LEGACY_FACSTUFF` (`0x00010104`). Face stuff stores:
