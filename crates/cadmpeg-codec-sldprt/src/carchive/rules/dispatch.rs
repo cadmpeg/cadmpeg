@@ -267,7 +267,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moCopySurfIdRep_c" => |r| idrep::rep(r),
         "moMoldPartingLine_c" => |r| feature::surfacefeature(r),
         "moMoldShutOffSrf_c" => |r| feature::framedfeature(r),
-        "moSweepRefSurface_c" => |r| feature::framedfeature(r),
+        "moSweepRefSurface_c" => |r| feature::surfacesweep(r),
         "moBlendRefSurface_c" => |r| feature::framedfeature(r),
         "moBlendRefSurfIdKeeper_c" => |r| feature::blendkeeper(r),
         "moSewRefSurface_c" => |r| feature::framedfeature(r),

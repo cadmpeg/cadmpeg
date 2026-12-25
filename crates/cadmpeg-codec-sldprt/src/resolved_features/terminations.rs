@@ -287,13 +287,15 @@ impl Termination {
 
 /// One extrusion end spec in a feature-input lane: the lane's index, the
 /// anchor's offset in its payload, whether the reversal word at anchor +12
-/// is `1`, and whether the Boolean word at anchor +8 is `1`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// is `1`, whether the Boolean word at anchor +8 is `1`, and the unit vector
+/// of the face or line that the end spec names as its direction.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct EndSpecAnchor {
     pub(crate) lane: usize,
     pub(crate) offset: usize,
     pub(crate) reversed: bool,
     pub(crate) outside: bool,
+    pub(crate) direction: Option<[f64; 3]>,
 }
 
 /// What the end specs of every lane say of each extrusion record, by record
@@ -357,6 +359,10 @@ pub(crate) struct EndSpec {
     /// coordinates, that its depth dimension stores in every lane that
     /// stores one.
     pub(crate) travel: Option<[f64; 3]>,
+    /// The unit vector, in model coordinates, of the face or line that the end
+    /// spec names as the direction of the extrusion, the same in every lane
+    /// that names one. `None` for an extrusion along its profile normal.
+    pub(crate) direction: Option<[f64; 3]>,
     /// The dimension of an offset start, where every lane that holds one
     /// names the same dimension; its span where every lane that writes one
     /// puts it on the same side.
@@ -410,6 +416,7 @@ impl EndSpec {
             self.reversed = base.reversed;
             self.outside = base.outside;
             self.travel = base.travel;
+            self.direction = base.direction;
         }
         unread
     }
@@ -466,6 +473,12 @@ pub(crate) fn extrusion_end_specs(
                 .get(&record)
                 .filter(|_| blind)
                 .and_then(|travels| common_travel(travels));
+            let direction = anchors.get(&record).and_then(|anchors| {
+                let directions = anchors
+                    .iter()
+                    .map(|anchor| anchor.and_then(|at| at.direction));
+                common_travel(&directions.collect::<Vec<_>>())
+            });
             let start = start_conditions
                 .get(&record)
                 .map(|conditions| super::extrusion_start::common_condition(conditions));
@@ -485,6 +498,7 @@ pub(crate) fn extrusion_end_specs(
                 reversed,
                 outside,
                 travel,
+                direction,
                 start_offset,
                 start_face,
                 start_entity,
@@ -832,6 +846,7 @@ fn end_specs(
                                 &lane.native_payload,
                                 offset + end_spec::BOOLEAN_WORD,
                             ) == Some(1),
+                            direction: None,
                         };
                         candidates.push((candidate, Some(anchor), travel));
                     }
@@ -848,7 +863,16 @@ fn end_specs(
                         candidates.push((read.first, Some(read.anchor), None));
                         second = read.second;
                     }
-                } else if let [(vote, ..)] = candidates.as_mut_slice() {
+                } else if let [(vote, anchor, _)] = candidates.as_mut_slice() {
+                    if let Some(anchor) = anchor {
+                        anchor.direction = walked.direction;
+                    }
+                    if after_end(vote, lane_key, walked) {
+                        let read = walked_end(lane, feature_id, lane_key, lane_index, walked);
+                        if let Some(read) = read {
+                            *vote = read.first;
+                        }
+                    }
                     walked_target(vote, lane_key, walked);
                     if let Termination::BlindTwoDirections {
                         second: SecondDirection::Unresolved,
@@ -2024,6 +2048,7 @@ fn walked_end(
         offset,
         reversed: word(end_spec::REVERSAL)? == 1,
         outside: word(end_spec::BOOLEAN_WORD)? == 1,
+        direction: walked.direction,
     };
     Some(WalkedEnds {
         first,
@@ -2061,6 +2086,21 @@ fn walked_face(
         });
     }
     vote
+}
+
+/// Whether the compact scan took for `vote` a face reference that stands after the end spec `end`,
+/// such as that of the extrusion's start. It passes over a target whose reference it cannot read.
+fn after_end(vote: &Termination, lane_key: &str, end: &WalkedEndSpec) -> bool {
+    let Termination::Face {
+        reference: FaceReference::Lane { reference, .. },
+        ..
+    } = vote
+    else {
+        return false;
+    };
+    let prefix = single_face_reference(lane_key, String::new());
+    let marker = reference.strip_prefix(&prefix);
+    marker.is_some_and(|marker| marker.parse::<usize>().is_ok_and(|at| at >= end.end))
 }
 
 /// Gives the vote `vote` of the compact scan what the archive walk read at the same reference: the
@@ -2107,7 +2147,7 @@ fn walked_target(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
 }
 
 /// The reference of the face reference whose marker stands at `marker` in the lane `lane_key`.
-fn single_face_reference(lane_key: &str, marker: usize) -> String {
+fn single_face_reference(lane_key: &str, marker: impl std::fmt::Display) -> String {
     format!("sldprt:feature-input:single-face-ref:{lane_key}:{marker}")
 }
 

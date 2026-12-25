@@ -48,6 +48,7 @@ mod edge_treatment_vertex;
 mod entity_bindings;
 mod extrude_extent;
 mod extrude_group;
+mod extrude_limit_faces;
 mod extrude_member;
 mod extrude_omitted_offset;
 mod extrude_operation_state;
