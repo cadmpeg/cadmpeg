@@ -1604,15 +1604,7 @@ pub(crate) fn is_construction_plane_entity(
     stream: &str,
     identity: u64,
 ) -> bool {
-    let Some(entry) = stream
-        .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
-    else {
-        return false;
-    };
-    with_origin_summary(types, &entry, |summary| {
-        summary.roles.get(&identity) == Some(&OriginRole::Plane)
-    })
+    has_origin_role(types, stream, identity, OriginRole::Plane)
 }
 
 /// Return whether the Design type table lists `identity` under the axis type
@@ -1622,15 +1614,18 @@ pub(crate) fn is_construction_axis_entity(
     stream: &str,
     identity: u64,
 ) -> bool {
-    let Some(entry) = stream
+    has_origin_role(types, stream, identity, OriginRole::Axis)
+}
+
+fn has_origin_role(types: &[SegmentType], stream: &str, identity: u64, role: OriginRole) -> bool {
+    stream
         .strip_prefix("f3d:")
         .and_then(crate::ids::decode_identity_key_component)
-    else {
-        return false;
-    };
-    with_origin_summary(types, &entry, |summary| {
-        summary.roles.get(&identity) == Some(&OriginRole::Axis)
-    })
+        .is_some_and(|entry| {
+            with_origin_summary(types, &entry, |summary| {
+                summary.roles.get(&identity) == Some(&role)
+            })
+        })
 }
 
 /// Complete type-table row keyed by the segment-local dynamic class tag.
