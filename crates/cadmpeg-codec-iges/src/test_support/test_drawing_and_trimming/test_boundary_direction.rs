@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Type 144 boundary byte fixtures with stated traversal directions.
 
-use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+use crate::test_support::test_owned::{owned_spec, owned_test_file, OwnedTestEntity};
 
 /// A Type 144 face on the plane `z = 0` with the outer boundary `outer`
 /// (model curve) and `outer_pcurve` and the inner boundary `inner`, which
@@ -12,16 +12,17 @@ pub(crate) fn trimmed_plane_with_outer_and_inner(
     inner: &str,
     trimmed_parameters: &str,
 ) -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
-        OwnedTestEntity::new(106, 63, "OUTMODEL", "00010000", outer),
-        OwnedTestEntity::new(106, 63, "OUTPCURV", "00010500", outer_pcurve),
-        OwnedTestEntity::new(142, 0, "OUTBOUND", "00010000", "142,0,1,5,3,3;"),
-        OwnedTestEntity::new(106, 63, "INMODEL", "00010000", inner),
-        OwnedTestEntity::new(106, 63, "INPCURVE", "00010500", inner),
-        OwnedTestEntity::new(142, 0, "INBOUND", "00010000", "142,0,1,11,9,3;"),
-        OwnedTestEntity::new(144, 0, "ANNULUS", "00000000", trimmed_parameters),
-    ])
+    owned_spec(&format!(
+        "\
+PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
+OUTMODEL/63@00010000 {outer}
+OUTPCURV/63@00010500 {outer_pcurve}
+OUTBOUND@00010000 142,0,1,5,3,3;
+INMODEL/63@00010000 {inner}
+INPCURVE/63@00010500 {inner}
+INBOUND@00010000 142,0,1,11,9,3;
+ANNULUS {trimmed_parameters}"
+    ))
 }
 
 /// A Type 144 face with an explicit outer boundary on the bilinear NURBS

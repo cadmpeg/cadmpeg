@@ -518,135 +518,73 @@ fn decode_native_type_106_does_not_invent_tuples_for_invalid_interpretation() {
 }
 
 #[test]
-fn decode_bounds_declared_brep_counts_by_record_tokens() {
-    let bytes = owned_test_file(&[OwnedTestEntity::new(
-        502,
-        1,
-        "BADCOUNT",
-        "00010000",
-        "502,9223372036854775807;",
-    )]);
-    let result = decode(bytes);
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("vertex-list count")));
-    assert!(result.ir().geometry.vertices.is_empty());
-}
-
-#[test]
-fn decode_bounds_declared_trimming_counts_by_record_tokens() {
-    let bytes = owned_test_file(&[
-        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
-        OwnedTestEntity::new(
-            141,
-            0,
-            "BADCOUNT",
-            "00010000",
-            "141,0,1,1,9223372036854775807;",
+fn decode_bounds_declared_counts_by_record_tokens() {
+    let cases = [
+        (
+            "decode_bounds_declared_brep_counts_by_record_tokens",
+            "BADCOUNT/1@00010000 502,9223372036854775807;",
+            "vertex-list count",
+            None,
         ),
-    ]);
-    let result = decode(bytes);
+        (
+            "decode_bounds_declared_trimming_counts_by_record_tokens",
+            "PLANE@00010000 108,0,0,1,0,0,0,0,0,0;\nBADCOUNT@00010000 141,0,1,1,9223372036854775807;",
+            "boundary segment count",
+            None,
+        ),
+        (
+            "decode_bounds_declared_presentation_counts_by_record_tokens",
+            "BADCOUNT@00000200 310,1,1HA,,1,9223372036854775807;",
+            "font header",
+            Some(("text_fonts", "characters")),
+        ),
+        (
+            "decode_bounds_declared_annotation_counts_by_record_tokens",
+            "BADCOUNT@00010100 212,9223372036854775807;",
+            "text count",
+            Some(("annotations", "strings")),
+        ),
+        (
+            "decode_bounds_declared_drawing_counts_by_record_tokens",
+            "BADCOUNT 404,9223372036854775807;",
+            "drawing view placements",
+            Some(("drawings", "views")),
+        ),
+        (
+            "decode_bounds_declared_solid_counts_by_record_tokens",
+            "BADCOUNT 180,9223372036854775807;",
+            "Boolean postfix length",
+            Some(("boolean_trees", "terms")),
+        ),
+    ];
 
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("boundary segment count")));
-}
-
-#[test]
-fn decode_bounds_declared_presentation_counts_by_record_tokens() {
-    let bytes = owned_test_file(&[OwnedTestEntity::new(
-        310,
-        0,
-        "BADCOUNT",
-        "00000200",
-        "310,1,1HA,,1,9223372036854775807;",
-    )]);
-    let result = decode(bytes);
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("font header")));
-    let fonts = &result.ir().native.namespace_any("iges").unwrap().arenas()["text_fonts"];
-    assert!(fonts[0].fields().unwrap()["characters"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-}
-
-#[test]
-fn decode_bounds_declared_annotation_counts_by_record_tokens() {
-    let bytes = owned_test_file(&[OwnedTestEntity::new(
-        212,
-        0,
-        "BADCOUNT",
-        "00010100",
-        "212,9223372036854775807;",
-    )]);
-    let result = decode(bytes);
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("text count")));
-    let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
-    assert!(annotations[0].fields().unwrap()["strings"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-}
-
-#[test]
-fn decode_bounds_declared_drawing_counts_by_record_tokens() {
-    let bytes = owned_test_file(&[OwnedTestEntity::new(
-        404,
-        0,
-        "BADCOUNT",
-        "00000000",
-        "404,9223372036854775807;",
-    )]);
-    let result = decode(bytes);
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("drawing view placements")));
-    let drawings = &result.ir().native.namespace_any("iges").unwrap().arenas()["drawings"];
-    assert!(drawings[0].fields().unwrap()["views"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-}
-
-#[test]
-fn decode_bounds_declared_solid_counts_by_record_tokens() {
-    let bytes = owned_test_file(&[OwnedTestEntity::new(
-        180,
-        0,
-        "BADCOUNT",
-        "00000000",
-        "180,9223372036854775807;",
-    )]);
-    let result = decode(bytes);
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("Boolean postfix length")));
-    let trees = &result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"];
-    assert!(trees[0].fields().unwrap()["terms"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    for (name, spec, loss_needle, arena_field) in cases {
+        let result = decode(crate::test_support::test_owned::owned_spec(spec));
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains(loss_needle)),
+            "{name}: missing loss {loss_needle:?}"
+        );
+        match arena_field {
+            Some((arena, field)) => {
+                let records = &result.ir().native.namespace_any("iges").unwrap().arenas()[arena];
+                assert!(
+                    records[0].fields().unwrap()[field]
+                        .as_array()
+                        .unwrap()
+                        .is_empty(),
+                    "{name}: expected empty {arena}.{field}"
+                );
+            }
+            None if name.contains("brep") => {
+                assert!(result.ir().geometry.vertices.is_empty(), "{name}");
+            }
+            None => {}
+        }
+    }
 }
 
 #[test]

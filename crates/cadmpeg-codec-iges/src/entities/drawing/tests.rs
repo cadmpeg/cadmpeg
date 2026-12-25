@@ -871,83 +871,153 @@ fn a_drawing_projects_as_a_sheet_that_places_its_view() {
 }
 
 #[test]
-fn drawing_lengths_take_the_drawing_units_property() {
-    let result = decode(sheet_file(
-        placed_view(),
-        &[(16, "406,2,10,20;"), (17, "406,2,1,2HIN;")],
-    ));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D7"));
-    assert_eq!(position(sheet), Some([254.0, 508.0]));
-    assert_eq!(size(sheet), Some([254.0, 508.0]));
-    let view = view_of(drawing_record(&result, "iges:model:drawing#D1"));
-    assert_eq!(
-        view.scale.map(cadmpeg_ir::scalar::PositiveReal::get),
-        Some(25.4)
-    );
-}
+fn drawing_units_and_size_properties_govern_sheet_placement_and_size() {
+    const NO_SCALE: &str = "the decoded drawings that place the view resolve no one drawing unit, so the view states no scale";
 
-#[test]
-fn a_drawing_without_a_units_property_is_read_in_the_model_unit() {
-    let result = decode(sheet_file(placed_view(), &[(16, "406,2,210,297;")]));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D5"));
-    assert_eq!(position(sheet), Some([10.0, 20.0]));
-    assert_eq!(size(sheet), Some([210.0, 297.0]));
-    assert_lossless(&result);
-}
-
-#[test]
-fn conflicting_units_properties_state_no_placement_or_size() {
-    let result = decode(sheet_file(
-        placed_view(),
-        &[
-            (16, "406,2,210,297;"),
-            (17, "406,2,1,2HIN;"),
-            (17, "406,2,2,2HMM;"),
-        ],
-    ));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D9"));
-    assert_eq!(position(sheet), None);
-    assert_eq!(size(sheet), None);
-    assert_eq!(
-        messages(&result, IgesLossCode::DrawingUnitsUnresolved),
-        [
-            "the drawing names drawing-units properties that do not state one unit; the view \
-             placements and the size are not stated",
-            "the decoded drawings that place the view resolve no one drawing unit, so the view \
-             states no scale"
-        ]
+    type Row<'a> = (
+        &'a str,
+        &'a [(i64, &'a str)],
+        &'a str,
+        Option<Option<[f64; 2]>>,
+        Option<Option<[f64; 2]>>,
+        Option<f64>,
+        Option<(IgesLossCode, &'a [&'a str], bool)>,
     );
-}
 
-#[test]
-fn a_units_property_that_names_no_known_unit_states_no_placement() {
-    let result = decode(sheet_file(placed_view(), &[(17, "406,2,3,5HFURLG;")]));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D5"));
-    assert_eq!(position(sheet), None);
-    assert_eq!(
-        messages(&result, IgesLossCode::DrawingUnitsUnresolved),
-        [
-            "the drawing-units property names no known unit; the view placements and the size \
-          are not stated",
-            "the decoded drawings that place the view resolve no one drawing unit, so the view \
-             states no scale"
-        ]
-    );
-}
+    let cases: &[Row<'_>] = &[
+        (
+            "drawing_lengths_take_the_drawing_units_property",
+            &[(16, "406,2,10,20;"), (17, "406,2,1,2HIN;")],
+            "iges:model:drawing#D7",
+            Some(Some([254.0, 508.0])),
+            Some(Some([254.0, 508.0])),
+            Some(25.4),
+            None,
+        ),
+        (
+            "a_drawing_without_a_units_property_is_read_in_the_model_unit",
+            &[(16, "406,2,210,297;")],
+            "iges:model:drawing#D5",
+            Some(Some([10.0, 20.0])),
+            Some(Some([210.0, 297.0])),
+            None,
+            None,
+        ),
+        (
+            "conflicting_units_properties_state_no_placement_or_size",
+            &[(16, "406,2,210,297;"), (17, "406,2,1,2HIN;"), (17, "406,2,2,2HMM;")],
+            "iges:model:drawing#D9",
+            Some(None),
+            Some(None),
+            None,
+            Some((
+                IgesLossCode::DrawingUnitsUnresolved,
+                &[
+                    "the drawing names drawing-units properties that do not state one unit; the view placements and the size are not stated",
+                    NO_SCALE,
+                ],
+                true,
+            )),
+        ),
+        (
+            "a_units_property_that_names_no_known_unit_states_no_placement",
+            &[(17, "406,2,3,5HFURLG;")],
+            "iges:model:drawing#D5",
+            Some(None),
+            None,
+            None,
+            Some((
+                IgesLossCode::DrawingUnitsUnresolved,
+                &[
+                    "the drawing-units property names no known unit; the view placements and the size are not stated",
+                    NO_SCALE,
+                ],
+                true,
+            )),
+        ),
+        (
+            "a_size_property_that_is_not_positive_states_no_size",
+            &[(16, "406,2,0,297;"), (17, "406,2,2,2HMM;")],
+            "iges:model:drawing#D7",
+            Some(Some([10.0, 20.0])),
+            Some(None),
+            None,
+            Some((
+                IgesLossCode::DrawingSizeUnusable,
+                &["the drawing-size property is not positive"],
+                true,
+            )),
+        ),
+        (
+            "a_units_property_that_does_not_read_states_no_placement",
+            &[(17, "406,2,12,2HIN;")],
+            "iges:model:drawing#D5",
+            Some(None),
+            None,
+            None,
+            Some((
+                IgesLossCode::DrawingUnitsUnresolved,
+                &["the drawing names no drawing-units property that reads; the view placements and the size are not stated"],
+                false,
+            )),
+        ),
+        (
+            "a_property_that_does_not_read_is_not_a_candidate",
+            &[
+                (17, "406,2,12,2HIN;"),
+                (17, "406,2,1,2HIN;"),
+                (16, "406,3,100,100,1;"),
+                (16, "406,2,10,5;"),
+            ],
+            "iges:model:drawing#D11",
+            Some(Some([254.0, 508.0])),
+            Some(Some([254.0, 127.0])),
+            None,
+            Some((IgesLossCode::DrawingUnitsUnresolved, &[], true)),
+        ),
+        (
+            "a_drawing_size_that_is_not_finite_in_millimetres_is_not_stated",
+            &[(17, "406,2,7,2HKM;"), (16, "406,2,1.0D303,10;")],
+            "iges:model:drawing#D7",
+            None,
+            Some(None),
+            None,
+            Some((
+                IgesLossCode::DrawingValueUnusable,
+                &["the drawing-size property is not finite in sheet millimetres"],
+                true,
+            )),
+        ),
+    ];
 
-#[test]
-fn a_size_property_that_is_not_positive_states_no_size() {
-    let result = decode(sheet_file(
-        placed_view(),
-        &[(16, "406,2,0,297;"), (17, "406,2,2,2HMM;")],
-    ));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D7"));
-    assert_eq!(size(sheet), None);
-    assert_eq!(position(sheet), Some([10.0, 20.0]));
-    assert_eq!(
-        messages(&result, IgesLossCode::DrawingSizeUnusable),
-        ["the drawing-size property is not positive"]
-    );
+    for &(name, props, drawing_id, exp_pos, exp_size, exp_scale, loss) in cases {
+        let result = decode(sheet_file(placed_view(), props));
+        let sheet = sheet_of(drawing_record(&result, drawing_id));
+        if let Some(p) = exp_pos {
+            assert_eq!(position(sheet), p, "{name}");
+        }
+        if let Some(s) = exp_size {
+            assert_eq!(size(sheet), s, "{name}");
+        }
+        if let Some(scale) = exp_scale {
+            let view = view_of(drawing_record(&result, "iges:model:drawing#D1"));
+            assert_eq!(
+                view.scale.map(cadmpeg_ir::scalar::PositiveReal::get),
+                Some(scale),
+                "{name}"
+            );
+        } else if loss.is_none() {
+            assert_lossless(&result);
+        }
+        if let Some((code, expected_messages, exact)) = loss {
+            let actual = messages(&result, code);
+            if exact {
+                assert_eq!(actual, expected_messages, "{name}");
+            } else {
+                assert_eq!(actual[0], expected_messages[0], "{name}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -1173,18 +1243,6 @@ fn view_scales_and_drawing_lengths_follow_the_model_unit_and_scale() {
 }
 
 #[test]
-fn a_units_property_that_does_not_read_states_no_placement() {
-    let result = decode(sheet_file(placed_view(), &[(17, "406,2,12,2HIN;")]));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D5"));
-    assert_eq!(position(sheet), None);
-    assert_eq!(
-        messages(&result, IgesLossCode::DrawingUnitsUnresolved)[0],
-        "the drawing names no drawing-units property that reads; the view placements and the \
-         size are not stated"
-    );
-}
-
-#[test]
 fn an_omitted_form_1_angle_is_no_rotation() {
     let result = decode(owned_test_file(&[
         placed_view(),
@@ -1279,27 +1337,6 @@ fn a_form_0_view_block_is_not_rotated() {
 }
 
 #[test]
-fn a_property_that_does_not_read_is_not_a_candidate() {
-    let result = decode(sheet_file(
-        placed_view(),
-        &[
-            (17, "406,2,12,2HIN;"),
-            (17, "406,2,1,2HIN;"),
-            (16, "406,3,100,100,1;"),
-            (16, "406,2,10,5;"),
-        ],
-    ));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D11"));
-    assert_eq!(position(sheet), Some([254.0, 508.0]));
-    assert_eq!(size(sheet), Some([254.0, 127.0]));
-    assert!(
-        messages(&result, IgesLossCode::DrawingUnitsUnresolved).is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
 fn a_view_scale_that_is_not_finite_in_millimetres_is_not_stated() {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,1.0D300,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
     let mut view = placed_view();
@@ -1310,19 +1347,5 @@ fn a_view_scale_that_is_not_finite_in_millimetres_is_not_stated() {
     assert_eq!(
         messages(&result, IgesLossCode::DrawingValueUnusable),
         ["the view scale is not finite in sheet millimetres"]
-    );
-}
-
-#[test]
-fn a_drawing_size_that_is_not_finite_in_millimetres_is_not_stated() {
-    let result = decode(sheet_file(
-        placed_view(),
-        &[(17, "406,2,7,2HKM;"), (16, "406,2,1.0D303,10;")],
-    ));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D7"));
-    assert_eq!(size(sheet), None);
-    assert_eq!(
-        messages(&result, IgesLossCode::DrawingValueUnusable),
-        ["the drawing-size property is not finite in sheet millimetres"]
     );
 }

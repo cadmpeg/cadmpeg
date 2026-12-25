@@ -431,20 +431,6 @@ fn decode_overdeclared_sectioned_area_charges_the_loss_and_reads_no_island() {
     );
 }
 
-#[test]
-fn decode_sectioned_area_retains_a_negative_declared_island_count() {
-    let bytes = owned_test_file(&[
-        entity(100, 0, "BOUND", "100,0.0,0.0,0.0,1.0,0.0,1.0,0.0;"),
-        entity(230, 0, "SECTION", "230,1,0,0.0,0.0,0.0,0.0,0.0,-1,1;"),
-    ]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "annotations");
-
-    assert_eq!(fields["declared_island_count"], -1);
-    assert!(fields["islands"].as_array().unwrap().is_empty());
-    assert_no_count_loss(&result);
-}
-
 fn assert_no_count_loss(result: &cadmpeg_ir::codec::DecodeResult) {
     assert_eq!(
         code_count(result.report(), IgesLossCode::ParameterCountOverdeclared),
@@ -455,70 +441,132 @@ fn assert_no_count_loss(result: &cadmpeg_ir::codec::DecodeResult) {
 }
 
 #[test]
-fn decode_units_data_reads_a_final_unit_present_in_part() {
-    let bytes = owned_test_file(&only(316, 0, "UNITS", "316,2,2HIN,4HINCH,25.4,2HFT;"));
-    let result = decode(bytes);
-    let fields = first_fields(&result, "units_data");
-    let list = fields["units"].as_array().unwrap();
+fn decode_counted_lists_retain_negative_declared_counts() {
+    // A negative declared count fails `usize::try_from`, so the counted tail is
+    // `Unreadable` and charges no overdeclaration loss.
+    let cases = [
+        (
+            "decode_sectioned_area_retains_a_negative_declared_island_count",
+            vec![
+                entity(100, 0, "BOUND", "100,0.0,0.0,0.0,1.0,0.0,1.0,0.0;"),
+                entity(230, 0, "SECTION", "230,1,0,0.0,0.0,0.0,0.0,0.0,-1,1;"),
+            ],
+            "annotations",
+            "declared_island_count",
+            "islands",
+        ),
+        (
+            "decode_segmented_visibility_retains_a_negative_declared_block_count",
+            vec![
+                entity(410, 0, "VIEW", "410,1;"),
+                entity(402, 19, "SEGVIS", "402,-1,1,0.5,1,0,0,0;"),
+            ],
+            "segmented_visibility",
+            "declared_block_count",
+            "blocks",
+        ),
+    ];
 
-    assert_eq!(fields["declared_count"], 2);
-    assert_eq!(list.len(), 2);
-    assert!(list[1]["unit_value"].is_null());
-    assert!(list[1]["scale_factor"].is_null());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_external_reference_index_reads_a_final_pair_present_in_part() {
-    for form in [2, 12] {
-        let bytes = owned_test_file(&[
-            point("TARGET"),
-            entity(402, form, "INDEX", "402,2,1HA,1,1HB;"),
-        ]);
-        let result = decode(bytes);
-        let fields = first_fields(&result, "associativities");
-        let entries = fields["entries"].as_array().unwrap();
-
-        assert_eq!(fields["declared_count"], 2);
-        assert_eq!(entries.len(), 2);
-        assert!(entries[1]["entity"].is_null());
+    for (name, entities, arena, count_field, list_field) in cases {
+        let result = decode(owned_test_file(&entities));
+        let fields = first_fields(&result, arena);
+        assert_eq!(fields[count_field], -1, "{name}");
+        assert!(fields[list_field].as_array().unwrap().is_empty(), "{name}");
         assert_no_count_loss(&result);
     }
 }
 
 #[test]
-fn decode_segmented_visibility_reads_a_final_block_present_in_part() {
-    let bytes = owned_test_file(&[
-        entity(410, 0, "VIEW", "410,1;"),
-        entity(402, 19, "SEGVIS", "402,2,1,0.5,1,0,0,0,1,0.75;"),
-    ]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "segmented_visibility");
-    let blocks = fields["blocks"].as_array().unwrap();
+fn decode_counted_lists_read_a_final_entry_present_in_part() {
+    let cases = [
+        (
+            "decode_units_data_reads_a_final_unit_present_in_part",
+            only(316, 0, "UNITS", "316,2,2HIN,4HINCH,25.4,2HFT;").to_vec(),
+            "units_data",
+            Some("declared_count"),
+            "units",
+            &["unit_value", "scale_factor"][..],
+            None,
+        ),
+        (
+            "decode_external_reference_index_reads_a_final_pair_present_in_part (form 2)",
+            vec![point("TARGET"), entity(402, 2, "INDEX", "402,2,1HA,1,1HB;")],
+            "associativities",
+            Some("declared_count"),
+            "entries",
+            &["entity"][..],
+            None,
+        ),
+        (
+            "decode_external_reference_index_reads_a_final_pair_present_in_part (form 12)",
+            vec![
+                point("TARGET"),
+                entity(402, 12, "INDEX", "402,2,1HA,1,1HB;"),
+            ],
+            "associativities",
+            Some("declared_count"),
+            "entries",
+            &["entity"][..],
+            None,
+        ),
+        (
+            "decode_segmented_visibility_reads_a_final_block_present_in_part",
+            vec![
+                entity(410, 0, "VIEW", "410,1;"),
+                entity(402, 19, "SEGVIS", "402,2,1,0.5,1,0,0,0,1,0.75;"),
+            ],
+            "segmented_visibility",
+            Some("declared_block_count"),
+            "blocks",
+            &["display_flag"][..],
+            None,
+        ),
+        (
+            "decode_text_score_reads_a_final_range_present_in_part",
+            only(406, 34, "UNDER", "406,7,2,1,1,2,1,1;").to_vec(),
+            "properties",
+            None,
+            "ranges",
+            &["last_character"][..],
+            None,
+        ),
+        (
+            "decode_leader_reads_a_final_segment_present_in_part",
+            only(214, 1, "LEADER", "214,2,1.0,1.0,0.0,0.0,0.0,5.0,5.0,7.0;").to_vec(),
+            "annotations",
+            Some("declared_segment_count"),
+            "segment_tails",
+            &[][..],
+            Some(7.0),
+        ),
+        (
+            "decode_copious_data_reads_a_final_tuple_present_in_part",
+            only(106, 1, "COPIOUS", "106,1,2,0.5,1,2,3;").to_vec(),
+            "copious_data",
+            Some("declared_tuple_count"),
+            "tuples",
+            &[][..],
+            Some(3.0),
+        ),
+    ];
 
-    assert_eq!(fields["declared_block_count"], 2);
-    assert_eq!(blocks.len(), 2);
-    assert!(blocks[1]["display_flag"].is_null());
-    assert_no_count_loss(&result);
-}
-
-// A negative declared count fails `usize::try_from`, so the counted tail is
-// `Unreadable` and charges no overdeclaration loss. The retained
-// `declared_*_count` field is then the only witness that the file declared
-// anything at all. The sectioned-area twin of this test exercises the same
-// path through `counted_tail_at`.
-#[test]
-fn decode_segmented_visibility_retains_a_negative_declared_block_count() {
-    let bytes = owned_test_file(&[
-        entity(410, 0, "VIEW", "410,1;"),
-        entity(402, 19, "SEGVIS", "402,-1,1,0.5,1,0,0,0;"),
-    ]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "segmented_visibility");
-
-    assert_eq!(fields["declared_block_count"], -1);
-    assert!(fields["blocks"].as_array().unwrap().is_empty());
-    assert_no_count_loss(&result);
+    for (name, entities, arena, count_field, list_field, null_fields, tuple_first) in cases {
+        let result = decode(owned_test_file(&entities));
+        let fields = first_fields(&result, arena);
+        let list = fields[list_field].as_array().unwrap();
+        if let Some(count_field) = count_field {
+            assert_eq!(fields[count_field], 2, "{name}");
+        }
+        assert_eq!(list.len(), 2, "{name}");
+        for &null_field in null_fields {
+            assert!(list[1][null_field].is_null(), "{name}: {null_field}");
+        }
+        if let Some(first) = tuple_first {
+            assert_eq!(list[1][0], first, "{name}");
+            assert!(list[1][1].is_null(), "{name}");
+        }
+        assert_no_count_loss(&result);
+    }
 }
 
 #[test]
@@ -753,57 +801,6 @@ fn decode_manifold_solid_leaves_an_open_shell_pointer_unresolved() {
         code_count(result.report(), IgesLossCode::PointerUnresolved),
         1
     );
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_text_score_reads_a_final_range_present_in_part() {
-    let bytes = owned_test_file(&only(406, 34, "UNDER", "406,7,2,1,1,2,1,1;"));
-    let result = decode(bytes);
-    let fields = first_fields(&result, "properties");
-    let ranges = fields["ranges"].as_array().unwrap();
-
-    assert_eq!(ranges.len(), 2);
-    assert!(ranges[1]["last_character"].is_null());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_leader_reads_a_final_segment_present_in_part() {
-    let bytes = owned_test_file(&only(
-        214,
-        1,
-        "LEADER",
-        "214,2,1.0,1.0,0.0,0.0,0.0,5.0,5.0,7.0;",
-    ));
-    let result = decode(bytes);
-    let fields = first_fields(&result, "annotations");
-    let tails = fields["segment_tails"].as_array().unwrap();
-
-    assert_eq!(fields["declared_segment_count"], 2);
-    assert_eq!(tails.len(), 2);
-    assert_eq!(tails[1][0], 7.0);
-    assert!(tails[1][1].is_null());
-    assert_no_count_loss(&result);
-}
-
-#[test]
-fn decode_copious_data_reads_a_final_tuple_present_in_part() {
-    let bytes = owned_test_file(&[OwnedTestEntity::new(
-        106,
-        1,
-        "COPIOUS",
-        "00000000",
-        "106,1,2,0.5,1,2,3;",
-    )]);
-    let result = decode(bytes);
-    let fields = first_fields(&result, "copious_data");
-    let tuples = fields["tuples"].as_array().unwrap();
-
-    assert_eq!(fields["declared_tuple_count"], 2);
-    assert_eq!(tuples.len(), 2);
-    assert_eq!(tuples[1][0], 3.0);
-    assert!(tuples[1][1].is_null());
     assert_no_count_loss(&result);
 }
 

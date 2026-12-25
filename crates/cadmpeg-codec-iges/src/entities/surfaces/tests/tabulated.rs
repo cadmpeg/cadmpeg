@@ -79,40 +79,49 @@ fn decode_solves_a_tabulated_surface_from_a_type_142_model_carrier() {
     assert_lossless(&result);
 }
 
-#[test]
-fn decode_solves_a_tabulated_surface_from_an_exact_hyperbola_directrix() {
+fn assert_tabulated_hyperbola_extrusion(
+    fixtures: [(&str, Vec<u8>); 3],
+    surface_id: &str,
+    directrix_id: &str,
+    expected_native_position: Point3,
+    exact_position: bool,
+    transformed_directrix: bool,
+) {
     const EPS_TABULATED_POINT: f64 = 1.0e-12;
 
-    let fixtures = [
-        ("5.3", tabulated_hyperbola_file()),
-        ("4.0", tabulated_hyperbola_file_with_global(GLOBAL_V4_0)),
-        ("5.0", tabulated_hyperbola_file_with_global(GLOBAL_V5_0)),
-    ];
     for (version, bytes) in fixtures {
         let result = decode(bytes);
         assert_effective_version(&result, version);
-        let (surface, definition) = constructed_surface(&result, "iges:model:surface#D3");
-        let ProceduralSurfaceDefinition::Extrusion(definition_payload_0) = definition else {
+        let (surface, definition) = constructed_surface(&result, surface_id);
+        let ProceduralSurfaceDefinition::Extrusion(extrusion) = definition else {
             panic!("expected an exact extrusion definition");
         };
-        let directrix = definition_payload_0.directrix();
-        let Some(parameter_interval) = &definition_payload_0.parameter_interval() else {
+        let directrix = extrusion.directrix();
+        let Some(parameter_interval) = &extrusion.parameter_interval() else {
             panic!("expected an exact extrusion definition");
         };
-        let direction = definition_payload_0.direction();
-        let Some(native_position) = &definition_payload_0.native_position() else {
+        let direction = extrusion.direction();
+        let Some(native_position) = &extrusion.native_position() else {
             panic!("expected an exact extrusion definition");
         };
-        assert_eq!(directrix.as_str(), "iges:model:curve#D1");
-        assert_eq!(
-            *native_position,
-            Point3::new(3.086_161_269_630_487, 3.525_603_580_931_404, 2.0)
-        );
+        assert_eq!(directrix.as_str(), directrix_id);
+        if exact_position {
+            assert_eq!(*native_position, expected_native_position);
+        } else {
+            assert!(native_position.distance(expected_native_position) < EPS_TABULATED_POINT);
+        }
         let directrix_geometry = curve_geometry(&result, directrix);
-        assert!(matches!(
-            directrix_geometry,
-            cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(_))
-        ));
+        if transformed_directrix {
+            assert!(matches!(
+                directrix_geometry,
+                cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Transformed(_))
+            ));
+        } else {
+            assert!(matches!(
+                directrix_geometry,
+                cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(_))
+            ));
+        }
         let parameter = parameter_interval[0].midpoint(parameter_interval[1]);
         let directrix_point = point_on_curve(directrix_geometry, parameter);
         let surface_point = point_on_surface(&result, &surface.id, parameter, 1.0);
@@ -131,63 +140,41 @@ fn decode_solves_a_tabulated_surface_from_an_exact_hyperbola_directrix() {
 }
 
 #[test]
-fn decode_places_a_tabulated_surface_and_its_exact_directrix() {
-    const EPS_PLACED_TABULATED_POINT: f64 = 1.0e-12;
+fn decode_solves_a_tabulated_surface_from_an_exact_hyperbola_directrix() {
+    assert_tabulated_hyperbola_extrusion(
+        [
+            ("5.3", tabulated_hyperbola_file()),
+            ("4.0", tabulated_hyperbola_file_with_global(GLOBAL_V4_0)),
+            ("5.0", tabulated_hyperbola_file_with_global(GLOBAL_V5_0)),
+        ],
+        "iges:model:surface#D3",
+        "iges:model:curve#D1",
+        Point3::new(3.086_161_269_630_487, 3.525_603_580_931_404, 2.0),
+        true,
+        false,
+    );
+}
 
-    let fixtures = [
-        ("5.3", placed_tabulated_hyperbola_file()),
-        (
-            "4.0",
-            placed_tabulated_hyperbola_file_with_global(GLOBAL_V4_0),
-        ),
-        (
-            "5.0",
-            placed_tabulated_hyperbola_file_with_global(GLOBAL_V5_0),
-        ),
-    ];
-    for (version, bytes) in fixtures {
-        let result = decode(bytes);
-        assert_effective_version(&result, version);
-        let (surface, definition) = constructed_surface(&result, "iges:model:surface#D5");
-        let ProceduralSurfaceDefinition::Extrusion(definition_payload_0) = definition else {
-            panic!("expected an exact placed extrusion definition");
-        };
-        let directrix = definition_payload_0.directrix();
-        let Some(parameter_interval) = &definition_payload_0.parameter_interval() else {
-            panic!("expected an exact placed extrusion definition");
-        };
-        let direction = definition_payload_0.direction();
-        let Some(native_position) = &definition_payload_0.native_position() else {
-            panic!("expected an exact placed extrusion definition");
-        };
-        assert_eq!(directrix.as_str(), "iges:model:curve#D5-placed-directrix");
-        assert!(
-            native_position.distance(Point3::new(
-                13.086_161_269_630_487,
-                23.525_603_580_931_404,
-                32.0,
-            )) < EPS_PLACED_TABULATED_POINT
-        );
-        let directrix_geometry = curve_geometry(&result, directrix);
-        assert!(matches!(
-            directrix_geometry,
-            cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Transformed(_))
-        ));
-        let parameter = parameter_interval[0].midpoint(parameter_interval[1]);
-        let directrix_point = point_on_curve(directrix_geometry, parameter);
-        let surface_point = point_on_surface(&result, &surface.id, parameter, 1.0);
-        assert!(
-            surface_point.distance(directrix_point.translated(direction.get(), 1.0))
-                < EPS_PLACED_TABULATED_POINT
-        );
-        assert_eq!(
-            code_count(result.report(), IgesLossCode::GeometryNotProjected),
-            0,
-            "{:#?}",
-            result.report().losses
-        );
-        assert_valid_model(result.ir());
-    }
+#[test]
+fn decode_places_a_tabulated_surface_and_its_exact_directrix() {
+    assert_tabulated_hyperbola_extrusion(
+        [
+            ("5.3", placed_tabulated_hyperbola_file()),
+            (
+                "4.0",
+                placed_tabulated_hyperbola_file_with_global(GLOBAL_V4_0),
+            ),
+            (
+                "5.0",
+                placed_tabulated_hyperbola_file_with_global(GLOBAL_V5_0),
+            ),
+        ],
+        "iges:model:surface#D5",
+        "iges:model:curve#D5-placed-directrix",
+        Point3::new(13.086_161_269_630_487, 23.525_603_580_931_404, 32.0),
+        false,
+        true,
+    );
 }
 
 #[test]
