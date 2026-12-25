@@ -534,13 +534,11 @@ fn five_millimetres() -> Parameter {
     }
 }
 
-/// `entity` as operand `index` of the relation states it.
 fn operand_point(entity: &SketchEntity, index: usize) -> SketchEntity {
     let geometry_ref = format!("relation:operand:{index}");
     entity.clone().with_geometry_ref(Some(geometry_ref))
 }
 
-/// `entity` as the solver line `index` of the feature.
 fn solver_line(entity: &SketchEntity, index: u16) -> SketchEntity {
     let geometry_ref = format!("feature:solver-line:{index}");
     entity.clone().with_geometry_ref(Some(geometry_ref))
@@ -1034,9 +1032,6 @@ fn point_handle_does_not_inherit_a_constraint_sibling_locus() {
     assert_eq!(resolved_marker_locus(point.id(), &markers, &loci,), None);
 }
 
-/// The locus of the first marker of 40 layers of two markers, where each
-/// marker links to both markers of the next layer, and also to the first
-/// marker when `cyclic`. The markers of the last layer have the loci `last`.
 fn layered_locus(cyclic: bool, last: [SketchLocus; 2]) -> Option<SketchLocus> {
     const LAYERS: usize = 40;
     let id = |layer: usize, side: usize| format!("marker-{layer}-{side}");

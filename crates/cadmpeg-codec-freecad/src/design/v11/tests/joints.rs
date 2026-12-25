@@ -81,7 +81,6 @@ fn joint_feature<'ir>(
     (feature, joint)
 }
 
-/// The option `fcstd:<name>` of `options`.
 fn option(
     options: &cadmpeg_ir::design::options::NativeOptions,
     name: &str,
@@ -92,7 +91,6 @@ fn option(
         .map(|(_, option)| option.clone())
 }
 
-/// The construction of frame connector `connector`.
 fn frame(
     connector: &cadmpeg_ir::design::ops::shared::JointConnector,
 ) -> &cadmpeg_ir::design::construction::Construction<cadmpeg_ir::design::construction::kinds::Frame>
@@ -103,8 +101,6 @@ fn frame(
     frame
 }
 
-/// The native names and occurrence paths of the picks of frame connector
-/// `connector`.
 fn frame_picks(
     connector: &cadmpeg_ir::design::ops::shared::JointConnector,
 ) -> Vec<(Option<String>, Vec<String>)> {
@@ -146,8 +142,6 @@ fn frame_picks(
     picks
 }
 
-/// `FreeCAD` exchanges two enabled limits whose minimum is above the maximum
-/// before it solves, so the joint holds the range between them.
 #[test]
 fn enabled_limits_in_reverse_order_bound_the_range_between_them() {
     use cadmpeg_ir::design::dimension::Dimension;
@@ -232,8 +226,6 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
             .map(cadmpeg_ir::ids::Identity::as_str),
         Some("fcstd:native:object#Hinge")
     );
-    // FreeCAD turns and slides joints about the connector frame's z axis;
-    // an enabled limit is in degrees (§6.7).
     let JointKind::Motion {
         motion: JointMotion::Revolute { axis: FrameAxis::Z },
         limits,
@@ -257,8 +249,6 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
     assert!((degrees(&bounds.min) + 30.0).abs() < EPS_ANGLE_DEGREES);
     assert!((degrees(&bounds.max) - 45.0).abs() < EPS_ANGLE_DEGREES);
 
-    // A connector picks its elements in the occurrence the sub-name names;
-    // its offset is its step and its placement its resolved frame.
     let (first, picks) = (
         frame(&hinge.connectors[0]),
         frame_picks(&hinge.connectors[0]),
@@ -288,8 +278,6 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
     assert!(second.after.is_empty());
     assert_eq!(second.resolved.as_ref().unwrap().origin.get().x, 2.0);
 
-    // A value the joint type does not use is a source setting (Rule N case
-    // (b)).
     assert!(
         hinge.native_options.is_empty(),
         "{:?}",
@@ -315,8 +303,6 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
         Some(NativeOption::Bool(Dimension::Literal(false)))
     );
 
-    // An unknown family is a native kind; a reference with no element picks
-    // the whole occurrence.
     let (weld_feature, weld) = joint_feature(&ir, "Weld");
     assert_eq!(
         weld.kind,
@@ -340,8 +326,6 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
         .iter()
         .all(|pick| pick.target == PickTarget::Component));
 
-    // A JointGroup is an unordered Group of its joints; a joint it does not
-    // list is a member of the document's Group.
     let joints = ir
         .design
         .containers
@@ -365,7 +349,6 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
     assert!(ir.design.scopes[0].roots.contains(joints.id()));
     assert!(group_members(&ir).contains(&Member::Feature(weld_feature.id.clone())));
 
-    // Grounding is occurrence state (§6.7).
     let scope = &ir.design.scopes[0];
     assert_eq!(
         scope
@@ -479,9 +462,6 @@ fn joint_values_follow_what_the_joint_type_uses() {
         other => panic!("{other:?}"),
     };
 
-    // FreeCAD solves an Angle joint for the cosine of its angle: the angle
-    // reflected into a half turn. The stored value and the unused distance
-    // are source settings, and the joint states no alignment.
     let (_, turn) = joint_feature(ir, "Turn");
     let JointKind::Angle { angle, .. } = &turn.kind else {
         panic!("{:?}", turn.kind);
@@ -500,8 +480,6 @@ fn joint_values_follow_what_the_joint_type_uses() {
     ));
     assert!(turn.native_options.is_empty(), "{:?}", turn.native_options);
 
-    // A float Distance is the old form, which stores an Angle joint's angle
-    // in degrees.
     let (_, old) = joint_feature(ir, "OldTurn");
     let JointKind::Angle { angle, .. } = &old.kind else {
         panic!("{:?}", old.kind);
@@ -509,9 +487,6 @@ fn joint_values_follow_what_the_joint_type_uses() {
     assert!((degrees(angle) - 40.0).abs() < EPS_ANGLE_DEGREES);
     assert!(old.source_settings.is_empty(), "{:?}", old.source_settings);
 
-    // FreeCAD solves a Distance joint between faces of no shape in its
-    // default case: the planes of the two frames, offset along the first z
-    // axis by the signed distance.
     let (_, gap) = joint_feature(ir, "Gap");
     let JointKind::Motion {
         motion: JointMotion::Planar { axis: FrameAxis::Z },
@@ -525,15 +500,11 @@ fn joint_values_follow_what_the_joint_type_uses() {
     assert_eq!(option(&gap.native_options, "Distance"), None);
     assert_eq!(gap.alignment, Some(Alignment::Nearest));
 
-    // An Angle joint at a full turn holds the axes parallel in the nearer
-    // sense.
     let (_, still) = joint_feature(ir, "Still");
     assert_eq!(still.kind, JointKind::Parallel);
     assert_eq!(still.alignment, Some(Alignment::Nearest));
     assert!(option(&still.source_settings, "Angle").is_some());
 
-    // A limit whose flag is off, and a limit the joint type does not use, is
-    // a source setting.
     let (_, slide) = joint_feature(ir, "Slide");
     let JointKind::Motion {
         motion: JointMotion::Slider { axis: FrameAxis::Z },
@@ -565,8 +536,6 @@ fn joint_values_follow_what_the_joint_type_uses() {
         slide.native_options
     );
 
-    // A detached connector picks the referenced occurrence, moved by its
-    // stored frame; its elements and inert offset stay native.
     let (_, held) = joint_feature(ir, "Held");
     let bracket = ir
         .model
@@ -635,7 +604,6 @@ fn joint_values_follow_what_the_joint_type_uses() {
         )]
     );
 
-    // A joint that stores no second reference is a loss, not a refusal.
     assert!(ir
         .design
         .features
@@ -803,8 +771,6 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
         );
     };
 
-    // The distance of a planar joint is the stored distance, bound to the
-    // parameter that the joint's expression states.
     let (gap_feature, gap) = joint_feature(ir, "Gap");
     let JointKind::Motion { offset, .. } = &gap.kind else {
         panic!("{:?}", gap.kind);
@@ -819,7 +785,6 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
     assert_eq!(neutral(gap_id), ("$0 * 1[mm]".to_owned(), vec![cell("w")]));
     assert_eq!(unbound("Gap"), None);
 
-    // An angle in a half turn is the stored angle.
     let (turn_feature, turn) = joint_feature(ir, "Turn");
     let turn_id = "fcstd:design:parameter#Turn:Angle";
     assert!(
@@ -834,9 +799,6 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
     );
     assert_eq!(unbound("Turn"), None);
 
-    // The solver reflects an angle outside a half turn: the joint states
-    // the reflected angle, and the stored angle is a source setting bound
-    // to the parameter.
     let (wrapped_feature, wrapped) = joint_feature(ir, "Wrapped");
     let wrapped_id = "fcstd:design:parameter#Wrapped:Angle";
     assert!(
@@ -865,8 +827,6 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
         decoded.report().losses
     );
 
-    // A driven placement and flag keep their stored values and are a loss;
-    // a driven property the joint does not state is a loss that says so.
     let messages = unbound_all("Held");
     let [stated, unstated] = messages.as_slice() else {
         panic!("{:?}", decoded.report().losses);
@@ -882,7 +842,6 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
         .iter()
         .all(|parameter| !parameter.id.as_str().contains("Held")));
 
-    // A driven enabled limit is its parameter.
     let (_, limited) = joint_feature(ir, "Limited");
     let limited_id = "fcstd:design:parameter#Limited:AngleMax";
     let JointKind::Motion { limits, .. } = &limited.kind else {
@@ -903,7 +862,6 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
     );
     assert_eq!(unbound("Limited"), None);
 
-    // A driven second gear radius is its parameter.
     let (_, geared) = joint_feature(ir, "Geared");
     let geared_id = "fcstd:design:parameter#Geared:Distance2";
     assert_eq!(parameter(geared_id).position, Some(4));
@@ -923,8 +881,6 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
     );
     assert_eq!(unbound("Geared"), None);
 
-    // A native family keeps a driven value as a native option bound to its
-    // parameter.
     let (_, spring) = joint_feature(ir, "Spring");
     let spring_id = "fcstd:design:parameter#Spring:Distance";
     assert!(
@@ -937,8 +893,6 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
     );
     assert_eq!(unbound("Spring"), None);
 
-    // A cell that references a joint value references the joint's
-    // parameter.
     let twice = cell("twice");
     assert_eq!(
         parameter(&twice).kind,
@@ -952,8 +906,6 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
     );
 }
 
-/// `FreeCAD` 1.0 stores a joint's state as `Activated`; its migration sets
-/// `Suppressed` to the negation.
 #[test]
 fn a_joint_stored_deactivated_is_a_suppressed_joint_feature() {
     use cadmpeg_ir::design::dimension::Dimension;
@@ -979,8 +931,6 @@ fn a_joint_stored_deactivated_is_a_suppressed_joint_feature() {
     }
 }
 
-/// A joint that stores `Activated` other than as one Bool value takes its
-/// suppression from `Suppressed`, with a loss.
 #[test]
 fn a_joint_flag_of_another_type_is_charged() {
     use cadmpeg_ir::design::dimension::Dimension;

@@ -4,8 +4,6 @@
 use crate::records::feature::scope_layout::sole;
 use crate::records::topology::edge_recipe::DesignEdgeRecipeStructure;
 
-/// The edges that every edge set holds, ascending and once each. `None` when
-/// there is no edge set, or one is absent.
 pub(crate) fn common_edges<E: AsRef<[i64]>>(
     edge_sets: impl IntoIterator<Item = Option<E>>,
 ) -> Option<Vec<i64>> {
@@ -28,9 +26,6 @@ pub(crate) fn common_edges<E: AsRef<[i64]>>(
     Some(common)
 }
 
-/// The one edge of `boundary_edges` that both references of the first side of a
-/// two-sided recipe without topology entries hold. `edges` gives the edges of a
-/// reference.
 pub(crate) fn primary_side_shared_edge<E: AsRef<[i64]>>(
     structure: Option<&DesignEdgeRecipeStructure>,
     mut edges: impl FnMut(usize) -> Option<E>,

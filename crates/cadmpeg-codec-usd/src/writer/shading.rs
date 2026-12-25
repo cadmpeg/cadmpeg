@@ -19,7 +19,6 @@ use super::Writer;
 
 const PREVIEW: &str = "UsdPreviewSurface";
 const OPEN_PBR: &str = "ND_open_pbr_surface_surfaceshader";
-/// The `MaterialX` shaders written with their own inputs.
 const MATERIALX: &[&str] = &[
     OPEN_PBR,
     "ND_standard_surface_surfaceshader",
@@ -27,8 +26,6 @@ const MATERIALX: &[&str] = &[
     "ND_UsdPreviewSurface_surfaceshader",
 ];
 const OMNI_PBR: &[&str] = &["OmniPBR", "OmniPBR_ClearCoat"];
-/// Inputs that mark another MDL material as one with the `OmniPBR`
-/// parameters.
 const OMNI_PBR_INPUTS: &[&str] = &[
     "diffuse_color_constant",
     "diffuse_tint",
@@ -37,8 +34,6 @@ const OMNI_PBR_INPUTS: &[&str] = &[
     "metallic_constant",
 ];
 
-/// A parameter that the shaders share, with its input name in each shader
-/// family: preview, `OpenPBR`, Standard Surface, and `OmniPBR`.
 struct Shared {
     names: [&'static str; 4],
     color: bool,
@@ -81,8 +76,6 @@ const SHARED: &[Shared] = &[
     },
 ];
 
-/// The USD type of a scalar input: `bool` for switches, `int` for the
-/// specular workflow, and `float` otherwise.
 fn scalar_type(input: &str) -> &'static str {
     if input.starts_with("enable_")
         || input.starts_with("flip_")
@@ -99,7 +92,6 @@ fn scalar_type(input: &str) -> &'static str {
     }
 }
 
-/// The text of a scalar input of type `kind`.
 fn scalar_text(kind: &str, value: f64) -> String {
     match kind {
         "bool" => if value == 0.0 { "0" } else { "1" }.to_owned(),
@@ -108,7 +100,6 @@ fn scalar_text(kind: &str, value: f64) -> String {
     }
 }
 
-/// The base color input of each family, and its opacity input.
 fn base_names(column: usize) -> (&'static str, &'static str) {
     match column {
         0 => ("diffuseColor", "opacity"),
@@ -118,11 +109,8 @@ fn base_names(column: usize) -> (&'static str, &'static str) {
     }
 }
 
-/// One input to write: its USD type and its value text.
 type Input = (String, String, String);
 
-/// The inputs of `shader`, of family `column`, from an appearance whose
-/// own shader is `own`, of family `own_column`.
 fn inputs(
     appearance: &Appearance,
     (own, own_column): (&str, Option<usize>),
@@ -137,7 +125,6 @@ fn inputs(
     let property = |name: &str| appearance.properties.get(name).map(|value| value.get());
     let mut out: Vec<Input> = Vec::new();
     let mut names: BTreeSet<String> = BTreeSet::new();
-    // The shader's own inputs, as written.
     for key in appearance.properties.keys() {
         let Some(name) = key.as_str().strip_prefix(prefix.as_str()) else {
             continue;
@@ -168,7 +155,6 @@ fn inputs(
     let Some(column) = column else {
         return out;
     };
-    // The shared parameters the shader lacks.
     for shared in own_column.map_or(&[][..], |_| SHARED) {
         let Some(own_column) = own_column else {
             break;
@@ -242,11 +228,8 @@ impl<'ir> Writer<'ir, '_> {
         self.out.close();
     }
 
-    /// Writes the material of `appearance` at `path`.
     pub(super) fn material(&mut self, appearance: &'ir Appearance, name: &str, path: &str) {
         let own = appearance.schema.as_deref().unwrap_or(PREVIEW).to_owned();
-        // The shaders of the source: its own, and those its prefixed
-        // properties name.
         let mut families: Vec<String> = vec![own.clone()];
         for key in appearance.properties.keys() {
             if let Some((family, _)) = key.as_str().split_once('/') {
@@ -260,8 +243,6 @@ impl<'ir> Writer<'ir, '_> {
             .find(|family| MATERIALX.contains(&family.as_str()))
             .cloned()
             .unwrap_or_else(|| OPEN_PBR.to_owned());
-        // The MDL shader: the source's own MDL material, an MDL material of
-        // another of its contexts, or OmniPBR.
         let mdl = match &appearance.library_id {
             Some(module) => families
                 .iter()
@@ -354,7 +335,6 @@ impl<'ir> Writer<'ir, '_> {
             );
         }
         if let (Some((module, mdl)), Some(mdl_inputs)) = (mdl, mdl_inputs) {
-            // The MDL search path finds a bare name.
             if module.contains(['/', '\\']) && !crate::layers::is_absolute(&module) {
                 self.unwritten.external_files.insert(module.clone());
             }

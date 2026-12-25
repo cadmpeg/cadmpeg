@@ -5,7 +5,6 @@ use crate::carchive::rules::feature::axis::tworefpoint;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::{inline_declaration, put_u32};
 
-/// A `moSingleBendData_c` declaration and object, standing in for a reference.
 fn reference() -> Vec<u8> {
     let mut bytes = inline_declaration("moSingleBendData_c");
     bytes.extend((-1.0_f64).to_le_bytes());

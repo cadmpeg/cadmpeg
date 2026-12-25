@@ -5,8 +5,6 @@ use crate::records::feature::assembly_features::DesignComponentOccurrence;
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const OWNER: u64 = 7;
 
-/// The fixed untyped frame of the matrix or identity form with one zero
-/// ordinal-prefix byte after the path terminator.
 fn unmarked_frame(matrix: bool, ordinal: u32) -> Vec<u8> {
     let mut frame = common(if matrix { 357 } else { 229 }, ordinal);
     let owner_marker = if matrix { 346 } else { 218 };
@@ -75,15 +73,12 @@ fn the_identity_flag_reads_the_base_placement() {
 #[test]
 fn a_frame_that_breaks_the_unmarked_grammar_stays_native() {
     let good = unmarked_frame(true, 2);
-    // A nonzero prefix byte is not the zero ordinal prefix.
     let mut bytes = good.clone();
     bytes[40] = 1;
     assert!(decode(&bytes).is_none());
-    // The repeated component reference has to equal the first.
     let mut bytes = good.clone();
     bytes[199] ^= 1;
     assert!(decode(&bytes).is_none());
-    // The extent has to close after the owner entity.
     let mut bytes = good;
     bytes.push(0);
     assert!(decode(&bytes).is_none());

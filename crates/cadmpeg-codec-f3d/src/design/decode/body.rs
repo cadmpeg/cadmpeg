@@ -103,8 +103,6 @@ pub(crate) fn decode_body_members(
     Ok(out)
 }
 
-/// Decode the three consecutive indexed records that cache each Design body's
-/// axis-aligned model-space bounds.
 pub(crate) fn decode_body_bounds(
     scan: &ContainerScan,
     entities: &[DesignEntityHeader],
@@ -225,7 +223,6 @@ pub(crate) fn decode_body_bounds(
     Ok(out)
 }
 
-/// The bounds record the three repeated frames of one body entity state.
 fn body_bounds_record(
     entry_name: &str,
     entity: &DesignEntityHeader,
@@ -433,21 +430,14 @@ fn ascii_id_at(bytes: &[u8], length_offset: usize) -> Option<(&str, usize)> {
     Some((std::str::from_utf8(value).ok()?, length_offset + 4))
 }
 
-/// One `(asm_body_key, entity_suffix)` pair from a Design `BulkStream` BREP
-/// body-map record, with the named B-rep blob the key resolves in and the
-/// suffix's byte offset for native patching.
 #[derive(Clone)]
 pub(crate) struct BodyBinding {
-    /// The referenced ASM body key.
     pub(crate) asm_key: u64,
-    /// Byte offset of `asm_key` within the stream.
     pub(crate) asm_key_offset: usize,
-    /// The body's design-entity suffix.
     pub(crate) entity_suffix: u64,
 }
 
 impl BodyBinding {
-    /// Byte offset of `entity_suffix`, which follows `asm_key` in the pair.
     pub(crate) fn entity_suffix_offset(&self) -> usize {
         self.asm_key_offset + 8
     }
@@ -563,8 +553,6 @@ fn reference_has_type(
         && entity_has_type(meta, reference.target, expected_type_guid)
 }
 
-/// Parse every exactly framed sibling body-map record that binds an `.smb`
-/// snapshot. The carrier uses a bare entity header in every serializer band.
 fn snapshot_body_map_records(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -767,7 +755,6 @@ fn parse_snapshot_body_map_frame(
     Ok(None)
 }
 
-/// The body maps of a Design `BulkStream`: [`BodyMapCarriers::maps`].
 fn body_map_records(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -775,7 +762,6 @@ fn body_map_records(
     Ok(body_map_carriers(bytes, meta)?.maps)
 }
 
-/// The body-map carriers of one Design `BulkStream`.
 struct BodyMapCarriers {
     /// Carriers that bind bodies, and carriers with zero pairs and an empty
     /// basename.
@@ -907,8 +893,6 @@ fn body_map_carriers(
     Ok(out)
 }
 
-/// The Body container and the BREP basename of each body map whose tail names
-/// both.
 pub(super) fn container_blobs(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -938,8 +922,6 @@ pub(crate) fn body_bindings(
     Ok(bindings)
 }
 
-/// The entity suffixes of the bodies that the body maps of a Design stream
-/// pair with a BREP blob.
 pub(super) fn mapped_entities(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -957,7 +939,6 @@ impl BodyMapRecord {
     }
 }
 
-/// The body maps that state the model bodies of one Design stream.
 fn selected_body_map_records(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -997,8 +978,6 @@ fn choose_body_maps(
     Ok((modern, false))
 }
 
-/// Whether `snapshots` hold at least one pair and every pair names a flagged
-/// body entity suffix.
 fn pairs_are_flagged(snapshots: &[BodyMapRecord], flagged: &HashSet<u64>) -> bool {
     let mut pairs = snapshots
         .iter()
@@ -1014,7 +993,6 @@ pub(crate) struct ModelBodySelection {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// A Design stream and the body maps that state its model bodies.
 struct SelectedStream<'a> {
     name: &'a str,
     bytes: &'a [u8],
@@ -1022,8 +1000,6 @@ struct SelectedStream<'a> {
     maps: Vec<BodyMapRecord>,
 }
 
-/// Select model blobs and decode unbound Design body bindings in a single pass
-/// over each Design stream's body-map carriers and snapshot records.
 pub(crate) fn design_model_selection_and_bindings(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -1042,7 +1018,6 @@ pub(crate) fn design_model_selection_and_bindings(
     Ok((selection, bindings))
 }
 
-/// Select model blobs independently in each Design stream.
 pub(crate) fn design_model_selection(
     scan: &ContainerScan,
 ) -> Result<ModelBodySelection, CodecError> {
@@ -1125,8 +1100,6 @@ fn select_model_streams<'a>(
             streams,
         ));
     }
-    // A zero-pair carrier with a basename classifies the archive entry of that
-    // basename when no other carrier names it.
     for name in zero_pair_names {
         if archive_counts.contains_key(name.as_str()) {
             carrier_counts.entry(name).or_insert(1);
@@ -1278,9 +1251,6 @@ fn is_brep_blob_basename(value: &str) -> bool {
         && !value.contains(['/', '\\'])
 }
 
-/// Decode every ordered Design BREP body-map pair and resolve each pair in its
-/// named blob's body-selector namespace. The selectors of the blobs named in
-/// `ordinal_blobs` are zero-based body ordinals.
 pub(crate) fn decode_design_body_bindings(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -1319,7 +1289,6 @@ pub(crate) fn decode_design_body_bindings(
     )
 }
 
-/// The solved bodies that a body-map pair can name.
 #[derive(Clone, Copy)]
 struct BodySelectors<'a> {
     active_basename: Option<&'a str>,
@@ -1481,8 +1450,6 @@ fn push_body_map_bindings(
     Ok(())
 }
 
-/// Bind each body cache to every BREP map pair carrying the same Design entity
-/// suffix in the same stream.
 pub(crate) fn bind_body_bounds(
     bounds: &mut [DesignBodyBounds],
     bindings: &[DesignBodyBinding],
@@ -1532,9 +1499,6 @@ pub(crate) struct DecodedBodyVisibility {
     pub(crate) display: Option<BodyDisplay>,
 }
 
-/// The first type version of a body-presentation record whose display members
-/// are read. [`BodyDisplay::is_settled`] states the version with a settled
-/// meaning.
 const BODY_DISPLAY_FIRST_VERSION: u32 = 13;
 
 /// The display members of the body-presentation record of type version
@@ -1570,8 +1534,6 @@ fn body_display(
     })
 }
 
-/// The display members of each body-presentation record of a stream, by its
-/// entity ID, which is the entity suffix of its body.
 fn body_displays(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
@@ -1655,7 +1617,6 @@ pub(crate) fn decode_all_body_visibility(
     Ok(out)
 }
 
-/// Visibility selected from one typed browser-node record.
 #[derive(Debug, Clone, Copy)]
 struct BrowserNodeVisibility {
     entity: u64,
@@ -2015,7 +1976,6 @@ mod tests {
                 out.extend_from_slice(&[1, 1]);
                 out.extend_from_slice(&target.to_le_bytes());
             }
-            // Form 0 and every other stated form write the plain reference.
             _ => push_reference_u64(out, target),
         }
     }
@@ -3366,8 +3326,6 @@ mod tests {
 
     #[test]
     fn a_recipe_marker_before_the_record_index_word_states_no_record_index() {
-        // The family marker opens at offset four, so the stream holds no index
-        // word sixteen bytes before it.
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&16u32.to_le_bytes());
         bytes.extend_from_slice(b"body_recipe_data");

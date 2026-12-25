@@ -36,8 +36,6 @@ mod sheet_metal;
 const DRAFT: &str = "the extrusion draft sign and neutral plane require a source reading";
 const NEXT_EXIT: &str = "the body that terminates the next-material exit is not read";
 
-/// The design operation this record states, the loss reason, and whether an
-/// absent operand is unknown rather than a default.
 #[cfg(test)]
 pub(super) fn stated(
     operation: &Operation,
@@ -110,7 +108,6 @@ fn stored(bodies: &[cadmpeg_ir::ids::BodyId]) -> FeatureOperation {
     }
 }
 
-/// The operand of the record that its typed operation leaves out.
 fn missing(operation: &Operation) -> Option<&'static str> {
     match operation {
         Operation::AttachedPlate {
@@ -576,10 +573,6 @@ fn extrude(
     ))
 }
 
-/// End draft of a one-sided solid distance extrude from the profile plane.
-///
-/// The stored taper is the negation of the angle that narrows the outer
-/// profile along travel, and the profile section lies in the origin plane.
 fn profile_plane_draft(
     origin: &ExtrudeOrigin,
     extent: &Extent,
@@ -660,7 +653,6 @@ fn plane_of(
     swept::plane(target.plane, target.native.as_str(), Some(target.source))
 }
 
-/// The selected sketch curves as the tools of a split.
 fn sketch_tool(
     native: &str,
     curves: &[cadmpeg_ir::design::ids::SketchEntityId],

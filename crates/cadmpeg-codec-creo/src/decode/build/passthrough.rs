@@ -133,8 +133,6 @@ pub(super) fn preserve_passthrough_sections(
                 };
                 (
                     &section_bytes[marker_offset..],
-                    // `marker_offset` is a position inside the section's own
-                    // payload, so the sum is a byte offset of the file.
                     section.offset() + marker_offset,
                     "jpeg_thumbnail",
                     Exactness::ByteExact,

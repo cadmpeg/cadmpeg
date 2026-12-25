@@ -34,8 +34,6 @@ pub(in super::super) fn section_entity_external_ids(
     ids
 }
 
-/// A saved-section entity may stand in for one opaque segment row, but it
-/// must not override a decoded segment family with a different identity.
 pub(in super::super) fn saved_section_entity_fallback_allowed(
     definition: &crate::feature::definitions::FeatureDefinition,
     external_id: u32,
@@ -47,8 +45,6 @@ pub(in super::super) fn saved_section_entity_fallback_allowed(
         || matches!(segments.rows.get(external_id), Some(SegmentRow::Opaque(_)))
 }
 
-/// A saved line or arc may reconcile one ordinary row, but not a different
-/// decoded segment family carrying the same external identifier.
 pub(in super::super) fn saved_section_ordinary_geometry_allowed(
     definition: &crate::feature::definitions::FeatureDefinition,
     segment: &crate::feature::definitions::FeatureSegment,
@@ -61,9 +57,6 @@ pub(in super::super) fn saved_section_ordinary_geometry_allowed(
             if std::mem::discriminant(&candidate.kind) == std::mem::discriminant(&segment.kind))
 }
 
-/// A saved line may supply an axis witness only for an absent or uniquely
-/// identified ordinary line row.  Special-family and conflicting identities
-/// remain unresolved.
 pub(in super::super) fn saved_section_line_witness_allowed(
     definition: &crate::feature::definitions::FeatureDefinition,
     external_id: u32,

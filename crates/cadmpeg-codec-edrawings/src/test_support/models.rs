@@ -8,20 +8,13 @@ use super::hsf::{
 use super::solidworks::{SolidWorksModel, SwBody, SwItem, SwNode, SwState, SwSub};
 use super::{assembly_package, assembly_package_of, part_package, SOLIDWORKS_VERSION};
 
-/// Millimetres per metre, for expectations.
 pub(crate) const MM: f32 = 1000.0;
-/// Edge of the cube, metres.
 pub(crate) const CUBE_EDGE: f32 = 0.01;
-/// Extent of the box body, metres.
 pub(crate) const BOX_SIZE: [f32; 3] = [0.02, 0.01, 0.005];
-/// Translation of the box instance, metres.
 pub(crate) const BOX_OFFSET: [f32; 3] = [0.05, 0.02, 0.01];
-/// Translation of the second cube, metres.
 pub(crate) const CUBE_OFFSET: [f32; 3] = [0.0, 0.03, 0.0];
-/// Segment of the instance the display state hides.
 pub(crate) const HIDDEN_SEGMENT: &str = "assempart4";
 
-/// A part with one 10 mm cube made of six shells and a colour.
 pub(crate) fn cube_part() -> ModelSpec {
     ModelSpec {
         document: "synthetic cube.sldprt".into(),
@@ -40,8 +33,6 @@ pub(crate) fn cube_part() -> ModelSpec {
     }
 }
 
-/// The body of a box whose +X face is an instance of its -X face, turned half
-/// a revolution about the Y axis through the middle of the box.
 fn box_body() -> BodySpec {
     let mut items = box_shells(BOX_SIZE);
     if let Some(slot) = items.get_mut(5) {
@@ -59,10 +50,6 @@ fn box_body() -> BodySpec {
     }
 }
 
-/// An assembly of two bodies and three instances. The box sits in a
-/// sub-assembly inside a sub-assembly, rotated 90 degrees about Z, and the
-/// second cube sits in the outer sub-assembly and is hidden by the active
-/// display state.
 pub(crate) fn assembly() -> ModelSpec {
     let cube = BodySpec {
         colour: Some([255, 0, 0]),
@@ -120,33 +107,22 @@ pub(crate) fn assembly() -> ModelSpec {
     }
 }
 
-/// The bytes of the committed `synthetic_cube.eprt` fixture.
 pub(crate) fn cube_fixture() -> Vec<u8> {
     part_package(&cube_part().stream())
 }
 
-/// The bytes of the committed `synthetic_assembly.easm` fixture.
 pub(crate) fn assembly_fixture() -> Vec<u8> {
     assembly_package(&assembly().stream())
 }
 
-/// The default body colour of `SolidWorks`.
 pub(crate) const SW_DEFAULT_COLOUR: [f32; 3] = [0.792_157, 0.819_608, 0.933_333];
-/// Extent of the box body of the `SolidWorks` assembly, metres.
 pub(crate) const SW_BOX_SIZE: [f32; 3] = [0.02, 0.01, 0.01];
-/// Translation of the rotated box leaf, metres.
 pub(crate) const SW_BOX_OFFSET: [f32; 3] = [0.05, 0.02, 0.01];
-/// Segment of the leaf two sub-assemblies deep.
 pub(crate) const SW_DEEP_SEGMENT: &str = "assempart4";
-/// Segment of the leaf of the shared two-body set that the state lists.
 pub(crate) const SW_LISTED_SEGMENT: &str = "assempart5";
-/// Segment of the leaf of the shared two-body set that hides by default.
 pub(crate) const SW_DEFAULT_HIDDEN_SEGMENT: &str = "assempart6";
-/// Segment of the sub-assembly that the default state hides.
 pub(crate) const SW_HIDDEN_SUB_SEGMENT: &str = "subassem7";
-/// Segment of the leaf inside the hidden sub-assembly.
 pub(crate) const SW_INHERITING_SEGMENT: &str = "assempart8";
-/// Segment of the leaf that the default state hides.
 pub(crate) const SW_HIDDEN_SEGMENT: &str = "assempart9";
 
 fn sw_cube(colour: [f32; 3], sub_colour: Option<[f32; 3]>) -> SwBody {
@@ -162,11 +138,6 @@ fn sw_cube(colour: [f32; 3], sub_colour: Option<[f32; 3]>) -> SwBody {
     }
 }
 
-/// A `SolidWorks`-style assembly: three bodies, one of them (the box) holding a
-/// shell that instances a shell of the first body; a part two sub-assemblies
-/// deep; a two-body part whose body set a second part re-uses; a sub-assembly
-/// and a part that the default display state hides; a part that hides by
-/// default; and a part with a colour override.
 pub(crate) fn solidworks_assembly() -> SolidWorksModel {
     let mut box_items: Vec<SwItem> = box_shells(SW_BOX_SIZE)
         .into_iter()
@@ -282,15 +253,10 @@ pub(crate) fn solidworks_assembly() -> SolidWorksModel {
     }
 }
 
-/// The bytes of the committed `synthetic_sw_assembly.easm` fixture.
 pub(crate) fn solidworks_fixture() -> Vec<u8> {
     assembly_package_of(SOLIDWORKS_VERSION, &solidworks_assembly().stream())
 }
 
-/// A stream of the 2D annotation records: a wide option, a hole marker
-/// segment with its weight, pattern, and colour chain, and a geometry side
-/// object for each of its two slots, then a textured shell with a range
-/// block and a face tag.
 pub(crate) fn annotation_stream() -> Vec<u8> {
     let point = std::iter::once(b'X')
         .chain(std::iter::repeat_n(0x3f, 12))

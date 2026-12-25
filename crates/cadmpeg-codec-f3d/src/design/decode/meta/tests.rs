@@ -233,7 +233,6 @@ fn stream_types_cache_shares_table_and_invalidates_on_change() {
     }
     drop(first);
     drop(second);
-    // Replace contents in place and verify invalidation via length/fingerprint.
     types = make_types(9);
     let refreshed = super::stream_types_by_entity(&types, bulk_name);
     assert_eq!(
@@ -241,7 +240,6 @@ fn stream_types_cache_shares_table_and_invalidates_on_change() {
         Some(("11111111-2222-3333-4444-000000000005", 9))
     );
     drop(refreshed);
-    // Mutate a non-quartile row in place (index 3 is outside 0, 5, 10, 15, 19).
     types[3].set_version(12);
     let middle_refreshed = super::stream_types_by_entity(&types, bulk_name);
     assert_eq!(
@@ -466,7 +464,6 @@ fn feature_timeline_items_follow_the_counted_vector() {
     );
 }
 
-/// A timeline record whose item run is `items`, where `None` is a null item.
 fn timeline_with_items(items: &[Option<u64>]) -> Vec<u8> {
     let mut bulk = Vec::new();
     lp_ascii(&mut bulk, "256");
@@ -762,8 +759,6 @@ fn component_naming_space_binds_component_entity_to_context_uuid() {
         );
     }
 
-    // The component's definition record ends with its name after the UUID;
-    // a name that does not end the record is not the component's.
     for (record_end, expected) in [(true, Some("Base0")), (false, None)] {
         let mut named = vec![0xaa, 0xbb];
         binding(&mut named, 17, 2, CONTEXT_UUID);
@@ -839,8 +834,6 @@ fn component_naming_space_binds_component_entity_to_context_uuid() {
     };
     assert_eq!(space.context_uuid.as_str(), CONTEXT_UUID);
 
-    // A component definition stored as two records that repeat one record
-    // index, each naming the component, binds one context UUID in each.
     let revised_uuid = "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb";
     let header = |out: &mut Vec<u8>, class_tag: &[u8; 3], record_index: u32| {
         out.extend_from_slice(&3_u32.to_le_bytes());
@@ -882,8 +875,6 @@ fn component_naming_space_binds_component_entity_to_context_uuid() {
         bound,
         [(CONTEXT_UUID, Some("Feet")), (revised_uuid, Some("Feet"))]
     );
-    // A second UUID in a record with another index, or under another name,
-    // is no revision.
     assert!(with_scan(
         &archive(&revisions(18, "Feet")),
         decode_component_naming_spaces
@@ -914,7 +905,6 @@ fn component_naming_space_binds_component_entity_to_context_uuid() {
 fn component_naming_space_binds_through_a_linked_entity() {
     const CONTEXT_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 
-    /// The link entity 5 is registered to `link_type_guid`, or to no type.
     fn archive(link_type_guid: Option<&str>) -> Vec<u8> {
         let component = (
             "11111111-2222-3333-4444-555555555555",
@@ -969,7 +959,6 @@ fn component_naming_space_binds_through_a_linked_entity() {
     assert_eq!(space.byte_offset, 2);
     assert_eq!(space.context_uuid_offset, u64_from_index(2 + 11 + 11));
 
-    // A link entity the stream registers to no type binds the same way.
     let unregistered = with_scan(&archive(None), decode_component_naming_spaces)
         .expect("component naming space through an unregistered entity")
         .spaces;
@@ -1393,7 +1382,6 @@ fn origin_classification_keeps_an_incomplete_run_beside_a_complete_one_unknown()
     types.extend(crate::test_support::origin_types::origin_design_types(
         meta, 900,
     ));
-    // Only the axis row of the second run stays in the table.
     types.pop();
     assert_eq!(
         classify_origin_entity(&types, "f3d:Design/BulkStream.dat", 901),
@@ -1455,7 +1443,6 @@ fn origin_classification_does_not_overflow_at_the_identity_limit() {
     use super::{classify_origin_entity, OriginClassification as Class};
     let meta = "f3d:Design/MetaStream.dat";
     let bulk = "f3d:Design/BulkStream.dat";
-    // A run from the last identity would pass the limit, so it cannot complete.
     let edge = crate::test_support::origin_types::axis_row(meta, u64::MAX);
     assert_eq!(
         classify_origin_entity(&[edge], bulk, u64::MAX),
@@ -1531,36 +1518,30 @@ fn component_origins_pairs_strictly_interleaved_complete_runs() {
         None
     );
 
-    // Single-component stream is handled by sole_origin, not component_origins.
     let mut single_types = origin_design_types(meta, 40);
     single_types.push(component_row(meta, [4]));
     assert!(component_origins(&single_types, bulk, &spaces[1..]).is_empty());
 
-    // Missing or extra naming space rejects.
     assert!(component_origins(&types, bulk, &spaces[..1]).is_empty());
 
-    // Duplicate component record index rejects.
     let dup_index = vec![
         space(4, "aaaaaaaa-bbbb-4ccc-8ddd-000000000000"),
         space(4, "aaaaaaaa-bbbb-4ccc-8ddd-111111111111"),
     ];
     assert!(component_origins(&types, bulk, &dup_index).is_empty());
 
-    // Duplicate context UUID (case-insensitive) rejects.
     let dup_uuid = vec![
         space(4, "AAAAAAAA-BBBB-4CCC-8DDD-000000000000"),
         space(1887, "aaaaaaaa-bbbb-4ccc-8ddd-000000000000"),
     ];
     assert!(component_origins(&types, bulk, &dup_uuid).is_empty());
 
-    // Non-interleaved run (first component origin after second component) rejects.
     let non_interleaved = vec![
         space(4, "aaaaaaaa-bbbb-4ccc-8ddd-000000000000"),
         space(42, "aaaaaaaa-bbbb-4ccc-8ddd-111111111111"),
     ];
     assert!(component_origins(&types, bulk, &non_interleaved).is_empty());
 
-    // Missing complete run rejects.
     let mut missing_run = origin_design_types(meta, 40);
     missing_run.push(component_row(meta, [4, 1887]));
     assert!(component_origins(&missing_run, bulk, &spaces).is_empty());

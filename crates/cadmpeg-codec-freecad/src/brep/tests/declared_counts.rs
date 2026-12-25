@@ -148,7 +148,6 @@ fn text_knots_number_at_most_their_maximum() {
 
 #[test]
 fn unpadded_surface_grid_above_two_million_poles_is_kept() {
-    // Degree one in both directions: two u poles and 1,000,001 v poles.
     let v_poles = 1_000_001;
     let clamped = |poles: usize| {
         let mut knots = vec![FiniteReal::ZERO];
@@ -174,7 +173,6 @@ fn unpadded_surface_grid_above_two_million_poles_is_kept() {
 
 #[test]
 fn curve_with_surplus_knots_is_malformed() {
-    // Degree one, two poles, three knots of multiplicities 2, 1 and 2.
     let tokens = [
         "7", "0", "0", "1", "2", "3", "0", "0", "0", "1", "1", "1", "0", "2", "0.5", "1", "1", "2",
     ];
@@ -185,7 +183,6 @@ fn curve_with_surplus_knots_is_malformed() {
 
 #[test]
 fn parameter_curve_keeps_surplus_knots_for_the_transfer_to_refuse() {
-    // Degree one, two poles, three knots of multiplicities 2, 1 and 2.
     let tokens = [
         "7", "0", "0", "1", "2", "3", "0", "0", "1", "1", "0", "2", "0.5", "1", "1", "2",
     ];
@@ -210,7 +207,6 @@ fn parameter_curve_keeps_surplus_knots_for_the_transfer_to_refuse() {
 
 #[test]
 fn surface_with_an_empty_pole_grid_is_malformed_before_its_knots() {
-    // Degrees one, five u poles, no v poles.
     let tokens = [
         "9", "0", "0", "0", "0", "1", "1", "5", "0", "2", "0", "0", "2", "1", "2",
     ];

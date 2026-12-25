@@ -24,33 +24,26 @@ use super::error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit
 use super::transaction::{DecodeCheckpoint, DecodeTrace};
 use super::{DecodeArena, DecodeContext};
 
-/// Most of the pool that one fork holds in reserve per dimension.
 const CHUNK: u64 = 1 << 20;
 
-/// The allowance every fork of one fan-out, and of the fan-outs nested in
-/// it, draws from: per pooled dimension, what the session had left when the
-/// outermost fan-out started, less what the forks have drawn.
 #[derive(Debug)]
 pub(super) struct Pool {
     remaining: [AtomicU64; 3],
     workers: u64,
 }
 
-/// The pooled dimensions, in the order of [`Pool::remaining`].
 pub(super) const POOLED: [ResourceDimension; 3] = [
     ResourceDimension::DecompressedBytes,
     ResourceDimension::RetainedBytes,
     ResourceDimension::Entities,
 ];
 
-/// One fan-out: its pool and the first item that cannot commit.
 #[derive(Debug)]
 struct FanOut {
     pool: Arc<Pool>,
     end: AtomicUsize,
 }
 
-/// The pool account of one forked context.
 #[derive(Debug)]
 pub(super) struct ForkAccount {
     fan_out: Arc<FanOut>,
@@ -62,11 +55,6 @@ pub(super) struct ForkAccount {
 }
 
 impl ForkAccount {
-    /// Takes `amount` of `dimension` from this fork's reserve, refilling the
-    /// reserve from the pool. Returns false, and abandons the fork and every
-    /// later item of its fan-out, when the pool cannot give it or a smaller
-    /// item already could not commit. Input bytes are never drawn: they
-    /// raise the session's proportional allowances, which a fork cannot do.
     pub(super) fn draw(&self, dimension: ResourceDimension, amount: u64) -> bool {
         let slot = match dimension {
             ResourceDimension::RecursionDepth => return true,
@@ -107,21 +95,16 @@ impl ForkAccount {
         }
     }
 
-    /// Marks this fork and every later item of its fan-out as unable to
-    /// commit, and returns false.
     pub(super) fn abandon(&self) -> bool {
         self.abandoned.set(true);
         self.fan_out.end.fetch_min(self.item, Ordering::Relaxed);
         false
     }
 
-    /// Whether this fork cannot commit.
     pub(super) fn abandoned(&self) -> bool {
         self.abandoned.get()
     }
 
-    /// Returns to the pool what this fork drew for charges that no context
-    /// keeps, per pooled dimension.
     pub(super) fn refund(&self, amounts: [u64; 3]) {
         for (amount, remaining) in amounts.into_iter().zip(&self.fan_out.pool.remaining) {
             if amount > 0 {
@@ -130,8 +113,6 @@ impl ForkAccount {
         }
     }
 
-    /// The refusal that fuses an abandoned fork. The fork's operations are
-    /// never committed, so the session never reports it.
     pub(super) fn refusal(dimension: ResourceDimension, amount: u64) -> ResourceLimit {
         ResourceLimit {
             scope: LimitScope::Session,
@@ -144,17 +125,14 @@ impl ForkAccount {
         }
     }
 
-    /// Whether the session this fork copies has a companion file source.
     pub(super) fn companions(&self) -> bool {
         self.companions
     }
 
-    /// Whether the session this fork copies has a spool.
     pub(super) fn spool(&self) -> bool {
         self.spool
     }
 
-    /// Returns the unspent reserve to the pool.
     fn release(&self) {
         for (held, remaining) in self.reserved.iter().zip(&self.fan_out.pool.remaining) {
             let held = held.take();
@@ -335,10 +313,6 @@ impl DecodeContext<'_> {
         self.fan_out(WorkerPool::global(), options, items, weigh, &fork, beside)
     }
 
-    /// Runs the fan-out of [`Self::fork_each_with`] and `beside` on `pool`.
-    ///
-    /// `fork` is type-erased here so the nested worker closures below do not
-    /// carry the caller's capture tree into `Sync` trait-solver recursion.
     fn fan_out<'i, I: Sync, T: Send, B>(
         &self,
         workers_pool: &WorkerPool,
@@ -386,8 +360,6 @@ impl DecodeContext<'_> {
         let (heavy, normal) = order.split_at(split);
         let items_fan_out = fan_out(items.len());
         let ran = Mutex::new(Vec::new());
-        // Runs the next item of `order` that can still commit, and returns
-        // false when `order` has no item left.
         let run_next = |order: &[usize],
                         next: &AtomicUsize,
                         inflight: Option<&Inflight>,
@@ -421,10 +393,6 @@ impl DecodeContext<'_> {
             .min(heavy.len())
             .min(workers);
         let beside = if schedule.heavy_order == HeavyOrder::Concurrent && !heavy.is_empty() {
-            // Every task takes a heavy item while fewer than `heavy_slots`
-            // run, and a normal item otherwise. A task ends once neither
-            // tier has an item it may take, which leaves its thread to the
-            // forks nested in the heavy items.
             let next_heavy = AtomicUsize::new(0);
             let running_heavy = AtomicUsize::new(0);
             let next_normal = AtomicUsize::new(0);
@@ -529,7 +497,6 @@ pub struct ForkSchedule {
     pub max_heavy_concurrent: usize,
 }
 
-/// When the second tier of a [`ForkSchedule`] starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HeavyOrder {
     /// Once every item of the first tier has run.
@@ -566,15 +533,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The weight of the items of one fan-out that run, and its bound.
 struct Inflight {
     limit: u64,
     running: Mutex<(u64, usize)>,
     released: Condvar,
 }
 
-/// One running item's share of an [`Inflight`] bound, given back on drop,
-/// also when the item unwinds.
 struct Admitted<'a> {
     inflight: &'a Inflight,
     weight: u64,
@@ -589,8 +553,6 @@ impl Inflight {
         }
     }
 
-    /// Waits until an item of `weight` fits beside the running items, or
-    /// none runs. `None` where `gone` holds first: the item no longer runs.
     fn admit(&self, weight: u64, gone: impl Fn() -> bool) -> Option<Admitted<'_>> {
         let mut running = lock(&self.running);
         loop {
@@ -629,7 +591,6 @@ impl Drop for Admitted<'_> {
     }
 }
 
-/// What every fork of one fan-out starts from.
 struct Origin {
     checkpoint: DecodeCheckpoint,
     companions: bool,
@@ -637,9 +598,6 @@ struct Origin {
 }
 
 impl Origin {
-    /// Runs `task` as item `item` of `fan_out` on a fork of its own.
-    /// `None` where the task returned `None` or the fork was refused; every
-    /// later item of the fan-out then stops.
     fn run<T>(
         &self,
         fan_out: &Arc<FanOut>,

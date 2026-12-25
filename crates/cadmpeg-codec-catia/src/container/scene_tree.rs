@@ -18,21 +18,16 @@ use crate::layout::{
     mds_rep_allocation_header as rep_alloc_hdr,
 };
 
-/// Maximum recursive `BagRep` nesting depth admitted while parsing `MainDataStream`.
 // resource-cap: MAX_BAGREP_DEPTH = 2
 const MAX_BAGREP_DEPTH: usize = 64;
 
-/// Maximum number of child entries processed in a single `BagRep` node.
 // resource-cap: MAX_BAGREP_CHILDREN = 2
 const MAX_BAGREP_CHILDREN: usize = 65_536;
 
-/// One `BagRep` node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SceneNode {
     parent: Option<usize>,
-    /// The `CATPrtCont` entity that the node displays.
     pub(crate) entity_id: u32,
-    /// Whether the node displays its children.
     pub(crate) shown: bool,
 }
 
@@ -44,7 +39,6 @@ struct Representation {
     auxiliary: bool,
 }
 
-/// The position that the display of a reference element draws.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Symbol {
     Point(Vector3),
@@ -59,7 +53,6 @@ pub(crate) enum Symbol {
     },
 }
 
-/// The `BagRep` nodes and the representation spans of one `MainDataStream`.
 #[derive(Debug, Default)]
 pub(crate) struct SceneTree {
     nodes: Vec<SceneNode>,
@@ -67,8 +60,6 @@ pub(crate) struct SceneTree {
 }
 
 impl SceneTree {
-    /// The tree that opens `mds`. `None` where a node or a span has no
-    /// reading.
     pub(crate) fn read(mds: &[u8]) -> Option<Self> {
         if mds.len() < 20 || mds.get(0..2) != Some(&[0xa3, 0xff]) {
             return None;
@@ -78,15 +69,12 @@ impl SceneTree {
         Some(tree)
     }
 
-    /// The nodes above each representation span, root first.
     pub(crate) fn chains(&self) -> impl Iterator<Item = Vec<SceneNode>> + '_ {
         self.representations
             .iter()
             .map(|representation| self.chain(representation.node))
     }
 
-    /// The nodes above the one representation span that holds `offset`, root
-    /// first.
     pub(crate) fn chain_at(&self, offset: usize) -> Option<Vec<SceneNode>> {
         let mut holding = self
             .representations
@@ -99,7 +87,6 @@ impl SceneTree {
             .then(|| self.chain(representation.node))
     }
 
-    /// The symbol of each entity that one symbol displays.
     pub(crate) fn symbols(&self, mds: &[u8]) -> BTreeMap<u32, Symbol> {
         let symbols = cadmpeg_core::decode::unique_index(
             self.representations
@@ -128,8 +115,6 @@ impl SceneTree {
         chain
     }
 
-    /// Reads the `BagRep` node at `at` and its children, and returns the end of
-    /// the node.
     fn node(
         &mut self,
         mds: &[u8],
@@ -262,8 +247,6 @@ fn bagrep_terminators(mds: &[u8], from: usize) -> impl Iterator<Item = usize> + 
         .filter(|&terminator| matches!(mds[terminator], 0x01 | 0x02))
 }
 
-/// The child count after the first of `terminators` that a child or a zero
-/// count follows, and the position of the first child.
 fn extended_bagrep_children(
     mds: &[u8],
     terminators: impl Iterator<Item = usize>,
@@ -305,8 +288,6 @@ fn parse_rep95_span(mds: &[u8], cur: usize) -> Option<(usize, usize)> {
     Some((rstart, rend))
 }
 
-/// The offset of the allocation-end header of the span from `rstart` to
-/// `rend`.
 fn rep_allocation_marker(mds: &[u8], rstart: usize, rend: usize) -> Option<usize> {
     let search_end = rstart.checked_add(10)?.min(rend);
     let window = mds.get(rstart..search_end)?;
@@ -314,7 +295,6 @@ fn rep_allocation_marker(mds: &[u8], rstart: usize, rend: usize) -> Option<usize
     rstart.checked_add(rel)
 }
 
-/// The point, plane, or line that the auxiliary span `span` draws.
 fn symbol(span: &[u8]) -> Option<Symbol> {
     let symbol = span.get(rep_allocation_marker(span, 0, span.len())?..)?;
     let stores = |at: usize, value: &[u8]| symbol.get(at..at + value.len()) == Some(value);
@@ -441,7 +421,6 @@ mod tests {
         assert_eq!(tree.representations[0].span.len(), 0x62);
     }
 
-    /// An auxiliary span that holds `rest` after its allocation-end header.
     fn drawn(opcode: u8, rest: &[&[u8]]) -> Vec<u8> {
         let mut inner = vec![0x00, 0x30, 0x04, 0x04, 0xfd, 0xff];
         inner.extend([0; 29]);

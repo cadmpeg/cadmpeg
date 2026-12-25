@@ -155,7 +155,6 @@ fn absolute(base: u64, at: usize) -> Result<u64, CodecError> {
 }
 
 fn owning_class_count(classes: &[ClassDefinition], base: u64) -> Result<usize, CodecError> {
-    // Equality checks at most the fixed canonical entry length, plus its length.
     let _work = u64_from_index(classes.len())
         .checked_mul(u64_from_index(ENTRY.len() + 1))
         .ok_or_else(|| {
@@ -275,7 +274,6 @@ pub(super) fn collect(
     Ok(output)
 }
 
-/// Recheck the class count against declarations in the exact owning section.
 pub(crate) fn admit(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,

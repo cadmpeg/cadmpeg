@@ -12,9 +12,6 @@ use cadmpeg_ir::native::NativeToken;
 use crate::loss::RhinoLossCode;
 use crate::RhinoArchiveVersion;
 
-/// The regions that state no complete shell list and hold no partial face.
-/// Their stated faces can close, and 3DM reads a closed Brep as a solid, so
-/// the writer writes each of their faces as its own Brep.
 fn unjoined_regions(ir: &cadmpeg_ir::CadIr) -> std::collections::BTreeSet<&str> {
     let geometry = &ir.geometry;
     let lists = geometry.child_lists();
@@ -167,17 +164,6 @@ fn native_dispositions(token: NativeToken, ir: &cadmpeg_ir::CadIr) -> NativeDisp
     native
 }
 
-/// What `prepare_write` does with each model arena.
-///
-/// Arenas 3DM is not written with are `Omitted`: the archive is written
-/// without them, and the export wrapper charges each non-empty one. Procedural
-/// surfaces and curves are definitions beside the solved carriers the archive
-/// holds. Topology and pcurves are written as Brep and point objects;
-/// `WriterRecordOmitted` names each record the writer leaves out.
-/// `points`, `curves` and `surfaces` are `Reported` because
-/// `WriterSupportGeometryWithheld` accounts for withheld support records, and
-/// `tessellations` because `WriterDisplayMeshWithheld` accounts for the display
-/// meshes the writer cannot attach as display data.
 const COVERAGE: ArenaDispositions = {
     use ArenaDisposition::{Omitted, Reported, Written};
     ArenaDispositions {

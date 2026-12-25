@@ -615,7 +615,6 @@ impl HelixCurveConstruction {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
         &mut self.cache
     }

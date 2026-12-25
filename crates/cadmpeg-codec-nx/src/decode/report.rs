@@ -34,22 +34,16 @@ impl Display for JoinedLabels<'_> {
     }
 }
 
-// Keep the independent report facts explicit at the decode/report boundary.
-
 pub(super) struct GeometryReportFacts<'inputs> {
     pub(super) stats: &'inputs XtStats,
     pub(super) has_topology: bool,
     pub(super) has_unresolved_sub_bodies: bool,
-    /// The Deltas streams that do not resolve in full, with the reason.
     pub(super) unresolved_deltas: &'inputs BTreeMap<usize, String>,
     pub(super) tessellation_count: usize,
     pub(super) dialect_losses: &'inputs [LossNote],
     pub(super) notes: &'inputs [String],
 }
 
-/// Reports each model-wide geometric phase that stopped at its local work
-/// bound, and the intersection lanes geometric completion left incomplete.
-/// A bounded phase skipped its remaining items; decode continued.
 fn push_bounded_completion_losses(losses: &mut Vec<LossNote>, ir: &CadIr, stats: &XtStats) {
     let facts = completion_bound_facts(ir, stats);
     if facts.reports_bounded_completion() {
@@ -265,8 +259,6 @@ mod tests {
         });
     }
 
-    /// A part whose Deltas streams all resolve charges no Deltas loss, and
-    /// the loss of another part names each unresolved stream and its reason.
     #[test]
     fn only_unresolved_deltas_streams_are_charged() {
         use super::{build_geometry_report, GeometryReportFacts};

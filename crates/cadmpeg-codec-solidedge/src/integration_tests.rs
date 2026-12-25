@@ -31,7 +31,6 @@ const EPS_RING_VERTEX_MM: f64 = 1.0e-9;
 const MODELLER_DEFAULT_LINEAR_MM: f64 = 1.0e-5;
 /// The Parasolid modeller angular precision (`parasolid.md` §4).
 const MODELLER_ANGULAR_RADIANS: f64 = 1.0e-11;
-/// The null real of the kernel's binary encoding.
 const NULL_REAL: f64 = -3.14158e13;
 
 #[test]
@@ -226,7 +225,6 @@ fn one_body_with_two_solid_regions_stays_one_body() {
     assert_geometry_valid(ir);
 }
 
-/// The stored span of `field` in the first `kind` node of `partition`.
 fn first_field_range(partition: &[u8], kind: u16, field: &str) -> std::ops::Range<usize> {
     cadmpeg_parasolid::records::PrimaryRecords::read(partition)
         .unwrap()
@@ -238,7 +236,6 @@ fn first_field_range(partition: &[u8], kind: u16, field: &str) -> std::ops::Rang
         .unwrap()
 }
 
-/// The cavity solid whose face 7 states no orientation.
 fn cavity_with_unoriented_face() -> Vec<u8> {
     let mut partition = test_support::solid_with_cavity_partition();
     let range = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
@@ -253,7 +250,6 @@ fn cavity_with_unoriented_face() -> Vec<u8> {
     partition
 }
 
-/// The sphere partition that names schema version `version`.
 fn sphere_partition_of_schema(version: [u8; 5]) -> Vec<u8> {
     let mut partition = test_support::sphere_partition();
     let schema = partition
@@ -282,8 +278,6 @@ fn void_region_that_owns_a_face_transfers_as_its_own_region() {
     let result = decode_partition(test_support::solid_with_cavity_partition());
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
-    // The solid region and the cavity region; the exterior void region owns
-    // no face and transfers no region.
     assert_eq!(ir.geometry.regions.len(), 2);
     assert_eq!(ir.geometry.shells.len(), 2);
     assert_eq!(ir.geometry.faces.len(), 2);
@@ -626,8 +620,6 @@ fn a_partition_with_a_broken_sector_chain_leaves_a_stub_with_the_digest_of_its_s
     let broken = test_support::sphere_partition();
     let mut bytes =
         test_support::with_partitions(&[broken.clone(), test_support::sphere_partition()]);
-    // The first partition runs from sector 2 to sector 9. The allocation table
-    // is sector 18. Sector 4 now leads back to sector 3.
     put_u32(&mut bytes, 19 * 512 + 4 * 4, 3);
     let result = test_support::decode(bytes);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
@@ -842,7 +834,6 @@ fn body_resolution_sets_document_linear_tolerance_in_millimetres() {
     assert_geometry_valid(result.ir());
 }
 
-/// A sphere partition whose BODY stores `resolution` metres as `res_linear`.
 fn sphere_partition_with_resolution(resolution: f64) -> Vec<u8> {
     let mut partition = test_support::sphere_partition();
     let range = first_field_range(&partition, node_type::BODY, "res_linear");
@@ -904,8 +895,6 @@ fn invalid_body_resolution_keeps_geometry_and_reports_a_loss() {
     assert_geometry_valid(result.ir());
 }
 
-/// The sphere partition under an embedded schema whose BODY declaration
-/// deletes `res_linear`.
 fn sphere_partition_without_resolution() -> Vec<u8> {
     let base = test_support::sphere_partition();
     let records = cadmpeg_parasolid::records::PrimaryRecords::read(&base)
@@ -1000,9 +989,6 @@ fn empty_partition_preserves_stated_body_resolution() {
     }
 }
 
-/// A swept ring face whose edge has neither a vertex nor a carrier is
-/// dropped with its loop; its surface leaves with it, and the charge names
-/// the surface's procedural construction among the records dropped.
 #[test]
 fn a_dropped_swept_face_names_the_construction_of_its_surface() {
     let kept = decode_partition(test_support::swept_ring_partition(NULL_REAL));
@@ -1479,13 +1465,10 @@ fn an_older_entry_states_the_construction_role_in_a_construction_partition() {
             .map(|loss| loss.message.contains("without the construction role"))
             .collect::<Vec<_>>()
     };
-    // The entry states the role of the only body, so the partition needs no note.
     assert_eq!(notes(2), [false]);
     assert_eq!(notes(1), [true]);
 }
 
-/// The `body.construction` messages of a decode, and the node and partition of
-/// each body that the body identifiers state.
 fn construction_notes(result: &cadmpeg_ir::codec::DecodeResult) -> (Vec<String>, Vec<(u64, u64)>) {
     use crate::loss::SolidEdgeLossCode::BodyConstruction;
     let mut messages: Vec<String> = result

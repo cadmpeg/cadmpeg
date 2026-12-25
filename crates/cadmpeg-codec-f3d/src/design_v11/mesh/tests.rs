@@ -13,7 +13,6 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 
 const BODY: u32 = 80;
 
-/// A mesh operation whose source group lists `bodies`.
 fn document(settings: DesignMeshSettings, bodies: &[u32]) -> Document {
     let mut scope = scope(DesignFeatureKind::native(settings.scope_kind()));
     scope.mesh_operation = Some(DesignMeshOperation {
@@ -35,13 +34,10 @@ fn document(settings: DesignMeshSettings, bodies: &[u32]) -> Document {
     Document::new([scope])
 }
 
-/// Give the last parameter of `document` the owner record `record`.
 fn place(document: Document, record: u32) -> Document {
     place_last_parameter(document, record, 0.0)
 }
 
-/// A reduce that selects `target`. Its tolerance is 0.1 mm, its proportion
-/// 25 percent and its face count 100.
 fn reduce(target: u32) -> Document {
     let settings = DesignMeshSettings::Reduce {
         tolerance_owner: Some(11),
@@ -181,8 +177,6 @@ fn a_reverse_normals_and_a_remove_state_each_source_body() {
     }
 }
 
-/// A null output reference keeps the mesh geometry, which the operation does
-/// not state. A remove stores no geometry reference.
 #[test]
 fn an_operation_that_makes_no_mesh_is_reported() {
     let without_output = |mut document: Document| {
@@ -221,7 +215,6 @@ fn a_source_member_of_another_selection_form_keeps_the_feature_native() {
     }
 }
 
-/// The native parameter stores its count as a number.
 #[test]
 fn a_face_count_target_states_an_integer_parameter() {
     let mut document = reduce(2);
@@ -334,7 +327,6 @@ fn a_repair_keeps_its_rebuild_settings_as_options_only_where_it_rebuilds() {
     );
 }
 
-/// A remesh to a density of 0.3 or, with `target` 1, to an edge length.
 fn remesh(target: u32, edge_length: f64, shape: Option<f64>) -> Document {
     let settings = DesignMeshSettings::Remesh {
         density_owner: (target == BY_DENSITY).then_some(11),
@@ -414,7 +406,6 @@ fn a_remesh_reports_the_values_that_it_does_not_state() {
     assert!(unread.stated().lost("the density"));
 }
 
-/// A combine of the target body with two tool bodies in two groups.
 fn combine(operation: u32, algorithm: Option<u32>, keep_tools: u8) -> Document {
     let settings = DesignMeshSettings::Combine {
         operation,
@@ -491,7 +482,6 @@ fn a_combine_reports_an_unread_tool_and_a_result_in_another_component() {
     assert_eq!(names(tools), [91]);
 }
 
-/// A plane cut whose construction group 100 selects the work plane 601.
 fn plane_cut(cut: u32, fill: u32, side: u8, matrix: [f64; 16]) -> Document {
     let settings = DesignMeshSettings::PlaneCut {
         cut,
@@ -588,7 +578,6 @@ fn a_plane_cut_keeps_the_selectors_that_have_no_neutral_form() {
     );
 }
 
-/// The stored matrix moves the selected plane by a rule that is not read.
 #[test]
 fn a_moved_cutting_plane_is_no_neutral_plane() {
     let mut matrix = IDENTITY;
@@ -721,7 +710,6 @@ fn located(value: u32) -> crate::records::identity::Located<u32> {
     crate::records::identity::Located { value, offset: 0 }
 }
 
-/// The stored fields of a generation with two bounds and no listed group.
 fn face_groups_of_one_mesh() -> DesignMeshFaceGroups {
     DesignMeshFaceGroups {
         bound_owners: vec![Some(12), Some(13)],
@@ -733,7 +721,6 @@ fn face_groups_of_one_mesh() -> DesignMeshFaceGroups {
     }
 }
 
-/// A generation on `bodies` whose parameters have the owner records 12 and 13.
 fn face_group_generation(stored: DesignMeshFaceGroups, bodies: &[u32]) -> Document {
     let mut scope = scope(DesignScopePayload::GenerateFaceGroups(Some(stored)));
     if !bodies.is_empty() {

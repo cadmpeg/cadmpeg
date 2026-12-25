@@ -39,10 +39,6 @@ fn after_feature(name: &str) -> Value {
     json!({"kind": "after", "value": {"kind": "feature", "value": key("feature", name)}})
 }
 
-/// A timeline holding the body container `body`, which holds the datum `a`
-/// and rolls back at its end, then the feature `b` whose one input picks
-/// `pick` at the end of `body`. One evaluation stores the state after `a`:
-/// the unit cube, its first face named by `a`.
 fn rolled_back(pick: &Value) -> CadIr {
     let a = feature(
         "a",
@@ -137,7 +133,6 @@ fn a_pick_at_the_end_of_an_ordered_container_resolves_at_its_rollback() {
     );
 }
 
-/// The planes `a` and `b`, `b` with one more input.
 fn plane_b_with(extra: Value) -> CadIr {
     let mut features = planes();
     features[1] = feature(
@@ -241,13 +236,10 @@ fn a_parameter_ratio_is_on_an_at_parameter_input_that_picks_one_edge() {
     );
 }
 
-/// The axis datum `a` on the X axis, then the plane datum `b` whose one
-/// input is `AtParameter` at `ParameterRatio` 0.5 of `pick`.
 fn ratio_on(pick: Value) -> CadIr {
     ratio_after(Vec::new(), pick)
 }
 
-/// [`ratio_on`] with `between` ordered after `a` and before `b`.
 fn ratio_after(between: Vec<crate::design::feature::Feature>, pick: Value) -> CadIr {
     let mut axis = plane_datum(construction(vec![input(
         "coincident",
@@ -268,8 +260,6 @@ fn ratio_after(between: Vec<crate::design::feature::Feature>, pick: Value) -> Ca
     timeline(features)
 }
 
-/// [`ratio_on`] picking the entity `e`, whose curve is `curve`, of the
-/// sketch of a sketch feature `s` between `a` and `b`.
 fn ratio_on_sketch_entity(curve: &Value) -> CadIr {
     let mut ir = ratio_after(
         vec![feature(
@@ -409,9 +399,6 @@ fn an_endless_line_takes_no_ratio() {
     assert_finding(&ratio, Check::Design, Severity::Error, ENDLESS);
 }
 
-/// The named unit cube with a linear pattern `p` of `run` after `b`, the
-/// current state after `p`, and its first face named as instance `instance`
-/// of `a`'s face.
 fn patterned(run: &Value, instance: &[i32]) -> CadIr {
     patterned_in(
         &json!({"kind": "linear", "value": {"first": {
@@ -422,7 +409,6 @@ fn patterned(run: &Value, instance: &[i32]) -> CadIr {
     )
 }
 
-/// As [`patterned`], with the pattern laid out along an unread path.
 fn path_patterned(run: &Value, instance: &[i32]) -> CadIr {
     patterned_in(
         &json!({"kind": "path", "value": {
@@ -553,10 +539,6 @@ fn a_composite_mirror_or_scale_stage_counts_its_coordinate_from_zero() {
     }
 }
 
-/// Interim, gap 20261119-ERR1-C-H6-2: an unread side of a `Path` run may be
-/// `Against`, which reaches the seed's step count, so its upper bound is the
-/// greater of `last` and a literal seed, and there is none for a parameter
-/// seed.
 #[test]
 fn a_path_run_with_unread_sides_reaches_its_seed() {
     let run = |seed: Value| {
@@ -592,9 +574,6 @@ fn a_path_run_with_unread_sides_reaches_its_seed() {
     );
 }
 
-/// Part 10: `Picked.resolved` occurs only where the anchored state is
-/// stored. `b`'s input is anchored `Input`, the state after `a`, which no
-/// current state and no evaluation stores.
 #[test]
 fn a_pick_states_resolved_only_where_its_anchored_state_is_stored() {
     const UNSTORED: &str =
@@ -682,7 +661,6 @@ fn a_pick_resolution_enforces_alias_and_unresolved_invariants() {
         "a pick states `candidates`, but the document stores no state at its anchor",
     );
 
-    // Canonical precedes alias in a valid selection; reversing in Ordered fails.
     let mut stored = plane_b_with(input("offset", None, Some(length(1.0))));
     let records = crate::examples::unit_cube().unwrap().geometry;
     let face = EntityRef::Face(records.faces[0].id.clone());

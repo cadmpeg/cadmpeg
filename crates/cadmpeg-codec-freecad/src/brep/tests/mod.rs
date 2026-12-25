@@ -234,7 +234,6 @@ fn indirect_surface_frames_turn_the_neutral_normal_around() {
         let text = format!("{kind} {}", tokens.join(" "));
         read_surface(&mut TextLexer::new(&text), 0, 1).expect("analytic surface")
     };
-    // Origin, axis, x direction, then a y direction along or against axis × x.
     let direct = ["0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "1", "0"];
     let indirect = ["0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0"];
     assert!(!parse(1, &direct).normal_reversed());
@@ -247,7 +246,6 @@ fn indirect_surface_frames_turn_the_neutral_normal_around() {
     assert!(!cylinder(&direct).normal_reversed());
     let indirect_cylinder = cylinder(&indirect);
     assert!(indirect_cylinder.normal_reversed());
-    // A trimmed or offset surface keeps its basis's normal.
     let trimmed = crate::brep::TextSurface::Trimmed {
         parameter_ranges: [[0.0, 1.0], [0.0, 1.0]]
             .map(|range| range.map(|value| FiniteReal::new(value).unwrap())),
@@ -354,7 +352,6 @@ fn binds_only_the_direct_shape_entry_as_typed_payload() {
     assert!(matches!(payloads[0].payload, ShapePayload::Empty));
 }
 
-/// A persisted geometry property `name` of object `Shape`.
 fn shape_property(name: &str, type_name: &str, side_entries: &[&str], xml: &str) -> PropertyRecord {
     PropertyRecord {
         id: crate::native::native_id("property", format!("Shape:{name}")),
@@ -470,8 +467,6 @@ fn rejects_invalid_recursive_curve_domains() {
     assert!(error.to_string().contains("direction is zero"));
 }
 
-/// The binary records of [`rejects_invalid_recursive_curve_domains`] and their
-/// surface forms: a kind byte and the values before the basis.
 #[test]
 fn a_binary_record_refuses_a_reversed_range_and_a_zero_direction() {
     let record = |kind: u8, values: &[f64], basis: &[f64]| {

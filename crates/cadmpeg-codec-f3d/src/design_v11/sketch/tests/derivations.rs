@@ -7,8 +7,6 @@ use super::super::Incidence;
 use super::*;
 use crate::records::sketch_geometry::SketchDerivation;
 
-/// A derivation record of flag `projected` and kind word `kind` that made
-/// the records `results`.
 fn derivation(projected: bool, kind: u32, results: &[u32]) -> SketchDerivation {
     SketchDerivation {
         id: format!("{STREAM}:sketch-derivation#100"),
@@ -28,9 +26,6 @@ fn derivation(projected: bool, kind: u32, results: &[u32]) -> SketchDerivation {
     }
 }
 
-/// The model's sketch with the line, the circle, and the point `p0` stored
-/// as the curve records 10 and 11 and the point record 1, restated with the
-/// derivations `derivations`.
 fn derived(derivations: &[SketchDerivation]) -> (super::super::Sketches, Vec<LossNote>) {
     let mut model = model();
     for (entity, record) in model
@@ -232,7 +227,6 @@ fn restate_derivation_sources_withdraws_or_updates_losses_from_resolution_state(
         ..Default::default()
     };
 
-    // Still unresolved: loss remains unchanged.
     super::super::restate_derivation_sources(&design, &mut losses);
     assert!(names(
         &losses,
@@ -240,7 +234,6 @@ fn restate_derivation_sources_withdraws_or_updates_losses_from_resolution_state(
         &format!("2 derived entities of sketch {SKETCH}")
     ));
 
-    // Resolve one of two derived entities: loss updates to 1 remaining.
     let face = cadmpeg_ir::design::refs::EntityRef::Face(
         cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#6514").unwrap(),
     );
@@ -267,7 +260,6 @@ fn restate_derivation_sources_withdraws_or_updates_losses_from_resolution_state(
         &format!("1 derived entities of sketch {SKETCH}")
     ));
 
-    // Resolve the second derived entity: loss is withdrawn completely.
     for candidate in &mut design.sketch_entities {
         if candidate.id.as_str() == entity("circle") {
             if let EntityDefinition::Defined { form, .. } = &mut candidate.definition {

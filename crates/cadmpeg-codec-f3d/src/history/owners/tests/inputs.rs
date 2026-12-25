@@ -40,7 +40,6 @@ const CONTEXT: &str = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
 const HOLE_AT_SKETCH_POINTS: u32 = 13;
 const HOLE_AT_FACE_POINT: u32 = 10;
 
-/// An input of a point that names the point of a sketch.
 fn sketch_point() -> DesignWorkPointInput {
     let selection = DesignWorkPointSketchPointSelection::try_new(
         42,
@@ -69,7 +68,6 @@ fn sketch_point() -> DesignWorkPointInput {
     DesignWorkPointInput::try_new(42, 0, Some(Box::new(carrier))).unwrap()
 }
 
-/// An input of a point that names the work plane `scope`.
 fn work_plane(scope: u32) -> DesignWorkPointInput {
     let selection = DesignWorkPointPlaneSelection::try_new(
         42,
@@ -95,7 +93,6 @@ fn work_plane(scope: u32) -> DesignWorkPointInput {
     DesignWorkPointInput::try_new(42, 0, Some(Box::new(carrier))).unwrap()
 }
 
-/// An input of a point that names a vertex of `state`.
 fn vertex(state: i64) -> DesignWorkPointInput {
     let mut recipe: crate::records::feature::work_geometry::DesignVertexRecipe =
         json::from_value(cadmpeg_core::json!({
@@ -122,7 +119,6 @@ fn vertex(state: i64) -> DesignWorkPointInput {
 }
 
 impl Document {
-    /// Draw a point in `sketch`.
     fn draw(&mut self, sketch: &SketchId) {
         let id = "f3d:test:point#7".try_into().unwrap();
         let geometry = SketchGeometry::point(Point2::new(1.0, 2.0)).unwrap();
@@ -131,7 +127,6 @@ impl Document {
         self.sketches.entities.push(point);
     }
 
-    /// Make the point `record` the one that `input` names.
     fn point(&mut self, record: u32, input: DesignWorkPointInput) {
         let rule = DesignWorkPointRuleForm::Native {
             reference_type: 99,
@@ -149,7 +144,6 @@ impl Document {
         }
     }
 
-    /// Make the Hole `record` one at the point of a sketch.
     fn drill(&mut self, record: u32, reference_type: u32) {
         let mut hole: DesignHoleConstruction = json::from_value(cadmpeg_core::json!({
             "point_record_index": 1, "point_record_byte_offset": 2,
@@ -174,7 +168,6 @@ impl Document {
         }
     }
 
-    /// Give the feature `scope` an operand that names the body `slot`.
     fn take_body(&mut self, scope: u32, slot: i64) {
         let owner = DesignOperandOwner::Group {
             group_record_index: scope + 3999,
@@ -183,8 +176,6 @@ impl Document {
         self.operand(scope, owner, Some(slot));
     }
 
-    /// Give the feature `scope` an operand that resolves to the body `slot`,
-    /// and whose recipe names the body 3 of the input state.
     fn operand(&mut self, scope: u32, owner: DesignOperandOwner, slot: Option<i64>) {
         let record_index = scope + 4000;
         let operand = DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
@@ -223,8 +214,6 @@ impl Document {
             .push(operand.unwrap());
     }
 
-    /// Add a history of `states`, the newest first, each with the bodies that
-    /// it holds and their versions.
     fn record(&mut self, name: &str, states: &[(i64, &[(i64, i64)])]) {
         let rows = states.iter().map(|&(state_id, bodies)| {
             let state = AsmDeltaState {
@@ -438,7 +427,6 @@ fn a_body_of_another_history_belongs_to_the_one_state_that_inserts_it() {
     }
 }
 
-/// Make `scope` a Combine of one tool.
 fn combine(document: &mut Document, scope: u32, form: DesignCombineForm, creator: Option<u32>) {
     let node = |creating_scope_record_index| DesignCombineBodyNode {
         record_index: 901,
@@ -481,8 +469,6 @@ fn the_feature_that_creates_the_tool_of_a_moved_combine_moves() {
     assert_eq!(document.owner(15), Some(1));
 }
 
-/// A Chamfer 15 that makes the body 3, a Chamfer 17 that changes it, and a
-/// feature 20 of `kind` after a state that does not change it.
 fn changed_body(kind: DesignFeatureKind, result: &[(i64, i64)], input: &[(i64, i64)]) -> Document {
     let mut document = Document::new([
         (15, DesignFeatureKind::Chamfer),
@@ -569,8 +555,6 @@ fn the_recipe_family_of_a_combine_moves_the_feature_of_its_tool() {
     }
 }
 
-/// A sketch 15 that the extrusion 20 consumes, and the extrusion 25. The
-/// stored-frame group holds the bodies of both extrusions.
 fn sketch_of_an_unbound_component() -> (Document, SketchId, ProductDefinitionId) {
     let mut document = Document::new([
         (15, DesignFeatureKind::Sketch),
@@ -590,8 +574,6 @@ fn sketch_of_an_unbound_component() -> (Document, SketchId, ProductDefinitionId)
     (document, sketch, group)
 }
 
-/// The sketch of an extrusion that takes the stored-frame group of its bodies
-/// takes the group too, where both name one component definition record.
 #[test]
 fn a_sketch_takes_the_stored_frame_group_of_its_extrusion() {
     let unbound = StoredOwner::Unbound(31);
@@ -628,10 +610,6 @@ fn a_sketch_takes_the_stored_frame_group_of_its_extrusion() {
     }
 }
 
-/// A feature that names the component definition record of a stored-frame group
-/// takes the group without an output body, and not with one outside the group.
-/// The sketch that it shares with a feature of the group takes the group in both
-/// cases, and keeps the owner of a collection that lists it.
 #[test]
 fn the_features_of_one_unbound_component_share_its_stored_frame_group() {
     for (foreign, listed) in [(false, false), (true, false), (false, true)] {
@@ -670,9 +648,6 @@ fn the_features_of_one_unbound_component_share_its_stored_frame_group() {
     }
 }
 
-/// A sketch without a readable owner takes the component that the scope of its
-/// only consumer names, also where no body of the consumer moves it. A joint
-/// does not take its inputs along.
 #[test]
 fn a_sketch_without_a_readable_owner_follows_the_stated_owner_of_its_extrusion() {
     for (kind, owner) in [

@@ -68,7 +68,6 @@ impl TryFrom<ValueBlockWire> for ValueBlock {
 pub(crate) struct InlineBytes(NativeBytes);
 
 impl InlineBytes {
-    /// Inline length code.
     pub(crate) fn code(&self) -> Result<u8, &'static str> {
         let length = u8::try_from(self.0.len()).map_err(|_| "inline length exceeds byte range")?;
         0xe7_u8
@@ -206,20 +205,13 @@ pub(crate) enum ValueField {
     },
 }
 
-/// One property of an entity's group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Property<'b> {
-    /// Zero-based ordinal of the catalog entry that names the property.
     pub(crate) key: usize,
-    /// The bytes of the value with its token.
     pub(crate) value: &'b [u8],
-    /// The bytes of an inline value.
     pub(crate) inline: Option<&'b [u8]>,
 }
 
-/// The property groups of a `7C0B` payload in entity order: one group
-/// `<count> (<key field> <value>){count}` for each entity. `None` where a byte
-/// belongs to no group.
 pub(crate) fn groups(payload: &[u8]) -> Option<Vec<Vec<Property<'_>>>> {
     let mut groups = Vec::new();
     let mut at = 0;
@@ -239,11 +231,9 @@ pub(crate) fn groups(payload: &[u8]) -> Option<Vec<Vec<Property<'_>>>> {
     Some(groups)
 }
 
-/// Maximum nesting of counted values in one property value.
 // resource-cap: MAX_VALUE_DEPTH = 2
 const MAX_VALUE_DEPTH: usize = 16;
 
-/// The inline bytes and the end offset of the property value at `at`.
 fn property_value(payload: &[u8], at: usize, depth: usize) -> Option<(Option<&[u8]>, usize)> {
     let framed = |length_at: usize| {
         let length = usize::try_from(View::u32_le_at(payload, length_at)?).ok()?;
@@ -274,7 +264,6 @@ fn property_value(payload: &[u8], at: usize, depth: usize) -> Option<(Option<&[u
     (end <= payload.len()).then_some((None, end))
 }
 
-/// Parse every exact `7C0B` value block immediately followed by `7C02`.
 pub(crate) fn parse(bytes: &[u8]) -> Vec<ValueBlock> {
     blocks(bytes, 0x0b, 1, |frame| {
         let (terminator, payload) = bytes

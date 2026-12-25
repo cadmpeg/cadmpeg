@@ -5,8 +5,6 @@ use cadmpeg_ir::compare::floats_agree;
 use super::{mesh_options, CHORD_RATIO, MIN_CHORD_TOLERANCES};
 use crate::test_support::decode;
 
-/// A complete sphere has no vertices. The chord is a share of the diameter
-/// box, not the tessellator's 0.01 default.
 #[test]
 fn an_untrimmed_sphere_takes_its_chord_from_the_radius() {
     let decoded = decode(

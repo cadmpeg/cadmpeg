@@ -29,29 +29,23 @@ use crate::families::standard::trim_packet::handle_width;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::visualization_table::{VisualizationTable, VisualizationTables};
 
-/// Stored coordinates closer to zero than this value are zero.
 const ZERO_COORDINATE: f64 = 1.0e-9;
 
-/// A mesh vertex, by the bits of its coordinates.
 type Key = [u64; 3];
-/// A directed side of a mesh triangle, by vertex ordinal.
 type Segment = (u32, u32);
 
-/// The display triangles of one face.
 struct FaceMesh {
     triangles: Vec<Triangle>,
     /// The boundary cycles of the triangles, by vertex ordinal.
     cycles: Vec<Vec<u32>>,
 }
 
-/// The place of a boundary segment in the edge run that holds it.
 struct RunStep {
     coedge: CoedgeUse,
     step: usize,
     steps: usize,
 }
 
-/// Mesh vertices by coordinates, in order of first use.
 #[derive(Default)]
 struct Vertices(HashMap<Key, u32>);
 
@@ -81,8 +75,6 @@ pub(super) fn decode(main: &[u8], surfaces: &[u8]) -> Result<Option<PointRunMode
     }))
 }
 
-/// The solid of every face run, the faces that name a freeform carrier, and
-/// the ordinals of the faces with a fitted cone.
 fn assemble(
     main: &[u8],
     surfaces: &[u8],
@@ -157,8 +149,6 @@ fn assemble(
     Some((solids, freeform, fitted_cones))
 }
 
-/// The population of run `index`: runs and populations of one key pair in
-/// source order when their numbers are equal.
 fn population_of<'a>(
     runs: &[Tables],
     index: usize,
@@ -231,8 +221,6 @@ fn key_of(point: [f64; 3]) -> Key {
     })
 }
 
-/// The mesh of one trim packet. A triangle with a repeated corner holds no
-/// area and is left out.
 fn face_mesh(
     vertices: &mut Vertices,
     display: &VisualizationTable,
@@ -258,7 +246,6 @@ fn face_mesh(
     Some(FaceMesh { triangles, cycles })
 }
 
-/// The directed segments of a boundary cycle.
 fn cycle_segments(cycle: &[u32]) -> impl Iterator<Item = Segment> + '_ {
     cycle
         .iter()
@@ -266,8 +253,6 @@ fn cycle_segments(cycle: &[u32]) -> impl Iterator<Item = Segment> + '_ {
         .zip(cycle.iter().copied().cycle().skip(1))
 }
 
-/// The carrier of `record`, tested against every vertex of the face mesh, and
-/// whether it is a cone that the mesh gives.
 fn face_carrier(
     surfaces: &[u8],
     record: &StandardSurfaceRecord,
@@ -351,7 +336,6 @@ fn face_carrier(
     Some((face, cone_is_fitted))
 }
 
-/// The cone on a stored axis through every vertex of the face mesh.
 fn cone_through(mesh: &FaceMesh, on_axis: Point3, axis: Vector3) -> Option<SurfaceGeometry> {
     let corners = || mesh.triangles.iter().flatten();
     let section = |corner: &[f64; 3]| {
@@ -386,8 +370,6 @@ fn cone_through(mesh: &FaceMesh, on_axis: Point3, axis: Vector3) -> Option<Surfa
         .then_some(cone)
 }
 
-/// The vertex rows of both ends of every run. Each stored vertex is one point
-/// and ends a run.
 fn vertex_pairs(tables: &Tables) -> Option<Vec<(usize, usize)>> {
     let mut vertices = HashMap::new();
     for (index, vertex) in tables.vertices.iter().enumerate() {
@@ -409,8 +391,6 @@ fn vertex_pairs(tables: &Tables) -> Option<Vec<(usize, usize)>> {
     (used.len() == tables.vertices.len()).then_some(ends)
 }
 
-/// The edge run of every boundary segment of each face. One face boundary
-/// follows every run forward, one follows it backward, and no segment is left.
 fn boundary_steps(
     vertices: &mut Vertices,
     rows: &[Vec<[f64; 3]>],
@@ -452,7 +432,6 @@ fn boundary_steps(
         .then_some(steps)
 }
 
-/// The only face whose boundary holds every segment of a path.
 fn one_owner(segments: &[Segment], owners: &HashMap<Segment, Vec<usize>>) -> Option<usize> {
     let mut faces = owners.get(segments.first()?)?.clone();
     for segment in segments {
@@ -462,7 +441,6 @@ fn one_owner(segments: &[Segment], owners: &HashMap<Segment, Vec<usize>>) -> Opt
     <[usize; 1]>::try_from(faces).ok().map(|[face]| face)
 }
 
-/// The edge uses of each boundary cycle of one face.
 fn face_loops(mesh: &FaceMesh, steps: &HashMap<Segment, RunStep>) -> Option<FaceCycles> {
     let mut loops = Vec::with_capacity(mesh.cycles.len());
     for cycle in &mesh.cycles {
@@ -485,7 +463,6 @@ fn face_loops(mesh: &FaceMesh, steps: &HashMap<Segment, RunStep>) -> Option<Face
     Some(loops)
 }
 
-/// Whether the edges join all faces and the triangles hold a positive volume.
 fn is_one_closed_shell(loops: &[FaceCycles], meshes: &[FaceMesh]) -> bool {
     let uses = loops.iter().enumerate().flat_map(|(face, rings)| {
         let edges = rings.iter().flatten();

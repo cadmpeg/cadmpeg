@@ -9,8 +9,6 @@ use crate::validate::validate_neutral;
 
 const AGAINST_CURVE: &str = "edge runs against its curve";
 
-/// The unit cube with its first edge on a range-less degree-one NURBS curve
-/// through `poles`, given as positions of the edge's start and end vertices.
 fn cube_with_spline_edge(poles: impl FnOnce(Point3, Point3) -> Vec<Point3>) -> CadIr {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let position = |ir: &CadIr, vertex: &crate::ids::VertexId| {
