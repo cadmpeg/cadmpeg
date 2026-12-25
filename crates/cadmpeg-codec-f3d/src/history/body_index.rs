@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Prove complete body membership from one immutable historical topology.
-use super::topology_rows::{sole_owners, unique_rows};
+use super::topology_rows::sole_owners;
 use crate::history_records::fast_map::{FastMap, FastSet};
+use crate::history_records::keyed_rows::unique_rows;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 
 fn occurrence_counts(slots: &crate::history_records::PagedSlots) -> FastMap<i64, usize> {

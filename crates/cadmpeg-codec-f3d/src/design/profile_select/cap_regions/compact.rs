@@ -11,8 +11,8 @@ use super::{
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history::surface_rows::{Carrier, StateRows};
 use crate::history_records::fast_map::FastSet;
+use crate::history_records::surface_rows::{Carrier, StateRows};
 use crate::history_records::AsmHistoricalTopology;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;

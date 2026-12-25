@@ -978,8 +978,8 @@ pub(crate) fn decode_assets<'a>(
 
 /// Bind pre-decoded `.protein` assets, ACT entities, and Design assignments
 /// to resolved Design body-map bindings.
-pub(crate) fn bind_with_body_bindings<'a>(
-    ctx: &DecodeContext<'a>,
+pub(crate) fn bind_with_body_bindings(
+    ctx: &DecodeContext<'_>,
     assets: DecodedMaterialAssets,
     act_entities: &[ActEntity],
     assignments: &[DesignMaterialAssignment],

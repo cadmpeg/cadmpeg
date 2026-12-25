@@ -3077,4 +3077,5 @@ pub(crate) mod fast_map;
 pub(crate) mod framing;
 pub(crate) mod keyed_rows;
 pub(crate) mod states;
+pub(crate) mod surface_rows;
 pub(crate) mod tail;

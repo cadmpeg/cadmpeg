@@ -3,11 +3,8 @@
 //! that move them and from the bounded-face recipes of the group members.
 
 use crate::history::face_motion::FaceMotion;
-use crate::history::{
-    body_closures::stable_ref,
-    face_resolution::effective_faces,
-    surface_rows::{Carrier, StateRows},
-};
+use crate::history::{body_closures::stable_ref, face_resolution::effective_faces};
+use crate::history_records::surface_rows::{Carrier, StateRows};
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::face::DesignFaceOperand;
