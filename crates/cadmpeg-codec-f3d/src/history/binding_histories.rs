@@ -800,7 +800,7 @@ fn bind_post_related_history_sweep_workers(
     #[derive(Default)]
     struct PostBatch {
         shell_walls: Vec<(usize, super::shell_walls::ShellWallSelection)>,
-        vertices: Vec<super::vertex_recipes::VertexRecipeOutcome>,
+        vertices: Vec<Result<super::vertex_recipes::VertexRecipeOutcome, cadmpeg_core::CodecError>>,
         datums: Vec<Result<super::datum_inputs::Found, cadmpeg_core::CodecError>>,
         mirrors: Vec<super::selection::MirrorFacePlaneOutcome>,
         derivations: Vec<super::sketch_derivations::SketchDerivationPrimaryOutcome>,
@@ -834,8 +834,12 @@ fn bind_post_related_history_sweep_workers(
         scope_histories,
         histories,
     );
-    let (vertex_plan, vertex_jobs) =
-        super::vertex_recipes::prepare_vertex_recipe_history(scopes, timelines, histories);
+    let (vertex_plan, vertex_jobs) = super::vertex_recipes::prepare_vertex_recipe_history(
+        scopes,
+        timelines,
+        histories,
+        scope_histories,
+    );
     let datum_jobs = super::datum_inputs::prepare_datum_inputs(
         scopes,
         &datum_picks,
@@ -959,20 +963,22 @@ fn bind_post_related_history_sweep_workers(
                     }
                 }
             }
+            let mut recipe_topologies = super::recipe_index::RecipeTopologyCache::default();
             if !vertex_group.is_empty() {
                 super::vertex_recipes::visit_vertex_recipe_refs(
                     topology,
                     &vertex_group,
+                    &mut recipe_topologies,
                     &mut out.vertices,
                 );
             }
             if !datum_group.is_empty() {
                 super::datum_inputs::visit_datum_input_group(
                     all,
-                    history_index,
-                    previous_index,
+                    (history_index, previous_index),
                     topology,
                     &datum_group,
+                    &mut recipe_topologies,
                     &mut out.datums,
                 );
             }
