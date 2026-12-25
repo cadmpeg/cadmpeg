@@ -276,6 +276,7 @@ fn a_distance_is_read_along_its_axis_and_doubled_across_a_centerline() {
             between,
             along,
             doubled,
+            signed: false,
         })
     };
     let points = [Shape::point([1.0, 1.0]), Shape::point([4.0, 5.0])];

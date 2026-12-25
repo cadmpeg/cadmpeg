@@ -77,7 +77,11 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moSurfaceBodyRef_w" => |r| feature::bodyref(r),
         "moDerivedFeatRef_w" => |r| refs::derivedfeatref(r),
         "moBendSketchLineData_c" => |r| feature::bendsketchline(r),
-        "moBlend_c" => |r| either(r, feature::blend, feature::loft::loft),
+        "moBlend_c" => |r| {
+            let value = either(r, feature::blend, feature::loft::loft)?;
+            feature::loft::note_merge(r);
+            Ok(value)
+        },
         "moBlendCut_c" => |r| feature::loft::loft(r),
         "moBoss_c" => |r| feature::extrusion(r, "moExtrusion_c"),
         "moCStringHandle_c" => |r| idrep::cstringhandle(r),
