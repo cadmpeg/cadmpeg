@@ -320,9 +320,7 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
 struct Place {
     header: usize,
     kind_at: usize,
-    /// The objects, the face references and the context components read before its target.
     marks: [usize; 3],
-    /// The unit vector of the face or line that the direction names.
     direction: Option<[f64; 3]>,
 }
 
@@ -361,9 +359,6 @@ fn end_target(
 const FACE_REFERENCE: &str = "moSingleFaceRef_w";
 const POINT_REFERENCE: &str = "moPointRef_w";
 
-/// The target that the first object of the class `class` refers to, among the objects read from
-/// `objects` on, with the face references from `faces` and the context components from `contexts`
-/// on.
 fn target_of(
     r: &Reader<'_>,
     [objects, faces, contexts]: [usize; 3],
@@ -481,11 +476,9 @@ const HELD_POINT_LEAD: usize = 24;
 
 /// The bytes before a directed end's header: a little-endian u16 `3`.
 const DIRECTED_LEAD: [u8; 2] = [3, 0];
-/// The bytes of the direction's plane that can stand before that u16.
 const DIRECTED_PLANE_REST: usize = 16;
 /// The zero bytes that can stand before that u16 after the direction's line.
 const DIRECTED_LINE_ZEROS: usize = 8;
-/// The last end type of an end spec.
 const END_TYPE_LAST: u32 = 9;
 
 /// Whether an end spec's header and its two end types stand at `at`: u16 `0`, the direction
@@ -501,7 +494,6 @@ fn header_at(r: &Reader<'_>, at: usize) -> bool {
         && word(20, END_TYPE_LAST)
 }
 
-/// Where the header of an end spec with a direction stands, from `at` on.
 fn directed_header(r: &Reader<'_>, at: usize) -> Option<usize> {
     std::iter::once(DIRECTED_PLANE_REST)
         .chain((0..=DIRECTED_LINE_ZEROS).take_while(|&zeros| r.zeros(at, zeros)))
@@ -510,7 +502,6 @@ fn directed_header(r: &Reader<'_>, at: usize) -> Option<usize> {
         .map(|lead| lead + DIRECTED_LEAD.len())
 }
 
-/// Reads the reference of the end's direction, up to the end's header.
 fn direction(r: &mut Reader<'_>) -> Res<()> {
     r.end_direction = None;
     r.st.sk.set_end_direction(true);
@@ -537,7 +528,6 @@ fn direction(r: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-/// The body; `place` takes where the header and the end type stand.
 fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
     let directed = isclass(r, r.p, &["moDirectionSpec_c"])?;
     if directed {

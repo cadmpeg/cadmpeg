@@ -42,9 +42,7 @@ const DEFAULT_RADIUS: f64 = -1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum BendRadius {
-    /// Flag `1` with radius `-1.0`: the conversion's default radius.
     Default,
-    /// Flag `0` with its own radius, in metres.
     Own(f64),
 }
 
@@ -58,7 +56,6 @@ pub(crate) struct Conversion {
 pub(crate) struct Stated {
     pub(crate) thickness: f64,
     pub(crate) radius: f64,
-    /// The relief ratio that follows the four f64.
     pub(crate) relief_ratio: f64,
     pub(crate) fixed: Vec<FeatureInputComponentPathEntry>,
     pub(crate) bends: Vec<BendRadius>,

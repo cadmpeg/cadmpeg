@@ -538,8 +538,6 @@ fn reversed_intcurve_context_uses_the_parsed_cache_domain() {
     }
 }
 
-/// Decodes an `f3d` body with one face whose one edge runs on the intcurve
-/// `curve_tokens`.
 fn decode_one_edge(curve_tokens: Vec<Token>) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let record = |index, name: &str, tokens: Vec<Token>| Record {
         index,
@@ -1546,8 +1544,6 @@ fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
     }
 }
 
-/// A sum surface without a solved cache is fitted over the ranges of its two
-/// curves, so a conic operand states the angles over which it runs.
 #[test]
 fn a_cacheless_sum_of_a_conic_and_a_line_can_be_fitted() {
     let bounds = |bounds: Option<[f64; 2]>| match bounds {

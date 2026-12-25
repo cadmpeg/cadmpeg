@@ -338,8 +338,6 @@ struct SurfacePatchQueueEntry {
     diameter: f64,
     sequence: usize,
     patch: RationalBezierSurfacePatch,
-    /// The refined parameters from the patch center and their distance,
-    /// where they are already known.
     upper: Option<(FinitePoint2, f64)>,
 }
 
@@ -1633,9 +1631,6 @@ fn nurbs_curve_point_unsettled(
     nurbs_curve_point_from_basis(scratch, &basis, span, pole, weight)
 }
 
-/// The point, and the tangent through `ORDER`, of a possibly-rational
-/// B-spline as [`fast_nurbs`] forms them, with nothing paid; `None` leaves
-/// the evaluation to the exact path.
 fn fast_curve_lanes<const ORDER: usize, const RATIONAL: bool>(
     scratch: &decode::Scratch<'_, '_>,
     degree: u32,
@@ -2114,7 +2109,6 @@ impl ValidatedNurbsWeights {
     }
 }
 
-/// A rational weight copy has one value per control pole.
 fn validated_nurbs_curve_weights(curve: &NurbsCurve) -> Option<ValidatedNurbsWeights> {
     nurbs_curve_parameter_domain(curve)?;
     if curve.pole_rows().weight_at(0).is_none() {
@@ -2416,7 +2410,6 @@ pub fn fitted_nurbs_offset_frame_distance(
 
 struct PcurveDifferential {
     point: FinitePoint2,
-    /// The first derivative, or why it has no finite value.
     tangent: Result<FinitePoint2, EvaluationFailure<Point2>>,
     acceleration: Option<FinitePoint2>,
 }
@@ -2494,9 +2487,6 @@ fn nurbs_pcurve_differential_with(
     ))
 }
 
-/// The point at `t` of a possibly-rational B-spline over `count` planar
-/// poles, in the terms of [`nurbs_pcurve_differential_with`], which begins
-/// with this evaluation.
 fn nurbs_pcurve_point_with(
     scratch: &decode::Scratch<'_, '_>,
     degree: u32,
@@ -2514,8 +2504,6 @@ fn nurbs_pcurve_point_with(
     })())
 }
 
-/// A planar B-spline at a parameter: its span, its basis and its homogeneous
-/// base sum, with its finite point.
 struct NurbsPcurveBase {
     span: usize,
     basis: decode::SupportValues<f64>,
@@ -2523,8 +2511,6 @@ struct NurbsPcurveBase {
     point: [FiniteReal; 3],
 }
 
-/// The span, basis, base sum and finite point of a planar B-spline at `t`,
-/// or why it has no finite point there.
 fn nurbs_pcurve_base(
     scratch: &decode::Scratch<'_, '_>,
     degree: usize,
@@ -3497,17 +3483,6 @@ fn admit_derivative(derivative: Vector3) -> Result<FiniteVector3, EvaluationFail
     FiniteVector3::new(derivative).ok_or(EvaluationFailure::NonFinite(()))
 }
 
-/// The exact derivative of order `order` of a directly stored curve at `t`,
-/// or why it has none there.
-///
-/// A parameter that is not finite, a degenerate carrier, a polyline
-/// parameter outside its segments or at a vertex whose segments disagree,
-/// and a NURBS span of zero width have no derivative. A derivative that
-/// leaves the finite range is non-finite; it carries no value, because its
-/// readers carry the point instead.
-///
-/// The descent is bounded by [`PlacedCurve`](crate::geometry::PlacedCurve)
-/// construction; no arm follows an arena id.
 fn curve_derivative_evaluation(
     scratch: &decode::Scratch<'_, '_>,
     geometry: &SolvedCurveGeometry,
@@ -3675,10 +3650,6 @@ fn curve_derivative_unsettled(
     }
 }
 
-/// The products `scale * sinh(parameter)` and `scale * cosh(parameter)` of a
-/// [`scaled_sinh_cosh`] pair, each finite or the plain product it reached. A
-/// pair outside the finite range carries both plain products, so one of
-/// them can be finite.
 fn sinh_cosh_lanes(
     pair: Result<(FiniteReal, FiniteReal), (f64, f64)>,
 ) -> [Result<FiniteReal, f64>; 2] {
@@ -4264,11 +4235,7 @@ fn is_line_geometry(geometry: &SolvedCurveGeometry) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ConstructionParameter {
-    /// The carrier parameter.
     parameter: FiniteReal,
-    /// The carrier parameter's derivative with respect to the construction
-    /// parameter, or why it has no finite value. A line carrier forms it
-    /// apart from the parameter, which does not need it.
     derivative: Result<FiniteReal, EvaluationFailure<()>>,
 }
 
@@ -5045,8 +5012,6 @@ fn model_curve_parameter_near_point_with_tolerance(
         return Ok(None);
     };
     let supports = intersection.supports();
-    // The intersection tolerance bounds model-space distances, so it is a
-    // length. A caller that admits a larger residual keeps its bound.
     let own_tolerance = NonNegativeLength::from_assigned_real(intersection.tolerance());
     let admitted_tolerance = if own_tolerance.get() < tolerance.get() {
         tolerance
@@ -5184,8 +5149,6 @@ fn model_curve_parameter_near_point_with_tolerance(
     Ok(best_candidate)
 }
 
-/// Find a helix parameter near a caller-selected seed by bounded Newton
-/// refinement of the squared model-space distance.
 fn helix_parameter_near_point(
     ctx: &DecodeContext<'_>,
     target: Point3,
@@ -7837,21 +7800,14 @@ fn polar_angle_differential(
 
 struct PolarAngle {
     angle: FiniteReal,
-    /// The first derivative, or why it has no finite value.
     first: Result<FiniteReal, EvaluationFailure<f64>>,
-    /// The second derivative, where it is finite.
     second: Option<FiniteReal>,
 }
 
 struct PcurveEvaluation {
-    /// The point, or the point an evaluation that left the finite range
-    /// reached.
     point: Result<FinitePoint2, Point2>,
-    /// The first derivative, or why it has no finite value.
     tangent: Result<FinitePoint2, EvaluationFailure<Point2>>,
-    /// The second derivative, where it is finite.
     acceleration: Option<FinitePoint2>,
-    /// Refusal of work or scratch needed by the evaluated carrier.
     refusal: Option<EvaluationRefusal>,
 }
 
@@ -7912,8 +7868,6 @@ impl From<PcurveDifferential> for PcurveEvaluation {
     }
 }
 
-/// The value an evaluation reached: the finite value, the non-finite value,
-/// or NaN in each coordinate where no step reached one.
 fn reached_value(
     value: Result<FinitePoint2, EvaluationFailure<Point2>>,
 ) -> Result<Point2, EvaluationRefusal> {
@@ -7928,9 +7882,7 @@ fn reached_value(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PcurveOrder {
-    /// The point and its refusal alone.
     Point,
-    /// The point and its first two derivatives.
     Differential,
 }
 

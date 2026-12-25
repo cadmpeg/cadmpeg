@@ -55,7 +55,6 @@ mod geometric_relationship;
 
 pub(in crate::design_v11) use geometric_relationship::GeometricInputs;
 
-/// Millimetres per stored centimetre of a translation lane.
 const MM_PER_CM: f64 = 10.0;
 
 #[derive(Clone, Copy, Default)]
@@ -96,24 +95,17 @@ pub(super) struct Places<'a> {
     pub(super) occurrences: &'a [Occurrence],
     pub(super) parents: BTreeMap<OccurrenceId, OccurrenceId>,
     pub(super) owners: HashMap<&'a OccurrenceId, &'a ProductDefinitionId>,
-    /// The occurrence that each key names below the occurrence that holds it.
     by_parent: KeyedOccurrences<'a>,
-    /// The position of the occurrence that each key names below the definition
-    /// that lists it.
     by_definition: KeyedChildren<&'a ProductDefinitionId, usize>,
 }
 
-/// The end of a path of occurrence keys.
 pub(super) struct NamedPlace<'a> {
     pub(super) path: OccurrencePath,
-    /// The definition that the last occurrence places.
     pub(super) definition: &'a ProductDefinitionId,
-    /// The placement of that definition in the first owner, where it is finite.
     pub(super) placement: Option<Transform>,
 }
 
 impl<'a> NamedPlace<'a> {
-    /// The place of `owner` itself.
     fn at(owner: &'a ProductDefinitionId) -> Self {
         Self {
             path: OccurrencePath(Vec::new()),
@@ -122,7 +114,6 @@ impl<'a> NamedPlace<'a> {
         }
     }
 
-    /// Go down to `child`, an occurrence of the definition of this place.
     fn enter(&mut self, child: &'a Occurrence) {
         self.path.0.push(PathStep {
             occurrence: StepRef::Occurrence(child.id.clone()),
@@ -183,8 +174,6 @@ impl<'a> Places<'a> {
         Some(chain.into_iter().rev().collect())
     }
 
-    /// What the occurrences that `keys` name below `owner`, outermost first,
-    /// lead to. `None` where a key names no single child.
     pub(super) fn named(
         &self,
         keys: &[DesignOccurrenceKey],
@@ -202,9 +191,6 @@ impl<'a> Places<'a> {
         Some(named)
     }
 
-    /// What `keys` lead to below `owner` now. An occurrence that another
-    /// component holds since `keys` were stored is the one occurrence that the
-    /// last key names.
     pub(super) fn named_since(
         &self,
         keys: &[DesignOccurrenceKey],
@@ -219,7 +205,6 @@ impl<'a> Places<'a> {
         self.reached(&self.occurrences[last].id, owner)
     }
 
-    /// The place of `occurrence` below `owner`.
     fn reached(
         &self,
         occurrence: &OccurrenceId,
@@ -235,9 +220,6 @@ impl<'a> Places<'a> {
         Some(named)
     }
 
-    /// The present placements in `owner` of the component that `keys` name and of
-    /// `stated`, where that is another one. `None` where neither has one, or one
-    /// of them is not known.
     pub(super) fn present_placements(
         &self,
         keys: &[DesignOccurrenceKey],
@@ -269,8 +251,6 @@ impl<'a> Places<'a> {
         (!placements.is_empty()).then_some(placements)
     }
 
-    /// The path from `owner` to the one occurrence of `home`; `None` where
-    /// `home` is `owner`. `Err` where `owner` places `home` other than once.
     pub(super) fn placement(
         &self,
         home: &ProductDefinitionId,
@@ -418,10 +398,8 @@ impl<'a> Places<'a> {
 }
 
 pub(super) struct Inputs<'a> {
-    /// The joint that the joint feature of each scope binds, by scope id.
     bound: BTreeMap<&'a str, &'a ScopeJoint>,
     joints: HashMap<&'a JointId, &'a ScopeJoint>,
-    /// Each scope that a joint names, by scope id.
     scopes: HashMap<&'a str, Scope<'a>>,
     pub(super) places: Places<'a>,
     geometric: GeometricInputs<'a>,
@@ -429,7 +407,6 @@ pub(super) struct Inputs<'a> {
 
 struct Scope<'a> {
     source: Source<'a>,
-    /// The joints of the scope, in order.
     joints: Vec<&'a ScopeJoint>,
 }
 
@@ -858,19 +835,11 @@ fn framed(connector: &JointConnector) -> bool {
 }
 
 struct Site<'s, 'a> {
-    /// The definition the feature's connector paths start at.
     owner: &'s ProductDefinitionId,
-    /// The feature's definition when its paths start in an assembly.
     context_owner: Option<&'s ProductDefinitionId>,
-    /// The definition that owns the feature by its scope record, or else the
-    /// feature's component.
     stated: Option<&'s ProductDefinitionId>,
-    /// The definition a `Root` operand names: `stated`, or the scope's
-    /// definition where nothing states an owner.
     home: &'s ProductDefinitionId,
-    /// The definition of each feature of the scope, by feature id.
     definitions: &'s HashMap<String, ProductDefinitionId>,
-    /// The feature of the scope that binds each joint.
     coupled: &'s HashMap<&'a JointId, FeatureId>,
     inputs: &'s Inputs<'a>,
 }
@@ -1507,8 +1476,6 @@ fn limits(
     entries
 }
 
-/// The limits and rest that one lane states on `axis`, in radians or
-/// millimetres. The names of its native values start with `prefix`.
 fn lane_limits(
     axis: Option<FreeAxis>,
     lanes: &DesignJointLimitLanes,
@@ -1573,8 +1540,6 @@ fn lane_limits(
     axis_limits(axis?, bounds, rest)
 }
 
-/// The entry of `axis` with its range and rest in radians or millimetres,
-/// when it states either.
 fn axis_limits(
     axis: FreeAxis,
     bounds: Option<(f64, f64)>,

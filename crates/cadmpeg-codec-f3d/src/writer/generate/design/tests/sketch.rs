@@ -692,8 +692,6 @@ fn sketch_relations_decode_by_kind() {
     );
 }
 
-/// A sketch on Front (`XY`) whose source origin lies at `origin`, with a
-/// point at the source origin that a relation joins to the sketch origin.
 fn origin_sketch(origin: [f64; 3]) -> (CadIr, SketchConstraintId) {
     let mut ir = scoped_cube();
     let mut sketch = Source::new(
@@ -762,9 +760,6 @@ fn a_relation_on_the_sketch_origin_names_the_origin_point_and_decodes_back() {
     );
 }
 
-/// A sketch on `plane` with source axes `x` and `y`: a line along each axis
-/// and a point pair along each, with a horizontal and a vertical relation on
-/// each line and pair.
 fn oriented(
     name: &'static str,
     plane: PrincipalEntity,
@@ -1445,9 +1440,6 @@ fn name_sketch(ir: &mut CadIr, index: usize, feature: Option<&str>, sketch: Opti
         .name = sketch.map(str::to_owned);
 }
 
-/// A feature name with a control character over a sketch name that the slot
-/// holds: the sketch name is written, and the feature name is reported with
-/// the reason that the writer stores the other name.
 #[test]
 fn an_unstorable_feature_name_gives_way_to_the_sketch_name() {
     let (mut ir, _) = scoped_sketches();

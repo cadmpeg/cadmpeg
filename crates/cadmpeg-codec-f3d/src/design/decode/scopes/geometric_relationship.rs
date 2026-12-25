@@ -76,23 +76,16 @@ struct Reader<'a, 't> {
 
 struct PointRead {
     selection: u32,
-    /// The construction rule of the point.
     rule: u32,
-    /// The point in centimetres.
     position: [f64; 3],
-    /// The operation tables of the point's two locators.
     tables: [u32; 2],
-    /// The asset and context UUID bytes of the point's selection.
     identity: Vec<u8>,
 }
 
 struct Side {
     record: DesignGeometricSide,
-    /// The operation tables of the group's two locators and of the point's.
     group_tables: [u32; 2],
     point_tables: [u32; 2],
-    /// The asset and context UUID bytes of the group's selection and the
-    /// point's selection.
     group_identity: Vec<u8>,
     point_identity: Vec<u8>,
 }
@@ -111,8 +104,6 @@ impl<'a> Reader<'a, '_> {
         Some(self.source.child(start, paired)?.window())
     }
 
-    /// The bytes of a record from its indexed header to the next indexed
-    /// header.
     fn open_frame(&self, index: u32) -> Option<&'a [u8]> {
         let start = *self.records.offsets(index).first()?;
         let end = self
@@ -122,8 +113,6 @@ impl<'a> Reader<'a, '_> {
         Some(self.source.child(start, end)?.window())
     }
 
-    /// The operation table that an operand locator names. A locator ends at
-    /// its first path record.
     fn locator_table(&self, index: u32) -> Option<u32> {
         let bytes = self.open_frame(index)?;
         if !self.has_type(index, LOCATOR_TYPE, 5)

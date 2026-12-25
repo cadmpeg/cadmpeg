@@ -40,16 +40,10 @@ use super::{
 
 const CIRCLE_TOLERANCE: f64 = 2e-3;
 const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
-/// Largest sine of the angle between two cylinder axes that count as parallel.
 const EPS_PARALLEL_AXES_SINE: f64 = 1.0e-5;
 
-/// The largest vertex miss that an edge states as its tolerance.
 const EDGE_TOLERANCE_LIMIT_MM: f64 = 0.1;
 
-/// Keeps the edges whose curve misses a stored vertex.
-///
-/// Such an edge states a small miss as its tolerance. With a larger miss it
-/// keeps the curve without a parameter range.
 pub(super) fn state_edge_curve_misses<Storage: cadmpeg_ir::annotations::AnnotationStorage>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -694,8 +688,6 @@ pub(super) fn standard_native_support_witness(
     Ok((first.distance_squared(second).sqrt() <= SUPPORT_AGREEMENT_TOLERANCE).then_some(first))
 }
 
-/// The angle of `point` on a circle or an ellipse. `None` for a point farther
-/// than [`ANALYTIC_CURVE_ENDPOINT_TOLERANCE`] from the curve point there.
 pub(super) fn standard_analytic_curve_angle(
     geometry: &CurveGeometry,
     point: Point3,

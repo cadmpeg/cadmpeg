@@ -207,7 +207,6 @@ pub(super) fn edge_carrier(
         interval,
         approximated: false,
     };
-    // A stored interval can start anywhere on a periodic curve.
     let conic = |geometry, interval| {
         canonical_conic_range(interval, seam_allowance(IncreasingParameterInterval::TURN))
             .map(|interval| carrier(geometry, interval))
@@ -311,13 +310,9 @@ pub(super) fn edge_carrier(
 }
 
 struct Turn {
-    /// The axis the angles turn about.
     axis: V3,
-    /// The direction at angle zero.
     reference: V3,
-    /// The centre.
     centre: V3,
-    /// The radii along the reference and the transverse directions.
     radii: [f64; 2],
 }
 
@@ -351,9 +346,7 @@ impl Turn {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Transfer {
-    /// `(u', v') = M (u, v) + c`.
     Map([[f64; 2]; 2], [f64; 2]),
-    /// The pcurves are in a NURBS form's parameters and are omitted.
     Omit,
 }
 
@@ -363,7 +356,6 @@ pub(super) struct SurfaceCarrier {
     pub(super) geometry: SolvedSurfaceGeometry,
     pub(super) transfer: Transfer,
     pub(super) agrees: bool,
-    /// The procedural definition that the carrier drops.
     pub(super) reduced: Option<SolidcraftLossCode>,
 }
 
@@ -522,7 +514,6 @@ pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
         agrees: true,
         reduced: None,
     };
-    // The net is the carrier of a surface with a procedural definition.
     let reduced = |code| {
         let form = face
             .nurbs
@@ -710,8 +701,6 @@ mod tests {
         assert!((middle[0] - middle[1]).abs() < 1e-12);
     }
 
-    /// The range of an ellipse of semi-axes 2 and 1 from `ends`, with the
-    /// form's middle point at `middle`.
     fn ellipse_range(ends: [V3; 2], middle: V3) -> [f64; 2] {
         let edge: Edge = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
             "curve": {"kind": "ellipse", "radii": [2.0, 1.0],

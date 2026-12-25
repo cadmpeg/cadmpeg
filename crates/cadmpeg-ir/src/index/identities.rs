@@ -282,13 +282,11 @@ impl IdentitySet for super::ModelIndex<'_> {
 
 pub(crate) struct BorrowedIdentities<'ir, T = ()> {
     slots: HashMap<&'ir str, Slots<T>, FastBuildHasher>,
-    /// Number of slots, counting every duplicate of an identity.
     len: usize,
 }
 
 struct Slots<T> {
     first: T,
-    /// Duplicate slots after `first`; empty, and unallocated, for a unique identity.
     later: Vec<T>,
 }
 

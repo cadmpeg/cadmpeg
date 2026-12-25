@@ -66,8 +66,6 @@ impl SegmentRow {
 pub(crate) struct SegmentRows {
     rows: Vec<SegmentRow>,
     identities: BTreeMap<u32, Option<usize>>,
-    /// Byte offset in the original stream of the first row the reader did
-    /// not read, or of the end of the rows it read.
     rows_end: usize,
 }
 

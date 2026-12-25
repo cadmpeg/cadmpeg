@@ -83,7 +83,6 @@ fn nodes_expose_their_fields_by_schema_name() {
     });
 }
 
-/// A scalar pointer field descriptor of an edit program.
 fn descriptor(bytes: &mut Vec<u8>, op: u8, name: &[u8], class: u16) {
     bytes.push(op);
     bytes.push(u8::try_from(name.len()).unwrap());
@@ -253,8 +252,6 @@ fn mesh_body_layout_is_the_33_34_35_or_36_field_list() {
     });
 }
 
-/// The one BODY that `declaration` and `fields` frame has the fields `check`
-/// reads and no mesh body layout.
 #[track_caller]
 fn assert_body_lacks_mesh_layout(
     declaration: Vec<u8>,
@@ -321,7 +318,6 @@ fn mesh_body_layout_needs_a_pointer_child() {
     });
 }
 
-/// A base-schema `KNOT_SET` (128): its variable `knots` field, counted before the index.
 fn knot_set(index: u16, knots: &[f64]) -> Vec<u8> {
     let mut bytes = vec![0, 128, 255];
     bytes.extend_from_slice(&u32::try_from(knots.len()).unwrap().to_be_bytes());

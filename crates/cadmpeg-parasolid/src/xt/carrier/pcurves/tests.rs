@@ -361,7 +361,6 @@ fn a_deferred_fin_pcurve_that_missed_before_completion_and_stays_unevaluated_sta
     assert!(ir.geometry.coedges[0].pcurves.is_empty());
 }
 
-/// The surfaces of the faces that use `edge` in `ir`.
 fn edge_face_surfaces(ir: &CadIr, edge: &EdgeId) -> Vec<SurfaceId> {
     ir.geometry
         .coedges

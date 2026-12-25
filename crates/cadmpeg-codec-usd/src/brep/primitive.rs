@@ -40,10 +40,7 @@ impl Axis {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Segment {
     Line,
-    /// An arc of the circle about the axis point at height `center`.
-    Arc {
-        center: f64,
-    },
+    Arc { center: f64 },
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {

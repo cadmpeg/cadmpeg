@@ -309,7 +309,6 @@ fn a_face_whose_surface_names_no_record_is_given_up_in_its_result_record() {
     }
 }
 
-/// A part or assembly record translated by `z` millimetres.
 fn scene_record(name: &str, has_features: bool, z: f64) -> crate::placement::SceneRecord {
     use crate::placement::Role;
     crate::placement::SceneRecord {

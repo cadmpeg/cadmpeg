@@ -30,12 +30,9 @@ pub(super) mod kind {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Item<'a> {
     Null,
-    /// One identity token. The kind of the property gives its meaning.
     Integer(i32),
     Real(f64),
     Text(Text<'a>),
-    /// The stored identity of an entity. `None` where the item has the local
-    /// form.
     Identity(Option<&'a [u8]>),
 }
 
@@ -54,9 +51,7 @@ pub(crate) enum PropertyValue<'a> {
 
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Properties<'a> {
-    /// The properties before the first byte that belongs to none.
     table: Vec<(&'a str, PropertyValue<'a>)>,
-    /// A byte of the payload belongs to no property.
     truncated: bool,
 }
 
@@ -120,13 +115,11 @@ impl<'a> Properties<'a> {
         }
     }
 
-    /// The items of property `name`, where `read` takes each of them.
     fn values<T>(&self, name: &str, read: impl Fn(&Item<'a>) -> Option<T>) -> Option<Vec<T>> {
         let items = self.items(name);
         (!items.is_empty()).then(|| items.iter().map(read).collect())?
     }
 
-    /// The one integer, or the counted integers, of property `name`.
     pub(crate) fn integers(&self, name: &str) -> Option<Vec<i32>> {
         self.values(name, |item| match item {
             Item::Integer(value) => Some(*value),

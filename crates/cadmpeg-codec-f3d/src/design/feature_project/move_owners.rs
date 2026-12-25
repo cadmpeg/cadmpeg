@@ -6,10 +6,6 @@ use crate::records::parameters::DesignParameterOwner;
 
 const EPS_MOVE_PARAMETER_AGREEMENT: f64 = 1.0e-9;
 
-/// The translation-distance or rotation-angle owners of a `Move` scope, and
-/// whether their values agree with the stored matrix. `None` when the scope
-/// references no such owner set or its direction code words have no
-/// agreement rule.
 pub(crate) fn move_parameter_owners<'a>(
     scope: &DesignParameterScope,
     operation: &crate::records::feature::direct_face::DesignMoveOperation,

@@ -211,7 +211,6 @@ impl PlanarCurve {
         }
     }
 
-    /// The end `index` of [`Self::ends`].
     fn end(&self, index: usize) -> Option<FinitePoint2> {
         let parameter = match self {
             Self::Line { start, end } => return Some([*start, *end][index]),

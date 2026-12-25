@@ -279,7 +279,6 @@ fn a_ruled_settings_record_without_a_resolved_rule_leaves_the_wall_its_own() {
     );
 }
 
-/// A Face scope whose source carrier 100 holds the source pairs of `members`.
 fn face_document(members: &[u32]) -> Document {
     let mut document = Document::new([scope(DesignFeatureKind::Face)]);
     let member = |record: &u32| {
@@ -319,8 +318,6 @@ fn face_document(members: &[u32]) -> Document {
     document
 }
 
-/// A Face whose one source pair holds the sketch-profile operand 102 over
-/// Sketch `0_42`, with a region selection; and that Sketch.
 fn face_over_a_sketch() -> (Document, cadmpeg_ir::design::ids::SketchId) {
     use crate::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,

@@ -15,7 +15,6 @@ use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PcurveId, PointId, Surf
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Sense};
 
-/// The steps along each edge of a sampled loop that is not a line.
 const RING_STEPS: u32 = 16;
 
 pub(crate) struct Places {
@@ -29,12 +28,8 @@ pub(crate) struct Places {
     pub(crate) pcurves: HashMap<PcurveId, usize>,
 }
 
-/// A loop as points: the start vertex of each use, then the steps along its
-/// edge.
 pub(crate) struct LoopRing {
     pub(crate) points: Vec<Point3>,
-    /// An edge without an evaluated interval, which the ring crosses on the
-    /// chord between its vertices.
     pub(crate) has_chord: bool,
 }
 
@@ -62,7 +57,6 @@ impl Places {
         Some(point.position().get())
     }
 
-    /// The points of the start and the end vertex of the edge at `edge`.
     pub(crate) fn edge_ends(&self, ir: &CadIr, edge: usize) -> Option<[Point3; 2]> {
         let ends = ir.geometry.edges[edge].ends.as_ref()?;
         Some([
@@ -89,8 +83,6 @@ impl Places {
         Some(&ir.geometry.surfaces.get(surface)?.geometry)
     }
 
-    /// The uses of a loop and the place of the edge of each. `None` where the
-    /// loop, a use or an edge is not in the document.
     pub(crate) fn uses<'ir>(
         &self,
         ir: &'ir CadIr,
@@ -106,8 +98,6 @@ impl Places {
             .collect()
     }
 
-    /// The point at `fraction` of the stated interval of an edge. `None` where
-    /// the edge has no evaluated curve or no interval.
     pub(crate) fn point_along(
         &self,
         admission: EvaluationAdmission<'_, '_>,
@@ -125,8 +115,6 @@ impl Places {
         Ok(cadmpeg_ir::eval::finite_or_refusal(point)?.map(cadmpeg_ir::units::FinitePoint3::get))
     }
 
-    /// The [`LoopRing`] of a loop. `None` where a part of the loop or the point
-    /// of a vertex is not in the document.
     pub(crate) fn loop_ring(
         &self,
         admission: EvaluationAdmission<'_, '_>,
@@ -170,7 +158,6 @@ impl Places {
     }
 }
 
-/// The items by their identities. The first item with an identity stands.
 pub(crate) fn first_by_id<'a, K, V>(items: impl Iterator<Item = (&'a K, V)>) -> HashMap<&'a K, V>
 where
     K: Eq + std::hash::Hash,

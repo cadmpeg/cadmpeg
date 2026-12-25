@@ -15,7 +15,6 @@ struct Spine {
     tables: EdgeTables,
     trims: Vec<TrimRecord>,
     vertices: usize,
-    /// Whether the edge rows cover each trim boundary once.
     covered: bool,
 }
 

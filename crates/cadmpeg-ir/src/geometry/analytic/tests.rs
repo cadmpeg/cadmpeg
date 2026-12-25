@@ -221,9 +221,6 @@ fn an_ellipse_from_semiaxes_keeps_each_point_at_the_shifted_parameter() {
     }
 }
 
-/// The order is read from the source radii: a source minor radius above the
-/// major one is refused although both round to one millimetre value, and the
-/// equal scaled radii of an ordered source pair are admitted.
 #[test]
 fn an_ellipse_from_source_radii_reads_the_order_before_scaling() {
     use crate::scalar::PositiveReal;

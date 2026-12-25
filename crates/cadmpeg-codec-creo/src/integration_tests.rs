@@ -1375,8 +1375,6 @@ fn nist_ctc_01_disjoint_planar_regions_keep_their_bores(result: &EditableDecodeR
     }
 }
 
-/// The native model has a 2 mm blind cut that its STEP twin lacks. The cut
-/// removes its bottom faces' area times its depth from the STEP volume.
 fn nist_ctc_01_closed_solid_volume_accounts_for_native_blind_cut(result: &EditableDecodeResult) {
     const UNOWNED_SOURCE_FACES: [u32; 4] = [336, 409, 476, 543];
     const STEP_TWIN_VOLUME_MM3: f64 = 14_644_820.506;

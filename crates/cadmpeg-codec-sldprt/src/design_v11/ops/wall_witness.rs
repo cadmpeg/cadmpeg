@@ -16,17 +16,9 @@ use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 use super::super::names::class;
 use super::Reader;
 
-/// How far a face can lie from the thickness that it bounds, in millimetres.
 const EPS_WALL: f64 = 1.0e-4;
-/// How far the cosine between a face normal and the direction across the
-/// profile can lie from one.
 const EPS_ACROSS: f64 = 1.0e-9;
 
-/// Whether the first of the two `thicknesses`, in millimetres, of the feature's
-/// wall lies on the left of the open profile `sketch`, seen against its normal,
-/// in the direction of its first curve. `None` where that curve is no line, and
-/// where the solid holds no face beside it that shows the side, or faces that
-/// show both.
 pub(super) fn first_on_left(
     reader: &Reader<'_>,
     sketch: &SketchId,
@@ -52,7 +44,6 @@ pub(super) fn first_on_left(
     let curves = entities.filter(|entity| entity.construction != Some(true));
     let curves = curves.map(|entity| entity.definition.solved_curve());
     let mut curves = curves.filter(|curve| !matches!(curve, Some(PlanarCurve::Point(_))));
-    // A curve whose form is not solved is the first one all the same.
     let Some(PlanarCurve::Line { start, end }) = curves.next()? else {
         return None;
     };
@@ -77,15 +68,11 @@ pub(super) fn first_on_left(
     side(faces, thicknesses)
 }
 
-/// How far `point` lies from the line through `start` to its `left`.
 fn height(point: Point3, start: Point3, left: UnitVector3) -> f64 {
     let offset: Vector3 = point.vector_from(start);
     offset.dot(*left.as_raw())
 }
 
-/// Whether the first thickness lies on the left, from the `faces` of the wall:
-/// whether each bounds the second thickness, and its place on the left of the
-/// profile. A face at another distance shows nothing.
 fn side(faces: impl Iterator<Item = (bool, f64)>, thicknesses: [f64; 2]) -> Option<bool> {
     let mut first_left = None;
     for (second, height) in faces {
@@ -111,7 +98,6 @@ mod tests {
         assert_eq!(shown(&[(false, 3.0), (true, -1.0)]), Some(true));
         assert_eq!(shown(&[(false, -3.0), (true, 1.0)]), Some(false));
         assert_eq!(shown(&[(true, 1.0)]), Some(false));
-        // Faces of other curves of the profile lie at other distances.
         assert_eq!(shown(&[(false, 7.0), (false, 3.0)]), Some(true));
         assert_eq!(shown(&[(false, 3.0), (true, 1.0)]), None);
         assert_eq!(shown(&[(false, 1.0)]), None);

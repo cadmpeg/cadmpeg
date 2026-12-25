@@ -239,7 +239,6 @@ fn a_pattern_face_seed_group_member_is_a_face_operand() {
                 .collect::<Vec<_>>()
             };
             assert_eq!(operands(1), [100]);
-            // The parameter owners can precede the group.
             assert_eq!(operands(4), [100]);
             assert!(operands(0).is_empty());
         });
@@ -343,10 +342,6 @@ fn the_two_clause_tail_is_read_for_surface_patch_and_surface_extend() {
     }
 }
 
-/// The edge operands and the reported assumptions of one terminal group member
-/// whose records have the indices `before_recipe`, with the records
-/// `after_recipe` after its recipe. The record 500 is a Position scope without
-/// ordered references.
 fn terminal_member(before_recipe: &[u32], after_recipe: &[u32]) -> (usize, Vec<String>) {
     use crate::records::identity::{Located, ReferenceRun};
     use crate::records::topology::construction::DesignConstructionOperandRole;

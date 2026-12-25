@@ -56,7 +56,6 @@ pub(crate) struct Brep {
 }
 
 impl Brep {
-    /// Wrap a decoded ASM graph and derive the Fusion attribute links.
     pub(crate) fn from_asm(asm: AsmBrep) -> Result<Self, CodecError> {
         let mut sketch_curve_links = Vec::new();
         let mut persistent_design_links = Vec::new();
@@ -88,7 +87,6 @@ impl Brep {
         })
     }
 
-    /// Map solved bodies to the selector used by this blob's Design body map.
     pub(crate) fn body_selectors(&self) -> HashMap<BodyId, u64> {
         let ordinal_mode = self
             .asm
@@ -110,11 +108,6 @@ impl Brep {
         selectors
     }
 
-    /// Resolve the Design selectors present for this blob. An exact native
-    /// body key has precedence. A selector absent from the native-key domain
-    /// selects the body with the same zero-based ordinal. When `ordinals`, the
-    /// blob's body map reads as ordinals and each selector resolves by ordinal
-    /// alone.
     pub(crate) fn body_selectors_for(
         &self,
         selectors: &HashSet<u64>,
@@ -139,7 +132,6 @@ impl Brep {
         Ok(resolved)
     }
 
-    /// Append a disjoint, already-qualified BREP graph.
     pub(crate) fn append(&mut self, mut other: Self) {
         self.sketch_region_bodies_omitted += other.sketch_region_bodies_omitted;
         self.ordinal_blobs.append(&mut other.ordinal_blobs);
@@ -252,12 +244,6 @@ pub(crate) fn decode_state_as_model(
     Ok(asm)
 }
 
-/// Decode a parsed text stream ([`cadmpeg_asm::sat`]) into the IR B-rep graph.
-///
-/// The text parser already typed the records and converted lengths into the
-/// binary centimetre convention, so the shared decode path runs unchanged.
-/// The header comes from the stream's ASCII header lines rather than a binary
-/// header parse of `bytes`.
 pub(crate) fn decode_text(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     stream: &cadmpeg_asm::sat::TextStream,
@@ -434,8 +420,6 @@ fn sketch_link_payload(values: &[Option<AttributeValue>]) -> Option<SketchLinkPa
             else {
                 return None;
             };
-            // `ref_b` reaches the full unsigned 64-bit range, so it is read
-            // unsigned; every other member is signed.
             Some(SketchLinkPayload {
                 sketch_curve_id: sketch_curve_id.parse().ok()?,
                 ref_b: ref_b.parse().ok()?,

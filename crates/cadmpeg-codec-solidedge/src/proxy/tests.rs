@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_MM: f64 = 1e-9;
 
 /// A proxy of `len` bytes whose geometry record is a straight edge with the
@@ -194,7 +193,6 @@ fn a_face_selection_is_complete_when_each_stated_record_reads() {
     assert_eq!(faces_of(0, &[]), (0, false));
 }
 
-/// The poles of a cubic edge from (10, 0, 0) mm to (40, 0, 0) mm.
 const CUBIC: [[f64; 3]; 4] = [
     [0.010, 0.0, 0.0],
     [0.020, 0.005, 0.0],

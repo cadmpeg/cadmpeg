@@ -25,7 +25,6 @@ pub(super) const MAX_FUNCTION_DEPTH: usize = 8;
 /// parameter `t`.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ChartFunction {
-    /// Tag 1: `constant + rate * t`.
     Linear {
         constant: FiniteReal,
         rate: FiniteReal,
@@ -37,9 +36,7 @@ pub(super) enum ChartFunction {
         rate: FiniteReal,
         offset: FiniteReal,
     },
-    /// Tag 3: the first function divided by the second.
     Quotient(Box<[Self; 2]>),
-    /// Tag 4: the sum of the scaled functions and `offset`.
     Combination {
         factors: [FiniteReal; 2],
         offset: FiniteReal,
@@ -57,7 +54,6 @@ pub(super) enum ChartFunction {
 }
 
 struct Harmonic {
-    /// Angle for one unit of the parameter; zero for a constant.
     rate: f64,
     numerator: [f64; 3],
     denominator: [f64; 3],
@@ -315,7 +311,6 @@ fn read_scalars<const N: usize>(view: &mut View<'_>) -> Option<[FiniteReal; N]> 
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct E5Arc {
-    /// Native parameter length of one radian.
     radian: f64,
     chart: ArcChart,
     weight: [f64; 3],
@@ -323,9 +318,7 @@ pub(super) struct E5Arc {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ArcChart {
-    /// The two chart coordinates.
     Planar([[f64; 3]; 2]),
-    /// The direction of the azimuth, and the axial coordinate.
     Polar {
         radial: [[f64; 3]; 2],
         axial: [f64; 3],

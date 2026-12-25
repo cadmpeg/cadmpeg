@@ -65,7 +65,6 @@ fn the_first_flag_of_the_wide_trailer_stays_uninterpreted() {
     }
 }
 
-/// A wide discriminator-6 text parameter with the given trailer and text value.
 fn wide_text(owner: Option<u32>, trailer: [u8; 11], text: &str) -> Vec<u8> {
     let kind = if owner.is_some() {
         "Text1-Text"

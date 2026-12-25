@@ -86,16 +86,12 @@ pub struct ConfiguredOccurrence {
 }
 
 struct Levels<'a> {
-    /// The arrangements in force.
     arrangements: Vec<&'a Arrangement>,
-    /// The configuration and its ancestors, nearest first.
     chain: Vec<&'a DesignConfiguration>,
 }
 
 struct Held<'a> {
-    /// The features of the scope's containers.
     features: BTreeMap<&'a FeatureId, &'a Feature>,
-    /// The occurrences that the definitions the scope spans list.
     occurrences: BTreeSet<&'a OccurrenceId>,
 }
 

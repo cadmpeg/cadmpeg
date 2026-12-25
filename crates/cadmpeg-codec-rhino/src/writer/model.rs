@@ -90,10 +90,7 @@ impl WritableEdgeCurve<'_> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TrimEdge {
-    /// The edge at this position of [`WritableModel::edges`].
     Edge(usize),
-    /// A singular edge, which a 3DM Brep holds as no edge: the trim's ends
-    /// meet at the vertex at this position.
     Singular(usize),
 }
 
@@ -137,9 +134,7 @@ pub(super) struct WritableObjectCurve<'a> {
 }
 
 enum ObjectCurveGeometry<'a> {
-    /// A circle, or its arc over an angle range of at most one turn.
     Circle(&'a cadmpeg_ir::geometry::analytic::CircleCurve, [f64; 2]),
-    /// A bounded line: its endpoints and its parameter range.
     Line {
         from: Point3,
         to: Point3,
@@ -272,8 +267,6 @@ pub(super) enum WritableFaceSurface<'a> {
     },
     Nurbs {
         surface: &'a NurbsSurface,
-        /// Pole count at the archive's own lane width, proven by
-        /// `check_nurbs_surface` when the surface was admitted.
         pole_count: i32,
     },
 }

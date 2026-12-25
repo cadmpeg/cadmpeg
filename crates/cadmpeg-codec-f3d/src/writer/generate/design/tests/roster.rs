@@ -9,7 +9,6 @@ use std::io::{Cursor, Read};
 use super::{loss, scoped_cube, u64_at, write_bytes};
 
 pub(super) struct Segment {
-    /// `(type GUID, base GUID, version, add-in, entity IDs)` in table order.
     types: Vec<(String, String, u32, String, Vec<u64>)>,
     pub(super) primary: Vec<(u64, u64)>,
     bulk: Vec<u8>,
@@ -193,7 +192,6 @@ fn an_unmodeled_or_unset_length_unit_falls_back_to_mm_with_a_loss() {
     }
 }
 
-/// The three components of the vector at `at` in `record`.
 fn vector_at(record: &[u8], at: usize) -> [f64; 3] {
     [0, 1, 2].map(|axis| f64_at(record, at + 8 * axis))
 }
@@ -285,7 +283,6 @@ fn two_writes_are_identical() {
     assert!(first == second, "the archive is a function of the document");
 }
 
-/// `name` with each lowercase 36-character GUID replaced by `<uuid>`.
 fn masked(name: &str) -> String {
     let is_guid = |text: &str| {
         text.len() == 36

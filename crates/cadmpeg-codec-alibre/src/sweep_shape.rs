@@ -38,8 +38,6 @@ enum Piece {
         start: Point3,
         end: Point3,
     },
-    /// The turn of `start` by `angle` about the line through `center` along
-    /// `axis`.
     Arc {
         start: Point3,
         end: Point3,
@@ -251,17 +249,11 @@ fn ring(
     arc(frame, center, start, start)
 }
 
-/// The pieces of a path in the order that a sweep takes them.
 struct Route {
     pieces: Vec<Piece>,
-    /// Whether the last piece ends where the first one starts.
     closed: bool,
 }
 
-/// The path from each of its free ends that lies on the plane of the profile.
-/// A closed path starts at its joint on that plane that is nearest to `near`,
-/// in both directions. A path that branches or parts has no route. The route
-/// whose first piece comes first in the list is the first.
 fn routes(pieces: &[Piece], profile: &Frame, near: Option<Point3>, resolution: f64) -> Vec<Route> {
     let mut joints = PointGrid::<Point3, 3>::new(resolution);
     let ends = pieces
@@ -415,8 +407,6 @@ fn along(
     let start = first.ends()[0];
     let [departs, _] = first.tangents().ok_or(BENT)?;
     let across = departs.dot(Vector3::from(profile.frame.z)).abs();
-    // Along the path, a circle at an angle to it is an ellipse, whose half axes
-    // are the radius and `across` times the radius.
     let twist_shows = !profile
         .primitives
         .iter()

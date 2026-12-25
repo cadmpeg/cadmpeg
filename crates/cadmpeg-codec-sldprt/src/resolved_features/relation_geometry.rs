@@ -461,19 +461,6 @@ fn main_relation_reach(lanes: &[FeatureInputLane]) -> HashSet<&str> {
     reach
 }
 
-/// Materialize relation-addressed point geometry omitted from selected profile streams.
-///
-/// A point marker that a relation reaches as on main (a relation operand, a
-/// marker of relation kind, and the markers linked to them) is placed as on
-/// main: at the unique fitted marker-transform place, else at the sketch
-/// frame's reading. A point marker reached only through a list-read record
-/// whose stored code is a relation (DI-77) is drawn only in a sketch read
-/// from its own lane. It is placed where the two readings agree within the
-/// linear resolution, or where only one exists, by a fit that leaves out the
-/// relation points already drawn; where they differ, at the one place that
-/// a curve end or centre of its sketch or a vertex or circular-edge centre of
-/// `solid` marks. A marker whose feature's sketch is found and whose point
-/// is not drawn gets a note.
 pub(crate) fn project_relation_point_geometry(
     entities: &mut Vec<SketchEntity>,
     sketches: &[crate::design_read::sketches::Sketch],
@@ -1582,9 +1569,7 @@ pub(crate) fn project_relation_solved_line_geometry(
 
 #[derive(Clone, Copy)]
 enum PointPointDistanceFamily {
-    /// Straight-line distance between the two points.
     Direct,
-    /// Distance along one of the profile's axes.
     AxisAligned,
 }
 
@@ -2070,13 +2055,6 @@ pub(super) fn declared_entity_handle_owner<'a>(
     )
 }
 
-/// Resolve the circular-dimension center carried by a slot handle.
-///
-/// A slot is an aggregate boundary descriptor, not an independent circle. Its
-/// radial dimension handle therefore identifies the slot marker first and a
-/// selected center point second. The two exact `sgSlotHandle` reference cells
-/// are required so a slot's center cannot be guessed from its radius or from
-/// the slot's boundary roster alone.
 pub(super) fn declared_slot_handle_dimension_center<'a>(
     lanes: &'a [FeatureInputLane],
     feature: &str,
@@ -2189,13 +2167,6 @@ pub(super) fn declared_slot_handle_dimension_center<'a>(
     Some((marker, center))
 }
 
-/// Resolve the indexed point-pair form of a circular dimension.
-///
-/// The `6e 83` operand has no explicit sketch marker. Its `sgEntHandle`
-/// reference scopes an ordered point roster, while the operand index selects
-/// one adjacent center/radial pair. Every pair must carry the indexed
-/// center-to-radial object/local join; a radius match cannot establish the
-/// carrier on its own.
 pub(super) fn declared_entity_handle_indexed_circle_dimension_center<'a>(
     lanes: &'a [FeatureInputLane],
     feature: &str,
@@ -2277,14 +2248,6 @@ fn point_dimension_marker_matches_operand(
         )
 }
 
-/// Resolve the explicit point-center form of a circular dimension.
-///
-/// A native operand tag carries the point identity in the resolved operand
-/// reference. The reference must resolve to a point marker in the unique
-/// `sgEntHandle` lane. Native tag `4c 81` uses the marker's feature-local
-/// object index as the identity; other native point identities use the local
-/// identifier. No radius-based pair or marker-family fallback is valid for
-/// this explicit identity form.
 pub(super) fn declared_entity_handle_point_dimension_center<'a>(
     lanes: &'a [FeatureInputLane],
     feature: &str,
@@ -2470,9 +2433,6 @@ pub(super) fn declared_entity_handle_has_resolved_pair(
     !declared_entity_handle_pairs(lane, feature).is_empty()
 }
 
-/// Test whether an explicit point reference is the radial member of a
-/// declared entity-handle pair. Radial identity cannot be reinterpreted as a
-/// center by the native point-identity fallback.
 pub(super) fn declared_entity_handle_point_is_declared_radial(
     lanes: &[FeatureInputLane],
     feature: &str,
@@ -3121,13 +3081,11 @@ impl<'a> LaneIds<'a> {
 }
 
 pub(super) struct RelationParameters<'a> {
-    /// The first feature with each native ref.
     owners: HashMap<&'a str, &'a cadmpeg_ir::design::ids::FeatureId>,
     by_owner_name: HashMap<
         &'a cadmpeg_ir::design::ids::FeatureId,
         HashMap<&'a str, Vec<&'a crate::design_read::parameters::Parameter>>,
     >,
-    /// Reference relation parameters by their recorded relation id.
     by_relation_id: HashMap<&'a str, Vec<&'a crate::design_read::parameters::Parameter>>,
 }
 

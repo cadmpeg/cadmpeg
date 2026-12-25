@@ -345,8 +345,6 @@ fn with_expression(bytes: &[u8], name: &str, expression: &str) -> Vec<u8> {
     edited(bytes, |ir| set_expression(ir, name, expression)).1
 }
 
-/// Writes an unedited and an edited container for the native check
-/// (`scripts/verify-solidcraft-cli.py`) into `SOLIDCRAFT_WRITE_DIR`.
 #[test]
 #[ignore = "feeds scripts/verify-solidcraft-cli.py"]
 fn write_files_for_the_native_check() {

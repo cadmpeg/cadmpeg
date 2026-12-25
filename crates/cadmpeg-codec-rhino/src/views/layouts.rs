@@ -31,9 +31,7 @@ const SAME_ASPECT: f64 = 1.0e-6;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Space {
     Model,
-    /// The page that the viewport names, where it names one.
     Page(Uuid),
-    /// The object's attributes do not read.
     Unknown,
 }
 
@@ -61,14 +59,12 @@ struct Page {
 #[derive(Debug, Clone)]
 pub(crate) struct DetailView {
     pub(crate) id: DrawingId,
-    /// The model directions of the view's x and y axes.
     axes: Option<[[f64; 3]; 2]>,
 }
 
 pub(crate) struct Layouts {
     page_scale: Option<MillimeterScale>,
     pages: Vec<Page>,
-    /// The page of each viewport. More than one page with it are none.
     viewports: BTreeMap<String, Option<usize>>,
     details: BTreeMap<usize, DetailView>,
     stated: bool,
@@ -103,7 +99,6 @@ impl Layouts {
         }
     }
 
-    /// The layouts of a file in millimetres that has model space only.
     pub(crate) fn without_pages() -> Self {
         Self {
             page_scale: Some(MillimeterScale::IDENTITY),
@@ -228,9 +223,7 @@ impl Layouts {
 
 #[derive(Debug, Clone)]
 pub(crate) enum Frame {
-    /// In a plane of model space.
     Plane(Transform),
-    /// On a page: `rows` takes a point of the plane to the sheet.
     Sheet {
         on: DrawingId,
         rows: [[f64; 3]; 2],
@@ -378,7 +371,6 @@ struct Camera {
     x_direction: Option<NonzeroVector<3>>,
     perspective: Option<PositiveLength>,
     off_centre: bool,
-    /// The width and the height of the frustum.
     window: [f64; 2],
     parallel: bool,
 }

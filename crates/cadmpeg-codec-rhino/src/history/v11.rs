@@ -215,18 +215,11 @@ pub(crate) fn project(
 
 #[derive(Default)]
 struct Unread {
-    /// Embedded geometry with no native form, or whose form holds only some
-    /// of its stored values.
     unformed: usize,
-    /// Embedded geometry with no coordinate unit.
     unbound: usize,
-    /// Embedded geometry of a readable class whose decode failed.
     failed: usize,
-    /// Values of a type with no grammar.
     opaque: usize,
-    /// Edge chains whose redundant counts disagree.
     chains: usize,
-    /// Repairs of optional channels of a stated geometry.
     repairs: usize,
 }
 

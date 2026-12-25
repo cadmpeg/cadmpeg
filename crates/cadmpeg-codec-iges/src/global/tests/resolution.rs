@@ -273,8 +273,6 @@ fn an_absent_significance_in_a_legacy_global_substitutes_without_a_floor() {
     use cadmpeg_ir::codec::Codec;
     use std::io::Cursor;
 
-    // Version flag 3 (IGES 2.0) states no Global field as required, so an
-    // absent field 9 is valid input and the substitution decodes when pinned.
     let mut fields = valid_global_fields();
     fields[8].clear();
     fields[22] = "3".into();

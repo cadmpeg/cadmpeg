@@ -204,8 +204,6 @@ fn a_scaled_curve_chain_fits_a_small_stack_and_keeps_resource_limits() {
         .expect("scale the full curve chain on a one MiB stack");
 }
 
-/// An inline carrier scales by the rules of the solved carrier it spells:
-/// the same result, and the same refusal in the same order.
 #[test]
 fn an_inline_placement_scales_as_its_solved_spelling() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();

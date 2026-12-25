@@ -313,14 +313,6 @@ pub(super) struct BodyLineageInputs<'inputs> {
     pub(super) inputs: &'inputs [FeatureInputBlock],
 }
 
-/// Return body objects whose latest decoded writer is not consumed by a later
-/// Boolean, sewing, or trimming operation. Segment-bound bodies exist before
-/// the retained history area unless a decoded operation writes them. Primary
-/// references from operations with resolved offset-store inputs do not
-/// participate in object-identity lineage, including missing or ambiguous
-/// body ordinals or duplicate primary-body fields. The label arena is
-/// source/newest-first; all history positions below use oldest-first order
-/// within each section.
 fn terminal_feature_body_indices(
     body_lineage_inputs: &BodyLineageInputs<'_>,
 ) -> Option<BTreeSet<u32>> {
@@ -500,12 +492,8 @@ pub(super) fn segment_body_lineage_statuses(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum BooleanOffsetStoreResolution {
-    /// No participant ordinal occurs in an offset-only data block.
     None,
-    /// Every participant resolves to one block in one offset store.
     Complete(BTreeMap<u32, String>),
-    /// At least one participant has offset-store evidence, but the complete
-    /// one-store relation is not proven.
     Unresolved,
 }
 

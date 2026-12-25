@@ -8,9 +8,7 @@
 /// Scalar width selected by the stream identity (§8.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Precision {
-    /// Exact version 3: `f32` scalars.
     Single,
-    /// Exact version 4: `f64` scalars.
     Double,
 }
 
@@ -67,52 +65,30 @@ pub(crate) struct SurfaceRecord {
 /// Native surface geometry (§8.4 to §8.9).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SurfaceGeometry {
-    /// `O + u·U + v·V`, normal `N`.
     Plane {
-        /// `O`.
         origin: Vec3,
-        /// `U`.
         u_axis: Vec3,
-        /// `V`.
         v_axis: Vec3,
-        /// `N`.
         normal: Vec3,
     },
-    /// `O + cos(u)·X + sin(u)·Y + v·A`.
     Cylinder {
-        /// `O`.
         origin: Vec3,
-        /// `X`.
         x: Vec3,
-        /// `Y`.
         y: Vec3,
-        /// `A`.
         axis: Vec3,
     },
-    /// `O + v·A + (a + b·v)·(cos(u)·X + sin(u)·Y)`.
     Cone {
-        /// `O`.
         origin: Vec3,
-        /// `X`.
         x: Vec3,
-        /// `Y`.
         y: Vec3,
-        /// `A`.
         axis: Vec3,
-        /// `a`.
         a: f64,
-        /// `b`.
         b: f64,
     },
-    /// `C + cos(v)·(cos(u)·X + sin(u)·Y) + sin(v)·Z`.
     Sphere {
-        /// `C`.
         center: Vec3,
-        /// `X`.
         x: Vec3,
-        /// `Y`.
         y: Vec3,
-        /// `Z`.
         z: Vec3,
     },
     /// The torus of §8.8.
@@ -120,10 +96,7 @@ pub(crate) enum SurfaceGeometry {
     /// Rational B-spline surface (§8.9).
     Bspline(BsplineSurface),
     /// A surface type outside §8.3; the payload is kept unread.
-    Undefined {
-        /// `surface_type` head byte.
-        surface_type: u8,
-    },
+    Undefined { surface_type: u8 },
 }
 
 /// Torus vectors of §8.8.
@@ -193,28 +166,17 @@ pub(crate) struct Pcurve {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum CurveGeometry<const N: usize> {
-    /// `C + cos(t)·X + sin(t)·Y` with `|X| = |Y|` (edge curves only).
     Circle(Conic<N>),
-    /// `C + cos(t)·X + sin(t)·Y`.
     Ellipse(Conic<N>),
-    /// Member indexes of the same section.
     Composite(Vec<usize>),
-    /// One point (edge curves only).
     Point([f64; N]),
-    /// `O + t·D`, `t` in `[0, 1]`.
     Line {
-        /// `O`.
         origin: [f64; N],
-        /// `D`.
         direction: [f64; N],
     },
-    /// Rational B-spline with homogeneous poles.
     Bspline(BsplineCurve<N>),
-    /// Linear interpolation of the points.
     Polyline(Vec<[f64; N]>),
-    /// A curve type outside the defined set; the payload is kept unread.
     Undefined {
-        /// `curve_type` head byte.
         curve_type: u8,
     },
 }

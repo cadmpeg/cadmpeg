@@ -135,15 +135,8 @@ pub(crate) fn construction_carrier_conflict(
     !line_carrier_matches(origin.map(FiniteReal::get), direction, start, end)
 }
 
-/// Largest per-axis difference between two stored positions that still counts
-/// as one position, in units of the machine epsilon times the larger
-/// coordinate magnitude of the pair. Positions are converted between unit
-/// systems in binary floating point, so two records of one point can differ
-/// by a few units in the last place.
 const SAME_POSITION_ULPS: f64 = 4.0;
 
-/// Whether two stored positions are one position up to floating-point
-/// rounding of their coordinates.
 fn same_position(first: [f64; 2], second: [f64; 2]) -> bool {
     first
         .iter()
@@ -158,8 +151,6 @@ pub(crate) fn degenerate_line(
     line_endpoints(entity, point).is_some_and(|(start, end)| same_position(start, end))
 }
 
-/// Whether the record is a degenerate line whose endpoints are one position
-/// only under the reading that their difference is rounding.
 pub(crate) fn rounded_degenerate_line(
     entity: &PmDcSketchEntity,
     point: impl Fn(&str, u32) -> Option<[FiniteReal; 2]>,
@@ -484,7 +475,6 @@ pub(crate) struct SketchProjection {
     pub(crate) unresolved_projection_sources: usize,
     pub(crate) native_carrier_conflicts: usize,
     pub(crate) native_degenerate_lines: usize,
-    /// Those lines whose endpoints coincide only up to rounding.
     pub(crate) native_rounded_lines: usize,
     pub(crate) assembly_face_sketches: usize,
     pub(crate) assembly_face_entities: usize,
@@ -2743,8 +2733,6 @@ pub(crate) fn polygon_control_vertex_loss(
     })
 }
 
-/// Whether a distance dimension has an axis line as an operand. Its
-/// parameter is then twice the distance between the operands.
 fn measures_axis_line(members: &[&read::ReadEntity], axis_lines: &HashSet<String>) -> bool {
     members.iter().any(|member| {
         member
@@ -2756,15 +2744,10 @@ fn measures_axis_line(members: &[&read::ReadEntity], axis_lines: &HashSet<String
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeFallback {
-    /// The constraint maps hold loci outside the solved solver hints.
     Map,
-    /// The dimension's parameter record did not project.
     Parameter,
 }
 
-/// The operand references of a constraint kind, with the field name each
-/// reference is stored under. The group relations name no operands that a
-/// native relation could state.
 fn operand_references(kind: &PmDcSketchConstraintKind) -> Vec<(&'static str, PmDcReference)> {
     use PmDcSketchConstraintKind as Kind;
     match kind {
@@ -2806,8 +2789,6 @@ fn operand_references(kind: &PmDcSketchConstraintKind) -> Vec<(&'static str, PmD
     }
 }
 
-/// The native relation kind name a constraint kind transfers under where it
-/// has no typed relation.
 fn native_kind_name(kind: &PmDcSketchConstraintKind) -> &'static str {
     use PmDcSketchConstraintKind as Kind;
     match kind {
@@ -2892,7 +2873,6 @@ fn dimension_parameter_unresolved(
 
 struct BuiltConstraint {
     relation: read::PendingConstraint,
-    /// Why the relation transferred as a native relation, when it did.
     fallback: Option<NativeFallback>,
 }
 
@@ -2969,8 +2949,6 @@ fn point_on_resolved_spline(spline: &read::ReadEntity, point: &read::ReadEntity)
     curve.passes_through(position.get(), spline::EPS_SPLINE_POINT_ON_CURVE_MM)
 }
 
-/// The entities of the operands of one constraint. A point of a curve is a
-/// record of its own, which a relation names itself.
 struct Members<'a>(Vec<&'a read::ReadEntity>);
 
 impl SketchPlaces<Planar> for Members<'_> {
@@ -2996,8 +2974,6 @@ impl SketchPlaces<Planar> for Members<'_> {
     }
 }
 
-/// What a constraint states on `members`, the entities of its
-/// [`operand_references`] in their order.
 fn stated_relation<'a>(
     constraint: &PmDcSketchConstraint,
     members: &[&'a read::ReadEntity],
@@ -3023,7 +2999,6 @@ fn stated_relation<'a>(
         (Kind::Coincident { .. }, _) => Stated::Coincident(places),
         (Kind::Parallel { .. }, &[a, b]) => Stated::Parallel([a, b]),
         (Kind::Perpendicular { .. }, &[a, b]) => Stated::Perpendicular([a, b]),
-        // The solver hint locates the tangency; it does not change the relation.
         (Kind::Tangent { .. }, &[a, b]) => Stated::Tangent([a, b]),
         (Kind::Horizontal { .. }, &[line]) => Stated::Horizontal(line, None),
         (Kind::Vertical { .. }, &[line]) => Stated::Vertical(line, None),
@@ -3068,11 +3043,6 @@ fn stated_relation<'a>(
     }
 }
 
-/// The relation of `constraint`: an angle of two lines, whose sector the
-/// solved geometry decides, a typed relation, or a native one with the
-/// operands that the record stores. `None` where an operand has no entity or
-/// the operands lie in several sketches.
-/// The group relations and circle parameters have no native relation.
 fn project_constraint(
     ctx: &DecodeContext<'_>,
     constraint: &PmDcSketchConstraint,
@@ -3148,7 +3118,6 @@ fn project_constraint(
             native_kind: cadmpeg_core::text::NonBlankString::new(native_kind_name(kind))?,
             native_state: Some(u64::from(constraint.header.state.cast_unsigned())),
             native_flags: Some(match kind {
-                // The angle relation carries its flags in the kind word.
                 Kind::Angle { flags, .. } => u64::from(*flags),
                 _ => u64::from(constraint.header.content.flags),
             }),
@@ -3457,11 +3426,6 @@ fn read_placed_geometry(
     }
 }
 
-/// Whether both endpoints are within the kernel linear tolerance of the
-/// infinite carrier, and closer to it than the endpoint span is long.
-/// A displacement at least as long as the span is a different segment at
-/// every scale. A non-finite or overflowing distance does not agree; the
-/// scale-free test remains the check at those magnitudes.
 fn endpoints_lie_on_carrier(
     origin: [f64; 2],
     direction: [f64; 2],
@@ -3545,10 +3509,6 @@ fn line_carrier_matches(
     if offset_scale == 0.0 {
         return true;
     }
-    // Position agreement uses the finite segment scale, which stays unchanged
-    // when the stored origin moves along the same infinite line.
-    // Preserve the stored direction ratio when measuring position: rounding a
-    // unit direction can rotate a distant incident point away from the line.
     let Some(exponent) =
         cadmpeg_ir::math::power_of_two_bound(direction[0].abs().max(direction[1].abs()))
     else {
@@ -3602,9 +3562,7 @@ fn resolve_point(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CurveEnds {
-    /// Two null references: the curve is closed.
     Closed,
-    /// The start and end point references of a bounded curve.
     Bounded(PmDcReference, PmDcReference),
 }
 
@@ -3929,13 +3887,6 @@ fn raw_block_definition_curves<'a>(
         .collect()
 }
 
-/// The offset of each definition curve, in `curves` order, from the first
-/// associative id that a block instance gives its placed geometry.
-///
-/// Full circles come first, one id each. Each other curve then takes one id,
-/// followed by one id for each of its two end points that has none yet. The
-/// ids that an ellipse, a spline, or a member curve takes are not known, so a
-/// definition that holds one gives no offsets.
 pub(crate) fn block_curve_offsets(curves: &[&PmDcSketchEntity]) -> Option<Vec<u32>> {
     let full_circle = |entity: &PmDcSketchEntity| {
         matches!(
@@ -4150,8 +4101,6 @@ pub(crate) mod tests {
         project(&ctx, inventory, &[]).expect("sketch projection")
     }
 
-    /// An inventory of one sketch that names the member record `member` and
-    /// one point record at `point_ordinal`.
     fn sketch_with_point(member: u32, point_ordinal: u32) -> SketchInventory {
         let mut sketch_bytes = content(0);
         sketch_bytes.extend_from_slice(&0_i32.to_le_bytes());
@@ -4433,8 +4382,6 @@ pub(crate) mod tests {
         bytes
     }
 
-    /// Four points and four lines closing a square, listed by one sketch placed
-    /// on a resolved plane, and that sketch's payload.
     fn closed_square_inventory() -> (SketchInventory, PmDcSketchPayload) {
         let mut transform = parse(
             &{
@@ -4710,9 +4657,6 @@ pub(crate) mod tests {
         bytes
     }
 
-    /// A unit half disc: an arc from (1, 0) counterclockwise to (-1, 0) about
-    /// the origin, closed by a line back to (1, 0). The line's point list also
-    /// names the origin, which lies on the line.
     fn half_disc_inventory() -> SketchInventory {
         let (mut inventory, mut sketch) = closed_square_inventory();
         let (marker, metadata, _) = sketch.entities.clone().into_parts();
@@ -4983,8 +4927,6 @@ pub(crate) mod tests {
         assert_eq!(block_curve_offsets(&curves), Some(vec![0, 2, 5, 1]));
     }
 
-    /// A relation keyed by line 8 and point 4 whose maps hold one hint entry
-    /// for the line, with reference-map value `code`.
     fn hinted_relation(code: u32) -> PmDcSketchConstraint {
         let mut bytes = content(11);
         bytes.extend_from_slice(&(-1i32).to_le_bytes());
@@ -5062,8 +5004,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Whether `constraint` has a typed relation of entities at ordinals 7 and
-    /// 3 (references 8 and 4) with the given geometries.
     fn is_typed_with(
         constraint: &PmDcSketchConstraint,
         first: cadmpeg_ir::design::ops::sketch::PlanarCurve,
@@ -5129,8 +5069,6 @@ pub(crate) mod tests {
         assert!(!is_typed_with(&radius, test_circle(), test_line()));
     }
 
-    /// The closed square with a horizontal constraint on its first line, the
-    /// constraint listed by the sketch.
     fn constrained_square_inventory() -> SketchInventory {
         let (mut inventory, mut sketch) = closed_square_inventory();
         let mut horizontal = constraint_header(11, 0);
@@ -5324,7 +5262,6 @@ pub(crate) mod tests {
         ));
     }
 
-    /// The face placement record `ordinal` that names transform `transform_index`.
     fn face_placement(
         header: &PmDcContentHeader,
         transform_index: u32,

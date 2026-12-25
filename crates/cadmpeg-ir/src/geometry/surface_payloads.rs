@@ -419,9 +419,6 @@ const INVALID_REVOLUTION_AXIS: ProceduralGeometryError = ProceduralGeometryError
     "revolution axis_origin and axis_direction must be finite, with unit axis_direction",
 );
 
-/// Admit a revolution axis: a point on the axis with finite coordinates and
-/// a direction whose norm is within `1e-9` of one. Both revolution
-/// constructions store the axis in this form.
 pub(crate) fn admit_revolution_axis(
     origin: Point3,
     direction: Vector3,
@@ -2358,7 +2355,6 @@ impl BlendSurfacePayload {
             .map(Box::as_ref)
     }
 
-    /// Return the admitted U and V ranges of the native construction.
     pub(crate) fn native_ranges(&self) -> Option<[OrderedOptionalRange; 2]> {
         self.native_ranges
     }
@@ -2764,10 +2760,6 @@ impl OffsetSurfaceConstruction {
         }
     }
 
-    /// Mutable legacy solved-cache slot.
-    ///
-    /// A neutral offset writes the construction cache. A legacy ASM record
-    /// writes the cache it carries. A revision form states none.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         match &mut self.asm {
             Some(OffsetAsm::Legacy { cache, .. }) => Some(LegacyCacheSlot::Optional(cache)),

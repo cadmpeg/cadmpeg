@@ -906,8 +906,6 @@ impl BsplineSurface {
         Ok(())
     }
 }
-/// Admit one B-spline axis: more poles than its degree, the full knot count
-/// for them, and finite non-decreasing knots, refused in that order.
 fn bspline_axis_knots(
     axis: &str,
     knot_field: &str,

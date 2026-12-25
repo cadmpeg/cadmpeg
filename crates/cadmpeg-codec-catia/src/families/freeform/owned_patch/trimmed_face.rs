@@ -1975,7 +1975,6 @@ pub(super) struct DecodedFace<'a> {
     carrier: Carrier<'a>,
     outer: Ring,
     inner: Vec<Ring>,
-    /// The sites of the own vertices with which the face has failed to fit.
     failed_sites: BTreeMap<usize, [u64; 3]>,
 }
 
@@ -2389,13 +2388,9 @@ fn restore_cylinder_lower_trim(
 /// A class-`18` line in the chart of a carrier.
 struct LineTrim {
     ends: LineEndpoints,
-    /// The stored limits at `ends`.
     range: [f64; 2],
-    /// The ends in the other reading of an elided constant or direction sign.
     alternative: Option<LineEndpoints>,
-    /// Whether the record states no direction sign.
     axial: bool,
-    /// Whether the record elides both limits, and the carrier gives them.
     limits_from_carrier: bool,
 }
 
@@ -2505,7 +2500,6 @@ fn uncompressed_edge_node(bytes: &[u8]) -> Option<[AllocationReference; 4]> {
 
 struct Outline {
     vertices: BTreeSet<usize>,
-    /// The sampled loop, absent when a side has no point at a station.
     polygon: Option<Vec<[f64; 2]>>,
 }
 
@@ -2974,7 +2968,6 @@ struct RingFit<'a> {
     shared_surface: Option<&'a SolvedSurfaceGeometry>,
     transverse_recovery: TransverseRecovery,
     bounds: Option<RingBounds>,
-    /// The carrier points that the fits read, by their trim parameters.
     sites: RefCell<HashMap<[u64; 2], Option<Point3>>>,
 }
 
@@ -3392,9 +3385,6 @@ fn fit_ring(
             }
         }
     }
-    // An omitted cylinder coordinate can denote either a bound or the native
-    // zero origin. Do not admit a candidate merely because unbounded lines
-    // intersect: its joins must remain on the retained finite line intervals.
     if matches!(carrier, Carrier::Cylinder(_))
         && trims.iter().any(|trim| trim.bound_origin_alternative)
     {
@@ -3571,7 +3561,6 @@ fn fit_ring(
                 {
                     return true;
                 }
-                // Between the ends of a span, V is not in proportion to the angle.
                 if matches!(carrier, Carrier::Revolution { .. })
                     && trim
                         .uv(trim.range[0])

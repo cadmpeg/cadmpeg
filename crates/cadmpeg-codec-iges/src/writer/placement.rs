@@ -589,7 +589,6 @@ fn snapped(value: f64, target: f64) -> f64 {
 struct Linear {
     columns: [Vector3; 3],
     determinant: f64,
-    /// The scale of a similarity.
     similarity: Option<f64>,
 }
 
@@ -619,9 +618,7 @@ impl Linear {
 
 #[derive(Clone)]
 enum ParameterMap {
-    /// `scale t + shift`.
     Affine { scale: f64, shift: f64 },
-    /// Linear between consecutive `[source, target]` breaks, which increase.
     Piecewise(Vec<[f64; 2]>),
 }
 

@@ -37,9 +37,7 @@ fn reject_empty_segment(path: &str) -> Result<(), String> {
 }
 
 pub(super) enum Reached<'a> {
-    /// The path crosses no array: the value, or `None` when a key is absent.
     One(Option<&'a Value>),
-    /// The path crosses an array: every value it reaches, in record order.
     Many(Vec<&'a Value>),
 }
 
@@ -108,12 +106,10 @@ pub(super) fn numbers_equal(left: &serde_json::Number, right: &serde_json::Numbe
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) enum ValueKey {
-    /// The path reaches no value.
     Missing,
     Null,
     Bool(bool),
     Int(i128),
-    /// The bits of a number that states no integer.
     Float(u64),
     String(String),
     Array,

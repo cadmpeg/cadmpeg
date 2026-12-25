@@ -309,16 +309,6 @@ pub(in super::super) fn shared_extrusion_generator_curve(
     )))
 }
 
-/// The power-basis coefficients `[cubic, quadratic, linear, constant]` of the
-/// weighted plane distance along a cubic Bezier control polygon.
-///
-/// The third and second differences are the sums that state the degree: they
-/// cancel to zero where the plane distance along the polygon is exactly
-/// quadratic or exactly affine, which a degenerate span or a degree-elevated
-/// quadratic polygon reaches, so both carry the magnitudes of their terms. The
-/// first difference is one subtraction of two terms, which is exactly zero
-/// whenever the exact difference is zero, and the constant is one distance, so
-/// each is a single value.
 fn plane_distance_coefficients(signed: [f64; 4]) -> [Coefficient; 4] {
     let [first, second, third, fourth] = signed;
     [
@@ -335,14 +325,6 @@ fn plane_distance_coefficients(signed: [f64; 4]) -> [Coefficient; 4] {
     ]
 }
 
-/// The unit-interval parameter a root of the cubic states, or `None` where the
-/// root lies outside `[0, 1]` by more than `EPS_CUBIC_PARAM`.
-///
-/// `EPS_CUBIC_PARAM` is the excess this problem admits, which is the parameter
-/// rounding of the root solve. A root inside the excess differs from the
-/// endpoint by that rounding alone, so the endpoint is the parameter it states.
-/// A root outside the excess is not a parameter of this problem and states
-/// nothing, so no value outside `[0, 1]` reaches the caller as a parameter.
 fn unit_interval_parameter(root: f64) -> Option<f64> {
     if !(-EPS_CUBIC_PARAM..=1.0 + EPS_CUBIC_PARAM).contains(&root) {
         return None;

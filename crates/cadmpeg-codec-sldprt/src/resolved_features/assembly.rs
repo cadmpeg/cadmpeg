@@ -620,17 +620,8 @@ fn keep_settled_marks(walk: &mut crate::carchive::Walk) {
 /// What confirms the opening count of a compound-file lane (§2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CompoundBasis {
-    /// A class tag at `tag_at` pins the count, and the class-index scan of
-    /// `Config-N` reconciles with it ([`reconciled_map`]).
-    Reconciled {
-        /// The offset of the tag that pins the count.
-        tag_at: usize,
-    },
-    /// A class tag pins the count, and the class-index scans of `Config-N`
-    /// do not reconcile with it.
+    Reconciled { tag_at: usize },
     Pinned,
-    /// No class tag pins a count; the count is where the class-index scan of
-    /// `Config-N` ends without a bound.
     Scanned,
 }
 

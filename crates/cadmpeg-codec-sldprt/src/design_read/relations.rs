@@ -192,7 +192,6 @@ pub(crate) enum SketchConstraintDefinitionInput {
         entities: Vec<SketchEntityId>,
         parameter: ParameterId,
     },
-    /// A relation whose record kind, or whose operands, have no other form.
     Native {
         native_kind: NonBlankString,
         native_flags: Option<u64>,

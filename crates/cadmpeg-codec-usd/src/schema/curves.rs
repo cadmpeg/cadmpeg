@@ -57,7 +57,6 @@ pub(crate) struct Batch {
 enum Refusal {
     /// The vertex count breaks the condition of its type and wrap (§13.1).
     Broken,
-    /// The curve has a form that the decoder has no reading for.
     Unread,
 }
 

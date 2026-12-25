@@ -94,7 +94,6 @@ pub(crate) struct ZeroEntityFace {
     pub(crate) terminal_control: ZeroEntityFaceControl,
 }
 
-/// A nonempty descending run of logical loop members below its terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityLoopMembers {
     terminal_id: u32,
@@ -139,11 +138,8 @@ impl ZeroEntityLoopMembers {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum ZeroEntityLoopClass {
-    /// Outer loop with forward face sense.
     Outer41 = 0x41,
-    /// Inner bound loop.
     Bound50 = 0x50,
-    /// Outer loop with reversed face sense.
     ReversedC1 = 0xc1,
 }
 
@@ -194,9 +190,7 @@ pub(crate) struct ZeroEntityOrientedUse {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ZeroEntityUseSlot {
-    /// First use in source order.
     First,
-    /// Second use in source order.
     Second,
 }
 
@@ -478,12 +472,6 @@ fn zero_entity_nurbs_layout(data: &[u8], record: usize) -> Option<ZeroEntityNurb
     let end = grid.checked_add(pole_bytes)?;
     data.get(grid..end)?;
 
-    // The carrier has no count word for either distinct-knot lane. Its fixed
-    // pole boundary makes the two lanes a bounded parse: U knots, two tagged
-    // V-dimension words, one V marker, V knots, V multiplicities, and the
-    // three-byte pole marker. Enumerate the possible U lane widths and retain
-    // exactly one structural interpretation. A value range or a first
-    // terminator would turn ordinary model parameters into framing bytes.
     let pole_marker_start = grid.checked_sub(3)?;
     let available = pole_marker_start.checked_sub(knot_start)?;
     let minimum_after_u = 2usize.checked_mul(5)?.checked_add(1)?.checked_add(2 * 13)?;
@@ -594,8 +582,6 @@ pub(crate) fn zero_entity_record_inventory_from_records(
     output
 }
 
-/// Decode the terminal face-roster, shell, and body ownership roots.
-/// Decode ownership roots from the framed `records`.
 pub(super) fn zero_entity_ownership_root_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -1641,8 +1627,6 @@ fn zero_entity_surface_point(
     ))
 }
 
-/// Decode complete `5e1a` allocation tuples.
-/// Decode edge strides from the framed `records`.
 pub(crate) fn zero_entity_edge_strides_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -1684,8 +1668,6 @@ pub(crate) fn zero_entity_edge_strides_from_records(
     output
 }
 
-/// Decode complete `2569` headers with their adjacent `(1, 2)` oriented uses.
-/// Decode oriented-use pairs from the framed `records`.
 pub(crate) fn zero_entity_oriented_use_pairs_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -1745,8 +1727,6 @@ pub(crate) fn zero_entity_oriented_use_pairs_from_records(
     output
 }
 
-/// Decode complete counted `050b`, `0510`, and `0515` incidence records.
-/// Decode vertex incidences from the framed `records`.
 pub(crate) fn zero_entity_vertex_incidences_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],

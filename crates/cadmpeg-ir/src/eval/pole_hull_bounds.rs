@@ -55,7 +55,6 @@ pub(super) fn spans_near(
 
 pub(super) enum CoarseHullState {
     Unbuilt,
-    /// The surface states no bounds.
     NoBounds,
     Built(CoarseHull),
 }
@@ -83,7 +82,6 @@ pub(super) struct CoarseHull {
     /// Unique `(u_span, v_span)` support pole boxes (`None` if out of bounds or
     /// any pole has weight `<= 0`). Length is in `1..=COARSE_NODES`.
     boxes: Vec<Option<PoleBox>>,
-    /// Maps each coarse node index `0..COARSE_NODES` into `boxes`.
     node_box: [u8; COARSE_NODES],
 }
 

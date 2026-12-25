@@ -691,13 +691,10 @@ fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
     }
 }
 
-/// The wanted states that a read gives, in order, where the sink releases
-/// the records of each state it takes for the state read next.
 #[derive(Default)]
 struct Releasing {
     states: Vec<(Want, Result<StateRecords, String>)>,
     last: Option<StateRecords>,
-    /// The number of states built from the records of the state before.
     built: usize,
 }
 

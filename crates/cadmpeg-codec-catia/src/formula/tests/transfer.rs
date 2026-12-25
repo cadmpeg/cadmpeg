@@ -413,7 +413,6 @@ fn decode_transfers_a_closed_formula_with_bare_symbols() {
     assert!(excluded.consumed_object_records.is_empty());
 }
 
-/// Transfers the parameters of `bytes` in the scope `scope`.
 fn transfer(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -441,8 +440,6 @@ fn thickness_formula() -> Vec<u8> {
     )
 }
 
-/// The resource limit that the transfer of the formula meets at
-/// `max_entities`.
 fn entity_refusal(max_entities: u64) -> cadmpeg_core::decode::ResourceLimit {
     let bytes = thickness_formula();
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -524,8 +521,6 @@ fn decode_transfers_each_supported_formula_input_independently() {
     }));
 }
 
-/// A parameter of a formula chain: its name, its text, its stored value, and
-/// the positions of the parameters it reads.
 type Link = (&'static str, &'static str, f64, &'static [usize]);
 
 #[test]

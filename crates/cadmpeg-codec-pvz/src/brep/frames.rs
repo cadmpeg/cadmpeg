@@ -31,11 +31,8 @@ const EPS_FRAME_RELATIVE: f64 = 1.0e-5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CarrierRefusal {
-    /// The record type has no neutral form here.
     Untyped,
-    /// The vectors violate the frame conditions of the record type.
     Frame(&'static str),
-    /// The neutral constructor refused the values.
     Admission(&'static str),
 }
 

@@ -935,8 +935,6 @@ fn cached_edge_directions_check_both_source_slots_and_their_frame_lengths() {
     }
 }
 
-/// The slot-2 integer variable of the fixture, with nominal word `nominal`
-/// and model word `model`.
 fn computation_words(nominal: u32, model: u32) -> PmDcFeatureProperty {
     test_property(
         82,

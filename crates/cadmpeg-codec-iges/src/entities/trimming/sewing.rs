@@ -519,13 +519,8 @@ fn split_edges_at_shared_vertices(
 
 struct EdgeSplit {
     edge_id: EdgeId,
-    /// The place of the edge among those of the group, for the identities of its
-    /// parts.
     ordinal: usize,
-    /// The parameters of the edge and the points at which it splits.
     stops: Vec<(f64, FinitePoint3)>,
-    /// The parameter curves of each part in loop order, none where the use of the
-    /// edge has none.
     slices: Vec<Vec<PcurveUse>>,
     tolerance: f64,
 }
@@ -551,7 +546,6 @@ fn split_of_edge(
     let Some(track) = ws.edge_track(carrier_index, edge, coedge)? else {
         return Ok(None);
     };
-    // The parts of an edge with a curve but no range would lose the curve.
     let loses_curve =
         matches!(track, EdgeTrack::Lifted { .. }) && !matches!(edge.carrier, EdgeCarrier::Free);
     if edge.ends.is_none() || loses_curve {
@@ -622,8 +616,6 @@ fn split_of_edge(
     }
     stops.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    // The parameter curves run in loop order. A point that has no place on
-    // them splits the edge nowhere, and the other points still do.
     let mut slices = Vec::new();
     if !coedge.pcurves.is_empty() {
         let reversed = coedge.sense == Sense::Reversed;
@@ -815,16 +807,10 @@ impl PcurveSegment<'_> {
 }
 
 struct PcurvePartition {
-    /// For each point, whether it has a place.
     placed: Vec<bool>,
-    /// The uses between two neighbouring places, in loop order.
     slices: Vec<Vec<PcurveUse>>,
 }
 
-/// Cuts the parameter curves `uses` at `stops`, which lie in the order of the
-/// loop. A stop has no place where the curves pass it at more than `tol`, or
-/// only before the place of the stop before it. `None` when the curves cannot be
-/// evaluated.
 fn partition_pcurves(
     ws: &SewingWorkspace<'_>,
     carrier: &FaceCarrier<'_, '_>,
@@ -886,7 +872,6 @@ fn place_on_pcurves(
     struct Pass {
         segment: usize,
         step: Step,
-        /// The parameter from which the step is free.
         start: f64,
         gap: f64,
         length_before: f64,
@@ -986,8 +971,6 @@ struct EdgeDescriptor {
     start: Point3,
     end: Point3,
     samples: Vec<Point3>,
-    /// The samples of the track of the edge, from the first search for a place on
-    /// it. `None` in the cell where the track has no point.
     scan: OnceLock<Option<Polyline>>,
     length: f64,
     tol: f64,
@@ -1110,7 +1093,6 @@ fn match_and_merge_edges(
         Ok::<_, CodecError>(matches)
     })?;
 
-    // For each edge, the edges that coincide with it and whether they run against it.
     let mut adj: Vec<Vec<(usize, bool)>> = vec![Vec::new(); descs.len()];
     for (i, matches) in matches.enumerate() {
         for (j, opposite) in matches {

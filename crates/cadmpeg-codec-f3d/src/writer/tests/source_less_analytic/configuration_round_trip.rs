@@ -24,14 +24,9 @@ const EMPTY: &str = "FusionAssetName[Active]/DesignConfigurationTable.456.dsgcfg
 
 #[derive(Debug, Clone, Copy)]
 struct Shape {
-    /// The row that the root record names.
     root: Option<&'static str>,
-    /// Whether a rule document activates `Tall`.
     rule: bool,
-    /// Whether a second table document holds a table with no rows.
     second_table: bool,
-    /// Whether the native records and the v10 rows move the active row to
-    /// `wide` before the write.
     moved: bool,
 }
 

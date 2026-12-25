@@ -181,7 +181,6 @@ fn a_flange_owner_with_an_untyped_parameter_reports_the_unit_assumption() {
     );
 }
 
-/// The document of `stored` with one curve of sketch 42 as its profile.
 fn typed_document(mut stored: DesignContourFlangeOperation) -> Document {
     use crate::records::sketch_geometry::SketchCurveIdentity;
     use crate::records::sketch_placement::{
@@ -255,7 +254,6 @@ fn a_thickness_copy_that_differs_from_the_rule_is_kept_beside_it() {
     use cadmpeg_ir::design::options::Thickness;
 
     let name = cadmpeg_ir::codec_name!("f3d:contour_flange_thickness");
-    // The scope stores 2 mm.
     for (rule, thickness, kept) in [
         (Some(0.2), 2.0, false),
         (Some(0.3), 3.0, true),

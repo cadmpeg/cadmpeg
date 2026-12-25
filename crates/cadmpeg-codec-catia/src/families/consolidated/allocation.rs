@@ -20,7 +20,6 @@ enum AddressTarget {
 struct AllocationLocation {
     scope: usize,
     address: Option<u64>,
-    /// Whether no other record has the source offset or the address.
     unique: bool,
 }
 

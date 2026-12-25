@@ -680,8 +680,6 @@ fn use_curve_range_admits_roundoff_relative_to_the_knot_domain() {
     assert!(findings[0].contains("is outside its carrier domain"));
 }
 
-/// The `ParameterDomain` messages on the first edge and the first coedge
-/// after both state `range` on `geometry`.
 fn range_domain_findings(geometry: CurveGeometry, range: [f64; 2]) -> Vec<String> {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let curve_id = ir.geometry.edges[0].curve().cloned().unwrap();

@@ -449,7 +449,6 @@ pub(in crate::design::ops) fn bounds_angle_samples() -> Vec<Bounds<Angle>> {
     ]
 }
 
-/// A joint's connectors are a fixed pair, and three refuse.
 #[test]
 fn joint_connectors_are_a_fixed_pair() {
     let written = to_value(&joint_samples().remove(0));

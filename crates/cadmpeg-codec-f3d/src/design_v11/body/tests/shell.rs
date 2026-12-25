@@ -153,8 +153,6 @@ fn two_wall_body_shell(records: &[u32]) -> Document {
     document
 }
 
-/// `document` with the group `named` in the frame of its shell and with the
-/// groups `unclosed` that do not close.
 fn framed(mut document: Document, named: Option<u32>, unclosed: &[u32]) -> Document {
     let scope = &mut document.records.design_parameter_scopes[0];
     scope.unclosed_construction_operand_groups = unclosed.to_vec();
@@ -211,8 +209,6 @@ fn a_shell_whose_frame_names_its_body_group_stays_closed_beside_an_unclosed_grou
     }
 }
 
-/// A shell that stores an inside wall of 0.25 cm and an outside wall of
-/// 0.5 cm states both offsets, in millimetres, and sharp corners.
 #[test]
 fn unequal_decoded_wall_slots_project_without_a_symmetric_thickness() {
     let mut scope = scope(DesignFeatureKind::Shell);

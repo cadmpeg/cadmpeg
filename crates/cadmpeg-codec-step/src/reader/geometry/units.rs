@@ -52,8 +52,6 @@ const UNIT_DIMENSIONS: [(&str, [f64; 7]); 12] = [
     ("VOLUME_UNIT", [3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
 ];
 
-/// The `DIMENSIONAL_EXPONENTS` records that state no more than the kind of
-/// every `NAMED_UNIT` that references them.
 pub(super) fn redundant_exponents(exchange: &Exchange) -> BTreeSet<u64> {
     let mut redundant = BTreeSet::new();
     let mut differing = BTreeSet::new();
@@ -93,14 +91,12 @@ pub(super) fn redundant_exponents(exchange: &Exchange) -> BTreeSet<u64> {
     redundant
 }
 
-/// Document length-unit scale for unscoped geometry, native record, and optional loss.
 pub(super) struct DocumentLengthUnitOutcome {
     pub(super) scale: PositiveReal,
     pub(super) record: StepLengthUnitRecord,
     pub(super) loss: Option<LossNote>,
 }
 
-/// The units that a representation context assigns.
 pub(super) fn assigned_units(context: &RawRecord) -> impl Iterator<Item = u64> + '_ {
     context
         .partial("GLOBAL_UNIT_ASSIGNED_CONTEXT")
@@ -111,8 +107,6 @@ pub(super) fn assigned_units(context: &RawRecord) -> impl Iterator<Item = u64> +
         .filter_map(Value::reference)
 }
 
-/// The units of `kind`, such as `LENGTH_UNIT`, that a representation context
-/// assigns.
 pub(in crate::reader) fn assigned_units_of<'a>(
     context: &'a RawRecord,
     kind: &'a str,
@@ -126,15 +120,12 @@ pub(in crate::reader) fn assigned_units_of<'a>(
     })
 }
 
-/// The one symbol that all of `symbols` are; `None` where one is unknown or
-/// they differ.
 fn common_symbol(symbols: impl IntoIterator<Item = Option<UnitSymbol>>) -> Option<UnitSymbol> {
     let mut symbols = symbols.into_iter();
     let first = symbols.next()??;
     symbols.all(|symbol| symbol == Some(first)).then_some(first)
 }
 
-/// Resolve the document's length unit declarations across contexts and unscoped records.
 pub(super) fn resolve_document_length_unit(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
@@ -300,7 +291,6 @@ pub(super) fn resolve_document_length_unit(
                 contexts,
                 unscoped_units,
             },
-            // An exchange with no instance states no length to scale.
             loss: (!exchange.records().is_empty())
                 .then(|| StepLossCode::DocumentLengthUnitAssumed.note(ASSUMED_MESSAGE)),
         });

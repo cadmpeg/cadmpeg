@@ -30,24 +30,19 @@ pub(in super::super) struct FeatureOutputIndex<'a, 's> {
     ir: &'a CadIr,
     surface_rows: BTreeMap<u32, Vec<u32>>,
     entity_tables: BTreeMap<u32, Vec<&'a crate::feature::entity::FeatureEntityTable>>,
-    /// The body of each face whose shell and region are unique, by the face's
-    /// surface and in face order.
     surface_bodies: BTreeMap<&'a str, Vec<&'a BodyId>>,
     owners: TopologyOwners<'a>,
     own: RefCell<BTreeMap<u32, Rc<OwnOutputs>>>,
 }
 
 struct OwnOutputs {
-    /// Evaluated sweep bodies, then the bodies of generated surfaces.
     bodies: Vec<BodyId>,
     edges: EdgeOutputs,
 }
 
 enum EdgeOutputs {
     None,
-    /// Bodies holding the current edges the feature selects.
     Current(Vec<BodyId>),
-    /// The features that generate the edges the feature selects.
     Generated(Vec<u32>),
 }
 
@@ -231,7 +226,6 @@ fn consumed_features(admitted: &AdmittedFeatures<'_>, feature_id: u32) -> Vec<u3
 struct HistoryOutputs<'q, 'a, 's> {
     index: &'q FeatureOutputIndex<'a, 's>,
     admitted: AdmittedFeatures<'q>,
-    /// Outputs of the queried features that do not reach themselves.
     acyclic: BTreeMap<u32, Vec<BodyId>>,
 }
 

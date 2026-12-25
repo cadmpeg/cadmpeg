@@ -269,12 +269,6 @@ pub(crate) fn refine(
     }))
 }
 
-/// Moves `chart` onto its support surfaces to within half of
-/// `document_linear` and returns the departure, millimetres, of the carrier it
-/// now holds from those surfaces. A chart that cannot move keeps its points
-/// and returns the measured departure, or its stated fit bound when a support
-/// cannot be measured. Absent when neither is available. The flag states that
-/// the chart moved; it then reaches the edge vertices in `ends` exactly.
 pub(crate) fn conform(
     ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,

@@ -84,7 +84,6 @@ pub fn endpoint_witness_for_candidate(
         })
 }
 
-/// Return the parameter domain of one spline pcurve carrier.
 pub(crate) fn pcurve_parameter_range(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
@@ -1038,7 +1037,6 @@ struct RepairProbe<'a> {
     completed: [bool; 2],
 }
 
-/// The [`edge_vertex_repair_side`] of each of `probes`, in order.
 fn edge_vertex_repair_sides(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     probes: &[RepairProbe<'_>],
@@ -4064,7 +4062,6 @@ pub(super) fn blend_boundary_parameter_on_section_circle_with_index_and_budget(
 
 struct SupportSpineBoundary {
     parameters: Point2,
-    /// The support has a spine contact pcurve.
     contact_pcurve_available: bool,
 }
 
@@ -5016,11 +5013,8 @@ pub(super) fn pcurve_matches_edge_endpoint_contract(
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PcurveEndpointCheck {
-    /// Both ends reach the edge vertices within the endpoint allowance.
     Matched([Point3; 2]),
-    /// The ends evaluate and miss the edge vertices.
     Mismatched,
-    /// The support surface or the pcurve does not evaluate at the ends.
     Unevaluated,
 }
 

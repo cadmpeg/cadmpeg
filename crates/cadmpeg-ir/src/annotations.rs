@@ -862,10 +862,6 @@ impl Annotations {
     }
 }
 
-/// Moves every entry of `other` into `target`; the key sets are disjoint.
-///
-/// A small table joins a large one by insertion, at O(m log n), in place of
-/// the O(n + m) rebuild of `BTreeMap::append`.
 pub(crate) fn merge_disjoint<K: Ord, V>(target: &mut BTreeMap<K, V>, other: &mut BTreeMap<K, V>) {
     if other
         .len()
