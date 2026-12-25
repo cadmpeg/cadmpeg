@@ -178,6 +178,10 @@ pub(super) struct Targets {
     placing: HashSet<FeatureId>,
     /// Objects whose stored `Placement` is the exact identity transform.
     identity_placed: HashSet<String>,
+    /// Non-sketch features whose stored `Placement` matches their `Profile`
+    /// sketch's stored `Placement`, mapping the feature object id to that
+    /// sketch's id.
+    profile_sketches: HashMap<String, SketchId>,
     /// Containers that already hold a zero-offset datum restating their
     /// principal `Frame`, preventing duplicate principal restatements.
     restated_principal_frames: std::cell::RefCell<HashSet<Option<ContainerId>>>,
@@ -195,6 +199,8 @@ impl Targets {
         self.origins.get(object)
     }
 }
+
+const PROFILE_PLACEMENT_MATCH_TOLERANCE: f64 = 1e-9;
 
 pub(super) fn project(
     scope: &Scope<'_>,
@@ -326,8 +332,64 @@ pub(super) fn project(
             })
             .map(|object| object.id().clone())
             .collect(),
+        profile_sketches: HashMap::new(),
         restated_principal_frames: std::cell::RefCell::default(),
     };
+    targets.profile_sketches = scope
+        .objects
+        .iter()
+        .filter_map(|object| {
+            let object_id = object.id().as_str();
+            if targets.sketches.contains_key(object_id) {
+                return None;
+            }
+            let (feature, datum) = targets.features.get(object_id)?;
+            if *datum {
+                return None;
+            }
+            let profile = scope.source.property(object_id, "Profile")?;
+            let [Some(link)] = profile.links() else {
+                return None;
+            };
+            if link.document().is_some() || !link.subelements().is_empty() {
+                return None;
+            }
+            let profile_obj = link.object()?;
+            let sketch_id = targets.sketches.get(profile_obj)?;
+            let (sketch_feature, _) = targets.features.get(profile_obj)?;
+            let same_scope = match (
+                targets.order.get(feature),
+                targets.order.get(sketch_feature),
+            ) {
+                (Some((c1, i1)), Some((c2, i2))) => c1 == c2 && i2 < i1,
+                (None, None) => true,
+                _ => false,
+            };
+            if !same_scope {
+                return None;
+            }
+            let own_rows = scope
+                .source
+                .property(object_id, "Placement")
+                .and_then(crate::placement::placement_matrix_unreported)?
+                .rows();
+            let sketch_rows = scope
+                .source
+                .property(profile_obj, "Placement")
+                .and_then(crate::placement::placement_matrix_unreported)?
+                .rows();
+            let matches = own_rows
+                .iter()
+                .take(3)
+                .zip(sketch_rows.iter().take(3))
+                .all(|(a, b)| {
+                    a.iter()
+                        .zip(b.iter())
+                        .all(|(x, y)| (x - y).abs() <= PROFILE_PLACEMENT_MATCH_TOLERANCE)
+                });
+            matches.then(|| (object_id.to_owned(), sketch_id.clone()))
+        })
+        .collect();
     targets.plane_features = targets
         .planes
         .iter()
@@ -1525,6 +1587,12 @@ fn pick_link(
                 PickTarget::Principal {
                     entity,
                     container: Some(container.clone()),
+                }
+            }
+            Reading::Frame { entity, .. } if targets.profile_sketches.contains_key(object) => {
+                PickTarget::SketchFrame {
+                    sketch: targets.profile_sketches[object].clone(),
+                    entity,
                 }
             }
             Reading::Frame { .. } => return None,

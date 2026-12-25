@@ -679,6 +679,9 @@ fn read_operation(
         "Part::ProjectOnSurface" => {
             curve::read_projection(ctx, owned, links)?.map(Read::Projection)
         }
+        _ if draft::is_legacy_array(object, owned) => {
+            pattern::read_legacy_draft_array(ctx, owned, pattern)?.map(Read::Pattern)
+        }
         "PartDesign::FeaturePython" | "Part::FeaturePython" => {
             sheet_metal::read(ctx, owned, links)?
         }

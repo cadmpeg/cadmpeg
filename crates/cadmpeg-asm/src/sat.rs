@@ -192,6 +192,10 @@ pub struct TextStream {
     /// Source bytes after the last framed record that were not read as
     /// records: an incomplete final record or data after the terminator line.
     pub unread: Option<std::ops::Range<usize>>,
+    /// Count of records where at least one subtype fell back to the untyped
+    /// legacy cache-tail reader because its construction tail had no complete
+    /// native grammar.
+    pub legacy_cache_tail_records: usize,
 }
 
 /// Start of the SAT header after an optional Sun attachment header block.
@@ -705,6 +709,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
     let mut incomplete = None;
     let mut unread = None;
     let mut unread_stream_layout = false;
+    let mut legacy_cache_tail_records = 0usize;
     let mut admitted_entities = 0_u64;
     let mut prims: Vec<Prim> = Vec::with_capacity(32);
     let mut tokens: Vec<Token> = Vec::with_capacity(32);
@@ -837,7 +842,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             prims.push(prim);
         }
         let head = name.split_once('-').map_or(name.as_str(), |(head, _)| head);
-        type_record(
+        if type_record(
             ctx,
             head,
             &prims,
@@ -858,7 +863,16 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                     TypeFailure::InvalidSplineCount => StreamFailure::Malformed(error),
                 }
             }
-        })?;
+        })? {
+            legacy_cache_tail_records =
+                legacy_cache_tail_records.checked_add(1).ok_or_else(|| {
+                    StreamFailure::Malformed(StreamError {
+                        format: StreamFormat::Text,
+                        offset: rec_start,
+                        reason: "legacy cache-tail record count overflows".to_owned(),
+                    })
+                })?;
+        }
         let population = cadmpeg_core::decode::u64_from_index(records.len() + 1);
         if population > admitted_entities {
             ctx.admit_entities(
@@ -966,6 +980,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         has_terminator_line,
         framing,
         unread,
+        legacy_cache_tail_records,
     })
 }
 
@@ -1054,7 +1069,16 @@ const CLOSURE: &[(&str, i64)] = &[
     ("CLOSED", 1),
     ("PERIODIC", 2),
 ];
-const SINGULARITY: &[(&str, i64)] = &[("none", 0), ("NON_SINGULAR", 0)];
+const SINGULARITY: &[(&str, i64)] = &[
+    ("none", 0),
+    ("low", 1),
+    ("high", 2),
+    ("both", 3),
+    ("NON_SINGULAR", 0),
+    ("SINGULAR_LOW", 1),
+    ("SINGULAR_HIGH", 2),
+    ("SINGULAR_BOTH", 3),
+];
 const CACHE_FORM: &[(&str, i64)] = &[
     ("full", 0),
     ("summary", 1),
@@ -1080,6 +1104,7 @@ struct Cur<'a, 'c, 'p> {
     failure: Option<TypeFailure>,
     resource: Option<cadmpeg_core::CodecError>,
     ctx: &'c DecodeContext<'p>,
+    used_legacy_cache_tail: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1444,7 +1469,7 @@ fn try_shape(
     slots: &[Slot],
     save_format: u32,
     out: &mut Vec<Token>,
-) -> Result<bool, TypedRecordFailure> {
+) -> Result<Option<bool>, TypedRecordFailure> {
     let mut cur = Cur {
         prims,
         pos: 0,
@@ -1453,13 +1478,14 @@ fn try_shape(
         failure: None,
         resource: None,
         ctx,
+        used_legacy_cache_tail: false,
     };
     out.clear();
     let matched = run_shape(&mut cur, slots, out).is_some() && cur.done();
     match (cur.resource, cur.failure) {
         (Some(error), _) => Err(TypedRecordFailure::Resource(error)),
         (None, Some(failure)) => Err(TypedRecordFailure::Type(failure)),
-        (None, None) => Ok(matched),
+        (None, None) => Ok(matched.then_some(cur.used_legacy_cache_tail)),
     }
 }
 
@@ -1656,28 +1682,14 @@ fn exact_int_cur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option
 }
 
 /// `exp_par_cur` / `exppc` payload after the subtype name ([`asm.md` §6.4]):
-/// the inline BS2 block, its parameter-space fit tolerance, the support
-/// surface scope, and four trailing booleans.
+/// the inline BS2 block, its parameter-space fit tolerance, and its support
+/// surface scope (`spline`, `plane`, `cone`, `sphere`, `torus`, or
+/// `null_surface`) with its four optional bounds.
 fn exp_par_cur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     bs_curve_block(cur, BsKind::Parameter, out)?;
     let tolerance = cur.num()?;
     push_token!(cur, out, Token::Double(tolerance));
-    cur.word_is("spline")?;
-    push_token!(cur, out, Token::Ident("spline".into()));
-    let sense = cur.word()?;
-    push_token!(
-        cur,
-        out,
-        match sense {
-            "forward" => Token::False,
-            "reversed" => Token::True,
-            _ => return None,
-        }
-    );
-    type_subtype(cur, out)?;
-    for _ in 0..4 {
-        cur.opt_bound(out)?;
-    }
+    nullable_surface_flex(cur, out, true)?;
     Some(())
 }
 
@@ -1716,6 +1728,14 @@ fn sense_word(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
 /// bounds, or an embedded analytic surface ([`asm.md` §6.3]). Returns the
 /// coordinate domain of the pcurves on the support.
 fn nullable_surface(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<BsKind> {
+    nullable_surface_flex(cur, out, false)
+}
+
+fn nullable_surface_flex(
+    cur: &mut Cur<'_, '_, '_>,
+    out: &mut Vec<Token>,
+    allow_fallback: bool,
+) -> Option<BsKind> {
     let word = match cur.peek()? {
         Prim::Word(word) => word.as_str(),
         _ => return None,
@@ -1730,7 +1750,11 @@ fn nullable_surface(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<B
             cur.bump();
             push_token!(cur, out, Token::Ident("spline".into()));
             sense_word(cur, out)?;
-            type_subtype_tabled(cur, out)?;
+            if allow_fallback {
+                type_subtype(cur, out)?;
+            } else {
+                type_subtype_tabled(cur, out)?;
+            }
             for _ in 0..4 {
                 cur.opt_bound(out)?;
             }
@@ -1755,9 +1779,23 @@ fn nullable_surface(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<B
             }
             cur.opt_bound(out)?;
             cur.opt_bound(out)?;
-            for slot in [Slot::D, Slot::D, Slot::DLen, Slot::Sense] {
+            for slot in [Slot::D, Slot::D] {
                 take_slot(cur, slot, out)?;
             }
+            if cur.save_format < 400 {
+                let major = out.iter().rev().find_map(|token| match token {
+                    Token::Vector3(vector) => Some(*vector),
+                    _ => None,
+                })?;
+                push_token!(
+                    cur,
+                    out,
+                    Token::Double(major[0].hypot(major[1]).hypot(major[2]))
+                );
+            } else {
+                take_slot(cur, Slot::DLen, out)?;
+            }
+            take_slot(cur, Slot::Sense, out)?;
             for _ in 0..4 {
                 cur.opt_bound(out)?;
             }
@@ -1929,46 +1967,122 @@ fn type_subtype_tabled(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Optio
         return None;
     };
     cur.push_text_token(out, name, false);
-    let matched = if cur.save_format < 700
-        && matches!(cur.peek(), Some(Prim::Word(word)) if matches!(word.as_str(), "nubs" | "nurbs" | "full"))
-        && matches!(name, "exactcur" | "surfintcur" | "exactsur")
-    {
-        legacy::cache_tail(cur, out, name == "exactsur")
-    } else {
-        match name {
-            "ref" => cur
-                .long()
-                .map(|index| push_token!(cur, out, Token::Long(index))),
-            "exp_par_cur" | "exppc" => exp_par_cur_tail(cur, out),
-            "exact_int_cur" | "exactcur" => exact_int_cur_tail(cur, out),
-            "exact_spl_sur" | "exactsur" => {
-                let mark = (cur.pos, out.len());
-                exact_spl_sur_tail(cur, out).or_else(|| {
+    let try_alt =
+        |cur: &mut Cur<'_, '_, '_>,
+         out: &mut Vec<Token>,
+         first: fn(&mut Cur<'_, '_, '_>, &mut Vec<Token>) -> Option<()>,
+         second: fn(&mut Cur<'_, '_, '_>, &mut Vec<Token>) -> Option<()>| {
+            let mark = (cur.pos, out.len());
+            first(cur, out)
+                .filter(|()| matches!(cur.peek(), Some(Prim::Close)))
+                .or_else(|| {
+                    if cur.resource.is_some() {
+                        return None;
+                    }
+                    cur.pos = mark.0;
+                    out.truncate(mark.1);
+                    second(cur, out)
+                })
+        };
+    let matched = match name {
+        "ref" => cur
+            .long()
+            .map(|index| push_token!(cur, out, Token::Long(index))),
+        "exp_par_cur" | "exppc" => exp_par_cur_tail(cur, out),
+        "exact_int_cur" | "exactcur" => {
+            try_alt(cur, out, exact_int_cur_tail, legacy_subtypes::exactcur_tail)
+        }
+        "exact_spl_sur" | "exactsur" => {
+            let mark = (cur.pos, out.len());
+            exact_spl_sur_tail(cur, out)
+                .filter(|()| matches!(cur.peek(), Some(Prim::Close)))
+                .or_else(|| {
                     cur.pos = mark.0;
                     out.truncate(mark.1);
                     exact_spl_sur_revision_tail(cur, out)
+                        .filter(|()| matches!(cur.peek(), Some(Prim::Close)))
                 })
-            }
-            "int_int_cur" => cache_first_curve_context(cur, out),
-            "par_int_cur" => cache_first_curve_context(cur, out).and_then(|()| {
+                .or_else(|| {
+                    if cur.resource.is_some() {
+                        return None;
+                    }
+                    cur.pos = mark.0;
+                    out.truncate(mark.1);
+                    legacy_subtypes::exactsur_tail(cur, out)
+                })
+        }
+        "int_int_cur" | "surfintcur" => try_alt(
+            cur,
+            out,
+            cache_first_curve_context,
+            legacy_subtypes::surfintcur_tail,
+        ),
+        "par_int_cur" | "parcur" => try_alt(
+            cur,
+            out,
+            |cur, out| {
+                cache_first_curve_context(cur, out)?;
                 for _ in 0..2 {
                     let flag = logical_word(cur.word()?)?;
                     push_token!(cur, out, flag);
                 }
                 Some(())
-            }),
-            "blend_int_cur" => cache_first_curve_context(cur, out).and_then(|()| {
+            },
+            legacy_subtypes::surface_curve_tail,
+        ),
+        "surf_int_cur" | "surfcur" => try_alt(
+            cur,
+            out,
+            |cur, out| {
+                cache_first_curve_context(cur, out)?;
                 let flag = logical_word(cur.word()?)?;
                 push_token!(cur, out, flag);
                 Some(())
-            }),
-            "spring_int_cur" => {
-                cache_first_curve_context(cur, out).and_then(|()| cur.enum_word(CURV_DIR, out))
-            }
-            "cyl_spl_sur" => cyl_spl_sur_tail(cur, out),
-            _ => None,
+            },
+            legacy_subtypes::surface_curve_tail,
+        ),
+        "blend_int_cur" | "bldcur" => try_alt(
+            cur,
+            out,
+            |cur, out| {
+                cache_first_curve_context(cur, out)?;
+                let flag = logical_word(cur.word()?)?;
+                push_token!(cur, out, flag);
+                Some(())
+            },
+            legacy_subtypes::surface_curve_tail,
+        ),
+        "proj_int_cur" | "projcur" => legacy_subtypes::projcur_tail(cur, out),
+        "off_int_cur" | "offintcur" => legacy_subtypes::offintcur_tail(cur, out),
+        "offset_int_cur" | "offsetintcur" => legacy_subtypes::offsetintcur_tail(cur, out),
+        "spring_int_cur" => {
+            cache_first_curve_context(cur, out).and_then(|()| cur.enum_word(CURV_DIR, out))
         }
+        "cyl_spl_sur" => cyl_spl_sur_tail(cur, out),
+        "sum_spl_sur" | "sumsur" => legacy_subtypes::sumsur_tail(cur, out),
+        "rot_spl_sur" | "rotsur" => legacy_subtypes::rotsur_tail(cur, out),
+        "net_spl_sur" | "netsur" => legacy_subtypes::netsur_tail(cur, out),
+        "sweep_spl_sur" | "sweepsur" => legacy_subtypes::sweepsur_tail(cur, out),
+        "pipe_spl_sur" | "pipesur" => legacy_subtypes::pipesur_tail(cur, out),
+        _ => None,
     };
+    let legacy_mark = cur.used_legacy_cache_tail;
+    let mut fell_back_to_legacy = false;
+    let mut matched = matched.filter(|()| matches!(cur.peek(), Some(Prim::Close)));
+    if matched.is_none()
+        && cur.resource.is_none()
+        && cur.save_format < 700
+        && matches!(name, "exactcur" | "surfintcur" | "exactsur")
+    {
+        cur.pos = scope_start + 2;
+        out.truncate(out_mark + 2);
+        cur.used_legacy_cache_tail = legacy_mark;
+        if matches!(cur.peek(), Some(Prim::Word(word)) if matches!(word.as_str(), "nubs" | "nurbs" | "full"))
+        {
+            matched = legacy::cache_tail(cur, out, name == "exactsur");
+            fell_back_to_legacy = matched.is_some();
+        }
+    }
     let closed = matched.and_then(|()| match cur.peek() {
         Some(Prim::Close) => {
             cur.bump();
@@ -1978,9 +2092,11 @@ fn type_subtype_tabled(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Optio
         _ => None,
     });
     if closed.is_some() {
+        cur.used_legacy_cache_tail |= fell_back_to_legacy;
         return Some(());
     }
     cur.pos = scope_start;
+    cur.used_legacy_cache_tail = legacy_mark;
     out.truncate(out_mark);
     None
 }
@@ -2007,6 +2123,7 @@ fn fallback_scope(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()>
 }
 
 mod legacy;
+mod legacy_subtypes;
 
 use Slot::{DLen, DLenSentinel, OptB, Sense, Sides, Sub, UvSense, VLen, VUnit, B, D, L, P, R, S};
 
@@ -2100,18 +2217,24 @@ fn type_record(
     scale: f64,
     save_format: u32,
     tokens: &mut Vec<Token>,
-) -> Result<(), TypedRecordFailure> {
-    if save_format < 700 && legacy::type_record(ctx, head, prims, scale, save_format, tokens)? {
-        return Ok(());
+) -> Result<bool, TypedRecordFailure> {
+    if save_format < 700 {
+        if let Some(used_legacy) =
+            legacy::type_record(ctx, head, prims, scale, save_format, tokens)?
+        {
+            return Ok(used_legacy);
+        }
     }
-    if (1100..10_000).contains(&save_format)
-        && legacy::type_extended_record(ctx, head, prims, scale, save_format, tokens)?
-    {
-        return Ok(());
+    if (1100..10_000).contains(&save_format) {
+        if let Some(used_legacy) =
+            legacy::type_extended_record(ctx, head, prims, scale, save_format, tokens)?
+        {
+            return Ok(used_legacy);
+        }
     }
     for slots in head_shapes(head) {
-        if try_shape(ctx, prims, scale, slots, save_format, tokens)? {
-            return Ok(());
+        if let Some(used_legacy) = try_shape(ctx, prims, scale, slots, save_format, tokens)? {
+            return Ok(used_legacy);
         }
     }
     let mut cur = Cur {
@@ -2122,6 +2245,7 @@ fn type_record(
         failure: None,
         resource: None,
         ctx,
+        used_legacy_cache_tail: false,
     };
     tokens.clear();
     for prim in prims {
@@ -2130,7 +2254,7 @@ fn type_record(
     if let Some(error) = cur.resource {
         return Err(TypedRecordFailure::Resource(error));
     }
-    Ok(())
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -2176,6 +2300,7 @@ mod tests {
                 failure: None,
                 resource: None,
                 ctx,
+                used_legacy_cache_tail: false,
             };
             let mut output = Vec::new();
             assert_eq!(cur.float_array(&mut output), None);
@@ -2301,6 +2426,7 @@ mod tests {
                 failure: None,
                 resource: None,
                 ctx,
+                used_legacy_cache_tail: false,
             };
             assert_eq!(
                 bs_curve_block(&mut cur, BsKind::Model, &mut Vec::new()),

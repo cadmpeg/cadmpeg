@@ -12,7 +12,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashSet;
 
 const CHAMFER_SETBACK_TOLERANCE: f64 = 1.0e-6;
-const CHAMFER_ALONG_TOLERANCE: f64 = 1.0e-9;
+pub(super) const CHAMFER_ALONG_TOLERANCE: f64 = 1.0e-9;
 const CHAMFER_ACROSS_MINIMUM: f64 = 1.0e-6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

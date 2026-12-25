@@ -35,7 +35,8 @@ use crate::resolved_features::terminations::{
 pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) hole_bodies: HashMap<String, Vec<u32>>,
     pub(in crate::design_v11) hole_makers: HashMap<String, Vec<String>>,
-    pub(in crate::design_v11) hole_targets: HashMap<String, Vec<Vec<u32>>>,
+    pub(in crate::design_v11) hole_targets:
+        HashMap<String, Vec<crate::carchive::reader::WalkedEntity>>,
     pub(in crate::design_v11) body_moves: BTreeMap<String, [Length; 3]>,
     pub(in crate::design_v11) combines: HashMap<String, CombineSelection>,
     pub(in crate::design_v11) drafts: HashMap<String, DraftOperands>,
