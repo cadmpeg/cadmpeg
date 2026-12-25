@@ -331,6 +331,17 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `BBox` | `0..20`, `0..10`, `0..12` | `60..70`, `10..30`, `0..12` |
 | `BBox (1)` | `80..100`, `0..10`, `0..12` | `60..70`, `90..110`, `0..12` |
 
+In `mirror_bodies_root_origin_plane.f3d`, one `Mirror` from the Mirror dialog reflects three boxes across the XZ origin plane of the root component: `RootBox` of the root component, `ABox` of component `A`, and `BBox` of component `B`. `A:1` stands at `(30, 5, 0) mm` without a turn, and `B:1` stands as above. Fusion lists one `Mirror` feature in each of the three components.
+
+| Body in Fusion | x, y, z in its component (mm) | x, y, z in the root (mm) |
+| --- | --- | --- |
+| `RootBox` | `0..20`, `0..15`, `0..10` | `0..20`, `0..15`, `0..10` |
+| Copy of `RootBox` | `0..20`, `−15..0`, `0..10` | `0..20`, `−15..0`, `0..10` |
+| `ABox` | `0..15`, `0..10`, `0..8` | `30..45`, `5..15`, `0..8` |
+| `ABox (1)` | `0..15`, `−20..−10`, `0..8` | `30..45`, `−15..−5`, `0..8` |
+| `BBox` | `0..20`, `0..10`, `0..12` | `60..70`, `10..30`, `0..12` |
+| `BBox (1)` | `−40..−20`, `0..10`, `0..12` | `60..70`, `−30..−10`, `0..12` |
+
 ### Silhouette splits
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save.

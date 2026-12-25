@@ -61,6 +61,7 @@ use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
 use crate::records::feature::hole::DesignHoleFaceSelection;
 use crate::records::feature::input_state::DesignInputEntity;
+use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignWorkPlaneInputSelection,
 };
@@ -2371,6 +2372,113 @@ impl<'a> Read<'a> {
             .copied()
     }
 
+    /// The context of a pick in the component `home` by a feature of
+    /// `component`, or of the definition of the scope. `None` where the two are
+    /// one component. It names no occurrence where the document does not place
+    /// `home` exactly once.
+    fn component_context(
+        &self,
+        home: &ProductDefinitionId,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<PickContext> {
+        let Scope {
+            definition, places, ..
+        } = self.scope;
+        let own = component.unwrap_or(definition);
+        if home == own {
+            return None;
+        }
+        let whole = |definition: &ProductDefinitionId| DefinitionRef {
+            definition: definition.clone(),
+            configuration: None,
+        };
+        let Ok(target) = places.placement(home, definition) else {
+            return Some(PickContext::Definition(whole(home)));
+        };
+        if let Ok(Some(below)) = places.placement(home, own) {
+            return Some(PickContext::Occurrence(below));
+        }
+        Some(PickContext::InContext {
+            assembly: whole(definition),
+            own: places.placement(own, definition).ok().flatten(),
+            target,
+        })
+    }
+
+    /// The definition of the component `uuid` in the document of `stream`. The
+    /// definition of the scope stands for the root component of the root
+    /// document where no definition has its UUID.
+    fn component_definition(&self, stream: &str, uuid: &str) -> Option<&'a ProductDefinitionId> {
+        let Scope {
+            definition,
+            spanned,
+            ..
+        } = self.scope;
+        let member = crate::ids::member_key(stream);
+        let mut named = spanned.iter().filter(|held| {
+            crate::ids::member_key(held.as_str()) == member
+                && definition_component_uuid(held).as_deref() == Some(uuid)
+        });
+        match (named.next(), named.next()) {
+            (Some(held), None) => Some(held),
+            (Some(_), Some(_)) => None,
+            (None, _) => {
+                let root = self.index.root_component_uuids.get(stream);
+                (member.is_none() && root.is_some_and(|root| root == uuid)).then_some(definition)
+            }
+        }
+    }
+
+    /// The context of a pick of the datum of `plane` by a feature of
+    /// `component`, or of the definition of the scope. `None` where they belong
+    /// to one component, or where the component of `plane` is not known.
+    pub(super) fn datum_context(
+        &self,
+        plane: &DesignParameterScope,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<PickContext> {
+        let stream = native_stream(&plane.id)?;
+        let home = match plane.product_owner.as_ref()? {
+            DesignScopeOwner::Component(_) => {
+                self.component_definition(stream, &scope_component_uuid(plane)?)?
+            }
+            DesignScopeOwner::Document => crate::ids::member_key(stream)
+                .is_none()
+                .then_some(self.scope.definition)?,
+        };
+        self.component_context(home, component)
+    }
+
+    /// The pick of the origin plane that the operand of `scope`, a feature of
+    /// `component` or of the definition of the scope, selects at `record`,
+    /// where the plane belongs to the origin of another component.
+    pub(super) fn origin_plane_elsewhere(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<Picked> {
+        let stream = native_stream(&scope.id)?;
+        let selection = self
+            .entity(scope, record)
+            .filter(|selection| selection.secondary().is_none())?;
+        let identity = selection.primary_identity;
+        let (uuid, entity) = self
+            .index
+            .component_origins
+            .get(stream)?
+            .iter()
+            .find_map(|(uuid, entities)| Some((uuid, *entities.get(&identity)?)))?;
+        let OriginEntity::Plane(_) = entity else {
+            return None;
+        };
+        let home = self.component_definition(stream, uuid)?;
+        Some(Picked {
+            context: Some(self.component_context(home, component)?),
+            ..origin_pick(record, entity)
+        })
+    }
+
     /// The axis number, `0` for X, `1` for Y, and `2` for Z, of the origin
     /// axis whose entity identity is `identity` in the stream of `scope`.
     pub(super) fn origin_axis(&self, scope: &DesignParameterScope, identity: u64) -> Option<usize> {
@@ -3310,11 +3418,14 @@ pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
 
 /// The lowercased component UUID of `scope`'s owning component, if it names one.
 fn scope_component_uuid(scope: &DesignParameterScope) -> Option<String> {
-    let crate::records::feature::owner::DesignScopeOwner::Component(id) =
-        scope.product_owner.as_ref()?
-    else {
+    let DesignScopeOwner::Component(id) = scope.product_owner.as_ref()? else {
         return None;
     };
+    definition_component_uuid(id)
+}
+
+/// The naming-space UUID of the component that `id` stands for.
+fn definition_component_uuid(id: &ProductDefinitionId) -> Option<String> {
     let trimmed = id
         .as_str()
         .strip_suffix("/stored-frame")
