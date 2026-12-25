@@ -202,7 +202,12 @@ fn the_sketch_read_decides_the_provenance_of_sketches() {
             assert_eq!(note.offset, None);
         }
         ids.iter()
-            .filter_map(|id| Some(((*id).to_owned(), provenance.get(*id)?.tag.clone()?)))
+            .filter_map(|id| {
+                Some((
+                    (*id).to_owned(),
+                    provenance.get(*id)?.tag.as_deref()?.to_owned(),
+                ))
+            })
             .collect::<BTreeMap<_, _>>()
     };
     assert_eq!(
