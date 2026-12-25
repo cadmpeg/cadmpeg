@@ -34,7 +34,7 @@ const EXPORT_LOSSY: StrictnessFlags = StrictnessFlags {
     no_salvage: false,
 };
 
-#[cfg(any(feature = "step", feature = "fcstd"))]
+#[cfg(any(feature = "fcstd", feature = "step"))]
 fn reject_errors(reject: bool) -> StrictnessFlags {
     StrictnessFlags {
         reject_errors: reject,
@@ -42,7 +42,7 @@ fn reject_errors(reject: bool) -> StrictnessFlags {
     }
 }
 
-#[cfg(any(feature = "step", feature = "fcstd"))]
+#[cfg(any(feature = "fcstd", feature = "step"))]
 fn complete(validation: &mut Validation) -> &mut cadmpeg_ir::report::check::ValidationReport {
     match validation {
         Validation::Complete(report) => report,

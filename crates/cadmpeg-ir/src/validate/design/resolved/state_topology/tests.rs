@@ -500,7 +500,7 @@ fn compared_of_skips_base_when_now_is_clean_and_preserves_inherited_suppression(
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let doc = crate::native::view::NativeView::new(&ir, None);
     let empty = Topology::default();
-    let clean = Compared::of(&ctx, doc, (empty.clone(), empty.clone()), false, None).unwrap();
+    let clean = Compared::of(&ctx, doc, || empty.clone(), empty.clone(), false, None).unwrap();
     assert!(clean.inherited.is_empty());
     assert!(clean.found.is_empty());
     let mut out = Vec::new();
@@ -513,14 +513,14 @@ fn compared_of_skips_base_when_now_is_clean_and_preserves_inherited_suppression(
     ghost.ends = Some(EdgeEnds::new(id("vertex", "ghost"), ends.end));
     broken.edges.push(ghost);
     let suppressed =
-        Compared::of(&ctx, doc, (broken.clone(), broken.clone()), false, None).unwrap();
+        Compared::of(&ctx, doc, || broken.clone(), broken.clone(), false, None).unwrap();
     assert!(!suppressed.found.is_empty());
     assert_eq!(suppressed.inherited.len(), suppressed.found.len());
     let mut out = Vec::new();
     suppressed.report("suppressed", &mut out);
     assert!(out.is_empty());
 
-    let reported = Compared::of(&ctx, doc, (empty, broken), false, None).unwrap();
+    let reported = Compared::of(&ctx, doc, || empty, broken, false, None).unwrap();
     assert!(reported.inherited.is_empty());
     assert!(!reported.found.is_empty());
     let mut out = Vec::new();

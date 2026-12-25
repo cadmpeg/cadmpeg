@@ -10,11 +10,9 @@ use crate::records::decal::DesignRecordHeader;
 use crate::records::recipes::ConstructionRecipe;
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::construction::DesignConstructionOperandGroupFrame;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::indexed_header;
 use crate::test_support::lp_utf16;
-use crate::test_support::operand_group_frame;
 
 #[test]
 fn class_367_body_recipe_operand_decodes_scale_member_frame() {
@@ -43,30 +41,18 @@ fn class_367_body_recipe_operand_decodes_scale_member_frame() {
 
     let group = DesignConstructionOperandGroup::try_from(
         crate::records::topology::construction::DesignConstructionOperandGroupDraft {
-            id: "f3d:Design/BulkStream.dat:operand-group#90".into(),
-            scope_record_index: 80,
             scope_reference_ordinal: 1,
-            record_index: 90,
-            byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("287".to_owned())
-                .unwrap(),
-            members: vec![crate::records::identity::Located {
-                value: 100,
-                offset: 21,
-            }],
-            lost_edge_references: Vec::new(),
-            frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(0, 18))
-                .unwrap(),
-            operand_role:
+            class_tag: "287".to_owned().try_into().unwrap(),
+            paired_class_tag: "264".to_owned().try_into().unwrap(),
+            ..crate::design::test_support::operand_group_draft(
+                "f3d:Design/BulkStream.dat:operand-group#90".into(),
+                80,
+                90,
+                crate::design::test_support::located_members(&[100], 21),
                 crate::records::topology::construction::DesignConstructionOperandRole::Other(
                     DesignOperandRole::BODIES_A,
                 ),
-            role_offset: 0,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
-                "264".to_owned(),
             )
-            .unwrap(),
-            paired_byte_offset: 0,
         },
     )
     .unwrap();

@@ -534,8 +534,7 @@ fn physics_records_survive_a_write() {
         _ => panic!("motion joint"),
     };
     assert!(close(stiffness(one), stiffness(two)));
-    let turn =
-        cadmpeg_ir::transform::Transform::affine(crate::joint::alignment(DesignAxis::X)).unwrap();
+    let turn = crate::joint::alignment(DesignAxis::X);
     for (left, right) in one.connectors.iter().zip(&two.connectors) {
         let (_, left) = crate::joint::side(left).unwrap();
         let (_, right) = crate::joint::side(right).unwrap();

@@ -1268,7 +1268,7 @@ mod tests {
             for (unit, expected_scale, binding_label) in [
                 (Some(2), Some(1.0), "millimeters"),
                 (Some(3), Some(10.0), "millimeters"),
-                (Some(0), None, "native"),
+                (Some(0), Some(1.0), "millimeters"),
                 (Some(255), None, "unavailable"),
                 (None, None, "unavailable"),
             ] {

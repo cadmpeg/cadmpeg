@@ -345,9 +345,12 @@ pub(crate) struct RawBrepRegion {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SolidState {
-    Open,
-    Closed,
-    ClosedManifold,
+    Unset,
+    OutwardNormals,
+    InwardNormals,
+    /// A cache value only: `ON_Brep::Read` discards it and derives the state
+    /// from the topology.
+    NotSolid,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -361,9 +364,10 @@ pub(crate) enum RawSolidFlag {
 impl RawSolidFlag {
     fn parse(value: i32) -> Self {
         match value {
-            0 => Self::Known(SolidState::Open),
-            1 => Self::Known(SolidState::Closed),
-            2 => Self::Known(SolidState::ClosedManifold),
+            0 => Self::Known(SolidState::Unset),
+            1 => Self::Known(SolidState::OutwardNormals),
+            2 => Self::Known(SolidState::InwardNormals),
+            3 => Self::Known(SolidState::NotSolid),
             other => Self::OutOfRange(other),
         }
     }
@@ -371,9 +375,10 @@ impl RawSolidFlag {
     fn stored(self) -> Option<i32> {
         match self {
             Self::Unstamped => None,
-            Self::Known(SolidState::Open) => Some(0),
-            Self::Known(SolidState::Closed) => Some(1),
-            Self::Known(SolidState::ClosedManifold) => Some(2),
+            Self::Known(SolidState::Unset) => Some(0),
+            Self::Known(SolidState::OutwardNormals) => Some(1),
+            Self::Known(SolidState::InwardNormals) => Some(2),
+            Self::Known(SolidState::NotSolid) => Some(3),
             Self::OutOfRange(value) => Some(value),
         }
     }
@@ -788,8 +793,8 @@ fn serialized_body_kind(
     };
     match is_solid {
         RawSolidFlag::Known(state) if trusted => match state {
-            SolidState::Closed | SolidState::ClosedManifold => BrepBodyKind::Solid,
-            SolidState::Open => shell_gauge,
+            SolidState::OutwardNormals | SolidState::InwardNormals => BrepBodyKind::Solid,
+            SolidState::Unset | SolidState::NotSolid => shell_gauge,
         },
         RawSolidFlag::Known(_) | RawSolidFlag::Unstamped | RawSolidFlag::OutOfRange(_) => {
             shell_gauge
@@ -3106,34 +3111,51 @@ mod tests {
     }
 
     #[test]
+    fn each_solid_cache_value_is_named_and_kept() {
+        for (value, state) in [
+            (0, SolidState::Unset),
+            (1, SolidState::OutwardNormals),
+            (2, SolidState::InwardNormals),
+            (3, SolidState::NotSolid),
+        ] {
+            assert_eq!(RawSolidFlag::parse(value), RawSolidFlag::Known(state));
+            assert_eq!(RawSolidFlag::parse(value).stored(), Some(value));
+        }
+        for value in [-1, 4, i32::MAX] {
+            assert_eq!(RawSolidFlag::parse(value), RawSolidFlag::OutOfRange(value));
+            assert_eq!(RawSolidFlag::parse(value).stored(), Some(value));
+        }
+    }
+
+    #[test]
     fn body_kind_gauge_charges_only_when_a_missing_stamp_changes_the_kind() {
         assert_eq!(
-            serialized_body_kind(RawSolidFlag::Known(SolidState::Closed), None, false),
+            serialized_body_kind(RawSolidFlag::Known(SolidState::OutwardNormals), None, false),
             BrepBodyKind::Solid
         );
         assert!(body_kind_rests_on_missing_stamp(
-            RawSolidFlag::Known(SolidState::Closed),
+            RawSolidFlag::Known(SolidState::OutwardNormals),
             None,
             false
         ));
         assert!(body_kind_rests_on_missing_stamp(
-            RawSolidFlag::Known(SolidState::ClosedManifold),
+            RawSolidFlag::Known(SolidState::InwardNormals),
             None,
             false
         ));
 
         assert!(!body_kind_rests_on_missing_stamp(
-            RawSolidFlag::Known(SolidState::Closed),
+            RawSolidFlag::Known(SolidState::OutwardNormals),
             Some(200_210_020),
             false
         ));
         assert!(!body_kind_rests_on_missing_stamp(
-            RawSolidFlag::Known(SolidState::Closed),
+            RawSolidFlag::Known(SolidState::OutwardNormals),
             None,
             true
         ));
         assert!(!body_kind_rests_on_missing_stamp(
-            RawSolidFlag::Known(SolidState::Open),
+            RawSolidFlag::Known(SolidState::Unset),
             None,
             false
         ));
@@ -3145,7 +3167,7 @@ mod tests {
 
         let mut raw = one_face_raw();
         raw.minor = 2;
-        raw.is_solid = RawSolidFlag::Known(SolidState::Closed);
+        raw.is_solid = RawSolidFlag::Known(SolidState::OutwardNormals);
         let validated = ValidatedRawBrep::try_new(raw).expect("valid Brep");
         let (kind, substituted) = validated.body_kind(None);
         assert_eq!(kind, BrepBodyKind::Solid);

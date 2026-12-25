@@ -50,6 +50,17 @@ fn a_scale_layout_or_stage_has_one_coordinate() {
     );
 }
 
+/// Literal counts whose product no instance number holds state no number of
+/// instances.
+#[test]
+fn a_composite_of_more_instances_than_a_number_holds_is_checked() {
+    let stages = (0..3).map(|_| linear_stage(u32::MAX)).collect();
+    assert_no_finding(
+        &with(pattern(PatternLayout::Composite(stages), Vec::new())),
+        "design.scale-stage-count-does-not-divide",
+    );
+}
+
 #[test]
 fn a_composite_scale_stage_divides_the_instances_before_it() {
     let scale = |count| {

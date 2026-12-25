@@ -20,8 +20,7 @@ use serde_json::Value as Json;
 
 use super::history::{currents, Graph, History, Step};
 use super::listed::ListedBodies;
-use super::members::shift_for_remove;
-use super::states::{compose, ids, reached, remove};
+use super::states::{compose, ids, reached};
 use super::wire::{clear_resolved, names_deleted, re_anchor, retarget, rewrite, Target};
 use super::{malformed, ContainerOrder, DependencyNode, EditError};
 use crate::design::container::{Container, Rollback};
@@ -471,21 +470,7 @@ impl CadIr {
             .into_iter()
             .filter(|record| !kept.contains(record))
             .collect();
-        remove(&mut self.geometry, &leaving);
-        let mut names = self.design.names.entries().clone();
-        names.retain(|entity, _| !leaving.contains(entity.id()));
-        self.design.names = names.into();
-        for definition in &mut self.model.product_definitions {
-            definition
-                .bodies
-                .retain(|body| !leaving.contains(body.as_str()));
-            for entry in &mut definition.instance_bodies {
-                entry.bodies.retain(|body| !leaving.contains(body.as_str()));
-            }
-            definition
-                .instance_bodies
-                .retain(|entry| !entry.bodies.is_empty());
-        }
+        self.drop_current_records(&leaving);
         Ok(leaving)
     }
 
@@ -708,7 +693,7 @@ impl CadIr {
                 }
                 members.remove(step.index);
                 let at = u32::try_from(step.index).map_err(malformed)?;
-                folders.retain_mut(|folder| shift_for_remove(folder, at));
+                folders.retain_mut(|folder| folder.remove_member(at));
             }
             Container::Unordered { members, .. } => {
                 members.remove(member);

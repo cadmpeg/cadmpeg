@@ -35,8 +35,8 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, PrincipalEntity,
-    Selection,
+    Anchor, DatumPart, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
+    PrincipalEntity, Selection,
 };
 use cadmpeg_ir::design::stated_relation::{CurvePoint, SketchLocus};
 use cadmpeg_ir::design::units::Quantity;
@@ -161,6 +161,8 @@ pub(super) struct Targets {
     origins: HashMap<String, PickTarget>,
     sketches: HashMap<String, SketchId>,
     planes: HashSet<String>,
+    /// The `PartDesign::CoordinateSystem` objects.
+    frames: HashSet<String>,
     plane_features: HashSet<FeatureId>,
     order: HashMap<FeatureId, (ContainerId, usize)>,
     grouped: HashSet<FeatureId>,
@@ -212,6 +214,14 @@ pub(super) fn project(
         .then(|| sketches.get(&feature.id).copied())
         .flatten()
     };
+    let of_type = |type_name: &str| {
+        scope
+            .objects
+            .iter()
+            .filter(|object| object.type_name == type_name)
+            .map(|object| object.id().clone())
+            .collect::<HashSet<_>>()
+    };
     let mut targets = Targets {
         plane_features: HashSet::new(),
         features: features
@@ -243,12 +253,8 @@ pub(super) fn project(
                 ))
             })
             .collect(),
-        planes: scope
-            .objects
-            .iter()
-            .filter(|object| object.type_name == "PartDesign::Plane")
-            .map(|object| object.id().clone())
-            .collect(),
+        planes: of_type("PartDesign::Plane"),
+        frames: of_type("PartDesign::CoordinateSystem"),
         order: scope
             .containers
             .iter()
@@ -1394,8 +1400,8 @@ fn picks(
 /// The pick of the object `object`, or of its subelement `sub`, as `reading`
 /// reads it: an origin entity as `Principal`, a sketch as the sketch, or as
 /// a principal plane of its frame where `reading` reads a plane, a datum
-/// feature as `Datum`, another feature as its result, and a subelement by
-/// its native name. A frame reading picks the XY plane of an origin plane
+/// feature as `Datum`, another feature as its result, and a subelement as a
+/// part of its frame (`sketch_axis`, `datum_part`) or by its native name. A frame reading picks the XY plane of an origin plane
 /// and of a datum plane, which is the plane itself, and a plane of a
 /// sketch's frame. `None` where the link names an object that no design
 /// record restates, a feature that places occurrences, which has no result
@@ -1430,15 +1436,15 @@ fn pick_link(
         if matches!(reading, Reading::Frame(_)) {
             return None;
         }
-        return Some(pick(
-            PickTarget::Native {
-                within: Some(NativeOwner::Feature(feature.clone())),
-            },
-            Some(NativeName {
-                codec: cadmpeg_core::codec_id!("fcstd"),
-                value: NativeNameValue::Text(NonBlankString::new(sub.clone())?),
-            }),
-        ));
+        let part = match targets.sketches.get(object) {
+            Some(sketch) => sketch_axis(sketch, sub),
+            None if targets.frames.contains(object) => datum_part(feature, sub),
+            None => None,
+        };
+        return part
+            .filter(|part| matches!(reading, Reading::Shape) || targets.is_plane(part))
+            .map(|part| pick(part, None))
+            .or_else(|| named_pick(NativeOwner::Feature(feature.clone()), sub));
     }
     let target = if let Some(sketch) = targets.sketches.get(object) {
         match reading {
@@ -1475,6 +1481,51 @@ pub(super) fn pick(target: PickTarget, native: Option<NativeName>) -> Picked {
         native,
         ..Picked::new(target)
     }
+}
+
+/// The sub-element `name` of the shape of `owner`.
+pub(super) fn named_pick(owner: NativeOwner, name: &str) -> Option<Picked> {
+    Some(pick(
+        PickTarget::Native {
+            within: Some(owner),
+        },
+        Some(NativeName {
+            codec: cadmpeg_core::codec_id!("fcstd"),
+            value: NativeNameValue::Text(NonBlankString::new(name.to_owned())?),
+        }),
+    ))
+}
+
+/// The axis of the frame of `sketch` that `FreeCAD` names `name`.
+pub(super) fn sketch_axis(sketch: &SketchId, name: &str) -> Option<PickTarget> {
+    let entity = match name {
+        "H_Axis" => PrincipalEntity::XAxis,
+        "V_Axis" => PrincipalEntity::YAxis,
+        "N_Axis" => PrincipalEntity::ZAxis,
+        _ => return None,
+    };
+    Some(PickTarget::SketchFrame {
+        sketch: sketch.clone(),
+        entity,
+    })
+}
+
+/// The axis or plane that `FreeCAD` names `name` of `frame`, a datum that is a
+/// coordinate system.
+pub(super) fn datum_part(frame: &FeatureId, name: &str) -> Option<PickTarget> {
+    let entity = match name {
+        "X_Axis" | "XAxis" | "X" => PrincipalEntity::XAxis,
+        "Y_Axis" | "YAxis" | "Y" => PrincipalEntity::YAxis,
+        "Z_Axis" | "ZAxis" | "Z" => PrincipalEntity::ZAxis,
+        "XY_Plane" | "XYPlane" | "XY" => PrincipalEntity::XyPlane,
+        "XZ_Plane" | "XZPlane" | "XZ" => PrincipalEntity::XzPlane,
+        "YZ_Plane" | "YZPlane" | "YZ" => PrincipalEntity::YzPlane,
+        _ => return None,
+    };
+    Some(PickTarget::Datum {
+        feature: frame.clone(),
+        part: Some(DatumPart::Principal(entity)),
+    })
 }
 
 /// The origin planes, axes, and point of each `App::Origin` of the
@@ -1669,9 +1720,16 @@ pub(super) fn support_links(source: &Source<'_>, object: &str) -> Vec<(String, V
 }
 
 impl Targets {
+    /// Whether `target` is a plane: of an origin, of the frame of a sketch or
+    /// of a datum, or a datum plane.
     pub(super) fn is_plane(&self, target: &PickTarget) -> bool {
         match target {
-            PickTarget::Principal { entity, .. } | PickTarget::SketchFrame { entity, .. } => {
+            PickTarget::Principal { entity, .. }
+            | PickTarget::SketchFrame { entity, .. }
+            | PickTarget::Datum {
+                part: Some(DatumPart::Principal(entity)),
+                ..
+            } => {
                 matches!(
                     entity,
                     PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane

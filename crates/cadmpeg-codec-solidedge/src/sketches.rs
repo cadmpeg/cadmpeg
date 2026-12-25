@@ -29,7 +29,7 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3, UnitVector2};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
 use crate::construction_features::EXTRUDE_FUNCTION;
 use crate::extents::MM_PER_M;
@@ -534,14 +534,15 @@ fn frame_at(bytes: &[u8], at: usize) -> Option<FrameValue> {
     if !unit(normal) || !unit(x_axis) || normal.dot(x_axis).abs() > EPS_AXIS_ORTHO {
         return None;
     }
-    FrameValue::from_normal_and_u_axis(
+    let normal = UnitVector3::normalized(normal)?;
+    FrameValue::from_axes(
         FinitePoint3::new(Point3::new(
             origin.x * MM_PER_M,
             origin.y * MM_PER_M,
             origin.z * MM_PER_M,
         ))?,
-        FiniteVector3::new(normal)?,
-        FiniteVector3::new(x_axis)?,
+        normal,
+        normal.perpendicular_direction(x_axis)?,
     )
 }
 
@@ -1644,7 +1645,10 @@ fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketch
         }
         for container in &mut ir.design.containers {
             if let Container::Ordered {
-                members, rollback, ..
+                members,
+                folders,
+                rollback,
+                ..
             } = container
             {
                 if let Some(at) = members
@@ -1660,6 +1664,9 @@ fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketch
                         *rollback = Some(cadmpeg_ir::design::container::Rollback::Before(
                             Member::Feature(set_fid.clone()),
                         ));
+                    }
+                    for folder in folders {
+                        folder.insert_member(at);
                     }
                     members.insert(at, Member::Feature(set_fid));
                     break;

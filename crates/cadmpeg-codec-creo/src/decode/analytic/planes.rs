@@ -12,7 +12,8 @@ use std::num::NonZeroU32;
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    nurbs::NurbsCurve, parallel, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    SurfaceGeometry,
 };
 use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::Point3;
@@ -349,20 +350,22 @@ pub(super) fn agreed_plane(candidates: &[PlaneEquation]) -> Option<PlaneEquation
     agreed_plane_iter(candidates.iter().copied())
 }
 
+/// The first plane in canonical form, when all planes are that plane without
+/// regard to the sign of a normal.
 fn agreed_plane_iter(mut planes: impl Iterator<Item = PlaneEquation>) -> Option<PlaneEquation> {
     let first = canonical_plane(planes.next()?)?;
-    let first_distance = dot(first.normal, first.origin);
+    let directed = first.directed()?;
     planes
         .all(|plane| {
             canonical_plane(plane).is_some_and(|plane| {
-                let distance = dot(plane.normal, plane.origin);
-                let scale = first_distance.abs().max(distance.abs()).max(1.0);
-                first
-                    .normal
-                    .iter()
-                    .zip(plane.normal)
-                    .all(|(left, right)| (left - right).abs() <= EPS_AGREE)
-                    && (first_distance - distance).abs() <= EPS_AGREE * scale
+                let scale = [first, plane]
+                    .map(|plane| dot(plane.normal, plane.origin).abs())
+                    .into_iter()
+                    .fold(1.0, f64::max);
+                plane
+                    .directed()
+                    .and_then(|plane| parallel::planes(directed, plane, EPS_AGREE))
+                    .is_some_and(|(_, distance)| distance.abs() <= EPS_AGREE * scale)
             })
         })
         .then_some(first)
@@ -437,18 +440,9 @@ fn agreed_plane_surface(candidates: &[PlaneCandidate]) -> Option<(PlaneEquation,
     let representative = charts.clone().min_by_key(|(_, _, _, offset)| *offset)?;
     charts
         .all(|(origin, normal, u_axis, _)| {
-            representative.0.iter().zip(origin).all(|(left, right)| {
-                (left - right).abs() <= EPS_AGREE * left.abs().max(right.abs()).max(1.0)
-            }) && representative
-                .1
-                .iter()
-                .zip(normal)
-                .all(|(left, right)| (left - right).abs() <= EPS_AGREE)
-                && representative
-                    .2
-                    .iter()
-                    .zip(u_axis)
-                    .all(|(left, right)| (left - right).abs() <= EPS_AGREE)
+            coordinate_vectors_agree(representative.0, origin)
+                && coordinate_vectors_agree(representative.1, normal)
+                && coordinate_vectors_agree(representative.2, u_axis)
         })
         .then_some((
             PlaneEquation {
@@ -1791,26 +1785,10 @@ fn envelope_reconciled_plane_candidate(
 }
 
 fn held_coordinate_plane(envelope: &crate::surface::PlaneEnvelopeRecord) -> Option<PlaneEquation> {
-    let corners = plane_envelope_corners(&envelope.envelope)?;
-    let mut held = envelope
-        .corner_coordinate_equal
-        .iter()
-        .enumerate()
-        .filter_map(|(axis, equal)| (*equal == Some(true)).then_some(axis));
-    let (Some(axis), None) = (held.next(), held.next()) else {
-        return None;
-    };
-    envelope
-        .corner_coordinate_equal
-        .iter()
-        .enumerate()
-        .all(|(candidate, equal)| candidate == axis || *equal == Some(false))
-        .then_some(())?;
-    let mut normal = [0.0; 3];
-    normal[axis] = 1.0;
+    let corners = plane_envelope_corners(envelope)?;
     Some(PlaneEquation {
         origin: corners[0],
-        normal,
+        normal: envelope.held_plane()?.normal(),
     })
 }
 

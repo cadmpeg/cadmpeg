@@ -123,16 +123,11 @@ fn assert_retained_without_unit_binding(
             }),
         "unit {unit:?} source was not retained"
     );
-    let label = if unit == Some(0) {
-        "native"
-    } else {
-        "unavailable"
-    };
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == *code
             && loss
                 .message
-                .contains(&format!("no physical millimetre binding ({label})"))
+                .contains("no physical millimetre binding (unavailable)")
     }));
     assert_valid(&result);
     result

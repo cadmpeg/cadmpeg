@@ -3,6 +3,7 @@
 //! selection stores, and the member of the naming report that names a face.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -26,7 +27,6 @@ use cadmpeg_ir::CadIr;
 use super::classes;
 use super::placements::FACES;
 use super::producers::face_tags;
-use super::selections::kind as kind_of;
 use crate::loss::{identity_statement, CatiaLossCode};
 use crate::naming_report::{NamingReport, NamingReports, ReportMember, ReportResult};
 use crate::native::feature_tree::BODY_CLASSES;
@@ -180,6 +180,8 @@ pub(super) struct Names<'r, 'a> {
     readers: HashMap<u32, u32>,
     current: Vec<(FaceId, u32, u32)>,
     faces: Option<Faces>,
+    /// The sketch elements from which each feature generates a member.
+    generators: OnceCell<HashMap<u32, BTreeSet<SketchEntityId>>>,
     unnamed: BTreeSet<String>,
     limited: BTreeSet<String>,
     assumed: BTreeSet<String>,
@@ -284,6 +286,7 @@ impl<'r, 'a> Names<'r, 'a> {
             readers: HashMap::new(),
             current: Vec::new(),
             faces: None,
+            generators: OnceCell::new(),
             unnamed: BTreeSet::new(),
             limited: BTreeSet::new(),
             assumed: BTreeSet::new(),
@@ -620,7 +623,7 @@ impl<'r, 'a> Names<'r, 'a> {
             assumed: label.partial || label.assumed,
             selected: Selected::Entity {
                 maker: if keep_maker {
-                    maker(&label.name).cloned()
+                    label.name.feature().cloned()
                 } else {
                     None
                 },
@@ -807,7 +810,7 @@ impl<'r, 'a> Names<'r, 'a> {
             Some(Cell::Entity(entity)) => Some(Side {
                 assumed: entity.partial || entity.assumed,
                 selected: Selected::Entity {
-                    maker: maker(&entity.name).cloned(),
+                    maker: entity.name.feature().cloned(),
                     name: entity.name.clone(),
                 },
             }),
@@ -991,6 +994,55 @@ impl<'r, 'a> Names<'r, 'a> {
         let kind = self.own_kind(entity).unwrap_or(NameKind::Face);
         self.cell(entity, &key, &sources, kind, room)
             .filter(|cell| !matches!(cell.as_ref(), Cell::Unnamed))
+    }
+
+    /// The sketch elements from which the feature `entity` generates a face or
+    /// an edge that the report lists.
+    pub(super) fn generators(&self, entity: u32) -> BTreeSet<&SketchEntityId> {
+        let read = || {
+            let mut generators = HashMap::<_, BTreeSet<_>>::new();
+            for member in self.report.iter().flat_map(|it| it.stored.members.values()) {
+                let Some(feature) = self.report_maker(member) else {
+                    continue;
+                };
+                for source in &member.sources {
+                    if let Some(PickTarget::SketchEntity(id)) =
+                        self.reported_element(*source).map(|it| &it.pick.target)
+                    {
+                        generators
+                            .entry(feature.entity.entity_id)
+                            .or_default()
+                            .insert(id.clone());
+                    }
+                }
+            }
+            generators
+        };
+        let generators = self.generators.get_or_init(read).get(&entity);
+        generators.into_iter().flatten().collect()
+    }
+
+    /// The record that makes `member` of the report.
+    fn report_maker(&self, member: &ReportMember) -> Option<&'r NamedRecord<'a>> {
+        self.maker(*self.report.as_ref()?.entities.get(&member.result)?)
+    }
+
+    /// The sketch element that the member `id` of the report is, or that it
+    /// puts in place for a sweep.
+    fn reported_element(&self, id: u32) -> Option<&Element> {
+        let members = &self.report.as_ref()?.stored.members;
+        let mut member = members.get(&id)?;
+        let mut maker = self.report_maker(member)?;
+        if maker.class() == POSITION {
+            let [source] = member.sources.as_slice() else {
+                return None;
+            };
+            member = members.get(source)?;
+            maker = self.report_maker(member)?;
+        }
+        classes::is_sketch(maker.class()).then_some(())?;
+        let number = member.key.text()?.parse().ok()?;
+        self.elements.get(&(maker.entity.entity_id, number))
     }
 
     fn maker(&self, entity: u32) -> Option<&'r NamedRecord<'a>> {
@@ -1335,8 +1387,7 @@ impl<'r, 'a> Names<'r, 'a> {
         let Some((set, position)) = self.stated.features.get(&user).and_then(place) else {
             return true;
         };
-        mentioned(name)
-            .into_iter()
+        name.features()
             .filter_map(place)
             .all(|(in_set, at)| in_set != set || at < position)
     }
@@ -1802,7 +1853,7 @@ fn made_from(
     *room = room.checked_sub(nodes)?;
     let name = name(sources.iter().map(|it| it.name.clone()).collect());
     Some(Cell::Entity(Entity {
-        kind: kind_of(&name),
+        kind: name.kind(),
         name,
         partial: sources.iter().any(|it| it.partial),
         assumed: sources.iter().any(|it| it.assumed),
@@ -1810,59 +1861,6 @@ fn made_from(
         nodes,
         depth,
     }))
-}
-
-fn maker(name: &TopoName) -> Option<&FeatureId> {
-    match name {
-        TopoName::Generated { feature, .. }
-        | TopoName::Instance { feature, .. }
-        | TopoName::Blend { feature, .. }
-        | TopoName::Modified { feature, .. } => Some(feature),
-        TopoName::Split { feature, .. } | TopoName::Merged { feature, .. } => feature.as_ref(),
-        TopoName::Bounded { .. } | TopoName::Meeting { .. } | TopoName::Root { .. } => None,
-    }
-}
-
-fn mentioned(name: &TopoName) -> Vec<&FeatureId> {
-    let mut features = Vec::new();
-    let mut open = vec![name];
-    while let Some(name) = open.pop() {
-        match name {
-            TopoName::Generated {
-                feature, generator, ..
-            } => {
-                features.push(feature);
-                if let Some(Generator::Entity(of)) = generator {
-                    open.push(of);
-                }
-            }
-            TopoName::Instance { feature, of, .. } | TopoName::Modified { feature, from: of } => {
-                features.push(feature);
-                open.push(of);
-            }
-            TopoName::Blend {
-                feature, between, ..
-            } => {
-                features.push(feature);
-                open.extend(between);
-            }
-            TopoName::Split { feature, from, .. } => {
-                features.extend(feature);
-                open.push(from);
-            }
-            TopoName::Merged { feature, from } => {
-                features.extend(feature);
-                open.extend(from);
-            }
-            TopoName::Bounded { faces, ends, .. } => {
-                open.extend(faces);
-                open.extend(ends);
-            }
-            TopoName::Meeting { faces, .. } => open.extend(faces),
-            TopoName::Root { .. } => {}
-        }
-    }
-    features
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -2031,7 +2029,7 @@ pub(super) fn settle(ir: &mut CadIr) -> Result<Option<LossNote>, CodecError> {
         };
         let held = faces
             .get(face)
-            .is_some_and(|features| mentioned(name).into_iter().all(|it| features.contains(it)));
+            .is_some_and(|features| name.features().all(|it| features.contains(it)));
         if !held {
             entry.name = None;
             dropped.push(face.as_str().to_owned());

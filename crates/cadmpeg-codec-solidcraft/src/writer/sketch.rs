@@ -5,6 +5,9 @@ mod offset;
 mod pattern;
 
 use cadmpeg_core::{json, CodecError};
+use cadmpeg_ir::design::construction::{
+    ConstructionInput, FrameValue, InputReference, InputRole, Relation, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
@@ -16,7 +19,7 @@ use cadmpeg_ir::design::ops::sketch::{
     TextLayout,
 };
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
+use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::planar::segment::{angle_in_sweep, counterclockwise_sweep};
 use cadmpeg_ir::math::Vector3;
@@ -1535,26 +1538,30 @@ fn collect_references(ir: &CadIr) -> Result<TextReferences, CodecError> {
     Ok(text)
 }
 
+/// The role of the input that the plane of a sketch lies on.
+const ON_REFERENCE: InputRole = InputRole {
+    subject: Subject::Whole,
+    relation: Relation::Coincident,
+};
+
+/// Whether `input` places the plane of a sketch, and does not only turn or move
+/// it. An input without a stated role places it.
+fn places_sketch(input: &ConstructionInput) -> bool {
+    input.role.as_ref().is_none_or(|role| *role == ON_REFERENCE)
+}
+
 fn principal_plane(
     plane: &cadmpeg_ir::design::construction::Construction<
         cadmpeg_ir::design::construction::kinds::Frame,
     >,
 ) -> Option<PrincipalEntity> {
-    use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
     if !plane.after.is_empty() || plane.solution.is_some() || plane.mode.is_some() {
         return None;
     }
     let [input] = plane.inputs.as_slice() else {
         return None;
     };
-    if input.role
-        != Some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Coincident,
-        })
-        || input.value.is_some()
-        || input.reversed == Some(true)
-    {
+    if input.role != Some(ON_REFERENCE) || input.value.is_some() || input.reversed == Some(true) {
         return None;
     }
     match input.principal()? {
@@ -1563,22 +1570,13 @@ fn principal_plane(
     }
 }
 
+/// The origin plane of [`principal_plane`], with its frame.
 fn principal_origin_plane(
     plane: &cadmpeg_ir::design::construction::Construction<
         cadmpeg_ir::design::construction::kinds::Frame,
     >,
-) -> Option<Value> {
-    let name = match principal_plane(plane)? {
-        PrincipalEntity::XyPlane => "XY",
-        PrincipalEntity::XzPlane => "XZ",
-        PrincipalEntity::YzPlane => "YZ",
-        PrincipalEntity::XAxis
-        | PrincipalEntity::YAxis
-        | PrincipalEntity::ZAxis
-        | PrincipalEntity::Origin
-        | PrincipalEntity::Frame => return None,
-    };
-    Some(json!({"type": "origin", "name": name}))
+) -> Option<super::planes::LoweredPlane> {
+    super::planes::origin_plane(principal_plane(plane)?).ok()
 }
 
 pub(super) fn fixed_normal(sketch: &Sketch) -> Option<UnitVector3> {
@@ -1605,17 +1603,19 @@ pub(super) fn sketch_plane_frame(
             [normal.x, normal.y, normal.z],
         ));
     }
-    let normal = match principal_plane(plane)? {
-        PrincipalEntity::XyPlane => [0.0, 0.0, 1.0],
-        PrincipalEntity::XzPlane => [0.0, 1.0, 0.0],
-        PrincipalEntity::YzPlane => [1.0, 0.0, 0.0],
-        PrincipalEntity::XAxis
-        | PrincipalEntity::YAxis
-        | PrincipalEntity::ZAxis
-        | PrincipalEntity::Origin
-        | PrincipalEntity::Frame => return None,
-    };
-    Some(([0.0, 0.0, 0.0], normal))
+    let origin = principal_origin_plane(plane)?.frame;
+    Some((origin.origin, origin.normal))
+}
+
+/// Whether the sketch frame `frame` is that of the live plane `live`. A sketch
+/// on a live plane takes its axes from the plane.
+fn has_frame(live: &super::lower::PlaneFrame, frame: &FrameValue) -> bool {
+    let origin = frame.origin.get();
+    let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
+    let z = cadmpeg_ir::math::Vector3::from(frame.z_axis);
+    agrees(live.origin, [origin.x, origin.y, origin.z])
+        && agrees(live.x_axis, [x.x, x.y, x.z])
+        && agrees(live.normal, [z.x, z.y, z.z])
 }
 
 pub(super) fn record(
@@ -1644,56 +1644,67 @@ pub(super) fn record(
     let SketchPlane::Placed(plane) = &sketch.plane else {
         return Err(refuse("has no plane"));
     };
-    let mut plane_ref = None;
+    let mut plane_ref = principal_origin_plane(plane)
+        .filter(|origin| {
+            let resolved = plane.resolved.as_ref();
+            resolved.is_none_or(|frame| has_frame(&origin.frame, frame))
+        })
+        .map(|origin| origin.plane);
     if let Some(frame) = plane.resolved.as_ref() {
+        let mut severed = None;
         for input in &plane.inputs {
-            if let Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) =
-                &input.reference
-            {
-                if let cadmpeg_ir::design::selection::Picks::Named(picks) = &selection.picks {
-                    if let [pick] = picks.as_slice() {
-                        if let cadmpeg_ir::design::selection::PickTarget::Datum {
-                            feature, ..
-                        } = &pick.target
-                        {
-                            if let Some(target) = lineage.datum_planes.get(feature) {
-                                let origin = frame.origin.get();
-                                let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
-                                let z = cadmpeg_ir::math::Vector3::from(frame.z_axis);
-                                let matching =
-                                    lineage
-                                        .datum_plane_frames
-                                        .get(feature)
-                                        .is_some_and(|datum| {
-                                            agrees(datum.origin, [origin.x, origin.y, origin.z])
-                                                && agrees(datum.x_axis, [x.x, x.y, x.z])
-                                                && agrees(datum.normal, [z.x, z.y, z.z])
-                                        });
-                                if matching {
-                                    plane_ref =
-                                        Some(json!({"type": "construction", "feature": target}));
-                                }
-                            }
-                        } else if matches!(
-                            pick.target,
-                            cadmpeg_ir::design::selection::PickTarget::Entity(_)
-                        ) {
-                            if non_root_component {
-                                return Err(refuse(
-                                    "cannot attach a sketch to a face in a non-root component",
-                                ));
-                            }
-                            let face =
-                                super::references::resolve_face(ir, lineage, pick, Some(frame))?;
-                            plane_ref = Some(super::references::face_plane_ref(&face, frame)?);
-                        }
-                    }
+            if plane_ref.is_some() {
+                break;
+            }
+            let Some(InputReference::Picks(selection)) = &input.reference else {
+                continue;
+            };
+            let Picks::Named(picks) = &selection.picks else {
+                continue;
+            };
+            let [pick] = picks.as_slice() else {
+                continue;
+            };
+            match &pick.target {
+                PickTarget::Datum { feature, part } => {
+                    plane_ref = lineage
+                        .datum_planes
+                        .get(feature)
+                        .filter(|_| {
+                            places_sketch(input)
+                                && part.is_none()
+                                && lineage
+                                    .datum_plane_frames
+                                    .get(feature)
+                                    .is_some_and(|datum| has_frame(datum, frame))
+                        })
+                        .map(|target| json!({"type": "construction", "feature": target}));
+                    severed.get_or_insert_with(|| format!("plane {feature}"));
                 }
+                PickTarget::Entity(_) if places_sketch(input) => {
+                    if non_root_component {
+                        return Err(refuse(
+                            "cannot attach a sketch to a face in a non-root component",
+                        ));
+                    }
+                    let face = super::references::resolve_face(ir, lineage, pick, Some(frame))?;
+                    plane_ref = Some(super::references::face_plane_ref(&face, frame)?);
+                }
+                PickTarget::Entity(_) => {
+                    severed.get_or_insert_with(|| "face or edge that orients it".to_owned());
+                }
+                _ => {}
             }
         }
-    } else {
-        plane_ref =
-            Some(principal_origin_plane(plane).ok_or_else(|| refuse("has an unresolved plane"))?);
+        if let Some(severed) = severed.filter(|_| plane_ref.is_none()) {
+            lineage.losses.borrow_mut().push(
+                crate::loss::SolidcraftLossCode::WriterSketchPlaneBaked.note(format!(
+                    "sketch {id} keeps its stored plane; the link to the {severed} is not written"
+                )),
+            );
+        }
+    } else if plane_ref.is_none() {
+        return Err(refuse("has an unresolved plane"));
     }
     let mut points = Points(vec![[0.0, 0.0]]);
     let mut curves = Vec::new();
@@ -2163,6 +2174,117 @@ mod tests {
         }];
         let value = write_sketch(&ir, "Sketch").unwrap();
         assert_eq!(value["plane"], json!({"type": "origin", "name": "XY"}));
+    }
+
+    #[test]
+    fn a_solved_frame_keeps_a_named_plane_live_where_the_axes_agree() {
+        use cadmpeg_ir::design::construction::{ConstructionInput, FrameValue};
+        use cadmpeg_ir::design::selection::PrincipalEntity;
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let place = |target: PickTarget, frame: FrameValue| {
+            let mut ir = line_sketch(vec![design::line([0.0, 0.0], [1.0, 0.0])]);
+            let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
+                panic!("placed sketch");
+            };
+            plane.resolved = Some(frame);
+            plane.inputs = vec![ConstructionInput::coincident(design::picked(target))];
+            let lineage = super::super::lower::Lineage::default();
+            let (value, _) = record(
+                &SketchSource::new(&ir),
+                &design::sketch_id("Sketch"),
+                1,
+                "Sketch",
+                false,
+                false,
+                &lineage,
+            )
+            .unwrap();
+            let losses = lineage.losses.into_inner();
+            (value["plane"].clone(), losses.len())
+        };
+        let xz = || PickTarget::Principal {
+            entity: PrincipalEntity::XzPlane,
+            container: None,
+        };
+        let solved = design::frame(UnitVector3::Y_AXIS);
+        assert_eq!(
+            place(xz(), solved.clone()),
+            (json!({"type": "origin", "name": "XZ"}), 0)
+        );
+        let turned = FrameValue {
+            x_axis: solved.y_axis,
+            y_axis: solved.x_axis.negated(),
+            ..solved.clone()
+        };
+        let (plane, losses) = place(xz(), turned);
+        assert_eq!((&plane["type"], losses), (&json!("custom"), 0));
+
+        let unwritten = PickTarget::Datum {
+            feature: design::feature_id("Plane"),
+            part: None,
+        };
+        let (plane, losses) = place(unwritten, solved);
+        assert_eq!((&plane["type"], losses), (&json!("custom"), 1));
+    }
+
+    #[test]
+    fn an_input_that_only_turns_a_sketch_keeps_its_link_to_the_plane_it_lies_on() {
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let datum = |name: &str| {
+            design::picked(PickTarget::Datum {
+                feature: design::feature_id(name),
+                part: None,
+            })
+        };
+        let on = |name| ConstructionInput::coincident(datum(name));
+        let along = |name| ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::XAxis,
+                relation: Relation::Parallel,
+            }),
+            ..on(name)
+        };
+        let place = |inputs: Vec<ConstructionInput>| {
+            let mut ir = line_sketch(vec![design::line([0.0, 0.0], [1.0, 0.0])]);
+            let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
+                panic!("placed sketch");
+            };
+            plane.resolved = Some(design::frame(UnitVector3::Y_AXIS));
+            plane.inputs = inputs;
+            let mut lineage = super::super::lower::Lineage::default();
+            let xz = super::super::planes::origin_plane(PrincipalEntity::XzPlane).unwrap();
+            for (name, id) in [("Plane", 7), ("Written", 8)] {
+                let feature = design::feature_id(name);
+                lineage.datum_planes.insert(feature.clone(), id);
+                lineage.datum_plane_frames.insert(feature, xz.frame);
+            }
+            let (value, _) = record(
+                &SketchSource::new(&ir),
+                &design::sketch_id("Sketch"),
+                1,
+                "Sketch",
+                false,
+                false,
+                &lineage,
+            )
+            .unwrap();
+            let losses = lineage.losses.into_inner().len();
+            (value["plane"].clone(), losses)
+        };
+        let live = json!({"type": "construction", "feature": 7});
+        for inputs in [
+            vec![on("Plane"), along("Unwritten")],
+            vec![along("Unwritten"), on("Plane")],
+            vec![along("Written"), on("Plane")],
+        ] {
+            assert_eq!(place(inputs), (live.clone(), 0));
+        }
+        let (plane, losses) = place(vec![along("Written"), on("Unwritten")]);
+        assert_eq!((&plane["type"], losses), (&json!("custom"), 1));
     }
 
     #[test]

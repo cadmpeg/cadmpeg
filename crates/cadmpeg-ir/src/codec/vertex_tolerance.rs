@@ -57,6 +57,7 @@ use crate::eval::finite_or_refusal;
 use crate::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::index::identities::FastBuildHasher;
 use crate::index::ModelIndex;
+use crate::math::minimum;
 use crate::math::Point3;
 use crate::provenance::Exactness;
 use crate::report::loss::LossNote;
@@ -74,7 +75,7 @@ const CARRIER_DISTANCE_FACTOR: f64 = 2.0;
 
 const CARRIER_SAMPLES: u32 = 64;
 
-const CARRIER_REFINEMENTS: usize = 48;
+const CARRIER_REFINEMENTS: u32 = 48;
 
 const SURFACE_PROJECTION_WORK: usize = 1_000_000;
 
@@ -1082,41 +1083,20 @@ fn curve_distance(
     let Some([low, high]) = domain else {
         return Ok(None);
     };
-    let distance_at = |parameter: f64| -> Result<Option<f64>, ResourceLimit> {
+    let distance_at = |parameter: f64| -> Result<f64, ResourceLimit> {
         Ok(
             finite_or_refusal(curve_point(ctx, &curve.geometry, parameter))?
-                .map(|at| Point3::distance(at.get(), point))
-                .filter(|distance| distance.is_finite()),
+                .map_or(f64::INFINITY, |at| Point3::distance(at.get(), point)),
         )
     };
-    let step = (high - low) / f64::from(CARRIER_SAMPLES);
-    let mut nearest: Option<(f64, f64)> = None;
-    for sample in 0..=CARRIER_SAMPLES {
-        let parameter = low + step * f64::from(sample);
-        if let Some(distance) = distance_at(parameter)? {
-            if nearest.is_none_or(|(_, best)| distance < best) {
-                nearest = Some((parameter, distance));
-            }
-        }
-    }
-    let Some((parameter, mut best)) = nearest else {
-        return Ok(None);
-    };
-    let (mut a, mut b) = ((parameter - step).max(low), (parameter + step).min(high));
-    let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
-    for _ in 0..CARRIER_REFINEMENTS {
-        let (left, right) = (b - ratio * (b - a), a + ratio * (b - a));
-        let (Some(at_left), Some(at_right)) = (distance_at(left)?, distance_at(right)?) else {
-            break;
-        };
-        best = best.min(at_left).min(at_right);
-        if at_left < at_right {
-            b = right;
-        } else {
-            a = left;
-        }
-    }
-    Ok(Some(best))
+    let nearest = minimum::sampled(
+        [low, high],
+        CARRIER_SAMPLES,
+        CARRIER_REFINEMENTS,
+        f64::NEG_INFINITY,
+        distance_at,
+    )?;
+    Ok(nearest.map(|nearest| nearest.value))
 }
 
 fn line_distance(
