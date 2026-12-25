@@ -1171,7 +1171,7 @@ fn a_mirror_seed_that_is_no_feature_leaves_the_seed_group_with_a_loss() {
     for (seed_feature, assumed) in [(None, false), (Some(40), true)] {
         let stated = mirrored(seed_feature);
         assert_eq!(
-            noted_with(&stated, code, "no feature of the design"),
+            noted_with(&stated, code, "no earlier feature of the design"),
             assumed
         );
         let FeatureOperation::Pattern(pattern) = stated.operation else {
