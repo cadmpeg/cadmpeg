@@ -1303,6 +1303,56 @@ fn a_sketch_on_an_object_no_design_record_restates_has_an_unread_support() {
     ));
 }
 
+/// A support that names an axis of a sketch or a plane of a coordinate system
+/// picks that part of the frame, as an operand of an operation does.
+#[test]
+fn a_link_to_an_axis_or_a_plane_of_a_frame_picks_that_part() {
+    use super::{pick_link, Reading, Targets};
+    use cadmpeg_ir::design::selection::{DatumPart, PickTarget, PrincipalEntity};
+    let feature = |name: &str| {
+        cadmpeg_ir::design::ids::FeatureId::mint(format!("fcstd:design:feature#{name}")).unwrap()
+    };
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("fcstd:design:sketch#Sketch").unwrap();
+    let mut targets = Targets::default();
+    targets
+        .features
+        .insert("Sketch".into(), (feature("Sketch"), false));
+    targets
+        .features
+        .insert("System".into(), (feature("System"), true));
+    targets.sketches.insert("Sketch".into(), sketch.clone());
+    targets.frames.insert("System".into());
+    let target = |object: &str, part: &str, reading| {
+        pick_link(&targets, object, Some(&part.to_owned()), reading)
+            .unwrap()
+            .target
+    };
+    assert_eq!(
+        target("Sketch", "V_Axis", Reading::Shape),
+        PickTarget::SketchFrame {
+            sketch,
+            entity: PrincipalEntity::YAxis
+        }
+    );
+    assert_eq!(
+        target("System", "XZ_Plane", Reading::Plane),
+        PickTarget::Datum {
+            feature: feature("System"),
+            part: Some(DatumPart::Principal(PrincipalEntity::XzPlane))
+        }
+    );
+    for (object, part) in [
+        ("Sketch", "V_Axis"),
+        ("System", "X_Axis"),
+        ("System", "Edge1"),
+    ] {
+        assert!(matches!(
+            target(object, part, Reading::Plane),
+            PickTarget::Native { within: Some(_) }
+        ));
+    }
+}
+
 #[test]
 fn an_offset_of_a_translate_attachment_is_left_to_the_resolved_frame() {
     let document = BODY_SKETCH.replace(r#"<Integer value="5"/>"#, r#"<Integer value="1"/>"#);
