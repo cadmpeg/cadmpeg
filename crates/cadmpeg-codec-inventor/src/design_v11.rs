@@ -157,7 +157,8 @@ fn finish(
         parameters,
         reads.parameters,
     ));
-    place_current_bodies(ir)
+    place_current_bodies(ir);
+    Ok(())
 }
 
 pub(crate) fn unproduced_bodies(ir: &CadIr) -> usize {
@@ -175,29 +176,6 @@ fn members_before_rollback<'a>(
     rollback
         .map_or(Some(members), |rollback| rollback.built(members))
         .ok_or_else(|| CodecError::malformed("Inventor v11 rollback names no member"))
-}
-
-/// Whether a member before the rollback of `timeline` can change a state
-/// (§5.4), so that the member produces the timeline's current bodies (§5.5).
-pub(crate) fn timeline_produces(ir: &CadIr, timeline: &Container) -> Result<bool, CodecError> {
-    let Container::Ordered {
-        members, rollback, ..
-    } = timeline
-    else {
-        return Ok(false);
-    };
-    for member in members_before_rollback(members, rollback.as_ref())? {
-        let Member::Feature(id) = member else {
-            continue;
-        };
-        if !ir
-            .is_stateless(id, None)
-            .map_err(|error| CodecError::malformed(error.to_string()))?
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 pub(crate) fn validate_states(
@@ -403,32 +381,16 @@ fn unplaced_sketch(node: &Node) -> bool {
     matches!(node.kind, NodeKind::Sketch) && !node.placed
 }
 
-/// Moves each part scope's bodies from `unproduced` to its root current
-/// state when a member of the root timeline before its rollback can change a
-/// state (§5.5). Runs after the last operation stage, because the predicate
-/// reads the final operations.
-fn place_current_bodies(ir: &mut CadIr) -> Result<(), CodecError> {
-    for index in 0..ir.design.scopes.len() {
-        let Some(at) = ir.design.scopes[index]
-            .current
-            .first()
-            .map(|state| state.at.clone())
-        else {
-            continue;
-        };
-        let produces = match timeline_of(ir, &at) {
-            Some(timeline) => timeline_produces(ir, timeline)?,
-            None => false,
-        };
-        if produces {
-            let scope = &mut ir.design.scopes[index];
-            let bodies = std::mem::take(&mut scope.unproduced);
-            if let Some(state) = scope.current.first_mut() {
-                state.bodies = bodies.into_iter().collect();
-            }
+/// Gives each part scope's bodies to its root current state where the
+/// history can have made them (§5.5). Runs after the last operation stage,
+/// because the history is judged by the final operations.
+fn place_current_bodies(ir: &mut CadIr) {
+    for scope in &mut ir.design.scopes {
+        if let Some(state) = scope.current.first_mut() {
+            state.bodies.extend(std::mem::take(&mut scope.unproduced));
         }
     }
-    Ok(())
+    ir.separate_unproduced_bodies();
 }
 
 fn timeline_of<'ir>(ir: &'ir CadIr, at: &Position) -> Option<&'ir Container> {

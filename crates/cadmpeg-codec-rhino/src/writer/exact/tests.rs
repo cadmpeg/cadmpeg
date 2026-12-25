@@ -4,17 +4,24 @@
 
 use std::f64::consts::TAU;
 
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{
     nurbs_curve_point_at, nurbs_surface_point, pcurve_uv, surface_point_solved,
 };
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, SphereSurface, TorusSurface};
-use cadmpeg_ir::geometry::pcurve::{CirclePcurve, PcurveGeometry, PlacedPcurve, TrimmedPcurve};
+use cadmpeg_ir::geometry::pcurve::{
+    CirclePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, PlacedPcurve, TrimmedPcurve,
+};
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::transform::Transform2;
 
-use super::{analytic_patch, conic_arcs, pcurve_spline, RationalArc};
+use super::{
+    analytic_patch, composed_pcurve, conic_arcs, pcurve_geometry, pcurve_spline, HomogeneousSpline,
+    ParameterMap, PatchChart, RationalArc,
+};
 
 const EXACT_FORM_AGREEMENT: f64 = 1e-9;
 
@@ -81,7 +88,8 @@ fn arc_axis_parameter_map_inverts_and_reaches_the_conic_point() {
 }
 
 fn assert_patch_equals(surface: &SolvedSurfaceGeometry, u: [f64; 2], v: [f64; 2]) {
-    let patch = analytic_patch(surface, u, v).expect("the carrier has a NURBS patch");
+    let form = RevolvedForm::of(surface).expect("a carrier of revolution");
+    let patch = analytic_patch(&form, u, v).expect("the carrier has a NURBS patch");
     for a in samples(u) {
         for b in samples(v) {
             let expected = surface_point_solved(EvaluationAdmission::Standard, surface, a, b)
@@ -90,8 +98,8 @@ fn assert_patch_equals(surface: &SolvedSurfaceGeometry, u: [f64; 2], v: [f64; 2]
             let actual = nurbs_surface_point(
                 EvaluationAdmission::Standard,
                 &patch.surface,
-                patch.u.apply(a),
-                patch.v.apply(b),
+                patch.chart.u.apply(a),
+                patch.chart.v.apply(b),
             )
             .expect("the patch has a point");
             let scale = 1.0 + expected.x.abs().max(expected.y.abs()).max(expected.z.abs());
@@ -153,6 +161,115 @@ fn a_torus_with_a_reversed_parameter_frame_has_the_patch_of_its_stated_parameter
 
 fn uv(u: f64, v: f64) -> Point3 {
     Point3::new(u, v, 0.0)
+}
+
+fn composed(
+    spline: HomogeneousSpline,
+    chart: &PatchChart,
+    tolerance: f64,
+) -> Result<PcurveGeometry, String> {
+    let policy = DecodePolicy::default();
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Geometry);
+    composed_pcurve(&ctx, spline, chart, tolerance).expect("the fit is within the limits")
+}
+
+/// A line that moves along both parameters of a cylinder or a torus, and a
+/// curve that turns back along the angle, have an image that is no spline.
+#[test]
+fn a_composition_without_an_exact_form_follows_the_stated_curve() {
+    let around = ParameterMap::Arc(conic_arcs([0.0, 3.0], false).expect("angular range"));
+    let diagonal = HomogeneousSpline::line(uv(0.5, 0.0), uv(2.5, 1.0), [0.0, 1.0]);
+    let back = PcurveNurbs::new(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        PcurveNurbsPoles::Polynomial {
+            points: vec![
+                Point2::new(0.2, 1.0),
+                Point2::new(2.8, 1.0),
+                Point2::new(0.4, 1.0),
+            ],
+        },
+        false,
+    )
+    .expect("a parabola");
+    for (source, v) in [
+        (diagonal.clone(), ParameterMap::Identity),
+        (diagonal, around),
+        (HomogeneousSpline::from(&back), ParameterMap::Identity),
+    ] {
+        let stated = pcurve_geometry(source.clone()).expect("the stated curve");
+        let chart = PatchChart {
+            u: around,
+            v,
+            speeds: [1.0; 2],
+        };
+        let written = composed(source, &chart, 1.0).expect("the image has a fit");
+        for parameter in samples([0.0, 1.0]) {
+            let [stated, written] = [&stated, &written].map(|curve| {
+                pcurve_uv(EvaluationAdmission::Standard, curve, parameter).expect("a point")
+            });
+            assert!((written.u - around.apply(stated.u)).abs() <= 1.0e-6);
+            assert!((written.v - v.apply(stated.v)).abs() <= 1.0e-6);
+        }
+    }
+}
+
+/// The trim of a large face keeps the distance from its edge that the face
+/// allows, and does not pass the boundary of the patch that it touches at its
+/// end.
+#[test]
+fn the_fit_of_a_trim_keeps_the_tolerance_of_a_large_face_inside_the_patch() {
+    const TOLERANCE: f64 = 1.0e-7;
+    let cylinder = SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(Point3::new(0.0, 0.0, 0.0), axis(), reference(), 500.0)
+            .expect("cylinder fixture"),
+    );
+    let form = RevolvedForm::of(&cylinder).expect("a carrier of revolution");
+    let patch = analytic_patch(&form, [0.2, 1.5], [-11.1, -11.0]).expect("a patch");
+    let touching = PcurveNurbs::new(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        PcurveNurbsPoles::Polynomial {
+            points: vec![
+                Point2::new(0.2, -11.0),
+                Point2::new(0.6, -11.07),
+                Point2::new(1.1, -11.1),
+                Point2::new(1.5, -11.1),
+            ],
+        },
+        false,
+    )
+    .expect("a cubic");
+    let source = PcurveGeometry::Nurbs {
+        nurbs: touching.clone(),
+    };
+    let written = composed(HomogeneousSpline::from(&touching), &patch.chart, TOLERANCE)
+        .expect("the image has a fit");
+    for step in 0..=1000_u32 {
+        let parameter = f64::from(step) / 1000.0;
+        let [stated, image] = [&source, &written].map(|curve| {
+            pcurve_uv(EvaluationAdmission::Standard, curve, parameter).expect("a point")
+        });
+        let expected =
+            surface_point_solved(EvaluationAdmission::Standard, &cylinder, stated.u, stated.v)
+                .expect("the carrier has a point")
+                .get();
+        let actual = nurbs_surface_point(
+            EvaluationAdmission::Standard,
+            &patch.surface,
+            image.u,
+            image.v,
+        )
+        .expect("the patch has a point");
+        assert!(actual.distance(expected) <= TOLERANCE, "{parameter}");
+    }
+    let PcurveGeometry::Nurbs { nurbs } = written else {
+        panic!("the image is a spline");
+    };
+    for pole in nurbs.pole_rows().raw_points() {
+        assert!((-11.1..=-11.0).contains(&pole.v), "{pole:?}");
+    }
 }
 
 #[test]

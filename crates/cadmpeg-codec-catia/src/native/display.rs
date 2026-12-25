@@ -128,13 +128,13 @@ impl<'n> Subject<'n> {
     }
 
     fn color(self, set: &str) -> Option<[u8; 3]> {
-        const WHITE: [u8; 3] = [0xff; 3];
-        const GRAY: [u8; 3] = [0x8c; 3];
-        const YELLOW: [u8; 3] = [0xff, 0xff, 0];
-        const GREEN: [u8; 3] = [0, 0xff, 0];
-        const BLACK: [u8; 3] = [0; 3];
         match (set, self.class) {
             ("VPLine" | "VPPoint", class) if PROJECTED_CLASSES.contains(&class) => Some(YELLOW),
+            ("VPPoint", class)
+                if is_drawn_class(class) && self.marks & IMPORTED_POINT_MARK != 0 =>
+            {
+                Some(YELLOW)
+            }
             ("VPLine", EXPLICIT_AXIS) => Some(GREEN),
             ("VPLine", class) if is_sketch(class) => Some(WHITE),
             ("VPLine", class) if is_drawn_class(class) => {
@@ -149,6 +149,15 @@ impl<'n> Subject<'n> {
             (EDGES, class) if FILLED_SETS.contains(&class) => Some(BLACK),
             _ => None,
         }
+    }
+
+    /// Whether `rgb` is an unchanged color in the attribute set `set`.
+    fn unchanged_color(self, set: &str, rgb: [u8; 3]) -> bool {
+        self.color(set) == Some(rgb)
+            || (matches!(set, "VPLine" | "VPPoint")
+                && is_drawn_class(self.class)
+                && self.marks & (CONSTRUCTION_MARK | CENTERLINE_MARK | IMPORTED_POINT_MARK) == 0
+                && rgb == BLACK)
     }
 
     fn line(self) -> Option<[u8; 2]> {
@@ -172,6 +181,7 @@ impl<'n> Subject<'n> {
         let Some((flags, mut stored)) = attributes.split_first() else {
             return false;
         };
+        let black = flags & COLOR != 0 && stored.get(..3) == Some(&BLACK);
         if flags & COLOR != 0 {
             stored = stored.get(3..).unwrap_or_default();
         }
@@ -199,14 +209,28 @@ impl<'n> Subject<'n> {
         } else {
             [8, 8]
         };
+        let plain_line = line == [None; 2]
+            || self.line().is_some_and(|plain| line == plain.map(Some))
+            || (black
+                && is_drawn_class(self.class)
+                && self.marks & (CONSTRUCTION_MARK | CENTERLINE_MARK) == 0
+                && line == [Some(1), Some(1)]);
         flags & !(COLOR | OPACITY | SYMBOL | LINE_TYPE | THICKNESS | PASSED) == 0
             && stored.is_empty()
             && (flags & COLOR != 0 || opacity.is_none_or(|opacity| opacity == 0xff))
             && symbol.is_none_or(|symbol| symbols.contains(&symbol))
-            && (line == [None; 2] || self.line().is_some_and(|plain| line == plain.map(Some)))
+            && plain_line
             && passed.is_none_or(|passed| passed == 0)
     }
 }
+
+const WHITE: [u8; 3] = [0xff; 3];
+const GRAY: [u8; 3] = [0x8c; 3];
+const YELLOW: [u8; 3] = [0xff, 0xff, 0];
+const GREEN: [u8; 3] = [0, 0xff, 0];
+const BLACK: [u8; 3] = [0; 3];
+/// The `MngFlgs` bit of a projected sketch point.
+const IMPORTED_POINT_MARK: u8 = 0x40;
 
 const EXPLICIT_AXIS: &str = "GSMAxisExplicit";
 const FILLED_SETS: [&str; 2] = ["MechanicalTool", "HybridBody"];
@@ -242,11 +266,14 @@ impl<'n> RecordDisplay<'n> {
                     let set = COLORED.into_iter().find(|set| *set == key);
                     if let (Some(set), Some(color)) = (set, color) {
                         let [red, green, blue, opacity] = color;
-                        let plain = subject.and_then(|subject| subject.color(set));
+                        let unchanged = opacity == 0xff
+                            && subject.is_some_and(|subject| {
+                                subject.unchanged_color(set, [red, green, blue])
+                            });
                         display.colors.push(StoredColor {
                             set,
                             rgba: color,
-                            unchanged: opacity == 0xff && plain == Some([red, green, blue]),
+                            unchanged,
                         });
                     }
                     let plain = || {

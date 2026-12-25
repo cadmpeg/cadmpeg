@@ -5,8 +5,7 @@ use std::io::{Cursor, Write};
 use crate::design::decode::scopes::parameter_scope::{
     decode_parameter_scopes_with_mode, ParameterScopeSources, PrereqMode,
 };
-use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-use crate::records::identity::ReferenceRun;
+use crate::records::entity_header::SegmentType;
 use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::zip_fixture::with_scan;
@@ -49,20 +48,13 @@ fn append_named_scope_frame(
 
 fn build_type_row(ordinal: usize, guid: &str, entity_id: u64) -> SegmentType {
     let offset = u64::try_from(ordinal).unwrap();
-    SegmentType::try_new(
+    crate::design::test_support::segment_type(
         crate::ids::native_design_type_id("FusionAssetName[Active]/Design1/MetaStream.dat", offset),
-        SegmentTypeData {
-            byte_offset: offset,
-            type_guid: guid.to_owned().try_into().unwrap(),
-            type_guid_offset: 0,
-            base_type_guid: BaseTypeGuid::Absent,
-            version: 1,
-            version_offset: 0,
-            module: "Fusion".into(),
-            entities: ReferenceRun::unlocated(vec![entity_id]),
-        },
+        offset,
+        guid,
+        1,
+        vec![entity_id],
     )
-    .unwrap()
 }
 
 #[test]

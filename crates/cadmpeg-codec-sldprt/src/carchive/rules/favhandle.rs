@@ -7,6 +7,7 @@ use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or, FFFEFF,
 };
+use super::frame::{frame, frame_end};
 use crate::layout::extrusion_start_block as extrusion_block;
 use crate::layout::favourite_drafted_block_lead as drafted_lead;
 pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
@@ -14,19 +15,12 @@ pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
     if pos + 122 > second.len()
         || !(reader.zeros(pos, 4) || reader.eq(pos, &[1, 0, 0, 0]))
         || !reader.zeros(pos + 76, 8)
-        || second[pos + 84] > 1
     {
         return None;
     }
-    let count = if second[pos + 84] != 0 { 12 } else { 3 };
-    let at = pos + 85 + 8 * count;
-    if at + 13 > second.len()
-        || reader.pf64(at).ok()? != 1.0
-        || !reader.eq(at + 8, &[0, 1, 0, 0, 0])
-    {
-        return None;
-    }
-    Some(at + 13 - pos)
+    let end = frame_end(reader, pos + 84)?;
+    let tail = [0, 1, 0, 0, 0];
+    reader.eq(end, &tail).then_some(end + tail.len() - pos)
 }
 
 const FAV_FLAG_BYTES: usize = 4;
@@ -445,25 +439,19 @@ fn short_favhandle(r: &mut Reader<'_>) -> Res<Option<V>> {
         return Ok(Some(V::map([("frame", V::None)])));
     }
     let flag_at = start + FAV_SHORT_HEAD.len() + FAV_SHORT_ZEROS;
-    if !r.eq(start, &FAV_SHORT_HEAD)
-        || !r.zeros(start + FAV_SHORT_HEAD.len(), FAV_SHORT_ZEROS)
-        || r.byte(flag_at)? > 1
-    {
+    if !r.eq(start, &FAV_SHORT_HEAD) || !r.zeros(start + FAV_SHORT_HEAD.len(), FAV_SHORT_ZEROS) {
         return Ok(None);
     }
-    let count = if r.byte(flag_at)? != 0 { 12 } else { 3 };
-    let scale_at = flag_at + 1 + 8 * count;
-    if r.pf64(scale_at)? != 1.0 {
+    let Some(from) = frame_end(r, flag_at) else {
         return Ok(None);
-    }
-    let from = scale_at + 8;
+    };
     // Zero bytes up to the next object, or none before the owner's block
     // tail.
     let z = (0..=FAV_SHORT_TAIL)
         .find(|&z| r.zeros(from, z) && objat(r, from + z))
         .unwrap_or(0);
-    r.p = flag_at + 1;
-    let values = f64s(r, count)?;
+    r.p = flag_at;
+    let values = frame(r, "favourite handle frame")?;
     r.p = from + z;
     Ok(Some(V::map([("frame", V::List(values))])))
 }
@@ -502,23 +490,14 @@ pub(crate) fn view_frames_end(r: &Reader<'_>, at: usize) -> Option<usize> {
         return None;
     }
     let mut q = at + VIEW_FRAMES_HEAD.len();
-    for frame in 0..DISPLAY_VIEW_FRAMES {
-        if frame != 0 {
+    for index in 0..DISPLAY_VIEW_FRAMES {
+        if index != 0 {
             if r.byte(q).ok()? != 0 {
                 return None;
             }
             q += 1;
         }
-        let flag = r.byte(q).ok()?;
-        if flag > 1 {
-            return None;
-        }
-        let count = if flag != 0 { 12 } else { 3 };
-        let scale = q + 1 + 8 * count;
-        if r.pf64(scale).ok()? != 1.0 {
-            return None;
-        }
-        q = scale + 8;
+        q = frame_end(r, q)?;
     }
     Some(q)
 }

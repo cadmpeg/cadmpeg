@@ -154,8 +154,7 @@ name = "block_size"
 offset = 4
 type = "u32"
 source = "spec"
-anchor = "| 4 | 4 | `block_size` | `0x40000`."
-value = 0x40000
+anchor = "| 4 | 4 | `block_size` | `0x40000` or `0x10000`."
 
 [[record.field]]
 name = "payload_length"

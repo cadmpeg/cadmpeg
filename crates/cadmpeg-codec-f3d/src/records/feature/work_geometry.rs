@@ -43,23 +43,6 @@ impl PointDirectionVersion {
     }
 }
 
-#[cfg(test)]
-std::thread_local! {
-    pub(crate) static WORK_GEOMETRY_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-#[derive(Debug, PartialEq, Eq)]
-struct WorkGeometryCloneProbe;
-
-#[cfg(test)]
-impl Clone for WorkGeometryCloneProbe {
-    fn clone(&self) -> Self {
-        WORK_GEOMETRY_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self
-    }
-}
-
 cadmpeg_core::named_optional_field!(
     deserialize_carrier,
     Box<DesignWorkPointInputCarrierWire>,
@@ -75,8 +58,6 @@ cadmpeg_core::named_optional_field!(
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "DesignWorkPointInputWire")]
 pub(crate) struct DesignWorkPointInput {
-    #[cfg(test)]
-    clone_probe: WorkGeometryCloneProbe,
     /// Referenced Design record index.
     record_index: u32,
     /// Byte offset of the serialized reference target.
@@ -104,8 +85,6 @@ impl DesignWorkPointInput {
             return Err("carrier record indices overflow input record_index".into());
         }
         Ok(Self {
-            #[cfg(test)]
-            clone_probe: WorkGeometryCloneProbe,
             record_index,
             reference_offset,
             carrier,
@@ -263,8 +242,6 @@ impl DesignVertexResolution {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "DesignVertexRecipeWire")]
 pub(crate) struct DesignVertexRecipe {
-    #[cfg(test)]
-    clone_probe: WorkGeometryCloneProbe,
     frame: crate::records::frame_chain::RecordFrameChain,
     /// Source per-file dynamic primary class tag.
     pub(crate) class_tag: DesignClassTag,
@@ -312,8 +289,6 @@ impl DesignVertexRecipe {
             0,
         )?;
         let value = Self {
-            #[cfg(test)]
-            clone_probe: WorkGeometryCloneProbe,
             frame,
             class_tag: draft.class_tag,
             paired_byte_offset: draft.paired_byte_offset,
@@ -537,8 +512,6 @@ pub(crate) struct DesignEdgeTreatmentVertexOperand {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "DesignWorkPlaneConstructionWire")]
 pub(crate) struct DesignWorkPlaneConstruction {
-    #[cfg(test)]
-    clone_probe: WorkGeometryCloneProbe,
     /// Solved placement-frame record named by the scope.
     pub(crate) placement_record_index: u32,
     /// Persistent vertex inputs in source order.
@@ -552,8 +525,6 @@ impl DesignWorkPlaneConstruction {
     ) -> Result<Self, String> {
         validate_three_point_resolutions(inputs.each_ref().map(|input| input.resolution))?;
         Ok(Self {
-            #[cfg(test)]
-            clone_probe: WorkGeometryCloneProbe,
             placement_record_index,
             inputs,
         })

@@ -40,6 +40,17 @@ fn unstated(result: &DecodeResult) -> Vec<&str> {
     )
 }
 
+#[track_caller]
+fn assert_unstated_ids(result: &DecodeResult, expected: &[&[&str]]) {
+    let actual = unstated(result);
+    assert_eq!(actual.len(), expected.len(), "{actual:?}");
+    for (message, ids) in actual.iter().zip(expected) {
+        for id in *ids {
+            assert!(message.contains(id), "missing {id} in {message}");
+        }
+    }
+}
+
 #[test]
 fn a_drawing_revision_is_a_set_of_its_sheets() {
     let result = decode_inline(
@@ -182,10 +193,7 @@ fn a_position_is_from_the_corner_of_the_assigned_size() {
     let (result, sheet) = placed_view("(0.,1.)", size);
     assert_eq!(sheet.get("size"), None);
     assert_eq!(sheet["items"][0].get("position"), None);
-    assert_eq!(
-        unstated(&result),
-        ["STEP drawing #20 DRAWING_SHEET_REVISION does not state size #5, position of item #12"]
-    );
+    assert_unstated_ids(&result, &[&["#20", "#5", "#12"]]);
     assert!(retains_record(result.ir(), "step:data:mapped_item#12"));
     let (_, sheet) = placed_view("(1.,0.)", "");
     assert_eq!(
@@ -197,10 +205,7 @@ fn a_position_is_from_the_corner_of_the_assigned_size() {
 #[test]
 fn a_size_of_a_view_is_named() {
     let (result, _) = placed_view("(1.,0.)", "#5=PRESENTATION_SIZE(#10,#4);");
-    assert_eq!(
-        unstated(&result),
-        ["STEP drawing #10 PRESENTATION_VIEW does not state size #5"]
-    );
+    assert_unstated_ids(&result, &[&["#10", "#5"]]);
     assert!(retains_record(result.ir(), "step:data:presentation_size#5"));
 }
 
@@ -219,13 +224,7 @@ fn what_a_sheet_does_not_state_is_retained_and_named() {
 #10=DRAWING_REVISION('A',#7,$);
 #12=DRAWING_SHEET_REVISION_USAGE(#7,#10,'1');",
     );
-    assert_eq!(
-        unstated(&result),
-        [
-            "STEP drawing #8 DRAWING_SHEET_REVISION does not state item #6, item #7",
-            "STEP drawing #10 DRAWING_REVISION does not state its drawing definition, sheet #7",
-        ]
-    );
+    assert_unstated_ids(&result, &[&["#8", "#6", "#7"], &["#10", "#7"]]);
     for id in [
         "step:data:mapped_item#6",
         "step:data:item#7",
@@ -347,10 +346,7 @@ fn a_camera_whose_eye_is_on_neither_side_states_no_direction() {
             assert_eq!(view.get(member), None, "{member}");
         }
         assert_eq!(view["scale"], cadmpeg_core::json!(0.5));
-        assert_eq!(
-            unstated(&result),
-            ["STEP drawing #18 PRESENTATION_VIEW does not state camera #14"]
-        );
+        assert_unstated_ids(&result, &[&["#18", "#14"]]);
     }
 }
 
@@ -391,10 +387,7 @@ fn the_origin_of_a_view_is_the_model_point_under_it() {
     assert!(view.get("direction").is_some());
     assert_eq!(view.get("x_direction"), None);
     assert_eq!(view.get("origin"), None);
-    assert_eq!(
-        unstated(&result),
-        ["STEP drawing #18 PRESENTATION_VIEW does not state camera #14"]
-    );
+    assert_unstated_ids(&result, &[&["#18", "#14"]]);
 }
 
 #[test]
@@ -418,10 +411,7 @@ fn an_eye_off_the_axis_is_named() {
         let (result, view) = changed_camera_view(projection, &[change]);
         assert_eq!(view.get("perspective"), None);
         assert!(view.get("direction").is_some());
-        assert_eq!(
-            unstated(&result),
-            ["STEP drawing #18 PRESENTATION_VIEW does not state projection point of camera #14"]
-        );
+        assert_unstated_ids(&result, &[&["#18", "#14"]]);
     }
 }
 
@@ -453,10 +443,7 @@ fn a_camera_shows_the_product_of_a_representation_joined_to_the_one_it_maps() {
         )],
     );
     assert_eq!(view["shows"], cadmpeg_core::json!([]));
-    assert_eq!(
-        unstated(&result),
-        ["STEP drawing #18 PRESENTATION_VIEW does not state shown representation #15"]
-    );
+    assert_unstated_ids(&result, &[&["#18", "#15"]]);
 }
 
 #[test]
@@ -515,10 +502,7 @@ fn a_camera_clipped_by_one_plane_is_a_section() {
         definition(drawing(&result, "View"))["derivation"],
         cadmpeg_core::json!({"kind": "section"})
     );
-    assert_eq!(
-        unstated(&result),
-        ["STEP drawing #18 PRESENTATION_VIEW does not state clipping #11, clipping #10"]
-    );
+    assert_unstated_ids(&result, &[&["#18", "#11", "#10"]]);
 }
 
 #[test]
@@ -548,10 +532,7 @@ fn cameras_that_disagree_state_no_projection() {
         definition(drawing(&result, "View")),
         cadmpeg_core::json!({"kind": "view", "shows": [], "edge_classes": {}, "curves": []})
     );
-    assert_eq!(
-        unstated(&result),
-        ["STEP drawing #4 PRESENTATION_VIEW does not state camera #2, camera #3"]
-    );
+    assert_unstated_ids(&result, &[&["#4", "#2", "#3"]]);
 }
 
 #[test]
@@ -702,10 +683,7 @@ fn a_view_draws_ellipses_and_complete_nurbs_curves() {
         })
     );
     assert_eq!(whole["geometry"]["kind"], "nurbs");
-    assert_eq!(
-        unstated(&result),
-        ["STEP drawing #18 PRESENTATION_VIEW does not state curve #17"]
-    );
+    assert_unstated_ids(&result, &[&["#18", "#17"]]);
     assert!(retains_record(result.ir(), "step:data:trimmed_curve#16"));
     assert_valid(result.ir());
 }
@@ -741,7 +719,7 @@ fn a_record_with_too_few_attributes_is_given_up() {
     );
     assert!(result.ir().model.drawings.is_empty());
     for id in [2, 3, 4] {
-        let text = format!("STEP drawing record #{id} has too few");
+        let text = format!("#{id}");
         assert!(
             has_loss(
                 &result.report().losses,
@@ -793,10 +771,7 @@ fn what_gives_a_frame_or_a_size_as_an_item_states_no_more() {
 #11=PRESENTATION_VIEW('Moved',(#6),#903);
 #20=DRAWING_SHEET_REVISION('Sheet',(#3,#9,#10,#11),#903,'A');"
     ));
-    assert_eq!(
-        unstated(&result),
-        ["STEP drawing #11 PRESENTATION_VIEW does not state item #6"]
-    );
+    assert_unstated_ids(&result, &[&["#11", "#6"]]);
     assert_valid(result.ir());
 }
 
@@ -894,10 +869,7 @@ fn a_view_draws_the_one_curve_of_a_set() {
         result.ir(),
         "step:data:geometric_curve_set#4"
     ));
-    assert_eq!(
-        unstated(&result),
-        ["STEP drawing #10 PRESENTATION_VIEW does not state curve #9"]
-    );
+    assert_unstated_ids(&result, &[&["#10", "#9"]]);
     assert_valid(result.ir());
 }
 

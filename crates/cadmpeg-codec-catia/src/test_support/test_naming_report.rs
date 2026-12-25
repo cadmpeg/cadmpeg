@@ -61,7 +61,7 @@ pub(crate) fn report_with_ends(
         let mut body = vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 4, 0];
         body.extend(result.entity.to_le_bytes());
         body.extend(optional(10, &[1]));
-        if version < 12 {
+        if version < 11 {
             short(&mut body, result.members.len());
         } else {
             long(&mut body, result.members.len());

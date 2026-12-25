@@ -359,10 +359,6 @@ impl XtHostHooks for TransmitHost {
         Ok(())
     }
 
-    fn retained_stream_classes(&self) -> &'static [cadmpeg_core::decode::ArenaClass] {
-        &[cadmpeg_core::decode::ArenaClass::Model]
-    }
-
     fn retain_stream_data(
         &mut self,
         ctx: &DecodeContext<'_>,

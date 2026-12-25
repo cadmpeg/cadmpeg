@@ -22,7 +22,7 @@ use super::offset::{
 };
 use super::support_uv::{
     attempt_in_order_conflict_aware, attempt_in_order_conflict_aware_with_speculation,
-    blend_spine_cache_fit_tolerance_with_index, evaluate_in_order, is_blend_surface, linear_knots,
+    blend_spine_cache_fit_tolerance_with_index, evaluate_in_order, is_blend_surface,
     parameterization_equivalent_surfaces_with_index, pcurve_holds_null_parameter, BlendGrids,
     CompletionLedger, LaneAttemptStop, LaneGrids, TakeOutcome,
 };
@@ -41,6 +41,7 @@ use cadmpeg_ir::eval::nurbs_curve_speed_bound;
 use cadmpeg_ir::eval::nurbs_surface_isocurve;
 use cadmpeg_ir::eval::nurbs_surface_parameter_within_nonnegative_tolerance_with_budget;
 use cadmpeg_ir::eval::pcurve_tangent;
+use cadmpeg_ir::eval::pole_box::PoleBox;
 use cadmpeg_ir::geometry::{
     intersection_curves::TolerantIntersectionParameterization,
     nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis},
@@ -3666,7 +3667,7 @@ fn transfer_intersection_pcurve_with_budget(
     }
     let nurbs = PcurveNurbs::from_lanes(
         1,
-        linear_knots(&sample_parameters),
+        cadmpeg_ir::geometry::nurbs::linear_knots(sample_parameters.iter().copied()),
         control_points,
         None,
         false,
@@ -4517,49 +4518,6 @@ pub(super) fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
     }
 }
 
-fn nurbs_surface_control_bounds(surface: &NurbsSurface) -> Option<([f64; 3], [f64; 3])> {
-    if surface
-        .pole_weights()
-        .is_some_and(|weights| weights.iter().any(|weight| weight.get() <= 0.0))
-    {
-        return None;
-    }
-    let mut minimum = [f64::INFINITY; 3];
-    let mut maximum = [f64::NEG_INFINITY; 3];
-    for point in surface.poles() {
-        let coordinates = [point.x, point.y, point.z];
-        for axis in 0..3 {
-            minimum[axis] = minimum[axis].min(coordinates[axis]);
-            maximum[axis] = maximum[axis].max(coordinates[axis]);
-        }
-    }
-    Some((minimum, maximum))
-}
-
-fn point_outside_nurbs_control_bounds(
-    point: Point3,
-    tolerance: cadmpeg_ir::scalar::PositiveReal,
-    bounds: ([f64; 3], [f64; 3]),
-) -> bool {
-    if !point.is_finite() {
-        return false;
-    }
-    let tolerance = tolerance.get();
-    let coordinates = [point.x, point.y, point.z];
-    let distance = (0..3)
-        .map(|axis| {
-            if coordinates[axis] < bounds.0[axis] {
-                bounds.0[axis] - coordinates[axis]
-            } else if coordinates[axis] > bounds.1[axis] {
-                coordinates[axis] - bounds.1[axis]
-            } else {
-                0.0
-            }
-        })
-        .fold(0.0_f64, f64::hypot);
-    distance.is_finite() && distance > tolerance
-}
-
 pub(crate) fn attach_tolerant_edge_intersections_with_budget(
     ir: &mut CadIr,
     graph: &Graph,
@@ -4595,7 +4553,7 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
         }
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let mut probes = Vec::new();
-        let mut nurbs_surface_bounds = BTreeMap::<&SurfaceId, Option<([f64; 3], [f64; 3])>>::new();
+        let mut nurbs_surface_bounds = BTreeMap::<&SurfaceId, Option<PoleBox>>::new();
         let mut candidates = Vec::new();
         for (&xmt, edge_id) in edges {
             let Some(edge_fields) = graph.get(NodeKind::Edge, xmt).and_then(Node::edge_fields)
@@ -4691,20 +4649,10 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
                             .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
                             .and_then(|carrier| carrier.geometry.solved())
                     {
-                        let bounds_key = *surface;
-
-                        let bounds = nurbs_surface_bounds
-                            .entry(bounds_key)
-                            .or_insert_with(|| nurbs_surface_control_bounds(nurbs));
-                        bounds.as_ref().is_some_and(|bounds| {
-                            point_outside_nurbs_control_bounds(
-                                *point,
-                                cadmpeg_ir::scalar::PositiveReal::from_assigned_length(
-                                    edge_tolerance,
-                                ),
-                                *bounds,
-                            )
-                        })
+                        nurbs_surface_bounds
+                            .entry(*surface)
+                            .or_insert_with(|| PoleBox::of_surface(nurbs))
+                            .is_some_and(|bounds| bounds.excludes(*point, tolerance))
                     } else {
                         false
                     };

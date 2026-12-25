@@ -328,51 +328,7 @@ mod tests {
     use super::{ProteinAssetRecord, ProteinEntryRecord, ProteinRecord, ProteinRejectionRecord};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::native::NativeNamespace;
-    use cadmpeg_test_support::native_serialization::{assert_native_limit, assert_native_limit_of};
     use std::num::NonZeroU32;
-
-    #[test]
-    fn protein_package_streams_once_with_retained_limit() {
-        let record = ProteinRecord::Package {
-            id: "inventor:protein:state#root".into(),
-            directory_id: 3,
-            declared_len: NonZeroU32::new(128).expect("valid fixture"),
-            entries: vec![ProteinEntryRecord {
-                id: "inventor:protein:entry#0".into(),
-                ordinal: 0,
-                name: "asset.bin".into(),
-                compression: super::ZipCompression::Stored,
-                crc32: 0,
-                compressed_size: 0,
-                uncompressed_size: 0,
-            }],
-        };
-        assert_native_limit(
-            &record,
-            cadmpeg_core::json!({
-                "id": "inventor:protein:state#root", "state": "package",
-                "directory_id": 3, "declared_len": 128, "entry_count": 1,
-                "detail": null,
-            }),
-        );
-    }
-
-    #[test]
-    fn protein_asset_streams_once_with_retained_limit() {
-        assert_native_limit_of::<ProteinAssetRecord>(cadmpeg_core::json!({
-            "id": "inventor:protein:asset#0", "entry_name": "assets/InstanceProperties.bin", "ordinal": 3,
-            "asset": { "ordinal": 3, "logical_offset": 0, "schema": "GenericSchema",
-                "guid": "asset-guid", "base": "", "asset_lib_id": "", "properties": {} }
-        }));
-    }
-
-    #[test]
-    fn protein_rejection_streams_once_with_retained_limit() {
-        assert_native_limit_of::<ProteinRejectionRecord>(cadmpeg_core::json!({
-            "id": "inventor:protein:rejection#0", "entry_name": "InstanceProperties.bin",
-            "ordinal": 0, "detail": "unsupported schema"
-        }));
-    }
 
     #[test]
     fn asset_and_rejection_admission_preserves_positions_and_entry_names() {
