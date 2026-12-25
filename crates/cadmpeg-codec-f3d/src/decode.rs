@@ -3053,7 +3053,7 @@ pub(crate) struct StandalonePrepared<'a> {
     decoded: AuthoredDecoded,
     body_tails: ProjectionTails,
     histories: Result<crate::design_v11::states::HistoryBreps<'a>, CodecError>,
-    annotation_streams: std::collections::HashMap<String, StreamHandle>,
+    annotation_streams: crate::history_records::fast_map::FastMap<String, StreamHandle>,
 }
 
 pub(crate) fn start_standalone<'h>(
@@ -3086,7 +3086,7 @@ pub(crate) fn start_standalone<'h>(
     };
     buffers.breps.clear();
     let annotation_streams = if full_native {
-        std::collections::HashMap::new()
+        crate::history_records::fast_map::FastMap::default()
     } else {
         scan.entries
             .iter()
@@ -3133,7 +3133,7 @@ pub(crate) fn finish_standalone(
         || ctx.wants(Product::ModelingHistory)
         || ctx.wants(Product::StoredStates)
     {
-        decoded.retain_image(source_image)?;
+        decoded.retain_image(ctx, source_image)?;
     }
     if !full_native {
         compact_source_backed_native_with_streams(
@@ -3171,7 +3171,7 @@ pub(crate) fn decode_scanned_single(
         crate::design_v11::states::HistorySource::Member(scan),
         None,
     )?;
-    decoded.retain_image(scan.source_image)?;
+    decoded.retain_image(ctx, scan.source_image)?;
     Ok(decoded.into_decoded())
 }
 
@@ -3388,7 +3388,7 @@ pub(crate) fn decode_archive_member<'a>(
         Some(&decoded.scope_histories),
     );
     decoded.tail_nodes = tail_nodes;
-    decoded.retain_image(scan.source_image)?;
+    decoded.retain_image(ctx, scan.source_image)?;
     decoded.operation_poses = crate::xref_compose::operation_pose::collect(
         ctx,
         token,
@@ -4529,9 +4529,9 @@ impl AuthoredDecoded {
         self.joints = Vec::new();
     }
 
-    fn retain_image(&mut self, bytes: &[u8]) -> Result<(), CodecError> {
+    fn retain_image(&mut self, ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<(), CodecError> {
         self.source_fidelity
-            .retain_unknown_records("f3d", [preserve_source_image(bytes)])?;
+            .retain_unknown_records("f3d", [preserve_source_image_with_ctx(ctx, bytes)])?;
         self.source_fidelity.mark_untyped(
             crate::ids::FILE_SOURCE_IMAGE_ID,
             std::mem::take(&mut self.untyped),
@@ -4746,6 +4746,18 @@ pub(crate) fn preserve_source_image(bytes: &[u8]) -> UnknownRecord {
     )
 }
 
+pub(crate) fn preserve_source_image_with_ctx(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+) -> UnknownRecord {
+    UnknownRecord::retained_arc(
+        crate::ids::file_source_image_id(),
+        0,
+        ctx.retain_root_arc(bytes),
+        Vec::new(),
+    )
+}
+
 pub(crate) fn document_local_sha256(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -4768,7 +4780,7 @@ fn stream_name(entry_name: &str) -> cadmpeg_ir::StreamName {
 
 fn note_source_annotation(
     annotations: &mut AnnotationBuilder,
-    streams: &std::collections::HashMap<String, StreamHandle>,
+    streams: &crate::history_records::fast_map::FastMap<String, StreamHandle>,
     key: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
     source_id: &str,
     tag: &str,
@@ -4899,7 +4911,7 @@ fn finish_annotations(
     native: &F3dNative,
     (has_brep, unknowns, compact): (bool, &[UnknownRecord], NativeCompact),
 ) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
-    use std::collections::HashMap;
+    use crate::history_records::fast_map::FastMap as HashMap;
 
     let streams = scan
         .entries
@@ -4910,7 +4922,7 @@ fn finish_annotations(
         })
         .collect::<HashMap<_, _>>();
 
-    let mut constraints_by_native = HashMap::new();
+    let mut constraints_by_native = HashMap::default();
     for constraint in &sketches.constraints {
         if let Some(native_ref) = constraint.native_ref.as_deref() {
             if !constraints_by_native.contains_key(native_ref) {
@@ -4918,7 +4930,7 @@ fn finish_annotations(
             }
         }
     }
-    let mut entities_by_native = HashMap::new();
+    let mut entities_by_native = HashMap::default();
     for entity in &sketches.entities {
         if let Some(native_ref) = entity.native_ref.as_deref() {
             if !entities_by_native.contains_key(native_ref) {
@@ -5347,7 +5359,7 @@ fn compact_source_backed_native_with_streams(
     token: NativeToken,
     ir: &mut CadIr,
     source_fidelity: &mut cadmpeg_ir::SourceFidelity,
-    deferred_streams: Option<&std::collections::HashMap<String, StreamHandle>>,
+    deferred_streams: Option<&crate::history_records::fast_map::FastMap<String, StreamHandle>>,
 ) {
     let root_retained = source_fidelity
         .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
@@ -5893,11 +5905,21 @@ impl SelectedBreps {
         };
         if wave_ranges.len() == 1 {
             let wave = &breps[wave_ranges[0].clone()];
+            let brep_count = breps.len();
+            let wave_len = wave.len();
             let (forks, wave_pending) = ctx.fork_each_with_beside(
                 schedule,
                 wave,
                 |candidate| candidate.uncompressed_len,
-                |local, candidate| self.stream(local, scan, candidate).ok(),
+                |local, candidate| {
+                    let stream_workers = solved_stream_workers(
+                        brep_count,
+                        wave_len,
+                        workers,
+                        candidate.uncompressed_len,
+                    );
+                    self.stream(local, scan, candidate, stream_workers).ok()
+                },
                 Some(|local: &DecodeContext<'_>| decode_beside(local, scan, self.prereq_mode).ok()),
             );
             let mut streams = forks
@@ -5907,7 +5929,7 @@ impl SelectedBreps {
             let done = streams.len();
             let all_committed = done == wave.len();
             for candidate in &wave[done..] {
-                streams.push(self.stream(ctx, scan, candidate));
+                streams.push(self.stream(ctx, scan, candidate, 1));
             }
             merge(wave, streams)?;
             for candidate in wave {
@@ -5936,11 +5958,21 @@ impl SelectedBreps {
             let mut wave_err = None;
             for range in wave_ranges {
                 let wave = &breps[range];
+                let brep_count = breps.len();
+                let wave_len = wave.len();
                 let forks = ctx.fork_each_with(
                     schedule,
                     wave,
                     |candidate| candidate.uncompressed_len,
-                    |local, candidate| self.stream(local, scan, candidate).ok(),
+                    |local, candidate| {
+                        let stream_workers = solved_stream_workers(
+                            brep_count,
+                            wave_len,
+                            workers,
+                            candidate.uncompressed_len,
+                        );
+                        self.stream(local, scan, candidate, stream_workers).ok()
+                    },
                 );
                 let mut streams = forks
                     .into_iter()
@@ -5951,7 +5983,7 @@ impl SelectedBreps {
                     all_committed = false;
                 }
                 for candidate in &wave[done..] {
-                    streams.push(self.stream(ctx, scan, candidate));
+                    streams.push(self.stream(ctx, scan, candidate, 1));
                 }
                 if let Err(err) = merge(wave, streams) {
                     wave_err = Some(err);
@@ -5992,7 +6024,9 @@ impl SelectedBreps {
                 |&is_brep| if is_brep { 2 } else { 1 },
                 |local, &is_brep| {
                     if is_brep {
-                        self.stream(local, scan, breps[0])
+                        let stream_workers =
+                            solved_stream_workers(1, 1, workers, breps[0].uncompressed_len);
+                        self.stream(local, scan, breps[0], stream_workers)
                             .ok()
                             .map(SingleBrepSlot::Stream)
                     } else {
@@ -6010,8 +6044,9 @@ impl SelectedBreps {
                     }
                 }
             }
-            return (vec![self.stream(ctx, scan, breps[0])], None);
+            return (vec![self.stream(ctx, scan, breps[0], 1)], None);
         }
+        let brep_count = breps.len();
         let (forks, pending) = ctx.fork_each_with_beside(
             cadmpeg_core::decode::ForkOptions {
                 workers,
@@ -6019,7 +6054,15 @@ impl SelectedBreps {
             },
             breps,
             |candidate| candidate.uncompressed_len,
-            |local, candidate| self.stream(local, scan, candidate).ok(),
+            |local, candidate| {
+                let stream_workers = solved_stream_workers(
+                    brep_count,
+                    brep_count,
+                    workers,
+                    candidate.uncompressed_len,
+                );
+                self.stream(local, scan, candidate, stream_workers).ok()
+            },
             Some(|local: &DecodeContext<'_>| decode_beside(local, scan, self.prereq_mode).ok()),
         );
         let mut streams = forks
@@ -6029,7 +6072,7 @@ impl SelectedBreps {
         let done = streams.len();
         let remaining = &breps[done..];
         for candidate in remaining {
-            streams.push(self.stream(ctx, scan, candidate));
+            streams.push(self.stream(ctx, scan, candidate, 1));
         }
         (
             streams,
@@ -6046,6 +6089,7 @@ impl SelectedBreps {
         ctx: &DecodeContext<'_>,
         scan: &ContainerScan<'_>,
         candidate: &BrepFacts,
+        stream_workers: usize,
     ) -> Result<ModelStream, CodecError> {
         let Self {
             selected_body_keys,
@@ -6066,6 +6110,7 @@ impl SelectedBreps {
                     scan,
                     candidate,
                     self.solved.get(&candidate.name).map(AsRef::as_ref),
+                    stream_workers,
                 )
             })?;
         let mut part = match decoded_part {
@@ -6292,12 +6337,37 @@ fn asm_framing(kernel: Option<&KernelFraming>) -> Result<&BinaryHeader, BrepFail
 }
 
 const PARALLEL_BREP_BYTES: usize = 16 << 20;
+const PARALLEL_SINGLE_SOLVED_BYTES: u64 = 4 << 20;
+const PARALLEL_MULTI_SOLVED_BYTES: u64 = 8 << 20;
+
+fn solved_stream_workers(
+    brep_count: usize,
+    wave_len: usize,
+    workers: usize,
+    uncompressed_len: u64,
+) -> usize {
+    if workers <= 1 || wave_len > 2 {
+        return 1;
+    }
+    if brep_count == 1 {
+        if uncompressed_len >= PARALLEL_SINGLE_SOLVED_BYTES {
+            workers.clamp(1, 8)
+        } else {
+            1
+        }
+    } else if uncompressed_len >= PARALLEL_MULTI_SOLVED_BYTES {
+        (workers / wave_len.max(1)).clamp(2, 8)
+    } else {
+        1
+    }
+}
 
 fn try_decode_brep(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     brep_entry: &BrepFacts,
     solved: Option<&[u8]>,
+    stream_workers: usize,
 ) -> Result<(Result<Brep, BrepFailure>, Option<KernelFraming>), CodecError> {
     if brep_entry.lazy {
         return scan.with_entry_bytes(&brep_entry.name, |bytes| {
@@ -6325,7 +6395,8 @@ fn try_decode_brep(
         Some(bytes) => bytes,
         None => scan.entry_bytes(&brep_entry.name)?,
     };
-    decode_asm_stream(ctx, &brep_entry.name, bytes, header, 1).map(|decoded| (decoded, None))
+    decode_asm_stream(ctx, &brep_entry.name, bytes, header, stream_workers)
+        .map(|decoded| (decoded, None))
 }
 
 fn decode_asm_stream(
@@ -7335,5 +7406,67 @@ mod deferred_annotation_parity_tests {
         assert!(deferred_standalone_annotation_tag("design_parameters").is_none());
         assert!(deferred_standalone_annotation_tag("asm_histories").is_none());
         assert!(deferred_standalone_annotation_tag("asm_delta_states").is_none());
+    }
+
+    #[test]
+    fn solved_stream_workers_respect_serial_single_and_multi_bounds() {
+        assert_eq!(solved_stream_workers(1, 1, 1, 64 << 20), 1);
+        assert_eq!(solved_stream_workers(1, 1, 16, 2 << 20), 1);
+        assert_eq!(solved_stream_workers(1, 1, 16, 4 << 20), 8);
+        assert_eq!(solved_stream_workers(1, 1, 4, 4 << 20), 4);
+        assert_eq!(solved_stream_workers(3, 2, 16, 4 << 20), 1);
+        assert_eq!(solved_stream_workers(3, 2, 16, 8 << 20), 8);
+        assert_eq!(solved_stream_workers(3, 4, 16, 8 << 20), 1);
+        assert_eq!(solved_stream_workers(3, 16, 16, 8 << 20), 1);
+        assert_eq!(solved_stream_workers(3, 2, 1, 64 << 20), 1);
+    }
+
+    #[test]
+    fn non_lazy_try_decode_brep_matches_between_serial_and_parallel_workers() {
+        use std::io::Write;
+        let stream = crate::test_support::history_stream::DesignScale {
+            states: 4,
+            bodies: 4,
+            faces_per_body: 1,
+            updates_per_state: 1,
+        }
+        .history_smbh();
+        let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+        zip.start_file(
+            "FusionAssetName[Active]/Breps.BlobParts/BREP.h.smbh",
+            stored,
+        )
+        .unwrap();
+        zip.write_all(&stream).unwrap();
+        let archive = zip.finish().unwrap().into_inner();
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &archive,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::desktop(),
+        )
+        .unwrap();
+        let scan = container::scan(&ctx, root).unwrap();
+        let brep_entry = scan
+            .breps
+            .iter()
+            .find(|entry| entry.name.ends_with("BREP.h.smbh"))
+            .expect("synthetic history brep present");
+        let (serial, serial_kernel) = try_decode_brep(&ctx, &scan, brep_entry, None, 1).unwrap();
+        let (parallel, parallel_kernel) =
+            try_decode_brep(&ctx, &scan, brep_entry, None, 4).unwrap();
+        assert_eq!(serial_kernel.is_some(), parallel_kernel.is_some());
+        let (Ok(serial_brep), Ok(parallel_brep)) = (serial, parallel) else {
+            panic!("expected both serial and parallel decodes to succeed");
+        };
+        assert_eq!(serial_brep.asm.bodies.len(), parallel_brep.asm.bodies.len());
+        assert_eq!(serial_brep.asm.faces.len(), parallel_brep.asm.faces.len());
+        assert_eq!(serial_brep.asm.edges.len(), parallel_brep.asm.edges.len());
+        assert_eq!(
+            serial_brep.asm.vertices.len(),
+            parallel_brep.asm.vertices.len()
+        );
     }
 }

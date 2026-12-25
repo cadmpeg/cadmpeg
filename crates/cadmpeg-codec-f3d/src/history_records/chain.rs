@@ -111,7 +111,60 @@ const RECENT_TOPOLOGIES: usize = 8;
 const CHECKPOINT_SPACING: usize = 16;
 const RETAINED_CHECKPOINTS: usize = 32;
 const CHECKPOINT_RETENTION_LIMIT: usize = 256;
+const MIN_RETAINED_CHECKPOINTS: usize = 16;
+const CHECKPOINT_MEMORY_BUDGET_BYTES: usize = 96 << 20;
 const RETAINED_ENVELOPE_CHECKPOINTS: usize = 8;
+
+fn estimated_topology_bytes(topology: &AsmHistoricalTopology) -> usize {
+    fn add_slice<T>(total: usize, len: usize) -> usize {
+        len.checked_mul(std::mem::size_of::<T>())
+            .and_then(|bytes| total.checked_add(bytes))
+            .unwrap_or(total)
+    }
+    let mut bytes = std::mem::size_of::<AsmHistoricalTopology>();
+    bytes = add_slice::<i64>(bytes, topology.bodies.len());
+    bytes = add_slice::<i64>(bytes, topology.regions.len());
+    bytes = add_slice::<i64>(bytes, topology.shells.len());
+    bytes = add_slice::<i64>(bytes, topology.faces.len());
+    bytes = add_slice::<i64>(bytes, topology.loops.len());
+    bytes = add_slice::<i64>(bytes, topology.coedges.len());
+    bytes = add_slice::<i64>(bytes, topology.edges.len());
+    bytes = add_slice::<i64>(bytes, topology.vertices.len());
+    bytes = add_slice::<i64>(bytes, topology.points.len());
+    bytes = add_slice::<i64>(bytes, topology.surfaces.len());
+    bytes = add_slice::<i64>(bytes, topology.curves.len());
+    bytes = add_slice::<i64>(bytes, topology.pcurves.len());
+    bytes = add_slice::<super::AsmHistoricalSurfaceRadius>(bytes, topology.surface_radii.len());
+    bytes = add_slice::<super::AsmHistoricalCylinder>(bytes, topology.surface_cylinders.len());
+    bytes = add_slice::<super::AsmHistoricalPlane>(bytes, topology.surface_planes.len());
+    bytes = add_slice::<super::AsmHistoricalCone>(bytes, topology.surface_cones.len());
+    bytes = add_slice::<super::AsmHistoricalSurfaceAxis>(bytes, topology.surface_axes.len());
+    bytes = add_slice::<super::AsmHistoricalCurveAxis>(bytes, topology.curve_axes.len());
+    bytes = add_slice::<AsmHistoricalPersistentSubentityTag>(
+        bytes,
+        topology.persistent_subentity_tags.len(),
+    );
+    bytes =
+        add_slice::<super::AsmHistoricalBodyDesignLink>(bytes, topology.body_design_links.len());
+    bytes = add_slice::<AsmHistoricalRelation>(bytes, topology.body_regions.len());
+    bytes = add_slice::<AsmHistoricalRelation>(bytes, topology.region_shells.len());
+    bytes = add_slice::<AsmHistoricalRelation>(bytes, topology.shell_faces.len());
+    bytes = add_slice::<AsmHistoricalRelation>(bytes, topology.shell_wire_edges.len());
+    bytes = add_slice::<AsmHistoricalRelation>(bytes, topology.shell_free_vertices.len());
+    bytes = add_slice::<AsmHistoricalRelation>(bytes, topology.face_loops.len());
+    bytes = add_slice::<AsmHistoricalRelation>(bytes, topology.loop_coedges.len());
+    bytes = add_slice::<super::AsmHistoricalCoedge>(bytes, topology.coedge_topology.len());
+    bytes = add_slice::<super::AsmHistoricalEdge>(bytes, topology.edge_vertices.len());
+    bytes = add_slice::<AsmHistoricalCarrierBinding>(bytes, topology.face_surfaces.len());
+    bytes = add_slice::<super::AsmHistoricalFaceSense>(bytes, topology.face_senses.len());
+    bytes = add_slice::<AsmHistoricalOptionalCarrierBinding>(bytes, topology.edge_curves.len());
+    bytes = add_slice::<AsmHistoricalOptionalCarrierBinding>(bytes, topology.coedge_pcurves.len());
+    bytes = add_slice::<AsmHistoricalCarrierBinding>(bytes, topology.vertex_points.len());
+    bytes = add_slice::<super::AsmHistoricalPoint>(bytes, topology.point_positions.len());
+    bytes = add_slice::<super::AsmHistoricalEdgeSample>(bytes, topology.edge_samples.len());
+    bytes = add_slice::<super::AsmHistoricalFaceSample>(bytes, topology.face_samples.len());
+    bytes
+}
 
 /// Adaptive retained checkpoint count for a history of `states_len` states.
 /// Scales with chain length up to [`CHECKPOINT_RETENTION_LIMIT`] so histories
@@ -139,6 +192,8 @@ struct StateCache {
     recent: VecDeque<(usize, Arc<AsmHistoricalTopology>)>,
     checkpoints: BTreeMap<usize, Arc<AsmHistoricalTopology>>,
     checkpoint_pos: BTreeMap<usize, usize>,
+    checkpoint_bytes: BTreeMap<usize, usize>,
+    retained_checkpoint_bytes: usize,
     envelope_checkpoints: BTreeMap<
         usize,
         (
@@ -157,6 +212,8 @@ impl StateCache {
             self.recent.clear();
             self.checkpoints.clear();
             self.checkpoint_pos.clear();
+            self.checkpoint_bytes.clear();
+            self.retained_checkpoint_bytes = 0;
             self.envelope_checkpoints.clear();
         }
         self
@@ -214,6 +271,16 @@ impl StateCache {
             .insert(index, (rank, face.clone(), edge.clone()));
     }
 
+    fn remove_checkpoint_bytes(&mut self, index: usize) {
+        if let Some(evicted_bytes) = self.checkpoint_bytes.remove(&index) {
+            if let Some(remaining) = self.retained_checkpoint_bytes.checked_sub(evicted_bytes) {
+                self.retained_checkpoint_bytes = remaining;
+            } else {
+                self.retained_checkpoint_bytes = 0;
+            }
+        }
+    }
+
     /// Keep `topology` as the checkpoint at `index` (oldest-first `rank`),
     /// bounding retained checkpoints to [`retained_checkpoints`] by evicting the
     /// interior checkpoint whose removal minimizes the maximum gap.
@@ -221,9 +288,17 @@ impl StateCache {
         if let Some(held) = self.held.get_mut(index) {
             *held = Arc::downgrade(topology);
         }
+        let new_bytes = estimated_topology_bytes(topology);
+        self.remove_checkpoint_bytes(index);
         let limit = retained_checkpoints(self.held.len());
         if !self.checkpoints.contains_key(&index) {
-            while self.checkpoints.len() >= limit {
+            while self.checkpoints.len() >= limit
+                || (self.checkpoints.len() >= MIN_RETAINED_CHECKPOINTS
+                    && self
+                        .retained_checkpoint_bytes
+                        .checked_add(new_bytes)
+                        .is_none_or(|sum| sum > CHECKPOINT_MEMORY_BUDGET_BYTES))
+            {
                 let mut entries: Vec<(usize, usize)> = self
                     .checkpoint_pos
                     .iter()
@@ -234,10 +309,16 @@ impl StateCache {
                 };
                 self.checkpoints.remove(&evict);
                 self.checkpoint_pos.remove(&evict);
+                self.remove_checkpoint_bytes(evict);
             }
         }
         self.checkpoints.insert(index, Arc::clone(topology));
         self.checkpoint_pos.insert(index, rank);
+        self.checkpoint_bytes.insert(index, new_bytes);
+        self.retained_checkpoint_bytes = self
+            .retained_checkpoint_bytes
+            .checked_add(new_bytes)
+            .unwrap_or(self.retained_checkpoint_bytes);
     }
 
     fn get(&self, index: usize) -> Option<Arc<AsmHistoricalTopology>> {
@@ -270,6 +351,7 @@ impl StateCache {
         self.recent.retain(|&(recent, _)| recent != index);
         self.checkpoints.remove(&index);
         self.checkpoint_pos.remove(&index);
+        self.remove_checkpoint_bytes(index);
         self.envelope_checkpoints.remove(&index);
     }
 }
@@ -3787,5 +3869,33 @@ mod adaptive_checkpoint_tests {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         assert_eq!(cache.checkpoints.len(), 94);
+    }
+
+    #[test]
+    fn byte_budget_evicts_interior_checkpoints_above_floor() {
+        let state_count = 600usize;
+        let mut cache = StateCache::default();
+        cache.sized(state_count);
+
+        let large_faces: Vec<i64> = (0..1_000_000).collect();
+        let topo = Arc::new(AsmHistoricalTopology {
+            faces: large_faces.into(),
+            ..Default::default()
+        });
+        let single_bytes = estimated_topology_bytes(&topo);
+        assert!(single_bytes > CHECKPOINT_MEMORY_BUDGET_BYTES / 20);
+
+        for i in 0..24 {
+            cache.checkpoint(i * 16, i * 16, &topo);
+        }
+        assert_eq!(cache.checkpoints.len(), MIN_RETAINED_CHECKPOINTS);
+        assert!(cache.retained_checkpoint_bytes <= single_bytes * MIN_RETAINED_CHECKPOINTS);
+
+        cache.forget(0);
+        assert_eq!(cache.checkpoints.len(), MIN_RETAINED_CHECKPOINTS - 1);
+        assert_eq!(
+            cache.retained_checkpoint_bytes,
+            single_bytes * (MIN_RETAINED_CHECKPOINTS - 1)
+        );
     }
 }

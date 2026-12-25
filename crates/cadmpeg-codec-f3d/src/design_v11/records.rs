@@ -222,6 +222,7 @@ impl BodySlotIndex {
                 }
             }
         }
+        let mut needed_topologies: BTreeSet<(usize, usize)> = BTreeSet::new();
         for scope in scopes {
             let Some(state_id) = scope.history_state_id() else {
                 continue;
@@ -269,7 +270,7 @@ impl BodySlotIndex {
             if !may_query_tails {
                 continue;
             }
-            for (h_idx, indexed_history) in out.histories.iter_mut().enumerate() {
+            for (h_idx, indexed_history) in out.histories.iter().enumerate() {
                 let links = &indexed_history.links;
                 let previous = scope
                     .previous_history_state_id()
@@ -280,26 +281,34 @@ impl BodySlotIndex {
                     continue;
                 };
                 if indexed_history.states[prev_idx].bodies.is_none() {
-                    let history = &histories[h_idx];
-                    indexed_history.states[prev_idx].bodies = history
-                        .topology(&history.states()[prev_idx])
-                        .map(|topology| topology.bodies.to_vec());
+                    needed_topologies.insert((h_idx, prev_idx));
                 }
             }
         }
         if !creator_state_ids.is_empty() {
-            for (h_idx, indexed_history) in out.histories.iter_mut().enumerate() {
+            for (h_idx, indexed_history) in out.histories.iter().enumerate() {
                 for &state_id in &creator_state_ids {
                     let Some(state_idx) = indexed_history.links.state(state_id) else {
                         continue;
                     };
                     if indexed_history.states[state_idx].bodies.is_none() {
-                        let history = &histories[h_idx];
-                        indexed_history.states[state_idx].bodies = history
-                            .topology(&history.states()[state_idx])
-                            .map(|topology| topology.bodies.to_vec());
+                        needed_topologies.insert((h_idx, state_idx));
                     }
                 }
+            }
+        }
+        if !needed_topologies.is_empty() {
+            let tasks: Vec<(usize, usize)> = needed_topologies.into_iter().collect();
+            let workers = cadmpeg_core::parallelism();
+            let resolved = Schedule::at_once(workers).map(tasks.len(), |idx| {
+                let (h_idx, state_idx) = tasks[idx];
+                let history = &histories[h_idx];
+                history
+                    .topology(&history.states()[state_idx])
+                    .map(|topology| topology.bodies.to_vec())
+            });
+            for ((h_idx, state_idx), bodies) in tasks.into_iter().zip(resolved) {
+                out.histories[h_idx].states[state_idx].bodies = bodies;
             }
         }
         out

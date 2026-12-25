@@ -151,6 +151,9 @@ fn load(
             let format_id = codec.id();
             ctx.complete_input(&mut file, &mut prefix)
                 .map_err(|error| artifact_store::read_error(path, error))?;
+            let input_bytes = cadmpeg_core::decode::u64_from_index(prefix.len());
+            let root_bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(prefix);
+            let ctx = ctx.with_root_arc(std::sync::Arc::clone(&root_bytes));
             let digest = match readers {
                 DigestReaders::None => ContentDigest::Omit,
                 DigestReaders::Writer(writer) if writer != format_id => ContentDigest::Omit,
@@ -158,7 +161,7 @@ fn load(
             };
             let result = codec.decode_with_context(
                 &ctx,
-                View::over_retained(&prefix),
+                View::over_retained(&root_bytes),
                 &options.strictness,
                 digest,
             );
@@ -166,11 +169,7 @@ fn load(
             let result = result.map_err(|failure| {
                 ApplicationError::from_decode_failure(path, format_id, failure)
             })?;
-            return Ok(LoadedDocument::decoded(
-                result,
-                selection,
-                cadmpeg_core::decode::u64_from_index(prefix.len()),
-            ));
+            return Ok(LoadedDocument::decoded(result, selection, input_bytes));
         }
         ResolvedSource::Cadir => {}
         ResolvedSource::Unrecognized => {
