@@ -32,6 +32,7 @@ use std::cell::RefCell;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::helix_nurbs::bezier_point;
+use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -799,23 +800,12 @@ fn project_with_initial_feet(
         };
         let (a, na) = foot_for(0)?;
         let (b, nb) = foot_for(1)?;
-        let cross = na.cross(nb);
-        if cross.dot(cross) < MIN_TRANSVERSALITY {
-            return None;
-        }
-        // The point of the tangent planes' common line nearest `current`:
-        // `current + λa·na + λb·nb` with both plane equations satisfied.
-        let (aa, ab, bb) = (na.dot(na), na.dot(nb), nb.dot(nb));
-        let ra = na.dot(a.vector_from(current));
-        let rb = nb.dot(b.vector_from(current));
-        let determinant = aa * bb - ab * ab;
-        let la = (ra * bb - rb * ab) / determinant;
-        let lb = (rb * aa - ra * ab) / determinant;
-        let next = Point3::new(
-            current.x + la * na.x + lb * nb.x,
-            current.y + la * na.y + lb * nb.y,
-            current.z + la * na.z + lb * nb.z,
-        );
+        let pair = NormalPair::new([na, nb]);
+        let gaps = [
+            na.dot(a.vector_from(current)),
+            nb.dot(b.vector_from(current)),
+        ];
+        let next = current.translated(pair.least_step(gaps, MIN_TRANSVERSALITY)?, 1.0);
         if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
             return None;
         }
@@ -830,11 +820,7 @@ fn project_with_initial_feet(
             {
                 return None;
             }
-            let length = cross.norm();
-            return Some((
-                current,
-                Vector3::new(cross.x / length, cross.y / length, cross.z / length),
-            ));
+            return Some((current, pair.tangent()?));
         }
     }
     None
