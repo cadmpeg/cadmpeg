@@ -169,9 +169,9 @@ fn a_relation_at_a_spline_end_keeps_its_other_operand_and_its_dimension() {
 #[test]
 fn stored_length_quantities_and_point_axes_are_typed() {
     for (direction, axis) in [
-        ("MINIMUM", None),
-        ("HORIZONTAL", Some("horizontal")),
-        ("VERTICAL", Some("vertical")),
+        ("MINIMUM", "aligned"),
+        ("HORIZONTAL", "horizontal"),
+        ("VERTICAL", "vertical"),
     ] {
         let bytes = changed(|response| {
             response["features"][0]["constraints"] = json!([
@@ -188,11 +188,7 @@ fn stored_length_quantities_and_point_axes_are_typed() {
         let result = crate::test_support::review::decode(&bytes);
         let distance = constraint(&result, "spacing");
         assert_eq!(distance["relation"]["kind"], "distance");
-        if let Some(axis) = axis {
-            assert_eq!(distance["relation"]["value"]["along"]["kind"], axis);
-        } else {
-            assert!(distance["relation"]["value"].get("along").is_none());
-        }
+        assert_eq!(distance["relation"]["value"]["along"]["kind"], axis);
         assert_eq!(
             constraint(&result, "axis")["relation"]["kind"],
             "horizontal"

@@ -3141,6 +3141,7 @@ pub(crate) struct StandalonePrepared<'a> {
     decoded: AuthoredDecoded,
     body_tails: ProjectionTails,
     histories: Result<crate::design_v11::states::HistoryBreps<'a>, CodecError>,
+    annotation_streams: std::collections::HashMap<String, StreamHandle>,
 }
 
 pub(crate) fn start_standalone<'h>(
@@ -3171,10 +3172,23 @@ pub(crate) fn start_standalone<'h>(
     } else {
         Ok(crate::design_v11::states::HistoryBreps::default())
     };
+    buffers.breps.clear();
+    let annotation_streams = if full_native {
+        std::collections::HashMap::new()
+    } else {
+        scan.entries
+            .iter()
+            .map(|entry| {
+                let name = stream_name(&entry.name);
+                (name.as_str().to_owned(), StreamHandle::new(name))
+            })
+            .collect()
+    };
     Ok(StandalonePrepared {
         decoded,
         body_tails,
         histories,
+        annotation_streams,
     })
 }
 
@@ -3189,6 +3203,7 @@ pub(crate) fn finish_standalone(
         decoded,
         body_tails,
         histories,
+        annotation_streams,
     } = prepared;
     let pre_compact: Option<PreCompactHook> =
         (!full_native).then_some(compact_root_source_backed_for_states);
@@ -3209,7 +3224,12 @@ pub(crate) fn finish_standalone(
         decoded.retain_image(source_image)?;
     }
     if !full_native {
-        compact_source_backed_native(token, &mut decoded.ir, &mut decoded.source_fidelity);
+        compact_source_backed_native_with_streams(
+            token,
+            &mut decoded.ir,
+            &mut decoded.source_fidelity,
+            Some(&annotation_streams),
+        );
     }
     Ok(decoded.into_decoded())
 }
@@ -3244,7 +3264,7 @@ pub(crate) fn decode_scanned_single(
 }
 
 fn standalone(
-    solved: std::collections::BTreeMap<String, Box<[u8]>>,
+    solved: std::collections::BTreeMap<String, container::SolvedBytes>,
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     scan: &ContainerScan<'_>,
@@ -3477,7 +3497,7 @@ fn decode_scanned_document<'a>(
     token: NativeToken,
     scan: &'a ContainerScan<'a>,
     report_scope: crate::report::ReportScope,
-    solved: std::collections::BTreeMap<String, Box<[u8]>>,
+    solved: std::collections::BTreeMap<String, container::SolvedBytes>,
     native_compact: NativeCompact,
 ) -> Result<AuthoredDecoded, CodecError> {
     let mut admitted_entities = 0_u64;
@@ -5167,14 +5187,19 @@ fn finish_annotations(
         for entity in &native.design_parameter_companions {
             note!(entity.id(), "design_parameter_companion");
         }
+        let defer_standalone = compact == NativeCompact::Standalone;
         for entity in &native.design_dimension_locus_pairs {
-            note!(&entity.id, "design_dimension_locus_pair");
+            if !defer_standalone {
+                note!(&entity.id, "design_dimension_locus_pair");
+            }
             if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
                 note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.design_dimension_annotation_frames {
-            note!(&entity.id, "design_dimension_annotation_frame");
+            if !defer_standalone {
+                note!(&entity.id, "design_dimension_annotation_frame");
+            }
             if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
                 note_projected!(*projected, &entity.id, "sketch_constraint");
             }
@@ -5191,7 +5216,9 @@ fn finish_annotations(
             }
         }
         for entity in &native.design_dimension_presentation_frames {
-            note!(&entity.id, "design_dimension_presentation_frame");
+            if !defer_standalone {
+                note!(&entity.id, "design_dimension_presentation_frame");
+            }
             let projected = companions.get(&(
                 crate::ids::native_stream(&entity.id),
                 entity.governing_companion_record_index,
@@ -5201,13 +5228,17 @@ fn finish_annotations(
             }
         }
         for entity in &native.design_dimension_locus_groups {
-            note!(&entity.id, "design_dimension_locus_group");
+            if !defer_standalone {
+                note!(&entity.id, "design_dimension_locus_group");
+            }
             if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
                 note_projected!(*projected, &entity.id, "sketch_constraint");
             }
         }
         for entity in &native.design_dimension_null_locus_pairs {
-            note!(&entity.id, "design_dimension_null_locus_pair");
+            if !defer_standalone {
+                note!(&entity.id, "design_dimension_null_locus_pair");
+            }
             if let Some(projected) = constraints_by_native.get(entity.id.as_str()) {
                 note_projected!(*projected, &entity.id, "sketch_constraint");
             }
@@ -5236,7 +5267,9 @@ fn finish_annotations(
             }
         }
         for entity in &native.design_sketch_placements {
-            note!(&entity.id, "design_sketch_placement");
+            if !defer_standalone {
+                note!(&entity.id, "design_sketch_placement");
+            }
             let planar = crate::record_ids::neutral_sketch_id(entity);
             if planar_sketches.contains(planar.as_str()) {
                 note_projected!(&planar, &entity.id, "sketch");
@@ -5346,18 +5379,29 @@ fn finish_annotations(
                 note!(entity.id(), "ACTTableReference");
             }
         }
+        let keep_boards = compact.keep_arena("asm_bulletin_boards");
+        let keep_changes = compact.keep_arena("asm_entity_changes");
+        let keep_history_records = compact.keep_arena("asm_history_records");
         for history in &native.asm_histories {
             note!(&history.id, "history_stream");
             for state in history.states() {
                 note!(&state.id, "delta_state");
-                for board in &state.bulletin_boards {
-                    note_shared!(&board.id, "BulletinBoard");
-                    for change in &board.changes {
-                        note_shared!(&change.id, "entity_change");
+                if keep_boards || keep_changes {
+                    for board in &state.bulletin_boards {
+                        if keep_boards {
+                            note_shared!(&board.id, "BulletinBoard");
+                        }
+                        if keep_changes {
+                            for change in &board.changes {
+                                note_shared!(&change.id, "entity_change");
+                            }
+                        }
                     }
                 }
-                for record in &state.records {
-                    note_shared!(&record.id, record.name());
+                if keep_history_records {
+                    for record in &state.records {
+                        note_shared!(&record.id, record.name());
+                    }
                 }
             }
         }
@@ -5456,6 +5500,18 @@ pub(crate) fn compact_root_source_backed_except(
     }
 }
 
+fn deferred_standalone_annotation_tag(arena: &str) -> Option<&'static str> {
+    match arena {
+        "design_dimension_locus_pairs" => Some("design_dimension_locus_pair"),
+        "design_dimension_annotation_frames" => Some("design_dimension_annotation_frame"),
+        "design_dimension_presentation_frames" => Some("design_dimension_presentation_frame"),
+        "design_dimension_locus_groups" => Some("design_dimension_locus_group"),
+        "design_dimension_null_locus_pairs" => Some("design_dimension_null_locus_pair"),
+        "design_sketch_placements" => Some("design_sketch_placement"),
+        _ => None,
+    }
+}
+
 /// Remove unlinked source-backed native records (and their provenance entries)
 /// for every document scope whose `source_image` is retained in
 /// `source_fidelity`.
@@ -5463,6 +5519,15 @@ pub(crate) fn compact_source_backed_native(
     token: NativeToken,
     ir: &mut CadIr,
     source_fidelity: &mut cadmpeg_ir::SourceFidelity,
+) {
+    compact_source_backed_native_with_streams(token, ir, source_fidelity, None);
+}
+
+fn compact_source_backed_native_with_streams(
+    token: NativeToken,
+    ir: &mut CadIr,
+    source_fidelity: &mut cadmpeg_ir::SourceFidelity,
+    deferred_streams: Option<&std::collections::HashMap<String, StreamHandle>>,
 ) {
     let root_retained = source_fidelity
         .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
@@ -5491,6 +5556,7 @@ pub(crate) fn compact_source_backed_native(
     };
     let linked = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
     let mut dropped_ids: Vec<String> = Vec::new();
+    let mut deferred_survivors: Vec<(String, &'static str)> = Vec::new();
     if let Some(namespace) = ir.native.own_get_mut(token) {
         namespace.arenas_mut().retain(|name, records| {
             let arena_name = name.as_str();
@@ -5498,6 +5564,8 @@ pub(crate) fn compact_source_backed_native(
                 return true;
             }
             let standalone_only = F3dNative::is_standalone_only_source_backed(arena_name);
+            let deferred_tag =
+                deferred_streams.and_then(|_| deferred_standalone_annotation_tag(arena_name));
             records.retain(|record| {
                 let id = record.id();
                 let is_root = id
@@ -5509,9 +5577,14 @@ pub(crate) fn compact_source_backed_native(
                     is_retained(id)
                 };
                 if can_omit && !linked.contains(id) {
-                    dropped_ids.push(id.to_owned());
+                    if deferred_tag.is_none() {
+                        dropped_ids.push(id.to_owned());
+                    }
                     false
                 } else {
+                    if let Some(tag) = deferred_tag {
+                        deferred_survivors.push((id.to_owned(), tag));
+                    }
                     true
                 }
             });
@@ -5520,6 +5593,18 @@ pub(crate) fn compact_source_backed_native(
     }
     for id in &dropped_ids {
         source_fidelity.annotations.remove_record(id);
+    }
+    if let Some(streams) = deferred_streams {
+        if !deferred_survivors.is_empty() {
+            let mut builder =
+                AnnotationBuilder::resume(std::mem::take(&mut source_fidelity.annotations));
+            for (id, tag) in deferred_survivors {
+                if let Ok(key) = cadmpeg_ir::ids::Identity::new(&id) {
+                    note_source_annotation(&mut builder, streams, key, &id, tag);
+                }
+            }
+            source_fidelity.annotations = builder.build();
+        }
     }
     if ir
         .native
@@ -5931,7 +6016,7 @@ struct ModelStream {
 
 #[cfg_attr(test, derive(Default))]
 struct SelectedBreps {
-    solved: std::collections::BTreeMap<String, Box<[u8]>>,
+    solved: std::collections::BTreeMap<String, container::SolvedBytes>,
     prereq_mode: prereqs::PrereqMode,
     selected_body_keys: std::collections::HashMap<String, std::collections::HashSet<u64>>,
     /// Every selector of the Design body maps of each blob, history-only
@@ -6159,12 +6244,19 @@ impl SelectedBreps {
             only_history_bodies,
             ..
         } = self;
-        let (decoded_part, resolved_kernel) = try_decode_brep(
-            ctx,
-            scan,
-            candidate,
-            self.solved.get(&candidate.name).map(AsRef::as_ref),
-        )?;
+        let direct_namespace = qualify_ids
+            .then(|| crate::brep::brep_identity_namespace(&candidate.name))
+            .flatten()
+            .filter(|ns| cadmpeg_asm::ids::is_valid_brep_namespace(ns));
+        let (decoded_part, resolved_kernel) =
+            cadmpeg_asm::ids::with_brep_namespace(direct_namespace, || {
+                try_decode_brep(
+                    ctx,
+                    scan,
+                    candidate,
+                    self.solved.get(&candidate.name).map(AsRef::as_ref),
+                )
+            })?;
         let mut part = match decoded_part {
             Ok(part) => part,
             Err(failure) => {
@@ -6227,7 +6319,15 @@ impl SelectedBreps {
             .then(|| crate::brep::brep_identity_namespace(&candidate.name))
             .flatten()
         {
-            past_tags = crate::brep::graph_ops::qualify_tags(ctx, past_tags, namespace)?;
+            if direct_namespace.is_some() {
+                crate::brep::graph_ops::qualify_tag_ids(
+                    &mut past_tags,
+                    crate::ids::ID_FORMAT,
+                    namespace,
+                );
+            } else {
+                past_tags = crate::brep::graph_ops::qualify_tags(ctx, past_tags, namespace)?;
+            }
         }
         // The give-up follows the body selection, so that each shell it
         // marks is a shell the document keeps.
@@ -6235,9 +6335,13 @@ impl SelectedBreps {
             ctx,
             scan,
             &candidate.name,
-            qualify_ids
-                .then(|| crate::brep::brep_identity_namespace(&candidate.name))
-                .flatten(),
+            if direct_namespace.is_some() {
+                None
+            } else {
+                qualify_ids
+                    .then(|| crate::brep::brep_identity_namespace(&candidate.name))
+                    .flatten()
+            },
         )?;
         let outcome = if no_bodies || *only_history_bodies {
             ModelBrepOutcome::NoPhysicalModel
@@ -6284,11 +6388,15 @@ impl SelectedBreps {
                         candidate.name
                     ))
                 })?;
-            part.qualify_ids(ctx, crate::ids::ID_FORMAT, namespace)?;
-            body_selectors = match selected_body_keys.get(blob_name) {
-                Some(keys) => part.body_selectors_for(keys, reads_ordinals)?,
-                None => part.body_selectors(),
-            };
+            if direct_namespace.is_some() {
+                part.qualify_f3d_links(ctx, crate::ids::ID_FORMAT, namespace)?;
+            } else {
+                part.qualify_ids(ctx, crate::ids::ID_FORMAT, namespace)?;
+                body_selectors = match selected_body_keys.get(blob_name) {
+                    Some(keys) => part.body_selectors_for(keys, reads_ordinals)?,
+                    None => part.body_selectors(),
+                };
+            }
         }
         for body in &part.asm.bodies {
             if let Some((body_selector, visibility)) =
@@ -6431,7 +6539,7 @@ fn decode_asm_stream(
             "its header does not frame".to_owned(),
         )));
     };
-    let framed = sab::frame_solved(ctx, bytes, start, header)
+    let framed = sab::frame_solved_with_workers(ctx, bytes, start, header, workers)
         .and_then(|solved| Ok(solved.refuse_trailing(bytes, header.width)?));
     let records = match framed {
         Ok(solved) => solved.records,
@@ -7432,3 +7540,26 @@ mod prereqs;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod deferred_annotation_parity_tests {
+    use super::*;
+
+    #[test]
+    fn deferred_standalone_tag_matches_known_source_backed_arenas() {
+        for arena in [
+            "design_dimension_locus_pairs",
+            "design_dimension_annotation_frames",
+            "design_dimension_presentation_frames",
+            "design_dimension_locus_groups",
+            "design_dimension_null_locus_pairs",
+            "design_sketch_placements",
+        ] {
+            assert!(F3dNative::is_source_backed_arena(arena));
+            assert!(deferred_standalone_annotation_tag(arena).is_some());
+        }
+        assert!(deferred_standalone_annotation_tag("design_parameters").is_none());
+        assert!(deferred_standalone_annotation_tag("asm_histories").is_none());
+        assert!(deferred_standalone_annotation_tag("asm_delta_states").is_none());
+    }
+}

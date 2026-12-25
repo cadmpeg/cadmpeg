@@ -1756,7 +1756,9 @@ fn a_cacheless_sum_of_a_conic_and_a_line_can_be_fitted() {
             panic!("a sum has two curves");
         };
         assert_eq!(
-            conic.parameter_range.map(|interval| interval.endpoints()),
+            conic
+                .parameter_range
+                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
             Some(range)
         );
         assert_eq!(line.parameter_range, None);

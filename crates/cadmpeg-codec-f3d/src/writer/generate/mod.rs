@@ -185,7 +185,7 @@ fn writes_alone(
     match stage {
         Stage::Brep => {
             let attributes = attributes::AttributeIndex::new(&target, &native);
-            encode_brep(ctx, &target, &native, &attributes).is_ok()
+            encode_brep(&target, &native, &attributes).is_ok()
         }
         Stage::Design | Stage::NeutralDesign | Stage::Terminal => attempt(
             ctx,
@@ -207,7 +207,6 @@ fn writes_alone(
 }
 
 fn encode_brep(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
     native: &crate::native::F3dNative,
     attributes: &attributes::AttributeIndex<'_>,
@@ -215,7 +214,7 @@ fn encode_brep(
     validate_source_less_procedural_carriers(target)?;
     validate_source_less_topology_tolerances(target, native)?;
     validate_source_less_auxiliary_geometry(target)?;
-    encode_smbh(target, native, attributes, ctx)
+    encode_smbh(target, native, attributes)
 }
 
 /// The parts of the document one [`attempt`] writes.
@@ -345,7 +344,7 @@ fn attempt(
         {
             return Err(Failure::unwritable(Stage::Brep, unwritable));
         }
-        encode_brep(ctx, target, &native, &attributes)
+        encode_brep(target, &native, &attributes)
     };
     let smbh = match brep {
         Ok(smbh) => smbh,
@@ -404,7 +403,7 @@ fn attempt(
         let snapshot = if body_less {
             None
         } else {
-            Some(snapshot_stream(ctx, target, &native).map_err(Failure::neutral_design)?)
+            Some(snapshot_stream(target, &native).map_err(Failure::neutral_design)?)
         };
         let (members, configurations) = design
             .archive(
@@ -697,7 +696,6 @@ struct Attempted {
 /// The snapshot stream of a Base Feature design: the B-rep stream of
 /// `target` whose bodies carry no name and the ASM body key `-1`.
 fn snapshot_stream(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
     native: &crate::native::F3dNative,
 ) -> Result<Vec<u8>, CodecError> {
@@ -710,7 +708,7 @@ fn snapshot_stream(
     });
     let attributes =
         attributes::AttributeIndex::new(target, &unnamed).with_body_keys(target, |_| -1);
-    design::history::snapshot(&encode_brep(ctx, target, &unnamed, &attributes)?)
+    design::history::snapshot(&encode_brep(target, &unnamed, &attributes)?)
 }
 
 /// The losses of the appearances of a Base Feature archive, whose Protein

@@ -9,7 +9,7 @@ use super::reference_geometry::{
 };
 use crate::classification::{classify, FeatureClass};
 use crate::history::classify::{HistoryMetadata, HistoryRoles, PrincipalPlanes};
-use crate::history::literals::{format_length_mm, parse_dimension_length_mm};
+use crate::history::literals::{format_length_mm, parse_dimension_display_length};
 use crate::history::project::{feature_ordinal, neutral_feature_id, source_ordered};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use cadmpeg_core::decode::{unique_index, DecodeContext};
@@ -294,7 +294,7 @@ pub(super) fn plane_distance(feature: &Feature, plane: Option<&Plane>) -> Option
         feature
             .parameters
             .get("D1")
-            .and_then(|text| parse_dimension_length_mm(text))
+            .and_then(|text| parse_dimension_display_length(text))
     })
 }
 

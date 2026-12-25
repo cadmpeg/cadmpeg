@@ -823,6 +823,8 @@ fn revolution_surface_rejects_nested_profile_substitution() {
 
 #[test]
 fn a_revolved_analytic_profile_keeps_the_parameter_of_its_bounds() {
+    type Profile<'a> = &'a dyn Fn(&mut Vec<u8>);
+
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
         &[],
@@ -846,7 +848,7 @@ fn a_revolved_analytic_profile_keeps_the_parameter_of_its_bounds() {
     };
     let (sin, cos) = 0.5_f64.sin_cos();
     let quarter = std::f64::consts::FRAC_PI_2;
-    let cases: [(&dyn Fn(&mut Vec<u8>), f64, Point3); 5] = [
+    let cases: [(Profile<'_>, f64, Point3); 5] = [
         (
             &ellipse(1.0),
             0.5,

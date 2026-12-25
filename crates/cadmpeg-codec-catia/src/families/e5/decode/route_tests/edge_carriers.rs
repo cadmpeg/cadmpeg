@@ -10,6 +10,7 @@ use super::{
     Vector3, EPS_E5_DECODE_EXACT_GEOMETRY,
 };
 use crate::families::e5::decode::{e5_facet_accuracies, E5BoundaryPlan, E5RefusedFaces};
+use crate::test_support::test_geometry::{self, cylinder_surface};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::scalar::NonNegativeLength;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -83,23 +84,13 @@ fn a_chart_line_along_a_spline_axis_lifts_to_the_exact_isoparametric_curve() {
 /// A quarter rim between a cylinder, whose facet comes first and states the
 /// rim as a chart spline, and a plane, whose facet states it as a circle.
 fn quarter_rim(map_accuracy: f64) -> (E5Topology, [E5Surface; 2]) {
-    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("valid CylinderSurface fixture"),
-    ));
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    let cylinder = cylinder_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    );
+    let plane = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
     let face = |record_id, surface, pcurve| E5Face {
         record_id,
         surface,
@@ -408,15 +399,12 @@ fn a_facet_takes_the_widest_accuracy_of_its_supports() {
 
 /// The cylinder of the quarter rim, wider than the rim circle by `gap`.
 fn wide_cylinder(gap: f64) -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0 + gap,
-        )
-        .expect("valid CylinderSurface fixture"),
-    ))
+    cylinder_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0 + gap,
+    )
 }
 
 fn refused_faces(topology: &E5Topology, carriers: &[E5Surface]) -> HashSet<u32> {
@@ -431,14 +419,7 @@ fn one_pass_refuses_every_face_that_misses_its_vertices() {
     assert_eq!(refused_faces(&topology, &carriers), HashSet::new());
     carriers[0].geometry = wide_cylinder(5.0e-3);
     assert_eq!(refused_faces(&topology, &carriers), HashSet::from([1]));
-    carriers[1].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 1.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    carriers[1].geometry = test_geometry::xy_plane(Point3::new(0.0, 0.0, 1.0));
     assert_eq!(refused_faces(&topology, &carriers), HashSet::from([1, 3]));
 }
 

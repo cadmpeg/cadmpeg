@@ -931,6 +931,8 @@ pub(crate) struct SpatialSketchConstraint {
     pub(crate) id: SketchConstraintId,
     pub(crate) sketch: SpatialSketchId,
     pub(crate) definition: SpatialSketchConstraintDefinition,
+    /// Whether a dimension drives the sketch, where its records say so.
+    pub(crate) driving: Option<bool>,
     pub(crate) native_ref: Option<String>,
 }
 

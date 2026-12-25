@@ -1565,7 +1565,7 @@ fn a_fit_without_a_surface_pair_states_its_distance_from_the_parameter_curve() {
     // height of one fitted interval over its chord is 0.12 mm. The tangent at
     // each end is the chord of the last interval, so the fit leaves the arc by
     // the radius times the square of the interval over 16 there.
-    const SEGMENTS: usize = 256;
+    const SEGMENTS: u16 = 256;
     let turn = std::f64::consts::PI;
     let mut tokens = vec![
         Token::Ref(-1),
@@ -1594,10 +1594,10 @@ fn a_fit_without_a_surface_pair_states_its_distance_from_the_parameter_curve() {
         Token::Ident("nubs".into()),
         Token::Long(1),
         Token::Enum(0),
-        Token::Long(SEGMENTS as i64 + 1),
+        Token::Long(i64::from(SEGMENTS) + 1),
     ];
     let angles: Vec<f64> = (0..=SEGMENTS)
-        .map(|index| turn * index as f64 / SEGMENTS as f64)
+        .map(|index| turn * f64::from(index) / f64::from(SEGMENTS))
         .collect();
     for &angle in &angles {
         tokens.extend([Token::Double(angle), Token::Long(1)]);

@@ -2458,7 +2458,7 @@ fn native_sweep_law(
         (Second, LawExpression::Integer { value }) => native_i64(bytes, *value),
         (LegacyFirst | Second, LawExpression::Double { value }) => native_f64(bytes, *value),
         (LegacyFirst | Second, LawExpression::Point { value }) => {
-            native_length_point(bytes, [value.x, value.y, value.z])
+            native_length_point(bytes, [value.x, value.y, value.z]);
         }
         (LegacyFirst | Second, LawExpression::Vector { value }) => {
             native_vector(bytes, [value.x, value.y, value.z]);
