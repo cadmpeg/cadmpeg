@@ -5,6 +5,7 @@
 pub mod arc;
 /// Homogeneous Bezier extraction and boundary certificates.
 pub mod bezier;
+mod border;
 /// Rational control-polygon speed bounds.
 pub mod bounds;
 /// Crossings, direction, and area of planar curves.
