@@ -185,7 +185,6 @@
           "bom_properties": {},
           "id": "solidcraft:design:product#0",
           "instance_bodies": [],
-          "kind": "part",
           "label": "Block",
           "occurrences": [],
           "source_name": "Block",
@@ -199,7 +198,6 @@
           "bom_properties": {},
           "id": "solidcraft:design:product#3",
           "instance_bodies": [],
-          "kind": "part",
           "label": "Arm",
           "occurrences": [],
           "source_name": "Arm",
@@ -346,7 +344,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "f00a68a6d63c74c07737fb5e143ba538c3f28d9b6be531b061e956d4c242b83c",
+    "content_digest": "85323c7468b2675f69401de1403eb6f365ff6731b69375c66ab8d1cf7309030a",
     "decode_digest": "f0bc696f2a240a2204d715e016c00879232a1e91e94e2f9609a2a68be94fae7c",
     "file_digests": {},
     "retained_records": {
