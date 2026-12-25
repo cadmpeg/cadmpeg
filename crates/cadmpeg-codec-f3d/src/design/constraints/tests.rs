@@ -42,7 +42,8 @@ fn translated_nurbs_match_borrowed_rational_poles() {
     assert!(translated_sketch_geometry_matches(
         &source,
         &shifted,
-        Point2::new(3.0, 5.0)
+        Point2::new(3.0, 5.0),
+        0.0,
     ));
 }
 
@@ -54,7 +55,8 @@ fn rotated_nurbs_match_borrowed_rational_poles() {
         &source,
         &rotated,
         Point2::new(0.0, 0.0),
-        std::f64::consts::FRAC_PI_2
+        std::f64::consts::FRAC_PI_2,
+        0.0,
     ));
 }
 
@@ -66,12 +68,14 @@ fn rectangular_pattern_instances_require_exact_translated_geometry() {
         &source,
         &translated,
         Point2::new(10.0, -3.0),
+        0.0,
     ));
     let reversed = SketchGeometry::line(Point2::new(14.0, 3.0), Point2::new(11.0, -1.0)).unwrap();
     assert!(!translated_sketch_geometry_matches(
         &source,
         &reversed,
         Point2::new(10.0, -3.0),
+        0.0,
     ));
     let resized = SketchGeometry::circle(
         Point2::new(12.0, 0.0),
@@ -86,6 +90,7 @@ fn rectangular_pattern_instances_require_exact_translated_geometry() {
         .unwrap(),
         &resized,
         Point2::new(10.0, -3.0),
+        0.0,
     ));
 }
 
@@ -351,7 +356,7 @@ fn rectangular_pattern_rows_group_a_non_square_grid_by_direction_one_index() {
     let relation = rectangular_grid_relation([2, 3], [1.5, 1.0]);
     let parameters = rectangular_grid_parameters([2, 3], [1.5, 1.0]);
     let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
-        exact_rectangular_pattern(&relation, "native", &parameters, &stored).unwrap()
+        exact_rectangular_pattern(&relation, "native", &parameters, &stored, 0.0).unwrap()
     else {
         panic!("non-square rectangular grid did not resolve");
     };
@@ -368,7 +373,7 @@ fn rectangular_pattern_rows_group_a_non_square_grid_by_direction_one_index() {
 
     let direction_two_first: Vec<_> = (0..6usize).map(|p| &grid[p / 3][p % 3]).collect();
     assert!(
-        exact_rectangular_pattern(&relation, "native", &parameters, &direction_two_first)
+        exact_rectangular_pattern(&relation, "native", &parameters, &direction_two_first, 0.0)
             .unwrap()
             .is_none()
     );
@@ -381,7 +386,8 @@ fn rectangular_pattern_single_instance_direction_keeps_its_stored_distance() {
     let relation = rectangular_grid_relation([1, 2], [0.5, 1.0]);
     let parameters = rectangular_grid_parameters([1, 2], [0.5, 1.0]);
     let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
-        exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second]).unwrap()
+        exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second], 0.0)
+            .unwrap()
     else {
         panic!("single-instance direction did not resolve");
     };
@@ -400,8 +406,14 @@ fn rectangular_pattern_projects_adjacent_spacing_and_parameter() {
         rectangular_point_relation(3, 1.5, RectangularPatternDistanceForm::AdjacentSpacing);
     let parameters = rectangular_parameters(3, 1.5);
     let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
-        exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second, &third])
-            .unwrap()
+        exact_rectangular_pattern(
+            &relation,
+            "native",
+            &parameters,
+            &[&seed, &second, &third],
+            0.0,
+        )
+        .unwrap()
     else {
         panic!("rectangular pattern did not resolve");
     };
@@ -425,8 +437,14 @@ fn rectangular_pattern_projects_total_span_and_keeps_span_parameter() {
         rectangular_point_relation(3, 3.0, RectangularPatternDistanceForm::SeedToFinalSpan);
     let parameters = rectangular_parameters(3, 3.0);
     let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
-        exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second, &third])
-            .unwrap()
+        exact_rectangular_pattern(
+            &relation,
+            "native",
+            &parameters,
+            &[&seed, &second, &third],
+            0.0,
+        )
+        .unwrap()
     else {
         panic!("total-span rectangular pattern did not resolve");
     };
@@ -451,8 +469,14 @@ fn rectangular_pattern_does_not_change_distance_form_to_match_geometry() {
         let relation = rectangular_point_relation(3, distance, distance_form);
         let parameters = rectangular_parameters(3, distance);
         assert_eq!(
-            exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second, &third])
-                .unwrap(),
+            exact_rectangular_pattern(
+                &relation,
+                "native",
+                &parameters,
+                &[&seed, &second, &third],
+                0.0,
+            )
+            .unwrap(),
             None
         );
     }
@@ -469,7 +493,8 @@ fn rectangular_pattern_transfers_two_instances_in_both_distance_forms() {
         let relation = rectangular_point_relation(2, 1.5, distance_form);
         let parameters = rectangular_parameters(2, 1.5);
         let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
-            exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second]).unwrap()
+            exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second], 0.0)
+                .unwrap()
         else {
             panic!("two-instance rectangular pattern did not resolve");
         };
@@ -584,6 +609,7 @@ fn circular_pattern_resolves_full_and_partial_instance_distributions() {
         &[],
         &members,
         &returned,
+        0.0,
     ) else {
         panic!("partial circular pattern did not resolve");
     };
@@ -611,10 +637,60 @@ fn circular_pattern_resolves_full_and_partial_instance_distributions() {
     let full_members = [&center, &seed, &full_middle, &full_last];
     let full_returned = [&seed, &full_middle, &full_last, &center];
     assert!(matches!(
-        exact_circular_pattern(&circular_relation(std::f64::consts::TAU), "native", &[], &full_members, &full_returned),
+        exact_circular_pattern(&circular_relation(std::f64::consts::TAU), "native", &[], &full_members, &full_returned, 0.0),
         Some(SketchConstraintDefinition::CircularPattern { ref pattern })
             if scalar_close(pattern.instances[0].angle.get(), std::f64::consts::TAU / 3.0)
     ));
+}
+
+#[test]
+fn a_circular_pattern_holds_within_the_document_tolerance() {
+    let third = std::f64::consts::TAU / 3.0;
+    let center = circular_center();
+    let seed = orbit_circle("generated:test:circle#seed", 0.0);
+    let last = orbit_circle("generated:test:circle#last", 2.0 * third);
+    let resolves = |middle: f64, linear_tolerance: f64| {
+        let middle = orbit_circle("generated:test:circle#middle", middle);
+        exact_circular_pattern(
+            &circular_relation(std::f64::consts::TAU),
+            "native",
+            &[],
+            &[&center, &seed, &middle, &last],
+            &[&seed, &middle, &last, &center],
+            linear_tolerance,
+        )
+        .is_some()
+    };
+    assert!(!resolves(third + 2.0e-7, 0.0));
+    assert!(resolves(third + 2.0e-7, 1.0e-5));
+    assert!(!resolves(third + 2.0e-5, 1.0e-5));
+}
+
+#[test]
+fn a_translated_arc_holds_within_the_document_tolerance() {
+    let arc = |u: f64, radius: f64, end: f64| {
+        SketchGeometry::arc(
+            Point2::new(u, 0.0),
+            cadmpeg_ir::scalar::Length::new(radius).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(end).unwrap(),
+        )
+        .unwrap()
+    };
+    let source = arc(0.0, 2.0, 1.0);
+    let matches = |result: &SketchGeometry, linear_tolerance: f64| {
+        translated_sketch_geometry_matches(
+            &source,
+            result,
+            Point2::new(10.0, 0.0),
+            linear_tolerance,
+        )
+    };
+    let near = arc(10.000_002, 2.000_002, 1.000_002);
+    assert!(!matches(&near, 0.0));
+    assert!(matches(&near, 1.0e-5));
+    // An arc end of radius 2 moves 2e-5 for an angle of 1e-5.
+    assert!(!matches(&arc(10.0, 2.0, 1.000_01), 1.0e-5));
 }
 
 #[test]
@@ -740,6 +816,7 @@ fn rectangular_pattern_distance_mode_is_independent_of_direction_reference_slots
                     "native",
                     &parameters,
                     &[&seed, &second, &third],
+                    0.0,
                 )
                 .unwrap()
             else {
@@ -763,8 +840,14 @@ fn rectangular_pattern_preserves_signed_spacing_and_extent() {
         let relation = rectangular_point_relation(3, distance, mode);
         let parameters = rectangular_parameters(3, distance);
         let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
-            exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second, &third])
-                .unwrap()
+            exact_rectangular_pattern(
+                &relation,
+                "native",
+                &parameters,
+                &[&seed, &second, &third],
+                0.0,
+            )
+            .unwrap()
         else {
             panic!("signed source distance did not resolve");
         };
