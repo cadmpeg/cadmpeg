@@ -545,51 +545,99 @@ fn v1_annotation(
     }
 }
 
-fn retain_v1_record(
-    ctx: &DecodeContext<'_>,
-    data: &[u8],
-    chunk: &crate::chunks::Chunk,
-    retention: &mut SourceRetention,
-) -> Result<UnknownRecord, CodecError> {
-    ctx.charge_entities(1, "Rhino V1 source record")?;
-    let typecode = chunk.typecode.to_be_bytes();
-    let header = chunk.header_start.to_be_bytes();
-    let key = IdentityKey::hex_byte(typecode[0])
-        .with_hex_bytes(&typecode[1..])
-        .dash(IdentityKey::hex_byte(header[0]).with_hex_bytes(&header[1..]));
-    let id = UnknownId::compose(
-        &cadmpeg_ir::identity_namespace!("rhino", "legacy", "record"),
-        key,
-    );
-    retention.record(ctx, id, data, chunk.range(), "Rhino V1 source record bytes")
+/// What the reader keeps of the records of a V1 stream.
+struct V1Records<'c, 'a> {
+    ctx: &'c DecodeContext<'a>,
+    data: &'c [u8],
+    retention: SourceRetention,
+    typed: Vec<UnknownRecord>,
+    opaque: Vec<UnknownRecord>,
+    given_up: Vec<GivenUpPart>,
+    diagnostics: Vec<String>,
 }
 
-/// Gives up the V1 record `chunk` for `cause` with the `code` text `message`.
-fn v1_record_given_up(
-    ctx: &DecodeContext<'_>,
-    data: &[u8],
-    chunk: &crate::chunks::Chunk,
-    cause: Cause,
-    code: RhinoLossCode,
-    message: std::fmt::Arguments<'_>,
-) -> Result<GivenUpPart, CodecError> {
-    give_up_retained(
-        ctx,
-        data,
-        V1_RECORD_PART,
-        chunk.range(),
-        None,
-        cause,
-        format_args!("{}: {message}", code.kind()),
-    )
+impl V1Records<'_, '_> {
+    fn retain(&mut self, chunk: &crate::chunks::Chunk) -> Result<UnknownRecord, CodecError> {
+        self.ctx.charge_entities(1, "Rhino V1 source record")?;
+        let typecode = chunk.typecode.to_be_bytes();
+        let header = chunk.header_start.to_be_bytes();
+        let key = IdentityKey::hex_byte(typecode[0])
+            .with_hex_bytes(&typecode[1..])
+            .dash(IdentityKey::hex_byte(header[0]).with_hex_bytes(&header[1..]));
+        let id = UnknownId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "legacy", "record"),
+            key,
+        );
+        self.retention.record(
+            self.ctx,
+            id,
+            self.data,
+            chunk.range(),
+            "Rhino V1 source record bytes",
+        )
+    }
+
+    /// Keeps the bytes of a record that the reader transfers.
+    fn keep_typed(&mut self, chunk: &crate::chunks::Chunk) -> Result<(), CodecError> {
+        let record = self.retain(chunk)?;
+        self.typed.push(record);
+        Ok(())
+    }
+
+    /// Keeps the bytes of a record that the reader does not transfer.
+    fn keep_opaque(&mut self, chunk: &crate::chunks::Chunk) -> Result<(), CodecError> {
+        let record = self.retain(chunk)?;
+        self.opaque.push(record);
+        Ok(())
+    }
+
+    /// Gives up the record `chunk` for `cause` with the `code` text `message`.
+    fn give_up(
+        &mut self,
+        chunk: &crate::chunks::Chunk,
+        cause: Cause,
+        code: RhinoLossCode,
+        message: std::fmt::Arguments<'_>,
+    ) -> Result<(), CodecError> {
+        self.keep_opaque(chunk)?;
+        self.given_up.push(give_up_retained(
+            self.ctx,
+            self.data,
+            V1_RECORD_PART,
+            chunk.range(),
+            None,
+            cause,
+            format_args!("{}: {message}", code.kind()),
+        )?);
+        Ok(())
+    }
+
+    /// Gives up the `family` record `chunk`, which `error` refuses. A resource
+    /// limit ends the decode.
+    fn refuse(
+        &mut self,
+        chunk: &crate::chunks::Chunk,
+        family: &str,
+        error: CodecError,
+    ) -> Result<(), CodecError> {
+        if matches!(error, CodecError::ResourceLimit(_)) {
+            return Err(error);
+        }
+        self.diagnostics.push(format!(
+            "V1 {family} at offset {}: {error}",
+            chunk.header_start
+        ));
+        self.give_up(
+            chunk,
+            Cause::Unreadable.of(&error),
+            RhinoLossCode::ObjectFamilyNotTransferred,
+            format_args!("V1 {family} does not decode: {error}"),
+        )
+    }
 }
 
 fn count_v1_omission(omitted: &mut BTreeMap<u32, usize>, typecode: u32) {
     *omitted.entry(typecode).or_default() += 1;
-}
-
-fn push_v1_diagnostic(diagnostics: &mut Vec<String>, message: std::fmt::Arguments<'_>) {
-    diagnostics.push(message.to_string());
 }
 
 fn child_with_type(
@@ -2317,6 +2365,23 @@ fn legacy_brep(
     Ok(LegacyBrep { shell_glue, faces })
 }
 
+fn legacy_point(
+    data: &[u8],
+    range: std::ops::Range<usize>,
+    scale: MillimeterScale,
+) -> Result<FinitePoint3, CodecError> {
+    let mut reader =
+        BoundedReader::new(data, range.start, range.end).map_err(|error| malformed(&error))?;
+    let mut coordinate = || {
+        reader
+            .f64()
+            .map(|value| value * scale.value())
+            .map_err(|error| malformed(&error))
+    };
+    FinitePoint3::new(Point3::new(coordinate()?, coordinate()?, coordinate()?))
+        .ok_or_else(|| CodecError::malformed("V1 point is not finite"))
+}
+
 fn legacy_mesh(
     data: &[u8],
     range: std::ops::Range<usize>,
@@ -2492,12 +2557,16 @@ pub(crate) fn decode_v1(
     let mut decoded_nurbs_surfaces = 0_usize;
     let mut decoded_nurbs_breps = 0_usize;
     let mut omitted = BTreeMap::<u32, usize>::new();
-    let mut given_up = Vec::<GivenUpPart>::new();
-    let mut opaque_records = Vec::new();
     let mut direct_records = Vec::new();
-    let mut typed_source_records = Vec::new();
-    let mut retention = SourceRetention::new();
-    let mut diagnostics = Vec::new();
+    let mut records = V1Records {
+        ctx,
+        data,
+        retention: SourceRetention::new(),
+        typed: Vec::new(),
+        opaque: Vec::new(),
+        given_up: Vec::new(),
+        diagnostics: Vec::new(),
+    };
     let mut tolerance_losses = Vec::new();
     let mut join_losses = Vec::new();
     let mut scale = MillimeterScale::IDENTITY;
@@ -2548,10 +2617,7 @@ pub(crate) fn decode_v1(
                 &mut tolerance_losses,
             );
         } else if is_v1_presentation_setting(chunk.typecode) && !chunk.short() {
-            let record = retain_v1_record(ctx, data, &chunk, &mut retention)?;
-            given_up.push(v1_record_given_up(
-                ctx,
-                data,
+            records.give_up(
                 &chunk,
                 Cause::Undecoded,
                 RhinoLossCode::PresentationRecordDropped,
@@ -2559,19 +2625,15 @@ pub(crate) fn decode_v1(
                     "V1 presentation typecode {:#010x} has no typed reading",
                     chunk.typecode
                 ),
-            )?);
-            opaque_records.push(record);
+            )?;
         } else if chunk.typecode == TCODE_RH_POINT && !chunk.short() {
-            let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)
-                .map_err(|error| malformed(&error))?;
-            let Some(position) = FinitePoint3::new(Point3::new(
-                reader.f64().map_err(|error| malformed(&error))? * scale.value(),
-                reader.f64().map_err(|error| malformed(&error))? * scale.value(),
-                reader.f64().map_err(|error| malformed(&error))? * scale.value(),
-            )) else {
-                return Err(CodecError::malformed(format_args!(
-                    "V1 point at offset {offset} is not finite"
-                )));
+            let position = match legacy_point(data, chunk.body(), scale) {
+                Ok(position) => position,
+                Err(error) => {
+                    records.refuse(&chunk, "point", error)?;
+                    offset = chunk.next_offset();
+                    continue;
+                }
             };
             ctx.charge_entities(5, "Rhino V1 point topology")?;
 
@@ -2622,7 +2684,7 @@ pub(crate) fn decode_v1(
                 Vec::new(),
                 vec![vertex_id],
             );
-            typed_source_records.push(retain_v1_record(ctx, data, &chunk, &mut retention)?);
+            records.keep_typed(&chunk)?;
             decoded += 1;
         } else if matches!(
             chunk.typecode,
@@ -2657,25 +2719,9 @@ pub(crate) fn decode_v1(
                         decoded_nurbs_breps += 1;
                     }
                     direct_records.push(record);
-                    typed_source_records.push(retain_v1_record(ctx, data, &chunk, &mut retention)?);
+                    records.keep_typed(&chunk)?;
                 }
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(error) => {
-                    push_v1_diagnostic(
-                        &mut diagnostics,
-                        format_args!("V1 direct record at offset {offset}: {error}"),
-                    );
-                    let record = retain_v1_record(ctx, data, &chunk, &mut retention)?;
-                    given_up.push(v1_record_given_up(
-                        ctx,
-                        data,
-                        &chunk,
-                        Cause::Unreadable.of(&error),
-                        RhinoLossCode::ObjectFamilyNotTransferred,
-                        format_args!("V1 direct record does not decode: {error}"),
-                    )?);
-                    opaque_records.push(record);
-                }
+                Err(error) => records.refuse(&chunk, "direct record", error)?,
             }
         } else if chunk.typecode == TCODE_LEGACY_CRV && !chunk.short() {
             match legacy_curve_segments(data, chunk.body().clone(), scale) {
@@ -2773,25 +2819,9 @@ pub(crate) fn decode_v1(
                         );
                         decoded_curves += 1;
                     }
-                    typed_source_records.push(retain_v1_record(ctx, data, &chunk, &mut retention)?);
+                    records.keep_typed(&chunk)?;
                 }
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(error) => {
-                    push_v1_diagnostic(
-                        &mut diagnostics,
-                        format_args!("V1 curve at offset {offset}: {error}"),
-                    );
-                    let record = retain_v1_record(ctx, data, &chunk, &mut retention)?;
-                    given_up.push(v1_record_given_up(
-                        ctx,
-                        data,
-                        &chunk,
-                        Cause::Unreadable.of(&error),
-                        RhinoLossCode::ObjectFamilyNotTransferred,
-                        format_args!("V1 curve does not decode: {error}"),
-                    )?);
-                    opaque_records.push(record);
-                }
+                Err(error) => records.refuse(&chunk, "curve", error)?,
             }
         } else if matches!(chunk.typecode, TCODE_LEGACY_FAC | TCODE_LEGACY_SHL) && !chunk.short() {
             match legacy_brep(data, &chunk, scale).and_then(|brep| {
@@ -2809,26 +2839,10 @@ pub(crate) fn decode_v1(
                             .unwrap_or(RhinoLossCode::ObjectDecodeDiagnostic)
                             .note(format_args!("{}", warning.message))
                     }));
-                    typed_source_records.push(retain_v1_record(ctx, data, &chunk, &mut retention)?);
+                    records.keep_typed(&chunk)?;
                     decoded_breps += 1;
                 }
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(error) => {
-                    push_v1_diagnostic(
-                        &mut diagnostics,
-                        format_args!("V1 Brep at offset {offset}: {error}"),
-                    );
-                    let record = retain_v1_record(ctx, data, &chunk, &mut retention)?;
-                    given_up.push(v1_record_given_up(
-                        ctx,
-                        data,
-                        &chunk,
-                        Cause::Unreadable.of(&error),
-                        RhinoLossCode::ObjectFamilyNotTransferred,
-                        format_args!("V1 Brep does not decode: {error}"),
-                    )?);
-                    opaque_records.push(record);
-                }
+                Err(error) => records.refuse(&chunk, "Brep", error)?,
             }
         } else if chunk.typecode == TCODE_MESH_OBJECT && !chunk.short() {
             match legacy_mesh(
@@ -2845,30 +2859,14 @@ pub(crate) fn decode_v1(
                             crate::product::root_definition_id(),
                         ),
                     ));
-                    typed_source_records.push(retain_v1_record(ctx, data, &chunk, &mut retention)?);
+                    records.keep_typed(&chunk)?;
                     decoded_meshes += 1;
                 }
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(error) => {
-                    push_v1_diagnostic(
-                        &mut diagnostics,
-                        format_args!("V1 mesh at offset {offset}: {error}"),
-                    );
-                    let record = retain_v1_record(ctx, data, &chunk, &mut retention)?;
-                    given_up.push(v1_record_given_up(
-                        ctx,
-                        data,
-                        &chunk,
-                        Cause::Unreadable.of(&error),
-                        RhinoLossCode::ObjectFamilyNotTransferred,
-                        format_args!("V1 mesh does not decode: {error}"),
-                    )?);
-                    opaque_records.push(record);
-                }
+                Err(error) => records.refuse(&chunk, "mesh", error)?,
             }
         } else {
             count_v1_omission(&mut omitted, chunk.typecode);
-            opaque_records.push(retain_v1_record(ctx, data, &chunk, &mut retention)?);
+            records.keep_opaque(&chunk)?;
         }
         offset = chunk.next_offset();
     }
@@ -2884,13 +2882,15 @@ pub(crate) fn decode_v1(
         cadmpeg_ir::products::ExternalDocument::default(),
     )?;
     ir.finalize();
-    let opaque_count = opaque_records.len();
-    let opaque_bytes = opaque_records
+    let opaque_count = records.opaque.len();
+    let opaque_bytes = records
+        .opaque
         .iter()
         .filter(|record| record.data().is_some())
         .count();
-    let typed_source_count = typed_source_records.len();
-    let typed_source_bytes = typed_source_records
+    let typed_source_count = records.typed.len();
+    let typed_source_bytes = records
+        .typed
         .iter()
         .filter(|record| record.data().is_some())
         .count();
@@ -2926,7 +2926,7 @@ pub(crate) fn decode_v1(
         notes.push(format!("retained complete source boundaries/digests for {typed_source_count} typed V1 records; complete bytes for {typed_source_bytes}"));
     }
 
-    notes.extend(diagnostics);
+    notes.extend(records.diagnostics);
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
     for (key, count) in [
         (crate::coverage::LEGACY_V1_POINTS, decoded),
@@ -2948,13 +2948,13 @@ pub(crate) fn decode_v1(
     }
     let mut source_fidelity =
         cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(data));
-    let untyped = opaque_records
+    let untyped = records
+        .opaque
         .iter()
         .map(|record| record.id().clone())
         .collect::<Vec<_>>();
     // The records are the file's own bytes, so their owner is the root.
-    source_fidelity
-        .retain_unknown_records("", opaque_records.into_iter().chain(typed_source_records))?;
+    source_fidelity.retain_unknown_records("", records.opaque.into_iter().chain(records.typed))?;
     for id in untyped {
         source_fidelity.mark_untyped(id.as_str(), [cadmpeg_core::decode::ArenaClass::Model])?;
     }
@@ -2963,7 +2963,7 @@ pub(crate) fn decode_v1(
         data,
         &mut ir,
         &mut source_fidelity,
-        given_up,
+        records.given_up,
     )?);
     Ok(Decoded {
         ir,
@@ -3917,6 +3917,41 @@ mod tests {
             Point3::new(1.0, 2.0, 3.0)
         );
         assert!(result.report().geometry_transferred());
+    }
+
+    #[test]
+    fn v1_point_that_does_not_decode_is_given_up_alone() {
+        let mut data = archive(&[[1.0, 2.0, 3.0]]);
+        let short_offset = data.len();
+        data.extend(chunk(TCODE_RH_POINT, &[0; 16]));
+        let nonfinite = [1.0_f64, f64::NAN, 3.0]
+            .into_iter()
+            .flat_map(f64::to_le_bytes)
+            .collect::<Vec<_>>();
+        data.extend(chunk(TCODE_RH_POINT, &nonfinite));
+        data.extend_from_slice(&archive(&[[4.0, 5.0, 6.0]])[archive(&[]).len()..]);
+
+        let decoded = decode_v1(&data).expect("the other points decode");
+        assert_eq!(
+            decoded
+                .ir
+                .geometry
+                .points
+                .iter()
+                .map(|point| point.position().get())
+                .collect::<Vec<_>>(),
+            [Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 5.0, 6.0)]
+        );
+        let given_up = decoded
+            .body
+            .losses
+            .iter()
+            .filter(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
+            .collect::<Vec<_>>();
+        assert_eq!(given_up.len(), 2, "{given_up:?}");
+        assert!(given_up[0]
+            .message
+            .contains(&format!("offset={short_offset}")));
     }
 
     #[test]
