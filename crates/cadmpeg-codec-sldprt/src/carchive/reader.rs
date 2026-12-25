@@ -979,6 +979,11 @@ pub(crate) struct Reader<'b> {
     /// The numbers of the macro features read that take a mesh, each with the number of the feature
     /// that it takes the mesh from, and of those that hold a mesh of their own.
     pub(crate) mesh_sources: Vec<(u32, MeshSource)>,
+    /// The lengths that `moDisplayDistanceDim_c` objects show, in metres, each with the position of its
+    /// object, and none for a display object of another class.
+    pub(crate) displayed: Vec<(usize, Option<f64>)>,
+    /// The value that the handle of the display dimension being read holds.
+    pub(crate) handle_value: Option<f64>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<WalkedMirror>,
     /// Where the closing word of each `moCombineBodies_c` object read stands, and that word, in
@@ -1201,6 +1206,8 @@ pub(crate) struct Snapshot {
     thin_walls: usize,
     chamfers: usize,
     mesh_sources: usize,
+    displayed: usize,
+    handle_value: Option<f64>,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1286,6 +1293,8 @@ impl<'b> Reader<'b> {
             thin_walls: Vec::new(),
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
+            displayed: Vec::new(),
+            handle_value: None,
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1419,6 +1428,8 @@ impl<'b> Reader<'b> {
             thin_walls: self.thin_walls.len(),
             chamfers: self.chamfers.len(),
             mesh_sources: self.mesh_sources.len(),
+            displayed: self.displayed.len(),
+            handle_value: self.handle_value,
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1492,6 +1503,8 @@ impl<'b> Reader<'b> {
         self.thin_walls.truncate(snapshot.thin_walls);
         self.chamfers.truncate(snapshot.chamfers);
         self.mesh_sources.truncate(snapshot.mesh_sources);
+        self.displayed.truncate(snapshot.displayed);
+        self.handle_value = snapshot.handle_value;
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);
