@@ -152,11 +152,18 @@ pub(crate) struct ExactProfiles {
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
     /// The display dimensions that the walk of each lane read.
     displayed: HashMap<String, Vec<(usize, Option<f64>)>>,
+    /// The numbers of the child features that each feature object of each lane
+    /// names, by its own number.
+    children: HashMap<String, Vec<(u32, Vec<u32>)>>,
+    /// The surface extensions that the walk of each lane read.
+    extensions: HashMap<String, Vec<crate::carchive::reader::WalkedExtension>>,
     /// The body mirrors that the walk of each lane read.
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     /// What the components of the references of each lane name, with the
     /// position after each, in stream order.
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
+    /// What the components of each object list of a fillet name, by lane.
+    fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
     /// The lists of the edge references of each lane, by the place of their
     /// marker.
     edge_refs: HashMap<String, HashMap<u64, Vec<Vec<u32>>>>,
@@ -178,6 +185,8 @@ pub(crate) struct ExactProfiles {
     /// Where the walk of each lane read a component in an assembly context.
     contexts: HashMap<String, Vec<crate::carchive::reader::WalkedContext>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
+    /// The body identifiers that the feature body heads of each lane make.
+    made_bodies: HashMap<String, Vec<(String, Vec<u32>)>>,
     /// The holes of each lane whose scope lists bodies: the object identifier,
     /// where the list starts, and its count.
     hole_targets: HashMap<String, Vec<(u32, usize, usize)>>,
@@ -389,6 +398,83 @@ impl ExactProfiles {
             .collect()
     }
 
+    /// Keep the child features that the objects of the lane `lane` name.
+    pub(crate) fn insert_children(&mut self, lane: &str, children: Vec<(u32, Vec<u32>)>) {
+        self.children.insert(lane.to_owned(), children);
+    }
+
+    /// The numbers of the child features that the object of the feature with
+    /// the number `feature` names in the lane `lane`. None where two objects
+    /// differ.
+    pub(crate) fn children(&self, lane: &str, feature: u32) -> &[u32] {
+        let held = self.children.get(lane).into_iter().flatten();
+        let mut held = held.filter(|(owner, _)| *owner == feature);
+        let first = held.next().map_or(&[][..], |(_, children)| children);
+        if held.all(|(_, other)| other == first) {
+            first
+        } else {
+            &[]
+        }
+    }
+
+    /// The edges that the components in `span` of the lane `lane` name, each
+    /// by the lists of its faces. `None` where a component names another kind
+    /// of entity or one that the walk did not read, or the walk stopped
+    /// before the end of the span.
+    pub(crate) fn edges_in(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        use crate::carchive::reader::WalkedEntity;
+        if self.stopped_in(lane, span) {
+            return None;
+        }
+        let entities = self.entities.get(lane)?;
+        let first = entities.partition_point(|(end, _)| *end <= span.start);
+        let held = entities[first..].iter();
+        held.take_while(|(end, _)| *end <= span.end)
+            .map(|(_, entity)| entity.as_ref())
+            .map(|entity| {
+                entity.filter(|entity| match entity {
+                    WalkedEntity::Edge(_) | WalkedEntity::Beside(_) => true,
+                    WalkedEntity::Identity(hop) => hop.names_edge(),
+                    _ => false,
+                })
+            })
+            .collect()
+    }
+
+    /// Keep the surface extensions that the walk of the lane `lane` read.
+    pub(crate) fn insert_extensions(
+        &mut self,
+        lane: &str,
+        extensions: Vec<crate::carchive::reader::WalkedExtension>,
+    ) {
+        self.extensions.insert(lane.to_owned(), extensions);
+    }
+
+    /// The one surface extension in `span` of the lane `lane`, with the entity
+    /// that the first component after its data names.
+    pub(crate) fn extension(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<(
+        &crate::carchive::reader::WalkedExtension,
+        Option<&crate::carchive::reader::WalkedEntity>,
+    )> {
+        let mut held = self.extensions.get(lane)?.iter();
+        let held = &mut held
+            .by_ref()
+            .filter(|extension| span.contains(&extension.at));
+        let extension = held.next().filter(|_| held.next().is_none())?;
+        let entities = self.entities.get(lane).map_or(&[][..], Vec::as_slice);
+        let after = entities.partition_point(|(end, _)| *end <= extension.at);
+        let limit = entities.get(after).filter(|(end, _)| *end <= span.end);
+        Some((extension, limit.and_then(|(_, entity)| entity.as_ref())))
+    }
+
     /// Keep the body mirrors that the walk of the lane `lane` read.
     pub(crate) fn insert_mirrors(
         &mut self,
@@ -434,6 +520,20 @@ impl ExactProfiles {
         bodies.collect()
     }
 
+    /// Keep the body identifiers that the feature body heads of the lane `lane`
+    /// make.
+    pub(crate) fn insert_made_bodies(&mut self, lane: &str, made: Vec<(String, Vec<u32>)>) {
+        self.made_bodies.insert(lane.to_owned(), made);
+    }
+
+    /// The name of the one feature of the lane `lane` that makes the body `id`.
+    pub(crate) fn maker_of(&self, lane: &str, id: u32) -> Option<&str> {
+        let heads = self.made_bodies.get(lane)?.iter();
+        let mut makers = heads.filter(|(_, made)| made.contains(&id));
+        let (name, _) = makers.next()?;
+        makers.all(|(other, _)| other == name).then_some(name)
+    }
+
     /// Keep the holes of the lane `lane` whose scope lists bodies.
     pub(crate) fn insert_hole_targets(&mut self, lane: &str, holes: Vec<(u32, usize, usize)>) {
         self.hole_targets.insert(lane.to_owned(), holes);
@@ -446,6 +546,30 @@ impl ExactProfiles {
         let mut holes = holes.filter(|(hole, ..)| *hole == object);
         let (_, at, count) = *holes.next().filter(|_| holes.next().is_none())?;
         self.bodies_at(lane, at, count)
+    }
+
+    /// Keep what the object lists of the fillets of the lane `lane` name.
+    pub(crate) fn insert_fillet_lists(
+        &mut self,
+        lane: &str,
+        lists: Vec<crate::carchive::reader::WalkedList>,
+    ) {
+        self.fillet_lists.insert(lane.to_owned(), lists);
+    }
+
+    /// What the object lists of the fillet in `span` of the lane `lane` name,
+    /// each member in order. `None` where the walk stopped in the object.
+    pub(crate) fn fillet_lists(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<&[Option<crate::carchive::reader::WalkedEntity>]>> {
+        if self.stopped_in(lane, span) {
+            return None;
+        }
+        let lists = self.fillet_lists.get(lane)?.iter();
+        let own = lists.filter(|list| span.contains(&list.at));
+        Some(own.map(|list| list.members.as_slice()).collect())
     }
 
     /// Whether the walk of the lane `lane` stopped before the end of `span`.

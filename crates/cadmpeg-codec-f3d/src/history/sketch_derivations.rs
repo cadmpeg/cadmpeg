@@ -15,12 +15,12 @@ use cadmpeg_ir::math::Point3;
 
 use self::projection::{results_are_projection, ResultGeometry, SketchAxes};
 use super::body_closures::stable_ref;
+use super::brep_source::historical_brep_source;
 use super::cache::SnapshotCache;
 use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, direct_face_recipe_candidates,
 };
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
-use super::face_resolution::historical_brep_source;
 use super::recipe_index::RecipeTopologyCache;
 use super::reference_edge::primary_reference_common_edge;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
@@ -29,7 +29,7 @@ use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, ta
 use crate::container::ContainerScan;
 use crate::design::decode::body_reference_tails::{decode_stream_selection_nodes, SelectionNodes};
 use crate::design::decode::meta::{
-    metadata_for_bulk_stream, scan_unambiguous_design_primary_frames,
+    metadata_for_bulk_stream, scan_unambiguous_design_primary_frames, unique_typed_frame_where,
 };
 use crate::design::decode::operands::construction_groups::{
     parse_construction_operand_group, ConstructionOperandGroupParse, RecordFrame,
@@ -1198,37 +1198,6 @@ fn unique_typed_frame(
         |version| version == expected_version,
     )?;
     Some((start, end))
-}
-
-/// Locate the unique indexed header frame for `record_index` whose class tag
-/// resolves in `meta_types` to `expected_guid` at a version that `accepts`
-/// takes; also returns that version.
-fn unique_typed_frame_where(
-    offsets: &IndexedRecordOffsets,
-    meta_types: &[(String, u32)],
-    bytes_len: usize,
-    record_index: u32,
-    expected_guid: &str,
-    accepts: impl Fn(u32) -> bool,
-) -> Option<(usize, usize, u32)> {
-    let mut found = None;
-    for &start in offsets.offsets(record_index) {
-        let ordinal = offsets
-            .header_at(start)?
-            .design_class_tag()?
-            .dynamic_ordinal()?;
-        let (guid, version) = meta_types.get(ordinal)?;
-        if accepts(*version) && guid.eq_ignore_ascii_case(expected_guid) {
-            if found.is_some() {
-                return None;
-            }
-            let end = offsets
-                .next_offset(start.checked_add(11)?)
-                .unwrap_or(bytes_len);
-            found = Some((start, end, *version));
-        }
-    }
-    found
 }
 
 /// The records that a direct persistent selection references.

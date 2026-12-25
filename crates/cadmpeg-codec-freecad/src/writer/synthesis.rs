@@ -4,11 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
+use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     lowering::lowering_report, stale_current_geometry, ArenaCoverage, ArenaDisposition,
     ArenaDispositions, EncodeInput, ExportBody, NativeDispositions,
 };
+use cadmpeg_ir::products::{Absence, Occurrence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
@@ -195,6 +197,9 @@ pub(super) fn plan_without_history(
     Ok(body)
 }
 
+/// Why a component that no occurrence places in the product is omitted.
+const OUT_OF_PRODUCT: &str = "every component that places it is out of the product";
+
 fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
     let ir = input.ir;
     let display = cadmpeg_ir::display::DisplayIndex::of(ir);
@@ -205,7 +210,13 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
     let mut bodies = BTreeMap::new();
     let mut gui = String::new();
     let topology = super::topology::index(ir);
+    let presence = Presence::new(ir);
+    let absent = presence.absent_parts();
     for (index, body) in ir.geometry.bodies.iter().enumerate() {
+        if absent.bodies.contains(&body.id) {
+            dropped(&mut losses, body.id.as_str(), OUT_OF_PRODUCT);
+            continue;
+        }
         let (bytes, ids) = match super::topology::body(&topology, ir, body) {
             Ok(result) => result,
             Err(error) => {
@@ -232,27 +243,25 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         let color = display
             .color(&body.id)
             .unwrap_or(cadmpeg_ir::topology::Color::from_rgba8(204, 204, 204, 255));
-        let mut channels = [0_u32; 3];
-        for (target, source) in
-            channels
-                .iter_mut()
-                .zip([color.r.get(), color.g.get(), color.b.get()])
-        {
-            *target = u32::from(
-                cadmpeg_core::convert::truncate_f64_to_u8((source * 255.0).round()).ok_or_else(
-                    || CodecError::Malformed("color channel exceeds byte range".to_owned()),
-                )?,
+        if !color.is_rgb8() {
+            dropped(
+                &mut losses,
+                body.id.as_str(),
+                "color component precision below one byte",
             );
-            if f64::from(*target) / 255.0 != source {
-                dropped(
-                    &mut losses,
-                    body.id.as_str(),
-                    "color component precision below one byte",
-                );
-            }
         }
-        let packed = (channels[0] << 24) | (channels[1] << 16) | (channels[2] << 8) | 255;
-        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",(1.0-color.a.get())*100.0,display.is_shown(&body.id)).map_err(|error| CodecError::Malformed(error.to_string()))?;
+        let [red, green, blue, _] = color.to_rgba8();
+        let transparency = ((1.0 - color.a.get()) * 100.0).round();
+        // The reader takes the percentage as a binary32 fraction.
+        if f32_from_f64(transparency / 100.0) != f32_from_f64(1.0 - color.a.get()) {
+            dropped(
+                &mut losses,
+                body.id.as_str(),
+                "opacity precision below one percent",
+            );
+        }
+        let packed = cadmpeg_core::bytes::assemble_u32_be([red, green, blue, 255]);
+        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",transparency,display.is_shown(&body.id)).map_err(|error| CodecError::Malformed(error.to_string()))?;
         bodies.insert(body.id.clone(), name);
     }
     let definitions = ir
@@ -260,23 +269,39 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         .product_definitions
         .iter()
         .enumerate()
+        .filter(|(_, definition)| !absent.definitions.contains(&definition.id))
         .map(|(index, definition)| (definition.id.clone(), format!("Product{index}")))
         .collect::<BTreeMap<_, _>>();
+    let refusal = |occurrence: &Occurrence| {
+        if absent.occurrences.contains(&occurrence.id) {
+            let absence = presence.absence(&[occurrence]);
+            Some(absence.map_or(OUT_OF_PRODUCT, Absence::stated))
+        } else if occurrence
+            .transform
+            .as_ref()
+            .is_some_and(|transform| !transform.is_proper_rigid())
+        {
+            Some(
+                "its placement mirrors, scales or shears; an FCStd placement is a rotation and \
+                 a translation",
+            )
+        } else {
+            None
+        }
+    };
     let occurrences = ir
         .model
         .occurrences
         .iter()
         .enumerate()
-        .filter(|(_, occurrence)| {
-            occurrence
-                .transform
-                .as_ref()
-                .is_none_or(Transform::is_proper_rigid)
-        })
+        .filter(|(_, occurrence)| refusal(occurrence).is_none())
         .map(|(index, occurrence)| (occurrence.id.clone(), format!("Occurrence{index}")))
         .collect::<BTreeMap<_, _>>();
     for definition in &ir.model.product_definitions {
-        let name = &definitions[&definition.id];
+        let Some(name) = definitions.get(&definition.id) else {
+            dropped(&mut losses, definition.id.as_str(), OUT_OF_PRODUCT);
+            continue;
+        };
         builder.add_object(name, "App::Part")?;
         label(
             &mut builder,
@@ -306,14 +331,11 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         );
     }
     for occurrence in &ir.model.occurrences {
-        let Some(name) = occurrences.get(&occurrence.id) else {
-            dropped(
-                &mut losses,
-                occurrence.id.as_str(),
-                "its placement mirrors, scales or shears; an FCStd placement is a rotation and a translation",
-            );
+        if let Some(reason) = refusal(occurrence) {
+            dropped(&mut losses, occurrence.id.as_str(), reason);
             continue;
-        };
+        }
+        let name = &occurrences[&occurrence.id];
         let Some(prototype) = definitions.get(&occurrence.prototype) else {
             return Err(CodecError::Malformed(
                 "occurrence prototype is absent".to_owned(),

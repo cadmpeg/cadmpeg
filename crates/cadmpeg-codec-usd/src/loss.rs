@@ -22,6 +22,8 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum UsdLossCode {
     /// The header names no declared text version.
     SourceDialectUnverified,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// Sublayers of the layer were not composed.
     CompositionSublayersNotComposed,
     /// A reference or payload to another layer was kept as an external
@@ -273,6 +275,11 @@ impl UsdLossCode {
                 "attribute.animation-not-transferred",
                 Info,
                 T::AttributesNotTransferred,
+            ),
+            Self::HeaderControlsOmitted => (
+                "metadata.header-controls-omitted",
+                Warning,
+                T::MetadataNotTransferred,
             ),
             Self::MetadataNotTransferred => {
                 ("metadata.not-transferred", Info, T::MetadataNotTransferred)

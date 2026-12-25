@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::Attachment;
 use super::*;
 use crate::feature::node::Node;
 use crate::feature::{PmDcFeatureEnumFamily as EnumFamily, PmDcFeaturePropertyKind as Kind};
@@ -63,8 +64,13 @@ fn contour_other_plate_side_keeps_thickness_side_unresolved() {
             value: 2,
         };
     });
-    assert_eq!(plate_side(fixture.property(reference(3))), None);
-    assert_eq!(fixture.operands(), Err(ContourRefusal::Side));
+    assert_eq!(
+        fixture
+            .property(reference(3))
+            .and_then(operands::plate_side),
+        None
+    );
+    assert_eq!(fixture.operands(), Err(PlateRefusal::Side));
 }
 
 #[test]
@@ -116,7 +122,7 @@ fn contour_travel_against_the_profile_normal_keeps_its_sign() {
     assert_eq!(values.direction, UnitVector3::Z_AXIS.reversed());
 }
 
-fn refusal(edit: impl FnOnce(&mut ContourFixture)) -> ContourRefusal {
+fn refusal(edit: impl FnOnce(&mut ContourFixture)) -> PlateRefusal {
     let mut fixture = ContourFixture::new();
     edit(&mut fixture);
     fixture.operands().expect_err("refused contour")
@@ -150,7 +156,7 @@ fn operands_with(
     fixture: &ContourFixture,
     length: impl Fn(PmDcReference) -> Option<Length>,
     direction: impl Fn(PmDcReference) -> Option<UnitVector3>,
-) -> Result<ContourOperands, ContourRefusal> {
+) -> Result<ContourOperands, PlateRefusal> {
     operands(
         fixture.children(),
         Some(&fixture.style),
@@ -174,10 +180,10 @@ fn contour_plate_records_name_the_first_refused_check() {
         ContourFixture::stored,
         UnitVector3::Z_AXIS,
     );
-    assert_eq!(missing_style, Err(ContourRefusal::Style));
+    assert_eq!(missing_style, Err(PlateRefusal::Style));
     assert_eq!(
         refusal(|f| f.plate = feature(100, &[1, 2, 3, 50, 5, 0, 0, 6, 7, 8, 9, 10, 0, 12, 0])),
-        ContourRefusal::PropertyCount
+        PlateRefusal::PropertyCount
     );
     assert_eq!(
         refusal(|f| {
@@ -186,7 +192,7 @@ fn contour_plate_records_name_the_first_refused_check() {
                 &[1, 2, 3, 50, 5, 0, 0, 6, 7, 8, 9, 10, 51, 12, 0, 13, 14],
             );
         }),
-        ContourRefusal::ReservedSlot
+        PlateRefusal::ReservedSlot
     );
     assert_eq!(
         refusal(|f| f.edit(14, |kind| {
@@ -196,7 +202,7 @@ fn contour_plate_records_name_the_first_refused_check() {
                 value: 3,
             };
         })),
-        ContourRefusal::PartOperation
+        PlateRefusal::PartOperation
     );
     assert_eq!(
         refusal(|f| f.edit(12, |kind| {
@@ -204,36 +210,36 @@ fn contour_plate_records_name_the_first_refused_check() {
                 definition: SheetMetalProperty::PlateControl { value: 1 },
             };
         })),
-        ContourRefusal::PlateControl
+        PlateRefusal::PlateControl
     );
     assert_eq!(
         refusal(|f| f.edit(3, |kind| *kind = boolean(false))),
-        ContourRefusal::Side
+        PlateRefusal::Side
     );
     let in_plane = operands_with(&fixture, ContourFixture::length, |r| {
         ContourFixture::direction(r).map(|_| UnitVector3::X_AXIS)
     });
-    assert_eq!(in_plane, Err(ContourRefusal::TravelDirection));
+    assert_eq!(in_plane, Err(PlateRefusal::TravelDirection));
     let no_direction = operands_with(&fixture, ContourFixture::length, |_| None);
-    assert_eq!(no_direction, Err(ContourRefusal::Direction));
+    assert_eq!(no_direction, Err(PlateRefusal::Direction));
     assert_eq!(
         refusal(|f| f.edit(29, |kind| *kind = not_boolean())),
-        ContourRefusal::Relief
+        PlateRefusal::Relief
     );
     let mut false_control = ContourFixture::new();
     false_control.edit(29, |kind| *kind = boolean(false));
     assert!(false_control.operands().is_ok());
     assert_eq!(
         refusal(|f| f.edit(35, |kind| *kind = not_boolean())),
-        ContourRefusal::Transition
+        PlateRefusal::Transition
     );
     let mut false_control = ContourFixture::new();
     false_control.edit(35, |kind| *kind = boolean(false));
     assert!(false_control.operands().is_ok());
     for (missing, expected) in [
-        (50, ContourRefusal::Distance),
-        (4, ContourRefusal::Thickness),
-        (25, ContourRefusal::Radius),
+        (50, PlateRefusal::Distance),
+        (4, PlateRefusal::Thickness),
+        (25, PlateRefusal::Radius),
     ] {
         let result = operands_with(
             &fixture,
@@ -253,7 +259,11 @@ fn contour_attachment_without_an_extension_reads_its_operands() {
     let mut fixture = ContourFixture::new();
     fixture.edit(5, |kind| {
         if let Kind::SheetMetal {
-            definition: SheetMetalProperty::ContourAttachment { extension, .. },
+            definition:
+                SheetMetalProperty::ContourAttachment {
+                    attachment: Attachment { extension, .. },
+                    ..
+                },
         } = kind
         {
             *extension = None;
@@ -281,7 +291,7 @@ fn contour_bend_without_a_control_state_reads_only_in_save_version_20() {
         fixture.operands().map(|values| values.thickness.get())
     };
     assert_eq!(unstated(20), Ok(7.0));
-    assert_eq!(unstated(29), Err(ContourRefusal::Bend));
+    assert_eq!(unstated(29), Err(PlateRefusal::Bend));
 }
 
 #[test]
@@ -292,11 +302,11 @@ fn contour_attachment_records_name_the_first_refused_check() {
                 definition: SheetMetalProperty::PlateControl { value: 0 },
             };
         })),
-        ContourRefusal::AttachmentControl
+        PlateRefusal::AttachmentControl
     );
     assert_eq!(
         refusal(|f| f.edit(23, |kind| *kind = boolean(true))),
-        ContourRefusal::AttachmentBoolean
+        PlateRefusal::AttachmentBoolean
     );
     assert_eq!(
         refusal(|f| f.edit(22, |kind| {
@@ -307,7 +317,7 @@ fn contour_attachment_records_name_the_first_refused_check() {
                 },
             };
         })),
-        ContourRefusal::AttachmentMode
+        PlateRefusal::AttachmentMode
     );
     assert_eq!(
         refusal(|f| edit_attachment(f, |definition| {
@@ -315,7 +325,7 @@ fn contour_attachment_records_name_the_first_refused_check() {
                 *value = 1;
             }
         })),
-        ContourRefusal::AttachmentStates
+        PlateRefusal::AttachmentStates
     );
     assert_eq!(
         refusal(|f| f.edit(51, |kind| {
@@ -326,16 +336,20 @@ fn contour_attachment_records_name_the_first_refused_check() {
                 *radius = reference(26);
             }
         })),
-        ContourRefusal::AttachmentExtension
+        PlateRefusal::AttachmentExtension
     );
     for slot in [0, 1] {
         assert_eq!(
             refusal(|f| edit_attachment(f, |definition| {
-                if let SheetMetalProperty::ContourAttachment { directions, .. } = definition {
+                if let SheetMetalProperty::ContourAttachment {
+                    attachment: Attachment { directions, .. },
+                    ..
+                } = definition
+                {
                     directions[slot] = reference(33);
                 }
             })),
-            ContourRefusal::AttachmentDirection
+            PlateRefusal::AttachmentDirection
         );
     }
 }
@@ -349,94 +363,16 @@ fn contour_bend_and_corner_must_repeat_the_plate_operands() {
     ] {
         assert_eq!(
             refusal(|f| f.bend = feature(200, &bend)),
-            ContourRefusal::Bend
+            PlateRefusal::Bend
         );
     }
     assert_eq!(
         refusal(|f| f.corner = feature(300, &[8, 0, 52, 0, 0, 0, 13])),
-        ContourRefusal::Corner
+        PlateRefusal::Corner
     );
     assert_eq!(
         refusal(|f| f.corner = feature(300, &[8, 0, 52, 0, 1, 0])),
-        ContourRefusal::Corner
-    );
-}
-
-#[test]
-fn contour_refusal_details_are_pinned() {
-    let details: Vec<_> = [
-        ContourRefusal::Members,
-        ContourRefusal::ProfileSketch,
-        ContourRefusal::Style,
-        ContourRefusal::PropertyCount,
-        ContourRefusal::StyleVersion,
-        ContourRefusal::ReservedSlot,
-        ContourRefusal::EdgeAttached(2),
-        ContourRefusal::PartOperation,
-        ContourRefusal::ProfileSelection,
-        ContourRefusal::EdgeCollection,
-        ContourRefusal::FeatureDimensions,
-        ContourRefusal::CornerControl,
-        ContourRefusal::PlateControl,
-        ContourRefusal::AttachmentControl,
-        ContourRefusal::AttachmentBoolean,
-        ContourRefusal::AttachmentMode,
-        ContourRefusal::AttachmentStates,
-        ContourRefusal::AttachmentExtension,
-        ContourRefusal::AttachmentDirection,
-        ContourRefusal::Side,
-        ContourRefusal::Direction,
-        ContourRefusal::TravelDirection,
-        ContourRefusal::Relief,
-        ContourRefusal::Transition,
-        ContourRefusal::Length,
-        ContourRefusal::Distance,
-        ContourRefusal::Thickness,
-        ContourRefusal::Radius,
-        ContourRefusal::Bend,
-        ContourRefusal::Corner,
-        ContourRefusal::Profile,
-        ContourRefusal::Result,
-    ]
-    .into_iter()
-    .map(ContourRefusal::detail)
-    .collect();
-    assert_eq!(
-        details,
-        [
-            "members",
-            "profile-sketch",
-            "style",
-            "property-count",
-            "style-version",
-            "reserved-slot",
-            "edge-attached",
-            "part-operation",
-            "profile-selection",
-            "edge-collection",
-            "feature-dimensions",
-            "corner-control",
-            "plate-control",
-            "attachment-control",
-            "attachment-boolean",
-            "attachment-mode",
-            "attachment-states",
-            "attachment-extension",
-            "attachment-direction",
-            "side",
-            "direction",
-            "travel-direction",
-            "relief",
-            "transition",
-            "length",
-            "distance",
-            "thickness",
-            "radius",
-            "bend",
-            "corner",
-            "profile",
-            "result",
-        ]
+        PlateRefusal::Corner
     );
 }
 
@@ -454,8 +390,8 @@ fn native(id: &str, native_ref: &str) -> Node {
 #[test]
 fn refused_contours_report_one_loss_for_each_native_plate() {
     let mut refusals = Refusals::default();
-    refusals.insert("plate".to_owned(), ContourRefusal::Bend);
-    refusals.insert("plate".to_owned(), ContourRefusal::Corner);
+    refusals.insert("plate".to_owned(), PlateRefusal::Bend);
+    refusals.insert("plate".to_owned(), PlateRefusal::Corner);
     let losses = refusals.losses(crate::test_support::records::read(vec![
         (native("a", "plate"), None),
         (native("b", "other"), None),
@@ -474,8 +410,8 @@ fn flange(type_id: [u8; 16]) -> Flange {
     for value in [3_u32, 3, 16, 101, 201, 301, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    let payload = crate::test_support::test_fixtures::parse(&bytes, |ctx, view| {
-        super::super::flange::parse(ctx, view, 29)
+    let payload = crate::test_support::test_fixtures::parse(&bytes, |_, view| {
+        super::super::flange::parse(view, 29)
     })
     .expect("flange");
     crate::record_identity::Located::new(
@@ -528,7 +464,7 @@ fn contour_without_labels_stays_native_with_the_member_refusal() {
         assert!(outcomes.consumed().is_empty());
         assert!(matches!(
             outcomes.take("fixture", 100),
-            Some(Err(ContourRefusal::Members))
+            Some(Err(PlateRefusal::Members))
         ));
         assert!(outcomes.take("fixture", 100).is_none());
     });
@@ -575,7 +511,11 @@ fn a_contour_charges_its_relief_form_and_width_assumptions() {
         *value = 0;
     });
     edit_attachment(&mut fixture, |definition| {
-        let SheetMetalProperty::ContourAttachment { relief_width, .. } = definition else {
+        let SheetMetalProperty::ContourAttachment {
+            attachment: Attachment { relief_width, .. },
+            ..
+        } = definition
+        else {
             panic!("contour attachment");
         };
         *relief_width = reference(30);

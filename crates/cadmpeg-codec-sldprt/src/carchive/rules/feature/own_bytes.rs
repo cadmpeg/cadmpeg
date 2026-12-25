@@ -203,8 +203,7 @@ fn selection_set_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> 
 /// below [`MATERIAL_FOLDER_WORD_VERSION`] writes no u32, so the object follows the `CString`.
 fn material_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
     let own = after_folder_own_word(reader, at)?;
-    let length = cstring_at(reader, own)?;
-    let after = own + length;
+    let after = reader.cstring_end(own)?;
     let tail = if reader.pu32(after).is_ok() && objat(reader, after + 4) {
         4
     } else if ver_or(reader, u32::MAX) < MATERIAL_FOLDER_WORD_VERSION && objat(reader, after) {
@@ -213,21 +212,6 @@ fn material_folder_record(reader: &Reader<'_>, at: usize) -> Option<usize> {
         return None;
     };
     Some(after + tail - at)
-}
-
-/// The length of the `CString` at `at`: `ff fe ff`, its count and two bytes for each unit (§2.2).
-fn cstring_at(reader: &Reader<'_>, at: usize) -> Option<usize> {
-    if !reader.eq(at, &[0xff, 0xfe, 0xff]) {
-        return None;
-    }
-    let count = usize::from(reader.byte(at + 3).ok()?);
-    let (count, head) = if count == 0xff {
-        (usize::from(reader.pu16(at + 4).ok()?), 6)
-    } else {
-        (count, 4)
-    };
-    let length = head + 2 * count;
-    (at + length <= reader.len()).then_some(length)
 }
 
 /// Whether the feature body head of `class` parses at `at` (§2.3). The reader keeps its position,

@@ -2,13 +2,16 @@
 //! Texture coordinates and image textures through decode, write, and
 //! decode again, as layers and as packages.
 
-use cadmpeg_core::decode::CompanionError;
+use cadmpeg_core::decode::{CompanionError, ResourceDimension};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::codec::write::target::TargetRequest;
+use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_ir::tessellation::TextureCoordinateAddressing;
 
 use crate::loss::UsdLossCode;
 use crate::test_support::{decode, decode_bytes, decode_with, encode, encode_bytes, Files};
+use crate::UsdCodec;
 
 /// Relative error of one binary32 rounding.
 const EPS_BINARY32: f64 = 1e-7;
@@ -313,6 +316,20 @@ fn a_package_embeds_the_images_of_its_textures() {
         .losses
         .iter()
         .any(|loss| loss.code == UsdLossCode::ExportTextureExternal.kind()));
+}
+
+#[test]
+fn the_images_of_a_package_count_as_retained_bytes() {
+    let image = vec![7_u8; 1 << 20];
+    let source = crate::usdz::package(&[("root.usda", QUAD.as_bytes()), ("wood.png", &image)]).0;
+    let mut options = DecodeOptions::default();
+    options.policy.limits.max_retained_bytes = (1 << 20) - 1;
+    let refused = UsdCodec.decode(&mut std::io::Cursor::new(source), &options);
+    assert!(matches!(
+        refused,
+        Err(DecodeFailure::Codec(CodecError::ResourceLimit(limit)))
+            if limit.dimension == ResourceDimension::RetainedBytes
+    ));
 }
 
 #[test]

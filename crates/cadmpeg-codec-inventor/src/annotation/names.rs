@@ -5,13 +5,14 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
+use cadmpeg_ir::attributes::AttributeTarget;
 
+use crate::feature::naming_attribute::NamingAttribute;
 use crate::layout::{
     pm_dc_blend_name_tail as blend_tail, pm_dc_generated_name_tail as generated_tail,
     pm_dc_hole_name_tail as hole_tail,
 };
-use crate::pmdc::Cursor;
+use crate::reader::Cursor;
 
 pub(super) const SWEEP_NAME: [u8; 16] = [
     0xa5, 0xc2, 0x45, 0x06, 0x28, 0x46, 0xbb, 0xe6, 0x1d, 0xa9, 0xed, 0xa1, 0x20, 0x72, 0xce, 0x35,
@@ -159,8 +160,14 @@ impl<'m> BodyNames<'m> {
                 AttributeTarget::Edge(edge) => (EntityKind::Edge, edge.as_str()),
                 _ => continue,
             };
-            let Some((family, pairs, tail)) = attribute_name(&attribute.name, &attribute.values)
-            else {
+            let named = NamingAttribute::of_attribute(attribute).and_then(|naming| {
+                Some((
+                    NameFamily::attribute(naming.family)?,
+                    naming.pairs()?,
+                    naming.tail()?,
+                ))
+            });
+            let Some((family, pairs, tail)) = named else {
                 continue;
             };
             names
@@ -222,43 +229,6 @@ impl<'m> BodyNames<'m> {
     }
 }
 
-/// The family, pairs, and tail of a generated-name attribute.
-pub(super) type AttributeNameParts = (NameFamily, Vec<(i64, i64)>, Vec<i64>);
-
-/// The family, pairs, and tail of a generated-name attribute.
-pub(super) fn attribute_name(
-    name: &str,
-    values: &[Option<AttributeValue>],
-) -> Option<AttributeNameParts> {
-    let fields = values.get(5..)?;
-    let (family, counted) = match fields {
-        [Some(AttributeValue::String(family)), Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(44)), rest @ ..]
-            if name.starts_with("ATTRIB_CUSTOM") =>
-        {
-            (NameFamily::attribute(family)?, rest)
-        }
-        [Some(AttributeValue::Integer(_)), rest @ ..] => {
-            (NameFamily::attribute(name.split('-').next()?)?, rest)
-        }
-        _ => return None,
-    };
-    let integers = counted
-        .iter()
-        .map(|value| match value {
-            Some(AttributeValue::Integer(value)) => Some(*value),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let (&count, rest) = integers.split_first()?;
-    let count = usize::try_from(count).ok().filter(|count| *count > 0)?;
-    let pair_values = rest.get(..count.checked_mul(2)?)?;
-    let pairs = pair_values
-        .chunks_exact(2)
-        .map(|pair| (pair[0], pair[1]))
-        .collect();
-    Some((family, pairs, rest.get(count * 2..)?.to_vec()))
-}
-
 /// The common prefix of a name record, up to its first list.
 fn name_prefix(cursor: &mut Cursor<'_>, form: u32) -> Result<(), CodecError> {
     cursor.u32("name header value")?;
@@ -282,17 +252,7 @@ fn name_prefix(cursor: &mut Cursor<'_>, form: u32) -> Result<(), CodecError> {
 /// The `(source, value)` pairs of a kind-2 list, with its two metadata words
 /// when the list is nonempty.
 fn pair_list(cursor: &mut Cursor<'_>) -> Result<Vec<(i64, i64)>, CodecError> {
-    if [
-        cursor.u16("name list marker")?,
-        cursor.u16("name list signature")?,
-    ] != [2, 0x3000]
-    {
-        return Err(CodecError::malformed("Inventor name list marker differs"));
-    }
-    let count = cursor.u32("name pair count")?;
-    if count != 0 {
-        cursor.u32_array::<2>("name list metadata")?;
-    }
+    let (count, _) = cursor.list_head(2, 8, "name list", Cursor::u32_array::<2>)?;
     let mut pairs = Vec::new();
     for _ in 0..count {
         let source = cursor.u32("name source")?;
@@ -320,7 +280,7 @@ pub(super) fn generated_name(
     Ok(GeneratedName {
         family,
         pairs,
-        tail: cursor.view().unread().to_vec(),
+        tail: cursor.view.unread().to_vec(),
     })
 }
 

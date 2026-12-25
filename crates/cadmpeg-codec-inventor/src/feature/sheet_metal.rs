@@ -4,13 +4,14 @@
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{
     parse_property, property, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, PropertyParser,
 };
-use crate::pmdc::{reference_list, state_content_header, type_id_string, Cursor, PmDcReference};
+use crate::pmdc::{reference_list, state_content_header, type_id_string, PmDcReference};
+use crate::reader::Cursor;
 
 pub(crate) mod contour;
 pub(crate) mod corner;
@@ -89,37 +90,12 @@ pub(crate) enum SheetMetalProperty {
         minimum_remnant: PmDcReference,
         options: [PmDcReference; 2],
     },
-    Attachment {
-        control: PmDcReference,
-        thickness: PmDcReference,
-        first_mode: PmDcReference,
-        directions: [PmDcReference; 2],
-        radius: PmDcReference,
-        second_mode: PmDcReference,
-        relief_width: PmDcReference,
-        minimum_remnant: PmDcReference,
-        first_option: PmDcReference,
-        states: NativeBytes<[u8; 3]>,
-        second_option: PmDcReference,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        extension: Option<PmDcReference>,
-    },
-    /// The attachment control of a contour flange: the attachment fields, an
-    /// optional extension reference, and one raw byte.
+    Attachment(Attachment),
+    /// The attachment control of a contour flange: the attachment fields and
+    /// one raw byte.
     ContourAttachment {
-        control: PmDcReference,
-        thickness: PmDcReference,
-        first_mode: PmDcReference,
-        directions: [PmDcReference; 2],
-        radius: PmDcReference,
-        second_mode: PmDcReference,
-        relief_width: PmDcReference,
-        minimum_remnant: PmDcReference,
-        first_option: PmDcReference,
-        states: NativeBytes<[u8; 3]>,
-        second_option: PmDcReference,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        extension: Option<PmDcReference>,
+        #[serde(flatten)]
+        attachment: Attachment,
         value: u8,
     },
     Corner {
@@ -220,23 +196,44 @@ fn parse_attachment_state(
     ))
 }
 
-/// The attachment fields from `control` through `second_option`.
-struct AttachmentFields {
-    control: PmDcReference,
-    thickness: PmDcReference,
-    first_mode: PmDcReference,
-    directions: [PmDcReference; 2],
-    radius: PmDcReference,
-    second_mode: PmDcReference,
-    relief_width: PmDcReference,
-    minimum_remnant: PmDcReference,
-    first_option: PmDcReference,
-    states: NativeBytes<[u8; 3]>,
-    second_option: PmDcReference,
+/// The attachment control of a plate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Attachment {
+    pub(crate) control: PmDcReference,
+    pub(crate) thickness: PmDcReference,
+    pub(crate) first_mode: PmDcReference,
+    pub(crate) directions: [PmDcReference; 2],
+    pub(crate) radius: PmDcReference,
+    pub(crate) second_mode: PmDcReference,
+    pub(crate) relief_width: PmDcReference,
+    pub(crate) minimum_remnant: PmDcReference,
+    pub(crate) first_option: PmDcReference,
+    pub(crate) states: NativeBytes<[u8; 3]>,
+    pub(crate) second_option: PmDcReference,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_attachment_extension"
+    )]
+    pub(crate) extension: Option<PmDcReference>,
 }
 
-fn attachment_fields(cursor: &mut Cursor<'_>) -> Result<AttachmentFields, CodecError> {
-    Ok(AttachmentFields {
+cadmpeg_core::named_optional_field!(deserialize_attachment_extension, PmDcReference, "extension");
+
+impl Attachment {
+    /// The record types that the references name, in reference order.
+    fn reference_types(&self) -> &'static [[u8; 16]] {
+        if self.extension.is_some() {
+            &ATTACHMENT_EXTENDED_REFERENCES
+        } else {
+            &ATTACHMENT_REFERENCES
+        }
+    }
+}
+
+/// The attachment fields of a record that ends `tail` bytes after them.
+fn attachment_fields(cursor: &mut Cursor<'_>, tail: usize) -> Result<Attachment, CodecError> {
+    Ok(Attachment {
         control: cursor.reference("attachment control")?,
         thickness: cursor.reference("attachment thickness")?,
         first_mode: cursor.reference("attachment first mode")?,
@@ -255,6 +252,9 @@ fn attachment_fields(cursor: &mut Cursor<'_>) -> Result<AttachmentFields, CodecE
             cursor.u8("attachment third state")?,
         ]),
         second_option: cursor.reference("attachment second option")?,
+        extension: (cursor.remaining() == tail + 4)
+            .then(|| cursor.reference("attachment extension"))
+            .transpose()?,
     })
 }
 
@@ -278,38 +278,9 @@ fn parse_attachment(
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     sheet_metal_property(source, version, "sheet-metal attachment", |cursor| {
-        let AttachmentFields {
-            control,
-            thickness,
-            first_mode,
-            directions,
-            radius,
-            second_mode,
-            relief_width,
-            minimum_remnant,
-            first_option,
-            states,
-            second_option,
-        } = attachment_fields(cursor)?;
-        let extension = if cursor.remaining() == 4 {
-            Some(cursor.reference("attachment extension")?)
-        } else {
-            None
-        };
-        Ok(SheetMetalProperty::Attachment {
-            control,
-            thickness,
-            first_mode,
-            directions,
-            radius,
-            second_mode,
-            relief_width,
-            minimum_remnant,
-            first_option,
-            states,
-            second_option,
-            extension,
-        })
+        Ok(SheetMetalProperty::Attachment(attachment_fields(
+            cursor, 0,
+        )?))
     })
 }
 
@@ -323,39 +294,9 @@ fn parse_contour_attachment(
         version,
         "sheet-metal contour attachment",
         |cursor| {
-            let AttachmentFields {
-                control,
-                thickness,
-                first_mode,
-                directions,
-                radius,
-                second_mode,
-                relief_width,
-                minimum_remnant,
-                first_option,
-                states,
-                second_option,
-            } = attachment_fields(cursor)?;
-            let extension = if cursor.remaining() == 5 {
-                Some(cursor.reference("contour attachment extension")?)
-            } else {
-                None
-            };
-            let value = cursor.u8("contour attachment value")?;
             Ok(SheetMetalProperty::ContourAttachment {
-                control,
-                thickness,
-                first_mode,
-                directions,
-                radius,
-                second_mode,
-                relief_width,
-                minimum_remnant,
-                first_option,
-                states,
-                second_option,
-                extension,
-                value,
+                attachment: attachment_fields(cursor, 1)?,
+                value: cursor.u8("contour attachment value")?,
             })
         },
     )
@@ -560,64 +501,21 @@ impl SheetMetalProperty {
                 options[0],
                 options[1],
             ],
-            Self::Attachment {
-                control,
-                thickness,
-                first_mode,
-                directions,
-                radius,
-                second_mode,
-                relief_width,
-                minimum_remnant,
-                first_option,
-                second_option,
-                extension,
-                ..
-            } => {
+            Self::Attachment(attachment) | Self::ContourAttachment { attachment, .. } => {
                 let mut refs = vec![
-                    *control,
-                    *thickness,
-                    *first_mode,
-                    directions[0],
-                    directions[1],
-                    *radius,
-                    *second_mode,
-                    *relief_width,
-                    *minimum_remnant,
-                    *first_option,
-                    *second_option,
+                    attachment.control,
+                    attachment.thickness,
+                    attachment.first_mode,
+                    attachment.directions[0],
+                    attachment.directions[1],
+                    attachment.radius,
+                    attachment.second_mode,
+                    attachment.relief_width,
+                    attachment.minimum_remnant,
+                    attachment.first_option,
+                    attachment.second_option,
                 ];
-                refs.extend(extension);
-                refs
-            }
-            Self::ContourAttachment {
-                control,
-                thickness,
-                first_mode,
-                directions,
-                radius,
-                second_mode,
-                relief_width,
-                minimum_remnant,
-                first_option,
-                second_option,
-                extension,
-                ..
-            } => {
-                let mut refs = vec![
-                    *control,
-                    *thickness,
-                    *first_mode,
-                    directions[0],
-                    directions[1],
-                    *radius,
-                    *second_mode,
-                    *relief_width,
-                    *minimum_remnant,
-                    *first_option,
-                    *second_option,
-                ];
-                refs.extend(extension);
+                refs.extend(attachment.extension);
                 refs
             }
             Self::Corner {
@@ -686,22 +584,12 @@ pub(crate) fn valid_references<'a>(
         SheetMetalProperty::AttachmentState { .. } => {
             (ATTACHMENT_STATE_TYPE, &ATTACHMENT_STATE_REFERENCES)
         }
-        SheetMetalProperty::Attachment { extension, .. } => (
-            ATTACHMENT_TYPE,
-            if extension.is_some() {
-                &ATTACHMENT_EXTENDED_REFERENCES
-            } else {
-                &ATTACHMENT_REFERENCES
-            },
-        ),
-        SheetMetalProperty::ContourAttachment { extension, .. } => (
-            CONTOUR_ATTACHMENT_TYPE,
-            if extension.is_some() {
-                &ATTACHMENT_EXTENDED_REFERENCES
-            } else {
-                &ATTACHMENT_REFERENCES
-            },
-        ),
+        SheetMetalProperty::Attachment(attachment) => {
+            (ATTACHMENT_TYPE, attachment.reference_types())
+        }
+        SheetMetalProperty::ContourAttachment { attachment, .. } => {
+            (CONTOUR_ATTACHMENT_TYPE, attachment.reference_types())
+        }
         SheetMetalProperty::Corner { .. } => (CORNER_TYPE, &CORNER_REFERENCES),
         SheetMetalProperty::Relief { .. } => (RELIEF_TYPE, &RELIEF_REFERENCES),
         SheetMetalProperty::Transition { .. } => (TRANSITION_TYPE, &TRANSITION_REFERENCES),
@@ -858,13 +746,13 @@ pub(crate) fn native_kind_losses(
 /// One note for each sheet-metal face plate without a bend that stays native,
 /// with the first refused check.
 pub(crate) fn face_losses(
-    refusals: &std::collections::BTreeMap<String, &'static str>,
+    refusals: &std::collections::BTreeMap<String, refusal::PlateRefusal>,
     nodes: super::node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     nodes
         .native()
         .filter_map(|(node, _)| {
-            let detail = refusals.get(node.record.as_str())?;
+            let detail = refusals.get(node.record.as_str())?.detail();
             Some(
                 crate::loss::InventorLossCode::FeatureSheetMetalFaceRefused.note(format!(
                     "Retained {} as native: the first refused face-plate check is {detail}.",
@@ -1187,7 +1075,7 @@ pub(crate) fn relief_form_losses(
         if local != default { losses.push(crate::loss::InventorLossCode::FeatureSheetMetalReliefStyleAssumed.note(format!(
             "Projected {} with relief form {}:{} as document style {}:{} (style_default); the local relief shape is assumed to follow the document style, and its stored width, depth, minimum remnant, and seam gap are retained.", node.id, local.0, local.1, default.0, default.1
         ))); }
-        if let Some(SheetMetalProperty::Attachment { relief_width, .. } | SheetMetalProperty::ContourAttachment { relief_width, .. }) = source.properties.references().get(attachment).and_then(|r| property(*r)).and_then(operands::sheet) {
+        if let Some(SheetMetalProperty::Attachment(Attachment { relief_width, .. }) | SheetMetalProperty::ContourAttachment { attachment: Attachment { relief_width, .. }, .. }) = source.properties.references().get(attachment).and_then(|r| property(*r)).and_then(operands::sheet) {
             if !operands::same(*width, *relief_width) && operands::same(*seam_gap, *relief_width) {
                 losses.push(crate::loss::InventorLossCode::FeatureSheetMetalReliefWidthAssumed.note(format!(
                     "Projected {} with the relief width of its relief record; the attachment width operand names the seam gap.", node.id

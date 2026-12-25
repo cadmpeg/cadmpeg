@@ -1078,3 +1078,16 @@ fn a_missing_material_of_a_folded_brep_is_reported_as_a_material() {
         ]
     );
 }
+
+#[test]
+fn a_default_prim_loses_its_control_characters_with_a_charge() {
+    let result = decode("#usda 1.0\n(\n    defaultPrim = \"Fra\\tme\"\n)\n");
+    assert!(emitted(
+        &result.report().losses,
+        UsdLossCode::HeaderControlsOmitted
+    ));
+    assert_eq!(
+        result.ir().source.as_ref().unwrap().attributes["default_prim"],
+        "Frame"
+    );
+}

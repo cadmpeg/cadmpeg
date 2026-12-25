@@ -7,6 +7,7 @@ mod clones;
 pub(crate) mod conic_angles;
 pub(crate) mod construction;
 mod construction_flags;
+mod draft_objects;
 mod first_feature;
 mod history;
 pub(crate) mod holes_extrude;
