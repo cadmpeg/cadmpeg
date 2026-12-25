@@ -182,7 +182,6 @@ fn named_pcurve_id(index: &TopologyIndex<'_>, kind: &str, coedge: &Coedge) -> Op
     (!index.pcurves.contains_key(id.as_str())).then_some(id)
 }
 
-/// An edge line or circle on a revolved support as a parameter line.
 struct Segment<'ir> {
     coedge: &'ir Coedge,
     line: ParameterLine,
@@ -190,7 +189,6 @@ struct Segment<'ir> {
 }
 
 impl Segment<'_> {
-    /// The parameters at the coedge's start and end.
     fn ends(&self) -> [Point2; 2] {
         self.line.ends(self.coedge.sense)
     }
@@ -268,7 +266,6 @@ fn revolved_loop_segments<'ir>(
     Ok(Some(segments))
 }
 
-/// Samples at which the writer checks a line along a pole.
 const SEGMENT_SAMPLES: u32 = 8;
 
 struct Piece<'ir> {
@@ -304,7 +301,6 @@ impl LoopChain<'_> {
 
 enum Join {
     Coincident,
-    /// The straight parameter line between the two lies on one pole or apex.
     Pole,
     Open,
 }

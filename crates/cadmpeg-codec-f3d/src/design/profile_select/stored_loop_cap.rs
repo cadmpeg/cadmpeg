@@ -235,10 +235,6 @@ pub(super) fn certified_regions_bounded_by(
     Ok(stored_entry_losses(regions, curves, scoped)?.map(|losses| (candidate, losses)))
 }
 
-/// The losses the stored entries `curves` charge against the certified
-/// `regions`. Each entry needs a piece that bounds a region, shares a
-/// boundary interval with a region, or enters the interior of a region
-/// without dividing it. `None` when an entry has none of these.
 fn stored_entry_losses(
     regions: &[SketchProfileRegion],
     curves: &[Vec<SketchEntityId>],

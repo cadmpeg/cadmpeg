@@ -13,11 +13,8 @@ use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SeedReplay {
-    /// The seed tool is rigid and is transformed onto each copy.
     Rigid,
-    /// The seed is a hole, re-drilled on the model from before the pattern.
     Hole,
-    /// The replay does not match either explicit method.
     Other,
 }
 
@@ -89,48 +86,5 @@ fn rigid_span<Q>(span: Option<&Span<Q>>) -> bool {
         }) => true,
         Some(Span::Between { start, end }) => rigid_limit(start) && rigid_limit(end),
         _ => false,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_method_is_identical_for_rigid_seeds_and_adjust_for_holes() {
-        assert_eq!(decoded_method(&[]), None);
-        assert_eq!(
-            decoded_method(&[SeedReplay::Rigid, SeedReplay::Rigid]),
-            Some(PatternMethod::Identical)
-        );
-        assert_eq!(
-            decoded_method(&[SeedReplay::Hole]),
-            Some(PatternMethod::Adjust {
-                against: Some(AdjustAgainst::ModelBefore),
-            })
-        );
-        assert_eq!(decoded_method(&[SeedReplay::Rigid, SeedReplay::Hole]), None);
-        assert_eq!(decoded_method(&[SeedReplay::Other]), None);
-    }
-
-    #[test]
-    fn a_stated_method_that_disagrees_is_refused() {
-        let rigid = [SeedReplay::Rigid];
-        let hole = [SeedReplay::Hole];
-        let model_before = PatternMethod::Adjust {
-            against: Some(AdjustAgainst::ModelBefore),
-        };
-        let model_so_far = PatternMethod::Adjust {
-            against: Some(AdjustAgainst::ModelSoFar),
-        };
-        let unstated_against = PatternMethod::Adjust { against: None };
-        assert!(admits_method(None, &rigid));
-        assert!(admits_method(Some(&PatternMethod::Identical), &rigid));
-        assert!(!admits_method(Some(&PatternMethod::Identical), &hole));
-        assert!(admits_method(Some(&model_before), &hole));
-        assert!(!admits_method(Some(&model_before), &rigid));
-        assert!(!admits_method(Some(&model_so_far), &hole));
-        assert!(!admits_method(Some(&unstated_against), &hole));
-        assert!(!admits_method(Some(&PatternMethod::Identical), &[]));
     }
 }

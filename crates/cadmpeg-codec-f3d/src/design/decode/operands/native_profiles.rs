@@ -53,28 +53,16 @@ pub(crate) struct MemberRecords<'a> {
 
 #[derive(Debug, Default, PartialEq)]
 struct Members {
-    /// Members that select a face.
     faces: Vec<u32>,
-    /// Members whose face names occur on no preceding face.
     absent: Vec<u32>,
-    /// Members whose face names occur there and select no one face.
     open: Vec<u32>,
-    /// Members that select Sketch curves.
     curves: Vec<u32>,
-    /// Members that select entities of another kind.
     entities: Vec<u32>,
-    /// Members that select edges by a recipe.
     edges: Vec<u32>,
-    /// Members that select a whole body.
     bodies: Vec<u32>,
-    /// Members of a record form that no reader takes.
     unread: Vec<u32>,
 }
 
-/// Give each Extrude whose profile is a native pick a loss with its feature
-/// and the reason. A loss of `losses` that gives the reason of its profile
-/// group takes the feature. Without such a loss,
-/// `feature.profile-region-unresolved` gives the reason.
 pub(crate) fn charge_native_profiles(
     extrusions: &[Extrusion<'_>],
     records: &MemberRecords<'_>,
@@ -256,10 +244,6 @@ impl SketchOperands<'_, '_> {
     }
 }
 
-/// Give each Extrude of `features` with a profile pick that names no entity
-/// `feature.profile-region-unresolved`, unless a loss of `losses` gives the
-/// reason. The records bind the faces of such a profile, and the stored states
-/// do not hold them. The picks are resolved in all states before this.
 pub(crate) fn charge_unheld_profiles(features: &[Feature], losses: &mut Vec<LossNote>) {
     let mut unheld = Vec::new();
     for feature in features {

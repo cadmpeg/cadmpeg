@@ -17,7 +17,6 @@ pub(crate) enum DialectRecovery<'a> {
     /// Field 23 names a version whose Global table this codec verified against
     /// that version's own specification. The only state that charges no loss.
     Verified,
-    /// The Global table was not verified for the source declaration.
     Unverified(UnverifiedDialectRecovery<'a>),
 }
 

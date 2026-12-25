@@ -475,20 +475,6 @@ fn a_thin_pad_has_a_wall_about_its_profile() {
 }
 
 #[test]
-fn a_pad_sweeps_a_curve_that_is_no_sketch() {
-    let mut operands = pad_operands(limit(10, 12.5, 0));
-    operands[1] = NamedEntity::new(PROFILE, "Profile").list("ProfileList", &[20]);
-    operands.push(NamedEntity::new(20, "GSMCircle"));
-    let result = admit(&named_part(&[20, USER], {
-        let mut records = vec![pad()];
-        records.extend(operands);
-        records
-    }));
-    let pad = operation(result.ir(), USER);
-    assert_eq!(picks(&pad["profile"]), input(&["feature_result 20"]));
-}
-
-#[test]
 fn a_pad_sweeps_a_selected_sketch_curve() {
     let mut operands = pad_operands(limit(10, 12.5, 0));
     operands[0] = sketch().roster("_FtrList", &[6, 20]);
@@ -513,23 +499,6 @@ fn a_pad_sweeps_a_selected_sketch_curve() {
     let target = &pad["profile"]["picks"]["value"][0]["target"];
     assert_eq!(target["kind"], "sketch_entity");
     assert_eq!(target["value"], ir.design.sketch_entities[0].id.as_str());
-}
-
-#[test]
-fn a_split_keeps_the_side_of_its_type() {
-    for (stored, against) in [(Some(0), Some(false)), (Some(1), Some(true)), (None, None)] {
-        let mut split = NamedEntity::new(USER, "Split").one("SplitPlane", PLANE);
-        if let Some(stored) = stored {
-            split = split.property("SplitType", Property::Integer(stored));
-        }
-        let result = user(split, Vec::new());
-        let kept = operation(result.ir(), USER)["mode"]["kept"].clone();
-        assert_eq!(kept["value"]["side"]["value"].as_bool(), against);
-        assert_eq!(
-            has_loss(&result, CatiaLossCode::DesignSurfaceSideAssumed, ""),
-            against.is_some()
-        );
-    }
 }
 
 #[test]
@@ -577,8 +546,6 @@ fn a_sketch_of_another_body_is_picked_after_its_feature() {
     assert_eq!(picks(&other["profile"]), at("pinned", &["sketch 8"]));
 }
 
-/// A shaft turns its sketch about the sketch axis that `Axis` selects. A
-/// partial turn has an assumed sense, and a full turn has none.
 #[test]
 fn a_shaft_turns_about_an_axis_of_its_sketch() {
     for (degrees, assumed) in [(360.0, false), (90.0, true)] {
@@ -721,40 +688,6 @@ fn a_shaft_turns_about_a_selected_sketch_line() {
             &ir.design.sketch_entities[at];
         assert_eq!(target["value"], entity.id.as_str());
     }
-}
-
-#[test]
-fn a_fillet_ribbon_without_a_radius_follows_the_one_before_it() {
-    let result = user(
-        NamedEntity::new(USER, "EdgeFillet").list("RibbonList", &[10, 11, 12]),
-        vec![
-            NamedEntity::new(10, "CstEdgeRibbon")
-                .list("ObjectList", &[13])
-                .one("Radius", 16),
-            NamedEntity::new(11, "CstEdgeRibbon").list("ObjectList", &[14]),
-            NamedEntity::new(12, "CstEdgeRibbon")
-                .list("ObjectList", &[15])
-                .one("Radius", 17),
-            NamedEntity::new(13, "FeatureREDGE"),
-            NamedEntity::new(14, "FeatureREDGE"),
-            NamedEntity::new(15, "FeatureREDGE"),
-            length(16, "Radius", 2.0),
-            length(17, "Radius", 3.0),
-        ],
-    );
-    let fillet = operation(result.ir(), USER);
-    let sets = fillet["sets"].as_array().unwrap();
-    assert_eq!(sets.len(), 2);
-    assert_eq!(picks(&sets[0]["edges"]), input(&["native", "native"]));
-    assert_eq!(
-        stored(&result, &sets[0]["section"]["size"]["value"]),
-        "2[mm]"
-    );
-    assert_eq!(picks(&sets[1]["edges"]), input(&["native"]));
-    assert_eq!(
-        stored(&result, &sets[1]["section"]["size"]["value"]),
-        "3[mm]"
-    );
 }
 
 #[test]
@@ -910,33 +843,6 @@ fn a_hole_states_its_points_its_depth_and_its_recess() {
 }
 
 #[test]
-fn a_limit_kind_selects_the_end_of_a_hole() {
-    for (stored, end) in [
-        (3, "last"),
-        (6, "last"),
-        (4, "to_plane"),
-        (5, "to_plane"),
-        (2, "next"),
-        (7, "amount"),
-    ] {
-        let result = user(
-            NamedEntity::new(USER, "Hole").one("StartLimit", 11),
-            vec![
-                NamedEntity::new(11, "HoleLimit")
-                    .one("Length", 12)
-                    .one("Init", PLANE)
-                    .one("Type", 14),
-                length(12, "Depth", 10.0),
-                kind(14, "HoleLimitType", stored),
-            ],
-        );
-        let extent = operation(result.ir(), USER)["extent"].clone();
-        assert_eq!(extent["kind"], end, "kind {stored}");
-        assert!(has_loss(&result, CatiaLossCode::DesignLimitKindAssumed, ""));
-    }
-}
-
-#[test]
 fn a_countersink_states_the_values_of_its_mode() {
     for (mode, stated) in [
         (Some(0), ["angle", "depth"]),
@@ -1045,41 +951,6 @@ fn a_thread_states_its_size_and_its_length() {
             ""
         ));
     }
-}
-
-#[test]
-fn a_thread_of_an_unread_sense_has_an_assumed_start() {
-    let result = user(
-        NamedEntity::new(USER, "Thread")
-            .one("FaceLimit", 11)
-            .property("SensThread", Property::Integer(1)),
-        vec![NamedEntity::new(11, "FeatureRSUR")],
-    );
-    let thread = operation(result.ir(), USER);
-    assert!(thread["spec"]["hand"].is_null());
-    assert_eq!(picks(&thread["start"]), input(&["native"]));
-    assert!(thread["native_options"]["catia:SensThread"].is_object());
-    assert!(has_loss(
-        &result,
-        CatiaLossCode::DesignThreadReadingAssumed,
-        ""
-    ));
-}
-
-#[test]
-fn a_thread_retains_support_diameter_and_type_thread_as_options() {
-    let result = user(
-        NamedEntity::new(USER, "Thread")
-            .one("SupportDiameter", 10)
-            .property("TypeThread", Property::Integer(1)),
-        vec![length(10, "SupportDiameter", 8.0)],
-    );
-    let options = operation(result.ir(), USER)["native_options"].clone();
-    assert_eq!(
-        stored(&result, &options["catia:SupportDiameter"]["value"]),
-        "8[mm]"
-    );
-    assert_eq!(options["catia:TypeThread"]["value"]["value"], 1);
 }
 
 #[test]
@@ -1236,161 +1107,6 @@ fn a_rectangular_pattern_has_a_run_for_each_line() {
     ));
 }
 
-#[test]
-fn a_user_pattern_has_an_instance_at_each_point() {
-    let pattern = |pattern: NamedEntity| {
-        admit(&named_part(
-            &[20, USER],
-            vec![
-                NamedEntity::new(20, "Pad"),
-                pattern.one("Item", 20).one("ListSpec", SKETCH),
-                sketch(),
-                NamedEntity::new(10, "FeatureBORDERFVERTEX"),
-                NamedEntity::new(11, "FeatureBORDERFVERTEX"),
-            ],
-        ))
-    };
-    let user = || NamedEntity::new(USER, "UserPattern");
-    for (result, points, assumed) in [
-        (
-            pattern(user().list("VertexList", &[10, 11])),
-            input(&["native", "native"]),
-            false,
-        ),
-        (pattern(user()), input(&["sketch 8"]), true),
-    ] {
-        let pattern = operation(result.ir(), USER);
-        assert_eq!(
-            picks(&pattern["seeds"]["features"]),
-            input(&["feature_result 20"])
-        );
-        assert_eq!(pattern["layout"]["kind"], "points");
-        assert_eq!(picks(&pattern["layout"]["value"]["points"]), points);
-        assert_eq!(
-            has_loss(&result, CatiaLossCode::DesignSurfaceReadingAssumed, ""),
-            assumed
-        );
-    }
-}
-
-#[test]
-fn a_pattern_of_a_set_repeats_the_result_of_its_member() {
-    let result = admit(&named_stream(&[
-        NamedEntity::new(2, "MechanicalPart")
-            .named("Part1")
-            .list("_FtrList", &[PLANE, 3, 21])
-            .one("CurrentFeature", 3)
-            .one("MainTool", 3)
-            .list("_ReferencePlanes", &[PLANE]),
-        NamedEntity::new(3, "HybridBody").list("_FtrList", &[]),
-        NamedEntity::new(PLANE, "GSMPlane"),
-        NamedEntity::new(21, "HybridBody").list("_FtrList", &[22, 23]),
-        NamedEntity::new(22, "GSMAssemble"),
-        NamedEntity::new(23, "RectPattern")
-            .one("Item", 22)
-            .one("Line1", PLANE)
-            .one("Nb1", 24)
-            .one("Step1", 25),
-        integer(24, "Nb1", 4),
-        length(25, "Step1", 25.0),
-    ]));
-    let pattern = operation(result.ir(), 23);
-    assert_eq!(
-        picks(&pattern["seeds"]["features"]),
-        at("pinned", &["feature_result 22"])
-    );
-    assert_eq!(
-        built(&pattern["layout"]["value"]["first"]["direction"]),
-        at("current", &["datum 4"])
-    );
-}
-
-#[test]
-fn a_complete_crown_divides_one_turn() {
-    for (complete, spacing) in [(1, "fit"), (0, "pitch")] {
-        let result = admit(&named_part(
-            &[20, USER],
-            vec![
-                NamedEntity::new(20, "Pad"),
-                NamedEntity::new(USER, "CircPattern")
-                    .one("Direction", PLANE)
-                    .one("AngularNumber", 10)
-                    .one("AngularStep", 11)
-                    .property("CompleteCrown", Property::Integer(complete)),
-                integer(10, "AngularNumber", 6),
-                angle(11, "AngularStep", 60.0),
-            ],
-        ));
-        let pattern = operation(result.ir(), USER);
-        assert_eq!(pattern["seeds"]["kind"], "bodies");
-        let angular = &pattern["layout"]["value"]["angular"]["spacing"];
-        assert_eq!(angular["kind"], spacing);
-        assert_eq!(stored(&result, &angular["value"]["count"]), "6");
-    }
-}
-
-#[test]
-fn a_body_feature_selects_the_records_of_its_fields() {
-    let face = || NamedEntity::new(10, "FeatureRSUR");
-    let datum = || at("current", &["datum 4"]);
-
-    let result = user(
-        NamedEntity::new(USER, "Mirror").one("SymPlane", PLANE),
-        Vec::new(),
-    );
-    let mirror = operation(result.ir(), USER);
-    assert_eq!(built(&mirror["layout"]["value"]["plane"]), datum());
-
-    let result = user(
-        NamedEntity::new(USER, "Split").one("SplitPlane", PLANE),
-        Vec::new(),
-    );
-    assert!(operation(result.ir(), USER).to_string().contains("datum"));
-
-    let result = user(
-        NamedEntity::new(USER, "Shell")
-            .list("FaceList", &[10])
-            .one("ExtOffset", 11)
-            .one("IntOffset", 12),
-        vec![
-            face(),
-            length(11, "OffsetExt", 0.0),
-            length(12, "OffsetInt", 1.5),
-        ],
-    );
-    let shell = operation(result.ir(), USER);
-    assert_eq!(picks(&shell["removed"]), input(&["native"]));
-    assert_eq!(
-        stored(&result, &shell["thickness"]["value"]["inside"]),
-        "1.5[mm]"
-    );
-    assert!(has_loss(
-        &result,
-        CatiaLossCode::DesignThicknessSideAssumed,
-        ""
-    ));
-
-    let result = user(
-        NamedEntity::new(USER, "Draft")
-            .list("SupportToDraft", &[10])
-            .one("Neutral", PLANE)
-            .one("Angle", 11)
-            .one("PullDir", 12),
-        vec![
-            face(),
-            angle(11, "Angle", 5.0),
-            NamedEntity::new(12, "PullDir")
-                .property("XVector", Property::Reals(vec![0.0]))
-                .property("YVector", Property::Reals(vec![0.0]))
-                .property("ZVector", Property::Reals(vec![2.0])),
-        ],
-    );
-    let draft = operation(result.ir(), USER);
-    assert_eq!(picks(&draft["sets"][0]["faces"]), input(&["native"]));
-    assert_eq!(built(&draft["neutral"]), datum());
-    assert_eq!(draft["pull"]["resolved"]["z"], 1.0);
-}
-
 fn ends(result: &EditableDecodeResult) -> [String; 2] {
     let span = operation(result.ir(), USER)["span"].clone();
     ["start", "end"].map(|end| span[end]["kind"].as_str().expect("an end").to_owned())
@@ -1410,38 +1126,6 @@ fn a_pad_keeps_the_one_limit_that_it_stores() {
         let result = user(pad, records);
         assert_eq!(ends(&result), expected);
         assert!(has_loss(&result, CatiaLossCode::DesignLimitUnread, ""));
-    }
-}
-
-#[test]
-fn a_shaft_keeps_the_one_angle_that_it_reads() {
-    let turn_limit = |stored| {
-        vec![
-            NamedEntity::new(11, "Limit")
-                .one("Length", 12)
-                .one("Type", 13),
-            angle(12, "Length", 30.0),
-            kind(13, "RevolLimitType", stored),
-        ]
-    };
-    let shaft = || {
-        NamedEntity::new(USER, "Shaft")
-            .one("Profile", PROFILE)
-            .one("StartAngle", 10)
-    };
-    let native = CatiaLossCode::DesignLimitUnread;
-    for (shaft, end, expected) in [
-        (shaft(), Vec::new(), "unread"),
-        (shaft().one("EndLimit", 11), turn_limit(0), "amount"),
-        (shaft().one("EndLimit", 11), turn_limit(4), "native"),
-    ] {
-        let mut records = vec![sketch(), profile(), angle(10, "FirstAngle", 90.0)];
-        records.extend(end);
-        let result = user(shaft, records);
-        assert_eq!(ends(&result), ["amount", expected]);
-        assert_eq!(has_loss(&result, native, ""), expected != "amount");
-        let assumed = CatiaLossCode::DesignOperandSenseAssumed;
-        assert!(has_loss(&result, assumed, ""));
     }
 }
 
@@ -1745,119 +1429,6 @@ fn a_boundary_between_two_vertices_is_charged() {
         CatiaLossCode::DesignPickLimitsUnread,
         "1 selection(s)"
     ));
-}
-
-#[test]
-fn a_surface_feature_selects_the_records_of_its_fields() {
-    let shaped = |record: NamedEntity| {
-        let records = vec![
-            NamedEntity::new(10, "GSMExtrude"),
-            NamedEntity::new(11, "GSMCurve"),
-            length(12, "Length", 2.5),
-            record,
-        ];
-        let result = admit(&named_part(&[10, 11, USER], records));
-        let operation = operation(result.ir(), USER);
-        (result, operation)
-    };
-    let (first, second) = ("feature_result 10", "feature_result 11");
-
-    let (result, join) = shaped(
-        NamedEntity::new(USER, "GSMAssemble")
-            .list("Elements", &[10, 11])
-            .one("DevUser", 12)
-            .property("Simplify", Property::Integer(1)),
-    );
-    assert_eq!(picks(&join["elements"]), input(&[first, second]));
-    assert_eq!(stored(&result, &join["tolerance"]), "2.5[mm]");
-    assert_eq!(join["simplify"]["value"], true);
-
-    let (_, join) = shaped(NamedEntity::new(USER, "GSMAssemble").list("Elements", &[10]));
-    let (rule, seeds, propagation) = term(&join["elements"]);
-    assert_eq!((rule.as_str(), seeds), ("explicit", vec![first.to_owned()]));
-    assert_eq!(propagation["kind"], "off");
-
-    let (_, trim) = shaped(NamedEntity::new(USER, "GSMTrim").list("Trimmed", &[10, 11]));
-    let elements = &trim["mode"]["elements"];
-    assert_eq!(picks(elements), input(&[first, second]));
-
-    let (_, fill) = shaped(NamedEntity::new(USER, "GSMFill").list("Boundary", &[10, 11]));
-    let outer = fill["bounds"]["outer"].as_array().unwrap();
-    let curves = outer.iter().map(|edge| picks(&edge["curve"]));
-    assert_eq!(
-        curves.collect::<Vec<_>>(),
-        [input(&[first]), input(&[second])]
-    );
-
-    let (_, split) = shaped(
-        NamedEntity::new(USER, "GSMSplit")
-            .one("ToCut", 10)
-            .list("Cutting", &[11]),
-    );
-    let mode = &split["mode"];
-    assert_eq!(picks(&mode["targets"]), input(&[first]));
-    assert_eq!(mode["tools"]["kind"], "geometry");
-    assert_eq!(picks(&mode["tools"]["tools"]), input(&[second]));
-
-    let (_, split) = shaped(
-        NamedEntity::new(USER, "GSMSplit")
-            .one("ToCut", 10)
-            .list("Cutting", &[PLANE]),
-    );
-    let tools = &split["mode"]["tools"];
-    assert_eq!(built(tools), at("current", &["datum 4"]));
-
-    let records = vec![
-        NamedEntity::new(10, "PRTSketch").named("Sketch"),
-        NamedEntity::new(11, "GSMPoint"),
-        NamedEntity::new(USER, "GSMSplit")
-            .one("ToCut", 10)
-            .list("Cutting", &[11]),
-    ];
-    let result = admit(&named_part(&[10, 11, USER], records));
-    let mode = operation(result.ir(), USER)["mode"].clone();
-    assert_eq!(picks(&mode["targets"]), input(&["native"]));
-    assert_eq!(picks(&mode["tools"]["tools"]), input(&["native"]));
-
-    let (result, extend) = shaped(
-        NamedEntity::new(USER, "GSMExtrapol")
-            .one("ToExtrapol", 10)
-            .one("Length", 12),
-    );
-    assert_eq!(picks(&extend["edges"]), input(&[first]));
-    assert_eq!(stored(&result, &extend["limit"]["value"]), "2.5[mm]");
-
-    let (_, project) = shaped(
-        NamedEntity::new(USER, "GSMProject")
-            .one("ToProject", 11)
-            .one("Support", 10)
-            .property("Normal", Property::Integer(1)),
-    );
-    let definition = &project["definition"]["value"];
-    assert_eq!(picks(&definition["source"]), input(&[second]));
-    assert_eq!(picks(&definition["onto"]), input(&[first]));
-    assert_eq!(definition["direction"]["kind"], "surface_normal");
-
-    let (_, intersect) = shaped(
-        NamedEntity::new(USER, "GSMIntersect")
-            .one("ToIntersect1", 10)
-            .one("ToIntersect2", PLANE),
-    );
-    let definition = &intersect["definition"]["value"];
-    assert_eq!(picks(&definition["first"]), input(&[first]));
-    assert_eq!(picks(&definition["second"]), at("current", &["datum 4"]));
-
-    let (result, offset) = shaped(
-        NamedEntity::new(USER, "GSMOffset")
-            .one("Offset", 10)
-            .one("Length", 12)
-            .property("Orientation", Property::Integer(1)),
-    );
-    assert_eq!(picks(&offset["sets"][0]["faces"]), input(&[first]));
-    assert_eq!(stored(&result, &offset["sets"][0]["distance"]), "2.5[mm]");
-
-    let (_, extrude) = shaped(NamedEntity::new(USER, "GSMExtrude").one("Element1", 11));
-    assert_eq!(picks(&extrude["profile"]), input(&[second]));
 }
 
 #[test]

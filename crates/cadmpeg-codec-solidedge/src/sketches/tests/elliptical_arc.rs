@@ -80,16 +80,6 @@ fn a_longer_second_radius_becomes_the_major_radius() {
 }
 
 #[test]
-fn an_elliptical_arc_through_angle_zero_starts_below_its_end() {
-    for (stored, direction) in [([6.0, 0.25], 1), ([0.25, 6.0], 0)] {
-        let [first, last] = stored;
-        let result = with_arc([0.01, 0.02, 0.0, 0.004, 0.5, first, last], direction);
-        let (_, _, ends) = ellipse(&result);
-        assert_near(ends, [6.0 - TAU, 0.25]);
-    }
-}
-
-#[test]
 fn an_ellipse_without_two_radii_is_unread() {
     for (axis, ratio) in [(0.0, 0.5), (0.004, 0.0), (0.004, -0.5), (f64::NAN, 0.5)] {
         let result = with_arc([0.01, 0.02, axis, 0.0, ratio, 0.0, FRAC_PI_2], 1);

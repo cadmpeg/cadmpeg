@@ -12,8 +12,6 @@ use crate::layout::{
     sheet_plane_explicit_v_a0_payload as explicit_v_a0,
 };
 
-/// Bit of an axis mask that gives the one component that is not omitted the
-/// value `1`.
 const UNIT_COMPONENT: u8 = 0x08;
 
 /// The plane of a class-`27` payload and its stored chart bounds
@@ -24,9 +22,6 @@ pub(in crate::families) fn plane_record(
     packed(payload).or_else(|| uncompressed(payload))
 }
 
-/// Read the form that starts with its selector bytes. Bits `0..3` of the mask
-/// omit the origin coordinates that are zero. Bits `4..7` omit the zero
-/// components of U. The layout byte or the frame byte holds these bits for V.
 fn packed(payload: &[u8]) -> Option<(PlaneSurface, Option<[[f64; 2]; 2]>)> {
     let mut view = View::over_retained(payload);
     let layout = view.u8()?;
@@ -51,8 +46,6 @@ fn packed(payload: &[u8]) -> Option<(PlaneSurface, Option<[[f64; 2]; 2]>)> {
     finish(view, origin, [u, v], bounded)
 }
 
-/// Read the form that starts with a complete origin. One mask byte then omits
-/// the zero components of both axes and states whether bounds follow them.
 fn uncompressed(payload: &[u8]) -> Option<(PlaneSurface, Option<[[f64; 2]; 2]>)> {
     let mut view = View::over_retained(payload);
     let origin = components(&mut view, 0)?;
@@ -67,8 +60,6 @@ fn uncompressed(payload: &[u8]) -> Option<(PlaneSurface, Option<[[f64; 2]; 2]>)>
     finish(view, origin, [u, v], bounded)
 }
 
-/// Three components. Each of the low three bits of `omitted` stands for a
-/// component that is zero and not stored.
 fn components(view: &mut View<'_>, omitted: u8) -> Option<[f64; 3]> {
     let mut values = [0.0; 3];
     for (axis, value) in values.iter_mut().enumerate() {

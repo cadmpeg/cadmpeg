@@ -46,15 +46,9 @@ mod axis_rule {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DatumLocus {
-    /// A vertex at the point, a circle about it, or a straight edge or a plane
-    /// face that holds it.
     Point(Point3),
-    /// A straight edge on the line, a plane face that holds it, or a face of
-    /// revolution about it.
     Line(Point3, Vector3),
-    /// A plane face through the point and normal to the direction.
     Normal(Point3, Vector3),
-    /// What agrees with a line or with a normal.
     Axis(Point3, Vector3),
 }
 
@@ -68,7 +62,6 @@ pub(crate) struct DatumRecipe {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DatumInputName {
     Unread,
-    /// The native id of a sketch point.
     SketchPoint(String),
     Recipe(DatumRecipe),
 }

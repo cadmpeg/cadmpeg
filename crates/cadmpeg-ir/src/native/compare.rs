@@ -86,8 +86,6 @@ fn matches_erased(
 #[derive(Clone, Copy)]
 struct Matcher<'a, 'arena> {
     ctx: &'a DecodeContext<'arena>,
-    /// The stored value's text, or `None` when the stored record has no value
-    /// at this place.
     actual: Option<&'a str>,
     remaining: usize,
 }
@@ -339,7 +337,6 @@ sequences!(
 
 struct Object<'a, 'arena> {
     matcher: Matcher<'a, 'arena>,
-    /// The stored object's members, or `None` when it is not an object.
     members: Option<replay::MemberTexts<'a>>,
     seen: BTreeSet<String>,
     key: Option<String>,

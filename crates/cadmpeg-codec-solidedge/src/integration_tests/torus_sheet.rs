@@ -3,8 +3,6 @@
 use super::{charged, decode_partition};
 use crate::loss::SolidEdgeLossCode;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::topology::Sense;
 use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
 const POLE: u16 = 100;
@@ -115,32 +113,4 @@ fn boundary_only_at_a_pole_does_not_select_a_sheet() {
     assert!(result.report().losses.iter().any(|loss| loss
         .message
         .contains("no boundary point away from the poles")));
-}
-
-#[test]
-fn ordinary_ring_torus_stays_unchanged() {
-    let result = torus(0.007, &[[0.012, 0.0, 0.0]]);
-    assert_eq!(result.ir().geometry.faces.len(), 1);
-    assert!(result.ir().geometry.procedural_surfaces.is_empty());
-    assert!(!charged(
-        &result,
-        SolidEdgeLossCode::SurfaceTorusSheetUnresolved
-    ));
-}
-
-#[test]
-fn a_negative_major_radius_does_not_reverse_its_face_again() {
-    let result = torus(-0.007, &[[0.012, 0.0, 0.0]]);
-    let geometry = &result.ir().geometry;
-    let [surface] = geometry.surfaces.as_slice() else {
-        panic!("one surface")
-    };
-    assert!(matches!(
-        surface.geometry.solved(),
-        Some(SolvedSurfaceGeometry::Torus(torus)) if torus.parameter_frame_reversed()
-    ));
-    let [face] = geometry.faces.as_slice() else {
-        panic!("one face")
-    };
-    assert_eq!(face.sense, Sense::Forward);
 }

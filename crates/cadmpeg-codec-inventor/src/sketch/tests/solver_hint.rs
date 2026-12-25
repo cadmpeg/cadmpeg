@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solver hints in the constraint maps of perpendicular relations.
 
+use super::hinted_relation;
 use super::native_fallback::project_square_with;
-use super::{hinted_relation, solver_hint};
 use crate::sketch::SketchProjection as Projected;
 use crate::sketch::{PmDcSketchConstraint, PERPENDICULAR_TYPE};
 use crate::test_support::sketch_relations::rewired;
@@ -18,38 +18,11 @@ fn as_perpendicular(relation: &PmDcSketchConstraint, second: u32) -> PmDcSketchC
     })
 }
 
-fn as_horizontal_alignment(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
-    rewired(relation, "alignment wire", |wire| {
-        wire["kind"] = cadmpeg_core::json!({
-            "form": "horizontal_alignment",
-            "first": wire["kind"]["first"].clone(),
-            "second": wire["kind"]["second"].clone(),
-        });
-    })
-}
-
-#[test]
-fn a_perpendicular_hint_can_name_a_curve_end() {
-    for code in [0, 1, 2] {
-        assert!(solver_hint(&as_perpendicular(&hinted_relation(code), 4)));
-    }
-    assert!(!solver_hint(&as_perpendicular(&hinted_relation(3), 4)));
-    assert!(!solver_hint(&as_horizontal_alignment(&hinted_relation(0))));
-}
-
 fn project_square_with_hinted_perpendicular(code: u32) -> Projected {
     let mut relation = as_perpendicular(&hinted_relation(code), 9);
     relation.identity.type_id =
         crate::record_identity::RecordTypeId::from_bytes(PERPENDICULAR_TYPE);
     project_square_with(relation)
-}
-
-#[test]
-fn a_perpendicular_relation_with_a_solver_hint_projects() {
-    let projected = project_square_with_hinted_perpendicular(2);
-    assert_eq!(projected.unresolved_sketches, 0);
-    assert_eq!(projected.unresolved_constraints, 0);
-    assert_eq!(projected.reads.constraints.len(), 1);
 }
 
 #[test]

@@ -25,10 +25,6 @@ pub(super) fn validate_twin_circle_coincident(
 
 mod incidence;
 
-/// Whether the piece that each entry of a group's first region names lies on
-/// `boundary`. `first` pairs each entry's curve with its piece ordinal and
-/// piece count, and the other curves of the region divide each line into
-/// pieces.
 pub(in crate::design) fn first_region_pieces_lie_on_boundary(
     entities: &[crate::design::sketches::SketchEntity],
     first: &[(cadmpeg_ir::design::ids::SketchEntityId, [u32; 2])],

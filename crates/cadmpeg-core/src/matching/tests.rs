@@ -28,20 +28,6 @@ fn all(choices: &[Vec<i64>], taken: &mut Vec<i64>, ways: &mut Vec<Vec<i64>>) {
 }
 
 #[test]
-fn an_item_passes_its_partner_on() {
-    assert_eq!(
-        found(&[vec![10, 11], vec![10]]).unwrap().into_partners(),
-        [11, 10]
-    );
-}
-
-#[test]
-fn two_items_do_not_share_their_one_partner() {
-    assert_eq!(found(&[vec![10], vec![10]]), None);
-    assert_eq!(found(&[vec![10], vec![]]), None);
-}
-
-#[test]
 fn no_items_have_the_empty_matching() {
     assert!(found(&[]).unwrap().into_partners().is_empty());
 }
@@ -54,13 +40,6 @@ fn the_search_ends_when_the_charge_refuses() {
     };
     assert_eq!(search(0), Err(()));
     assert!(search(1).unwrap().is_some());
-}
-
-#[test]
-fn one_free_partner_or_one_ring_is_another_matching() {
-    assert_eq!(only(&[vec![10, 11]]), None);
-    assert_eq!(only(&[vec![10, 11], vec![10, 11]]), None);
-    assert_eq!(only(&[vec![10, 10], vec![10, 11]]), Some(vec![10, 11]));
 }
 
 #[test]

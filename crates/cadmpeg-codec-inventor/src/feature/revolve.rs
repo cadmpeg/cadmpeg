@@ -73,7 +73,6 @@ pub(super) fn parse_dimension(
     let mut cursor = Cursor::new(source);
     let header_value = cursor.u32("feature dimension header value")?;
     let header_id = cursor.u16("feature dimension header id")?;
-    // The list holds bytes.
     let (count, metadata) = cursor.list_head(2, 1, "feature dimension list", Cursor::u32_array)?;
     let metadata = metadata.map(PmDcListMetadata::U32);
     let mut source = cursor.into_view();

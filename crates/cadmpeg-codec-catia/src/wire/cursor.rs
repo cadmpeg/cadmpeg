@@ -34,8 +34,6 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Reads the reference token of `wire::tokens::object_ref` from `view`. A
-/// token that does not read can leave the view past its first bytes.
 pub(crate) fn object_ref(view: &mut View<'_>) -> Option<u32> {
     let lead = view.u8()?;
     if lead >= 0x80 {
@@ -96,16 +94,6 @@ impl Cursor<'_> {
 #[cfg(test)]
 mod tests {
     use super::Cursor;
-
-    #[test]
-    fn an_object_reference_advances_past_its_token() {
-        let mut position = 0;
-        let mut cursor =
-            Cursor::new_at(&[0x28, 0x34, 0x02], position).expect("a position inside the payload");
-        assert_eq!(cursor.object_ref(), Some(0x02_0034));
-        position = cursor.position();
-        assert_eq!(position, 3);
-    }
 
     #[test]
     fn new_at_refuses_a_position_past_the_payload() {

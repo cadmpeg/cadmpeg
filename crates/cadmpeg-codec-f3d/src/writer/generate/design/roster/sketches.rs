@@ -60,9 +60,7 @@ const MIDPOINT: u64 = 0x1000;
 pub(in crate::writer::generate::design) struct SketchRecords {
     pub(in crate::writer::generate::design) container: u32,
     frame: u32,
-    /// The origin point and its companion.
     origin: [u32; 2],
-    /// Each point and its companion.
     points: Vec<[u32; 2]>,
     curves: Vec<u32>,
     relations: Vec<u32>,
@@ -91,7 +89,6 @@ struct DimensionRecords {
     parameter: u32,
     owner: u32,
     companion: u32,
-    /// Whether it is a driven dimension.
     driven: bool,
 }
 
@@ -108,7 +105,6 @@ impl SketchRecords {
 #[derive(Clone, Debug, Default)]
 pub(in crate::writer::generate::design) struct SketchRoster {
     pub(in crate::writer::generate::design) items: Vec<SketchRecords>,
-    /// The `SketchesRoot` node, where the design writes a sketch.
     root: Option<u32>,
 }
 
@@ -376,10 +372,7 @@ struct Item<'a> {
     classes: &'a Classes,
     records: &'a SketchRecords,
     planned: &'a PlannedSketch<'a>,
-    /// The item's ordinal in the `Sketch` family and in the sketch
-    /// collection, from `1`.
     ordinal: u32,
-    /// Whether the item stands after the timeline marker.
     rolled_back: bool,
 }
 
@@ -1082,7 +1075,6 @@ fn curve_payload(geometry: &CurveGeometry, points: &[[f64; 2]]) -> Result<[f64; 
 struct PointRecord {
     record: u32,
     companion: u32,
-    /// The point in sketch coordinates in cm.
     at: [f64; 2],
     identity: u64,
     origin: bool,

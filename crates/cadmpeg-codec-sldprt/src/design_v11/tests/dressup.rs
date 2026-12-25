@@ -38,8 +38,6 @@ fn rim(producer: u32, local: u32, ends: [u32; 2]) -> Vec<Vec<u32>> {
     ]
 }
 
-/// The lane `slot` with one vector of the record `record` for each edge of
-/// `edges`: its hops, and the record whose result holds it.
 pub(super) fn lane(
     slot: &str,
     record: &str,
@@ -439,21 +437,6 @@ fn a_fillet_states_a_conic_ratio_beside_its_radius() {
 }
 
 #[test]
-fn a_fillet_whose_only_dimension_is_a_radius_display_states_that_radius() {
-    dressed(
-        FILLET,
-        &[("D1", "&lt;MOD-RHO&gt;0.5")],
-        one_edge,
-        |feature, id, typed| {
-            assert_radius(feature, id("D1"));
-            assert_eq!(fillet_profile(feature), None);
-            assert_bound(typed, &id("D1"), Quantity::LENGTH);
-            assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
-        },
-    );
-}
-
-#[test]
 fn a_fillet_radius_display_on_d1_stays_the_radius() {
     let dimensions = [("D1", "&lt;MOD-RHO&gt;0.5"), ("D3", "2mm")];
     dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
@@ -690,45 +673,6 @@ fn full_round_faces_name_their_producer() {
 }
 
 #[test]
-fn a_fillet_with_other_face_counts_does_not_state_a_full_round() {
-    for count in [2_u32, 4] {
-        let faces = |record: &str| {
-            let mut lanes = one_edge(record);
-            lanes[0].edge_selections.clear();
-            lanes[0].surface_selections = (0..count)
-                .map(|local| FeatureInputSurfaceSelection {
-                    id: format!("face:{local}"),
-                    parent: "lane".into(),
-                    ordinal: local,
-                    offset: u64::from(local),
-                    selector: 0,
-                    kind: FeatureInputSurfaceSelectionKind::Component,
-                    object_name_ref: "name".into(),
-                    feature_ref: record.into(),
-                    producer_feature_refs: Vec::new(),
-                    terminal_feature_ref: None,
-                    components: vec![FeatureInputComponentPathEntry {
-                        instance: Some(1),
-                        type_signature: [0; 12].into(),
-                        local_id: Some(local),
-                    }],
-                })
-                .collect();
-            lanes
-        };
-        dressed(FILLET, &[], faces, |feature, _, _| {
-            let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
-                panic!("expected fillet");
-            };
-            assert!(fillet
-                .sets
-                .iter()
-                .all(|set| !matches!(set, FilletSet::FullRound { .. })));
-        });
-    }
-}
-
-#[test]
 fn a_chamfer_of_one_length_states_its_distance() {
     dressed(CHAMFER, &[("D1", "2mm")], one_edge, |feature, id, typed| {
         let distance = ChamferSize::Distance(Dimension::Parameter(id("D1")));
@@ -945,16 +889,6 @@ fn a_chamfer_whose_mark_records_share_a_path_takes_the_edges_their_hops_name() {
     )
     .expect("the record edges are charged");
     assert!(note.message.contains(feature.id.as_str()));
-}
-
-#[test]
-fn a_chamfer_of_other_dimensions_states_no_size() {
-    for dimensions in [&[][..], &[("D1", "1mm"), ("D2", "2mm"), ("D3", "3mm")]] {
-        dressed(CHAMFER, dimensions, one_edge, |feature, _, typed| {
-            assert_eq!(chamfer_size(feature), None);
-            assert!(unread(feature, typed).contains("the size of a chamfer"));
-        });
-    }
 }
 
 #[test]

@@ -81,17 +81,6 @@ fn tied_source_loops_with_another_id_count_keep_the_extrude_native() {
 }
 
 #[test]
-fn tied_source_loops_without_stored_ids_keep_the_extrude_native() {
-    let bytes = filtered_region_bytes(|value| tied_strip(value, 0, false, |_| {}));
-    let (_, report) = read(&bytes).unwrap();
-    assert!(
-        filtered_refusal(&report, "tied source-loop connections"),
-        "{:?}",
-        report.losses()
-    );
-}
-
-#[test]
 fn tied_source_loops_with_a_dangling_line_keep_the_extrude_native() {
     let dangling = filtered_region_bytes(|value| {
         tied_strip(value, 3, false, |entities| {

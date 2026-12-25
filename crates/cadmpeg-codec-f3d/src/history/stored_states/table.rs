@@ -71,25 +71,13 @@ impl VersionMap for SlotVersions {
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 pub(super) struct RecordTable<'a> {
-    /// The records of the slots whose revision the archive holds as a record
-    /// of that slot, in slot order.
     records: Vec<&'a Record>,
-    /// The slots of the table whose revision the archive does not hold, or
-    /// holds as a record of another slot (sorted, deduplicated).
     unread: Vec<i64>,
-    /// The references of `records` to each slot.
     referrers: FastMap<i64, usize>,
-    /// The references of `records` to slots the table does not hold.
     dangling: usize,
-    /// The slots that the boards of the states walked since the table was
-    /// last patched change, or `None` before the first table.
     changed: Option<Vec<i64>>,
-    /// The slots changed since the last complete table returned by
-    /// `records_and_changes`, or `None` before the first complete table.
     unreported: Option<Vec<i64>>,
-    /// Reusable sorted buffer of changed slots for [`TableDelta::Changed`].
     delta_buf: Vec<i64>,
-    /// Reusable record buffer for patching `records` in place.
     scratch: Vec<&'a Record>,
 }
 

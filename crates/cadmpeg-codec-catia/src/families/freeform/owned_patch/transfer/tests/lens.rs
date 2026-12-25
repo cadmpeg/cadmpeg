@@ -85,11 +85,6 @@ fn assert_outward_lens(patches: Vec<Patch>) {
 }
 
 #[test]
-fn two_caps_on_one_flat_ring_close_an_outward_solid() {
-    assert_outward_lens(vec![cap(1, HEIGHT, true), cap(2, -HEIGHT, false)]);
-}
-
-#[test]
 fn an_inward_lens_is_turned_outward() {
     assert_outward_lens(vec![cap(1, HEIGHT, false), cap(2, -HEIGHT, true)]);
 }

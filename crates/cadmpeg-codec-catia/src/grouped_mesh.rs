@@ -9,21 +9,17 @@ use cadmpeg_ir::tessellation::{
     Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
 };
 
-/// The triangles of one packet over the rows of a point table.
 pub(crate) struct MeshPacket<'a> {
-    /// The position of the packet in its source, which names the group.
     pub(crate) ordinal: usize,
     pub(crate) face: Option<FaceId>,
     pub(crate) triangles: &'a [[u32; 3]],
 }
 
-/// A mesh and the vertex that each used row of the point table became.
 pub(crate) struct GroupedMesh {
     pub(crate) tessellation: Tessellation,
     pub(crate) vertex_of: BTreeMap<u32, u32>,
 }
 
-/// Whether the triangles use each directed side at most once.
 pub(crate) fn oriented(triangles: &[[u32; 3]]) -> bool {
     let mut sides = HashSet::new();
     triangles
@@ -36,11 +32,6 @@ fn has_three_corners([a, b, c]: &[u32; 3]) -> bool {
     a != b && b != c && a != c
 }
 
-/// The unresolved mesh of `packets`. Its vertices are the rows that a triangle
-/// uses and those of `kept`, in row order. A triangle that repeats a row is
-/// left out, and so is the group of a packet without triangles.
-///
-/// `None` where no triangle remains or `point` gives a row no finite position.
 pub(crate) fn grouped_mesh(
     id: String,
     packets: &[MeshPacket<'_>],

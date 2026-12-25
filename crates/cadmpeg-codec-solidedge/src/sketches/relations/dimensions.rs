@@ -147,7 +147,6 @@ pub(super) fn project_member(
     Ok(Some(outcome))
 }
 
-/// A line of the saved sketch that is long enough to have a direction.
 fn saved_line(curve: &PlanarCurve) -> Option<Straight> {
     match Shape::of_planar(curve)? {
         Shape::Line(line) if line.length > Some(EPS_DIM_MM) => Some(line),
@@ -155,7 +154,6 @@ fn saved_line(curve: &PlanarCurve) -> Option<Straight> {
     }
 }
 
-/// How exact the saved coordinates of a sketch are against a dimension value.
 pub(super) struct SavedGeometry;
 
 impl Tolerance for SavedGeometry {

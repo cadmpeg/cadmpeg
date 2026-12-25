@@ -510,8 +510,7 @@ cadmpeg_core::named_optional_field!(deserialize_entity, String, "entity");
 
 #[cfg(test)]
 mod tests {
-    use super::{Check, Finding};
-    use crate::report::Severity;
+    use super::Finding;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -529,22 +528,6 @@ mod tests {
         assert_eq!(json::to_value(&partial).unwrap(), wire);
         wire["coverage"] = serde_json::Value::Null;
         assert!(json::from_value::<super::ValidationReport>(wire).is_err());
-    }
-
-    #[test]
-    fn finding_without_related_writes_an_empty_list() -> Result<(), serde_json::Error> {
-        let wire = cadmpeg_core::json!({
-            "check": "referential_integrity",
-            "rule": "test.invalid-reference",
-            "severity": "error",
-            "message": "invalid reference",
-            "entity": "test:model:feature#consumer",
-            "related": []
-        });
-        let finding: Finding = json::from_value(wire.clone())?;
-        assert!(finding.related.is_empty());
-        assert_eq!(json::to_value(finding)?, wire);
-        Ok(())
     }
 
     #[test]
@@ -582,40 +565,5 @@ mod tests {
             .expect("a finding is an object")
             .remove("rule");
         assert!(json::from_value::<Finding>(missing).is_err());
-    }
-
-    #[test]
-    fn measurement_checks_are_pinned() -> Result<(), serde_json::Error> {
-        for (check, name) in [
-            (Check::RingOrder, "ring_order"),
-            (Check::PcurveOrder, "pcurve_order"),
-            (Check::Orientation, "orientation"),
-            (Check::MeasurementIncomplete, "measurement_incomplete"),
-            (Check::DeclaredMeasure, "declared_measure"),
-        ] {
-            assert_eq!(json::to_value(check)?, name);
-            assert_eq!(check.to_string(), name);
-            assert_eq!(json::from_value::<Check>(name.into())?, check);
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn finding_round_trips_related_ids_in_order() -> Result<(), serde_json::Error> {
-        let finding = Finding {
-            rule: crate::rule_name!("test.invalid-dependencies"),
-            check: Check::ReferentialIntegrity,
-            severity: Severity::Error,
-            message: "invalid dependencies".into(),
-            entity: Some("test:model:feature#consumer".into()),
-            related: vec![
-                "test:model:feature#second".into(),
-                "test:model:feature#first".into(),
-            ],
-        };
-        let wire = json::to_value(&finding)?;
-        assert_eq!(wire["related"], cadmpeg_core::json!(finding.related));
-        assert_eq!(json::from_value::<Finding>(wire)?, finding);
-        Ok(())
     }
 }

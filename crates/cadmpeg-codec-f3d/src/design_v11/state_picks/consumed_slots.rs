@@ -14,7 +14,6 @@ use cadmpeg_ir::Exactness;
 use super::{entity_matches_slot, EntityKind, FastMap, FastSet, LiveState, ScopeStates};
 
 pub(super) struct ConsumedSlots<'a> {
-    /// Indexes into the body pool of the states.
     bodies: Vec<usize>,
     topologies: Vec<&'a Topology>,
     owners: OnceLock<Owners<'a>>,

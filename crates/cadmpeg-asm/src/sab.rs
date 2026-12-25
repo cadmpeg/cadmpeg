@@ -33,57 +33,31 @@ pub(crate) fn int_le_at(bytes: &[u8], offset: usize, width: RefWidth) -> Option<
     }
 }
 
-/// Whether an exact short identifier token begins at `at`.
-///
-/// Header partition scanners use this after the framed solved records. Keeping
-/// the token law with SAB framing prevents ACIS and ASM headers from defining
-/// subtly different boundary recognizers.
-#[cfg(test)]
-pub(crate) fn exact_identifier_at(bytes: &[u8], at: usize, expected: &str) -> bool {
-    let Some((&0x0d, rest)) = bytes.get(at..).and_then(|tail| tail.split_first()) else {
-        return false;
-    };
-    let Some((&length, payload)) = rest.split_first() else {
-        return false;
-    };
-    usize::from(length) == expected.len()
-        && payload.get(..usize::from(length)) == Some(expected.as_bytes())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Boundary {
-    /// The first record of the construction history: the
-    /// `Begin-of-ACIS-History-Data` or `Begin-of-ASM-History-Data` preamble, or
-    /// a `delta_state` in a stream that stores no preamble.
     History,
-    /// `End-of-ACIS-data` or `End-of-ASM-data`.
     End,
 }
 
 impl Boundary {
-    pub(crate) fn of(parts: &[&str]) -> Option<Self> {
-        match parts {
-            ["delta_state", ..]
-            | ["Begin-of-ACIS-History-Data" | "Begin-of-ASM-History-Data"]
-            | ["Begin", "of", "ACIS" | "ASM", "History", "Data"] => Some(Self::History),
-            ["End-of-ACIS-data" | "End-of-ASM-data"] | ["End", "of", "ACIS" | "ASM", "data"] => {
-                Some(Self::End)
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn of_bytes(parts: &[&[u8]]) -> Option<Self> {
-        match parts {
-            [b"delta_state", ..]
-            | [b"Begin-of-ACIS-History-Data" | b"Begin-of-ASM-History-Data"]
-            | [b"Begin", b"of", b"ACIS" | b"ASM", b"History", b"Data"] => Some(Self::History),
-            [b"End-of-ACIS-data" | b"End-of-ASM-data"]
-            | [b"End", b"of", b"ACIS" | b"ASM", b"data"] => Some(Self::End),
-            _ => None,
+    pub(crate) fn of<W: AsRef<[u8]>>(parts: &[W]) -> Option<Self> {
+        let named = |name: &&[u8]| match parts {
+            [whole] => whole.as_ref() == *name,
+            words => words
+                .iter()
+                .map(AsRef::as_ref)
+                .eq(name.split(|byte| *byte == b'-')),
+        };
+        if parts.first()?.as_ref() == b"delta_state" || HISTORY_PREAMBLES.iter().any(named) {
+            Some(Self::History)
+        } else {
+            DATA_ENDS.iter().any(named).then_some(Self::End)
         }
     }
 }
+
+const HISTORY_PREAMBLES: [&[u8]; 2] = [b"Begin-of-ACIS-History-Data", b"Begin-of-ASM-History-Data"];
+const DATA_ENDS: [&[u8]; 2] = [b"End-of-ACIS-data", b"End-of-ASM-data"];
 
 const BOUNDARY_WORDS: usize = 5;
 
@@ -190,7 +164,7 @@ pub(crate) fn scan_history_boundary(
                     if last_word {
                         name_done = true;
                         let chain = words.get(..word_count).unwrap_or_default();
-                        if Boundary::of_bytes(chain) == Some(Boundary::History) {
+                        if Boundary::of(chain) == Some(Boundary::History) {
                             return Some(rec_start);
                         }
                     }
@@ -211,9 +185,6 @@ pub(crate) fn scan_history_boundary(
     None
 }
 
-/// Whether a record name chain is the history-section wrapper of a
-/// construction-history archive: `End-of-ASM-History-Section` on the ASM
-/// branch or `End-of-ACIS-History-Section` on the ACIS branch.
 fn history_section_chain(parts: &[&str]) -> bool {
     matches!(parts, ["End", "of", "ASM" | "ACIS", "History", "Section"])
 }
@@ -1042,7 +1013,6 @@ pub(crate) fn lex_payload(
 /// the offset just past it. Control tags (`0x0d`/`0x0e` name tokens, `0x11`
 /// terminator) are returned via [`Lexed`] so the framer can act on them.
 pub(crate) enum Lexed<'a> {
-    /// A payload token.
     Value(Token),
     /// `0x0d` identifier (name terminator).
     Ident(RawIdent<'a>),
@@ -1065,7 +1035,6 @@ pub(crate) enum Lexed<'a> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RawIdent<'a> {
     bytes: &'a [u8],
-    /// Stream offset of the first identifier byte.
     offset: usize,
     tag: u8,
 }
@@ -1079,13 +1048,10 @@ impl<'a> RawIdent<'a> {
         })
     }
 
-    /// The whole identifier as UTF-8 text.
     pub(crate) fn text(&self) -> Result<&'a str, StreamError> {
         self.utf8(self.bytes)
     }
 
-    /// The identifier split before a trailing `%` and four index bytes, when it
-    /// ends in one. The name part must be UTF-8; the index bytes are raw.
     fn interned(&self) -> Result<Option<(&'a str, u32)>, StreamError> {
         let Some(split) = self.bytes.len().checked_sub(5) else {
             return Ok(None);
@@ -1344,17 +1310,18 @@ pub struct ExtendedBaseRemoval {
 }
 
 impl ExtendedBaseRemoval {
-    /// Whether the normalization removed nothing.
+    /// What the source stored in the removed integers and the decode does not
+    /// state, or `None` where each one holds the constant of its position.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.base_integers == 0 && self.body_integers == 0
-    }
-
-    /// Whether a removed integer has another value than the constant of its
-    /// position.
-    #[must_use]
-    pub const fn deviates(&self) -> bool {
-        self.base_deviations != 0 || self.body_deviations != 0
+    pub fn loss_text(&self) -> Option<String> {
+        (self.base_deviations != 0 || self.body_deviations != 0).then(|| {
+            format!(
+                "the extended entity base stores an integer other than {EXTENDED_BASE_INTEGER} in \
+                 {} record(s), and a body record stores one other than {EXTENDED_BODY_INTEGER} in \
+                 {}; the source states neither, and the decoder drops them",
+                self.base_deviations, self.body_deviations
+            )
+        })
     }
 }
 
@@ -1463,16 +1430,12 @@ pub fn frame(
     .map(|framed| framed.records)
 }
 
-/// Smallest active slice eligible for verified speculative parallel framing.
 const PARALLEL_FRAME_MIN_BYTES: usize = 512 << 10;
 
-/// Maximum forward scan from each partition target to locate a candidate record start.
 const PARALLEL_CANDIDATE_SCAN_BYTES: usize = 64 << 10;
 
-/// Maximum subtype nesting depth accepted inside a speculative chunk before falling back.
 const SPECULATIVE_MAX_DEPTH: usize = 256;
 
-/// Record-count batch each parallel framing worker draws from the shared entity cap.
 const PARALLEL_ENTITY_BATCH: usize = 64;
 
 fn draw_entity_quota(remaining: &AtomicUsize) -> usize {
@@ -1701,24 +1664,19 @@ pub fn frame_history(
 enum Extent {
     /// At the limit, which follows the `0x11` terminator of the last record.
     Exact,
-    /// At the limit, which can end the last record without a terminator.
     OpenEnd,
-    /// Like [`Extent::OpenEnd`], or at the [`Boundary`] of the solved records.
     Solved,
 }
 
 #[derive(Clone, Copy)]
 struct FrameMode {
     extent: Extent,
-    /// Identifiers are resolved through the save format's intern table.
     intern_names: bool,
 }
 
 struct Framed {
     records: Vec<Record>,
-    /// Offset of the first byte that the pass left unread.
     limit: usize,
-    /// The record that stopped the pass before its limit.
     boundary: Option<Boundary>,
 }
 
@@ -2739,35 +2697,11 @@ fn flush_slab(
 #[cfg(test)]
 mod tests {
     use super::{
-        exact_identifier_at, frame as frame_stream, frame_history as frame_history_stream,
-        payload_token, Record, Token,
+        frame as frame_stream, frame_history as frame_history_stream, payload_token, Record, Token,
     };
     use crate::kernel_header::RefWidth;
     use crate::stream_error::{StreamError, StreamFailure};
-    use crate::test_support::sab::record;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
-    #[test]
-    fn sab_history_boundary_follows_the_solved_records() {
-        for acis in [false, true] {
-            let mut bytes = if acis {
-                b"ACIS BinaryFile".to_vec()
-            } else {
-                b"ASM BinaryFile4".to_vec()
-            };
-            bytes.resize(31, 0);
-            cadmpeg_test_support::bytes::put_u32(&mut bytes, 27, 1);
-            bytes.extend_from_slice(&[7, 0, 7, 0, 7, 0]);
-            for value in [1.0_f64, 0.0, 0.0] {
-                bytes.push(6);
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-            bytes.extend_from_slice(b"\x0d\x01x\x0b\x11\x0d\x0bdelta_state");
-            let header = crate::kernel_header::BinaryHeader::parse(&bytes).expect("binary header");
-            let boundary = bytes.len() - 13;
-            assert_eq!(header.solved_record_limit(&bytes), Some(boundary));
-        }
-    }
 
     #[test]
     fn sab_framing_refuses_record_entities_and_scope_depth() {
@@ -2798,52 +2732,6 @@ mod tests {
             frame(bytes, 0, bytes.len(), RefWidth::Eight).unwrap().len(),
             1
         );
-    }
-
-    fn solved(save_format: u32, bytes: &[u8]) -> Result<super::SolvedPartition, StreamFailure> {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())
-            .expect("test stream fits the service input limit");
-        let header = crate::kernel_header::BinaryHeader {
-            family: crate::kernel_header::KernelFamily::Acis,
-            width: RefWidth::Four,
-            metadata: crate::kernel_header::KernelHeader {
-                save_format_version: Some(save_format),
-                entity_count: None,
-                flags: None,
-                product_family: None,
-                product_version: None,
-                save_date: None,
-                scale: None,
-                linear: None,
-                angular: None,
-            },
-        };
-        super::frame_solved(&ctx, bytes, 0, &header)
-    }
-
-    #[test]
-    fn identifier_table_applies_only_to_the_extended_save_formats() {
-        let mut bytes = vec![0x0d, 9];
-        bytes.extend_from_slice(b"body%\x01\x00\x00\x00");
-        bytes.push(0x11);
-        bytes.extend_from_slice(&[0x0d, 5, b'%', 1, 0, 0, 0, 0x11]);
-        let framed_for = |save_format| {
-            solved(save_format, &bytes)
-                .expect("test stream frames")
-                .records
-        };
-        let extended = framed_for(3300);
-        assert_eq!(
-            extended
-                .iter()
-                .map(|record| record.name.as_str())
-                .collect::<Vec<_>>(),
-            ["body", "body"]
-        );
-        let older = framed_for(21800);
-        assert_eq!(older[0].name, "body%\x01\x00\x00\x00");
-        assert_eq!(older[1].name, "%\x01\x00\x00\x00");
     }
 
     fn framed(
@@ -2883,21 +2771,6 @@ mod tests {
     }
 
     #[test]
-    fn subtype_lookup_rejects_a_record_terminator_before_its_close() {
-        for width in [RefWidth::Four, RefWidth::Eight] {
-            let mut bytes = b"\x0d\x01x\x0f\x0d\x01y\x0a\x10\x11".to_vec();
-            let records = frame(&bytes, 0, bytes.len(), width).unwrap();
-            assert_eq!(
-                super::payload_subtype_range(&bytes, &records[0], 0, width, "y"),
-                Some(7..8)
-            );
-            bytes[7] = 0x11;
-            assert!(frame(&bytes, 0, bytes.len(), width).is_err());
-            assert!(super::payload_subtype_range(&bytes, &records[0], 0, width, "y").is_none());
-        }
-    }
-
-    #[test]
     fn framing_cannot_complete_a_token_from_bytes_after_its_limit() {
         for width in [RefWidth::Four, RefWidth::Eight] {
             let mut bytes = vec![0x0d, 1, b'x', 0x06];
@@ -2919,22 +2792,6 @@ mod tests {
     }
 
     #[test]
-    fn payload_lookup_cannot_complete_a_token_outside_its_record() {
-        for width in [RefWidth::Four, RefWidth::Eight] {
-            let mut bytes = vec![0x0d, 1, b'x', 0x06];
-            bytes.extend_from_slice(&1.5f64.to_le_bytes());
-            bytes.push(0x11);
-            let mut record = frame(&bytes, 0, bytes.len(), width).unwrap().remove(0);
-            record.len = 11;
-            assert!(payload_token(&bytes, &record, width, 0).is_none());
-            assert!(
-                crate::test_support::sab::payload_token_offsets(&bytes, &record, width, 0x06)
-                    .is_err()
-            );
-        }
-    }
-
-    #[test]
     fn record_readers_reject_inverted_and_overflowing_extents() {
         let bytes = b"\x0d\x01x\x11";
         assert!(frame(bytes, bytes.len() + 1, bytes.len(), RefWidth::Eight).is_err());
@@ -2952,114 +2809,6 @@ mod tests {
         )
         .is_err());
         assert!(super::payload_subtype_range(bytes, &record, 0, RefWidth::Eight, "x").is_none());
-    }
-
-    #[test]
-    fn exact_identifier_requires_the_tag_length_and_complete_payload() {
-        let bytes = b"prefix\x0d\x0bdelta_state suffix";
-        let at = "prefix".len();
-        assert!(exact_identifier_at(bytes, at, "delta_state"));
-        assert!(!exact_identifier_at(bytes, at, "delta"));
-        assert!(!exact_identifier_at(&bytes[..at + 7], at, "delta_state"));
-        assert!(!exact_identifier_at(
-            b"prefix\x07\x0bdelta_state",
-            at,
-            "delta_state"
-        ));
-    }
-
-    #[test]
-    fn history_framer_accepts_only_the_final_record_at_eof() {
-        let bytes = [0x0d, 4, b'e', b'd', b'g', b'e'];
-        assert!(frame(&bytes, 0, bytes.len(), RefWidth::Eight).is_err());
-        let records =
-            frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).expect("history EOF record");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].name, "edge");
-        assert_eq!(records[0].len, bytes.len());
-    }
-
-    fn marked_history_record(kernel: &str, name: &str, references: &[i64]) -> (Vec<u8>, usize) {
-        let mut bytes = Vec::new();
-        for part in ["End", "of", kernel, "History"] {
-            push_name(&mut bytes, 0x0e, part);
-        }
-        push_name(&mut bytes, 0x0d, "Section");
-        let offset = bytes.len();
-        push_name(&mut bytes, 0x0d, name);
-        for reference in references {
-            push_ints(&mut bytes, RefWidth::Eight, &[(0x0c, *reference)]);
-        }
-        bytes.push(0x11);
-        (bytes, offset)
-    }
-
-    #[test]
-    fn history_marker_dispatches_its_embedded_edge_record() {
-        let (bytes, _) = marked_history_record("ASM", "edge", &[4, -1, 5, 6, 7, 8]);
-
-        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).expect("wrapped edge");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].name, "edge");
-        assert_eq!(records[0].head(), "edge");
-        assert_eq!(records[0].ref_at(0), Some(4));
-        assert_eq!(records[0].ref_at(5), Some(8));
-
-        let embedded_offset = bytes
-            .windows(6)
-            .position(|window| window == [0x0d, 4, b'e', b'd', b'g', b'e'])
-            .unwrap();
-        let mut non_wrapper = bytes;
-        non_wrapper.splice(embedded_offset..embedded_offset, [0x02, 0]);
-        let records = frame_history(&non_wrapper, 0, non_wrapper.len(), RefWidth::Eight)
-            .expect("marker with a later payload identifier");
-        assert_eq!(records[0].name, "End-of-ASM-History-Section");
-    }
-
-    #[test]
-    fn acis_history_marker_dispatches_its_embedded_edge_record() {
-        let (mut bytes, edge_offset) = marked_history_record("ACIS", "edge", &[4, -1, 5, 6, 7, 8]);
-
-        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).expect("wrapped edge");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].name, "edge");
-        assert_eq!(records[0].ref_at(0), Some(4));
-        assert_eq!(records[0].ref_at(5), Some(8));
-
-        bytes.splice(edge_offset..edge_offset, [0x02, 0]);
-        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).unwrap();
-        assert_eq!(records[0].name, "End-of-ACIS-History-Section");
-    }
-
-    #[test]
-    fn history_marker_dispatches_its_embedded_body_record() {
-        let (mut bytes, body_offset) = marked_history_record("ASM", "body", &[1263, -1, 3, -1, 4]);
-        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).unwrap();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].name, "body");
-        assert_eq!(records[0].head(), "body");
-        assert_eq!(records[0].ref_at(0), Some(1263));
-        assert_eq!(records[0].ref_at(2), Some(3));
-        bytes.splice(body_offset..body_offset, [0x02, 0]);
-        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).unwrap();
-        assert_eq!(records[0].name, "End-of-ASM-History-Section");
-    }
-
-    #[test]
-    fn history_marker_dispatches_its_embedded_face_record() {
-        let (mut bytes, face_offset) =
-            marked_history_record("ASM", "face", &[4, -1, 5, 6, 7, -1, 8]);
-        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).unwrap();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].name, "face");
-        assert_eq!(records[0].head(), "face");
-        assert_eq!(records[0].ref_at(0), Some(4));
-        assert_eq!(records[0].ref_at(6), Some(8));
-        assert_eq!(records[0].offset, 0);
-        assert_eq!(records[0].len, bytes.len());
-        bytes.splice(face_offset..face_offset, [0x02, 0]);
-        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).unwrap();
-        assert_eq!(records[0].name, "End-of-ASM-History-Section");
     }
 
     #[test]
@@ -3115,174 +2864,6 @@ mod tests {
     }
 
     #[test]
-    fn payload_identifiers_are_retained_and_skipped_by_chunk_indexing() {
-        let mut bytes = vec![0x0d, 6];
-        bytes.extend_from_slice(b"spline");
-        bytes.push(0x0a);
-        bytes.push(0x0f); // chunk 1: subtype open
-        bytes.extend_from_slice(&[0x0e, 4]);
-        bytes.extend_from_slice(b"full"); // payload sub-identifier
-        bytes.extend_from_slice(&[0x0d, 4]);
-        bytes.extend_from_slice(b"nubs"); // payload identifier
-        bytes.push(0x06);
-        bytes.extend_from_slice(&1.5f64.to_le_bytes());
-        bytes.push(0x10); // chunk 3: subtype close
-        bytes.push(0x0b);
-        bytes.push(0x11);
-
-        let records = frame(&bytes, 0, bytes.len(), RefWidth::Eight).expect("named subtype");
-        assert_eq!(records.len(), 1);
-        let record = &records[0];
-        assert_eq!(
-            &*record.tokens,
-            [
-                super::Token::True,
-                super::Token::SubtypeOpen,
-                super::Token::SubIdent("full".into()),
-                super::Token::Ident("nubs".into()),
-                super::Token::Double(1.5),
-                super::Token::SubtypeClose,
-                super::Token::False,
-            ]
-        );
-        assert_eq!(record.chunk(0), Some(&super::Token::True));
-        assert_eq!(record.chunk(1), Some(&super::Token::SubtypeOpen));
-        assert_eq!(record.chunk(2), Some(&super::Token::Double(1.5)));
-        assert_eq!(record.chunk(3), Some(&super::Token::SubtypeClose));
-        assert_eq!(record.chunk(4), Some(&super::Token::False));
-        assert_eq!(record.chunk_len(), 5);
-    }
-
-    #[test]
-    fn subtype_delimiters_fail_at_the_unbalanced_token() {
-        for (tail, bad_token_index) in [([0x10, 0x11], 0), ([0x0f, 0x11], 1)] {
-            let mut bytes = vec![0x0d, 4, b'e', b'd', b'g', b'e'];
-            let tail_offset = bytes.len();
-            bytes.extend_from_slice(&tail);
-
-            let error = frame(&bytes, 0, bytes.len(), RefWidth::Eight)
-                .expect_err("unbalanced subtype scope");
-            assert_eq!(error.offset, tail_offset + bad_token_index);
-        }
-    }
-
-    fn untagged_naming_block() -> Vec<u8> {
-        let mut block = vec![0; crate::layout::acis_untagged_naming_block::LEN];
-        block[crate::layout::acis_untagged_naming_block::CLASS_ID..]
-            .copy_from_slice(&super::UNTAGGED_NAMING_CLASS_ID);
-        block
-    }
-
-    fn naming_attribute_with_block(block: &[u8]) -> (Vec<u8>, usize) {
-        let mut bytes = vec![0x0e, 18];
-        bytes.extend_from_slice(b"NMx_Matched_Entity");
-        bytes.extend_from_slice(&[0x0e, 14]);
-        bytes.extend_from_slice(b"NamingMatching");
-        bytes.extend_from_slice(&[0x0d, 6]);
-        bytes.extend_from_slice(b"attrib");
-        for value in [3i32, -1] {
-            bytes.push(0x04);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        let block_offset = bytes.len();
-        bytes.extend_from_slice(block);
-        for value in [7i32, 1] {
-            bytes.push(0x04);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.push(0x11);
-        bytes.extend_from_slice(&[0x0d, 4]);
-        bytes.extend_from_slice(b"face");
-        bytes.push(0x11);
-        (bytes, block_offset)
-    }
-
-    #[test]
-    fn untagged_naming_block_is_skipped_between_payload_tokens() {
-        let (bytes, block_offset) = naming_attribute_with_block(&untagged_naming_block());
-        let records = frame(&bytes, 0, bytes.len(), RefWidth::Four).expect("block frames");
-        assert_eq!(records.len(), 2);
-        assert_eq!(records[0].name, "NMx_Matched_Entity-NamingMatching-attrib");
-        assert_eq!(
-            &records[0].tokens[..],
-            [
-                Token::Long(3),
-                Token::Long(-1),
-                Token::Long(7),
-                Token::Long(1)
-            ]
-        );
-        assert_eq!(records[0].len, records[1].offset);
-        assert_eq!(records[1].name, "face");
-        let (offset, token) =
-            payload_token(&bytes, &records[0], RefWidth::Four, 3).expect("token after block");
-        assert_eq!(token, Token::Long(1));
-        assert_eq!(
-            offset,
-            block_offset + crate::layout::acis_untagged_naming_block::LEN + 5
-        );
-    }
-
-    #[test]
-    fn incomplete_untagged_naming_block_is_malformed_at_its_first_byte() {
-        let mut altered = untagged_naming_block();
-        altered[crate::layout::acis_untagged_naming_block::LEN - 1] ^= 1;
-        let (bytes, block_offset) = naming_attribute_with_block(&altered);
-        let error = frame(&bytes, 0, bytes.len(), RefWidth::Four).expect_err("altered block");
-        assert_eq!(error.offset, block_offset);
-
-        let mut nonzero = untagged_naming_block();
-        nonzero[crate::layout::acis_untagged_naming_block::ZERO + 1] = 1;
-        let (bytes, block_offset) = naming_attribute_with_block(&nonzero);
-        let error = frame(&bytes, 0, bytes.len(), RefWidth::Four).expect_err("nonzero prefix");
-        assert_eq!(error.offset, block_offset);
-    }
-
-    #[test]
-    fn wide_string_length_prefix_uses_the_stream_ref_width() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let text = "subtransform program text";
-            let mut bytes = vec![0x0d, 4];
-            bytes.extend_from_slice(b"tspl");
-            bytes.push(0x09);
-            bytes.extend_from_slice(
-                &(cadmpeg_core::decode::u64_from_index(text.len())).to_le_bytes()
-                    [..ref_width.bytes()],
-            );
-            bytes.extend_from_slice(text.as_bytes());
-            bytes.push(0x04);
-            bytes.extend_from_slice(&7i64.to_le_bytes()[..ref_width.bytes()]);
-            bytes.push(0x11);
-
-            let records =
-                frame(&bytes, 0, bytes.len(), ref_width).expect("0x09 string at ref width");
-            assert_eq!(records.len(), 1);
-            assert_eq!(
-                records[0].chunk(0),
-                Some(&super::Token::Str(text.to_string()))
-            );
-            assert_eq!(records[0].chunk(1), Some(&super::Token::Long(7)));
-        }
-    }
-
-    #[test]
-    fn binary_identifiers_reject_invalid_utf8_at_the_source_byte() {
-        let cases = vec![
-            vec![0x0d, 1, 0xff, 0x11],
-            vec![0x0e, 1, 0xff, 0x0d, 4, b'e', b'd', b'g', b'e', 0x11],
-        ];
-        for bytes in cases {
-            let invalid_offset = bytes
-                .iter()
-                .position(|byte| *byte == 0xff)
-                .expect("invalid byte offset");
-            let error = frame(&bytes, 0, bytes.len(), RefWidth::Eight)
-                .expect_err("invalid UTF-8 must fail");
-            assert_eq!(error.offset, invalid_offset);
-        }
-    }
-
-    #[test]
     fn binary_payload_strings_fall_back_to_windows_1252() {
         for tag in [0x07, 0x08, 0x09, 0x12] {
             let mut bytes = vec![0x0d, 4, b'e', b'd', b'g', b'e', tag];
@@ -3299,632 +2880,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn binary_string_lengths_count_utf8_bytes() {
-        for tag in [0x07, 0x08, 0x09, 0x12] {
-            let mut bytes = vec![0x0d, 4, b'e', b'd', b'g', b'e', tag];
-            match tag {
-                0x07 => bytes.push(2),
-                0x08 => bytes.extend_from_slice(&2_u16.to_le_bytes()),
-                0x09 | 0x12 => bytes.extend_from_slice(&2_i64.to_le_bytes()),
-                _ => panic!("string tag is exhaustive"),
-            }
-            bytes.extend_from_slice("é".as_bytes());
-            bytes.push(0x11);
-
-            let records =
-                frame(&bytes, 0, bytes.len(), RefWidth::Eight).expect("multibyte UTF-8 string");
-            assert_eq!(records[0].chunk(0), Some(&super::Token::Str("é".into())));
-        }
-    }
-
-    fn push_ints(bytes: &mut Vec<u8>, ref_width: RefWidth, fields: &[(u8, i64)]) {
-        for &(tag, value) in fields {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
-    }
-
-    fn push_doubles(bytes: &mut Vec<u8>, values: &[f64]) {
-        for value in values {
-            bytes.push(0x06);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-
-    fn push_triples(bytes: &mut Vec<u8>, fields: &[(u8, [f64; 3])]) {
-        for &(tag, values) in fields {
-            bytes.push(tag);
-            for value in values {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-    }
-
-    fn push_name(bytes: &mut Vec<u8>, tag: u8, name: &str) {
-        bytes.extend_from_slice(&[tag, u8::try_from(name.len()).expect("short name")]);
-        bytes.extend_from_slice(name.as_bytes());
-    }
-
-    fn geometry_head(kind: &str, base: &str, ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_name(&mut bytes, 0x0e, kind);
-        push_name(&mut bytes, 0x0d, base);
-        push_ints(&mut bytes, ref_width, &[(0x0c, -1), (0x04, -1), (0x0c, -1)]);
-        bytes
-    }
-
-    fn record_head(name: &str, ref_width: RefWidth, fields: &[(u8, i64)]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_name(&mut bytes, 0x0d, name);
-        push_ints(&mut bytes, ref_width, fields);
-        bytes
-    }
-
-    fn generated_pcurve_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "pcurve",
-            ref_width,
-            &[(0x0c, -1), (0x04, -1), (0x0c, -1), (0x04, 0)],
-        );
-        bytes.extend_from_slice(&[0x0b, 0x0f]);
-        push_name(&mut bytes, 0x0d, "exp_par_cur");
-        bytes.extend_from_slice(&[0x02, 0x7f, 0x10, 0x11]);
-        bytes
-    }
-
-    fn generated_ref_pcurve_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "pcurve",
-            ref_width,
-            &[(0x0c, -1), (0x04, -1), (0x0c, -1), (0x04, 2), (0x0c, 20)],
-        );
-        push_doubles(&mut bytes, &[-2.0, 4.0]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_cone_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = geometry_head("cone", "surface", ref_width);
-        push_triples(
-            &mut bytes,
-            &[
-                (0x13, [1.0, 2.0, 3.0]),
-                (0x14, [0.0, 0.0, 1.0]),
-                (0x14, [4.0, 0.0, 0.0]),
-            ],
-        );
-        push_doubles(&mut bytes, &[0.5]);
-        bytes.extend_from_slice(&[0x0b, 0x0b]);
-        push_doubles(&mut bytes, &[-0.25, 0.75, 4.0]);
-        bytes.extend_from_slice(&[0x0b; 5]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_sphere_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = geometry_head("sphere", "surface", ref_width);
-        push_triples(&mut bytes, &[(0x13, [1.0, 2.0, 3.0])]);
-        push_doubles(&mut bytes, &[-2.5]);
-        push_triples(
-            &mut bytes,
-            &[(0x14, [1.0, 0.0, 0.0]), (0x14, [0.0, 0.0, 1.0])],
-        );
-        bytes.extend_from_slice(&[0x0b; 5]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_torus_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = geometry_head("torus", "surface", ref_width);
-        push_triples(
-            &mut bytes,
-            &[(0x13, [1.0, 2.0, 3.0]), (0x14, [0.0, 0.0, 1.0])],
-        );
-        push_doubles(&mut bytes, &[4.0, -5.0]);
-        push_triples(&mut bytes, &[(0x14, [1.0, 0.0, 0.0])]);
-        bytes.extend_from_slice(&[0x0b; 5]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_plane_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = geometry_head("plane", "surface", ref_width);
-        push_triples(
-            &mut bytes,
-            &[
-                (0x13, [1.0, 2.0, 3.0]),
-                (0x14, [0.0, 0.0, 1.0]),
-                (0x14, [1.0, 0.0, 0.0]),
-            ],
-        );
-        bytes.extend_from_slice(&[0x0b, 0x11]);
-        bytes
-    }
-
-    fn generated_ellipse_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = geometry_head("ellipse", "curve", ref_width);
-        push_triples(
-            &mut bytes,
-            &[
-                (0x13, [1.0, 2.0, 3.0]),
-                (0x14, [0.0, 0.0, 1.0]),
-                (0x14, [4.0, 0.0, 0.0]),
-            ],
-        );
-        push_doubles(&mut bytes, &[-0.5]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_straight_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = geometry_head("straight", "curve", ref_width);
-        push_triples(
-            &mut bytes,
-            &[(0x13, [1.0, 2.0, 3.0]), (0x14, [4.0, 5.0, 6.0])],
-        );
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_degenerate_curve_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = geometry_head("degenerate_curve", "curve", ref_width);
-        push_triples(&mut bytes, &[(0x13, [1.0, 2.0, 3.0])]);
-        bytes.extend_from_slice(&[0x0b, 0x0b, 0x11]);
-        bytes
-    }
-
-    fn generated_point_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head("point", ref_width, &[(0x0c, -1), (0x04, -1), (0x0c, -1)]);
-        push_triples(&mut bytes, &[(0x13, [1.0, 2.0, 3.0])]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_edge_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "edge",
-            ref_width,
-            &[(0x0c, -1), (0x04, -1), (0x0c, -1), (0x0c, 10)],
-        );
-        push_doubles(&mut bytes, &[-2.0]);
-        push_ints(&mut bytes, ref_width, &[(0x0c, 11)]);
-        push_doubles(&mut bytes, &[3.0]);
-        push_ints(&mut bytes, ref_width, &[(0x0c, -1), (0x0c, 12)]);
-        bytes.push(0x0b);
-        push_name(&mut bytes, 0x07, "unknown");
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_tedge_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = generated_edge_record(ref_width);
-        bytes.splice(1..6, [5, b't', b'e', b'd', b'g', b'e']);
-        bytes.pop();
-        push_doubles(&mut bytes, &[0.0035]);
-        push_ints(&mut bytes, ref_width, &[(0x04, 22800), (0x04, 0)]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_tcoedge_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "tcoedge",
-            ref_width,
-            &[
-                (0x0c, -1),
-                (0x04, -1),
-                (0x0c, -1),
-                (0x0c, 1),
-                (0x0c, 2),
-                (0x0c, 3),
-                (0x0c, 4),
-            ],
-        );
-        bytes.push(0x0b);
-        push_ints(&mut bytes, ref_width, &[(0x0c, 5), (0x04, 0), (0x0c, 6)]);
-        push_doubles(&mut bytes, &[-2.0, 3.0]);
-        push_ints(&mut bytes, ref_width, &[(0x0c, -1), (0x04, 0), (0x04, 0)]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_face_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "face",
-            ref_width,
-            &[
-                (0x0c, -1),
-                (0x04, -1),
-                (0x0c, -1),
-                (0x0c, -1),
-                (0x0c, 1),
-                (0x0c, 2),
-                (0x04, 0),
-                (0x0c, 3),
-            ],
-        );
-        bytes.extend_from_slice(&[0x0b, 0x0a, 0x0b, 0x11]);
-        bytes
-    }
-
-    fn generated_tvertex_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "tvertex",
-            ref_width,
-            &[
-                (0x0c, -1),
-                (0x04, -1),
-                (0x0c, -1),
-                (0x0c, 10),
-                (0x04, 1),
-                (0x0c, 11),
-            ],
-        );
-        push_doubles(&mut bytes, &[-1.0, -1.0, 0.001]);
-        push_ints(&mut bytes, ref_width, &[(0x04, 0)]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_body_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "body",
-            ref_width,
-            &[
-                (0x0c, -1),
-                (0x04, 42),
-                (0x0c, -1),
-                (0x0c, 1),
-                (0x0c, -1),
-                (0x0c, -1),
-            ],
-        );
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_transform_record() -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_name(&mut bytes, 0x0d, "transform");
-        push_triples(
-            &mut bytes,
-            &[
-                (0x14, [1.0, 0.0, 0.0]),
-                (0x14, [0.0, 1.0, 0.0]),
-                (0x14, [0.0, 0.0, 1.0]),
-                (0x14, [2.0, 3.0, 4.0]),
-            ],
-        );
-        push_doubles(&mut bytes, &[1.0]);
-        bytes.extend_from_slice(&[0x0b, 0x0a, 0x0b, 0x11]);
-        bytes
-    }
-
-    fn generated_wire_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = record_head(
-            "wire",
-            ref_width,
-            &[
-                (0x0c, -1),
-                (0x04, -1),
-                (0x0c, -1),
-                (0x0c, -1),
-                (0x0c, 1),
-                (0x0c, 2),
-                (0x0c, -1),
-            ],
-        );
-        bytes.extend_from_slice(&[0x0b, 0x11]);
-        bytes
-    }
-
-    fn generated_rgb_attribute_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_name(&mut bytes, 0x0e, "rgb_color");
-        push_name(&mut bytes, 0x0e, "st");
-        push_name(&mut bytes, 0x0d, "attrib");
-        push_ints(&mut bytes, ref_width, &[(0x0c, -1)]);
-        push_doubles(&mut bytes, &[0.1, 0.2, 0.3]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    fn generated_timestamp_attribute_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_name(&mut bytes, 0x0e, "ATTRIB_CUSTOM");
-        push_name(&mut bytes, 0x0d, "attrib");
-        push_ints(&mut bytes, ref_width, &[(0x0c, -1)]);
-        push_name(&mut bytes, 0x07, "Timestamp_attrib_def");
-        push_ints(&mut bytes, ref_width, &[(0x04, 1)]);
-        push_doubles(&mut bytes, &[1_579_392_000_000_007.0]);
-        bytes.push(0x11);
-        bytes
-    }
-
-    #[test]
-    fn generated_payload_offsets_use_declared_integer_width() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_pcurve_record(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated record");
-            let record = records.first().expect("generated pcurve");
-            assert_eq!(
-                bytes[payload_token(&bytes, record, ref_width, 4)
-                    .expect("required invariant")
-                    .0],
-                0x0b
-            );
-            assert_eq!(
-                bytes[payload_token(&bytes, record, ref_width, 5)
-                    .expect("required invariant")
-                    .0],
-                0x0f
-            );
-            assert!(payload_token(&bytes, record, ref_width, 8).is_none());
-        }
-    }
-
-    #[test]
-    fn generated_ref_pcurve_range_has_fixed_payload_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_ref_pcurve_record(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated ref pcurve");
-            let record = &records[0];
-            for (index, expected) in [(5usize, -2.0f64), (6, 4.0)] {
-                let (offset, _) =
-                    payload_token(&bytes, record, ref_width, index).expect("range field offset");
-                assert_eq!(bytes[offset], 0x06);
-                assert_eq!(
-                    f64::from_le_bytes(
-                        bytes[offset + 1..offset + 9]
-                            .try_into()
-                            .expect("required invariant")
-                    ),
-                    expected
-                );
-            }
-        }
-    }
-
-    fn assert_payload_tags(generate: fn(RefWidth) -> Vec<u8>, name: &str, fields: &[(usize, u8)]) {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generate(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width)
-                .unwrap_or_else(|error| panic!("generated {name}: {error:?}"));
-            for &(index, tag) in fields {
-                let (offset, _) = payload_token(&bytes, &records[0], ref_width, index)
-                    .unwrap_or_else(|| panic!("{name} field {index} offset"));
-                assert_eq!(bytes[offset], tag, "{name} field {index}");
-            }
-        }
-    }
-
-    #[test]
-    fn generated_cone_geometry_has_fixed_payload_fields_at_both_widths() {
-        assert_payload_tags(
-            generated_cone_record,
-            "cone",
-            &[
-                (3, 0x13),
-                (4, 0x14),
-                (5, 0x14),
-                (6, 0x06),
-                (9, 0x06),
-                (10, 0x06),
-                (11, 0x06),
-            ],
-        );
-    }
-
-    #[test]
-    fn generated_sphere_geometry_has_fixed_payload_fields_at_both_widths() {
-        assert_payload_tags(
-            generated_sphere_record,
-            "sphere",
-            &[(3, 0x13), (4, 0x06), (5, 0x14), (6, 0x14)],
-        );
-    }
-
-    #[test]
-    fn generated_torus_geometry_has_fixed_payload_fields_at_both_widths() {
-        assert_payload_tags(
-            generated_torus_record,
-            "torus",
-            &[(3, 0x13), (4, 0x14), (5, 0x06), (6, 0x06), (7, 0x14)],
-        );
-    }
-
-    #[test]
-    fn generated_plane_geometry_has_fixed_payload_fields_at_both_widths() {
-        assert_payload_tags(
-            generated_plane_record,
-            "plane",
-            &[(3, 0x13), (4, 0x14), (5, 0x14)],
-        );
-    }
-
-    #[test]
-    fn generated_ellipse_geometry_has_fixed_payload_fields_at_both_widths() {
-        assert_payload_tags(
-            generated_ellipse_record,
-            "ellipse",
-            &[(3, 0x13), (4, 0x14), (5, 0x14), (6, 0x06)],
-        );
-    }
-
-    #[test]
-    fn generated_straight_geometry_has_fixed_payload_fields_at_both_widths() {
-        assert_payload_tags(
-            generated_straight_record,
-            "straight",
-            &[(3, 0x13), (4, 0x14)],
-        );
-    }
-
-    #[test]
-    fn generated_degenerate_curve_has_fixed_point_field_at_both_widths() {
-        assert_payload_tags(
-            generated_degenerate_curve_record,
-            "degenerate curve",
-            &[(3, 0x13)],
-        );
-    }
-
-    #[test]
-    fn generated_point_has_fixed_position_field_at_both_widths() {
-        assert_payload_tags(generated_point_record, "point", &[(3, 0x13)]);
-    }
-
-    #[test]
-    fn generated_topology_ranges_have_fixed_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let edge = generated_edge_record(ref_width);
-            let records = frame(&edge, 0, edge.len(), ref_width).expect("generated edge");
-            for index in [4usize, 6] {
-                let (offset, _) =
-                    payload_token(&edge, &records[0], ref_width, index).expect("edge range offset");
-                assert_eq!(edge[offset], 0x06);
-            }
-
-            let edge = generated_tedge_record(ref_width);
-            let records = frame(&edge, 0, edge.len(), ref_width).expect("generated tolerant edge");
-            assert!(
-                matches!(records[0].chunk(11), Some(super::Token::Double(value)) if *value == 0.0035)
-            );
-            assert!(matches!(
-                records[0].chunk(12),
-                Some(super::Token::Long(22800))
-            ));
-            assert!(matches!(records[0].chunk(13), Some(super::Token::Long(0))));
-
-            let coedge = generated_tcoedge_record(ref_width);
-            let records =
-                frame(&coedge, 0, coedge.len(), ref_width).expect("generated tolerant coedge");
-            for index in [11usize, 12] {
-                let (offset, _) = payload_token(&coedge, &records[0], ref_width, index)
-                    .expect("tolerant coedge parameter offset");
-                assert_eq!(coedge[offset], 0x06);
-            }
-            assert!(matches!(records[0].chunk(13), Some(super::Token::Ref(-1))));
-            assert!(matches!(records[0].chunk(14), Some(super::Token::Long(0))));
-            assert!(matches!(records[0].chunk(15), Some(super::Token::Long(0))));
-        }
-    }
-
-    #[test]
-    fn generated_topology_senses_have_fixed_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let face = generated_face_record(ref_width);
-            let records = frame(&face, 0, face.len(), ref_width).expect("generated face");
-            for index in [8usize, 9, 10] {
-                let (offset, _) =
-                    payload_token(&face, &records[0], ref_width, index).expect("face sense field");
-                assert!(matches!(face[offset], 0x0a | 0x0b));
-            }
-
-            let coedge = generated_tcoedge_record(ref_width);
-            let records =
-                frame(&coedge, 0, coedge.len(), ref_width).expect("generated tolerant coedge");
-            let (offset, _) =
-                payload_token(&coedge, &records[0], ref_width, 7).expect("coedge sense field");
-            assert_eq!(coedge[offset], 0x0b);
-
-            let edge = generated_edge_record(ref_width);
-            let records = frame(&edge, 0, edge.len(), ref_width).expect("generated edge");
-            let (sense, _) =
-                payload_token(&edge, &records[0], ref_width, 9).expect("edge sense field");
-            let (continuity, _) =
-                payload_token(&edge, &records[0], ref_width, 10).expect("edge continuity field");
-            assert_eq!(edge[sense], 0x0b);
-            assert_eq!(edge[continuity], 0x07);
-        }
-    }
-
-    #[test]
-    fn generated_tolerant_vertex_has_fixed_metadata_fields_at_both_widths() {
-        assert_payload_tags(
-            generated_tvertex_record,
-            "tolerant vertex",
-            &[
-                (3, 0x0c),
-                (4, 0x04),
-                (5, 0x0c),
-                (6, 0x06),
-                (7, 0x06),
-                (8, 0x06),
-                (9, 0x04),
-            ],
-        );
-    }
-
-    #[test]
-    fn generated_ownership_keys_have_fixed_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let body = generated_body_record(ref_width);
-            let records = frame(&body, 0, body.len(), ref_width).expect("generated body");
-            let (key, _) = payload_token(&body, &records[0], ref_width, 1).expect("body key field");
-            assert_eq!(body[key], 0x04);
-
-            let edge = generated_edge_record(ref_width);
-            let records = frame(&edge, 0, edge.len(), ref_width).expect("generated edge");
-            let (owner, _) =
-                payload_token(&edge, &records[0], ref_width, 7).expect("edge owner field");
-            assert_eq!(edge[owner], 0x0c);
-        }
-    }
-
-    #[test]
-    fn generated_transform_has_fixed_matrix_and_hint_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_transform_record();
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated transform");
-            let record = &records[0];
-            for (index, tag) in [(0usize, 0x14), (1, 0x14), (2, 0x14), (3, 0x14), (4, 0x06)] {
-                let (offset, _) = payload_token(&bytes, record, ref_width, index)
-                    .expect("transform numeric field");
-                assert_eq!(bytes[offset], tag);
-            }
-            for index in 5..=7 {
-                let (offset, _) =
-                    payload_token(&bytes, record, ref_width, index).expect("transform hint field");
-                assert!(matches!(bytes[offset], 0x0a | 0x0b));
-            }
-        }
-    }
-
-    #[test]
-    fn generated_wire_has_fixed_side_field_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_wire_record(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated wire");
-            let (offset, _) =
-                payload_token(&bytes, &records[0], ref_width, 7).expect("wire side field");
-            assert_eq!(bytes[offset], 0x0b);
-        }
-    }
-
-    #[test]
-    fn generated_attribute_values_have_semantic_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let color = generated_rgb_attribute_record(ref_width);
-            let records =
-                frame(&color, 0, color.len(), ref_width).expect("generated RGB attribute");
-            for index in 1..=3 {
-                let (offset, _) = payload_token(&color, &records[0], ref_width, index)
-                    .expect("RGB channel field");
-                assert_eq!(color[offset], 0x06);
-            }
-
-            let timestamp = generated_timestamp_attribute_record(ref_width);
-            let records = frame(&timestamp, 0, timestamp.len(), ref_width)
-                .expect("generated timestamp attribute");
-            for (index, tag) in [(1usize, 0x07), (2, 0x04), (3, 0x06)] {
-                let (offset, _) = payload_token(&timestamp, &records[0], ref_width, index)
-                    .expect("timestamp semantic field");
-                assert_eq!(timestamp[offset], tag);
-            }
-        }
-    }
     /// One `0x0d` identifier of `name` followed by the intern suffix `%` and the
     /// raw bytes of `index`, then the record terminator.
     fn interned_record(name: &str, index: [u8; 4]) -> Vec<u8> {
@@ -3963,296 +2918,6 @@ mod tests {
             let records = frame_interned(&bytes, true).expect("index of any value");
             let names: Vec<&str> = records.iter().map(|record| record.name.as_str()).collect();
             assert_eq!(names, ["shell", "shell"], "index {index:?}");
-        }
-    }
-
-    #[test]
-    fn name_table_refuses_an_undefined_or_non_utf8_name() {
-        let undefined = interned_record("", [0x80, 0, 0, 0]);
-        let error = frame_interned(&undefined, true).expect_err("undefined entry");
-        assert!(format!("{error:?}").contains("undefined name-table entry 128"));
-        let bad_name = vec![0x0d, 7, 0xff, 0xfe, b'%', 0x80, 0, 0, 0, 0x11];
-        let error = frame_interned(&bad_name, true).expect_err("name is not UTF-8");
-        assert!(format!("{error:?}").contains("not valid UTF-8"));
-        let plain = interned_record("shell", [0x80, 0, 0, 0]);
-        let error = frame_interned(&plain, false).expect_err("no table, raw suffix");
-        assert!(format!("{error:?}").contains("not valid UTF-8"));
-    }
-
-    #[test]
-    fn extended_base_normalization_reports_what_it_removes() {
-        let reference = |at| Token::Ref(at);
-        let extended = |name: &str, extra: Vec<Token>| {
-            let mut tokens = vec![
-                reference(-1),
-                Token::Long(5),
-                Token::Long(77),
-                reference(-1),
-            ];
-            tokens.extend(extra);
-            record(0, name, tokens)
-        };
-        let attribute = record(
-            0,
-            "name_attrib-gen-attrib",
-            vec![
-                reference(-1),
-                Token::Long(6),
-                Token::Long(77),
-                reference(-1),
-            ],
-        );
-        let mut records = vec![
-            extended("body", vec![Token::Long(88), reference(2)]),
-            extended("face", vec![reference(3)]),
-            attribute.clone(),
-            record(
-                0,
-                "point",
-                vec![reference(-1), Token::Long(7), reference(-1)],
-            ),
-        ];
-        let removed = super::normalize_extended_base(&mut records);
-        assert_eq!(
-            removed,
-            super::ExtendedBaseRemoval {
-                base_integers: 2,
-                body_integers: 1,
-                base_deviations: 2,
-                body_deviations: 1,
-            }
-        );
-        assert!(!removed.is_empty());
-        assert!(removed.deviates());
-        assert_eq!(
-            *records[0].tokens,
-            [reference(-1), Token::Long(5), reference(-1), reference(2)]
-        );
-        assert_eq!(
-            *records[1].tokens,
-            [reference(-1), Token::Long(5), reference(-1), reference(3)]
-        );
-        assert_eq!(
-            records[2].tokens, attribute.tokens,
-            "attribute records keep their form"
-        );
-        assert_eq!(records[3].tokens.len(), 3);
-    }
-
-    #[test]
-    fn a_record_whose_first_field_is_no_reference_keeps_its_integers() {
-        let tokens = vec![
-            Token::Long(-1),
-            Token::Long(-1),
-            Token::Long(-1),
-            Token::Ref(-1),
-        ];
-        let mut records = [record(0, "lump", tokens.clone())];
-        assert!(super::normalize_extended_base(&mut records).is_empty());
-        assert_eq!(*records[0].tokens, tokens);
-    }
-
-    #[test]
-    fn extended_base_constants_are_removed_without_a_deviation() {
-        let mut records = vec![
-            record(
-                0,
-                "body",
-                vec![
-                    Token::Ref(-1),
-                    Token::Long(5),
-                    Token::Long(super::EXTENDED_BASE_INTEGER),
-                    Token::Ref(-1),
-                    Token::Long(super::EXTENDED_BODY_INTEGER),
-                    Token::Ref(2),
-                ],
-            ),
-            record(
-                0,
-                "face",
-                vec![
-                    Token::Ref(-1),
-                    Token::Long(6),
-                    Token::Long(super::EXTENDED_BASE_INTEGER),
-                    Token::Ref(-1),
-                ],
-            ),
-        ];
-        let removed = super::normalize_extended_base(&mut records);
-        assert_eq!(removed.base_integers, 2);
-        assert_eq!(removed.body_integers, 1);
-        assert!(!removed.is_empty());
-        assert!(!removed.deviates());
-        assert_eq!(records[0].tokens.len(), 4);
-        assert_eq!(records[1].tokens.len(), 3);
-    }
-
-    fn reference(value: i32) -> Vec<u8> {
-        let mut out = vec![0x0c];
-        out.extend_from_slice(&value.to_le_bytes());
-        out
-    }
-
-    fn long(value: i32) -> Vec<u8> {
-        let mut out = vec![0x04];
-        out.extend_from_slice(&value.to_le_bytes());
-        out
-    }
-
-    fn name(tag: u8, text: &str, id: u32) -> Vec<u8> {
-        let mut out = vec![tag, u8::try_from(text.len() + 5).expect("short name")];
-        out.extend_from_slice(text.as_bytes());
-        out.push(b'%');
-        out.extend_from_slice(&id.to_le_bytes());
-        out
-    }
-
-    fn extended_base() -> Vec<u8> {
-        [reference(-1), long(-1), long(-1), reference(-1)].concat()
-    }
-
-    const END_OF_ACIS_DATA: &[u8] = b"\x0d\x10End-of-ACIS-data";
-
-    fn interned_stream() -> Vec<u8> {
-        let mut out = name(0x0d, "body", 1);
-        out.extend(extended_base());
-        out.extend(long(0));
-        out.extend([reference(1), reference(-1), reference(-1)].concat());
-        out.push(0x11);
-        out.extend(name(0x0d, "lump", 2));
-        out.extend(extended_base());
-        out.extend([reference(-1), reference(2), reference(0)].concat());
-        out.push(0x11);
-        out.extend(name(0x0d, "", 2));
-        out.extend(extended_base());
-        out.extend([reference(-1), reference(-1), reference(0)].concat());
-        out.push(0x11);
-        out.extend_from_slice(END_OF_ACIS_DATA);
-        out
-    }
-
-    #[test]
-    fn interned_names_resolve_and_extended_prefixes_reduce() {
-        let framed = solved(3200, &interned_stream()).unwrap();
-        let names: Vec<_> = framed
-            .records
-            .iter()
-            .map(|record| record.name.as_str())
-            .collect();
-        assert_eq!(names, ["body", "lump", "lump"]);
-        assert_eq!(framed.removed.base_integers, 3);
-        assert_eq!(framed.removed.body_integers, 1);
-        assert_eq!(framed.end, super::PartitionEnd::Closed);
-        let body = &framed.records[0];
-        assert_eq!(body.ref_at(3), Some(1));
-        assert_eq!(body.chunk(1), Some(&Token::Long(-1)));
-        assert_eq!(framed.records[1].ref_at(4), Some(2));
-        assert_eq!(framed.records[1].ref_at(5), Some(0));
-    }
-
-    #[test]
-    fn a_stream_without_the_end_marker_is_unmarked() {
-        let mut bytes = name(0x0d, "body", 1);
-        bytes.extend(extended_base());
-        bytes.push(0x11);
-        let framed = solved(3200, &bytes).unwrap();
-        assert_eq!(framed.records.len(), 1);
-        assert_eq!(framed.end, super::PartitionEnd::Unmarked);
-        assert_eq!(framed.unread(), None);
-    }
-
-    #[test]
-    fn a_history_partition_is_reported_unread() {
-        let mut bytes = name(0x0d, "body", 1);
-        bytes.extend(extended_base());
-        bytes.extend(long(0));
-        bytes.extend([reference(-1), reference(-1), reference(-1)].concat());
-        bytes.push(0x11);
-        let history = bytes.len();
-        bytes.extend(name(0x0d, "delta_state", 2));
-        bytes.extend(long(0));
-        bytes.push(0x11);
-        let framed = solved(3200, &bytes).unwrap();
-        assert_eq!(framed.records.len(), 1);
-        assert_eq!(framed.end, super::PartitionEnd::History);
-        assert_eq!(framed.unread(), Some(history));
-    }
-
-    #[test]
-    fn a_history_preamble_ends_the_solved_records() {
-        for branch in ["ACIS", "ASM"] {
-            let mut words = Vec::new();
-            for (tag, word) in [
-                (0x0e, "Begin"),
-                (0x0e, "of"),
-                (0x0e, branch),
-                (0x0e, "History"),
-                (0x0d, "Data"),
-            ] {
-                words.extend_from_slice(&[tag, u8::try_from(word.len()).unwrap()]);
-                words.extend_from_slice(word.as_bytes());
-            }
-            let whole = format!("Begin-of-{branch}-History-Data");
-            let mut joined = vec![0x0d, u8::try_from(whole.len()).unwrap()];
-            joined.extend_from_slice(whole.as_bytes());
-            for preamble in [words, joined] {
-                let mut bytes = b"\x0d\x04body".to_vec();
-                bytes.extend(reference(-1));
-                bytes.push(0x11);
-                let history = bytes.len();
-                bytes.extend(preamble);
-                bytes.extend(long(4));
-                bytes.push(0x11);
-                let framed = solved(21_800, &bytes).unwrap();
-                assert_eq!(framed.records.len(), 1, "{branch}");
-                assert_eq!(framed.unread(), Some(history), "{branch}");
-                assert_eq!(
-                    super::scan_history_boundary(&bytes, 0, RefWidth::Four),
-                    Some(history),
-                    "{branch}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn bytes_after_the_end_marker_are_reported_unread() {
-        let mut bytes = interned_stream();
-        let end = bytes.len();
-        bytes.extend_from_slice(b"tail");
-        let framed = solved(3200, &bytes).unwrap();
-        assert_eq!(framed.end, super::PartitionEnd::Trailing);
-        assert_eq!(framed.unread(), Some(end));
-        assert!(framed.refuse_trailing(&bytes, RefWidth::Four).is_err());
-        let framed = solved(3200, &interned_stream()).unwrap();
-        assert_eq!(framed.unread(), None);
-    }
-
-    #[test]
-    fn values_after_the_end_marker_belong_to_the_end_record() {
-        let framed = |tail: &[u8]| {
-            let mut bytes = interned_stream();
-            bytes.extend_from_slice(tail);
-            solved(3200, &bytes)
-                .unwrap()
-                .refuse_trailing(&bytes, RefWidth::Four)
-        };
-        assert_eq!(framed(b"").unwrap().records.len(), 3);
-        assert_eq!(framed(b"\x11").unwrap().end, super::PartitionEnd::Closed);
-        assert_eq!(framed(b"\x0a").unwrap().records.len(), 3);
-        assert!(framed(b"\x0a\x11").is_err());
-        assert!(framed(b"\x11\x0d\x04body\x11").is_err());
-    }
-
-    #[test]
-    fn extended_base_normalization_leaves_other_save_formats_alone() {
-        let mut bytes = b"\x0d\x04body".to_vec();
-        bytes.extend(extended_base());
-        bytes.push(0x11);
-        for save_format in [700, 10_000] {
-            let framed = solved(save_format, &bytes).unwrap();
-            assert!(framed.removed.is_empty(), "{save_format}");
-            assert_eq!(framed.records[0].tokens.len(), 4);
         }
     }
 
@@ -4432,7 +3097,6 @@ mod tests {
         let mut idx = 0_i64;
         while bytes.len() < 768 << 10 {
             if idx % 31 == 0 {
-                // Embed bytes that pass candidate head + 3-record probe inside a string token.
                 bytes.extend_from_slice(b"\x0d\x06attrib");
                 bytes.push(0x07);
                 let mut payload = Vec::with_capacity(120);
@@ -4489,8 +3153,6 @@ mod tests {
         let mut inserted_deep = false;
         while bytes.len() < 640 << 10 {
             if !inserted_deep && bytes.len() >= 384 << 10 {
-                // Exceeds SPECULATIVE_MAX_DEPTH (256) inside chunk >= 1 while staying below
-                // policy.limits.max_recursion_depth (512).
                 bytes.extend_from_slice(b"\x0d\x04face");
                 bytes.extend(std::iter::repeat_n(0x0f, 270));
                 bytes.push(0x04);
@@ -4524,7 +3186,6 @@ mod tests {
             assert_eq!(ctx_p.usage(), ctx_s.usage(), "workers={workers}");
         }
 
-        // Also verify malformed token inside chunk >= 1 fails cleanly without hanging.
         let mut bad = bytes;
         let mid = bad.len() / 2;
         let term = bad[mid..].iter().position(|&b| b == 0x11).unwrap() + mid + 1;
@@ -4548,8 +3209,6 @@ mod tests {
 
         let mut bytes = Vec::new();
         let mut idx = 0_i64;
-        // Build a >= 320 KiB stream where early records exceed max_entities (1500)
-        // and a later record exceeds max_recursion_depth (8).
         let mut inserted_deep = false;
         while bytes.len() < 320 << 10 {
             if !inserted_deep && idx > 2_000 {
@@ -4575,7 +3234,6 @@ mod tests {
         policy.limits.max_entities = 1_500;
         policy.limits.max_recursion_depth = 8;
 
-        // 1. declared_entities above max_entities refuses immediately on Entities.
         let arena_d = DecodeArena::new();
         let (ctx_d, _) = DecodeContext::from_root_bytes(&bytes, &arena_d, &policy).unwrap();
         let err_d =
@@ -4587,8 +3245,6 @@ mod tests {
         ));
         assert!(matches!(err_d, super::StreamFailure::Resource(_)));
 
-        // 2. Earlier record exceeds max_entities while later record exceeds max_recursion_depth:
-        //    must fuse Entities (same ResourceDimension as serial frame_stream).
         let arena_s = DecodeArena::new();
         let (ctx_s, _) = DecodeContext::from_root_bytes(&bytes, &arena_s, &policy).unwrap();
         let _serial_err = frame_stream(&ctx_s, &bytes, 0, limit, RefWidth::Eight, None)

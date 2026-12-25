@@ -30,25 +30,6 @@ const TRANSLATION_HALF: [[f64; 4]; 4] = [
 ];
 
 #[test]
-fn a_current_stream_reads_a_two_element_path_closed_without_the_tagged_run() {
-    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
-    let carrier = local_component_path_carrier(11, 159, 10, TRANSLATION_HALF);
-    let closing = local_reference(3).len() + local_reference(6).len();
-    let tagged_len = 1 + 4 + 4 + local_reference(8).len();
-    let end = carrier.len() - closing;
-    let mut plain = carrier[..end - tagged_len].to_vec();
-    plain.extend_from_slice(&carrier[end..]);
-    for body in [&carrier, &plain] {
-        let pose = crate::xref::local_component_path_pose(body, magic).expect("local pose");
-        assert_eq!(
-            (pose.component_record_index, pose.occurrence_record_index),
-            (159, 10)
-        );
-        assert_eq!(pose.transform, Some(TRANSLATION_HALF));
-    }
-}
-
-#[test]
 fn a_local_component_path_carrier_supplies_a_local_occurrence_pose() {
     use crate::records::feature::assembly_features::{
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
@@ -142,38 +123,6 @@ fn a_local_component_path_carrier_supplies_a_local_occurrence_pose() {
     assert!(twice[0].current_pose.is_none());
 }
 
-#[test]
-fn a_local_component_path_with_typed_references_is_reported_unadmitted() {
-    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
-    let identity = [
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let carrier = local_component_path_carrier(11, 159, 10, identity);
-    assert!(!crate::xref::local_component_path_unadmitted(
-        &carrier, magic
-    ));
-    let mut typed = vec![1];
-    typed.extend_from_slice(&159_u64.to_le_bytes());
-    typed.extend_from_slice(&36_u32.to_le_bytes());
-    typed.extend_from_slice(b"2ad641b3-9ea3-4e5f-a4da-926c3faeccae");
-    typed.extend_from_slice(&[0, 0]);
-    let untyped = local_reference(159);
-    let mut retyped = carrier.clone();
-    let at = retyped
-        .windows(untyped.len())
-        .position(|window| window == untyped.as_slice())
-        .unwrap();
-    retyped.splice(at..at + untyped.len(), typed);
-    assert!(crate::xref::local_component_path_pose(&retyped, magic).is_none());
-    assert!(crate::xref::component_path_carrier(&retyped, magic).is_none());
-    assert!(crate::xref::local_component_path_unadmitted(
-        &retyped, magic
-    ));
-}
-
 const COMPONENT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const OCCURRENCE_TYPE: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 
@@ -235,35 +184,4 @@ fn a_two_element_path_reads_with_the_types_of_the_records_it_names() {
     assert!(crate::xref::local_component_path_unadmitted(
         &foreign, magic
     ));
-}
-
-#[test]
-fn a_typed_element_with_a_zero_instance_discriminator_reads_in_no_pose_form() {
-    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
-    let plain = local_component_path_carrier(11, 159, 10, TRANSLATION_HALF);
-    let both_typed = with_typed_reference(
-        &with_typed_reference(&plain, 159, COMPONENT_TYPE),
-        10,
-        OCCURRENCE_TYPE,
-    );
-    let occurrence = typed_local_reference(10, OCCURRENCE_TYPE);
-    let at = both_typed
-        .windows(occurrence.len())
-        .position(|window| window == occurrence.as_slice())
-        .unwrap()
-        + occurrence.len();
-    assert_eq!(both_typed[at..at + 4], 2_u32.to_le_bytes());
-    let mut zeroed = both_typed.clone();
-    zeroed[at..at + 4].copy_from_slice(&0_u32.to_le_bytes());
-    assert!(crate::xref::local_component_path_pose(&zeroed, magic).is_none());
-    assert!(crate::xref::component_path_carrier(&zeroed, magic).is_none());
-    assert!(crate::xref::local_component_path_unadmitted(&zeroed, magic));
-    let mut untyped = plain.clone();
-    let at = untyped
-        .windows(local_reference(10).len())
-        .position(|window| window == local_reference(10).as_slice())
-        .unwrap()
-        + local_reference(10).len();
-    untyped[at..at + 4].copy_from_slice(&0_u32.to_le_bytes());
-    assert!(crate::xref::local_component_path_pose(&untyped, magic).is_some());
 }

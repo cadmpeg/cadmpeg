@@ -26,10 +26,8 @@ use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::decode::source_carriers::SourceUnitCarriers;
 
 const EPS_COUNTERBORE_GEOMETRY: f64 = 1.0e-9;
-/// Exact-geometry threshold for degenerate counterbore lengths.
 const EPS_COUNTERBORE_EXACT_GEOMETRY: f64 = 1.0e-12;
 
-/// Transferred surfaces by native id, in the unit of the file.
 fn unique_model_surface_geometries(
     ir: &CadIr,
     source_carriers: &SourceUnitCarriers,

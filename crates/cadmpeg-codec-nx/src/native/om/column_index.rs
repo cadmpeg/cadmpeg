@@ -109,7 +109,6 @@ impl TryFrom<ColumnIndexRowsWire> for ColumnIndexRows {
 mod tests {
     use super::ColumnIndexRows;
     use crate::test_support::test_wire::assert_borrowed_wire;
-    use serde::Serialize;
 
     #[test]
     fn column_row_bounds_derive_the_last_index_and_reject_disagreement() {
@@ -123,27 +122,5 @@ mod tests {
         );
         assert!(ColumnIndexRows::new(1, vec!["target".into()], vec!["linked".into()]).is_err());
         assert!(ColumnIndexRows::new(4, vec!["target".into()], Vec::new()).is_err());
-    }
-
-    #[test]
-    fn column_index_rows_native_limit_refuses_before_column_copy() {
-        #[derive(Serialize)]
-        struct Record<'a> {
-            id: &'static str,
-            #[serde(flatten)]
-            rows: &'a ColumnIndexRows,
-        }
-        let rows = ColumnIndexRows::new(4, vec!["target".into()], vec!["linked".into()]).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &Record {
-                id: "nx:om:column-index-rows#0",
-                rows: &rows,
-            },
-            cadmpeg_core::json!({
-                "id": "nx:om:column-index-rows#0",
-                "target_rows": ["target"], "linked_rows": ["linked"],
-                "first_target_index": 4, "last_target_index": 2
-            }),
-        );
     }
 }

@@ -23,7 +23,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DatumPlane {
     pub(crate) axis: Axis,
-    /// Constant coordinate along the normal axis.
     offset: FiniteReal,
 }
 
@@ -50,11 +49,8 @@ impl DatumPlane {
 pub(crate) struct DatumPlaneRecord {
     pub(crate) id: u32,
     pub(crate) feature_id: u32,
-    /// Plane defined by the shared outline coordinate.
     plane: DatumPlane,
-    /// Second outline corner's coordinate along the plane normal.
     opposite_offset: FiniteReal,
-    /// Corner coordinates on the remaining axes, in XYZ order.
     in_plane_corners: [[Option<FiniteReal>; 2]; 2],
     pub(crate) offset_in_payload: usize,
 }

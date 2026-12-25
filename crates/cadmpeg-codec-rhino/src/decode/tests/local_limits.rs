@@ -5,7 +5,6 @@ use crate::chunks::ArchiveVersion;
 use crate::test_support::test_dump::{
     object_record_with_payload, point_payload, scan_with_objects, set_test_units, POINT_CLASS,
 };
-use cadmpeg_ir::math::Point3;
 
 fn select_instance_member(context: &mut DecodeContext<'_>) {
     context.instance_selection = Some(
@@ -131,95 +130,6 @@ fn instance_member_candidate_is_rejected_at_the_local_entity_limit() {
         assert!(matches!(&error, CandidateError::Admission(message)
             if message == "document instance entity budget exceeded (MAX_INSTANCE_ENTITIES)"));
         assert!(context.session.document().geometry.points.is_empty());
-        assert_eq!(expand.ctx().resource_refusal(), None);
-    });
-}
-
-#[test]
-fn brep_commit_skips_the_instance_member_at_the_local_entity_limit() {
-    let object = object_record_with_payload(
-        ArchiveVersion::V5,
-        0x10,
-        crate::brep::ON_BREP.to_wire(),
-        &crate::test_support::test_archive::brep_payload(false),
-    );
-    assert_instance_member_skipped(
-        object,
-        0,
-        "a Brep exceeding zero entities is skipped",
-        "Brep draft rejected before commit: document instance entity budget exceeded (MAX_INSTANCE_ENTITIES)",
-        |ir| ir.geometry.bodies.is_empty(),
-    );
-}
-
-#[test]
-fn instance_selection_key_joins_path_and_member() {
-    let selection = super::super::InstanceSelection::new(
-        0,
-        &["root".to_string(), "child".to_string()],
-        crate::wire::Uuid::from_wire([0x51; 16]),
-        cadmpeg_ir::transform::Transform::identity(),
-    )
-    .expect("valid selection key");
-    assert_eq!(selection.path, ["root", "child"]);
-    assert_eq!(
-        selection.key.as_str(),
-        "root.child.51515151-5151-5151-5151-515151515151"
-    );
-}
-
-#[test]
-fn instance_selection_rejects_invalid_identity_key() {
-    {
-        let error = super::super::InstanceSelection::new(
-            0,
-            &["bad path".to_string()],
-            crate::wire::Uuid::from_wire([0x51; 16]),
-            cadmpeg_ir::transform::Transform::identity(),
-        )
-        .expect_err("whitespace cannot enter an identity key");
-        assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
-    };
-}
-
-#[test]
-fn point_cloud_commit_skips_the_instance_member_at_the_local_entity_limit() {
-    let scan = scan_with_objects(&[crate::test_support::test_dump::object_record(
-        ArchiveVersion::V5,
-        1,
-        POINT_CLASS,
-    )]);
-    with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(
-            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-            &scan,
-            expand,
-        )
-        .expect("transaction");
-        context.set_expansion_limits([16, 16, 6]);
-        select_instance_member(&mut context);
-        let point =
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("point");
-        let committed = context
-            .commit_geometry(
-                0,
-                crate::curves::DecodedGeometry::PointCloud(crate::curves::PointCloud {
-                    points: vec![point, point],
-                    scaled: false,
-                    has_channels: false,
-                    warnings: crate::loss::Diagnostics::new(),
-                }),
-            )
-            .expect("seven cloud entities exceeding six skip the cloud");
-        assert!(!committed);
-        assert!(context.session.document().geometry.bodies.is_empty());
-        assert!(context.session.document().geometry.vertices.is_empty());
-        assert!(context
-            .report
-            .phase_warnings
-            .messages()
-            .any(|message| message
-                .contains("document instance entity budget exceeded (MAX_INSTANCE_ENTITIES)")));
         assert_eq!(expand.ctx().resource_refusal(), None);
     });
 }

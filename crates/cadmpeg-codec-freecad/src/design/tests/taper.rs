@@ -68,7 +68,6 @@ fn a_zero_taper_angle_is_the_native_no_draft_sentinel() {
     }
 }
 
-/// The objects of `result` that stay native with a loss.
 pub(super) fn native_extrusions(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<&str> {
     result
         .ir()

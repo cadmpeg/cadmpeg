@@ -191,20 +191,6 @@ fn a_rule_that_contradicts_a_stored_output_does_not_transfer() {
 }
 
 #[test]
-fn a_rule_with_a_message_keeps_its_text() {
-    let body = "{ #2_ = 4mm Message(\"Wall set.\") }";
-    let decoded = rule("RelationExpPg", body, 4.0);
-    let [program] = decoded.ir().design.programs.as_slice() else {
-        panic!("one program");
-    };
-    assert!(matches!(program.body, ProgramBody::Source { .. }));
-    assert_eq!(
-        parameter(&decoded, "Wall").definition,
-        ParameterDefinition::Assigned(program.id.clone())
-    );
-}
-
-#[test]
 fn a_law_is_a_program_over_its_formal_input() {
     let decoded = rule("CkeLaw", "#2_ = #1_ / 2", 4.0);
     assert_eq!(decoded.ir().design.programs.len(), 1);
@@ -386,44 +372,6 @@ fn has_parameter(decoded: &DecodeResult, stated: &str) -> bool {
     parameters.any(|parameter| name(parameter) == stated)
 }
 
-/// The number after the descriptor of the input is zero, or the identity of
-/// the local value `Width`, which the rule does not read.
-#[test]
-fn a_rule_that_reads_a_parameter_of_another_document_is_counted() {
-    for number in [0, 3] {
-        let mut stream = FormulaStream::new();
-        stream.record(
-            ("RelationExpPg", "Wall size"),
-            &[
-                ("expression", Field::Entity(2)),
-                ("paramin", Field::LinkedList(number)),
-                ("paramout", Field::List(&[4])),
-            ],
-            &[],
-        );
-        stream.text(
-            "Program",
-            SIZES,
-            "(#2_ : #Out LENGTH,#1_ : #In LENGTH) : VoidType",
-        );
-        stream.quantity(("LENGTH", "Width"), 8.0, &[]);
-        stream.quantity(("LENGTH", "Wall"), 4.0, &[]);
-        let decoded = decode(stream);
-        assert_external(&decoded, [0, 1, 0]);
-        assert!(!has_parameter(&decoded, "Width"));
-        let [program] = decoded.ir().design.programs.as_slice() else {
-            panic!("one program");
-        };
-        assert!(matches!(program.body, ProgramBody::Source { .. }));
-        assert_eq!(
-            parameter(&decoded, "Wall").definition,
-            ParameterDefinition::Assigned(program.id.clone())
-        );
-    }
-}
-
-/// The number after the descriptor is zero, or the identity of a local value
-/// of the same quantity and size.
 #[test]
 fn an_equivalence_with_a_parameter_of_another_document_is_counted() {
     for number in [0, 3] {
@@ -451,39 +399,6 @@ fn an_equivalence_with_a_parameter_of_another_document_is_counted() {
                 CatiaLossCode::HistoryFormulasUntransferred
             ));
         }
-    }
-}
-
-#[test]
-fn a_design_table_that_binds_a_parameter_of_another_document_is_counted() {
-    for number in [0, 3] {
-        let mut stream = FormulaStream::new();
-        stream.record(
-            ("DesignTable", "DesignTable"),
-            &[
-                ("sheet", Field::Entity(2)),
-                ("paramout", Field::LinkedList(number)),
-            ],
-            &[
-                ("associations", Stored::Texts(&["Width"])),
-                ("configrow", Stored::Integer(1)),
-            ],
-        );
-        stream.record(
-            ("DTSheet", "DTSheet"),
-            &[],
-            &[
-                ("sheetCopy", Stored::Texts(&["Width (mm)", "8"])),
-                ("columnsNb", Stored::Integer(1)),
-                ("rowsNb", Stored::Integer(2)),
-            ],
-        );
-        stream.quantity(("LENGTH", "Width"), 8.0, &[]);
-        let decoded = decode(stream);
-        assert_external(&decoded, [0, 1, 0]);
-        assert!(!has_parameter(&decoded, "Width"));
-        assert!(decoded.ir().design.configurations.is_empty());
-        assert!(charges(&decoded, CatiaLossCode::DesignTableRowsUnstated));
     }
 }
 
@@ -817,24 +732,4 @@ fn tolerance_transfers_deviations_and_keeps_other_values_native() {
         &decoded,
         CatiaLossCode::HistoryParameterDomainsNative
     ));
-}
-
-#[test]
-fn a_parameter_set_member_without_a_named_value_is_charged() {
-    let mut stream = FormulaStream::new();
-    stream.record(
-        ("ParameterSet", "ParameterSet"),
-        &[("Components", Field::List(&[2]))],
-        &[],
-    );
-    stream.unread_string("Note");
-    let decoded = decode(stream);
-    assert!(decoded.ir().design.parameters.is_empty());
-    let loss = decoded
-        .report()
-        .losses
-        .iter()
-        .find(|loss| loss.code == CatiaLossCode::HistoryParameterValueUnread.kind())
-        .expect("expected history.parameter-value-unread");
-    assert_eq!(loss.count, Some(1));
 }

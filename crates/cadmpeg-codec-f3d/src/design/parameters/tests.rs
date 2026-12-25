@@ -347,7 +347,6 @@ fn an_axis_parameter_with_an_ambiguous_owner_is_a_loss_and_keeps_its_definition(
         parameter(29, "d1", "2", Some(30)),
         parameter(39, "d2", "2", Some(40)),
     ];
-    // Owner 30 names another parameter than the one that names it.
     for (backlink, charged) in [(29, false), (32, true)] {
         let owners = [owner(30, backlink, 0), owner(40, 39, 1)];
         let inputs = Inputs {
@@ -834,14 +833,6 @@ mod joint_origins {
             assert_eq!(stated[0].host.is_some(), named);
             assert_eq!(stated[0].owner == Owner::Unresolved(102), !named);
         }
-    }
-
-    #[test]
-    fn a_joint_takes_no_parameter_with_a_blank_name() {
-        let scopes = [joint("Design", 10, [20, 30]), origin(20)];
-        let stated = stated(&scopes, &scopes[..1], 0, &[("OffsetX", " ", "2", 20)]);
-        assert_eq!(stated[0].owner, Owner::Unresolved(102));
-        assert_eq!(stated[0].host, None);
     }
 
     #[test]

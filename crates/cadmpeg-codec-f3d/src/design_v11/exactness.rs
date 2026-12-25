@@ -22,9 +22,7 @@ use crate::records::topology::construction::{
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum MarkOwner {
-    /// The path of the field starts at the operation of the feature.
     Feature(FeatureId),
-    /// The path of the field starts at the sketch entity with this key.
     SketchEntity(AnnotationKey),
 }
 
@@ -194,12 +192,8 @@ pub(super) fn selected(
 }
 
 struct Walk<'a> {
-    /// The group of each member, by its serialized name.
     members: BTreeMap<String, (u32, &'a DesignGroupSelection)>,
-    /// The groups whose set the operation states.
     stated: BTreeSet<u32>,
-    /// The groups whose members select more together, of which the operation
-    /// names a member.
     named: BTreeSet<u32>,
     native: BTreeSet<String>,
     marks: Vec<(String, Exactness)>,

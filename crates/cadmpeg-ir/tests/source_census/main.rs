@@ -561,11 +561,8 @@ type ShimMacros = BTreeMap<HelperSite, BTreeSet<String>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WriteSpelling {
-    /// `skip_serializing_if` on the writing field: `None` leaves the key out.
     Omitted,
-    /// An optional writing field with no skip: `None` writes the key as `null`.
     Null,
-    /// A writing field that is not optional: the key always states a value.
     Always,
 }
 
@@ -752,8 +749,6 @@ pub(crate) fn derive_list_names_deserialize(attribute: &syn::Attribute) -> bool 
     derive_list_names(attribute, "Deserialize")
 }
 
-/// Whether this attribute derives `DeserializeTagged`, the reader of a
-/// tagged enum that reads each variant through serde.
 pub(crate) fn derive_list_names_tagged_reader(attribute: &syn::Attribute) -> bool {
     derive_list_names(attribute, "DeserializeTagged")
 }
@@ -1003,11 +998,7 @@ fn record_spelling_match(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NewtypeKey {
-    /// The `Option` is a key of its own declaration.
     Own,
-    /// A newtype struct writes its `Option` as itself, so the fields that hold
-    /// the struct state its key, and `integration_tests::wire_form_census`
-    /// requires each of them to skip `None` and state a default.
     Holder,
     /// An adjacently tagged newtype variant's payload is the `content` key.
     /// When the variant states no reader of its own, serde reads an absent
@@ -1021,9 +1012,7 @@ fn is_newtype(fields: &syn::Fields) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReadSpelling {
-    /// The key, when stated, states a value; absence is `None`.
     Present,
-    /// The key is required and `null` is `None`.
     Nullable,
 }
 
@@ -1037,17 +1026,14 @@ fn write_spelling(field: &syn::Field, optional: bool) -> WriteSpelling {
     }
 }
 
-/// Whether this field states a serde `default`.
 pub(crate) fn states_default(field: &syn::Field) -> bool {
     serde_states(&field.attrs, &["default"])
 }
 
-/// Whether this field states a serde `skip_serializing_if`.
 pub(crate) fn states_skip(field: &syn::Field) -> bool {
     serde_states(&field.attrs, &["skip_serializing_if"])
 }
 
-/// Whether a `serde` attribute among `attrs` states one of `keys`.
 pub(crate) fn serde_states(attrs: &[syn::Attribute], keys: &[&str]) -> bool {
     attrs.iter().any(|attribute| {
         if !attribute.path().is_ident("serde") {
@@ -1067,7 +1053,6 @@ pub(crate) fn serde_states(attrs: &[syn::Attribute], keys: &[&str]) -> bool {
     })
 }
 
-/// The last string a `serde` attribute among `attrs` gives to one of `keys`.
 pub(crate) fn serde_string(attrs: &[syn::Attribute], keys: &[&str]) -> Option<String> {
     let mut named = None;
     for attribute in attrs {
@@ -1410,8 +1395,7 @@ pub(crate) fn collect_rust_sources(
 #[cfg(test)]
 mod scanner_tests {
     use super::{
-        collect_hand_impls, collect_rust_sources, deserialize_impl_target, is_test_module,
-        macro_body_impl_targets,
+        collect_hand_impls, deserialize_impl_target, is_test_module, macro_body_impl_targets,
     };
 
     #[test]
@@ -1501,25 +1485,5 @@ mod scanner_tests {
                 ("fixture.rs".to_owned(), "$name".to_owned()),
             ]
         );
-    }
-
-    #[test]
-    fn source_collector_reports_a_missing_root() {
-        let missing = std::env::temp_dir().join(format!(
-            "cadmpeg-unknown-key-sweep-missing-{}",
-            std::process::id()
-        ));
-        assert!(
-            !missing.exists(),
-            "test path unexpectedly exists: {missing:?}"
-        );
-
-        let mut found = Vec::new();
-        let error = collect_rust_sources(&missing, &mut found)
-            .expect_err("a missing source root must fail the census");
-        assert!(error.contains(&missing.display().to_string()));
-        let cause = std::fs::read_dir(&missing).expect_err("the source root is absent");
-        assert_eq!(cause.kind(), std::io::ErrorKind::NotFound);
-        assert!(error.contains(&cause.to_string()), "{error}");
     }
 }

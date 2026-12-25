@@ -12,32 +12,18 @@ use crate::design::selection::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::validate) enum Class {
-    /// A topological entity or carrier, by its name's derived kind.
     Name(NameKind),
-    /// A whole sketch.
     Sketch,
-    /// A planar sketch entity.
     SketchEntity,
-    /// A spatial sketch entity.
     SpatialSketchEntity,
-    /// A region of a sketch.
     SketchRegion,
-    /// A sketch's plane, axes, normal, or origin.
     SketchFrame,
-    /// A datum feature or a part of one.
     Datum,
-    /// A principal entity of a definition or a container.
     Principal(PrincipalEntity),
-    /// A feature as an object.
     Feature,
-    /// A feature's whole result.
     FeatureResult,
-    /// A container's whole result.
     ContainerResult,
-    /// The occurrence the pick's context names.
     Component,
-    /// A target whose kind the pick does not state: a native member, a
-    /// template input, a publication, or a name whose kind does not derive.
     Unknown,
 }
 

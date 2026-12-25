@@ -19,9 +19,7 @@ pub(crate) enum EndCondition {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TypeEnd {
-    /// Any end other than Through All and Up To Next.
     Stops,
-    /// Through All or Up To Next.
     Through,
 }
 
@@ -48,9 +46,7 @@ pub(crate) enum Family {
     Counterbore,
     Countersink,
     Tapped,
-    /// A counterbored slot.
     CounterboreSlot,
-    /// A straight slot.
     Slot,
 }
 
@@ -62,11 +58,8 @@ impl Family {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Field<T> {
-    /// No record states the field.
     Unstated,
-    /// Every record that states the field states this value.
     Stated(T),
-    /// Two records state different values.
     Conflicting,
 }
 

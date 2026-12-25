@@ -36,23 +36,17 @@ use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::{DesignExtrudeFaceRole, DesignOperandRole};
 
-/// Type of the record between a locator and its occurrence path.
 const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
 /// Bytes of one row-major 4 x 4 f64 matrix.
 const MATRIX_LEN: usize = 16 * size_of::<f64>();
-/// Most occurrence keys of one path.
 const OCCURRENCE_KEY_LIMIT: u32 = 64;
 
-/// The component that one locator of a group names.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LimitPlace {
-    /// The body context of the component.
     pub(crate) context: DesignRelaxedGuidText,
     pub(crate) place: DesignOccurrencePlace,
 }
 
-/// The two places of a termination group that selects a face in another
-/// occurrence than the one that the Extrude works in.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LimitPlaces {
     pub(crate) own: LimitPlace,
@@ -60,33 +54,21 @@ pub(crate) struct LimitPlaces {
 }
 
 impl LimitPlaces {
-    /// Whether both places are occurrences of one component.
     pub(crate) fn same_component(&self) -> bool {
         same(&self.own.context, &self.target.context)
     }
 
-    /// Whether the places are two occurrences, of two components or of one. Two
-    /// equal occurrence paths name one place.
     fn apart(&self) -> bool {
         !self.own.place.is_same_occurrence(&self.target.place)
     }
 }
 
-/// The groups that select in another occurrence than the one that their feature
-/// works in.
 #[derive(Debug, Default)]
 pub(crate) struct GroupPlaces {
-    /// The places of each termination group, by group.
     pub(crate) limits: HashMap<String, LimitPlaces>,
-    /// The components of each profile group and of each operand group of a
-    /// scope that [`places_operands`], with the id of the group.
     pub(crate) profiles: Vec<(String, DesignProfilePlaces)>,
 }
 
-/// The places of each termination group with one member whose two locators name
-/// different occurrences and whose member names the component of the second one,
-/// and the components of each profile group and of each operand group of a scope
-/// that [`places_operands`], whose two locators name different components.
 pub(crate) fn read(
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],
@@ -121,8 +103,6 @@ pub(crate) fn read(
     Ok(places)
 }
 
-/// State `profiles` on the scopes that hold their groups, where these are
-/// Extrudes or scopes that [`places_operands`].
 pub(crate) fn state_profiles(
     scopes: &mut [DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
@@ -147,9 +127,6 @@ pub(crate) fn state_profiles(
     }
 }
 
-/// Whether `scope` states the components of all its operand groups except the
-/// ones that select bodies: a Revolve, a Sweep, a Loft, or a sheet-metal feature
-/// that takes a profile.
 pub(crate) fn places_operands(scope: &DesignParameterScope) -> bool {
     matches!(
         scope.payload(),
@@ -181,11 +158,9 @@ fn same(left: &DesignRelaxedGuidText, right: &DesignRelaxedGuidText) -> bool {
     left.as_str().eq_ignore_ascii_case(right.as_str())
 }
 
-/// The records of one Design stream.
 struct Reader<'a> {
     bytes: &'a [u8],
     offsets: IndexedRecordOffsets,
-    /// The type and the type version of each record class.
     types: Vec<(String, u32)>,
 }
 
@@ -210,10 +185,6 @@ impl<'a> Reader<'a> {
         }))
     }
 
-    /// Add the places of `group` to `places`, where its two locators name
-    /// different ones: two occurrences for a termination group, two components
-    /// for the other groups. `operand` is whether a scope that
-    /// [`places_operands`] holds the group.
     fn group(
         &self,
         group: &DesignConstructionOperandGroup,
@@ -258,8 +229,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The offset, the end and the type version of the one record `index` of
-    /// the type `guid`.
     fn frame(
         &self,
         index: u32,
@@ -276,7 +245,6 @@ impl<'a> Reader<'a> {
         )
     }
 
-    /// The component that the locator `index` of the scope names.
     fn place(&self, scope: u32, index: u32) -> Option<LimitPlace> {
         let (start, end, version) =
             self.frame(index, LOCATOR_TYPE, |version| matches!(version, 2 | 3 | 5))?;
@@ -316,7 +284,6 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// The one path record that the wrapper `index` names.
     fn wrapped_path(&self, index: u32) -> Option<u32> {
         let (start, end, _) = self.frame(index, PATH_WRAPPER_TYPE_GUID, |version| version == 1)?;
         let mut at = start + path_wrapper::PATH_REFERENCE;
@@ -325,8 +292,6 @@ impl<'a> Reader<'a> {
         (one == Some(1) && at == end).then_some(path)
     }
 
-    /// The body context of the component at the end of the path `index`, and
-    /// the occurrence keys of the path.
     fn path(&self, index: u32) -> Option<(DesignRelaxedGuidText, Vec<DesignOccurrenceKey>)> {
         let (start, end, _) = self.frame(index, TYPED_OCCURRENCE_PATH_TYPE_GUID, |version| {
             version == 4
@@ -355,7 +320,6 @@ impl<'a> Reader<'a> {
         Some((context, keys))
     }
 
-    /// The context GUID that the recipe selection `index` stores.
     fn member_context(&self, index: u32) -> Option<DesignRelaxedGuidText> {
         let (start, end, version) =
             self.frame(index, SELECTION_TYPE, |version| matches!(version, 2 | 3))?;
@@ -375,7 +339,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The LP-UTF16 GUID at `at`, and the offset after it.
 fn guid(bytes: &[u8], at: usize) -> Option<(DesignRelaxedGuidText, usize)> {
     fixed_relaxed_guid_text(bytes, at).ok()?
 }
