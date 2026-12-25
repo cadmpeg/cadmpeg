@@ -11,6 +11,7 @@ use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointRe
 use crate::records::identity::Located;
 use crate::test_support::component_occurrence;
 
+mod limit_coordinates;
 mod slots;
 
 const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
@@ -365,7 +366,10 @@ fn a_revolute_about_y_states_the_stored_frames_and_its_limits_and_rest() {
             },
         )],
     );
-    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyJointLimitsAssumed.kind()]
+    );
     let joint = the_joint(&features[0]);
     let JointKind::Motion {
         motion,
@@ -471,8 +475,8 @@ fn a_slider_along_x_states_the_stored_frames_and_its_limits() {
         &[AxisLimits::Translation {
             axis: FrameAxis::X,
             limits: Some(Bounds {
-                min: Some(Dimension::Literal(Length::new(0.0).unwrap())),
-                max: Some(Dimension::Literal(Length::new(20.0).unwrap())),
+                min: Some(Dimension::Literal(Length::new(-20.0).unwrap())),
+                max: Some(Dimension::Literal(Length::new(0.0).unwrap())),
             }),
             rest: None,
         }]
@@ -575,7 +579,7 @@ fn an_offset_without_a_sense_is_charged() {
 
 #[test]
 fn a_slider_on_a_joint_origin_keeps_a_disabled_rest_as_a_source_setting() {
-    let joint = joint(
+    let mut joint = joint(
         "slide",
         50,
         JointForm::Motion(ScopeMotion {
@@ -594,6 +598,7 @@ fn a_slider_on_a_joint_origin_keeps_a_disabled_rest_as_a_source_setting() {
             ),
         ],
     );
+    joint.sense = Some(DesignJointFrameSense::Aligned);
     let motion = motion(50, &[8], Some(lanes((1, 1), 0.0, 2.0, Some((0, 1.5)))));
     let mut features = [joint_origin("origin"), unresolved("slide", &joint)];
     let losses = restate(
@@ -619,8 +624,8 @@ fn a_slider_on_a_joint_origin_keeps_a_disabled_rest_as_a_source_setting() {
         &[AxisLimits::Translation {
             axis: FrameAxis::Z,
             limits: Some(Bounds {
-                min: Some(Dimension::Literal(Length::new(0.0).unwrap())),
-                max: Some(Dimension::Literal(Length::new(20.0).unwrap())),
+                min: Some(Dimension::Literal(Length::new(-20.0).unwrap())),
+                max: Some(Dimension::Literal(Length::new(0.0).unwrap())),
             }),
             rest: None,
         }]

@@ -66,10 +66,6 @@ impl ScopeMotion {
         offset: [FiniteReal::ZERO; 3],
         limits: None,
     };
-
-    pub(crate) fn is_displaced(&self) -> bool {
-        self.angle.get() != 0.0 || self.offset.iter().any(|value| value.get() != 0.0)
-    }
 }
 
 /// The limits a scope's limit owners store, in order: radians, or

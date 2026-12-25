@@ -417,7 +417,10 @@ pub(crate) enum F3dLossCode {
     /// freedom.
     AssemblyJointLimitsUnread,
     /// Joint features whose motion record stores another maximum of a rotation
-    /// than the joint record. The feature states the range of the joint record.
+    /// than the joint record, and which state the range of the joint record.
+    /// Also joint features with a range or a rest whose coordinate depends on
+    /// the angle offset or on another freedom, stated as stored, or whose
+    /// frames have no known sense, stated for aligned frames.
     AssemblyJointLimitsAssumed,
     /// Joint offsets stated for aligned frames, where neither the scope nor the
     /// placed frames state the sense.

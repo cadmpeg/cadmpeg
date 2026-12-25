@@ -517,6 +517,8 @@ pub(super) fn project(
     let mut rigid_groups = Vec::new();
     let mut native_ranges = Vec::new();
     let mut unread_ranges = Vec::new();
+    let mut dependent_ranges = Vec::new();
+    let mut unsigned_ranges = Vec::new();
     let mut omitted = Vec::new();
     let mut unplaced_origins = Vec::new();
     let mut assumed_ranges = Vec::new();
@@ -609,6 +611,16 @@ pub(super) fn project(
                     && inputs.opposed(design).is_none())
         {
             assumed_senses.push(format!("{} (assembly joint {})", feature.id, joint.id));
+        }
+        if let (JointForm::Motion(stated), FeatureOperation::Joint(design)) =
+            (&joint.form, &operation)
+        {
+            if has_a_dependent_range(stated, design) {
+                dependent_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            }
+            if has_a_range_by_sense(stated, design) && inputs.opposed(design).is_none() {
+                unsigned_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+            }
         }
         let rigid = matches!(
             &operation,
@@ -735,6 +747,20 @@ pub(super) fn project(
             "{} Fusion joint feature(s) state the range of a rotation from the joint record, where a motion record stores another maximum: {}",
             assumed_ranges.len(),
             assumed_ranges.join(", ")
+        )));
+    }
+    if !dependent_ranges.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
+            "{} Fusion joint feature(s) state a range or a rest as stored, because its coordinate in the frame of the first connector depends on the angle offset or on another freedom: {}",
+            dependent_ranges.len(),
+            dependent_ranges.join(", ")
+        )));
+    }
+    if !unsigned_ranges.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
+            "{} Fusion joint feature(s) state a range or a rest for aligned frames, because neither their scope nor the placed frames state the sense: {}",
+            unsigned_ranges.len(),
+            unsigned_ranges.join(", ")
         )));
     }
     if !driven.is_empty() {
@@ -1062,13 +1088,15 @@ impl<'a> Site<'_, 'a> {
             source_settings,
         };
         if let JointForm::Motion(stated) = &joint.form {
-            if stated.is_displaced() && self.inputs.opposed(&design) == Some(true) {
-                if let JointKind::Motion {
-                    offset: aligned, ..
-                } = &mut design.kind
-                {
-                    *aligned = offset(stated, true);
-                }
+            let opposed = self.inputs.opposed(&design) == Some(true);
+            if let JointKind::Motion {
+                offset: placed,
+                limits,
+                ..
+            } = &mut design.kind
+            {
+                *placed = offset(stated, opposed);
+                place_limits(limits, stated, opposed);
             }
         }
         Ok(FeatureOperation::Joint(Box::new(design)))
@@ -1298,22 +1326,146 @@ impl<'a> Site<'_, 'a> {
 fn offset(stated: &ScopeMotion, opposed: bool) -> JointOffset {
     let [x, y, z] = stated.offset.map(FiniteReal::get);
     let (sin, cos) = stated.angle.get().portable_sin_cos();
-    let along = |value: f64| if opposed { value } else { 0.0 - value };
-    let length = |value: f64| Length::new(value).map(Dimension::Literal);
+    let length =
+        |axis, value| Length::new(in_first_frame(axis, value, opposed)).map(Dimension::Literal);
     JointOffset {
-        x: length(0.0 - (x * cos + y * sin)),
-        y: length(along(y * cos - x * sin)),
-        z: length(along(z)),
-        angle: Angle::new(along(stated.angle.get())).map(Dimension::Literal),
+        x: length(FrameAxis::X, x * cos + y * sin),
+        y: length(FrameAxis::Y, y * cos - x * sin),
+        z: length(FrameAxis::Z, z),
+        angle: Angle::new(in_first_frame(FrameAxis::Z, stated.angle.get(), opposed))
+            .map(Dimension::Literal),
     }
+}
+
+/// The coordinate of the second connector along or about `axis` of the first,
+/// from that of the first along or about the same axis of the second.
+fn in_first_frame(axis: FrameAxis, value: f64, opposed: bool) -> f64 {
+    if opposed && axis != FrameAxis::X {
+        value
+    } else {
+        0.0 - value
+    }
+}
+
+/// States the limits and the rest of each freedom, stored from the offset
+/// position in the frame of the second connector, in the coordinate of
+/// `offset`. A freedom whose coordinate is not independent stays as stored.
+fn place_limits(limits: &mut [AxisLimits], stated: &ScopeMotion, opposed: bool) {
+    for entry in limits {
+        let free = free_axis(entry);
+        if !is_independent(stated, free) {
+            continue;
+        }
+        let (axis, at_offset) = match free {
+            FreeAxis::Rotation(FrameAxis::Z) => (FrameAxis::Z, stated.angle.get()),
+            FreeAxis::Rotation(axis) => (axis, 0.0),
+            FreeAxis::Translation(axis) => {
+                let [x, y, z] = stated.offset.map(FiniteReal::get);
+                let along = match axis {
+                    FrameAxis::X => x,
+                    FrameAxis::Y => y,
+                    FrameAxis::Z => z,
+                };
+                (axis, along)
+            }
+            FreeAxis::Ball => continue,
+        };
+        let place = |value: f64| in_first_frame(axis, at_offset + value, opposed);
+        let reversed = in_first_frame(axis, 1.0, opposed) < 0.0;
+        match entry {
+            AxisLimits::Rotation { limits, rest, .. } => {
+                let place = |value: Angle| Angle::new(place(value.get()));
+                *limits = limits
+                    .as_ref()
+                    .and_then(|bounds| placed_bounds(bounds, reversed, place));
+                *rest = placed_literal(rest.as_ref(), place).map(Dimension::Literal);
+            }
+            AxisLimits::Translation { limits, rest, .. } => {
+                let place = |value: Length| Length::new(place(value.get()));
+                *limits = limits
+                    .as_ref()
+                    .and_then(|bounds| placed_bounds(bounds, reversed, place));
+                *rest = placed_literal(rest.as_ref(), place).map(Dimension::Literal);
+            }
+        }
+    }
+}
+
+fn placed_bounds<Q: Copy + PartialOrd>(
+    bounds: &Bounds<Q>,
+    reversed: bool,
+    place: impl Fn(Q) -> Option<Q> + Copy,
+) -> Option<Bounds<Q>> {
+    let min = placed_literal(bounds.min.as_ref(), place);
+    let max = placed_literal(bounds.max.as_ref(), place);
+    let (min, max) = if reversed { (max, min) } else { (min, max) };
+    Bounds::literal(min, max).ok().flatten()
+}
+
+fn placed_literal<Q: Copy>(
+    value: Option<&Dimension<Q>>,
+    place: impl Fn(Q) -> Option<Q>,
+) -> Option<Q> {
+    match value {
+        Some(Dimension::Literal(value)) => place(*value),
+        _ => None,
+    }
+}
+
+fn free_axis(entry: &AxisLimits) -> FreeAxis {
+    match entry {
+        AxisLimits::Rotation { axis, .. } => FreeAxis::Rotation(*axis),
+        AxisLimits::Translation { axis, .. } => FreeAxis::Translation(*axis),
+    }
+}
+
+/// Whether the angle offset and the other freedoms of the joint leave the
+/// coordinate of `free` in the first frame unchanged.
+fn is_independent(stated: &ScopeMotion, free: FreeAxis) -> bool {
+    let (axis, turned) = match free {
+        FreeAxis::Rotation(axis) => (axis, false),
+        FreeAxis::Translation(axis) => (
+            axis,
+            matches!(
+                &stated.kind,
+                JointMotion::Cylindrical { axis: turn }
+                | JointMotion::Planar { axis: turn }
+                | JointMotion::PinSlot { axis: turn, .. } if *turn != axis
+            ),
+        ),
+        FreeAxis::Ball => return false,
+    };
+    !turned && (axis == FrameAxis::Z || stated.angle.get() == 0.0)
+}
+
+fn stated_limits(design: &Joint) -> &[AxisLimits] {
+    match &design.kind {
+        JointKind::Motion { limits, .. } => limits,
+        _ => &[],
+    }
+}
+
+fn has_a_dependent_range(stated: &ScopeMotion, design: &Joint) -> bool {
+    stated_limits(design)
+        .iter()
+        .any(|entry| !is_independent(stated, free_axis(entry)))
+}
+
+/// Whether the coordinate of a range or a rest differs between aligned and
+/// opposed frames.
+fn has_a_range_by_sense(stated: &ScopeMotion, design: &Joint) -> bool {
+    stated_limits(design).iter().map(free_axis).any(|free| {
+        is_independent(stated, free)
+            && !matches!(
+                free,
+                FreeAxis::Rotation(FrameAxis::X) | FreeAxis::Translation(FrameAxis::X)
+            )
+    })
 }
 
 fn leaves_a_range_unread(motion: &DesignJointMotion, operation: &FeatureOperation) -> bool {
     let limits = match operation {
-        FeatureOperation::Joint(design) => match &design.kind {
-            JointKind::Motion { limits, .. } => limits.as_slice(),
-            _ => &[],
-        },
+        FeatureOperation::Joint(design) => stated_limits(design),
         _ => &[],
     };
     let stated = |code| {
@@ -1417,7 +1569,8 @@ fn insert_driven_values(motion: &DesignJointMotion, native_options: &mut NativeO
 /// The limits and rest of each freedom of a joint, from its motion's lanes
 /// and its scope's stored limits. A value no free axis holds goes to
 /// `native_options`; a rest stored with its flag cleared goes to
-/// `source_settings` (§6.7, Kinds).
+/// `source_settings` (§6.7, Kinds). Every value is as stored, from the offset
+/// position (`place_limits`).
 fn limits(
     stated: &ScopeMotion,
     motion: Option<&DesignJointMotion>,

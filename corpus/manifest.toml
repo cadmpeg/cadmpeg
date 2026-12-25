@@ -4943,6 +4943,30 @@ sha256 = "b8b10e17fca95332e87f077077961f97782ae17d0f65300d7218503bc277eb7a"
 notes = "CC0 Part Design with two components, each with one extruded body, joined by a revolute joint with angle limits -30 to 60 degrees; the second component stands turned by 40 degrees. Its Assemble scope stores two associated tail references (the scope and its second connector's construction) and a closing self-reference."
 
 [[file]]
+filename = "f3d/joint_revolute_angle_offset_limits.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-25"
+license = "CC0-1.0"
+sha256 = "fa671e24a6368263acf28be5251c6076e9b47342d9df0ce05334107c44e32d63"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block and a 10 mm cube, joined by a revolute joint about z with the angle offset 20 degrees and the limits -30 to 60 degrees. The joint is driven to 25 degrees, and the position is captured."
+
+[[file]]
+filename = "f3d/joint_slider_offset_limits.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-25"
+license = "CC0-1.0"
+sha256 = "cba04a48530271579315becd9320180cf3f850b3c44039fd463af77b7bea966c"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block and a 10 mm cube, joined by a slider along z with the Z offset 5 mm and the limits -5 to 15 mm. The joint is driven to 6 mm, and the position is captured."
+
+[[file]]
 filename = "f3d/joint_suppressed.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
