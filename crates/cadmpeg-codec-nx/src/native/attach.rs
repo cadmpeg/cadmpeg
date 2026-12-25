@@ -69,9 +69,11 @@ use crate::native::history::BodyWriterHistory;
 use crate::native::om::display_color::RmDisplayColorAssignment;
 use crate::native::om::ARRANGEMENTS_ENTRY;
 use crate::native::operation::{
-    ArrangementRecord, Block, BlockSize, BodyOperand, Definition, Extrude, ExtrudeForm, History,
-    Operation, ParameterUse, PrimitiveMode, ResultMembers, ResultState, SketchEntityContent,
-    SketchEntityKind, SketchEntityRecord, SketchRecord, WaveSource,
+    ArrangementRecord, Block, BlockSize, BodyOperand, ChamferRecord, Cylinder, Definition,
+    DraftRecord, EdgeBlend, Extrude, ExtrudeForm, History, MirrorFeatureRecord, Operation,
+    ParameterUse, PrimitiveMode, ResultMembers, ResultState, Revolve, ShellRecord,
+    SketchEntityContent, SketchEntityKind, SketchEntityRecord, SketchRecord, Sweep, TubeSection,
+    WaveSource,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
 
@@ -1097,6 +1099,14 @@ fn attach_feature_operations(
     let model_projection =
         model_projection::ModelProjection::build(&scan.container, &ir.tolerances);
     let features = &model.features;
+    let mut sketch_ids_by_offset = BTreeMap::<u64, SketchId>::new();
+    for label in &features.feature_operation_labels {
+        if label.value == "SKETCH" {
+            if let Ok(id) = sketch_id(label) {
+                sketch_ids_by_offset.insert(label.source_offset, id);
+            }
+        }
+    }
     let mut symbolic_threads =
         symbolic_thread::threads(ctx, ir, &features.feature_symbolic_threads)?;
     let parasolid_group_members = cadmpeg_core::decode::unique_index(
@@ -1829,11 +1839,14 @@ fn attach_feature_operations(
             let structured_construction = extrude_32_constructions_by_operation
                 .get(label.id.as_str())
                 .map(|construction| construction.id.as_str());
+            let resolved_extrude = model_projection.extrudes.get(&label.source_offset);
             Some(extrude_definition(
                 construction_profile,
                 structured_construction,
                 new_body,
                 &output_kinds,
+                resolved_extrude,
+                &sketch_ids_by_offset,
             ))
         } else {
             None
@@ -1987,9 +2000,20 @@ fn attach_feature_operations(
                 record.is_some_and(|record| terminal_counts.get(record.id.as_str()) == Some(&1))
                     && !related_operations.contains(label.id.as_str()),
             );
+            let resolved_blend = EdgeBlend {
+                radius_expression: model_projection
+                    .blends
+                    .get(&label.source_offset)
+                    .map(|b| b.radius_expression.clone()),
+            };
             let fallback_definition = match history_definition {
                 Some(definition) => Some(definition),
-                None => body_writing_definition(&label.value, retained_operation_body_writes, mode),
+                None => body_writing_definition(
+                    &label.value,
+                    retained_operation_body_writes,
+                    mode,
+                    resolved_blend.clone(),
+                ),
             };
             if let Some(definition) = fallback_definition {
                 definition
@@ -2001,6 +2025,65 @@ fn attach_feature_operations(
                     .chain(packaged.into_iter().flatten())
                     .copied()
                     .collect();
+                let resolved_revolve = model_projection
+                    .revolves
+                    .get(&label.source_offset)
+                    .map(|r| Revolve {
+                        sketch: r
+                            .sketch_label_offset
+                            .and_then(|off| sketch_ids_by_offset.get(&off).cloned()),
+                        axis: r.axis.clone(),
+                        start_angle_expression: r.start_angle_expression.clone(),
+                        end_angle_expression: r.end_angle_expression.clone(),
+                        boolean: r.boolean,
+                    })
+                    .unwrap_or_default();
+                let resolved_sweep = model_projection
+                    .tubes
+                    .get(&label.source_offset)
+                    .map(|t| Sweep {
+                        tube: Some(TubeSection {
+                            outer_diameter_expression: t.outer_diameter_expression.clone(),
+                            inner_diameter_expression: t.inner_diameter_expression.clone(),
+                        }),
+                        boolean: t.boolean,
+                    })
+                    .unwrap_or_default();
+                let resolved_chamfer = ChamferRecord {
+                    size: model_projection.chamfers.get(&label.source_offset).cloned(),
+                };
+                let resolved_shell = ShellRecord {
+                    thickness_expression: model_projection
+                        .shells
+                        .get(&label.source_offset)
+                        .map(|s| s.thickness_expression.clone()),
+                };
+                let resolved_draft = model_projection
+                    .drafts
+                    .get(&label.source_offset)
+                    .map(|d| DraftRecord {
+                        angle_expression: d.angle_expression.clone(),
+                        pull: d.pull,
+                        neutral: d.neutral.clone(),
+                    })
+                    .unwrap_or_default();
+                let resolved_mirror = MirrorFeatureRecord {
+                    plane: model_projection
+                        .mirrors
+                        .get(&label.source_offset)
+                        .map(|m| m.plane.clone()),
+                };
+                let resolved_cylinder = model_projection
+                    .cylinders
+                    .get(&label.source_offset)
+                    .map(|c| Cylinder {
+                        mode,
+                        origin: Some(c.origin),
+                        axis: Some(c.axis),
+                        diameter_expression: Some(c.diameter_expression.clone()),
+                        height_expression: Some(c.height_expression.clone()),
+                    })
+                    .unwrap_or_default();
                 label_definition(
                     &label.value,
                     LabelSources {
@@ -2038,6 +2121,14 @@ fn attach_feature_operations(
                             .feature_swp104_parameter_classes
                             .get(label.id.as_str())
                             .map(String::as_str),
+                        revolve: resolved_revolve,
+                        sweep: resolved_sweep,
+                        blend: resolved_blend,
+                        chamfer: resolved_chamfer,
+                        shell: resolved_shell,
+                        draft: resolved_draft,
+                        mirror: resolved_mirror,
+                        cylinder: resolved_cylinder,
                     },
                 )
             }
@@ -2795,6 +2886,8 @@ fn extrude_definition(
     structured_construction: Option<&str>,
     new_body: bool,
     output_kinds: &[cadmpeg_ir::topology::BodyKind],
+    resolved: Option<&crate::om::feature_constructions::ResolvedExtrude>,
+    sketch_ids_by_offset: &BTreeMap<u64, SketchId>,
 ) -> Definition {
     let profile = match (construction_profile, structured_construction) {
         (Some(construction), None) | (None, Some(construction)) => Some(construction.to_owned()),
@@ -2817,8 +2910,15 @@ fn extrude_definition(
         }
         _ => None,
     };
+    let sketch = resolved
+        .and_then(|r| r.sketch_label_offset)
+        .and_then(|off| sketch_ids_by_offset.get(&off).cloned());
     Definition::Extrude(Extrude {
         profile,
+        sketch,
+        direction: resolved.and_then(|r| r.direction),
+        limits: resolved.and_then(|r| r.limits.clone()),
+        boolean: resolved.and_then(|r| r.boolean),
         new_body,
         form,
     })
