@@ -8,8 +8,9 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::without_faces_and_bodies;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::ids::{CurveId, PointId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, BodyKind, Edge, IncreasingParameterInterval, Point, ShellMember};
@@ -17,8 +18,10 @@ use cadmpeg_ir::CadIr;
 
 use super::records::TopologyIndex;
 use super::{
-    closed_edge_full_period, complete_regions, complete_shells, degrade, edge_span, flatten_curve,
-    is_decoder_free_geometry_body, ownership, same_range, solved_curve, vertex_point_id,
+    close_point_with_tolerance, closed_edge_full_period, complete_regions, complete_shells,
+    degrade, edge_span, edge_topology_tolerance, finite_or_refusal, flatten_curve,
+    is_decoder_free_geometry_body, ownership, point_position, same_range, solved_curve,
+    vertex_point_id,
 };
 use crate::loss::IgesLossCode;
 
@@ -61,10 +64,11 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
         let Some(members) = members(&index, body) else {
             continue;
         };
-        let mut written = 0_usize;
+        let mut edges = 0_usize;
         for member in members {
             match member {
                 ShellMember::WireEdge { id } => {
+                    edges += 1;
                     let Some(edge) = index.edges.get(id.as_str()).copied() else {
                         continue;
                     };
@@ -80,7 +84,6 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
                             }
                             collect_constituents(&index, &curve, &mut free.constituents);
                             free.curves.push(curve);
-                            written += 1;
                         }
                         Err(error) if degrade::ends_the_write(&error) => return Err(error),
                         Err(error) => {
@@ -100,8 +103,8 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
             }
         }
         losses.push(IgesLossCode::WriterWireBodyUnjoined.note(format!(
-            "IGES defines no body without faces: the edges of wire body {} are written as \
-             {written} independent curve(s), and the file does not state which curves meet or \
+            "IGES defines no body without faces: each of the {edges} edge(s) of wire body {} \
+             becomes an independent curve, and the file does not state which curves meet or \
              belong together",
             body.id
         )));
@@ -113,7 +116,7 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
     }
     let mut document = ir.clone();
     document.geometry = without_bodies(ir, &restated)?;
-    state(&mut document, free)?;
+    losses.extend(state(ir, &mut document, free)?);
     Ok((Cow::Owned(document), losses))
 }
 
@@ -171,7 +174,7 @@ fn members<'ir>(index: &TopologyIndex<'ir>, body: &Body) -> Option<Vec<&'ir Shel
     Some(members)
 }
 
-/// The solved carrier of `edge` over the range of the edge.
+/// The carrier of `edge` over the range of the edge.
 fn trimmed_carrier(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
@@ -208,13 +211,31 @@ fn trimmed_carrier(
         whole
     };
     let mut trimmed = curve.clone();
-    trimmed.geometry = CurveGeometry::Solved(solved.clone());
     // A composite states the interval that its pieces lie in, not a trim, and
     // `edge_span` admits an edge only over all of them.
     if !matches!(
         geometry,
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
     ) {
+        if let Some(ends) = &edge.ends {
+            let tolerance = edge_topology_tolerance(index, edge)?;
+            for (vertex, parameter) in [(&ends.start, range[0]), (&ends.end, range[1])] {
+                let stated = point_position(index, &vertex_point_id(index, vertex)?)?.get();
+                let reached = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
+                    EvaluationAdmission::Write(ctx),
+                    &geometry,
+                    parameter,
+                ))?;
+                if reached
+                    .is_none_or(|point| !close_point_with_tolerance(point.get(), stated, tolerance))
+                {
+                    return Err(CodecError::malformed(format_args!(
+                        "IGES edge {} endpoints disagree with its curve parameter range",
+                        edge.id
+                    )));
+                }
+            }
+        }
         trimmed.parameter_range = Some(
             IncreasingParameterInterval::from_finite_endpoints(range).ok_or_else(|| {
                 CodecError::malformed(format_args!(
@@ -247,7 +268,7 @@ fn collect_constituents<'ir>(
 }
 
 /// The curves that `curve` lists as a composite.
-fn listed(curve: &Curve) -> Vec<CurveId> {
+pub(super) fn listed(curve: &Curve) -> Vec<CurveId> {
     match curve.geometry.solved().map(SolvedCurveGeometry::unplaced) {
         Some(SolvedCurveGeometry::Composite { segments, .. }) => segments
             .iter()
@@ -257,10 +278,25 @@ fn listed(curve: &Curve) -> Vec<CurveId> {
     }
 }
 
-/// Adds `free` to `document`. A curve keeps its id where the document no
-/// longer holds one with it, and takes a new one otherwise.
-fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<(), CodecError> {
+/// Adds `free` to `document`, which `ir` is restated as. A curve or point keeps
+/// its id where the document no longer holds one with it, and takes a new one
+/// otherwise. A construction that left with its curve is charged
+/// `geometry.procedural-reduced`: the free curve states its solved form.
+fn state(
+    ir: &CadIr,
+    document: &mut CadIr,
+    free: FreeRecords<'_>,
+) -> Result<Option<LossNote>, CodecError> {
     let geometry = &mut document.geometry;
+    let mut reduced = BTreeSet::new();
+    let mut solved = |curve: &mut Curve| {
+        if let Some(construction) = curve.geometry.procedural_construction() {
+            reduced.insert(construction.as_str().to_owned());
+        }
+        if let Some(solved) = curve.geometry.solved().cloned() {
+            curve.geometry = CurveGeometry::Solved(solved);
+        }
+    };
     let mut curves = geometry
         .curves
         .iter()
@@ -269,13 +305,12 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<(), CodecError> 
     for child in free.constituents {
         if curves.insert(child.id.clone()) {
             let mut child = child.clone();
-            if let Some(solved) = child.geometry.solved().cloned() {
-                child.geometry = CurveGeometry::Solved(solved);
-            }
+            solved(&mut child);
             geometry.curves.push(child);
         }
     }
     for mut curve in free.curves {
+        solved(&mut curve);
         let stated = curve.id.clone();
         let mut ordinal = 0_usize;
         while !curves.insert(curve.id.clone()) {
@@ -291,11 +326,33 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<(), CodecError> 
         .map(|point| point.id.clone())
         .collect::<BTreeSet<_>>();
     for point in free.points {
-        if points.insert(point.id.clone()) {
-            geometry.points.push(point.clone());
+        let mut id = point.id.clone();
+        let mut ordinal = 0_usize;
+        while !points.insert(id.clone()) {
+            ordinal += 1;
+            id = PointId::try_from(format!("{}{RESTATED}{ordinal}", point.id))
+                .map_err(CodecError::malformed)?;
         }
+        geometry.points.push(Point::new(id, point.position(), None));
     }
-    Ok(())
+    let gone = ir
+        .geometry
+        .procedural_curves
+        .iter()
+        .filter(|procedural| {
+            reduced.contains(procedural.id.as_str())
+                && !geometry
+                    .procedural_curves
+                    .iter()
+                    .any(|kept| kept.id == procedural.id)
+        })
+        .count();
+    Ok((gone != 0).then(|| {
+        IgesLossCode::ProceduralReduced.note(format!(
+            "{gone} procedural curve definition(s) of wire bodies were reduced to writable solved \
+             carriers"
+        ))
+    }))
 }
 
 /// The name, color, and visibility of `body`, which no entity can state.

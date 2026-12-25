@@ -986,7 +986,12 @@ fn synthesize(
         ));
     }
 
-    let minimum_resolution = minimum_resolution_for_output(ctx, &index)?;
+    // The curves of a wire body state no tolerance, but its edges and vertices
+    // do.
+    let minimum_resolution = match &unwired {
+        Cow::Borrowed(_) => minimum_resolution_for_output(ctx, &index)?,
+        Cow::Owned(_) => minimum_resolution_for_output(ctx, &TopologyIndex::new(placed.as_ref()))?,
+    };
     if let Some(loss) = minimum_resolution_loss(ir, minimum_resolution) {
         losses.push(loss);
     }
@@ -1102,6 +1107,7 @@ fn append_free_edge(
     }
     let geometry = flatten_curve(solved_curve(curve)?)?;
     let span = edge_span(ctx, index, edge, &geometry)?;
+    let first = entities.len();
     let curve_index = append_curve_entity(
         ctx,
         entities,
@@ -1116,6 +1122,7 @@ fn append_free_edge(
             reference_offset: 0,
         },
     )?;
+    ensure_version_support(&entities[first..], version)?;
     mark_curve_descendants(ir, curve_id, consumed_curves)?;
     let mut restated = vec![edge.id.as_str().to_owned()];
     for vertex in edge.vertices() {
@@ -7578,8 +7585,16 @@ fn append_unowned_curves(
         ownership,
         ignored,
     } = request;
+    // A curve that a composite lists comes after the composites: a composite
+    // that is written consumes it.
+    let listed = ir
+        .geometry
+        .curves
+        .iter()
+        .flat_map(wire_bodies::listed)
+        .collect::<BTreeSet<_>>();
     let mut curves = ir.geometry.curves.iter().collect::<Vec<_>>();
-    curves.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
+    curves.sort_by_key(|curve| (listed.contains(&curve.id), curve.id.as_str()));
     let line_forms = source_line_forms(token, ir);
     let mut ignored_curves = 0_usize;
     let mut dependent = Vec::new();
@@ -7602,6 +7617,7 @@ fn append_unowned_curves(
             "curve",
             curve.id.as_str(),
             |entities, _| {
+                let first = entities.len();
                 let geometry = flatten_curve(solved_curve(curve)?)?;
                 let form = match source_sequence(curve.source_object.as_ref())
                     .and_then(|sequence| line_forms.get(&sequence))
@@ -7635,6 +7651,7 @@ fn append_unowned_curves(
                         reference_offset: 0,
                     },
                 )?;
+                ensure_version_support(&entities[first..], version)?;
                 mark_curve_descendants(ir, &curve.id, consumed)?;
                 Ok(())
             },

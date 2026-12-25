@@ -5,7 +5,9 @@ use super::assert_charged;
 use crate::loss::IgesLossCode;
 use crate::test_support::decode;
 use crate::test_support::plan_at;
-use crate::test_support::test_curves_and_surfaces::{composite_curve_with_join_gap, line_file};
+use crate::test_support::test_curves_and_surfaces::{
+    composite_curve_with_join_gap, line_file, mixed_analytic_composite_curve_file,
+};
 use crate::writer::same_float;
 use crate::IgesVersion;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -249,6 +251,72 @@ fn a_named_wire_body_is_written_as_its_curves() {
     );
 }
 
+#[test]
+fn a_composite_edge_of_a_wire_body_is_written_once_with_its_constituents() {
+    let decoded = decode(mixed_analytic_composite_curve_file());
+    let mut ir = decoded.ir().clone();
+    let whole = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
+    // Constituents that no source entity marks as dependent, with ids that
+    // sort before that of the composite.
+    for curve in &mut ir.geometry.curves {
+        curve.source_object = None;
+    }
+    ir.geometry.bodies[0].name = Some("Owned wire".into());
+    for version in [IgesVersion::V4_0, IgesVersion::V5_3] {
+        let generated = crate::writer::tests::synthesize(&ir, version).expect("synthesis");
+        assert_eq!(generated.counts, whole.counts, "{version:?}");
+    }
+}
+
+#[test]
+fn a_constructed_curve_of_a_wire_body_is_written_in_its_solved_form_with_a_loss() {
+    use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::ProceduralCurve;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let decoded = decode(line_file(0));
+    let mut ir = decoded.ir().clone();
+    ir.geometry.bodies[0].name = Some("Owned wire".into());
+    let construction = cadmpeg_ir::ids::ProceduralCurveId::mint("test:model:construction#wire")
+        .expect("valid identity");
+    let curve = &mut ir.geometry.curves[0];
+    let id = curve.id.clone();
+    curve.geometry = CurveGeometry::Procedural {
+        construction: construction.clone(),
+        cache: curve.geometry.solved().cloned(),
+    };
+    let helix = HelixCurveConstruction::try_new(
+        [0.0, 1.0],
+        HelixFrame {
+            center: Point3::new(0.0, 0.0, 0.0),
+            major: Vector3::new(6.0, 0.0, 0.0),
+            minor: Vector3::new(0.0, 6.0, 0.0),
+            pitch: Vector3::new(0.0, 0.0, 2.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+        },
+        0.0,
+        None,
+    )
+    .expect("a helix curve");
+    ir.geometry
+        .add_procedural_curve(
+            &id,
+            ProceduralCurve::new(construction, ProceduralCurveDefinition::Helix(helix)),
+        )
+        .expect("the construction defines the curve");
+
+    let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
+    assert!(generated.losses.iter().any(|loss| {
+        loss.code == IgesLossCode::ProceduralReduced.kind()
+            && loss.message.starts_with("1 procedural curve definition(s)")
+    }));
+    assert_eq!(
+        loose_segments(decode(generated.bytes).ir()),
+        [[[1.0, 2.0, 3.0], [4.0, 6.0, 3.0]]]
+    );
+}
+
 /// The end positions of each edge that no face uses, in order.
 fn loose_segments(ir: &cadmpeg_ir::CadIr) -> Vec<[[f64; 3]; 2]> {
     let used = ir
@@ -378,19 +446,21 @@ fn a_wire_body_beside_a_solid_is_written_as_trimmed_curves_in_its_place() {
             .bodies
             .last_mut()
             .expect("the wire body")
-            .transform = (shift != 0.0).then(|| {
-            cadmpeg_ir::transform::Transform::affine([
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, shift],
-            ])
-        });
+            .transform = (shift != 0.0)
+            .then(|| {
+                cadmpeg_ir::transform::Transform::affine([
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, shift],
+                ])
+            })
+            .flatten();
         let moved = |[x, y, z]: [f64; 3]| [x, y, z + shift];
         let mut expected = [[start, middle], [middle, end]].map(|segment| segment.map(moved));
         expected.sort_by(|left, right| left.partial_cmp(right).expect("finite positions"));
         for version in [IgesVersion::V5_0, IgesVersion::V5_3] {
             let plan = plan_at(version, &ir, None).unwrap();
-            assert_charged(&plan, "iges/writer.wire-body-unjoined", "2 independent");
+            assert_charged(&plan, "iges/writer.wire-body-unjoined", "3 edge(s)");
             assert_charged(
                 &plan,
                 "iges/writer.free-geometry-omitted",
