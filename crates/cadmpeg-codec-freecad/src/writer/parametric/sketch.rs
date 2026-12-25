@@ -58,7 +58,7 @@ pub(super) struct SketchPlan {
 /// Millimetres from the stated point of an infinite line to each written end.
 const INFINITE_LINE_REACH_MM: f64 = 50.0;
 
-/// The ends of the segment that FreeCAD gets for the infinite line through
+/// The ends of the segment that `FreeCAD` gets for the infinite line through
 /// `through` along `direction`: a sketch there has no line without ends.
 fn segment_of(through: FinitePoint2, direction: UnitVector2) -> Option<[FinitePoint2; 2]> {
     let (at, [du, dv]) = (through.get(), direction.get());

@@ -201,8 +201,9 @@ fn free_ends(
 }
 
 /// Ties the ends of two curves that lie at one place where the source states no
-/// joint: SolidCraft closes a profile over untied ends, but an edited dimension
-/// then moves one curve away from the profile. Returns the number of joints.
+/// joint: `SolidCraft` closes a profile over untied ends, but an edited
+/// dimension then moves one curve away from the profile. Returns the number of
+/// joints.
 fn assume_joints(
     ends: &[CurveEnd],
     entities: &SketchEntityMap,
