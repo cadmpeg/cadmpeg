@@ -1187,6 +1187,12 @@ fn body_and_face_looks_colour_the_cached_body() {
         .unwrap();
     assert_eq!(look["name"], "Blue");
     assert_eq!(look["properties"]["metallic"], 0.25);
+    let mass = &model["mass_properties"][0];
+    assert_eq!(
+        mass["target"]["entity"]["body"],
+        json!(geometry.bodies[0].id)
+    );
+    assert_eq!(mass["material"], model["physical_materials"][0]["id"]);
     // 1.2 g/cm³ in the neutral kg/mm³.
     let density = model["physical_materials"][0]["density"].as_f64().unwrap();
     assert!((density - 1.2e-6).abs() < 1e-18, "{density}");
@@ -1448,12 +1454,6 @@ fn a_canvas_image_decodes_to_an_embedded_asset() {
 }
 
 #[test]
-fn the_relation_joints_parallel_perpendicular_and_angle_have_neutral_families() {
-    let identity = json!([
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-#[test]
 fn an_image_or_point_member_that_does_not_expand_keeps_the_document() {
     let png = b"\x89PNG\r\n\x1a\nimage";
     let (image, points) = (blob_name(png, "png"), blob_name(png, "points"));
@@ -1483,6 +1483,12 @@ fn an_image_or_point_member_that_does_not_expand_keeps_the_document() {
     }
 }
 
+#[test]
+fn the_relation_joints_parallel_perpendicular_and_angle_have_neutral_families() {
+    let identity = json!([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
         [0.0, 0.0, 0.0, 1.0]
     ]);
     let snap = json!({"type": "point", "point": [0.0, 0.0, 0.0]});
