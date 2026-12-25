@@ -184,3 +184,76 @@ fn turns_that_share_the_outside_names_drop_the_same_records() {
     assert!(!holds(first.surface));
     assert!(holds(second.surface));
 }
+
+/// A unit cube whose first curve has a construction, with the id of the curve
+/// and of the construction.
+fn cube_with_a_constructed_curve() -> (crate::CadIr, String, String) {
+    use crate::geometry::helix::{HelixCurveConstruction, HelixFrame};
+    use crate::geometry::procedural_curves::ProceduralCurveDefinition;
+    use crate::geometry::ProceduralCurve;
+    use crate::math::{Point3, Vector3};
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    crate::examples::add_document_root(&mut ir);
+    let helix = HelixCurveConstruction::try_new(
+        [0.0, 1.0],
+        HelixFrame {
+            center: Point3::new(0.0, 0.0, 0.0),
+            major: Vector3::new(6.0, 0.0, 0.0),
+            minor: Vector3::new(0.0, 6.0, 0.0),
+            pitch: Vector3::new(0.0, 0.0, 2.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+        },
+        0.0,
+        None,
+    )
+    .unwrap();
+    let construction = crate::ids::ProceduralCurveId::mint("test:model:construction#edge").unwrap();
+    let curve = ir.geometry.curves[0].id.clone();
+    ir.geometry
+        .add_procedural_curve(
+            &curve,
+            ProceduralCurve::new(
+                construction.clone(),
+                ProceduralCurveDefinition::Helix(helix),
+            ),
+        )
+        .unwrap();
+    (
+        ir,
+        curve.as_str().to_owned(),
+        construction.as_str().to_owned(),
+    )
+}
+
+#[test]
+fn a_construction_leaves_with_the_carrier_it_defines() {
+    let (ir, _, _) = cube_with_a_constructed_curve();
+    let body = ir.geometry.bodies[0].id.as_str().to_owned();
+    let written =
+        without_faces_and_bodies(&ir, &BTreeSet::new(), &BTreeSet::from([body.as_str()])).unwrap();
+    assert!(written.geometry.curves.is_empty());
+    assert!(written.geometry.procedural_curves.is_empty());
+}
+
+#[test]
+fn a_carrier_stays_while_a_record_outside_the_geometry_names_its_construction() {
+    let (ir, curve, construction) = cube_with_a_constructed_curve();
+    let mut geometry = ir.geometry.clone();
+    let body = super::to_json(&geometry.edges).unwrap();
+    geometry.faces.clear();
+    geometry.loops.clear();
+    geometry.coedges.clear();
+    geometry.edges.clear();
+    let removed = body.as_array().unwrap().clone();
+    super::remove_unreferenced(
+        &mut geometry,
+        &removed,
+        &BTreeSet::from([construction.clone()]),
+    )
+    .unwrap();
+    let curves = geometry.curves.iter().map(|curve| curve.id.as_str());
+    assert_eq!(curves.collect::<Vec<_>>(), [curve.as_str()]);
+    let constructions = geometry.procedural_curves.iter().map(|row| row.id.as_str());
+    assert_eq!(constructions.collect::<Vec<_>>(), [construction.as_str()]);
+}
