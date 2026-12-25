@@ -5,7 +5,7 @@ use crate::design::extrusions::Extrusion;
 use crate::design::profiles::PathCurves;
 use crate::design::revolutions::Revolution;
 use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
-use crate::design::sketches::{SketchGeometry, SpatialSketchGeometry};
+use crate::design::sketches::{SketchEntity, SketchGeometry, SpatialSketchGeometry};
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -163,6 +163,7 @@ mod region_members;
 mod region_outline;
 mod spatial_regions;
 mod stored_loop_cap;
+mod stored_rings;
 mod text_picks;
 mod transition_check;
 use transition_check::Checked;
@@ -606,19 +607,7 @@ fn unjoined_group_reason(
     stream: &str,
     resolution: &SketchCurveSelectionResolution<'_>,
 ) -> &'static str {
-    let selected = group
-        .members()
-        .iter()
-        .enumerate()
-        .map(|(ordinal, member)| {
-            resolution.profile_curves.iter().find(|selection| {
-                native_stream(&selection.id) == Some(stream)
-                    && selection.scope_record_index == group.scope_record_index
-                    && selection.group_record_index == group.record_index
-                    && usize::try_from(selection.group_member_ordinal).ok() == Some(ordinal)
-                    && selection.record_index == member.value
-            })
-        })
+    let selected = stored_rings::member_selections(group, resolution.profile_curves)
         .collect::<Option<Vec<_>>>();
     let Some(selected) = selected else {
         return "a member of its profile group selects no Sketch curves, and the group is read only as a whole";
@@ -3680,6 +3669,9 @@ fn transition_profile_selection_step(
     if !cyl_loops.is_empty() {
         return Ok(Some(ResolvedProfileSelection::Loops(cyl_loops)));
     }
+    let touched_circles = |points: &[Point2], least| {
+        circle_loops_touched(sketch, entities, points, least, tolerance, profile_work)
+    };
     let mut inserted_plane_pts = Vec::new();
     for face in inserted_faces {
         for pt in face_points.stated(*face) {
@@ -3690,28 +3682,7 @@ fn transition_profile_selection_step(
         }
     }
     if !inserted_plane_pts.is_empty() {
-        let mut circle_loops = Vec::new();
-        for (idx, prof) in sketch.profiles.iter().enumerate() {
-            let Ok(idx_u32) = u32::try_from(idx) else {
-                continue;
-            };
-            let is_matched_circle = prof.len() == 1
-                && prof.iter().all(|use_| {
-                    profile_work
-                        .find_entity(entities, &use_.entity)
-                        .is_some_and(|e| {
-                            matches!(
-                                &e.geometry,
-                                SketchGeometry::Curve(PlanarCurve::Circle { .. })
-                            ) && inserted_plane_pts
-                                .iter()
-                                .any(|&p2| point_on_sketch_curve(p2, &e.geometry, tolerance))
-                        })
-                });
-            if is_matched_circle {
-                circle_loops.push(idx_u32);
-            }
-        }
+        let circle_loops = touched_circles(&inserted_plane_pts, 1);
         if circle_loops.len() == 1 {
             return Ok(Some(ResolvedProfileSelection::Loops(circle_loops)));
         }
@@ -3761,39 +3732,52 @@ fn transition_profile_selection_step(
         selections.push(selection);
     }
     if !combined_deleted_points.is_empty() {
-        let mut proj_pts = Vec::new();
-        for &pt in &combined_deleted_points {
-            proj_pts.push(sketch.frame.project(pt));
-        }
-        let mut circle_loops = Vec::new();
-        for (idx, prof) in sketch.profiles.iter().enumerate() {
-            let Ok(idx_u32) = u32::try_from(idx) else {
-                continue;
-            };
-            let is_matched_circle = prof.len() == 1
-                && prof.iter().all(|use_| {
-                    profile_work
-                        .find_entity(entities, &use_.entity)
-                        .is_some_and(|e| {
-                            matches!(
-                                &e.geometry,
-                                SketchGeometry::Curve(PlanarCurve::Circle { .. })
-                            ) && proj_pts
-                                .iter()
-                                .filter(|&&p2| point_on_sketch_curve(p2, &e.geometry, tolerance))
-                                .count()
-                                >= 2
-                        })
-                });
-            if is_matched_circle {
-                circle_loops.push(idx_u32);
-            }
-        }
+        let points = combined_deleted_points
+            .iter()
+            .map(|point| sketch.frame.project(*point))
+            .collect::<Vec<_>>();
+        let circle_loops = touched_circles(&points, 2);
         if !circle_loops.is_empty() {
             return Ok(Some(ResolvedProfileSelection::Loops(circle_loops)));
         }
     }
     Ok(ordered_unique_profile_selections(&selections))
+}
+
+/// The loops of `sketch` that are one circle on which at least `least` of
+/// `points` lie.
+fn circle_loops_touched(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[SketchEntity],
+    points: &[Point2],
+    least: usize,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Vec<u32> {
+    let is_touched = |profile: &[crate::design::sketches::SketchEntityUse]| {
+        let [use_] = profile else {
+            return false;
+        };
+        work.find_entity(entities, &use_.entity)
+            .filter(|entity| {
+                matches!(
+                    entity.geometry,
+                    SketchGeometry::Curve(PlanarCurve::Circle { .. })
+                )
+            })
+            .is_some_and(|entity| {
+                points
+                    .iter()
+                    .filter(|point| point_on_sketch_curve(**point, &entity.geometry, tolerance))
+                    .nth(least - 1)
+                    .is_some()
+            })
+    };
+    (0..)
+        .zip(&sketch.profiles)
+        .filter(|(_, profile)| is_touched(profile))
+        .map(|(index, _)| index)
+        .collect()
 }
 
 fn linked_transition_state(
@@ -5572,14 +5556,8 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
     let mut ring_assumptions = RingAssumptions::NONE;
     let mut unions = Vec::new();
     let mut cursor = 0usize;
-    for (ordinal, member) in group.members().iter().enumerate() {
-        let Some(selection) = resolution.profile_curves.iter().find(|selection| {
-            native_stream(&selection.id) == Some(stream)
-                && selection.scope_record_index == group.scope_record_index
-                && selection.group_record_index == group.record_index
-                && usize::try_from(selection.group_member_ordinal).ok() == Some(ordinal)
-                && selection.record_index == member.value
-        }) else {
+    for selection in stored_rings::member_selections(group, resolution.profile_curves) {
+        let Some(selection) = selection else {
             return Ok(None);
         };
         if !selection.valid_layout() {
@@ -6297,6 +6275,18 @@ fn spatial_profile_member_entity<'a>(
     )
 }
 
+fn sketch_profile_entity<'a>(
+    name: CurveName<'_>,
+    sketch: &crate::design::sketches::Sketch,
+    curve_identities: &[SketchCurveIdentity],
+    sketch_entities: &'a [crate::design::sketches::SketchEntity],
+) -> Option<&'a cadmpeg_ir::design::ids::SketchEntityId> {
+    let curve = name.sole_of(curve_identities)?;
+    let entity_id =
+        crate::ids::neutral_sketch_curve_id(&sketch.id, curve.primary_id.get(), curve.secondary_id);
+    sole_sketch_entity(sketch, &entity_id, sketch_entities).map(SketchEntity::id)
+}
+
 fn sketch_profile_member_entity<'a>(
     stream: &str,
     owner_reference: u32,
@@ -6305,15 +6295,8 @@ fn sketch_profile_member_entity<'a>(
     curve_identities: &[SketchCurveIdentity],
     sketch_entities: &'a [crate::design::sketches::SketchEntity],
 ) -> Option<&'a cadmpeg_ir::design::ids::SketchEntityId> {
-    sketch_profile_member_entity_indexed(
-        stream,
-        owner_reference,
-        member,
-        sketch,
-        curve_identities,
-        sketch_entities,
-        None,
-    )
+    let name = CurveName::of_member(stream, owner_reference, member);
+    sketch_profile_entity(name, sketch, curve_identities, sketch_entities)
 }
 
 fn sketch_profile_member_entity_indexed<'a>(
@@ -6326,21 +6309,14 @@ fn sketch_profile_member_entity_indexed<'a>(
     fast: Option<&ExtrudeFastIndex<'a>>,
 ) -> Option<&'a cadmpeg_ir::design::ids::SketchEntityId> {
     let name = CurveName::of_member(stream, owner_reference, member);
-    let curve = match fast {
-        Some(fast) => fast.curves.sole(name),
-        None => name.sole_of(curve_identities),
-    }?;
+    let Some(fast) = fast else {
+        return sketch_profile_entity(name, sketch, curve_identities, sketch_entities);
+    };
+    let curve = fast.curves.sole(name)?;
     let entity_id =
         crate::ids::neutral_sketch_curve_id(&sketch.id, curve.primary_id.get(), curve.secondary_id);
-    let entity = match fast {
-        Some(fast) => fast
-            .entities_by_sketch_id
-            .get(&(&sketch.id, &entity_id))
-            .copied()
-            .flatten(),
-        None => sole_sketch_entity(sketch, &entity_id, sketch_entities),
-    }?;
-    Some(entity.id())
+    let entity = fast.entities_by_sketch_id.get(&(&sketch.id, &entity_id))?;
+    Some((*entity)?.id())
 }
 
 fn sole_sketch_entity<'a>(
