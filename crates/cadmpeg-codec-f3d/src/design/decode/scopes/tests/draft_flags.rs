@@ -6,12 +6,12 @@ use crate::design::decode::scopes::draft::{
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
 use crate::design::DesignFeatureFamily;
 use crate::loss::F3dLossCode;
-use crate::records::feature::direct_face::{
+use crate::test_support::{indexed_header, lp_utf16, typed_local_reference};
+use cadmpeg_f3d_native::records::feature::direct_face::{
     DesignDraftFlags, DesignDraftOperation, DesignDraftTwoSided,
 };
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
-use crate::records::references::DesignClassTag;
-use crate::test_support::{indexed_header, lp_utf16, typed_local_reference};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 const DRAFT_TYPE_GUID: &str = "F4163A07-9E71-4C46-BD92-ACE5B5B40BED";
 const SCOPE: u32 = 90;

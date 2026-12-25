@@ -4800,6 +4800,32 @@ fn legacy_inline_surface_body(
                 }));
             }
         }
+        if kind == SurfaceKind::Cylinder {
+            if let Some((close, frame)) = (0..body.len()).find_map(|close| {
+                (body[close] == psb::token::COMPOUND_CLOSE)
+                    .then(|| {
+                        cylinder_frame_readers::decode_positional_orthonormal_cylinder_frame(
+                            &body[..close],
+                            cache,
+                        )
+                    })
+                    .flatten()
+                    .map(|frame| (close, frame))
+            }) {
+                return Ok(Some(InlineSurfaceBody {
+                    rotation_frame: false,
+                    terminal_close: Some(close),
+                    matrix_frame: false,
+                    carrier: Some(InlineSurfaceCarrier::Cylinder {
+                        frame,
+                        split_bounds: None,
+                    }),
+                    rotation_cylinder: false,
+                    type26_minor_radius: InlineType26MinorRadius::Absent,
+                    withheld_cone_origin_start: None,
+                }));
+            }
+        }
         return inline_surface_suffix_body(ctx, kind, body, cache);
     };
     let Some(local_start) = envelope.close.checked_add(1) else {

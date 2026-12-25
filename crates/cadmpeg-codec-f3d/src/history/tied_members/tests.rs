@@ -5,22 +5,24 @@ use crate::design::edge_resolve::first_side_pair_note;
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
-use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
-    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalSurfaceRadius, AsmHistoricalTopology, AsmHistoricalTransition,
-};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::{
-    DesignEdgeIdentityLayout, DesignEdgeIdentityOperand, DesignEdgeIdentityOperandDraft,
-    DesignEdgeOperand,
-};
-use crate::records::topology::edge_recipe::{DesignEdgeRecipeStructure, DesignTopologyRecipeSide};
 use crate::test_support::history::{
     edge_sample, face_edge_transition, history_scope, operand_group_wire, single_loop_faces,
 };
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
+    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
+    AsmHistoricalSurfaceRadius, AsmHistoricalTopology, AsmHistoricalTransition,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::{
+    DesignEdgeIdentityLayout, DesignEdgeIdentityOperand, DesignEdgeIdentityOperandDraft,
+    DesignEdgeOperand,
+};
+use cadmpeg_f3d_native::records::topology::edge_recipe::{
+    DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
+};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
