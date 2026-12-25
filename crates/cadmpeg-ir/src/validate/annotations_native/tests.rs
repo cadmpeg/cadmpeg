@@ -35,12 +35,12 @@ fn model_entity_wins_when_native_id_collides() {
         &mut findings,
     )
     .unwrap();
-    assert!(!findings
-        .iter()
-        .any(|finding| finding.message.contains("`position`")));
-    assert!(findings
-        .iter()
-        .any(|finding| finding.message.contains("`native_only`")));
+    assert!(!findings.iter().any(|finding| finding.rule.as_str()
+        == "annotations_native.exactness-field-path-does-not-resolve"
+        && finding.message.contains("`position`")));
+    assert!(findings.iter().any(|finding| finding.rule.as_str()
+        == "annotations_native.exactness-field-path-does-not-resolve"
+        && finding.message.contains("`native_only`")));
 }
 
 #[test]
@@ -62,7 +62,9 @@ fn unresolved_unknown_record_link_is_reported_once() {
     let reported = findings
         .iter()
         .filter(|finding| {
-            finding.check == Check::NativeLinks && finding.message.contains("test:model:missing#0")
+            finding.check == Check::NativeLinks
+                && finding.rule.as_str() == "annotations_native.native-record-link-does-not-resolve"
+                && finding.message.contains("test:model:missing#0")
         })
         .collect::<Vec<_>>();
     assert_eq!(reported.len(), 1);
@@ -185,9 +187,10 @@ fn native_annotation_paths_report_only_unresolvable_paths() {
     .unwrap();
     assert_eq!(findings.len(), 3);
     for path in ["payload.3", "missing", "id.child"] {
-        assert!(findings
-            .iter()
-            .any(|finding| finding.message.contains(&format!("`{path}`"))));
+        assert!(findings.iter().any(|finding| {
+            finding.rule.as_str() == "annotations_native.exactness-field-path-does-not-resolve"
+                && finding.message.contains(&format!("`{path}`"))
+        }));
     }
 }
 
@@ -270,8 +273,9 @@ fn a_native_record_links_no_neutral_record_while_a_stub_may() {
         findings[0].entity.as_deref(),
         Some("test:native:property#a")
     );
-    assert!(
-        findings[0].message.contains("names a neutral record"),
+    assert_eq!(
+        findings[0].rule.as_str(),
+        "annotations_native.native-record-link-names-neutral-record",
         "{findings:?}"
     );
 }
@@ -381,6 +385,7 @@ fn a_field_path_of_a_delta_record_is_checked_against_that_record() {
     assert!(
         matches!(findings.as_slice(), [finding]
             if finding.severity == crate::report::Severity::Warning
+                && finding.rule.as_str() == "annotations_native.exactness-field-path-does-not-resolve"
                 && finding.message.contains("`not_a_serialized_field`")),
         "{findings:?}"
     );
@@ -530,6 +535,8 @@ fn validate_annotations_streams_deltas_with_identical_findings_and_charges() {
         assert!(
             findings.iter().any(|finding| {
                 finding.entity.as_deref() == Some(expected_entity.as_str())
+                    && finding.rule.as_str()
+                        == "annotations_native.exactness-field-path-does-not-resolve"
                     && finding.message.contains("`missing_delta_field`")
             }),
             "{findings:?}"

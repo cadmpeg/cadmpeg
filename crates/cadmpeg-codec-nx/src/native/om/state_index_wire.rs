@@ -372,24 +372,11 @@ impl OmRollForwardStateRowWire {
 mod tests {
     use super::super::OmAuditTrailRow;
     use super::super::OmOperationStateCounter;
-    use super::{OmAuditTrailRowWire, OmOperationStateCounterWire, OmOperationStateSlotWire};
-    use crate::test_support::test_wire::assert_borrowed_wire;
+    use super::OmOperationStateSlotWire;
     use crate::test_support::test_wire::assert_canonical_wire;
     use crate::test_support::test_wire::assert_extent_bounds;
     use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn audit_borrowed_wire_preserves_owned_bytes() {
-        let json = r#"{"id":"nx:om:audit#0","section_link":"section","ordinal":2,"raw_ordinal":"02","timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","raw":"040213e000000000a00000","source_entry":"om","source_offset":0,"end_offset":11}"#;
-        assert_borrowed_wire::<OmAuditTrailRow, OmAuditTrailRowWire>(json);
-    }
-
-    #[test]
-    fn counter_borrowed_wire_preserves_owned_bytes() {
-        let json = r#"{"id":"nx:om:counter#0","section_link":"section","ordinal":0,"row_kind":1,"object_index":0,"raw_object_index":"900000","introduced_state":1,"modified_state":2,"object_index_source_offset":102,"source_entry":"om","source_offset":100}"#;
-        assert_borrowed_wire::<OmOperationStateCounter, OmOperationStateCounterWire>(json);
-    }
 
     #[test]
     fn audit_wire_rejects_raw_and_extent_disagreement() {

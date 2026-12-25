@@ -3,10 +3,11 @@
 
 use super::admission::{self, EvaluationRefusal};
 use super::decode;
+use super::fast_nurbs::LocalSpanPatch;
 use super::foot::{surface_foot, FootAxis, FootJet, FootSearch};
 use super::pole_hull_bounds::{CoarseHullState, COARSE_AXIS, COARSE_NODES};
 use super::surface_local::{
-    nurbs_surface_first_order_with_hint, nurbs_surface_point_only_with_hint,
+    nurbs_surface_first_order_with_patch, nurbs_surface_point_only_with_hint,
 };
 use super::{finite_or_refusal, nurbs_surface_evaluation_cost, EvaluationFailure, SurfacePartials};
 use crate::geometry::nurbs::NurbsSurface;
@@ -66,13 +67,15 @@ fn nurbs_surface_foot(
     mut span_hint: SpanHint,
     search: &FootSearch<2>,
 ) -> Result<Option<(FinitePoint2, FinitePoint3)>, EvaluationRefusal> {
+    let mut patch: Option<LocalSpanPatch> = None;
     let foot = surface_foot(search, point, start.coordinates(), |[u, v]| {
         let at = FinitePoint2::from_coordinates(u, v);
-        value_or_refusal(nurbs_surface_partials_with_hint(
+        value_or_refusal(nurbs_surface_partials_with_patch(
             admission,
             surface,
             at,
             &mut span_hint,
+            &mut patch,
         ))
         .map(|partials| partials.map(FootJet::from))
     })?;
@@ -369,15 +372,19 @@ pub(super) fn nurbs_surface_point_with_hint(
     scratch.settle(result)
 }
 
-fn nurbs_surface_partials_with_hint(
+/// The surface point at `at` with its first partials, from one pass, reusing
+/// a cached local span patch across iterates.
+fn nurbs_surface_partials_with_patch(
     admission: admission::EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,
     at: FinitePoint2,
     span_hint: &mut SpanHint,
+    patch: &mut Option<LocalSpanPatch>,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     let scratch = decode::Scratch::new(admission);
-    let result = nurbs_surface_first_order_with_hint(&scratch, surface, at.u, at.v, span_hint)
-        .and_then(super::SurfaceFirstOrder::partials);
+    let result =
+        nurbs_surface_first_order_with_patch(&scratch, surface, at.u, at.v, span_hint, Some(patch))
+            .and_then(super::SurfaceFirstOrder::partials);
     scratch.settle(result)
 }
 

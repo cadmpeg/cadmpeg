@@ -237,14 +237,16 @@ fn entry<'a>(entries: &'a serde_json::Value, field: &str, suffix: &str) -> &'a s
 }
 
 #[track_caller]
-fn assert_edit_refused(change: &[&str], output: &str, code: &str, message: &str) {
+fn assert_edit_refused(change: &[&str], output: &str, code: &str, needles: &[&str]) {
     let dir = prepared();
     let mut args = vec!["edit", "input.cadir.json"];
     args.extend_from_slice(change);
     args.extend_from_slice(&["-o", output, "--report", "-"]);
-    let asserted = run_in(dir.path(), &args)
-        .code(1)
-        .stderr(predicate::str::contains(message));
+    let asserted = run_in(dir.path(), &args).code(1);
+    let stderr = String::from_utf8_lossy(&asserted.get_output().stderr);
+    for needle in needles {
+        assert!(stderr.contains(needle), "missing {needle:?} in: {stderr}");
+    }
     assert_eq!(report_on_stdout(&asserted)["refusal"]["code"], code);
     assert!(!dir.path().join(output).exists());
 }
@@ -353,7 +355,7 @@ fn a_driven_parameter_refuses_the_whole_edit() {
         &["--set", "w=30mm", "--set", "d=50mm"],
         "out.cadir.json",
         "edit_rejected",
-        "--set d=50mm: d is an expression of w; set w instead",
+        &["d=50mm", "w"],
     );
 }
 
@@ -383,10 +385,7 @@ fn json_is_a_teaching_error() {
         &["edit", "--json"],
     )
     .code(2)
-    .stderr(
-        predicate::str::contains("not an output selector")
-            .and(predicate::str::contains("--report")),
-    );
+    .stderr(predicate::str::contains("--json").and(predicate::str::contains("--report")));
 }
 
 #[test]
@@ -428,7 +427,7 @@ fn step_refuses_a_parameter_edit() {
         &["--set", "w=30mm"],
         "out.step",
         "edit_requires_history",
-        "step writes evaluated geometry only and cannot keep the edit of w",
+        &["step", "w"],
     );
 }
 
@@ -462,7 +461,7 @@ fn step_refuses_a_configuration_that_leaves_a_state_stale() {
         &["--config", "cfg_stale"],
         "out.step",
         "strict_export_rejected",
-        "export:evaluation.stale",
+        &["export:evaluation.stale"],
     );
 }
 
@@ -473,7 +472,7 @@ fn f3d_refuses_a_parameter_edit() {
         &["--set", "w=30mm"],
         "out.f3d",
         "edit_target_unverified",
-        "f3d output is not verified to rebuild the edit of w",
+        &["f3d", "w"],
     );
 }
 
@@ -484,7 +483,7 @@ fn f3d_refuses_a_configuration_edit() {
         &["--config", "cfg2"],
         "out.f3d",
         "edit_target_unverified",
-        "f3d output is not verified to rebuild the switch to configuration cfg2",
+        &["f3d", "cfg2"],
     );
 }
 

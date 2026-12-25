@@ -319,8 +319,8 @@ fn viewport_userdata_future_payload_retains_typed_view_list_record() {
 }
 
 #[test]
-fn view_list_with_native_or_unavailable_units_is_retained_without_scale_one() {
-    for unit in [Some(0), Some(255), None] {
+fn view_list_without_a_unit_scale_is_retained() {
+    for unit in [Some(255), None] {
         let result = assert_retained_without_unit_binding(
             unit,
             &named_views_record(ArchiveVersion::V8),

@@ -108,23 +108,21 @@ fn a_stream_that_its_header_does_not_bound_is_a_fault() {
         PropertySetStream::read(view)
             .and_then(|_| Section::read(view, 48))
             .map(|_| ())
-            .map_err(Fault::reason)
     };
     assert_eq!(read(&good), Ok(()));
-    assert_eq!(
-        read(&good[..27]),
-        Err("the stream is shorter than the 28-byte property-set header")
-    );
-    for (offset, stored, reason) in [
-        (0, 0, "the byte-order mark is not FFFE"),
-        (24, 3, "the section list lies outside the stream"),
-        (48, u32::MAX, "the section lies outside the stream"),
-        (52, 3, "the property list lies outside its section"),
-    ] {
-        let mut bytes = good.clone();
-        put(&mut bytes, offset, stored);
-        assert_eq!(read(&bytes), Err(reason), "offset {offset}");
-    }
+    assert!(matches!(read(&good[..27]), Err(Fault::Header(_))));
+    let mut bytes = good.clone();
+    put(&mut bytes, 0, 0);
+    assert_eq!(read(&bytes), Err(Fault::ByteOrder));
+    let mut bytes = good.clone();
+    put(&mut bytes, 24, 3);
+    assert!(matches!(read(&bytes), Err(Fault::SectionList(_))));
+    let mut bytes = good.clone();
+    put(&mut bytes, 48, u32::MAX);
+    assert_eq!(read(&bytes), Err(Fault::Section));
+    let mut bytes = good;
+    put(&mut bytes, 52, 3);
+    assert!(matches!(read(&bytes), Err(Fault::PropertyList(_))));
 }
 
 #[test]
@@ -220,29 +218,45 @@ fn a_dictionary_ends_with_the_first_entry_that_is_cut() {
 fn a_number_has_the_width_and_the_sign_of_its_type() {
     let ones = [0xff; 8];
     let mut slot = Vec::new();
-    for (type_code, expected, left) in [
-        (0x02, "Signed(-1)", 6),
-        (0x03, "Signed(-1)", 4),
-        (0x0a, "Signed(-1)", 4),
-        (0x16, "Signed(-1)", 4),
-        (0x06, "Signed(-1)", 0),
-        (0x14, "Signed(-1)", 0),
-        (0x10, "Signed(-1)", 7),
-        (0x0b, "Bool(-1)", 6),
-        (0x11, "Unsigned(255)", 7),
-        (0x12, "Unsigned(65535)", 6),
-        (0x13, "Unsigned(4294967295)", 4),
-        (0x17, "Unsigned(4294967295)", 4),
-        (0x15, "Unsigned(18446744073709551615)", 0),
-        (0x40, "Filetime(18446744073709551615)", 0),
-        (0x00, "Empty", 8),
-        (0x01, "Empty", 8),
-        (0x7f, "Unknown", 0),
-    ] {
+    for type_code in [0x02, 0x03, 0x0a, 0x16, 0x06, 0x14, 0x10] {
         let (value, rest) = value(&mut slot, type_code, &ones, 1252).unwrap();
-        assert_eq!(format!("{value:?}"), expected, "{type_code:#x}");
+        let left = match type_code {
+            0x10 => 7,
+            0x02 => 6,
+            0x06 | 0x14 => 0,
+            _ => 4,
+        };
+        assert!(matches!(value, Value::Signed(-1)), "{type_code:#x}");
         assert_eq!(rest.len(), left, "{type_code:#x}");
     }
+    let (value_bool, rest) = value(&mut slot, 0x0b, &ones, 1252).unwrap();
+    assert!(matches!(value_bool, Value::Bool(-1)));
+    assert_eq!(rest.len(), 6);
+    for (type_code, expected, left) in [
+        (0x11, 255_u64, 7),
+        (0x12, 65_535, 6),
+        (0x13, 4_294_967_295, 4),
+        (0x17, 4_294_967_295, 4),
+        (0x15, u64::MAX, 0),
+    ] {
+        let (value, rest) = value(&mut slot, type_code, &ones, 1252).unwrap();
+        assert!(
+            matches!(value, Value::Unsigned(got) if got == expected),
+            "{type_code:#x}"
+        );
+        assert_eq!(rest.len(), left, "{type_code:#x}");
+    }
+    let (filetime, rest) = value(&mut slot, 0x40, &ones, 1252).unwrap();
+    assert!(matches!(filetime, Value::Filetime(u64::MAX)));
+    assert!(rest.is_empty());
+    for type_code in [0x00, 0x01] {
+        let (empty, rest) = value(&mut slot, type_code, &ones, 1252).unwrap();
+        assert!(matches!(empty, Value::Empty), "{type_code:#x}");
+        assert_eq!(rest.len(), 8, "{type_code:#x}");
+    }
+    let (unknown, rest) = value(&mut slot, 0x7f, &ones, 1252).unwrap();
+    assert!(matches!(unknown, Value::Unknown));
+    assert!(rest.is_empty());
     for (type_code, body) in [
         (0x04, 1.5_f32.to_le_bytes().to_vec()),
         (0x05, 1.5_f64.to_le_bytes().to_vec()),
@@ -304,7 +318,7 @@ fn text_decodes_in_its_code_page() {
     assert!(!reads_code_page(65000));
     assert!(matches!(
         text(&[0], 65000).map_err(CodecError::from),
-        Err(CodecError::NotImplemented(detail)) if detail == "OLE code page 65000 is not implemented"
+        Err(CodecError::NotImplemented(detail)) if detail.contains("65000")
     ));
 }
 
@@ -320,7 +334,13 @@ fn a_blob_and_clipboard_data_are_the_bytes_after_their_size() {
         matches!(clip, Value::Clipboard { format: u32::MAX, data } if data.window() == [9]),
         "{clip:?}"
     );
-    assert!(value(&mut slot, 0x47, &[3, 0, 0, 0, 1, 1, 1, 1], 1252).is_err());
+    assert!(matches!(
+        value(&mut slot, 0x47, &[3, 0, 0, 0, 1, 1, 1, 1], 1252),
+        Err(Fault::Truncated {
+            field: "clipboard format",
+            ..
+        })
+    ));
 }
 
 fn vector(element: u16, body: &[u8]) -> Result<(u32, bool, Vec<u8>), Fault> {
@@ -349,7 +369,10 @@ fn a_vector_packs_numbers_and_pads_text_and_variants() {
     let mut nonzero = text.to_vec();
     nonzero[10] = 1;
     assert_eq!(vector(0x1e, &nonzero), Err(Fault::Padding));
-    assert!(vector(0x02, &[9, 0, 0, 0, 1, 0]).is_err());
+    assert!(matches!(
+        vector(0x02, &[9, 0, 0, 0, 1, 0]),
+        Err(Fault::Truncated { .. })
+    ));
 }
 
 #[test]
@@ -368,5 +391,11 @@ fn a_code_page_is_a_two_byte_integer_with_zero_padding() {
     assert_eq!(page(&[2, 0, 0, 0, 0xe9, 0xfd, 0, 0]), Ok(Some(65001)));
     assert_eq!(page(&[3, 0, 0, 0, 0xe9, 0xfd, 0, 0]), Ok(None));
     assert_eq!(page(&[2, 0, 1, 0, 0xe9, 0xfd, 0, 0]), Err(Fault::Padding));
-    assert!(page(&[2, 0, 0, 0, 0xe9]).is_err());
+    assert!(matches!(
+        page(&[2, 0, 0, 0, 0xe9]),
+        Err(Fault::Truncated {
+            field: "code page",
+            ..
+        })
+    ));
 }

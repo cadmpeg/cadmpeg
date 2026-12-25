@@ -52,6 +52,7 @@ use super::fillet_set::fillet_set_list;
 use super::fixed_parameters::exact_fixed_chamfer_parameters;
 use super::fixed_parameters::exact_fixed_extrude_parameters;
 use super::fixed_parameters::exact_fixed_fillet_parameters;
+use super::full_round::full_round_list;
 use super::hole::exact_hole_construction;
 use super::path_feature::{
     exact_path_feature_construction, loft_end_condition_loss, loft_lists_loss,
@@ -1134,11 +1135,23 @@ fn decode_header_chunk(
                     }
                     sets
                 });
+            let full_rounds = full_round_list(bytes, records, &scope);
+            if full_rounds.is_some() {
+                losses.push(crate::loss::F3dLossCode::FeatureFilletFullRoundFieldsOpen.note(format!(
+                    "Fillet {} is a full round; the native record keeps the identity references, the tail reference, the word, and the scalar of its selections, and its stored side faces are read as the automatic sides (DR-4212).",
+                    scope.id
+                )));
+            }
             if let scope::DesignScopePayloadMut::Fillet(slot) = scope.payload_mut() {
-                *slot = crate::records::feature::fillet_set::DesignFilletScope::admit(
-                    construction,
-                    sets,
-                );
+                *slot = match full_rounds {
+                    Some(list) => {
+                        crate::records::feature::fillet_set::DesignFilletScope::full_rounds(list)
+                    }
+                    None => crate::records::feature::fillet_set::DesignFilletScope::admit(
+                        construction,
+                        sets,
+                    ),
+                };
             }
         }
         {
@@ -1303,6 +1316,7 @@ fn decode_header_chunk(
                             Some(
                                 crate::layout::circular_pattern_linked_axis_record::LEN
                                     | crate::layout::rectangular_pattern_linked_extent_direction_record::LEN
+                                    | crate::layout::circular_pattern_typed_linked_axis_record::LEN
                             )
                         )
                     });

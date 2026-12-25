@@ -114,8 +114,7 @@ impl SegmentTypeData {
 }
 
 /// An identified type registration whose native key binds its `MetaStream` offset.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "SegmentTypeWire")]
 pub(crate) struct SegmentType {
     id: NativeRecordId,
@@ -172,22 +171,6 @@ impl std::ops::Deref for SegmentType {
     type Target = SegmentTypeData;
     fn deref(&self) -> &Self::Target {
         &self.data
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    static SEGMENT_TYPE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for SegmentType {
-    fn clone(&self) -> Self {
-        SEGMENT_TYPE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            data: self.data.clone(),
-        }
     }
 }
 
@@ -443,8 +426,7 @@ impl DesignTimelineFrame {
 }
 
 /// Counted Design timeline-item list that carries authored feature order.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignFeatureTimelineWire")]
 pub(crate) struct DesignFeatureTimeline {
     /// Globally unique deterministic identifier for this native record.
@@ -508,30 +490,6 @@ pub(crate) struct DesignTimelineItemTail {
     /// is empty.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) unlinked_derive: bool,
-}
-
-#[cfg(test)]
-thread_local! {
-    static TIMELINE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignFeatureTimeline {
-    fn clone(&self) -> Self {
-        TIMELINE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            segment_end: self.segment_end,
-            frame: self.frame.clone(),
-            class_tag: self.class_tag.clone(),
-            record_index: self.record_index,
-            source_ordinal: self.source_ordinal,
-            context_record_index: self.context_record_index,
-            item_tails: self.item_tails.clone(),
-            pins: self.pins.clone(),
-            pastes: self.pastes.clone(),
-        }
-    }
 }
 
 impl DesignFeatureTimeline {
@@ -807,8 +765,7 @@ impl From<DesignFeatureTimeline> for DesignFeatureTimelineWire {
 }
 
 /// Self-validating entity-bound header in the Design `BulkStream`.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignEntityHeaderWire")]
 pub(crate) struct DesignEntityHeader {
     /// Globally unique deterministic identifier for this native record.
@@ -823,26 +780,6 @@ pub(crate) struct DesignEntityHeader {
     pub(crate) optional_slot_present: bool,
     /// Module registration and its sketch-owned data.
     pub(crate) registration: DesignEntityRegistration,
-}
-
-#[cfg(test)]
-thread_local! {
-    static ENTITY_HEADER_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignEntityHeader {
-    fn clone(&self) -> Self {
-        ENTITY_HEADER_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            byte_offset: self.byte_offset,
-            entity_id: self.entity_id.clone(),
-            class_tag: self.class_tag.clone(),
-            optional_slot_present: self.optional_slot_present,
-            registration: self.registration.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1180,6 +1117,3 @@ impl From<DesignEntityHeader> for DesignEntityHeaderWire {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

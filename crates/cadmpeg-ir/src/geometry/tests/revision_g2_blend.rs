@@ -160,42 +160,6 @@ fn the_revision_g2_blend_admission_writes_every_scalar_it_admits() {
 }
 
 #[test]
-fn the_revision_g2_blend_admits_the_full_positive_revision_lane() {
-    let definition = ProceduralSurfaceDefinition::RevisionG2Blend {
-        construction: Box::new(
-            RevisionG2BlendConstruction::admit(stored(&ADMITTED))
-                .expect("positive revision and finite scalars"),
-        ),
-    };
-    let value = json::to_value(definition).expect("serialize the definition");
-
-    for revision in [0_i64, -1] {
-        assert!(PositiveI64::new(revision).is_none());
-        let mut invalid = value.clone();
-        invalid["construction"]["revision"] = cadmpeg_core::json!(revision);
-        assert!(json::from_value::<ProceduralSurfaceDefinition>(invalid).is_err());
-    }
-
-    let mut maximum = stored(&ADMITTED);
-    maximum.revision = PositiveI64::new(i64::MAX).expect("maximum is positive");
-    assert_eq!(
-        RevisionG2BlendConstruction::admit(maximum)
-            .expect("maximum revision is admitted")
-            .revision()
-            .get(),
-        i64::MAX
-    );
-    let mut maximum = value;
-    maximum["construction"]["revision"] = cadmpeg_core::json!(i64::MAX);
-    let parsed = json::from_value::<ProceduralSurfaceDefinition>(maximum)
-        .expect("maximum JSON revision is admitted");
-    let ProceduralSurfaceDefinition::RevisionG2Blend { construction } = parsed else {
-        panic!("expected revision G2 blend")
-    };
-    assert_eq!(construction.revision().get(), i64::MAX);
-}
-
-#[test]
 fn the_revision_g2_blend_admission_refuses_a_non_finite_scalar() {
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for fields in [

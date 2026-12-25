@@ -249,18 +249,38 @@ pub(crate) fn external_identity(time: u32) -> Vec<u8> {
 }
 
 pub(crate) fn linked_identity(document: [u8; 16], entity_id: u32, time: u32) -> Vec<u8> {
-    identity_token(document, entity_id, b"", time)
+    let mut name = vec![0x09];
+    name.extend(entity_id.to_le_bytes());
+    identity_token(document, &name, b"", time)
+}
+
+/// The persistent identity of a prefixed name of `document` at `time`.
+pub(crate) fn prefixed_identity(
+    document: [u8; 16],
+    prefix: [u8; 12],
+    number: u32,
+    time: u32,
+) -> Vec<u8> {
+    let mut name = vec![0x02, 0x10];
+    name.extend(prefix);
+    name.extend(number.to_be_bytes());
+    identity_token(document, &name, b"", time)
 }
 
 pub(crate) fn own_identity(entity_id: u32) -> Vec<u8> {
-    identity_token(DOCUMENT, entity_id, b"XYZAB", 0)
+    let mut name = vec![0x09];
+    name.extend(entity_id.to_le_bytes());
+    identity_token(DOCUMENT, &name, b"XYZAB", 0)
 }
 
-fn identity_token(document: [u8; 16], entity_id: u32, application: &[u8], time: u32) -> Vec<u8> {
+fn identity_token(document: [u8; 16], name: &[u8], application: &[u8], time: u32) -> Vec<u8> {
+    let name_len = u16::try_from(name.len()).expect("fixture name length");
+    let names_len = u32::from(name_len) + 2;
     let mut identity = vec![0x11, 0x03];
     identity.extend(document);
-    identity.extend([0x07, 0, 0, 0, 0x05, 0, 0x09]);
-    identity.extend(entity_id.to_le_bytes());
+    identity.extend(names_len.to_le_bytes());
+    identity.extend(name_len.to_le_bytes());
+    identity.extend(name);
     identity.push(u8::try_from(application.len()).expect("fixture application"));
     identity.extend(application);
     identity.push(0x0c);

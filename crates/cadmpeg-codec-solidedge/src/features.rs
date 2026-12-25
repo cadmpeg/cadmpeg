@@ -132,6 +132,37 @@ pub(crate) enum Kind {
     Unreadable,
 }
 
+/// The position and kind of each listed object, for lookups by identifier.
+pub(crate) struct ListedIndex<'a>(BTreeMap<u32, (usize, &'a Kind)>);
+
+impl<'a> ListedIndex<'a> {
+    pub(crate) fn from_listed(listed: &'a [Listed]) -> Self {
+        let mut entries = BTreeMap::new();
+        for (position, entry) in listed.iter().enumerate() {
+            entries
+                .entry(entry.object)
+                .or_insert((position, &entry.kind));
+        }
+        Self(entries)
+    }
+
+    pub(crate) fn contains(&self, object: u32) -> bool {
+        self.0.contains_key(&object)
+    }
+
+    pub(crate) fn kind(&self, object: u32) -> Option<&'a Kind> {
+        self.0.get(&object).map(|&(_, kind)| kind)
+    }
+
+    /// Whether the list names `object` before it names `other`, or names
+    /// `object` only.
+    pub(crate) fn lists_before(&self, object: u32, other: u32) -> bool {
+        self.0
+            .get(&object)
+            .is_some_and(|(at, _)| self.0.get(&other).is_none_or(|(other_at, _)| at < other_at))
+    }
+}
+
 #[cfg(test)]
 fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
     read_navigator(cluster, types).0
@@ -1256,6 +1287,34 @@ fn members_through(
     None
 }
 
+/// The position of the only feature that can change a body, when the timeline
+/// is built to its end. A suppressed feature changes none.
+pub(crate) fn sole_changing_feature(ir: &CadIr) -> Option<usize> {
+    let mut rollbacks = ir
+        .design
+        .containers
+        .iter()
+        .filter_map(|container| match container {
+            Container::Ordered { rollback, .. } => Some(rollback),
+            _ => None,
+        })
+        .peekable();
+    rollbacks.peek()?;
+    if !rollbacks.all(|rollback| *rollback == Some(Rollback::End)) {
+        return None;
+    }
+    let mut changing = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .filter(|(_, feature)| !feature.is_stateless());
+    match (changing.next(), changing.next()) {
+        (Some((position, _)), None) => Some(position),
+        _ => None,
+    }
+}
+
 /// Give each current state of the document the bodies of the root
 /// definition: the stored bodies are the state at the rollback position. The
 /// other bodies of the root scope are unproduced (§5.5 of CADIR).
@@ -1292,6 +1351,7 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
         }
     }
     ir.design.scopes[index].unproduced = unproduced;
+    ir.separate_unproduced_bodies();
 }
 
 fn assembly_copies(

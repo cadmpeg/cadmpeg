@@ -162,12 +162,6 @@ impl Projection<'_, '_, '_> {
 
     fn unresolved_references(&self) -> Vec<(RhinoLossCode, &'static str)> {
         let mut losses = Vec::new();
-        if matches!(
-            self.dimension.family,
-            DimensionFamily::Modern { dimstyle_id } if !dimstyle_id.is_nil()
-        ) {
-            losses.push((RhinoLossCode::DimensionStyleUnresolved, "its style"));
-        }
         if !self.dimension.detail_measured.is_nil() && self.site.detail.is_none() {
             losses.push((
                 RhinoLossCode::DimensionDetailReferenceUnresolved,

@@ -9,16 +9,13 @@ fn registration(entity: u64, guid: &str, module: &str, version: u32, offset: u64
         format!("f3d:Design/MetaStream.dat:design-type#{offset}"),
         SegmentTypeData {
             byte_offset: offset,
-            type_guid: guid.to_owned().try_into().unwrap(),
             type_guid_offset: offset + 4,
             base_type_guid: BaseTypeGuid::Guid {
                 value: CONTAINER_BASE_GUID.to_owned().try_into().unwrap(),
                 offset: offset + 44,
             },
-            version,
             version_offset: offset + 80,
-            module: module.into(),
-            entities: crate::records::identity::ReferenceRun::unlocated(vec![entity]),
+            ..crate::design::test_support::design_type(guid, None, version, module, vec![entity])
         },
     )
     .unwrap()

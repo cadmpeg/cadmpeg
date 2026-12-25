@@ -10,7 +10,7 @@ use crate::CodecError;
 
 use super::super::{
     Companion, CompanionError, Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy,
-    ResourceLimit, ResourceLimits, Rollback,
+    ResourceLimit, ResourceLimits, Rollback, WorkBudget,
 };
 use super::{ForkOptions, Forked};
 
@@ -238,6 +238,48 @@ fn forks_draw_their_charges_from_one_pool() {
         ctx.budget.state().entities,
         (1..=u64::try_from(committed.len()).unwrap()).sum::<u64>()
     );
+}
+
+/// Item `n` spends `n + 1` units of a budget of 12, of which a run on one
+/// thread pays items 0..=3.
+#[test]
+fn forks_with_work_charge_the_budget_for_the_prefix_only() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let items: Vec<usize> = (0..16).collect();
+    let run = |ctx: &DecodeContext<'_>, work: &WorkBudget, &item: &usize| {
+        ctx.charge_entities(1, "item entity").ok()?;
+        work.charge_by(item + 1).then_some(item)
+    };
+    let work = WorkBudget::new(12);
+    let committed = ctx.fork_prefix_with_work(4, &items, &work, run);
+    assert!(committed.len() <= 4);
+    assert_eq!(committed, items[..committed.len()]);
+    assert_eq!(work.consumed(), (1..=committed.len()).sum::<usize>());
+    assert!(!work.exhausted());
+    let entities = ctx.budget.state().entities;
+    assert_eq!(entities, u64::try_from(committed.len()).unwrap());
+
+    let ample = WorkBudget::new(1 << 20);
+    let committed = ctx.fork_prefix_with_work(4, &items, &ample, run);
+    assert_eq!(committed, items);
+    assert_eq!(ample.consumed(), 136);
+}
+
+#[test]
+fn a_budget_whose_parent_is_exhausted_commits_no_fork() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let parent = WorkBudget::new(8);
+    let work = parent.charging_slice(8);
+    parent.exhaust();
+    let committed = ctx.fork_prefix_with_work(4, &[1, 2, 3], &work, |ctx, _, &item| {
+        ctx.charge_entities(1, "item entity").ok()?;
+        Some(item)
+    });
+    assert_eq!(committed, [0; 0]);
+    assert_eq!(ctx.budget.state().entities, 0);
+    assert!(!work.exhausted());
 }
 
 #[test]

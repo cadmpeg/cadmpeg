@@ -173,21 +173,10 @@ pub(in crate::design_v11) fn sole_makers(
     current: &[BodyId],
     makers: &HashMap<&FaceId, &FeatureId>,
 ) -> HashSet<FeatureId> {
-    let regions = geometry
-        .shells
-        .iter()
-        .map(|shell| (&shell.id, &shell.region));
-    let regions = regions.collect::<HashMap<_, _>>();
-    let bodies = geometry
-        .regions
-        .iter()
-        .map(|region| (&region.id, &region.body));
-    let bodies = bodies.collect::<HashMap<_, _>>();
+    let owners = geometry.body_owners();
     let mut sole = HashMap::<&BodyId, Option<&FeatureId>>::new();
     for face in &geometry.faces {
-        let body = regions
-            .get(&face.shell)
-            .and_then(|region| bodies.get(region));
+        let body = owners.of_face(face);
         let Some(body) = body.filter(|body| current.contains(body)) else {
             continue;
         };

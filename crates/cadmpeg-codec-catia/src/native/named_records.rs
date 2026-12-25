@@ -26,6 +26,7 @@ pub(crate) struct NamedRecords<'a> {
 
 pub(crate) struct NamedGraph<'a> {
     pub(crate) id: &'a str,
+    pub(crate) byte_offset: u64,
     pub(crate) catalog: &'a CatiaCatalog,
     pub(crate) legacy: bool,
     records: Range<usize>,
@@ -93,6 +94,7 @@ impl<'a> NamedRecords<'a> {
             }
             graphs.push(NamedGraph {
                 id: &graph.id,
+                byte_offset: graph.byte_offset,
                 catalog,
                 legacy: graph.legacy_run.is_some(),
                 records: start..records.len(),

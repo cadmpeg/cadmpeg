@@ -1,6 +1,7 @@
 //! The face plane a direction specification's reference can write after itself.
 
 use super::super::super::reader::{Reader, Res};
+use super::super::frame::frame_end;
 use super::{next_named_object, next_object_within, M12345};
 
 /// The words before the face's handle block: u16 `0`, u32 `1` and u32 `0`.
@@ -28,17 +29,13 @@ pub(super) fn face_plane_end(r: &Reader<'_>) -> Res<Option<usize>> {
     };
     let box_at = run + M12345.len() + RUN_TO_BOX;
     let flag_at = box_at + BOX_TO_FLAG;
-    let Ok(flag) = r.byte(flag_at) else {
+    if !r.ffs(box_at - 4, 4) {
+        return Ok(None);
+    }
+    let Some(end) = frame_end(r, flag_at) else {
         return Ok(None);
     };
-    if !r.ffs(box_at - 4, 4) || flag > 1 {
-        return Ok(None);
-    }
-    let scale = flag_at + 1 + 8 * if flag == 1 { 12 } else { 3 };
-    if !r.pf64(scale).is_ok_and(|v| v == 1.0) {
-        return Ok(None);
-    }
-    let Some(next) = next_object_within(r, scale + 8, NAMED_REACH)? else {
+    let Some(next) = next_object_within(r, end, NAMED_REACH)? else {
         return Ok(None);
     };
     Ok((next_named_object(r, next, 1)? == Some(next)).then_some(next))
