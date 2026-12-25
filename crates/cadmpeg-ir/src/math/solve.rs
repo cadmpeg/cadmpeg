@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Scaled geometric least-squares solves.
+//! Scaled geometric least-squares solves and dense linear systems.
 
 use super::Vector3;
 use crate::scalar::FiniteReal;
@@ -243,6 +243,70 @@ pub fn fast_gauss_newton_step(
     least_squares_step(du, dv, residual)
 }
 
+/// Solves `matrix · x = rhs` in place by elimination with partial pivoting.
+/// Each row of `rhs` holds the right-hand sides of its equation, and the row of
+/// an unknown holds its solutions after the call.
+///
+/// `None` for a system that is not square, for rows of unequal width, for a
+/// pivot of magnitude `least_pivot` or less, and for a solution that is not
+/// finite. `matrix` and `rhs` are then of no use.
+pub fn solve_dense<M, R>(matrix: &mut [M], rhs: &mut [R], least_pivot: f64) -> Option<()>
+where
+    M: AsRef<[f64]> + AsMut<[f64]>,
+    R: AsRef<[f64]> + AsMut<[f64]>,
+{
+    let size = matrix.len();
+    let width = rhs.first().map_or(0, |row| row.as_ref().len());
+    if rhs.len() != size
+        || matrix.iter().any(|row| row.as_ref().len() != size)
+        || rhs.iter().any(|row| row.as_ref().len() != width)
+    {
+        return None;
+    }
+    for column in 0..size {
+        let pivot = (column..size).max_by(|&left, &right| {
+            let magnitude = |row: usize| matrix[row].as_ref()[column].abs();
+            magnitude(left).total_cmp(&magnitude(right))
+        })?;
+        let magnitude = matrix[pivot].as_ref()[column].abs();
+        if !magnitude.is_finite() || magnitude <= least_pivot {
+            return None;
+        }
+        matrix.swap(column, pivot);
+        rhs.swap(column, pivot);
+        let (solved, below) = matrix.split_at_mut(column + 1);
+        let (solved_rhs, below_rhs) = rhs.split_at_mut(column + 1);
+        let pivot_row = &solved[column].as_ref()[column..];
+        let pivot_rhs = solved_rhs[column].as_ref();
+        for (row, target) in below.iter_mut().zip(below_rhs) {
+            let row = &mut row.as_mut()[column..];
+            let factor = row[0] / pivot_row[0];
+            for (value, pivot) in row.iter_mut().zip(pivot_row) {
+                *value -= factor * pivot;
+            }
+            for (value, pivot) in target.as_mut().iter_mut().zip(pivot_rhs) {
+                *value -= factor * pivot;
+            }
+        }
+    }
+    for row in (0..size).rev() {
+        let coefficients = matrix[row].as_ref();
+        let (unsolved, solved) = rhs.split_at_mut(row + 1);
+        for (lane, value) in unsolved[row].as_mut().iter_mut().enumerate() {
+            let known: f64 = coefficients[row + 1..]
+                .iter()
+                .zip(&*solved)
+                .map(|(coefficient, solution)| coefficient * solution.as_ref()[lane])
+                .sum();
+            *value = (*value - known) / coefficients[row];
+            if !value.is_finite() {
+                return None;
+            }
+        }
+    }
+    Some(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::Vector3;
@@ -323,5 +387,44 @@ mod tests {
             step(du, dv_ok, Vector3::new(0.0, 0.0, 0.0)),
             Some((0.0, 0.0))
         );
+    }
+
+    #[test]
+    fn a_dense_system_solves_every_right_hand_side_with_row_exchange() {
+        let expected = [[1.0, 2.0], [-1.0, 0.5], [3.0, -2.0]];
+        let mut matrix = vec![
+            vec![0.0, 2.0, 1.0],
+            vec![1.0, -2.0, -3.0],
+            vec![2.0, 3.0, 1.0],
+        ];
+        let mut rhs = [[1.0, -1.0], [-6.0, 7.0], [2.0, 3.5]];
+        assert_eq!(super::solve_dense(&mut matrix, &mut rhs, 0.0), Some(()));
+        for (actual, expected) in rhs.iter().flatten().zip(expected.iter().flatten()) {
+            assert!((actual - expected).abs() < 1.0e-14);
+        }
+    }
+
+    #[test]
+    fn a_dense_system_refuses_a_small_pivot_and_a_shape_that_is_not_square() {
+        let solve = |mut matrix: Vec<Vec<f64>>, mut rhs: Vec<Vec<f64>>, least_pivot| {
+            super::solve_dense(&mut matrix, &mut rhs, least_pivot).map(|()| rhs)
+        };
+        let one = || vec![vec![1.0], vec![1.0]];
+        assert_eq!(
+            solve(vec![vec![1.0, 2.0], vec![2.0, 4.0]], one(), 0.0),
+            None
+        );
+        let diagonal = |last: f64| vec![vec![1.0, 0.0], vec![0.0, last]];
+        assert_eq!(solve(diagonal(1.0e-12), one(), 1.0e-12), None);
+        assert_eq!(
+            solve(diagonal(0.5), one(), 1.0e-12),
+            Some(vec![vec![1.0], vec![2.0]])
+        );
+        assert_eq!(solve(diagonal(f64::NAN), one(), 0.0), None);
+        assert_eq!(solve(diagonal(f64::MIN_POSITIVE / 4.0), one(), 0.0), None);
+        assert_eq!(solve(vec![vec![1.0, 0.0]], one(), 0.0), None);
+        assert_eq!(solve(vec![vec![1.0], vec![1.0]], one(), 0.0), None);
+        let uneven = vec![vec![1.0], vec![1.0, 2.0]];
+        assert_eq!(solve(diagonal(1.0), uneven, 0.0), None);
     }
 }

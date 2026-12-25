@@ -1,11 +1,15 @@
-//! Helix polyline fitting and the linear solvers it uses.
+//! Helix polyline fitting.
 
 use crate::parasolid::control_vertices::construction_curve;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::planar::circle;
+use cadmpeg_ir::math::solve::solve_dense;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::HashMap;
+
+/// The largest pivot at which the normal equations of a fit are singular.
+const SINGULAR_PIVOT: f64 = 1.0e-14;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Fit {
@@ -219,9 +223,8 @@ fn linear_model(
                 rhs[i][2] += row[i] * point.z;
             }
         }
-        let coefficients = solve_linear(normal, rhs)?;
-        let cosine = Vector3::new(coefficients[2][0], coefficients[2][1], coefficients[2][2]);
-        let sine = Vector3::new(coefficients[3][0], coefficients[3][1], coefficients[3][2]);
+        solve_dense(&mut normal, &mut rhs, SINGULAR_PIVOT)?;
+        let [_, _, cosine, sine] = rhs.map(|row| Vector3::new(row[0], row[1], row[2]));
         let mut axis = cosine.cross(sine);
         let axis_length = axis.norm();
         if !axis_length.is_finite() || axis_length <= 0.0 {
@@ -238,7 +241,7 @@ fn linear_model(
             return None;
         }
         Some(LinearModel {
-            coefficients,
+            coefficients: rhs,
             axis,
             radius_estimate,
             sweep,
@@ -432,7 +435,8 @@ fn refine_cone(
                 }
             }
         }
-        let step = solve_linear(normal, rhs)?;
+        solve_dense(&mut normal, &mut rhs, SINGULAR_PIVOT)?;
+        let step = rhs;
         let mut settled = true;
         for i in 0..5 {
             x[i] += step[i][0];
@@ -466,8 +470,8 @@ fn refine_cone(
 }
 
 /// The signed angle the points sweep about the cone's axis, counted
-/// counterclockwise about it. `None` where two successive points sweep half a
-/// turn or more, which leaves the count ambiguous.
+/// counterclockwise about it. `None` where two successive points sweep a
+/// quarter turn or more, which are too few points to count turns with.
 fn sweep_about(points: &[Point3], cone: &RefinedCone) -> Option<f64> {
     let (u, v) = perpendicular_frame(cone.axis)?;
     let mut previous: Option<f64> = None;
@@ -537,47 +541,6 @@ fn subtract_axis(vector: Vector3, axis: Vector3) -> Vector3 {
         vector.y - axial * axis.y,
         vector.z - axial * axis.z,
     )
-}
-
-/// Gauss-Jordan elimination with partial pivoting for several right-hand sides.
-fn solve_linear<const N: usize, const M: usize>(
-    mut matrix: [[f64; N]; N],
-    mut rhs: [[f64; M]; N],
-) -> Option<[[f64; M]; N]> {
-    for column in 0..N {
-        let pivot = (column..N).max_by(|left, right| {
-            matrix[*left][column]
-                .abs()
-                .total_cmp(&matrix[*right][column].abs())
-        })?;
-        if matrix[pivot][column].abs() <= 1.0e-14 {
-            return None;
-        }
-        matrix.swap(column, pivot);
-        rhs.swap(column, pivot);
-        let scale = matrix[column][column];
-        for value in &mut matrix[column][column..] {
-            *value /= scale;
-        }
-        for value in &mut rhs[column] {
-            *value /= scale;
-        }
-        for row in 0..N {
-            if row == column {
-                continue;
-            }
-            let factor = matrix[row][column];
-            let pivot_row = matrix[column];
-            for (target, pivot) in matrix[row].iter_mut().zip(pivot_row).skip(column) {
-                *target -= factor * pivot;
-            }
-            let rhs_pivot = rhs[column];
-            for (target, pivot) in rhs[row].iter_mut().zip(rhs_pivot) {
-                *target -= factor * pivot;
-            }
-        }
-    }
-    Some(rhs)
 }
 
 #[cfg(test)]
