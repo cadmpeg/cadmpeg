@@ -502,7 +502,7 @@ fn source_image_marks(decoded: &cadmpeg_ir::codec::DecodeResult) -> Vec<ArenaCla
     let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded.clone());
     let fidelity = decoded.source_fidelity();
     let marks = fidelity
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .expect("the source image is retained")
         .untyped()
         .iter()

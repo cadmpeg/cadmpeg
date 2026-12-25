@@ -17,11 +17,13 @@ use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 
 use crate::design::configurations::{Configuration, ParameterCell};
 use crate::design::parameters::{Driven, Owner, Parameter, Value};
-use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail, SegmentType};
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::entity_header::{
+    DesignFeatureTimeline, DesignTimelineItemTail, SegmentType,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
 };
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::Located;
 
 mod history_states;
 
@@ -431,7 +433,7 @@ fn a_feature_names_a_component_the_scope_reaches_through_an_occurrence() {
 
 #[test]
 fn a_component_insert_in_a_spanned_component_keeps_none_with_one_loss() {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let scope = "f3d:xref/role-1/reference-0/occurrence-0/archive:product-definition#0";
     let owner = "f3d:xref/role-1/reference-0/occurrence-0/model:component#embedded";
     let occurrence = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#embedded").unwrap();
@@ -488,8 +490,8 @@ fn a_component_insert_in_a_spanned_component_keeps_none_with_one_loss() {
 
 #[test]
 fn a_base_feature_names_its_owner_whatever_component_holds_its_body() {
-    use crate::records::feature::owner::DesignScopeOwner;
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     const XREF: &str = "f3d:xref/role-1/reference-0/occurrence-0/";
     let scope = format!("{XREF}archive:product-definition#0");
     let [owner, other] = ["owner", "other"].map(|key| format!("{XREF}model:component#{key}"));

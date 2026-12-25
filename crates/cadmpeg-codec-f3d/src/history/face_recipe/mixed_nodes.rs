@@ -10,8 +10,8 @@ use crate::design::decode::operands::recipe_structure::{
     edge_recipe_entries, recipe_delimiter, recipe_ordinal_tag,
 };
 use crate::design::decode::operands::{face_recipe_program_kind, FaceRecipeProgramKind};
-use crate::records::topology::edge_recipe::DesignTopologyRecipeSide;
-use crate::records::topology::face::{
+use cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide;
+use cadmpeg_f3d_native::records::topology::face::{
     prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
 
@@ -62,7 +62,9 @@ impl MixedNode {
 }
 
 pub(super) fn has_mixed_counted_recipe(operand: &DesignFaceOperand) -> bool {
-    if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace {
+    if operand.recipe_kind
+        != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
+    {
         return false;
     }
     let Some(FaceRecipeProgramKind::Counted { header_value }) =

@@ -275,7 +275,7 @@ fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member(
         crate::design_v11::owning_definition(&definitions, &[], &scope)
     };
     let component = |id: &str| {
-        crate::records::feature::owner::DesignScopeOwner::Component(
+        cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner::Component(
             ProductDefinitionId::mint(id).unwrap(),
         )
     };
@@ -286,7 +286,7 @@ fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member(
         id(member)
     );
     assert_eq!(
-        owner(crate::records::feature::owner::DesignScopeOwner::Document),
+        owner(cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner::Document),
         id(member)
     );
 }
@@ -295,7 +295,7 @@ fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member(
 fn a_feature_of_the_document_names_the_root_definition() {
     let root = crate::tree::file_root_id();
     let part = "f3d:model:component#part";
-    let space = |record: u64| crate::records::recipes::DesignComponentNamingSpace {
+    let space = |record: u64| cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace {
         id: format!("{STREAM}:component-naming-space#{record}"),
         byte_offset: 0,
         component_record_index: record,
@@ -307,7 +307,7 @@ fn a_feature_of_the_document_names_the_root_definition() {
         name_offset: None,
         body_context: None,
     };
-    let document = Some(crate::records::feature::owner::DesignScopeOwner::Document);
+    let document = Some(cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner::Document);
     for (spaces, product_owner, expected) in [
         (vec![space(3)], document.clone(), Some(root.clone())),
         (vec![space(3)], None, None),

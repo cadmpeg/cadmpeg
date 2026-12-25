@@ -5,9 +5,9 @@
 use cadmpeg_asm::sab::{Record, Token};
 
 use super::{Identity, RecordTable};
-use crate::history_records::archive::HistoricalRecordArchive;
-use crate::history_records::fast_map::FastMap;
 use cadmpeg_asm::history::{DeltaStateView, EntityChange};
+use cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 
 fn state(changes: Vec<EntityChange>) -> DeltaStateView<'static> {
     DeltaStateView {

@@ -3,13 +3,13 @@
 use super::{bounded_lateral_cylinder_cap, bounded_lateral_ellipse, PlanarSegment, PlaneFrame};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
-use crate::history_records::{
+use crate::test_support::extrusion::distance;
+use crate::test_support::history::{plane_faces, PlaneFace};
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::test_support::extrusion::distance;
-use crate::test_support::history::{plane_faces, PlaneFace};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const TOLERANCE: f64 = 1.0e-6;
@@ -113,7 +113,7 @@ fn prism_topology() -> AsmHistoricalTopology {
 }
 
 pub(in crate::design::profile_select) fn prism_over(width: f64) -> AsmHistoricalTopology {
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCurveAxis, AsmHistoricalEdge, AsmHistoricalOptionalCarrierBinding,
         AsmHistoricalPoint,
     };
@@ -213,7 +213,7 @@ fn added_run(
     use crate::design::geometry::ProfileGeometryWork;
     use crate::design::profile_select::ScopedExtrudeProfileResolution;
     use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
-    use crate::history_records::AsmDeltaState;
+    use cadmpeg_f3d_native::history_records::AsmDeltaState;
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
     let id = SketchId::mint("synthetic:test:sketch#added-prism").unwrap();
@@ -617,7 +617,7 @@ fn run_intersect_with_gaps(
     use crate::design::geometry::ProfileGeometryWork;
     use crate::design::profile_select::ScopedExtrudeProfileResolution;
     use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmDeltaState, AsmHistoricalTransition, AsmHistory, AsmStateSnapshot,
     };
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};

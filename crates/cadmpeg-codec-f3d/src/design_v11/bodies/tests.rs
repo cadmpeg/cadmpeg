@@ -12,15 +12,17 @@ use cadmpeg_ir::scalar::NonZeroReal;
 
 use crate::design_v11::body::tests::{group, names, scope, Document, Stated};
 use crate::loss::F3dLossCode;
-use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
-use crate::records::feature::direct_face::{DesignMoveOperation, DesignThickenOperation};
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
+use cadmpeg_f3d_native::records::feature::direct_face::{
+    DesignMoveOperation, DesignThickenOperation,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::surface_ops::DesignReplaceFaceOperation;
-use crate::records::identity::Located;
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignReplaceFaceOperation;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const BODIES: DesignOperandRole = DesignOperandRole::BODIES_A;
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
@@ -339,7 +341,7 @@ fn replacement(tangent_chain: bool) -> DesignReplaceFaceOperation {
 fn members_of_one_group_bind_to_their_own_bodies() {
     use crate::design::decode::body_reference_tails::TailBodyNodes;
     use crate::design_v11::body::tests::{picks, scope_at, STREAM};
-    use crate::records::feature::combine::DesignCombineBodyNode;
+    use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
     use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
 
     let creator = scope_at(DesignFeatureKind::Split, 3);

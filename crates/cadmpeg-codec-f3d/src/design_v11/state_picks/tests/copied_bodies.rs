@@ -8,7 +8,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picked, SetSelection};
 use super::*;
 use crate::design_v11::body::tests::Document;
 use crate::design_v11::{read, selections};
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
 const CREATOR: u32 = 5;
 
@@ -168,7 +168,7 @@ fn a_paste_source_outside_the_input_state_keeps_its_native_operand() {
 
 #[test]
 fn the_source_of_a_moved_body_resolves_in_the_input_state() {
-    use crate::records::feature::base_feature::{
+    use cadmpeg_f3d_native::records::feature::base_feature::{
         DesignBaseFeatureConstruction, DesignBaseFeatureEntry, DesignMovedBody,
     };
     let creator = scope_at(DesignFeatureKind::Extrude, CREATOR);
@@ -186,7 +186,7 @@ fn the_source_of_a_moved_body_resolves_in_the_input_state() {
             copy_sources: Vec::new(),
             owner_timeline_name: None,
             moved_bodies: vec![DesignMovedBody {
-                source: crate::records::identity::Located {
+                source: cadmpeg_f3d_native::records::identity::Located {
                     value: 41,
                     offset: 0,
                 },

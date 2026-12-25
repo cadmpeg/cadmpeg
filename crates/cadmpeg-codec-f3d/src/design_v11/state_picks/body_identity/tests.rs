@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
-use crate::records::feature::combine::DesignCombineBodyNode;
-use crate::records::feature::scope::DesignScopePayload;
+use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
 
 fn pair(stream: &str, ordinal: u32, suffix: u64, body: &str) -> DesignBodyBinding {
     let offset = 20 + u64::from(ordinal) * 100;

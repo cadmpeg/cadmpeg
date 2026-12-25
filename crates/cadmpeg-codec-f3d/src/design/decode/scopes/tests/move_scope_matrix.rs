@@ -3,10 +3,10 @@
 
 use super::super::direct_face::{exact_move_operation, move_operation_links_hold};
 use crate::design::test_support::{indexed_record_offsets_for_test, parse_scope_record};
-use crate::records::feature::direct_face::DesignMoveOperation;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
-use crate::records::identity::Located;
 use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
+use cadmpeg_f3d_native::records::feature::direct_face::DesignMoveOperation;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::identity::Located;
 use std::collections::HashMap;
 
 const SCOPE: u32 = 500;

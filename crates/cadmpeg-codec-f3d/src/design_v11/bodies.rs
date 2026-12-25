@@ -24,17 +24,17 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::body::{Source, MM_PER_CM};
 use crate::design::feature_project::move_owners::move_parameter_owners;
 use crate::loss::F3dLossCode;
-use crate::records::feature::align::DesignAlignEnvelope;
-use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
-use crate::records::feature::direct_face::{
+use cadmpeg_f3d_native::records::feature::align::DesignAlignEnvelope;
+use cadmpeg_f3d_native::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
+use cadmpeg_f3d_native::records::feature::direct_face::{
     DesignModifyOperation, DesignMoveOperation, DesignOffsetFacesOperation,
     DesignThickenBooleanOperation, DesignThickenOperation,
 };
-use crate::records::feature::surface_ops::{
+use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignReplaceFaceOperation, DesignSurfaceOffsetOperation, DesignSurfaceOffsetSupport,
 };
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 

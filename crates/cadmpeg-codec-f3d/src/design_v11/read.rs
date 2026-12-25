@@ -49,46 +49,48 @@ use crate::design::decode::meta::{
 };
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
-use crate::ids::native_stream;
-use crate::records::bodies::by_entity::BodyRows;
-use crate::records::canvas::DesignCanvasImage;
-use crate::records::decal::DesignDecalImage;
-use crate::records::entity_header::{SegmentType, SegmentTypeData};
-use crate::records::feature::combine::DesignCombineOperation;
-use crate::records::feature::derived_base::{
+use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::canvas::DesignCanvasImage;
+use cadmpeg_f3d_native::records::decal::DesignDecalImage;
+use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineOperation;
+use cadmpeg_f3d_native::records::feature::derived_base::{
     derived_base_groups, derived_base_owner, partly_captured_owners,
 };
-use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
-use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
-use crate::records::feature::hole::DesignHoleFaceSelection;
-use crate::records::feature::input_state::DesignInputEntity;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::hole::DesignHoleFaceSelection;
+use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignWorkPlaneInputSelection,
 };
-use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
-use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSelectedRegions};
-use crate::records::feature::thread::DesignThreadConstruction;
-use crate::records::inline_mesh::DesignInlineMesh;
-use crate::records::mesh::DesignMeshBody;
-use crate::records::parameters::DesignParameterOwner;
-use crate::records::placement_construction::DesignPlacementConstruction;
-use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
-use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
-use crate::records::sketch_placement::{DesignSketchPlacement, SketchPlacementMatrix};
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceTrimOperation;
+use cadmpeg_f3d_native::records::feature::swept_selection::{
+    DesignSelectedProfile, DesignSelectedRegions,
+};
+use cadmpeg_f3d_native::records::feature::thread::DesignThreadConstruction;
+use cadmpeg_f3d_native::records::inline_mesh::DesignInlineMesh;
+use cadmpeg_f3d_native::records::mesh::DesignMeshBody;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
+use cadmpeg_f3d_native::records::sheet_metal_settings::DesignSheetMetalSettings;
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
+use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchPlacement, SketchPlacementMatrix};
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection, DesignMemberEvidence,
 };
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::records::topology::entity_selection::{
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
 };
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
-use crate::records::topology::fillet::DesignFilletRadiusGroup;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
-use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
+use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusGroup;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 type OperandKey<'a> = (&'a str, u32, u32);
 
@@ -146,7 +148,7 @@ pub(super) struct Index<'a> {
 /// §5.3).
 pub(super) struct FeatureOrder {
     features: HashMap<FeatureId, (usize, usize)>,
-    containers: crate::history_records::fast_map::FastMap<usize, (usize, usize)>,
+    containers: cadmpeg_f3d_native::history_records::fast_map::FastMap<usize, (usize, usize)>,
     kinds: Vec<ContainerOrder>,
 }
 
@@ -164,7 +166,8 @@ impl FeatureOrder {
             .map(|(index, container)| (container.id(), index))
             .collect();
         let mut features = HashMap::new();
-        let mut container_places = crate::history_records::fast_map::FastMap::default();
+        let mut container_places =
+            cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
         let mut kinds = Vec::with_capacity(containers.len());
         for (index, container) in containers.iter().enumerate() {
             for (member_index, member) in container.members().into_iter().enumerate() {
@@ -313,7 +316,8 @@ impl<'a> Index<'a> {
             .filter_map(|scope| {
                 let combine = scope.combine_operation()?;
                 if !combine.keep_tools
-                    || combine.operation != crate::records::feature::combine::BooleanKind::Join
+                    || combine.operation
+                        != cadmpeg_f3d_native::records::feature::combine::BooleanKind::Join
                 {
                     return None;
                 }
@@ -676,21 +680,20 @@ impl<'a> Index<'a> {
             })),
             derived_bases: derived_base_groups(&records.design_parameter_scopes),
             partly_captured: partly_captured_owners(&records.design_parameter_scopes),
-            work_points:
-                records
-                    .design_parameter_scopes
-                    .iter()
-                    .filter_map(|scope| {
-                        let crate::records::feature::scope::DesignScopePayload::WorkPoint(Some(
-                            stored,
-                        )) = scope.payload()
-                        else {
-                            return None;
-                        };
-                        let pt = crate::design::datum::position(stored)?;
-                        Some((crate::record_ids::neutral_feature_id(scope), pt))
-                    })
-                    .collect(),
+            work_points: records
+                .design_parameter_scopes
+                .iter()
+                .filter_map(|scope| {
+                    let cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::WorkPoint(
+                        Some(stored),
+                    ) = scope.payload()
+                    else {
+                        return None;
+                    };
+                    let pt = crate::design::datum::position(stored)?;
+                    Some((crate::record_ids::neutral_feature_id(scope), pt))
+                })
+                .collect(),
         }
     }
 }
@@ -834,10 +837,10 @@ impl<'a> Read<'a> {
     }
 
     pub(super) fn image(&self, record: &str, name: &str) -> Option<&'a Asset> {
-        let document = crate::ids::document_prefix(native_stream(record)?);
+        let document = cadmpeg_f3d_native::ids::document_prefix(native_stream(record)?);
         let mut embedded = self.index.assets.iter().filter(|asset| {
             matches!(asset.content, AssetContent::Embedded { .. })
-                && crate::ids::document_prefix(asset.id.as_str()) == document
+                && cadmpeg_f3d_native::ids::document_prefix(asset.id.as_str()) == document
                 && asset
                     .name
                     .as_ref()
@@ -1019,8 +1022,8 @@ impl<'a> Read<'a> {
         let definition = self
             .scope
             .definitions
-            .get(crate::ids::document_prefix(stream))?;
-        Some(crate::ids::neutral_sheet_metal_rule_id(
+            .get(cadmpeg_f3d_native::ids::document_prefix(stream))?;
+        Some(cadmpeg_f3d_native::ids::neutral_sheet_metal_rule_id(
             definition, stream, record,
         ))
     }
@@ -1118,7 +1121,7 @@ impl<'a> Read<'a> {
     fn identifies_a_design_record(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
         let stream = native_stream(&scope.id)
             .and_then(|stream| stream.strip_prefix("f3d:"))
-            .and_then(crate::ids::decode_identity_key_component);
+            .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component);
         self.entity(scope, record)
             .zip(stream)
             .and_then(|(selection, stream)| {
@@ -1172,8 +1175,8 @@ impl<'a> Read<'a> {
         let role = group.extrude_face_role()?;
         if !matches!(
             role,
-            crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start
-                | crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Termination
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole::Start
+                | cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole::Termination
         ) {
             return None;
         }
@@ -1183,7 +1186,7 @@ impl<'a> Read<'a> {
             .map(|selected| selected.state_id)
             .or_else(|| scope.previous_history_state_id())?;
         let anchor = self.state_anchor(scope, state).or_else(|| {
-            if role == crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start {
+            if role == cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole::Start {
                 scope
                     .previous_history_state_id()
                     .and_then(|previous| self.state_anchor(scope, previous))
@@ -1201,7 +1204,7 @@ impl<'a> Read<'a> {
                 && group.members().iter().all(|member| {
                     self.face(scope, member.value).is_some_and(|operand| {
                         operand.recipe_kind
-                            == crate::records::recipes::ConstructionRecipeKind::BoundedFace
+                            == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
                     })
                 })
         } else {
@@ -1209,7 +1212,8 @@ impl<'a> Read<'a> {
                 let Some(operand) = self.face(scope, member.value) else {
                     return false;
                 };
-                operand.recipe_kind == crate::records::recipes::ConstructionRecipeKind::BoundedFace
+                operand.recipe_kind
+                    == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
                     && operand.resolved_face_slots.len() == 1
             })
         };
@@ -1235,7 +1239,7 @@ impl<'a> Read<'a> {
                 let tails = body_tails
                     .iter()
                     .filter(|tail| {
-                        crate::ids::native_stream(&tail.tail_id) == stream
+                        cadmpeg_f3d_native::ids::native_stream(&tail.tail_id) == stream
                             && tail.tail_record_index == u64::from(member.value)
                     })
                     .collect::<Vec<_>>();
@@ -1312,8 +1316,10 @@ impl<'a> Read<'a> {
 
     fn source_move_faces(&self, scope: &'a DesignParameterScope) -> Option<Vec<Picked>> {
         use crate::history::face_motion::FaceMotion;
-        use crate::history_records::states::{histories_of_scope, unique_history_state_pair};
-        use crate::records::feature::scope::DesignScopePayload;
+        use cadmpeg_f3d_native::history_records::states::{
+            histories_of_scope, unique_history_state_pair,
+        };
+        use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
         let records = self.index.records;
         let current = scope.history_state_id()?;
         let scope_histories = &self.index.scope_histories;
@@ -1991,7 +1997,7 @@ impl<'a> Read<'a> {
     pub(super) fn axis_entity(
         &self,
         scope: &'a DesignParameterScope,
-        entity: &crate::records::feature::patterns::DesignPatternAxisEntity,
+        entity: &cadmpeg_f3d_native::records::feature::patterns::DesignPatternAxisEntity,
     ) -> Option<(PickTarget, Option<AxisValue>)> {
         let identity = entity.identity.value;
         if let Some(curve) = entity.curve {
@@ -2222,9 +2228,9 @@ impl<'a> Read<'a> {
             spanned,
             ..
         } = self.scope;
-        let member = crate::ids::member_key(stream);
+        let member = cadmpeg_f3d_native::ids::member_key(stream);
         let mut named = spanned.iter().filter(|held| {
-            crate::ids::member_key(held.as_str()) == member
+            cadmpeg_f3d_native::ids::member_key(held.as_str()) == member
                 && definition_component_uuid(held).as_deref() == Some(uuid)
         });
         match (named.next(), named.next()) {
@@ -2247,7 +2253,7 @@ impl<'a> Read<'a> {
             DesignScopeOwner::Component(_) => {
                 self.component_definition(stream, &scope_component_uuid(plane)?)?
             }
-            DesignScopeOwner::Document => crate::ids::member_key(stream)
+            DesignScopeOwner::Document => cadmpeg_f3d_native::ids::member_key(stream)
                 .is_none()
                 .then_some(self.scope.definition)?,
         };
@@ -2461,9 +2467,9 @@ impl<'a> Read<'a> {
     pub(super) fn coil_support(
         &self,
         scope: &'a DesignParameterScope,
-        placement: &crate::records::feature::coil::DesignCoilPlacement,
+        placement: &cadmpeg_f3d_native::records::feature::coil::DesignCoilPlacement,
     ) -> Option<(Picked, PlaneValue)> {
-        use crate::records::feature::coil::DesignCoilSelection;
+        use cadmpeg_f3d_native::records::feature::coil::DesignCoilSelection;
         let DesignCoilSelection::Persistent {
             primary_identity,
             secondary: None,
@@ -3217,9 +3223,9 @@ pub(super) fn takes_body_tails(scope: &DesignParameterScope) -> bool {
 mod tests {
     use super::*;
     use crate::design_v11::body::tests::{face_operand, group, scope, scope_at, state, Document};
-    use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
-    use crate::records::topology::construction::DesignConstructionOperandRole;
-    use crate::records::topology::extrude_selection::{
+    use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
+    use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+    use cadmpeg_f3d_native::records::topology::extrude_selection::{
         DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
     };
     use cadmpeg_ir::design::container::Rollback;
@@ -3425,9 +3431,9 @@ mod tests {
     fn a_remove_body_tail_pick_omits_within_when_creator_does_not_precede_it() {
         use crate::design::decode::body_reference_tails::TailBodyNodes;
         use crate::design_v11::body::tests::{group, scope_at, Document, STREAM};
-        use crate::records::feature::combine::DesignCombineBodyNode;
-        use crate::records::feature::scope::DesignFeatureKind;
-        use crate::records::topology::extrude_selection::DesignOperandRole;
+        use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+        use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+        use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
         use cadmpeg_ir::design::ids::ContainerId;
 
         let consumer = scope_at(DesignFeatureKind::RemoveBody, 1);

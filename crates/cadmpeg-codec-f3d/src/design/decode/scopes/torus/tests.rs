@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::decode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::primitives::{DesignTorusPosition, DesignTorusPrimitive};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::primitives::{DesignTorusPosition, DesignTorusPrimitive};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const FRAME_LENGTH: usize = 400;
 const ROWS: [[f64; 4]; 4] = [
