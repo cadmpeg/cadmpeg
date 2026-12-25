@@ -491,7 +491,7 @@ impl LaneRefusals {
 
     pub(crate) fn push_nurbs_degree4_interior_inferred(&mut self, source: usize) {
         self.notes.push(crate::loss::CatiaLossCode::GeometryNurbsDegree4InteriorInferred.note(format!(
-            "u32le A_34 surface at offset {source} expands a degree-4 multi-span axis with interior multiplicity 2."
+            "NURBS surface at offset {source} expands a degree-4 multi-span axis with interior multiplicity 2."
         )));
     }
 

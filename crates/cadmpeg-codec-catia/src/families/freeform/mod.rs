@@ -62,6 +62,10 @@ use crate::families::b5::graph::body_groups::B5BodyGroup;
 use crate::families::b5::graph::controls::{
     B5EdgeTerminalControl, B5FramingControl, B5VertexIncidenceControl,
 };
+use crate::families::b5::graph::{
+    counted_references, parameter_incidence, parse_edge, parse_face_record, parse_loop_record,
+    parse_vertex_incidence_link, spline_pcurve, typed_records,
+};
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
 use crate::loss::{identity_statement, CatiaLossCode};
 
@@ -568,8 +572,7 @@ pub(super) fn try_decode_freeform_surfaces(
         let typed_face_counts = if let Some(graph) = &b5_graph {
             Some(typed_face_counts(&graph.face_records, &graph.faces))
         } else {
-            let records =
-                crate::families::b5::graph::typed_face_records_from_records(&census_object_records);
+            let records = typed_records(&census_object_records, parse_face_record);
             if records.is_empty() {
                 None
             } else {
@@ -580,8 +583,7 @@ pub(super) fn try_decode_freeform_surfaces(
             .as_ref()
             .map(typed_multi_surface_face_count)
             .unwrap_or_default();
-        let typed_edge_records =
-            crate::families::b5::graph::typed_edge_records_from_records(&census_object_records);
+        let typed_edge_records = typed_records(&census_object_records, parse_edge);
         let edge_terminal_controls = (!typed_edge_records.is_empty()).then(|| {
             typed_edge_records
                 .values()
@@ -601,9 +603,7 @@ pub(super) fn try_decode_freeform_surfaces(
                 })
         });
         let typed_vertex_incidence_links =
-            crate::families::b5::graph::typed_vertex_incidence_links_from_records(
-                &census_object_records,
-            );
+            typed_records(&census_object_records, parse_vertex_incidence_link);
         let vertex_incidence_terminal_controls =
             (!typed_vertex_incidence_links.is_empty()).then(|| {
                 typed_vertex_incidence_links
@@ -619,8 +619,7 @@ pub(super) fn try_decode_freeform_surfaces(
         let resolved_loop_metadata_counts = b5_graph
             .as_ref()
             .map(|graph| loop_metadata_counts(graph.loops.values()));
-        let typed_loop_records =
-            crate::families::b5::graph::typed_loop_records_from_records(&census_object_records);
+        let typed_loop_records = typed_records(&census_object_records, parse_loop_record);
         let typed_loop_metadata_counts = (!typed_loop_records.is_empty()).then(|| {
             (
                 loop_metadata_counts(typed_loop_records.values()),
@@ -641,21 +640,16 @@ pub(super) fn try_decode_freeform_surfaces(
                 .filter(|pcurve| pcurve.class_21_suffix_scalar.is_some())
                 .count()
         });
-        let pcurves =
-            crate::families::b5::graph::typed_class_21_pcurves_from_records(&census_object_records);
+        let pcurves = typed_records(&census_object_records, spline_pcurve::parse);
         let typed_class_21_pcurve_count = pcurves.len();
-        let typed_parameter_incidences =
-            crate::families::b5::graph::typed_parameter_incidences_from_records(
-                &census_object_records,
-            );
+        let typed_parameter_incidences = typed_records(&census_object_records, parameter_incidence);
         let typed_parameter_incidence_member_count = typed_parameter_incidences
             .values()
             .map(|incidence| incidence.lanes.len())
             .sum();
-        let typed_vertex_incidence_rosters =
-            crate::families::b5::graph::typed_vertex_incidence_rosters_from_records(
-                &census_object_records,
-            );
+        let typed_vertex_incidence_rosters = typed_records(&census_object_records, |record| {
+            counted_references(record, 0x05)
+        });
         let typed_vertex_incidence_roster_member_count =
             typed_vertex_incidence_rosters.values().map(Vec::len).sum();
         let mut scoped_carrier_refusals = ScopedCarrierRefusals::default();
@@ -1645,6 +1639,25 @@ fn give_up_object_stream(
 /// The part an object stream is (`catia.md`, Partial decode).
 const OBJECT_STREAM_PART: &str = "object-stream";
 
+/// The part of a period or a domain by which the range of a wire can differ
+/// from one closed traversal of its curve.
+const EPS_CLOSED_WIRE_RANGE: f64 = 1.0e-9;
+
+/// Whether `range` traverses the whole of a curve that can close: one turn
+/// from any phase, or the domain of a curve without a period.
+fn is_closed_traversal(geometry: &CurveGeometry, [start, end]: [f64; 2]) -> bool {
+    let Some(solved) = geometry.solved() else {
+        return false;
+    };
+    let Some(domain) = solved.closed_traversal_range() else {
+        return false;
+    };
+    let width = domain.upper() - domain.lower();
+    let slack = EPS_CLOSED_WIRE_RANGE * width;
+    (end - start - width).abs() <= slack
+        && (solved.period().is_some() || (start - domain.lower()).abs() <= slack)
+}
+
 fn attach_standalone_wires(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -1676,13 +1689,15 @@ fn attach_standalone_wires(
         else {
             return Ok(false);
         };
-        let carrier_id = curve_id.clone();
-        let Some(carrier) =
-            cadmpeg_ir::topology::EdgeCarrier::new(Some(carrier_id), Some(*range)).ok()
-        else {
+        let closed = is_closed_traversal(geometry, *range)
+            && start.distance(end.get()) <= ir.tolerances.linear.get();
+        let Ok(carrier) = cadmpeg_ir::topology::EdgeCarrier::new(
+            Some(curve_id.clone()),
+            (!closed).then_some(*range),
+        ) else {
             return Ok(false);
         };
-        plans.push((index, carrier, *pos, start, end));
+        plans.push((index, carrier, *pos, (!closed).then_some([start, end])));
     }
     let body_id = BodyId::mint("catia:freeform:wire-body#0".to_owned())
         .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -1716,7 +1731,30 @@ fn attach_standalone_wires(
             Exactness::Inferred,
         )?;
     }
-    for (index, carrier, pos, start, end) in plans {
+    for (index, carrier, pos, ends) in plans {
+        let edge_id = crate::resource::compose_index_id(
+            &cadmpeg_ir::identity_namespace!("catia", "freeform", "wire-edge"),
+            index,
+            EdgeId::mint,
+        )?;
+        annotate(
+            annotations,
+            &edge_id,
+            "consolidated_curve_wire",
+            u64_from_index(pos),
+            "curve_domain_endpoint",
+            Exactness::Derived,
+        )?;
+        let Some([start, end]) = ends else {
+            admission.charge()?;
+            ir.geometry.edges.push(Edge {
+                id: edge_id,
+                carrier,
+                ends: None,
+                tolerance: None,
+            });
+            continue;
+        };
         let point_ids = [
             PointId::mint(format!("catia:freeform:wire-point#{index}:start"))
                 .map_err(cadmpeg_core::CodecError::malformed)?,
@@ -1729,17 +1767,11 @@ fn attach_standalone_wires(
             VertexId::mint(format!("catia:freeform:wire-vertex#{index}:end"))
                 .map_err(cadmpeg_core::CodecError::malformed)?,
         ];
-        let edge_id = crate::resource::compose_index_id(
-            &cadmpeg_ir::identity_namespace!("catia", "freeform", "wire-edge"),
-            index,
-            EdgeId::mint,
-        )?;
         for key in [
             cadmpeg_ir::annotations::AnnotationKey::from(&point_ids[0]),
             cadmpeg_ir::annotations::AnnotationKey::from(&point_ids[1]),
             cadmpeg_ir::annotations::AnnotationKey::from(&vertex_ids[0]),
             cadmpeg_ir::annotations::AnnotationKey::from(&vertex_ids[1]),
-            cadmpeg_ir::annotations::AnnotationKey::from(&edge_id),
         ] {
             annotate(
                 annotations,
@@ -2919,8 +2951,7 @@ enum ConsolidatedCarrierChart<'a> {
         radius: f64,
     },
     Sphere {
-        /// Scale of both angles. It can differ from the radius of the sphere.
-        construction_radius: f64,
+        sphere: &'a crate::families::b2::records::B2Sphere,
     },
     Cone {
         cone: &'a crate::families::b2::records::B2Cone,
@@ -2968,17 +2999,12 @@ impl ConsolidatedCarrierChart<'_> {
         match self {
             Self::Identity => [u, v],
             Self::Cylinder { radius } => [u / radius, v],
-            Self::Sphere {
-                construction_radius,
-            } => [u / construction_radius, v / construction_radius],
+            Self::Sphere { sphere } => sphere.angles([u, v]),
             Self::Cone { cone } => [
                 cone.azimuth_sense() * u / cone.angular_scale.get(),
                 (v - cone.slant_range.lower()) * cone.axial_per_slant(),
             ],
-            Self::Torus { torus } => [
-                torus.azimuth_sense() * u / torus.major_scale.get(),
-                v / torus.minor_scale.get(),
-            ],
+            Self::Torus { torus } => torus.angles([u, v]),
             Self::RollingBall { arc_length } => [u, v / arc_length],
             Self::Revolution(turn) => [u, turn.parameter_from_even(v)],
             Self::Rigid { linear, offset } => [
@@ -2992,17 +3018,12 @@ impl ConsolidatedCarrierChart<'_> {
         match self {
             Self::Identity | Self::Revolution(_) => [u, v],
             Self::Cylinder { radius } => [u / radius, v],
-            Self::Sphere {
-                construction_radius,
-            } => [u / construction_radius, v / construction_radius],
+            Self::Sphere { sphere } => sphere.angles([u, v]),
             Self::Cone { cone } => [
                 cone.azimuth_sense() * u / cone.angular_scale.get(),
                 v * cone.axial_per_slant(),
             ],
-            Self::Torus { torus } => [
-                torus.azimuth_sense() * u / torus.major_scale.get(),
-                v / torus.minor_scale.get(),
-            ],
+            Self::Torus { torus } => torus.angles([u, v]),
             Self::RollingBall { arc_length } => [u, v / arc_length],
             Self::Rigid { linear, .. } => [
                 linear[0][0] * u + linear[0][1] * v,
@@ -3415,9 +3436,7 @@ fn append_resolved_consolidated_surface_curves(
                     (*pos, None),
                     crate::families::b2::records::b2_sphere_geometry(sphere),
                     None,
-                    ConsolidatedCarrierChart::Sphere {
-                        construction_radius: sphere.construction_radius.get(),
-                    },
+                    ConsolidatedCarrierChart::Sphere { sphere },
                     "consolidated_b2_03_2a_sphere",
                     cadmpeg_ir::identity_namespace!("catia", "consolidated", "sphere"),
                 )
@@ -5080,6 +5099,51 @@ mod tests {
         cadmpeg_ir::examples::add_document_root(&mut ir);
         let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:?}", validation.findings);
+    }
+
+    #[test]
+    fn a_full_turn_wire_is_a_closed_edge_without_vertices() {
+        let circle = |ir: &mut CadIr, range| {
+            let curve_id = CurveId::mint("catia:test:curve#0").expect("identity grammar");
+            ir.geometry.curves.push(Curve {
+                parameter_range: None,
+                id: curve_id.clone(),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                    cadmpeg_ir::geometry::analytic::CircleCurve::new(
+                        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+                            .expect("finite"),
+                        cadmpeg_ir::units::OrthonormalFrame3::new(
+                            Vector3::new(0.0, 0.0, 1.0),
+                            Vector3::new(1.0, 0.0, 0.0),
+                        )
+                        .expect("orthonormal"),
+                        cadmpeg_ir::scalar::PositiveLength::new(4.0).expect("positive"),
+                    ),
+                )),
+                source_object: None,
+            });
+            assert!(with_admission(|admission| attach_standalone_wires(
+                ir,
+                &mut AnnotationBuilder::new(),
+                &[(curve_id, range, 17)],
+                admission
+            ))
+            .expect("attach standalone wires"));
+            ir.finalize();
+            cadmpeg_ir::examples::add_document_root(ir);
+            let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+            assert!(validation.is_ok(), "{:?}", validation.findings);
+        };
+        let mut full = CadIr::empty();
+        circle(&mut full, [0.5, 0.5 + std::f64::consts::TAU]);
+        assert!(full.geometry.vertices.is_empty() && full.geometry.points.is_empty());
+        assert_eq!(full.geometry.edges[0].ends, None);
+        assert_eq!(full.geometry.edges[0].param_range(), None);
+
+        let mut arc = CadIr::empty();
+        circle(&mut arc, [0.5, 3.0]);
+        assert_eq!(arc.geometry.vertices.len(), 2);
+        assert!(arc.geometry.edges[0].param_range().is_some());
     }
 
     #[test]

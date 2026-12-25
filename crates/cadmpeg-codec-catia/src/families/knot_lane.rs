@@ -165,11 +165,6 @@ impl SplineAxis {
             marker,
             lane,
         } = LaneHeader::read(view, width)?;
-        if !(1..=LARGEST_DEGREE).contains(&degree) {
-            return None;
-        }
-        let order = degree + 1;
-        let count = lane.knots.len();
         let stored = match width {
             HeaderWidth::Compact => marker & 0x08 == 0,
             HeaderWidth::U32 => match view.u8()? {
@@ -178,26 +173,48 @@ impl SplineAxis {
                 _ => return None,
             },
         };
-        let mut multiplicities = Vec::with_capacity(count);
-        if stored {
-            for _ in 0..count {
-                let multiplicity = width.integer(view)?;
-                if !(1..=order).contains(&multiplicity) {
-                    return None;
-                }
-                multiplicities.push(multiplicity);
+        let axis = if stored {
+            let mut multiplicities = Vec::with_capacity(lane.knots.len());
+            for _ in 0..lane.knots.len() {
+                multiplicities.push(width.integer(view)?);
             }
+            Self::new(degree, lane, &multiplicities)?
         } else {
-            let interior = match degree {
-                _ if count == 2 => 1,
-                1..=3 => 1,
-                4 => 2,
-                5 => 3,
-                _ => return None,
-            };
-            multiplicities.resize(count, interior);
-            multiplicities[0] = order;
-            multiplicities[count - 1] = order;
+            Self::with_implied_multiplicities(degree, lane)?
+        };
+        view.counted(u64_from_index(axis.pole_count), LEAST_POLE_BYTES)?;
+        Some(axis)
+    }
+
+    /// The axis of a lane that states no multiplicities.
+    pub(in crate::families) fn with_implied_multiplicities(
+        degree: u32,
+        lane: KnotLane,
+    ) -> Option<Self> {
+        let count = lane.knots.len();
+        let interior = match degree {
+            _ if count == 2 => 1,
+            1..=3 => 1,
+            4 => 2,
+            5 => 3,
+            _ => return None,
+        };
+        let mut multiplicities = vec![interior; count];
+        *multiplicities.first_mut()? = degree.checked_add(1)?;
+        *multiplicities.last_mut()? = degree + 1;
+        Some(Self {
+            degree4_inferred: degree == 4 && count > 2,
+            ..Self::new(degree, lane, &multiplicities)?
+        })
+    }
+
+    fn new(degree: u32, lane: KnotLane, multiplicities: &[u32]) -> Option<Self> {
+        if !(1..=LARGEST_DEGREE).contains(&degree) {
+            return None;
+        }
+        let order = degree + 1;
+        if multiplicities.iter().any(|m| !(1..=order).contains(m)) {
+            return None;
         }
         let knot_count = multiplicities
             .iter()
@@ -206,14 +223,13 @@ impl SplineAxis {
         if pole_count < index_from_u32(order) {
             return None;
         }
-        view.counted(u64_from_index(pole_count), LEAST_POLE_BYTES)?;
         let mut knots = Vec::with_capacity(knot_count);
-        for (&knot, multiplicity) in lane.knots.iter().zip(multiplicities) {
+        for (&knot, &multiplicity) in lane.knots.iter().zip(multiplicities) {
             knots.extend(std::iter::repeat_n(knot, index_from_u32(multiplicity)));
         }
         Some(Self {
             degree,
-            degree4_inferred: degree == 4 && count > 2 && !stored,
+            degree4_inferred: false,
             lane,
             knots,
             pole_count,
@@ -265,6 +281,29 @@ mod tests {
             ..lane
         };
         assert_eq!(clamped.limits([0, 1], [0.0, 1.0]), None);
+    }
+
+    #[test]
+    fn the_degree_implies_the_multiplicities_that_a_lane_omits() {
+        let axis = |degree, knots: &[f64]| {
+            SplineAxis::with_implied_multiplicities(
+                degree,
+                KnotLane {
+                    knots: knots.to_vec(),
+                    first_active: 0,
+                },
+            )
+        };
+        let span = axis(3, &[0.0, 4.0]).expect("one span");
+        assert_eq!(span.knots, [0.0, 0.0, 0.0, 0.0, 4.0, 4.0, 4.0, 4.0]);
+        assert_eq!(span.pole_count, 4);
+        for (degree, interior) in [(1, 1), (2, 1), (3, 1), (4, 2), (5, 3)] {
+            let axis = axis(degree, &[0.0, 1.0, 4.0]).expect("two spans");
+            assert_eq!(axis.pole_count, index_from_u32(degree) + 1 + interior);
+            assert_eq!(axis.degree4_inferred, degree == 4);
+        }
+        assert_eq!(axis(6, &[0.0, 1.0, 4.0]), None);
+        assert!(axis(6, &[0.0, 4.0]).is_some());
     }
 
     #[test]
