@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Match the signed left offset to the stored result before linking the chain.
 
-use super::{push_named, refuse, scalar, Construct, Driver, EntityIndices};
+use super::{push_named, refuse, scalar, weld, Construct, Driver, EntityIndices};
 use cadmpeg_core::graph::dependency_order;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -103,21 +103,6 @@ impl From<FinitePoint2> for Point2 {
 enum Support {
     Line { start: Point2, end: Point2 },
     Circle { center: Point2, radius: f64 },
-}
-
-/// Makes the points `a` and `b` one point, with every point that an earlier
-/// weld joined to either.
-fn weld(welds: &mut BTreeMap<usize, usize>, a: usize, b: usize) {
-    let kept = |mut point: usize| {
-        while let Some(&earlier) = welds.get(&point) {
-            point = earlier;
-        }
-        point
-    };
-    let (a, b) = (kept(a), kept(b));
-    if a != b {
-        welds.insert(a.max(b), a.min(b));
-    }
 }
 
 /// Makes the centers of a source and its offset one point, which the offset

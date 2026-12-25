@@ -138,6 +138,104 @@ impl Points {
     }
 }
 
+/// The point that `point` is after the joins in `welds`.
+fn welded(welds: &BTreeMap<usize, usize>, mut point: usize) -> usize {
+    while let Some(&earlier) = welds.get(&point) {
+        point = earlier;
+    }
+    point
+}
+
+/// Makes the points `a` and `b` one point, with every point that an earlier
+/// weld joined to either. Returns whether they were two.
+fn weld(welds: &mut BTreeMap<usize, usize>, a: usize, b: usize) -> bool {
+    let (a, b) = (welded(welds, a), welded(welds, b));
+    if a != b {
+        welds.insert(a.max(b), a.min(b));
+    }
+    a != b
+}
+
+/// The place of a point. Equal coordinates give one key; the two signed zeros
+/// are one coordinate.
+fn place(point: [f64; 2]) -> [u64; 2] {
+    point.map(|v| if v == 0.0 { 0 } else { v.to_bits() })
+}
+
+/// One end of a curve.
+struct CurveEnd {
+    of: SketchEntityId,
+    is_start: bool,
+    place: [u64; 2],
+}
+
+/// The ends of the curves that no offset and no pattern drives. An infinite
+/// line has none.
+fn free_ends(
+    entities: &SketchEntityMap,
+    outputs: &BTreeMap<&SketchEntityId, Driver>,
+    curves: &[Value],
+    points: &[[f64; 2]],
+) -> Vec<CurveEnd> {
+    let mut ends = Vec::new();
+    for (id, indices) in &entities.0 {
+        if outputs.contains_key(id)
+            || indices
+                .curve
+                .is_none_or(|curve| curves[curve]["infinite"] == true)
+        {
+            continue;
+        }
+        for (is_start, end) in [(true, indices.start), (false, indices.end)] {
+            ends.extend(end.map(|point| CurveEnd {
+                of: id.clone(),
+                is_start,
+                place: place(points[point]),
+            }));
+        }
+    }
+    ends
+}
+
+/// Ties the ends of two curves that lie at one place where the source states no
+/// joint: SolidCraft closes a profile over untied ends, but an edited dimension
+/// then moves one curve away from the profile. Returns the number of joints.
+fn assume_joints(
+    ends: &[CurveEnd],
+    entities: &SketchEntityMap,
+    constraints: &mut Vec<Value>,
+) -> usize {
+    let mut joined = BTreeMap::new();
+    for constraint in constraints.iter().filter(|c| c["type"] == "coincident") {
+        if let (Some(p), Some(q)) = (
+            indexed_point(&constraint["p"]),
+            indexed_point(&constraint["q"]),
+        ) {
+            weld(&mut joined, p, q);
+        }
+    }
+    let mut first = BTreeMap::new();
+    let stated = constraints.len();
+    for end in ends {
+        let indices = &entities.0[&end.of];
+        let Some(point) = (if end.is_start {
+            indices.start
+        } else {
+            indices.end
+        }) else {
+            continue;
+        };
+        let &mut (of, held) = first.entry(end.place).or_insert((&end.of, point));
+        if *of != end.of && weld(&mut joined, held, point) {
+            push_named(
+                constraints,
+                json!({"type": "coincident", "p": held, "q": point}),
+            );
+        }
+    }
+    constraints.len() - stated
+}
+
 /// The two points that place a line record: the ends of a line, or two points
 /// that an infinite line passes through.
 pub(super) fn line_points(geometry: &PlanarCurve) -> Option<[[f64; 2]; 2]> {
@@ -231,9 +329,9 @@ fn curve(geometry: &PlanarCurve, points: &mut Points) -> Result<Value, CodecErro
                 .into_iter()
                 .map(|p| {
                     let pole = position(p);
-                    // The two signed zeros are one coordinate.
-                    let key = pole.map(|v| if v == 0.0 { 0 } else { v.to_bits() });
-                    *poles.entry(key).or_insert_with(|| points.push(pole))
+                    *poles
+                        .entry(place(pole))
+                        .or_insert_with(|| points.push(pole))
                 })
                 .collect();
             json!({"type": "spline", "pts": pts, "control": true, "degree": degree, "nurbs": {"knots": knots, "weights": weights}})
@@ -1814,6 +1912,7 @@ pub(super) fn record(
     if !outputs.is_empty() {
         check_output_points(&outputs, &entities, &curves, &fixed_points)?;
     }
+    let ends = free_ends(&entities, &outputs, &curves, &points.0);
     snap_line_ends_onto_rounds(&mut points.0, &curves, &fixed_points);
     let mut constraints = Vec::new();
     let mut welds = BTreeMap::new();
@@ -1830,6 +1929,14 @@ pub(super) fn record(
         &mut welds,
         &mut constraints,
     )?;
+    let copied: Vec<_> = relations
+        .iter()
+        .filter_map(|relation| match relation {
+            SketchRelation::Pattern(pattern) => Some(pattern.as_ref()),
+            _ => None,
+        })
+        .collect();
+    pattern::join_copies(&copied, &entities, &points.0, &mut welds);
     points.weld(&welds, &mut entities, &mut curves);
     let mut patterns = Vec::new();
     for relation in relations {
@@ -1921,6 +2028,14 @@ pub(super) fn record(
             constraints.push(value);
         }
     }
+    let assumed = assume_joints(&ends, &entities, &mut constraints);
+    if assumed > 0 {
+        lineage.losses.borrow_mut().push(
+            crate::loss::SolidcraftLossCode::WriterSketchJointAssumed.note(format!(
+                "The writer joins curve ends of sketch {id} that lie at one place and that the source does not join ({assumed} in all)."
+            )),
+        );
+    }
     let points: Vec<_> = points
         .0
         .iter()
@@ -1988,7 +2103,7 @@ mod tests {
     }
 
     #[test]
-    fn curve_ends_at_one_place_are_two_points_unless_a_point_joins_them() {
+    fn curve_ends_at_one_place_are_tied_points_unless_a_point_joins_them() {
         use cadmpeg_test_support::design;
         let mut ir = corner();
         let apart = write_sketch(&ir, "Sketch").unwrap();
@@ -1998,6 +2113,13 @@ mod tests {
             let at = point_xy(&apart, point_index(&curves[curve][field]));
             assert_eq!(at, [1.0, 0.0]);
         }
+        let tie = &apart["sketch"]["constraints"];
+        assert_eq!(tie.as_array().unwrap().len(), 1);
+        assert_eq!(tie[0]["type"], "coincident");
+        assert_eq!(
+            [&tie[0]["p"], &tie[0]["q"]],
+            [&curves[0]["b"], &curves[1]["a"]]
+        );
         design::push_defining_point(
             &mut ir,
             "Sketch",
@@ -2013,6 +2135,7 @@ mod tests {
         assert_eq!(curves[0]["b"], curves[1]["a"]);
         // The origin, the joint and the two free ends.
         assert_eq!(joined["sketch"]["points"].as_array().unwrap().len(), 4);
+        assert_eq!(joined["sketch"]["constraints"], json!([]));
     }
 
     #[test]

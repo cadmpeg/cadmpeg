@@ -116,6 +116,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterSpreadsheetLayoutOmitted,
     /// No constraint, role or feature uses the omitted sketch text.
     WriterSketchTextOmitted,
+    /// Curve ends at one place get a joint that the source does not state.
+    WriterSketchJointAssumed,
     /// A presentation feature has no geometric effect, so the writer omits it.
     WriterPresentationFeatureOmitted,
     /// Component and occurrence records replace an assembly timeline marker.
@@ -182,6 +184,7 @@ impl SolidcraftLossCode {
         Self::WriterTextParameterOmitted,
         Self::WriterSpreadsheetLayoutOmitted,
         Self::WriterSketchTextOmitted,
+        Self::WriterSketchJointAssumed,
         Self::WriterPresentationFeatureOmitted,
         Self::WriterAssemblyMarkerOmitted,
         Self::WriterProductMarkerOmitted,
@@ -240,6 +243,7 @@ impl SolidcraftLossCode {
             Self::WriterTextParameterOmitted => "writer.text-parameter-omitted",
             Self::WriterSpreadsheetLayoutOmitted => "writer.spreadsheet-layout-omitted",
             Self::WriterSketchTextOmitted => "writer.sketch-text-omitted",
+            Self::WriterSketchJointAssumed => "writer.sketch-joint-assumed",
             Self::WriterPresentationFeatureOmitted => "writer.presentation-feature-omitted",
             Self::WriterAssemblyMarkerOmitted => "writer.assembly-marker-omitted",
             Self::WriterProductMarkerOmitted => "writer.product-marker-omitted",
@@ -302,6 +306,7 @@ impl SolidcraftLossCode {
             | Self::LookOpacityUnread
             | Self::WriterHistoryStepFallback
             | Self::WriterSketchTextOmitted
+            | Self::WriterSketchJointAssumed
             | Self::WriterPositionHistoryBaked
             | Self::WriterMirrorPlaneBaked
             | Self::WriterSuppressedOccurrenceOmitted
@@ -349,6 +354,7 @@ impl SolidcraftLossCode {
             | Self::PendingChangeUnread
             | Self::ParametersUndecoded
             | Self::WriterTextParameterOmitted
+            | Self::WriterSketchJointAssumed
             | Self::DocumentSectionUndecoded
             | Self::EntryRetained
             | Self::DrawingUndecoded
@@ -464,6 +470,7 @@ mod tests {
                 "writer.text-parameter-omitted",
                 "writer.spreadsheet-layout-omitted",
                 "writer.sketch-text-omitted",
+                "writer.sketch-joint-assumed",
                 "writer.presentation-feature-omitted",
                 "writer.assembly-marker-omitted",
                 "writer.product-marker-omitted",
