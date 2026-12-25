@@ -219,7 +219,7 @@ pub(crate) fn decode(
     let mut look_annotations = AnnotationBuilder::new();
     outcome
         .losses
-        .extend(looks.finish(ir, &mut look_annotations)?);
+        .extend(looks.finish(ctx, ir, &mut look_annotations)?);
     annotations.append(look_annotations.build())?;
     outcome.losses.extend(tally.notes());
     if !undecoded.is_empty() {

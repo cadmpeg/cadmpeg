@@ -1014,25 +1014,21 @@ pub(crate) fn bind_with_body_bindings(
             Selection::Absent => {}
         }
         appearances.push(Appearance {
-            id: crate::ids::appearance_id(assignment.visual_guid.identity_key()),
             name: (assignment
                 .visual_preset
                 .as_ref()
                 .map(|field| field.value.as_str()))
             .map(std::borrow::ToOwned::to_owned),
             asset_guid: Some((*assignment.visual_guid).to_owned()),
-            library_id: None,
             visual_guid: Some((*assignment.visual_guid).to_owned()),
             physical_token: (assignment
                 .physical_token
                 .as_ref()
                 .map(|field| field.value.as_str()))
             .map(std::borrow::ToOwned::to_owned),
-            schema: None,
-            category: None,
-            base_color: None,
-            properties: BTreeMap::new(),
-            textures: Vec::new(),
+            ..Appearance::new(crate::ids::appearance_id(
+                assignment.visual_guid.identity_key(),
+            ))
         });
         let position = appearances.len() - 1;
         index.insert(position, &appearances[position]);
@@ -1222,15 +1218,6 @@ pub(crate) fn bind_with_body_bindings(
         // only the body's entity suffix, not the component-qualified entity ID
         // that names an ACT entity, so the binding has no source entity.
         Ok(Some(AppearanceBinding {
-            id: crate::ids::body_appearance_binding_id(
-                over.entity_suffix,
-                over.visual_guid.identity_key(),
-            ),
-            target: AppearanceTarget::Body(over.body.clone()).into(),
-            appearance: appearance.id.clone(),
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
             channels: named_act_channels(
                 format_args!(
                     "f3d:appearance:body#{}:{}",
@@ -1238,7 +1225,14 @@ pub(crate) fn bind_with_body_bindings(
                 ),
                 act_entities.get(&over.entity_suffix),
             )?,
-            native_ref: None,
+            ..AppearanceBinding::new(
+                crate::ids::body_appearance_binding_id(
+                    over.entity_suffix,
+                    over.visual_guid.identity_key(),
+                ),
+                AppearanceTarget::Body(over.body.clone()),
+                appearance.id.clone(),
+            )
         }))
     };
     // A body without a material assignment takes the appearance of its
@@ -2401,20 +2395,7 @@ fn bind_bodies(
             continue;
         };
         out.push(AppearanceBinding {
-            id: crate::ids::assignment_appearance_binding_id(
-                assignment.entity_id.as_str(),
-                assignment.visual_guid.identity_key(),
-            )
-            .map_err(|error| {
-                CodecError::malformed(format_args!(
-                    "F3D appearance binding identity is invalid: {error}"
-                ))
-            })?,
-            target: AppearanceTarget::Body(body).into(),
-            appearance: appearance.id.clone(),
-            precedence: None,
             source_entity_id: Some(assignment.entity_id.as_str().to_owned()),
-            visible: None,
             channels: named_act_channels(
                 format_args!(
                     "f3d:appearance:binding#{}:{}",
@@ -2423,7 +2404,19 @@ fn bind_bodies(
                 ),
                 act_entities.get(&assignment.entity_id.suffix()),
             )?,
-            native_ref: None,
+            ..AppearanceBinding::new(
+                crate::ids::assignment_appearance_binding_id(
+                    assignment.entity_id.as_str(),
+                    assignment.visual_guid.identity_key(),
+                )
+                .map_err(|error| {
+                    CodecError::malformed(format_args!(
+                        "F3D appearance binding identity is invalid: {error}"
+                    ))
+                })?,
+                AppearanceTarget::Body(body),
+                appearance.id.clone(),
+            )
         });
     }
     Ok(out)
@@ -3080,18 +3073,16 @@ fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> 
         format_args!("f3d:design:appearance#{guid}"),
         properties,
     )?;
+    let id = crate::ids::appearance_id(appearance_key(&guid)?);
     Ok(Some(Appearance {
-        id: crate::ids::appearance_id(appearance_key(&guid)?),
         name: Some(base),
         asset_guid: Some(guid.clone()),
         library_id: library_id(&asset_lib_id),
         visual_guid: (!is_physical_schema(&schema)).then_some(guid),
-        physical_token: None,
         schema: Some(schema),
-        category: None,
         base_color: color,
         properties,
-        textures: Vec::new(),
+        ..Appearance::new(id)
     }))
 }
 

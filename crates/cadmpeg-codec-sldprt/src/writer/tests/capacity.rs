@@ -137,6 +137,16 @@ fn a_material_without_colour_and_a_second_body_material_are_named() {
 }
 
 #[test]
+fn an_opacity_that_the_material_does_not_hold_is_named() {
+    let mut ir = source_less_cube();
+    ir.geometry.bodies[0].color = steel().with_alpha(0.5);
+    let opaque = materials_payload(&ir).unwrap().opaque.unwrap();
+    assert!(opaque.message.contains(ir.geometry.bodies[0].id.as_str()));
+    ir.geometry.bodies[0].color = Some(steel());
+    assert!(materials_payload(&ir).unwrap().opaque.is_none());
+}
+
+#[test]
 fn a_second_distinct_body_colour_is_named_and_the_first_is_the_part_material() {
     let mut ir = source_less_cube();
     let first = ir.geometry.bodies[0].clone();

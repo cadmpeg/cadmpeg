@@ -450,7 +450,7 @@ pub(super) fn project(
         rollback: None,
         placement: None,
     });
-    ir.design.scope_entry(root).roots.push(id);
+    ir.scope_entry(root).roots.push(id);
     ir.design.features.extend(features);
 }
 

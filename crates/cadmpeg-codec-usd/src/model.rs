@@ -1332,14 +1332,9 @@ impl Builder<'_, '_, '_, '_> {
         source: &str,
     ) -> Result<(), CodecError> {
         self.ir.model.appearance_bindings.push(AppearanceBinding {
-            id,
-            target: target.into(),
-            appearance,
             precedence,
             source_entity_id: Some(source.to_owned()),
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
+            ..AppearanceBinding::new(id, target, appearance)
         });
         self.admit("usd_appearance")
     }
@@ -1429,8 +1424,12 @@ impl Builder<'_, '_, '_, '_> {
             if known.is_none() {
                 let content = match resource {
                     Resource::Embedded { package, name, .. } => {
-                        let bytes = package.snapshot.open(self.ctx, &name)?.window().to_vec();
-                        AssetData::new(bytes).map(|data| AssetContent::Embedded { data })
+                        let bytes = package.snapshot.open(self.ctx, &name)?.window();
+                        self.ctx.retain_bytes(
+                            u64_from_index(bytes.len()),
+                            "retain USD texture image",
+                        )?;
+                        AssetData::new(bytes.to_vec()).map(|data| AssetContent::Embedded { data })
                     }
                     Resource::Located(_) | Resource::Unlocated => {
                         NonBlankString::new(path).map(|uri| AssetContent::External { uri })
@@ -1917,17 +1916,11 @@ fn surface_appearance(surface: &SurfaceShader) -> Appearance {
         }
     }
     Appearance {
-        id: crate::ids::appearance(&surface.material),
         name: Some(surface.name.clone()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
         schema: Some(surface.shader.clone()),
-        category: None,
         base_color,
         properties,
-        textures: Vec::new(),
+        ..Appearance::new(crate::ids::appearance(&surface.material))
     }
 }
 

@@ -2229,17 +2229,12 @@ impl Emitter {
             self.appearance_cache.len(),
         );
         ir.model.appearances.push(Appearance {
-            id: id.clone(),
             name: resolved.name.clone(),
-            asset_guid: None,
-            library_id: None,
-            visual_guid: None,
-            physical_token: None,
             schema: Some("eDrawings material".to_owned()),
-            category: None,
             base_color: resolved.base_color,
             properties: resolved.properties.clone(),
             textures: resolved.textures.clone(),
+            ..Appearance::new(id.clone())
         });
         ctx.admit_entities(
             u64_from_index(ir.entity_count()),
@@ -2265,14 +2260,9 @@ impl Emitter {
         );
         self.next_binding += 1;
         ir.model.appearance_bindings.push(AppearanceBinding {
-            id,
-            target: target.into(),
-            appearance,
             precedence,
             source_entity_id,
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
+            ..AppearanceBinding::new(id, target, appearance)
         });
         ctx.admit_entities(
             u64_from_index(ir.entity_count()),
