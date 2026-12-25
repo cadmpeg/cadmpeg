@@ -458,6 +458,36 @@ fn a_circular_pattern_of_two_directions_has_a_reverse_arm() {
     }
 }
 
+/// A pattern of two directions can also hold the whole angle of each, the count times the step. A
+/// dimension of another angle is none.
+#[test]
+fn a_circular_pattern_of_two_directions_keeps_its_whole_angles() {
+    for (whole, kept) in [("60deg", 2), ("70deg", 1)] {
+        let dimensions = [
+            ("D1", "8"),
+            ("D2", "45deg"),
+            ("D3", "360deg"),
+            ("D4", "3"),
+            ("D5", "20deg"),
+            ("D6", whole),
+        ];
+        pattern(
+            "moCirPattern_c",
+            &dimensions,
+            Stored::default(),
+            |pattern, _, id| {
+                let options = &pattern.native_options;
+                assert_eq!(options.len(), kept);
+                let first = options.get(&cadmpeg_ir::codec_name!("sldprt:total_angle"));
+                let held = Dimension::Parameter(id("D3"));
+                assert_eq!(first, Some(&NativeOption::Angle(held)));
+                let second = cadmpeg_ir::codec_name!("sldprt:second_total_angle");
+                assert_eq!(options.contains_key(&second), kept == 2);
+            },
+        );
+    }
+}
+
 #[test]
 fn a_circular_pattern_with_no_objects_and_no_dimensions_keeps_its_operands_unread() {
     let stored = Stored::default();
