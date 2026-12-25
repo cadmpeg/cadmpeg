@@ -30,6 +30,7 @@ use serde_json::Value;
 
 use crate::brep::attrib::NativeIdentity;
 use crate::design_v11::break_corner::{Carrier, Corner};
+use crate::design_v11::names::is_face_set_of_body;
 use crate::resolved_features::hops::face_lists;
 
 /// The faces and edges of a state, by the lists of its faces.
@@ -305,6 +306,7 @@ pub(super) fn resolve_operation(
         records: OnceCell::new(),
         wanted: Wanted::NamedEntity,
         stated: false,
+        derived: false,
     };
     let mut resolution = Resolution {
         resolved: None,
@@ -331,7 +333,7 @@ pub(super) fn resolve_operation(
         *place = start;
     }
     let mut derived = Vec::new();
-    if resolve.stated {
+    if resolve.derived {
         let value = json::to_value(&operation).map_err(CodecError::malformed)?;
         derived_paths(&value, "definition.operation", &mut derived);
         operation.walk_mut(ctx, &mut EdgeWitnesses(resolve.records()))?;
@@ -495,6 +497,8 @@ struct Resolve<'a> {
     wanted: Wanted,
     /// Whether a pick resolved.
     stated: bool,
+    /// Whether a pick resolved to an edge or a vertex.
+    derived: bool,
 }
 
 impl VisitMut for Resolve<'_> {
@@ -504,8 +508,9 @@ impl VisitMut for Resolve<'_> {
     ) -> Result<(), CodecError> {
         each_member(selection, |pick| {
             if let Some(entity) = self.entity(pick) {
-                pick.resolved = Some(vec![entity]);
                 self.stated = true;
+                self.derived |= matches!(entity, EntityRef::Edge(_) | EntityRef::Vertex(_));
+                pick.resolved = Some(vec![entity]);
             }
             Ok(())
         })
@@ -531,7 +536,12 @@ impl<'a> Resolve<'a> {
     fn entity(&self, pick: &Picked) -> Option<EntityRef> {
         let lists = stored_lists(pick)?;
         let kinds = match &pick.target {
-            PickTarget::Entity(name) => name.kinds(),
+            PickTarget::Entity(name) => {
+                if matches!(lists.as_slice(), [list] if is_face_set_of_body(name, list)) {
+                    return None;
+                }
+                name.kinds()
+            }
             _ => BTreeSet::new(),
         };
         if matches!(self.wanted, Wanted::Vertex) || kinds.contains(&NameKind::Vertex) {

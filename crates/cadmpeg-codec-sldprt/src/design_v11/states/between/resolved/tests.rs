@@ -224,6 +224,37 @@ fn a_thread_face_resolves_only_in_a_matching_input_state() {
     assert!(resolved(&thread, &cube(&[])).is_none());
 }
 
+/// A surface runs up to the faces of a body, whose list is that of one of its
+/// faces. The list of the set of a feature's faces names the face that carries
+/// it.
+#[test]
+fn an_extension_up_to_a_body_resolves_to_no_single_face() {
+    let up_to = |list: &[u32]| {
+        let mut target = picks(&[]);
+        let pick = &mut target["picks"]["value"][0];
+        pick["target"] = json!({"kind": "entity", "value": {"kind": "generated", "value": {
+            "kind": "face", "feature": "sldprt:model:feature#9"
+        }}});
+        pick["native"]["value"]["value"] = json!(list);
+        operation(
+            "extend",
+            json!({
+                "edges": {"at": {"kind": "input"}, "picks": {"kind": "unread"}},
+                "limit": {"kind": "up_to", "value": target}
+            }),
+        )
+    };
+    let set = vec![36, 9, 100, 0];
+    let (state, identities) = merged_cube(&with_top(&[list(2), set.clone()]));
+    let face = |list: &[u32]| resolve_stored(&up_to(list), &state, &identities).resolved;
+    assert!(face(&list(2)).is_none());
+    let (extend, derived) = face(&set).unwrap();
+    let value = json::to_value(extend).unwrap();
+    let face = &value["value"]["limit"]["value"]["picks"]["value"][0]["resolved"][0];
+    assert!(face["value"].as_str().unwrap().ends_with("#top"));
+    assert!(derived.is_empty());
+}
+
 /// The faces of the cube with their lists, the top with `top`.
 fn with_top(top: &[Vec<u32>]) -> Vec<(&'static str, Vec<Vec<u32>>)> {
     FACES
@@ -709,7 +740,7 @@ fn a_pick_resolves_to_no_entity_of_another_kind_than_its_name() {
         let mut faces = picks(&[2]);
         faces["picks"]["value"][0]["target"] = json!({"kind": "entity", "value": {
             "kind": "generated",
-            "value": {"kind": kind, "feature": "sldprt:model:feature#a"}
+            "value": {"kind": kind, "feature": "sldprt:model:feature#a", "role": {"kind": "side"}}
         }});
         operation("dome", json!({"faces": faces}))
     };
