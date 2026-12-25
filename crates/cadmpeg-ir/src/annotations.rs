@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_core::CodecError;
 
-use crate::provenance::{AnnotationProvenance, Exactness, StreamName};
+use crate::provenance::{AnnotationProvenance, AnnotationTag, Exactness, StreamName};
 
 mod key;
 mod named;
@@ -607,8 +607,11 @@ impl AnnotationState {
         offset: Option<u64>,
         tag: Option<&str>,
     ) {
-        let provenance =
-            AnnotationProvenance::annotation(stream.0.clone(), offset, tag.map(str::to_owned));
+        let provenance = AnnotationProvenance::annotation(
+            stream.0.clone(),
+            offset,
+            tag.map(AnnotationTag::intern),
+        );
         self.annotations.provenance.insert(key, provenance);
     }
 

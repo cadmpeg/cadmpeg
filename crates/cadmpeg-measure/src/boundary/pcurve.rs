@@ -28,7 +28,7 @@ use cadmpeg_ir::topology::{PcurveUse, Sense};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use crate::budget::Reusable;
-use crate::canonical::column::{pcurve_fast_eval, PcurveSpanPower};
+use crate::canonical::column::{pcurve_fast_eval, CurveSpanPower, PcurveSpanPower};
 use crate::canonical::curve::CurveChart;
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
@@ -554,19 +554,36 @@ impl<'ir> UseFrame<'_, 'ir> {
         let mut previous = c0;
         let mut farthest: f64 = 0.0;
         let mut pcurve_caches: Vec<Option<PcurveSpanPower>> = vec![None; spans.len()];
+        let mut curve_local: Option<CurveSpanPower> = None;
         for (position, (index, t)) in nodes.iter().enumerate() {
             let point = self.map(
                 eval,
                 spans[*index].uv_cached(eval, *t, &mut pcurve_caches[*index])?,
             )?;
-            let Some(found) = curve.parameter(eval, point, previous, delta, inverter.as_mut())?
+            let Some((found, cached_eval)) = curve.parameter_with_eval(
+                eval,
+                point,
+                previous,
+                delta,
+                inverter.as_mut(),
+                &mut curve_local,
+            )?
             else {
                 return Err(mismatch("the pcurve image leaves the edge's 3D curve"));
             };
             let lifted = nearest_lift(found, previous, period);
-            let reached = curve.point(eval, lifted)?;
+            let (reached, tangent) = match cached_eval {
+                Some(cached) if lifted.to_bits() == found.to_bits() => {
+                    if cached.charge_units > 0 {
+                        eval.charge(cached.charge_units)?;
+                        eval.charge(cached.charge_units)?;
+                    }
+                    (cached.point, cached.tangent)
+                }
+                _ => curve.point_and_tangent_matched_charge(eval, lifted, &mut curve_local)?,
+            };
             farthest = farthest.max(reached.distance(point));
-            let speed = curve.tangent(eval, lifted)?.norm();
+            let speed = tangent.norm();
             let resolution = if speed > 0.0 { delta / speed } else { 0.0 };
             if position == 0 && (lifted - c0).abs() > resolution {
                 return Err(mismatch(

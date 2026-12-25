@@ -63,18 +63,452 @@ crate::units::named_field!(
     "object_id"
 );
 
+/// Provenance tag stored inline when matching a known static label, or as an
+/// exact-fit boxed string otherwise.
+///
+/// The representation keeps `Option<AnnotationTag>` at 24 bytes (the same
+/// inline size as `Option<String>`) with zero heap allocation for interned tags.
+#[derive(Clone)]
+pub struct AnnotationTag(AnnotationTagRepr);
+
+#[derive(Clone)]
+enum AnnotationTagRepr {
+    Static(&'static str),
+    Owned(Box<str>),
+}
+
+impl AnnotationTag {
+    /// Intern `tag`, reusing a `'static` string slice for common labels.
+    #[must_use]
+    pub fn intern(tag: &str) -> Self {
+        match Self::static_tag(tag) {
+            Some(static_tag) => Self(AnnotationTagRepr::Static(static_tag)),
+            None => Self(AnnotationTagRepr::Owned(Box::from(tag))),
+        }
+    }
+
+    /// Intern an owned string, dropping the allocation when it matches a
+    /// known static label.
+    #[must_use]
+    pub fn intern_owned(tag: String) -> Self {
+        match Self::static_tag(tag.as_str()) {
+            Some(static_tag) => Self(AnnotationTagRepr::Static(static_tag)),
+            None => Self(AnnotationTagRepr::Owned(tag.into_boxed_str())),
+        }
+    }
+
+    /// Borrow the tag text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match &self.0 {
+            AnnotationTagRepr::Static(s) => s,
+            AnnotationTagRepr::Owned(s) => s,
+        }
+    }
+
+    fn static_tag(tag: &str) -> Option<&'static str> {
+        Some(match tag {
+            // Core CADIR / topology / geometry labels
+            "body" => "body",
+            "lump" => "lump",
+            "region" => "region",
+            "shell" => "shell",
+            "subshell" => "subshell",
+            "face" => "face",
+            "loop" => "loop",
+            "coedge" => "coedge",
+            "edge" => "edge",
+            "vertex" => "vertex",
+            "point" => "point",
+            "surface" => "surface",
+            "curve" => "curve",
+            "pcurve" => "pcurve",
+            "subd" => "subd",
+            "tessellation" => "tessellation",
+            "appearance" => "appearance",
+            "mesh" => "mesh",
+            "solid" => "solid",
+            "sheet" => "sheet",
+            "wire" => "wire",
+            "transform" => "transform",
+            "attrib" => "attrib",
+            "attribute" => "attribute",
+            "record" => "record",
+            "entity" => "entity",
+            "support" => "support",
+            "profile" => "profile",
+            "sketch" => "sketch",
+            "spatial_sketch" => "spatial_sketch",
+            "sketch_entity" => "sketch_entity",
+            "sketch_point" => "sketch_point",
+            "sketch_curve" => "sketch_curve",
+            "sketch_curve_link" => "sketch_curve_link",
+            "sketch_constraint" => "sketch_constraint",
+            "sketch_relation" => "sketch_relation",
+            "sketch_surface" => "sketch_surface",
+            "sketch_derivation" => "sketch_derivation",
+            "sketch_geometry_group" => "sketch_geometry_group",
+            "relation" => "relation",
+            "plane" => "plane",
+            "axis" => "axis",
+            "frame" => "frame",
+            "csys" => "csys",
+            "datum" => "datum",
+            "constraint" => "constraint",
+            "dimension" => "dimension",
+            "parameter" => "parameter",
+            "number" => "number",
+            "feature" => "feature",
+            "operation" => "operation",
+            "occurrence" => "occurrence",
+            "component" => "component",
+            "joint" => "joint",
+            "line" => "line",
+            "circle" => "circle",
+            "ellipse" => "ellipse",
+            "arc" => "arc",
+            "polyline" => "polyline",
+            "bspline" => "bspline",
+            "nurbs" => "nurbs",
+            "procedural" => "procedural",
+            "procedural_surface" => "procedural_surface",
+            "procedural_curve" => "procedural_curve",
+            "procedural_support" => "procedural_support",
+            "procedural_curve_child" => "procedural_curve_child",
+            "delta" => "delta",
+            "delta_state" => "delta_state",
+            "history_stream" => "history_stream",
+            "persistent_reference" => "persistent_reference",
+            "persistent_design_link" => "persistent_design_link",
+            "persistent_subentity_tag" => "persistent_subentity_tag",
+            "construction_recipe" => "construction_recipe",
+            "entity_change" => "entity_change",
+            "BulletinBoard" => "BulletinBoard",
+            "opaque_brep" => "opaque_brep",
+            "object-record" => "object-record",
+            "body-visibility" => "body-visibility",
+            "derived" => "derived",
+            "configuration" => "configuration",
+            "design_body_members" => "design_body_members",
+            "design_edge_operand" => "design_edge_operand",
+            "design_entity_header" => "design_entity_header",
+            "design_face_operand" => "design_face_operand",
+            "design_face_source_group" => "design_face_source_group",
+            "design_parameter" => "design_parameter",
+            "design_parameter_companion" => "design_parameter_companion",
+            "design_parameter_owner" => "design_parameter_owner",
+            "design_parameter_scope" => "design_parameter_scope",
+            "design_record_header" => "design_record_header",
+            "design_sketch_placement" => "design_sketch_placement",
+            "design_type" => "design_type",
+            "design_dimension_annotation_frame" => "design_dimension_annotation_frame",
+            "design_dimension_locus_group" => "design_dimension_locus_group",
+            "design_dimension_locus_pair" => "design_dimension_locus_pair",
+            "design_dimension_null_locus_pair" => "design_dimension_null_locus_pair",
+            "BodiesRoot" => "BodiesRoot",
+            "NEUTRON_Material_attrib_def" => "NEUTRON_Material_attrib_def",
+            "GenericSchema" => "GenericSchema",
+            "PrismOpaqueSchema" => "PrismOpaqueSchema",
+            "PrismMetalSchema" => "PrismMetalSchema",
+            "PrismLayeredSchema" => "PrismLayeredSchema",
+            "PrismTransparentSchema" => "PrismTransparentSchema",
+            "PhysMatSchema" => "PhysMatSchema",
+            "ThermalSolidSchema" => "ThermalSolidSchema",
+            "StructuralMetalSchema" => "StructuralMetalSchema",
+            "StructuralGenericSchema" => "StructuralGenericSchema",
+            "StructuralPlasticSchema" => "StructuralPlasticSchema",
+            "MetalSchema" => "MetalSchema",
+            "PlasticVinylSchema" => "PlasticVinylSchema",
+            "tspline" => "tspline",
+            // Common ACIS / ASM record names
+            "tcoedge-coedge" => "tcoedge-coedge",
+            "tedge-edge" => "tedge-edge",
+            "tvertex-vertex" => "tvertex-vertex",
+            "plane-surface" => "plane-surface",
+            "cone-surface" => "cone-surface",
+            "sphere-surface" => "sphere-surface",
+            "torus-surface" => "torus-surface",
+            "spline-surface" => "spline-surface",
+            "mesh-surface" => "mesh-surface",
+            "straight-curve" => "straight-curve",
+            "ellipse-curve" => "ellipse-curve",
+            "intcurve-curve" => "intcurve-curve",
+            "ref_vt_edge" => "ref_vt_edge",
+            "ref_vt_face" => "ref_vt_face",
+            "ref_vt_vertex" => "ref_vt_vertex",
+            "edge_continuities" => "edge_continuities",
+            "edge_ownerships" => "edge_ownerships",
+            "vertex_ownerships" => "vertex_ownerships",
+            "face_native_keys" => "face_native_keys",
+            "face_sidedness" => "face_sidedness",
+            "lost_edge_references" => "lost_edge_references",
+            "mesh_surface_sentinels" => "mesh_surface_sentinels",
+            "tolerant_coedge_parameters" => "tolerant_coedge_parameters",
+            "tolerant_edge_tails" => "tolerant_edge_tails",
+            "tolerant_vertex_tails" => "tolerant_vertex_tails",
+            "transform_hints" => "transform_hints",
+            // Common feature / operation labels
+            "extrude" => "extrude",
+            "revolve" => "revolve",
+            "sweep" => "sweep",
+            "loft" => "loft",
+            "fillet" => "fillet",
+            "chamfer" => "chamfer",
+            "hole" => "hole",
+            "pattern" => "pattern",
+            "mirror" => "mirror",
+            "thicken" => "thicken",
+            "boolean" => "boolean",
+            "combine" => "combine",
+            "split" => "split",
+            "trim" => "trim",
+            "extend" => "extend",
+            "offset" => "offset",
+            "draft" => "draft",
+            "rib" => "rib",
+            "web" => "web",
+            "coil" => "coil",
+            "thread" => "thread",
+            "patch" => "patch",
+            "stitch" => "stitch",
+            "boundary" => "boundary",
+            "intersection" => "intersection",
+            "blend" => "blend",
+            "pipe" => "pipe",
+            "torus" => "torus",
+            "cone" => "cone",
+            "cylinder" => "cylinder",
+            "sphere" => "sphere",
+            "b_spline_surface" => "b_spline_surface",
+            "b_spline_curve" => "b_spline_curve",
+            "nurbs_surface" => "nurbs_surface",
+            "nurbs_curve" => "nurbs_curve",
+            // Common NX / JT / OM / STEP / IGES / Rhino / SolidWorks tags
+            "OM_ENTITY_RECORD" => "OM_ENTITY_RECORD",
+            "OM_DATA_BLOCK" => "OM_DATA_BLOCK",
+            "OM_RECORD_AREA" => "OM_RECORD_AREA",
+            "OM_AUDIT_TRAIL_ROW" => "OM_AUDIT_TRAIL_ROW",
+            "OM_DATA_BLOCK_CONTROL_FORM" => "OM_DATA_BLOCK_CONTROL_FORM",
+            "Attribute" => "Attribute",
+            "Arrangement" => "Arrangement",
+            "Number" => "Number",
+            "FEATURE_OPERATION" => "FEATURE_OPERATION",
+            "FEATURE_OPERATION_LABEL" => "FEATURE_OPERATION_LABEL",
+            "FEATURE_OPERATION_RECORD" => "FEATURE_OPERATION_RECORD",
+            "FEATURE_UNLABELED_OPERATION_RECORD" => "FEATURE_UNLABELED_OPERATION_RECORD",
+            "FEATURE_SKETCH_RECORD" => "FEATURE_SKETCH_RECORD",
+            "FEATURE_BODY_REFERENCE" => "FEATURE_BODY_REFERENCE",
+            "FEATURE_INPUT_BLOCK" => "FEATURE_INPUT_BLOCK",
+            "FEATURE_BOOLEAN_OPERATION" => "FEATURE_BOOLEAN_OPERATION",
+            "EXPRESSION_DECLARATION" => "EXPRESSION_DECLARATION",
+            "SKETCH" => "SKETCH",
+            "INTERSECTION_PCURVE" => "INTERSECTION_PCURVE",
+            "INTERSECTION" => "INTERSECTION",
+            "BLEND_SURF" => "BLEND_SURF",
+            "BLEND_BOUND" => "BLEND_BOUND",
+            "OFFSET_SURF" => "OFFSET_SURF",
+            "TRIMMED_CURVE" => "TRIMMED_CURVE",
+            "SP_CURVE" => "SP_CURVE",
+            "DELTAS_RECORD" => "DELTAS_RECORD",
+            "DELTAS_INSTANCE" => "DELTAS_INSTANCE",
+            "DELTAS_METADATA" => "DELTAS_METADATA",
+            "DELTAS_RESIDUAL" => "DELTAS_RESIDUAL",
+            "DELTAS_SCHEMA" => "DELTAS_SCHEMA",
+            "DELTAS_TRANSMIT_HEADER" => "DELTAS_TRANSMIT_HEADER",
+            "DELTAS_PARTITION_PREFIX" => "DELTAS_PARTITION_PREFIX",
+            "DISPLAY_JT_SEGMENT" => "DISPLAY_JT_SEGMENT",
+            "PARASOLID_GROUP_RECORD" => "PARASOLID_GROUP_RECORD",
+            "UG_PART_SEGMENT_INDEX_ROW" => "UG_PART_SEGMENT_INDEX_ROW",
+            "UG_PART_SEGMENT_STREAM_LINK" => "UG_PART_SEGMENT_STREAM_LINK",
+            "UG_PART_SEGMENT_BODY_BINDING" => "UG_PART_SEGMENT_BODY_BINDING",
+            "SEGMENT_BODY_LINEAGE_STATUS" => "SEGMENT_BODY_LINEAGE_STATUS",
+            "complex_entity" => "complex_entity",
+            "schema_identifier" => "schema_identifier",
+            "implementation_level" => "implementation_level",
+            "INSTANCE_DEFINITION_TABLE" => "INSTANCE_DEFINITION_TABLE",
+            "moCompFace_c" => "moCompFace_c",
+            "moCompEdge_c" => "moCompEdge_c",
+            "moProfileFeature_c" => "moProfileFeature_c",
+            "moICE_c" => "moICE_c",
+            "moExtrusion_c" => "moExtrusion_c",
+            "moRefPlane_c" => "moRefPlane_c",
+            "moFlatPattern_c" => "moFlatPattern_c",
+            "mo3DProfileFeature_c" => "mo3DProfileFeature_c",
+            "moSketchBitmap_c" => "moSketchBitmap_c",
+            "moPlaneRef_w" => "moPlaneRef_w",
+            "moLineRef_w" => "moLineRef_w",
+            "Fillet_c" => "Fillet_c",
+            _ => return None,
+        })
+    }
+}
+
+impl fmt::Debug for AnnotationTag {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+impl fmt::Display for AnnotationTag {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self.as_str(), f)
+    }
+}
+
+impl std::ops::Deref for AnnotationTag {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for AnnotationTag {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl std::borrow::Borrow<str> for AnnotationTag {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq for AnnotationTag {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for AnnotationTag {}
+
+impl PartialOrd for AnnotationTag {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for AnnotationTag {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl std::hash::Hash for AnnotationTag {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+    }
+}
+
+impl PartialEq<str> for AnnotationTag {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for AnnotationTag {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<String> for AnnotationTag {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialEq<AnnotationTag> for str {
+    fn eq(&self, other: &AnnotationTag) -> bool {
+        self == other.as_str()
+    }
+}
+
+impl PartialEq<AnnotationTag> for &str {
+    fn eq(&self, other: &AnnotationTag) -> bool {
+        *self == other.as_str()
+    }
+}
+
+impl PartialEq<AnnotationTag> for String {
+    fn eq(&self, other: &AnnotationTag) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl From<&'static str> for AnnotationTag {
+    fn from(tag: &'static str) -> Self {
+        Self(AnnotationTagRepr::Static(tag))
+    }
+}
+
+impl From<String> for AnnotationTag {
+    fn from(tag: String) -> Self {
+        Self::intern_owned(tag)
+    }
+}
+
+impl From<std::borrow::Cow<'static, str>> for AnnotationTag {
+    fn from(tag: std::borrow::Cow<'static, str>) -> Self {
+        match tag {
+            std::borrow::Cow::Borrowed(s) => Self(AnnotationTagRepr::Static(s)),
+            std::borrow::Cow::Owned(s) => Self::intern_owned(s),
+        }
+    }
+}
+
+impl From<AnnotationTag> for String {
+    fn from(tag: AnnotationTag) -> Self {
+        match tag.0 {
+            AnnotationTagRepr::Static(s) => s.to_owned(),
+            AnnotationTagRepr::Owned(s) => s.into_string(),
+        }
+    }
+}
+
+impl Serialize for AnnotationTag {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for AnnotationTag {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TagVisitor;
+
+        impl serde::de::Visitor<'_> for TagVisitor {
+            type Value = AnnotationTag;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a provenance tag string")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(AnnotationTag::intern(value))
+            }
+
+            fn visit_string<E: serde::de::Error>(self, value: String) -> Result<Self::Value, E> {
+                Ok(AnnotationTag::intern_owned(value))
+            }
+        }
+
+        deserializer.deserialize_str(TagVisitor)
+    }
+}
+
 /// Provenance for bytes identified by a typed location.
 ///
 /// The location type distinguishes report provenance from a shared
 /// annotation stream. Both forms share byte-offset and source-tag semantics
 /// without admitting one form where the other is required.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Provenance<Location, Offset = u64> {
+pub struct Provenance<Location, Offset = u64, Tag = String> {
     location: Location,
     /// Byte offset of the record within its source stream, when known.
     pub offset: Offset,
     /// Source record/class name/tag, when the decoder can attribute one.
-    pub tag: Option<String>,
+    pub tag: Option<Tag>,
 }
 
 /// Name of a container stream inside a source format.
@@ -255,13 +689,13 @@ pub struct AnnotationLocation {
 }
 
 /// Provenance attached to an entity in [`crate::Annotations`].
-pub type AnnotationProvenance = Provenance<AnnotationLocation, Option<u64>>;
+pub type AnnotationProvenance = Provenance<AnnotationLocation, Option<u64>, AnnotationTag>;
 
-impl Provenance<AnnotationLocation, Option<u64>> {
+impl Provenance<AnnotationLocation, Option<u64>, AnnotationTag> {
     pub(crate) fn annotation(
         stream: Arc<StreamName>,
         offset: Option<u64>,
-        tag: Option<String>,
+        tag: Option<AnnotationTag>,
     ) -> Self {
         Self {
             location: AnnotationLocation { stream },
@@ -354,7 +788,7 @@ struct AnnotationProvenanceWire {
     tag: Option<String>,
 }
 
-impl<'de> Deserialize<'de> for Provenance<AnnotationLocation, Option<u64>> {
+impl<'de> Deserialize<'de> for Provenance<AnnotationLocation, Option<u64>, AnnotationTag> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -365,13 +799,13 @@ impl<'de> Deserialize<'de> for Provenance<AnnotationLocation, Option<u64>> {
                 stream: Arc::new(wire.stream),
             },
             offset: wire.offset,
-            tag: wire.tag,
+            tag: wire.tag.map(AnnotationTag::intern_owned),
         })
     }
 }
 
 #[cfg(feature = "schema")]
-impl JsonSchema for Provenance<AnnotationLocation, Option<u64>> {
+impl JsonSchema for Provenance<AnnotationLocation, Option<u64>, AnnotationTag> {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         "AnnotationProvenance".into()
     }
@@ -541,6 +975,69 @@ mod tests {
             }))
             .expect_err("invalid ownership");
             assert!(error.to_string().contains("geometry_role"));
+        }
+    }
+
+    #[test]
+    fn annotation_tag_intern_roundtrip_and_json_parity() {
+        use super::{AnnotationProvenance, AnnotationTag};
+        use std::sync::Arc;
+
+        assert_eq!(
+            std::mem::size_of::<Option<AnnotationTag>>(),
+            std::mem::size_of::<Option<String>>(),
+            "Option<AnnotationTag> must stay 24 bytes inline"
+        );
+        for known in [
+            "face",
+            "coedge",
+            "edge",
+            "loop",
+            "vertex",
+            "point",
+            "surface",
+            "curve",
+            "pcurve",
+            "shell",
+            "region",
+            "body",
+            "delta_state",
+            "history_stream",
+            "persistent_subentity_tag",
+        ] {
+            let tag = AnnotationTag::intern(known);
+            assert!(matches!(tag.0, super::AnnotationTagRepr::Static(_)));
+            assert_eq!(tag.as_str(), known);
+            assert_eq!(&*tag, known);
+            assert_eq!(tag, known);
+            let owned = AnnotationTag::from(known.to_owned());
+            assert!(matches!(owned.0, super::AnnotationTagRepr::Static(_)));
+            assert_eq!(owned, tag);
+        }
+
+        let dynamic = AnnotationTag::intern("custom_dynamic_tag_h16c");
+        assert!(matches!(dynamic.0, super::AnnotationTagRepr::Owned(_)));
+        assert_eq!(dynamic.as_str(), "custom_dynamic_tag_h16c");
+
+        let stream = Arc::new(crate::stream_name!("f3d:Breps.BlobParts/body.smbh"));
+        for raw in ["face", "custom_dynamic_tag_h16c"] {
+            let prov = AnnotationProvenance::annotation(
+                stream.clone(),
+                Some(128),
+                Some(AnnotationTag::intern(raw)),
+            );
+            let wire = json::to_value(&prov).expect("serialize");
+            assert_eq!(
+                wire,
+                cadmpeg_core::json!({
+                    "stream": "f3d:Breps.BlobParts/body.smbh",
+                    "offset": 128,
+                    "tag": raw
+                })
+            );
+            let decoded: AnnotationProvenance = json::from_value(wire).expect("deserialize");
+            assert_eq!(decoded, prov);
+            assert_eq!(decoded.tag.as_deref(), Some(raw));
         }
     }
 }
