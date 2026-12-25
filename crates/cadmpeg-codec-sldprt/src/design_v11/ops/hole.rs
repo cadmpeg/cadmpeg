@@ -1017,16 +1017,26 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     if let Some(thread) = thread.as_mut() {
         thread.standard = standard.take();
     }
-    let targets = context
-        .read
-        .objects
-        .hole_bodies
-        .get(&reader.record.id)
-        .and_then(|ids| scope_bodies(ids))
-        .map_or_else(
+    let ids = context.read.objects.hole_bodies.get(&reader.record.id);
+    let named = context.read.objects.hole_targets.get(&reader.record.id);
+    let named = named.and_then(|named| reader.body_picks(&named.iter().collect::<Vec<_>>()));
+    let targets = if let Some(bodies) = named {
+        // The identifiers are more than the bodies that the hole names, so they do not
+        // name the same selection.
+        let mut bodies = bodies;
+        let ids = ids.filter(|ids| !ids.is_empty());
+        let ids = ids.map(|ids| vec![super::body::local_ids(ids)]);
+        bodies.native = ids.and_then(|ids| ids.try_into().ok());
+        if bodies.native.is_some() {
+            reader.out.hole_body_ids.push(reader.feature.id.clone());
+        }
+        Targets::Selected(bodies)
+    } else {
+        ids.and_then(|ids| scope_bodies(ids)).map_or_else(
             || Targets::unread(Anchor::Input),
             |picks| Targets::Selected(reader.selection(picks)),
-        );
+        )
+    };
     FeatureOperation::Hole(Box::new(Hole {
         positions,
         start,
@@ -1311,6 +1321,10 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     if pitch.is_some() {
         reader.inferred("definition.operation.value.spec.pitch");
     }
+    let pitch = pitch.or_else(|| {
+        let stored = context.read.thread_pitch(reader.record)?;
+        PositiveLength::new(stored).map(Dimension::Literal)
+    });
     reader.unread(match (standard.is_some(), pitch.is_some()) {
         (false, false) => "the standard, the pitch and the hand of a thread",
         (false, true) => "the standard and the hand of a thread",

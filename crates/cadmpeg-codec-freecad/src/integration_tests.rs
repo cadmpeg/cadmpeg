@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Integration contracts over synthesized `FCStd` archives and application graphs.
 
+mod attached_to_edge;
 mod authored_assembly;
 mod authored_binary_shape;
 mod authored_constraints;
@@ -16,6 +17,7 @@ mod design_v11;
 mod display_precedence;
 mod distance_joints;
 mod drawing_facts;
+mod edge_sizes;
 mod expressions;
 mod free_vertex_incidence;
 mod geometry_depth;
