@@ -2,10 +2,11 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation as Operation, TimelineMarker};
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, ImplicitSection};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp};
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::selection::{Picks, SelectionRule};
 
 use super::super::dressup::{dressed, unread};
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
@@ -773,5 +774,152 @@ fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
             Thickness::OneSide { value: Some(Dimension::Parameter(_)), side: Some(WallSide::Inside) }
         ));
         assert_eq!(wall, thin.is_some());
+    }
+}
+
+/// The object lists of a fillet tell its kind: three lists hold the sides of a
+/// face fillet or a full round, and more lists hold edges and the faces whose
+/// edges the fillet rounds.
+#[test]
+fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
+    use crate::carchive::reader::{WalkedEntity, WalkedList};
+    use crate::resolved_features::profiles::ExactProfiles;
+    use cadmpeg_ir::design::ops::dressup::{FilletSet, RoundSide};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Fillet1" id="44"><Dimension Name="D1">2mm</Dimension></Feature></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("Fillet_c", "Fillet1", 44)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Fillet1");
+    let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+    let list = |side| vec![74, 42, 7, 0, side];
+    let face = |side| Some(WalkedEntity::Face(list(side)));
+    let edge = |side| Some(WalkedEntity::Edge(vec![list(side), list(side + 1)]));
+    let read = |lists: Vec<Vec<Option<WalkedEntity>>>| {
+        let mut exact = ExactProfiles::default();
+        let lists = lists
+            .into_iter()
+            .map(|members| WalkedList { at, members })
+            .collect();
+        exact.insert_fillet_lists(&lane.id, lists);
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Fillet1");
+        let Operation::Fillet(fillet) = &feature.definition.operation else {
+            panic!("expected fillet")
+        };
+        fillet.sets[0].clone()
+    };
+    let named = |faces: &cadmpeg_ir::design::selection::SetSelection| match &faces.picks {
+        Picks::Named(picks) => picks.as_slice().len(),
+        _ => 0,
+    };
+    let FilletSet::Faces { first, second, .. } =
+        read(vec![vec![face(1), face(2)], vec![face(3)], vec![]])
+    else {
+        panic!("a face fillet")
+    };
+    assert_eq!((named(&first.faces), named(&second.faces)), (2, 1));
+    let FilletSet::Faces { first, .. } = read(vec![vec![face(1), None], vec![face(3)], vec![]])
+    else {
+        panic!("a face fillet")
+    };
+    assert_eq!(named(&first.faces), 0);
+    let FilletSet::FullRound {
+        center,
+        first: RoundSide::Faces(first),
+        second: RoundSide::Faces(second),
+    } = read(vec![vec![face(1)], vec![face(2)], vec![face(3), face(4)]])
+    else {
+        panic!("a full round")
+    };
+    assert_eq!([&center, &first, &second].map(named), [1, 1, 2]);
+    // A face stands for its edges, so it is the seed of a rule and no member of the edges.
+    for (edges, faces, others, picked) in [
+        (vec![edge(1)], vec![], vec![], Some((1, 0))),
+        (vec![edge(1)], vec![face(5)], vec![], Some((1, 1))),
+        (vec![], vec![face(5), face(6)], vec![], Some((0, 2))),
+        (vec![edge(1)], vec![], vec![None], None),
+        (vec![edge(1)], vec![None], vec![], None),
+    ] {
+        let lists = vec![edges, faces, others, vec![], vec![None]];
+        let FilletSet::Edges { edges, .. } = read(lists) else {
+            panic!("a fillet of edges")
+        };
+        let count = match &edges.picks {
+            Picks::Named(picks) => Some((picks.as_slice().len(), 0)),
+            Picks::Rule { terms, .. } => {
+                let seeds = |rule| {
+                    let of = terms.iter().filter(|term| term.rule == rule);
+                    of.map(|term| term.seeds.as_slice().len()).sum::<usize>()
+                };
+                let of = SelectionRule::Of {
+                    kind: NameKind::Edge,
+                };
+                Some((seeds(SelectionRule::Explicit), seeds(of)))
+            }
+            Picks::Unread => None,
+        };
+        assert_eq!(count, picked);
+    }
+}
+
+/// The scan of a lane can read an edge of a fillet a second time without the
+/// names of its faces. The list of the object then gives the edges.
+#[test]
+fn the_edge_list_of_a_fillet_goes_before_a_scan_with_an_unnamed_edge() {
+    use crate::carchive::reader::{WalkedEntity, WalkedList};
+    use crate::resolved_features::profiles::ExactProfiles;
+    use cadmpeg_ir::design::ops::dressup::FilletSet;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Fillet1" id="44"><Dimension Name="D1">2mm</Dimension></Feature></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("Fillet_c", "Fillet1", 44)],
+    );
+    let list = |producer, side| vec![74, producer, 7, 0, side];
+    let edge = |producer| vec![list(producer, 1), list(producer, 2)];
+    for (second, listed) in [(99, true), (99, false), (42, true)] {
+        let mut native = crate::test_support::native::sldprt_native(&ir);
+        let record = native.feature_histories[0].features[1].id.clone();
+        let names = native.feature_input_lanes[0].names.clone();
+        let scanned = [(edge(42), None), (edge(second), None)];
+        let mut lane = super::super::dressup::lane("0", &record, &scanned);
+        lane.names = names;
+        let name = lane.names.iter().find(|name| name.value == "Fillet1");
+        let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+        let mut exact = ExactProfiles::default();
+        let edges = vec![Some(WalkedEntity::Edge(edge(42)))];
+        let lists = [edges, vec![], vec![], vec![], vec![None]].into_iter();
+        let lists = lists.map(|members| WalkedList { at, members });
+        exact.insert_fillet_lists(&lane.id, lists.filter(|_| listed).collect());
+        native.feature_input_lanes = vec![lane];
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Fillet1");
+        let Operation::Fillet(fillet) = &feature.definition.operation else {
+            panic!("expected fillet")
+        };
+        let FilletSet::Edges { edges, .. } = &fillet.sets[0] else {
+            panic!("a fillet of edges")
+        };
+        let Picks::Named(picks) = &edges.picks else {
+            panic!("named edges")
+        };
+        let native = picks.as_slice().iter().filter(|pick| {
+            matches!(
+                pick.target,
+                cadmpeg_ir::design::selection::PickTarget::Native { .. }
+            )
+        });
+        assert_eq!(native.count(), usize::from(second == 99 && !listed));
     }
 }

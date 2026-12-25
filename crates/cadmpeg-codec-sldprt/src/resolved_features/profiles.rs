@@ -160,6 +160,8 @@ pub(crate) struct ExactProfiles {
     /// What the components of the references of each lane name, with the
     /// position after each, in stream order.
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
+    /// What the components of each object list of a fillet name, by lane.
+    fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
     /// The lists of the edge references of each lane, by the place of their
     /// marker.
     edge_refs: HashMap<String, HashMap<u64, Vec<Vec<u32>>>>,
@@ -496,6 +498,30 @@ impl ExactProfiles {
         let mut holes = holes.filter(|(hole, ..)| *hole == object);
         let (_, at, count) = *holes.next().filter(|_| holes.next().is_none())?;
         self.bodies_at(lane, at, count)
+    }
+
+    /// Keep what the object lists of the fillets of the lane `lane` name.
+    pub(crate) fn insert_fillet_lists(
+        &mut self,
+        lane: &str,
+        lists: Vec<crate::carchive::reader::WalkedList>,
+    ) {
+        self.fillet_lists.insert(lane.to_owned(), lists);
+    }
+
+    /// What the object lists of the fillet in `span` of the lane `lane` name,
+    /// each member in order. `None` where the walk stopped in the object.
+    pub(crate) fn fillet_lists(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<&[Option<crate::carchive::reader::WalkedEntity>]>> {
+        if self.stopped_in(lane, span) {
+            return None;
+        }
+        let lists = self.fillet_lists.get(lane)?.iter();
+        let own = lists.filter(|list| span.contains(&list.at));
+        Some(own.map(|list| list.members.as_slice()).collect())
     }
 
     /// Whether the walk of the lane `lane` stopped before the end of `span`.

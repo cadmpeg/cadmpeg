@@ -784,6 +784,15 @@ pub(crate) enum WalkedEntity {
     Sketch(u32),
 }
 
+/// An object list whose members the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedList {
+    /// The tag position of the list.
+    pub(crate) at: usize,
+    /// What each member names, where it names an entity.
+    pub(crate) members: Vec<Option<WalkedEntity>>,
+}
+
 /// The classes of the components that a [`WalkedEntity`] states.
 const ENTITY_CLASSES: &[&str] = &[
     PLANE_CLASS,
@@ -847,6 +856,9 @@ pub(crate) struct WalkedLine {
     /// and its direction, in metres and model coordinates.
     pub(crate) held: [f64; 7],
 }
+
+/// The classes of a fillet.
+const FILLET_CLASSES: &[&str] = &["Fillet_c", "VarFillet_c"];
 
 /// What a `Chamfer_c` that the walk read selects.
 #[derive(Debug, Clone, PartialEq)]
@@ -1032,6 +1044,8 @@ pub(crate) struct Reader<'b> {
     /// The components that the objects read name, in stream order, each with the position after
     /// the pointer or the component.
     pub(crate) entity_reads: Vec<(usize, Option<WalkedEntity>)>,
+    /// What the components of each object list of a fillet name, by the tag position of the list.
+    pub(crate) fillet_lists: Vec<WalkedList>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
     pub(crate) starts: Vec<WalkedStart>,
     /// Where the u32 start type of each `moFromEndSpec_c` object read stands, and that type, in
@@ -1249,6 +1263,7 @@ pub(crate) struct Snapshot {
     /// Where each face, edge or vertex reference read ends, by the position of its tag.
     references: LayeredMap<usize, usize>,
     entity_reads: usize,
+    fillet_lists: usize,
     starts: usize,
     plane_face_refs: LayeredMap<usize, Vec<usize>>,
     scoped_face_refs: LayeredMap<usize, Vec<usize>>,
@@ -1338,6 +1353,7 @@ impl<'b> Reader<'b> {
             entities: LayeredMap::default(),
             references: LayeredMap::default(),
             entity_reads: Vec::new(),
+            fillet_lists: Vec::new(),
             starts: Vec::new(),
             plane_face_refs: LayeredMap::default(),
             scoped_face_refs: LayeredMap::default(),
@@ -1475,6 +1491,7 @@ impl<'b> Reader<'b> {
             entities: self.entities.clone(),
             references: self.references.clone(),
             entity_reads: self.entity_reads.len(),
+            fillet_lists: self.fillet_lists.len(),
             starts: self.starts.len(),
             start_types: self.start_types.len(),
             plane_face_refs: self.plane_face_refs.clone(),
@@ -1552,6 +1569,7 @@ impl<'b> Reader<'b> {
         self.entities = snapshot.entities;
         self.references = snapshot.references;
         self.entity_reads.truncate(snapshot.entity_reads);
+        self.fillet_lists.truncate(snapshot.fillet_lists);
         self.starts.truncate(snapshot.starts);
         self.start_types.truncate(snapshot.start_types);
         self.plane_face_refs = snapshot.plane_face_refs;
@@ -2539,6 +2557,34 @@ impl<'b> Reader<'b> {
     /// What the component whose tag stands at `at` names.
     pub(super) fn component(&self, at: usize) -> Option<WalkedEntity> {
         self.entities.get(&at).cloned().flatten()
+    }
+
+    /// Whether the object list being read belongs to a fillet. Its members are then kept.
+    pub(crate) fn starts_fillet_list(&mut self) -> bool {
+        let [owners @ .., (_, at)] = &self.open[..] else {
+            return false;
+        };
+        // The mark record of a fillet writes the first list.
+        let mut owners = owners.iter().rev().map(|(class, _)| &**class);
+        let owner = owners.find(|class| *class != "moPMarkRecord_c");
+        let fillet = owner.is_some_and(|class| FILLET_CLASSES.contains(&class));
+        if fillet {
+            self.fillet_lists.push(WalkedList {
+                at: *at,
+                members: Vec::new(),
+            });
+        }
+        fillet
+    }
+
+    /// Keep what the `member` of the fillet list begun last names. Its pointer stands at `at`.
+    pub(crate) fn note_fillet_member(&mut self, at: usize, member: &Ptr) {
+        let named = self
+            .pointed_at(at, member)
+            .and_then(|at| self.entities.get(&at).cloned().flatten());
+        if let Some(list) = self.fillet_lists.last_mut() {
+            list.members.push(named);
+        }
     }
 
     /// Keep that the sketch entity component being read names a point of the sketch `feature`.
