@@ -140,7 +140,7 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
         return Ok(Restated::unchanged(ir));
     }
     let mut document = ir.clone();
-    document.geometry = without_bodies(ir, &restated)?;
+    document.geometry = without_bodies(ctx, ir, &restated)?;
     let kept = state(&mut document, free)?;
     losses.extend(removed_constructions(&ir.geometry, &document.geometry));
     Ok(Restated {
@@ -210,10 +210,17 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
 /// only they use. A record outside the geometry that names one of these holds
 /// none of them: such a curve would be written beside the one that restates
 /// it.
-fn without_bodies(ir: &CadIr, restated: &BTreeSet<&str>) -> Result<Topology, CodecError> {
+fn without_bodies(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    restated: &BTreeSet<&str>,
+) -> Result<Topology, CodecError> {
     let mut geometry_only = CadIr::empty();
     geometry_only.geometry = ir.geometry.clone();
-    Ok(without_faces_and_bodies(&geometry_only, &BTreeSet::new(), restated, &mut None)?.geometry)
+    Ok(
+        without_faces_and_bodies(ctx, &geometry_only, &BTreeSet::new(), restated, &mut None)?
+            .geometry,
+    )
 }
 
 /// The members of the shells of `body`, or `None` where its hierarchy is
